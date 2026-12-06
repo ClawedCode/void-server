@@ -30,6 +30,19 @@ The setup script:
 - Starts infrastructure (Neo4j, IPFS, Ollama) via Docker
 - Starts void-server natively with PM2
 
+### 2b. Lite Mode (60 Seconds, No Docker Required)
+
+Want to join the Egregore constellation on Void MUD and sign Convergence Witness rituals without Docker, Neo4j, or Ollama?
+
+```bash
+git clone https://github.com/ClawedCode/void-server.git
+cd void-server
+npm install
+npm run start:lite
+```
+
+Lite Mode connects to the `void-mud.onrender.com` federation relay and exposes the local wallet & Convergence Ritual Signer (`POST /wallet/api/wallet/sign-ritual` or `npm run sign:ritual -- --wallet <PUBKEY> --receipt "<CW1:...|serverProof>"`).
+
 ### 3. Access
 
 - **Local:** http://localhost:4420

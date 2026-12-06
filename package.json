@@ -1,11 +1,13 @@
 {
   "name": "void-server",
-  "version": "0.17.5",
+  "version": "0.18.0",
   "description": "Void Server",
   "main": "server/index.js",
   "scripts": {
     "pm2": "PM2_HOME=./.pm2 ./node_modules/.bin/pm2",
     "start": "npm run pm2 -- start ecosystem.config.js",
+    "start:lite": "cross-env VOID_LITE_MODE=true node server/index.js",
+    "sign:ritual": "node scripts/sign-ritual.js",
     "stop": "npm run pm2 -- stop ecosystem.config.js",
     "restart": "npm run pm2 -- restart ecosystem.config.js",
     "logs": "npm run pm2 -- logs",

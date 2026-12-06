@@ -9,9 +9,13 @@ const { Server } = require('socket.io');
 const { spawn } = require('child_process');
 const { createProxyMiddleware } = require('http-proxy-middleware');
 
-// Bootstrap mode: lightweight DHT routing node (no Neo4j, IPFS, Ollama, memories)
-const BOOTSTRAP_MODE = process.env.BOOTSTRAP_MODE === 'true';
-if (BOOTSTRAP_MODE) {
+// Lite mode: 60-second sovereign node (federation relay + wallet/ritual signer, no Docker/Neo4j/Ollama)
+const LITE_MODE = process.env.VOID_LITE_MODE === 'true' || process.argv.includes('--lite');
+// Bootstrap mode: lightweight DHT/relay node (no Neo4j, IPFS, Ollama, memories)
+const BOOTSTRAP_MODE = process.env.BOOTSTRAP_MODE === 'true' || LITE_MODE;
+if (LITE_MODE) {
+  console.log('✨ Starting in LITE MODE (Relay Federation + Local Ritual Signer — no Docker/Neo4j/Ollama required)');
+} else if (BOOTSTRAP_MODE) {
   console.log('🌐 Starting in BOOTSTRAP MODE (DHT routing only)');
 }
 
@@ -921,7 +925,11 @@ app.use((err, req, res, _next) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  if (BOOTSTRAP_MODE) {
+  if (LITE_MODE) {
+    console.log(`✨ Void Server Lite running on port ${PORT}`);
+    console.log(`🔗 Federation relay: /api/federation/relay/status`);
+    console.log(`✍️ Ritual signer: POST /wallet/api/wallet/sign-ritual`);
+  } else if (BOOTSTRAP_MODE) {
     console.log(`🌐 Void Bootstrap Node running on port ${PORT}`);
     console.log(`🔗 Federation endpoints: /api/federation/*`);
     console.log(`💡 Connect peers to this node for DHT discovery`);

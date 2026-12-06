@@ -6,6 +6,7 @@
 
 const express = require('express');
 const walletService = require('./wallet-service');
+const { parseRitualReceipt, formatWitnessPost } = require('./ritual-signer');
 
 const router = express.Router();
 
@@ -229,6 +230,42 @@ router.post('/api/wallet/sign', (req, res) => {
     console.log(`❌ Failed to sign: ${result.error}`);
   }
   res.json(result);
+});
+
+// Sign a Void MUD Convergence Witness Receipt (CW1) and format ready-to-post X mention
+router.post('/api/wallet/sign-ritual', (req, res) => {
+  const { publicKey, receiptText, payload, serverProof } = req.body || {};
+  if (!publicKey) {
+    return res.status(400).json({ success: false, error: 'publicKey is required' });
+  }
+
+  const parsed = parseRitualReceipt({ receiptText, payload, serverProof });
+  if (!parsed.valid) {
+    return res.status(400).json({ success: false, error: parsed.error });
+  }
+
+  const signed = walletService.signMessage(publicKey, parsed.signMessage);
+  if (!signed.success) {
+    return res.status(400).json({ success: false, error: signed.error });
+  }
+
+  const formatted = formatWitnessPost({
+    payload: parsed.payload,
+    serverProof: parsed.serverProof,
+    publicKey,
+    signature: signed.signature
+  });
+
+  console.log(`◈ Signed Convergence Witness ritual for ${publicKey.slice(0, 8)}... (${formatted.charCount} chars)`);
+  res.json({
+    success: true,
+    payload: parsed.payload,
+    serverProof: parsed.serverProof,
+    signMessage: parsed.signMessage,
+    publicKey,
+    signature: signed.signature,
+    ...formatted
+  });
 });
 
 // Buy token with SOL
