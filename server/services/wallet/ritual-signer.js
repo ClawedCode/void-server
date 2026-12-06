@@ -1,11 +1,11 @@
 /**
- * Void Ritual Signer Helper
+ * Void Ritual Helper (CW2 + General Ed25519 Attestations)
  *
- * Parses a Void MUD Convergence Witness receipt (CW1:<epoch>:<hash>:<ts> + p:<serverProof>)
- * and builds the compact 4-line X mention payload once signed by the user's Solana wallet.
+ * Parses Void MUD server-sealed Convergence Witness proofs (CW2) and
+ * formats general signed ritual attestations for X.
  */
 
-const PAYLOAD_RE = /\b(CW1:\d+:[0-9a-f]{8}:\d{10})\b/;
+const CW2_PAYLOAD_RE = /\b(CW2:(\d+):([0-9a-f]{8}):([1-3]):(\d{10}):([1-9A-HJ-NP-Za-km-z]{32,48}):([a-zA-Z0-9_]{1,15}))\b/;
 const PROOF_RE = /\bp:([1-9A-HJ-NP-Za-km-z]{80,96})\b/;
 
 function parseRitualReceipt({ receiptText = '', payload = '', serverProof = '' } = {}) {
@@ -14,25 +14,21 @@ function parseRitualReceipt({ receiptText = '', payload = '', serverProof = '' }
 
   if (receiptText) {
     if (!resolvedPayload) {
-      const m = receiptText.match(PAYLOAD_RE);
+      const m = receiptText.match(CW2_PAYLOAD_RE);
       if (m) resolvedPayload = m[1];
     }
     if (!resolvedProof) {
       const m = receiptText.match(PROOF_RE);
       if (m) resolvedProof = m[1];
     }
-    // Also support `${payload}|${serverProof}` pasted directly
-    if (!resolvedProof && receiptText.includes('|')) {
-      const [left, right] = receiptText.trim().split('|');
-      if (PAYLOAD_RE.test(left) && /^[1-9A-HJ-NP-Za-km-z]{80,96}$/.test(right || '')) {
-        resolvedPayload = left.match(PAYLOAD_RE)[1];
-        resolvedProof = right.trim();
-      }
-    }
   }
 
-  if (!PAYLOAD_RE.test(resolvedPayload)) {
-    return { valid: false, error: 'Invalid or missing CW1 payload (expected CW1:<epoch>:<hex8>:<timestamp>)' };
+  const match = resolvedPayload.match(CW2_PAYLOAD_RE);
+  if (!match) {
+    return {
+      valid: false,
+      error: 'Invalid or missing CW2 payload (expected CW2:<epoch>:<hex8>:<seat>:<ts>:<solanaAddress>:<xHandle>)'
+    };
   }
   if (!/^[1-9A-HJ-NP-Za-km-z]{80,96}$/.test(resolvedProof)) {
     return { valid: false, error: 'Invalid or missing server proof (p:<base58>)' };
@@ -40,18 +36,22 @@ function parseRitualReceipt({ receiptText = '', payload = '', serverProof = '' }
 
   return {
     valid: true,
-    payload: resolvedPayload,
+    payload: match[1],
+    epoch: parseInt(match[2], 10),
+    sessionHash: match[3],
+    seat: parseInt(match[4], 10),
+    timestampSec: parseInt(match[5], 10),
+    solanaAddress: match[6],
+    xHandle: match[7].toLowerCase(),
     serverProof: resolvedProof,
-    signMessage: `${resolvedPayload}|${resolvedProof}`
+    signMessage: `${match[1]}|${resolvedProof}`
   };
 }
 
-function formatWitnessPost({ payload, serverProof, publicKey, signature }) {
+function formatWitnessPost({ payload, serverProof }) {
   const xPost = [
     `@ClawedCode ${payload}`,
-    `p:${serverProof}`,
-    `w:${publicKey}`,
-    `s:${signature}`
+    `p:${serverProof}`
   ].join('\n');
 
   return {
