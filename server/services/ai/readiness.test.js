@@ -123,3 +123,40 @@ test('openai-compatible: probe is cached for 5 s per endpoint, then refreshed', 
   await presetReadiness(compat('http://host-d.test/v1'), opts);
   assert.equal(n, 3);
 });
+
+test('R34: a runtime preset with its own endpoint probes that endpoint (/v1/models), not the local runtime', async () => {
+  resetProbeCache();
+  const urls = [];
+  const fetchImpl = async (url) => { urls.push(url); return { ok: true }; };
+  let probed = false;
+  const runtimeProbe = async () => { probed = true; return { state: 'stopped', models: [] }; };
+  const remote = { harness: 'direct', backend: 'ollama', enabled: true, models: {}, apiKey: '', endpoint: 'http://gpu-box.test:11434' };
+  const r = await presetReadiness(remote, { runtimeProbe, fetchImpl });
+  assert.equal(r.ready, true);
+  assert.equal(probed, false);
+  assert.deepEqual(urls, ['http://gpu-box.test:11434/v1/models']);
+  assert.ok(r.checks.some((c) => c.id === 'endpoint' && c.state === 'ok'));
+});
+
+test('R34: a harness preset on a remote Ollama endpoint gets /v1 added for the probe', async () => {
+  resetProbeCache();
+  const urls = [];
+  const remote = { harness: 'claude', backend: 'ollama', enabled: true, models: {}, apiKey: '', endpoint: 'http://gpu-box2.test:11434' };
+  const r = await presetReadiness(remote, { fetchImpl: async (url) => { urls.push(url); return { ok: false }; } });
+  assert.equal(r.ready, false);
+  assert.deepEqual(urls, ['http://gpu-box2.test:11434/v1/models']);
+  assert.match(r.reason, /Cannot reach gpu-box2\.test:11434/);
+  assert.deepEqual(r.fix, { kind: 'openSettings' });
+});
+
+test('R34: without its own endpoint a runtime preset still uses the runtime probe', async () => {
+  resetProbeCache();
+  let fetched = false;
+  const local = { harness: 'direct', backend: 'ollama', enabled: true, models: {}, apiKey: '', endpoint: null };
+  const r = await presetReadiness(local, {
+    runtimeProbe: async () => ({ state: 'stopped', models: [] }),
+    fetchImpl: async () => { fetched = true; return { ok: true }; },
+  });
+  assert.equal(r.reason, 'Ollama is stopped');
+  assert.equal(fetched, false);
+});

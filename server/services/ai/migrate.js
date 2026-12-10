@@ -1,5 +1,5 @@
 // Pure v1 -> v2 migration for data/ai-providers.json and prompt template pins.
-const EMBED_PRESET_ID = 'ollama-embed';
+const { EMBED_PRESET_ID } = require('./constants');
 const DEFAULT_EMBED_MODEL = 'nomic-embed-text';
 const SHIPPED_TEMPLATE_IDS = ['chat', 'clawedegregore'];
 const OLD_SHIPPED_PIN = 'lmstudio';
@@ -17,10 +17,12 @@ const DIRECT_MAP = {
   ollama: ['ollama', 'direct', 'ollama'],
   lmstudio: ['lmstudio', 'direct', 'openai-compatible'],
 };
+// v1 key -> [v2 preset id, harness, backend, label, keepEnabled]. gemini-cli moves to a different CLI (Antigravity),
+// which needs a fresh sign-in, so it starts disabled. claude and codex keep the user's v1 choice.
 const SUBSCRIPTION_MAP = {
-  'gemini-cli': ['antigravity', 'antigravity', 'antigravity-subscription', 'Antigravity'],
-  claude: ['claude', 'claude', 'claude-subscription', 'Claude Code'],
-  'codex-cli': ['codex', 'codex', 'codex-subscription', 'Codex'],
+  'gemini-cli': ['antigravity', 'antigravity', 'antigravity-subscription', 'Antigravity', false],
+  claude: ['claude', 'claude', 'claude-subscription', 'Claude Code', true],
+  'codex-cli': ['codex', 'codex', 'codex-subscription', 'Codex', true],
 };
 const ID_REMAP = { 'gemini-cli': 'antigravity', 'codex-cli': 'codex' };
 
@@ -46,18 +48,27 @@ const directPreset = (v1key, old, harness, backend) => {
     preset.endpoint = old.endpoint || 'http://localhost:1234/v1';
   }
   if (v1key === 'ollama') {
-    // Local placeholders are not secrets; default endpoint defers to the runtime setting.
-    if (OLLAMA_DEFAULT_ENDPOINTS.includes(preset.endpoint)) preset.endpoint = null;
+    // Local placeholders are not secrets. The endpoint belongs to the runtime (see ollamaRuntimeEndpoint), so the
+    // preset defers to it.
+    preset.endpoint = null;
     if (preset.apiKey === 'ollama') preset.apiKey = '';
   }
   return preset;
 };
 
-const subscriptionPreset = (old, harness, backend, label) => ({
+// A non-default v1 Ollama endpoint (a remote Ollama) becomes the runtime endpoint, without /v1, so status, pulls,
+// embeddings and readiness all point at it.
+const ollamaRuntimeEndpoint = (old) => {
+  const endpoint = typeof old?.endpoint === 'string' ? old.endpoint.trim() : '';
+  if (!endpoint || OLLAMA_DEFAULT_ENDPOINTS.includes(endpoint)) return null;
+  return endpoint.replace(/\/+$/, '').replace(/\/v1$/, '');
+};
+
+const subscriptionPreset = (old, harness, backend, label, keepEnabled) => ({
   name: `${label} (subscription)`,
   harness,
   backend,
-  enabled: false, // sign-in needed first
+  enabled: keepEnabled && old.enabled === true,
   models: clone(old.models || {}),
   settings: {},
   timeout: old.timeout ?? 300000,
@@ -84,8 +95,8 @@ const migrateConfig = (v1, { env = process.env } = {}) => {
   for (const [key, [id, harness, backend]] of Object.entries(DIRECT_MAP)) {
     if (providers[key]) presets[id] = directPreset(key, providers[key], harness, backend);
   }
-  for (const [key, [id, harness, backend, label]] of Object.entries(SUBSCRIPTION_MAP)) {
-    if (providers[key]) presets[id] = subscriptionPreset(providers[key], harness, backend, label);
+  for (const [key, [id, harness, backend, label, keepEnabled]] of Object.entries(SUBSCRIPTION_MAP)) {
+    if (providers[key]) presets[id] = subscriptionPreset(providers[key], harness, backend, label, keepEnabled);
   }
 
   const embedModel = env.OLLAMA_EMBEDDING_MODEL || DEFAULT_EMBED_MODEL;
@@ -96,7 +107,11 @@ const migrateConfig = (v1, { env = process.env } = {}) => {
   if (active && presets[active]) assignments.chat = { preset: active, tier: 'medium' };
   assignments.embeddings = { preset: EMBED_PRESET_ID, model: embedModel };
 
-  return { version: 2, presets, assignments, runtimes: clone(DEFAULT_RUNTIMES) };
+  const runtimes = clone(DEFAULT_RUNTIMES);
+  const ollamaEndpoint = ollamaRuntimeEndpoint(providers.ollama);
+  if (ollamaEndpoint) runtimes.ollama.endpoint = ollamaEndpoint;
+
+  return { version: 2, presets, assignments, runtimes };
 };
 
 // Rename provider.key -> provider.preset. Unknown presets and the old shipped default pin on

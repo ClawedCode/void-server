@@ -498,3 +498,19 @@ test('pm2 describe results are cached with the probe and cleared by start/stop',
   await splash.splashStatus();
   assert.equal(described, 2);
 });
+
+test('readiness: an external Splash answering ready counts as ready; start/stop stay refused', async () => {
+  installedFixture();
+  probeResult = () => ({ status: 200, json: async () => ({ status: 'ready' }) });
+  assert.equal((await splash.splashStatus()).state, 'external');
+  assert.equal((await splash.splashProbeForReadiness()).state, 'ready');
+  assert.equal((await splash.startSplash()).success, false);
+  assert.equal((await splash.stopSplash()).success, false);
+  assert.deepEqual(pm2Calls, []);
+});
+
+test('readiness: an external Splash that is not ready stays external (blocked)', async () => {
+  installedFixture();
+  pm2State = { status: 'online', args: ['-i', 'something', 'else'] };
+  assert.equal((await splash.splashProbeForReadiness()).state, 'external');
+});

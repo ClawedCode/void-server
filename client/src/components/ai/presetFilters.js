@@ -1,4 +1,5 @@
 export const EMBED_PRESET_ID = 'ollama-embed';
+export const TIERS = ['light', 'medium', 'deep'];
 
 // Embeddings-only rule: the `ollama-embed` preset, or any preset whose every tier model name contains "embed".
 export const isEmbeddingsOnly = (id, preset) => {

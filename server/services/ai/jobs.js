@@ -4,7 +4,7 @@ const os = require('os');
 
 let running = null;
 
-const PROXY_VARS = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy'];
+const { PROXY_VARS } = require('./constants');
 const BASE_VARS = ['PATH', 'HOME', 'USER', 'LANG'];
 
 const installerEnv = (source = process.env) => {

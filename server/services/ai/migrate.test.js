@@ -96,3 +96,30 @@ test('user template pinned to lmstudio keeps its pin', () => {
   const out = migrateTemplates({ templates: { mine: tpl('lmstudio') } });
   assert.deepEqual(out.templates.mine.provider, { preset: 'lmstudio', modelType: 'medium' });
 });
+
+test('R34: a non-default v1 Ollama endpoint moves to the runtime without /v1; the preset endpoint stays null', () => {
+  const input = v1();
+  input.providers.ollama.endpoint = 'http://gpu-box.lan:11434/v1/';
+  const v2 = migrateConfig(input, { env });
+  assert.equal(v2.runtimes.ollama.endpoint, 'http://gpu-box.lan:11434');
+  assert.equal(v2.presets.ollama.endpoint, null);
+});
+
+test('R34: the default v1 Ollama endpoint leaves the runtime endpoint unset', () => {
+  const v2 = migrateConfig(v1(), { env });
+  assert.equal(v2.runtimes.ollama.endpoint, null);
+  assert.equal(v2.presets.ollama.endpoint, null);
+});
+
+test('claude and codex keep their v1 enabled state; gemini-cli (Antigravity) starts disabled', () => {
+  const input = v1();
+  input.providers.claude = { enabled: true, models: { medium: 'sonnet' } };
+  input.providers['codex-cli'] = { enabled: true, models: {} };
+  let v2 = migrateConfig(input, { env });
+  assert.equal(v2.presets.claude.enabled, true);
+  assert.equal(v2.presets.codex.enabled, true);
+  assert.equal(v2.presets.antigravity.enabled, false);
+  input.providers.claude.enabled = false;
+  v2 = migrateConfig(input, { env });
+  assert.equal(v2.presets.claude.enabled, false);
+});

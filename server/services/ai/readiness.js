@@ -59,7 +59,10 @@ const presetReadiness = async (preset, { packageStatus, runtimeProbe, runtimes =
   }
 
   const backend = backendById(preset.backend);
-  if (backend.runtimeId) {
+  // R34: a runtime backend with its own endpoint (e.g. a remote Ollama) is checked at that endpoint, not through the
+  // local runtime probe, which would report on the local runtime instead.
+  const ownEndpoint = !!backend.runtimeId && typeof preset.endpoint === 'string' && preset.endpoint.trim() !== '';
+  if (backend.runtimeId && !ownEndpoint) {
     const name = backend.label.replace(/\s*\(.*\)$/, '');
     // A missing probe, or one that returns undefined for runtimes it doesn't manage, means "not checked".
     // null is different: it means a managed runtime that is not usable (not installed / unsupported).
@@ -85,10 +88,13 @@ const presetReadiness = async (preset, { packageStatus, runtimeProbe, runtimes =
     }
   }
 
-  if (backend.catalog === 'probe' && !backend.runtimeId && m.resolved.endpoint) {
+  if (backend.catalog === 'probe' && (!backend.runtimeId || ownEndpoint) && m.resolved.endpoint) {
     const host = hostOf(m.resolved.endpoint);
     const label = `${host} reachable`;
-    const probed = await probeEndpoint(m.resolved.endpoint, preset.apiKey, { fetchImpl, now });
+    // Runtime backends speak OpenAI under openaiPath (/v1); a harness wire's resolved endpoint may not include it.
+    const base = m.resolved.endpoint.replace(/\/+$/, '');
+    const probeBase = backend.openaiPath && !base.endsWith(backend.openaiPath) ? base + backend.openaiPath : base;
+    const probed = await probeEndpoint(probeBase, preset.apiKey, { fetchImpl, now });
     if (!probed.ok) {
       checks.push({ id: 'endpoint', label, state: 'blocked' });
       const reason = probed.status

@@ -2,9 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Link2, Save, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getJson, sendJson, errorMessage } from './api';
-import { chatPresetOptions } from './presetFilters';
+import { chatPresetOptions, TIERS } from './presetFilters';
 
-const TIERS = ['light', 'medium', 'deep'];
 const inputClass =
   'w-full px-3 py-2 rounded bg-[var(--color-background)] border border-[var(--color-border)] text-[var(--color-text-primary)] text-sm focus:outline-none focus:border-[var(--color-primary)]';
 

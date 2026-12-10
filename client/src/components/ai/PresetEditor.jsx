@@ -3,9 +3,9 @@ import { X, ArrowLeft, ArrowRight, RefreshCw, Save } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getJson, sendJson, errorMessage } from './api';
 import { inputClass } from './ui';
+import { TIERS } from './presetFilters';
 
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-const TIERS = ['light', 'medium', 'deep'];
 const STEPS = ['Harness', 'Backend', 'Models', 'Settings'];
 const MASK = '••••••••';
 

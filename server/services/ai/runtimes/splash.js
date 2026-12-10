@@ -37,7 +37,7 @@ const SPLASH_MODELS = {
   },
 };
 
-const PROXY_VARS = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy'];
+const { PROXY_VARS } = require('../constants');
 const CLEAN_PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
 const PROBE_TTL_MS = 5000;
 
@@ -265,10 +265,12 @@ async function splashStatus() {
 }
 
 // For preset readiness: null means "not usable yet" (not installed / unsupported).
+// An external Splash (not ours to start or stop) that answers ready is still usable for chat.
 async function splashProbeForReadiness() {
-  const status = await splashStatus();
-  if (status.state === 'not-installed' || status.state === 'unsupported') return null;
-  return { state: status.state, models: status.preparedModels };
+  const g = await gather();
+  if (!g.supported || !g.version) return null;
+  const { state } = verdictOf(g);
+  return { state: state === 'external' && g.probe.state === 'ready' ? 'ready' : state, models: g.prepared };
 }
 
 // ---------------------------------------------------------------------------

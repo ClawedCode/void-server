@@ -6,8 +6,9 @@ const { harnessById } = require('./harnesses');
 const { materialize, resolveSecrets } = require('./materialize');
 const { findUnsafeArgs } = require('./safety');
 
-const ENV_ALLOW = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TMPDIR', 'TZ',
-  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy']);
+const { PROXY_VARS } = require('./constants');
+
+const ENV_ALLOW = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TMPDIR', 'TZ', ...PROXY_VARS]);
 const ENV_ALLOW_WIN = new Set(['SystemRoot', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE', 'PATHEXT', 'COMSPEC']);
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/;
 const EFFORT_SUFFIX = /^(.+)-(low|medium|high|xhigh|max)$/;
