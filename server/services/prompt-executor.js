@@ -78,7 +78,7 @@ async function executePrompt(templateId, variableValues = {}, options = {}) {
   const { prompt, template } = buildResult;
 
   // Resolve provider
-  const resolved = await resolveProvider(template, options);
+  const resolved = options.resolved || await resolveProvider(template, options);
   if (resolved.error) {
     const { code, reason, fix, presetId } = resolved.error;
     console.log(`⚠️ Prompt not executed (${code}): ${reason}`);
@@ -239,7 +239,8 @@ async function executeChat(chatId, userMessage, options = {}) {
   // Execute the prompt
   const result = await executePrompt(chat.templateId, variableValues, {
     ...options,
-    providerOverride
+    providerOverride,
+    resolved: resolvedForLog
   });
 
   if (!result.success) {
@@ -248,7 +249,7 @@ async function executeChat(chatId, userMessage, options = {}) {
       timestamp: new Date().toISOString(),
       success: false,
       error: result.error,
-      provider: result.provider,
+      provider: result.provider || result.presetId,
       duration: result.duration
     });
     return result;

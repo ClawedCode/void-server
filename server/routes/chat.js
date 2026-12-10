@@ -107,6 +107,9 @@ router.post('/:id/message', async (req, res) => {
   });
 
   if (!result.success) {
+    if (result.code === 'PRESET_NOT_READY' || result.code === 'NO_PRESET_ASSIGNED') {
+      return res.status(409).json(result);
+    }
     return res.status(result.error?.includes('not found') ? 404 : 500).json(result);
   }
 

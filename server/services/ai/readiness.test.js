@@ -14,7 +14,7 @@ test('stopped runtime gives startRuntime fix', async () => {
 test('missing package gives installPackage fix', async () => {
   const r = await presetReadiness(claudeSplash, {
     packageStatus: async () => ({ installed: false }),
-    runtimeProbe: async () => ({ state: 'running' }),
+    runtimeProbe: async () => ({ state: 'ready' }),
   });
   assert.equal(r.fix.kind, 'installPackage');
   assert.equal(r.fix.package, 'claude');
@@ -41,4 +41,22 @@ test('missing api key blocks with openSettings', async () => {
 test('SIGN_IN_PATTERN matches sign-in failures', () => {
   assert.ok(SIGN_IN_PATTERN.test('Please run agy login to sign in'));
   assert.ok(!SIGN_IN_PATTERN.test('rate limited'));
+});
+
+test('ready runtime passes', async () => {
+  const r = await presetReadiness(claudeSplash, { runtimeProbe: async () => ({ state: 'ready' }) });
+  assert.equal(r.ready, true);
+});
+
+test('loading runtime has its own reason and no fix', async () => {
+  const r = await presetReadiness(claudeSplash, { runtimeProbe: async () => ({ state: 'loading' }) });
+  assert.equal(r.ready, false);
+  assert.equal(r.reason, 'Splash is loading');
+  assert.equal(r.fix, null);
+});
+
+test('unrecognized runtime names the state and opens settings', async () => {
+  const r = await presetReadiness(claudeSplash, { runtimeProbe: async () => ({ state: 'unrecognized' }) });
+  assert.equal(r.reason, 'Splash is unrecognized');
+  assert.deepEqual(r.fix, { kind: 'openSettings' });
 });

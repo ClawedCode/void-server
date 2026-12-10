@@ -92,3 +92,30 @@ test('getAvailableProviders lists enabled presets only', () => {
     { key: 'a', name: 'A', harness: 'direct', backend: 'openai-api', models: { light: 'x' } }
   ]);
 });
+
+test('caller override wins over assignment', async () => {
+  state.assignment = { preset: 'cloud', tier: 'light' };
+  state.readiness = {};
+  state.providers = { cloud: okProvider('cloud'), other: okProvider('other') };
+  const r = await resolveProvider({}, { providerOverride: 'other' });
+  assert.equal(r.key, 'other');
+  assert.equal(r.source, 'override');
+});
+
+test('override naming a missing preset fails clearly without fallback', async () => {
+  state.assignment = { preset: 'cloud', tier: 'light' };
+  state.readiness = { ghost: { ready: false, reason: 'Preset "ghost" not found', fix: { kind: 'openSettings' } } };
+  state.providers = { cloud: okProvider('cloud') };
+  const r = await resolveProvider({}, { providerOverride: 'ghost' });
+  assert.equal(r.error.code, 'PRESET_NOT_READY');
+  assert.equal(r.error.presetId, 'ghost');
+});
+
+test('a resolution passed in is not resolved again', async () => {
+  let calls = 0;
+  state.readiness = new Proxy({}, { get: () => { calls++; return { ready: true }; } });
+  const resolved = { provider: okProvider('x'), key: 'x', source: 'assigned' };
+  const r = await executePrompt('t', {}, { resolved });
+  assert.equal(r.success, true);
+  assert.equal(calls, 0);
+});

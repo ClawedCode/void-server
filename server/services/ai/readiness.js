@@ -6,8 +6,6 @@ const { materialize } = require('./materialize');
 
 const SIGN_IN_PATTERN = /not (logged|signed) in|please (log|sign) ?in|run .* login|unauthori[sz]ed|invalid api key/i;
 
-const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-
 // Until the package and runtime services exist, a missing source means "not checked".
 const presetReadiness = async (preset, { packageStatus, runtimeProbe, runtimes = {} } = {}) => {
   const checks = [];
@@ -41,16 +39,25 @@ const presetReadiness = async (preset, { packageStatus, runtimeProbe, runtimes =
 
   const backend = backendById(preset.backend);
   if (backend.runtimeId) {
-    const name = cap(backend.runtimeId);
+    const name = backend.label.replace(/\s*\(.*\)$/, '');
     if (!runtimeProbe) {
       checks.push({ id: 'runtime', label: `${name} (not checked)`, state: 'ok' });
     } else {
-      const probe = await runtimeProbe(backend.runtimeId);
-      if (probe?.state !== 'running') {
-        checks.push({ id: 'runtime', label: `${name} running`, state: 'todo' });
-        return result(`${name} is ${probe?.state || 'unavailable'}`, { kind: 'startRuntime', runtime: backend.runtimeId });
+      const state = (await runtimeProbe(backend.runtimeId))?.state;
+      if (state !== 'ready') {
+        const label = `${name} ready`;
+        if (state === 'loading') {
+          checks.push({ id: 'runtime', label, state: 'todo' });
+          return result(`${name} is loading`, null);
+        }
+        if (state === 'stopped') {
+          checks.push({ id: 'runtime', label, state: 'todo' });
+          return result(`${name} is stopped`, { kind: 'startRuntime', runtime: backend.runtimeId });
+        }
+        checks.push({ id: 'runtime', label, state: 'blocked' });
+        return result(`${name} is ${state || 'unavailable'}`, { kind: 'openSettings' });
       }
-      checks.push({ id: 'runtime', label: `${name} running`, state: 'ok' });
+      checks.push({ id: 'runtime', label: `${name} ready`, state: 'ok' });
     }
   }
 

@@ -12,7 +12,6 @@ const GeminiProvider = require('./providers/gemini-provider');
 
 const WIRE_CLASSES = { openai: OpenAIProvider, anthropic: AnthropicProvider, gemini: GeminiProvider };
 
-const providers = new Map();
 // Later tasks plug in packageStatus(id) and runtimeProbe(runtimeId). Absent means "not checked".
 const readinessSources = { packageStatus: null, runtimeProbe: null };
 
@@ -38,17 +37,16 @@ function buildProvider(id, preset, runtimes) {
   });
 }
 
-function registerProviders() {
+// Providers are built on demand from the current stored preset, so edits apply immediately.
+function providerFor(presetId) {
   const cfg = getConfig();
-  providers.clear();
-  for (const [id, preset] of Object.entries(cfg.presets)) {
-    if (!preset.enabled || !preset.resolved) continue;
-    const provider = buildProvider(id, preset, cfg.runtimes);
-    if (!provider) continue;
-    providers.set(id, provider);
-    console.log(`🤖 Registered AI provider: ${preset.name || id}`);
-  }
+  const preset = cfg.presets[presetId];
+  if (!preset || !preset.enabled || !preset.resolved) return undefined;
+  return buildProvider(presetId, preset, cfg.runtimes) || undefined;
 }
+
+// Kept for callers that used the boot-time registry; there is nothing to register any more.
+function registerProviders() {}
 
 function maskedPreset(preset) {
   const { resolved, ...rest } = preset;
@@ -62,6 +60,7 @@ function getProviders() {
   return { presets, assignments: cfg.assignments };
 }
 
+// Returns the UNMASKED preset (apiKey included): server-internal use only.
 function getPreset(presetId) {
   return getConfig().presets[presetId] || null;
 }
@@ -71,7 +70,7 @@ function getAssignment(feature) {
 }
 
 function getProvider(presetId) {
-  return providers.get(presetId);
+  return providerFor(presetId);
 }
 
 async function getReadiness(presetId) {
@@ -84,7 +83,7 @@ async function getReadiness(presetId) {
 }
 
 async function testProvider(presetId) {
-  const provider = providers.get(presetId);
+  const provider = providerFor(presetId);
   if (!provider) {
     return { success: false, error: `Preset "${presetId}" not registered (may be disabled)` };
   }
@@ -93,7 +92,7 @@ async function testProvider(presetId) {
 
 async function generate(prompt, options = {}) {
   const assignment = getAssignment('chat');
-  const provider = assignment && providers.get(assignment.preset);
+  const provider = assignment && providerFor(assignment.preset);
   if (!provider) {
     throw new Error('No chat preset assigned or available');
   }
@@ -102,7 +101,6 @@ async function generate(prompt, options = {}) {
 
 function initialize() {
   loadAiConfig();
-  registerProviders();
   console.log('🤖 AI Provider system initialized');
 }
 
