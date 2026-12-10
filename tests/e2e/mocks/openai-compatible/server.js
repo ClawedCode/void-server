@@ -1,5 +1,5 @@
 /**
- * LM Studio Mock Server
+ * OpenAI-compatible Mock Server
  * Simulates OpenAI-compatible API for testing
  */
 
@@ -114,5 +114,5 @@ app.get('/health', (req, res) => {
 
 const PORT = process.env.PORT || 1234;
 app.listen(PORT, () => {
-  console.log(`LM Studio Mock Server running on port ${PORT}`);
+  console.log(`OpenAI-compatible Mock Server running on port ${PORT}`);
 });

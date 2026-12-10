@@ -12,10 +12,10 @@ A modular, plugin-based creative platform for building and running your own sove
 |------|---------|---------|
 | [Node.js 20+](https://nodejs.org/) | Run void-server | Required |
 | [Docker Desktop](https://www.docker.com/products/docker-desktop/) | Run Neo4j + IPFS | Required |
-| [LM Studio](https://lmstudio.ai/) | GPU-accelerated local AI | Optional* |
+| [Ollama](https://ollama.com/) (native on macOS) | Local AI and embeddings | Optional* |
 | [Tailscale](https://tailscale.com/download) | Access from phone/anywhere | Optional |
 
-*LM Studio is optional but recommended for GPU inference. If using LM Studio, download an embedding model (e.g., `nomic-embed-text`) and a chat model, then start the local server. Ollama can also run in Docker as an alternative.
+*Local AI is optional. On a Mac with an M3 or newer chip and macOS 26.4+, Settings > AI > Setup recommends Splash for chat plus native Ollama for embeddings. Elsewhere it recommends Ollama (`docker compose --profile ollama up -d`). See [docs/AI-PROVIDERS.md](docs/AI-PROVIDERS.md).
 
 ### 2. Run
 
@@ -82,7 +82,7 @@ Create a `.env` file to customize settings:
 ```bash
 # Example .env file
 NEO4J_PASSWORD=mysecurepassword
-LM_STUDIO_URL=http://localhost:1234/v1
+OLLAMA_URL=http://127.0.0.1:11434
 ```
 
 | Variable | Default | Description |
@@ -94,8 +94,7 @@ LM_STUDIO_URL=http://localhost:1234/v1
 | `IPFS_API_URL` | `http://localhost:5001` | IPFS API endpoint |
 | `IPFS_GATEWAY_URL` | `http://localhost:8080` | IPFS gateway URL |
 | `OLLAMA_URL` | `http://localhost:11434/v1` | Ollama API endpoint |
-| `LM_STUDIO_URL` | `http://localhost:1234/v1` | LM Studio API endpoint |
-| `EMBEDDING_PROVIDER` | `auto` | Embedding provider (`ollama`, `lmstudio`, `auto`) |
+| `EMBEDDING_PROVIDER` | `auto` | Embedding provider (`ollama` or `auto`; Ollama is the only backend) |
 
 ### Persistent Data
 
@@ -244,8 +243,8 @@ Void Server uses a hybrid architecture: the application runs natively with PM2 w
 │          │             │        │       (Playwright/CDP)  │
 │          │             │        │                         │
 │          │             │        │      ┌────────────────┐ │
-│          │             │        │      │ LM Studio :1234│ │
-│          │             └────────┼─────▶│ (GPU Models)   │ │
+│          │             │        │      │ Splash :8001   │ │
+│          │             └────────┼─────▶│ (macOS, opt-in)│ │
 │          │                      │      └────────────────┘ │
 │          │                      │                         │
 └──────────┼──────────────────────┼─────────────────────────┘
@@ -277,12 +276,12 @@ Void Server uses a hybrid architecture: the application runs natively with PM2 w
 | IPFS API | 5001 | IPFS node API |
 | IPFS Gateway | 8080 | Content gateway |
 | Ollama | 11434 | Local AI inference (optional) |
-| LM Studio | 1234 | GPU AI inference (optional) |
+| Splash | 8001 | Managed local chat runtime on macOS (optional, 127.0.0.1 only) |
 | Browser CDP | 6080+ | Chrome DevTools Protocol ports |
 
 ### Data Flow
 
-1. **Chat** → User message → Prompt template + Memory context → LM Studio/Ollama → Response
+1. **Chat** → User message → Prompt template + Memory context → Chat preset (Splash, Ollama, API or CLI harness) → Response
 2. **Memory** → Extract entities → Generate embeddings → Store in Neo4j graph
 3. **IPFS** → Pin content locally → Announce to DHT → Retrieve via gateway
 4. **Browser** → Plugin requests authenticated session → Connect to Chrome via CDP → Playwright automation

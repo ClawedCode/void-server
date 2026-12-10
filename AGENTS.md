@@ -5,7 +5,8 @@ Project context for void-server, a modular plugin-based creative platform.
 ## Quick Start
 
 ```bash
-# Infrastructure (Neo4j, IPFS, Ollama in Docker)
+# Infrastructure (Neo4j, IPFS in Docker)
+# Ollama: native on macOS (brew services start ollama); elsewhere: docker compose --profile ollama up -d
 docker compose up -d
 
 # Application (native Node.js with PM2)
@@ -18,7 +19,8 @@ pm2 logs                          # View logs
 ### Why Native + Docker?
 
 - **void-server runs native**: Enables direct browser launching for authentication (Docker can't open desktop windows)
-- **Neo4j/IPFS/Ollama run in Docker**: Simplifies database, storage, and AI setup
+- **Neo4j/IPFS run in Docker**: Simplifies database and storage setup
+- **Ollama is native on macOS** (Metal GPU); on other platforms it is opt-in via `docker compose --profile ollama up -d`
 
 ### Commands
 
@@ -49,6 +51,7 @@ void-server/
 - [docs/SECURITY-HARDENING-PLAN.md](docs/SECURITY-HARDENING-PLAN.md) - Phase 2.5 implementation plan
 - [docs/STYLE-GUIDE.md](docs/STYLE-GUIDE.md) - Code conventions, logging format, icons
 - [docs/TESTING.md](docs/TESTING.md) - E2E workflows and coverage reporting
+- [docs/AI-PROVIDERS.md](docs/AI-PROVIDERS.md) - AI harnesses, backends, presets, Splash/Ollama setup, access control
 - [docs/PLUGINS.md](docs/PLUGINS.md) - Plugin development guide
 - [docs/THEME.md](docs/THEME.md) - Theme system, CSS variables, Tailwind classes
 - [docs/DATA.md](docs/DATA.md) - Data directory structure

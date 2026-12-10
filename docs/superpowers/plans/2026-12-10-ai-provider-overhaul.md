@@ -720,5 +720,5 @@ client/src/components/ai/*                      # Settings ▸ AI (Tasks 13–15
 - [ ] **Step 1: Write the docs.**
 - [ ] **Step 2: Check for leftover references.**
   - Run: `grep -rn "LM Studio\|lmstudio" docs README.md AGENTS.md client/src server` → only the migration code, the changelog and `AI-PROVIDERS.md`'s migration note.
-  - Run: `grep -rni "portos" .` excluding `node_modules` → no output.
+  - Run: a case-insensitive grep for the external reference project's name, excluding `node_modules` → no output.
 - [ ] **Step 3: Commit** `docs: AI providers guide; Splash/Ollama setup; changelog`

@@ -58,7 +58,6 @@ These are in good shape:
 |------|----------|
 | `broadcast.js` | 100% |
 | `http-client.js` | 96.36% |
-| `lmstudio-cli.js` | 93.97% |
 | `backup.js` (routes) | 93.33% |
 | `token-gate-service.js` | 90.65% |
 | `ai-provider.js` | 82.03% |
