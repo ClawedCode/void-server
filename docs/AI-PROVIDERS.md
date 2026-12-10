@@ -63,6 +63,8 @@ Harnesses generate text. They are never run as coding agents.
 
 - Claude Code runs with tools, slash commands and MCP disabled and no session persistence (`--bare` for API-key and local backends, with `CLAUDE_CODE_MAX_RETRIES=0` against local backends). The prompt goes on stdin.
 - Antigravity runs `agy --mode plan --print=<prompt>`. Plan mode may still write plan artifacts under `~/.gemini` (for example `~/.gemini/antigravity-cli/brain/<id>/implementation_plan.md`), outside void-server's control. They do not touch the isolated working directory. To clear them, delete those folders by hand.
+  - agy has no per-run flag to turn off MCP, so **MCP servers configured for agy stay reachable in plan mode**. Don't configure MCP servers on the account void-server uses for chat.
+  - The whole prompt is one argument (`--print=<prompt>`). On Linux a single argument is limited to 128 KiB, so a very long chat can fail to start with `E2BIG`.
 - Codex runs `exec --sandbox read-only --skip-git-repo-check --ephemeral --ignore-user-config --ignore-rules --color never -` with the prompt on stdin. `--ignore-user-config` skips `$CODEX_HOME/config.toml` (so no user MCP servers, profiles or model overrides; sign-in still works) and `--ignore-rules` skips execpolicy `.rules` files.
 - Each harness runs in an empty directory (`data/cache/harness-cwd/`) with an allowlisted environment, so no provider credentials from void-server's own environment leak in.
 - Void-server never reads, copies or forwards a CLI's subscription credentials. You sign in with the CLI itself.
@@ -88,8 +90,15 @@ If the chat preset is not ready, chat returns HTTP 409 with `code` (`PRESET_NOT_
 
 - Mutating `/api/ai/*` routes require a local request or the admin token (`requireLocalOrAdmin`).
 - Software installs and updates, runtime actions, Ollama model pulls and `/api/ai/recommendation/apply` are loopback-only, with no token bypass (`requireLoopback`).
-- A request that arrives through a proxy with a non-loopback `X-Forwarded-For` counts as non-local. The Vite dev proxy forwards it, so LAN clients of the dev server are not treated as local. See `server/middleware/access.js`.
-- In the Docker image, software, runtimes and the terminal are unavailable (`{ available: false, reason: 'Not available in the Docker image' }`), and only `direct` presets can be created.
+- A request is local only if all of these hold (`server/middleware/access.js`):
+  - the peer address is loopback;
+  - every `X-Forwarded-For` hop is loopback (the Vite dev proxy forwards LAN clients, so they are not treated as local);
+  - the `Host` header names `localhost`, `127.0.0.1` or `[::1]` (this defeats DNS rebinding);
+  - an `Origin` header, if present, names one of those hosts (a page on another website runs in your browser and connects from 127.0.0.1; CORS does not stop simple POSTs or WebSockets). `Origin: null` is refused.
+  The same rules apply to the sign-in terminal's socket. curl and other clients that send no `Origin` still count as local.
+- Residual risks: another web app you run on a localhost port is same-host and still passes. A reverse proxy in front of void-server (one that rewrites `Host`) makes requests non-local; use the admin token there.
+- In the Docker image, software, runtime control and the terminal are unavailable (`{ available: false, reason: 'Not available in the Docker image' }`), and only `direct` presets can be created. `GET /runtimes` still reports Ollama status.
+- Docker and preset edits: inside the container every browser request arrives from the Docker bridge, never from loopback. So in Docker, `requireLocalOrAdmin` (preset and assignment edits, preset Test, model listing) also accepts a peer in a private range (10/8, 172.16/12, 192.168/16), provided the `Host` and `Origin` checks pass. Loopback-only actions and plugin management are never relaxed. **Residual risk:** a client on your LAN that forges a `Host: localhost` header (with curl, for example) can edit presets and run Test on a Docker install. Set `ADMIN_TOKEN` and don't publish the port beyond machines you trust.
 
 ## API reference (`/api/ai`)
 
@@ -98,12 +107,12 @@ If the chat preset is not ready, chat returns HTTP 409 with `code` (`PRESET_NOT_
 | `GET /catalog` | Harnesses, backends, packages, compatibility matrix |
 | `GET /presets`, `PUT/POST /presets/:id`, `DELETE /presets/:id` | List (with readiness), save, delete presets |
 | `POST /presets/:id/test` | Test generation on an explicit click |
-| `GET /presets/:id/models` | List a preset's models |
+| `GET /presets/:id/models` | List a preset's models as `[{ model, label? }]` (local or admin token) |
 | `GET /assignments`, `PUT /assignments` | Chat and embeddings assignments |
 | `GET /system` | Machine capabilities and recommended steps |
 | `POST /recommendation/apply` | Apply the recommendation (loopback-only) |
 | `GET /software`, `POST /software/:id/:action` | Inventory; install or update (loopback-only, SSE) |
-| `GET /runtimes` | Splash and Ollama status |
+| `GET /runtimes` | Splash and Ollama status (in Docker: unavailable, plus Ollama status) |
 | `POST /runtimes/splash/:action` | install, start, stop, uninstall (loopback-only) |
 | `POST /runtimes/ollama/pull` | Pull an Ollama model (loopback-only, SSE) |
 
@@ -111,7 +120,12 @@ If the chat preset is not ready, chat returns HTTP 409 with `code` (`PRESET_NOT_
 
 ## Migration from earlier versions
 
-`/api/ai-providers` is replaced by `/api/ai`. Existing `data/ai-providers.json` files are migrated on first load (a v1 backup is kept as `ai-providers.v1.backup.json`). The LM Studio integration, `/api/ollama/lm-studio/*` and `/api/memories/lmstudio/models` are removed; an existing LM Studio setting becomes a disabled "LM Studio (custom endpoint)" OpenAI-compatible preset you can enable if you still run such a server. Subscription providers (`gemini-cli`, `claude`, `codex-cli`) become disabled Antigravity, Claude Code and Codex presets until you sign in.
+`/api/ai-providers` is replaced by `/api/ai`. Existing `data/ai-providers.json` files are migrated on first load (a v1 backup is kept as `ai-providers.v1.backup.json`).
+- The LM Studio integration, `/api/ollama/lm-studio/*` and `/api/memories/lmstudio/models` are removed; an existing LM Studio setting becomes an "LM Studio (custom endpoint)" OpenAI-compatible preset with the same enabled state.
+- `claude` and `codex-cli` become Claude Code and Codex subscription presets and keep their enabled state. `gemini-cli` becomes a disabled Antigravity preset (a different CLI, so sign in first).
+- A non-default Ollama endpoint (a remote Ollama) moves to the Ollama runtime setting, without `/v1`.
+- Any migrated preset that can't be used as saved (for example enabled with no API key) starts disabled.
+- If `data/ai-providers.json` is not valid JSON, void-server leaves it untouched, logs one line at boot and keeps running without AI features. `/api/ai` routes answer 500 with `code: 'CONFIG_CORRUPT'` and "ai-providers.json is not valid JSON; fix or remove it".
 
 ## Related
 

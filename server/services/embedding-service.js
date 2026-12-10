@@ -8,7 +8,7 @@
  * 2. OLLAMA_URL (default http://localhost:11434/v1) and
  *    OLLAMA_EMBEDDING_MODEL (default nomic-embed-text)
  *
- * EMBEDDING_PROVIDER accepts 'auto' (default) or 'ollama'; both mean Ollama.
+ * EMBEDDING_PROVIDER is not read: Ollama is the only embeddings backend.
  */
 
 const aiConfigStore = require('./ai/config-store');

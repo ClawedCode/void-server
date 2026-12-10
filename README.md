@@ -94,7 +94,7 @@ OLLAMA_URL=http://127.0.0.1:11434
 | `IPFS_API_URL` | `http://localhost:5001` | IPFS API endpoint |
 | `IPFS_GATEWAY_URL` | `http://localhost:8080` | IPFS gateway URL |
 | `OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama base URL (no `/v1`; a trailing `/v1` is accepted and stripped) |
-| `EMBEDDING_PROVIDER` | `auto` | Embedding provider (`ollama` or `auto`; Ollama is the only backend) |
+| `EMBEDDING_PROVIDER` | - | No longer read; Ollama is the only embeddings backend |
 
 ### Persistent Data
 

@@ -65,7 +65,11 @@ BeforeAll(async function () {
   if (fs.existsSync(STATE_FILE)) {
     const left = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
     console.log('Replaying assignment left by an interrupted run');
-    await restoreAiConfig(apiContext, left.chat ?? null);
+    // If the replay fails, stop here: the state file holds the user's real assignment and must not be overwritten
+    // with the current (mock) assignment below.
+    if (!(await restoreAiConfig(apiContext, left.chat ?? null))) {
+      throw new Error(`Could not restore the chat assignment saved in ${STATE_FILE}; the file was kept. Fix the server and rerun, or restore the assignment by hand and delete the file`);
+    }
   }
 
   // Point void-server at the mock through a direct x openai-compatible preset
