@@ -30,7 +30,7 @@ const walletRoutes = require('./services/wallet/routes');
 
 // The following services are skipped in bootstrap mode
 let aiProvider, aiProvidersRoutes, promptExecutor, promptsRoutes, chatRoutes;
-let memoriesRoutes, backupRoutes, browsersRoutes, browserService, ffmpegService;
+let memoriesRoutes, neo4jLauncher, backupRoutes, browsersRoutes, browserService, ffmpegService;
 let versionRoutes, versionService, ipfsRoutes, ollamaRoutes, ollamaService;
 let audioRoutes, setIO;
 
@@ -46,6 +46,7 @@ if (!BOOTSTRAP_MODE) {
 
   // Memory system
   memoriesRoutes = require('./routes/memories');
+  neo4jLauncher = require('./services/neo4j-launcher');
 
   // Backup system
   backupRoutes = require('./routes/backup');
@@ -290,6 +291,12 @@ if (!BOOTSTRAP_MODE) {
   app.use('/api/chat', chatRoutes);
 
   // Memories API
+  // POST /api/memories/neo4j/start - One-click start of Neo4j (runs docker/neo4j on the host)
+  app.post('/api/memories/neo4j/start', requireLocalOrAdmin, async (req, res) => {
+    console.log('🧠 POST /api/memories/neo4j/start');
+    const result = await neo4jLauncher.startNeo4j();
+    res.status(result.success ? 200 : 503).json(result);
+  });
   app.use('/api/memories', memoriesRoutes);
 
   // Backup API

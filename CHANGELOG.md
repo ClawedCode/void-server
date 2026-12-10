@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.18.0]
+
+### Features
+
+- **One-click Neo4j start** - The "Neo4j is not running" banner on the Memories page now has **Start Neo4j** and **Retry Connection** buttons. The server starts Neo4j via `docker compose up -d neo4j` (or an existing container, launching Docker Desktop on macOS if needed), falling back to Homebrew `neo4j start`, then reconnects in-process with no void-server restart. If the container crashes, the reason from its logs is shown with a suggested fix (`POST /api/memories/neo4j/start`, local or admin token only)
+
+### Fixes
+
+- **Neo4j crash loop on small Docker VMs** - Default Neo4j memory lowered to 512m heap / 256m page cache (was 1G / 512m, which exceeds a ~1 GiB Docker VM) and moved to the non-deprecated `server.memory.*` settings; override with `NEO4J_HEAP_INITIAL_SIZE`, `NEO4J_HEAP_MAX_SIZE`, `NEO4J_PAGECACHE_SIZE` in `.env`
+- **Stale Neo4j status** - Memory status now re-verifies a cached connection, so Neo4j going down after startup shows as disconnected instead of "Connected"
+- **Wrong container name in Neo4j help text** - Help now says `docker compose up -d neo4j` (the compose container is `void-neo4j`, not `neo4j-void`)
+
 ## [0.17.3] - 2026-02-20
 
 ### Features
