@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
-import { ensureOwnerKey, setOwnerKey, clearOwnerKey } from '../utils/owner';
+import { ensureOwnerKey, verifyOwnerKey } from '../utils/owner';
 
 // Auto-unlocks loopback browsers on mount; shows an unlock modal when an owner-only call returns 401.
 const OwnerGate = () => {
@@ -20,24 +20,19 @@ const OwnerGate = () => {
     const key = value.trim();
     if (!key) return;
     setBusy(true);
-    const res = await fetch('/api/owner/verify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key }),
-    }).catch(() => null);
-    const data = res?.ok ? await res.json().catch(() => null) : null;
+    const { result, status } = await verifyOwnerKey(key);
     setBusy(false);
 
-    if (data?.valid) {
-      setOwnerKey(key);
+    if (result === 'unlocked') {
       setValue('');
       setOpen(false);
       toast.success('Unlocked');
-    } else if (res?.status === 429) {
-      toast.error('Too many attempts. Try again in a minute.');
-    } else if (res) {
-      clearOwnerKey();
+    } else if (result === 'invalid') {
       toast.error('Invalid owner key');
+    } else if (result === 'rate-limited') {
+      toast.error('Too many attempts. Try again in a minute.');
+    } else if (result === 'error') {
+      toast.error(`Could not verify the key (HTTP ${status}). Try again.`);
     } else {
       toast.error('Could not reach the server');
     }

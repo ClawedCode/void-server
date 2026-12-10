@@ -1,6 +1,8 @@
 // Walkthrough scenario validation. Returns { ok, scenario } or { ok: false, errors }.
 const SCENARIO_ID = /^[a-z0-9-]{1,64}$/
 const ACTION = /^[a-z0-9]+\.[A-Za-z0-9]+$/
+// One leading slash, not followed by another slash or a backslash ("//host" and "/\host" leave the origin)
+const SAME_ORIGIN_ROUTE = /^\/(?![/\\])/
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const inRange = (v, min, max) => Number.isInteger(v) && v >= min && v <= max
@@ -43,7 +45,9 @@ const validateScenario = (obj) => {
   let frames
   if (!isObject(obj.target)) errors.push('target is required')
   else {
-    if (typeof obj.target.route !== 'string' || !obj.target.route.startsWith('/')) errors.push('target.route must start with "/"')
+    if (typeof obj.target.route !== 'string' || !SAME_ORIGIN_ROUTE.test(obj.target.route)) {
+      errors.push('target.route must be a same-origin path starting with a single "/"')
+    }
     if (!inRange(obj.target.frames, 1, 4)) errors.push('target.frames must be an integer 1..4')
     else frames = obj.target.frames
   }

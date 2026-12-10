@@ -55,7 +55,8 @@ const readJson = (file) => {
   const parsed = (() => { try { return JSON.parse(raw) } catch { return null } })()
   if (parsed === null && !warnedFiles.has(file)) {
     warnedFiles.add(file)
-    console.log(`⚠️ Skipping unreadable walkthrough file ${file}`)
+    // Only the last two path segments: logs reach unauthenticated sockets
+    console.log(`⚠️ Skipping unreadable walkthrough file ${path.basename(path.dirname(file))}/${path.basename(file)}`)
   }
   return parsed
 }

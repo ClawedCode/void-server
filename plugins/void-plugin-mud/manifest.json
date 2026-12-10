@@ -10,6 +10,7 @@
     "entry": "client/index.jsx"
   },
   "capabilities": ["ai", "render", "broadcast", "walkthrough"],
+  "bodyLimit": "4mb",
   "nav": {
     "section": "MUD",
     "title": "MUD",

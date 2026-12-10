@@ -25,3 +25,24 @@ export const ensureOwnerKey = async () => {
   setOwnerKey(data.key);
   return true;
 };
+
+// Checks a pasted key with the server. Resolves to 'unlocked' (key stored), 'invalid' (an explicit
+// rejection: stored key cleared), 'rate-limited', 'error' (stored key kept) or 'unreachable'.
+export const verifyOwnerKey = async key => {
+  const res = await fetch('/api/owner/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key }),
+  }).catch(() => null);
+  if (!res) return { result: 'unreachable' };
+  const data = res.ok ? await res.json().catch(() => null) : null;
+  if (data?.valid === true) {
+    setOwnerKey(key);
+    return { result: 'unlocked' };
+  }
+  if (data?.valid === false || res.status === 401) {
+    clearOwnerKey();
+    return { result: 'invalid' };
+  }
+  return { result: res.status === 429 ? 'rate-limited' : 'error', status: res.status };
+};

@@ -19,6 +19,10 @@ const { createPluginAi } = require('./services/plugin-ai');
 const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough'];
 const PLUGIN_PREFIX = 'void-plugin-';
 
+// Manifest "bodyLimit" (e.g. "4mb"): JSON body cap for requests under the plugin's apiPath
+const BODY_LIMIT_PATTERN = /^(\d{1,5})(kb|mb)$/;
+const MAX_BODY_LIMIT_BYTES = 16 * 1024 * 1024;
+
 // Plugins that loaded successfully; same array instance for the process lifetime
 const loadedPlugins = [];
 
@@ -27,6 +31,14 @@ const shortName = (pluginName) => pluginName.replace(PLUGIN_PREFIX, '');
 // Declared capabilities limited to the known set (manifest order, no duplicates)
 const normalizeCapabilities = (declared) =>
   Array.isArray(declared) ? [...new Set(declared.filter(c => CAPABILITIES.includes(c)))] : [];
+
+// Normalized manifest bodyLimit ("512kb", "4mb", at most 16 MB), or null when absent or invalid
+const normalizeBodyLimit = (value) => {
+  const match = typeof value === 'string' ? BODY_LIMIT_PATTERN.exec(value.trim().toLowerCase()) : null;
+  if (!match) return null;
+  const bytes = Number(match[1]) * (match[2] === 'mb' ? 1024 * 1024 : 1024);
+  return bytes > 0 && bytes <= MAX_BODY_LIMIT_BYTES ? `${Number(match[1])}${match[2]}` : null;
+};
 
 // Load manifest.json from a plugin directory
 function loadPluginManifest(pluginPath) {
@@ -92,6 +104,12 @@ async function loadPlugin(app, core, pluginPath) {
   const pluginName = manifest?.name || path.basename(pluginPath);
   const config = core.pluginConfig[pluginName] || {};
 
+  // The name becomes the data directory under data/, so it must be a void-plugin-* name
+  if (typeof pluginName !== 'string' || !pluginName.startsWith(PLUGIN_PREFIX)) {
+    console.log(`❌ Skipping plugin whose manifest name does not start with ${PLUGIN_PREFIX}: ${JSON.stringify(pluginName)}`);
+    return null;
+  }
+
   if (config.enabled === false) {
     console.log(`⏸️ Skipping disabled plugin: ${pluginName}`);
     return null;
@@ -116,6 +134,11 @@ async function loadPlugin(app, core, pluginPath) {
     console.log(`⚠️ ${pluginName} declares unknown capabilities (ignored): ${unknown.join(', ')}`);
   }
   const capabilities = normalizeCapabilities(declared);
+
+  const bodyLimit = normalizeBodyLimit(manifest?.bodyLimit);
+  if (manifest?.bodyLimit !== undefined && !bodyLimit) {
+    console.log(`⚠️ ${pluginName} declares an invalid bodyLimit (ignored): ${JSON.stringify(manifest.bodyLimit)}`);
+  }
 
   // Load the plugin module (wrapped to prevent one bad plugin from crashing the server)
   let plugin;
@@ -179,6 +202,7 @@ async function loadPlugin(app, core, pluginPath) {
     clientRoutes: resolvedRoutes,
     clientEntry: manifest?.client?.entry || null,
     configurable: true,
+    ...(bodyLimit && { bodyLimit }),
     ...(walkthroughsDir && { walkthroughsDir })
   };
 }
@@ -193,7 +217,11 @@ async function loadPlugins(app, core) {
   loadedPlugins.length = 0;
 
   for (const pluginPath of findPluginPaths(core.pluginDirs)) {
-    const entry = await loadPlugin(app, core, pluginPath);
+    // Anything unexpected (e.g. a malformed manifest.json) skips this plugin, not the rest
+    const entry = await loadPlugin(app, core, pluginPath).catch(err => {
+      console.log(`❌ Failed to load plugin ${path.basename(pluginPath)}: ${err.message}`);
+      return null;
+    });
     if (entry) loadedPlugins.push(entry);
   }
   return loadedPlugins;
@@ -201,9 +229,32 @@ async function loadPlugins(app, core) {
 
 const getLoadedPlugins = () => loadedPlugins;
 
+// True when a lower-cased request path is the prefix itself or below it (express mounts match case-insensitively)
+const isUnderPrefix = (requestPath, prefix) => requestPath === prefix || requestPath.startsWith(`${prefix}/`);
+
+/**
+ * App-wide JSON body parser. Core routes keep express's 100 kB default; requests under a
+ * loaded plugin's apiPath use that plugin's manifest bodyLimit when it declares one.
+ * Registered before any route, so it is the parser that actually reads the body.
+ */
+function createJsonBodyParser(expressModule, { getPlugins = getLoadedPlugins } = {}) {
+  const parsers = new Map();
+  const parserFor = (limit) => {
+    if (!parsers.has(limit)) parsers.set(limit, limit ? expressModule.json({ limit }) : expressModule.json());
+    return parsers.get(limit);
+  };
+  return (req, res, next) => {
+    const requestPath = req.path.toLowerCase();
+    const plugin = getPlugins().find(p => p.bodyLimit && isUnderPrefix(requestPath, `/api${p.mountPath}`.toLowerCase()));
+    parserFor(plugin?.bodyLimit || null)(req, res, next);
+  };
+}
+
 module.exports = {
   CAPABILITIES,
   normalizeCapabilities,
+  normalizeBodyLimit,
+  createJsonBodyParser,
   loadPluginManifest,
   buildPluginContext,
   loadPlugins,

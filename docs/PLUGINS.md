@@ -49,6 +49,9 @@ void-plugin-example/
 }
 ```
 
+- `name` must start with `void-plugin-` and match `^[A-Za-z0-9_-]{1,80}$`; it names the plugin's data directory (`data/<name>/`). Plugins with any other name, or with a `manifest.json` that does not parse, are skipped with a log line (other plugins still load).
+- `bodyLimit` (optional, for example `"4mb"` or `"512kb"`, at most `16mb`) raises the JSON body size cap for requests under the plugin's `ctx.apiPath`. Without it plugin routes share the core 100 kB cap. Core parses request bodies before any plugin router runs, so a plugin's own `express.json({ limit })` cannot raise the cap on its own.
+
 ## Client Entry (index.jsx)
 
 ```jsx

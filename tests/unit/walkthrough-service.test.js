@@ -134,7 +134,9 @@ test('createSession requires an existing scenario; deleteSession removes it', ()
   assert.throws(() => service.getSession(session.id), e => e.status === 404)
 })
 
-test('bad files never break scenario or session listing', () => {
+test('bad files never break scenario or session listing', (t) => {
+  const lines = []
+  t.mock.method(console, 'log', (...args) => lines.push(args.join(' ')))
   const { service, root } = setup(true)
   fs.writeFileSync(path.join(root, 'plugin-walkthroughs', 'broken.json'), '{ not json')
   service.createScenario(scenario())
@@ -153,4 +155,9 @@ test('bad files never break scenario or session listing', () => {
   fs.writeFileSync(path.join(sessionDir, 'bad name.json'), '{}')
   assert.deepEqual(service.listSessions().map(s => s.id), [session.id])
   assert.throws(() => service.getSession('wt-1-bad'), e => e.status === 404)
+
+  // Corrupt files are logged by their last two path segments only (logs reach unauthenticated sockets)
+  assert.ok(lines.some(l => l.includes('plugin-walkthroughs/broken.json')), lines.join('\n'))
+  assert.ok(lines.some(l => l.includes('scenarios/corrupt.json')), lines.join('\n'))
+  assert.equal(lines.some(l => l.includes(root)), false)
 })

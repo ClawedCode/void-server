@@ -5,7 +5,7 @@ const os = require('os')
 const path = require('path')
 const express = require('express')
 const { setIO, OWNER_ROOM } = require('../../server/utils/broadcast')
-const { buildPluginContext, loadPlugins, getLoadedPlugins, toPublicPlugin } = require('../../server/plugin-loader')
+const { buildPluginContext, loadPlugins, getLoadedPlugins, toPublicPlugin, createJsonBodyParser, normalizeBodyLimit } = require('../../server/plugin-loader')
 
 const tmpDir = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 
@@ -157,10 +157,94 @@ test('loadPlugins skips disabled plugins and unsafe manifest names', async (t) =
   fs.mkdirSync(evil)
   fs.writeFileSync(path.join(evil, 'manifest.json'), JSON.stringify({ name: '../escape' }))
   fs.writeFileSync(path.join(evil, 'index.js'), 'module.exports = () => {}')
+  const prefixedEvil = path.join(pluginsDir, 'void-plugin-evil2')
+  fs.mkdirSync(prefixedEvil)
+  fs.writeFileSync(path.join(prefixedEvil, 'manifest.json'), JSON.stringify({ name: 'void-plugin-x/../../escape2' }))
+  fs.writeFileSync(path.join(prefixedEvil, 'index.js'), 'module.exports = () => {}')
   const core = makeCore({ pluginDirs: [pluginsDir], pluginConfig: { 'void-plugin-off': { enabled: false } } })
 
   const loaded = await loadPlugins(express(), core)
 
   assert.deepEqual(loaded, [])
   assert.equal(fs.existsSync(path.join(core.dataRoot, '..', 'escape')), false)
+  assert.equal(fs.existsSync(path.join(core.dataRoot, '..', 'escape2')), false)
+})
+
+test('loadPlugins skips manifest names without the void-plugin- prefix', async (t) => {
+  const lines = quiet(t)
+  const pluginsDir = tmpDir('plugins-')
+  const core = makeCore({ pluginDirs: [pluginsDir] })
+  const impostor = path.join(pluginsDir, 'void-plugin-impostor')
+  fs.mkdirSync(impostor)
+  fs.writeFileSync(path.join(impostor, 'manifest.json'), JSON.stringify({ name: 'walkthroughs' }))
+  fs.writeFileSync(path.join(impostor, 'index.js'), 'module.exports = () => {}')
+
+  const loaded = await loadPlugins(express(), core)
+
+  assert.deepEqual(loaded, [])
+  assert.equal(fs.existsSync(path.join(core.dataRoot, 'walkthroughs')), false)
+  assert.ok(lines.some(l => l.includes('"walkthroughs"') && l.includes('void-plugin-')))
+})
+
+test('a malformed manifest.json skips that plugin only', async (t) => {
+  const lines = quiet(t)
+  const pluginsDir = tmpDir('plugins-')
+  const broken = path.join(pluginsDir, 'void-plugin-aaa-broken')
+  fs.mkdirSync(broken)
+  fs.writeFileSync(path.join(broken, 'manifest.json'), '{ not json')
+  fs.writeFileSync(path.join(broken, 'index.js'), 'module.exports = () => {}')
+  writePlugin(pluginsDir, 'void-plugin-zzz-after', {}, 'module.exports = () => {}')
+
+  const loaded = await loadPlugins(express(), makeCore({ pluginDirs: [pluginsDir] }))
+
+  assert.deepEqual(loaded.map(p => p.name), ['void-plugin-zzz-after'])
+  assert.ok(lines.some(l => l.includes('void-plugin-aaa-broken')))
+})
+
+test('normalizeBodyLimit accepts kb/mb up to 16 MB', () => {
+  assert.equal(normalizeBodyLimit('4mb'), '4mb')
+  assert.equal(normalizeBodyLimit(' 512KB '), '512kb')
+  assert.equal(normalizeBodyLimit('16mb'), '16mb')
+  for (const bad of ['17mb', '0kb', '4gb', '4 mb', 4096, null, undefined, '1e3kb']) {
+    assert.equal(normalizeBodyLimit(bad), null, String(bad))
+  }
+})
+
+test('JSON parser: a plugin bodyLimit lifts the cap under its apiPath only', async (t) => {
+  const lines = quiet(t)
+  const pluginsDir = tmpDir('plugins-')
+  const echo = `module.exports = (app, ctx) => {
+    const router = ctx.services.express.Router()
+    router.post('/echo', (req, res) => res.json({ length: req.body.data.length }))
+    app.use(ctx.apiPath, router)
+  }`
+  writePlugin(pluginsDir, 'void-plugin-big', { bodyLimit: '1mb' }, echo)
+  writePlugin(pluginsDir, 'void-plugin-small', {}, echo)
+  writePlugin(pluginsDir, 'void-plugin-bogus', { bodyLimit: '99gb' }, echo)
+
+  const app = express()
+  app.use(createJsonBodyParser(express))
+  app.post('/api/core/echo', (req, res) => res.json({ length: req.body.data.length }))
+  const loaded = await loadPlugins(app, makeCore({ pluginDirs: [pluginsDir] }))
+  app.use((err, req, res, next) => res.status(err.status || 500).json({ error: err.message }))
+  const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
+  t.after(() => server.close())
+
+  assert.equal(loaded.find(p => p.name === 'void-plugin-big').bodyLimit, '1mb')
+  assert.equal(loaded.find(p => p.name === 'void-plugin-bogus').bodyLimit, undefined)
+  assert.ok(lines.some(l => l.includes('void-plugin-bogus') && l.includes('bodyLimit')))
+
+  const data = 'x'.repeat(200 * 1024)
+  const post = (route) => fetch(`http://127.0.0.1:${server.address().port}${route}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ data })
+  }).then(async res => ({ status: res.status, body: await res.json() }))
+
+  assert.deepEqual(await post('/api/big/echo'), { status: 200, body: { length: data.length } })
+  assert.deepEqual(await post('/API/Big/echo'), { status: 200, body: { length: data.length } })
+  assert.equal((await post('/api/core/echo')).status, 413)
+  assert.equal((await post('/api/small/echo')).status, 413)
+  assert.equal((await post('/api/bogus/echo')).status, 413)
+  assert.equal((await post('/api/core/echo')).body.error, 'request entity too large')
 })

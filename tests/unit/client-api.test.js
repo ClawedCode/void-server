@@ -86,3 +86,40 @@ test('ensureOwnerKey returns false when endpoint is forbidden', async (t) => {
   const { ensureOwnerKey } = await loadOwner()
   assert.equal(await ensureOwnerKey(), false)
 })
+
+test('verifyOwnerKey stores a valid key and clears only on an explicit rejection', async (t) => {
+  let reply = json(200, { valid: true })
+  const { store, calls } = setup(t, { stored: 'old', fetchImpl: () => reply })
+  const { verifyOwnerKey } = await loadOwner()
+
+  assert.deepEqual(await verifyOwnerKey('new'), { result: 'unlocked' })
+  assert.equal(store.get('void-owner-key'), 'new')
+  assert.deepEqual(JSON.parse(calls[0].opts.body), { key: 'new' })
+
+  for (const [res, expected] of [
+    [json(500, { error: 'boom' }), { result: 'error', status: 500 }],
+    [json(403, { error: 'forbidden' }), { result: 'error', status: 403 }],
+    [json(429, { error: 'slow down' }), { result: 'rate-limited', status: 429 }],
+    [new Response('not json', { status: 200 }), { result: 'error', status: 200 }]
+  ]) {
+    reply = res
+    assert.deepEqual(await verifyOwnerKey('typo'), expected)
+    assert.equal(store.get('void-owner-key'), 'new', JSON.stringify(expected))
+  }
+
+  reply = json(200, { valid: false })
+  assert.deepEqual(await verifyOwnerKey('typo'), { result: 'invalid' })
+  assert.equal(store.has('void-owner-key'), false)
+
+  store.set('void-owner-key', 'new')
+  reply = json(401, { error: 'Owner key required' })
+  assert.deepEqual(await verifyOwnerKey('typo'), { result: 'invalid' })
+  assert.equal(store.has('void-owner-key'), false)
+})
+
+test('verifyOwnerKey reports an unreachable server and keeps the key', async (t) => {
+  const { store } = setup(t, { stored: 'kept', fetchImpl: () => Promise.reject(new Error('offline')) })
+  const { verifyOwnerKey } = await loadOwner()
+  assert.deepEqual(await verifyOwnerKey('x'), { result: 'unreachable' })
+  assert.equal(store.get('void-owner-key'), 'kept')
+})

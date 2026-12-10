@@ -27,6 +27,21 @@ test('validateScenario accepts wait-only and full steps', () => {
   assert.equal(validateScenario(s).ok, true)
 })
 
+test('validateScenario only accepts same-origin target routes', () => {
+  for (const route of ['/', '/mud', '/mud/games?x=1', '/a//b']) {
+    const s = minimal()
+    s.target.route = route
+    assert.equal(validateScenario(s).ok, true, route)
+  }
+  for (const route of ['//evil.example', '/\\evil.example', '//', 'https://evil.example', 'mud', '']) {
+    const s = minimal()
+    s.target.route = route
+    const result = validateScenario(s)
+    assert.equal(result.ok, false, route)
+    assert.ok(result.errors.some(e => /target\.route/.test(e)), route)
+  }
+})
+
 test('validateScenario rejects step without action or wait', () => {
   const s = minimal()
   s.phases[0].steps = [{ description: 'nothing' }]

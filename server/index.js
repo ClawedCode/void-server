@@ -34,7 +34,7 @@ const { requireOwner, authenticateOwnerSocket, parseTrustProxy } = require('./mi
 const ownerRoutes = require('./routes/owner');
 const walkthroughRoutes = require('./routes/walkthroughs');
 const { setIO } = require('./utils/broadcast');
-const { loadPlugins, getLoadedPlugins, toPublicPlugin } = require('./plugin-loader');
+const { loadPlugins, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
 
 // The following services are skipped in bootstrap mode
 let aiProvider, aiProvidersRoutes, promptExecutor, promptsRoutes, chatRoutes;
@@ -111,7 +111,7 @@ setIO(io);
 // Owner key lives in data/.owner-key; the key itself is never logged (logs are streamed to sockets)
 const DATA_DIR = path.resolve(__dirname, '../data');
 ownerKeyService.loadOrCreateKey(DATA_DIR);
-console.log(`🔑 Owner key ready: open void-server on this machine to unlock automatically, or paste the key from ${path.join(DATA_DIR, '.owner-key')}`);
+console.log('🔑 Owner key ready: open void-server on this machine to unlock automatically, or paste the key from data/.owner-key');
 
 // Sockets that present the owner key join the owner room; others still connect as guests
 io.use(authenticateOwnerSocket);
@@ -261,7 +261,8 @@ const setupLogStreaming = () => {
 };
 
 app.use(cors({ origin: ALLOWED_ORIGINS }));
-app.use(express.json());
+// 100 kB JSON bodies for core routes; plugins may raise their own cap with manifest "bodyLimit"
+app.use(createJsonBodyParser(express));
 
 // Security headers
 app.use((req, res, next) => {
