@@ -1,0 +1,76 @@
+const { test, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { runJob, runStreaming, installerEnv, redactHome, resetJobs } = require('./jobs');
+
+const fakeRes = () => {
+  const res = new EventEmitter();
+  res.headers = {}; res.chunks = []; res.writableEnded = false;
+  res.status = (c) => { res.statusCode = c; return res; };
+  res.json = (b) => { res.body = b; res.writableEnded = true; return res; };
+  res.setHeader = (k, v) => { res.headers[k] = v; };
+  res.write = (c) => { res.chunks.push(c); };
+  res.end = () => { res.writableEnded = true; };
+  return res;
+};
+
+beforeEach(() => resetJobs());
+
+test('disconnect aborts the job and releases the lock; busy returns 409', async () => {
+  const req1 = new EventEmitter();
+  const res1 = fakeRes();
+  let sig;
+  const first = runJob(res1, req1, 'one', (emit, signal) => new Promise((_, reject) => {
+    sig = signal;
+    signal.addEventListener('abort', () => reject(new Error('aborted')));
+  }));
+
+  const res2 = fakeRes();
+  assert.equal(await runJob(res2, new EventEmitter(), 'two', async () => {}), false);
+  assert.equal(res2.statusCode, 409);
+  assert.deepEqual({ code: res2.body.code, running: res2.body.running }, { code: 'JOB_BUSY', running: 'one' });
+
+  req1.emit('close');
+  assert.equal(sig.aborted, true);
+  await first;
+
+  const res3 = fakeRes();
+  assert.equal(await runJob(res3, new EventEmitter(), 'three', async (emit) => emit('hi')), true);
+  assert.equal(res3.headers['Content-Type'], 'text/event-stream');
+  assert.equal(res3.headers['Cache-Control'], 'no-cache');
+  assert.equal(res3.headers.Connection, 'keep-alive');
+  assert.equal(res3.chunks[0], 'data: {"type":"line","line":"hi"}\n\n');
+  assert.equal(res3.chunks.at(-1), 'data: {"type":"done"}\n\n');
+});
+
+test('a failing job emits an error frame and releases the lock', async () => {
+  const res = fakeRes();
+  await runJob(res, new EventEmitter(), 'bad', async () => { throw new Error('boom'); });
+  assert.equal(res.chunks.at(-1), 'data: {"type":"error","error":"boom"}\n\n');
+  assert.equal(await runJob(fakeRes(), new EventEmitter(), 'next', async () => {}), true);
+});
+
+test('installerEnv keeps only PATH, HOME, USER, LANG and proxy vars', () => {
+  const env = installerEnv({ PATH: '/bin', HOME: '/h', USER: 'u', LANG: 'C', HTTPS_PROXY: 'p', SECRET_TOKEN: 'x', OPENAI_API_KEY: 'k' });
+  assert.deepEqual(Object.keys(env).sort(), ['HOME', 'HTTPS_PROXY', 'LANG', 'PATH', 'USER']);
+});
+
+test('redactHome replaces the home directory with ~', () => {
+  assert.equal(redactHome('/Users/me/.local/bin/x and /Users/me', '/Users/me'), '~/.local/bin/x and ~');
+});
+
+test('runStreaming streams lines and resolves the exit code', async () => {
+  const lines = [];
+  const r = await runStreaming(process.execPath, ['-e', 'console.log("a");console.error("b");process.exit(3)'], { emit: (l) => lines.push(l) });
+  assert.equal(r.code, 3);
+  assert.deepEqual(lines.sort(), ['a', 'b']);
+});
+
+test('runStreaming kills the process group on abort and never rejects', async () => {
+  const ac = new AbortController();
+  const p = runStreaming(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { signal: ac.signal });
+  setTimeout(() => ac.abort(), 100);
+  const r = await p;
+  assert.notEqual(r.code, 0);
+  assert.equal((await runStreaming('/nonexistent/binary', [])).code, -1);
+});

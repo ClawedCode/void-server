@@ -17,6 +17,9 @@ const { getStatusSources, setStatusSources } = require('./ai/system-sources');
 // Kept as an alias: readiness and /api/ai/system share one status-source registry.
 const setReadinessSources = setStatusSources;
 
+// Readiness reads installed state from the software inventory (cached --version probes; no `latest` lookup).
+setStatusSources({ packageStatus: (id) => require('./ai/software').packageStatus(id) });
+
 function buildProvider(id, preset, runtimes) {
   if (preset.harness !== 'direct') {
     return new HarnessProvider({ ...preset, id }, { runtimes });

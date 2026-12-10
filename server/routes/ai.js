@@ -17,6 +17,8 @@ const { recommend } = require('../services/ai/recommend');
 const { getStatusSources, setStatusSources } = require('../services/ai/system-sources');
 const { getEmbeddingService } = require('../services/embedding-service');
 const versionService = require('../services/version-service');
+const software = require('../services/ai/software');
+const { runJob } = require('../services/ai/jobs');
 const { requireLocalOrAdmin, requireLoopback } = require('../middleware/access');
 
 const PRESET_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -253,7 +255,32 @@ router.post('/recommendation/apply', requireLoopback, async (req, res) => {
   });
 });
 
-// Tasks 9/10 register real package, runtime and Splash status sources here.
+// ---------------------------------------------------------------------------
+// Software (harness CLIs + Ollama)
+// ---------------------------------------------------------------------------
+
+const DOCKER_UNAVAILABLE = { available: false, reason: 'Not available in the Docker image' };
+
+router.get('/software', async (req, res) => {
+  if (versionService.isDocker()) return res.json(DOCKER_UNAVAILABLE);
+  res.json({ available: true, software: await software.listSoftware() });
+});
+
+// The client names a package id and an action; the command comes from the static catalog.
+router.post('/software/:id/:action', requireLoopback, async (req, res) => {
+  if (versionService.isDocker()) return res.json(DOCKER_UNAVAILABLE);
+  const { id, action } = req.params;
+  const pkg = PACKAGES.find((p) => p.id === id);
+  if (!pkg) return fail(res, 404, { code: 'UNKNOWN_PACKAGE', error: `Unknown package: ${id}` });
+  if (!software.ACTIONS.includes(action)) return fail(res, 400, { code: 'INVALID_ACTION', error: 'Action must be install or update' });
+  if (!software.installCommand(pkg, action)) {
+    return fail(res, 400, { code: 'NOT_AVAILABLE', error: `${pkg.label}: ${action} is not available on this platform` });
+  }
+  console.log(`📦 Software ${action}: ${id}`);
+  await runJob(res, req, `software:${id}:${action}`, (emit, signal) => software.installPackage(id, action, emit, signal));
+});
+
+// Task 10 registers the runtime and Splash status sources here.
 router.setStatusSources = setStatusSources;
 
 module.exports = router;

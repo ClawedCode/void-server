@@ -5,6 +5,7 @@
 ### Added
 
 - **`/api/ai` routes** - Catalog, presets (readiness included), assignments, system capabilities with recommended setup steps, and `recommendation/apply`; mutating routes need local access or the admin token, and recommendation apply is loopback-only
+- **Software inventory and install jobs** - `GET /api/ai/software` reports installed/latest versions of Claude Code, Antigravity, Codex and Ollama; `POST /api/ai/software/:id/:action` (loopback-only, install|update) streams progress over SSE through a single-flight job runner that is cancelled on disconnect
 - **`server/middleware/access.js`** - `requireLocalOrAdmin`, `requireLoopback`, `isLoopbackSocket`
 
 ### Changed
