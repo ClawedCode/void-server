@@ -75,7 +75,9 @@ const preparedFile = (version) => path.join(runtimeDir(version), 'prepared-model
 
 const preparedModels = (version = installedVersion()) => {
   if (!version || !fs.existsSync(preparedFile(version))) return [];
-  const list = JSON.parse(fs.readFileSync(preparedFile(version), 'utf8'));
+  let list = [];
+  // A corrupt file reads as "nothing prepared" rather than breaking status.
+  try { list = JSON.parse(fs.readFileSync(preparedFile(version), 'utf8')); } catch { list = []; }
   return Array.isArray(list) ? list.filter((id) => Object.hasOwn(SPLASH_MODELS, id)) : [];
 };
 
@@ -133,17 +135,17 @@ function splashLaunchArgs(version, modelId, context, port) {
   ];
 }
 
-const launchPrefix = (args) => {
-  const list = Array.isArray(args) ? args : [];
-  const i = list.indexOf('--model');
-  return i === -1 ? list : list.slice(0, i);
+// Ours: an `env -i` launch whose runtime path points into our cache (any version, so a version
+// bump never orphans the old process).
+const isOurLaunch = (pm2Args) => {
+  if (!Array.isArray(pm2Args) || pm2Args[0] !== '-i') return false;
+  const prefix = path.join(cacheDir(), 'runtime-');
+  return pm2Args.some((a) => typeof a === 'string' && a.startsWith(prefix));
 };
 
-const argsMatchPrefix = (pm2Args, version) => {
-  if (!version || !Array.isArray(pm2Args)) return false;
-  const expected = launchPrefix(splashLaunchArgs(version, 'inkling2-mini', 0, 0));
-  const actual = launchPrefix(pm2Args);
-  return expected.length === actual.length && expected.every((v, i) => v === actual[i]);
+const portOf = (pm2Args) => {
+  const i = Array.isArray(pm2Args) ? pm2Args.indexOf('--port') : -1;
+  return i === -1 ? null : pm2Args[i + 1];
 };
 
 const connectionRefused = (error) => {
@@ -166,10 +168,11 @@ function classifyProbe({ readyRes, modelsRes, error } = {}) {
 }
 
 // Who may start or stop? A port that answers without our PM2 process is someone else's.
-function ownershipVerdict({ probeState, pm2, argsMatch }) {
+// portMatch: the owned process serves the probed port (a process on another port does not own this one).
+function ownershipVerdict({ probeState, pm2, argsMatch, portMatch = true }) {
   const present = pm2 === 'online' || pm2 === 'stopped';
   const answering = probeState !== 'stopped';
-  if ((present && !argsMatch) || (answering && pm2 !== 'online')) {
+  if ((present && !argsMatch) || (answering && (pm2 !== 'online' || !portMatch))) {
     return { state: 'external', canStart: false, canStop: false };
   }
   if (pm2 === 'online') return { state: probeState, canStart: probeState === 'stopped', canStop: true };
@@ -181,7 +184,16 @@ function ownershipVerdict({ probeState, pm2, argsMatch }) {
 // ---------------------------------------------------------------------------
 
 const probeCache = new Map();
-const clearProbeCache = () => probeCache.clear();
+let describeCache = null;
+const clearProbeCache = () => { probeCache.clear(); describeCache = null; };
+
+// pm2Describe never rejects; 'unknown' results are not cached so a retry can recover.
+async function describePm2() {
+  if (describeCache && Date.now() - describeCache.at < PROBE_TTL_MS) return describeCache.value;
+  const value = await deps.pm2.pm2Describe(SPLASH_PM2_NAME).catch(() => ({ status: 'unknown' }));
+  if (value.status !== 'unknown') describeCache = { at: Date.now(), value };
+  return value;
+}
 
 const getJson = async (url) => {
   const res = await deps.fetch(url, { signal: AbortSignal.timeout(1500) });
@@ -215,15 +227,18 @@ async function gather() {
   const supported = await supportsSplash();
   const version = installedVersion();
   const prepared = preparedModels(version);
-  if (!supported || !version) return { settings, supported, version, prepared, pm2: { status: 'absent' }, probe: { state: 'stopped' }, argsMatch: false };
-  const pm2 = await deps.pm2.pm2Describe(SPLASH_PM2_NAME);
+  if (!supported || !version) return { settings, supported, version, prepared, pm2: { status: 'absent' }, probe: { state: 'stopped' }, argsMatch: false, portMatch: false };
+  const pm2 = await describePm2();
   const probe = await probeSplash(settings.port);
-  return { settings, supported, version, prepared, pm2, probe, argsMatch: argsMatchPrefix(pm2.args, version) };
+  const argsMatch = isOurLaunch(pm2.args);
+  return { settings, supported, version, prepared, pm2, probe, argsMatch, portMatch: portOf(pm2.args) === String(settings.port) };
 }
+
+const verdictOf = (g) => ownershipVerdict({ probeState: g.probe.state, pm2: g.pm2.status, argsMatch: g.argsMatch, portMatch: g.portMatch });
 
 async function splashStatus() {
   const g = await gather();
-  const verdict = ownershipVerdict({ probeState: g.probe.state, pm2: g.pm2.status, argsMatch: g.argsMatch });
+  const verdict = verdictOf(g);
   let state = verdict.state;
   if (!g.supported) state = 'unsupported';
   else if (!g.version) state = 'not-installed';
@@ -255,9 +270,15 @@ async function splashProbeForReadiness() {
 // ---------------------------------------------------------------------------
 
 const portInUse = (port) => `Port ${port} is in use by another process`;
-const NOT_OURS = 'A PM2 process named void-splash exists that void-server did not start';
+const NOT_OURS = 'A PM2 process named void-splash exists that void-server did not start; remove it with "pm2 delete void-splash"';
+const PM2_UNKNOWN = 'Could not inspect PM2; try again';
 
-const externalError = (g) => (g.probe.state !== 'stopped' ? portInUse(g.settings.port) : NOT_OURS);
+const externalError = (g) => {
+  if (g.pm2.status === 'unknown') return PM2_UNKNOWN;
+  const hasForeignProc = (g.pm2.status === 'online' || g.pm2.status === 'stopped') && !g.argsMatch;
+  if (hasForeignProc) return NOT_OURS;
+  return portInUse(g.settings.port);
+};
 
 async function startSplash() {
   const g = await gather();
@@ -267,8 +288,8 @@ async function startSplash() {
   if (!g.prepared.includes(settings.model)) {
     return { success: false, error: `Model ${settings.model} is not prepared; run install first` };
   }
-  const verdict = ownershipVerdict({ probeState: g.probe.state, pm2: g.pm2.status, argsMatch: g.argsMatch });
-  if (verdict.state === 'external') return { success: false, error: externalError(g) };
+  if (g.pm2.status === 'unknown') return { success: false, error: PM2_UNKNOWN };
+  if (verdictOf(g).state === 'external') return { success: false, error: externalError(g) };
 
   const caps = await deps.detect();
   const context = settings.context || recommendedSplashContext(caps.totalMemoryGb);
@@ -283,9 +304,9 @@ async function startSplash() {
 
 async function stopSplash() {
   const g = await gather();
+  if (g.pm2.status === 'unknown') return { success: false, error: PM2_UNKNOWN };
   if (g.pm2.status === 'absent' && g.probe.state === 'stopped') return { success: true };
-  const verdict = ownershipVerdict({ probeState: g.probe.state, pm2: g.pm2.status, argsMatch: g.argsMatch });
-  if (!verdict.canStop) {
+  if (!verdictOf(g).canStop) {
     // A stopped PM2 entry of ours has nothing to stop but should be cleaned up.
     if (!(g.pm2.status === 'stopped' && g.argsMatch)) return { success: false, error: externalError(g) };
   }
@@ -295,9 +316,15 @@ async function stopSplash() {
   return { success: true };
 }
 
+// Not gated on the port's owner: only a void-splash PM2 app matters, and only when it is ours.
 async function uninstallSplash() {
-  const stopped = await stopSplash();
-  if (!stopped.success) return stopped;
+  clearProbeCache();
+  const pm2 = await describePm2();
+  if (pm2.status === 'unknown') return { success: false, error: PM2_UNKNOWN };
+  if (pm2.status !== 'absent') {
+    if (!isOurLaunch(pm2.args)) return { success: false, error: NOT_OURS };
+    await deps.pm2.pm2Stop(SPLASH_PM2_NAME);
+  }
   fs.rmSync(cacheDir(), { recursive: true, force: true });
   clearProbeCache();
   console.log('🗑️ Splash uninstalled');
@@ -378,6 +405,16 @@ async function extractAsset(archive, { emit, signal }) {
   const bad = members.find(unsafeMember);
   if (bad) throw new Error(`Refusing archive with unsafe path: ${bad}`);
 
+  // Link members must not point outside the extraction directory either.
+  const verbose = [];
+  const detailed = await deps.runStreaming('tar', ['-tvzf', archive], { emit: (l) => verbose.push(l), signal, env: stepEnv() });
+  if (detailed.code !== 0) throw new Error('Could not read the Splash archive');
+  const badLink = verbose.find((line) => {
+    const target = /^[lh]/.test(line) && (line.match(/ -> (.+)$/) || line.match(/ link to (.+)$/))?.[1];
+    return target && unsafeMember(target);
+  });
+  if (badLink) throw new Error(`Refusing archive with unsafe link: ${badLink.replace(/^.*?\d\d:\d\d\s+/, '')}`);
+
   const staging = path.join(cacheDir(), `staging-${SPLASH_VERSION}`);
   fs.rmSync(staging, { recursive: true, force: true });
   fs.mkdirSync(staging, { recursive: true });
@@ -440,8 +477,10 @@ async function installSplash({ model, emit = () => {}, signal } = {}) {
 
   const { repo, revision } = SPLASH_MODELS[model];
   fs.mkdirSync(homeDir(), { recursive: true });
+  const python = path.join(runtimeDir(), 'python', 'bin', 'python3');
+  if (!fs.existsSync(python)) throw new Error('Splash runtime is incomplete; reinstall');
   emit(`Preparing model ${SPLASH_MODELS[model].label}`);
-  const prep = await deps.runStreaming('python3',
+  const prep = await deps.runStreaming(python,
     ['-E', 'install/models.py', '--model', repo, '--revision', revision, 'prepare', '--json-progress'],
     { emit: makeProgressEmitter(emit), signal, cwd: runtimeDir(), env: stepEnv({ proxies: true }) });
   if (prep.code !== 0) throw new Error('Model preparation failed');

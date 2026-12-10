@@ -20,9 +20,9 @@ const setReadinessSources = setStatusSources;
 // Readiness reads installed state from the software inventory (cached --version probes; no `latest` lookup).
 setStatusSources({ packageStatus: (id) => require('./ai/software').packageStatus(id) });
 
-// Runtime state for readiness and /api/ai/system. Only Splash is managed so far; other ids stay unchecked (null).
+// Runtime state for readiness and /api/ai/system. Only Splash is managed so far; undefined means "not checked".
 setStatusSources({
-  runtimeProbe: (id) => (id === 'splash' ? require('./ai/runtimes/splash').splashProbeForReadiness() : null),
+  runtimeProbe: (id) => (id === 'splash' ? require('./ai/runtimes/splash').splashProbeForReadiness() : undefined),
   splashStatus: () => require('./ai/runtimes/splash').splashStatus(),
 });
 

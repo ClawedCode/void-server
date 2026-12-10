@@ -7,7 +7,7 @@ const { EventEmitter } = require('node:events');
 const versionService = require('../services/version-service');
 const router = require('./ai');
 const splash = require('../services/ai/runtimes/splash');
-const { resetJobs } = require('../services/ai/jobs');
+const { resetJobs, runJob } = require('../services/ai/jobs');
 
 const makeRes = () => {
   const res = new EventEmitter();
@@ -110,4 +110,37 @@ test('stop with nothing running succeeds', async () => {
   const res = await call('POST', '/runtimes/splash/stop', {});
   assert.equal(res.statusCode, 200);
   assert.deepEqual(res.body, { success: true });
+});
+
+test('GET /runtimes stays 200 when pm2 describe rejects', async () => {
+  const dir = path.join(dataDir, 'cache/runtimes/splash/runtime-1.7.8');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'cache/runtimes/splash/active-version'), '1.7.8');
+  splash.setSplashDeps({ pm2: { pm2Describe: async () => { throw new Error('boom'); }, pm2Start: async () => {}, pm2Stop: async () => {} } });
+  const res = await call('GET', '/runtimes');
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.splash.pm2, 'unknown');
+});
+
+test('POST actions answer JSON when the service rejects', async () => {
+  splash.setSplashDeps({ pm2: { pm2Describe: async () => ({ status: 'absent' }), pm2Start: async () => {}, pm2Stop: async () => { throw new Error(`failed at ${os.homedir()}/x`); } } });
+  fs.mkdirSync(path.join(dataDir, 'cache/runtimes/splash'), { recursive: true });
+  splash.setSplashDeps({ pm2: { pm2Describe: async () => ({ status: 'online', args: ['-i', path.join(dataDir, 'cache/runtimes/splash/runtime-1.7.8/py')] }), pm2Start: async () => {}, pm2Stop: async () => { throw new Error(`failed at ${os.homedir()}/x`); } } });
+  const res = await call('POST', '/runtimes/splash/uninstall', {});
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.success, false);
+  assert.equal(res.body.error.includes(os.homedir()), false);
+});
+
+test('start/stop/uninstall are refused with JOB_BUSY while a job runs', async () => {
+  let release;
+  const held = runJob(makeRes(), new EventEmitter(), 'runtime:splash:install', () => new Promise((r) => { release = r; }));
+  for (const action of ['start', 'stop', 'uninstall']) {
+    const res = await call('POST', `/runtimes/splash/${action}`, {});
+    assert.equal(res.statusCode, 409);
+    assert.equal(res.body.code, 'JOB_BUSY');
+  }
+  release();
+  await held;
+  assert.equal((await call('POST', '/runtimes/splash/stop', {})).statusCode, 200);
 });

@@ -40,10 +40,13 @@ const presetReadiness = async (preset, { packageStatus, runtimeProbe, runtimes =
   const backend = backendById(preset.backend);
   if (backend.runtimeId) {
     const name = backend.label.replace(/\s*\(.*\)$/, '');
-    if (!runtimeProbe) {
+    // A missing probe, or one that returns undefined for runtimes it doesn't manage, means "not checked".
+    // null is different: it means a managed runtime that is not usable (not installed / unsupported).
+    const probe = runtimeProbe ? await runtimeProbe(backend.runtimeId) : undefined;
+    if (probe === undefined) {
       checks.push({ id: 'runtime', label: `${name} (not checked)`, state: 'ok' });
     } else {
-      const state = (await runtimeProbe(backend.runtimeId))?.state;
+      const state = probe?.state;
       if (state !== 'ready') {
         const label = `${name} ready`;
         if (state === 'loading') {

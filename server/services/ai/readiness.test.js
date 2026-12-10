@@ -60,3 +60,10 @@ test('unrecognized runtime names the state and opens settings', async () => {
   assert.equal(r.reason, 'Splash is unrecognized');
   assert.deepEqual(r.fix, { kind: 'openSettings' });
 });
+
+test('an Ollama preset is not blocked by a splash-only probe', async () => {
+  const ollama = { harness: 'direct', backend: 'ollama', enabled: true, models: { light: 'm', medium: 'm', deep: 'm' }, apiKey: '' };
+  const r = await presetReadiness(ollama, { runtimeProbe: async (id) => (id === 'splash' ? { state: 'stopped' } : undefined) });
+  assert.equal(r.ready, true);
+  assert.ok(r.checks.some((c) => c.id === 'runtime' && c.state === 'ok'));
+});

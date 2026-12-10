@@ -19,7 +19,7 @@ const { getEmbeddingService } = require('../services/embedding-service');
 const versionService = require('../services/version-service');
 const software = require('../services/ai/software');
 const splash = require('../services/ai/runtimes/splash');
-const { runJob } = require('../services/ai/jobs');
+const { runJob, currentJob, redactHome } = require('../services/ai/jobs');
 const { requireLocalOrAdmin, requireLoopback } = require('../middleware/access');
 
 const PRESET_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -325,6 +325,9 @@ router.post('/runtimes/splash/:action', requireLoopback, async (req, res) => {
   if (!SPLASH_ACTIONS.includes(action)) return fail(res, 400, { code: 'INVALID_ACTION', error: 'Action must be install, start, stop or uninstall' });
   const { error, patch } = validateSplashSettings(req.body);
   if (error) return fail(res, 400, { code: 'INVALID_SETTINGS', error });
+  // start/stop/uninstall share the install job's single-flight lock so uninstall can't delete files under a running install.
+  const running = currentJob();
+  if (action !== 'install' && running) return res.status(409).json({ success: false, code: 'JOB_BUSY', running });
   if (Object.keys(patch).length) splash.saveSplashSettings(patch);
   console.log(`🚀 Splash ${action}`);
 
@@ -333,7 +336,8 @@ router.post('/runtimes/splash/:action', requireLoopback, async (req, res) => {
     return runJob(res, req, 'runtime:splash:install', (emit, signal) => splash.installSplash({ model, emit, signal }));
   }
   const run = { start: splash.startSplash, stop: splash.stopSplash, uninstall: splash.uninstallSplash }[action];
-  const result = await run();
+  // Express 4 doesn't catch async rejections: always answer with JSON.
+  const result = await run().catch((err) => ({ success: false, error: redactHome(err?.message || String(err)) }));
   res.status(result.success ? 200 : 409).json(result);
 });
 

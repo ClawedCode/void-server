@@ -85,6 +85,27 @@ test('pm2Describe never connects when the daemon socket is missing', async () =>
   assert.deepEqual(fake.calls, []);
 });
 
+test('socketAccepts is false for a missing or stale socket file and true for a live one', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sock-'));
+  const sock = path.join(dir, 'rpc.sock');
+  assert.equal(await pm2Control.socketAccepts(sock), false);
+  fs.writeFileSync(sock, '');
+  assert.equal(await pm2Control.socketAccepts(sock), false);
+  fs.rmSync(sock);
+  const server = require('node:net').createServer();
+  await new Promise((r) => server.listen(sock, r));
+  assert.equal(await pm2Control.socketAccepts(sock), true);
+  server.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('pm2Describe degrades to unknown when pm2 fails', async () => {
+  const fake = fakePm2();
+  fake.connect = (cb) => cb(new Error('no daemon'));
+  pm2Control.setPm2ForTests(fake, { daemonUp: async () => true });
+  assert.deepEqual(await pm2Control.pm2Describe('void-splash'), { status: 'unknown' });
+});
+
 test('pm2Start connects, replaces, and starts with interpreter none + autorestart', async () => {
   const fake = fakePm2([{ name: 'void-splash', pid: 1, pm2_env: { status: 'online', args: ['a'] } }]);
   pm2Control.setPm2ForTests(fake, { daemonUp: () => true });
@@ -139,7 +160,11 @@ const installedFixture = (prepared = ['inkling2-mini']) => {
   fs.mkdirSync(rt, { recursive: true });
   fs.writeFileSync(path.join(cache, 'active-version'), '1.7.8');
   fs.writeFileSync(path.join(rt, 'prepared-models.json'), JSON.stringify(prepared));
+  fs.mkdirSync(path.join(rt, 'python', 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(rt, 'python', 'bin', 'python3'), '');
 };
+
+const ourArgs = (port = 8001, version = '1.7.8') => splashLaunchArgs(version, 'inkling2-mini', 65536, port);
 
 beforeEach(() => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'splash-test-'));
@@ -284,7 +309,7 @@ test('install on an installed runtime prepares the model with a clean env and 10
   }));
   await splash.installSplash({ model: 'inkling2-mini', emit: (l) => out.push(l) });
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].cmd, 'python3');
+  assert.ok(calls[0].cmd.endsWith(path.join('runtime-1.7.8', 'python', 'bin', 'python3')));
   assert.deepEqual(calls[0].args.slice(0, 2), ['-E', 'install/models.py']);
   assert.ok(calls[0].args.includes('8078d149286eec7193795413b9e0643da6d11fa1'));
   assert.ok(calls[0].opts.cwd.endsWith('runtime-1.7.8'));
@@ -306,7 +331,7 @@ test('install: a failed model prepare does not record the model', async () => {
 
 // ---- full install path (digest matched via injected expected hash; no network) -----------------
 
-const fullInstallDeps = (members, calls) => {
+const fullInstallDeps = (members, calls, verboseMembers) => {
   const data = Buffer.from('fake release bytes');
   return baseDeps({
     expectedSha256: sha(data),
@@ -314,9 +339,12 @@ const fullInstallDeps = (members, calls) => {
     runStreaming: async (cmd, args, opts) => {
       calls.push({ cmd, args });
       if (cmd === 'tar' && args[0] === '-tzf') members.forEach((m) => opts.emit(m));
+      if (cmd === 'tar' && args[0] === '-tvzf') (verboseMembers || []).forEach((m) => opts.emit(m));
       if (cmd === 'tar' && args[0] === '-xzf') {
         fs.mkdirSync(path.join(args[3], 'engine'), { recursive: true });
         fs.writeFileSync(path.join(args[3], 'engine', 'splash'), '');
+        fs.mkdirSync(path.join(args[3], 'python', 'bin'), { recursive: true });
+        fs.writeFileSync(path.join(args[3], 'python', 'bin', 'python3'), '');
       }
       return { code: 0 };
     },
@@ -327,8 +355,8 @@ test('install: verified download is extracted via staging, device-checked, and t
   const calls = [];
   splash.setSplashDeps(fullInstallDeps(['engine/', 'engine/splash'], calls));
   await splash.installSplash({ model: 'inkling2-mini' });
-  assert.deepEqual(calls.map((c) => c.cmd.split('/').pop()), ['tar', 'tar', 'splash', 'python3']);
-  assert.deepEqual(calls[2].args, ['device-check']);
+  assert.deepEqual(calls.map((c) => c.cmd.split('/').pop()), ['tar', 'tar', 'tar', 'splash', 'python3']);
+  assert.deepEqual(calls[3].args, ['device-check']);
   const cache = path.join(dataDir, 'cache', 'runtimes', 'splash');
   assert.ok(fs.existsSync(path.join(cache, 'runtime-1.7.8', 'engine', 'splash')));
   assert.equal(fs.readFileSync(path.join(cache, 'active-version'), 'utf8'), '1.7.8');
@@ -343,4 +371,92 @@ test('install: archives with absolute or .. members are rejected before extracti
     await assert.rejects(splash.installSplash({ model: 'inkling2-mini' }), /unsafe path/);
     assert.deepEqual(calls.map((c) => c.args[0]), ['-tzf']);
   }
+});
+
+test('install: link members pointing outside are rejected before extraction', async () => {
+  for (const target of ['/etc/passwd', '../../etc/passwd']) {
+    const calls = [];
+    splash.setSplashDeps(fullInstallDeps(['engine/splash', 'link'], calls, [
+      '-rwxr-xr-x  0 u g 0 Jan  1 00:00 engine/splash',
+      `lrwxr-xr-x  0 u g 0 Jan  1 00:00 link -> ${target}`,
+    ]));
+    await assert.rejects(splash.installSplash({ model: 'inkling2-mini' }), /unsafe link/);
+    assert.deepEqual(calls.map((c) => c.args[0]), ['-tzf', '-tvzf']);
+  }
+});
+
+test('install: missing bundled python fails with a reinstall hint', async () => {
+  installedFixture([]);
+  fs.rmSync(path.join(dataDir, 'cache/runtimes/splash/runtime-1.7.8/python'), { recursive: true });
+  splash.setSplashDeps(baseDeps({ runStreaming: async () => { throw new Error('must not spawn'); } }));
+  await assert.rejects(splash.installSplash({ model: 'inkling2-mini' }), /incomplete; reinstall/);
+});
+
+test('corrupt prepared-models.json reads as nothing prepared', async () => {
+  installedFixture();
+  fs.writeFileSync(path.join(dataDir, 'cache/runtimes/splash/runtime-1.7.8/prepared-models.json'), '{nope');
+  assert.deepEqual((await splash.splashStatus()).preparedModels, []);
+});
+
+test('a rejecting pm2 degrades to pm2:unknown and start/stop refuse without throwing', async () => {
+  installedFixture();
+  splash.setSplashDeps(baseDeps({ pm2: { pm2Describe: async () => { throw new Error('boom'); }, pm2Start: async () => { pm2Calls.push('start'); }, pm2Stop: async () => {} } }));
+  assert.equal((await splash.splashStatus()).pm2, 'unknown');
+  assert.match((await splash.startSplash()).error, /inspect PM2/);
+  assert.equal((await splash.stopSplash()).success, false);
+  assert.deepEqual(pm2Calls, []);
+});
+
+test('uninstall is not gated on the port owner and removes the cache', async () => {
+  installedFixture();
+  probeResult = () => ({ status: 200, json: async () => ({ status: 'ready' }) });
+  assert.deepEqual(await splash.uninstallSplash(), { success: true });
+  assert.deepEqual(pm2Calls, []);
+  assert.equal(fs.existsSync(path.join(dataDir, 'cache/runtimes/splash')), false);
+});
+
+test('uninstall stops our own process first, and refuses a foreign void-splash with the recovery command', async () => {
+  installedFixture();
+  pm2State = { status: 'online', args: ourArgs() };
+  assert.deepEqual(await splash.uninstallSplash(), { success: true });
+  assert.deepEqual(pm2Calls, [['stop']]);
+
+  installedFixture();
+  pm2Calls.length = 0;
+  pm2State = { status: 'online', args: ['-i', '/elsewhere/python3'] };
+  splash.setSplashDeps({});
+  const res = await splash.uninstallSplash();
+  assert.equal(res.success, false);
+  assert.match(res.error, /pm2 delete void-splash/);
+  assert.equal(fs.existsSync(path.join(dataDir, 'cache/runtimes/splash')), true);
+  assert.match((await splash.stopSplash()).error, /pm2 delete void-splash/);
+});
+
+test('a process from an older runtime version is still ours (stoppable)', async () => {
+  installedFixture();
+  pm2State = { status: 'online', args: ourArgs(8001, '1.7.7') };
+  assert.equal((await splash.splashStatus()).owned, true);
+  assert.deepEqual(await splash.stopSplash(), { success: true });
+});
+
+test('an owned process on a different port does not own the probed port', async () => {
+  installedFixture();
+  pm2State = { status: 'online', args: ourArgs(8002) };
+  probeResult = () => ({ status: 200, json: async () => ({ status: 'ready' }) });
+  assert.equal((await splash.splashStatus()).state, 'external');
+  assert.equal(ownershipVerdict({ probeState: 'ready', pm2: 'online', argsMatch: true, portMatch: false }).state, 'external');
+  assert.equal((await splash.startSplash()).error, 'Port 8001 is in use by another process');
+});
+
+test('pm2 describe results are cached with the probe and cleared by start/stop', async () => {
+  installedFixture();
+  let described = 0;
+  splash.setSplashDeps(baseDeps({ pm2: { pm2Describe: async () => { described += 1; return { status: 'absent' }; }, pm2Start: async () => {}, pm2Stop: async () => {} } }));
+  await splash.splashStatus();
+  await splash.splashStatus();
+  assert.equal(described, 1);
+  await splash.startSplash(); // reuses the cached describe, then invalidates it
+  assert.equal(described, 1);
+  await splash.splashStatus();
+  assert.equal(described, 2);
 });
