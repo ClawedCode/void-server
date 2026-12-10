@@ -20,6 +20,21 @@ Open **Settings > AI > Setup**. It inspects your machine, lists the steps as a c
 - **Apple Silicon Mac (M3 or newer, macOS 26.4+):** Splash for chat, native Ollama for embeddings.
 - **Everything else:** Ollama for chat and embeddings.
 
+## Recommended setup on macOS (Claude Code, Splash, Inkling 2 Mini)
+
+Requirements: macOS 26.4 or later, an M3 or newer chip, and at least 32 GB of memory. With less than 32 GB (or without Splash support) Setup picks an Ollama rung instead: Gemma 4 12B on Apple Silicon with 24 GB or more, otherwise Qwen 2.5 14B (32 GB or a 16 GB GPU) or Qwen 2.5 7B Instruct. The Setup checklist shows which one applies to your machine.
+
+1. Open **Settings > AI > Setup**. It shows the recommendation and the steps below; nothing is downloaded until you click.
+2. **Splash runtime:** click Install (Runtimes tab). Splash 1.7.8 is downloaded, SHA-256 verified and installed under `data/cache/runtimes/splash/`.
+3. **Download Inkling 2 Mini** (about 17 GB, Apache-2.0) on the Runtimes tab, then **Start** Splash (PM2 app `void-splash`, 127.0.0.1:8001).
+4. **Claude Code CLI:** install it from the Software tab (`npm`-based install, loopback-only) or skip this step if `claude` is already installed.
+5. **No Claude sign-in is needed for this setup.** Against a local backend Claude Code runs with `--bare`, a placeholder credential and a base URL pointing at Splash, so it never uses a Claude subscription or API key. (A sign-in step only appears for subscription presets.)
+6. Click **Apply recommended setup**. It creates the presets `claude-splash` (Claude Code on Splash, all tiers set to Inkling 2 Mini) and `ollama-embed` (built-in client on Ollama, `nomic-embed-text`), and assigns them to chat and embeddings. If presets with those ids already exist they are overwritten.
+7. **Ollama for embeddings:** Splash does not do embeddings, so install native Ollama (`brew install ollama && brew services start ollama`, or open the Ollama app) and pull `nomic-embed-text` from the Runtimes tab. Semantic memory search needs it; chat does not.
+8. Optional alternative: a `splash-direct` preset (the built-in client straight to Splash, without the Claude Code CLI) can be created in the Presets tab (Harness: Built-in, Backend: Splash).
+
+Chat now uses `claude-splash`. If any step is missing, chat returns a 409 with a one-click fix (see Failing clearly).
+
 ### Splash (macOS only)
 
 - Requires macOS 26.4 or later and an M3 or newer chip.

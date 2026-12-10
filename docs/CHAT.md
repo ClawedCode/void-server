@@ -28,7 +28,9 @@ This guide will help you set up your own local "egregore" - an AI persona that r
 
 Open **Settings > AI > Setup**. It checks your machine and recommends a chain of steps with a checklist and a one-click apply. Nothing is downloaded or installed until you click.
 
-### Mac (Apple Silicon, M3 or newer, macOS 26.4+): Splash
+### Mac (Apple Silicon, M3 or newer, macOS 26.4+, 32 GB or more): Splash
+
+Follow the numbered walkthrough in [AI-PROVIDERS.md](AI-PROVIDERS.md#recommended-setup-on-macos-claude-code-splash-inkling-2-mini); in short:
 
 1. In **Setup**, install Splash (a pinned, checksum-verified download into `data/cache/runtimes/splash/`).
 2. Choose a model: **Inkling 2 Mini** (Apache-2.0, about 17 GB) or **Qwen4-35B-A3B** (Apache-2.0; its draft model card states no license; about 36 GB).
@@ -267,36 +269,27 @@ Memories are auto-categorized based on content, but you can manually assign cate
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                        Chat Page                            │
-│  ┌─────────────────────────────────────────────────────┐   │
-│  │  User Input  →  Template + Variables + Memories     │   │
-│  └─────────────────────────┬───────────────────────────┘   │
-└────────────────────────────┼────────────────────────────────┘
-                             │
-                             ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    Prompt Executor                          │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐  │
-│  │   Resolve    │  │    Query     │  │     Build        │  │
-│  │   Provider   │→ │   Memories   │→ │     Prompt       │  │
-│  └──────────────┘  └──────────────┘  └──────────────────┘  │
-└────────────────────────────┬────────────────────────────────┘
-                             │
-              ┌──────────────┴──────────────┐
-              ▼                             ▼
-┌─────────────────────────┐    ┌─────────────────────────────┐
-│  Chat preset backend    │    │          Neo4j              │
-│  ┌───────────────────┐  │    │  ┌───────────────────────┐  │
-│  │   Chat Model      │  │    │  │   Memory Nodes        │  │
-│  │   (Qwen, Llama)   │  │    │  │   Relationships       │  │
-│  ├───────────────────┤  │    │  │   User Profiles       │  │
-│  │  (embeddings:     │  │    │  └───────────────────────┘  │
-│  │   Ollama)         │  │    │                             │
-│  └───────────────────┘  │    │  bolt://localhost:7687     │
-│                         │    │                             │
-│  Splash :8001, Ollama   │    └─────────────────────────────┘
-└─────────────────────────┘
++-------------------------------------------------------------+
+|                          Chat Page                          |
+|   User Input -> Template + Variables + Memories             |
++------------------------------+------------------------------+
+                               |
+                               v
++-------------------------------------------------------------+
+|                       Prompt Executor                       |
+|   Resolve Provider -> Query Memories -> Build Prompt        |
++------------------------------+------------------------------+
+                               |
+              +----------------+----------------+
+              v                                 v
++---------------------------+     +-------------------------------+
+|    Chat preset backend    |     |            Neo4j              |
+|   Splash :8001 (Mac),     |     |   Memory nodes                |
+|   Ollama, API or CLI      |     |   Relationships               |
+|                           |     |   User profiles               |
+|   Embeddings: Ollama      |     |   bolt://localhost:7687       |
+|   (nomic-embed-text)      |     |                               |
++---------------------------+     +-------------------------------+
 ```
 
 ---

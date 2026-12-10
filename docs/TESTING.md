@@ -23,7 +23,7 @@ npm run test:coverage:report    # Generate HTML report from V8 data
 
 ## Mock LLM in E2E
 
-Scenarios tagged `@requires-mock-llm` use an OpenAI-compatible mock server through a preset named `e2e-mock` (config key `mockLlm`). The hooks create the preset and temporarily point the chat assignment at it, saving the original in `tests/e2e/.state/` so a crashed run can be restored on the next one.
+Scenarios tagged `@requires-mock-llm` use an OpenAI-compatible mock server through a preset named `e2e-mock` (config key `mockLlm`). The mock listens on port 1235 for native runs; in Docker mode it is the `openai-compatible-mock` compose service (port 1234 inside the network, 11234 on the host). The hooks create the preset and temporarily point the chat assignment at it, saving the original in `tests/e2e/.state/` so a crashed run can be restored on the next one.
 
 ## E2E Tests (Native)
 

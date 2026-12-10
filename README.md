@@ -15,7 +15,7 @@ A modular, plugin-based creative platform for building and running your own sove
 | [Ollama](https://ollama.com/) (native on macOS) | Local AI and embeddings | Optional* |
 | [Tailscale](https://tailscale.com/download) | Access from phone/anywhere | Optional |
 
-*Local AI is optional. On a Mac with an M3 or newer chip and macOS 26.4+, Settings > AI > Setup recommends Splash for chat plus native Ollama for embeddings. Elsewhere it recommends Ollama (`docker compose --profile ollama up -d`). See [docs/AI-PROVIDERS.md](docs/AI-PROVIDERS.md).
+*Local AI is optional. On a Mac with an M3 or newer chip, macOS 26.4+ and 32 GB or more memory, Settings > AI > Setup recommends Splash for chat plus native Ollama for embeddings. Elsewhere it recommends Ollama (`docker compose --profile ollama up -d`). See [docs/AI-PROVIDERS.md](docs/AI-PROVIDERS.md).
 
 ### 2. Run
 
@@ -93,7 +93,7 @@ OLLAMA_URL=http://127.0.0.1:11434
 | `NEO4J_PASSWORD` | `voidserver` | Neo4j database password |
 | `IPFS_API_URL` | `http://localhost:5001` | IPFS API endpoint |
 | `IPFS_GATEWAY_URL` | `http://localhost:8080` | IPFS gateway URL |
-| `OLLAMA_URL` | `http://localhost:11434/v1` | Ollama API endpoint |
+| `OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama base URL (no `/v1`; a trailing `/v1` is accepted and stripped) |
 | `EMBEDDING_PROVIDER` | `auto` | Embedding provider (`ollama` or `auto`; Ollama is the only backend) |
 
 ### Persistent Data
@@ -253,16 +253,19 @@ Void Server uses a hybrid architecture: the application runs natively with PM2 w
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │                    DOCKER INFRASTRUCTURE (docker-compose)                    │
 │                                                                              │
-│  ┌──────────────────┐   ┌──────────────────┐   ┌──────────────────────────┐  │
-│  │  ipfs (:5001)    │   │  neo4j (:7687)   │   │  ollama (:11434)         │  │
-│  │ ┌──────────────┐ │   │ ┌──────────────┐ │   │ ┌──────────────────────┐ │  │
-│  │ │  Kubo Node   │ │   │ │Graph Database│ │   │ │   Local AI Models    │ │  │
-│  │ │  + Gateway   │ │   │ │  (Memories)  │ │   │ │ (Chat + Embeddings)  │ │  │
-│  │ │  (:8080)     │ │   │ ├──────────────┤ │   │ └──────────────────────┘ │  │
-│  │ └──────────────┘ │   │ │Browser :7474 │ │   │    data/models vol       │  │
-│  │  ipfs_data vol   │   │ └──────────────┘ │   └──────────────────────────┘  │
+│  ┌──────────────────┐   ┌──────────────────┐                                 │
+│  │  ipfs (:5001)    │   │  neo4j (:7687)   │                                 │
+│  │ ┌──────────────┐ │   │ ┌──────────────┐ │                                 │
+│  │ │  Kubo Node   │ │   │ │Graph Database│ │                                 │
+│  │ │  + Gateway   │ │   │ │  (Memories)  │ │                                 │
+│  │ │  (:8080)     │ │   │ ├──────────────┤ │                                 │
+│  │ └──────────────┘ │   │ │Browser :7474 │ │                                 │
+│  │  ipfs_data vol   │   │ └──────────────┘ │                                 │
 │  └──────────────────┘   │  neo4j_data vol  │                                 │
 │                         └──────────────────┘                                 │
+│                                                                              │
+│  Optional (profile "ollama", non-macOS): ollama (:11434) in Docker           │
+│  On macOS, run Ollama natively instead (brew services start ollama)          │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
