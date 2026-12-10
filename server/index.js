@@ -30,7 +30,7 @@ const walletRoutes = require('./services/wallet/routes');
 
 // Owner key: guards plugin management, server restart and plugin APIs (all modes)
 const ownerKeyService = require('./services/owner-key-service');
-const { requireOwner, authenticateOwnerSocket } = require('./middleware/require-owner');
+const { requireOwner, authenticateOwnerSocket, parseTrustProxy } = require('./middleware/require-owner');
 const ownerRoutes = require('./routes/owner');
 const { setIO } = require('./utils/broadcast');
 
@@ -81,12 +81,11 @@ if (!BOOTSTRAP_MODE) {
 const PORT = process.env.PORT || 4401;
 
 const app = express();
-// Opt-in: only behind a reverse proxy should req.ip (and loopback checks) honor X-Forwarded-For
-if (process.env.TRUST_PROXY) {
-  const trustProxy = process.env.TRUST_PROXY;
-  // Hop count ("1"), "true", or an Express address list such as "loopback"
-  const setting = trustProxy === 'true' ? true : trustProxy;
-  app.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : setting);
+// Opt-in: only behind a reverse proxy should req.ip (and loopback checks) honor X-Forwarded-For.
+// Same parser as isLoopback; throws at startup on the unsafe TRUST_PROXY=true.
+const trustProxy = parseTrustProxy(process.env.TRUST_PROXY);
+if (trustProxy !== false) {
+  app.set('trust proxy', trustProxy);
 }
 const server = http.createServer(app);
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS

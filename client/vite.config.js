@@ -50,23 +50,29 @@ export default defineConfig({
       host: 'localhost'
     },
     // Proxy API and WebSocket calls to Express server (use 127.0.0.1 for Windows IPv4/IPv6 compat)
+    // xfwd: send X-Forwarded-For so the server sees LAN clients' real address, not this proxy's
+    // loopback (owner-key auto-unlock is loopback-only)
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:4420',
-        changeOrigin: true
+        changeOrigin: true,
+        xfwd: true
       },
       '/socket.io': {
         target: 'http://127.0.0.1:4420',
-        ws: true
+        ws: true,
+        xfwd: true
       },
       // Plugin APIs should hit the server (UI stays on Vite)
       '/wallet/api': {
         target: 'http://127.0.0.1:4420',
-        changeOrigin: true
+        changeOrigin: true,
+        xfwd: true
       },
       '/wallet/socket.io': {
         target: 'http://127.0.0.1:4420',
-        ws: true
+        ws: true,
+        xfwd: true
       }
     }
   },

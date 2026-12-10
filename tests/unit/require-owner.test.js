@@ -4,7 +4,9 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-service')
-const { requireOwner, isOwner, isLoopback, extractToken } = require('../../server/middleware/require-owner')
+const {
+  requireOwner, isOwner, isLoopback, isLoopbackHost, extractToken, parseTrustProxy
+} = require('../../server/middleware/require-owner')
 
 loadOrCreateKey(fs.mkdtempSync(path.join(os.tmpdir(), 'require-owner-')))
 
@@ -85,6 +87,45 @@ test('isLoopback accepts IPv4, IPv6 and mapped loopback', () => withEnv({ TRUST_
     assert.equal(isLoopback({ socket: { remoteAddress: addr }, ip: addr, headers: {} }), false, String(addr))
   }
 }))
+
+test('isLoopback without TRUST_PROXY refuses a same-host proxy forwarding a LAN client', () => withEnv({ TRUST_PROXY: undefined }, () => {
+  const viaProxy = (headers) => isLoopback({ socket: { remoteAddress: '127.0.0.1' }, ip: '127.0.0.1', headers })
+  assert.equal(viaProxy({ 'x-forwarded-for': '192.168.1.20' }), false)
+  assert.equal(viaProxy({ 'x-forwarded-for': '127.0.0.1, 192.168.1.20' }), false)
+  assert.equal(viaProxy({ 'x-forwarded-for': ['127.0.0.1', '192.168.1.20'] }), false)
+  assert.equal(viaProxy({ forwarded: 'for=192.0.2.60;proto=http' }), false)
+  assert.equal(viaProxy({ forwarded: 'for="[2001:db8::1]:4711"' }), false)
+  assert.equal(viaProxy({ forwarded: 'for=unknown' }), false)
+  assert.equal(viaProxy({ 'x-real-ip': '10.0.0.7' }), false)
+  // The owner's own browser through the Vite proxy (xfwd) still counts as loopback
+  assert.equal(viaProxy({ 'x-forwarded-for': '127.0.0.1' }), true)
+  assert.equal(viaProxy({ 'x-forwarded-for': '::1, ::ffff:127.0.0.1' }), true)
+  assert.equal(viaProxy({ forwarded: 'for="[::1]:51000", for=127.0.0.1:4000' }), true)
+  assert.equal(viaProxy({ 'x-real-ip': '127.0.0.1' }), true)
+}))
+
+test('isLoopbackHost accepts only local host names', () => {
+  for (const host of ['localhost', 'localhost:4401', '127.0.0.1:4420', '[::1]:4401', 'LOCALHOST:80']) {
+    assert.equal(isLoopbackHost({ headers: { host } }), true, host)
+  }
+  for (const host of ['evil.example', 'evil.example:4401', 'localhost.evil.example', '127.0.0.1.nip.io', '192.168.1.5:4401', '', undefined]) {
+    assert.equal(isLoopbackHost({ headers: { host } }), false, String(host))
+  }
+})
+
+test('parseTrustProxy: off values, hop counts, address lists; refuses true', () => {
+  for (const off of [undefined, '', ' ', 'false', 'FALSE', '0']) assert.equal(parseTrustProxy(off), false, String(off))
+  assert.equal(parseTrustProxy('1'), 1)
+  assert.equal(parseTrustProxy('loopback'), 'loopback')
+  assert.equal(parseTrustProxy('loopback, 10.0.0.0/8'), 'loopback, 10.0.0.0/8')
+  for (const unsafe of ['true', 'TRUE', ' true ']) assert.throws(() => parseTrustProxy(unsafe), /TRUST_PROXY=true is unsafe/)
+})
+
+test('isLoopback treats TRUST_PROXY=false and 0 as unset', async () => {
+  const spoofed = { socket: { remoteAddress: '10.0.0.5' }, ip: '127.0.0.1', headers: { 'x-forwarded-for': '127.0.0.1' } }
+  await withEnv({ TRUST_PROXY: 'false' }, () => assert.equal(isLoopback(spoofed), false))
+  await withEnv({ TRUST_PROXY: '0' }, () => assert.equal(isLoopback(spoofed), false))
+})
 
 test('isLoopback ignores X-Forwarded-For unless TRUST_PROXY', async () => {
   // Express derives req.ip from X-Forwarded-For only when trust proxy is enabled.
