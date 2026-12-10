@@ -23,15 +23,18 @@ const sendFrame = (res, frame) => {
 
 const currentJob = () => running;
 
-async function runJob(res, req, name, run) {
+// `_req` is kept for call-site symmetry; cancellation follows the response (see below).
+async function runJob(res, _req, name, run) {
   if (running) {
     res.status(409).json({ success: false, code: 'JOB_BUSY', running });
     return false;
   }
   running = name;
   const controller = new AbortController();
-  const onClose = () => controller.abort();
-  req.on('close', onClose);
+  // Watch the response, not the request: on Node >= 16 a request emits 'close' as soon as its body has been
+  // consumed (express.json() already did that), which would abort every job at once.
+  const onClose = () => { if (!res.writableFinished) controller.abort(); };
+  res.on('close', onClose);
 
   res.status(200);
   res.setHeader('Content-Type', 'text/event-stream');
@@ -47,7 +50,7 @@ async function runJob(res, req, name, run) {
     sendFrame(res, { type: 'error', error: redactHome(err?.message || String(err)) });
   } finally {
     running = null;
-    req.off?.('close', onClose);
+    res.off?.('close', onClose);
     res.end();
   }
   return true;

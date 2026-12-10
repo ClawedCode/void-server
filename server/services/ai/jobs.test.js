@@ -30,7 +30,7 @@ test('disconnect aborts the job and releases the lock; busy returns 409', async 
   assert.equal(res2.statusCode, 409);
   assert.deepEqual({ code: res2.body.code, running: res2.body.running }, { code: 'JOB_BUSY', running: 'one' });
 
-  req1.emit('close');
+  res1.emit('close');
   assert.equal(sig.aborted, true);
   await first;
 
@@ -41,6 +41,59 @@ test('disconnect aborts the job and releases the lock; busy returns 409', async 
   assert.equal(res3.headers.Connection, 'keep-alive');
   assert.equal(res3.chunks[0], 'data: {"type":"line","line":"hi"}\n\n');
   assert.equal(res3.chunks.at(-1), 'data: {"type":"done"}\n\n');
+});
+
+// Real HTTP: express.json() consumes the body, after which Node emits 'close' on the request.
+// A job must survive that and only abort when the client really goes away.
+const http = require('node:http');
+const express = require('express');
+
+const startServer = (t, job) => new Promise((resolve) => {
+  const app = express();
+  app.use(express.json());
+  app.post('/job', (req, res) => runJob(res, req, 'http-job', job));
+  const server = http.createServer(app);
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  server.listen(0, '127.0.0.1', () => resolve(server));
+});
+
+test('real HTTP: a JSON POST does not abort the job; it streams done', async (t) => {
+  let aborted = null;
+  const server = await startServer(t, async (emit, signal) => {
+    await new Promise((r) => setTimeout(r, 100));
+    aborted = signal.aborted;
+    emit('worked');
+  });
+  const { port } = server.address();
+  const res = await fetch(`http://127.0.0.1:${port}/job`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'x' }),
+  });
+  const text = await res.text();
+  assert.equal(aborted, false);
+  assert.match(text, /"line":"worked"/);
+  assert.match(text, /\{"type":"done"\}/);
+});
+
+test('real HTTP: a client abort mid-stream aborts the job signal', async (t) => {
+  let signalRef;
+  let resolveAborted;
+  const abortedSeen = new Promise((r) => { resolveAborted = r; });
+  const server = await startServer(t, (emit, signal) => new Promise((resolve) => {
+    signalRef = signal;
+    emit('started');
+    signal.addEventListener('abort', () => { resolveAborted(true); resolve(); });
+  }));
+  const { port } = server.address();
+  const client = new AbortController();
+  const res = await fetch(`http://127.0.0.1:${port}/job`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: client.signal,
+  });
+  const reader = res.body.getReader();
+  await reader.read(); // first frame arrives: the job is running
+  assert.equal(signalRef.aborted, false);
+  client.abort();
+  const timeout = new Promise((r) => setTimeout(() => r(false), 2000));
+  assert.equal(await Promise.race([abortedSeen, timeout]), true);
 });
 
 test('a failing job emits an error frame and releases the lock', async () => {
