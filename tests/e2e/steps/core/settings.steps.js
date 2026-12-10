@@ -7,9 +7,22 @@ When('I select the {string} theme', async function (themeName) {
   await themeButton.click();
 });
 
-Then('I should see a list of AI providers', async function () {
-  // Look for any provider card or the providers section
-  await expect(
-    this.page.locator('.provider-card, [data-testid="provider"], .card').first()
-  ).toBeVisible();
+Then('I should see the AI recommendation card', async function () {
+  await expect(this.page.getByTestId('card-recommendation')).toBeVisible({ timeout: 15000 });
+  await expect(this.page.getByTestId('recommendation-chain')).toContainText('→');
+});
+
+Then('I should see the AI setup step checklist', async function () {
+  await expect(this.page.getByTestId('setup-steps')).toBeVisible();
+  await expect(this.page.getByTestId('setup-step-runtime')).toBeVisible();
+});
+
+When('I open the legacy settings providers URL', async function () {
+  await this.page.goto(`${this.config.appUrl}/settings/providers`);
+  await this.page.waitForLoadState('load');
+});
+
+Then('I should be on the settings AI tab', async function () {
+  await this.page.waitForURL(/\/settings\/ai/, { timeout: 5000 });
+  await expect(this.page.getByTestId('ai-settings')).toBeVisible();
 });
