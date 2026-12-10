@@ -65,6 +65,33 @@ const GRID_SIZES = {
 
 const AFFINITY_KINDS = ['locations', 'items', 'encounters', 'clues']
 
+// Encounter xp reward bounds (HP 8-50, bosses higher; generated xp defaults to 2x HP)
+const MAX_ENCOUNTER_XP = 10000
+
+// Map generator bounds: the ranges the maps and templates generator forms offer
+const MAP_LIMITS = {
+  roomCount: { min: 3, max: 30, fallback: 15 },
+  floors: { min: 1, max: 3, fallback: 1 },
+  loops: { min: 0, max: 6, fallback: 3 },
+  secretChance: { min: 0, max: 30, fallback: 10 },
+  verticalConnectionChance: { min: 5, max: 30, fallback: 15 },
+  difficulty: { min: 1, max: 5, fallback: null }
+}
+
+// Integer within [min, max]; fallback when absent or not a number
+const clampInt = (value, { min, max, fallback }) => {
+  const n = Number(value)
+  if (value === undefined || value === null || value === '' || !Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, Math.round(n)))
+}
+
+const clampXp = (value) => clampInt(value, { min: 0, max: MAX_ENCOUNTER_XP, fallback: 0 })
+
+// Ids that can never be stored as plain-object keys: _meta is the file header, and
+// assigning __proto__ would replace the object's prototype instead of adding an entry
+const RESERVED_KEYS = new Set(['_meta', '__proto__'])
+const has = (obj, id) => !RESERVED_KEYS.has(id) && Object.hasOwn(obj, id)
+
 const notFound = (label, id) => new HttpError(404, `${label} not found: ${id}`)
 
 const entriesOf = (data) => Object.entries(data).filter(([key]) => key !== '_meta').map(([, value]) => value)
@@ -102,6 +129,17 @@ const uniqueId = (baseId, taken) => {
   return id
 }
 
+// Encounters carry a clamped xp reward; other kinds pass through
+const withClampedXp = (kind, entry) =>
+  kind === 'encounters' && Object.hasOwn(entry, 'xp') ? { ...entry, xp: clampXp(entry.xp) } : entry
+
+// A safe id that may also become a new plain-object key
+const assertStorableId = (id, label) => {
+  assertSafeId(id, label)
+  if (RESERVED_KEYS.has(id)) throw new HttpError(400, `Invalid ${label}: ${id} is reserved`)
+  return id
+}
+
 const createContentService = ({ dirs, generate }) => {
   const assetFile = (kind) => {
     if (!KINDS[kind]) throw new HttpError(400, `Unknown content kind: ${kind}`)
@@ -117,9 +155,9 @@ const createContentService = ({ dirs, generate }) => {
 
   const requireTheme = async (id) => {
     assertSafeId(id, 'theme id')
-    const theme = (await loadThemeMap())[id]
-    if (!theme) throw notFound('Theme', id)
-    return theme
+    const map = await loadThemeMap()
+    if (!has(map, id)) throw notFound('Theme', id)
+    return map[id]
   }
 
   const mutateThemes = (fn) => updateJson(dirs.themesFile, { themes: {} }, async (data) => {
@@ -132,9 +170,9 @@ const createContentService = ({ dirs, generate }) => {
     list: async () => Object.entries(await loadThemeMap()).map(([id, theme]) => withTheme(id, theme)),
     get: async (id) => withTheme(id, await requireTheme(id)),
     create: async (body) => {
-      const id = assertSafeId(body?.id, 'theme id')
+      const id = assertStorableId(body?.id, 'theme id')
       return mutateThemes((map) => {
-        if (map[id]) throw new HttpError(409, `Theme ${id} already exists`)
+        if (has(map, id)) throw new HttpError(409, `Theme ${id} already exists`)
         map[id] = { ...body, id }
         return withTheme(id, map[id])
       })
@@ -142,7 +180,7 @@ const createContentService = ({ dirs, generate }) => {
     update: async (id, body) => {
       assertSafeId(id, 'theme id')
       return mutateThemes((map) => {
-        if (!map[id]) throw notFound('Theme', id)
+        if (!has(map, id)) throw notFound('Theme', id)
         map[id] = { ...body, id }
         return withTheme(id, map[id])
       })
@@ -150,7 +188,7 @@ const createContentService = ({ dirs, generate }) => {
     remove: async (id) => {
       assertSafeId(id, 'theme id')
       return mutateThemes((map) => {
-        if (!map[id]) throw notFound('Theme', id)
+        if (!has(map, id)) throw notFound('Theme', id)
         delete map[id]
         return { success: true }
       })
@@ -185,8 +223,8 @@ Omit entries that need no change.`
         summary[kind] = await updateJson(assetFile(kind), { _meta: {} }, (data) => {
           let applied = 0
           for (const change of changes) {
-            if (change && data[change.id] && change.id !== '_meta') {
-              data[change.id] = { ...data[change.id], ...change, id: change.id }
+            if (change && typeof change.id === 'string' && has(data, change.id)) {
+              data[change.id] = withClampedXp(kind, { ...data[change.id], ...change, id: change.id })
               applied++
             }
           }
@@ -205,15 +243,15 @@ Omit entries that need no change.`
   const get = async (kind, id) => {
     assertSafeId(id)
     const data = await readAssets(kind)
-    if (id === '_meta' || !data[id]) throw notFound(KINDS[kind].singular, id)
+    if (!has(data, id)) throw notFound(KINDS[kind].singular, id)
     return data[id]
   }
 
   const create = async (kind, body) => {
     const id = assertSafeId(body?.id || (kind === 'locations' && body?.type) || `${KINDS[kind].singular}_${Date.now()}`)
     return updateJson(assetFile(kind), { _meta: {} }, (data) => {
-      if (id === '_meta' || data[id]) throw new HttpError(409, `${KINDS[kind].singular} ${id} already exists`)
-      data[id] = { ...body, id, theme: body?.theme || 'any' }
+      if (RESERVED_KEYS.has(id) || Object.hasOwn(data, id)) throw new HttpError(409, `${KINDS[kind].singular} ${id} already exists`)
+      data[id] = withClampedXp(kind, { ...body, id, theme: body?.theme || 'any' })
       touch(data)
       return [data, data[id]]
     })
@@ -222,8 +260,8 @@ Omit entries that need no change.`
   const update = async (kind, id, body) => {
     assertSafeId(id)
     return updateJson(assetFile(kind), { _meta: {} }, (data) => {
-      if (id === '_meta' || !data[id]) throw notFound(KINDS[kind].singular, id)
-      data[id] = { ...data[id], ...body, id }
+      if (!has(data, id)) throw notFound(KINDS[kind].singular, id)
+      data[id] = withClampedXp(kind, { ...data[id], ...body, id })
       touch(data)
       return [data, data[id]]
     })
@@ -232,7 +270,7 @@ Omit entries that need no change.`
   const remove = async (kind, id) => {
     assertSafeId(id)
     return updateJson(assetFile(kind), { _meta: {} }, (data) => {
-      if (id === '_meta' || !data[id]) throw notFound(KINDS[kind].singular, id)
+      if (!has(data, id)) throw notFound(KINDS[kind].singular, id)
       delete data[id]
       touch(data)
       return [data, { success: true }]
@@ -274,12 +312,12 @@ Return ONLY a valid JSON array of ${wanted} ${spec.singular} objects, nothing el
         const name = entry?.name
         if (typeof name !== 'string' || !name.trim() || typeof entry.id !== 'string') continue
         const base = entry.id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 70)
-        if (!base || base === '_meta') continue
+        if (!base || RESERVED_KEYS.has(base)) continue
         const id = uniqueId(base, taken)
         taken.add(id)
         data[id] = { ...entry, id, theme: themeId || 'any' }
         if (kind === 'encounters') {
-          data[id].xp = entry.xp || (Number.isFinite(entry.hp) ? Math.floor(entry.hp * 2) : 0)
+          data[id].xp = clampXp(entry.xp || (Number.isFinite(entry.hp) ? Math.floor(entry.hp * 2) : 0))
           data[id].loot = entry.loot || []
         }
         saved.push(data[id])
@@ -310,14 +348,14 @@ Return ONLY a valid JSON array of ${wanted} ${spec.singular} objects, nothing el
     list: async () => (await readTemplates()).templates || {},
     get: async (id) => {
       assertSafeId(id, 'template id')
-      const template = (await templates.list())[id]
-      if (!template) throw notFound('Template', id)
-      return template
+      const map = await templates.list()
+      if (!has(map, id)) throw notFound('Template', id)
+      return map[id]
     },
     create: async (body) => {
-      const id = assertSafeId(body?.id, 'template id')
+      const id = assertStorableId(body?.id, 'template id')
       return mutateTemplates((map) => {
-        if (map[id]) throw new HttpError(409, `Template ${id} already exists`)
+        if (has(map, id)) throw new HttpError(409, `Template ${id} already exists`)
         map[id] = { ...body, id }
         return map[id]
       })
@@ -325,7 +363,7 @@ Return ONLY a valid JSON array of ${wanted} ${spec.singular} objects, nothing el
     update: async (id, body) => {
       assertSafeId(id, 'template id')
       return mutateTemplates((map) => {
-        if (!map[id]) throw notFound('Template', id)
+        if (!has(map, id)) throw notFound('Template', id)
         map[id] = { ...map[id], ...body, id }
         return map[id]
       })
@@ -333,7 +371,7 @@ Return ONLY a valid JSON array of ${wanted} ${spec.singular} objects, nothing el
     remove: async (id) => {
       assertSafeId(id, 'template id')
       return mutateTemplates((map) => {
-        if (!map[id]) throw notFound('Template', id)
+        if (!has(map, id)) throw notFound('Template', id)
         delete map[id]
         return { success: true }
       })
@@ -495,7 +533,7 @@ Return ONLY a valid JSON array of ${wanted} objects shaped {"text": "..."}, noth
 
   const withLocationNames = (mapData, locations) => {
     for (const area of Object.values(mapData.level?.areas || {})) {
-      if (area.location && locations[area.location]) area.locationName = locations[area.location].name
+      if (typeof area.location === 'string' && has(locations, area.location)) area.locationName = locations[area.location].name
     }
     return mapData
   }
@@ -656,13 +694,14 @@ Return ONLY a valid JSON array of ${wanted} objects shaped {"text": "..."}, noth
       const mapSeed = seed === undefined || seed === null || seed === '' ? Date.now() : Number(seed)
       if (!Number.isInteger(mapSeed)) throw new HttpError(400, 'seed must be an integer')
 
-      const gridSize = GRID_SIZES[size || config.gridSize] || GRID_SIZES.medium
-      const areaCount = config.roomCount || 15
-      const floors = config.floors || 1
+      const sizeName = size || config.gridSize
+      const gridSize = Object.hasOwn(GRID_SIZES, sizeName) ? GRID_SIZES[sizeName] : GRID_SIZES.medium
+      const areaCount = clampInt(config.roomCount, MAP_LIMITS.roomCount)
+      const floors = clampInt(config.floors, MAP_LIMITS.floors)
       if (floors > 1 && areaCount < floors * 3) {
         throw new HttpError(400, `Multi-floor maps need at least ${floors * 3} rooms (3 per floor x ${floors} floors). Got ${areaCount} rooms.`)
       }
-      const percent = (value, fallback) => value === undefined ? fallback : value / 100
+      const difficulty = clampInt(config.difficulty, MAP_LIMITS.difficulty)
 
       const params = {
         gridSize,
@@ -670,18 +709,18 @@ Return ONLY a valid JSON array of ${wanted} objects shaped {"text": "..."}, noth
         layoutTemplate,
         areaConfig: { count: areaCount, minSize: 4, maxSize: 8, padding: 1 },
         corridorConfig: {
-          loops: config.loops !== undefined ? config.loops : 3,
-          secretChance: percent(config.secretChance, 0.1),
+          loops: clampInt(config.loops, MAP_LIMITS.loops),
+          secretChance: clampInt(config.secretChance, MAP_LIMITS.secretChance) / 100,
           meanderChance: 0.3
         },
         floorConfig: floors > 1
-          ? { floors, verticalConnectionChance: percent(config.verticalConnectionChance, 0.15) }
+          ? { floors, verticalConnectionChance: clampInt(config.verticalConnectionChance, MAP_LIMITS.verticalConnectionChance) / 100 }
           : null
       }
 
       const level = new MapGenerator(theme, mapSeed, params, { templatesFile: dirs.templatesFile }).generateWithRetries()
       const gameMap = GamePipelineAdapter.toGameMap(level, { ...theme, id: themeId })
-      if (config.difficulty) gameMap.difficulty = { rating: config.difficulty, autoCalculated: false }
+      if (difficulty) gameMap.difficulty = { rating: difficulty, autoCalculated: false }
       return { level, gameMap, theme: themeId, seed: mapSeed }
     }
   }

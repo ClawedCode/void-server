@@ -4,7 +4,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const express = require('express')
-const { createPlayerService } = require('../server/services/player-service')
+const { createPlayerService, MAX_LEVEL, MAX_XP } = require('../server/services/player-service')
 const { createPlayersRouter } = require('../server/routes/players')
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('rest-of-png')])
@@ -111,6 +111,30 @@ test('players: recordResult counts games, awards xp and levels up', async (t) =>
   assert.equal(lost.record.deaths, 1)
   assert.equal(lost.record.gamesPlayed, 2)
   await assert.rejects(service.recordResult('ghost', { victory: true }), { status: 404 })
+})
+
+test('players: huge xp is clamped and levelling stops at the cap promptly', async (t) => {
+  const { service, dirs } = makeService(t)
+  const created = await service.create({ id: 'zed', name: 'Zed', level: 1e30, xp: 1e30 })
+  assert.equal(created.level, MAX_LEVEL)
+  assert.equal(created.xp, MAX_XP)
+  const reset = await service.update('zed', { level: 0, xp: -5 })
+  assert.equal(reset.level, 1)
+  assert.equal(reset.xp, MAX_XP)
+
+  const started = Date.now()
+  const won = await service.recordResult('zed', { victory: true, xp: 1e30 })
+  assert.ok(Date.now() - started < 1000)
+  assert.ok(won.level > 1 && won.level <= MAX_LEVEL)
+  assert.ok(won.xp >= 0 && won.xp <= MAX_XP)
+
+  // A hand-edited file with absurd values is bounded too
+  const file = path.join(dirs.playersDir, 'zed.json')
+  fs.writeFileSync(file, JSON.stringify({ ...won, level: 1, xp: 1e30 }))
+  const capped = await service.recordResult('zed', { victory: true, xp: 1e30 })
+  // MAX_XP pays for levels 1..98 (485100 xp); the remainder stays as xp at the level cap
+  assert.equal(capped.level, MAX_LEVEL)
+  assert.equal(capped.xp, MAX_XP - 485100)
 })
 
 test('players routes: CRUD and avatar upload/serve with nosniff', async (t) => {

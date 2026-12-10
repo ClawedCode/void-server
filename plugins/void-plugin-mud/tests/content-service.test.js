@@ -182,3 +182,76 @@ test('enrichAffinity applies only known ids', async (t) => {
   assert.equal((await service.get('items', 'rusty_sword')).preferredDepth, 'late')
   await assert.rejects(service.get('items', 'ghost_item'), { status: 404 })
 })
+
+test('prototype-named ids are missing, never inherited', async (t) => {
+  const { service } = await setup(t, async () => JSON.stringify({
+    items: [{ id: 'constructor', preferredDepth: 'late' }, { id: '__proto__', polluted: true }, { id: 'toString' }]
+  }))
+  for (const id of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+    await assert.rejects(service.get('items', id), { status: 404 }, id)
+    await assert.rejects(service.update('items', id, { name: 'x' }), { status: 404 }, id)
+    await assert.rejects(service.remove('items', id), { status: 404 }, id)
+    await assert.rejects(service.themes.get(id), { status: 404 }, id)
+    await assert.rejects(service.themes.update(id, { name: 'x' }), { status: 404 }, id)
+    await assert.rejects(service.templates.get(id), { status: 404 }, id)
+    await assert.rejects(service.templates.update(id, { name: 'x' }), { status: 404 }, id)
+  }
+
+  const result = await service.themes.enrichAffinity(null)
+  assert.equal(result.total, 0)
+  assert.equal({}.polluted, undefined)
+
+  // A prototype-named id is an ordinary new entry; __proto__ cannot be stored as a key
+  assert.equal((await service.create('items', { id: 'constructor', name: 'Builder' })).name, 'Builder')
+  assert.equal((await service.get('items', 'constructor')).name, 'Builder')
+  await assert.rejects(service.create('items', { id: '__proto__', name: 'x' }), { status: 409 })
+  await assert.rejects(service.themes.create({ id: '__proto__', name: 'x' }), { status: 400 })
+  await assert.rejects(service.templates.create({ id: '__proto__', name: 'x' }), { status: 400 })
+  await assert.rejects(service.maps.generate({ theme: 'constructor' }), { status: 404 })
+})
+
+test('encounter xp is clamped on create, update, generate and enrichment', async (t) => {
+  let reply = JSON.stringify([{ id: 'xp_hog', name: 'XP Hog', type: 'monster', hp: 20, xp: 1e30 }])
+  const { service } = await setup(t, async () => reply)
+
+  assert.equal((await service.create('encounters', { id: 'greedy', name: 'Greedy', xp: 1e30 })).xp, 10000)
+  assert.equal((await service.update('encounters', 'greedy', { xp: -50 })).xp, 0)
+  assert.equal((await service.update('encounters', 'greedy', { xp: 'lots' })).xp, 0)
+  assert.equal((await service.update('encounters', 'greedy', { xp: 120 })).xp, 120)
+  assert.equal((await service.create('items', { id: 'xp_item', name: 'Item', xp: 1e30 })).xp, 1e30)
+
+  const [generated] = await service.generateEntries('encounters', { count: 1 })
+  assert.equal(generated.xp, 10000)
+
+  reply = JSON.stringify({ encounters: [{ id: 'greedy', xp: 1e30 }] })
+  await service.themes.enrichAffinity(null)
+  assert.equal((await service.get('encounters', 'greedy')).xp, 10000)
+})
+
+test('maps.generate clamps room count, floors, loops and chances to the form ranges', async (t) => {
+  const { service } = await setup(t)
+  t.mock.method(console, 'warn', () => {})
+  const started = Date.now()
+  const result = await service.maps.generate({
+    theme: 'terminal',
+    seed: 11,
+    size: 'xl',
+    config: { roomCount: 1e9, loops: 1e9, secretChance: 1e6, difficulty: 99 }
+  })
+  assert.ok(Object.keys(result.level.areas).length <= 30)
+  assert.equal(result.gameMap.difficulty.rating, 5)
+
+  const layered = await service.maps.generate({
+    theme: 'terminal',
+    seed: 11,
+    size: 'xl',
+    config: { roomCount: 1e9, floors: 1e6, loops: 3, verticalConnectionChance: -5 }
+  })
+  assert.equal(layered.level.floorCount, 3)
+  assert.ok(Object.keys(layered.level.areas).length <= 30)
+  assert.ok(Date.now() - started < 10000)
+
+  const small = await service.maps.generate({ theme: 'terminal', seed: 3, size: 'small', config: { roomCount: -4, floors: 'x', loops: -1 } })
+  assert.ok(Object.keys(small.level.areas).length >= 1)
+  await assert.rejects(service.maps.generate({ theme: 'terminal', seed: 3, config: { roomCount: 4, floors: 2 } }), { status: 400 })
+})

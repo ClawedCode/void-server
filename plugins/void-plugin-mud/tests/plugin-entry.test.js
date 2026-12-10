@@ -4,12 +4,14 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const express = require('express')
-// Core context builder, so the plugin sees exactly the ctx void-server hands it
-const { buildPluginContext } = require('../../../server/plugin-loader')
+// Core context builder and body parser, so the plugin sees exactly what void-server hands it
+const { buildPluginContext, createJsonBodyParser, normalizeBodyLimit } = require('../../../server/plugin-loader')
 const mudPlugin = require('../server')
+const manifest = require('../manifest.json')
 
-// Mounts the plugin on a fresh app; the owner guard is bypassed (covered by core tests)
-const startPlugin = async (t, { capabilities, aiProvider }) => {
+// Mounts the plugin on a fresh app; the owner guard is bypassed (covered by core tests).
+// coreParser: put void-server's app-wide JSON parser (with the manifest bodyLimit) in front.
+const startPlugin = async (t, { capabilities, aiProvider, coreParser = false }) => {
   const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mud-entry-'))
   t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }))
   t.mock.method(console, 'log', () => {})
@@ -21,6 +23,10 @@ const startPlugin = async (t, { capabilities, aiProvider }) => {
   })
   ctx.guards = { requireOwner: (req, res, next) => next() }
   const app = express()
+  if (coreParser) {
+    const loaded = [{ name: 'void-plugin-mud', mountPath: '/mud', bodyLimit: normalizeBodyLimit(manifest.bodyLimit) }]
+    app.use(createJsonBodyParser(express, { getPlugins: () => loaded }))
+  }
   await mudPlugin(app, ctx)
   app.use((err, req, res, next) => res.status(err.status || 500).json({ success: false, error: err.message }))
   const server = app.listen(0)
@@ -105,4 +111,33 @@ test('saved turns are rendered to cards; without the render capability the PNG a
   const png = await fetch(`${post.base}/games/${gameId}/renders/turn-1.png`)
   assert.equal(png.status, 503)
   assert.match((await png.json()).error, /^Renderer unavailable/)
+})
+
+test('startup logs name the data directory relatively (logs reach unauthenticated sockets)', async (t) => {
+  const lines = []
+  const post = await startPlugin(t, { capabilities: [] })
+  t.mock.method(console, 'log', (...args) => lines.push(args.join(' ')))
+  const dataRoot = path.dirname(post.dataDir)
+  fs.rmSync(post.dataDir, { recursive: true, force: true })
+  const ctx = buildPluginContext({ manifest: {}, pluginName: 'void-plugin-mud', mountPath: '/mud', core: { dataRoot, express } })
+  await mudPlugin(express(), ctx)
+
+  assert.ok(lines.some(l => l.includes('Seeded') && l.includes('data/void-plugin-mud')), lines.join('\n'))
+  assert.equal(lines.some(l => l.includes(dataRoot)), false)
+})
+
+test('behind the core JSON parser, a 1.5 MB avatar upload reaches the players route', async (t) => {
+  const post = await startPlugin(t, { capabilities: [], coreParser: true })
+  const created = await post('/players', { name: 'Big Avatar' })
+  assert.equal(created.status, 200, JSON.stringify(created.body))
+
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(1536 * 1024)])
+  const res = await fetch(`${post.base}/players/${created.body.id}/avatar`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ dataBase64: png.toString('base64'), mimeType: 'image/png' })
+  })
+  const body = await res.json()
+  assert.equal(res.status, 200, JSON.stringify(body))
+  assert.match(body.avatar, /\.png$/)
 })

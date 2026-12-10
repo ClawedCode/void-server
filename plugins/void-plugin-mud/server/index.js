@@ -23,11 +23,16 @@ module.exports = async function mudPlugin(app, ctx) {
   const dirs = dataDirs(ctx)
 
   const seeded = await seedIfEmpty(dirs, STARTER_DIR)
-  if (seeded.length) ctx.log.info(`🌱 Seeded ${seeded.length} starter files into ${dirs.root}`)
+  if (seeded.length) ctx.log.info(`🌱 Seeded ${seeded.length} starter files into data/${path.basename(dirs.root)}`)
 
   const router = express.Router()
   router.use(ctx.guards.requireOwner)
+  // Core parses bodies first using the manifest bodyLimit (4mb, for avatar uploads); this
+  // parser only runs when the router is mounted without core (it skips already-parsed bodies)
   router.use(express.json({ limit: '4mb' }))
+
+  // Owner-room events; a no-op when the broadcast capability is not granted
+  const broadcast = ctx.services.broadcast || (() => {})
 
   // Applied to every LLM and render route
   const aiLimit = ctx.lib.rateLimit({ windowMs: 60_000, max: 30 })
@@ -44,7 +49,7 @@ module.exports = async function mudPlugin(app, ctx) {
     express,
     service: content,
     asyncRoute: ctx.lib.asyncRoute,
-    broadcast: ctx.services.broadcast,
+    broadcast,
     aiLimit
   }))
 
@@ -53,11 +58,10 @@ module.exports = async function mudPlugin(app, ctx) {
     express,
     service: players,
     asyncRoute: ctx.lib.asyncRoute,
-    broadcast: ctx.services.broadcast
+    broadcast
   }))
 
   // Games; every saved turn is rendered to a turn card (HTML always, PNG when the renderer runs)
-  const broadcast = ctx.services.broadcast || (() => {})
   const repo = createGameRepository({ dirs, lib: ctx.lib })
   const narrator = createTurnNarrator({ runStage })
   const cards = createHtmlGenerator({ repo, content, players, dirs, render: ctx.services.render, log: ctx.log })

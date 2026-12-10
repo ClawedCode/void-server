@@ -23,7 +23,16 @@ const DEFAULT_STATS = { strength: 10, dexterity: 12, wisdom: 12, charisma: 10, c
 const EDITABLE = ['name', 'handle', 'personaPrompt', 'characterDescription', 'level', 'xp', 'stats', 'equipment']
 
 const asText = (value, fallback = '') => (typeof value === 'string' ? value : fallback)
-const asCount = (value, fallback) => (Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback)
+// Bounds match the players form; they also keep level-up arithmetic small
+const MAX_LEVEL = 99
+const MAX_XP = 1000000
+const XP_PER_LEVEL = 100
+
+// Non-negative integer clamped to [min, max]; fallback when value is not a finite non-negative number
+const asCount = (value, fallback, min = 0, max = Number.MAX_SAFE_INTEGER) =>
+  (Number.isFinite(value) && value >= 0 ? Math.min(max, Math.max(min, Math.floor(value))) : fallback)
+const asLevel = (value, fallback) => asCount(value, fallback, 1, MAX_LEVEL)
+const asXp = (value, fallback) => asCount(value, fallback, 0, MAX_XP)
 
 const createPlayerService = ({ dirs }) => {
   const playerFile = (id) => path.join(dirs.playersDir, `${assertSafeId(id, 'player id')}.json`)
@@ -46,7 +55,8 @@ const createPlayerService = ({ dirs }) => {
         if (typeof value !== 'string' || !value.trim()) throw new HttpError(400, 'name is required')
         next.name = value.trim()
       } else if (key === 'handle') next.handle = value ? asText(value) : null
-      else if (key === 'level' || key === 'xp') next[key] = asCount(value, base[key])
+      else if (key === 'level') next.level = asLevel(value, base.level)
+      else if (key === 'xp') next.xp = asXp(value, base.xp)
       else if (key === 'stats' || key === 'equipment') {
         if (!value || typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, `${key} must be an object`)
         next[key] = value
@@ -151,9 +161,11 @@ const createPlayerService = ({ dirs }) => {
     next.record.lastPlayed = new Date().toISOString()
     if (outcome.victory) {
       next.record.victories += 1
-      next.xp += asCount(outcome.xp, 0)
-      while (next.xp >= next.level * 100) {
-        next.xp -= next.level * 100
+      // Clamped so a huge reward (or a hand-edited file) cannot spin the level-up loop
+      next.level = asLevel(existing.level, 1)
+      next.xp = Math.min(MAX_XP, asXp(existing.xp, 0) + asXp(outcome.xp, 0))
+      while (next.level < MAX_LEVEL && next.xp >= next.level * XP_PER_LEVEL) {
+        next.xp -= next.level * XP_PER_LEVEL
         next.level += 1
         if (next.stats.strength >= 12) next.stats.strength += 1
         if (next.stats.wisdom >= 14) next.stats.wisdom += 1
@@ -170,4 +182,4 @@ const createPlayerService = ({ dirs }) => {
   return { list, get, create, update, remove, setAvatar, avatarInfo, avatarDataUri, recordResult }
 }
 
-module.exports = { createPlayerService, MAX_AVATAR_BYTES }
+module.exports = { createPlayerService, MAX_AVATAR_BYTES, MAX_LEVEL, MAX_XP }

@@ -169,7 +169,8 @@ export default function PlayersPage() {
 
   const select = playerId => navigate(playerId ? `${base}/${encodeURIComponent(playerId)}` : base, { replace: true });
 
-  // Saves fields, then uploads the avatar when one was chosen; resolves to the saved player or null
+  // Saves fields, then uploads the avatar when one was chosen; resolves to the saved player, or
+  // null when anything failed (the form stays open)
   const save = async (data, file) => {
     const editing = form !== 'new';
     const { name, handle, personaPrompt, characterDescription, level, xp, stats } = data;
@@ -181,20 +182,22 @@ export default function PlayersPage() {
       });
     if (!player) return null;
 
-    if (file) {
-      const dataBase64 = await readBase64(file).catch(() => null);
-      const withAvatar = dataBase64 && await apiJson(`${BASE}/${player.id}/avatar`, { method: 'PUT', body: { dataBase64, mimeType: file.type } })
-        .catch(err => {
-          toast.error(`Avatar upload failed: ${err.message}`);
-          return null;
-        });
-      if (withAvatar) player = withAvatar;
-    }
+    const avatarError = file
+      ? await readBase64(file)
+        .then(dataBase64 => apiJson(`${BASE}/${player.id}/avatar`, { method: 'PUT', body: { dataBase64, mimeType: file.type } }))
+        .then(withAvatar => { player = withAvatar; return null; }, err => err)
+      : null;
 
-    toast.success(editing ? 'Player updated' : 'Player created');
-    setForm(null);
     await reload();
     if (!editing) select(player.id);
+    if (avatarError) {
+      toast.error(`${editing ? 'Player updated' : 'Player created'}, but the avatar upload failed: ${avatarError.message}`);
+      // Keep the form open as an edit of the saved player, so retrying does not create a duplicate
+      setForm(player);
+      return null;
+    }
+    toast.success(editing ? 'Player updated' : 'Player created');
+    setForm(null);
     return player;
   };
 
