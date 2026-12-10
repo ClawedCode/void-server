@@ -50,6 +50,7 @@ void-server/
 - [docs/STYLE-GUIDE.md](docs/STYLE-GUIDE.md) - Code conventions, logging format, icons
 - [docs/TESTING.md](docs/TESTING.md) - E2E workflows and coverage reporting
 - [docs/PLUGINS.md](docs/PLUGINS.md) - Plugin development guide
+- [docs/WALKTHROUGHS.md](docs/WALKTHROUGHS.md) - Walkthrough scenarios, sessions and the page bridge
 - [docs/THEME.md](docs/THEME.md) - Theme system, CSS variables, Tailwind classes
 - [docs/DATA.md](docs/DATA.md) - Data directory structure
 - [docs/FEDERATION.md](docs/FEDERATION.md) - Federation network and peer connections
