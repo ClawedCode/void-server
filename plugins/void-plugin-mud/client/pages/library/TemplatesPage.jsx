@@ -4,6 +4,7 @@ import { LayoutTemplate, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '@void/utils/api';
 import MapView from '../../components/mapview/MapView';
+import NumberInput from '../../components/NumberInput';
 import { GRID_SIZES, layoutToLevel } from '../../components/mapview/templateLayout';
 import LibraryLayout from '../../components/library/LibraryLayout';
 import LibraryHeader from '../../components/library/LibraryHeader';
@@ -28,15 +29,16 @@ const Metric = ({ label, value }) => (
   </div>
 );
 
-const NumberField = ({ label, value, onChange, ...rest }) => (
+const NumberField = ({ label, ...rest }) => (
   <label className="block text-xs text-[var(--color-text-secondary)]">
     {label}
-    <input type="number" value={value} onChange={e => onChange(Number(e.target.value))} className="form-input mt-1" {...rest} />
+    <NumberInput className="form-input mt-1" {...rest} />
   </label>
 );
 
-// Anchor counts/radii and fill percentage of a parametric template
-function ParameterEditor({ draft, setDraft }) {
+// Anchor counts/radii and fill percentage of a parametric template.
+// Which anchors are editable comes from the saved template, so editing a count never hides its row.
+function ParameterEditor({ template, draft, setDraft }) {
   if (draft.baseLayout) {
     return <p className="text-xs text-[var(--color-text-secondary)]">Visual template: edit its layout in the Template Builder.</p>;
   }
@@ -52,13 +54,13 @@ function ParameterEditor({ draft, setDraft }) {
         <input type="range" min="0" max="1" step="0.1" value={draft.fillPercentage || 0}
           onChange={e => setDraft({ ...draft, fillPercentage: Number(e.target.value) })} className="w-full" />
       </label>
-      {draft.anchors.map((anchor, index) => !anchor.count ? null : (
+      {draft.anchors.map((anchor, index) => !template.anchors?.[index]?.count ? null : (
         <div key={anchor.id || index} className="border-t border-[var(--color-border)] pt-2">
           <div className="mb-2 font-mono text-[var(--color-text-primary)]">{anchor.id} ({anchor.role})</div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <NumberField label="Count" min="1" max="12" value={anchor.count} onChange={value => setAnchor(index, { count: value })} />
+            <NumberField label="Count" min={1} max={12} integer value={anchor.count} onChange={value => setAnchor(index, { count: value })} />
             {anchor.radius !== undefined && (
-              <NumberField label="Radius (fraction)" min="0.1" max="0.5" step="0.05" value={anchor.radius} onChange={value => setAnchor(index, { radius: value })} />
+              <NumberField label="Radius (fraction)" min={0.1} max={0.5} step="0.05" value={anchor.radius} onChange={value => setAnchor(index, { radius: value })} />
             )}
           </div>
         </div>
@@ -198,7 +200,7 @@ export default function TemplatesPage() {
 
               {draft && (
                 <div className="rounded border border-[var(--color-border)] p-4">
-                  <ParameterEditor draft={draft} setDraft={setDraft} />
+                  <ParameterEditor template={current} draft={draft} setDraft={setDraft} />
                 </div>
               )}
 

@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { LayoutTemplate, Play, Square, Skull, Gem, LogOut, Save, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import MapView from '../../components/mapview/MapView';
+import NumberInput from '../../components/NumberInput';
 import { GRID_SIZES, emptyLevel, layoutToLevel, levelToLayout, closestGridSize } from '../../components/mapview/templateLayout';
 import LibraryLayout from '../../components/library/LibraryLayout';
 import useMudLibrary, { selectTemplates } from '../../hooks/useMudLibrary';
@@ -62,11 +63,10 @@ const Section = ({ title, children }) => (
   </section>
 );
 
-const NumberInput = ({ id, label, value, min, max, onChange }) => (
+const IntegerField = ({ id, label, ...rest }) => (
   <div>
     <label className="form-label" htmlFor={id}>{label}</label>
-    <input id={id} type="number" min={min} max={max} value={value}
-      onChange={e => onChange(Math.max(min, Math.min(max, Number(e.target.value) || min)))} className="form-input" />
+    <NumberInput id={id} integer className="form-input" {...rest} />
   </div>
 );
 
@@ -186,7 +186,7 @@ function Builder({ template, themeIds, onSave, onClose }) {
             Extra areas
           </label>
           {variations.allowExtraAreas && (
-            <NumberInput id="variation-areas" label="Max extra areas" min={0} max={10} value={variations.maxExtraAreas}
+            <IntegerField id="variation-areas" label="Max extra areas" min={0} max={10} value={variations.maxExtraAreas}
               onChange={value => setVariations({ ...variations, maxExtraAreas: value })} />
           )}
           <label className="flex items-center gap-2 text-sm text-[var(--color-text-primary)]">
@@ -194,7 +194,7 @@ function Builder({ template, themeIds, onSave, onClose }) {
             Extra connections
           </label>
           {variations.allowExtraConnections && (
-            <NumberInput id="variation-connections" label="Max extra connections" min={0} max={10} value={variations.maxExtraConnections}
+            <IntegerField id="variation-connections" label="Max extra connections" min={0} max={10} value={variations.maxExtraConnections}
               onChange={value => setVariations({ ...variations, maxExtraConnections: value })} />
           )}
         </Section>
@@ -210,10 +210,10 @@ function Builder({ template, themeIds, onSave, onClose }) {
                 </select>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <NumberInput id="area-width" label="Width" min={3} max={20} value={area.rect.w} onChange={w => updateArea({ rect: { ...area.rect, w } })} />
-                <NumberInput id="area-height" label="Height" min={3} max={20} value={area.rect.h} onChange={h => updateArea({ rect: { ...area.rect, h } })} />
+                <IntegerField id="area-width" label="Width" min={3} max={20} value={area.rect.w} onChange={w => updateArea({ rect: { ...area.rect, w } })} />
+                <IntegerField id="area-height" label="Height" min={3} max={20} value={area.rect.h} onChange={h => updateArea({ rect: { ...area.rect, h } })} />
               </div>
-              <NumberInput id="area-floor" label="Floor" min={-2} max={2} value={area.floor || 0} onChange={floor => updateArea({ floor })} />
+              <IntegerField id="area-floor" label="Floor" min={-2} max={2} value={area.floor || 0} onChange={floor => updateArea({ floor })} />
               <button type="button" onClick={deleteArea} className="btn btn-danger w-full">Delete Area</button>
             </div>
           ) : (

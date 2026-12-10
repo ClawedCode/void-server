@@ -510,8 +510,10 @@ function MapCanvas({
     };
   }, [drag, level, cellSize, onLevelChange]);
 
-  // Wheel zoom needs a non-passive listener to stop the page scrolling
+  // Wheel zoom needs a non-passive listener to stop the page scrolling.
+  // Compact previews have no zoom controls, so the wheel keeps scrolling the page.
   useEffect(() => {
+    if (compact) return undefined;
     const svg = svgRef.current;
     const onWheel = e => {
       e.preventDefault();
@@ -519,7 +521,7 @@ function MapCanvas({
     };
     svg.addEventListener('wheel', onWheel, { passive: false });
     return () => svg.removeEventListener('wheel', onWheel);
-  }, []);
+  }, [compact]);
 
   // Fit the map into the container, leaving room for the legend
   useEffect(() => {
@@ -532,7 +534,7 @@ function MapCanvas({
   }, [autoZoom, width, height]);
 
   const handleMouseDown = e => {
-    if (editMode) return;
+    if (editMode || compact) return;
     setPanStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
   };
 
@@ -688,7 +690,7 @@ function MapCanvas({
   const playerVisible = playerArea && visibleFloors.includes(floorOf(playerArea));
   const gridW = level.gridSize.w * cellSize;
   const gridH = level.gridSize.h * cellSize;
-  const svgCursor = editMode ? (onMapClick ? 'cursor-crosshair' : '') : (panStart ? 'cursor-grabbing' : 'cursor-grab');
+  const svgCursor = compact ? '' : editMode ? (onMapClick ? 'cursor-crosshair' : '') : (panStart ? 'cursor-grabbing' : 'cursor-grab');
 
   return (
     <div ref={containerRef} className={compact ? 'map-view-compact' : 'map-view'}>
