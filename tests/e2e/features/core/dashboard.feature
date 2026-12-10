@@ -22,6 +22,9 @@ Feature: Dashboard
   Scenario: Neo4j connected status
     Then the "Neo4j" service should show "Connected" status
 
+  Scenario: Chat readiness shows either Open Chat or a reason with a setup link
+    Then the dashboard should show chat readiness
+
   Scenario: Local AI shows Splash and Ollama states
     Then the Local AI indicator should show a state for Splash and for Ollama
 

@@ -30,3 +30,13 @@ Then('the Local AI indicator should show a state for Splash and for Ollama', asy
     await expect(this.page.locator(`[data-testid="${id}"]`)).toContainText(states, { timeout: 5000 });
   }
 });
+
+// Structure only: a ready chat preset shows Open Chat; otherwise a reason and a setup link are shown.
+Then('the dashboard should show chat readiness', async function () {
+  const ready = this.page.getByText('Open Chat');
+  const blocked = this.page.locator('[data-testid="ai-not-ready"]');
+  await expect(ready.or(blocked).first()).toBeVisible({ timeout: 5000 });
+  if (await blocked.count()) {
+    await expect(blocked.locator('a[href="/settings/ai?view=setup"]')).toBeVisible();
+  }
+});

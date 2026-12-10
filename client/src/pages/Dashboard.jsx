@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { fixLabel } from '../components/ai/presetFilters';
 import {
   Terminal,
   Database,
@@ -52,6 +53,8 @@ const Dashboard = () => {
   // Local AI: Splash (chat) and Ollama (embeddings), both from the runtimes status.
   const [splashStatus, setSplashStatus] = useState({ status: 'loading', label: 'Checking...' });
   const [ollamaStatus, setOllamaStatus] = useState({ status: 'loading', label: 'Checking...' });
+  // Chat readiness follows the chat assignment, not which local runtimes are up.
+  const [chatAi, setChatAi] = useState({ status: 'loading' });
   const [ipfsStatus, setIpfsStatus] = useState({ status: 'loading', label: 'Checking...' });
 
   useEffect(() => {
@@ -92,6 +95,30 @@ const Dashboard = () => {
       );
     };
 
+    const checkChatAi = async () => {
+      const res = await fetch('/api/ai/presets');
+      const data = await res.json();
+      const presetId = data.assignments?.chat?.preset;
+      if (!presetId) {
+        setChatAi({
+          status: 'blocked',
+          reason: 'No AI preset is assigned to chat.',
+          fix: { kind: 'openSettings' },
+        });
+        return;
+      }
+      const readiness = data.presets?.[presetId]?.readiness;
+      if (readiness?.ready) {
+        setChatAi({ status: 'ready' });
+      } else {
+        setChatAi({
+          status: 'blocked',
+          reason: readiness?.reason || `Preset "${presetId}" is not ready.`,
+          fix: readiness?.fix || { kind: 'openSettings' },
+        });
+      }
+    };
+
     const checkIpfs = async () => {
       const res = await fetch('/api/ipfs/daemon/check');
       const data = await res.json();
@@ -108,12 +135,11 @@ const Dashboard = () => {
 
     checkNeo4j();
     checkLocalAi();
+    checkChatAi();
     checkIpfs();
   }, []);
 
-  const localAiReady = splashStatus.status === 'connected' || ollamaStatus.status === 'connected';
-  const localAiLoading = splashStatus.status === 'loading' || ollamaStatus.status === 'loading';
-  const isReady = neo4jStatus.status === 'connected' && localAiReady;
+  const aiReady = chatAi.status === 'ready';
 
   return (
     <div className="space-y-6">
@@ -186,33 +212,39 @@ const Dashboard = () => {
           <pre className="text-primary/60 font-mono text-xs leading-tight">{ASCII_CAT}</pre>
           <div className="text-center sm:text-left">
             <h2 className="text-lg font-semibold text-text-primary">Ready to explore?</h2>
-            {isReady ? (
-              <div className="mt-3">
-                <p className="text-text-secondary text-sm mb-3">
-                  All services are running. Start a conversation with your egregore.
+            <div className="mt-3 space-y-3">
+              {neo4jStatus.status === 'disconnected' && (
+                <p className="text-text-secondary text-sm" data-testid="neo4j-down-message">
+                  Neo4j is not connected. Check your Docker services or native installation.
                 </p>
-                <Link to="/chat" className="btn btn-primary inline-flex items-center gap-2">
-                  <MessageCircle className="w-4 h-4" />
-                  Open Chat
-                </Link>
-              </div>
-            ) : (
-              <div className="mt-3">
-                <p className="text-text-secondary text-sm mb-3">
-                  {!localAiLoading && !localAiReady
-                    ? 'Set up local AI in Settings to enable chat and memory embeddings.'
-                    : neo4jStatus.status === 'disconnected'
-                      ? 'Neo4j is not connected. Check your Docker services or native installation.'
-                      : 'Checking service status...'}
-                </p>
-                {!localAiLoading && !localAiReady && (
-                  <Link to="/settings/ai" className="btn btn-secondary inline-flex items-center gap-2">
-                    <Settings className="w-4 h-4" />
-                    Set up AI
+              )}
+              {aiReady && (
+                <>
+                  <p className="text-text-secondary text-sm">
+                    Your chat preset is ready. Start a conversation with your egregore.
+                  </p>
+                  <Link to="/chat" className="btn btn-primary inline-flex items-center gap-2">
+                    <MessageCircle className="w-4 h-4" />
+                    Open Chat
                   </Link>
-                )}
-              </div>
-            )}
+                </>
+              )}
+              {chatAi.status === 'blocked' && (
+                <div data-testid="ai-not-ready">
+                  <p className="text-text-secondary text-sm mb-3">{chatAi.reason}</p>
+                  <Link
+                    to="/settings/ai?view=setup"
+                    className="btn btn-secondary inline-flex items-center gap-2"
+                  >
+                    <Settings className="w-4 h-4" />
+                    {fixLabel(chatAi.fix)}
+                  </Link>
+                </div>
+              )}
+              {chatAi.status === 'loading' && (
+                <p className="text-text-secondary text-sm">Checking service status...</p>
+              )}
+            </div>
           </div>
         </div>
       </div>

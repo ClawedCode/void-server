@@ -937,7 +937,11 @@ function ChatPage() {
               <div className="p-3 border-t border-border">
                 {notReady && (
                   <div className="mb-3">
-                    <PresetNotReadyBanner {...notReady} onFixed={() => setNotReady(null)} />
+                    <PresetNotReadyBanner
+                      {...notReady}
+                      onFixed={() => setNotReady(null)}
+                      onRetry={handleSend}
+                    />
                   </div>
                 )}
                 <div className="flex gap-2">

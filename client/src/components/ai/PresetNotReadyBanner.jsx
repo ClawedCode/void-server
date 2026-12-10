@@ -4,14 +4,16 @@ import { AlertTriangle, Copy, Download, KeyRound, Play, RefreshCw, Settings } fr
 import toast from 'react-hot-toast';
 import { getJson, sendJson, errorMessage } from './api';
 import SigninTerminalModal from './SigninTerminalModal';
+import { fixLabel } from './presetFilters';
 
 const SETTINGS = '/settings/ai';
 
 // Explains a PRESET_NOT_READY / NO_PRESET_ASSIGNED failure and offers the one click that fixes it.
 // Props: the failed response body ({ code, error, fix, presetId }); onFixed runs after a fix succeeds.
-const PresetNotReadyBanner = ({ code, error, fix, presetId, onFixed }) => {
+const PresetNotReadyBanner = ({ code, error, fix, presetId, onFixed, onRetry }) => {
   const [busy, setBusy] = useState(false);
   const [terminal, setTerminal] = useState(false);
+  const [fixed, setFixed] = useState(false);
   const [startHint, setStartHint] = useState('');
 
   // Ollama can't be started by void-server: show its hint from the runtimes status instead of a button.
@@ -26,8 +28,10 @@ const PresetNotReadyBanner = ({ code, error, fix, presetId, onFixed }) => {
     const data = await sendJson(`/api/ai/runtimes/${encodeURIComponent(fix.runtime)}/start`, 'POST');
     setBusy(false);
     if (data.success) {
-      toast.success('Started. Send your message again.');
-      onFixed?.();
+      toast.success('Started');
+      setFixed(true);
+    } else if (data.code === 'JOB_BUSY') {
+      toast.error('Another install or start is running \u2014 try again when it finishes');
     } else {
       toast.error(errorMessage(data, 'Could not start the runtime'));
     }
@@ -38,13 +42,18 @@ const PresetNotReadyBanner = ({ code, error, fix, presetId, onFixed }) => {
     toast.success('Copied');
   };
 
+  const retry = () => {
+    onFixed?.();
+    onRetry?.();
+  };
+
   const btn = 'btn btn-primary text-sm flex items-center gap-2';
   const renderAction = () => {
     if (code === 'NO_PRESET_ASSIGNED' || !fix || fix.kind === 'openSettings') {
       return (
         <Link to={`${SETTINGS}?view=setup`} className={btn} data-testid="fix-open-settings">
           <Settings size={14} />
-          Open AI settings
+          {fixLabel(fix)}
         </Link>
       );
     }
@@ -52,7 +61,7 @@ const PresetNotReadyBanner = ({ code, error, fix, presetId, onFixed }) => {
       return (
         <button onClick={startRuntime} disabled={busy} className={btn} data-testid="fix-start-runtime">
           {busy ? <RefreshCw size={14} className="animate-spin" /> : <Play size={14} />}
-          Start {fix.runtime}
+          {fixLabel(fix)}
         </button>
       );
     }
@@ -81,7 +90,7 @@ const PresetNotReadyBanner = ({ code, error, fix, presetId, onFixed }) => {
       return (
         <Link to={`${SETTINGS}?view=software`} className={btn} data-testid="fix-install-package">
           <Download size={14} />
-          Install {fix.package}
+          {fixLabel(fix)}
         </Link>
       );
     }
@@ -89,12 +98,24 @@ const PresetNotReadyBanner = ({ code, error, fix, presetId, onFixed }) => {
       return (
         <button onClick={() => setTerminal(true)} className={btn} data-testid="fix-sign-in">
           <KeyRound size={14} />
-          Sign in to {fix.package}
+          {fixLabel(fix)}
         </button>
       );
     }
     return null;
   };
+
+  if (fixed) {
+    return (
+      <div className="p-3 rounded-lg border border-border bg-surface flex items-center gap-3" data-testid="preset-fixed-banner">
+        <p className="text-sm text-text-primary flex-1">Fixed. Send your message again.</p>
+        <button onClick={retry} className="btn btn-primary text-sm flex items-center gap-2" data-testid="fix-retry">
+          <RefreshCw size={14} />
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div

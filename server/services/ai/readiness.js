@@ -20,7 +20,7 @@ const probeEndpoint = (endpoint, apiKey, { fetchImpl = (...a) => fetch(...a), no
   const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
   const value = Promise.resolve()
     .then(() => fetchImpl(`${endpoint.replace(/\/+$/, '')}/models`, { headers, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) }))
-    .then((r) => !!r?.ok, () => false);
+    .then((r) => (r?.ok ? { ok: true } : { ok: false, status: r?.status }), () => ({ ok: false }));
   probeCache.set(endpoint, { at: now(), value });
   return value;
 };
@@ -88,9 +88,13 @@ const presetReadiness = async (preset, { packageStatus, runtimeProbe, runtimes =
   if (backend.catalog === 'probe' && !backend.runtimeId && m.resolved.endpoint) {
     const host = hostOf(m.resolved.endpoint);
     const label = `${host} reachable`;
-    if (!(await probeEndpoint(m.resolved.endpoint, preset.apiKey, { fetchImpl, now }))) {
+    const probed = await probeEndpoint(m.resolved.endpoint, preset.apiKey, { fetchImpl, now });
+    if (!probed.ok) {
       checks.push({ id: 'endpoint', label, state: 'blocked' });
-      return result(`Cannot reach ${host}. Check that the server is running and the endpoint is right.`, { kind: 'openSettings' });
+      const reason = probed.status
+        ? `${host} is not responding OK (HTTP ${probed.status}). Check the endpoint and API key.`
+        : `Cannot reach ${host}. Check that the server is running and the endpoint is right.`;
+      return result(reason, { kind: 'openSettings' });
     }
     checks.push({ id: 'endpoint', label, state: 'ok' });
   }

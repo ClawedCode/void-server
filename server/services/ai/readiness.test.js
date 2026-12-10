@@ -96,15 +96,17 @@ test('openai-compatible: unreachable endpoint names the host and offers openSett
   const fetchImpl = async () => { throw new Error('ECONNREFUSED sekret'); };
   const r = await presetReadiness(compat('http://host-b.test:9/v1', 'sekret'), { fetchImpl });
   assert.equal(r.ready, false);
-  assert.match(r.reason, /host-b\.test:9/);
+  assert.match(r.reason, /Cannot reach host-b\.test:9/);
   assert.ok(!r.reason.includes('sekret'));
   assert.deepEqual(r.fix, { kind: 'openSettings' });
 });
 
-test('openai-compatible: a non-OK answer counts as unreachable', async () => {
+test('openai-compatible: a non-OK answer reports the HTTP status instead of unreachable', async () => {
   resetProbeCache();
-  const r = await presetReadiness(compat('http://host-c.test/v1'), { fetchImpl: async () => ({ ok: false }) });
+  const r = await presetReadiness(compat('http://host-c.test/v1'), { fetchImpl: async () => ({ ok: false, status: 401 }) });
   assert.equal(r.ready, false);
+  assert.match(r.reason, /host-c\.test is not responding OK \(HTTP 401\)/);
+  assert.doesNotMatch(r.reason, /Cannot reach/);
 });
 
 test('openai-compatible: probe is cached for 5 s per endpoint, then refreshed', async () => {
