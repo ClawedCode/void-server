@@ -42,11 +42,23 @@ class EmbeddingService {
     this.setProvider('ollama');
   }
 
+  readConfigOrNull() {
+    // Narrow guard: only the typed CONFIG_CORRUPT error is absorbed; anything else still throws.
+    try {
+      return this.readConfig() || {};
+    } catch (err) {
+      if (err?.code !== 'CONFIG_CORRUPT') throw err;
+      return null;
+    }
+  }
+
   /**
    * Resolve endpoint + model from the embeddings assignment, else env defaults
    */
   resolveTarget() {
-    const cfg = this.readConfig() || {};
+    const cfg = this.readConfigOrNull();
+    // A corrupt ai-providers.json leaves embeddings unconfigured (unavailable) until the user repairs it.
+    if (!cfg) return { url: null, model: null };
     const assignment = cfg.assignments?.embeddings;
     const preset = assignment && cfg.presets?.[assignment.preset];
     if (preset) {
@@ -89,6 +101,7 @@ class EmbeddingService {
    * Check if the provider is reachable
    */
   async checkProvider() {
+    if (!this.ollamaUrl) return false;
     const response = await this.fetch(`${this.ollamaUrl}/models`, {
       signal: AbortSignal.timeout(3000)
     }).catch(() => null);
@@ -303,12 +316,11 @@ class EmbeddingService {
     }).catch(() => null);
 
     if (!response?.ok) {
-      return { cliAvailable: false, embedding: [], error: 'Ollama is not reachable' };
+      return { embedding: [], error: 'Ollama is not reachable' };
     }
 
     const data = await response.json();
     return {
-      cliAvailable: false,
       embedding: (data.data || []).filter(isEmbeddingModel).map(m => m.id)
     };
   }

@@ -14,9 +14,6 @@ const WIRE_CLASSES = { openai: OpenAIProvider, anthropic: AnthropicProvider, gem
 
 const { getStatusSources, setStatusSources } = require('./ai/system-sources');
 
-// Kept as an alias: readiness and /api/ai/system share one status-source registry.
-const setReadinessSources = setStatusSources;
-
 // Readiness reads installed state from the software inventory (cached --version probes; no `latest` lookup).
 setStatusSources({ packageStatus: (id) => require('./ai/software').packageStatus(id) });
 
@@ -55,9 +52,6 @@ function providerFor(presetId) {
   if (!preset || !preset.enabled || !preset.resolved) return undefined;
   return buildProvider(presetId, preset, cfg.runtimes) || undefined;
 }
-
-// Kept for callers that used the boot-time registry; there is nothing to register any more.
-function registerProviders() {}
 
 function maskedPreset(preset) {
   const { resolved, ...rest } = preset;
@@ -102,17 +96,16 @@ async function testProvider(presetId) {
   return provider.testConnection();
 }
 
-async function generate(prompt, options = {}) {
-  const assignment = getAssignment('chat');
-  const provider = assignment && providerFor(assignment.preset);
-  if (!provider) {
-    throw new Error('No chat preset assigned or available');
-  }
-  return provider.generate(prompt, { modelType: assignment.tier, ...options });
-}
-
 function initialize() {
-  loadAiConfig();
+  // A corrupt ai-providers.json must not stop the server: log once, leave the file alone, and let AI routes answer
+  // CONFIG_CORRUPT until the user fixes it. Narrow guard: only that typed error is swallowed.
+  try {
+    loadAiConfig();
+  } catch (err) {
+    if (err?.code !== 'CONFIG_CORRUPT') throw err;
+    console.log(`❌ AI providers unavailable: ${err.message}`);
+    return;
+  }
   console.log('🤖 AI Provider system initialized');
   // Opt-in only (runtimes.splash.startWithServer); never blocks or fails boot.
   require('./ai/runtimes/splash').autostartSplash().catch((err) => console.log(`⚠️ Splash autostart failed: ${err.message}`));
@@ -125,8 +118,5 @@ module.exports = {
   getPreset,
   getAssignment,
   getReadiness,
-  registerProviders,
-  setReadinessSources,
-  testProvider,
-  generate
+  testProvider
 };

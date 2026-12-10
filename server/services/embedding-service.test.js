@@ -70,3 +70,11 @@ test('generateEmbedding posts to the resolved endpoint with the model', async ()
   assert.strictEqual(post.url, 'http://x:11434/v1/embeddings');
   assert.strictEqual(JSON.parse(post.init.body).model, 'nomic-embed-text');
 });
+
+test('a corrupt ai-providers.json leaves embeddings unavailable instead of throwing', async () => {
+  const corrupt = () => { const e = new Error('ai-providers.json is not valid JSON; fix or remove it'); e.code = 'CONFIG_CORRUPT'; throw e; };
+  const svc = make({ getConfig: corrupt });
+  assert.strictEqual(svc.apiUrl, null);
+  assert.strictEqual(await svc.checkProvider(), false);
+  assert.strictEqual(await svc.isAvailable(), false);
+});

@@ -17,6 +17,28 @@ const templatesPath = (opts) => path.join(dirOf(opts), 'prompts', 'templates.jso
 
 const readJson = (file) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null);
 
+const CORRUPT_MESSAGE = 'ai-providers.json is not valid JSON; fix or remove it';
+
+class ConfigCorruptError extends Error {
+  constructor() {
+    super(CORRUPT_MESSAGE);
+    this.code = 'CONFIG_CORRUPT';
+  }
+}
+
+// The user's config file: null when absent, a typed CONFIG_CORRUPT error when unparseable. Nothing ever writes over a
+// corrupt file (every write path loads first), so the user can repair it by hand.
+const readConfigFile = (file) => {
+  if (!fs.existsSync(file)) return null;
+  const text = fs.readFileSync(file, 'utf8');
+  // Narrow guard: JSON.parse is the only way to tell a corrupt file apart; rethrow as a typed error.
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new ConfigCorruptError();
+  }
+};
+
 const writeAtomic = (file, data) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
@@ -47,6 +69,7 @@ const normalize = (cfg) => ({
 });
 
 const saveAiConfig = (cfg, opts) => {
+  readConfigFile(configPath(opts)); // throws CONFIG_CORRUPT instead of overwriting a file the user must repair
   const next = recompute(normalize(cfg));
   writeAtomic(configPath(opts), next);
   return next;
@@ -60,9 +83,17 @@ const migrateTemplateFile = (cfg, opts) => {
   if (JSON.stringify(migrated) !== JSON.stringify(current)) writeAtomic(file, migrated);
 };
 
+// R12 on migration: a migrated preset that can't materialize (e.g. enabled with no API key) starts disabled.
+const disableBroken = (cfg) => {
+  for (const preset of Object.values(cfg.presets)) {
+    if (preset.enabled && !materialize(preset, { runtimes: cfg.runtimes }).ok) preset.enabled = false;
+  }
+  return cfg;
+};
+
 const loadAiConfig = (opts) => {
   const file = configPath(opts);
-  const raw = readJson(file) || readJson(TEMPLATE_FILE) || { version: 2, presets: {}, assignments: {}, runtimes: {} };
+  const raw = readConfigFile(file) || readJson(TEMPLATE_FILE) || { version: 2, presets: {}, assignments: {}, runtimes: {} };
   if (isCurrent(raw) && fs.existsSync(file)) {
     const cfg = recompute(normalize(raw));
     migrateTemplateFile(cfg, opts);
@@ -72,7 +103,7 @@ const loadAiConfig = (opts) => {
     fs.copyFileSync(file, backupPath(opts));
     console.log('🤖 Backed up v1 ai-providers.json before migrating to v2');
   }
-  const cfg = saveAiConfig(migrateConfig(raw), opts);
+  const cfg = saveAiConfig(disableBroken(normalize(migrateConfig(raw))), opts);
   migrateTemplateFile(cfg, opts);
   return cfg;
 };
@@ -142,6 +173,8 @@ const setRuntimeSettings = (id, patch = {}, opts) => {
 
 module.exports = {
   MASK,
+  CORRUPT_MESSAGE,
+  ConfigCorruptError,
   loadAiConfig,
   getConfig,
   saveAiConfig,

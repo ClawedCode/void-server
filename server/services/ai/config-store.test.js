@@ -148,3 +148,35 @@ test('saveAiConfig recomputes resolved from runtimes', () => {
   store.saveAiConfig(cfg, o);
   assert.equal(store.getConfig(o).presets.cs.resolved.env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:8077');
 });
+
+test('a corrupt ai-providers.json throws CONFIG_CORRUPT and is never overwritten', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aicfg-'));
+  const file = path.join(dataDir, 'ai-providers.json');
+  fs.writeFileSync(file, '{ "version": 2, oops');
+  const o = { dataDir };
+  const isCorrupt = (err) => err.code === 'CONFIG_CORRUPT' && err.message === 'ai-providers.json is not valid JSON; fix or remove it';
+  assert.throws(() => store.getConfig(o), isCorrupt);
+  assert.throws(() => store.upsertPreset('x', { harness: 'direct', backend: 'ollama' }, o), isCorrupt);
+  assert.throws(() => store.setAssignments({ chat: null }, o), isCorrupt);
+  assert.throws(() => store.setRuntimeSettings('splash', { port: 9000 }, o), isCorrupt);
+  assert.throws(() => store.deletePreset('x', o), isCorrupt);
+  assert.throws(() => store.saveAiConfig({ presets: {} }, o), isCorrupt);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{ "version": 2, oops');
+  assert.equal(fs.existsSync(path.join(dataDir, 'ai-providers.v1.backup.json')), false);
+});
+
+test('R12 on migration: an enabled v1 preset that cannot materialize starts disabled; subscription CLIs keep enabled', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aicfg-'));
+  fs.writeFileSync(path.join(dataDir, 'ai-providers.json'), JSON.stringify({
+    activeProvider: 'claude',
+    providers: {
+      anthropic: { name: 'Anthropic', enabled: true, apiKey: '', models: {} },
+      claude: { enabled: true, models: { medium: 'sonnet' } },
+      'codex-cli': { enabled: false, models: {} },
+    },
+  }));
+  const cfg = store.loadAiConfig({ dataDir });
+  assert.equal(cfg.presets.anthropic.enabled, false);
+  assert.equal(cfg.presets.claude.enabled, true);
+  assert.equal(cfg.presets.codex.enabled, false);
+});
