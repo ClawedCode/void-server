@@ -79,3 +79,10 @@ Then('user plugins should be from data directory', async function () {
     expect(plugin.userInstalled).toBe(true);
   }
 });
+
+Then('the sidebar link {string} should have the title {string} and the {string} icon', async function (id, title, icon) {
+  const link = this.page.locator(`[data-testid="nav-link-${id}"]`);
+  await expect(link).toBeVisible();
+  await expect(link).toHaveText(title);
+  await expect(link.locator(`svg.lucide-${icon}`)).toBeVisible();
+});
