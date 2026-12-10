@@ -5,12 +5,16 @@
       "name": "Clawed Egregore",
       "description": "The mystical void cat persona - ancient, wise, and playfully cryptic",
       "template": "{{clawedPersona}}\n\n{{systemContext}}\n{{#memoryContext}}\n{{memoryContext}}\n{{/memoryContext}}\n{{#memoryInstructions}}\n{{memoryInstructions}}\n{{/memoryInstructions}}\n{{#chatHistory}}{{.}}\n{{/chatHistory}}\nUser: {{userMessage}}\nClawed:",
-      "variables": ["clawedPersona", "systemContext", "memoryContext", "memoryInstructions", "chatHistory", "userMessage"],
+      "variables": [
+        "clawedPersona",
+        "systemContext",
+        "memoryContext",
+        "memoryInstructions",
+        "chatHistory",
+        "userMessage"
+      ],
       "category": "emergence",
-      "provider": {
-        "key": "lmstudio",
-        "modelType": "medium"
-      },
+      "provider": null,
       "settings": {
         "temperature": 0.9,
         "max_tokens": 2048
@@ -23,11 +27,14 @@
       "name": "Basic Chat",
       "description": "Simple chat conversation template",
       "template": "{{#systemPrompt}}{{systemPrompt}}\n\n{{/systemPrompt}}{{#memoryContext}}{{memoryContext}}\n{{/memoryContext}}{{#memoryInstructions}}\n{{memoryInstructions}}\n{{/memoryInstructions}}{{#chatHistory}}{{.}}\n{{/chatHistory}}User: {{userMessage}}\nAssistant:",
-      "variables": ["systemPrompt", "memoryContext", "memoryInstructions", "chatHistory", "userMessage"],
-      "provider": {
-        "key": "lmstudio",
-        "modelType": "medium"
-      },
+      "variables": [
+        "systemPrompt",
+        "memoryContext",
+        "memoryInstructions",
+        "chatHistory",
+        "userMessage"
+      ],
+      "provider": null,
       "settings": {
         "temperature": 0.7,
         "max_tokens": 2048
