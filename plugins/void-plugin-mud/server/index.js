@@ -4,6 +4,8 @@ const { dataDirs } = require('./data-dirs')
 const { seedIfEmpty } = require('./seed')
 const { createContentService } = require('./services/content-service')
 const { createLibraryRouter } = require('./routes/library')
+const { createPlayerService } = require('./services/player-service')
+const { createPlayersRouter } = require('./routes/players')
 
 const STARTER_DIR = path.join(__dirname, '..', 'starter')
 
@@ -30,6 +32,13 @@ module.exports = async function mudPlugin(app, ctx) {
     asyncRoute: ctx.lib.asyncRoute,
     broadcast: ctx.services.broadcast,
     aiLimit
+  }))
+
+  router.use('/players', createPlayersRouter({
+    express,
+    service: createPlayerService({ dirs }),
+    asyncRoute: ctx.lib.asyncRoute,
+    broadcast: ctx.services.broadcast
   }))
 
   app.use(ctx.apiPath, router)

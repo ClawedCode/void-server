@@ -4,6 +4,7 @@
 
 ### Features
 
+- **MUD players with uploaded avatars** - Owner-only `/api/mud/players` CRUD for host/player personas (record, level/xp, stats, equipment; no wallet fields) and `PUT/GET /players/:id/avatar`; avatars are base64 uploads only (no URL fetching), limited to 2 MB, type verified by magic bytes (PNG/JPEG/WebP) against the declared mimeType, and served with the stored content type plus `nosniff`
 - **MUD library content service and routes** - Owner-only `/api/mud/library` CRUD for items, clues, encounters, locations, themes, templates, invitations and saved maps (paths built from validated ids), procedural map generation, and LLM content generation through an injected `generate` (rate-limited; 502 on malformed replies without writing); atomic JSON store with per-file locks
 - **MUD engine and map generator** - Pure game engine (actions, dice with optional seed, discovery, state formatting, recommendations, SVG map renderer with escaped labels) and procedural map generator (`MapGenerator` takes `{ templatesFile }`) ported into the MUD plugin
 - **Render service** - Sandboxed HTML-to-PNG renderer (shared Playwright chromium, inline JS allowed, all non-data requests and WebSockets blocked, max 2 concurrent pages) for plugins; `--no-sandbox` only when `VOID_IN_CONTAINER=1` (set in Dockerfile)
