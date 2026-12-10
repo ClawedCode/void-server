@@ -16,6 +16,9 @@ import IPFSPage from './pages/IPFSPage';
 import FederationPage from './pages/FederationPage';
 import WalletPage from './pages/WalletPage';
 import AudioPage from './pages/AudioPage';
+import WalkthroughsPage from './pages/walkthroughs/WalkthroughsPage';
+import WalkthroughAdminPage from './pages/walkthroughs/WalkthroughAdminPage';
+import WalkthroughStreamPage from './pages/walkthroughs/WalkthroughStreamPage';
 
 function App() {
   const [plugins, setPlugins] = useState([]);
@@ -39,6 +42,8 @@ function App() {
 
   return (
     <Routes>
+      {/* Full-screen capture view: intentionally outside Layout (no sidebar/chrome) */}
+      <Route path="walkthroughs/:sessionId/stream" element={<WalkthroughStreamPage />} />
       <Route path="/" element={<Layout />}>
         <Route index element={<Dashboard />} />
         <Route path="logs" element={<LogsPage />} />
@@ -57,6 +62,8 @@ function App() {
         <Route path="federation" element={<FederationPage />} />
         <Route path="wallet" element={<WalletPage />} />
         <Route path="audio/*" element={<AudioPage />} />
+        <Route path="walkthroughs" element={<WalkthroughsPage />} />
+        <Route path="walkthroughs/:sessionId/admin" element={<WalkthroughAdminPage />} />
 
         {/* Dynamic plugin routes - all handled by PluginViewer */}
         {pluginsLoaded &&

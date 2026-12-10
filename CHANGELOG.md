@@ -10,6 +10,7 @@
 - **Plugin nav and nested plugin apps** - Sidebar honors each plugin's `nav` title/icon and renders a section with one child per manifest `nav.items` entry; plugin client entries may export `App: () => import('./App')` to own nested routes under their mount path
 - **Walkthrough API** - `/api/walkthroughs` scenarios (user-editable in `data/walkthroughs/scenarios`, read-only from plugins' `walkthroughs/` dirs, duplicable) and sessions with a validated state machine (`boot/start/pause/stop/reset/progress`); writes require the owner key and session changes broadcast `walkthrough:session` to the owner
 - **Walkthrough bridge and runner** - `useWalkthroughBridge` lets any page opt into same-origin postMessage control (`?walkthrough=1` in an iframe: commands, state queries, events); a pure step runner executes scenario phases with delays, state/event waits, timeouts, pause/resume/stop
+- **Walkthrough pages** - `/walkthroughs` scenario list with JSON editor (plugin scenarios read-only, duplicable) and sessions, `/walkthroughs/:id/admin` live controls, and a full-screen `/walkthroughs/:id/stream` view (boot overlay, same-origin iframe grid, HUD, progress reporting) for OBS capture; `X-Frame-Options` is now `SAMEORIGIN` so the app can frame itself
 
 ## [0.17.3] - 2026-02-20
 

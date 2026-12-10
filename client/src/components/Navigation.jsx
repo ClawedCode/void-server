@@ -25,6 +25,7 @@ import {
   Terminal,
   Check,
   Wallet,
+  Clapperboard,
 } from 'lucide-react';
 import * as LucideIcons from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -301,6 +302,13 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
       title: 'IPFS',
       icon: HardDrive,
       path: '/ipfs',
+      single: true,
+    });
+
+    contentItems.push({
+      title: 'Walkthroughs',
+      icon: Clapperboard,
+      path: '/walkthroughs',
       single: true,
     });
 
