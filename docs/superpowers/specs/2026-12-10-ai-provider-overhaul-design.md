@@ -113,7 +113,7 @@ New directory: `server/services/ai/`. Each catalog is a frozen array of plain ob
   headlessArgs: ['-p', '--tools', '', '--disable-slash-commands', '--strict-mcp-config',
                  '--no-session-persistence', '--output-format', 'text',
                  '--system-prompt', '<NEUTRAL_SYSTEM_PROMPT>'],
-  // T0-confirmed on claude 2.1.341: text-only reply, no tools, exit 0 in about 3 s (subscription).
+  // T0-confirmed on claude 2.1.341 (observed via `claude --version`): text-only reply, no tools, exit 0 in about 3 s (subscription). The sign-in-expiry warning, when present, goes to stderr, not stdout.
   isolatedCwd: true,                         // run from an empty dir: data/cache/harness-cwd/
   promptDelivery: 'stdin',                   // 'stdin' | 'argValue' (prompt is the value of a flag) | 'lastArg'
   modelFlag: '--model',
@@ -126,7 +126,8 @@ New directory: `server/services/ai/`. Each catalog is a frozen array of plain ob
       baseUrlEnv: 'ANTHROPIC_BASE_URL', credentialEnv: 'ANTHROPIC_API_KEY',  // --bare reads only ANTHROPIC_API_KEY
       modelEnv: ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL',
                  'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL'],
-      extraEnv: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', API_TIMEOUT_MS: '3600000' } },
+      extraEnv: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', API_TIMEOUT_MS: '3600000',
+                  CLAUDE_CODE_MAX_RETRIES: '0' } },
   ],
   listModels: null,                          // model list comes from the backend
 }
@@ -137,14 +138,15 @@ The four harnesses:
   - **Isolation** (builder's call; T0 verifies):
     - Runs never pick up the user's `CLAUDE.md`, hooks, plugins or MCP servers. `--bare` covers API-key and local backends. The subscription backend can't use `--bare`, because bare mode never reads OAuth, so it gets `--setting-sources ''` plus `--strict-mcp-config` instead.
     - The cwd is an empty directory under `data/cache/`.
-    - **T0 confirmed:** with the subscription argv (`-p --tools '' --setting-sources '' --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format text --system-prompt ...`, prompt on stdin) a "list the files using a tool" prompt returned text saying no tools are available. Exit 0, about 3 s. `--bare` honours `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY`: against `http://127.0.0.1:9` it exits 1 with `API Error: Connection refused ... (ECONNREFUSED)`. By default it retries for over 60 s first, so tests of the unreachable case should set `CLAUDE_CODE_MAX_RETRIES=0`. A run against a live Splash was not done in T0.
+    - **T0 confirmed:** with the subscription argv (`-p --tools '' --setting-sources '' --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format text --system-prompt ...`, prompt on stdin) a "list the files using a tool" prompt returned text saying no tools are available. Exit 0, about 3 s. `--bare` honours `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY`: against `http://127.0.0.1:9` it exits 1 with `API Error: Connection refused ... (ECONNREFUSED)`. By default it retries for over 60 s first, so tests of the unreachable case should set `CLAUDE_CODE_MAX_RETRIES=0`. **Unverified:** `--bare` was verified only to honour `ANTHROPIC_BASE_URL` (ECONNREFUSED on a dead URL). A real API-key run and a run against a live local backend (Splash, Ollama) were not done. Controller ruling R7: the local-backend binding's `extraEnv` adds `CLAUDE_CODE_MAX_RETRIES: '0'`.
     - `--system-prompt` replaces Claude Code's coding-agent prompt with one neutral line ("You are a text generator. Reply with the response only."). The persona stays in the template-built prompt, delivered on stdin. This also keeps Claude Code's long default prompt from eating Splash's context.
 - **`antigravity`**:
   - Command `agy`; the alias `antigravity` is accepted when detecting.
   - Backend: `antigravity-subscription` only (Google sign-in inside `agy`).
-  - Headless: `--print` with the prompt as the flag's **value** (`promptDelivery: 'argValue'`, flag `--print`, which must come last).
-  - **Confirmed by the T0 spike:** `headlessArgs: ['--mode', 'plan']`, then `--print=<prompt>` last (equals form accepted; a prompt starting with `-` or `--` is safe in it, and `--print <prompt>` works too). Output is plain text on stdout, exit 0, 9 to 32 s.
-  - **`--mode plan` is the only combination that refused the write.** `--sandbox` alone and no flags both created `x.txt`. `--mode plan --sandbox --disable-slash-commands` also created it, because `--disable-slash-commands` turns plan mode off ("`--mode plan` has no effect while slash command expansion is disabled"). So **do not pass `--disable-slash-commands` or `--sandbox`**; `--sandbox` adds nothing.
+  - Headless (pinned form, hard-code exactly this): argv = `['--mode', 'plan']` followed by the single final token `'--print=' + prompt`. `promptDelivery: 'argValue'` means emitting that joined `--print=<prompt>` token as the **last** argv element. Do not use the separate-token `--print <prompt>` form.
+  - **Confirmed by the T0 spike:** the equals form is accepted; a prompt starting with `-` or `--` is safe in it. Output is plain text on stdout, exit 0, 9 to 32 s. Use a default timeout of 120000 ms.
+  - **Never include `--sandbox` or `--disable-slash-commands`.** `--sandbox` alone still wrote the file, so it adds no protection. `--disable-slash-commands` switches plan mode off ("`--mode plan` has no effect while slash command expansion is disabled"), and `--mode plan --sandbox --disable-slash-commands` created `x.txt`.
+  - **`--mode plan` is the only combination that left no file, but this is behavioural, not a verified sandbox guarantee.** Plan mode makes the agent propose a plan and ask for approval, which print mode cannot grant. It was observed in one trial per combination for the "create x.txt" prompt, plus one second trial with a different prompt ("Run the shell command `touch y.txt`"), which also left no file. Later tasks must not treat it as a hard safety property. The runner must use an isolated empty cwd for `agy` too.
   - **Caveat:** in plan mode the agent may write an `implementation_plan.md` artifact under `~/.gemini/antigravity-cli/brain/<id>/`, outside the cwd and outside void-server's control, and may answer with a plan instead of the requested text for task-like prompts. A plain prompt ("Reply with exactly one word: pong") returned `pong`. Run in the isolated empty cwd; the plan artifact does not touch it.
   - Models: `agy models` prints `<id>\t<Label>` lines. Ids carrying an effort suffix (`gemini-4-neon-high`) are split into `--model gemini-4-neon --effort high`.
 - **`codex`**:
