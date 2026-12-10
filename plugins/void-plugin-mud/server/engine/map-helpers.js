@@ -60,6 +60,18 @@ function getExits(areaId, level) {
 }
 
 /**
+ * Exit directions offered to players and narrators: every navigation key except 'secret'
+ * @param {string} areaId - Area ID
+ * @param {object} level - Level object
+ * @returns {array} - Direction strings in navigation order
+ */
+function getExitDirections(areaId, level) {
+  const nav = level?.navigation;
+  if (!nav || !Object.hasOwn(nav, areaId)) return [];
+  return Object.keys(nav[areaId]).filter(dir => dir !== 'secret');
+}
+
+/**
  * Get destination area ID for a direction
  * @param {string} areaId - Current area ID
  * @param {string} direction - Direction (north, south, east, west, up, down)
@@ -145,6 +157,7 @@ module.exports = {
   getArea,
   getAreaByCoords,
   getExits,
+  getExitDirections,
   getDestination,
   isValidDirection,
   getAreaIdByCenter,

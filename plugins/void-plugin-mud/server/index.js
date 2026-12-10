@@ -6,6 +6,7 @@ const { createContentService } = require('./services/content-service')
 const { createLibraryRouter } = require('./routes/library')
 const { createPlayerService } = require('./services/player-service')
 const { createPlayersRouter } = require('./routes/players')
+const { createRunStage } = require('./ai/run-stage')
 
 const STARTER_DIR = path.join(__dirname, '..', 'starter')
 
@@ -23,8 +24,13 @@ module.exports = async function mudPlugin(app, ctx) {
   // Applied to every LLM and render route
   const aiLimit = ctx.lib.rateLimit({ windowMs: 60_000, max: 30 })
 
-  // Task 14 replaces this with the real stage runner
-  const generate = async () => { throw new ctx.lib.HttpError(503, 'AI stages not configured yet') }
+  const runStage = ctx.services.ai
+    ? createRunStage({ ai: ctx.services.ai })
+    : async () => { throw new ctx.lib.HttpError(503, 'AI provider unavailable: ai capability not granted') }
+
+  // Library content (items, clues, encounters, locations, invitations, affinity enrichment):
+  // the content service builds the full prompt; it runs on the light tier
+  const generate = ({ prompt }) => runStage('mudContentGenerate', { prompt })
   const content = createContentService({ dirs, generate })
   router.use('/library', createLibraryRouter({
     express,
