@@ -1,6 +1,6 @@
 /**
  * OpenAI-Compatible API Provider
- * Works with OpenAI, LM Studio, and other OpenAI-compatible APIs
+ * Works with OpenAI and other OpenAI-compatible APIs
  */
 
 const BaseProvider = require('./base-provider');
@@ -161,7 +161,7 @@ class OpenAIProvider extends BaseProvider {
       errors.push('API endpoint is required');
     }
 
-    // API key is optional for local servers like LM Studio
+    // API key is optional for local OpenAI-compatible servers
     if (this.endpoint.includes('openai.com') && !this.apiKey) {
       errors.push('API key is required for OpenAI');
     }

@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.18.0]
+
+### Changed
+
+- **Embeddings are Ollama-only** - Endpoint and model come from the `embeddings` assignment, falling back to `OLLAMA_URL` / `OLLAMA_EMBEDDING_MODEL`; `EMBEDDING_PROVIDER` accepts only `auto`/`ollama`
+- **Compose Ollama is opt-in** - The `ollama` service now sits behind the `ollama` profile (`docker compose --profile ollama up -d`); macOS users should run native Ollama for Metal GPU
+
+### Removed
+
+- **LM Studio integration** - `lmstudio-cli`, `/api/ollama/lm-studio/*`, `/api/memories/lmstudio/models` and the LM Studio embedding provider (existing setups migrate to an `openai-compatible` preset)
+
 ## [0.17.3] - 2026-02-20
 
 ### Features
