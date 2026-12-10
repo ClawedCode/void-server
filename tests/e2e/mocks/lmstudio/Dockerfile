@@ -5,7 +5,7 @@ WORKDIR /app
 COPY package.json .
 RUN npm install
 
-COPY server.js .
+COPY server.js mud-responses.js ./
 
 EXPOSE 1234
 

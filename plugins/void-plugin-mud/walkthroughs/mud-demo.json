@@ -1,0 +1,52 @@
+{
+  "id": "mud-demo",
+  "name": "MUD demo",
+  "description": "Creates a terminal-theme game with the starter narrator and adventurer, plays three turns after the opening and shows every turn card.",
+  "target": { "route": "/mud", "frames": 1 },
+  "boot": {
+    "lines": [
+      "> mounting /mud",
+      "> waking the dungeon master",
+      "> rolling the dice"
+    ]
+  },
+  "phases": [
+    {
+      "name": "New game",
+      "description": "Create the game and generate its opening (turn 1)",
+      "steps": [
+        {
+          "description": "Create a terminal game and generate the invitation response and opening narration",
+          "action": "mud.newGame",
+          "args": { "theme": "terminal", "hostPlayerId": "narrator", "playerPlayerId": "adventurer", "seed": 42 },
+          "wait": { "state": "status", "in": ["idle", "error"] },
+          "timeout": 600000
+        },
+        { "description": "The opening is turn 1", "wait": { "state": "turnCount", "equals": 1 }, "timeout": 5000 }
+      ]
+    },
+    {
+      "name": "Play",
+      "description": "Three turns: the player acts and the host narrates",
+      "steps": [
+        { "description": "Turn 2", "action": "mud.nextTurn", "wait": { "state": "status", "in": ["idle", "error"] }, "timeout": 600000 },
+        { "wait": { "state": "turnCount", "equals": 2 }, "timeout": 5000 },
+        { "description": "Turn 3", "action": "mud.nextTurn", "delay": 2000, "wait": { "state": "status", "in": ["idle", "error"] }, "timeout": 600000 },
+        { "wait": { "state": "turnCount", "equals": 3 }, "timeout": 5000 },
+        { "description": "Turn 4", "action": "mud.nextTurn", "delay": 2000, "wait": { "state": "status", "in": ["idle", "error"] }, "timeout": 600000 },
+        { "wait": { "state": "turnCount", "equals": 4 }, "timeout": 5000 }
+      ]
+    },
+    {
+      "name": "Cards",
+      "description": "Each turn's rendered card",
+      "steps": [
+        { "description": "Opening card", "action": "mud.showRender", "args": { "n": 1 }, "wait": { "state": "card.status", "in": ["loaded", "error"] }, "timeout": 120000 },
+        { "description": "Turn 2 card", "action": "mud.showRender", "args": { "n": 2 }, "delay": 3000, "wait": { "state": "card.status", "in": ["loaded", "error"] }, "timeout": 120000 },
+        { "description": "Turn 3 card", "action": "mud.showRender", "args": { "n": 3 }, "delay": 3000, "wait": { "state": "card.status", "in": ["loaded", "error"] }, "timeout": 120000 },
+        { "description": "Turn 4 card", "action": "mud.showRender", "args": { "n": 4 }, "delay": 3000, "wait": { "state": "card.status", "in": ["loaded", "error"] }, "timeout": 120000 },
+        { "description": "Linger on the last card", "delay": 3000, "wait": { "state": "card.turn", "equals": 4 } }
+      ]
+    }
+  ]
+}

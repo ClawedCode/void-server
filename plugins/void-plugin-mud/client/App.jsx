@@ -10,6 +10,7 @@ import MapsPage from './pages/library/MapsPage';
 import TemplatesPage from './pages/library/TemplatesPage';
 import TemplateBuilderPage from './pages/library/TemplateBuilderPage';
 import PlayersPage from './pages/PlayersPage';
+import DashboardPage from './pages/dashboard/DashboardPage';
 
 // Library kinds with real pages; an optional :id opens that entry's edit panel
 const LIBRARY_PAGES = {
@@ -21,7 +22,7 @@ const LIBRARY_PAGES = {
   invitations: InvitationsPage
 };
 
-// Placeholder until the real page lands; shows the matched route params
+// Page for unknown routes; shows the matched route params
 const Placeholder = ({ title }) => {
   const params = useParams();
   const details = Object.entries(params).filter(([key, value]) => key !== '*' && value);
@@ -45,10 +46,11 @@ const Placeholder = ({ title }) => {
 
 const MudApp = () => (
   <Routes>
-    <Route index element={<Placeholder title="MUD Dashboard" />} />
-    <Route path="game/:id" element={<Placeholder title="Game" />} />
-    <Route path="game/:id/:turn" element={<Placeholder title="Game Turn" />} />
-    <Route path="game/:id/:turn/:role" element={<Placeholder title="Game Turn" />} />
+    {/* One component for every dashboard route, so moving between games and turns keeps its state */}
+    <Route index element={<DashboardPage />} />
+    <Route path="game/:id" element={<DashboardPage />} />
+    <Route path="game/:id/:turn" element={<DashboardPage />} />
+    <Route path="game/:id/:turn/:role" element={<DashboardPage />} />
     {Object.entries(LIBRARY_PAGES).map(([kind, Page]) => (
       <Route key={kind} path={`library/${kind}/:id?`} element={<Page />} />
     ))}
