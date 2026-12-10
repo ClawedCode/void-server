@@ -116,7 +116,7 @@ The MUD dashboard registers `mud.selectGame`, `mud.newGame`, `mud.nextTurn`, `mu
 ## Streaming for OBS
 
 1. Create a session from `/walkthroughs`.
-2. Open `/walkthroughs/<sessionId>/stream` in the capture browser (full screen, no app chrome). It boots the frames, then waits for the owner to `start` the session.
-3. Control the run from `/walkthroughs/<sessionId>/admin` (start, pause, stop, reset).
+2. Open `/walkthroughs/<sessionId>/stream` in the capture browser (full screen, no app chrome). It boots the session, plays the boot overlay and then starts the session on its own.
+3. Control the run from `/walkthroughs/<sessionId>/admin` (pause, stop, reset).
 
 The stream page needs the owner key like any other owner-only page. The app sends `X-Frame-Options: SAMEORIGIN`, so it can only frame itself.

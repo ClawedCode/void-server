@@ -126,13 +126,13 @@ See [FEDERATION.md](./FEDERATION.md) for full configuration details.
 
 ## Owner Key
 
-Owner-only actions (anything that spends AI credits, writes plugin data or controls walkthroughs) are guarded by a per-install **owner key**, not by the client's network address.
+Routes marked owner-only (the MUD plugin API, walkthrough writes and key rotation; see Coverage below for what is and is not guarded yet) are protected by a per-install **owner key**, not by the client's network address.
 
 - **Key**: 256 random bits (64 hex characters) stored in `data/.owner-key` with mode `0600`, created on first start. Back it up with the rest of `data/`.
 - **Guard**: `requireOwner` accepts `Authorization: Bearer <owner key>` (compared in constant time). `ADMIN_TOKEN`, when set, is accepted as an equivalent bearer token for scripts. Plugins receive the guard as `ctx.guards.requireOwner`.
 - **Auto-unlock**: `GET /api/owner/key` returns the key only when the TCP peer is loopback, no proxy-reported client address (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) is non-loopback, and the `Host` header names this machine (a DNS-rebinding guard). Any other caller gets 403. Browsers on another device unlock by pasting the key into the unlock dialog; `POST /api/owner/verify` checks a key and is rate limited to 10 attempts per minute.
 - **Reverse proxies**: set `TRUST_PROXY=loopback` (or an address list) when a proxy on the same host forwards traffic. `TRUST_PROXY=true` is rejected because it trusts the client-controlled `X-Forwarded-For` entry. See [REMOTE-ACCESS.md](REMOTE-ACCESS.md#owner-key-unlocking-owner-only-actions).
-- **Rotation**: `POST /api/owner/rotate` (owner only) writes a new key and disconnects every owner socket; other browsers are asked to unlock again on their next owner-only call (401).
+- **Rotation**: `POST /api/owner/rotate` (owner only) writes a new key and demotes every owner socket to guest, so they stop receiving owner events; other browsers are asked to unlock again on their next owner-only call (401).
 - **Sockets**: Socket.IO clients present the key in the handshake and join the `owner` room; plugin `broadcast` events go to that room only.
 - **Client**: `apiFetch`/`apiJson` attach the key, and a 401 raises the unlock dialog. The key is kept in `localStorage`.
 - **Coverage**: the guard protects the whole `/api/mud` router, all walkthrough writes and `POST /api/owner/rotate`. See "Follow-ups" below for routes that are not guarded yet.
