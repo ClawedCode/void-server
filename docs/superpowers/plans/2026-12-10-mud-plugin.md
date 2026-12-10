@@ -409,7 +409,7 @@ test('isLoopback ignores X-Forwarded-For unless TRUST_PROXY', ...)
 - Modify: `client/App.jsx` routes (`''`, `game/:id`, `game/:id/:turn`, `game/:id/:turn/:role`)
 
 **Interfaces:**
-- Consumes: Task 15/17 routes, `useWebSocket` events `mud:game:progress`, Task 8 `useWalkthroughBridge`.
+- Consumes: Task 15/16 routes, `useWebSocket` events `mud:game:progress`, Task 8 `useWalkthroughBridge`.
 - Fixes the source client/server mismatches: use `/invitation/response`, `/area/:areaId`, `PUT /invitation`.
 - Bridge actions: `mud.selectGame({gameId})`, `mud.newGame({theme, hostPlayerId, playerPlayerId, seed})` → `{gameId}`, `mud.nextTurn()`, `mud.showTurn({n})`, `mud.regenerateNarration()`, `mud.showRender({n})`; state `{ gameId, turn, turnCount, status: 'idle'|'generating'|'error', outcome }`.
 - `mud-demo.json`: target `/mud`, 1 frame; phases: new game (wait `status equals idle`, timeout 600000) → 3× nextTurn with waits → showRender for each.
