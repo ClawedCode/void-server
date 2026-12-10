@@ -538,6 +538,15 @@ const PluginManager = () => {
                           {plugin.builtIn && (
                             <span className="badge badge-primary text-xs">built-in</span>
                           )}
+                          {plugin.capabilities?.map(capability => (
+                            <span
+                              key={capability}
+                              data-testid={`plugin-capability-${plugin.name}-${capability}`}
+                              className="badge badge-secondary text-xs font-mono"
+                            >
+                              {capability}
+                            </span>
+                          ))}
                         </div>
                         <p className="text-sm text-[var(--color-text-secondary)] mt-1">
                           Mount:{' '}

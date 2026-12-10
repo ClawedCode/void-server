@@ -10,6 +10,7 @@ const https = require('https');
 const http = require('http');
 const { spawnSync } = require('child_process');
 const AdmZip = require('adm-zip');
+const { normalizeCapabilities } = require('./plugin-loader');
 
 // Paths
 const PROJECT_ROOT = path.resolve(__dirname, '..');
@@ -288,6 +289,7 @@ const scanPluginsDir = (dir, config, manifest, isUserDir = false) => {
           installedAt: pluginConfig.installedAt,
           installedFrom: pluginConfig.installedFrom || (isUserDir ? 'user' : 'core'),
           mountPath: pluginConfig.mountPath || pluginManifest?.defaultMountPath,
+          capabilities: normalizeCapabilities(pluginManifest?.capabilities),
           navConfig: pluginConfig.navConfig || {
             navSection: pluginManifest?.nav?.section ?? null,
             navTitle: pluginManifest?.nav?.title || name.replace('void-plugin-', ''),

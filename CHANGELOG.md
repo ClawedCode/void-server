@@ -5,6 +5,7 @@
 ### Features
 
 - **Render service** - Sandboxed HTML-to-PNG renderer (shared Playwright chromium, inline JS allowed, all non-data requests and WebSockets blocked, max 2 concurrent pages) for plugins; `--no-sandbox` only when `VOID_IN_CONTAINER=1` (set in Dockerfile)
+- **Capability-based plugin loader** - Plugins declare `capabilities` (`ai`, `render`, `broadcast`, `walkthrough`) and optional `nav.items` in `manifest.json` and receive a scoped `ctx` (`dataDir` under `data/<plugin>`, `apiPath`, `guards.requireOwner`, safe-path/HTTP-error/rate-limit helpers, prefixed logger); async plugin init is awaited before the server listens; capabilities show as badges in the Plugin Manager; sibling-directory plugin fallback removed
 - **Client owner unlock** - `apiFetch`/`apiJson` helpers attach the owner key, an unlock dialog appears on 401, and the socket authenticates with the key; Vite dev server binds to 127.0.0.1 unless `VITE_HOST` is set
 
 ## [0.17.3] - 2026-02-20
