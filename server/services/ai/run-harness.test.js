@@ -71,6 +71,10 @@ test('codex: "-" last, prompt on stdin', () => {
   assert.equal(i.args[i.args.length - 1], '-');
   assert.equal(i.stdin, 'hello');
   assert.ok(i.args.includes('gpt-x'));
+  // R35: the user's config.toml (MCP servers, profiles) and execpolicy rules are never loaded.
+  assert.ok(i.args.includes('--ignore-user-config'));
+  assert.ok(i.args.includes('--ignore-rules'));
+  assert.ok(i.args.indexOf('--ignore-user-config') < i.args.indexOf('-'));
 });
 
 test('unsafe argv refused without spawning', async () => {

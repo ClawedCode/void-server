@@ -59,7 +59,7 @@ const HARNESSES = deepFreeze([
     command: 'codex',
     packageId: 'codex',
     wire: ['openai'],
-    headlessArgs: ['exec', '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral', '--color', 'never'],
+    headlessArgs: ['exec', '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--color', 'never'],
     isolatedCwd: true,
     promptDelivery: 'stdin',
     stdinMarker: '-', // appended as the final argv item so codex reads the prompt from stdin

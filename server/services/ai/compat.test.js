@@ -62,7 +62,7 @@ test('antigravity and codex rows match the spike argv', () => {
   assert.equal(a.isolatedCwd, true);
   for (const t of a.headlessArgs) assert.ok(!['--sandbox', '--disable-slash-commands'].includes(t));
   const c = harnessById('codex');
-  assert.deepEqual(c.headlessArgs, ['exec', '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral', '--color', 'never']);
+  assert.deepEqual(c.headlessArgs, ['exec', '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--color', 'never']);
   assert.equal(c.promptDelivery, 'stdin');
   assert.equal(c.stdinMarker, '-');
 });
