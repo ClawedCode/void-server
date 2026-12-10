@@ -22,7 +22,11 @@ setStatusSources({ packageStatus: (id) => require('./ai/software').packageStatus
 
 // Runtime state for readiness and /api/ai/system. Only Splash is managed so far; undefined means "not checked".
 setStatusSources({
-  runtimeProbe: (id) => (id === 'splash' ? require('./ai/runtimes/splash').splashProbeForReadiness() : undefined),
+  runtimeProbe: (id) => {
+    if (id === 'splash') return require('./ai/runtimes/splash').splashProbeForReadiness();
+    if (id === 'ollama') return require('./ai/runtimes/ollama').ollamaProbeForReadiness();
+    return undefined;
+  },
   splashStatus: () => require('./ai/runtimes/splash').splashStatus(),
 });
 

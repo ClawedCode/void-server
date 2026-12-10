@@ -6,13 +6,16 @@
  * use the OpenAI-compatible endpoint (/v1/*).
  */
 
-const OLLAMA_API_URL = (process.env.OLLAMA_URL || 'http://localhost:11434/v1').replace('/v1', '');
+const { ollamaEndpoint } = require('./ai/runtimes/ollama');
+
+// Resolved per call so a changed OLLAMA_URL or saved endpoint applies without a restart.
+const apiUrl = () => ollamaEndpoint(process.env, require('./ai/config-store').getRuntimeSettings('ollama'));
 
 /**
  * List available models from Ollama
  */
 async function listModels() {
-  const response = await fetch(`${OLLAMA_API_URL}/api/tags`);
+  const response = await fetch(`${apiUrl()}/api/tags`);
   if (!response.ok) {
     return { success: false, error: response.statusText };
   }
@@ -24,12 +27,14 @@ async function listModels() {
  * Pull a model from the Ollama registry
  * @param {string} modelName - Model name (e.g., 'llama3.2:3b')
  * @param {Function} onProgress - Callback for progress updates
+ * @param {{signal?: AbortSignal, fetchImpl?: Function}} [opts] abort stops the underlying fetch
  */
-async function pullModel(modelName, onProgress) {
-  const response = await fetch(`${OLLAMA_API_URL}/api/pull`, {
+async function pullModel(modelName, onProgress, { signal, fetchImpl = (...args) => fetch(...args) } = {}) {
+  const response = await fetchImpl(`${apiUrl()}/api/pull`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: modelName, stream: true })
+    body: JSON.stringify({ name: modelName, stream: true }),
+    signal
   });
 
   if (!response.ok) {
@@ -38,19 +43,28 @@ async function pullModel(modelName, onProgress) {
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
+  let buffered = '';
+  let pullError = null;
+  const report = (line) => {
+    if (!line.trim()) return;
+    const progress = JSON.parse(line);
+    if (progress.error) pullError = progress.error;
+    if (onProgress) onProgress(progress);
+  };
 
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
 
-    const lines = decoder.decode(value).split('\n').filter(Boolean);
-    for (const line of lines) {
-      const progress = JSON.parse(line);
-      if (onProgress) onProgress(progress);
-    }
+    // A JSON line can straddle two chunks.
+    buffered += decoder.decode(value, { stream: true });
+    const lines = buffered.split('\n');
+    buffered = lines.pop();
+    lines.forEach(report);
   }
+  report(buffered);
 
-  return { success: true };
+  return pullError ? { success: false, error: pullError } : { success: true };
 }
 
 /**
@@ -67,7 +81,7 @@ async function hasModel(modelName) {
  * Get Ollama service status
  */
 async function getStatus() {
-  const response = await fetch(`${OLLAMA_API_URL}/api/tags`, {
+  const response = await fetch(`${apiUrl()}/api/tags`, {
     signal: AbortSignal.timeout(3000)
   }).catch(() => null);
 
@@ -79,7 +93,7 @@ async function getStatus() {
   return {
     available: true,
     models: data.models || [],
-    url: OLLAMA_API_URL
+    url: apiUrl()
   };
 }
 
@@ -110,7 +124,7 @@ async function pullConfiguredModels() {
  * @param {string} modelName - Model name to delete
  */
 async function deleteModel(modelName) {
-  const response = await fetch(`${OLLAMA_API_URL}/api/delete`, {
+  const response = await fetch(`${apiUrl()}/api/delete`, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: modelName })
@@ -130,5 +144,5 @@ module.exports = {
   getStatus,
   pullConfiguredModels,
   deleteModel,
-  OLLAMA_API_URL
+  apiUrl
 };

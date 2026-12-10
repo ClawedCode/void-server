@@ -13,6 +13,7 @@
 
 const aiConfigStore = require('./ai/config-store');
 const { materialize } = require('./ai/materialize');
+const { ollamaEndpoint } = require('./ai/runtimes/ollama');
 
 const DEFAULT_URL = 'http://localhost:11434/v1';
 const DEFAULT_MODEL = 'nomic-embed-text';
@@ -55,7 +56,7 @@ class EmbeddingService {
       }
     }
     return {
-      url: this.env.OLLAMA_URL || DEFAULT_URL,
+      url: `${ollamaEndpoint(this.env, cfg.runtimes?.ollama)}/v1`,
       model: this.env.OLLAMA_EMBEDDING_MODEL || DEFAULT_MODEL
     };
   }

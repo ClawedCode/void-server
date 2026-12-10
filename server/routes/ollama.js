@@ -7,6 +7,7 @@
 const express = require('express');
 const router = express.Router();
 const ollamaService = require('../services/ollama-service');
+const { requireLoopback } = require('../middleware/access');
 
 /**
  * GET /api/ollama/status
@@ -30,7 +31,7 @@ router.get('/models', async (req, res) => {
  * POST /api/ollama/pull
  * Pull a model from the Ollama registry (streaming)
  */
-router.post('/pull', async (req, res) => {
+router.post('/pull', requireLoopback, async (req, res) => {
   const { model } = req.body;
   if (!model) {
     return res.status(400).json({ error: 'Model name required' });
@@ -53,7 +54,7 @@ router.post('/pull', async (req, res) => {
  * DELETE /api/ollama/models/:name
  * Delete a model
  */
-router.delete('/models/:name', async (req, res) => {
+router.delete('/models/:name', requireLoopback, async (req, res) => {
   const modelName = req.params.name;
   const result = await ollamaService.deleteModel(modelName);
   res.json(result);

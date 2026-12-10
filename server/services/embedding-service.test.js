@@ -24,7 +24,7 @@ test('OLLAMA_URL drives apiUrl when no embeddings assignment', async () => {
 
 test('defaults to localhost ollama and OLLAMA_EMBEDDING_MODEL', () => {
   const svc = make({ env: { OLLAMA_EMBEDDING_MODEL: 'mxbai-embed-large' } });
-  assert.strictEqual(svc.apiUrl, 'http://localhost:11434/v1');
+  assert.strictEqual(svc.apiUrl, 'http://127.0.0.1:11434/v1');
   assert.strictEqual(svc.model, 'mxbai-embed-large');
 });
 
@@ -42,7 +42,7 @@ test('embeddings assignment wins: endpoint from preset, model from assignment', 
 test('assignment naming a missing preset falls back to env', () => {
   const cfg = { presets: {}, assignments: { embeddings: { preset: 'gone', model: 'x' } }, runtimes: {} };
   const svc = make({ getConfig: () => cfg });
-  assert.strictEqual(svc.apiUrl, 'http://localhost:11434/v1');
+  assert.strictEqual(svc.apiUrl, 'http://127.0.0.1:11434/v1');
   assert.strictEqual(svc.model, 'nomic-embed-text');
 });
 

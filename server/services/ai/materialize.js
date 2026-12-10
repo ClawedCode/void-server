@@ -4,6 +4,7 @@ const { harnessById: defaultHarnessById } = require('./harnesses');
 const { backendById } = require('./backends');
 const { compatible } = require('./compat');
 const { findUnsafeArgs } = require('./safety');
+const { ollamaEndpoint } = require('./runtimes/ollama');
 
 const HARNESS_CWD = path.resolve(__dirname, '../../../data/cache/harness-cwd');
 const API_KEY_REF = '$apiKey';
@@ -16,8 +17,10 @@ const runtimeEndpoint = (runtime) => {
   return runtime.port ? `http://127.0.0.1:${runtime.port}` : null;
 };
 
+// Ollama resolves through one function so materialize, embeddings and status agree.
 const pickEndpoint = (preset, backend, runtimes, env) =>
   preset.endpoint
+  || (backend.runtimeId === 'ollama' && ollamaEndpoint(env, runtimes?.ollama))
   || (backend.envOverride && env[backend.envOverride])
   || runtimeEndpoint(runtimes?.[backend.runtimeId])
   || backend.defaultEndpoint

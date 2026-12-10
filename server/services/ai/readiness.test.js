@@ -67,3 +67,11 @@ test('an Ollama preset is not blocked by a splash-only probe', async () => {
   assert.equal(r.ready, true);
   assert.ok(r.checks.some((c) => c.id === 'runtime' && c.state === 'ok'));
 });
+
+test('an Ollama preset with Ollama stopped is blocked with a startRuntime fix', async () => {
+  const ollama = { harness: 'direct', backend: 'ollama', enabled: true, models: { light: 'm', medium: 'm', deep: 'm' }, apiKey: '' };
+  const r = await presetReadiness(ollama, { runtimeProbe: async (id) => (id === 'ollama' ? { state: 'stopped', models: [] } : undefined) });
+  assert.equal(r.ready, false);
+  assert.match(r.reason, /Ollama/);
+  assert.deepEqual(r.fix, { kind: 'startRuntime', runtime: 'ollama' });
+});

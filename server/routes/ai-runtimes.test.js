@@ -8,6 +8,7 @@ const versionService = require('../services/version-service');
 const router = require('./ai');
 const splash = require('../services/ai/runtimes/splash');
 const { resetJobs, runJob } = require('../services/ai/jobs');
+const ollamaRuntime = require('../services/ai/runtimes/ollama');
 
 const makeRes = () => {
   const res = new EventEmitter();
@@ -62,11 +63,12 @@ afterEach(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-test('GET /runtimes returns splash status and an ollama placeholder, with no absolute paths', async () => {
+test('GET /runtimes returns splash status and an injected ollama status, with no absolute paths', async () => {
+  ollamaRuntime.setOllamaDeps({ env: {}, getSettings: () => ({}), fetchImpl: async () => { throw new Error('down'); } });
   const res = await call('GET', '/runtimes');
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.splash.state, 'not-installed');
-  assert.deepEqual(res.body.ollama, { state: 'unknown' });
+  assert.deepEqual({ state: res.body.ollama.state, models: res.body.ollama.models }, { state: 'stopped', models: [] });
   assert.equal(JSON.stringify(res.body).includes(dataDir), false);
 });
 

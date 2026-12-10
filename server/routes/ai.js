@@ -19,6 +19,8 @@ const { getEmbeddingService } = require('../services/embedding-service');
 const versionService = require('../services/version-service');
 const software = require('../services/ai/software');
 const splash = require('../services/ai/runtimes/splash');
+const ollama = require('../services/ai/runtimes/ollama');
+const ollamaService = require('../services/ollama-service');
 const { runJob, currentJob, redactHome } = require('../services/ai/jobs');
 const { requireLocalOrAdmin, requireLoopback } = require('../middleware/access');
 
@@ -65,7 +67,9 @@ async function buildSteps(rec) {
   let runtimeAction = { kind: 'startRuntime', runtime: rec.runtime };
   if (rec.runtime === 'ollama') {
     const pkg = await packageStatus?.('ollama');
+    // void-server can't start native Ollama; the user does, with the platform hint.
     if (!pkg || pkg.installed === false) runtimeAction = { kind: 'installPackage', package: 'ollama' };
+    else runtimeAction = { kind: 'startRuntime', runtime: 'ollama', hint: ollama.startHintFor() };
   } else if (!probe) {
     runtimeAction = { kind: 'installRuntime', runtime: rec.runtime };
   }
@@ -282,17 +286,16 @@ router.post('/software/:id/:action', requireLoopback, async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// Runtimes (Splash managed; Ollama status arrives with the Ollama runtime task)
+// Runtimes (Splash managed; Ollama is status plus model pulls only)
 // ---------------------------------------------------------------------------
 
 const SPLASH_ACTIONS = ['install', 'start', 'stop', 'uninstall'];
 
-// Seam: the Ollama runtime service replaces this placeholder.
-const ollamaRuntimeStatus = async () => ({ state: 'unknown' });
+const OLLAMA_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 
 router.get('/runtimes', async (req, res) => {
   if (versionService.isDocker()) return res.json(DOCKER_UNAVAILABLE);
-  res.json({ available: true, splash: await splash.splashStatus(), ollama: await ollamaRuntimeStatus() });
+  res.json({ available: true, splash: await splash.splashStatus(), ollama: await ollama.ollamaStatus() });
 });
 
 // Returns { error } or { patch } with only the validated, recognised keys.
@@ -339,6 +342,23 @@ router.post('/runtimes/splash/:action', requireLoopback, async (req, res) => {
   // Express 4 doesn't catch async rejections: always answer with JSON.
   const result = await run().catch((err) => ({ success: false, error: redactHome(err?.message || String(err)) }));
   res.status(result.success ? 200 : 409).json(result);
+});
+
+// Pulls stay allowed in Docker: the image talks to the compose Ollama, as /api/ollama/pull does.
+router.post('/runtimes/ollama/pull', requireLoopback, async (req, res) => {
+  const model = req.body?.model;
+  if (typeof model !== 'string' || !OLLAMA_MODEL_RE.test(model)) {
+    return fail(res, 400, { code: 'INVALID_MODEL', error: 'Model must be an Ollama model tag such as llama3.2:3b' });
+  }
+  console.log(`🦙 Ollama pull: ${model}`);
+  await runJob(res, req, `runtime:ollama:pull:${model}`, async (emit, signal) => {
+    const result = await ollamaService.pullModel(model, (p) => {
+      const detail = p.total ? ` ${Math.floor(((p.completed || 0) / p.total) * 100)}%` : '';
+      if (p.status) emit(`${p.status}${detail}`);
+    }, { signal });
+    ollama.invalidateOllamaStatus();
+    if (!result.success) throw new Error(result.error || 'Pull failed');
+  });
 });
 
 router.setStatusSources = setStatusSources;
