@@ -1,20 +1,26 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import toast from 'react-hot-toast';
-import { apiJson } from '@void/utils/api';
+import { apiFetch, apiJson } from '@void/utils/api';
 import { useWebSocket } from '@void/contexts/WebSocketContext';
+import { progressEffect, runOverAfterFetch, runFailure } from '../lib/backgroundRun';
 
 const BASE = '/api/mud/games';
 const PROGRESS_EVENT = 'mud:game:progress';
 
-// Progress stages after which the game on disk has changed
-const CHANGED_STAGES = new Set(['turn-saved', 'complete', 'stopped', 'failed', 'updated', 'turns-deleted']);
-// Stages that end a background (auto-play) run
-const END_STAGES = new Set(['stopped', 'failed', 'complete']);
 const LIST_STAGES = new Set(['created', 'deleted', 'turn-saved', 'complete', 'stopped', 'turns-deleted']);
 
 export const gameUrl = (gameId, suffix = '') => `${BASE}/${encodeURIComponent(gameId)}${suffix}`;
 
 const send = (method, path, body) => apiJson(path, { method, body });
+
+// How often a background run is re-checked, in case its end event was missed
+const RUN_CHECK_MS = 10000;
+
+// The game with its `busy` flag; null when it no longer exists, undefined when the request failed
+const fetchGame = id => apiFetch(gameUrl(id)).then(
+  res => (res.status === 404 ? null : res.ok ? res.json() : undefined),
+  () => undefined
+);
 
 // Calls handler(payload) for every mud:game:progress event ({ gameId, stage, turn })
 const useGameProgress = handler => {
@@ -75,7 +81,8 @@ export function useMudGames() {
 /**
  * One game: { metadata, map, invitation, invitationResponse, openingNarration, turns }.
  * status is 'idle' | 'generating' | 'error'; `live` mirrors { status, game } synchronously
- * for callers outside React's render cycle (the walkthrough bridge).
+ * for callers outside React's render cycle (the walkthrough bridge). `live.background` is the id
+ * of the game whose auto-play run keeps status 'generating', even while another game is shown.
  */
 export default function useMudGame(gameId) {
   const [game, setGameState] = useState(null);
@@ -83,7 +90,7 @@ export default function useMudGame(gameId) {
   const [stage, setStage] = useState(null);
   const [error, setError] = useState(null);
   const [cardVersion, setCardVersion] = useState(0);
-  const live = useRef({ gameId, status: 'idle', game: null, background: false });
+  const live = useRef({ gameId, status: 'idle', game: null, background: null, starting: false });
 
   const setStatus = useCallback(next => {
     live.current.status = next;
@@ -104,6 +111,29 @@ export default function useMudGame(gameId) {
     return data;
   }, []);
 
+  const finish = useCallback(async failure => {
+    setCardVersion(version => version + 1);
+    await reload();
+    setError(failure);
+    setStatus(failure ? 'error' : 'idle');
+  }, [reload, setStatus]);
+
+  // The background run on game `run` is over: finish it on screen, or just free the hook if another game is shown
+  const endRun = useCallback((run, failure) => {
+    live.current.background = null;
+    if (run === live.current.gameId) return finish(failure);
+    if (failure) toast.error(`Auto-play stopped: ${failure}`);
+    setStatus('idle');
+  }, [finish, setStatus]);
+
+  // Re-fetches the background run's game and ends the run if the server no longer holds it
+  const checkRun = useCallback(async () => {
+    const run = live.current.background;
+    if (!run || live.current.starting) return;
+    const data = await fetchGame(run);
+    if (live.current.background === run && runOverAfterFetch(run, data)) endRun(run, data?.metadata?.lastError || null);
+  }, [endRun]);
+
   useEffect(() => {
     live.current.gameId = gameId;
     live.current.game = null;
@@ -113,14 +143,14 @@ export default function useMudGame(gameId) {
       setError(null);
     }
     if (gameId) reload();
-  }, [gameId, reload, setStatus]);
+    checkRun();
+  }, [gameId, reload, setStatus, checkRun]);
 
-  const finish = useCallback(async failure => {
-    setCardVersion(version => version + 1);
-    await reload();
-    setError(failure);
-    setStatus(failure ? 'error' : 'idle');
-  }, [reload, setStatus]);
+  useEffect(() => {
+    if (status !== 'generating') return undefined;
+    const timer = setInterval(checkRun, RUN_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [status, checkRun]);
 
   // An AI request for one game: status is 'generating' until it settles; failures are toasted
   const generate = useCallback(async (label, request) => {
@@ -151,17 +181,18 @@ export default function useMudGame(gameId) {
     return data;
   }, [reload]);
 
-  useGameProgress(useCallback(({ gameId: id, stage: next }) => {
-    if (id !== live.current.gameId) return;
-    setStage(next);
-    if (live.current.background && END_STAGES.has(next)) {
-      live.current.background = false;
-      reload().then(data => finish(next === 'failed' ? data?.metadata?.lastError || 'Generation failed' : null));
-    } else if (CHANGED_STAGES.has(next)) {
+  useGameProgress(useCallback(event => {
+    const run = live.current.background;
+    const effect = progressEffect(run, live.current.gameId, event);
+    if (effect.viewed) setStage(event.stage);
+    if (effect.endsRun) {
+      live.current.background = null; // a repeated end event is not handled twice
+      fetchGame(run).then(data => endRun(run, runFailure(event.stage, data)));
+    } else if (effect.reload) {
       setCardVersion(version => version + 1);
       reload();
     }
-  }, [reload, finish]));
+  }, [reload, endRun]));
 
   const url = suffix => gameUrl(live.current.gameId, suffix);
 
@@ -175,15 +206,19 @@ export default function useMudGame(gameId) {
       toast.error('Game is busy');
       return null;
     }
-    live.current.background = true;
+    const run = live.current.gameId;
+    live.current.background = run;
+    live.current.starting = true; // checkRun must not see the game idle before the server takes it
     setStatus('generating');
     setError(null);
-    return send('POST', url('/resume'), { maxTurns }).catch(err => {
-      live.current.background = false;
+    const started = await send('POST', url('/resume'), { maxTurns }).catch(err => {
       toast.error(`Auto-play failed: ${err.message}`);
-      finish(err.message);
+      // The failure is already toasted, so another game on screen just frees the hook
+      if (live.current.background === run) endRun(run, run === live.current.gameId ? err.message : null);
       return null;
     });
+    live.current.starting = false;
+    return started;
   };
 
   return {

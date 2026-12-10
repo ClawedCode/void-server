@@ -22,7 +22,8 @@ const createGamesRouter = ({ express, factory, orchestrator, repo, asyncRoute, b
     return { gameId: metadata.gameId, metadata, generating }
   }))
 
-  router.get('/:gameId', route((req) => repo.load(req.params.gameId)))
+  // busy: a generation (e.g. a background resume) currently holds the game
+  router.get('/:gameId', route(async (req) => ({ ...(await repo.load(req.params.gameId)), busy: orchestrator.isBusy(req.params.gameId) })))
   router.delete('/:gameId', route((req) => orchestrator.deleteGame(req.params.gameId)))
 
   router.post('/:gameId/resume', aiLimit, route((req) => orchestrator.startResume(req.params.gameId, { maxTurns: body(req).maxTurns })))

@@ -208,8 +208,10 @@ test('routes: concurrent next-turn on the same game answers 409 Game is busy', a
   const second = await call('POST', `/${gameId}/next-turn`)
   assert.equal(second.status, 409)
   assert.deepEqual(second.body, { success: false, error: 'Game is busy' })
+  assert.equal((await call('GET', `/${gameId}`)).body.busy, true)
   gate.resolve()
   assert.equal((await first).status, 200)
+  assert.equal((await call('GET', `/${gameId}`)).body.busy, false)
 })
 
 test('routes: builder edits, rewind and delete', async (t) => {

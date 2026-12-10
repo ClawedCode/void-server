@@ -618,6 +618,8 @@ const createOrchestrator = ({
   })
 
   return {
+    // True while a generation or edit holds the game (a background resume holds it for the whole run)
+    isBusy: (gameId) => isLocked(gameId),
     nextTurn,
     resume,
     startResume,
