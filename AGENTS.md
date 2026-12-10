@@ -1,0 +1,99 @@
+# AGENTS.md
+
+Project context for void-server, a modular plugin-based creative platform.
+
+## Quick Start
+
+```bash
+# Infrastructure (Neo4j, IPFS, Ollama in Docker)
+docker compose up -d
+
+# Application (native Node.js with PM2)
+npm install && npm install --prefix client
+npm run build --prefix client
+pm2 start ecosystem.config.js
+pm2 logs                          # View logs
+```
+
+### Why Native + Docker?
+
+- **void-server runs native**: Enables direct browser launching for authentication (Docker can't open desktop windows)
+- **Neo4j/IPFS/Ollama run in Docker**: Simplifies database, storage, and AI setup
+
+### Commands
+
+```bash
+pm2 restart void-server           # Restart server (applies code changes)
+pm2 logs                          # View all logs
+docker compose down               # Stop infrastructure
+```
+
+## Architecture
+
+```
+void-server/
+├── client/           # React frontend (Vite + Tailwind)
+├── server/           # Express backend
+├── plugins/          # Core plugins (git submodules)
+├── data/             # User data directory (v0.8.0+)
+│   └── plugins/      # User-installed plugins
+└── docs/             # Documentation
+```
+
+## Documentation
+
+- [PLAN.md](PLAN.md) - Active roadmap and in-flight work
+- [docs/ROADMAP-COMPLETED.md](docs/ROADMAP-COMPLETED.md) - Completed roadmap milestones
+- [docs/SECURITY.md](docs/SECURITY.md) - Security practices and controls
+- [docs/SECURITY-AUDIT-FEDERATION-2026-01-28.md](docs/SECURITY-AUDIT-FEDERATION-2026-01-28.md) - Federation/memory sharing audit findings
+- [docs/SECURITY-HARDENING-PLAN.md](docs/SECURITY-HARDENING-PLAN.md) - Phase 2.5 implementation plan
+- [docs/STYLE-GUIDE.md](docs/STYLE-GUIDE.md) - Code conventions, logging format, icons
+- [docs/TESTING.md](docs/TESTING.md) - E2E workflows and coverage reporting
+- [docs/PLUGINS.md](docs/PLUGINS.md) - Plugin development guide
+- [docs/THEME.md](docs/THEME.md) - Theme system, CSS variables, Tailwind classes
+- [docs/DATA.md](docs/DATA.md) - Data directory structure
+- [docs/FEDERATION.md](docs/FEDERATION.md) - Federation network and peer connections
+- [docs/DISCIPLES.md](docs/DISCIPLES.md) - Disciple verification guide
+
+## Key Rules
+
+- **No hardcoded colors** - use CSS variables or Tailwind theme classes
+- **No `window.alert`** - use `toast` from react-hot-toast
+- **No try/catch** where avoidable
+- **Functional components** - prefer functions over classes
+- **All user data in `./data/`** - single source of truth for persistence
+
+## Git Workflow
+
+### Development
+- App runs natively with PM2 - use `pm2 restart void-server` to apply server changes
+- PM2 watches server/ and plugins/ directories for auto-reload
+- Don't push automatically - only commit, let user review
+- Update CHANGELOG.md under current version when making changes
+
+### Pre-commit Hook
+Runs automatically on commit:
+1. Secret scanning
+2. ESLint on client files
+
+Install: `bash .githooks/install-hooks.sh`
+
+### Commits
+```bash
+git add -A && git commit -m "Description"
+# Don't push - let user review
+```
+
+### Releases (User-initiated)
+```bash
+# User tags after local testing
+git tag v0.x.x && git push origin main --tags
+```
+
+### CI/CD
+| Trigger | Action |
+|---------|--------|
+| PR to main | Lint + build check |
+| Version tag (v*) | Docker build → GitHub release |
+
+No CI on direct main pushes - testing done locally.
