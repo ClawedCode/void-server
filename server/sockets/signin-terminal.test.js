@@ -9,7 +9,7 @@ const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
 
 function setup({ address = '127.0.0.1', docker = false, ptyImpl, which, idleMs, maxMs, killMs, execFile, spawnThrows, resizeThrows } = {}) {
   const socket = new EventEmitter();
-  socket.handshake = { address, headers: {} };
+  socket.handshake = { address, headers: { host: '127.0.0.1:4420' } };
   const out = [];
   const realEmit = EventEmitter.prototype.emit.bind(socket);
   socket.emit = (ev, ...a) => { out.push([ev, ...a]); };
@@ -220,4 +220,46 @@ test('timers are cleared on exit', async () => {
 
 test('lazyRequire returns null for a missing module', () => {
   assert.equal(lazyRequire('definitely-not-a-module-xyz'), null);
+});
+
+// R32 over a real socket.io connection: a page on another site connects from 127.0.0.1 but carries its Origin.
+test('R32: a real socket.io connection with a foreign Origin gets terminal:error on terminal:open', async (t) => {
+  const http = require('node:http');
+  const { Server } = require('socket.io');
+  const { io: connect } = require('socket.io-client');
+  const server = http.createServer();
+  const io = new Server(server);
+  let spawned = 0;
+  io.on('connection', (socket) => registerSigninTerminal(socket, {
+    ptyImpl: { spawn: () => { spawned += 1; throw new Error('must not spawn'); } }, isDocker: () => false,
+    which: (n) => ({ path: `/usr/bin/${n}` }), execFile: OK_HELP,
+  }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const clients = [];
+  t.after(() => { clients.forEach((c) => c.close()); io.close(); server.close(); });
+  const url = `http://127.0.0.1:${server.address().port}`;
+
+  const openWith = (extraHeaders) => new Promise((resolve, reject) => {
+    const client = connect(url, { transports: ['websocket'], extraHeaders, reconnection: false });
+    clients.push(client);
+    client.on('connect_error', reject);
+    client.on('terminal:error', (e) => resolve(['error', e.message]));
+    client.on('terminal:opened', () => resolve(['opened']));
+    client.on('connect', () => client.emit('terminal:open', { packageId: 'claude' }));
+  });
+
+  const [kind, message] = await openWith({ origin: 'https://evil.example' });
+  assert.equal(kind, 'error');
+  assert.match(message, /only available from the local machine/);
+
+  const [kind2, message2] = await openWith({ origin: 'http://localhost:4480', host: 'evil.example' });
+  assert.equal(kind2, 'error');
+  assert.match(message2, /only available from the local machine/);
+  assert.equal(spawned, 0);
+
+  // Control: a local Origin passes the guard and reaches the (throwing) spawn.
+  const [kind3, message3] = await openWith({ origin: 'http://localhost:4480' });
+  assert.equal(kind3, 'error');
+  assert.doesNotMatch(message3, /only available from the local machine/);
+  assert.equal(spawned, 1);
 });

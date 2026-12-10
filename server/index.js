@@ -27,7 +27,7 @@ const federationRoutes = require('./routes/federation');
 
 // Wallet management (core functionality for federation auth)
 const walletRoutes = require('./services/wallet/routes');
-const { requireLocalOrAdmin } = require('./middleware/access');
+const { requireLocalOrAdminStrict: requireLocalOrAdmin } = require('./middleware/access');
 const { registerSigninTerminal } = require('./sockets/signin-terminal');
 
 // The following services are skipped in bootstrap mode

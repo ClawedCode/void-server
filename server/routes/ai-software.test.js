@@ -18,7 +18,7 @@ const makeRes = () => {
 
 const post = (url, { address = '127.0.0.1' } = {}) => new Promise((resolve) => {
   const req = new EventEmitter();
-  Object.assign(req, { method: 'POST', url, originalUrl: url, headers: {}, socket: { remoteAddress: address }, body: {} });
+  Object.assign(req, { method: 'POST', url, originalUrl: url, headers: { host: '127.0.0.1:4420' }, socket: { remoteAddress: address }, body: {} });
   const res = makeRes();
   res.on('finish', () => resolve(res));
   router.handle(req, res, () => resolve(res));
