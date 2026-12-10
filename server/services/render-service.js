@@ -18,7 +18,10 @@ function chromiumLaunchArgs(env = process.env) {
     '--disable-gpu',
     '--disable-dev-shm-usage',
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
-    '--webrtc-ip-handling-policy=disable_non_proxied_udp'
+    '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+    // Dead proxy: all page traffic (incl. preconnects and WebRTC TCP) goes nowhere
+    '--proxy-server=http://127.0.0.1:9',
+    '--proxy-bypass-list=<-loopback>'
   ];
   if (env.VOID_IN_CONTAINER === '1') args.push('--no-sandbox');
   return args;
@@ -72,9 +75,10 @@ async function renderOnce(html, { width, height, delayMs, timeoutMs }) {
   });
   try {
     await context.routeWebSocket(/.*/, (ws) => ws.close());
-    const page = await context.newPage();
-    await page.route('**/*', (route) =>
+    // Context-level so popups and target=_blank pages are covered too
+    await context.route('**/*', (route) =>
       isAllowedUrl(route.request().url()) ? route.continue() : route.abort());
+    const page = await context.newPage();
     page.setDefaultTimeout(timeoutMs);
     await page.setContent(html, { waitUntil: 'load', timeout: timeoutMs });
     if (delayMs > 0) await page.waitForTimeout(delayMs);
