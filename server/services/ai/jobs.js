@@ -54,11 +54,11 @@ async function runJob(res, req, name, run) {
 }
 
 // Never rejects. Resolves { code } (-1 when it could not start).
-function runStreaming(command, args, { emit = () => {}, signal, env = installerEnv(), spawnFn = spawn } = {}) {
+function runStreaming(command, args, { emit = () => {}, signal, env = installerEnv(), cwd, spawnFn = spawn } = {}) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawnFn(command, args, { detached: true, windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawnFn(command, args, { detached: true, windowsHide: true, env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (err) {
       emit(`Failed to start: ${err.message}`);
       return resolve({ code: -1 });

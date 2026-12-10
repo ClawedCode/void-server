@@ -20,6 +20,12 @@ const setReadinessSources = setStatusSources;
 // Readiness reads installed state from the software inventory (cached --version probes; no `latest` lookup).
 setStatusSources({ packageStatus: (id) => require('./ai/software').packageStatus(id) });
 
+// Runtime state for readiness and /api/ai/system. Only Splash is managed so far; other ids stay unchecked (null).
+setStatusSources({
+  runtimeProbe: (id) => (id === 'splash' ? require('./ai/runtimes/splash').splashProbeForReadiness() : null),
+  splashStatus: () => require('./ai/runtimes/splash').splashStatus(),
+});
+
 function buildProvider(id, preset, runtimes) {
   if (preset.harness !== 'direct') {
     return new HarnessProvider({ ...preset, id }, { runtimes });
@@ -104,6 +110,8 @@ async function generate(prompt, options = {}) {
 function initialize() {
   loadAiConfig();
   console.log('🤖 AI Provider system initialized');
+  // Opt-in only (runtimes.splash.startWithServer); never blocks or fails boot.
+  require('./ai/runtimes/splash').autostartSplash().catch((err) => console.log(`⚠️ Splash autostart failed: ${err.message}`));
 }
 
 module.exports = {

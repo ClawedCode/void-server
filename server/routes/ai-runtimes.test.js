@@ -1,0 +1,113 @@
+const { test, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { EventEmitter } = require('node:events');
+const versionService = require('../services/version-service');
+const router = require('./ai');
+const splash = require('../services/ai/runtimes/splash');
+const { resetJobs } = require('../services/ai/jobs');
+
+const makeRes = () => {
+  const res = new EventEmitter();
+  res.headers = {}; res.chunks = []; res.writableEnded = false; res.statusCode = 200;
+  res.status = (c) => { res.statusCode = c; return res; };
+  res.json = (b) => { res.body = b; res.writableEnded = true; res.emit('finish'); return res; };
+  res.setHeader = (k, v) => { res.headers[k] = v; };
+  res.write = (c) => { res.chunks.push(c); };
+  res.end = () => { res.writableEnded = true; res.emit('finish'); };
+  return res;
+};
+
+const call = (method, url, body, { address = '127.0.0.1' } = {}) => new Promise((resolve) => {
+  const req = new EventEmitter();
+  Object.assign(req, { method, url, originalUrl: url, headers: {}, socket: { remoteAddress: address }, body });
+  const res = makeRes();
+  res.on('finish', () => resolve(res));
+  router.handle(req, res, () => resolve(res));
+});
+
+const realIsDocker = versionService.isDocker;
+let dataDir;
+let settings;
+let saved;
+let started;
+
+beforeEach(() => {
+  resetJobs();
+  versionService.isDocker = () => false;
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'splash-route-'));
+  settings = { model: 'inkling2-mini', context: null, port: 8001, startWithServer: false };
+  saved = [];
+  started = 0;
+  splash.setSplashDeps({
+    dataDir,
+    detect: async () => ({ platform: 'darwin', arch: 'arm64', macosVersion: '26.4', chip: 'Apple M4 Pro', totalMemoryGb: 48 }),
+    getSettings: () => settings,
+    setSettings: (p) => { saved.push(p); Object.assign(settings, p); },
+    fetch: async () => { throw Object.assign(new Error('refused'), { cause: { code: 'ECONNREFUSED' } }); },
+    pm2: {
+      pm2Describe: async () => ({ status: 'absent' }),
+      pm2Start: async () => { started += 1; },
+      pm2Stop: async () => {},
+    },
+  });
+});
+
+afterEach(() => {
+  versionService.isDocker = realIsDocker;
+  splash.resetSplashDeps();
+  resetJobs();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+test('GET /runtimes returns splash status and an ollama placeholder, with no absolute paths', async () => {
+  const res = await call('GET', '/runtimes');
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.splash.state, 'not-installed');
+  assert.deepEqual(res.body.ollama, { state: 'unknown' });
+  assert.equal(JSON.stringify(res.body).includes(dataDir), false);
+});
+
+test('runtimes are unavailable in Docker', async () => {
+  versionService.isDocker = () => true;
+  assert.deepEqual((await call('GET', '/runtimes')).body, { available: false, reason: 'Not available in the Docker image' });
+  assert.equal((await call('POST', '/runtimes/splash/start', {})).body.available, false);
+});
+
+test('POST /runtimes/splash/:action: loopback only, known actions only', async () => {
+  assert.equal((await call('POST', '/runtimes/splash/start', {}, { address: '192.168.1.20' })).statusCode, 403);
+  const res = await call('POST', '/runtimes/splash/explode', {});
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.body.code, 'INVALID_ACTION');
+});
+
+test('settings body is validated before anything is saved or run', async () => {
+  const bad = [
+    { model: 'llama3' }, { context: 12345 }, { port: 80 }, { port: 70000 }, { port: 8001.5 },
+    { port: '8001' }, { startWithServer: 'yes' }, { model: 'inkling2-mini', startWithServer: 1 },
+  ];
+  for (const body of bad) {
+    const res = await call('POST', '/runtimes/splash/start', body);
+    assert.equal(res.statusCode, 400, JSON.stringify(body));
+    assert.equal(res.body.code, 'INVALID_SETTINGS');
+  }
+  assert.deepEqual(saved, []);
+  assert.equal(started, 0);
+});
+
+test('valid settings persist; start without an install reports an error', async () => {
+  const res = await call('POST', '/runtimes/splash/start', { context: null, port: 8002, startWithServer: true, model: 'qwen4-35b-a3b' });
+  assert.deepEqual(saved, [{ model: 'qwen4-35b-a3b', context: null, port: 8002, startWithServer: true }]);
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.success, false);
+  assert.match(res.body.error, /not installed/);
+  assert.equal(started, 0);
+});
+
+test('stop with nothing running succeeds', async () => {
+  const res = await call('POST', '/runtimes/splash/stop', {});
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body, { success: true });
+});

@@ -18,6 +18,7 @@ const { getStatusSources, setStatusSources } = require('../services/ai/system-so
 const { getEmbeddingService } = require('../services/embedding-service');
 const versionService = require('../services/version-service');
 const software = require('../services/ai/software');
+const splash = require('../services/ai/runtimes/splash');
 const { runJob } = require('../services/ai/jobs');
 const { requireLocalOrAdmin, requireLoopback } = require('../middleware/access');
 
@@ -280,7 +281,62 @@ router.post('/software/:id/:action', requireLoopback, async (req, res) => {
   await runJob(res, req, `software:${id}:${action}`, (emit, signal) => software.installPackage(id, action, emit, signal));
 });
 
-// Task 10 registers the runtime and Splash status sources here.
+// ---------------------------------------------------------------------------
+// Runtimes (Splash managed; Ollama status arrives with the Ollama runtime task)
+// ---------------------------------------------------------------------------
+
+const SPLASH_ACTIONS = ['install', 'start', 'stop', 'uninstall'];
+
+// Seam: the Ollama runtime service replaces this placeholder.
+const ollamaRuntimeStatus = async () => ({ state: 'unknown' });
+
+router.get('/runtimes', async (req, res) => {
+  if (versionService.isDocker()) return res.json(DOCKER_UNAVAILABLE);
+  res.json({ available: true, splash: await splash.splashStatus(), ollama: await ollamaRuntimeStatus() });
+});
+
+// Returns { error } or { patch } with only the validated, recognised keys.
+const validateSplashSettings = (body) => {
+  if (body === undefined || body === null) return { patch: {} };
+  if (typeof body !== 'object' || Array.isArray(body)) return { error: 'Body must be an object' };
+  const patch = {};
+  if ('model' in body) {
+    if (typeof body.model !== 'string' || !Object.hasOwn(splash.SPLASH_MODELS, body.model)) return { error: 'Unsupported Splash model' };
+    patch.model = body.model;
+  }
+  if ('context' in body) {
+    if (body.context !== null && !splash.SPLASH_CONTEXT_WINDOWS.includes(body.context)) return { error: 'Unsupported context window' };
+    patch.context = body.context;
+  }
+  if ('port' in body) {
+    if (!Number.isInteger(body.port) || body.port < 1024 || body.port > 65535) return { error: 'Port must be an integer from 1024 to 65535' };
+    patch.port = body.port;
+  }
+  if ('startWithServer' in body) {
+    if (typeof body.startWithServer !== 'boolean') return { error: 'startWithServer must be true or false' };
+    patch.startWithServer = body.startWithServer;
+  }
+  return { patch };
+};
+
+router.post('/runtimes/splash/:action', requireLoopback, async (req, res) => {
+  if (versionService.isDocker()) return res.json(DOCKER_UNAVAILABLE);
+  const { action } = req.params;
+  if (!SPLASH_ACTIONS.includes(action)) return fail(res, 400, { code: 'INVALID_ACTION', error: 'Action must be install, start, stop or uninstall' });
+  const { error, patch } = validateSplashSettings(req.body);
+  if (error) return fail(res, 400, { code: 'INVALID_SETTINGS', error });
+  if (Object.keys(patch).length) splash.saveSplashSettings(patch);
+  console.log(`🚀 Splash ${action}`);
+
+  if (action === 'install') {
+    const { model } = splash.splashSettings();
+    return runJob(res, req, 'runtime:splash:install', (emit, signal) => splash.installSplash({ model, emit, signal }));
+  }
+  const run = { start: splash.startSplash, stop: splash.stopSplash, uninstall: splash.uninstallSplash }[action];
+  const result = await run();
+  res.status(result.success ? 200 : 409).json(result);
+});
+
 router.setStatusSources = setStatusSources;
 
 module.exports = router;
