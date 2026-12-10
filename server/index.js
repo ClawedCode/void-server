@@ -32,6 +32,7 @@ const walletRoutes = require('./services/wallet/routes');
 const ownerKeyService = require('./services/owner-key-service');
 const { requireOwner, authenticateOwnerSocket, parseTrustProxy } = require('./middleware/require-owner');
 const ownerRoutes = require('./routes/owner');
+const walkthroughRoutes = require('./routes/walkthroughs');
 const { setIO } = require('./utils/broadcast');
 const { loadPlugins, getLoadedPlugins, toPublicPlugin } = require('./plugin-loader');
 
@@ -315,6 +316,9 @@ if (!BOOTSTRAP_MODE) {
 
   // Audio API
   app.use('/api/audio', audioRoutes);
+
+  // Walkthroughs API (scenarios + sessions; writes require owner key)
+  app.use('/api/walkthroughs', walkthroughRoutes);
 }
 
 // Plugins API

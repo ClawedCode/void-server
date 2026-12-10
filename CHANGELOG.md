@@ -8,6 +8,7 @@
 - **Capability-based plugin loader** - Plugins declare `capabilities` (`ai`, `render`, `broadcast`, `walkthrough`) and optional `nav.items` in `manifest.json` and receive a scoped `ctx` (`dataDir` under `data/<plugin>`, `apiPath`, `guards.requireOwner`, safe-path/HTTP-error/rate-limit helpers, prefixed logger); async plugin init is awaited before the server listens; capabilities show as badges in the Plugin Manager; sibling-directory plugin fallback removed
 - **Client owner unlock** - `apiFetch`/`apiJson` helpers attach the owner key, an unlock dialog appears on 401, and the socket authenticates with the key; Vite dev server binds to 127.0.0.1 unless `VITE_HOST` is set
 - **Plugin nav and nested plugin apps** - Sidebar honors each plugin's `nav` title/icon and renders a section with one child per manifest `nav.items` entry; plugin client entries may export `App: () => import('./App')` to own nested routes under their mount path
+- **Walkthrough API** - `/api/walkthroughs` scenarios (user-editable in `data/walkthroughs/scenarios`, read-only from plugins' `walkthroughs/` dirs, duplicable) and sessions with a validated state machine (`boot/start/pause/stop/reset/progress`); writes require the owner key and session changes broadcast `walkthrough:session` to the owner
 
 ## [0.17.3] - 2026-02-20
 
