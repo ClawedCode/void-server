@@ -55,6 +55,7 @@ const PresetEditor = ({ catalog, existingIds, id: initialId, preset, onClose, on
   const [timeoutS, setTimeoutS] = useState(preset?.timeout ? Math.round(preset.timeout / 1000) : '');
   const [endpoint, setEndpoint] = useState(preset?.endpoint || '');
   const [apiKey, setApiKey] = useState(preset?.apiKey || '');
+  const [removeKey, setRemoveKey] = useState(false);
   const [fetched, setFetched] = useState([]);
   const [fetching, setFetching] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -115,7 +116,8 @@ const PresetEditor = ({ catalog, existingIds, id: initialId, preset, onClose, on
       settings,
       timeout: timeoutS === '' ? undefined : Number(timeoutS) * 1000,
       ...(needsEndpoint ? { endpoint: endpoint.trim() || null } : {}),
-      ...(needsKey && apiKey && apiKey !== MASK ? { apiKey } : {}),
+      ...(needsKey && removeKey ? { apiKey: null } : {}),
+      ...(needsKey && !removeKey && apiKey && apiKey !== MASK ? { apiKey } : {}),
     };
     setSaving(true);
     const data = await sendJson(`/api/ai/presets/${id}`, 'PUT', body);
@@ -309,9 +311,23 @@ const PresetEditor = ({ catalog, existingIds, id: initialId, preset, onClose, on
                   type="password"
                   autoComplete="off"
                   className={inputClass}
-                  value={apiKey}
+                  value={removeKey ? '' : apiKey}
+                  disabled={removeKey}
                   onChange={e => setApiKey(e.target.value)}
                 />
+                {preset?.apiKey === MASK && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRemoveKey(r => !r);
+                      setApiKey(removeKey ? MASK : '');
+                    }}
+                    data-testid="remove-key"
+                    className="btn btn-secondary text-xs py-1 px-3 mt-1"
+                  >
+                    {removeKey ? 'Keep key' : 'Remove key'}
+                  </button>
+                )}
               </Field>
             )}
             <label className="flex items-center gap-2 text-sm text-[var(--color-text-primary)]">

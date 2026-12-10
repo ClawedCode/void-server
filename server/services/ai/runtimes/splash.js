@@ -31,7 +31,8 @@ const SPLASH_MODELS = {
     label: 'Qwen4-35B-A3B',
     repo: 'unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M',
     revision: '85a51187d937d87d799be9a10fa30732ee31432c',
-    license: 'Apache-2.0 (its draft model card states no license)',
+    license: 'Apache-2.0',
+    note: 'Its draft model card states no license.',
     downloadBytes: 36 * GB,
   },
 };
@@ -258,7 +259,7 @@ async function splashStatus() {
     contextWindow: g.probe.contextWindow || null,
     recommendedContext: recommendedSplashContext(caps.totalMemoryGb),
     contextWindows: SPLASH_CONTEXT_WINDOWS,
-    models: Object.entries(SPLASH_MODELS).map(([id, m]) => ({ id, label: m.label, license: m.license, downloadBytes: m.downloadBytes })),
+    models: Object.entries(SPLASH_MODELS).map(([id, m]) => ({ id, label: m.label, license: m.license, note: m.note || null, downloadBytes: m.downloadBytes })),
     settings: g.settings,
   };
 }

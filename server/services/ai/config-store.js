@@ -88,7 +88,9 @@ const upsertPreset = (id, input = {}, opts) => {
   for (const field of USER_FIELDS) {
     if (field in input) next[field] = input[field];
   }
-  if (!('apiKey' in input) || input.apiKey === '' || input.apiKey === MASK) next.apiKey = existing.apiKey || '';
+  // null clears the key; absent, '' and the mask keep it.
+  if (input.apiKey === null) next.apiKey = '';
+  else if (!('apiKey' in input) || input.apiKey === '' || input.apiKey === MASK) next.apiKey = existing.apiKey || '';
   const wantsEnabled = next.enabled === true;
 
   const result = materialize(next, { runtimes: cfg.runtimes });

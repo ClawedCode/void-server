@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Server, Download, Play, Square, RefreshCw, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { sendJson, errorMessage } from './api';
@@ -25,6 +25,7 @@ const SplashCard = ({ status, onChanged }) => {
   const [startWithServer, setStartWithServer] = useState(!!settings.startWithServer);
   const [busy, setBusy] = useState(null);
   const install = useSseAction('/api/ai/runtimes/splash/install');
+  const cancelled = useRef(false);
 
   // Re-sync from the server after a refresh.
   useEffect(() => {
@@ -41,11 +42,19 @@ const SplashCard = ({ status, onChanged }) => {
   const selected = status.models.find(m => m.id === model);
   const prepared = status.preparedModels?.includes(model);
   const portValid = Number.isInteger(Number(port)) && Number(port) >= 1024 && Number(port) <= 65535;
+  const preparedBytes = status.models
+    .filter(m => status.preparedModels?.includes(m.id))
+    .reduce((sum, m) => sum + m.downloadBytes, 0);
+  const uninstallText = preparedBytes
+    ? `Delete Splash and its downloaded models (≈${formatGb(preparedBytes)})?`
+    : 'Delete Splash and any downloaded models?';
   const locked = !!busy || install.running;
 
   const runInstall = async () => {
+    cancelled.current = false;
     const ok = await install.run(body());
-    if (ok) toast.success('Splash installed');
+    if (cancelled.current) toast('Cancelled');
+    else if (ok) toast.success('Splash installed');
     else toast.error('Splash install did not finish');
     onChanged();
   };
@@ -100,6 +109,7 @@ const SplashCard = ({ status, onChanged }) => {
           {selected && (
             <span className="block text-xs text-[var(--color-text-secondary)]" data-testid="splash-license">
               License: {selected.license}
+              {selected.note ? ` — ${selected.note}` : ''}
               {prepared ? ' · downloaded' : ''}
             </span>
           )}
@@ -158,10 +168,17 @@ const SplashCard = ({ status, onChanged }) => {
               <Download className="w-4 h-4" />
             )}
             {installed ? 'Download model' : 'Install'}
+            {selected ? ` (≈${formatGb(selected.downloadBytes)})` : ''}
           </button>
         )}
         {install.running && (
-          <button onClick={install.cancel} className="btn btn-secondary flex items-center gap-2">
+          <button
+            onClick={() => {
+              cancelled.current = true;
+              install.cancel();
+            }}
+            data-testid="splash-cancel"
+            className="btn btn-secondary flex items-center gap-2">
             <X className="w-4 h-4" />
             Cancel
           </button>
@@ -191,7 +208,7 @@ const SplashCard = ({ status, onChanged }) => {
         {installed && (
           <ConfirmButton
             label="Uninstall"
-            confirmLabel="Really uninstall?"
+            confirmLabel={uninstallText}
             onConfirm={() => act('uninstall')}
             disabled={locked}
             testId="splash-uninstall"

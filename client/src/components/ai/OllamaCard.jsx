@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Box, Download, RefreshCw } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Box, Download, RefreshCw, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import useSseAction from './useSseAction';
 import { Pill, StreamLog, inputClass } from './ui';
@@ -7,13 +7,16 @@ import { Pill, StreamLog, inputClass } from './ui';
 const OllamaCard = ({ status, onChanged }) => {
   const [model, setModel] = useState('');
   const pull = useSseAction('/api/ai/runtimes/ollama/pull');
+  const cancelled = useRef(false);
   const running = status.state === 'running';
 
   const doPull = async () => {
     const tag = model.trim();
     if (!tag) return;
+    cancelled.current = false;
     const ok = await pull.run({ model: tag });
-    if (ok) {
+    if (cancelled.current) toast('Cancelled');
+    else if (ok) {
       toast.success(`Pulled ${tag}`);
       setModel('');
     } else toast.error(`Could not pull ${tag}`);
@@ -73,6 +76,19 @@ const OllamaCard = ({ status, onChanged }) => {
           {pull.running ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
           Pull
         </button>
+        {pull.running && (
+          <button
+            onClick={() => {
+              cancelled.current = true;
+              pull.cancel();
+            }}
+            data-testid="ollama-cancel"
+            className="btn btn-secondary flex items-center gap-2 shrink-0"
+          >
+            <X className="w-4 h-4" />
+            Cancel
+          </button>
+        )}
       </div>
 
       <StreamLog lines={pull.lines} running={pull.running} error={pull.error} testId="ollama-log" />

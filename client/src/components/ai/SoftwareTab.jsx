@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw, Download, ArrowUpCircle, LogIn } from 'lucide-react';
+import { RefreshCw, Download, ArrowUpCircle, LogIn, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getJson } from './api';
 import useSseAction from './useSseAction';
@@ -20,15 +20,25 @@ const SoftwareRow = ({ item, canSignIn, busyId, setBusyId, onChanged, onSignIn }
   const updateSse = useSseAction(`/api/ai/software/${item.id}/update`);
   const [tone, label] = STATE_PILLS[item.state] || ['muted', item.state];
   const locked = !!busyId;
-  const sse = updateSse.running || updateSse.lines.length ? updateSse : installSse;
+  const [lastAction, setLastAction] = useState('install');
+  const cancelled = useRef(false);
+  const sse = lastAction === 'update' ? updateSse : installSse;
 
   const go = async (name, hook) => {
     setBusyId(item.id);
+    setLastAction(name);
+    cancelled.current = false;
     const ok = await hook.run({});
     setBusyId(null);
-    if (ok) toast.success(`${item.label}: ${name} done`);
+    if (cancelled.current) toast('Cancelled');
+    else if (ok) toast.success(`${item.label}: ${name} done`);
     else toast.error(`${item.label}: ${name} failed`);
     onChanged();
+  };
+
+  const cancel = () => {
+    cancelled.current = true;
+    sse.cancel();
   };
 
   return (
@@ -76,6 +86,16 @@ const SoftwareRow = ({ item, canSignIn, busyId, setBusyId, onChanged, onSignIn }
               <ArrowUpCircle className="w-3 h-3" />
             )}
             Update
+          </button>
+        )}
+        {sse.running && (
+          <button
+            onClick={cancel}
+            data-testid={`software-cancel-${item.id}`}
+            className="btn btn-secondary text-xs py-1 px-3 flex items-center gap-1"
+          >
+            <X className="w-3 h-3" />
+            Cancel
           </button>
         )}
         {item.installed && canSignIn && (

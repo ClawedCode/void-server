@@ -185,6 +185,8 @@ test('splashStatus: not-installed, then stopped, never exposes absolute paths', 
   assert.equal(status.state, 'not-installed');
   assert.equal(status.installedVersion, null);
   assert.deepEqual(status.contextWindows, splash.SPLASH_CONTEXT_WINDOWS);
+  assert.equal(status.models.find((m) => m.id === 'qwen4-35b-a3b').note, 'Its draft model card states no license.');
+  assert.equal(status.models.find((m) => m.id === 'inkling2-mini').note, null);
   assert.deepEqual(status.models.map((m) => m.id), Object.keys(splash.SPLASH_MODELS));
   installedFixture();
   status = await splash.splashStatus();

@@ -68,6 +68,8 @@ test('masked or empty apiKey keeps the stored key', () => {
   assert.equal(store.getConfig(o).presets.openai.apiKey, 'sk-real');
   store.upsertPreset('openai', { apiKey: 'sk-new' }, o);
   assert.equal(store.getConfig(o).presets.openai.apiKey, 'sk-new');
+  store.upsertPreset('openai', { apiKey: null }, o);
+  assert.equal(store.getConfig(o).presets.openai.apiKey, '');
 });
 
 test('returned preset masks the api key', () => {
