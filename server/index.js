@@ -27,9 +27,10 @@ const federationRoutes = require('./routes/federation');
 
 // Wallet management (core functionality for federation auth)
 const walletRoutes = require('./services/wallet/routes');
+const { requireLocalOrAdmin } = require('./middleware/access');
 
 // The following services are skipped in bootstrap mode
-let aiProvider, aiProvidersRoutes, promptExecutor, promptsRoutes, chatRoutes;
+let aiProvider, aiRoutes, promptExecutor, promptsRoutes, chatRoutes;
 let memoriesRoutes, backupRoutes, browsersRoutes, browserService, ffmpegService;
 let versionRoutes, versionService, ipfsRoutes, ollamaRoutes, ollamaService;
 let audioRoutes, setIO;
@@ -37,7 +38,7 @@ let audioRoutes, setIO;
 if (!BOOTSTRAP_MODE) {
   // Provider system
   aiProvider = require('./services/ai-provider');
-  aiProvidersRoutes = require('./routes/ai-providers');
+  aiRoutes = require('./routes/ai');
 
   // Prompt and Chat system
   promptExecutor = require('./services/prompt-executor');
@@ -95,21 +96,6 @@ const io = new Server(server, {
 // Set up broadcast utility with socket.io instance (skip in bootstrap mode)
 if (!BOOTSTRAP_MODE && setIO) {
   setIO(io);
-}
-
-// Middleware: require local access or admin token for sensitive endpoints
-function requireLocalOrAdmin(req, res, next) {
-  const ip = req.ip || req.connection?.remoteAddress;
-  const isLocal = ip === '127.0.0.1' || ip === '::1' || ip?.startsWith('::ffff:127.');
-  if (isLocal) return next();
-
-  const adminToken = process.env.ADMIN_TOKEN;
-  if (adminToken) {
-    const header = req.headers.authorization || '';
-    if (header === `Bearer ${adminToken}`) return next();
-  }
-
-  return res.status(403).json({ success: false, error: 'Forbidden: local access or admin token required' });
 }
 
 if (!process.env.CONTENT_DIR) {
@@ -282,8 +268,8 @@ app.use('/wallet', walletRoutes);
 
 // The following routes are skipped in bootstrap mode
 if (!BOOTSTRAP_MODE) {
-  // Providers API
-  app.use('/api/ai-providers', aiProvidersRoutes);
+  // AI API (catalog, presets, assignments, system)
+  app.use('/api/ai', aiRoutes);
 
   // Prompts and Chat API
   app.use('/api/prompts', promptsRoutes);

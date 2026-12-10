@@ -13,7 +13,7 @@ module.exports = {
         gateway: 'http://localhost:4424/ipfs',
         mock: false,
       },
-      lmstudio: {
+      mockLlm: {
         url: 'http://localhost:1234/v1',
         mock: true,
       },

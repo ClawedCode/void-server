@@ -14,9 +14,9 @@ Then('I should see the chat sidebar', async function () {
 });
 
 Given('at least one AI provider is enabled', async function () {
-  const response = await this.request.get(`${this.config.appUrl}/api/ai-providers`);
+  const response = await this.request.get(`${this.config.appUrl}/api/ai/assignments`);
   const data = await response.json();
-  if (!data.activeProvider) {
+  if (!data.assignments?.chat) {
     return 'skipped';
   }
 });
@@ -53,7 +53,7 @@ Then('my message should appear in the chat', async function () {
 });
 
 Then('I should receive an AI response', async function () {
-  // LM Studio responses can be slow depending on model and hardware
+  // Local model responses can be slow depending on model and hardware
   await expect(
     this.page.locator('[data-role="assistant"]')
   ).toBeVisible({ timeout: 60000 });

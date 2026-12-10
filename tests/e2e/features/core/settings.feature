@@ -23,6 +23,6 @@ Feature: Settings Page
     Then I should see a list of AI providers
 
   @api @smoke
-  Scenario: API - List providers
-    When I GET "/api/ai-providers"
-    Then the response should contain providers
+  Scenario: API - List presets
+    When I GET "/api/ai/presets"
+    Then the response should contain presets

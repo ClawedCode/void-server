@@ -11,10 +11,12 @@ if (process.platform === 'darwin' && process.arch === 'arm64' && !process.env.PL
 
 const { Before, After, BeforeAll, AfterAll, setDefaultTimeout, Status } = require('@cucumber/cucumber');
 const { chromium, request } = require('@playwright/test');
-const { startMockLmStudio, stopMockLmStudio, MOCK_PORT } = require('./mocks/lmstudio');
+const { startMockLlm, stopMockLlm, MOCK_PORT } = require('./mocks/openai-compatible');
 
 let browser;
-let originalLmStudioEndpoint = null;
+const MOCK_PRESET_ID = 'e2e-mock';
+let originalChatAssignment = null;
+let mockPresetCreated = false;
 let apiContext = null;
 
 // Cucumber step timeout (max time for a single step)
@@ -28,20 +30,29 @@ const MOCK_HOST = TEST_ENV === 'docker' ? 'host.docker.internal' : 'localhost';
 
 BeforeAll(async function () {
   if (TEST_ENV !== 'docker') {
-    // Start mock LM Studio server (native mode)
-    await startMockLmStudio();
+    // Start the mock OpenAI-compatible server (native mode)
+    await startMockLlm();
 
-    // Configure void-server to use mock LM Studio
+    // Point void-server at it through a direct x openai-compatible preset
     apiContext = await request.newContext({ baseURL: APP_URL });
-    const configResponse = await apiContext.get('/api/ai-providers');
-    const config = await configResponse.json();
-    originalLmStudioEndpoint = config.providers?.lmstudio?.endpoint;
+    const before = await (await apiContext.get('/api/ai/assignments')).json();
+    originalChatAssignment = before.assignments?.chat || null;
 
-    // Update LM Studio to use mock endpoint
-    await apiContext.put('/api/ai-providers/lmstudio', {
-      data: { endpoint: `http://${MOCK_HOST}:${MOCK_PORT}/v1`, enabled: true }
+    const created = await apiContext.put(`/api/ai/presets/${MOCK_PRESET_ID}`, {
+      data: {
+        name: 'E2E mock',
+        harness: 'direct',
+        backend: 'openai-compatible',
+        enabled: true,
+        endpoint: `http://${MOCK_HOST}:${MOCK_PORT}/v1`,
+        models: { light: 'test-model', medium: 'test-model', deep: 'test-model' },
+      },
     });
-    console.log(`Configured LM Studio to use mock at ${MOCK_HOST}:${MOCK_PORT}`);
+    mockPresetCreated = created.ok();
+    if (mockPresetCreated) {
+      await apiContext.put('/api/ai/assignments', { data: { chat: { preset: MOCK_PRESET_ID, tier: 'medium' } } });
+    }
+    console.log(`Configured preset ${MOCK_PRESET_ID} to use mock at ${MOCK_HOST}:${MOCK_PORT} (created=${mockPresetCreated})`);
   }
 
   if (!TEST_NO_BROWSER) {
@@ -55,12 +66,11 @@ BeforeAll(async function () {
 });
 
 AfterAll(async function () {
-  // Restore original LM Studio endpoint (native mode)
-  if (apiContext && originalLmStudioEndpoint) {
-    await apiContext.put('/api/ai-providers/lmstudio', {
-      data: { endpoint: originalLmStudioEndpoint }
-    });
-    console.log('Restored original LM Studio endpoint');
+  // Restore the previous chat assignment, then remove the mock preset (native mode)
+  if (apiContext && mockPresetCreated) {
+    await apiContext.put('/api/ai/assignments', { data: { chat: originalChatAssignment } });
+    await apiContext.delete(`/api/ai/presets/${MOCK_PRESET_ID}`);
+    console.log('Restored chat assignment and removed mock preset');
   }
   await apiContext?.dispose();
 
@@ -70,7 +80,7 @@ AfterAll(async function () {
   }
 
   if (TEST_ENV !== 'docker') {
-    await stopMockLmStudio();
+    await stopMockLlm();
   }
 });
 
@@ -145,12 +155,11 @@ Before({ tags: '@automation' }, async function () {
   }
 });
 
-Before({ tags: '@requires-lmstudio' }, async function () {
-  // Mock LM Studio is always available during tests, no need to skip
-  // Just verify the mock is responding
-  const response = await this.request.post(`${this.config.appUrl}/api/ai-providers/lmstudio/test`);
+Before({ tags: '@requires-mock-llm' }, async function () {
+  // The mock preset is configured in BeforeAll; verify it answers
+  const response = await this.request.post(`${this.config.appUrl}/api/ai/presets/${MOCK_PRESET_ID}/test`);
   if (!response.ok()) {
-    console.warn('Mock LM Studio test failed, skipping test');
+    console.warn('Mock LLM preset test failed, skipping test');
     return 'skipped';
   }
 });

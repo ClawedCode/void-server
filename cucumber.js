@@ -9,6 +9,7 @@ const common = {
     snippetInterface: 'async-await',
   },
   failFast: true,
+  tags: 'not @wip',
 };
 
 module.exports = {

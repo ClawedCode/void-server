@@ -35,12 +35,12 @@ export class VoidWorld extends World<VoidWorldParameters> {
     }
   }
 
-  getServiceUrl(service: 'neo4j' | 'ipfs' | 'lmstudio'): string {
+  getServiceUrl(service: 'neo4j' | 'ipfs' | 'mockLlm'): string {
     const svc = this.config.services[service];
     return 'url' in svc ? svc.url : svc.uri;
   }
 
-  shouldMock(service: 'neo4j' | 'ipfs' | 'lmstudio'): boolean {
+  shouldMock(service: 'neo4j' | 'ipfs' | 'mockLlm'): boolean {
     return this.config.services[service].mock || this.parameters.useMocks || false;
   }
 

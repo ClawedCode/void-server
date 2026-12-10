@@ -66,25 +66,25 @@ function createMockServer() {
   });
 }
 
-function startMockLmStudio() {
+function startMockLlm() {
   return new Promise((resolve, reject) => {
     server = createMockServer();
     server.listen(MOCK_PORT, (err) => {
       if (err) {
         reject(err);
       } else {
-        console.log(`Mock LM Studio server started on port ${MOCK_PORT}`);
+        console.log(`Mock LLM server started on port ${MOCK_PORT}`);
         resolve(server);
       }
     });
   });
 }
 
-function stopMockLmStudio() {
+function stopMockLlm() {
   return new Promise((resolve) => {
     if (server) {
       server.close(() => {
-        console.log('Mock LM Studio server stopped');
+        console.log('Mock LLM server stopped');
         server = null;
         resolve();
       });
@@ -96,6 +96,6 @@ function stopMockLmStudio() {
 
 module.exports = {
   MOCK_PORT,
-  startMockLmStudio,
-  stopMockLmStudio,
+  startMockLlm,
+  stopMockLlm,
 };

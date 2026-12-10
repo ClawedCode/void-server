@@ -12,13 +12,13 @@ Feature: Chat System
     Then I should see the chat interface
     And I should see the chat sidebar
 
-  @requires-lmstudio @smoke
+  @requires-mock-llm @smoke
   Scenario: Create new chat
     Given at least one AI provider is enabled
     When I click the "New Chat" button
     Then a new chat should be created
 
-  @requires-lmstudio
+  @requires-mock-llm
   Scenario: Send message and receive response
     Given I have an active chat
     When I type "Hello, how are you?" in the message input

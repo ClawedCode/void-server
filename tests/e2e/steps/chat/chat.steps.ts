@@ -16,9 +16,9 @@ Then('I should see the chat sidebar', async function (this: VoidWorld) {
 });
 
 Given('at least one AI provider is enabled', async function (this: VoidWorld) {
-  const response = await this.request.get(`${this.config.appUrl}/api/ai-providers`);
+  const response = await this.request.get(`${this.config.appUrl}/api/ai/assignments`);
   const data: AIProviderResponse = await response.json();
-  if (!data.activeProvider) {
+  if (!data.assignments?.chat) {
     this.skip();
   }
 });

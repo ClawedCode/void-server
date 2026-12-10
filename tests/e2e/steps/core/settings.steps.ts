@@ -12,5 +12,5 @@ When('I toggle the auto-collapse navigation setting', async function (this: Void
 });
 
 Then('I should see a list of AI providers', async function (this: VoidWorld) {
-  await expect(this.page.locator('text=LM Studio, text=Provider')).toBeVisible();
+  await expect(this.page.locator('text=Presets, text=Provider')).toBeVisible();
 });

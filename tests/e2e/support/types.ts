@@ -33,7 +33,7 @@ export interface TestConfig {
   services: {
     neo4j: Neo4jServiceConfig;
     ipfs: IPFSServiceConfig;
-    lmstudio: BaseServiceConfig;
+    mockLlm: BaseServiceConfig;
     ollama?: BaseServiceConfig;
   };
   timeouts: TimeoutConfig;

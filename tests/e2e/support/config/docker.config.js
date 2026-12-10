@@ -13,7 +13,7 @@ module.exports = {
         gateway: 'http://localhost:4434/ipfs',
         mock: false,
       },
-      lmstudio: {
+      mockLlm: {
         url: 'http://host.docker.internal:1234/v1',
         mock: true,
       },

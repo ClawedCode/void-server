@@ -2,6 +2,11 @@
 
 ## [0.18.0]
 
+### Added
+
+- **`/api/ai` routes** - Catalog, presets (readiness included), assignments, system capabilities with recommended setup steps, and `recommendation/apply`; mutating routes need local access or the admin token, and recommendation apply is loopback-only
+- **`server/middleware/access.js`** - `requireLocalOrAdmin`, `requireLoopback`, `isLoopbackSocket`
+
 ### Changed
 
 - **Embeddings are Ollama-only** - Endpoint and model come from the `embeddings` assignment, falling back to `OLLAMA_URL` / `OLLAMA_EMBEDDING_MODEL`; `EMBEDDING_PROVIDER` accepts only `auto`/`ollama`
@@ -9,6 +14,7 @@
 
 ### Removed
 
+- **`/api/ai-providers`** - Replaced by `/api/ai`; the E2E suite now uses an `openai-compatible` mock preset
 - **LM Studio integration** - `lmstudio-cli`, `/api/ollama/lm-studio/*`, `/api/memories/lmstudio/models` and the LM Studio embedding provider (existing setups migrate to an `openai-compatible` preset)
 
 ## [0.17.3] - 2026-02-20

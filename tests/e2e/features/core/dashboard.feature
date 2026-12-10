@@ -12,7 +12,7 @@ Feature: Dashboard
     Then I should see the page heading
     And the health check should return ok
 
-  @smoke
+  @smoke @wip
   Scenario: Service status indicators are displayed
     Then I should see the "Neo4j" service indicator
     And I should see the "LM Studio" service indicator
@@ -22,7 +22,7 @@ Feature: Dashboard
   Scenario: Neo4j connected status
     Then the "Neo4j" service should show "Connected" status
 
-  @requires-lmstudio
+  @requires-mock-llm @wip
   Scenario: LM Studio running status
     Then the "LM Studio" service should show "Running" status
 

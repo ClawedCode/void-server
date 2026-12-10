@@ -79,9 +79,10 @@ Then('the response should contain the version', async function (this: VoidWorld)
   expect(response.version).toBeDefined();
 });
 
-Then('the response should contain providers', async function (this: VoidWorld) {
+Then('the response should contain presets', async function (this: VoidWorld) {
   const response = this.testData.lastResponse as AIProviderResponse;
-  expect(response.providers || response.activeProvider).toBeDefined();
+  expect(response.presets).toBeDefined();
+  expect(response.assignments).toBeDefined();
 });
 
 Then('the response should contain templates', async function (this: VoidWorld) {
