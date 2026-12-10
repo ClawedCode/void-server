@@ -4,7 +4,7 @@ import toast from 'react-hot-toast';
 import useSseAction from './useSseAction';
 import { Pill, StreamLog, inputClass } from './ui';
 
-const OllamaCard = ({ status, onChanged }) => {
+const OllamaCard = ({ status, onChanged, docker = false }) => {
   const [model, setModel] = useState('');
   const pull = useSseAction('/api/ai/runtimes/ollama/pull');
   const cancelled = useRef(false);
@@ -35,7 +35,9 @@ const OllamaCard = ({ status, onChanged }) => {
           <span className="text-xs text-[var(--color-text-secondary)]">v{status.version}</span>
         )}
       </div>
-      <p className="text-xs text-[var(--color-text-secondary)] font-mono break-all">{status.endpoint}</p>
+      <p className="text-xs text-[var(--color-text-secondary)] font-mono break-all">
+        {status.endpoint}
+      </p>
 
       {!running && (
         <p className="text-sm text-[var(--color-text-secondary)]" data-testid="ollama-hint">
@@ -58,38 +60,49 @@ const OllamaCard = ({ status, onChanged }) => {
         )}
       </div>
 
-      <div className="flex gap-2 items-center">
-        <input
-          className={inputClass}
-          placeholder="Model tag, e.g. llama3.2:3b"
-          value={model}
-          onChange={e => setModel(e.target.value)}
-          disabled={pull.running || !running}
-          data-testid="ollama-pull-input"
-        />
-        <button
-          onClick={doPull}
-          disabled={pull.running || !running || !model.trim()}
-          data-testid="ollama-pull"
-          className="btn btn-primary flex items-center gap-2 shrink-0"
-        >
-          {pull.running ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-          Pull
-        </button>
-        {pull.running && (
+      {docker ? (
+        <p className="text-sm text-[var(--color-text-secondary)]" data-testid="ollama-docker-hint">
+          In Docker, pull models from a terminal:{' '}
+          <code>docker compose exec ollama ollama pull &lt;model&gt;</code>
+        </p>
+      ) : (
+        <div className="flex gap-2 items-center">
+          <input
+            className={inputClass}
+            placeholder="Model tag, e.g. llama3.2:3b"
+            value={model}
+            onChange={e => setModel(e.target.value)}
+            disabled={pull.running || !running}
+            data-testid="ollama-pull-input"
+          />
           <button
-            onClick={() => {
-              cancelled.current = true;
-              pull.cancel();
-            }}
-            data-testid="ollama-cancel"
-            className="btn btn-secondary flex items-center gap-2 shrink-0"
+            onClick={doPull}
+            disabled={pull.running || !running || !model.trim()}
+            data-testid="ollama-pull"
+            className="btn btn-primary flex items-center gap-2 shrink-0"
           >
-            <X className="w-4 h-4" />
-            Cancel
+            {pull.running ? (
+              <RefreshCw className="w-4 h-4 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            Pull
           </button>
-        )}
-      </div>
+          {pull.running && (
+            <button
+              onClick={() => {
+                cancelled.current = true;
+                pull.cancel();
+              }}
+              data-testid="ollama-cancel"
+              className="btn btn-secondary flex items-center gap-2 shrink-0"
+            >
+              <X className="w-4 h-4" />
+              Cancel
+            </button>
+          )}
+        </div>
+      )}
 
       <StreamLog lines={pull.lines} running={pull.running} error={pull.error} testId="ollama-log" />
     </div>

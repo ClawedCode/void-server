@@ -4,15 +4,7 @@ import toast from 'react-hot-toast';
 import { sendJson, errorMessage } from './api';
 import useSseAction from './useSseAction';
 import { Pill, StreamLog, ConfirmButton, inputClass } from './ui';
-
-const STATE_PILLS = {
-  ready: ['success', 'Ready'],
-  loading: ['warning', 'Loading'],
-  stopped: ['warning', 'Stopped'],
-  'not-installed': ['muted', 'Not installed'],
-  unsupported: ['muted', 'Unsupported on this machine'],
-  external: ['error', 'Port in use by another process'],
-};
+import { splashStateView } from './splashState';
 
 const formatContext = n => (n >= 1000000 ? '1M' : `${n / 1024}K`) + ' tokens';
 const formatGb = bytes => `${Math.round(bytes / 1024 ** 3)} GB`;
@@ -35,7 +27,7 @@ const SplashCard = ({ status, onChanged }) => {
     setStartWithServer(!!settings.startWithServer);
   }, [settings.model, settings.context, settings.port, settings.startWithServer, status.recommendedContext]);
 
-  const [tone, label] = STATE_PILLS[status.state] || ['muted', status.state];
+  const { tone, label } = splashStateView(status.state);
   const installed = !!status.installedVersion;
   const supported = status.supported !== false;
   const body = () => ({ model, context, port: Number(port), startWithServer });

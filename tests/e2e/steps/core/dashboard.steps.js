@@ -25,7 +25,7 @@ Then(
 
 // Structure only: whichever state this machine is in, each runtime reports one of the known labels.
 Then('the Local AI indicator should show a state for Splash and for Ollama', async function () {
-  const states = /Running|Stopped|Not installed|Not running|Not available here/i;
+  const states = /Running|Stopped|Loading|Not installed|Not running|Not available here|Unsupported|Port in use|Unrecognized/i;
   for (const id of ['local-ai-splash', 'local-ai-ollama']) {
     await expect(this.page.locator(`[data-testid="${id}"]`)).toContainText(states, { timeout: 5000 });
   }

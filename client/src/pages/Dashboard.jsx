@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { fixLabel } from '../components/ai/presetFilters';
+import { splashStateView } from '../components/ai/splashState';
 import {
   Terminal,
   Database,
@@ -74,19 +75,17 @@ const Dashboard = () => {
     const checkLocalAi = async () => {
       const res = await fetch('/api/ai/runtimes');
       const data = await res.json();
-      if (!data.available) {
-        const unavailable = { status: 'disconnected', label: 'Not available here' };
+      const unavailable = { status: 'disconnected', label: 'Not available here' };
+      // In Docker the runtimes are not managed here, but Ollama status is still reported.
+      if (data.available === false || !data.splash?.state) {
         setSplashStatus(unavailable);
+      } else {
+        const view = splashStateView(data.splash.state);
+        setSplashStatus({ status: view.badge, label: view.label });
+      }
+      if (!data.ollama) {
         setOllamaStatus(unavailable);
         return;
-      }
-      const splashState = data.splash?.state;
-      if (splashState === 'running') {
-        setSplashStatus({ status: 'connected', label: 'Running' });
-      } else if (splashState === 'not-installed') {
-        setSplashStatus({ status: 'disconnected', label: 'Not installed' });
-      } else {
-        setSplashStatus({ status: 'disconnected', label: 'Stopped' });
       }
       setOllamaStatus(
         data.ollama?.state === 'running'

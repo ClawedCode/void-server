@@ -36,7 +36,15 @@ const RuntimesTab = () => {
       </div>
     );
   }
-  if (data.available === false) return <UnavailableNotice reason={data.reason} />;
+  if (data.available === false) {
+    // Docker: Splash and runtime control are unavailable, but Ollama status is still shown.
+    return (
+      <div className="space-y-6" data-testid="ai-runtimes">
+        <UnavailableNotice reason={data.reason} />
+        {data.ollama && <OllamaCard status={data.ollama} onChanged={refresh} docker />}
+      </div>
+    );
+  }
   if (failed) {
     return (
       <div className="card text-sm text-[var(--color-error)]">
