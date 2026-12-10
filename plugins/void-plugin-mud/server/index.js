@@ -2,6 +2,8 @@
 const path = require('path')
 const { dataDirs } = require('./data-dirs')
 const { seedIfEmpty } = require('./seed')
+const { createContentService } = require('./services/content-service')
+const { createLibraryRouter } = require('./routes/library')
 
 const STARTER_DIR = path.join(__dirname, '..', 'starter')
 
@@ -16,8 +18,19 @@ module.exports = async function mudPlugin(app, ctx) {
   router.use(ctx.guards.requireOwner)
   router.use(express.json({ limit: '4mb' }))
 
-  // Applied by later tasks to every LLM and render route
+  // Applied to every LLM and render route
   const aiLimit = ctx.lib.rateLimit({ windowMs: 60_000, max: 30 })
+
+  // Task 14 replaces this with the real stage runner
+  const generate = async () => { throw new ctx.lib.HttpError(503, 'AI stages not configured yet') }
+  const content = createContentService({ dirs, generate })
+  router.use('/library', createLibraryRouter({
+    express,
+    service: content,
+    asyncRoute: ctx.lib.asyncRoute,
+    broadcast: ctx.services.broadcast,
+    aiLimit
+  }))
 
   app.use(ctx.apiPath, router)
   ctx.log.info(`🗡️ MUD API mounted at ${ctx.apiPath}`)

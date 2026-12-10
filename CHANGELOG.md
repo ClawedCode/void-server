@@ -4,6 +4,7 @@
 
 ### Features
 
+- **MUD library content service and routes** - Owner-only `/api/mud/library` CRUD for items, clues, encounters, locations, themes, templates, invitations and saved maps (paths built from validated ids), procedural map generation, and LLM content generation through an injected `generate` (rate-limited; 502 on malformed replies without writing); atomic JSON store with per-file locks
 - **MUD engine and map generator** - Pure game engine (actions, dice with optional seed, discovery, state formatting, recommendations, SVG map renderer with escaped labels) and procedural map generator (`MapGenerator` takes `{ templatesFile }`) ported into the MUD plugin
 - **Render service** - Sandboxed HTML-to-PNG renderer (shared Playwright chromium, inline JS allowed, all non-data requests and WebSockets blocked, max 2 concurrent pages) for plugins; `--no-sandbox` only when `VOID_IN_CONTAINER=1` (set in Dockerfile)
 - **Capability-based plugin loader** - Plugins declare `capabilities` (`ai`, `render`, `broadcast`, `walkthrough`) and optional `nav.items` in `manifest.json` and receive a scoped `ctx` (`dataDir` under `data/<plugin>`, `apiPath`, `guards.requireOwner`, safe-path/HTTP-error/rate-limit helpers, prefixed logger); async plugin init is awaited before the server listens; capabilities show as badges in the Plugin Manager; sibling-directory plugin fallback removed
