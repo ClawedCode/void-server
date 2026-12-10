@@ -52,7 +52,10 @@ const turnNumber = (value) => {
   return n
 }
 
-const renderErrorOf = (err) => (err instanceof HttpError ? err : new HttpError(503, `Renderer unavailable: ${String(err?.message).split('\n')[0]}`))
+// Duck-typed: the core render service throws core HttpErrors, not this plugin's class
+const renderErrorOf = (err) => (Number.isInteger(err?.status)
+  ? err
+  : new HttpError(503, `Renderer unavailable: ${String(err?.message).split('\n')[0]}`))
 
 // ===== theme =====
 
@@ -652,11 +655,11 @@ const createHtmlGenerator = ({ repo, content, players, dirs, render, log = conso
     await fsp.rm(pngPath, { force: true })
     await writeAtomic(htmlPath, html)
     if (skipPng) return { htmlPath, pngPath: null, renderError: skipPng }
-    const png = await toPng(html, screenshotDelay(theme)).catch(err => {
+    const { png, err } = await toPng(html, screenshotDelay(theme)).then(buf => ({ png: buf }), failure => ({ err: failure }))
+    if (err) {
       log.warn(`Turn card PNG for ${gameId} turn ${n} not rendered: ${err.message}`)
-      return err
-    })
-    if (png instanceof Error) return { htmlPath, pngPath: null, renderError: png.message, renderStatus: png.status }
+      return { htmlPath, pngPath: null, renderError: String(err.message), renderStatus: err.status }
+    }
     await writeAtomic(pngPath, png)
     return { htmlPath, pngPath }
   }

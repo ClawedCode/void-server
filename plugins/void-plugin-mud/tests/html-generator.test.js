@@ -185,3 +185,19 @@ test('saveAll renders every turn and stops trying png once the renderer is unava
   assert.equal(attempts, 1)
   for (const n of [1, 2, 3]) assert.ok(fs.existsSync(path.join(fx.repo.gameDir(fx.gameId), 'renders', `turn-${n}.html`)))
 })
+
+test('render errors from core keep their message and status', async (t) => {
+  const fx = await createFixture(t)
+  await fx.saveTurn(1)
+  const failWith = (status, message) => generatorFor(fx, {
+    htmlToPng: async () => { throw Object.assign(new Error(message), { status }) }
+  })
+
+  const unavailable = await failWith(503, 'Renderer unavailable: x').saveTurn(fx.gameId, 1)
+  assert.equal(unavailable.renderError, 'Renderer unavailable: x')
+
+  await assert.rejects(failWith(400, 'bad html').readPng(fx.gameId, 1), { status: 400, message: 'bad html' })
+
+  const crashed = await generatorFor(fx, { htmlToPng: async () => { throw new Error('browser crashed\nstack') } }).saveTurn(fx.gameId, 1)
+  assert.equal(crashed.renderError, 'Renderer unavailable: browser crashed')
+})
