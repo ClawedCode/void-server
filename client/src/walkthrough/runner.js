@@ -36,6 +36,7 @@ export const createRunner = ({ scenario, send, waitForEvent, getState, sleep, on
   const runStep = async (step) => {
     const frame = step.frame || 1
     if (step.delay) await sleep(step.delay)
+    if (stopped) return null
     if (step.action) {
       const res = await send(frame, { type: 'walkthrough:command', action: step.action, args: step.args || {} })
       if (!res || res.ok === false) return (res && res.error) || `Action failed: ${step.action}`

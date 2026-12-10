@@ -97,6 +97,17 @@ test('stop halts before next step', async () => {
   assert.deepEqual(h.log.filter(e => e[0] === 'send').map(e => e[2]), ['a.one'])
 })
 
+test('stop during delay sends no further action', async () => {
+  const { createRunner } = await load()
+  const h = harness({ scenario })
+  let runner
+  const base = h.opts.sleep
+  h.opts.sleep = async (ms) => { await base(ms); runner.stop() }
+  runner = createRunner(h.opts)
+  assert.equal(await runner.run(), 'stopped')
+  assert.equal(h.log.some(e => e[0] === 'send'), false)
+})
+
 test('pause holds the next step until resume', async () => {
   const { createRunner } = await load()
   const h = harness({ scenario })
@@ -140,12 +151,14 @@ test('bridge ignores foreign origins and answers commands/queries', async () => 
   await listener({ origin: 'http://h', data: { type: 'walkthrough:command', id: 2, action: 'm.bad' } })
   await listener({ origin: 'http://h', data: { type: 'walkthrough:command', id: 3, action: 'm.none' } })
   await listener({ origin: 'http://h', data: { type: 'walkthrough:query', id: 4 } })
+  await listener({ origin: 'http://h', data: { type: 'walkthrough:command', id: 5, action: 'constructor' } })
   b.emit('ev', { k: 1 })
   assert.deepEqual(posted.slice(1).map(p => p[0]), [
     { type: 'walkthrough:response', id: 1, ok: true, result: 2 },
     { type: 'walkthrough:response', id: 2, ok: false, error: 'nope' },
     { type: 'walkthrough:response', id: 3, ok: false, error: 'Unknown action: m.none' },
     { type: 'walkthrough:state', id: 4, state: { s: 1 } },
+    { type: 'walkthrough:response', id: 5, ok: false, error: 'Unknown action: constructor' },
     { type: 'walkthrough:event', name: 'ev', data: { k: 1 } }
   ])
 })

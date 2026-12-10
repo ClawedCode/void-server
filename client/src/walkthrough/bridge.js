@@ -12,8 +12,8 @@ export const createBridge = ({ win, actions, getState }) => {
     const msg = event.data
     if (!msg || typeof msg !== 'object') return
     if (msg.type === 'walkthrough:command') {
-      const fn = actions.current[msg.action]
-      if (!fn) return post({ type: 'walkthrough:response', id: msg.id, ok: false, error: `Unknown action: ${msg.action}` })
+      const fn = Object.hasOwn(actions.current, msg.action) ? actions.current[msg.action] : null
+      if (typeof fn !== 'function') return post({ type: 'walkthrough:response', id: msg.id, ok: false, error: `Unknown action: ${msg.action}` })
       const out = await Promise.resolve()
         .then(() => fn(msg.args || {}))
         .then(result => ({ ok: true, result }), err => ({ ok: false, error: err?.message || String(err) }))
