@@ -15,7 +15,7 @@ const Placeholder = ({ label }) => (
     className="card text-sm text-[var(--color-text-secondary)]"
     data-testid={`ai-placeholder-${label.toLowerCase()}`}
   >
-    {label}: Coming in the next step
+    {label}: This view arrives in the next update.
   </div>
 );
 

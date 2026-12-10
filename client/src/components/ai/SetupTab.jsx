@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { getJson } from './api';
 import RecommendationCard from './RecommendationCard';
@@ -11,8 +11,17 @@ const SetupTab = ({ onNavigate }) => {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const refresh = useCallback(async () => {
     const [sys, pre] = await Promise.all([getJson('/api/ai/system'), getJson('/api/ai/presets')]);
+    if (!mountedRef.current) return;
     setFailed(!sys.recommendation || !pre.presets);
     setSystem(sys.recommendation ? sys : null);
     setPresets(pre.presets || {});

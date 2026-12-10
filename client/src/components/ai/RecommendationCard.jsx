@@ -46,8 +46,12 @@ const StepIcon = ({ state }) => {
 };
 
 const copyHint = async hint => {
-  await navigator.clipboard?.writeText(hint).catch(() => null);
-  toast.success('Copied');
+  const copied = await Promise.resolve(navigator.clipboard?.writeText(hint)).then(
+    () => !!navigator.clipboard,
+    () => false
+  );
+  if (copied) toast.success('Copied');
+  else toast.error('Copy failed — select the text manually');
 };
 
 const RecommendationCard = ({ system, onNavigate, onApplied }) => {
