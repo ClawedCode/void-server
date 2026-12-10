@@ -1,0 +1,606 @@
+{
+  "_schema": {
+    "description": "Map template definitions - supports two formats: parametric (legacy) and baseLayout (visual)",
+    "version": "2.0.0",
+    "templateTypes": {
+      "parametric": "Legacy format using anchors/positions/distributions (still supported)",
+      "baseLayout": "Visual format with exact room/corridor definitions created in template builder"
+    },
+    "parametricStructure": {
+      "id": "string - Unique template identifier",
+      "name": "string - Display name",
+      "description": "string - Template description",
+      "theme": "string - Theme ID or 'any'",
+      "anchors": "array - Anchor area definitions",
+      "connections": "array - Forced connection rules",
+      "fillPercentage": "number - Percentage of additional organic areas (0.0-1.0)"
+    },
+    "baseLayoutStructure": {
+      "id": "string - Unique template identifier",
+      "name": "string - Display name",
+      "description": "string - Template description",
+      "theme": "string - Theme ID or 'any'",
+      "baseLayout": {
+        "version": "string - Schema version",
+        "created": "string - ISO timestamp",
+        "author": "string - Creator name",
+        "areas": "array - Exact area definitions [{ id, x, y, w, h, type, floor }]",
+        "corridors": "array - Exact corridor definitions [{ id, from, to, points, connectionType }]"
+      },
+      "variations": {
+        "allowExtraAreas": "boolean - Allow adding random areas",
+        "maxExtraAreas": "number - Maximum additional areas",
+        "allowExtraConnections": "boolean - Allow adding loop connections",
+        "maxExtraConnections": "number - Maximum additional connections"
+      }
+    },
+    "anchor": {
+      "id": "string - Anchor ID or pattern (e.g., 'hub', 'spoke*')",
+      "role": "string - Semantic role (center, endpoint, wing, etc.)",
+      "size": "string - 'small' | 'medium' | 'large' | 'xlarge'",
+      "position": "string - 'center' | {x, y} | distribution type",
+      "distribution": "string - 'radial' | 'linear' | 'grid' (for multiple areas)",
+      "count": "number - Number of areas to create (for patterns)",
+      "radius": "number - Distance from center (0.0-1.0, fraction of grid)",
+      "floor": "number - Floor level (optional)"
+    },
+    "connection": {
+      "from": "string - Source anchor ID or pattern",
+      "to": "string - Target anchor ID or pattern",
+      "type": "string - 'forced' | 'preferred' (forced = always connect, preferred = suggest)"
+    }
+  },
+  "templates": {
+    "hero_journey": {
+      "id": "hero_journey",
+      "name": "Hero Journey",
+      "description": "basic hero journey",
+      "theme": "any",
+      "baseLayout": {
+        "version": "1.0",
+        "created": "2025-10-13T05:28:02.581Z",
+        "author": "user",
+        "areas": [
+          {
+            "id": "R1",
+            "x": 0,
+            "y": 1,
+            "w": 6,
+            "h": 6,
+            "type": "start",
+            "floor": 0
+          },
+          {
+            "id": "R2",
+            "x": 8,
+            "y": 0,
+            "w": 8,
+            "h": 8,
+            "type": "normal",
+            "floor": 0
+          },
+          {
+            "id": "R3",
+            "x": 7,
+            "y": 11,
+            "w": 10,
+            "h": 10,
+            "type": "normal",
+            "floor": 0
+          },
+          {
+            "id": "R4",
+            "x": 20,
+            "y": 13,
+            "w": 6,
+            "h": 6,
+            "type": "normal",
+            "floor": 0
+          },
+          {
+            "id": "R5",
+            "x": 29,
+            "y": 10,
+            "w": 12,
+            "h": 12,
+            "type": "boss",
+            "floor": 0
+          },
+          {
+            "id": "R6",
+            "x": 32,
+            "y": 2,
+            "w": 6,
+            "h": 6,
+            "type": "treasure",
+            "floor": 0
+          },
+          {
+            "id": "R7",
+            "x": 40,
+            "y": 2,
+            "w": 6,
+            "h": 6,
+            "type": "exit",
+            "floor": 0
+          }
+        ],
+        "corridors": [
+          {
+            "id": "C1",
+            "from": "R1",
+            "to": "R2",
+            "points": [
+              [
+                6,
+                4
+              ],
+              [
+                8,
+                4
+              ]
+            ],
+            "connectionType": "normal"
+          },
+          {
+            "id": "C2",
+            "from": "R2",
+            "to": "R3",
+            "points": [
+              [
+                12,
+                8
+              ],
+              [
+                12,
+                11
+              ]
+            ],
+            "connectionType": "normal"
+          },
+          {
+            "id": "C3",
+            "from": "R3",
+            "to": "R4",
+            "points": [
+              [
+                17,
+                16
+              ],
+              [
+                20,
+                16
+              ]
+            ],
+            "connectionType": "normal"
+          },
+          {
+            "id": "C4",
+            "from": "R4",
+            "to": "R5",
+            "points": [
+              [
+                26,
+                16
+              ],
+              [
+                29,
+                16
+              ]
+            ],
+            "connectionType": "normal"
+          },
+          {
+            "id": "C5",
+            "from": "R5",
+            "to": "R6",
+            "points": [
+              [
+                35,
+                10
+              ],
+              [
+                35,
+                8
+              ]
+            ],
+            "connectionType": "normal"
+          },
+          {
+            "id": "C6",
+            "from": "R6",
+            "to": "R7",
+            "points": [
+              [
+                38,
+                5
+              ],
+              [
+                40,
+                5
+              ]
+            ],
+            "connectionType": "normal"
+          }
+        ]
+      },
+      "variations": {
+        "allowExtraAreas": true,
+        "maxExtraAreas": 3,
+        "allowExtraConnections": false,
+        "maxExtraConnections": 2
+      }
+    },
+    "mansion": {
+      "id": "mansion",
+      "name": "Mansion",
+      "description": "Deadly Mansion",
+      "theme": "lovecraftian",
+      "baseLayout": {
+        "version": "1.0",
+        "created": "2025-10-13T15:06:09.690Z",
+        "author": "user",
+        "areas": [
+          {
+            "id": "R1",
+            "x": 13,
+            "y": 0,
+            "w": 6,
+            "h": 6,
+            "type": "start",
+            "floor": 0
+          },
+          {
+            "id": "R2",
+            "x": 13,
+            "y": 7,
+            "w": 6,
+            "h": 6,
+            "type": "normal",
+            "floor": 0
+          },
+          {
+            "id": "R3",
+            "x": 23,
+            "y": 7,
+            "w": 6,
+            "h": 6,
+            "type": "normal",
+            "floor": 0
+          },
+          {
+            "id": "R4",
+            "x": 23,
+            "y": 15,
+            "w": 6,
+            "h": 6,
+            "type": "normal",
+            "floor": 0
+          },
+          {
+            "id": "R5",
+            "x": 12,
+            "y": 15,
+            "w": 8,
+            "h": 8,
+            "type": "normal",
+            "floor": 0
+          },
+          {
+            "id": "R6",
+            "x": 3,
+            "y": 7,
+            "w": 6,
+            "h": 6,
+            "type": "normal",
+            "floor": 0
+          },
+          {
+            "id": "R7",
+            "x": 21,
+            "y": 28,
+            "w": 12,
+            "h": 12,
+            "type": "boss",
+            "floor": -1
+          },
+          {
+            "id": "R8",
+            "x": 24,
+            "y": 20,
+            "w": 6,
+            "h": 6,
+            "type": "treasure",
+            "floor": -1
+          },
+          {
+            "id": "R9",
+            "x": 24,
+            "y": 12,
+            "w": 6,
+            "h": 6,
+            "type": "exit",
+            "floor": -1
+          },
+          {
+            "id": "R10",
+            "x": 34,
+            "y": 10,
+            "w": 6,
+            "h": 6,
+            "type": "normal",
+            "floor": 1
+          },
+          {
+            "id": "R11",
+            "x": 34,
+            "y": 18,
+            "w": 6,
+            "h": 6,
+            "type": "normal",
+            "floor": 1
+          },
+          {
+            "id": "R12",
+            "x": 34,
+            "y": 26,
+            "w": 6,
+            "h": 6,
+            "type": "normal",
+            "floor": 1
+          },
+          {
+            "id": "R13",
+            "x": 34,
+            "y": 34,
+            "w": 6,
+            "h": 6,
+            "type": "treasure",
+            "floor": 1
+          },
+          {
+            "id": "R14",
+            "x": 3,
+            "y": 16,
+            "w": 6,
+            "h": 6,
+            "type": "normal",
+            "floor": 0
+          }
+        ],
+        "corridors": [
+          {
+            "id": "C2",
+            "from": "R2",
+            "to": "R3",
+            "points": [
+              [
+                19,
+                10
+              ],
+              [
+                23,
+                10
+              ]
+            ],
+            "connectionType": "normal"
+          },
+          {
+            "id": "C3",
+            "from": "R2",
+            "to": "R6",
+            "points": [
+              [
+                13,
+                10
+              ],
+              [
+                9,
+                10
+              ]
+            ],
+            "connectionType": "normal"
+          },
+          {
+            "id": "C4",
+            "from": "R2",
+            "to": "R5",
+            "points": [
+              [
+                16,
+                13
+              ],
+              [
+                16,
+                15
+              ]
+            ],
+            "connectionType": "normal"
+          },
+          {
+            "id": "C5",
+            "from": "R3",
+            "to": "R4",
+            "points": [
+              [
+                26,
+                13
+              ],
+              [
+                26,
+                15
+              ]
+            ],
+            "connectionType": "normal"
+          },
+          {
+            "id": "C7",
+            "from": "R7",
+            "to": "R8",
+            "points": [
+              [
+                27,
+                28
+              ],
+              [
+                27,
+                26
+              ]
+            ],
+            "connectionType": "normal"
+          },
+          {
+            "id": "C8",
+            "from": "R8",
+            "to": "R9",
+            "points": [
+              [
+                27,
+                20
+              ],
+              [
+                27,
+                18
+              ]
+            ],
+            "connectionType": "normal"
+          },
+          {
+            "id": "C9",
+            "from": "R6",
+            "to": "R14",
+            "points": [
+              [
+                6,
+                13
+              ],
+              [
+                6,
+                16
+              ]
+            ],
+            "connectionType": "normal"
+          },
+          {
+            "id": "C10",
+            "from": "R10",
+            "to": "R11",
+            "points": [
+              [
+                37,
+                16
+              ],
+              [
+                37,
+                18
+              ]
+            ],
+            "connectionType": "normal"
+          },
+          {
+            "id": "C11",
+            "from": "R1",
+            "to": "R2",
+            "points": [
+              [
+                16,
+                6
+              ],
+              [
+                16,
+                7
+              ]
+            ],
+            "connectionType": "normal"
+          },
+          {
+            "id": "C12",
+            "from": "R11",
+            "to": "R12",
+            "points": [
+              [
+                37,
+                24
+              ],
+              [
+                37,
+                26
+              ]
+            ],
+            "connectionType": "normal"
+          },
+          {
+            "id": "C14",
+            "from": "R14",
+            "to": "R11",
+            "points": [
+              [
+                9,
+                19
+              ],
+              [
+                21.5,
+                19
+              ],
+              [
+                21.5,
+                21
+              ],
+              [
+                34,
+                21
+              ]
+            ],
+            "connectionType": "stairs-up"
+          },
+          {
+            "id": "C15",
+            "from": "R12",
+            "to": "R13",
+            "points": [
+              [
+                37,
+                32
+              ],
+              [
+                37,
+                34
+              ]
+            ],
+            "connectionType": "secret"
+          },
+          {
+            "id": "C16",
+            "from": "R4",
+            "to": "R7",
+            "points": [
+              [
+                23,
+                18.1875
+              ],
+              [
+                23,
+                26.1875
+              ],
+              [
+                33,
+                26.1875
+              ],
+              [
+                33,
+                34.1875
+              ]
+            ],
+            "connectionType": "stairs-down"
+          }
+        ]
+      },
+      "variations": {
+        "allowExtraAreas": false,
+        "maxExtraAreas": 3,
+        "allowExtraConnections": false,
+        "maxExtraConnections": 2
+      }
+    }
+  }
+}

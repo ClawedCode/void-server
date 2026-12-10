@@ -1,0 +1,59 @@
+{
+  "_meta": {
+    "description": "Index of all saved map templates",
+    "version": "2.0.0",
+    "lastUpdated": "2026-12-10T00:00:00.000Z"
+  },
+  "maps": [
+    {
+      "id": "map_test_dungeon_template",
+      "name": "Test Dungeon Template",
+      "theme": "terminal",
+      "filepath": "terminal/map_test_dungeon_template.json",
+      "createdAt": "2025-10-26T00:00:00.000Z",
+      "timesUsed": 0,
+      "difficulty": {
+        "rating": 2,
+        "autoCalculated": false
+      },
+      "stats": {
+        "gridSize": 2400,
+        "areaCount": 7,
+        "encounterCount": 3,
+        "itemCount": 3,
+        "corridorCount": 6,
+        "darkAreaCount": 0,
+        "hazardCount": 0
+      },
+      "tags": [
+        "test",
+        "balanced",
+        "tutorial"
+      ],
+      "description": "Balanced 7-room dungeon for testing: 2 regular encounters, 1 boss, safe rooms for resting. Designed for 15-25 turn completion.",
+      "notes": "Test template: R1 (start) → R2 (Corrupted Process + HP potion) → R3 (safe rest) → R4 (Rogue Bot + EMP) → R5 (boss) → R6 (treasure) → R7 (exit)"
+    },
+    {
+      "id": "map_lovecraftian_1764122543951",
+      "name": "Eldritch Depths Medium 14A",
+      "theme": "lovecraftian",
+      "filepath": "lovecraftian/map_lovecraftian_1764122543951.json",
+      "createdAt": "2025-11-26T02:02:23.960Z",
+      "timesUsed": 0,
+      "difficulty": {
+        "rating": 3,
+        "autoCalculated": false
+      },
+      "stats": {
+        "gridSize": 2400,
+        "areaCount": 14,
+        "encounterCount": 4,
+        "itemCount": 3,
+        "corridorCount": 13,
+        "darkAreaCount": 0,
+        "hazardCount": 0
+      },
+      "tags": []
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "name": "void-plugin-mud",
+  "version": "0.1.0",
+  "minServerVersion": "0.18.0",
+  "description": "Game-master studio for AI-narrated MUD dungeon games: themes, maps, library content, players and rendered turn cards",
+  "server": {
+    "entry": "server/index.js"
+  },
+  "client": {
+    "entry": "client/index.jsx"
+  },
+  "capabilities": ["ai", "render", "broadcast", "walkthrough"],
+  "nav": {
+    "section": "MUD",
+    "title": "MUD",
+    "icon": "swords",
+    "items": [
+      { "title": "Dashboard", "path": "", "icon": "layout-dashboard" },
+      { "title": "Themes", "path": "/library/themes", "icon": "palette" },
+      { "title": "Maps", "path": "/library/maps", "icon": "map" },
+      { "title": "Templates", "path": "/library/templates", "icon": "layout-template" },
+      { "title": "Items", "path": "/library/items", "icon": "package" },
+      { "title": "Clues", "path": "/library/clues", "icon": "search" },
+      { "title": "Encounters", "path": "/library/encounters", "icon": "skull" },
+      { "title": "Locations", "path": "/library/locations", "icon": "map-pin" },
+      { "title": "Invitations", "path": "/library/invitations", "icon": "mail" },
+      { "title": "Players", "path": "/players", "icon": "users" }
+    ]
+  },
+  "defaultMountPath": "/mud",
+  "dependencies": {
+    "runtime": ["react-router-dom", "react-hot-toast", "lucide-react"],
+    "devDependencies": []
+  }
+}

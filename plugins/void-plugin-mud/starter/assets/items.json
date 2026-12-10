@@ -1,0 +1,881 @@
+{
+  "_meta": {
+    "lastUpdated": "2025-10-13T19:39:15.437Z",
+    "generationCount": 12
+  },
+  "worn_keyboard": {
+    "id": "worn_keyboard",
+    "name": "Worn Keyboard",
+    "type": "weapon",
+    "theme": "terminal",
+    "emoji": "⌨️",
+    "description": "An old mechanical keyboard. Heavy enough to bash with. The keys still click.",
+    "damage": "1d6+1",
+    "bonus": 0,
+    "preferredLocations": [],
+    "preferredEncounters": [],
+    "preferredRoomRoles": [],
+    "preferredDepth": "start"
+  },
+  "rusty_sword": {
+    "id": "rusty_sword",
+    "name": "Rusty Sword",
+    "type": "weapon",
+    "theme": "any",
+    "emoji": "⚔️",
+    "description": "An old blade, tarnished but serviceable. It hums faintly with residual data.",
+    "damage": "1d6",
+    "bonus": 0,
+    "preferredLocations": [
+      "storage_room",
+      "terminal_graveyard",
+      "assembly_line_bay"
+    ],
+    "preferredEncounters": [
+      "shadow_lurker",
+      "grue"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredDepth": "early"
+  },
+  "glitch_shard": {
+    "id": "glitch_shard",
+    "name": "Glitch Shard",
+    "type": "consumable",
+    "theme": "glitch",
+    "description": "A fragment of broken reality. Can be consumed to restore 1d6 HP.",
+    "effect": "heal",
+    "value": "1d6",
+    "emoji": "💎"
+  },
+  "process_core": {
+    "id": "process_core",
+    "name": "Process Core",
+    "type": "material",
+    "theme": "terminal",
+    "description": "The heart of a corrupted process. Could be useful for crafting.",
+    "preferredLocations": [
+      "compiler_chamber",
+      "compiler_forge",
+      "mainframe_core"
+    ],
+    "preferredEncounters": [
+      "corrupted_process",
+      "memory_leak"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredDepth": "any",
+    "emoji": "🔮"
+  },
+  "circuit_board": {
+    "id": "circuit_board",
+    "name": "Circuit Board",
+    "type": "material",
+    "theme": "terminal",
+    "description": "Salvaged electronics, still warm. Potential upgrade material.",
+    "preferredLocations": [
+      "diagnostic_lab",
+      "assembly_line_bay",
+      "server_room",
+      "hexadecimal_workshop"
+    ],
+    "preferredEncounters": [
+      "rogue_bot",
+      "virus_bot"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredDepth": "early",
+    "emoji": "🔌"
+  },
+  "repair_kit": {
+    "id": "repair_kit",
+    "name": "Repair Kit",
+    "type": "consumable",
+    "theme": "void",
+    "description": "Emergency nanobots. Restores 2d6 HP.",
+    "effect": "heal",
+    "value": "2d6",
+    "emoji": "🔧"
+  },
+  "memory_crystal": {
+    "id": "memory_crystal",
+    "name": "Memory Crystal",
+    "type": "treasure",
+    "theme": "terminal",
+    "description": "Crystallized information from the data vault. Shimmers with preserved dreams.",
+    "value": 100,
+    "preferredLocations": [
+      "data_vault",
+      "memory_banks",
+      "virtual_memory_cavern"
+    ],
+    "preferredEncounters": [
+      "data_wraith",
+      "shadow_lurker"
+    ],
+    "preferredRoomRoles": [
+      "secret",
+      "treasure"
+    ],
+    "preferredDepth": "mid",
+    "emoji": "💠"
+  },
+  "encryption_key": {
+    "id": "encryption_key",
+    "name": "Encryption Key",
+    "type": "key_item",
+    "theme": "terminal",
+    "description": "A cipher that might unlock deeper mysteries. Glows with purpose.",
+    "preferredLocations": [
+      "firmware_sanctum",
+      "data_vault",
+      "system_console"
+    ],
+    "preferredEncounters": [
+      "firewall_guardian",
+      "data_wraith"
+    ],
+    "preferredRoomRoles": [
+      "secret",
+      "treasure"
+    ],
+    "preferredDepth": "mid",
+    "emoji": "🔐"
+  },
+  "void_fragment": {
+    "id": "void_fragment",
+    "name": "Void Fragment",
+    "type": "trophy",
+    "theme": "void",
+    "description": "A shard of THE NOTHING itself, somehow stable. Proof of your triumph over entropy.",
+    "value": 1000,
+    "emoji": "🌑"
+  },
+  "reality_anchor": {
+    "id": "reality_anchor",
+    "name": "Reality Anchor",
+    "type": "artifact",
+    "theme": "glitch",
+    "description": "A nexus point of existence. While carried, you resist void corruption. The ultimate prize.",
+    "effect": "protection",
+    "bonus": 2,
+    "emoji": "⚓"
+  },
+  "torch": {
+    "id": "torch",
+    "name": "Torch",
+    "type": "light_source",
+    "theme": "any",
+    "description": "A simple burning torch. Provides light to ward off creatures of darkness.",
+    "effect": "light",
+    "duration": 10,
+    "consumable": true,
+    "preferredLocations": [
+      "storage_room",
+      "cable_tunnel",
+      "cooling_system_tunnel",
+      "dark_corridor"
+    ],
+    "preferredEncounters": [
+      "grue",
+      "shadow_lurker"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredDepth": "early",
+    "emoji": "🔥"
+  },
+  "lantern": {
+    "id": "lantern",
+    "name": "Brass Lantern",
+    "type": "light_source",
+    "theme": "any",
+    "description": "A sturdy brass lantern with a steady flame. Illuminates the darkest places.",
+    "effect": "light",
+    "duration": 999,
+    "consumable": false,
+    "preferredLocations": [
+      "storage_room",
+      "dark_corridor",
+      "cable_tunnel"
+    ],
+    "preferredEncounters": [
+      "grue"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredDepth": "early",
+    "emoji": "🏮"
+  },
+  "health_potion": {
+    "id": "health_potion",
+    "name": "Health Potion",
+    "type": "consumable",
+    "theme": "any",
+    "description": "A vial of crimson liquid that glows faintly. Restores 3d6 HP.",
+    "effect": "heal",
+    "value": "3d6",
+    "preferredLocations": [
+      "diagnostic_lab",
+      "terminal_graveyard",
+      "storage_room"
+    ],
+    "preferredEncounters": [],
+    "preferredRoomRoles": [
+      "normal",
+      "treasure"
+    ],
+    "preferredDepth": "any",
+    "emoji": "🧪"
+  },
+  "wooden_shield": {
+    "id": "wooden_shield",
+    "name": "Wooden Shield",
+    "type": "armor",
+    "theme": "any",
+    "description": "A sturdy oak shield reinforced with iron bands. Provides +2 AC.",
+    "effect": "defense",
+    "bonus": 2,
+    "preferredLocations": [
+      "storage_room",
+      "assembly_line_bay"
+    ],
+    "preferredEncounters": [
+      "rogue_bot"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredDepth": "early",
+    "emoji": "🛡️"
+  },
+  "magic_scroll": {
+    "id": "magic_scroll",
+    "name": "Scroll of Protection",
+    "type": "consumable",
+    "theme": "any",
+    "description": "An ancient parchment inscribed with warding runes. Grants temporary invulnerability.",
+    "effect": "protection_buff",
+    "duration": 3,
+    "preferredLocations": [
+      "firmware_sanctum",
+      "data_vault",
+      "backup_archive"
+    ],
+    "preferredEncounters": [
+      "data_wraith"
+    ],
+    "preferredRoomRoles": [
+      "secret",
+      "treasure"
+    ],
+    "preferredDepth": "mid",
+    "emoji": "📜"
+  },
+  "rope": {
+    "id": "rope",
+    "name": "Coil of Rope",
+    "type": "tool",
+    "theme": "any",
+    "description": "50 feet of strong hemp rope. Essential for any adventurer.",
+    "effect": "utility",
+    "preferredLocations": [
+      "cable_tunnel",
+      "cooling_system_tunnel",
+      "storage_room"
+    ],
+    "preferredEncounters": [],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredDepth": "early",
+    "emoji": "🪢"
+  },
+  "compass": {
+    "id": "compass",
+    "name": "Navigator's Compass",
+    "type": "tool",
+    "theme": "any",
+    "description": "A brass compass that always points to the nearest exit. Or does it?",
+    "effect": "navigation",
+    "preferredLocations": [
+      "system_console",
+      "terminal_graveyard"
+    ],
+    "preferredEncounters": [],
+    "preferredRoomRoles": [
+      "normal",
+      "treasure"
+    ],
+    "preferredDepth": "mid",
+    "emoji": "🧭"
+  },
+  "boot_disk": {
+    "id": "boot_disk",
+    "name": "Boot Disk",
+    "type": "consumable",
+    "effect": "restore_hp",
+    "description": "A pristine 5.25\" floppy disk labeled RESTORE.SYS",
+    "spawnWeight": 3,
+    "theme": "terminal",
+    "preferredLocations": [
+      "bootstrap_loading_bay",
+      "system_console",
+      "terminal_graveyard"
+    ],
+    "preferredEncounters": [
+      "kernel_panic"
+    ],
+    "preferredRoomRoles": [
+      "boss",
+      "treasure"
+    ],
+    "preferredDepth": "late",
+    "emoji": "💾"
+  },
+  "admin_keycard": {
+    "id": "admin_keycard",
+    "name": "Admin Keycard",
+    "type": "key",
+    "effect": "unlock",
+    "description": "A magnetic stripe card reading SYSTEM ADMINISTRATOR",
+    "spawnWeight": 1,
+    "theme": "terminal",
+    "preferredLocations": [
+      "mainframe_core",
+      "server_room",
+      "data_vault",
+      "system_console",
+      "firmware_sanctum"
+    ],
+    "preferredEncounters": [
+      "kernel_panic",
+      "firewall_guardian"
+    ],
+    "preferredRoomRoles": [
+      "boss",
+      "treasure",
+      "secret"
+    ],
+    "preferredDepth": "late",
+    "emoji": "🪪"
+  },
+  "memory_module": {
+    "id": "memory_module",
+    "name": "Memory Module",
+    "type": "consumable",
+    "effect": "buff_stats",
+    "description": "A 1MB RAM chip - immense power by 1985 standards",
+    "spawnWeight": 2,
+    "theme": "terminal",
+    "preferredLocations": [
+      "memory_banks",
+      "memory_bank_chamber",
+      "mainframe_core"
+    ],
+    "preferredEncounters": [
+      "corrupted_process",
+      "memory_leak"
+    ],
+    "preferredRoomRoles": [
+      "normal",
+      "treasure"
+    ],
+    "preferredDepth": "mid",
+    "emoji": "🧠"
+  },
+  "debugger": {
+    "id": "debugger",
+    "name": "Debug Tool",
+    "type": "weapon",
+    "description": "A handheld diagnostic tool. Modest damage, but deals bonus damage against corrupted enemies. Deals 1d4+1 damage (+2 vs corrupted).",
+    "damage": "1d4",
+    "bonus": 1,
+    "bonusVsCorrupted": 2,
+    "spawnWeight": 2,
+    "theme": "terminal",
+    "preferredLocations": [
+      "debug_chamber",
+      "debug_chamber_1",
+      "diagnostic_lab"
+    ],
+    "preferredEncounters": [
+      "corrupted_process",
+      "virus_bot"
+    ],
+    "preferredRoomRoles": [
+      "secret",
+      "treasure"
+    ],
+    "preferredDepth": "mid",
+    "emoji": "🔨"
+  },
+  "root_password": {
+    "id": "root_password",
+    "name": "Root Password File",
+    "type": "key_item",
+    "effect": "master_unlock",
+    "description": "A dot-matrix printout containing SYSTEM-level credentials",
+    "spawnWeight": 1,
+    "theme": "terminal",
+    "preferredLocations": [
+      "system_console",
+      "mainframe_core",
+      "firmware_sanctum"
+    ],
+    "preferredEncounters": [
+      "kernel_panic",
+      "firewall_guardian"
+    ],
+    "preferredRoomRoles": [
+      "boss",
+      "secret"
+    ],
+    "preferredDepth": "late",
+    "emoji": "🔑"
+  },
+  "elder_sign": {
+    "id": "elder_sign",
+    "name": "Elder Sign Amulet",
+    "type": "protection",
+    "effect": "ward",
+    "description": "A silver pendant carved with a five-pointed symbol of protection",
+    "spawnWeight": 2,
+    "theme": "lovecraftian",
+    "emoji": "✡️"
+  },
+  "necronomicon_page": {
+    "id": "necronomicon_page",
+    "name": "Page from the Necronomicon",
+    "type": "scroll",
+    "effect": "knowledge",
+    "description": "A fragment of forbidden text written in unknown characters",
+    "spawnWeight": 1,
+    "theme": "lovecraftian",
+    "emoji": "📖"
+  },
+  "sanity_draught": {
+    "id": "sanity_draught",
+    "name": "Draught of Clarity",
+    "type": "consumable",
+    "effect": "restore_sanity",
+    "description": "A vial of opalescent liquid that quiets the whispers",
+    "spawnWeight": 3,
+    "theme": "lovecraftian",
+    "emoji": "🍶"
+  },
+  "eldritch_blade": {
+    "id": "eldritch_blade",
+    "name": "Eldritch Dagger",
+    "type": "weapon",
+    "effect": "bonus_damage",
+    "description": "An obsidian blade etched with pre-human runes. It hums with wrongness.",
+    "spawnWeight": 2,
+    "theme": "lovecraftian",
+    "emoji": "🗡️"
+  },
+  "cult_vestments": {
+    "id": "cult_vestments",
+    "name": "Cult Vestments",
+    "type": "armor",
+    "effect": "stealth",
+    "description": "Hooded robes that let you pass as one of the faithful",
+    "spawnWeight": 2,
+    "theme": "lovecraftian",
+    "emoji": "🥋"
+  },
+  "thermal_pack": {
+    "id": "thermal_pack",
+    "name": "Emergency Thermal Pack",
+    "type": "consumable",
+    "effect": "restore_hp",
+    "description": "A heat source that can warm frozen limbs and restore circulation",
+    "spawnWeight": 3,
+    "theme": "void",
+    "emoji": "🌡️"
+  },
+  "void_sample": {
+    "id": "void_sample",
+    "name": "Void Sample Container",
+    "type": "key_item",
+    "effect": "quest",
+    "description": "A sealed container holding something from outside normal space",
+    "spawnWeight": 1,
+    "theme": "void",
+    "emoji": "🧫"
+  },
+  "oxygen_canister": {
+    "id": "oxygen_canister",
+    "name": "Emergency Oxygen",
+    "type": "consumable",
+    "effect": "restore_breath",
+    "description": "A pressurized cylinder of breathable air. 30 minutes remaining.",
+    "spawnWeight": 3,
+    "theme": "void",
+    "emoji": "🫁"
+  },
+  "signal_flare": {
+    "id": "signal_flare",
+    "name": "Signal Flare Gun",
+    "type": "weapon",
+    "effect": "light_damage",
+    "description": "A handheld flare launcher. Bright enough to hurt creatures of darkness. Deals 2d6 damage (+3 vs grues). Single use.",
+    "damage": "2d6",
+    "bonus": 0,
+    "bonusVsGrue": 3,
+    "singleUse": true,
+    "onUseMessage": "The signal flare explodes in brilliant red light!",
+    "spawnWeight": 2,
+    "preferredDepth": "mid",
+    "theme": "void",
+    "emoji": "🔫"
+  },
+  "crew_datapad": {
+    "id": "crew_datapad",
+    "name": "Crew Member's Data Pad",
+    "type": "key_item",
+    "effect": "unlock_logs",
+    "description": "A personal terminal with encrypted logs. What happened here?",
+    "spawnWeight": 2,
+    "theme": "void",
+    "emoji": "📱"
+  },
+  "almond_water": {
+    "id": "almond_water",
+    "name": "Almond Water",
+    "type": "consumable",
+    "effect": "restore_hp",
+    "description": "A plastic bottle of clear liquid. It smells faintly of almonds.",
+    "spawnWeight": 4,
+    "source": "starter",
+    "themeId": "backrooms",
+    "editable": true,
+    "theme": "backrooms",
+    "emoji": "🥤"
+  },
+  "level_key": {
+    "id": "level_key",
+    "name": "Level Key",
+    "type": "key",
+    "effect": "unlock",
+    "description": "A keycard that might lead to another level. Or deeper in.",
+    "spawnWeight": 1,
+    "theme": "backrooms",
+    "emoji": "🗝️"
+  },
+  "office_supplies": {
+    "id": "office_supplies",
+    "name": "Makeshift Weapon",
+    "type": "weapon",
+    "effect": "basic_damage",
+    "description": "A stapler, scissors, and a ruler taped together. Desperate times.",
+    "spawnWeight": 3,
+    "theme": "backrooms",
+    "emoji": "✂️"
+  },
+  "energy_bar": {
+    "id": "energy_bar",
+    "name": "Expired Energy Bar",
+    "type": "consumable",
+    "effect": "restore_stamina",
+    "description": "Found in a desk drawer. Best by: 1996. Still edible. Probably.",
+    "spawnWeight": 3,
+    "theme": "backrooms",
+    "emoji": "🍫"
+  },
+  "wall_map": {
+    "id": "wall_map",
+    "name": "Hand-Drawn Map",
+    "type": "tool",
+    "effect": "navigation",
+    "description": "Someone tried to map this place. The ink trails off into scribbles.",
+    "spawnWeight": 2,
+    "theme": "backrooms",
+    "emoji": "🗺️"
+  },
+  "debug_console": {
+    "id": "debug_console",
+    "name": "Debug Console Access",
+    "type": "tool",
+    "effect": "noclip",
+    "description": "A command line interface that lets you break the rules",
+    "spawnWeight": 1,
+    "theme": "glitch",
+    "emoji": "💻"
+  },
+  "code_fragment": {
+    "id": "code_fragment",
+    "name": "Code Fragment",
+    "type": "consumable",
+    "effect": "restore_hp",
+    "description": "A piece of source code. Reading it reconstructs your data.",
+    "spawnWeight": 3,
+    "theme": "glitch",
+    "emoji": "📝"
+  },
+  "patch_file": {
+    "id": "patch_file",
+    "name": "Emergency Patch",
+    "type": "consumable",
+    "effect": "fix_corruption",
+    "description": "A hotfix for reality errors. Apply directly to glitches.",
+    "spawnWeight": 3,
+    "theme": "glitch",
+    "emoji": "📎"
+  },
+  "memory_dump": {
+    "id": "memory_dump",
+    "name": "Core Memory Dump",
+    "type": "key_item",
+    "effect": "reveal_truth",
+    "description": "Raw memory contents. You can see the code that defines you.",
+    "spawnWeight": 1,
+    "theme": "glitch",
+    "emoji": "📊"
+  },
+  "exploit_kit": {
+    "id": "exploit_kit",
+    "name": "Exploit Kit",
+    "type": "weapon",
+    "effect": "bypass_defense",
+    "description": "A collection of zero-day vulnerabilities. Works on anything digital.",
+    "spawnWeight": 2,
+    "theme": "glitch",
+    "emoji": "💣"
+  },
+  "currency_bits": {
+    "id": "currency_bits",
+    "name": "Bits",
+    "type": "currency",
+    "theme": "terminal",
+    "description": "Digital currency used in the terminal realm. Small fragments of data.",
+    "stackable": true,
+    "quantity": 10,
+    "emoji": "🪙"
+  },
+  "currency_fragments": {
+    "id": "currency_fragments",
+    "name": "Void Fragments",
+    "type": "currency",
+    "theme": "void",
+    "description": "Crystallized entropy from the void. Cold to the touch.",
+    "stackable": true,
+    "emoji": "💎"
+  },
+  "currency_essence": {
+    "id": "currency_essence",
+    "name": "Glitch Essence",
+    "type": "currency",
+    "theme": "glitch",
+    "description": "Corrupted reality distilled into pure energy. Flickers erratically.",
+    "stackable": true,
+    "emoji": "✨"
+  },
+  "currency_echoes": {
+    "id": "currency_echoes",
+    "name": "Eldritch Echoes",
+    "type": "currency",
+    "theme": "lovecraftian",
+    "description": "Whispers of forbidden knowledge given form. They murmur softly.",
+    "stackable": true,
+    "emoji": "👁️"
+  },
+  "currency_chits": {
+    "id": "currency_chits",
+    "name": "Level Chits",
+    "type": "currency",
+    "theme": "backrooms",
+    "description": "Strange stamped chits found in the liminal spaces. Their origin is unclear.",
+    "stackable": true,
+    "emoji": "🎰"
+  },
+  "emp_device": {
+    "id": "emp_device",
+    "name": "EMP Burst Device",
+    "type": "weapon",
+    "theme": "terminal",
+    "description": "A makeshift electromagnetic pulse generator. Single use—devastating against electronic foes. Deals 2d8 damage.",
+    "damage": "2d8",
+    "bonus": 2,
+    "consumable": true,
+    "singleUse": true,
+    "onUseMessage": "The EMP Burst Device crackles with energy, releasing a devastating electromagnetic pulse! The device sparks violently and falls to the floor, spent and useless.",
+    "preferredLocations": [
+      "diagnostic_lab",
+      "assembly_line_bay",
+      "server_room"
+    ],
+    "preferredEncounters": [],
+    "preferredRoomRoles": [
+      "normal",
+      "treasure"
+    ],
+    "preferredDepth": "mid",
+    "emoji": "⚡"
+  },
+  "power_pack": {
+    "id": "power_pack",
+    "name": "Power Pack",
+    "type": "consumable",
+    "theme": "terminal",
+    "description": "A high-capacity battery pack. When used, fully restores your HP to maximum.",
+    "effect": "heal",
+    "value": "full_heal",
+    "preferredLocations": [
+      "power_distribution",
+      "cooling_plant",
+      "diagnostic_lab"
+    ],
+    "preferredEncounters": [],
+    "preferredRoomRoles": [
+      "normal",
+      "treasure"
+    ],
+    "preferredDepth": "mid",
+    "emoji": "🔋"
+  },
+  "firewall_shield": {
+    "id": "firewall_shield",
+    "name": "Firewall Shield",
+    "type": "armor",
+    "theme": "terminal",
+    "description": "A portable firewall projection unit. Reduces incoming damage significantly. Provides +4 AC.",
+    "effect": "defense",
+    "bonus": 4,
+    "preferredLocations": [
+      "server_room",
+      "mainframe_core",
+      "ethernet_junction_hub"
+    ],
+    "preferredEncounters": [],
+    "preferredRoomRoles": [
+      "normal",
+      "treasure"
+    ],
+    "preferredDepth": "mid",
+    "emoji": "🛡️"
+  },
+  "steel_pipe": {
+    "id": "steel_pipe",
+    "name": "Steel Pipe",
+    "type": "weapon",
+    "theme": "terminal",
+    "description": "A heavy-duty steel pipe. Much better than a keyboard for close combat. Deals 1d8+1 damage.",
+    "damage": "1d8",
+    "bonus": 1,
+    "preferredLocations": [
+      "assembly_line_bay",
+      "cooling_plant",
+      "cable_tunnel"
+    ],
+    "preferredEncounters": [],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredDepth": "early",
+    "emoji": "🔩"
+  },
+  "radiant_flare": {
+    "id": "radiant_flare",
+    "name": "Radiant Flare",
+    "type": "weapon",
+    "theme": "void",
+    "description": "A concentrated burst of pure light. Single-use, but devastating to creatures of darkness. Deals 4d8 radiant damage (+10 vs grues).",
+    "damage": "4d8",
+    "bonus": 0,
+    "bonusVsGrue": 10,
+    "singleUse": true,
+    "onUseMessage": "The Radiant Flare erupts in a blinding explosion of pure light! The darkness screams!",
+    "preferredLocations": [
+      "void_realm_archive"
+    ],
+    "preferredRoomRoles": [
+      "treasure"
+    ],
+    "preferredDepth": "late",
+    "emoji": "💥"
+  },
+  "sunblade": {
+    "id": "sunblade",
+    "name": "Sunblade",
+    "type": "weapon",
+    "theme": "void",
+    "description": "A legendary sword forged from concentrated starlight. Its blade glows with radiant energy. Deals 2d10+3 damage (+5 vs creatures of darkness). Provides light in darkness.",
+    "damage": "2d10",
+    "bonus": 3,
+    "bonusVsGrue": 5,
+    "providesLight": true,
+    "preferredLocations": [
+      "void_realm_archive"
+    ],
+    "preferredRoomRoles": [
+      "treasure"
+    ],
+    "preferredDepth": "late",
+    "emoji": "☀️"
+  },
+  "void_portal_key": {
+    "id": "void_portal_key",
+    "name": "Void Portal Key",
+    "type": "key_item",
+    "theme": "void",
+    "description": "A crystallized fragment of the defeated Grue's essence. It pulses with anti-light, opening the way to the Void Realm.",
+    "effect": "unlock_void_realm",
+    "emoji": "🌀"
+  },
+  "grue_essence": {
+    "id": "grue_essence",
+    "name": "Grue Essence",
+    "type": "trophy",
+    "theme": "void",
+    "description": "The distilled darkness of a slain Grue. Cold to the touch and absorbs all light around it. A testament to your victory over the darkness.",
+    "value": 500,
+    "emoji": "🖤"
+  },
+  "crown_of_darkness": {
+    "id": "crown_of_darkness",
+    "name": "Crown of Eternal Night",
+    "type": "artifact",
+    "theme": "void",
+    "description": "The Grue Queen's crown. Wearing it grants perfect darkvision and immunity to darkness-based attacks. You can see in any darkness. Provides +3 AC.",
+    "effect": "darkvision",
+    "permanent": true,
+    "bonus": 3,
+    "emoji": "👑"
+  },
+  "void_sight_gem": {
+    "id": "void_sight_gem",
+    "name": "Void Sight Gem",
+    "type": "artifact",
+    "theme": "void",
+    "description": "A gem containing a fragment of the Grue Queen's vision. Permanently reveals hidden passages and secret doors wherever you go.",
+    "effect": "reveal_secrets",
+    "permanent": true,
+    "emoji": "👁️"
+  },
+  "grue_hide_armor": {
+    "id": "grue_hide_armor",
+    "name": "Grue Hide Armor",
+    "type": "armor",
+    "theme": "void",
+    "description": "Armor crafted from the hide of the Grue Queen. Grants +5 AC and resistance to darkness damage. The armor seems to absorb light around you.",
+    "effect": "defense",
+    "bonus": 5,
+    "preferredLocations": [
+      "void_realm_throne"
+    ],
+    "preferredRoomRoles": [
+      "boss"
+    ],
+    "preferredDepth": "late",
+    "emoji": "🦇"
+  }
+}

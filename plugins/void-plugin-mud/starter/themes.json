@@ -1,0 +1,392 @@
+{
+  "_schema": {
+    "description": "Theme schema for MUD dungeon generation",
+    "version": "1.3.0",
+    "structure": {
+      "id": "string - Unique theme identifier (e.g., 'terminal', 'lovecraftian')",
+      "name": "string - Display name for the theme",
+      "description": "string - Brief description of the theme's atmosphere",
+      "atmospherePrompt": "string - LLM prompt fragment describing the theme's style and mood for narration",
+      "invitations": {
+        "description": "Array of 10-20 pre-written invitation post variations",
+        "items": "array of objects with { text: string, hashtags?: string[] }"
+      },
+      "narrationStyle": {
+        "tone": "string - e.g., 'ominous', 'clinical', 'surreal', 'retro'",
+        "vocabulary": "array of strings - Theme-specific words to use in narration",
+        "prohibitedWords": "array of strings - Words to avoid for this theme"
+      },
+      "currency": {
+        "id": "string - Currency item ID from items.json (e.g., 'currency_bits')",
+        "name": "string - Singular name (e.g., 'Bit')",
+        "pluralName": "string - Plural name (e.g., 'Bits')",
+        "description": "string - Description of the currency"
+      },
+      "animation": {
+        "enabled": "boolean - Whether to include canvas animation in HTML renders",
+        "script": "string - Filename of animation script in the plugin data dir's themes/animations/ (e.g., 'terminal.js')",
+        "canvasHeight": "number - Height of animation canvas in pixels",
+        "screenshotDelay": "number - Milliseconds to wait before screenshot to allow animation to start"
+      },
+      "encounterIcon": "string - Emoji icon to display for encounters on the progressive map (e.g., '👾', '🦑', '👽')"
+    }
+  },
+  "themes": {
+    "terminal": {
+      "id": "terminal",
+      "name": "Terminal Dungeon",
+      "description": "Jack-in to a retro computing dungeon rendered in monochrome green terminal text",
+      "atmospherePrompt": "Narrate physical exploration through an abandoned datacenter or server facility with retro 1980s-90s computing technology. The player is MOVING through server rooms, crawling through cable tunnels, examining old mainframes and terminal stations - NOT typing commands. Use retro computing terminology, monochrome green CRT glow, humming machines, blinking LEDs, and the physical presence of old technology. Evoke exploring a derelict computer lab or server facility.",
+      "invitations": [
+        {
+          "text": "> NEW GAME DETECTED\n> LOADING DUNGEON.EXE\n> PRESS ANY KEY TO CONTINUE\n\nReply 'yes' to enter the terminal.",
+          "hashtags": [
+            "RetroGaming",
+            "TerminalDungeon"
+          ]
+        },
+        {
+          "text": "C:\\GAMES\\DUNGEON> RUN\n\nInitializing...\nMemory check: OK\nDungeon loaded: 100%\n\nReady. Reply 'yes' to begin.",
+          "hashtags": [
+            "MSDOS",
+            "TextAdventure"
+          ]
+        },
+        {
+          "text": ">> SYSTEM READY\n>> DUNGEON INSTANCE: ACTIVE\n>> AWAITING PLAYER INPUT\n\nReply 'yes' to jack in.",
+          "hashtags": [
+            "Cyberpunk",
+            "TerminalGames"
+          ]
+        }
+      ],
+      "narrationStyle": {
+        "tone": "retro",
+        "vocabulary": [
+          "terminal",
+          "command",
+          "execute",
+          "buffer",
+          "syntax",
+          "compile",
+          "debug",
+          "hexadecimal",
+          "kernel",
+          "interrupt",
+          "phosphor",
+          "capacitor",
+          "relay",
+          "transistor",
+          "vacuum tube",
+          "magnetic tape",
+          "punch card",
+          "CRT",
+          "cathode",
+          "monochrome"
+        ],
+        "sensoryPalette": {
+          "sounds": [
+            "click of relays",
+            "whir of tape reels",
+            "crackle of static",
+            "tick of hard drives",
+            "buzz of fluorescent tubes",
+            "clack of keys",
+            "ping of alerts",
+            "drone of transformers",
+            "chatter of dot-matrix",
+            "hum of power supplies"
+          ],
+          "smells": [
+            "burnt solder",
+            "ozone",
+            "hot plastic",
+            "old paper",
+            "machine oil",
+            "warm silicon",
+            "musty tape",
+            "ionized air"
+          ],
+          "textures": [
+            "cold metal",
+            "dusty keys",
+            "warm chassis",
+            "smooth plastic",
+            "ribbed cables",
+            "rough concrete",
+            "greasy panels",
+            "corroded contacts"
+          ],
+          "visuals": [
+            "green phosphor glow",
+            "amber status lights",
+            "flickering CRT",
+            "blinking LEDs",
+            "scrolling text",
+            "scan lines",
+            "cursor blink",
+            "static snow",
+            "dim emergency lights",
+            "neon reflections"
+          ]
+        },
+        "prohibitedWords": [
+          "smartphone",
+          "internet",
+          "cloud",
+          "app"
+        ],
+        "overusedPhrases": [
+          "hiss of cooling fans",
+          "hiss of coolant",
+          "hiss of old coolant",
+          "hiss of ancient coolant",
+          "cooling fans hiss",
+          "hum of cooling fans"
+        ]
+      },
+      "currency": {
+        "id": "currency_bits",
+        "name": "Bits",
+        "pluralName": "Bits",
+        "description": "Digital currency used in the terminal realm"
+      },
+      "animation": {
+        "enabled": true,
+        "script": "terminal.js",
+        "canvasHeight": 1350,
+        "screenshotDelay": 6000
+      },
+      "encounterIcon": "🤖",
+      "editable": true
+    },
+    "lovecraftian": {
+      "id": "lovecraftian",
+      "name": "Eldritch Depths",
+      "description": "An ancient temple where cosmic horrors lurk beyond comprehension",
+      "atmospherePrompt": "Narrate with cosmic horror and eldritch dread. Use archaic language, emphasize the unknowable and sanity-threatening nature of encounters. Evoke H.P. Lovecraft's style with non-Euclidean geometry and ancient evil.",
+      "invitations": [
+        {
+          "text": "In dreams I descended into cyclopean halls where angles defied geometry and whispers spoke of elder gods.\n\nThe temple beckons. Reply 'yes' if you dare enter.",
+          "hashtags": [
+            "CosmicHorror",
+            "Lovecraftian"
+          ]
+        },
+        {
+          "text": "Ph'nglui mglw'nafh...\n\nThe ancient stones remember. The old ones stir. A passage opens.\n\nReply 'yes' to descend into madness.",
+          "hashtags": [
+            "EldritchHorror",
+            "Cthulhu"
+          ]
+        },
+        {
+          "text": "I found the map in my grandfather's papers. It showed a temple that should not exist, in a place where geometry breaks.\n\nReply 'yes' to investigate.",
+          "hashtags": [
+            "WeirdFiction",
+            "Horror"
+          ]
+        }
+      ],
+      "narrationStyle": {
+        "tone": "ominous",
+        "vocabulary": [
+          "cyclopean",
+          "eldritch",
+          "blasphemous",
+          "nameless",
+          "gibbous",
+          "batrachian",
+          "antediluvian",
+          "non-Euclidean",
+          "ichor",
+          "miasma"
+        ],
+        "prohibitedWords": [
+          "cute",
+          "cozy",
+          "friendly",
+          "pleasant"
+        ]
+      },
+      "currency": {
+        "id": "currency_echoes",
+        "name": "Eldritch Echo",
+        "pluralName": "Eldritch Echoes",
+        "description": "Whispers of forbidden knowledge given form"
+      },
+      "encounterIcon": "🦑"
+    },
+    "void": {
+      "id": "void",
+      "name": "Void Station",
+      "description": "An abandoned space station drifting in the emptiness between stars",
+      "atmospherePrompt": "Narrate with isolation and cold emptiness. Use space horror tropes, system failures, and the terror of abandonment in the void. Evoke Dead Space, Alien, and Event Horizon.",
+      "invitations": [
+        {
+          "text": "SIGNAL DETECTED: STATION EPSILON-7\nSTATUS: DERELICT\nCREW: NONE RESPONDING\nAIR: BREATHABLE\nTEMPERATURE: 3°C\n\nReply 'yes' to board.",
+          "hashtags": [
+            "SpaceHorror",
+            "SciFi"
+          ]
+        },
+        {
+          "text": "The station has been silent for 47 years. Its orbit is decaying. Something inside still draws power.\n\nReply 'yes' to investigate.",
+          "hashtags": [
+            "VoidStation",
+            "CosmicHorror"
+          ]
+        },
+        {
+          "text": "//AUTOMATED DISTRESS BEACON//\nTHIS IS STATION EPSILON-7\nWE NEED HELP\nDON'T TRUST THE CAPTAIN\nDON'T—\n[SIGNAL LOST]\n\nReply 'yes' to dock.",
+          "hashtags": [
+            "SpaceStation",
+            "Horror"
+          ]
+        }
+      ],
+      "narrationStyle": {
+        "tone": "clinical",
+        "vocabulary": [
+          "vacuum",
+          "decompression",
+          "airlock",
+          "hull breach",
+          "radiation",
+          "cryogenic",
+          "stellar",
+          "void",
+          "isolation",
+          "derelict"
+        ],
+        "prohibitedWords": [
+          "warm",
+          "welcoming",
+          "safe",
+          "comfortable"
+        ]
+      },
+      "currency": {
+        "id": "currency_fragments",
+        "name": "Void Fragment",
+        "pluralName": "Void Fragments",
+        "description": "Crystallized entropy from the void"
+      },
+      "encounterIcon": "👽"
+    },
+    "backrooms": {
+      "id": "backrooms",
+      "name": "The Backrooms",
+      "description": "An infinite maze of liminal office spaces that exist outside reality",
+      "atmospherePrompt": "Narrate with unsettling familiarity and wrongness. Use liminal space aesthetics, fluorescent hums, and the terror of endless yellow hallways. Evoke the Backrooms creepypasta.",
+      "invitations": [
+        {
+          "text": "You no-clipped through reality.\n\nThe carpet is damp. The lights buzz. The walls are yellow.\n\nReply 'yes' if you're already here.",
+          "hashtags": [
+            "Backrooms",
+            "LiminalSpaces"
+          ]
+        },
+        {
+          "text": "Level 0:\n600 million square miles of randomly segmented rooms.\nMono-yellow walls.\nFluorescent lighting.\nHumming.\n\nReply 'yes' to enter.",
+          "hashtags": [
+            "LiminalHorror",
+            "Backrooms"
+          ]
+        },
+        {
+          "text": "Do you remember how you got here?\n\nThe office is empty. The exit signs point nowhere. The fluorescent lights never turn off.\n\nReply 'yes' to explore.",
+          "hashtags": [
+            "WeirdCore",
+            "Liminal"
+          ]
+        }
+      ],
+      "narrationStyle": {
+        "tone": "surreal",
+        "vocabulary": [
+          "fluorescent",
+          "mono-yellow",
+          "liminal",
+          "humming",
+          "damp",
+          "endless",
+          "familiar",
+          "wrong",
+          "empty",
+          "segmented"
+        ],
+        "prohibitedWords": [
+          "outside",
+          "sky",
+          "natural",
+          "daylight"
+        ]
+      },
+      "currency": {
+        "id": "currency_chits",
+        "name": "Level Chit",
+        "pluralName": "Level Chits",
+        "description": "Strange chits found in the liminal spaces"
+      },
+      "encounterIcon": "👤"
+    },
+    "glitch": {
+      "id": "glitch",
+      "name": "Glitch Realm",
+      "description": "A fragmenting digital reality where the simulation breaks down",
+      "atmospherePrompt": "Narrate with digital corruption and reality errors. Use matrix-like imagery, broken physics, and the terror of existence as code. Evoke The Matrix, SUPERHOT, and digital horror.",
+      "invitations": [
+        {
+          "text": "R̴E̴A̴L̴I̴T̴Y̴.̴E̴X̴E̴ ̴H̴A̴S̴ ̴E̴N̴C̴O̴U̴N̴T̴E̴R̴E̴D̴ ̴A̴N̴ ̴E̴R̴R̴O̴R̴\n\nThe world fractures. You see the code beneath.\n\nReply 'yes' to debug.",
+          "hashtags": [
+            "GlitchArt",
+            "DigitalHorror"
+          ]
+        },
+        {
+          "text": "You notice the same person walking by three times.\nThe same bird flies the same path.\nThe tree textures are repeating.\n\nYou're in a simulation. Reply 'yes' to break free.",
+          "hashtags": [
+            "Matrix",
+            "Simulation"
+          ]
+        },
+        {
+          "text": "█▀▀▄ █▀▀ █▀▀█ █░░ ░▀░ ▀▀█▀▀ █░░█\n█▄▄▀ █▀▀ █▄▄█ █░░ ▀█▀ ░░█░░ █▄▄█\n\nReality is fragmenting. Reply 'yes' to enter the void.",
+          "hashtags": [
+            "Glitch",
+            "DigitalVoid"
+          ]
+        }
+      ],
+      "narrationStyle": {
+        "tone": "surreal",
+        "vocabulary": [
+          "fragment",
+          "render",
+          "texture",
+          "wireframe",
+          "noclip",
+          "debug",
+          "compile",
+          "corrupt",
+          "simulate",
+          "instance"
+        ],
+        "prohibitedWords": [
+          "natural",
+          "organic",
+          "real",
+          "authentic"
+        ]
+      },
+      "currency": {
+        "id": "currency_essence",
+        "name": "Glitch Essence",
+        "pluralName": "Glitch Essence",
+        "description": "Corrupted reality distilled into pure energy"
+      },
+      "encounterIcon": "⚠️"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+# Copy to .leakcheck.local (gitignored) and list one private literal per line:
+# handles, account names, persona names, private repo names, wallet addresses.
+# Matching is case-insensitive; all-digit entries (e.g. ports) only match whole numbers.
+# Literals are checked in plugins/void-plugin-mud/ only; run with `npm run leak-check`.
+example-handle
+example-private-repo

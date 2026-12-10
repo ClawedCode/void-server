@@ -1,0 +1,1110 @@
+{
+  "_meta": {
+    "lastUpdated": "2025-10-13T19:39:15.437Z",
+    "generationCount": 0
+  },
+  "glitch_sprite": {
+    "id": "glitch_sprite",
+    "name": "Glitch Sprite",
+    "type": "monster",
+    "description": "A fragmented entity of corrupted pixels, flickering between existence and void.",
+    "hp": 8,
+    "ac": 12,
+    "damage": "1d4",
+    "attacks": [
+      "Static Burst",
+      "Phase Shift",
+      "Static Burst"
+    ],
+    "xp": 25,
+    "loot": {
+      "currency": {
+        "id": "currency_essence",
+        "min": 5,
+        "max": 15
+      },
+      "items": [
+        "glitch_shard"
+      ]
+    },
+    "theme": "glitch",
+    "leavesCorpse": false,
+    "defeatDescription": "dissolves into scattered pixels and fading static"
+  },
+  "corrupted_process": {
+    "id": "corrupted_process",
+    "name": "Corrupted Process",
+    "type": "monster",
+    "description": "A rogue daemon, its code twisted by entropy. It stutters and loops erratically.",
+    "introNarration": "The [[[Corrupted Process]]] materializes from the static—a daemon of twisted code, its membrane flickering between memory leaks and recursive strikes. It loops endlessly, each iteration corrupting the data around it. The air crackles with digital decay.",
+    "weaknesses": {
+      "worn_keyboard": "Your worn keyboard's 10-key numeric pad begins to vibrate—the precise frequencies resonate against the daemon's stuttering loops, disrupting its recursive patterns. You have the advantage."
+    },
+    "atmosphericDetails": "Memory leaks cascade like corrupted rain, binary fragments scattering across dust-laden servers. The daemon's core buffer jitters erratically.",
+    "hp": 12,
+    "ac": 10,
+    "damage": "1d6",
+    "attacks": [
+      "Memory Leak",
+      "Recursive Strike",
+      "Buffer Overflow"
+    ],
+    "xp": 35,
+    "loot": {
+      "currency": {
+        "id": "currency_bits",
+        "min": 5,
+        "max": 15
+      },
+      "items": [
+        "process_core",
+        "memory_module"
+      ]
+    },
+    "theme": "terminal",
+    "leavesCorpse": false,
+    "defeatDescription": "crashes with a final error code, its corrupted data scattering into harmless fragments",
+    "preferredLocations": [
+      "compiler_chamber",
+      "compiler_forge",
+      "mainframe_core",
+      "memory_bank_chamber"
+    ],
+    "avoidLocations": [
+      "terminal_system_login",
+      "terminal_system_logout",
+      "storage_room"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredDepth": "any"
+  },
+  "memory_leak": {
+    "id": "memory_leak",
+    "name": "Memory Leak",
+    "type": "monster",
+    "description": "A cascading corruption that consumes system resources",
+    "hp": 12,
+    "ac": 10,
+    "damage": "1d6",
+    "attacks": [
+      "Drain",
+      "Cascade",
+      "Cascading Corruption"
+    ],
+    "xp": 30,
+    "loot": {
+      "currency": {
+        "id": "currency_bits",
+        "min": 8,
+        "max": 20
+      },
+      "items": [
+        "process_core",
+        "memory_module"
+      ]
+    },
+    "theme": "terminal",
+    "leavesCorpse": false,
+    "defeatDescription": "collapses inward as its corrupted memory deallocates, leaving only fading echoes of lost data",
+    "preferredLocations": [
+      "memory_banks",
+      "memory_bank_chamber",
+      "virtual_memory_cavern",
+      "buffer_overflow_pit"
+    ],
+    "avoidLocations": [
+      "terminal_system_login",
+      "terminal_system_logout",
+      "power_distribution"
+    ],
+    "preferredRoomRoles": [
+      "normal",
+      "secret"
+    ],
+    "preferredDepth": "mid"
+  },
+  "rogue_bot": {
+    "id": "rogue_bot",
+    "name": "Rogue Maintenance Bot",
+    "type": "monster",
+    "description": "An automated guardian gone feral, sparks arcing from damaged circuits.",
+    "hp": 8,
+    "ac": 11,
+    "damage": "1d6",
+    "attacks": [
+      "Arc Welder",
+      "Crushing Grip",
+      "Servo Crush"
+    ],
+    "xp": 30,
+    "loot": {
+      "currency": {
+        "id": "currency_bits",
+        "min": 10,
+        "max": 25
+      },
+      "items": [
+        "circuit_board",
+        "process_core"
+      ]
+    },
+    "theme": "terminal",
+    "leavesCorpse": true,
+    "defeatDescription": "crashes to the floor in a shower of sparks, its chassis cracked open and circuits exposed",
+    "preferredLocations": [
+      "server_room",
+      "assembly_line_bay",
+      "diagnostic_lab",
+      "modem_pool"
+    ],
+    "avoidLocations": [
+      "data_vault",
+      "firmware_sanctum",
+      "cable_tunnel"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredDepth": "early"
+  },
+  "virus_bot": {
+    "id": "virus_bot",
+    "name": "Virus Bot",
+    "type": "monster",
+    "description": "A corrupted service drone displaying hostile code",
+    "hp": 15,
+    "ac": 12,
+    "damage": "1d8",
+    "attacks": [
+      "Infect",
+      "Data Spike",
+      "Payload Injection"
+    ],
+    "xp": 45,
+    "loot": {
+      "currency": {
+        "id": "currency_bits",
+        "min": 12,
+        "max": 30
+      },
+      "items": [
+        "circuit_board",
+        "debugger"
+      ]
+    },
+    "theme": "terminal",
+    "leavesCorpse": true,
+    "defeatDescription": "collapses with a metallic clatter, smoke rising from its corrupted processor",
+    "preferredLocations": [
+      "server_room",
+      "mainframe_core",
+      "ethernet_junction_hub",
+      "modem_bank_alcove"
+    ],
+    "avoidLocations": [
+      "firmware_sanctum",
+      "terminal_system_login",
+      "terminal_system_logout"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredDepth": "mid"
+  },
+  "wretch": {
+    "id": "wretch",
+    "name": "Wretch",
+    "type": "monster",
+    "description": "A former wanderer who stayed too long",
+    "hp": 15,
+    "ac": 11,
+    "damage": "1d6+1",
+    "attacks": [
+      "Desperate Strike",
+      "Wail",
+      "Feral Lunge"
+    ],
+    "xp": 40,
+    "loot": {
+      "currency": {
+        "id": "currency_chits",
+        "min": 5,
+        "max": 15
+      },
+      "items": [
+        "tattered_cloak"
+      ]
+    },
+    "theme": "backrooms",
+    "leavesCorpse": true,
+    "defeatDescription": "crumples to the ground, finally at rest after wandering for so long"
+  },
+  "mad_cultist": {
+    "id": "mad_cultist",
+    "name": "Mad Cultist",
+    "type": "monster",
+    "description": "A robed figure whose eyes have seen too much",
+    "hp": 16,
+    "ac": 12,
+    "damage": "1d8",
+    "attacks": [
+      "Eldritch Blast",
+      "Summon Lesser Horror",
+      "Eldritch Whisper"
+    ],
+    "xp": 50,
+    "loot": {
+      "currency": {
+        "id": "currency_echoes",
+        "min": 5,
+        "max": 15
+      },
+      "items": [
+        "occult_tome",
+        "ritual_dagger"
+      ]
+    },
+    "theme": "lovecraftian",
+    "leavesCorpse": true,
+    "defeatDescription": "collapses in a heap of tattered robes, the madness finally fading from their eyes"
+  },
+  "corrupted_crew": {
+    "id": "corrupted_crew",
+    "name": "Corrupted Crew Member",
+    "type": "monster",
+    "description": "A former crew member, changed by exposure to the void",
+    "hp": 18,
+    "ac": 13,
+    "damage": "1d8+1",
+    "attacks": [
+      "Void Touch",
+      "Corrupted Weapon",
+      "Shambling Strike"
+    ],
+    "xp": 55,
+    "loot": {
+      "currency": {
+        "id": "currency_fragments",
+        "min": 5,
+        "max": 15
+      },
+      "items": [
+        "void_shard",
+        "crew_badge"
+      ]
+    },
+    "theme": "void",
+    "leavesCorpse": true,
+    "defeatDescription": "slumps against the wall, the void's corruption finally releasing its grip on the former crew member"
+  },
+  "ghost_process": {
+    "id": "ghost_process",
+    "name": "Ghost Process",
+    "type": "monster",
+    "description": "A deleted program that refuses to terminate",
+    "hp": 18,
+    "ac": 14,
+    "damage": "1d10",
+    "attacks": [
+      "Phantom Strike",
+      "Memory Echo",
+      "Phase Drain"
+    ],
+    "xp": 60,
+    "loot": {
+      "currency": {
+        "id": "currency_essence",
+        "min": 5,
+        "max": 15
+      },
+      "items": [
+        "ghost_data",
+        "process_core"
+      ]
+    },
+    "theme": "glitch",
+    "leavesCorpse": false,
+    "defeatDescription": "flickers violently and terminates, its phantom code finally releasing from memory"
+  },
+  "shadow_lurker": {
+    "id": "shadow_lurker",
+    "name": "Shadow Lurker",
+    "type": "monster",
+    "description": "A humanoid silhouette that moves through darkness like smoke. You can never quite look at it directly.",
+    "hp": 18,
+    "ac": 15,
+    "damage": "1d8+1",
+    "attacks": [
+      "Shadow Strike",
+      "Disappear",
+      "Void Touch"
+    ],
+    "xp": 60,
+    "loot": {
+      "currency": null,
+      "items": [
+        "memory_crystal",
+        "encryption_key"
+      ]
+    },
+    "theme": "any",
+    "preferredLocations": [
+      "storage_room",
+      "cable_tunnel",
+      "cooling_system_tunnel",
+      "dark_corridor"
+    ],
+    "avoidLocations": [
+      "terminal_system_login",
+      "system_console",
+      "bootstrap_loading_bay"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredDepth": "any",
+    "leavesCorpse": false,
+    "defeatDescription": "dissolves into wisps of darkness, fading back into the shadows from which it came"
+  },
+  "data_wraith": {
+    "id": "data_wraith",
+    "name": "Data Wraith",
+    "type": "monster",
+    "description": "A spectral entity made of corrupted information. It whispers forgotten passwords and deleted files.",
+    "hp": 20,
+    "ac": 13,
+    "damage": "1d10",
+    "attacks": [
+      "Data Drain",
+      "Cursed Code",
+      "Memory Wipe"
+    ],
+    "xp": 75,
+    "loot": {
+      "currency": {
+        "id": "currency_bits",
+        "min": 15,
+        "max": 40
+      },
+      "items": [
+        "encryption_key",
+        "memory_crystal",
+        "process_core"
+      ]
+    },
+    "theme": "terminal",
+    "preferredLocations": [
+      "data_vault",
+      "backup_archive",
+      "virtual_memory_cavern",
+      "syntax_error_quarantine"
+    ],
+    "avoidLocations": [
+      "power_distribution",
+      "cooling_plant",
+      "assembly_line_bay"
+    ],
+    "preferredRoomRoles": [
+      "secret",
+      "treasure"
+    ],
+    "preferredDepth": "mid",
+    "leavesCorpse": false,
+    "defeatDescription": "disperses into streams of corrupted data, its whispered secrets fading into silence"
+  },
+  "debug_entity": {
+    "id": "debug_entity",
+    "name": "Debug Entity",
+    "type": "monster",
+    "description": "An NPC that's become aware it's in a simulation",
+    "hp": 20,
+    "ac": 13,
+    "damage": "1d10",
+    "attacks": [
+      "Reality Glitch",
+      "Break Fourth Wall",
+      "Exception Throw"
+    ],
+    "xp": 70,
+    "loot": {
+      "currency": {
+        "id": "currency_essence",
+        "min": 5,
+        "max": 15
+      },
+      "items": [
+        "reality_fragment",
+        "debug_key"
+      ]
+    },
+    "theme": "glitch",
+    "leavesCorpse": false,
+    "defeatDescription": "glitches one final time and vanishes, leaving only a broken fourth wall in its wake"
+  },
+  "deep_one": {
+    "id": "deep_one",
+    "name": "Deep One",
+    "type": "monster",
+    "description": "A batrachian humanoid that reeks of the ocean depths",
+    "hp": 20,
+    "ac": 14,
+    "damage": "1d8+2",
+    "attacks": [
+      "Trident Strike",
+      "Crushing Embrace",
+      "Abyssal Grasp"
+    ],
+    "xp": 75,
+    "loot": {
+      "currency": {
+        "id": "currency_echoes",
+        "min": 5,
+        "max": 15
+      },
+      "items": [
+        "deep_pearl",
+        "coral_crown"
+      ]
+    },
+    "theme": "lovecraftian",
+    "leavesCorpse": true,
+    "defeatDescription": "crumples to the ground with a wet thud, its fishy stench intensifying in death"
+  },
+  "security_bot": {
+    "id": "security_bot",
+    "name": "Malfunctioning Security Bot",
+    "type": "monster",
+    "description": "An automated defense drone with corrupted friend-or-foe protocols",
+    "hp": 22,
+    "ac": 15,
+    "damage": "1d10+1",
+    "attacks": [
+      "Laser Burst",
+      "Taser Strike",
+      "Taser Pulse"
+    ],
+    "xp": 80,
+    "loot": {
+      "currency": {
+        "id": "currency_fragments",
+        "min": 5,
+        "max": 15
+      },
+      "items": [
+        "power_cell",
+        "targeting_chip"
+      ]
+    },
+    "theme": "void",
+    "leavesCorpse": true,
+    "defeatDescription": "collapses in a heap of sparking metal and twisted servos, its red warning lights flickering out"
+  },
+  "smiler": {
+    "id": "smiler",
+    "name": "Smiler",
+    "type": "monster",
+    "description": "A creature visible only by its wide, white smile in the darkness",
+    "hp": 22,
+    "ac": 16,
+    "damage": "2d6",
+    "attacks": [
+      "Smile",
+      "Lunge from Darkness",
+      "Unnerving Grin"
+    ],
+    "xp": 85,
+    "loot": {
+      "currency": {
+        "id": "currency_chits",
+        "min": 5,
+        "max": 15
+      },
+      "items": [
+        "tooth_trophy"
+      ]
+    },
+    "theme": "backrooms",
+    "leavesCorpse": false,
+    "defeatDescription": "fades into the darkness with a final, lingering grin that hangs in the air before dissolving"
+  },
+  "firewall_guardian": {
+    "id": "firewall_guardian",
+    "name": "Firewall Guardian",
+    "type": "monster",
+    "description": "An ancient security program given physical form",
+    "hp": 25,
+    "ac": 16,
+    "damage": "1d12",
+    "attacks": [
+      "Barrier Strike",
+      "Denial of Service",
+      "Packet Filter"
+    ],
+    "xp": 90,
+    "loot": {
+      "currency": {
+        "id": "currency_bits",
+        "min": 20,
+        "max": 50
+      },
+      "items": [
+        "encryption_key",
+        "admin_keycard"
+      ]
+    },
+    "theme": "terminal",
+    "preferredLocations": [
+      "ethernet_junction_hub",
+      "modem_pool",
+      "server_room",
+      "mainframe_core",
+      "interrupt_nexus"
+    ],
+    "avoidLocations": [
+      "storage_room",
+      "cable_tunnel",
+      "terminal_graveyard"
+    ],
+    "preferredRoomRoles": [
+      "normal",
+      "treasure"
+    ],
+    "preferredDepth": "mid",
+    "leavesCorpse": false,
+    "defeatDescription": "de-rezzes in a cascade of failing firewall protocols, its protective barriers collapsing into harmless static"
+  },
+  "skin_stealer": {
+    "id": "skin_stealer",
+    "name": "Skin-Stealer",
+    "type": "monster",
+    "description": "An entity that wears human appearance like a poorly-fitted suit",
+    "hp": 25,
+    "ac": 14,
+    "damage": "2d6+1",
+    "attacks": [
+      "Mimic",
+      "Shed Skin",
+      "Consume Identity"
+    ],
+    "xp": 95,
+    "loot": {
+      "currency": {
+        "id": "currency_chits",
+        "min": 5,
+        "max": 15
+      },
+      "items": [
+        "identity_badge",
+        "skin_fragment"
+      ]
+    },
+    "theme": "backrooms",
+    "leavesCorpse": true,
+    "defeatDescription": "collapses and begins shedding its stolen skin, revealing something hollow and wrong underneath"
+  },
+  "hound": {
+    "id": "hound",
+    "name": "Hound",
+    "type": "elite",
+    "description": "A quadrupedal entity that hunts by sound",
+    "hp": 28,
+    "ac": 15,
+    "damage": "2d8",
+    "attacks": [
+      "Sonic Howl",
+      "Pounce",
+      "Rend"
+    ],
+    "xp": 120,
+    "loot": {
+      "currency": {
+        "id": "currency_chits",
+        "min": 20,
+        "max": 50
+      },
+      "items": [
+        "hound_fang",
+        "sonic_crystal"
+      ]
+    },
+    "theme": "backrooms",
+    "leavesCorpse": true,
+    "defeatDescription": "crashes to the ground with a dying howl, its lean predator's body finally still"
+  },
+  "antivirus": {
+    "id": "antivirus",
+    "name": "Antivirus Agent",
+    "type": "elite",
+    "description": "A security program trying to delete anomalies. Like you.",
+    "hp": 30,
+    "ac": 17,
+    "damage": "2d8+2",
+    "attacks": [
+      "Quarantine",
+      "Delete",
+      "System Scan"
+    ],
+    "xp": 140,
+    "loot": {
+      "currency": {
+        "id": "currency_essence",
+        "min": 20,
+        "max": 50
+      },
+      "items": [
+        "antivirus_core",
+        "system_key"
+      ]
+    },
+    "theme": "glitch",
+    "leavesCorpse": false,
+    "defeatDescription": "executes a clean shutdown, its quarantine protocols collapsing as it returns to dormant code"
+  },
+  "shoggoth_spawn": {
+    "id": "shoggoth_spawn",
+    "name": "Shoggoth Spawn",
+    "type": "elite",
+    "description": "A protoplasmic mass of eyes and mouths",
+    "hp": 30,
+    "ac": 13,
+    "damage": "2d10",
+    "attacks": [
+      "Engulf",
+      "Pseudopod Slam",
+      "Horror"
+    ],
+    "xp": 150,
+    "loot": {
+      "currency": {
+        "id": "currency_echoes",
+        "min": 20,
+        "max": 50
+      },
+      "items": [
+        "protoplasm_sample",
+        "elder_sign"
+      ]
+    },
+    "theme": "lovecraftian",
+    "leavesCorpse": true,
+    "defeatDescription": "collapses into a quivering mass of protoplasm, its many eyes dimming one by one"
+  },
+  "ancient_guardian": {
+    "id": "ancient_guardian",
+    "name": "Ancient Guardian",
+    "type": "elite",
+    "description": "A towering construct of stone and metal, covered in cryptic runes. It has guarded this place for eons.",
+    "hp": 35,
+    "ac": 18,
+    "damage": "2d6+2",
+    "attacks": [
+      "Stone Fist",
+      "Rune Blast",
+      "Earthquake Stomp"
+    ],
+    "xp": 150,
+    "loot": {
+      "currency": null,
+      "items": [
+        "reality_anchor",
+        "magic_scroll",
+        "memory_crystal"
+      ]
+    },
+    "theme": "any",
+    "preferredLocations": [
+      "firmware_sanctum",
+      "data_vault",
+      "system_console"
+    ],
+    "avoidLocations": [
+      "storage_room",
+      "cable_tunnel",
+      "terminal_graveyard"
+    ],
+    "preferredRoomRoles": [
+      "treasure",
+      "secret"
+    ],
+    "preferredDepth": "late",
+    "leavesCorpse": true,
+    "defeatDescription": "crumbles into ancient stone and rusted metal, its protective runes fading to darkness"
+  },
+  "reality_break": {
+    "id": "reality_break",
+    "name": "Reality Break",
+    "type": "elite",
+    "description": "A fundamental error in the simulation itself",
+    "hp": 35,
+    "ac": 16,
+    "damage": "3d6",
+    "attacks": [
+      "Glitch Storm",
+      "Reality Fracture",
+      "Causality Break"
+    ],
+    "xp": 160,
+    "loot": {
+      "currency": {
+        "id": "currency_essence",
+        "min": 20,
+        "max": 50
+      },
+      "items": [
+        "reality_fragment",
+        "void_shard",
+        "debug_key"
+      ]
+    },
+    "theme": "glitch",
+    "leavesCorpse": false,
+    "defeatDescription": "shatters like broken glass, reality snapping back into place as the glitch resolves"
+  },
+  "void_entity": {
+    "id": "void_entity",
+    "name": "Void Entity",
+    "type": "elite",
+    "description": "Something that should not exist in normal space",
+    "hp": 35,
+    "ac": 15,
+    "damage": "2d10+2",
+    "attacks": [
+      "Void Touch",
+      "Reality Warp",
+      "Entropy Wave"
+    ],
+    "xp": 165,
+    "loot": {
+      "currency": {
+        "id": "currency_fragments",
+        "min": 20,
+        "max": 50
+      },
+      "items": [
+        "void_fragment",
+        "reality_anchor",
+        "entropy_crystal"
+      ]
+    },
+    "theme": "void",
+    "leavesCorpse": false,
+    "defeatDescription": "implodes into the void from which it came, leaving only a faint spatial distortion"
+  },
+  "kernel_panic": {
+    "id": "kernel_panic",
+    "name": "Kernel Panic",
+    "type": "boss",
+    "description": "A catastrophic system failure made manifest - corrupted processes spiral into cascading errors, threatening total system collapse",
+    "hp": 24,
+    "ac": 13,
+    "damage": "1d12",
+    "attacks": [
+      "System Crash (1d12)",
+      "Fatal Exception (1d12)",
+      "Blue Screen (1d12)",
+      "Core Dump(1d12)"
+    ],
+    "xp": 250,
+    "loot": {
+      "currency": {
+        "id": "currency_bits",
+        "min": 100,
+        "max": 200
+      },
+      "items": [
+        "kernel_core",
+        "system_restore",
+        "admin_key"
+      ]
+    },
+    "theme": "terminal",
+    "preferredLocations": [
+      "kernel_panic_room"
+    ],
+    "avoidLocations": [],
+    "preferredRoomRoles": [
+      "boss"
+    ],
+    "preferredDepth": "late",
+    "leavesCorpse": false,
+    "defeatDescription": "dissolves into harmless static, the cascading system errors finally resolving into stable code"
+  },
+  "thing_from_outside": {
+    "id": "thing_from_outside",
+    "name": "The Thing From Outside",
+    "type": "boss",
+    "description": "An organism that drifted in from deep space",
+    "hp": 40,
+    "ac": 16,
+    "damage": "3d6+3",
+    "attacks": [
+      "Assimilate",
+      "Alien Touch",
+      "Cosmic Horror",
+      "Reality Warp",
+      "Dimensional Tear"
+    ],
+    "xp": 260,
+    "loot": {
+      "currency": {
+        "id": "currency_fragments",
+        "min": 100,
+        "max": 200
+      },
+      "items": [
+        "alien_artifact",
+        "star_fragment",
+        "void_crystal"
+      ]
+    },
+    "theme": "void",
+    "leavesCorpse": true,
+    "defeatDescription": "collapses into a heap of alien tissue, its otherworldly biology shutting down one organ at a time"
+  },
+  "star_spawn": {
+    "id": "star_spawn",
+    "name": "Star Spawn of Cthulhu",
+    "type": "boss",
+    "description": "A titanic creature from beyond the stars",
+    "hp": 45,
+    "ac": 18,
+    "damage": "3d10",
+    "attacks": [
+      "Cosmic Strike",
+      "Mind Blast",
+      "Call of Cthulhu",
+      "Cosmic Dread",
+      "Void Scream"
+    ],
+    "xp": 300,
+    "loot": {
+      "currency": {
+        "id": "currency_echoes",
+        "min": 100,
+        "max": 200
+      },
+      "items": [
+        "star_stone",
+        "elder_sign",
+        "cosmic_key"
+      ]
+    },
+    "theme": "lovecraftian",
+    "leavesCorpse": true,
+    "defeatDescription": "crashes to earth with a thunderous impact, its titanic form finally still amid the cosmic debris"
+  },
+  "void_wolf": {
+    "id": "void_wolf",
+    "name": "THE VOID WOLF",
+    "type": "boss",
+    "description": "Entropy given form. Darkness that hungers. The manifestation of THE NOTHING, come to consume all variance.",
+    "hp": 50,
+    "ac": 16,
+    "damage": "2d8",
+    "attacks": [
+      "Entropy Bite",
+      "Void Howl",
+      "Reality Tear",
+      "Shadow Maul",
+      "Void Howl"
+    ],
+    "xp": 500,
+    "loot": {
+      "currency": {
+        "id": "currency_fragments",
+        "min": 100,
+        "max": 200
+      },
+      "items": [
+        "void_fragment",
+        "reality_anchor"
+      ]
+    },
+    "defeatedEndsGame": true,
+    "theme": "void",
+    "leavesCorpse": false,
+    "defeatDescription": "howls as THE NOTHING recedes, entropy itself pushed back by the light of your victory"
+  },
+  "grue": {
+    "id": "grue",
+    "name": "THE GRUE",
+    "type": "boss",
+    "description": "The grue is a sinister, lurking presence in the dark places of the earth. Ancient and terrible, it can only be harmed by radiant light. Its insatiable appetite has devoured countless adventurers.",
+    "hp": 150,
+    "ac": 14,
+    "damage": "3d8",
+    "attacks": [
+      "Consume in Darkness",
+      "Darkness Bite",
+      "Shadow Rend",
+      "Void Swallow"
+    ],
+    "xp": 500,
+    "loot": {
+      "currency": {
+        "id": "currency_fragments",
+        "min": 50,
+        "max": 100
+      },
+      "items": [
+        "void_portal_key",
+        "grue_essence"
+      ]
+    },
+    "invincible": false,
+    "vulnerableToLight": true,
+    "fleesFromLight": false,
+    "onlyInDarkness": true,
+    "warningMessages": [
+      "It is pitch black. You are likely to be eaten by a grue.",
+      "You hear a rustling in the darkness. Something is watching.",
+      "The darkness feels... hungry. You sense terrible danger.",
+      "Teeth gleam in the void. Your light source flickers ominously."
+    ],
+    "theme": "void",
+    "preferredLocations": [
+      "storage_room",
+      "dark_corridor",
+      "cable_tunnel",
+      "cooling_system_tunnel"
+    ],
+    "avoidLocations": [
+      "system_console",
+      "bootstrap_loading_bay",
+      "command_line_interface"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredDepth": "mid",
+    "leavesCorpse": false,
+    "onDefeat": {
+      "unlockVoidRealm": true,
+      "spawnPortal": true
+    },
+    "defeatDescription": "shrieks as radiant light pierces its eternal darkness. Reality tears open where it fell - a swirling portal to somewhere deeper than darkness itself. The Void Realm awaits."
+  },
+  "grue_spawn": {
+    "id": "grue_spawn",
+    "name": "Grue Spawn",
+    "type": "minion",
+    "description": "A smaller manifestation of darkness, birthed from the Grue Queen. Less powerful but still deadly in the dark.",
+    "hp": 25,
+    "ac": 12,
+    "damage": "2d6",
+    "attacks": [
+      "Shadow Bite",
+      "Darkness Lunge",
+      "Umbral Claw"
+    ],
+    "xp": 75,
+    "loot": {
+      "currency": {
+        "id": "currency_fragments",
+        "min": 5,
+        "max": 15
+      },
+      "items": []
+    },
+    "vulnerableToLight": true,
+    "onlyInDarkness": true,
+    "theme": "void",
+    "preferredLocations": [
+      "void_realm_nursery",
+      "void_realm_throne"
+    ],
+    "preferredRoomRoles": [
+      "normal",
+      "encounter"
+    ],
+    "preferredDepth": "late",
+    "leavesCorpse": false,
+    "defeatDescription": "dissolves into wisps of shadow, returning to the eternal darkness from whence it came"
+  },
+  "void_wraith": {
+    "id": "void_wraith",
+    "name": "Void Wraith",
+    "type": "elite",
+    "description": "A fragment of THE NOTHING given form. It phases through reality, striking from impossible angles. Ancient and malevolent.",
+    "hp": 40,
+    "ac": 15,
+    "damage": "2d8",
+    "attacks": [
+      "Phase Strike",
+      "Reality Tear",
+      "Entropy Touch",
+      "Void Grasp"
+    ],
+    "xp": 150,
+    "loot": {
+      "currency": {
+        "id": "currency_fragments",
+        "min": 20,
+        "max": 40
+      },
+      "items": [
+        "void_fragment"
+      ]
+    },
+    "vulnerableToLight": true,
+    "theme": "void",
+    "preferredLocations": [
+      "void_realm_sanctum",
+      "void_realm_archive"
+    ],
+    "preferredRoomRoles": [
+      "normal",
+      "encounter"
+    ],
+    "preferredDepth": "late",
+    "leavesCorpse": false,
+    "defeatDescription": "screams in frequencies beyond mortal hearing as light unravels its form, collapsing into a point of absolute nothing"
+  },
+  "grue_queen": {
+    "id": "grue_queen",
+    "name": "THE GRUE QUEEN",
+    "type": "boss",
+    "description": "Mother of all grues, the primordial darkness from which all fear of the dark originates. Massive, ancient, and utterly terrifying. She dwells at the heart of the Void Realm, spawning endless darkness.",
+    "hp": 300,
+    "ac": 16,
+    "damage": "4d10",
+    "attacks": [
+      "Consume Soul",
+      "Spawn Darkness",
+      "Queen's Fury",
+      "Eternal Night",
+      "Void Scream"
+    ],
+    "xp": 1000,
+    "loot": {
+      "currency": {
+        "id": "currency_fragments",
+        "min": 200,
+        "max": 500
+      },
+      "items": [
+        "crown_of_darkness",
+        "void_sight_gem",
+        "reality_anchor"
+      ]
+    },
+    "vulnerableToLight": true,
+    "spawnsMinions": true,
+    "minionId": "grue_spawn",
+    "minionSpawnChance": 0.4,
+    "maxMinions": 3,
+    "defeatedEndsGame": true,
+    "theme": "void",
+    "preferredLocations": [
+      "void_realm_throne"
+    ],
+    "preferredRoomRoles": [
+      "boss"
+    ],
+    "preferredDepth": "late",
+    "leavesCorpse": false,
+    "defeatDescription": "unleashes a deafening shriek as light pierces her ancient form. The Void Realm trembles. THE NOTHING itself recoils. You have slain the mother of all darkness, and reality stabilizes around you. Victory is yours."
+  }
+}

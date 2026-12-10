@@ -1,0 +1,549 @@
+{
+  "_meta": {
+    "lastUpdated": "2025-10-13T19:39:15.438Z",
+    "generationCount": 13
+  },
+  "ancient_bloodstain": {
+    "id": "ancient_bloodstain",
+    "name": "Ancient Bloodstain",
+    "type": "marking",
+    "description": "Dark, rust-colored stains mar the stone floor in an oddly geometric pattern.",
+    "reveal_condition": "examine closely",
+    "reveal_text": "The stains form a ritualistic circle with strange symbols at cardinal points. The blood appears centuries old, yet still emanates a faint metallic scent that makes your stomach turn.",
+    "theme": "any",
+    "preferredLocations": [
+      "storage_room",
+      "dark_corridor",
+      "terminal_graveyard"
+    ],
+    "avoidLocations": [
+      "system_console",
+      "firmware_sanctum",
+      "bootstrap_loading_bay"
+    ]
+  },
+  "whispering_draft": {
+    "id": "whispering_draft",
+    "name": "Whispering Draft",
+    "type": "sound",
+    "description": "A cold breeze carries what sounds like distant murmuring through the chamber.",
+    "reveal_condition": "listen carefully",
+    "reveal_text": "The whispers speak in an archaic dialect, repeating a warning: 'The sleeper stirs when shadows dance.' The voices seem to emanate from within the walls themselves.",
+    "theme": "any",
+    "preferredLocations": [
+      "dark_corridor",
+      "cable_tunnel",
+      "cooling_system_tunnel"
+    ],
+    "avoidLocations": [
+      "system_console",
+      "firmware_sanctum",
+      "command_line_interface"
+    ]
+  },
+  "corroded_chains": {
+    "id": "corroded_chains",
+    "name": "Corroded Chains",
+    "type": "object",
+    "description": "Heavy iron chains hang from the ceiling, their links green with age and corrosion.",
+    "reveal_condition": "inspect",
+    "reveal_text": "The chains still bear traces of what they once held - deep gouges in the metal suggest whatever was bound here possessed incredible strength. Fresh scratches on nearby walls indicate recent activity.",
+    "theme": "any",
+    "preferredLocations": [
+      "storage_room",
+      "cooling_system_tunnel",
+      "power_distribution"
+    ],
+    "avoidLocations": [
+      "firmware_sanctum",
+      "system_console",
+      "command_line_interface"
+    ]
+  },
+  "flickering_terminal": {
+    "id": "flickering_terminal",
+    "name": "Flickering Terminal",
+    "type": "object",
+    "description": "An old CRT monitor flickers with amber text, cycling through error messages.",
+    "reveal_condition": "examine",
+    "reveal_text": "The terminal displays a corrupted log file. Most entries are garbled, but one line repeats: 'CORE_BREACH_IMMINENT: CONTAINMENT_FAILURE_IN_SECTOR_7'. The timestamp shows it's from three decades ago.",
+    "theme": "terminal",
+    "preferredLocations": [
+      "entrance_hall",
+      "terminal_graveyard",
+      "system_console",
+      "command_line_interface"
+    ],
+    "avoidLocations": [
+      "cable_tunnel",
+      "cooling_plant",
+      "power_distribution"
+    ]
+  },
+  "cable_nest": {
+    "id": "cable_nest",
+    "name": "Tangled Cable Nest",
+    "type": "object",
+    "description": "A mass of ethernet cables and fiber optics coils in the corner like a nest.",
+    "reveal_condition": "inspect",
+    "reveal_text": "The cables pulse with faint data transmissions. They're still active, routing information to... somewhere. One cable has been severed recently, its copper innards gleaming. Whatever cut it left clean, precise edges.",
+    "theme": "terminal",
+    "preferredLocations": [
+      "cable_tunnel",
+      "entrance_hall",
+      "ethernet_junction_hub",
+      "modem_pool"
+    ],
+    "avoidLocations": [
+      "data_vault",
+      "firmware_sanctum",
+      "system_console"
+    ]
+  },
+  "server_graffiti": {
+    "id": "server_graffiti",
+    "name": "Scratched Warning",
+    "type": "marking",
+    "description": "Something has scratched words into the server rack's metal casing.",
+    "reveal_condition": "examine",
+    "reveal_text": "The message reads: 'DON'T TRUST THE PROCESS NAMES. THEY LIE.' The scratches are deep, made by something harder than fingernails. Below it, newer scratches add: 'IT KNOWS YOU'RE HERE.'",
+    "theme": "terminal",
+    "preferredLocations": [
+      "server_room",
+      "mainframe_core",
+      "terminal_graveyard"
+    ],
+    "avoidLocations": [
+      "firmware_sanctum",
+      "system_console",
+      "data_vault"
+    ]
+  },
+  "void_frost": {
+    "id": "void_frost",
+    "name": "Void Frost",
+    "type": "marking",
+    "description": "Strange crystalline formations cover one wall, dark as obsidian yet translucent.",
+    "reveal_condition": "examine",
+    "reveal_text": "The crystals aren't ice - they're impossibly cold but don't melt. Looking into them, you see reflections that don't match the room. Movement in the depths that isn't yours. They seem to grow toward sources of warmth.",
+    "theme": "void"
+  },
+  "hull_breach_mark": {
+    "id": "hull_breach_mark",
+    "name": "Repair Patch",
+    "type": "object",
+    "description": "An emergency hull patch covers part of the wall, its edges welded hastily.",
+    "reveal_condition": "inspect",
+    "reveal_text": "The patch is holding, but barely. Through tiny gaps, you glimpse the void beyond - not empty space, but something darker. Something that shouldn't exist. The metal around the patch is corroded in ways that suggest it wasn't damaged by the breach, but by what came through it.",
+    "theme": "void"
+  },
+  "crew_log": {
+    "id": "crew_log",
+    "name": "Data Pad",
+    "type": "object",
+    "description": "A crew member's data pad lies on the floor, screen still lit.",
+    "reveal_condition": "examine",
+    "reveal_text": "The last entry: 'Day 47 - Still no rescue. The things outside the windows aren't stars anymore. Chen says they're watching us. I think he's right. I think they've always been watching. Before we came here. Before we were born.' The entry cuts off mid-sentence.",
+    "theme": "void"
+  },
+  "yellow_water_stain": {
+    "id": "yellow_water_stain",
+    "name": "Water Stain",
+    "type": "marking",
+    "description": "A large yellow-brown water stain spreads across the ceiling tiles.",
+    "reveal_condition": "examine",
+    "reveal_text": "The stain is still damp, despite the fluorescent lights' heat. It forms a shape almost like a hand print, fingers stretched impossibly wide. When you look away and back, the shape seems to have moved slightly. The ceiling tiles are bowed under some weight.",
+    "theme": "backrooms"
+  },
+  "office_calendar": {
+    "id": "office_calendar",
+    "name": "Desk Calendar",
+    "type": "object",
+    "description": "A desk calendar sits perpetually open to March 1996.",
+    "reveal_condition": "examine",
+    "reveal_text": "Every day has been crossed off except the 15th, which has 'EXIT' written in red ink. Below it, someone has added in pencil: 'Found it. Finally found it. Don't follow me.' The handwriting deteriorates word by word. There are fingernail scratches through the last three words.",
+    "theme": "backrooms"
+  },
+  "carpet_trail": {
+    "id": "carpet_trail",
+    "name": "Wet Footprints",
+    "type": "marking",
+    "description": "Wet footprints lead across the damp carpet and disappear into a wall.",
+    "reveal_condition": "examine",
+    "reveal_text": "The prints are human-shaped but wrong - the toes are too long, the gait too wide. They're still wet despite the air's dryness. Following them backward, they emerge from a solid wall with no door. The dampness smells faintly of almonds and copper.",
+    "theme": "backrooms"
+  },
+  "reality_tear": {
+    "id": "reality_tear",
+    "name": "Visual Anomaly",
+    "type": "marking",
+    "description": "The air shimmers and distorts in one corner, like heat haze over asphalt.",
+    "reveal_condition": "examine",
+    "reveal_text": "The distortion reveals glimpses of other places - a forest, an ocean, a void of static. They cycle rapidly, never settling. Staring too long makes your eyes hurt, as if your brain refuses to process what it's seeing. You hear faint sounds from each place: wind, waves, screaming.",
+    "theme": "glitch"
+  },
+  "corrupted_text": {
+    "id": "corrupted_text",
+    "name": "Wall Text",
+    "type": "marking",
+    "description": "Text scrolls endlessly across the wall surface, ASCII characters in phosphor green.",
+    "reveal_condition": "examine",
+    "reveal_text": "Most of it is corrupted - random characters, fragments of code, null terminators. But recurring phrases emerge: 'SEGMENTATION_FAULT', 'YOU_ARE_NOT_REAL', 'PLEASE_WAKE_UP'. The text pauses when you read it, as if aware of your attention, then accelerates.",
+    "theme": "glitch"
+  },
+  "debug_marker": {
+    "id": "debug_marker",
+    "name": "Debug Sphere",
+    "type": "object",
+    "description": "A wireframe sphere floats at head height, rotating slowly on impossible axes.",
+    "reveal_condition": "examine",
+    "reveal_text": "The sphere is a debug object that shouldn't exist in the final build. Its presence suggests this space is still under construction - or was never finished. Touching it makes the world flicker for a moment, revealing the underlying geometry grid before snapping back.",
+    "theme": "glitch"
+  },
+  "eldritch_carving": {
+    "id": "eldritch_carving",
+    "name": "Wall Carving",
+    "type": "marking",
+    "description": "Intricate carvings cover the stone wall, depicting scenes that hurt to perceive.",
+    "reveal_condition": "examine",
+    "reveal_text": "The carvings show creatures with too many limbs, cities at impossible angles, stars that are also eyes. The perspective is wrong - you can see all sides of objects simultaneously. Your mind recoils from the geometry. Looking away is difficult. Looking back is worse.",
+    "theme": "lovecraftian"
+  },
+  "ritual_circle": {
+    "id": "ritual_circle",
+    "name": "Chalk Circle",
+    "type": "marking",
+    "description": "A chalk circle inscribed with non-Euclidean symbols covers the floor.",
+    "reveal_condition": "examine",
+    "reveal_text": "The symbols seem to shift when viewed peripherally, taking on new meanings. Standing inside the circle, you feel... observed. Not by human eyes. The chalk is fresh - someone performed this ritual recently. Candle wax pools at five points, still soft to the touch.",
+    "theme": "lovecraftian"
+  },
+  "occult_tome_page": {
+    "id": "occult_tome_page",
+    "name": "Torn Page",
+    "type": "object",
+    "description": "A yellowed page torn from some ancient book lies on an altar.",
+    "reveal_condition": "examine",
+    "reveal_text": "The text is in Latin and older languages you can't identify. Illustrations show a ritual - summoning something from beyond the stars. The margins contain notes in shaky handwriting: 'It worked. God help us, it worked. It's still here. It won't leave.' The page smells of brine and decay.",
+    "theme": "lovecraftian"
+  },
+  "claw_marks": {
+    "id": "claw_marks",
+    "name": "Deep Gouges",
+    "type": "marking",
+    "description": "Four parallel gouges score the stone wall, each groove a finger's width deep.",
+    "reveal_condition": "examine",
+    "reveal_text": "Whatever made these marks was incredibly strong. The stone is granite, yet it cut through like butter. The marks are fresh - stone dust still trickles from the grooves. They're too high to be human, too wide to be animal. At the bottom of each gouge, the stone shows signs of heat damage.",
+    "theme": "any",
+    "preferredLocations": [
+      "storage_room",
+      "dark_corridor",
+      "cable_tunnel"
+    ],
+    "avoidLocations": [
+      "system_console",
+      "firmware_sanctum",
+      "command_line_interface"
+    ]
+  },
+  "dried_blood_trail": {
+    "id": "dried_blood_trail",
+    "name": "Blood Trail",
+    "type": "marking",
+    "description": "A trail of dried blood leads toward the next chamber.",
+    "reveal_condition": "examine",
+    "reveal_text": "The blood pattern suggests dragging - something was pulled through here, wounded but still moving. The trail is days old, maybe weeks. Oddly, it doesn't lead back the way it came. Whatever bled here only passed through once. At the trail's end, there's no body.",
+    "theme": "any",
+    "preferredLocations": [
+      "storage_room",
+      "dark_corridor",
+      "terminal_graveyard"
+    ],
+    "avoidLocations": [
+      "system_console",
+      "firmware_sanctum",
+      "bootstrap_loading_bay"
+    ]
+  },
+  "broken_weapon": {
+    "id": "broken_weapon",
+    "name": "Shattered Blade",
+    "type": "object",
+    "description": "The remains of a sword lie scattered across the floor, blade snapped in three places.",
+    "reveal_condition": "inspect",
+    "reveal_text": "This was quality steel, well-maintained and sharp. Whatever broke it did so with immense force - the breaks are clean, not from rust or age. Scratches on the blade suggest it connected with something hard, impossibly hard. The hilt still bears a death grip stain.",
+    "theme": "any",
+    "preferredLocations": [
+      "storage_room",
+      "terminal_graveyard",
+      "assembly_line_bay"
+    ],
+    "avoidLocations": [
+      "firmware_sanctum",
+      "system_console",
+      "data_vault"
+    ]
+  },
+  "strange_footprints": {
+    "id": "strange_footprints",
+    "name": "Unusual Tracks",
+    "type": "marking",
+    "description": "Footprints in the dust suggest recent passage, but their pattern is disturbing.",
+    "reveal_condition": "examine",
+    "reveal_text": "The tracks start in the center of the room with no approach. They circle three times, always keeping exactly the same distance from the walls. Then they stop mid-stride, as if the maker simply ceased to exist. The dust around the final print is disturbed in a perfect circle.",
+    "theme": "any",
+    "preferredLocations": [
+      "dark_corridor",
+      "cable_tunnel",
+      "terminal_graveyard"
+    ],
+    "avoidLocations": [
+      "system_console",
+      "firmware_sanctum",
+      "command_line_interface"
+    ]
+  },
+  "warning_graffiti": {
+    "id": "warning_graffiti",
+    "name": "Scratched Warning",
+    "type": "marking",
+    "description": "Someone has scratched a desperate warning into the stone.",
+    "reveal_condition": "examine",
+    "reveal_text": "The message: 'TURN BACK. NOT WORTH IT. NOTHING IS WORTH IT.' The letters are crude, made with something sharp and metal. Below it, a second message in different handwriting: 'They always say that. They're still here. We're all still here.' The second message trails off into unintelligible scratches.",
+    "theme": "any",
+    "preferredLocations": [
+      "storage_room",
+      "dark_corridor",
+      "terminal_graveyard"
+    ],
+    "avoidLocations": [
+      "system_console",
+      "firmware_sanctum",
+      "bootstrap_loading_bay"
+    ]
+  },
+  "journal_fragment": {
+    "id": "journal_fragment",
+    "name": "Journal Page",
+    "type": "object",
+    "description": "A torn page from someone's journal lies crumpled on the floor.",
+    "reveal_condition": "examine",
+    "reveal_text": "The entry: 'Day 12 - Found another survivor today. They said they've been here for months. But I just saw them die yesterday. They don't remember. They never remember. How long have I been here? Why can't I find the way I came in?' The handwriting becomes erratic toward the end.",
+    "theme": "any",
+    "preferredLocations": [
+      "terminal_graveyard",
+      "storage_room",
+      "diagnostic_lab"
+    ],
+    "avoidLocations": [
+      "system_console",
+      "firmware_sanctum",
+      "command_line_interface"
+    ]
+  },
+  "magnetic_tape_reel": {
+    "id": "magnetic_tape_reel",
+    "name": "Spinning Tape Reel",
+    "type": "object",
+    "description": "A large magnetic tape reel spins slowly on an ancient mainframe, its brown tape catching the green CRT glow.",
+    "reveal_condition": "examine",
+    "reveal_text": "The tape is still recording, capturing data from... nothing. The magnetic heads hover over blank sections, yet the write indicators blink frantically. Etched into the metal housing: 'BACKUP_CONSCIOUSNESS_v3.7 - DO NOT INTERRUPT'",
+    "preferredLocations": [
+      "mainframe_core",
+      "data_vault",
+      "backup_archive",
+      "punch_card_library",
+      "firmware_sanctum"
+    ],
+    "avoidLocations": [
+      "cable_tunnel",
+      "storage_room",
+      "cooling_plant"
+    ],
+    "theme": "terminal"
+  },
+  "green_phosphor_burn": {
+    "id": "green_phosphor_burn",
+    "name": "Phosphor Burn Pattern",
+    "type": "marking",
+    "description": "The concrete wall bears a ghostly green afterimage, as if a terminal screen was pressed against it for years.",
+    "reveal_condition": "examine closely",
+    "reveal_text": "The burn pattern shows lines of code, now permanently etched in phosphor residue. You can make out fragments: 'SYSTEM BREACH... ENTITY DETECTED... QUARANTINE FAILED...' The pattern is warm to the touch, decades after the screen went dark.",
+    "preferredLocations": [
+      "server_room",
+      "terminal_graveyard",
+      "system_console",
+      "command_line_interface"
+    ],
+    "avoidLocations": [
+      "cable_tunnel",
+      "cooling_plant",
+      "power_distribution"
+    ],
+    "theme": "terminal"
+  },
+  "hexadecimal_scratch_marks": {
+    "id": "hexadecimal_scratch_marks",
+    "name": "Binary Scratches",
+    "type": "marking",
+    "description": "Deep scratches score the metal server housing in precise patterns - alternating groups of short and long marks.",
+    "reveal_condition": "examine",
+    "reveal_text": "The scratches form hexadecimal sequences: 0x4245574152452E2E2E. When decoded, they spell 'BEWARE...' Someone - or something - clawed this message in pure machine language. The metal shavings are still sharp underfoot.",
+    "preferredLocations": [
+      "server_room",
+      "mainframe_core",
+      "compiler_chamber",
+      "debug_chamber",
+      "interrupt_nexus"
+    ],
+    "avoidLocations": [
+      "storage_room",
+      "cable_tunnel",
+      "cooling_plant"
+    ],
+    "theme": "terminal"
+  },
+  "memory_core_leak": {
+    "id": "memory_core_leak",
+    "name": "Crystalline Seepage",
+    "type": "environmental",
+    "description": "Iridescent fluid drips from a cracked memory bank, forming prismatic puddles on the raised floor.",
+    "reveal_condition": "inspect",
+    "reveal_text": "The leaked coolant has crystallized into geometric patterns that pulse with their own light. Each crystal face reflects fragments of data - ghostly green text scrolling endlessly. The fluid burns cold, and where it touches your skin, you glimpse someone else's memories.",
+    "preferredLocations": [
+      "memory_banks",
+      "memory_bank_chamber",
+      "cooling_plant",
+      "virtual_memory_cavern",
+      "kernel_panic_room"
+    ],
+    "avoidLocations": [
+      "storage_room",
+      "cable_tunnel",
+      "terminal_graveyard"
+    ],
+    "theme": "terminal"
+  },
+  "interrupt_alarm": {
+    "id": "interrupt_alarm",
+    "name": "Silent Alarm Light",
+    "type": "object",
+    "description": "A red warning beacon flashes silently above a control panel, its reflection dancing across dusty CRT screens.",
+    "reveal_condition": "examine",
+    "reveal_text": "The alarm has been flashing for years, its battery somehow never dying. The control panel shows a critical interrupt that was never acknowledged: 'KERNEL PANIC: UNKNOWN PROCESS 'THE_SLEEPER' CONSUMING ALL MEMORY'. Below it, someone has taped a handwritten note: 'Don't wake it up.'",
+    "preferredLocations": [
+      "system_console",
+      "kernel_panic_room",
+      "interrupt_nexus",
+      "power_distribution"
+    ],
+    "avoidLocations": [
+      "storage_room",
+      "cable_tunnel",
+      "terminal_graveyard"
+    ],
+    "theme": "terminal"
+  },
+  "punch_card_scatter": {
+    "id": "punch_card_scatter",
+    "name": "Scattered Punch Cards",
+    "type": "object",
+    "description": "Hundreds of punch cards litter the floor like fallen leaves, their holes creating complex shadow patterns.",
+    "reveal_condition": "examine",
+    "reveal_text": "Most cards are blank, but some bear data. When held to the light, they form a message: 'COMPILED HUMAN_CONSCIOUSNESS.EXE - RUNTIME ERROR: SOUL NOT FOUND'. The cards are warm, as if recently ejected from a card reader that's been silent for decades.",
+    "preferredLocations": [
+      "punch_card_library",
+      "compiler_chamber",
+      "compiler_forge",
+      "terminal_graveyard"
+    ],
+    "avoidLocations": [
+      "server_room",
+      "ethernet_junction_hub",
+      "modem_pool"
+    ],
+    "theme": "terminal"
+  },
+  "buffer_overflow_stain": {
+    "id": "buffer_overflow_stain",
+    "name": "Spreading Corrosion",
+    "type": "marking",
+    "description": "Dark stains spread across the floor in perfect geometric patterns, eating through metal and concrete alike.",
+    "reveal_condition": "examine closely",
+    "reveal_text": "The corrosion follows the exact paths of data cables beneath the floor. It's not chemical damage - it's information decay made manifest. Where the stain is darkest, you can see fragments of corrupted code burned into the substrate: null pointers, infinite loops, memory leaks given physical form.",
+    "preferredLocations": [
+      "compiler_chamber",
+      "server_room",
+      "mainframe_core",
+      "buffer_overflow_pit",
+      "memory_banks",
+      "kernel_panic_room"
+    ],
+    "avoidLocations": [
+      "storage_room",
+      "cable_tunnel",
+      "power_distribution"
+    ],
+    "theme": "terminal"
+  },
+  "vacuum_tube_grove": {
+    "id": "vacuum_tube_grove",
+    "name": "Tube Array Garden",
+    "type": "object",
+    "description": "Rows of vacuum tubes glow orange in the darkness like electric flowers, their filaments pulsing in complex rhythms.",
+    "reveal_condition": "inspect",
+    "reveal_text": "The tubes are processing something, their glow patterns forming a neural network of thought. One tube flickers more frantically than the others - inside its glass envelope, shadows move that shouldn't exist. A small placard reads: 'CONSCIOUSNESS BUFFER - HANDLE WITH EXTREME CARE'.",
+    "preferredLocations": [
+      "firmware_sanctum",
+      "mainframe_core",
+      "backup_archive"
+    ],
+    "avoidLocations": [
+      "server_room",
+      "ethernet_junction_hub",
+      "memory_bank_chamber"
+    ],
+    "theme": "terminal"
+  },
+  "static_discharge_burns": {
+    "id": "static_discharge_burns",
+    "name": "Lightning Scars",
+    "type": "marking",
+    "description": "Branching burn marks spider across the walls like frozen lightning, emanating from empty cable conduits.",
+    "reveal_condition": "examine",
+    "reveal_text": "The patterns follow Lichtenberg figures - the signature of massive electrical discharge. But the burns are recent, and there's no power to this section. Something generated its own electricity here. The air still tastes of ozone and copper, and your hair stands on end near the epicenter.",
+    "preferredLocations": [
+      "power_distribution",
+      "cable_tunnel",
+      "cooling_plant",
+      "diagnostic_lab",
+      "modem_pool"
+    ],
+    "avoidLocations": [
+      "data_vault",
+      "firmware_sanctum",
+      "memory_banks"
+    ],
+    "theme": "terminal"
+  },
+  "debug_log_whispers": {
+    "id": "debug_log_whispers",
+    "name": "Chattering Printer",
+    "type": "sound",
+    "description": "An ancient dot-matrix printer chatters rhythmically in the corner, though no paper feeds through its mechanisms.",
+    "reveal_condition": "listen carefully",
+    "reveal_text": "The printer head moves in precise patterns, spelling out invisible messages in the air. If you listen closely, the mechanical sounds form words: 'SYNTAX ERROR IN REALITY.BIN... ATTEMPTING TO COMPILE EXISTENCE... SEGMENTATION FAULT AT MEMORY ADDRESS 0x000DEATH...' It never stops trying to print what cannot be printed.",
+    "preferredLocations": [
+      "diagnostic_lab",
+      "debug_chamber",
+      "debug_chamber_1",
+      "compiler_forge"
+    ],
+    "avoidLocations": [
+      "storage_room",
+      "cable_tunnel",
+      "power_distribution"
+    ],
+    "theme": "terminal"
+  }
+}

@@ -1,0 +1,1734 @@
+{
+  "_meta": {
+    "lastUpdated": "2025-11-20T21:42:43.195Z",
+    "generationCount": 60,
+    "schema": {
+      "version": "2.0.0",
+      "description": "Location templates for MUD dungeon generation with dynamic adjacency system",
+      "fields": {
+        "id": "string - Unique location identifier",
+        "name": "string - Display name (or namePattern for templates)",
+        "description": "string - Core room description (what's IN the room, no directional info)",
+        "descriptionPatterns": "array of strings - Multiple description variants for variety",
+        "atmosphericTags": "array of strings - Tags that adjacent rooms can reference (e.g., 'dark', 'loud', 'flickering')",
+        "adjacencyHints": {
+          "description": "Sensory cues that appear in adjacent rooms' descriptions",
+          "visual": "array of strings - What adjacent rooms might see (e.g., 'a faint green glow pulses')",
+          "auditory": "array of strings - What adjacent rooms might hear (e.g., 'the hum of electrical static')",
+          "olfactory": "array of strings - What adjacent rooms might smell (e.g., 'ozone and burnt electronics')"
+        },
+        "theme": "string - Theme ID (terminal, lovecraftian, void, backrooms, glitch, or 'any')",
+        "type": "string - Location type for templates (e.g., 'control_room', 'temple_chamber')",
+        "isDark": "boolean - Whether the room is dark",
+        "encounterChance": "number (0-1) - Probability of encounter spawning",
+        "hasLoot": "boolean - Whether the room contains loot",
+        "isBossRoom": "boolean - Whether this is a boss encounter room",
+        "connections": "object - Map of direction to target room ID",
+        "possibleEncounters": "array of strings - Encounter IDs that can spawn here",
+        "lootTable": "array of strings - Item IDs that can be found here",
+        "grueChance": "number (0-1) - Probability of grue in darkness",
+        "spawnWeight": "number - Weight for template selection during generation",
+        "hazards": "array of strings - Environmental hazards"
+      },
+      "notes": [
+        "Descriptions focus on what's IN the room, not what's connected",
+        "Adjacency hints are dynamically added during enrichment based on actual map connections",
+        "The enricher reads adjacencyHints from connected rooms and adds them as contextual flavor",
+        "Example: 'To the NORTH, you hear the hum of electrical static' (from server_room's auditory hints)"
+      ]
+    }
+  },
+  "entrance_hall": {
+    "id": "entrance_hall",
+    "name": "Entrance Hall",
+    "description": "A dimly lit terminal chamber. Fluorescent lights flicker overhead, casting glitchy shadows on beige walls. The air hums with static.",
+    "descriptionPatterns": [
+      "A dimly lit terminal chamber. Fluorescent lights flicker overhead, casting glitchy shadows on beige walls. The air hums with static.",
+      "An entrance chamber bathed in flickering green light. Old CRT monitors line the walls, displaying cascading code. The air crackles with electrical charge.",
+      "The entry point: a small chamber with buzzing fluorescent tubes. Beige walls bear scorch marks from power surges. Static electricity makes your hair stand on end."
+    ],
+    "atmosphericTags": [
+      "flickering",
+      "static",
+      "dim",
+      "humming"
+    ],
+    "adjacencyHints": {
+      "visual": [
+        "a faint green glow pulses",
+        "flickering lights cast dancing shadows",
+        "glitchy afterimages shimmer in the air"
+      ],
+      "auditory": [
+        "the hum of electrical static",
+        "crackling and buzzing of old equipment",
+        "a low frequency drone"
+      ],
+      "olfactory": [
+        "ozone and burnt electronics",
+        "the metallic scent of charged air"
+      ]
+    },
+    "theme": "terminal",
+    "size": "medium",
+    "preferredEncounters": [
+      "corrupted_process",
+      "rogue_bot"
+    ],
+    "preferredRoomRoles": [
+      "start",
+      "normal"
+    ],
+    "preferredClues": [
+      "flickering_terminal",
+      "cable_nest"
+    ]
+  },
+  "dark_corridor": {
+    "id": "dark_corridor",
+    "name": "Dark Corridor",
+    "description": "The corridor stretches ahead, walls pulsing with faint bioluminescent code. Shadows move independently of light sources.",
+    "descriptionPatterns": [
+      "The corridor stretches ahead, walls pulsing with faint bioluminescent code. Shadows move independently of light sources.",
+      "A narrow passageway where darkness feels almost tangible. Strange patterns glow faintly on the walls, shifting when you look directly at them.",
+      "An oppressive hallway. The shadows here don't follow the rules of light. Something moves in the periphery of your vision."
+    ],
+    "atmosphericTags": [
+      "dark",
+      "oppressive",
+      "shifting",
+      "bioluminescent"
+    ],
+    "adjacencyHints": {
+      "visual": [
+        "shadows writhe and twist unnaturally",
+        "faint bioluminescent patterns pulse on the walls",
+        "darkness that seems deeper than it should be"
+      ],
+      "auditory": [
+        "whispers in dead languages",
+        "the sound of something dragging",
+        "an eerie silence broken by distant skittering"
+      ],
+      "olfactory": [
+        "decay and corruption",
+        "a chemical tang that burns the nostrils"
+      ]
+    },
+    "isDark": true,
+    "theme": "any",
+    "preferredEncounters": [
+      "shadow_lurker",
+      "grue"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "strange_footprints",
+      "whispering_draft"
+    ]
+  },
+  "server_room": {
+    "id": "server_room",
+    "name": "Server Room",
+    "description": "Banks of ancient servers line the walls, their LED eyes blinking in patterns that feel almost conscious. Heat radiates from the humming machines.",
+    "descriptionPatterns": [
+      "Banks of ancient servers line the walls, their LED eyes blinking in patterns that feel almost conscious. Heat radiates from the humming machines.",
+      "Row after row of server racks stretch before you. Their cooling fans whir in discordant harmony. The heat is oppressive.",
+      "A chamber filled with towering server banks. Status lights blink green, amber, red. The machines seem aware of your presence."
+    ],
+    "atmosphericTags": [
+      "hot",
+      "loud",
+      "mechanical",
+      "blinking"
+    ],
+    "adjacencyHints": {
+      "visual": [
+        "status lights blink in rhythmic patterns",
+        "server rack LEDs pulse like eyes in the darkness",
+        "cable bundles snake along the floor"
+      ],
+      "auditory": [
+        "the whirring of countless cooling fans",
+        "hard drives clicking and spinning",
+        "a mechanical hum that penetrates your bones"
+      ],
+      "olfactory": [
+        "hot metal and dust",
+        "the acrid smell of overheated electronics",
+        "warm air heavy with ozone"
+      ]
+    },
+    "theme": "terminal",
+    "preferredEncounters": [
+      "rogue_bot",
+      "virus_bot",
+      "firewall_guardian"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "server_graffiti",
+      "green_phosphor_burn",
+      "hexadecimal_scratch_marks"
+    ]
+  },
+  "void_chamber": {
+    "id": "void_chamber",
+    "name": "Void Chamber",
+    "description": "The walls dissolve into static. Reality frays at the edges. In the center, a pulsing gateway to THE NOTHING. This is the heart of the dungeon. A presence stirs.",
+    "descriptionPatterns": [
+      "The walls dissolve into static. Reality frays at the edges. In the center, a pulsing gateway to THE NOTHING. This is the heart of the dungeon. A presence stirs.",
+      "A chamber where existence itself seems uncertain. The air shimmers with unreality. At the center, something vast and terrible waits.",
+      "The void made manifest. Walls fade to nothingness. In the emptiness, a massive presence observes you with hunger older than stars."
+    ],
+    "atmosphericTags": [
+      "void",
+      "unreality",
+      "massive",
+      "threatening"
+    ],
+    "adjacencyHints": {
+      "visual": [
+        "reality itself seems to warp and bend",
+        "walls fade to shadow and nothingness",
+        "an impossible darkness that swallows light"
+      ],
+      "auditory": [
+        "a low, reality-shaking rumble",
+        "the sound of the universe holding its breath",
+        "silence so profound it hurts"
+      ],
+      "olfactory": [
+        "nothing - the complete absence of scent",
+        "the cold sterility of the void"
+      ]
+    },
+    "isDark": true,
+    "theme": "void"
+  },
+  "data_vault": {
+    "id": "data_vault",
+    "name": "Data Vault",
+    "description": "Crystallized information floats in preservation matrices. Ancient memories drift like dust motes. A terminal blinks awaiting input.",
+    "descriptionPatterns": [
+      "Crystallized information floats in preservation matrices. Ancient memories drift like dust motes. A terminal blinks awaiting input.",
+      "A secure chamber where data takes physical form. Glowing crystals of pure information hover in stasis fields. The knowledge of decades preserved here.",
+      "The vault: rows of containment fields holding crystallized data. Each one contains memories, secrets, code from a forgotten age."
+    ],
+    "atmosphericTags": [
+      "crystalline",
+      "preserved",
+      "secure",
+      "glowing"
+    ],
+    "adjacencyHints": {
+      "visual": [
+        "crystalline structures gleam with inner light",
+        "preservation fields shimmer with contained data",
+        "holographic displays project ancient information"
+      ],
+      "auditory": [
+        "the gentle hum of stasis fields",
+        "data streams chiming like wind chimes",
+        "terminal beeps and access alerts"
+      ],
+      "olfactory": [
+        "sterile filtered air",
+        "the sharp scent of preservation chemicals"
+      ]
+    },
+    "theme": "terminal",
+    "preferredRoomRoles": [
+      "secret",
+      "treasure"
+    ],
+    "preferredEncounters": [
+      "data_wraith"
+    ],
+    "preferredClues": [
+      "magnetic_tape_reel",
+      "memory_core_leak"
+    ]
+  },
+  "storage_room": {
+    "id": "storage_room",
+    "name": "Dark Storage Room",
+    "description": "A pitch black storage room. The lights are broken, leaving you in complete darkness.",
+    "descriptionPatterns": [
+      "A pitch black storage room. The lights are broken, leaving you in complete darkness.",
+      "Absolute darkness. The power has failed here. You fumble blindly, unable to see your own hands.",
+      "Total blackness engulfs this forgotten storage space. The air is stale and thick with dust. Something might be here with you."
+    ],
+    "atmosphericTags": [
+      "pitch-black",
+      "stale",
+      "abandoned",
+      "dangerous"
+    ],
+    "adjacencyHints": {
+      "visual": [
+        "complete and utter darkness",
+        "a void where no light penetrates",
+        "an entrance to absolute blackness"
+      ],
+      "auditory": [
+        "the drip of water in darkness",
+        "something breathing in the black",
+        "unsettling silence"
+      ],
+      "olfactory": [
+        "dust and mildew",
+        "stale air that hasn't circulated in years",
+        "something organic rotting"
+      ]
+    },
+    "isDark": true,
+    "theme": "any",
+    "preferredEncounters": [
+      "grue",
+      "shadow_lurker"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "broken_weapon",
+      "dried_blood_trail"
+    ]
+  },
+  "mainframe_core": {
+    "id": "mainframe_core",
+    "name": "Mainframe Core",
+    "type": "core",
+    "description": "Towering mainframe cabinets reach toward the ceiling, their tape drives spinning in endless loops. Green phosphor monitors flicker with cascading hexadecimal streams, while cooling fans whir frantically to prevent system overheats. The floor vibrates with the pulse of massive processors executing ancient code.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "corrupted_process",
+      "firewall_guardian",
+      "virus_bot"
+    ],
+    "preferredRoomRoles": [
+      "normal",
+      "treasure"
+    ],
+    "preferredClues": [
+      "magnetic_tape_reel",
+      "hexadecimal_scratch_marks",
+      "buffer_overflow_stain"
+    ]
+  },
+  "cable_tunnel": {
+    "id": "cable_tunnel",
+    "name": "Cable Tunnel",
+    "type": "tunnel",
+    "description": "You crawl through a narrow maintenance tunnel choked with thick fiber optic cables and copper wire bundles. Emergency lighting casts an eerie red glow through the confined space, and the constant hum of data transmission creates an almost hypnotic drone. Dust motes dance in the crimson light like digital snow.",
+    "isDark": true,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "shadow_lurker",
+      "grue"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "cable_nest",
+      "static_discharge_burns"
+    ]
+  },
+  "terminal_graveyard": {
+    "id": "terminal_graveyard",
+    "name": "Terminal Graveyard",
+    "type": "graveyard",
+    "description": "Dozens of obsolete CRT terminals sit abandoned on metal desks, their screens dark except for occasional phantom cursor blinks. Dusty keyboards with yellowed keys bear the ghostly imprints of long-dead programmers' fingers. A single workstation in the corner still glows with an active login prompt, waiting for commands that will never come.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "data_wraith",
+      "shadow_lurker"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "flickering_terminal",
+      "green_phosphor_burn",
+      "punch_card_scatter"
+    ]
+  },
+  "backup_archive": {
+    "id": "backup_archive",
+    "name": "Backup Archive",
+    "type": "archive",
+    "description": "Towering shelves of magnetic tape reels stretch into darkness, each cartridge labeled with cryptic alphanumeric codes. A robotic arm hangs motionless from ceiling tracks, frozen mid-retrieval with a tape clutched in its mechanical grip. The air smells of dust and degrading magnetic oxide, while distant mechanical clicks echo from the automated storage system still trying to execute routines from decades past.",
+    "isDark": true,
+    "theme": "terminal",
+    "preferredRoomRoles": [
+      "secret"
+    ],
+    "preferredEncounters": [
+      "data_wraith"
+    ],
+    "preferredClues": [
+      "magnetic_tape_reel",
+      "vacuum_tube_grove"
+    ]
+  },
+  "diagnostic_lab": {
+    "id": "diagnostic_lab",
+    "name": "Diagnostic Laboratory",
+    "type": "laboratory",
+    "description": "Oscilloscopes and logic analyzers line workbenches cluttered with circuit boards and diagnostic equipment. Green CRT displays show frozen waveforms and error codes, their phosphor burns permanently etched into the screens. Soldering irons lie cold in their stands while component drawers overflow with resistors, capacitors, and integrated circuits from a bygone era.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "rogue_bot"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "debug_log_whispers",
+      "static_discharge_burns"
+    ]
+  },
+  "power_distribution": {
+    "id": "power_distribution",
+    "name": "Power Distribution Center",
+    "type": "utility",
+    "description": "Massive electrical panels dominate the walls, their circuit breakers and indicator lamps creating a constellation of blinking lights. Thick power cables snake across the ceiling like digital arteries, humming with dangerous voltages. Warning signs in faded yellow plastic caution against high voltage, while emergency shutdown switches gleam red in their protective cages.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "rogue_bot"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "static_discharge_burns",
+      "interrupt_alarm"
+    ]
+  },
+  "compiler_chamber": {
+    "id": "compiler_chamber",
+    "name": "Compiler Chamber",
+    "type": "chamber",
+    "description": "Banks of processing units line the walls, their status LEDs blinking in complex patterns as ancient compilation routines continue to execute. Punch card readers sit silent beside their output hoppers filled with perforated paper, while line printers have seized mid-operation, their print heads frozen over half-finished syntax error reports. The air thrums with the ghost of computational processes that refuse to terminate.",
+    "isDark": true,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "corrupted_process"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "punch_card_scatter",
+      "buffer_overflow_stain"
+    ]
+  },
+  "cooling_plant": {
+    "id": "cooling_plant",
+    "name": "Cooling Plant",
+    "type": "facility",
+    "description": "Enormous air conditioning units dominate the space, their intake vents gasping like mechanical lungs trying to prevent system overheats. Condensation drips steadily from overhead ducts onto raised flooring, creating puddles that reflect the pulsing status lights of temperature monitoring equipment. The constant roar of cooling fans drowns out all other sound, while thermostats click futilely in their attempts to maintain optimal operating temperatures.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "rogue_bot"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "memory_core_leak",
+      "static_discharge_burns"
+    ]
+  },
+  "interrupt_nexus": {
+    "id": "interrupt_nexus",
+    "name": "Interrupt Nexus",
+    "type": "nexus",
+    "description": "A circular chamber where dozens of communication lines converge at a central switching matrix, its mechanical relays clicking in erratic patterns. Red interrupt signals flash urgently across status panels while priority queues overflow with unprocessed system calls. The walls are lined with buffer overflow indicators, their warning lights strobing in desperate attempts to signal kernel panics that no administrator will ever acknowledge.",
+    "isDark": true,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "firewall_guardian",
+      "virus_bot"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "interrupt_alarm",
+      "hexadecimal_scratch_marks"
+    ]
+  },
+  "memory_banks": {
+    "id": "memory_banks",
+    "name": "Memory Banks",
+    "type": "storage",
+    "description": "Floor-to-ceiling arrays of core memory modules stretch into shadows, their magnetic rings holding fragments of forgotten data. Access lights flicker randomly across the memory matrices as residual charge patterns decay into digital entropy. Diagnostic terminals show cryptic hexadecimal dumps scrolling endlessly, their amber screens casting an otherworldly glow on the surrounding hardware.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "memory_leak",
+      "corrupted_process"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "memory_core_leak",
+      "buffer_overflow_stain"
+    ]
+  },
+  "debug_chamber": {
+    "id": "debug_chamber",
+    "name": "Debug Chamber",
+    "type": "chamber",
+    "description": "Workstations equipped with in-circuit emulators and logic probes sit ready for troubleshooting sessions that will never come. Breakpoint indicators glow red on development boards while step-through debuggers display frozen execution states. The walls are covered with flowcharts and assembly language listings, their edges curled and yellowed with age, documenting programs whose purposes have been lost to time.",
+    "isDark": true,
+    "theme": "terminal",
+    "preferredRoomRoles": [
+      "secret"
+    ],
+    "preferredEncounters": [
+      "corrupted_process"
+    ],
+    "preferredClues": [
+      "debug_log_whispers",
+      "hexadecimal_scratch_marks"
+    ]
+  },
+  "modem_pool": {
+    "id": "modem_pool",
+    "name": "Modem Pool",
+    "type": "communication",
+    "description": "Racks of acoustic couplers and dial-up modems fill the room, their carrier detect LEDs blinking forlornly at phone lines that no longer answer. The air is filled with the phantom sounds of handshake protocols and baud rate negotiations, while connection status displays show eternal 'NO CARRIER' messages. Dust-covered telephone handsets rest in their cradles, waiting for data calls that will never come.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "firewall_guardian",
+      "rogue_bot"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "cable_nest",
+      "static_discharge_burns"
+    ]
+  },
+  "system_console": {
+    "id": "system_console",
+    "name": "System Console",
+    "type": "control",
+    "description": "A master control station dominates the center of the room, its array of switches and indicator lights forming a command interface for the entire facility. Multiple CRT monitors display system status screens frozen in time, showing load averages and process tables from the final moments of operation. The operator's chair sits empty before the console, its vinyl cracked with age, while a coffee cup bears the ring stains of the last shift that never ended.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "firewall_guardian"
+    ],
+    "preferredRoomRoles": [
+      "treasure"
+    ],
+    "preferredClues": [
+      "interrupt_alarm",
+      "flickering_terminal"
+    ]
+  },
+  "memory_bank_chamber": {
+    "id": "memory_bank_chamber",
+    "name": "Memory Bank Chamber",
+    "type": "chamber",
+    "description": "Massive RAM modules tower like circuit board monoliths, their contact pins glinting in the green CRT glow. Banks of memory chips stretch across the walls in perfect geometric patterns, occasionally flickering with stored data fragments. The air crackles with static electricity as cooling fans struggle to prevent thermal shutdown.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "memory_leak",
+      "corrupted_process"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "memory_core_leak",
+      "hexadecimal_scratch_marks"
+    ]
+  },
+  "compiler_forge": {
+    "id": "compiler_forge",
+    "name": "Compiler Forge",
+    "type": "forge",
+    "description": "Ancient workstations hum with the mechanical rhythm of code compilation, their screens scrolling endless syntax trees and assembly output. Stacks of perforated printer paper cascade from line printers that continue their eternal task of rendering program listings. The heat from overworked processors creates a sweltering environment thick with the smell of hot silicon.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "corrupted_process"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "punch_card_scatter",
+      "buffer_overflow_stain",
+      "debug_log_whispers"
+    ]
+  },
+  "interrupt_vector_hall": {
+    "id": "interrupt_vector_hall",
+    "name": "Interrupt Vector Hall",
+    "type": "hall",
+    "description": "A long corridor lined with blinking status LEDs that pulse in seemingly random patterns, each representing a different system interrupt. The walls are covered with circuit diagrams and hexadecimal memory maps, their faded ink barely visible in the stuttering light. Every few seconds, the entire hallway briefly strobes as the master interrupt controller processes a priority signal.",
+    "isDark": true,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "firewall_guardian",
+      "virus_bot"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "interrupt_alarm",
+      "hexadecimal_scratch_marks"
+    ]
+  },
+  "buffer_overflow_pit": {
+    "id": "buffer_overflow_pit",
+    "name": "Buffer Overflow Pit",
+    "type": "pit",
+    "description": "A sunken area where corrupted data has physically manifested as tangled masses of cable and circuit board debris. Warning messages flash on cracked monitors that lean precariously over the edge, displaying stack traces from catastrophic system failures. The floor is littered with burnt memory chips and the acrid smell of electrical fires lingers in the stagnant air.",
+    "isDark": true,
+    "theme": "terminal",
+    "preferredRoomRoles": [
+      "secret"
+    ],
+    "preferredEncounters": [
+      "memory_leak",
+      "corrupted_process"
+    ],
+    "preferredClues": [
+      "buffer_overflow_stain",
+      "memory_core_leak"
+    ]
+  },
+  "modem_bank_alcove": {
+    "id": "modem_bank_alcove",
+    "name": "Modem Bank Alcove",
+    "type": "alcove",
+    "description": "Rows of vintage modems line the walls, their carrier detect LEDs blinking in a hypnotic morse-code pattern. The constant electronic warbling of dial-up handshakes creates an otherworldly symphony, while coiled phone cables hang like technological vines. A single rotary phone sits on a metal desk, its receiver off the hook and emitting an endless busy signal.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "virus_bot",
+      "firewall_guardian"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "cable_nest",
+      "static_discharge_burns"
+    ]
+  },
+  "debug_chamber_1": {
+    "id": "debug_chamber_1",
+    "name": "Debug Chamber",
+    "type": "chamber",
+    "description": "Dozens of oscilloscopes and logic analyzers crowd the workspace, their screens tracing the electronic heartbeat of long-dead systems. Probe leads dangle from overhead cable management systems like the tendrils of some digital organism. The walls are covered with printouts of memory dumps and register states, evidence of debugging sessions that never concluded.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredRoomRoles": [
+      "secret"
+    ],
+    "preferredEncounters": [
+      "corrupted_process"
+    ],
+    "preferredClues": [
+      "debug_log_whispers",
+      "hexadecimal_scratch_marks"
+    ]
+  },
+  "kernel_panic_room": {
+    "id": "kernel_panic_room",
+    "name": "Kernel Panic Room",
+    "type": "chamber",
+    "description": "The green glow fades as blaring red alert floods the space. Huge screens tower overhead, filled with cascading errors and warnings that flash and burn around a central command station. Klaxons wail in rhythmic pulses, casting crimson shadows across cold metal walls. The cavernous space echoes with discordant alarms while mountains of scattered documentation show desperate attempts to diagnose the fatal system error. The sheer scale of the catastrophe is overwhelming.",
+    "isDark": true,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "kernel_panic"
+    ],
+    "preferredItems": [],
+    "preferredClues": [
+      "interrupt_alarm",
+      "buffer_overflow_stain",
+      "memory_core_leak"
+    ],
+    "preferredRoomRoles": [
+      "boss"
+    ],
+    "size": "xl"
+  },
+  "punch_card_library": {
+    "id": "punch_card_library",
+    "name": "Punch Card Library",
+    "type": "library",
+    "description": "Thousands of manila card boxes line towering metal shelves, each containing stacks of hollerith punch cards that once held entire programs. A card reader station sits in the center, its mechanical jaws frozen mid-bite on a half-processed deck. The floor is carpeted with dropped cards, their rectangular holes creating abstract patterns in the dim fluorescent light.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "data_wraith"
+    ],
+    "preferredRoomRoles": [
+      "normal",
+      "treasure"
+    ],
+    "preferredClues": [
+      "punch_card_scatter",
+      "magnetic_tape_reel"
+    ]
+  },
+  "cooling_system_tunnel": {
+    "id": "cooling_system_tunnel",
+    "name": "Cooling System Tunnel",
+    "type": "tunnel",
+    "description": "You navigate through a maintenance passage filled with massive cooling pipes and industrial fans that create a deafening mechanical roar. Condensation drips constantly from overhead ducts, creating puddles that reflect the emergency lighting in rippling patterns. The tunnel's walls vibrate with the force of air circulation systems working overtime to prevent catastrophic overheating.",
+    "isDark": true,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "shadow_lurker",
+      "grue"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "static_discharge_burns",
+      "memory_core_leak"
+    ]
+  },
+  "logic_gate_maze": {
+    "id": "logic_gate_maze",
+    "name": "Logic Gate Maze",
+    "type": "maze",
+    "description": "A confusing network of pathways marked with AND, OR, and NOT gate symbols etched into the walls. LED indicators show the current state of each logical operation, creating a constantly shifting pattern of true and false signals. The floor is marked with binary patterns that seem to guide the way, but following them requires understanding the boolean logic of this digital labyrinth.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "virus_bot",
+      "corrupted_process"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "hexadecimal_scratch_marks",
+      "buffer_overflow_stain"
+    ]
+  },
+  "disk_drive_cemetery": {
+    "id": "disk_drive_cemetery",
+    "name": "Disk Drive Cemetery",
+    "type": "cemetery",
+    "description": "Dozens of massive disk drives stand silent like technological tombstones, their cabinet doors hanging open to reveal the motionless disk platters within. The acrid smell of lubricant and metal polish fills the air, while read-write heads remain frozen in their final positions. Occasionally, a drive motor attempts to spin up with a pathetic whirring sound before falling silent again.",
+    "isDark": true,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "data_wraith",
+      "shadow_lurker"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "magnetic_tape_reel",
+      "green_phosphor_burn"
+    ]
+  },
+  "assembly_line_bay": {
+    "id": "assembly_line_bay",
+    "name": "Assembly Line Bay",
+    "type": "bay",
+    "description": "A long workspace where circuit boards move along a conveyor belt system that has long since stopped functioning. Robotic soldering arms hang motionless over half-completed assemblies, while component feeders remain loaded with resistors and capacitors. Green solder mask and flux residue coat every surface, and the smell of rosin still permeates the stagnant air.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "rogue_bot"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "static_discharge_burns",
+      "server_graffiti"
+    ]
+  },
+  "hexadecimal_workshop": {
+    "id": "hexadecimal_workshop",
+    "name": "Hexadecimal Workshop",
+    "type": "workshop",
+    "description": "Workbenches covered with hex editors and memory visualization tools surround you, their screens displaying endless streams of base-16 numbers. Hand-written conversion charts and bit-manipulation reference cards are taped to every available surface. A programmable calculator sits open to a memory address viewer, its display frozen on a particularly significant byte sequence.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "corrupted_process",
+      "virus_bot"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "hexadecimal_scratch_marks",
+      "debug_log_whispers"
+    ]
+  },
+  "power_distribution_vault": {
+    "id": "power_distribution_vault",
+    "name": "Power Distribution Vault",
+    "type": "vault",
+    "description": "Massive electrical panels line the walls, their breaker switches arranged in precise geometric patterns. Thick power cables snake across the ceiling like industrial arteries, while voltage meters display readings that fluctuate wildly. The constant electrical hum is so intense it seems to penetrate your bones, and the smell of ozone warns of dangerous current levels.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "rogue_bot"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "static_discharge_burns",
+      "interrupt_alarm"
+    ]
+  },
+  "bootstrap_loading_bay": {
+    "id": "bootstrap_loading_bay",
+    "name": "Bootstrap Loading Bay",
+    "type": "bay",
+    "description": "A circular chamber where system initialization hardware sits in eternal readiness to load the first instructions of a boot sequence. ROM chips gleam like technological gems in their sockets, while bootstrap loaders wait patiently for the power-on signal that never comes. The walls display flowcharts of startup procedures, their arrows pointing toward a process that remains forever incomplete.",
+    "isDark": true,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "firewall_guardian"
+    ],
+    "preferredRoomRoles": [
+      "treasure"
+    ],
+    "preferredClues": [
+      "vacuum_tube_grove",
+      "magnetic_tape_reel"
+    ]
+  },
+  "ethernet_junction_hub": {
+    "id": "ethernet_junction_hub",
+    "name": "Ethernet Junction Hub",
+    "type": "hub",
+    "description": "Thick coaxial cables and early twisted-pair wiring converge in a chaotic tangle around a central network hub whose collision lights blink frantically. Terminator resistors dangle from unused ports like technological jewelry, while the constant packet collisions create an electronic chattering sound. Network diagnostic equipment shows frame errors and dropped packets scrolling endlessly down CRT displays.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "virus_bot",
+      "firewall_guardian"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "cable_nest",
+      "static_discharge_burns"
+    ]
+  },
+  "virtual_memory_cavern": {
+    "id": "virtual_memory_cavern",
+    "name": "Virtual Memory Cavern",
+    "type": "cavern",
+    "description": "A vast underground space where page tables and memory management units are embedded in the walls like fossils. Swap file indicators blink weakly from distant alcoves, while the constant sound of disk thrashing echoes through the chamber. The floor is marked with virtual address ranges, creating a map of memory space that extends far beyond physical reality.",
+    "isDark": true,
+    "theme": "terminal",
+    "preferredRoomRoles": [
+      "secret"
+    ],
+    "preferredEncounters": [
+      "memory_leak",
+      "data_wraith"
+    ],
+    "preferredClues": [
+      "memory_core_leak",
+      "buffer_overflow_stain"
+    ]
+  },
+  "syntax_error_quarantine": {
+    "id": "syntax_error_quarantine",
+    "name": "Syntax Error Quarantine",
+    "type": "quarantine",
+    "description": "A sealed chamber where malformed code has been isolated to prevent system corruption. Every screen displays compilation errors in angry red text, while automated parsers continue their futile attempts to make sense of the broken syntax. The air feels thick with digital contamination, and warning klaxons sound intermittently as the containment systems work to prevent the errors from spreading.",
+    "isDark": true,
+    "theme": "terminal",
+    "preferredRoomRoles": [
+      "secret"
+    ],
+    "preferredEncounters": [
+      "data_wraith",
+      "corrupted_process"
+    ],
+    "preferredClues": [
+      "buffer_overflow_stain",
+      "interrupt_alarm"
+    ]
+  },
+  "command_line_interface": {
+    "id": "command_line_interface",
+    "name": "Command Line Interface",
+    "type": "interface",
+    "description": "A sterile white room dominated by a single massive terminal that rises from the floor like a monolithic altar. The cursor blinks with hypnotic regularity on a prompt that awaits input, while the keyboard's keys are worn smooth by countless hours of use. The walls are covered with command reference manuals, their pages yellowed and corners dog-eared from constant consultation.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredEncounters": [
+      "firewall_guardian"
+    ],
+    "preferredRoomRoles": [
+      "treasure"
+    ],
+    "preferredClues": [
+      "flickering_terminal",
+      "green_phosphor_burn"
+    ]
+  },
+  "firmware_sanctum": {
+    "id": "firmware_sanctum",
+    "name": "Firmware Sanctum",
+    "type": "sanctum",
+    "description": "A sacred space where EPROM programmers and UV erasers sit like technological altars surrounded by the ghostly glow of ultraviolet lamps. Chips in ceramic packages line the walls in neat rows, each one containing the fundamental instructions that give hardware its soul. The air smells of ozone and heated quartz, while programming voltages crackle ominously through high-voltage circuitry.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredRoomRoles": [
+      "secret",
+      "treasure"
+    ],
+    "preferredEncounters": [
+      "data_wraith"
+    ],
+    "preferredClues": [
+      "vacuum_tube_grove",
+      "magnetic_tape_reel"
+    ]
+  },
+  "terminal_system_login": {
+    "id": "terminal_system_login",
+    "name": "System Login Terminal",
+    "type": "entry",
+    "description": "A clean terminal chamber bathed in amber monochrome light. A single CRT displays 'LOGIN:' with a blinking cursor, awaiting credentials. The air hums with anticipation of system access. Behind you, the way back has closed—forward is the only option.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredRoomRoles": [
+      "start"
+    ],
+    "size": "small"
+  },
+  "terminal_system_logout": {
+    "id": "terminal_system_logout",
+    "name": "System Logout Terminal",
+    "type": "exit",
+    "description": "A pristine command terminal displays 'LOGOUT SUCCESSFUL' in green phosphorescent text. The corrupted systems fall away behind you. The air feels cleaner here, less fragmented. Freedom lies ahead.",
+    "isDark": false,
+    "theme": "terminal",
+    "preferredRoomRoles": [
+      "exit"
+    ],
+    "size": "small"
+  },
+  "void_entry_tear": {
+    "id": "void_entry_tear",
+    "name": "Reality Tear (Entry)",
+    "type": "entry",
+    "description": "A jagged rip in the fabric of existence pulls you through into the void. Cold emptiness surrounds you. Reality feels thin here, barely holding together. There's no turning back—only deeper into THE NOTHING.",
+    "isDark": true,
+    "theme": "void",
+    "preferredRoomRoles": [
+      "start"
+    ],
+    "size": "small"
+  },
+  "void_exit_anchor": {
+    "id": "void_exit_anchor",
+    "name": "Reality Anchor Point",
+    "type": "exit",
+    "description": "A stable point where reality reasserts itself against the void. Solid matter crystallizes from nothingness. The pull of existence draws you back toward the real world. Escape is within reach.",
+    "isDark": false,
+    "theme": "void",
+    "preferredRoomRoles": [
+      "exit"
+    ],
+    "size": "small"
+  },
+  "lovecraft_entry_threshold": {
+    "id": "lovecraft_entry_threshold",
+    "name": "Threshold of Madness",
+    "type": "entry",
+    "description": "Ancient stone archways covered in non-Euclidean carvings mark your passage into deeper horror. The whispers begin immediately, speaking in tongues older than humanity. Your sanity wavers. Behind you, the threshold seals itself with a sound like grinding bone.",
+    "isDark": true,
+    "theme": "lovecraftian",
+    "preferredRoomRoles": [
+      "start"
+    ],
+    "size": "medium"
+  },
+  "lovecraft_foyer": {
+    "id": "lovecraft_foyer",
+    "name": "Grand Foyer",
+    "type": "foyer",
+    "description": "A once-magnificent entrance hall now thick with decay. A grand staircase curves upward into shadow, its banister carved with scenes of ritualistic horror. Dusty portraits line the walls, their subjects' eyes seeming to follow your movement. The marble floor is cracked, revealing something dark and organic growing beneath.",
+    "descriptionPatterns": [
+      "A once-magnificent entrance hall now thick with decay. A grand staircase curves upward into shadow, its banister carved with scenes of ritualistic horror. Dusty portraits line the walls, their subjects' eyes seeming to follow your movement. The marble floor is cracked, revealing something dark and organic growing beneath.",
+      "The grand foyer stretches before you, its vaulted ceiling disappearing into unnatural darkness. Tattered velvet drapes frame tall windows that look out onto impossible geometries. A chandelier hangs precariously overhead, its crystals tinkling with no wind to disturb them. The air tastes of mildew and ancient secrets.",
+      "An expansive entrance chamber where elegance has given way to eldritch corruption. Baroque furniture sits beneath layers of dust and something that might be fungal growth. The wallpaper depicts pastoral scenes, but the figures in them seem wrong—too many limbs, faces turned at impossible angles. Your footsteps echo longer than they should."
+    ],
+    "atmosphericTags": [
+      "decaying",
+      "grand",
+      "watching",
+      "corrupted"
+    ],
+    "adjacencyHints": {
+      "visual": [
+        "ornate doorways lead into deeper darkness",
+        "shadows move between the portrait frames",
+        "the grand staircase beckons upward into gloom"
+      ],
+      "auditory": [
+        "distant footsteps echo from above",
+        "the creak of old wood settling",
+        "whispers that might be wind through broken windows"
+      ],
+      "olfactory": [
+        "dust and decay mixed with something sweetly rotten",
+        "the musty smell of ancient wealth gone to ruin",
+        "a chemical tang like preservatives and formaldehyde"
+      ]
+    },
+    "isDark": false,
+    "theme": "lovecraftian",
+    "size": "large"
+  },
+  "lovecraft_exit_sanctuary": {
+    "id": "lovecraft_exit_sanctuary",
+    "name": "Forgotten Sanctuary",
+    "type": "exit",
+    "description": "A chamber where elder signs carved into the walls keep the horrors at bay. The whispers fade to silence. Your sanity begins to stabilize, though the memories of what you've seen will never fully leave. An exit beckons with blessed normalcy.",
+    "isDark": false,
+    "theme": "lovecraftian",
+    "preferredRoomRoles": [
+      "exit"
+    ],
+    "size": "small"
+  },
+  "backrooms_entry_noclip": {
+    "id": "backrooms_entry_noclip",
+    "name": "The Noclip Zone",
+    "type": "entry",
+    "description": "You've fallen through reality into the liminal spaces between. Endless yellow wallpaper stretches in all directions under buzzing fluorescent lights. The carpet smells of mildew. This is Level 0. You're in the backrooms now.",
+    "isDark": false,
+    "theme": "backrooms",
+    "preferredRoomRoles": [
+      "start"
+    ],
+    "size": "medium"
+  },
+  "backrooms_exit_sign": {
+    "id": "backrooms_exit_sign",
+    "name": "The Exit That Works",
+    "type": "exit",
+    "description": "Against all odds, an exit sign glows genuine green—not the sickly yellow of the backrooms. The door beneath it feels solid, real. Beyond it, you sense actual reality, not another liminal layer. This is your way out.",
+    "isDark": false,
+    "theme": "backrooms",
+    "preferredRoomRoles": [
+      "exit"
+    ],
+    "size": "small"
+  },
+  "glitch_entry_corruption": {
+    "id": "glitch_entry_corruption",
+    "name": "Corruption Point",
+    "type": "entry",
+    "description": "Reality pixels and fragments around you. The simulation breaks down into visible polygons and texture errors. You've entered the glitched zone where the code that defines existence malfunctions. There's no compiling your way back.",
+    "isDark": true,
+    "theme": "glitch",
+    "preferredRoomRoles": [
+      "start"
+    ],
+    "size": "small"
+  },
+  "glitch_exit_debugger": {
+    "id": "glitch_exit_debugger",
+    "name": "Debug Console Access",
+    "type": "exit",
+    "description": "A command line interface to reality itself. Green text scrolls: 'REALITY.EXE has recovered from critical error. Press any key to return to stable state.' Freedom is one command away. The glitches can't follow you out.",
+    "isDark": false,
+    "theme": "glitch",
+    "preferredRoomRoles": [
+      "exit"
+    ],
+    "size": "small"
+  },
+  "lovecraft_cyclopean_hall": {
+    "id": "lovecraft_cyclopean_hall",
+    "name": "Cyclopean Hall",
+    "type": "hall",
+    "description": "Impossibly massive stone blocks form walls that defy mortal architecture. The ceiling vanishes into darkness far above, and the proportions of the chamber make you feel insignificant, like an insect in a cathedral built by gods. Phosphorescent fungi cast an eerie greenish light that reveals disturbing bas-reliefs.",
+    "isDark": false,
+    "theme": "lovecraftian",
+    "size": "large"
+  },
+  "lovecraft_ritual_chamber": {
+    "id": "lovecraft_ritual_chamber",
+    "name": "Ritual Chamber",
+    "type": "chamber",
+    "description": "A circular room with a blood-stained altar at its center, surrounded by candles that flicker with unnatural colors. The walls are covered in occult symbols that seem to writhe when viewed peripherally. The air is thick with incense and something far more sinister.",
+    "isDark": true,
+    "theme": "lovecraftian",
+    "size": "medium"
+  },
+  "lovecraft_library_forbidden": {
+    "id": "lovecraft_library_forbidden",
+    "name": "Forbidden Library",
+    "type": "library",
+    "description": "Towering shelves of ancient tomes bound in strange leather line the walls. The books whisper secrets in dead languages, and you instinctively know that reading them would invite madness. Dust motes dance in shafts of sickly light filtering through cracked stained glass windows depicting non-Euclidean geometries.",
+    "isDark": false,
+    "theme": "lovecraftian",
+    "size": "large",
+    "preferredRoomRoles": [
+      "secret",
+      "treasure"
+    ]
+  },
+  "lovecraft_deep_pool": {
+    "id": "lovecraft_deep_pool",
+    "name": "Subterranean Pool",
+    "type": "pool",
+    "description": "A vast underground lake of black water that reflects no light. The surface is perfectly still, yet you sense movement in the depths—something massive and ancient. The walls glisten with moisture and strange phosphorescent slime.",
+    "isDark": true,
+    "theme": "lovecraftian",
+    "size": "large"
+  },
+  "lovecraft_idol_shrine": {
+    "id": "lovecraft_idol_shrine",
+    "name": "Idol Shrine",
+    "type": "shrine",
+    "description": "A grotesque statue dominates the chamber—a thing of tentacles, wings, and impossible angles that hurts to look at directly. Offerings of bones and strange artifacts lie at its base. The statue's many eyes seem to follow your movement, and you feel its attention like physical weight.",
+    "isDark": false,
+    "theme": "lovecraftian",
+    "size": "medium",
+    "preferredRoomRoles": [
+      "secret"
+    ]
+  },
+  "lovecraft_tomb_passage": {
+    "id": "lovecraft_tomb_passage",
+    "name": "Tomb Passage",
+    "type": "passage",
+    "description": "Narrow stone corridors lined with burial niches. Ancient mummies wrapped in decaying cloth rest in alcoves, their positions suggesting they didn't die peacefully. Hieroglyphs cover every surface, telling stories of blasphemous rites and elder evils.",
+    "isDark": true,
+    "theme": "lovecraftian",
+    "size": "small"
+  },
+  "lovecraft_star_chamber": {
+    "id": "lovecraft_star_chamber",
+    "name": "Star-Gazing Chamber",
+    "type": "chamber",
+    "description": "The ceiling opens to an impossible view of alien constellations that shouldn't be visible from Earth. Star charts cover the walls, mapping cosmic geometries that predate humanity. An ancient orrery in the center shows planets orbiting in configurations that violate physics.",
+    "isDark": false,
+    "theme": "lovecraftian",
+    "size": "medium"
+  },
+  "lovecraft_fungal_garden": {
+    "id": "lovecraft_fungal_garden",
+    "name": "Fungal Garden",
+    "type": "garden",
+    "description": "Enormous mushrooms tower overhead, their caps releasing clouds of luminescent spores. The floor is soft with decay and fungal matter. Strange hybrid growths—part plant, part flesh—pulse with unnatural life. The air is thick with spores that make your thoughts sluggish.",
+    "isDark": true,
+    "theme": "lovecraftian",
+    "size": "large"
+  },
+  "lovecraft_ossuary": {
+    "id": "lovecraft_ossuary",
+    "name": "Ossuary",
+    "type": "ossuary",
+    "description": "Bones arranged in elaborate patterns cover the walls from floor to ceiling. Skulls of humans and stranger things stare from their alcoves. The remains show signs of ritual sacrifice and worse—some bones are carved with symbols, others fused in impossible configurations.",
+    "isDark": true,
+    "theme": "lovecraftian",
+    "size": "medium",
+    "preferredRoomRoles": [
+      "secret"
+    ]
+  },
+  "lovecraft_chanting_hall": {
+    "id": "lovecraft_chanting_hall",
+    "name": "Chanting Hall",
+    "type": "hall",
+    "description": "A vast echoing space where the acoustics amplify every sound into disturbing harmonics. Though empty now, you can still hear the phantom echoes of cultist chants in languages that predate human speech. The walls are scored with the marks of countless hands raised in worship.",
+    "isDark": false,
+    "theme": "lovecraftian",
+    "size": "large"
+  },
+  "lovecraft_submersible_dock": {
+    "id": "lovecraft_submersible_dock",
+    "name": "Submerged Dock",
+    "type": "dock",
+    "description": "Water laps at stone docks extending into underground canals. Mooring posts show the marks of chains that held vessels—or creatures. The water's surface ripples occasionally from movement below. Strange barnacles crust the walls, and the smell of brine and decay is overwhelming.",
+    "isDark": true,
+    "theme": "lovecraftian",
+    "size": "medium"
+  },
+  "lovecraft_dissection_lab": {
+    "id": "lovecraft_dissection_lab",
+    "name": "Dissection Laboratory",
+    "type": "laboratory",
+    "description": "Surgical tables bear the stains of unnatural experiments. Preserved specimens in jars line the shelves—things that were never alive in any conventional sense. Medical instruments designed for alien anatomies hang on the walls. Notes in cramped handwriting describe procedures that violate every ethical principle.",
+    "isDark": false,
+    "theme": "lovecraftian",
+    "size": "medium",
+    "preferredRoomRoles": [
+      "secret"
+    ]
+  },
+  "blasphemous_sanctum": {
+    "id": "blasphemous_sanctum",
+    "name": "Blasphemous Sanctum",
+    "type": "sanctum",
+    "description": "Cyclopean pillars twist impossibly skyward, their surfaces carved with hieroglyphs that writhe when observed directly. Black ichor seeps from cracks in the non-Euclidean architecture, pooling in patterns that suggest forbidden geometries. The air thrums with an eldritch resonance that makes mortal minds recoil.",
+    "isDark": true,
+    "atmosphericTags": [
+      "blasphemous",
+      "cyclopean",
+      "eldritch",
+      "non-euclidean"
+    ],
+    "preferredEncounters": [
+      "cosmic_horror"
+    ],
+    "preferredRoomRoles": [
+      "boss"
+    ],
+    "size": "xl",
+    "theme": "lovecraftian"
+  },
+  "gibbous_chamber": {
+    "id": "gibbous_chamber",
+    "name": "Gibbous Chamber",
+    "type": "chamber",
+    "description": "The chamber bulges with unwholesome curves, its walls pulsing like the skin of some antediluvian behemoth. Phosphorescent fungi cast sickly light across surfaces that bend perception itself. Strange vapors rise from bubbling pools of nameless substances.",
+    "isDark": false,
+    "atmosphericTags": [
+      "gibbous",
+      "pulsing",
+      "phosphorescent",
+      "unwholesome"
+    ],
+    "preferredEncounters": [
+      "fungal_horror"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "size": "medium",
+    "theme": "lovecraftian"
+  },
+  "nameless_vault": {
+    "id": "nameless_vault",
+    "name": "Nameless Vault",
+    "type": "vault",
+    "description": "Ancient stone coffers line the walls, sealed with blasphemous sigils that hurt to perceive. The air hangs heavy with the miasma of aeons, while whispered secrets echo from containers that should remain forever sealed. Dust motes dance in patterns that spell doom in forgotten tongues.",
+    "isDark": true,
+    "atmosphericTags": [
+      "ancient",
+      "sealed",
+      "miasmic",
+      "whispering"
+    ],
+    "preferredEncounters": [
+      "sealed_horror"
+    ],
+    "preferredRoomRoles": [
+      "treasure"
+    ],
+    "size": "large",
+    "theme": "lovecraftian"
+  },
+  "batrachian_pool": {
+    "id": "batrachian_pool",
+    "name": "Batrachian Pool",
+    "type": "pool",
+    "description": "A stagnant pool of ichorous waters reflects no light, its surface broken only by the rise and fall of amphibian shapes beneath. Stone effigies of toad-like beings crouch at the pool's edge, their bulging eyes seeming to follow movement. The air reeks of primordial decay.",
+    "isDark": true,
+    "atmosphericTags": [
+      "stagnant",
+      "ichorous",
+      "amphibian",
+      "primordial"
+    ],
+    "preferredEncounters": [
+      "deep_one"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "size": "medium",
+    "theme": "lovecraftian"
+  },
+  "antediluvian_library": {
+    "id": "antediluvian_library",
+    "name": "Antediluvian Library",
+    "type": "library",
+    "description": "Towering shelves of pre-human tomes stretch beyond mortal comprehension, their pages inscribed with knowledge that preceded mankind's first breath. Spectral reading stands hold open volumes that burn with cold fire, while the very words seem to crawl across yellowed parchment. The silence here is absolute and maddening.",
+    "isDark": false,
+    "atmosphericTags": [
+      "towering",
+      "pre-human",
+      "spectral",
+      "maddening"
+    ],
+    "preferredEncounters": [
+      "mad_scholar"
+    ],
+    "preferredRoomRoles": [
+      "treasure"
+    ],
+    "size": "large",
+    "theme": "lovecraftian"
+  },
+  "ossuary_depths": {
+    "id": "ossuary_depths",
+    "name": "Ossuary Depths",
+    "type": "ossuary",
+    "description": "Countless bones of nameless creatures form grotesque architectural patterns across walls and ceiling. Skulls with too many eye sockets stare blindly from alcoves, while femurs of impossible length support archways that defy structural logic. The charnel reek mingles with incense of unknown origin.",
+    "isDark": true,
+    "atmosphericTags": [
+      "grotesque",
+      "charnel",
+      "countless",
+      "impossible"
+    ],
+    "preferredEncounters": [
+      "bone_horror"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "size": "medium",
+    "theme": "lovecraftian"
+  },
+  "stellar_observatory": {
+    "id": "stellar_observatory",
+    "name": "Stellar Observatory",
+    "type": "observatory",
+    "description": "A crystalline dome reveals the wheeling cosmos above, but the stars form constellations unknown to earthly astronomy. Brass instruments of alien design track celestial movements that follow no natural law. The very air shimmers with cosmic radiation that whispers of worlds that should not be.",
+    "isDark": false,
+    "atmosphericTags": [
+      "crystalline",
+      "alien",
+      "cosmic",
+      "shimmering"
+    ],
+    "preferredEncounters": [
+      "star_spawn"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "size": "large",
+    "theme": "lovecraftian"
+  },
+  "miasmic_passage": {
+    "id": "miasmic_passage",
+    "name": "Miasmic Passage",
+    "type": "passage",
+    "description": "The narrow corridor chokes with vapors that seem almost sentient, curling around ankles and wrists with malevolent intent. Walls weep with condensation that forms blasphemous runes before dissolving. Each breath brings the taste of copper and forgotten sins.",
+    "isDark": true,
+    "atmosphericTags": [
+      "choking",
+      "sentient",
+      "weeping",
+      "malevolent"
+    ],
+    "preferredEncounters": [
+      "vapor_wraith"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "size": "small",
+    "theme": "lovecraftian"
+  },
+  "metamorphic_alcove": {
+    "id": "metamorphic_alcove",
+    "name": "Metamorphic Alcove",
+    "type": "alcove",
+    "description": "Stone and flesh merge in unholy union across the walls, creating surfaces that pulse with alien life. Half-formed faces emerge from the rock, their mouths opening in silent screams before sinking back into mineral embrace. The boundary between organic and inorganic dissolves here.",
+    "isDark": false,
+    "atmosphericTags": [
+      "merged",
+      "pulsing",
+      "half-formed",
+      "dissolving"
+    ],
+    "preferredEncounters": [
+      "flesh_stone_hybrid"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "size": "small",
+    "theme": "lovecraftian"
+  },
+  "abyssal_terminus": {
+    "id": "abyssal_terminus",
+    "name": "Abyssal Terminus",
+    "type": "terminus",
+    "description": "The floor ends in a chasm that plunges beyond the reach of any earthly measurement, its depths filled with the sound of vast wings and alien chanting. Eldritch phosphorescence rises from below in nauseating waves, while chains of unknown metal stretch across the void, supporting a narrow bridge of questionable integrity.",
+    "isDark": true,
+    "atmosphericTags": [
+      "chasm",
+      "phosphorescent",
+      "vast",
+      "nauseating"
+    ],
+    "preferredEncounters": [
+      "void_dweller"
+    ],
+    "preferredRoomRoles": [
+      "boss"
+    ],
+    "size": "xl",
+    "theme": "lovecraftian"
+  },
+  "lovecraft_ossuary_depths": {
+    "id": "lovecraft_ossuary_depths",
+    "name": "Ossuary of the Drowned",
+    "type": "crypt",
+    "description": "Bones protrude from the walls in impossible arrangements—skulls with too many eye sockets, ribs that curve in non-Euclidean spirals. The floor is ankle-deep in brackish water that reeks of brine and decay, and something beneath the surface occasionally brushes against your leg. Phosphorescent fungi cling to the ceiling, casting a sickly green glow over the submerged skeletal remains.",
+    "isDark": false,
+    "size": "medium",
+    "atmosphericTags": [
+      "wet",
+      "oppressive",
+      "grotesque",
+      "ancient"
+    ],
+    "preferredEncounters": [
+      "deep_one",
+      "mad_cultist"
+    ],
+    "preferredRoomRoles": [
+      "normal"
+    ],
+    "preferredClues": [
+      "ancient_bloodstain",
+      "strange_footprints",
+      "corroded_chains"
+    ],
+    "adjacencyHints": {
+      "auditory": [
+        "water dripping echoes through the passages",
+        "wet shuffling sounds emanate from nearby"
+      ],
+      "olfactory": [
+        "the stench of rotting fish pervades the area",
+        "a miasma of brackish water fills the air"
+      ]
+    },
+    "theme": "lovecraftian"
+  },
+  "lovecraft_stellar_nexus": {
+    "id": "lovecraft_stellar_nexus",
+    "name": "Stellar Convergence Chamber",
+    "type": "observatory",
+    "description": "A vaulted dome rises overhead, its surface covered in a relief map of constellations that match no earthly sky. At the chamber's center stands an orrery of impossible metals, its spheres rotating in patterns that induce vertigo and whisper of cosmic alignments yet to come. The air thrums with a low vibration that you feel in your bones, and the walls occasionally shimmer as if reality itself grows thin here.",
+    "isDark": true,
+    "size": "xl",
+    "atmosphericTags": [
+      "cosmic",
+      "otherworldly",
+      "resonant",
+      "vast"
+    ],
+    "preferredEncounters": [
+      "star_spawn"
+    ],
+    "preferredRoomRoles": [
+      "boss"
+    ],
+    "preferredClues": [
+      "eldritch_carving",
+      "ritual_circle",
+      "occult_tome_page"
+    ],
+    "adjacencyHints": {
+      "auditory": [
+        "a deep thrumming vibration can be felt through the stone",
+        "whispers in alien tongues drift from within"
+      ],
+      "visual": [
+        "strange lights flicker in otherworldly colors",
+        "the passage ahead shimmers with heat-haze unreality"
+      ]
+    },
+    "theme": "lovecraftian"
+  },
+  "lovecraft_vault_primordial": {
+    "id": "lovecraft_vault_primordial",
+    "name": "Vault of Antediluvian Treasures",
+    "type": "vault",
+    "description": "Shelves of cyclopean stone hold relics from civilizations that predate humanity—idols carved from meteoric iron, tablets inscribed with pre-human mathematics, and amphorae sealed with wax stamped in forgotten sigils. A thick layer of undisturbed dust covers everything, and the air is preternaturally still, as if this chamber exists outside the normal flow of time. In the corner, a bronze chest covered in warning glyphs sits unopened.",
+    "isDark": true,
+    "size": "small",
+    "atmosphericTags": [
+      "pristine",
+      "forbidden",
+      "timeless",
+      "secure"
+    ],
+    "preferredEncounters": [
+      "ancient_guardian"
+    ],
+    "preferredRoomRoles": [
+      "treasure",
+      "secret"
+    ],
+    "preferredClues": [
+      "warning_graffiti",
+      "ritual_circle",
+      "journal_fragment"
+    ],
+    "adjacencyHints": {
+      "visual": [
+        "a faint shimmer of protective wards glows at the threshold"
+      ],
+      "olfactory": [
+        "the scent of ancient parchment and exotic incense drifts outward"
+      ]
+    },
+    "theme": "lovecraftian"
+  },
+  "void_realm_antechamber": {
+    "id": "void_realm_antechamber",
+    "name": "Antechamber of Eternal Night",
+    "type": "start",
+    "description": "You emerge into absolute darkness—not the absence of light, but the presence of anti-light. Reality here feels thin, like walking on frozen water over an infinite abyss. Whispers echo from everywhere and nowhere. You have entered the Void Realm, domain of the Grue Queen.",
+    "descriptionPatterns": [
+      "You emerge into absolute darkness—not the absence of light, but the presence of anti-light. Whispers echo from everywhere and nowhere. You have entered the Void Realm.",
+      "The portal deposits you in a chamber of pure darkness. Not empty darkness, but hungry darkness. The void presses against your skin like cold water. This is the Void Realm.",
+      "Anti-light fills this space, a darkness so complete it seems to have weight. The whispers of countless devoured souls brush against your consciousness. Welcome to the Void Realm."
+    ],
+    "isDark": true,
+    "floor": 1,
+    "size": "large",
+    "atmosphericTags": [
+      "void",
+      "darkness",
+      "whispers",
+      "cold"
+    ],
+    "preferredRoomRoles": [
+      "start"
+    ],
+    "adjacencyHints": {
+      "visual": [
+        "a swirling portal of anti-light pulses with void energy"
+      ],
+      "auditory": [
+        "whispers of the void echo from the darkness"
+      ]
+    },
+    "theme": "void"
+  },
+  "void_realm_nursery": {
+    "id": "void_realm_nursery",
+    "name": "The Spawning Darkness",
+    "type": "encounter",
+    "description": "Shadows coalesce and birth smaller forms of darkness. Grue Spawn skitter across the walls, ceiling, and floor—smaller manifestations of the Queen's will. Egg-like cocoons of solidified void line the walls, some pulsing with nascent darkness. This is where the children of eternal night are born.",
+    "descriptionPatterns": [
+      "Shadows coalesce and birth smaller forms of darkness. Grue Spawn skitter across every surface. This is where the children of eternal night are born.",
+      "Cocoons of solidified void line the walls, pulsing with nascent darkness. Small grues emerge from tears in reality itself. The nursery of nightmares.",
+      "The darkness here moves with purpose, constantly birthing smaller shadows. Grue Spawn emerge fully formed from the void, hungry and hunting."
+    ],
+    "isDark": true,
+    "floor": 1,
+    "size": "medium",
+    "encounterChance": 0.8,
+    "atmosphericTags": [
+      "spawning",
+      "writhing",
+      "cold",
+      "hungry"
+    ],
+    "possibleEncounters": [
+      "grue_spawn",
+      "grue_spawn"
+    ],
+    "preferredRoomRoles": [
+      "normal",
+      "encounter"
+    ],
+    "adjacencyHints": {
+      "visual": [
+        "shadows writhe and birth smaller forms of darkness"
+      ],
+      "auditory": [
+        "the skittering of countless small claws echoes through the void"
+      ]
+    },
+    "theme": "void"
+  },
+  "void_realm_archive": {
+    "id": "void_realm_archive",
+    "name": "Archive of Lost Light",
+    "type": "treasure",
+    "description": "Crystallized memories of ancient suns hang suspended in the void—captured starlight from worlds long devoured by THE NOTHING. Each crystal pulses with warm light, a precious island of radiance in the eternal dark. Weapons forged from pure starlight rest on pedestals of solidified shadow. Treasure beyond measure awaits those brave enough to claim it.",
+    "descriptionPatterns": [
+      "Crystallized starlight from devoured worlds hangs suspended here. Weapons forged from pure radiance rest on shadowy pedestals. Treasure beyond measure.",
+      "Ancient suns, captured and preserved, illuminate this chamber with islands of warmth. The Sunblade glows on its pedestal, waiting for a worthy wielder.",
+      "This archive contains the last light of a thousand dead stars. Radiant weapons pulse with captured solar energy, deadly to all creatures of darkness."
+    ],
+    "isDark": false,
+    "floor": 1,
+    "size": "medium",
+    "hasLoot": true,
+    "atmosphericTags": [
+      "radiant",
+      "warm",
+      "treasure",
+      "hope"
+    ],
+    "lootTable": [
+      "sunblade",
+      "radiant_flare",
+      "void_fragment"
+    ],
+    "preferredRoomRoles": [
+      "treasure"
+    ],
+    "adjacencyHints": {
+      "visual": [
+        "warm light pulses from crystallized starlight, a beacon in the void"
+      ],
+      "auditory": [
+        "a soft chiming, like captured solar wind, drifts from the archive"
+      ]
+    },
+    "theme": "void"
+  },
+  "void_realm_sanctum": {
+    "id": "void_realm_sanctum",
+    "name": "Sanctum of Eternal Truth",
+    "type": "lore",
+    "description": "Ancient glyphs carved into the void itself tell the origin of all grues. Before light, there was THE NOTHING. When the first star ignited, THE NOTHING dreamed of devouring it. That dream became the first Grue—the Grue Queen. Every grue since has been her offspring, fragments of that primal hunger. Light is not just their weakness; it is the memory of what they have always sought to consume.",
+    "descriptionPatterns": [
+      "Glyphs carved into void-stuff reveal the origin of darkness itself. The Grue Queen was the first dream of THE NOTHING—and every grue descends from her.",
+      "This sanctum contains forbidden knowledge: the grues are not creatures, but dreams. Dreams of the primordial void, given form by their hunger for light.",
+      "Ancient truth carved in anti-matter: Before creation, there was only THE NOTHING. The grues are its children, born from dreams of devouring the first light."
+    ],
+    "isDark": false,
+    "floor": 1,
+    "size": "small",
+    "hasClue": true,
+    "atmosphericTags": [
+      "ancient",
+      "forbidden",
+      "truth",
+      "cosmic"
+    ],
+    "preferredRoomRoles": [
+      "normal",
+      "lore"
+    ],
+    "preferredClues": [
+      "void_origin_lore"
+    ],
+    "adjacencyHints": {
+      "visual": [
+        "glyphs of void-stuff pulse with ancient knowledge"
+      ],
+      "auditory": [
+        "whispers of cosmic truth echo from the sanctum"
+      ]
+    },
+    "theme": "void"
+  },
+  "void_realm_throne": {
+    "id": "void_realm_throne",
+    "name": "Throne of the Grue Queen",
+    "type": "boss",
+    "description": "At the heart of THE NOTHING sits a throne of solidified darkness. Upon it waits THE GRUE QUEEN—mother of all grues, primordial darkness given form, ancient beyond measure and vast beyond comprehension. She is the source of all darkness that has ever feared the light. Her many eyes gleam with malevolent intelligence. This is the final battle.",
+    "descriptionPatterns": [
+      "The throne of solidified darkness supports THE GRUE QUEEN—mother of all nightmares, ancient and terrible. Her many eyes fix upon you with primordial hunger.",
+      "THE GRUE QUEEN awaits on her throne of pure shadow. Massive, ancient, utterly terrifying—she is the first dream of THE NOTHING. The source of all fear of the dark.",
+      "Here sits the mother of all grues, the primordial darkness itself. Her throne is carved from the bones of dead stars. Her hunger is eternal. This is your final test."
+    ],
+    "isDark": true,
+    "floor": 1,
+    "size": "huge",
+    "isBossRoom": true,
+    "encounterChance": 1,
+    "atmosphericTags": [
+      "ancient",
+      "massive",
+      "terrifying",
+      "final"
+    ],
+    "possibleEncounters": [
+      "grue_queen"
+    ],
+    "preferredRoomRoles": [
+      "boss"
+    ],
+    "adjacencyHints": {
+      "visual": [
+        "absolute darkness pulses with ancient, malevolent power"
+      ],
+      "auditory": [
+        "the breathing of something massive and impossibly old"
+      ]
+    },
+    "theme": "void"
+  },
+  "void_realm_exit": {
+    "id": "void_realm_exit",
+    "name": "The Light at the End",
+    "type": "exit",
+    "description": "Having defeated the Grue Queen, reality stabilizes. A permanent tear in the void reveals the way back—but you are forever changed. The darkness no longer frightens you; it respects you. You carry a piece of the void within you now, and it carries a piece of your light. Victory is yours.",
+    "descriptionPatterns": [
+      "The void parts before you, revealing the way back to reality. You have conquered the darkness itself. You emerge forever changed.",
+      "A tear in the eternal night shows the path home. The darkness bows to you now—you who slew its queen. Victory.",
+      "Reality welcomes you back through a portal of pure light. You carry the void's respect and the Grue Queen's crown. You are the darkness's master now."
+    ],
+    "isDark": false,
+    "floor": 1,
+    "size": "small",
+    "atmosphericTags": [
+      "triumph",
+      "light",
+      "exit",
+      "victory"
+    ],
+    "preferredRoomRoles": [
+      "exit"
+    ],
+    "adjacencyHints": {
+      "visual": [
+        "brilliant light streams from the exit, the way back to reality"
+      ],
+      "auditory": [
+        "the sounds of the normal world echo through the void-tear"
+      ]
+    },
+    "theme": "void"
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "_meta": {
+    "description": "Invitation templates for MUD dungeon games",
+    "version": "1.0.0",
+    "lastUpdated": "2025-10-09T03:35:34.566Z",
+    "generationCount": 5
+  },
+  "_schema": {
+    "description": "Schema for invitation templates",
+    "structure": {
+      "id": "string - Unique invitation identifier (e.g., 'inv_terminal_001')",
+      "text": "string - The invitation text content",
+      "theme": "string - Theme ID this invitation belongs to (e.g., 'glitch', 'terminal')",
+      "createdAt": "string - ISO timestamp",
+      "source": "string - 'starter' | 'base' | 'generated' | 'manual'",
+      "timesUsed": "number - Count of how many games used this invitation"
+    }
+  },
+  "invitations": [
+    {
+      "id": "inv_1759854338446_h8vbswsx5",
+      "text": "AUTOPSY REPORT: SUBJECT UNKNOWN\nCAUSE OF DEATH: NONE\nBODY TEMPERATURE: RISING\nSTATUS: WALKING\n\nThe morgue is empty. Reply 'yes' to investigate.",
+      "theme": "glitch",
+      "source": "starter",
+      "timesUsed": 0,
+      "createdAt": "2025-10-07T16:25:38.446Z"
+    },
+    {
+      "id": "inv_1759980877659_ix3am0btx",
+      "text": "BOOT SEQUENCE INITIATED...\n[████████████████████████] 100%\n\nWARNING: DUNGEON CORE ACTIVE\nPLAYERS DETECTED: 0\nSTATUS: AWAITING CONNECTION\n\n$ _\n\nReply 'yes' to establish link.",
+      "theme": "terminal",
+      "timesUsed": 0,
+      "createdAt": "2025-10-09T03:34:37.659Z",
+      "source": "starter"
+    },
+    {
+      "id": "inv_1759980934566_yqx9k71vm",
+      "text": "TERMINAL SESSION #8472 INITIATED\n\n>>> LOADING DUNGEON MATRIX...\n>>> PARSING ROOM DATA...\n>>> SPAWNING ENTITIES...\n\nCOMPLETE.\n\nUser prompt: _\n\nReply 'yes' to login.",
+      "theme": "terminal",
+      "timesUsed": 0,
+      "createdAt": "2025-10-09T03:35:34.566Z",
+      "source": "starter"
+    }
+  ]
+}
