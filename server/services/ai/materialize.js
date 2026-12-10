@@ -1,6 +1,6 @@
 // Turns a user preset (harness + backend + models) into the concrete spawn recipe.
 const path = require('path');
-const { harnessById } = require('./harnesses');
+const { harnessById: defaultHarnessById } = require('./harnesses');
 const { backendById } = require('./backends');
 const { compatible } = require('./compat');
 const { findUnsafeArgs } = require('./safety');
@@ -31,7 +31,8 @@ const pickWire = (harness, backend, binding) => {
   return binding?.wire || harness.wire.find((w) => backend.wire.includes(w)) || harness.wire[0] || null;
 };
 
-const materialize = (preset, { runtimes = {}, env = process.env } = {}) => {
+// Presets carry no user argv: it could undo isolation. Only catalog args are used.
+const materialize = (preset, { runtimes = {}, env = process.env, harnessById = defaultHarnessById } = {}) => {
   const harness = harnessById(preset?.harness);
   if (!harness) return fail('UNKNOWN_HARNESS', `Unknown harness: ${preset?.harness}`);
   const backend = backendById(preset.backend);
@@ -45,13 +46,17 @@ const materialize = (preset, { runtimes = {}, env = process.env } = {}) => {
     return fail('CREDENTIAL_REQUIRED', `${backend.label} needs an API key.`);
   }
 
+  if (preset.endpoint != null && typeof preset.endpoint !== 'string') {
+    return fail('INVALID_ENDPOINT', 'Endpoint must be a string.');
+  }
   let endpoint = pickEndpoint(preset, backend, runtimes, env);
   if (!endpoint && backend.family !== 'subscription') {
     return fail('ENDPOINT_REQUIRED', `${backend.label} needs an endpoint URL.`);
   }
   const wire = pickWire(harness, backend, binding);
   if (harness.id === 'direct' && wire === 'openai' && backend.openaiPath) {
-    endpoint = endpoint.replace(/\/+$/, '') + backend.openaiPath;
+    const base = endpoint.replace(/\/+$/, '');
+    endpoint = base.endsWith(backend.openaiPath) ? base : base + backend.openaiPath;
   }
 
   const resolvedEnv = {};
@@ -62,7 +67,6 @@ const materialize = (preset, { runtimes = {}, env = process.env } = {}) => {
   const args = [
     ...harness.headlessArgs,
     ...(binding?.extraArgs ?? []),
-    ...(preset.extraArgs ?? []),
   ];
   const unsafe = findUnsafeArgs(args);
   if (unsafe.length) return fail('UNSAFE_ARGS', `Forbidden arguments: ${unsafe.join(' ')}`);

@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { materialize, resolveSecrets } = require('./materialize');
+const { harnessById } = require('./harnesses');
 const { findUnsafeArgs, NEUTRAL_SYSTEM_PROMPT } = require('./safety');
 
 const preset = (harness, backend, extra = {}) => ({ harness, backend, models: {}, ...extra });
@@ -58,13 +59,44 @@ test('unknown ids and missing credential', () => {
   assert.equal(run(preset('claude', 'anthropic-api')).code, 'CREDENTIAL_REQUIRED');
 });
 
-test('UNSAFE_ARGS rejects permission-bypass flags', () => {
+test('UNSAFE_ARGS rejects permission-bypass flags in catalog argv', () => {
   for (const flag of ['--dangerously-skip-permissions', '--yolo',
     '--dangerously-bypass-approvals-and-sandbox', '--allow-dangerously-skip-permissions']) {
-    const r = run(preset('claude', 'splash', { extraArgs: [flag] }));
+    const row = { ...harnessById('claude'), headlessArgs: ['-p', flag] };
+    const r = run(preset('claude', 'splash'), { runtimes: {}, env: {}, harnessById: () => row });
     assert.equal(r.code, 'UNSAFE_ARGS', flag);
   }
+});
+
+test('findUnsafeArgs flags non-strings and non-arrays', () => {
   assert.deepEqual(findUnsafeArgs(['-p', '--yolo']), ['--yolo']);
+  assert.deepEqual(findUnsafeArgs(['-p', 5, null]), [5, null]);
+  assert.equal(findUnsafeArgs('--yolo').length, 1);
+  assert.equal(findUnsafeArgs(undefined).length, 1);
+});
+
+test('preset extraArgs are ignored', () => {
+  const { resolved } = run(preset('claude', 'splash', { extraArgs: ['--permission-mode', 'bypassPermissions'] }));
+  assert.ok(!resolved.args.includes('--permission-mode'));
+  assert.ok(!resolved.args.includes('bypassPermissions'));
+});
+
+test('endpoint already ending in /v1 is not doubled', () => {
+  const r = run(preset('direct', 'ollama', { endpoint: 'http://x:1/v1/' }));
+  assert.equal(r.resolved.endpoint, 'http://x:1/v1');
+});
+
+test('non-string endpoint returns an error instead of throwing', () => {
+  const r = run(preset('direct', 'ollama', { endpoint: 42 }));
+  assert.deepEqual([r.ok, r.code], [false, 'INVALID_ENDPOINT']);
+});
+
+test('resolved.env does not leak process.env', () => {
+  process.env.VOID_TEST_SENTINEL = 'leak';
+  const r = materialize(preset('claude', 'splash'), { runtimes: {} });
+  delete process.env.VOID_TEST_SENTINEL;
+  assert.ok(!('VOID_TEST_SENTINEL' in r.resolved.env));
+  assert.ok(!Object.values(r.resolved.env).includes('leak'));
 });
 
 test('resolveSecrets substitutes key or placeholder', () => {
