@@ -26,13 +26,25 @@ const TEST_NO_BROWSER = process.env.TEST_NO_BROWSER === 'true';
 // When app runs in Docker, use host.docker.internal to reach mock on host
 const MOCK_HOST = TEST_ENV === 'docker' ? 'host.docker.internal' : 'localhost';
 
+// Owner-only endpoints need the owner key. The runner is on loopback, so it can fetch it;
+// TEST_OWNER_KEY covers servers that don't see the runner as loopback (e.g. Docker).
+const ownerHeaders = async (baseURL) => {
+  if (process.env.TEST_OWNER_KEY) return { Authorization: `Bearer ${process.env.TEST_OWNER_KEY}` };
+  const ctx = await request.newContext({ baseURL });
+  const response = await ctx.get('/api/owner/key');
+  const key = response.ok() ? (await response.json()).key : null;
+  await ctx.dispose();
+  if (!key) console.warn(`Owner key unavailable from ${baseURL} (status ${response.status()}); owner-only calls will 401`);
+  return key ? { Authorization: `Bearer ${key}` } : {};
+};
+
 BeforeAll(async function () {
   if (TEST_ENV !== 'docker') {
     // Start mock LM Studio server (native mode)
     await startMockLmStudio();
 
     // Configure void-server to use mock LM Studio
-    apiContext = await request.newContext({ baseURL: APP_URL });
+    apiContext = await request.newContext({ baseURL: APP_URL, extraHTTPHeaders: await ownerHeaders(APP_URL) });
     const configResponse = await apiContext.get('/api/ai-providers');
     const config = await configResponse.json();
     originalLmStudioEndpoint = config.providers?.lmstudio?.endpoint;
@@ -88,8 +100,10 @@ Before(async function () {
     this.page = null;
   }
 
+  // Fetched per scenario so a scenario that rotates the key doesn't break the next one
   this.request = await request.newContext({
     baseURL: this.config.appUrl,
+    extraHTTPHeaders: await ownerHeaders(this.config.appUrl),
   });
 });
 

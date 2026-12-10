@@ -28,11 +28,17 @@ const federationRoutes = require('./routes/federation');
 // Wallet management (core functionality for federation auth)
 const walletRoutes = require('./services/wallet/routes');
 
+// Owner key: guards plugin management, server restart and plugin APIs (all modes)
+const ownerKeyService = require('./services/owner-key-service');
+const { requireOwner, authenticateOwnerSocket } = require('./middleware/require-owner');
+const ownerRoutes = require('./routes/owner');
+const { setIO } = require('./utils/broadcast');
+
 // The following services are skipped in bootstrap mode
 let aiProvider, aiProvidersRoutes, promptExecutor, promptsRoutes, chatRoutes;
 let memoriesRoutes, backupRoutes, browsersRoutes, browserService, ffmpegService;
 let versionRoutes, versionService, ipfsRoutes, ollamaRoutes, ollamaService;
-let audioRoutes, setIO;
+let audioRoutes;
 
 if (!BOOTSTRAP_MODE) {
   // Provider system
@@ -49,7 +55,6 @@ if (!BOOTSTRAP_MODE) {
 
   // Backup system
   backupRoutes = require('./routes/backup');
-  setIO = require('./utils/broadcast').setIO;
 
   // Browser management
   browsersRoutes = require('./routes/browsers');
@@ -76,6 +81,13 @@ if (!BOOTSTRAP_MODE) {
 const PORT = process.env.PORT || 4401;
 
 const app = express();
+// Opt-in: only behind a reverse proxy should req.ip (and loopback checks) honor X-Forwarded-For
+if (process.env.TRUST_PROXY) {
+  const trustProxy = process.env.TRUST_PROXY;
+  // Hop count ("1"), "true", or an Express address list such as "loopback"
+  const setting = trustProxy === 'true' ? true : trustProxy;
+  app.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : setting);
+}
 const server = http.createServer(app);
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(',').map(o => o.trim())
@@ -92,25 +104,16 @@ const io = new Server(server, {
   }
 });
 
-// Set up broadcast utility with socket.io instance (skip in bootstrap mode)
-if (!BOOTSTRAP_MODE && setIO) {
-  setIO(io);
-}
+// Set up broadcast utility with socket.io instance
+setIO(io);
 
-// Middleware: require local access or admin token for sensitive endpoints
-function requireLocalOrAdmin(req, res, next) {
-  const ip = req.ip || req.connection?.remoteAddress;
-  const isLocal = ip === '127.0.0.1' || ip === '::1' || ip?.startsWith('::ffff:127.');
-  if (isLocal) return next();
+// Owner key lives in data/.owner-key; the key itself is never logged (logs are streamed to sockets)
+const DATA_DIR = path.resolve(__dirname, '../data');
+ownerKeyService.loadOrCreateKey(DATA_DIR);
+console.log(`🔑 Owner key ready: open void-server on this machine to unlock automatically, or paste the key from ${path.join(DATA_DIR, '.owner-key')}`);
 
-  const adminToken = process.env.ADMIN_TOKEN;
-  if (adminToken) {
-    const header = req.headers.authorization || '';
-    if (header === `Bearer ${adminToken}`) return next();
-  }
-
-  return res.status(403).json({ success: false, error: 'Forbidden: local access or admin token required' });
-}
+// Sockets that present the owner key join the owner room; others still connect as guests
+io.use(authenticateOwnerSocket);
 
 if (!process.env.CONTENT_DIR) {
   // Point to the existing void-server content directory for development
@@ -273,6 +276,9 @@ app.use((req, res, next) => {
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', version: APP_VERSION });
 });
+
+// Owner key API (always mounted - guards restart in every mode)
+app.use('/api/owner', ownerRoutes);
 
 // Federation API (always mounted - core of bootstrap mode)
 app.use('/api/federation', federationRoutes);
@@ -539,7 +545,7 @@ app.get('/api/plugins/manifest', (req, res) => {
 });
 
 // API to install a plugin
-app.post('/api/plugins/install', requireLocalOrAdmin, async (req, res) => {
+app.post('/api/plugins/install', requireOwner, async (req, res) => {
   const { plugin, gitUrl, branch, name } = req.body;
 
   // Either plugin name from manifest or gitUrl required
@@ -580,7 +586,7 @@ app.post('/api/plugins/install', requireLocalOrAdmin, async (req, res) => {
 });
 
 // API to uninstall a plugin
-app.delete('/api/plugins/:name', requireLocalOrAdmin, (req, res) => {
+app.delete('/api/plugins/:name', requireOwner, (req, res) => {
   const { name } = req.params;
 
   // Validate plugin name format
@@ -599,7 +605,7 @@ app.delete('/api/plugins/:name', requireLocalOrAdmin, (req, res) => {
 });
 
 // API to enable/disable a plugin
-app.put('/api/plugins/:name/enable', requireLocalOrAdmin, (req, res) => {
+app.put('/api/plugins/:name/enable', requireOwner, (req, res) => {
   const { name } = req.params;
   const { enabled } = req.body;
 
@@ -638,7 +644,7 @@ app.put('/api/plugins/:name/enable', requireLocalOrAdmin, (req, res) => {
 });
 
 // API to update plugin configuration
-app.put('/api/plugins/:name/config', requireLocalOrAdmin, (req, res) => {
+app.put('/api/plugins/:name/config', requireOwner, (req, res) => {
   const { name } = req.params;
   const { mountPath, navSection, navTitle, navIcon } = req.body;
 
@@ -697,7 +703,7 @@ app.get('/api/plugins/:name/check-update', async (req, res) => {
 });
 
 // API to update a plugin
-app.post('/api/plugins/:name/update', requireLocalOrAdmin, async (req, res) => {
+app.post('/api/plugins/:name/update', requireOwner, async (req, res) => {
   const { name } = req.params;
   const result = await pluginManager.updatePlugin(name);
   res.json(result);
@@ -705,7 +711,7 @@ app.post('/api/plugins/:name/update', requireLocalOrAdmin, async (req, res) => {
 } // End of !BOOTSTRAP_MODE block for plugin routes
 
 // API to restart the server
-app.post('/api/server/restart', requireLocalOrAdmin, (req, res) => {
+app.post('/api/server/restart', requireOwner, (req, res) => {
   console.log('🔄 Server restart requested via API');
   res.json({ success: true, message: 'Server restarting...' });
 
