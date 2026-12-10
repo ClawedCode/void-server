@@ -113,6 +113,7 @@ New directory: `server/services/ai/`. Each catalog is a frozen array of plain ob
   headlessArgs: ['-p', '--tools', '', '--disable-slash-commands', '--strict-mcp-config',
                  '--no-session-persistence', '--output-format', 'text',
                  '--system-prompt', '<NEUTRAL_SYSTEM_PROMPT>'],
+  // T0-confirmed on claude 2.1.341: text-only reply, no tools, exit 0 in about 3 s (subscription).
   isolatedCwd: true,                         // run from an empty dir: data/cache/harness-cwd/
   promptDelivery: 'stdin',                   // 'stdin' | 'argValue' (prompt is the value of a flag) | 'lastArg'
   modelFlag: '--model',
@@ -136,17 +137,20 @@ The four harnesses:
   - **Isolation** (builder's call; T0 verifies):
     - Runs never pick up the user's `CLAUDE.md`, hooks, plugins or MCP servers. `--bare` covers API-key and local backends. The subscription backend can't use `--bare`, because bare mode never reads OAuth, so it gets `--setting-sources ''` plus `--strict-mcp-config` instead.
     - The cwd is an empty directory under `data/cache/`.
+    - **T0 confirmed:** with the subscription argv (`-p --tools '' --setting-sources '' --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format text --system-prompt ...`, prompt on stdin) a "list the files using a tool" prompt returned text saying no tools are available. Exit 0, about 3 s. `--bare` honours `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY`: against `http://127.0.0.1:9` it exits 1 with `API Error: Connection refused ... (ECONNREFUSED)`. By default it retries for over 60 s first, so tests of the unreachable case should set `CLAUDE_CODE_MAX_RETRIES=0`. A run against a live Splash was not done in T0.
     - `--system-prompt` replaces Claude Code's coding-agent prompt with one neutral line ("You are a text generator. Reply with the response only."). The persona stays in the template-built prompt, delivered on stdin. This also keeps Claude Code's long default prompt from eating Splash's context.
 - **`antigravity`**:
   - Command `agy`; the alias `antigravity` is accepted when detecting.
   - Backend: `antigravity-subscription` only (Google sign-in inside `agy`).
   - Headless: `--print` with the prompt as the flag's **value** (`promptDelivery: 'argValue'`, flag `--print`, which must come last).
-  - The restrictive mode flags are to be confirmed by the T0 spike (§14); candidates are `--mode plan`, `--sandbox` and `--disable-slash-commands`.
+  - **Confirmed by the T0 spike:** `headlessArgs: ['--mode', 'plan']`, then `--print=<prompt>` last (equals form accepted; a prompt starting with `-` or `--` is safe in it, and `--print <prompt>` works too). Output is plain text on stdout, exit 0, 9 to 32 s.
+  - **`--mode plan` is the only combination that refused the write.** `--sandbox` alone and no flags both created `x.txt`. `--mode plan --sandbox --disable-slash-commands` also created it, because `--disable-slash-commands` turns plan mode off ("`--mode plan` has no effect while slash command expansion is disabled"). So **do not pass `--disable-slash-commands` or `--sandbox`**; `--sandbox` adds nothing.
+  - **Caveat:** in plan mode the agent may write an `implementation_plan.md` artifact under `~/.gemini/antigravity-cli/brain/<id>/`, outside the cwd and outside void-server's control, and may answer with a plan instead of the requested text for task-like prompts. A plain prompt ("Reply with exactly one word: pong") returned `pong`. Run in the isolated empty cwd; the plan artifact does not touch it.
   - Models: `agy models` prints `<id>\t<Label>` lines. Ids carrying an effort suffix (`gemini-4-neon-high`) are split into `--model gemini-4-neon --effort high`.
 - **`codex`**:
   - Backend: `codex-subscription` (ChatGPT sign-in) or `openai-api`.
-  - Headless: `codex exec` in its read-only sandbox, with approvals never requested and **no** bypass flag. Exact flags are confirmed by the T0 spike.
-  - Ships behind the same safety guard. If T0 shows no reliable tool-free mode, `codex` is dropped from this release.
+  - **Confirmed by the T0 spike:** `headlessArgs: ['exec', '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral', '--color', 'never', '-']`, with the prompt on stdin (`promptDelivery: 'stdin'`, the trailing `-`). No bypass flag. `codex exec` runs non-interactively and rejects approval requests at once, so a write attempt fails ("approval request failed") and `x.txt` is not created; exit 0 in about 7 s, no hang. Stdout is only the final message (`pong`); progress and warnings go to stderr.
+  - Ships behind the same safety guard. T0 found a reliable tool-free mode, so `codex` stays in this release.
 - **`direct`.** void-server's own HTTP clients: the existing `openai-provider.js`, `anthropic-provider.js` and `gemini-provider.js`, chosen by the backend's wire. It is always available, needs no package, and is the only harness that can produce embeddings.
 
 ### 6.2 Backends: `server/services/ai/backends.js`
