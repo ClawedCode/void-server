@@ -5,7 +5,7 @@ const PACKAGES = deepFreeze([
   {
     id: 'claude', label: 'Claude Code CLI', command: 'claude', versionArgs: ['--version'],
     install: { kind: 'npm', package: '@anthropic-ai/claude-code' }, selfUpdate: ['update'],
-    signIn: { args: [], docsUrl: 'https://docs.anthropic.com/en/docs/claude-code' },
+    signIn: { args: ['auth', 'login'], docsUrl: 'https://docs.anthropic.com/en/docs/claude-code' },
   },
   {
     id: 'antigravity', label: 'Antigravity CLI', command: 'agy', aliases: ['antigravity'],

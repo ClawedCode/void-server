@@ -28,6 +28,7 @@ const federationRoutes = require('./routes/federation');
 // Wallet management (core functionality for federation auth)
 const walletRoutes = require('./services/wallet/routes');
 const { requireLocalOrAdmin } = require('./middleware/access');
+const { registerSigninTerminal } = require('./sockets/signin-terminal');
 
 // The following services are skipped in bootstrap mode
 let aiProvider, aiRoutes, promptExecutor, promptsRoutes, chatRoutes;
@@ -140,6 +141,8 @@ const broadcastLog = (type, message) => {
 
 // Send buffered logs and app info to new clients
 io.on('connection', (socket) => {
+  registerSigninTerminal(socket);
+
   // Send app info (version, etc.) to the client
   socket.emit('app-info', {
     version: APP_VERSION,
