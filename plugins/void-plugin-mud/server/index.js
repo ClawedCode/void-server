@@ -13,6 +13,8 @@ const { createGameRepository } = require('./services/game-repository')
 const { createGameFactory } = require('./services/game-factory')
 const { createOrchestrator } = require('./services/orchestrator')
 const { createGamesRouter } = require('./routes/games')
+const { createHtmlGenerator } = require('./services/html-generator')
+const { createRendersRouter } = require('./routes/renders')
 
 const STARTER_DIR = path.join(__dirname, '..', 'starter')
 
@@ -54,14 +56,16 @@ module.exports = async function mudPlugin(app, ctx) {
     broadcast: ctx.services.broadcast
   }))
 
-  // Games: the turn-card renderer is wired in once it exists; until then rendering is a no-op
+  // Games; every saved turn is rendered to a turn card (HTML always, PNG when the renderer runs)
   const broadcast = ctx.services.broadcast || (() => {})
   const repo = createGameRepository({ dirs, lib: ctx.lib })
   const narrator = createTurnNarrator({ runStage })
+  const cards = createHtmlGenerator({ repo, content, players, dirs, render: ctx.services.render, log: ctx.log })
   const orchestrator = createOrchestrator({
     repo,
     narrator,
     validator: createValidator({ runStage }),
+    renderer: cards,
     broadcast,
     content,
     players,
@@ -75,6 +79,13 @@ module.exports = async function mudPlugin(app, ctx) {
     repo,
     asyncRoute: ctx.lib.asyncRoute,
     broadcast,
+    aiLimit,
+    assertSafeId: ctx.lib.assertSafeId
+  }))
+  router.use('/games', createRendersRouter({
+    express,
+    generator: cards,
+    asyncRoute: ctx.lib.asyncRoute,
     aiLimit,
     assertSafeId: ctx.lib.assertSafeId
   }))

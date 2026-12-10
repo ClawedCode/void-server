@@ -1,4 +1,5 @@
-// Disk storage for games: games/<gameId>/{metadata.json, map.json, messages/*.md, turns/turn-<n>.json}.
+// Disk storage for games: games/<gameId>/{metadata.json, map.json, messages/*.md, turns/turn-<n>.json,
+// renders/turn-<n>.{html,png}}.
 // Turn 1 is the invitation response (action) plus the opening narration; turn n is messages 2n and 2n+1.
 const fs = require('fs')
 const path = require('path')
@@ -18,6 +19,7 @@ const messageName = (turn, kind) => {
 
 const messageNumber = (name) => parseInt(name.match(/^(\d{6})_/)?.[1] ?? '0', 10)
 const turnNumberOf = (name) => parseInt(name.match(/^turn-(\d+)\.json$/)?.[1] ?? '0', 10)
+const cardTurnOf = (name) => parseInt(name.match(/^turn-(\d+)\.(html|png)$/)?.[1] ?? '0', 10)
 
 const missingDir = (err) => {
   if (err.code === 'ENOENT') return []
@@ -152,19 +154,21 @@ const createGameRepository = ({ dirs, lib }) => {
   }
 
   /**
-   * Remove turns >= fromTurn and messages numbered >= fromMessage (default: the turn's own
-   * messages, 2 * fromTurn). Any removed turn clears the game's ending.
+   * Remove turns >= fromTurn (with their rendered cards) and messages numbered >= fromMessage
+   * (default: the turn's own messages, 2 * fromTurn). Any removed turn clears the game's ending.
    */
   const truncate = async (gameId, { fromTurn, fromMessage = fromTurn * 2 }) => {
     await readMetadata(gameId)
-    const [messages, turns] = await Promise.all([
+    const [messages, turns, cards] = await Promise.all([
       fsp.readdir(fileOf(gameId, 'messages')).catch(missingDir),
-      fsp.readdir(fileOf(gameId, 'turns')).catch(missingDir)
+      fsp.readdir(fileOf(gameId, 'turns')).catch(missingDir),
+      fsp.readdir(fileOf(gameId, 'renders')).catch(missingDir)
     ])
     const doomedTurns = turns.filter(name => turnNumberOf(name) >= fromTurn)
     await Promise.all([
       ...messages.filter(name => messageNumber(name) >= fromMessage).map(name => fsp.rm(fileOf(gameId, 'messages', name), { force: true })),
-      ...doomedTurns.map(name => fsp.rm(fileOf(gameId, 'turns', name), { force: true }))
+      ...doomedTurns.map(name => fsp.rm(fileOf(gameId, 'turns', name), { force: true })),
+      ...cards.filter(name => cardTurnOf(name) >= fromTurn).map(name => fsp.rm(fileOf(gameId, 'renders', name), { force: true }))
     ])
     const turnCount = (await readTurns(gameId)).length
     const ending = doomedTurns.length ? { outcome: 'incomplete', stopReason: null, summary: null } : {}

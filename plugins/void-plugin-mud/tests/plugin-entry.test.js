@@ -32,6 +32,7 @@ const startPlugin = async (t, { capabilities, aiProvider }) => {
     body: JSON.stringify(body)
   }).then(async res => ({ status: res.status, body: await res.json() }))
   post.dataDir = ctx.dataDir
+  post.base = base
   return post
 }
 
@@ -80,4 +81,28 @@ test('games are mounted; a missing AI provider answers 503 and writes no turn', 
   assert.match(res.body.error, /^AI provider unavailable/)
   assert.deepEqual(fs.readdirSync(path.join(post.dataDir, 'games', gameId, 'turns')), [])
   assert.deepEqual(fs.readdirSync(path.join(post.dataDir, 'games', gameId, 'messages')), ['000001_invitation.md'])
+})
+
+test('saved turns are rendered to cards; without the render capability the PNG answers 503', async (t) => {
+  const post = await startPlugin(t, { capabilities: ['broadcast'] })
+  t.mock.method(console, 'warn', () => {})
+  const created = await post('/games', {
+    theme: 'terminal', hostPlayerId: 'narrator', playerPlayerId: 'adventurer', mapId: 'map_test_dungeon_template'
+  })
+  const { gameId } = created.body
+  const saved = await fetch(`${post.base}/games/${gameId}/turn/1`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'Count me in.', narration: 'You stand at the <b>gate</b>.', areaId: 'R1' })
+  })
+  assert.equal(saved.status, 200, await saved.text())
+
+  const html = await fetch(`${post.base}/games/${gameId}/renders/turn-1.html`)
+  assert.equal(html.status, 200)
+  assert.match(html.headers.get('content-security-policy'), /^default-src 'none'/)
+  assert.ok((await html.text()).includes('You stand at the &lt;b&gt;gate&lt;/b&gt;.'))
+
+  const png = await fetch(`${post.base}/games/${gameId}/renders/turn-1.png`)
+  assert.equal(png.status, 503)
+  assert.match((await png.json()).error, /^Renderer unavailable/)
 })
