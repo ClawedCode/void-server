@@ -73,10 +73,42 @@ test('GET /runtimes returns splash status and an injected ollama status, with no
   assert.equal(JSON.stringify(res.body).includes(dataDir), false);
 });
 
-test('runtimes are unavailable in Docker', async () => {
+test('runtimes in Docker: control unavailable, Splash unavailable, Ollama status still reported (R26)', async () => {
   versionService.isDocker = () => true;
-  assert.deepEqual((await call('GET', '/runtimes')).body, { available: false, reason: 'Not available in the Docker image' });
+  ollamaRuntime.setOllamaDeps({ env: {}, getSettings: () => ({}), fetchImpl: async (url) => ({
+    ok: true, json: async () => (url.endsWith('/api/tags') ? { models: [{ name: 'llama3.2:3b' }] } : { version: '0.9.0' }),
+  }) });
+  const body = (await call('GET', '/runtimes')).body;
+  assert.equal(body.available, false);
+  assert.equal(body.reason, 'Not available in the Docker image');
+  assert.deepEqual(body.splash, { available: false, reason: 'Not available in the Docker image' });
+  assert.equal(body.ollama.state, 'running');
+  assert.deepEqual(body.ollama.models, ['llama3.2:3b']);
   assert.equal((await call('POST', '/runtimes/splash/start', {})).body.available, false);
+});
+
+test('Docker gate runs before the access guard on Splash and software POSTs', async () => {
+  versionService.isDocker = () => true;
+  for (const url of ['/runtimes/splash/start', '/software/claude/install', '/runtimes/ollama/pull']) {
+    const res = await call('POST', url, {}, { address: '172.17.0.1' });
+    assert.equal(res.statusCode, 200, url);
+    assert.deepEqual(res.body, { available: false, reason: 'Not available in the Docker image' }, url);
+  }
+  assert.deepEqual(saved, []);
+});
+
+test('Splash settings sent with an install refused as JOB_BUSY are not saved', async () => {
+  let release;
+  const held = runJob(makeRes(), new EventEmitter(), 'software:claude:install', () => new Promise((r) => { release = r; }));
+  const res = await call('POST', '/runtimes/splash/install', { model: 'qwen4-35b-a3b', port: 8005 });
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.code, 'JOB_BUSY');
+  assert.deepEqual(saved, []);
+  const stop = await call('POST', '/runtimes/splash/stop', { port: 8006 });
+  assert.equal(stop.statusCode, 409);
+  assert.deepEqual(saved, []);
+  release();
+  await held;
 });
 
 test('POST /runtimes/splash/:action: loopback only, known actions only', async () => {

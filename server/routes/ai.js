@@ -23,11 +23,14 @@ const ollama = require('../services/ai/runtimes/ollama');
 const ollamaService = require('../services/ollama-service');
 const { runJob, currentJob, redactHome } = require('../services/ai/jobs');
 const { requireLocalOrAdmin, requireLoopback } = require('../middleware/access');
+const { asyncRoute } = require('../lib/async-route');
+
+const { EMBED_PRESET_ID, TIERS } = require('../services/ai/constants');
 
 const PRESET_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const ASSIGNMENT_SLOTS = ['chat', 'embeddings'];
-const EMBED_PRESET_ID = 'ollama-embed';
-const TIERS = ['light', 'medium', 'deep'];
+const TIMEOUT_MIN_MS = 1000;
+const TIMEOUT_MAX_MS = 30 * 60 * 1000;
 
 const allTiers = (model) => Object.fromEntries(TIERS.map((t) => [t, model]));
 
@@ -121,22 +124,22 @@ async function buildSteps(rec) {
 // Catalog
 // ---------------------------------------------------------------------------
 
-router.get('/catalog', (req, res) => {
+router.get('/catalog', asyncRoute((req, res) => {
   res.json({ harnesses: HARNESSES, backends: BACKENDS, packages: PACKAGES, matrix: compatibilityMatrix() });
-});
+}));
 
 // ---------------------------------------------------------------------------
 // Presets
 // ---------------------------------------------------------------------------
 
-router.get('/presets', async (req, res) => {
+router.get('/presets', asyncRoute(async (req, res) => {
   const { presets, assignments } = aiProvider.getProviders();
   const entries = await Promise.all(Object.entries(presets).map(
     async ([id, preset]) => [id, { ...preset, readiness: await aiProvider.getReadiness(id) }]
   ));
   const withReadiness = Object.fromEntries(entries);
   res.json({ presets: withReadiness, assignments });
-});
+}));
 
 const upsertHandler = (req, res) => {
   const { id } = req.params;
@@ -146,6 +149,12 @@ const upsertHandler = (req, res) => {
   if (typeof input !== 'object' || Array.isArray(input)) return fail(res, 400, { code: 'INVALID_BODY', error: 'Body must be an object' });
   if ('harness' in input && !harnessById(input.harness)) return fail(res, 400, { code: 'UNKNOWN_HARNESS', error: `Unknown harness: ${input.harness}` });
   if ('backend' in input && !backendById(input.backend)) return fail(res, 400, { code: 'UNKNOWN_BACKEND', error: `Unknown backend: ${input.backend}` });
+  if ('timeout' in input && input.timeout !== undefined && !Number.isFinite(input.timeout)) {
+    return fail(res, 400, { code: 'INVALID_TIMEOUT', error: 'Timeout must be a number of milliseconds' });
+  }
+  if ('apiKey' in input && input.apiKey !== null && typeof input.apiKey !== 'string') {
+    return fail(res, 400, { code: 'INVALID_API_KEY', error: 'API key must be a string or null' });
+  }
   if (!Object.hasOwn(aiProvider.getProviders().presets, id) && !(harnessById(input.harness) && backendById(input.backend))) {
     return fail(res, 400, { code: 'INCOMPLETE_PRESET', error: 'A new preset needs a harness and a backend' });
   }
@@ -157,7 +166,11 @@ const upsertHandler = (req, res) => {
     }
   }
 
-  const result = configStore.upsertPreset(id, input);
+  const fields = { ...input };
+  if (Number.isFinite(fields.timeout)) {
+    fields.timeout = Math.min(TIMEOUT_MAX_MS, Math.max(TIMEOUT_MIN_MS, Math.round(fields.timeout)));
+  }
+  const result = configStore.upsertPreset(id, fields);
   if (!result.ok) {
     console.log(`🤖 Preset ${id} not saved: ${result.code}`);
     return res.status(400).json({ success: false, code: result.code, error: result.error, preset: publicPreset(result.preset) });
@@ -167,39 +180,57 @@ const upsertHandler = (req, res) => {
   res.json({ success: true, preset: publicPreset(result.preset) });
 };
 
-router.put('/presets/:id', requireLocalOrAdmin, upsertHandler);
-router.post('/presets/:id', requireLocalOrAdmin, upsertHandler);
+router.put('/presets/:id', requireLocalOrAdmin, asyncRoute(upsertHandler));
+router.post('/presets/:id', requireLocalOrAdmin, asyncRoute(upsertHandler));
 
-router.delete('/presets/:id', requireLocalOrAdmin, (req, res) => {
+router.delete('/presets/:id', requireLocalOrAdmin, asyncRoute((req, res) => {
   const result = configStore.deletePreset(req.params.id);
   if (!result.ok) return fail(res, result.code === 'NOT_FOUND' ? 404 : 400, result);
   reresolveEmbeddings();
   console.log(`🤖 Preset deleted: ${req.params.id}`);
   res.json({ success: true });
-});
+}));
 
-router.post('/presets/:id/test', requireLocalOrAdmin, async (req, res) => {
+router.post('/presets/:id/test', requireLocalOrAdmin, asyncRoute(async (req, res) => {
   const result = await aiProvider.testProvider(req.params.id);
   res.json(result);
-});
+}));
 
-router.get('/presets/:id/models', async (req, res) => {
+// Providers and harnesses list models in different shapes ({id, name}, {model, description}, ...).
+// The client always gets [{ model, label? }], de-duplicated, in the provider's order.
+const normalizeModels = (list) => {
+  const seen = new Set();
+  const out = [];
+  for (const m of Array.isArray(list) ? list : []) {
+    const model = typeof m === 'string' ? m : (m?.model ?? m?.id);
+    if (typeof model !== 'string' || !model || seen.has(model)) continue;
+    seen.add(model);
+    const label = typeof m === 'object' ? (m.label ?? m.name ?? m.description) : undefined;
+    out.push(typeof label === 'string' && label && label !== model ? { model, label } : { model });
+  }
+  return out;
+};
+
+// Listing models can reach a remote API with the stored key or spawn a CLI, so it sits behind the same guard as edits.
+router.get('/presets/:id/models', requireLocalOrAdmin, asyncRoute(async (req, res) => {
   const provider = aiProvider.getProvider(req.params.id);
   if (!provider) {
     return res.status(400).json({ success: false, error: `Preset "${req.params.id}" is unavailable (missing or disabled)` });
   }
-  res.json(await provider.getModels());
-});
+  const result = await provider.getModels();
+  if (!result?.success) return res.json({ success: false, error: redactHome(result?.error || 'Could not list models') });
+  res.json({ success: true, models: normalizeModels(result.models) });
+}));
 
 // ---------------------------------------------------------------------------
 // Assignments
 // ---------------------------------------------------------------------------
 
-router.get('/assignments', (req, res) => {
+router.get('/assignments', asyncRoute((req, res) => {
   res.json({ assignments: aiProvider.getProviders().assignments });
-});
+}));
 
-router.put('/assignments', requireLocalOrAdmin, (req, res) => {
+router.put('/assignments', requireLocalOrAdmin, asyncRoute((req, res) => {
   const patch = req.body;
   const valid = patch && typeof patch === 'object' && !Array.isArray(patch)
     && Object.keys(patch).every((k) => ASSIGNMENT_SLOTS.includes(k))
@@ -211,21 +242,21 @@ router.put('/assignments', requireLocalOrAdmin, (req, res) => {
   if ('embeddings' in patch) reresolveEmbeddings();
   console.log(`🤖 Assignments updated: ${Object.keys(patch).join(', ')}`);
   res.json({ success: true, assignments: result.assignments });
-});
+}));
 
 // ---------------------------------------------------------------------------
 // System + recommendation
 // ---------------------------------------------------------------------------
 
-router.get('/system', async (req, res) => {
+router.get('/system', asyncRoute(async (req, res) => {
   const caps = await detect();
   const supported = await splashSupported();
   const recommendation = recommend(caps, { splashSupported: supported });
   const steps = await buildSteps(recommendation);
   res.json({ caps, splashSupported: supported, recommendation, steps, docker: versionService.isDocker() });
-});
+}));
 
-router.post('/recommendation/apply', requireLoopback, async (req, res) => {
+router.post('/recommendation/apply', requireLoopback, asyncRoute(async (req, res) => {
   const caps = await detect();
   const rec = recommend(caps, { splashSupported: await splashSupported() });
 
@@ -261,7 +292,7 @@ router.post('/recommendation/apply', requireLoopback, async (req, res) => {
     presets: { [rec.presetId]: publicPreset(chat.preset), [EMBED_PRESET_ID]: publicPreset(embed.preset) },
     assignments: assigned.assignments,
   });
-});
+}));
 
 // ---------------------------------------------------------------------------
 // Software (harness CLIs + Ollama)
@@ -269,14 +300,17 @@ router.post('/recommendation/apply', requireLoopback, async (req, res) => {
 
 const DOCKER_UNAVAILABLE = { available: false, reason: 'Not available in the Docker image' };
 
-router.get('/software', async (req, res) => {
+// Unavailable in Docker, checked before access control so every caller gets the same answer; the legacy
+// /api/ollama routes stay loopback-only.
+const dockerGate = (req, res, next) => (versionService.isDocker() ? res.json(DOCKER_UNAVAILABLE) : next());
+
+router.get('/software', asyncRoute(async (req, res) => {
   if (versionService.isDocker()) return res.json(DOCKER_UNAVAILABLE);
   res.json({ available: true, software: await software.listSoftware() });
-});
+}));
 
 // The client names a package id and an action; the command comes from the static catalog.
-router.post('/software/:id/:action', requireLoopback, async (req, res) => {
-  if (versionService.isDocker()) return res.json(DOCKER_UNAVAILABLE);
+router.post('/software/:id/:action', dockerGate, requireLoopback, asyncRoute(async (req, res) => {
   const { id, action } = req.params;
   const pkg = PACKAGES.find((p) => p.id === id);
   if (!pkg) return fail(res, 404, { code: 'UNKNOWN_PACKAGE', error: `Unknown package: ${id}` });
@@ -286,7 +320,7 @@ router.post('/software/:id/:action', requireLoopback, async (req, res) => {
   }
   console.log(`📦 Software ${action}: ${id}`);
   await runJob(res, req, `software:${id}:${action}`, (emit, signal) => software.installPackage(id, action, emit, signal));
-});
+}));
 
 // ---------------------------------------------------------------------------
 // Runtimes (Splash managed; Ollama is status plus model pulls only)
@@ -296,10 +330,13 @@ const SPLASH_ACTIONS = ['install', 'start', 'stop', 'uninstall'];
 
 const OLLAMA_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 
-router.get('/runtimes', async (req, res) => {
-  if (versionService.isDocker()) return res.json(DOCKER_UNAVAILABLE);
+// R26: in Docker, runtime control is unavailable and Splash is not offered, but Ollama status is still reported.
+router.get('/runtimes', asyncRoute(async (req, res) => {
+  if (versionService.isDocker()) {
+    return res.json({ ...DOCKER_UNAVAILABLE, docker: true, splash: DOCKER_UNAVAILABLE, ollama: await ollama.ollamaStatus() });
+  }
   res.json({ available: true, splash: await splash.splashStatus(), ollama: await ollama.ollamaStatus() });
-});
+}));
 
 // Returns { error } or { patch } with only the validated, recognised keys.
 const validateSplashSettings = (body) => {
@@ -325,15 +362,15 @@ const validateSplashSettings = (body) => {
   return { patch };
 };
 
-router.post('/runtimes/splash/:action', requireLoopback, async (req, res) => {
-  if (versionService.isDocker()) return res.json(DOCKER_UNAVAILABLE);
+router.post('/runtimes/splash/:action', dockerGate, requireLoopback, asyncRoute(async (req, res) => {
   const { action } = req.params;
   if (!SPLASH_ACTIONS.includes(action)) return fail(res, 400, { code: 'INVALID_ACTION', error: 'Action must be install, start, stop or uninstall' });
   const { error, patch } = validateSplashSettings(req.body);
   if (error) return fail(res, 400, { code: 'INVALID_SETTINGS', error });
-  // start/stop/uninstall share the install job's single-flight lock so uninstall can't delete files under a running install.
+  // Every action shares the install job's single-flight lock, so uninstall can't delete files under a running install.
+  // Checked before saving: settings sent with a refused action are not persisted.
   const running = currentJob();
-  if (action !== 'install' && running) return res.status(409).json({ success: false, code: 'JOB_BUSY', running });
+  if (running) return res.status(409).json({ success: false, code: 'JOB_BUSY', running });
   if (Object.keys(patch).length) splash.saveSplashSettings(patch);
   console.log(`🚀 Splash ${action}`);
 
@@ -342,15 +379,12 @@ router.post('/runtimes/splash/:action', requireLoopback, async (req, res) => {
     return runJob(res, req, 'runtime:splash:install', (emit, signal) => splash.installSplash({ model, emit, signal }));
   }
   const run = { start: splash.startSplash, stop: splash.stopSplash, uninstall: splash.uninstallSplash }[action];
-  // Express 4 doesn't catch async rejections: always answer with JSON.
+  // A refused start/stop is a 409 with the reason; a crash in pm2 is still answered with redacted JSON.
   const result = await run().catch((err) => ({ success: false, error: redactHome(err?.message || String(err)) }));
   res.status(result.success ? 200 : 409).json(result);
-});
+}));
 
-// Unavailable in Docker (checked before access control); the legacy /api/ollama routes stay loopback-only.
-const dockerGate = (req, res, next) => (versionService.isDocker() ? res.json(DOCKER_UNAVAILABLE) : next());
-
-router.post('/runtimes/ollama/pull', dockerGate, requireLoopback, async (req, res) => {
+router.post('/runtimes/ollama/pull', dockerGate, requireLoopback, asyncRoute(async (req, res) => {
   const model = req.body?.model;
   if (typeof model !== 'string' || !OLLAMA_MODEL_RE.test(model)) {
     return fail(res, 400, { code: 'INVALID_MODEL', error: 'Model must be an Ollama model tag such as llama3.2:3b' });
@@ -363,9 +397,10 @@ router.post('/runtimes/ollama/pull', dockerGate, requireLoopback, async (req, re
     }, { signal }).finally(ollama.invalidateOllamaStatus);
     if (!result.success) throw new Error(result.error || 'Pull failed');
   });
-});
+}));
 
 router.setStatusSources = setStatusSources;
 router.buildSteps = buildSteps;
+router.normalizeModels = normalizeModels;
 
 module.exports = router;

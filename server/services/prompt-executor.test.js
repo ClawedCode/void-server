@@ -124,3 +124,19 @@ test('an override naming a preset that does not exist is ignored; the chat assig
     assert.equal(r.source, 'assigned');
   }
 });
+
+test('an auth failure on an API-key backend opens settings ("Check the API key"), not sign-in', async () => {
+  state.assignment = { preset: 'cl-api', tier: 'medium' };
+  state.readiness = {};
+  state.presets = { 'cl-api': { harness: 'claude', backend: 'anthropic-api', enabled: true, name: 'Claude API', models: {} } };
+  state.providers = { 'cl-api': { generate: async () => ({ success: false, error: 'Invalid API key' }) } };
+  const r = await executePrompt('t', {}, {});
+  assert.equal(r.code, 'PRESET_NOT_READY');
+  assert.deepEqual(r.fix, { kind: 'openSettings' });
+  assert.match(r.error, /^Check the API key/);
+
+  state.presets = { 'cl-api': { harness: 'direct', backend: 'openai-api', enabled: true, name: 'OpenAI', models: {} } };
+  state.providers = { 'cl-api': { generate: async () => ({ success: false, error: '401 Unauthorized' }) } };
+  const direct = await executePrompt('t', {}, {});
+  assert.deepEqual(direct.fix, { kind: 'openSettings' });
+});

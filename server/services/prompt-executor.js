@@ -11,6 +11,7 @@ const memoryExtractor = require('./memory-extractor');
 const { getNeo4jService } = require('./neo4j-service');
 
 const { harnessById } = require('./ai/harnesses');
+const { backendById } = require('./ai/backends');
 const { SIGN_IN_PATTERN } = require('./ai/readiness');
 
 const notReady = (presetId, reason, fix) => ({
@@ -119,13 +120,16 @@ async function executePrompt(templateId, variableValues = {}, options = {}) {
 
   if (!result.success) {
     console.log(`❌ Prompt execution failed: ${result.error}`);
-    const harness = harnessById(aiProvider.getPreset(key)?.harness);
-    if (harness?.packageId && SIGN_IN_PATTERN.test(result.error || '')) {
+    const preset = aiProvider.getPreset(key);
+    if (SIGN_IN_PATTERN.test(result.error || '')) {
+      // Only a subscription CLI can be fixed by signing in; an API-key backend needs its key checked in Settings.
+      const harness = harnessById(preset?.harness);
+      const subscription = backendById(preset?.backend)?.family === 'subscription' && harness?.packageId;
       return {
         success: false,
         code: 'PRESET_NOT_READY',
-        error: result.error,
-        fix: { kind: 'signIn', package: harness.packageId },
+        error: subscription ? result.error : `Check the API key (${result.error})`,
+        fix: subscription ? { kind: 'signIn', package: harness.packageId } : { kind: 'openSettings' },
         presetId: key,
         provider: key,
         duration
