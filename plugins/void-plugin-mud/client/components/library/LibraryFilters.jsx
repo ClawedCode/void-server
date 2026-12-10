@@ -9,7 +9,8 @@ export default function LibraryFilters({
   typeFilter,
   setTypeFilter,
   types,
-  typeLabel = 'Type'
+  typeLabel = 'Type',
+  typeAllLabel = `All ${typeLabel}s`
 }) {
   return (
     <div className="card grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -47,7 +48,7 @@ export default function LibraryFilters({
             onChange={e => setTypeFilter(e.target.value)}
             className="form-input"
           >
-            <option value="all">All {typeLabel}s</option>
+            <option value="all">{typeAllLabel}</option>
             {types.map(type => <option key={type} value={type}>{type}</option>)}
           </select>
         </div>

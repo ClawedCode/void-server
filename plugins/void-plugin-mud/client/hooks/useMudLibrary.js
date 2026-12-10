@@ -12,16 +12,22 @@ const guarded = (promise, failure) => promise.catch(err => {
 
 const send = (method, path, body) => apiJson(`${BASE}${path}`, { method, body });
 
-// Library CRUD for one kind: themes | items | clues | encounters | locations | invitations
-export default function useMudLibrary(kind) {
+// List payloads are an array or `{ [kind]: [...] }`; templates pass their own `select`
+const selectList = (data, kind) => (Array.isArray(data) ? data : data[kind] || []);
+
+// Templates are stored as an object keyed by id
+export const selectTemplates = data => Object.entries(data || {}).map(([id, template]) => ({ ...template, id }));
+
+// Library CRUD for one kind: themes | items | clues | encounters | locations | invitations | maps | templates
+export default function useMudLibrary(kind, select = selectList) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
 
   const reload = useCallback(async () => {
     const data = await guarded(apiJson(`${BASE}/${kind}`), `Failed to load ${kind}`);
-    if (data) setItems(Array.isArray(data) ? data : data[kind] || []);
+    if (data) setItems(select(data, kind));
     setLoading(false);
-  }, [kind]);
+  }, [kind, select]);
 
   useEffect(() => {
     reload();

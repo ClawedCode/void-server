@@ -11,6 +11,7 @@ export default function useLibraryRoute(kind) {
   const base = at === -1 ? pathname : pathname.slice(0, at + marker.length);
 
   return {
+    base,
     selectedId: id || null,
     open: entryId => navigate(`${base}/${encodeURIComponent(entryId)}`, { replace: true }),
     close: () => navigate(base, { replace: true })

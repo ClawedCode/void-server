@@ -6,6 +6,9 @@ import ItemsPage from './pages/library/ItemsPage';
 import EncountersPage from './pages/library/EncountersPage';
 import LocationsPage from './pages/library/LocationsPage';
 import InvitationsPage from './pages/library/InvitationsPage';
+import MapsPage from './pages/library/MapsPage';
+import TemplatesPage from './pages/library/TemplatesPage';
+import TemplateBuilderPage from './pages/library/TemplateBuilderPage';
 
 // Library kinds with real pages; an optional :id opens that entry's edit panel
 const LIBRARY_PAGES = {
@@ -16,9 +19,6 @@ const LIBRARY_PAGES = {
   locations: LocationsPage,
   invitations: InvitationsPage
 };
-
-// Kinds still waiting on their pages (maps/templates)
-const PLACEHOLDER_KINDS = ['maps', 'templates'];
 
 // Placeholder until the real page lands; shows the matched route params
 const Placeholder = ({ title }) => {
@@ -42,8 +42,6 @@ const Placeholder = ({ title }) => {
   );
 };
 
-const capitalize = word => word.charAt(0).toUpperCase() + word.slice(1);
-
 const MudApp = () => (
   <Routes>
     <Route index element={<Placeholder title="MUD Dashboard" />} />
@@ -53,15 +51,9 @@ const MudApp = () => (
     {Object.entries(LIBRARY_PAGES).map(([kind, Page]) => (
       <Route key={kind} path={`library/${kind}/:id?`} element={<Page />} />
     ))}
-    {PLACEHOLDER_KINDS.map(kind => (
-      <Route key={kind} path={`library/${kind}`} element={<Placeholder title={capitalize(kind)} />} />
-    ))}
-    {PLACEHOLDER_KINDS.map(kind => (
-      <Route key={`${kind}-id`} path={`library/${kind}/:id`} element={<Placeholder title={capitalize(kind)} />} />
-    ))}
-    <Route path="library/maps/:id/:roomId" element={<Placeholder title="Map Room" />} />
-    <Route path="library/templates/builder" element={<Placeholder title="Template Builder" />} />
-    <Route path="library/templates/builder/:id" element={<Placeholder title="Template Builder" />} />
+    <Route path="library/maps/:id?/:roomId?" element={<MapsPage />} />
+    <Route path="library/templates/builder/:id?" element={<TemplateBuilderPage />} />
+    <Route path="library/templates/:id?" element={<TemplatesPage />} />
     <Route path="players" element={<Placeholder title="Players" />} />
     <Route path="players/:id" element={<Placeholder title="Player" />} />
     <Route path="*" element={<Placeholder title="Not Found" />} />

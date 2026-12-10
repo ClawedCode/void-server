@@ -1,0 +1,359 @@
+/*
+ * Map palette. Every colour comes from a core theme variable so the map follows
+ * the active theme; override any --mud-* variable on a parent to restyle a map.
+ */
+.map-view,
+.map-view-compact {
+  --mud-map-bg: var(--color-background);
+  --mud-map-grid: color-mix(in srgb, var(--color-border) 40%, transparent);
+  --mud-panel-bg: color-mix(in srgb, var(--color-surface-solid) 92%, transparent);
+  --mud-panel-border: var(--color-border);
+  --mud-text: var(--color-text-primary);
+  --mud-text-muted: var(--color-text-secondary);
+  --mud-text-faint: var(--color-text-disabled);
+  --mud-accent: var(--color-primary);
+  --mud-on-accent: var(--color-background);
+  --mud-danger: var(--color-error);
+
+  --mud-area-start: var(--color-success);
+  --mud-area-boss: var(--color-error);
+  --mud-area-treasure: var(--color-warning);
+  --mud-area-exit: var(--color-info);
+  --mud-area-normal: var(--color-secondary);
+  --mud-area-label: var(--color-text-primary);
+  --mud-location-label: var(--color-secondary-light);
+  --mud-area-selected: var(--color-warning);
+  --mud-area-picked: var(--color-success);
+
+  --mud-corridor: var(--color-text-secondary);
+  --mud-secret: var(--color-secondary);
+  --mud-door: var(--color-warning);
+  --mud-door-outline: var(--color-background);
+  --mud-stairs: var(--color-secondary-dark);
+  --mud-stairs-edge: var(--color-secondary);
+  --mud-stairs-label: var(--color-text-primary);
+  --mud-floor-label: var(--color-primary);
+  --mud-guide: var(--color-success);
+  --mud-graph: var(--color-text-secondary);
+  --mud-player: var(--color-info);
+  --mud-player-ring: var(--color-text-primary);
+
+  --mud-clue: var(--color-info);
+  --mud-encounter: var(--color-error);
+  --mud-item: var(--color-warning);
+}
+
+.map-view {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 400px;
+  background: var(--mud-map-bg);
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.map-view-compact {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: var(--mud-map-bg);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.map-view-empty {
+  color: var(--color-text-secondary);
+  padding: 2rem;
+  text-align: center;
+}
+
+.map-svg {
+  transition: transform 0.05s ease-out;
+  user-select: none;
+}
+
+.map-svg.dragging {
+  transition: none;
+}
+
+/* ===== SVG elements ===== */
+.map-grid-bg { fill: var(--mud-map-bg); }
+.map-grid-line { fill: none; stroke: var(--mud-map-grid); }
+
+.map-area { --area-color: var(--mud-area-normal); }
+.map-area-start { --area-color: var(--mud-area-start); }
+.map-area-boss { --area-color: var(--mud-area-boss); }
+.map-area-treasure { --area-color: var(--mud-area-treasure); }
+.map-area-exit { --area-color: var(--mud-area-exit); }
+
+.map-area-rect { fill: var(--area-color); stroke: var(--area-color); }
+.map-area-rect.is-selected { stroke: var(--mud-area-selected); }
+.map-area-rect.is-picked { stroke: var(--mud-area-picked); }
+.map-area-id { fill: var(--mud-area-label); }
+.map-area-type { fill: var(--area-color); }
+.map-area-location { fill: var(--mud-location-label); }
+
+.map-area-edit { cursor: pointer; color: var(--mud-on-accent); }
+.map-area-edit circle { fill: var(--mud-accent); stroke: var(--mud-text); }
+
+.map-icon-clue { color: var(--mud-clue); }
+.map-icon-encounter { color: var(--mud-encounter); }
+.map-icon-item { color: var(--mud-item); }
+
+.map-corridor { fill: none; stroke: var(--mud-corridor); }
+.map-corridor.is-secret { stroke: var(--mud-secret); }
+
+.map-door { fill: var(--mud-door); stroke: var(--mud-door-outline); }
+.map-secret-door { fill: var(--mud-secret); stroke: var(--mud-stairs); }
+.map-secret-door-core { fill: var(--mud-stairs); }
+.map-stairs { fill: var(--mud-stairs); stroke: var(--mud-stairs-edge); }
+.map-stairs.is-secret { fill: var(--mud-stairs-edge); stroke: var(--mud-stairs); }
+.map-stairs-outline { fill: none; stroke: var(--mud-stairs); }
+.map-stairs-label { fill: var(--mud-stairs-label); }
+
+.map-floor-label { fill: var(--mud-floor-label); }
+.map-guide { stroke: var(--mud-guide); }
+.map-graph-edge { stroke: var(--mud-graph); }
+
+.map-player-pulse { fill: var(--mud-player); }
+.map-player-dot { fill: var(--mud-player); stroke: var(--mud-player-ring); }
+.map-player-core { fill: var(--mud-player-ring); }
+
+/* ===== Overlay panels ===== */
+.map-view-controls {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  z-index: 10;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 768px) {
+  .map-view-controls {
+    top: 0.25rem;
+    right: 0.25rem;
+  }
+}
+
+.map-view-controls button,
+.map-floor-selector button,
+.map-edit-controls button {
+  background: var(--color-surface-solid);
+  border: 1px solid var(--mud-panel-border);
+  color: var(--mud-text-muted);
+  padding: 0.5rem 0.75rem;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 500;
+  transition: all 0.2s;
+}
+
+.map-view-controls button {
+  min-height: 36px;
+}
+
+@media (max-width: 768px) {
+  .map-view-controls button {
+    padding: 0.625rem 0.875rem;
+    min-height: 44px;
+  }
+}
+
+.map-view-controls button:hover,
+.map-floor-selector button:hover,
+.map-edit-controls button:hover {
+  border-color: var(--mud-accent);
+  color: var(--mud-text);
+}
+
+.map-floor-selector button.active,
+.map-edit-controls button.active {
+  background: var(--mud-accent);
+  border-color: var(--mud-accent);
+  color: var(--mud-on-accent);
+}
+
+.map-view-controls .zoom-level {
+  color: var(--mud-text-faint);
+  font-size: 0.75rem;
+  min-width: 3rem;
+  text-align: center;
+}
+
+.map-legend {
+  position: absolute;
+  bottom: 1rem;
+  left: 1rem;
+  right: auto;
+  width: fit-content;
+  max-width: 400px;
+  background: var(--mud-panel-bg);
+  border: 1px solid var(--mud-panel-border);
+  border-radius: 6px;
+  padding: 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  z-index: 10;
+}
+
+@media (max-width: 768px) {
+  .map-legend {
+    bottom: 0.5rem;
+    left: 0.5rem;
+    max-width: calc(100% - 1rem);
+    gap: 0.5rem;
+    padding: 0.5rem;
+  }
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--mud-text-muted);
+}
+
+.legend-color {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  opacity: 0.8;
+}
+
+.legend-color.legend-door {
+  border-radius: 50%;
+  background-color: var(--mud-door);
+}
+
+.legend-color-normal {
+  background-color: var(--mud-area-normal);
+}
+
+.legend-secret {
+  width: 16px;
+  height: 3px;
+  background-color: var(--mud-secret);
+  border: 1px dashed var(--mud-secret);
+}
+
+.legend-stairs {
+  width: 14px;
+  height: 14px;
+  background-color: var(--mud-stairs);
+  border: 1px solid var(--mud-stairs-edge);
+}
+
+.legend-player {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background-color: var(--mud-player);
+  border: 2px solid var(--mud-player-ring);
+}
+
+.map-stats {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  background: var(--mud-panel-bg);
+  border: 1px solid var(--mud-panel-border);
+  border-radius: 6px;
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--mud-text-muted);
+  z-index: 10;
+}
+
+.map-floor-selector {
+  position: absolute;
+  top: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 0.5rem;
+  z-index: 10;
+}
+
+.map-floor-selector button {
+  padding: 0.5rem 1rem;
+}
+
+.map-edit-controls {
+  position: absolute;
+  bottom: 1rem;
+  right: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-items: stretch;
+  z-index: 10;
+  background: var(--mud-panel-bg);
+  border: 1px solid var(--mud-panel-border);
+  border-radius: 6px;
+  padding: 0.75rem;
+  min-width: 180px;
+  max-width: 250px;
+}
+
+.map-edit-controls button.delete-btn {
+  border-color: var(--mud-danger);
+  color: var(--mud-danger);
+}
+
+.map-edit-controls button.delete-btn:hover {
+  background: var(--mud-danger);
+  color: var(--mud-text);
+}
+
+.map-edit-controls .edit-hint {
+  color: var(--mud-text-faint);
+  font-size: 0.75rem;
+  font-style: italic;
+  text-align: center;
+  word-wrap: break-word;
+  padding: 0.25rem 0;
+}
+
+.map-svg.edit-mode rect {
+  transition: all 0.1s ease-out;
+}
+
+.map-svg.edit-mode rect:hover {
+  filter: brightness(1.2);
+}
+
+.map-edit-controls button.secret-mode-btn.active {
+  background-color: var(--mud-secret);
+  border-color: var(--mud-secret);
+}
+
+.secret-hint {
+  color: var(--mud-secret);
+}
+
+.cursor-grab {
+  cursor: grab;
+}
+
+.cursor-grabbing {
+  cursor: grabbing;
+}
+
+.cursor-crosshair {
+  cursor: crosshair;
+}
