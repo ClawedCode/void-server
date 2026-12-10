@@ -4,7 +4,7 @@
   "description": "Void Server",
   "main": "server/index.js",
   "scripts": {
-    "postinstall": "node scripts/fix-node-pty.js",
+    "postinstall": "node -e \"require('fs').existsSync('scripts/fix-node-pty.js')&&require('./scripts/fix-node-pty.js')\"",
     "pm2": "PM2_HOME=./.pm2 ./node_modules/.bin/pm2",
     "start": "npm run pm2 -- start ecosystem.config.js",
     "start:lite": "cross-env VOID_LITE_MODE=true node server/index.js",

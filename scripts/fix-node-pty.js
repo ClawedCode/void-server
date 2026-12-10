@@ -7,7 +7,9 @@ const prebuilds = path.join(__dirname, '..', 'node_modules', 'node-pty', 'prebui
 if (fs.existsSync(prebuilds)) {
   for (const dir of fs.readdirSync(prebuilds)) {
     const helper = path.join(prebuilds, dir, 'spawn-helper');
-    if (fs.existsSync(helper)) fs.chmodSync(helper, 0o755);
+    if (!fs.existsSync(helper)) continue;
+    // A read-only or foreign-owned install must not fail `npm install`; warn and continue.
+    try { fs.chmodSync(helper, 0o755); } catch (err) { console.warn(`⚠️ node-pty: could not chmod ${helper}: ${err.message}`); }
   }
 }
 process.exit(0);
