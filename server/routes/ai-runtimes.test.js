@@ -59,6 +59,7 @@ beforeEach(() => {
 afterEach(() => {
   versionService.isDocker = realIsDocker;
   splash.resetSplashDeps();
+  ollamaRuntime.resetOllamaDeps();
   resetJobs();
   fs.rmSync(dataDir, { recursive: true, force: true });
 });

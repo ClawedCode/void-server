@@ -52,11 +52,12 @@ const probe = async () => {
   };
 };
 
-const ollamaStatus = async () => {
+// Caches the in-flight promise so concurrent cold calls share one probe.
+const ollamaStatus = () => {
   if (cache && deps.now() - cache.at < CACHE_TTL_MS) return cache.value;
-  const value = await probe();
-  cache = { at: deps.now(), value };
-  return value;
+  const entry = { at: deps.now(), value: probe() };
+  cache = entry;
+  return entry.value;
 };
 
 // Readiness vocabulary: { state: 'ready' | 'stopped', models }.

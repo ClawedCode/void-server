@@ -66,10 +66,13 @@ async function buildSteps(rec) {
   const runtimeOk = probe?.state === 'ready';
   let runtimeAction = { kind: 'startRuntime', runtime: rec.runtime };
   if (rec.runtime === 'ollama') {
-    const pkg = await packageStatus?.('ollama');
-    // void-server can't start native Ollama; the user does, with the platform hint.
-    if (!pkg || pkg.installed === false) runtimeAction = { kind: 'installPackage', package: 'ollama' };
-    else runtimeAction = { kind: 'startRuntime', runtime: 'ollama', hint: ollama.startHintFor() };
+    // void-server can't start native Ollama; the user does, with the platform hint. Offer an install only
+    // when the package is known missing and installable here (never in Docker).
+    const pkg = runtimeOk || versionService.isDocker() ? null : await packageStatus?.('ollama');
+    const missing = pkg && pkg.installed === false && pkg.installable === true;
+    runtimeAction = missing
+      ? { kind: 'installPackage', package: 'ollama' }
+      : { kind: 'startRuntime', runtime: 'ollama', hint: ollama.startHintFor() };
   } else if (!probe) {
     runtimeAction = { kind: 'installRuntime', runtime: rec.runtime };
   }
@@ -344,8 +347,10 @@ router.post('/runtimes/splash/:action', requireLoopback, async (req, res) => {
   res.status(result.success ? 200 : 409).json(result);
 });
 
-// Pulls stay allowed in Docker: the image talks to the compose Ollama, as /api/ollama/pull does.
-router.post('/runtimes/ollama/pull', requireLoopback, async (req, res) => {
+// Unavailable in Docker (checked before access control); the legacy /api/ollama routes stay loopback-only.
+const dockerGate = (req, res, next) => (versionService.isDocker() ? res.json(DOCKER_UNAVAILABLE) : next());
+
+router.post('/runtimes/ollama/pull', dockerGate, requireLoopback, async (req, res) => {
   const model = req.body?.model;
   if (typeof model !== 'string' || !OLLAMA_MODEL_RE.test(model)) {
     return fail(res, 400, { code: 'INVALID_MODEL', error: 'Model must be an Ollama model tag such as llama3.2:3b' });
@@ -355,12 +360,12 @@ router.post('/runtimes/ollama/pull', requireLoopback, async (req, res) => {
     const result = await ollamaService.pullModel(model, (p) => {
       const detail = p.total ? ` ${Math.floor(((p.completed || 0) / p.total) * 100)}%` : '';
       if (p.status) emit(`${p.status}${detail}`);
-    }, { signal });
-    ollama.invalidateOllamaStatus();
+    }, { signal }).finally(ollama.invalidateOllamaStatus);
     if (!result.success) throw new Error(result.error || 'Pull failed');
   });
 });
 
 router.setStatusSources = setStatusSources;
+router.buildSteps = buildSteps;
 
 module.exports = router;

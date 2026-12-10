@@ -1,4 +1,4 @@
-const { test, beforeEach, afterEach } = require('node:test');
+const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const router = require('./ai');
@@ -86,4 +86,76 @@ test('pull: a failed pull ends with an error frame', async () => {
   const res = await send(router, 'POST', '/runtimes/ollama/pull', { body: { model: 'nope:1' } });
   const last = JSON.parse(res.chunks.at(-1).replace(/^data: /, ''));
   assert.equal(last.type, 'error');
+});
+
+test('pull: unavailable in Docker, before access control, with no fetch or pull', async () => {
+  const versionService = require('../services/version-service');
+  const real = versionService.isDocker;
+  versionService.isDocker = () => true;
+  ollamaService.pullModel = () => assert.fail('must not pull');
+  const res = await send(router, 'POST', '/runtimes/ollama/pull', { address: '192.168.1.20', body: { model: 'llama3.2:3b' } });
+  versionService.isDocker = real;
+  assert.deepEqual(res.body, { available: false, reason: 'Not available in the Docker image' });
+});
+
+test('concurrent cold status calls share one probe', async () => {
+  let calls = 0;
+  ollama.setOllamaDeps({ env: {}, getSettings: () => ({}), fetchImpl: async () => { calls++; return { ok: false }; } });
+  await Promise.all([ollama.ollamaStatus(), ollama.ollamaStatus(), ollama.ollamaStatus()]);
+  assert.equal(calls, 2);
+});
+
+test('pull: an aborted or failed pull still invalidates the status cache', async () => {
+  let calls = 0;
+  ollama.setOllamaDeps({ env: {}, getSettings: () => ({}), fetchImpl: async () => { calls++; return { ok: false }; } });
+  await ollama.ollamaStatus();
+  ollamaService.pullModel = async () => { throw new Error('aborted'); };
+  await send(router, 'POST', '/runtimes/ollama/pull', { body: { model: 'llama3.2:3b' } });
+  const before = calls;
+  await ollama.ollamaStatus();
+  assert.ok(calls > before);
+});
+
+describe('buildSteps runtime and model steps for Ollama', () => {
+  const sources = require('../services/ai/system-sources');
+  const versionService = require('../services/version-service');
+  const realSources = { ...sources.getStatusSources() };
+  const realDocker = versionService.isDocker;
+  afterEach(() => { sources.setStatusSources(realSources); versionService.isDocker = realDocker; });
+
+  const rec = { runtime: 'ollama', harness: 'direct', presetId: 'ollama-direct', model: 'llama3.2:3b', modelLabel: 'Llama', downloadBytes: 1 };
+  const run = async ({ probe, pkg, docker = false }) => {
+    versionService.isDocker = () => docker;
+    sources.setStatusSources({ runtimeProbe: async () => probe, packageStatus: async () => pkg });
+    const steps = await router.buildSteps(rec);
+    return Object.fromEntries(steps.map((s) => [s.id, s]));
+  };
+  const stopped = { state: 'stopped', models: [] };
+
+  test('stopped + installed -> startRuntime with hint', async () => {
+    const s = await run({ probe: stopped, pkg: { installed: true } });
+    assert.deepEqual(s.runtime.action, { kind: 'startRuntime', runtime: 'ollama', hint: ollama.startHintFor() });
+  });
+  test('stopped + missing + installable -> installPackage', async () => {
+    const s = await run({ probe: stopped, pkg: { installed: false, installable: true } });
+    assert.equal(s.runtime.action.kind, 'installPackage');
+  });
+  test('stopped + unsupported -> startRuntime', async () => {
+    const s = await run({ probe: stopped, pkg: { installed: false, installable: false } });
+    assert.equal(s.runtime.action.kind, 'startRuntime');
+  });
+  test('stopped + missing in Docker -> startRuntime', async () => {
+    const s = await run({ probe: stopped, pkg: { installed: false, installable: true }, docker: true });
+    assert.equal(s.runtime.action.kind, 'startRuntime');
+  });
+  test('running + model missing -> pullModel', async () => {
+    const s = await run({ probe: { state: 'ready', models: ['other:1b'] }, pkg: { installed: true } });
+    assert.equal(s.runtime.state, 'ok');
+    assert.equal(s.model.state, 'todo');
+    assert.equal(s.model.action.kind, 'pullModel');
+  });
+  test('running + model present -> ok', async () => {
+    const s = await run({ probe: { state: 'ready', models: ['llama3.2:3b'] }, pkg: { installed: true } });
+    assert.deepEqual([s.runtime.state, s.model.state, s.model.action], ['ok', 'ok', null]);
+  });
 });
