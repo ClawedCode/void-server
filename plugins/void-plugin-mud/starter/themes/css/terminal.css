@@ -1,0 +1,73 @@
+/* Terminal Theme - Theme-specific overrides */
+
+/* ==========================================================================
+   Terminal Theme Colors
+   ========================================================================== */
+:root {
+  --mud-bg: #282c34;
+  --mud-text: #abb2bf;
+  --mud-primary: #61afef;      /* blue - narration, item names */
+  --mud-success: #98c379;      /* green - character sheet, HP, XP */
+  --mud-warning: #e5c07b;      /* yellow - dice rolls */
+  --mud-secondary: #c678dd;    /* purple - map */
+  --mud-accent: #56b6c2;       /* cyan - actions, items gained */
+  --mud-danger: #e06c75;       /* red - encounters, enemy names */
+
+  /* Derived colors with alpha */
+  --mud-primary-bg: rgba(97, 175, 239, 0.05);
+  --mud-success-bg: rgba(152, 195, 121, 0.05);
+  --mud-warning-bg: rgb(57, 55, 53, 0.85);
+  --mud-accent-bg: rgba(86, 182, 194, 0.08);
+  --mud-danger-bg: rgba(255, 107, 107, 0.05);
+}
+
+/* ==========================================================================
+   Terminal-Specific Overrides (using .template-terminal scope)
+   ========================================================================== */
+
+/* These provide fallbacks when CSS variables aren't supported */
+.template-terminal .glow-base {
+  color: #61afef;
+}
+
+.template-terminal .glow-accent {
+  color: #e06c75;
+}
+
+.template-terminal .mud-narration {
+  border-color: #61afef;
+  background: rgba(97, 175, 239, 0.05);
+}
+
+.template-terminal .mud-character-sheet {
+  border-color: #98c379;
+  background: rgba(152, 195, 121, 0.05);
+}
+
+.template-terminal .mud-dice-rolls {
+  border-color: #e5c07b;
+  background: var(--mud-warning-bg);
+}
+
+.template-terminal .mud-map-section {
+  border-color: #c678dd;
+}
+
+.template-terminal .mud-map-canvas {
+  border-color: #c678dd;
+  color: #c678dd;
+}
+
+.template-terminal .mud-map-legend {
+  border-color: #c678dd;
+}
+
+.template-terminal .mud-actions {
+  border-color: #56b6c2;
+  background: rgba(39, 46, 55, 0.85);
+}
+
+.template-terminal .mud-hp-fill {
+  background: #98c379;
+  opacity: 0.8;
+}

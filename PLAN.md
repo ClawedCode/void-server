@@ -39,6 +39,7 @@ Latest audit: **2026-01-28**. Full findings in `docs/SECURITY-AUDIT-FEDERATION-2
 - [x] Validate wallet format in token gate middleware
 - [x] Add federation E2E regression coverage + coverage reporting workflow
 - [x] Add hardening-specific E2E tests (SSRF, signatures, trust gating, rate limits)
+- [ ] `server/middleware/federation-auth.js:15-26`: replace private `safeEqual` (compares string length, so multi-byte input makes `timingSafeEqual` throw) and `isLoopbackAddress` (misses `127.x.y.z`) with `safeEqual` from `server/services/owner-key-service.js` and the loopback regex in `server/middleware/require-owner.js` (deferred: outside the owner-key task)
 
 **Configuration:**
 - `DHT_REQUIRE_SIGNED_ANNOUNCEMENTS`: Set to `false` to allow unsigned announcements (default: true)

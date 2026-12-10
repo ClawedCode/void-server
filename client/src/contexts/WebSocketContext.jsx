@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { io } from 'socket.io-client';
+import { getOwnerKey } from '../utils/owner';
 
 const WebSocketContext = createContext(null);
 
@@ -19,7 +20,14 @@ export const WebSocketProvider = ({ children }) => {
   const [logsExpanded, setLogsExpanded] = useState(false);
 
   useEffect(() => {
-    const socketInstance = io();
+    const socketInstance = io({ auth: cb => cb({ key: getOwnerKey() || undefined }) });
+
+    // Owner key changed (unlock/clear): reconnect so the server re-reads handshake auth
+    const reconnect = () => {
+      socketInstance.disconnect();
+      socketInstance.connect();
+    };
+    window.addEventListener('void:owner-changed', reconnect);
 
     socketInstance.on('connect', () => {
       setConnectionStatus('connected');
@@ -54,6 +62,7 @@ export const WebSocketProvider = ({ children }) => {
     setSocket(socketInstance);
 
     return () => {
+      window.removeEventListener('void:owner-changed', reconnect);
       socketInstance.disconnect();
     };
   }, []);

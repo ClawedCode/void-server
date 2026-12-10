@@ -4,9 +4,10 @@
  */
 
 const express = require('express');
+const { mudReply } = require('./mud-responses');
 const app = express();
 
-app.use(express.json());
+app.use(express.json({ limit: '5mb' }));
 
 const mockModels = [
   { id: 'mock-llm-model', object: 'model', created: Date.now(), owned_by: 'test' },
@@ -25,7 +26,10 @@ app.post('/v1/chat/completions', (req, res) => {
 
   let responseContent = `Mock response to: "${lastMessage.substring(0, 50)}..."`;
 
-  if (lastMessage.toLowerCase().includes('memory')) {
+  const mud = mudReply(lastMessage);
+  if (mud !== null) {
+    responseContent = mud;
+  } else if (lastMessage.toLowerCase().includes('memory')) {
     responseContent = 'I have processed your memory-related request.';
   } else if (lastMessage.toLowerCase().includes('error')) {
     responseContent = 'Simulated error response for testing.';

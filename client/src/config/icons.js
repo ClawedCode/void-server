@@ -271,6 +271,7 @@ export const ICON_DEFINITIONS = [
   { value: 'layout-dashboard', label: 'Dashboard', category: 'ui' },
   { value: 'layout-grid', label: 'Layout Grid', category: 'ui' },
   { value: 'layout-list', label: 'Layout List', category: 'ui' },
+  { value: 'layout-template', label: 'Layout Template', category: 'ui' },
   { value: 'list', label: 'List', category: 'ui' },
   { value: 'list-ordered', label: 'Ordered List', category: 'ui' },
   { value: 'table', label: 'Table', category: 'ui' },

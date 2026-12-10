@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ToggleSwitch from '../components/ui/ToggleSwitch';
+import { apiFetch } from '../utils/api';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Text } from '@react-three/drei';
 import * as THREE from 'three';
@@ -2433,7 +2434,7 @@ function MemoriesPage() {
     setNeo4jAction('starting');
     setStartFailure(null);
     const toastId = toast.loading('Starting Neo4j... this can take up to a minute');
-    const data = await fetch('/api/memories/neo4j/start', { method: 'POST' })
+    const data = await apiFetch('/api/memories/neo4j/start', { method: 'POST' })
       .then(res => res.json())
       .catch(err => ({ success: false, error: err.message }));
     setNeo4jAction(null);

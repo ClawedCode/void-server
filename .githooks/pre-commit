@@ -170,7 +170,7 @@ format_client() {
 lint_client() {
   # Check if any client files are staged
   local client_files
-  client_files=$(git diff --cached --name-only --diff-filter=ACMR | grep "^client/src/" || true)
+  client_files=$(git diff --cached --name-only --diff-filter=ACMR | grep -E "^(client/src/|plugins/void-plugin-mud/client/)" || true)
 
   if [[ -z "$client_files" ]]; then
     return 0
@@ -206,6 +206,26 @@ lint_client() {
   exit 1
 }
 
+# Scan tracked files for private details (see scripts/leak-check.js)
+leak_check() {
+  echo ""
+  echo "Running leak check..."
+
+  if ! command -v node &>/dev/null; then
+    echo -e "${YELLOW}Skipping leak check: node not found${NC}"
+    return 0
+  fi
+
+  if node "$PROJECT_ROOT/scripts/leak-check.js"; then
+    return 0
+  fi
+
+  echo ""
+  echo -e "${RED}Leak check failed. Remove the flagged text before committing.${NC}"
+  echo -e "${RED}Commit blocked.${NC}"
+  exit 1
+}
+
 # Main
 main() {
   # Run secrets scan
@@ -233,6 +253,9 @@ main() {
       report_secrets
     fi
   fi
+
+  # Leak check (private paths, ports, wallet addresses, .leakcheck.local literals)
+  leak_check
 
   # Format and lint client files
   format_client

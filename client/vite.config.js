@@ -23,6 +23,8 @@ export default defineConfig({
     alias: {
       // Alias for cleaner plugin imports
       '@plugins': path.resolve(__dirname, '../plugins'),
+      // Core client utilities for plugins (e.g. '@void/utils/api')
+      '@void': path.resolve(__dirname, 'src'),
       // Ensure plugins use host's dependencies (avoid duplicate instances)
       'react': path.resolve(__dirname, 'node_modules/react'),
       'react-dom': path.resolve(__dirname, 'node_modules/react-dom'),
@@ -40,7 +42,8 @@ export default defineConfig({
   // Allow imports from outside the client directory (for plugins)
   server: {
     port: 4480,
-    host: '0.0.0.0',
+    // Loopback by default; set VITE_HOST=0.0.0.0 to expose the dev server (see docs/REMOTE-ACCESS.md)
+    host: process.env.VITE_HOST || '127.0.0.1',
     fs: {
       allow: ['..']
     },
@@ -50,23 +53,29 @@ export default defineConfig({
       host: 'localhost'
     },
     // Proxy API and WebSocket calls to Express server (use 127.0.0.1 for Windows IPv4/IPv6 compat)
+    // xfwd: send X-Forwarded-For so the server sees LAN clients' real address, not this proxy's
+    // loopback (owner-key auto-unlock is loopback-only)
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:4420',
-        changeOrigin: true
+        changeOrigin: true,
+        xfwd: true
       },
       '/socket.io': {
         target: 'http://127.0.0.1:4420',
-        ws: true
+        ws: true,
+        xfwd: true
       },
       // Plugin APIs should hit the server (UI stays on Vite)
       '/wallet/api': {
         target: 'http://127.0.0.1:4420',
-        changeOrigin: true
+        changeOrigin: true,
+        xfwd: true
       },
       '/wallet/socket.io': {
         target: 'http://127.0.0.1:4420',
-        ws: true
+        ws: true,
+        xfwd: true
       }
     }
   },

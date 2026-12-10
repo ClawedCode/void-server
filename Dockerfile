@@ -64,6 +64,7 @@ RUN npm ci --omit=dev
 # Install Playwright's bundled Chromium for browser profile management
 # Set PLAYWRIGHT_BROWSERS_PATH so browsers are accessible by non-root user
 ENV PLAYWRIGHT_BROWSERS_PATH=/app/.playwright-browsers
+ENV VOID_IN_CONTAINER=1
 RUN node node_modules/playwright/cli.js install chromium
 
 # Copy client source and dependencies for plugin rebuild capability

@@ -62,4 +62,31 @@ export default defineConfig([
       'react-hooks/exhaustive-deps': 'error',
     },
   },
+  // Plugin client code. Globs are relative to the repo root, where the lint
+  // script's second pass runs (plugins sit outside client/). Same rules as the
+  // core client, except that destructured JSX component aliases such as
+  // `({ icon: Icon }) => <Icon />` count as used: this config has no
+  // react/jsx-uses-vars, so no-unused-vars reports them falsely.
+  {
+    files: ['plugins/void-plugin-mud/client/**/*.{js,jsx}'],
+    extends: [
+      js.configs.recommended,
+      reactHooks.configs.flat.recommended,
+      reactRefresh.configs.vite,
+    ],
+    languageOptions: {
+      ecmaVersion: 2020,
+      globals: globals.browser,
+      parserOptions: {
+        ecmaVersion: 'latest',
+        ecmaFeatures: { jsx: true },
+        sourceType: 'module',
+      },
+    },
+    rules: {
+      'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]', argsIgnorePattern: '^[A-Z_]' }],
+      'react-hooks/set-state-in-effect': 'off', // Data fetching in effects is standard React pattern
+      'react-hooks/exhaustive-deps': 'error',
+    },
+  },
 ])

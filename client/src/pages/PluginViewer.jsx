@@ -4,6 +4,8 @@ import { Box, RefreshCw, AlertTriangle, Terminal, Copy, Check } from 'lucide-rea
 import toast from 'react-hot-toast';
 import { pluginModules } from 'virtual:plugins';
 
+const lazyApps = new Map();
+
 // Loading spinner component
 const LoadingSpinner = () => (
   <div className="flex items-center justify-center h-64">
@@ -78,6 +80,16 @@ const PluginViewer = ({ plugin: propPlugin }) => {
 
     setModuleNotFound(false);
 
+    // Plugins exporting App own their nested routes relative to the mount
+    if (typeof pluginModule.App === 'function') {
+      // Cached per plugin so in-app navigation doesn't remount the App
+      if (!lazyApps.has(plugin.name)) lazyApps.set(plugin.name, lazy(pluginModule.App));
+      const LazyApp = lazyApps.get(plugin.name);
+      setPluginComponent(() => LazyApp);
+      setLoading(false);
+      return;
+    }
+
     // Find the matching route from the plugin's routes
     const routes = pluginModule.routes || [];
     const matchingRoute =
@@ -104,7 +116,7 @@ const PluginViewer = ({ plugin: propPlugin }) => {
     } else {
       // If no routes defined, check for default export or first named export
       const moduleKeys = Object.keys(pluginModule).filter(
-        k => !['routes', 'defaultNav', 'componentMap'].includes(k)
+        k => !['routes', 'defaultNav', 'componentMap', 'App'].includes(k)
       );
       if (moduleKeys.length > 0) {
         const DefaultComponent = pluginModule[moduleKeys[0]];

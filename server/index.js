@@ -28,11 +28,19 @@ const federationRoutes = require('./routes/federation');
 // Wallet management (core functionality for federation auth)
 const walletRoutes = require('./services/wallet/routes');
 
+// Owner key: guards plugin management, server restart and plugin APIs (all modes)
+const ownerKeyService = require('./services/owner-key-service');
+const { requireOwner, authenticateOwnerSocket, parseTrustProxy } = require('./middleware/require-owner');
+const ownerRoutes = require('./routes/owner');
+const walkthroughRoutes = require('./routes/walkthroughs');
+const { setIO } = require('./utils/broadcast');
+const { loadPlugins, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
+
 // The following services are skipped in bootstrap mode
 let aiProvider, aiProvidersRoutes, promptExecutor, promptsRoutes, chatRoutes;
 let memoriesRoutes, neo4jLauncher, backupRoutes, browsersRoutes, browserService, ffmpegService;
 let versionRoutes, versionService, ipfsRoutes, ollamaRoutes, ollamaService;
-let audioRoutes, setIO;
+let audioRoutes;
 
 if (!BOOTSTRAP_MODE) {
   // Provider system
@@ -50,7 +58,6 @@ if (!BOOTSTRAP_MODE) {
 
   // Backup system
   backupRoutes = require('./routes/backup');
-  setIO = require('./utils/broadcast').setIO;
 
   // Browser management
   browsersRoutes = require('./routes/browsers');
@@ -77,6 +84,12 @@ if (!BOOTSTRAP_MODE) {
 const PORT = process.env.PORT || 4401;
 
 const app = express();
+// Opt-in: only behind a reverse proxy should req.ip (and loopback checks) honor X-Forwarded-For.
+// Same parser as isLoopback; throws at startup on the unsafe TRUST_PROXY=true.
+const trustProxy = parseTrustProxy(process.env.TRUST_PROXY);
+if (trustProxy !== false) {
+  app.set('trust proxy', trustProxy);
+}
 const server = http.createServer(app);
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(',').map(o => o.trim())
@@ -93,25 +106,16 @@ const io = new Server(server, {
   }
 });
 
-// Set up broadcast utility with socket.io instance (skip in bootstrap mode)
-if (!BOOTSTRAP_MODE && setIO) {
-  setIO(io);
-}
+// Set up broadcast utility with socket.io instance
+setIO(io);
 
-// Middleware: require local access or admin token for sensitive endpoints
-function requireLocalOrAdmin(req, res, next) {
-  const ip = req.ip || req.connection?.remoteAddress;
-  const isLocal = ip === '127.0.0.1' || ip === '::1' || ip?.startsWith('::ffff:127.');
-  if (isLocal) return next();
+// Owner key lives in data/.owner-key; the key itself is never logged (logs are streamed to sockets)
+const DATA_DIR = path.resolve(__dirname, '../data');
+ownerKeyService.loadOrCreateKey(DATA_DIR);
+console.log('🔑 Owner key ready: open void-server on this machine to unlock automatically, or paste the key from data/.owner-key');
 
-  const adminToken = process.env.ADMIN_TOKEN;
-  if (adminToken) {
-    const header = req.headers.authorization || '';
-    if (header === `Bearer ${adminToken}`) return next();
-  }
-
-  return res.status(403).json({ success: false, error: 'Forbidden: local access or admin token required' });
-}
+// Sockets that present the owner key join the owner room; others still connect as guests
+io.use(authenticateOwnerSocket);
 
 if (!process.env.CONTENT_DIR) {
   // Point to the existing void-server content directory for development
@@ -258,12 +262,13 @@ const setupLogStreaming = () => {
 };
 
 app.use(cors({ origin: ALLOWED_ORIGINS }));
-app.use(express.json());
+// 100 kB JSON bodies for core routes; plugins may raise their own cap with manifest "bodyLimit"
+app.use(createJsonBodyParser(express));
 
 // Security headers
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('X-XSS-Protection', '0');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
@@ -274,6 +279,9 @@ app.use((req, res, next) => {
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', version: APP_VERSION });
 });
+
+// Owner key API (always mounted - guards restart in every mode)
+app.use('/api/owner', ownerRoutes);
 
 // Federation API (always mounted - core of bootstrap mode)
 app.use('/api/federation', federationRoutes);
@@ -292,7 +300,7 @@ if (!BOOTSTRAP_MODE) {
 
   // Memories API
   // POST /api/memories/neo4j/start - One-click start of Neo4j (runs docker/neo4j on the host)
-  app.post('/api/memories/neo4j/start', requireLocalOrAdmin, async (req, res) => {
+  app.post('/api/memories/neo4j/start', requireOwner, async (req, res) => {
     console.log('🧠 POST /api/memories/neo4j/start');
     const result = await neo4jLauncher.startNeo4j();
     res.status(result.success ? 200 : 503).json(result);
@@ -316,6 +324,9 @@ if (!BOOTSTRAP_MODE) {
 
   // Audio API
   app.use('/api/audio', audioRoutes);
+
+  // Walkthroughs API (scenarios + sessions; writes require owner key)
+  app.use('/api/walkthroughs', walkthroughRoutes);
 }
 
 // Plugins API
@@ -338,9 +349,6 @@ if (!BOOTSTRAP_MODE) {
   // Initialize Prompt Executor (which initializes prompt and chat services)
   promptExecutor.initialize();
 }
-
-// Plugin Manager (skip in bootstrap mode)
-const plugins = [];
 
 // Bootstrap mode skips all plugin functionality
 if (BOOTSTRAP_MODE) {
@@ -373,151 +381,19 @@ function getDefaultNavConfig(pluginName) {
   };
 }
 
-// Load manifest.json from a plugin directory
-function loadPluginManifest(pluginPath) {
-  const manifestPath = path.join(pluginPath, 'manifest.json');
-  if (fs.existsSync(manifestPath)) {
-    return JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  }
-  return null;
-}
-
-function loadPlugins() {
-  console.log('🔌 Loading plugins...');
-  const savedConfig = loadPluginConfig();
-
-  // Plugin directories: core (plugins/) and user-installed (data/plugins/)
-  const corePluginsDir = path.resolve(__dirname, '../plugins');
-  const userPluginsDir = path.resolve(__dirname, '../data/plugins');
-  let pluginPaths = [];
-
-  // Helper to scan a directory for plugins
-  const scanDir = (dir) => {
-    if (!fs.existsSync(dir)) return;
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.name.startsWith('void-plugin-')) {
-        const pluginPath = path.join(dir, entry.name);
-        const realPath = fs.realpathSync(pluginPath);
-        if (fs.statSync(realPath).isDirectory()) {
-          pluginPaths.push(pluginPath);
-        }
-      }
-    }
-  };
-
-  // Scan core plugins directory
-  scanDir(corePluginsDir);
-
-  // Scan user plugins directory (data/plugins/)
-  scanDir(userPluginsDir);
-
-  // Fallback: check sibling directories if no plugins found (dev mode)
-  if (pluginPaths.length === 0) {
-    const parentDir = path.resolve(__dirname, '../..');
-    if (fs.existsSync(parentDir)) {
-      const siblingDirs = fs.readdirSync(parentDir);
-      for (const dir of siblingDirs) {
-        if (dir.startsWith('void-plugin-')) {
-          const siblingPath = path.join(parentDir, dir);
-          if (fs.statSync(siblingPath).isDirectory()) {
-            console.log('⚠️ No plugins in plugins/ dir, falling back to sibling directories');
-            pluginPaths.push(siblingPath);
-          }
-        }
-      }
-    }
-  }
-
-  for (const pluginPath of pluginPaths) {
-    if (!fs.existsSync(pluginPath)) {
-      console.log(`❌ Plugin not found at ${pluginPath}`);
-      continue;
-    }
-
-    // Load manifest for client routes and defaults
-    const manifest = loadPluginManifest(pluginPath);
-    const pluginName = manifest?.name || path.basename(pluginPath);
-
-    // Check if plugin is disabled
-    const pluginConfig = savedConfig[pluginName] || {};
-    if (pluginConfig.enabled === false) {
-      console.log(`⏸️ Skipping disabled plugin: ${pluginName}`);
-      continue;
-    }
-
-    // Fallback defaults if no manifest
-    const defaultMountPath = manifest?.defaultMountPath || `/${pluginName.replace('void-plugin-', '')}`;
-    const defaultNavConfig = manifest?.nav || {
-      section: 'Plugins',
-      title: pluginName.replace('void-plugin-', '').replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
-      icon: 'box'
-    };
-    const clientRoutes = manifest?.client?.routes || [];
-
-    // Load the plugin module (wrapped to prevent one bad plugin from crashing the server)
-    let plugin;
-    try {
-      plugin = require(pluginPath);
-    } catch (err) {
-      console.log(`❌ Failed to load ${pluginName}: ${err.message}`);
-      continue;
-    }
-    if (typeof plugin !== 'function') {
-      console.log(`⚠️ ${pluginName} found but does not export a function`);
-      continue;
-    }
-
-    // Load saved config or use defaults
-    const config = savedConfig[pluginName] || {};
-    const mountPath = config.mountPath || defaultMountPath;
-    const navConfig = {
-      navSection: config.navConfig?.navSection !== undefined ? config.navConfig.navSection : defaultNavConfig.section,
-      navTitle: config.navConfig?.navTitle || defaultNavConfig.title,
-      navIcon: config.navConfig?.navIcon || defaultNavConfig.icon
-    };
-
-    // Apply route overrides from instance config
-    const routeOverrides = config.routeOverrides || {};
-    const resolvedRoutes = clientRoutes.map(route => ({
-      ...route,
-      enabled: routeOverrides[route.path]?.enabled !== false
-    }));
-
-    try {
-      plugin(app, { mountPath, services: { browserService, ffmpegService, express } });
-    } catch (err) {
-      console.log(`❌ Failed to initialize ${pluginName}: ${err.message}`);
-      continue;
-    }
-
-    // Serve static assets from plugin's assets folder if it exists
-    const assetsPath = path.join(pluginPath, 'assets');
-    if (fs.existsSync(assetsPath)) {
-      app.use(`${mountPath}/assets`, express.static(assetsPath));
-      console.log(`📁 Serving assets at ${mountPath}/assets`);
-    }
-
-    plugins.push({
-      name: pluginName,
-      mountPath,
-      status: 'active',
-      navSection: navConfig.navSection,
-      navTitle: navConfig.navTitle,
-      navIcon: navConfig.navIcon,
-      clientRoutes: resolvedRoutes,
-      clientEntry: manifest?.client?.entry || null,
-      configurable: true
+// Load plugins BEFORE defining the catch-all route (skip in bootstrap mode).
+// Async plugin init is awaited: the client catch-all and listen() wait on this.
+const pluginsLoaded = BOOTSTRAP_MODE
+  ? Promise.resolve()
+  : loadPlugins(app, {
+      dataRoot: DATA_DIR,
+      pluginDirs: [path.resolve(__dirname, '../plugins'), path.join(DATA_DIR, 'plugins')],
+      pluginConfig: loadPluginConfig(),
+      express,
+      browserService,
+      ffmpegService,
+      aiProvider
     });
-
-    console.log(`✅ Loaded ${pluginName} at ${mountPath} with ${resolvedRoutes.length} client routes`);
-  }
-}
-
-// Load plugins BEFORE defining the catch-all route (skip in bootstrap mode)
-if (!BOOTSTRAP_MODE) {
-  loadPlugins();
-}
 
 // API to get plugins (enhanced to include installed and available) - skip in bootstrap mode
 if (!BOOTSTRAP_MODE) {
@@ -525,17 +401,19 @@ app.get('/api/plugins', (req, res) => {
   const installed = pluginManager.listInstalledPlugins();
   const available = pluginManager.listAvailablePlugins();
 
+  const loaded = getLoadedPlugins();
+
   // Merge with in-memory loaded plugins for runtime status
   const installedWithStatus = installed.map(plugin => ({
     ...plugin,
-    loaded: plugins.some(p => p.name === plugin.name),
-    status: plugins.find(p => p.name === plugin.name)?.status || 'stopped'
+    loaded: loaded.some(p => p.name === plugin.name),
+    status: loaded.find(p => p.name === plugin.name)?.status || 'stopped'
   }));
 
   res.json({
     installed: installedWithStatus,
     available,
-    loadedPlugins: plugins
+    loadedPlugins: loaded.map(toPublicPlugin)
   });
 });
 
@@ -546,7 +424,7 @@ app.get('/api/plugins/manifest', (req, res) => {
 });
 
 // API to install a plugin
-app.post('/api/plugins/install', requireLocalOrAdmin, async (req, res) => {
+app.post('/api/plugins/install', requireOwner, async (req, res) => {
   const { plugin, gitUrl, branch, name } = req.body;
 
   // Either plugin name from manifest or gitUrl required
@@ -587,7 +465,7 @@ app.post('/api/plugins/install', requireLocalOrAdmin, async (req, res) => {
 });
 
 // API to uninstall a plugin
-app.delete('/api/plugins/:name', requireLocalOrAdmin, (req, res) => {
+app.delete('/api/plugins/:name', requireOwner, (req, res) => {
   const { name } = req.params;
 
   // Validate plugin name format
@@ -606,7 +484,7 @@ app.delete('/api/plugins/:name', requireLocalOrAdmin, (req, res) => {
 });
 
 // API to enable/disable a plugin
-app.put('/api/plugins/:name/enable', requireLocalOrAdmin, (req, res) => {
+app.put('/api/plugins/:name/enable', requireOwner, (req, res) => {
   const { name } = req.params;
   const { enabled } = req.body;
 
@@ -645,11 +523,11 @@ app.put('/api/plugins/:name/enable', requireLocalOrAdmin, (req, res) => {
 });
 
 // API to update plugin configuration
-app.put('/api/plugins/:name/config', requireLocalOrAdmin, (req, res) => {
+app.put('/api/plugins/:name/config', requireOwner, (req, res) => {
   const { name } = req.params;
   const { mountPath, navSection, navTitle, navIcon } = req.body;
 
-  const plugin = plugins.find(p => p.name === name);
+  const plugin = getLoadedPlugins().find(p => p.name === name);
   if (!plugin) {
     return res.status(404).json({ error: 'Plugin not found' });
   }
@@ -681,7 +559,7 @@ app.put('/api/plugins/:name/config', requireLocalOrAdmin, (req, res) => {
 
   res.json({
     success: true,
-    plugin,
+    plugin: toPublicPlugin(plugin),
     requiresRestart: mountPathChanged,
     message: mountPathChanged
       ? 'Configuration saved. Restart required for mount path change to take effect.'
@@ -704,7 +582,7 @@ app.get('/api/plugins/:name/check-update', async (req, res) => {
 });
 
 // API to update a plugin
-app.post('/api/plugins/:name/update', requireLocalOrAdmin, async (req, res) => {
+app.post('/api/plugins/:name/update', requireOwner, async (req, res) => {
   const { name } = req.params;
   const result = await pluginManager.updatePlugin(name);
   res.json(result);
@@ -712,7 +590,7 @@ app.post('/api/plugins/:name/update', requireLocalOrAdmin, async (req, res) => {
 } // End of !BOOTSTRAP_MODE block for plugin routes
 
 // API to restart the server
-app.post('/api/server/restart', requireLocalOrAdmin, (req, res) => {
+app.post('/api/server/restart', requireOwner, (req, res) => {
   console.log('🔄 Server restart requested via API');
   res.json({ success: true, message: 'Server restarting...' });
 
@@ -886,100 +764,112 @@ const isDev = process.env.NODE_ENV !== 'production';
 const VITE_DEV_PORT = 4480;
 const clientDistPath = path.join(__dirname, '../client/dist');
 
-if (isDev) {
-  // In development, proxy to Vite dev server for HMR
-  // Note: ws: false because Vite's HMR WebSocket connects directly to Vite (port 4480)
-  // and we need Socket.IO WebSocket connections to stay on Express (port 4401)
-  const viteProxy = createProxyMiddleware({
-    target: `http://127.0.0.1:${VITE_DEV_PORT}`,
-    changeOrigin: true,
-    ws: false,
-    // Don't proxy API routes
-    filter: (pathname) => {
-      return !pathname.startsWith('/api') &&
-             !pathname.startsWith('/health') &&
-             !pathname.startsWith('/socket.io');
-    }
-  });
+// Client routes, error handler and listen() run only after every plugin finished loading,
+// so plugin routes always precede the SPA catch-all.
+const startHttp = () => {
+  if (isDev) {
+    // In development, proxy to Vite dev server for HMR
+    // Note: ws: false because Vite's HMR WebSocket connects directly to Vite (port 4480)
+    // and we need Socket.IO WebSocket connections to stay on Express (port 4401)
+    const viteProxy = createProxyMiddleware({
+      target: `http://127.0.0.1:${VITE_DEV_PORT}`,
+      changeOrigin: true,
+      ws: false,
+      // Don't proxy API routes
+      filter: (pathname) => {
+        return !pathname.startsWith('/api') &&
+               !pathname.startsWith('/health') &&
+               !pathname.startsWith('/socket.io');
+      }
+    });
 
-  app.use(viteProxy);
-  console.log(`🔧 Development mode: Proxying client requests to Vite dev server at port ${VITE_DEV_PORT}`);
-} else if (fs.existsSync(clientDistPath)) {
-  // In production, serve static files from client/dist
-  app.use(express.static(clientDistPath));
+    app.use(viteProxy);
+    console.log(`🔧 Development mode: Proxying client requests to Vite dev server at port ${VITE_DEV_PORT}`);
+  } else if (fs.existsSync(clientDistPath)) {
+    // In production, serve static files from client/dist
+    app.use(express.static(clientDistPath));
 
-  // Handle SPA routing - return index.html for any unknown route that isn't an API
-  app.get('*', (req, res) => {
-    if (req.path.startsWith('/api') || req.path.startsWith('/health')) {
-      return res.status(404).json({ error: 'Not found' });
-    }
-    res.sendFile(path.join(clientDistPath, 'index.html'));
-  });
-} else {
-  console.log('⚠️ Client build not found. Please run "npm run build" in the client directory.');
-  app.get('/', (req, res) => {
-    res.send('Void Server Core is running. Client build not found. Please build the client.');
-  });
-}
-
-// Global async error handler - catches unhandled errors in async route handlers
-app.use((err, req, res, _next) => {
-  const status = err.statusCode || err.status || 500;
-  console.error(`❌ Unhandled route error [${req.method} ${req.path}]:`, err.message);
-  if (!res.headersSent) {
-    res.status(status).json({ success: false, error: status === 500 ? 'Internal server error' : err.message });
-  }
-});
-
-server.listen(PORT, '0.0.0.0', () => {
-  if (LITE_MODE) {
-    console.log(`✨ Void Server Lite running on port ${PORT}`);
-    console.log(`🔗 Federation relay: /api/federation/relay/status`);
-    console.log(`✍️ Ritual signer: POST /wallet/api/wallet/sign-ritual`);
-  } else if (BOOTSTRAP_MODE) {
-    console.log(`🌐 Void Bootstrap Node running on port ${PORT}`);
-    console.log(`🔗 Federation endpoints: /api/federation/*`);
-    console.log(`💡 Connect peers to this node for DHT discovery`);
+    // Handle SPA routing - return index.html for any unknown route that isn't an API
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api') || req.path.startsWith('/health')) {
+        return res.status(404).json({ error: 'Not found' });
+      }
+      res.sendFile(path.join(clientDistPath, 'index.html'));
+    });
   } else {
-    console.log(`🚀 Void Server Core running on port ${PORT}`);
-    console.log(`📂 Content Directory: ${CONTENT_DIR}`);
-  }
-  console.log(`🔌 WebSocket server ready`);
-
-  // Start PM2 log streaming if running under PM2
-  if (process.env.PM2_HOME) {
-    logStreamer = setupLogStreaming();
-    console.log(`📋 PM2 log streaming initialized`);
+    console.log('⚠️ Client build not found. Please run "npm run build" in the client directory.');
+    app.get('/', (req, res) => {
+      res.send('Void Server Core is running. Client build not found. Please build the client.');
+    });
   }
 
-  // Check if user plugins need to be rebuilt into client bundle (production only, skip in bootstrap mode)
-  if (!isDev && !BOOTSTRAP_MODE && versionService) {
-    const pluginsNeedingRebuild = versionService.getPluginsNeedingRebuild();
-    if (pluginsNeedingRebuild.length > 0) {
-      console.log(`🔧 User plugins not in client bundle: ${pluginsNeedingRebuild.join(', ')}`);
-      console.log(`🔨 Auto-rebuilding client to include user plugins...`);
-
-      versionService.rebuildClient()
-        .then(() => {
-          console.log('✅ Client rebuild complete - user plugins now available');
-          io.emit('plugin:rebuild:complete', { plugins: pluginsNeedingRebuild });
-        })
-        .catch(err => {
-          console.error('❌ Client rebuild failed:', err.message);
-          io.emit('plugin:rebuild:failed', { plugins: pluginsNeedingRebuild, error: err.message });
-        });
+  // Global async error handler - catches unhandled errors in async route handlers
+  app.use((err, req, res, _next) => {
+    const status = err.statusCode || err.status || 500;
+    console.error(`❌ Unhandled route error [${req.method} ${req.path}]:`, err.message);
+    if (!res.headersSent) {
+      res.status(status).json({ success: false, error: status === 500 ? 'Internal server error' : err.message });
     }
-  }
+  });
 
-  // Send ready signal to PM2
-  if (process.send) {
-    process.send('ready');
-  }
-});
+  server.listen(PORT, '0.0.0.0', () => {
+    if (LITE_MODE) {
+      console.log(`✨ Void Server Lite running on port ${PORT}`);
+      console.log(`🔗 Federation relay: /api/federation/relay/status`);
+      console.log(`✍️ Ritual signer: POST /wallet/api/wallet/sign-ritual`);
+    } else if (BOOTSTRAP_MODE) {
+      console.log(`🌐 Void Bootstrap Node running on port ${PORT}`);
+      console.log(`🔗 Federation endpoints: /api/federation/*`);
+      console.log(`💡 Connect peers to this node for DHT discovery`);
+    } else {
+      console.log(`🚀 Void Server Core running on port ${PORT}`);
+      console.log(`📂 Content Directory: ${CONTENT_DIR}`);
+    }
+    console.log(`🔌 WebSocket server ready`);
+
+    // Start PM2 log streaming if running under PM2
+    if (process.env.PM2_HOME) {
+      logStreamer = setupLogStreaming();
+      console.log(`📋 PM2 log streaming initialized`);
+    }
+
+    // Check if user plugins need to be rebuilt into client bundle (production only, skip in bootstrap mode)
+    if (!isDev && !BOOTSTRAP_MODE && versionService) {
+      const pluginsNeedingRebuild = versionService.getPluginsNeedingRebuild();
+      if (pluginsNeedingRebuild.length > 0) {
+        console.log(`🔧 User plugins not in client bundle: ${pluginsNeedingRebuild.join(', ')}`);
+        console.log(`🔨 Auto-rebuilding client to include user plugins...`);
+
+        versionService.rebuildClient()
+          .then(() => {
+            console.log('✅ Client rebuild complete - user plugins now available');
+            io.emit('plugin:rebuild:complete', { plugins: pluginsNeedingRebuild });
+          })
+          .catch(err => {
+            console.error('❌ Client rebuild failed:', err.message);
+            io.emit('plugin:rebuild:failed', { plugins: pluginsNeedingRebuild, error: err.message });
+          });
+      }
+    }
+
+    // Send ready signal to PM2
+    if (process.send) {
+      process.send('ready');
+    }
+  });
+};
+
+pluginsLoaded
+  .catch(err => console.error(`❌ Plugin loading failed: ${err.message}`))
+  .then(startHttp);
 
 // Graceful shutdown
 const gracefulShutdown = () => {
   console.log('🛑 Received shutdown signal, closing gracefully...');
+
+  // Close shared html-to-png renderer (only if it was ever loaded)
+  const renderModule = require.cache[require.resolve('./services/render-service')];
+  if (renderModule) renderModule.exports.close().catch(() => {});
 
   // Close log streamer
   if (logStreamer) {

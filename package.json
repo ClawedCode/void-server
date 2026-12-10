@@ -23,6 +23,8 @@
     "plugin:status": "./scripts/plugin-status.sh",
     "hooks:install": "bash ./.githooks/install-hooks.sh",
     "test": "npm run test:native",
+    "test:unit": "node scripts/test-unit.js",
+    "leak-check": "node scripts/leak-check.js",
     "test:native": "cross-env TEST_ENV=native npx cucumber-js",
     "test:docker": "cross-env TEST_ENV=docker npx cucumber-js",
     "test:docker:api": "cross-env TEST_ENV=docker TEST_NO_BROWSER=true npx cucumber-js --tags \"not @ui\"",

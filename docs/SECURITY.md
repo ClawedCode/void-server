@@ -124,12 +124,48 @@ Memories shared via federation are cryptographically signed:
 
 See [FEDERATION.md](./FEDERATION.md) for full configuration details.
 
+## Owner Key
+
+Routes marked owner-only (the MUD plugin API, walkthrough writes and key rotation; see Coverage below for what is and is not guarded yet) are protected by a per-install **owner key**, not by the client's network address.
+
+- **Key**: 256 random bits (64 hex characters) stored in `data/.owner-key` with mode `0600`, created on first start. Back it up with the rest of `data/`.
+- **Guard**: `requireOwner` accepts `Authorization: Bearer <owner key>` (compared in constant time). `ADMIN_TOKEN`, when set, is accepted as an equivalent bearer token for scripts. Plugins receive the guard as `ctx.guards.requireOwner`.
+- **Auto-unlock**: `GET /api/owner/key` returns the key only when the TCP peer is loopback, no proxy-reported client address (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) is non-loopback, and the `Host` header names this machine (a DNS-rebinding guard). Any other caller gets 403. Browsers on another device unlock by pasting the key into the unlock dialog; `POST /api/owner/verify` checks a key and is rate limited to 10 attempts per minute.
+- **Reverse proxies**: set `TRUST_PROXY=loopback` (or an address list) when a proxy on the same host forwards traffic. `TRUST_PROXY=true` is rejected because it trusts the client-controlled `X-Forwarded-For` entry. See [REMOTE-ACCESS.md](REMOTE-ACCESS.md#owner-key-unlocking-owner-only-actions).
+- **Rotation**: `POST /api/owner/rotate` (owner only) writes a new key and demotes every owner socket to guest, so they stop receiving owner events; other browsers are asked to unlock again on their next owner-only call (401).
+- **Sockets**: Socket.IO clients present the key in the handshake and join the `owner` room; plugin `broadcast` events go to that room only.
+- **Client**: `apiFetch`/`apiJson` attach the key, and a 401 raises the unlock dialog. The key is kept in `localStorage`.
+- **Coverage**: the guard protects the whole `/api/mud` router, all walkthrough writes, `POST /api/owner/rotate`, `POST /api/server/restart` and the plugin-management writes (`POST /api/plugins/install`, `DELETE /api/plugins/:name`, `PUT /api/plugins/:name/enable`, `PUT /api/plugins/:name/config`, `POST /api/plugins/:name/update`). See "Follow-ups" below for routes that are not guarded yet.
+
+## Render Isolation
+
+Plugins that declare the `render` capability convert HTML to PNG through `server/services/render-service.js`, which treats the HTML as hostile:
+
+- One shared headless chromium; at most 2 pages render at once.
+- Inline scripts may run (animated themes), but **every request except `data:` and `about:` URLs is aborted**: no network, no `file://` and no other local files. The browser also runs with a dead proxy (`--proxy-server=http://127.0.0.1:9`) so preconnects and WebRTC TCP go nowhere.
+- WebSockets are closed, WebRTC is restricted to non-proxied UDP only (effectively off), service workers are blocked and popups are blocked.
+- `--no-sandbox` is passed to chromium only when `VOID_IN_CONTAINER=1` (set in the Dockerfile, where the user namespace sandbox is unavailable). Outside a container the chromium sandbox stays on.
+- If chromium cannot start, callers get an error and the plugin should answer `503 Renderer unavailable`; HTML is still saved.
+
+Generated HTML shown in the client must go in `<iframe sandbox="allow-scripts">` (never `allow-same-origin`) or be shown as the PNG. The MUD plugin also serves turn-card HTML with `Content-Security-Policy: default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'`, and HTML-escapes all user, library and model text before building a card.
+
+## Follow-ups
+
+The owner key does not cover everything yet. Known unguarded routes, to be retrofitted with `requireOwner`:
+
+- `/api/chat`, `/api/memories`, `/api/ai-providers`, `/api/prompts`, `/api/ollama`, `/api/audio`, `/api/ipfs`, `/api/browsers`, `/api/backup`, `/api/version` (including `POST /api/version/update` and `POST /api/version/client/rebuild`) and the wallet routes (`/wallet`)
+- read-only status routes: `GET /api/pm2/processes`, `GET /api/pm2/logs`, `GET /api/plugins/updates` and `GET /api/plugins/:name/check-update`
+- `server-log` socket broadcasts are not yet restricted to the owner room
+
+Until they are guarded, do not expose the server to networks you do not trust (see [REMOTE-ACCESS.md](REMOTE-ACCESS.md)). `server/index.js` also still defaults `CONTENT_DIR` to a path outside `data/`; point it at a directory under `data/` explicitly if you use it.
+
 ## File Permissions
 
 Critical files use restrictive permissions:
 
 ```
 data/.secret-key          0600 (owner read/write only)
+data/.owner-key           0600 (owner read/write only)
 data/models/id_ed25519    0600 (owner read/write only)
 ```
 

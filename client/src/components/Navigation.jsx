@@ -25,6 +25,7 @@ import {
   Terminal,
   Check,
   Wallet,
+  Clapperboard,
 } from 'lucide-react';
 import * as LucideIcons from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -189,11 +190,26 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
     const sectionMap = {};
 
     plugins.forEach(plugin => {
-      // Read nav config from nested navConfig object or fallback to defaults
+      // Loaded plugins expose nav config as flat fields; navConfig is the legacy shape
       const navConfig = plugin.navConfig || {};
-      const navSection = navConfig.navSection;
-      const navTitle = navConfig.navTitle || plugin.name?.replace('void-plugin-', '') || 'Plugin';
-      const navIcon = navConfig.navIcon || 'box';
+      const navSection = plugin.navSection !== undefined ? plugin.navSection : navConfig.navSection;
+      const navTitle =
+        plugin.navTitle || navConfig.navTitle || plugin.name?.replace('void-plugin-', '') || 'Plugin';
+      const navIcon = plugin.navIcon || navConfig.navIcon || 'box';
+
+      // Plugins with nav items get their own section with one child per item
+      if (Array.isArray(plugin.navItems) && plugin.navItems.length > 0) {
+        contentItems.push({
+          title: navTitle,
+          icon: getIcon(navIcon),
+          children: plugin.navItems.map(item => ({
+            title: item.title,
+            path: plugin.mountPath + (item.path || ''),
+            icon: getIcon(item.icon),
+          })),
+        });
+        return;
+      }
 
       const navItem = {
         title: navTitle,
@@ -286,6 +302,13 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
       title: 'IPFS',
       icon: HardDrive,
       path: '/ipfs',
+      single: true,
+    });
+
+    contentItems.push({
+      title: 'Walkthroughs',
+      icon: Clapperboard,
+      path: '/walkthroughs',
       single: true,
     });
 

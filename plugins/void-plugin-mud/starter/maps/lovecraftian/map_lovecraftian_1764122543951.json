@@ -1,0 +1,1258 @@
+{
+  "id": "map_lovecraftian_1764122543951",
+  "name": "Eldritch Depths Medium 14A",
+  "theme": "lovecraftian",
+  "description": "",
+  "source": "starter",
+  "sourceGameId": null,
+  "seed": 1764122531132,
+  "tags": [],
+  "difficulty": {
+    "rating": 3,
+    "autoCalculated": false
+  },
+  "stats": {
+    "gridSize": 2400,
+    "areaCount": 14,
+    "encounterCount": 4,
+    "itemCount": 3,
+    "corridorCount": 13,
+    "darkAreaCount": 0,
+    "hazardCount": 0
+  },
+  "metadata": {
+    "theme": "lovecraftian",
+    "generatedAt": "2025-11-26T02:02:11.138Z",
+    "seed": 1764122531132,
+    "gridSize": 60,
+    "totalAreas": 14,
+    "startLocation": [
+      16,
+      3
+    ],
+    "startArea": "R1"
+  },
+  "notes": "",
+  "level": {
+    "version": 2,
+    "seed": 1764122531132,
+    "gridSize": {
+      "w": 60,
+      "h": 40
+    },
+    "floorCount": 1,
+    "areas": {
+      "R1": {
+        "id": "R1",
+        "rect": {
+          "x": 13,
+          "y": 0,
+          "w": 6,
+          "h": 6,
+          "floor": 0,
+          "type": "start",
+          "isBaseLayoutArea": true
+        },
+        "type": "start",
+        "doors": [
+          {
+            "x": 16,
+            "y": 6
+          }
+        ],
+        "floor": 0,
+        "metadata": {
+          "encounters": [],
+          "items": [],
+          "clues": [],
+          "features": {
+            "isDark": false,
+            "isBossArea": false,
+            "isTreasureArea": false
+          }
+        },
+        "location": "lovecraft_entry_threshold",
+        "locationName": "Threshold of Madness",
+        "name": "Threshold of Madness",
+        "description": "You have entered the dungeon. The way forward awaits."
+      },
+      "R2": {
+        "id": "R2",
+        "rect": {
+          "x": 13,
+          "y": 7,
+          "w": 6,
+          "h": 6,
+          "floor": 0,
+          "type": "normal",
+          "isBaseLayoutArea": true
+        },
+        "type": "normal",
+        "doors": [
+          {
+            "x": 19,
+            "y": 10
+          },
+          {
+            "x": 13,
+            "y": 10
+          },
+          {
+            "x": 16,
+            "y": 13
+          },
+          {
+            "x": 16,
+            "y": 7
+          }
+        ],
+        "floor": 0,
+        "metadata": {
+          "encounters": [
+            {
+              "id": "mad_cultist",
+              "defeated": false
+            }
+          ],
+          "items": [],
+          "clues": [
+            {
+              "id": "ritual_circle",
+              "name": "Chalk Circle",
+              "description": "A chalk circle inscribed with non-Euclidean symbols covers the floor.",
+              "triggerPhrases": [
+                "examine chalk circle",
+                "inspect chalk circle",
+                "look at chalk circle",
+                "examine stain",
+                "inspect marks"
+              ],
+              "revealed": false
+            }
+          ],
+          "features": {
+            "isDark": false,
+            "isBossArea": false,
+            "isTreasureArea": false
+          }
+        },
+        "location": "ossuary_depths",
+        "locationName": "Ossuary Depths",
+        "name": "Ossuary Depths",
+        "description": "A standard chamber. Danger may lurk around every corner."
+      },
+      "R3": {
+        "id": "R3",
+        "rect": {
+          "x": 23,
+          "y": 7,
+          "w": 6,
+          "h": 6,
+          "floor": 0,
+          "type": "normal",
+          "isBaseLayoutArea": true
+        },
+        "type": "normal",
+        "doors": [
+          {
+            "x": 23,
+            "y": 10
+          },
+          {
+            "x": 26,
+            "y": 13
+          }
+        ],
+        "floor": 0,
+        "metadata": {
+          "encounters": [],
+          "items": [],
+          "clues": [
+            {
+              "id": "ritual_circle",
+              "name": "Chalk Circle",
+              "description": "A chalk circle inscribed with non-Euclidean symbols covers the floor.",
+              "triggerPhrases": [
+                "examine chalk circle",
+                "inspect chalk circle",
+                "look at chalk circle",
+                "examine stain",
+                "inspect marks"
+              ],
+              "revealed": false
+            }
+          ],
+          "features": {
+            "isDark": false,
+            "isBossArea": false,
+            "isTreasureArea": false
+          }
+        },
+        "location": "lovecraft_ossuary_depths",
+        "locationName": "Ossuary of the Drowned",
+        "name": "Ossuary of the Drowned",
+        "description": "A standard chamber. Danger may lurk around every corner."
+      },
+      "R6": {
+        "id": "R6",
+        "rect": {
+          "x": 23,
+          "y": 15,
+          "w": 6,
+          "h": 6,
+          "floor": 0,
+          "type": "normal",
+          "isBaseLayoutArea": true
+        },
+        "type": "normal",
+        "doors": [
+          {
+            "x": 26,
+            "y": 15
+          },
+          {
+            "x": 23,
+            "y": 18.1875
+          }
+        ],
+        "floor": 0,
+        "metadata": {
+          "encounters": [],
+          "items": [],
+          "clues": [],
+          "features": {
+            "isDark": false,
+            "isBossArea": false,
+            "isTreasureArea": false
+          }
+        },
+        "location": "gibbous_chamber",
+        "locationName": "Gibbous Chamber",
+        "name": "Gibbous Chamber",
+        "description": "A standard chamber. Danger may lurk around every corner."
+      },
+      "R5": {
+        "id": "R5",
+        "rect": {
+          "x": 12,
+          "y": 15,
+          "w": 8,
+          "h": 8,
+          "floor": 0,
+          "type": "normal",
+          "isBaseLayoutArea": true
+        },
+        "type": "normal",
+        "doors": [
+          {
+            "x": 16,
+            "y": 15
+          }
+        ],
+        "floor": 0,
+        "metadata": {
+          "encounters": [],
+          "items": [
+            {
+              "id": "health_potion",
+              "taken": false
+            }
+          ],
+          "clues": [],
+          "features": {
+            "isDark": false,
+            "isBossArea": false,
+            "isTreasureArea": false
+          }
+        },
+        "location": "storage_room",
+        "locationName": "Dark Storage Room",
+        "name": "Dark Storage Room",
+        "description": "Absolute darkness. The power has failed here. You fumble blindly, unable to see your own hands."
+      },
+      "R4": {
+        "id": "R4",
+        "rect": {
+          "x": 3,
+          "y": 7,
+          "w": 6,
+          "h": 6,
+          "floor": 0,
+          "type": "normal",
+          "isBaseLayoutArea": true
+        },
+        "type": "normal",
+        "doors": [
+          {
+            "x": 9,
+            "y": 10
+          },
+          {
+            "x": 6,
+            "y": 13
+          }
+        ],
+        "floor": 0,
+        "metadata": {
+          "encounters": [
+            {
+              "id": "shadow_lurker",
+              "defeated": false
+            }
+          ],
+          "items": [],
+          "clues": [],
+          "features": {
+            "isDark": false,
+            "isBossArea": false,
+            "isTreasureArea": false
+          }
+        },
+        "location": "batrachian_pool",
+        "locationName": "Batrachian Pool",
+        "name": "Batrachian Pool",
+        "description": "A standard chamber. Danger may lurk around every corner."
+      },
+      "R8": {
+        "id": "R8",
+        "rect": {
+          "x": 21,
+          "y": 28,
+          "w": 12,
+          "h": 12,
+          "floor": -1,
+          "type": "boss",
+          "isBaseLayoutArea": true
+        },
+        "type": "boss",
+        "doors": [
+          {
+            "x": 27,
+            "y": 28
+          },
+          {
+            "x": 33,
+            "y": 34.1875
+          }
+        ],
+        "floor": -1,
+        "metadata": {
+          "encounters": [
+            {
+              "id": "star_spawn",
+              "defeated": false
+            }
+          ],
+          "items": [],
+          "clues": [],
+          "features": {
+            "isDark": false,
+            "isBossArea": true,
+            "isTreasureArea": false
+          }
+        },
+        "location": "lovecraft_stellar_nexus",
+        "locationName": "Stellar Convergence Chamber",
+        "name": "Stellar Convergence Chamber",
+        "description": "A powerful presence emanates from this chamber. The final challenge awaits."
+      },
+      "R10": {
+        "id": "R10",
+        "rect": {
+          "x": 24,
+          "y": 20,
+          "w": 6,
+          "h": 6,
+          "floor": -1,
+          "type": "treasure",
+          "isBaseLayoutArea": true
+        },
+        "type": "treasure",
+        "doors": [
+          {
+            "x": 27,
+            "y": 26
+          },
+          {
+            "x": 27,
+            "y": 20
+          }
+        ],
+        "floor": -1,
+        "metadata": {
+          "encounters": [],
+          "items": [],
+          "clues": [],
+          "features": {
+            "isDark": false,
+            "isBossArea": false,
+            "isTreasureArea": true
+          }
+        },
+        "location": "lovecraft_vault_primordial",
+        "locationName": "Vault of Antediluvian Treasures",
+        "name": "Vault of Antediluvian Treasures",
+        "description": "The grand foyer stretches before you, its vaulted ceiling disappearing into unnatural darkness. Tattered velvet drapes frame tall windows that look out onto impossible geometries. A chandelier hangs precariously overhead, its crystals tinkling with no wind to disturb them. The air tastes of mildew and ancient secrets."
+      },
+      "R13": {
+        "id": "R13",
+        "rect": {
+          "x": 24,
+          "y": 12,
+          "w": 6,
+          "h": 6,
+          "floor": -1,
+          "type": "exit",
+          "isBaseLayoutArea": true
+        },
+        "type": "exit",
+        "doors": [
+          {
+            "x": 27,
+            "y": 18
+          }
+        ],
+        "floor": -1,
+        "metadata": {
+          "encounters": [],
+          "items": [],
+          "clues": [],
+          "features": {
+            "isDark": false,
+            "isBossArea": false,
+            "isTreasureArea": false
+          }
+        },
+        "location": "lovecraft_exit_sanctuary",
+        "locationName": "Forgotten Sanctuary",
+        "name": "Forgotten Sanctuary",
+        "description": "A standard chamber. Danger may lurk around every corner."
+      },
+      "R11": {
+        "id": "R11",
+        "rect": {
+          "x": 34,
+          "y": 10,
+          "w": 6,
+          "h": 6,
+          "floor": 1,
+          "type": "normal",
+          "isBaseLayoutArea": true
+        },
+        "type": "normal",
+        "doors": [
+          {
+            "x": 37,
+            "y": 16
+          }
+        ],
+        "floor": 1,
+        "metadata": {
+          "encounters": [],
+          "items": [],
+          "clues": [],
+          "features": {
+            "isDark": false,
+            "isBossArea": false,
+            "isTreasureArea": false
+          }
+        },
+        "location": "miasmic_passage",
+        "locationName": "Miasmic Passage",
+        "name": "Miasmic Passage",
+        "description": "A standard chamber. Danger may lurk around every corner."
+      },
+      "R9": {
+        "id": "R9",
+        "rect": {
+          "x": 34,
+          "y": 18,
+          "w": 6,
+          "h": 6,
+          "floor": 1,
+          "type": "normal",
+          "isBaseLayoutArea": true
+        },
+        "type": "normal",
+        "doors": [
+          {
+            "x": 37,
+            "y": 18
+          },
+          {
+            "x": 37,
+            "y": 24
+          },
+          {
+            "x": 34,
+            "y": 21
+          }
+        ],
+        "floor": 1,
+        "metadata": {
+          "encounters": [
+            {
+              "id": "shadow_lurker",
+              "defeated": false
+            }
+          ],
+          "items": [],
+          "clues": [],
+          "features": {
+            "isDark": false,
+            "isBossArea": false,
+            "isTreasureArea": false
+          }
+        },
+        "location": "dark_corridor",
+        "locationName": "Dark Corridor",
+        "name": "Dark Corridor",
+        "description": "An expansive entrance chamber where elegance has given way to eldritch corruption. Baroque furniture sits beneath layers of dust and something that might be fungal growth. The wallpaper depicts pastoral scenes, but the figures in them seem wrong—too many limbs, faces turned at impossible angles. Your footsteps echo longer than they should."
+      },
+      "R12": {
+        "id": "R12",
+        "rect": {
+          "x": 34,
+          "y": 26,
+          "w": 6,
+          "h": 6,
+          "floor": 1,
+          "type": "normal",
+          "isBaseLayoutArea": true
+        },
+        "type": "normal",
+        "doors": [
+          {
+            "x": 37,
+            "y": 26
+          },
+          {
+            "x": 37,
+            "y": 32
+          }
+        ],
+        "floor": 1,
+        "metadata": {
+          "encounters": [],
+          "items": [
+            {
+              "id": "compass",
+              "taken": false
+            }
+          ],
+          "clues": [],
+          "features": {
+            "isDark": false,
+            "isBossArea": false,
+            "isTreasureArea": false
+          }
+        },
+        "location": "metamorphic_alcove",
+        "locationName": "Metamorphic Alcove",
+        "name": "Metamorphic Alcove",
+        "description": "A standard chamber. Danger may lurk around every corner."
+      },
+      "R14": {
+        "id": "R14",
+        "rect": {
+          "x": 34,
+          "y": 34,
+          "w": 6,
+          "h": 6,
+          "floor": 1,
+          "type": "treasure",
+          "isBaseLayoutArea": true
+        },
+        "type": "treasure",
+        "doors": [
+          {
+            "x": 37,
+            "y": 34
+          }
+        ],
+        "floor": 1,
+        "metadata": {
+          "encounters": [],
+          "items": [],
+          "clues": [],
+          "features": {
+            "isDark": false,
+            "isBossArea": false,
+            "isTreasureArea": true
+          }
+        },
+        "location": "lovecraft_library_forbidden",
+        "locationName": "Forbidden Library",
+        "name": "Forbidden Library",
+        "description": "Something valuable glints in the shadows. Fortune favors the bold."
+      },
+      "R7": {
+        "id": "R7",
+        "rect": {
+          "x": 3,
+          "y": 16,
+          "w": 6,
+          "h": 6,
+          "floor": 0,
+          "type": "normal",
+          "isBaseLayoutArea": true
+        },
+        "type": "normal",
+        "doors": [
+          {
+            "x": 6,
+            "y": 16
+          },
+          {
+            "x": 9,
+            "y": 19
+          }
+        ],
+        "floor": 0,
+        "metadata": {
+          "encounters": [],
+          "items": [
+            {
+              "id": "rope",
+              "taken": false
+            }
+          ],
+          "clues": [
+            {
+              "id": "eldritch_carving",
+              "name": "Wall Carving",
+              "description": "Intricate carvings cover the stone wall, depicting scenes that hurt to perceive.",
+              "triggerPhrases": [
+                "examine wall carving",
+                "inspect wall carving",
+                "look at wall carving",
+                "examine stain",
+                "inspect marks"
+              ],
+              "revealed": false
+            }
+          ],
+          "features": {
+            "isDark": false,
+            "isBossArea": false,
+            "isTreasureArea": false
+          }
+        },
+        "location": "lovecraft_ossuary",
+        "locationName": "Ossuary",
+        "name": "Ossuary",
+        "description": "A standard chamber. Danger may lurk around every corner."
+      }
+    },
+    "corridors": {
+      "C2": {
+        "id": "C2",
+        "from": "R2",
+        "to": "R3",
+        "points": [
+          [
+            19,
+            10
+          ],
+          [
+            23,
+            10
+          ]
+        ],
+        "connectionType": "horizontal",
+        "fromArea": "R2",
+        "toArea": "R3",
+        "path": [
+          {
+            "x": 19,
+            "y": 10
+          },
+          {
+            "x": 23,
+            "y": 10
+          }
+        ],
+        "isSecret": false
+      },
+      "C3": {
+        "id": "C3",
+        "from": "R2",
+        "to": "R6",
+        "points": [
+          [
+            13,
+            10
+          ],
+          [
+            9,
+            10
+          ]
+        ],
+        "connectionType": "horizontal",
+        "fromArea": "R2",
+        "toArea": "R4",
+        "path": [
+          {
+            "x": 13,
+            "y": 10
+          },
+          {
+            "x": 9,
+            "y": 10
+          }
+        ],
+        "isSecret": false
+      },
+      "C4": {
+        "id": "C4",
+        "from": "R2",
+        "to": "R5",
+        "points": [
+          [
+            16,
+            13
+          ],
+          [
+            16,
+            15
+          ]
+        ],
+        "connectionType": "horizontal",
+        "fromArea": "R2",
+        "toArea": "R5",
+        "path": [
+          {
+            "x": 16,
+            "y": 13
+          },
+          {
+            "x": 16,
+            "y": 15
+          }
+        ],
+        "isSecret": false
+      },
+      "C5": {
+        "id": "C5",
+        "from": "R3",
+        "to": "R4",
+        "points": [
+          [
+            26,
+            13
+          ],
+          [
+            26,
+            15
+          ]
+        ],
+        "connectionType": "horizontal",
+        "fromArea": "R3",
+        "toArea": "R6",
+        "path": [
+          {
+            "x": 26,
+            "y": 13
+          },
+          {
+            "x": 26,
+            "y": 15
+          }
+        ],
+        "isSecret": false
+      },
+      "C7": {
+        "id": "C7",
+        "from": "R7",
+        "to": "R8",
+        "points": [
+          [
+            27,
+            28
+          ],
+          [
+            27,
+            26
+          ]
+        ],
+        "connectionType": "horizontal",
+        "fromArea": "R8",
+        "toArea": "R10",
+        "path": [
+          {
+            "x": 27,
+            "y": 28
+          },
+          {
+            "x": 27,
+            "y": 26
+          }
+        ],
+        "isSecret": false
+      },
+      "C8": {
+        "id": "C8",
+        "from": "R8",
+        "to": "R9",
+        "points": [
+          [
+            27,
+            20
+          ],
+          [
+            27,
+            18
+          ]
+        ],
+        "connectionType": "horizontal",
+        "fromArea": "R10",
+        "toArea": "R13",
+        "path": [
+          {
+            "x": 27,
+            "y": 20
+          },
+          {
+            "x": 27,
+            "y": 18
+          }
+        ],
+        "isSecret": false
+      },
+      "C9": {
+        "id": "C9",
+        "from": "R6",
+        "to": "R14",
+        "points": [
+          [
+            6,
+            13
+          ],
+          [
+            6,
+            16
+          ]
+        ],
+        "connectionType": "horizontal",
+        "fromArea": "R4",
+        "toArea": "R7",
+        "path": [
+          {
+            "x": 6,
+            "y": 13
+          },
+          {
+            "x": 6,
+            "y": 16
+          }
+        ],
+        "isSecret": false
+      },
+      "C10": {
+        "id": "C10",
+        "from": "R10",
+        "to": "R11",
+        "points": [
+          [
+            37,
+            16
+          ],
+          [
+            37,
+            18
+          ]
+        ],
+        "connectionType": "horizontal",
+        "fromArea": "R11",
+        "toArea": "R9",
+        "path": [
+          {
+            "x": 37,
+            "y": 16
+          },
+          {
+            "x": 37,
+            "y": 18
+          }
+        ],
+        "isSecret": false
+      },
+      "C11": {
+        "id": "C11",
+        "from": "R1",
+        "to": "R2",
+        "points": [
+          [
+            16,
+            6
+          ],
+          [
+            16,
+            7
+          ]
+        ],
+        "connectionType": "horizontal",
+        "fromArea": "R1",
+        "toArea": "R2",
+        "path": [
+          {
+            "x": 16,
+            "y": 6
+          },
+          {
+            "x": 16,
+            "y": 7
+          }
+        ],
+        "isSecret": false
+      },
+      "C12": {
+        "id": "C12",
+        "from": "R11",
+        "to": "R12",
+        "points": [
+          [
+            37,
+            24
+          ],
+          [
+            37,
+            26
+          ]
+        ],
+        "connectionType": "horizontal",
+        "fromArea": "R9",
+        "toArea": "R12",
+        "path": [
+          {
+            "x": 37,
+            "y": 24
+          },
+          {
+            "x": 37,
+            "y": 26
+          }
+        ],
+        "isSecret": false
+      },
+      "C14": {
+        "id": "C14",
+        "from": "R14",
+        "to": "R11",
+        "points": [
+          [
+            9,
+            19
+          ],
+          [
+            21.5,
+            19
+          ],
+          [
+            21.5,
+            21
+          ],
+          [
+            34,
+            21
+          ]
+        ],
+        "connectionType": "stairs-up",
+        "fromArea": "R7",
+        "toArea": "R9",
+        "path": [
+          {
+            "x": 9,
+            "y": 19
+          },
+          {
+            "x": 21.5,
+            "y": 19
+          },
+          {
+            "x": 21.5,
+            "y": 21
+          },
+          {
+            "x": 34,
+            "y": 21
+          }
+        ],
+        "isSecret": false
+      },
+      "C15": {
+        "id": "C15",
+        "from": "R12",
+        "to": "R13",
+        "points": [
+          [
+            37,
+            32
+          ],
+          [
+            37,
+            34
+          ]
+        ],
+        "connectionType": "secret",
+        "fromArea": "R12",
+        "toArea": "R14",
+        "path": [
+          {
+            "x": 37,
+            "y": 32
+          },
+          {
+            "x": 37,
+            "y": 34
+          }
+        ],
+        "isSecret": true
+      },
+      "C16": {
+        "id": "C16",
+        "from": "R4",
+        "to": "R7",
+        "points": [
+          [
+            23,
+            18.1875
+          ],
+          [
+            23,
+            26.1875
+          ],
+          [
+            33,
+            26.1875
+          ],
+          [
+            33,
+            34.1875
+          ]
+        ],
+        "connectionType": "stairs-down",
+        "fromArea": "R6",
+        "toArea": "R8",
+        "path": [
+          {
+            "x": 23,
+            "y": 18.1875
+          },
+          {
+            "x": 23,
+            "y": 26.1875
+          },
+          {
+            "x": 33,
+            "y": 26.1875
+          },
+          {
+            "x": 33,
+            "y": 34.1875
+          }
+        ],
+        "isSecret": false
+      }
+    },
+    "graph": {
+      "edges": [
+        {
+          "from": "R2",
+          "to": "R3",
+          "forced": true
+        },
+        {
+          "from": "R2",
+          "to": "R4",
+          "forced": true
+        },
+        {
+          "from": "R2",
+          "to": "R5",
+          "forced": true
+        },
+        {
+          "from": "R3",
+          "to": "R6",
+          "forced": true
+        },
+        {
+          "from": "R8",
+          "to": "R10",
+          "forced": true
+        },
+        {
+          "from": "R10",
+          "to": "R13",
+          "forced": true
+        },
+        {
+          "from": "R4",
+          "to": "R7",
+          "forced": true
+        },
+        {
+          "from": "R11",
+          "to": "R9",
+          "forced": true
+        },
+        {
+          "from": "R1",
+          "to": "R2",
+          "forced": true
+        },
+        {
+          "from": "R9",
+          "to": "R12",
+          "forced": true
+        },
+        {
+          "from": "R7",
+          "to": "R9",
+          "forced": true
+        },
+        {
+          "from": "R12",
+          "to": "R14",
+          "forced": true
+        },
+        {
+          "from": "R6",
+          "to": "R8",
+          "forced": true
+        }
+      ],
+      "nodes": [
+        {
+          "id": "R1"
+        },
+        {
+          "id": "R2"
+        },
+        {
+          "id": "R3"
+        },
+        {
+          "id": "R6"
+        },
+        {
+          "id": "R5"
+        },
+        {
+          "id": "R4"
+        },
+        {
+          "id": "R8"
+        },
+        {
+          "id": "R10"
+        },
+        {
+          "id": "R13"
+        },
+        {
+          "id": "R11"
+        },
+        {
+          "id": "R9"
+        },
+        {
+          "id": "R12"
+        },
+        {
+          "id": "R14"
+        },
+        {
+          "id": "R7"
+        }
+      ],
+      "vertices": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7",
+        "R8",
+        "R9",
+        "R10",
+        "R11",
+        "R12",
+        "R13",
+        "R14"
+      ]
+    },
+    "metrics": {
+      "areaCount": 14,
+      "corridorCount": 13,
+      "secrets": 0,
+      "loops": 0,
+      "deadEnds": 5
+    },
+    "navigation": {
+      "R1": {
+        "south": "R2"
+      },
+      "R2": {
+        "east": "R3",
+        "west": "R4",
+        "south": "R5",
+        "north": "R1"
+      },
+      "R3": {
+        "west": "R2",
+        "south": "R6"
+      },
+      "R6": {
+        "north": "R3",
+        "west": "R8"
+      },
+      "R5": {
+        "north": "R2"
+      },
+      "R4": {
+        "east": "R2",
+        "south": "R7"
+      },
+      "R8": {
+        "north": "R10",
+        "east": "R6"
+      },
+      "R10": {
+        "south": "R8",
+        "north": "R13"
+      },
+      "R13": {
+        "south": "R10"
+      },
+      "R11": {
+        "south": "R9"
+      },
+      "R9": {
+        "north": "R11",
+        "south": "R12",
+        "west": "R7"
+      },
+      "R12": {
+        "north": "R9",
+        "secret": [
+          "R14"
+        ]
+      },
+      "R14": {
+        "secret": [
+          "R12"
+        ]
+      },
+      "R7": {
+        "north": "R4",
+        "east": "R9"
+      }
+    }
+  },
+  "createdAt": "2025-11-26T02:02:23.960Z",
+  "timesUsed": 0,
+  "averageRating": null
+}

@@ -1,0 +1,9 @@
+{
+  "name": "void-plugin-mud",
+  "version": "0.1.0",
+  "description": "MUD game-master plugin for void-server",
+  "main": "server/index.js",
+  "private": true,
+  "keywords": ["void-plugin", "mud", "game"],
+  "license": "ISC"
+}

@@ -1,0 +1,74 @@
+/* Lovecraftian Theme - Eldritch horror color palette */
+
+/* ==========================================================================
+   Lovecraftian Theme Colors
+   Dark cosmic horror with deep purples, sickly greens, and eldritch accents
+   ========================================================================== */
+:root {
+  --mud-bg: #0d0a14;               /* Deep void black with purple tinge */
+  --mud-text: #c4b8d4;             /* Pale lavender text */
+  --mud-primary: #7b5ea7;          /* Eldritch purple - narration, item names */
+  --mud-success: #4a7c59;          /* Sickly green - character sheet, HP, XP */
+  --mud-warning: #8b7355;          /* Aged parchment - dice rolls */
+  --mud-secondary: #9b4d96;        /* Deep magenta - map */
+  --mud-accent: #5c8a8a;           /* Murky teal - actions, items gained */
+  --mud-danger: #8b3a3a;           /* Dark crimson - encounters, enemy names */
+
+  /* Derived colors with alpha */
+  --mud-primary-bg: rgba(123, 94, 167, 0.08);
+  --mud-success-bg: rgba(74, 124, 89, 0.08);
+  --mud-warning-bg: rgba(139, 115, 85, 0.85);
+  --mud-accent-bg: rgba(92, 138, 138, 0.08);
+  --mud-danger-bg: rgba(139, 58, 58, 0.08);
+}
+
+/* ==========================================================================
+   Lovecraftian-Specific Overrides (using .template-lovecraftian scope)
+   ========================================================================== */
+
+/* These provide fallbacks when CSS variables aren't supported */
+.template-lovecraftian .glow-base {
+  color: #7b5ea7;
+}
+
+.template-lovecraftian .glow-accent {
+  color: #8b3a3a;
+}
+
+.template-lovecraftian .mud-narration {
+  border-color: #7b5ea7;
+  background: rgba(123, 94, 167, 0.08);
+}
+
+.template-lovecraftian .mud-character-sheet {
+  border-color: #4a7c59;
+  background: rgba(74, 124, 89, 0.08);
+}
+
+.template-lovecraftian .mud-dice-rolls {
+  border-color: #8b7355;
+  background: var(--mud-warning-bg);
+}
+
+.template-lovecraftian .mud-map-section {
+  border-color: #9b4d96;
+}
+
+.template-lovecraftian .mud-map-canvas {
+  border-color: #9b4d96;
+  color: #9b4d96;
+}
+
+.template-lovecraftian .mud-map-legend {
+  border-color: #9b4d96;
+}
+
+.template-lovecraftian .mud-actions {
+  border-color: #5c8a8a;
+  background: rgba(13, 10, 20, 0.85);
+}
+
+.template-lovecraftian .mud-hp-fill {
+  background: #4a7c59;
+  opacity: 0.8;
+}
