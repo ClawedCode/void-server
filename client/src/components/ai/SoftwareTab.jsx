@@ -1,0 +1,176 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { RefreshCw, Download, ArrowUpCircle, LogIn } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { getJson } from './api';
+import useSseAction from './useSseAction';
+import { Pill, StreamLog, UnavailableNotice } from './ui';
+import SigninTerminalModal from './SigninTerminalModal';
+
+const STATE_PILLS = {
+  current: ['success', 'Up to date'],
+  update: ['warning', 'Update available'],
+  missing: ['muted', 'Not installed'],
+  unsupported: ['muted', 'Not available here'],
+  unknown: ['muted', 'Installed'],
+};
+
+// One row owns its own SSE action so each package streams its own log.
+const SoftwareRow = ({ item, canSignIn, busyId, setBusyId, onChanged, onSignIn }) => {
+  const installSse = useSseAction(`/api/ai/software/${item.id}/install`);
+  const updateSse = useSseAction(`/api/ai/software/${item.id}/update`);
+  const [tone, label] = STATE_PILLS[item.state] || ['muted', item.state];
+  const locked = !!busyId;
+  const sse = updateSse.running || updateSse.lines.length ? updateSse : installSse;
+
+  const go = async (name, hook) => {
+    setBusyId(item.id);
+    const ok = await hook.run({});
+    setBusyId(null);
+    if (ok) toast.success(`${item.label}: ${name} done`);
+    else toast.error(`${item.label}: ${name} failed`);
+    onChanged();
+  };
+
+  return (
+    <li
+      data-testid={`software-row-${item.id}`}
+      className="card flex flex-wrap items-center gap-3"
+    >
+      <div className="min-w-0 flex-1">
+        <div className="font-medium text-[var(--color-text-primary)]">{item.label}</div>
+        <div className="text-xs text-[var(--color-text-secondary)]">
+          {item.installed ? `Installed ${item.version || '(version unknown)'}` : 'Not installed'}
+          {item.latest ? ` · latest ${item.latest}` : ''}
+          {item.installChannel ? ` · via ${item.installChannel}` : ''}
+          {item.note ? ` · ${item.note}` : ''}
+        </div>
+        {item.blockedReason && (
+          <div className="text-xs text-[var(--color-text-secondary)]">{item.blockedReason}</div>
+        )}
+      </div>
+      <Pill tone={tone} data-testid={`software-pill-${item.id}`}>
+        {label}
+      </Pill>
+      <div className="flex gap-2">
+        {!item.installed && item.installable && (
+          <button
+            onClick={() => go('install', installSse)}
+            disabled={locked}
+            data-testid={`software-install-${item.id}`}
+            className="btn btn-primary text-xs py-1 px-3 flex items-center gap-1"
+          >
+            {installSse.running ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+            Install
+          </button>
+        )}
+        {item.installed && item.updatable && item.state === 'update' && (
+          <button
+            onClick={() => go('update', updateSse)}
+            disabled={locked}
+            data-testid={`software-update-${item.id}`}
+            className="btn btn-primary text-xs py-1 px-3 flex items-center gap-1"
+          >
+            {updateSse.running ? (
+              <RefreshCw className="w-3 h-3 animate-spin" />
+            ) : (
+              <ArrowUpCircle className="w-3 h-3" />
+            )}
+            Update
+          </button>
+        )}
+        {item.installed && canSignIn && (
+          <button
+            onClick={() => onSignIn(item)}
+            disabled={locked}
+            data-testid={`software-signin-${item.id}`}
+            className="btn btn-secondary text-xs py-1 px-3 flex items-center gap-1"
+          >
+            <LogIn className="w-3 h-3" />
+            Sign in
+          </button>
+        )}
+      </div>
+      <div className="w-full">
+        <StreamLog
+          lines={sse.lines}
+          running={sse.running}
+          error={sse.error}
+          testId={`software-log-${item.id}`}
+        />
+      </div>
+    </li>
+  );
+};
+
+const SoftwareTab = () => {
+  const [data, setData] = useState(null);
+  const [signable, setSignable] = useState([]);
+  const [busyId, setBusyId] = useState(null);
+  const [terminal, setTerminal] = useState(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const refresh = useCallback(async () => {
+    const [sw, cat] = await Promise.all([getJson('/api/ai/software'), getJson('/api/ai/catalog')]);
+    if (!mountedRef.current) return;
+    setSignable((cat.packages || []).filter(p => p.signIn).map(p => p.id));
+    setData(sw);
+  }, []);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  if (!data) {
+    return (
+      <div className="flex items-center gap-2 text-[var(--color-text-secondary)]">
+        <RefreshCw className="w-4 h-4 animate-spin" />
+        Loading software...
+      </div>
+    );
+  }
+  if (data.available === false) return <UnavailableNotice reason={data.reason} />;
+  if (!data.software) {
+    return (
+      <div className="card text-sm text-[var(--color-error)]">
+        Could not load software. Check that void-server is running, then reload.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4" data-testid="ai-software">
+      <p className="text-sm text-[var(--color-text-secondary)]">
+        The command-line tools that presets can drive. Installs and updates run only when you click.
+      </p>
+      <ul className="space-y-2">
+        {data.software.map(item => (
+          <SoftwareRow
+            key={item.id}
+            item={item}
+            canSignIn={signable.includes(item.id)}
+            busyId={busyId}
+            setBusyId={setBusyId}
+            onChanged={refresh}
+            onSignIn={setTerminal}
+          />
+        ))}
+      </ul>
+      {terminal && (
+        <SigninTerminalModal
+          packageId={terminal.id}
+          label={terminal.label}
+          onClose={() => setTerminal(null)}
+        />
+      )}
+    </div>
+  );
+};
+
+export default SoftwareTab;

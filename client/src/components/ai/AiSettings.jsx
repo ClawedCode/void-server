@@ -2,6 +2,9 @@ import React from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Wand2, Layers, Server, Package } from 'lucide-react';
 import SetupTab from './SetupTab';
+import PresetsTab from './PresetsTab';
+import RuntimesTab from './RuntimesTab';
+import SoftwareTab from './SoftwareTab';
 
 const AI_VIEWS = [
   { id: 'setup', label: 'Setup', icon: Wand2 },
@@ -9,15 +12,6 @@ const AI_VIEWS = [
   { id: 'runtimes', label: 'Runtimes', icon: Server },
   { id: 'software', label: 'Software', icon: Package },
 ];
-
-const Placeholder = ({ label }) => (
-  <div
-    className="card text-sm text-[var(--color-text-secondary)]"
-    data-testid={`ai-placeholder-${label.toLowerCase()}`}
-  >
-    {label}: This view arrives in the next update.
-  </div>
-);
 
 const AiSettings = () => {
   const [params, setParams] = useSearchParams();
@@ -49,9 +43,9 @@ const AiSettings = () => {
       </div>
 
       {view === 'setup' && <SetupTab onNavigate={setView} />}
-      {view === 'presets' && <Placeholder label="Presets" />}
-      {view === 'runtimes' && <Placeholder label="Runtimes" />}
-      {view === 'software' && <Placeholder label="Software" />}
+      {view === 'presets' && <PresetsTab />}
+      {view === 'runtimes' && <RuntimesTab />}
+      {view === 'software' && <SoftwareTab />}
     </div>
   );
 };

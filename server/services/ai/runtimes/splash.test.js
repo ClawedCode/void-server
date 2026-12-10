@@ -184,6 +184,8 @@ test('splashStatus: not-installed, then stopped, never exposes absolute paths', 
   let status = await splash.splashStatus();
   assert.equal(status.state, 'not-installed');
   assert.equal(status.installedVersion, null);
+  assert.deepEqual(status.contextWindows, splash.SPLASH_CONTEXT_WINDOWS);
+  assert.deepEqual(status.models.map((m) => m.id), Object.keys(splash.SPLASH_MODELS));
   installedFixture();
   status = await splash.splashStatus();
   assert.equal(status.state, 'stopped');

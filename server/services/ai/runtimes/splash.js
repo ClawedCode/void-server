@@ -257,6 +257,7 @@ async function splashStatus() {
     servedModel: g.probe.servedModel || null,
     contextWindow: g.probe.contextWindow || null,
     recommendedContext: recommendedSplashContext(caps.totalMemoryGb),
+    contextWindows: SPLASH_CONTEXT_WINDOWS,
     models: Object.entries(SPLASH_MODELS).map(([id, m]) => ({ id, label: m.label, license: m.license, downloadBytes: m.downloadBytes })),
     settings: g.settings,
   };
