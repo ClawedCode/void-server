@@ -68,3 +68,5 @@ tests/e2e/reports/*.json
 tests/e2e/dist/
 coverage/
 test-data/
+
+tests/e2e/.state/

@@ -10,49 +10,67 @@ const memoryQueryService = require('./memory-query-service');
 const memoryExtractor = require('./memory-extractor');
 const { getNeo4jService } = require('./neo4j-service');
 
+const { harnessById } = require('./ai/harnesses');
+const { backendById } = require('./ai/backends');
+const { SIGN_IN_PATTERN } = require('./ai/readiness');
+
+const notReady = (presetId, reason, fix) => ({
+  error: { code: 'PRESET_NOT_READY', presetId, reason, fix }
+});
+
 /**
- * Resolve which provider to use based on priority:
+ * Resolve which provider to use. Never falls back to another preset:
  * 1. options.providerOverride (caller override)
- * 2. template.provider (per-template config)
- * 3. global active provider
+ * 2. template.provider.preset (per-template pin)
+ * 3. the chat assignment
+ * A chosen preset that isn't ready is an error.
  */
-function resolveProvider(template, options = {}) {
-  // Priority 1: Caller override
-  if (options.providerOverride) {
-    const provider = aiProvider.getProvider(options.providerOverride);
-    if (provider) {
-      return {
-        provider,
-        key: options.providerOverride,
-        source: 'override'
-      };
-    }
-    console.log(`⚠️ Provider override "${options.providerOverride}" not available, falling back`);
+async function resolveProvider(template, options = {}) {
+  let presetId = null;
+  let source = null;
+  let modelType;
+
+  // A saved chat can hold an override from an older version (or a deleted preset): ignore it, use the assignment.
+  let override = options.providerOverride;
+  if (override && !aiProvider.getPreset(override)) {
+    console.log(`⚠️ Ignoring unknown provider override "${String(override).slice(0, 60)}"; using the chat assignment`);
+    override = null;
   }
 
-  // Priority 2: Template-configured provider
-  if (template?.provider?.key) {
-    const provider = aiProvider.getProvider(template.provider.key);
-    if (provider) {
+  if (override) {
+    presetId = override;
+    source = 'override';
+  } else if (template?.provider?.preset) {
+    presetId = template.provider.preset;
+    source = 'template';
+    modelType = template.provider.modelType;
+  } else {
+    const assignment = aiProvider.getAssignment('chat');
+    if (!assignment?.preset) {
       return {
-        provider,
-        key: template.provider.key,
-        modelType: template.provider.modelType,
-        source: 'template'
+        error: {
+          code: 'NO_PRESET_ASSIGNED',
+          reason: 'No AI preset is assigned to chat. Choose one in Settings.',
+          fix: { kind: 'openSettings' }
+        }
       };
     }
-    console.log(`⚠️ Template provider "${template.provider.key}" not available, falling back`);
+    presetId = assignment.preset;
+    source = 'assigned';
+    modelType = assignment.tier;
   }
 
-  // Priority 3: Global active provider
-  const activeConfig = aiProvider.getActiveProvider();
-  const provider = aiProvider.getProvider(activeConfig.key);
+  const readiness = await aiProvider.getReadiness(presetId);
+  if (!readiness.ready) {
+    return notReady(presetId, readiness.reason, readiness.fix);
+  }
 
-  return {
-    provider,
-    key: activeConfig.key,
-    source: 'active'
-  };
+  const provider = aiProvider.getProvider(presetId);
+  if (!provider) {
+    return notReady(presetId, `Preset "${presetId}" is not available`, { kind: 'openSettings' });
+  }
+
+  return { provider, key: presetId, modelType, source };
 }
 
 /**
@@ -68,14 +86,14 @@ async function executePrompt(templateId, variableValues = {}, options = {}) {
   const { prompt, template } = buildResult;
 
   // Resolve provider
-  const { provider, key, modelType, source } = resolveProvider(template, options);
-
-  if (!provider) {
-    return {
-      success: false,
-      error: 'No provider available'
-    };
+  // options.resolved is internal-only (set by executeChat); it must never come from a request body.
+  const resolved = options.resolved || await resolveProvider(template, options);
+  if (resolved.error) {
+    const { code, reason, fix, presetId } = resolved.error;
+    console.log(`⚠️ Prompt not executed (${code}): ${reason}`);
+    return { success: false, code, error: reason, fix, presetId };
   }
+  const { provider, key, modelType, source } = resolved;
 
   // Merge settings from template with options
   const settings = {
@@ -102,6 +120,21 @@ async function executePrompt(templateId, variableValues = {}, options = {}) {
 
   if (!result.success) {
     console.log(`❌ Prompt execution failed: ${result.error}`);
+    const preset = aiProvider.getPreset(key);
+    if (SIGN_IN_PATTERN.test(result.error || '')) {
+      // Only a subscription CLI can be fixed by signing in; an API-key backend needs its key checked in Settings.
+      const harness = harnessById(preset?.harness);
+      const subscription = backendById(preset?.backend)?.family === 'subscription' && harness?.packageId;
+      return {
+        success: false,
+        code: 'PRESET_NOT_READY',
+        error: subscription ? result.error : `Check the API key (${result.error})`,
+        fix: subscription ? { kind: 'signIn', package: harness.packageId } : { kind: 'openSettings' },
+        presetId: key,
+        provider: key,
+        duration
+      };
+    }
     return {
       success: false,
       error: result.error,
@@ -199,7 +232,8 @@ async function executeChat(chatId, userMessage, options = {}) {
   }
 
   // Resolve provider for logging
-  const { key: resolvedProviderKey } = resolveProvider(template, { providerOverride });
+  const resolvedForLog = await resolveProvider(template, { providerOverride });
+  const resolvedProviderKey = resolvedForLog.key || resolvedForLog.error?.presetId || null;
 
   // Log turn request
   chatService.logTurnRequest(chatId, turnNumber, {
@@ -217,7 +251,8 @@ async function executeChat(chatId, userMessage, options = {}) {
   // Execute the prompt
   const result = await executePrompt(chat.templateId, variableValues, {
     ...options,
-    providerOverride
+    providerOverride,
+    resolved: resolvedForLog
   });
 
   if (!result.success) {
@@ -226,7 +261,7 @@ async function executeChat(chatId, userMessage, options = {}) {
       timestamp: new Date().toISOString(),
       success: false,
       error: result.error,
-      provider: result.provider,
+      provider: result.provider || result.presetId,
       duration: result.duration
     });
     return result;
@@ -364,21 +399,17 @@ async function testTemplate(templateId, sampleValues = {}, options = {}) {
  * Get available providers for UI dropdown
  */
 function getAvailableProviders() {
-  const { providers, activeProvider } = aiProvider.getProviders();
+  const { presets } = aiProvider.getProviders();
 
-  const available = [];
-  for (const [key, config] of Object.entries(providers)) {
-    if (config.enabled) {
-      available.push({
-        key,
-        name: config.name,
-        active: key === activeProvider,
-        models: config.models
-      });
-    }
-  }
-
-  return available;
+  return Object.entries(presets)
+    .filter(([, preset]) => preset.enabled)
+    .map(([key, preset]) => ({
+      key,
+      name: preset.name,
+      harness: preset.harness,
+      backend: preset.backend,
+      models: preset.models
+    }));
 }
 
 /**

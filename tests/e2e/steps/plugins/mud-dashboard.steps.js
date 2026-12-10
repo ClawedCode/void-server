@@ -12,12 +12,12 @@ const listGameIds = async (world) => {
   return (await res.json()).games.map(game => game.gameId);
 };
 
-// MUD generation runs on the active provider: point it at the LM Studio mock for these scenarios
+// MUD generation runs on the chat assignment, which BeforeAll in support/hooks.js points at the e2e-mock preset
 Before({ tags: '@mud-ai' }, async function () {
-  const active = await (await this.request.get('/api/ai-providers/active')).json();
-  this.testData.previousAiProvider = active.provider?.key || null;
-  const res = await this.request.post('/api/ai-providers/switch', { data: { provider: 'lmstudio' } });
-  assert.ok(res.ok(), `switching to the LM Studio mock failed with ${res.status()}`);
+  const res = await this.request.get('/api/ai/assignments');
+  assert.ok(res.ok(), `reading AI assignments failed with ${res.status()}`);
+  const chat = (await res.json()).assignments?.chat;
+  assert.equal(chat?.preset, 'e2e-mock', 'chat must be assigned to the e2e-mock preset for MUD scenarios');
   this.testData.mudGamesBefore = await listGameIds(this);
 });
 
@@ -27,11 +27,6 @@ After({ tags: '@mud-ai' }, async function () {
   for (const gameId of (await listGameIds(this)).filter(id => !before.has(id))) {
     const res = await this.request.delete(`/api/mud/games/${gameId}`);
     assert.ok(res.ok(), `cleanup of game ${gameId} failed with ${res.status()}`);
-  }
-  const previous = this.testData.previousAiProvider;
-  if (previous && previous !== 'lmstudio') {
-    const res = await this.request.post('/api/ai-providers/switch', { data: { provider: previous } });
-    assert.ok(res.ok(), `restoring AI provider ${previous} failed with ${res.status()}`);
   }
 });
 

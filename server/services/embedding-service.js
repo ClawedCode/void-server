@@ -1,85 +1,108 @@
 /**
  * Embedding Service
  *
- * Generates semantic embeddings using local AI providers (Ollama or LM Studio)
+ * Generates semantic embeddings through Ollama (OpenAI-compatible /v1 API).
  *
- * Supported providers:
- * - Ollama: http://localhost:11434/v1 (default)
- * - LM Studio: http://localhost:1234/v1
+ * Resolution order:
+ * 1. The `embeddings` assignment in ai-providers.json (preset endpoint + model)
+ * 2. OLLAMA_URL (default http://localhost:11434/v1) and
+ *    OLLAMA_EMBEDDING_MODEL (default nomic-embed-text)
  *
- * Provider selection:
- * - EMBEDDING_PROVIDER=auto (default): Try Ollama first, then LM Studio
- * - EMBEDDING_PROVIDER=ollama: Use Ollama only
- * - EMBEDDING_PROVIDER=lmstudio: Use LM Studio only
+ * EMBEDDING_PROVIDER is not read: Ollama is the only embeddings backend.
  */
 
-const lmstudioCli = require('./lmstudio-cli');
+const aiConfigStore = require('./ai/config-store');
+const { materialize } = require('./ai/materialize');
+const { ollamaEndpoint } = require('./ai/runtimes/ollama');
+
+const DEFAULT_URL = 'http://localhost:11434/v1';
+const DEFAULT_MODEL = 'nomic-embed-text';
+
+const isEmbeddingModel = (m) => m.id.includes('nomic-embed') || m.id.includes('embed');
 
 class EmbeddingService {
-  constructor() {
-    // Provider selection: auto, ollama, or lmstudio
-    this.providerConfig = process.env.EMBEDDING_PROVIDER || 'auto';
-
-    // LM Studio configuration
-    this.lmstudioUrl = process.env.LM_STUDIO_URL || 'http://localhost:1234/v1';
-    this.lmstudioModel = process.env.LM_STUDIO_EMBEDDING_MODEL || 'text-embedding-nomic-embed-text-v1.5';
-
-    // Ollama configuration
-    this.ollamaUrl = process.env.OLLAMA_URL || 'http://localhost:11434/v1';
-    this.ollamaModel = process.env.OLLAMA_EMBEDDING_MODEL || 'nomic-embed-text';
-
-    // Active provider state (set during initialization)
+  /**
+   * @param {object} [deps] injectable for tests
+   * @param {object} [deps.env] environment map
+   * @param {Function} [deps.getConfig] returns { presets, assignments, runtimes }
+   * @param {Function} [deps.fetchImpl] fetch implementation
+   */
+  constructor({ env = process.env, getConfig = () => aiConfigStore.getConfig(), fetchImpl = (...args) => fetch(...args) } = {}) {
+    this.env = env;
+    this.readConfig = getConfig;
+    this.fetch = fetchImpl;
+    this.providerConfig = 'ollama';
+    this.dimensions = 768; // nomic-embed-text output dimension
+    this.available = null;
     this.activeProvider = null;
     this.apiUrl = null;
     this.model = null;
-    this.dimensions = 768; // nomic-embed-text output dimension
-    this.available = null;
-    this.cliStatus = null;
+    this.ollamaUrl = DEFAULT_URL;
+    this.ollamaModel = DEFAULT_MODEL;
+    this.setProvider('ollama');
+  }
+
+  readConfigOrNull() {
+    // Narrow guard: only the typed CONFIG_CORRUPT error is absorbed; anything else still throws.
+    try {
+      return this.readConfig() || {};
+    } catch (err) {
+      if (err?.code !== 'CONFIG_CORRUPT') throw err;
+      return null;
+    }
   }
 
   /**
-   * Initialize embedding service and auto-detect provider
+   * Resolve endpoint + model from the embeddings assignment, else env defaults
+   */
+  resolveTarget() {
+    const cfg = this.readConfigOrNull();
+    // A corrupt ai-providers.json leaves embeddings unconfigured (unavailable) until the user repairs it.
+    if (!cfg) return { url: null, model: null };
+    const assignment = cfg.assignments?.embeddings;
+    const preset = assignment && cfg.presets?.[assignment.preset];
+    if (preset) {
+      const m = materialize(preset, { runtimes: cfg.runtimes, env: this.env });
+      if (m.ok && m.resolved.endpoint) {
+        return { url: m.resolved.endpoint, model: assignment.model || this.env.OLLAMA_EMBEDDING_MODEL || DEFAULT_MODEL };
+      }
+    }
+    return {
+      url: `${ollamaEndpoint(this.env, cfg.runtimes?.ollama)}/v1`,
+      model: this.env.OLLAMA_EMBEDDING_MODEL || DEFAULT_MODEL
+    };
+  }
+
+  /**
+   * Initialize embedding service (Ollama is the only provider)
    */
   async initialize() {
-    if (this.providerConfig === 'auto') {
-      // Try Ollama first (default), then LM Studio
-      if (await this.checkProvider('ollama')) {
-        this.setProvider('ollama');
-        console.log('📊 Embedding service: using Ollama');
-      } else if (await this.checkProvider('lmstudio')) {
-        this.setProvider('lmstudio');
-        console.log('📊 Embedding service: using LM Studio');
-      } else {
-        console.log('📊 Embedding service: no provider available');
-      }
-    } else {
-      this.setProvider(this.providerConfig);
-      console.log(`📊 Embedding service: configured for ${this.providerConfig}`);
-    }
+    this.setProvider('ollama');
+    const reachable = await this.checkProvider('ollama');
+    console.log(`📊 Embedding service: Ollama ${reachable ? 'ready' : 'not reachable'} at ${this.apiUrl}`);
     return this.activeProvider;
   }
 
   /**
-   * Set the active embedding provider
+   * Set the active embedding provider (only 'ollama' exists)
    */
-  setProvider(provider) {
-    this.activeProvider = provider;
-    if (provider === 'ollama') {
-      this.apiUrl = this.ollamaUrl;
-      this.model = this.ollamaModel;
-    } else {
-      this.apiUrl = this.lmstudioUrl;
-      this.model = this.lmstudioModel;
-    }
+  setProvider(provider = 'ollama') {
+    if (provider !== 'ollama') return;
+    const { url, model } = this.resolveTarget();
+    this.activeProvider = 'ollama';
+    this.ollamaUrl = url;
+    this.ollamaModel = model;
+    this.apiUrl = url;
+    this.model = model;
     this.available = null; // Reset availability check
   }
 
   /**
-   * Check if a specific provider is available
+   * Check if the provider is reachable
    */
-  async checkProvider(provider) {
-    const url = provider === 'ollama' ? this.ollamaUrl : this.lmstudioUrl;
-    const response = await fetch(`${url}/models`, {
+  async checkProvider() {
+    if (!this.ollamaUrl) return false;
+    const response = await this.fetch(`${this.ollamaUrl}/models`, {
       signal: AbortSignal.timeout(3000)
     }).catch(() => null);
     return response?.ok || false;
@@ -98,7 +121,7 @@ class EmbeddingService {
       return false;
     }
 
-    const response = await fetch(`${this.apiUrl}/models`, {
+    const response = await this.fetch(`${this.apiUrl}/models`, {
       signal: AbortSignal.timeout(3000)
     }).catch(() => null);
 
@@ -108,9 +131,7 @@ class EmbeddingService {
     }
 
     const data = await response.json();
-    this.available = data.data?.some(model =>
-      model.id.includes('nomic-embed') || model.id.includes('embed')
-    ) || false;
+    this.available = data.data?.some(isEmbeddingModel) || false;
 
     return this.available;
   }
@@ -132,7 +153,7 @@ class EmbeddingService {
       return null;
     }
 
-    const response = await fetch(`${this.apiUrl}/embeddings`, {
+    const response = await this.fetch(`${this.apiUrl}/embeddings`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -179,7 +200,7 @@ class EmbeddingService {
 
       console.log(`📊 Generating embeddings ${i + 1}-${Math.min(i + batchSize, texts.length)} of ${texts.length}...`);
 
-      const response = await fetch(`${this.apiUrl}/embeddings`, {
+      const response = await this.fetch(`${this.apiUrl}/embeddings`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -259,21 +280,15 @@ class EmbeddingService {
       apiUrl: this.apiUrl,
       model: this.model,
       dimensions: this.dimensions,
-      available: this.available,
-      cliStatus: this.cliStatus
+      available: this.available
     };
   }
 
   /**
-   * Get comprehensive status including CLI detection and alternative providers
+   * Get comprehensive status including provider reachability
    */
   async getFullStatus() {
-    // Get CLI-based detection for LM Studio
-    this.cliStatus = lmstudioCli.getEmbeddingStatus();
-
-    // Check both providers
     const ollamaAvailable = await this.checkProvider('ollama');
-    const lmstudioAvailable = await this.checkProvider('lmstudio');
 
     return {
       provider: this.activeProvider,
@@ -287,64 +302,49 @@ class EmbeddingService {
           available: ollamaAvailable,
           url: this.ollamaUrl,
           model: this.ollamaModel
-        },
-        lmstudio: {
-          available: lmstudioAvailable,
-          url: this.lmstudioUrl,
-          model: this.lmstudioModel,
-          cli: this.cliStatus
         }
-      },
-      recommendation: this.cliStatus?.recommendation
+      }
     };
   }
 
   /**
-   * Get available embedding models from CLI (LM Studio only)
+   * List embedding models reported by Ollama
    */
-  getAvailableModels() {
-    const models = lmstudioCli.getAvailableModels();
+  async getAvailableModels() {
+    const response = await this.fetch(`${this.apiUrl}/models`, {
+      signal: AbortSignal.timeout(3000)
+    }).catch(() => null);
+
+    if (!response?.ok) {
+      return { embedding: [], error: 'Ollama is not reachable' };
+    }
+
+    const data = await response.json();
     return {
-      cliAvailable: models.available,
-      embedding: models.embedding || [],
-      error: models.error
+      embedding: (data.data || []).filter(isEmbeddingModel).map(m => m.id)
     };
   }
 
   /**
-   * Test connection to the active provider
+   * Test connection to Ollama
    */
   async testConnection() {
     if (!this.apiUrl) {
-      await this.initialize();
+      this.setProvider('ollama');
     }
 
-    // Get CLI status for LM Studio
-    this.cliStatus = lmstudioCli.getEmbeddingStatus();
-
-    if (!this.apiUrl) {
-      return {
-        connected: false,
-        provider: null,
-        error: 'No embedding provider configured'
-      };
-    }
-
-    const response = await fetch(`${this.apiUrl}/models`).catch(() => null);
+    const response = await this.fetch(`${this.apiUrl}/models`).catch(() => null);
 
     if (!response?.ok) {
       return {
         connected: false,
         provider: this.activeProvider,
-        error: `Cannot connect to ${this.activeProvider}. Make sure it is running.`,
-        cli: this.activeProvider === 'lmstudio' ? this.cliStatus : undefined
+        error: 'Cannot connect to ollama. Make sure it is running.'
       };
     }
 
     const data = await response.json();
-    const hasEmbeddingModel = data.data?.some(model =>
-      model.id.includes('nomic-embed') || model.id.includes('embed')
-    ) || false;
+    const hasEmbeddingModel = data.data?.some(isEmbeddingModel) || false;
 
     this.available = hasEmbeddingModel;
 
@@ -352,8 +352,7 @@ class EmbeddingService {
       connected: true,
       provider: this.activeProvider,
       models: data.data?.map(m => m.id) || [],
-      hasEmbeddingModel,
-      cli: this.activeProvider === 'lmstudio' ? this.cliStatus : undefined
+      hasEmbeddingModel
     };
   }
 

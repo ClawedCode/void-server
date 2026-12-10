@@ -1,90 +1,11 @@
 {
-  "activeProvider": null,
-  "providers": {
-    "openai": {
-      "name": "OpenAI",
-      "type": "api",
-      "enabled": false,
-      "endpoint": "https://api.openai.com/v1",
-      "apiKey": "",
-      "description": "Connect to the OpenAI API using your platform API key.",
-      "link": "https://platform.openai.com/docs/overview",
-      "models": {
-        "light": "gpt-4o-mini",
-        "medium": "gpt-4o",
-        "deep": "gpt-4o"
-      },
-      "settings": {
-        "temperature": 0.7,
-        "max_tokens": 4096
-      },
-      "timeout": 120000
-    },
-    "anthropic": {
-      "name": "Anthropic API",
-      "type": "api",
-      "enabled": false,
-      "endpoint": "https://api.anthropic.com/v1",
-      "apiKey": "",
-      "description": "Call Anthropic's Claude models directly via the API.",
-      "link": "https://docs.anthropic.com/en/api",
-      "models": {
-        "light": "claude-haiku-4-20250514",
-        "medium": "claude-sonnet-4-20250514",
-        "deep": "claude-opus-4-20250514"
-      },
-      "settings": {
-        "temperature": 0.7,
-        "max_tokens": 4096
-      },
-      "timeout": 120000
-    },
-    "gemini": {
-      "name": "Gemini API",
-      "type": "api",
-      "enabled": false,
-      "endpoint": "https://generativelanguage.googleapis.com/v1beta",
-      "apiKey": "",
-      "description": "Use Google's Gemini API with an AI Studio or Cloud key.",
-      "link": "https://ai.google.dev/gemini-api",
-      "models": {
-        "light": "gemini-1.5-flash",
-        "medium": "gemini-1.5-pro",
-        "deep": "gemini-1.5-pro"
-      },
-      "settings": {
-        "temperature": 0.7,
-        "max_tokens": 2048
-      },
-      "timeout": 120000
-    },
-    "lmstudio": {
-      "name": "LM Studio",
-      "type": "api",
-      "enabled": false,
-      "endpoint": "http://localhost:1234/v1",
-      "apiKey": "lm-studio",
-      "description": "Run models locally and privately. Download LM Studio, load a model, and start the local server.",
-      "link": "https://lmstudio.ai/",
-      "models": {
-        "light": "lmstudio-community/Llama-3.2-3B-Instruct-GGUF",
-        "medium": "lmstudio-community/Qwen2.5-14B-Instruct-GGUF",
-        "deep": "openai/gpt-oss-20b"
-      },
-      "settings": {
-        "temperature": 0.8,
-        "max_tokens": 8192
-      },
-      "timeout": 300000
-    },
+  "version": 2,
+  "presets": {
     "ollama": {
       "name": "Ollama",
-      "type": "api",
+      "harness": "direct",
+      "backend": "ollama",
       "enabled": false,
-      "endpoint": "http://localhost:11434/v1",
-      "apiKey": "ollama",
-      "description": "Run open-source models locally with Ollama. Models download automatically on first use.",
-      "link": "https://ollama.ai/",
       "models": {
         "light": "llama3.2:3b",
         "medium": "llama3.2:8b",
@@ -94,7 +15,112 @@
         "temperature": 0.7,
         "max_tokens": 8192
       },
-      "timeout": 300000
+      "timeout": 300000,
+      "endpoint": null,
+      "apiKey": ""
+    },
+    "openai": {
+      "name": "OpenAI API",
+      "harness": "direct",
+      "backend": "openai-api",
+      "enabled": false,
+      "models": {
+        "light": "gpt-6-luna",
+        "medium": "gpt-6.2-sol",
+        "deep": "gpt-6.2-astra"
+      },
+      "settings": {
+        "temperature": 0.7,
+        "max_tokens": 4096
+      },
+      "timeout": 120000,
+      "endpoint": null,
+      "apiKey": ""
+    },
+    "anthropic": {
+      "name": "Anthropic API",
+      "harness": "direct",
+      "backend": "anthropic-api",
+      "enabled": false,
+      "models": {
+        "light": "claude-haiku-5-5",
+        "medium": "claude-sonnet-5-5",
+        "deep": "claude-opus-5-5"
+      },
+      "settings": {
+        "temperature": 0.7,
+        "max_tokens": 4096
+      },
+      "timeout": 120000,
+      "endpoint": null,
+      "apiKey": ""
+    },
+    "gemini": {
+      "name": "Gemini API",
+      "harness": "direct",
+      "backend": "gemini-api",
+      "enabled": false,
+      "models": {
+        "light": "gemini-3.5-flash-lite",
+        "medium": "gemini-3.6-flash",
+        "deep": "gemini-3.8-flash"
+      },
+      "settings": {
+        "temperature": 0.7,
+        "max_tokens": 2048
+      },
+      "timeout": 120000,
+      "endpoint": null,
+      "apiKey": ""
+    },
+    "antigravity": {
+      "name": "Antigravity (subscription)",
+      "harness": "antigravity",
+      "backend": "antigravity-subscription",
+      "enabled": false,
+      "models": {},
+      "settings": {},
+      "timeout": 300000,
+      "endpoint": null,
+      "apiKey": ""
+    },
+    "claude": {
+      "name": "Claude Code (subscription)",
+      "harness": "claude",
+      "backend": "claude-subscription",
+      "enabled": false,
+      "models": {},
+      "settings": {},
+      "timeout": 300000,
+      "endpoint": null,
+      "apiKey": ""
+    },
+    "ollama-embed": {
+      "name": "Ollama embeddings",
+      "harness": "direct",
+      "backend": "ollama",
+      "enabled": false,
+      "models": {
+        "light": "nomic-embed-text",
+        "medium": "nomic-embed-text",
+        "deep": "nomic-embed-text"
+      },
+      "settings": {},
+      "timeout": 120000,
+      "endpoint": null,
+      "apiKey": ""
+    }
+  },
+  "assignments": {},
+  "runtimes": {
+    "splash": {
+      "model": "inkling2-mini",
+      "context": null,
+      "port": 8001,
+      "startWithServer": false
+    },
+    "ollama": {
+      "endpoint": null
     }
   }
 }

@@ -4,13 +4,13 @@ const fs = require('fs')
 const path = require('path')
 
 const root = path.join(__dirname, '..')
-const dirs = ['tests/unit', 'plugins/void-plugin-mud/tests']
+const dirs = ['tests/unit', 'server', 'plugins/void-plugin-mud/tests']
 const files = []
 
 const walk = (dir) => {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name)
-    if (entry.isDirectory()) walk(full)
+    if (entry.isDirectory()) { if (entry.name !== 'node_modules') walk(full) }
     else if (entry.name.endsWith('.test.js')) files.push(full)
   }
 }

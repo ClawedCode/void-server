@@ -14,7 +14,7 @@ export const dockerConfig: TestConfig = {
       gateway: 'http://localhost:4424/ipfs',
       mock: false,
     },
-    lmstudio: {
+    mockLlm: {
       url: 'http://host.docker.internal:1234/v1',
       mock: true,
     },

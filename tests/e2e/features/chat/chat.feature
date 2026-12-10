@@ -12,19 +12,26 @@ Feature: Chat System
     Then I should see the chat interface
     And I should see the chat sidebar
 
-  @requires-lmstudio @smoke
+  @requires-mock-llm @smoke
   Scenario: Create new chat
     Given at least one AI provider is enabled
     When I click the "New Chat" button
     Then a new chat should be created
 
-  @requires-lmstudio
+  @requires-mock-llm
   Scenario: Send message and receive response
     Given I have an active chat
     When I type "Hello, how are you?" in the message input
     And I send the message
     Then my message should appear in the chat
     And I should receive an AI response
+
+  @api @requires-mock-llm @unreachable-preset
+  Scenario: API - chat fails clearly when the assigned preset is not ready
+    Given the chat assignment points to a preset whose endpoint is unreachable
+    When I send a chat message via the API
+    Then the response should have code "PRESET_NOT_READY"
+    And the response status code should be 409
 
   @api @smoke
   Scenario: API - List chats

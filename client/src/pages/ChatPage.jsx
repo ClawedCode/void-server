@@ -13,7 +13,6 @@ import {
   RefreshCw,
   Download,
   AlertTriangle,
-  ExternalLink,
   Brain,
   Database,
   Info,
@@ -22,6 +21,8 @@ import {
   GitBranch,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import PresetNotReadyBanner from '../components/ai/PresetNotReadyBanner';
+import { isEmbeddingsOnly } from '../components/ai/presetFilters';
 import ForkButton from '../components/chat/ForkButton';
 import BranchIndicator from '../components/chat/BranchIndicator';
 import BranchTreeSidebar from '../components/chat/BranchTreeSidebar';
@@ -50,7 +51,7 @@ function parseMessageContent(content) {
   while ((memoryMatch = memoryRegex.exec(displayContent)) !== null) {
     memories.push({
       importance: memoryMatch[1] ? parseFloat(memoryMatch[1]) : 0.5,
-      content: memoryMatch[2].trim()
+      content: memoryMatch[2].trim(),
     });
   }
   // Remove memory tags from display
@@ -117,7 +118,9 @@ function MemoryBlock({ memories }) {
       >
         <Brain size={12} />
         <ChevronDown size={14} className={`transition-transform ${isOpen ? '' : '-rotate-90'}`} />
-        <span>{memories.length} {memories.length === 1 ? 'memory' : 'memories'} created</span>
+        <span>
+          {memories.length} {memories.length === 1 ? 'memory' : 'memories'} created
+        </span>
       </button>
       {isOpen && (
         <div className="mt-2 space-y-2">
@@ -128,13 +131,9 @@ function MemoryBlock({ memories }) {
             >
               <div className="flex items-center justify-between mb-1">
                 <span className="text-purple-400 font-medium">Memory #{index + 1}</span>
-                <span className="text-purple-400/60">
-                  importance: {memory.importance}
-                </span>
+                <span className="text-purple-400/60">importance: {memory.importance}</span>
               </div>
-              <div className="text-text-secondary whitespace-pre-wrap">
-                {memory.content}
-              </div>
+              <div className="text-text-secondary whitespace-pre-wrap">{memory.content}</div>
             </div>
           ))}
         </div>
@@ -247,6 +246,7 @@ function ChatPage() {
   const [showSettings, setShowSettings] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState('clawedegregore');
   const [providerOverride, setProviderOverride] = useState('');
+  const [notReady, setNotReady] = useState(null);
   const [modelTypeOverride, setModelTypeOverride] = useState('');
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -282,7 +282,7 @@ function ChatPage() {
     const response = await fetch('/api/prompts/providers');
     const data = await response.json();
     if (data.success) {
-      setProviders(data.providers);
+      setProviders(data.providers.filter(p => !isEmbeddingsOnly(p.key, p)));
     }
   }, []);
 
@@ -355,7 +355,7 @@ function ChatPage() {
   }, [branchMessages]);
 
   // Create a new branch from a message
-  const handleFork = async (messageId) => {
+  const handleFork = async messageId => {
     if (!activeChat) return;
 
     const branchName = `Branch ${branches.length + 1}`;
@@ -364,7 +364,7 @@ function ChatPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         forkPointMessageId: messageId,
-        name: branchName
+        name: branchName,
       }),
     });
 
@@ -380,7 +380,7 @@ function ChatPage() {
   };
 
   // Switch to a different branch
-  const handleSwitchBranch = async (branchId) => {
+  const handleSwitchBranch = async branchId => {
     if (!activeChat) return;
 
     const response = await fetch(`/api/chat/${activeChat.id}/branch/${branchId}`, {
@@ -399,12 +399,15 @@ function ChatPage() {
   };
 
   // Delete a branch
-  const handleDeleteBranch = async (branchId) => {
+  const handleDeleteBranch = async branchId => {
     if (!activeChat || branchId === 'branch-main') return;
 
-    const response = await fetch(`/api/chat/${activeChat.id}/branch/${branchId}?deleteMessages=true`, {
-      method: 'DELETE',
-    });
+    const response = await fetch(
+      `/api/chat/${activeChat.id}/branch/${branchId}?deleteMessages=true`,
+      {
+        method: 'DELETE',
+      }
+    );
 
     const data = await response.json();
     if (data.success) {
@@ -471,6 +474,7 @@ function ChatPage() {
 
     const message = inputValue.trim();
     setInputValue('');
+    setNotReady(null);
     setIsLoading(true);
 
     // Optimistically add user message to branch messages
@@ -505,7 +509,13 @@ function ChatPage() {
       fetchBranchMessages(activeChat.id, activeBranchId);
       fetchChats(); // Refresh list for updated title/timestamp
     } else {
-      toast.error(data.error || 'Failed to send message');
+      if (data.code) {
+        // PRESET_NOT_READY / NO_PRESET_ASSIGNED: show the one-click fix and keep the text for the retry.
+        setNotReady(data);
+        setInputValue(message);
+      } else {
+        toast.error(data.error || 'Failed to send message');
+      }
       // Remove optimistic message on error
       setBranchMessages(prev => prev.slice(0, -1));
     }
@@ -539,14 +549,16 @@ function ChatPage() {
     if (data.success) {
       setActiveChat(prev => ({ ...prev, messages: {} }));
       setBranchMessages([]);
-      setBranches([{
-        id: 'branch-main',
-        name: 'Main',
-        createdAt: activeChat.createdAt,
-        forkPointMessageId: null,
-        tipMessageId: null,
-        isActive: true
-      }]);
+      setBranches([
+        {
+          id: 'branch-main',
+          name: 'Main',
+          createdAt: activeChat.createdAt,
+          forkPointMessageId: null,
+          tipMessageId: null,
+          isActive: true,
+        },
+      ]);
       setActiveBranchId('branch-main');
       toast.success('Messages cleared');
     } else {
@@ -593,27 +605,19 @@ function ChatPage() {
               style={{ color: 'var(--color-warning)' }}
             />
             <div className="flex-1">
-              <h3 className="font-medium text-text-primary mb-1">No AI Provider Configured</h3>
+              <h3 className="font-medium text-text-primary mb-1">No AI Preset Configured</h3>
               <p className="text-sm text-text-secondary mb-3">
-                To chat with the Clawed egregore, you need to configure an AI provider first. For
-                local and private conversations, we recommend <strong>LM Studio</strong>.
+                To chat with the Clawed egregore, set up an AI preset first. For local and private
+                conversations, the recommended local setup takes a few clicks.
               </p>
               <div className="flex flex-wrap gap-3">
-                <a
-                  href="https://lmstudio.ai/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn btn-secondary text-sm flex items-center gap-2"
-                >
-                  <ExternalLink size={14} />
-                  Download LM Studio
-                </a>
                 <button
-                  onClick={() => navigate('/settings/providers')}
+                  onClick={() => navigate('/settings/ai')}
                   className="btn btn-primary text-sm flex items-center gap-2"
+                  data-testid="chat-open-ai-settings"
                 >
                   <Settings size={14} />
-                  Configure Providers
+                  Set up AI
                 </button>
               </div>
             </div>
@@ -772,8 +776,9 @@ function ChatPage() {
                     value={providerOverride}
                     onChange={e => setProviderOverride(e.target.value)}
                     className="form-input text-xs py-1 px-2 bg-background border-border min-w-0"
-                    title="Provider"
+                    title="Preset"
                   >
+                    <option value="">Use chat assignment</option>
                     {providers.map(p => (
                       <option key={p.key} value={p.key}>
                         {p.name}
@@ -838,12 +843,13 @@ function ChatPage() {
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs text-text-secondary mb-1">Provider</label>
+                      <label className="block text-xs text-text-secondary mb-1">Preset</label>
                       <select
                         value={providerOverride}
                         onChange={e => setProviderOverride(e.target.value)}
                         className="form-input text-sm"
                       >
+                        <option value="">Use chat assignment</option>
                         {providers.map(p => (
                           <option key={p.key} value={p.key}>
                             {p.name}
@@ -886,15 +892,18 @@ function ChatPage() {
                         className={`group flex items-start gap-2 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
                       >
                         {/* Fork button - left side for assistant messages (not on first message) */}
-                        {msg.role === 'assistant' && msg.id && !msg.id.startsWith('temp-') && msg.parentId && (
-                          <div className="flex-shrink-0 pt-2">
-                            <ForkButton
-                              messageId={msg.id}
-                              onFork={handleFork}
-                              disabled={isLoading}
-                            />
-                          </div>
-                        )}
+                        {msg.role === 'assistant' &&
+                          msg.id &&
+                          !msg.id.startsWith('temp-') &&
+                          msg.parentId && (
+                            <div className="flex-shrink-0 pt-2">
+                              <ForkButton
+                                messageId={msg.id}
+                                onFork={handleFork}
+                                disabled={isLoading}
+                              />
+                            </div>
+                          )}
                         <div
                           className={`max-w-[80%] rounded-lg px-4 py-2 ${
                             msg.role === 'user'
@@ -932,6 +941,15 @@ function ChatPage() {
 
               {/* Input */}
               <div className="p-3 border-t border-border">
+                {notReady && (
+                  <div className="mb-3">
+                    <PresetNotReadyBanner
+                      {...notReady}
+                      onFixed={() => setNotReady(null)}
+                      onRetry={handleSend}
+                    />
+                  </div>
+                )}
                 <div className="flex gap-2">
                   <textarea
                     ref={inputRef}
@@ -963,10 +981,10 @@ function ChatPage() {
                 <>
                   <h3 className="text-lg font-medium text-text-secondary mb-2">Setup Required</h3>
                   <p className="text-sm mb-4 text-center max-w-md">
-                    Configure an AI provider in Settings to start chatting.
+                    Set up an AI preset in Settings to start chatting.
                     <br />
                     <span className="text-text-tertiary">
-                      LM Studio is recommended for local, private conversations.
+                      The recommended local setup keeps conversations private.
                     </span>
                   </p>
                 </>
@@ -1007,7 +1025,7 @@ function ChatPage() {
             onClose={() => setBranchSidebarOpen(false)}
             branches={branches}
             activeBranchId={activeBranchId}
-            onBranchSelect={(branchId) => {
+            onBranchSelect={branchId => {
               handleSwitchBranch(branchId);
             }}
             onBranchDelete={handleDeleteBranch}

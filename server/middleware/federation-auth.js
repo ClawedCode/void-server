@@ -233,5 +233,6 @@ function requirePeerTrustLevel(requiredLevels, options = {}) {
 module.exports = {
   requireFederationAuth,
   requireFederationRole,
-  requirePeerTrustLevel
+  requirePeerTrustLevel,
+  isLoopbackAddress
 };

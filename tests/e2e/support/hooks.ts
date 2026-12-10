@@ -73,12 +73,13 @@ Before({ tags: '@requires-neo4j' }, async function (this: VoidWorld) {
   }
 });
 
-Before({ tags: '@requires-lmstudio' }, async function (this: VoidWorld) {
-  if (this.shouldMock('lmstudio')) {
+Before({ tags: '@requires-mock-llm' }, async function (this: VoidWorld) {
+  if (this.shouldMock('mockLlm')) {
     return 'skipped';
   }
-  const response = await this.request.get(`${this.config.appUrl}/api/ai-providers/lmstudio/test`);
-  if (!response.ok()) {
+  const response = await this.request.post(`${this.config.appUrl}/api/ai/presets/e2e-mock/test`);
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok() || !body.success) {
     return 'skipped';
   }
 });

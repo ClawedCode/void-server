@@ -15,16 +15,18 @@ Feature: Dashboard
   @smoke
   Scenario: Service status indicators are displayed
     Then I should see the "Neo4j" service indicator
-    And I should see the "LM Studio" service indicator
+    And I should see the "Local AI" service indicator
     And I should see the "IPFS" service indicator
 
   @requires-neo4j
   Scenario: Neo4j connected status
     Then the "Neo4j" service should show "Connected" status
 
-  @requires-lmstudio
-  Scenario: LM Studio running status
-    Then the "LM Studio" service should show "Running" status
+  Scenario: Chat readiness shows either Open Chat or a reason with a setup link
+    Then the dashboard should show chat readiness
+
+  Scenario: Local AI shows Splash and Ollama states
+    Then the Local AI indicator should show a state for Splash and for Ollama
 
   @requires-ipfs
   Scenario: IPFS online status

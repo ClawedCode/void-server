@@ -7,6 +7,7 @@ const express = require('express');
 const router = express.Router();
 const promptService = require('../services/prompt-service');
 const promptExecutor = require('../services/prompt-executor');
+const { asyncRoute } = require('../lib/async-route');
 
 // ============================================================================
 // Template Routes
@@ -107,7 +108,7 @@ router.post('/templates/:id/reset', (req, res) => {
  * POST /api/prompts/templates/:id/test
  * Test a template with sample values
  */
-router.post('/templates/:id/test', async (req, res) => {
+router.post('/templates/:id/test', asyncRoute(async (req, res) => {
   const { values, execute } = req.body;
 
   const result = await promptExecutor.testTemplate(req.params.id, values || {}, {
@@ -115,7 +116,7 @@ router.post('/templates/:id/test', async (req, res) => {
   });
 
   res.json(result);
-});
+}));
 
 /**
  * POST /api/prompts/templates/validate
@@ -244,7 +245,7 @@ router.post('/variables/:id/reset', (req, res) => {
  * POST /api/prompts/execute
  * Execute a template with variables
  */
-router.post('/execute', async (req, res) => {
+router.post('/execute', asyncRoute(async (req, res) => {
   const { templateId, variables, providerOverride, modelType, settings } = req.body;
 
   if (!templateId) {
@@ -257,8 +258,12 @@ router.post('/execute', async (req, res) => {
     settings
   });
 
+  if (!result.success && (result.code === 'PRESET_NOT_READY' || result.code === 'NO_PRESET_ASSIGNED')) {
+    return res.status(409).json(result);
+  }
+
   res.json(result);
-});
+}));
 
 /**
  * GET /api/prompts/providers

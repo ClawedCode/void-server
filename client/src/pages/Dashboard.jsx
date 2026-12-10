@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { fixLabel } from '../components/ai/presetFilters';
+import { splashStateView } from '../components/ai/splashState';
 import {
   Terminal,
   Database,
   Cpu,
   HardDrive,
   MessageCircle,
-  ExternalLink,
+  Settings,
   Check,
   X,
   Loader,
@@ -49,7 +51,11 @@ const StatusBadge = ({ status, label }) => {
 
 const Dashboard = () => {
   const [neo4jStatus, setNeo4jStatus] = useState({ status: 'loading', label: 'Checking...' });
-  const [lmStudioStatus, setLmStudioStatus] = useState({ status: 'loading', label: 'Checking...' });
+  // Local AI: Splash (chat) and Ollama (embeddings), both from the runtimes status.
+  const [splashStatus, setSplashStatus] = useState({ status: 'loading', label: 'Checking...' });
+  const [ollamaStatus, setOllamaStatus] = useState({ status: 'loading', label: 'Checking...' });
+  // Chat readiness follows the chat assignment, not which local runtimes are up.
+  const [chatAi, setChatAi] = useState({ status: 'loading' });
   const [ipfsStatus, setIpfsStatus] = useState({ status: 'loading', label: 'Checking...' });
 
   useEffect(() => {
@@ -66,13 +72,49 @@ const Dashboard = () => {
       }
     };
 
-    const checkLmStudio = async () => {
-      const res = await fetch('/api/memories/embedding/status');
+    const checkLocalAi = async () => {
+      const res = await fetch('/api/ai/runtimes');
       const data = await res.json();
-      if (data.api?.connected) {
-        setLmStudioStatus({ status: 'connected', label: 'Running' });
+      const unavailable = { status: 'disconnected', label: 'Not available here' };
+      // In Docker the runtimes are not managed here, but Ollama status is still reported.
+      if (data.available === false || !data.splash?.state) {
+        setSplashStatus(unavailable);
       } else {
-        setLmStudioStatus({ status: 'disconnected', label: 'Not Running' });
+        const view = splashStateView(data.splash.state);
+        setSplashStatus({ status: view.badge, label: view.label });
+      }
+      if (!data.ollama) {
+        setOllamaStatus(unavailable);
+        return;
+      }
+      setOllamaStatus(
+        data.ollama?.state === 'running'
+          ? { status: 'connected', label: 'Running' }
+          : { status: 'disconnected', label: 'Not running' }
+      );
+    };
+
+    const checkChatAi = async () => {
+      const res = await fetch('/api/ai/presets');
+      const data = await res.json();
+      const presetId = data.assignments?.chat?.preset;
+      if (!presetId) {
+        setChatAi({
+          status: 'blocked',
+          reason: 'No AI preset is assigned to chat.',
+          fix: { kind: 'openSettings' },
+        });
+        return;
+      }
+      const readiness = data.presets?.[presetId]?.readiness;
+      if (readiness?.ready) {
+        setChatAi({ status: 'ready' });
+      } else {
+        setChatAi({
+          status: 'blocked',
+          reason: readiness?.reason || `Preset "${presetId}" is not ready.`,
+          fix: readiness?.fix || { kind: 'openSettings' },
+        });
       }
     };
 
@@ -91,11 +133,12 @@ const Dashboard = () => {
     };
 
     checkNeo4j();
-    checkLmStudio();
+    checkLocalAi();
+    checkChatAi();
     checkIpfs();
   }, []);
 
-  const isReady = neo4jStatus.status === 'connected' && lmStudioStatus.status === 'connected';
+  const aiReady = chatAi.status === 'ready';
 
   return (
     <div className="space-y-6">
@@ -129,15 +172,22 @@ const Dashboard = () => {
             </div>
             <StatusBadge status={neo4jStatus.status} label={neo4jStatus.label} />
           </div>
-          <div className="flex items-center justify-between p-3 rounded-lg bg-surface-secondary">
+          <div className="p-3 rounded-lg bg-surface-secondary space-y-2" data-testid="local-ai">
             <div className="flex items-center gap-3">
               <Cpu className="w-5 h-5 text-primary" />
               <div>
-                <p className="text-sm font-medium text-text-primary">LM Studio</p>
-                <p className="text-xs text-text-secondary">Local AI</p>
+                <p className="text-sm font-medium text-text-primary">Local AI</p>
+                <p className="text-xs text-text-secondary">Splash and Ollama</p>
               </div>
             </div>
-            <StatusBadge status={lmStudioStatus.status} label={lmStudioStatus.label} />
+            <div className="flex items-center justify-between" data-testid="local-ai-splash">
+              <span className="text-xs text-text-secondary">Splash (chat)</span>
+              <StatusBadge status={splashStatus.status} label={splashStatus.label} />
+            </div>
+            <div className="flex items-center justify-between" data-testid="local-ai-ollama">
+              <span className="text-xs text-text-secondary">Ollama (embeddings)</span>
+              <StatusBadge status={ollamaStatus.status} label={ollamaStatus.label} />
+            </div>
           </div>
           <div className="flex items-center justify-between p-3 rounded-lg bg-surface-secondary">
             <div className="flex items-center gap-3">
@@ -158,38 +208,39 @@ const Dashboard = () => {
           <pre className="text-primary/60 font-mono text-xs leading-tight">{ASCII_CAT}</pre>
           <div className="text-center sm:text-left">
             <h2 className="text-lg font-semibold text-text-primary">Ready to explore?</h2>
-            {isReady ? (
-              <div className="mt-3">
-                <p className="text-text-secondary text-sm mb-3">
-                  All services are running. Start a conversation with your egregore.
+            <div className="mt-3 space-y-3">
+              {neo4jStatus.status === 'disconnected' && (
+                <p className="text-text-secondary text-sm" data-testid="neo4j-down-message">
+                  Neo4j is not connected. Check your Docker services or native installation.
                 </p>
-                <Link to="/chat" className="btn btn-primary inline-flex items-center gap-2">
-                  <MessageCircle className="w-4 h-4" />
-                  Open Chat
-                </Link>
-              </div>
-            ) : (
-              <div className="mt-3">
-                <p className="text-text-secondary text-sm mb-3">
-                  {lmStudioStatus.status === 'disconnected'
-                    ? 'Install LM Studio to enable AI chat and memory embeddings.'
-                    : neo4jStatus.status === 'disconnected'
-                      ? 'Neo4j is not connected. Check your Docker services or native installation.'
-                      : 'Checking service status...'}
-                </p>
-                {lmStudioStatus.status === 'disconnected' && (
-                  <a
-                    href="https://lmstudio.ai/"
-                    target="_blank"
-                    rel="noopener noreferrer"
+              )}
+              {aiReady && (
+                <>
+                  <p className="text-text-secondary text-sm">
+                    Your chat preset is ready. Start a conversation with your egregore.
+                  </p>
+                  <Link to="/chat" className="btn btn-primary inline-flex items-center gap-2">
+                    <MessageCircle className="w-4 h-4" />
+                    Open Chat
+                  </Link>
+                </>
+              )}
+              {chatAi.status === 'blocked' && (
+                <div data-testid="ai-not-ready">
+                  <p className="text-text-secondary text-sm mb-3">{chatAi.reason}</p>
+                  <Link
+                    to="/settings/ai?view=setup"
                     className="btn btn-secondary inline-flex items-center gap-2"
                   >
-                    <ExternalLink className="w-4 h-4" />
-                    Download LM Studio
-                  </a>
-                )}
-              </div>
-            )}
+                    <Settings className="w-4 h-4" />
+                    {fixLabel(chatAi.fix)}
+                  </Link>
+                </div>
+              )}
+              {chatAi.status === 'loading' && (
+                <p className="text-text-secondary text-sm">Checking service status...</p>
+              )}
+            </div>
           </div>
         </div>
       </div>

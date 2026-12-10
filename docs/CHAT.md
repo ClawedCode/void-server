@@ -1,11 +1,11 @@
 # Chat & Memory System
 
-Create your own local AI companion with persistent memory using LM Studio and Neo4j.
+Create your own local AI companion with persistent memory using Splash (Mac) or Ollama (other platforms) and Neo4j.
 
 ## Overview
 
 The Void Server chat system combines:
-- **LM Studio** - Run LLMs locally and privately
+- **Local AI** - Splash on Apple Silicon Macs, Ollama elsewhere, run LLMs locally and privately (cloud APIs and CLI harnesses also work; see [AI-PROVIDERS.md](AI-PROVIDERS.md))
 - **Neo4j** - Graph database for memory storage and relationships
 - **Embeddings** - Semantic search for relevant memory retrieval
 - **Prompt Templates** - Customizable personas and conversation styles
@@ -18,54 +18,35 @@ This guide will help you set up your own local "egregore" - an AI persona that r
 
 | Component | Purpose | Required |
 |-----------|---------|----------|
-| [LM Studio](https://lmstudio.ai/) | Local LLM inference | Yes |
+| A chat preset (Splash, Ollama, API key or CLI) | Local or hosted LLM | Yes |
 | [Neo4j](https://neo4j.com/download/) | Memory graph database | For memories |
 | Void Server | This project | Yes |
 
 ---
 
-## Step 1: Install LM Studio
+## Step 1: Set Up Local AI
 
-1. Download from [lmstudio.ai](https://lmstudio.ai/)
-2. Install and launch LM Studio
-3. Download the recommended models (see below)
+Open **Settings > AI > Setup**. It checks your machine and recommends a chain of steps with a checklist and a one-click apply. Nothing is downloaded or installed until you click.
 
-### Recommended Models
+### Mac (Apple Silicon, M3 or newer, macOS 26.4+, 32 GB or more): Splash
 
-**Chat Model** (pick one based on your hardware):
+Follow the numbered walkthrough in [AI-PROVIDERS.md](AI-PROVIDERS.md#recommended-setup-on-macos-claude-code-splash-inkling-2-mini); in short:
 
-| Model | VRAM | Quality | Speed |
-|-------|------|---------|-------|
-| `Llama-3.2-3B-Instruct-GGUF` | ~3GB | Basic | Fastest |
-| `Qwen2.5-7B-Instruct-GGUF` | ~6GB | Good | Fast |
-| `Qwen2.5-14B-Instruct-GGUF` | ~10GB | Better | Medium |
-| `openai/gpt-oss-20b` | ~12GB | Best | Medium |
-| `Qwen2.5-32B-Instruct-GGUF` | ~20GB | Excellent | Slower |
+1. In **Setup**, install Splash (a pinned, checksum-verified download into `data/cache/runtimes/splash/`).
+2. Choose a model: **Inkling 2 Mini** (Apache-2.0, about 17 GB) or **Qwen4-35B-A3B** (Apache-2.0; its draft model card states no license; about 36 GB).
+3. Click **Start**. Splash runs as the PM2 app `void-splash`, bound to 127.0.0.1.
+4. Install native Ollama for embeddings: `brew install ollama && brew services start ollama` (or use the Ollama app), then pull an embedding model such as `nomic-embed-text` from the Runtimes view.
 
-**Recommended:** `openai/gpt-oss-20b` offers excellent quality at reasonable resource usage.
+### Other platforms: Ollama
 
-**Embedding Model** (required for semantic memory search):
+1. Start Ollama in Docker: `docker compose --profile ollama up -d` (or install Ollama natively).
+2. In **Setup**, pull a chat model and an embedding model such as `nomic-embed-text`.
 
-| Model | Purpose |
-|-------|---------|
-| `nomic-embed-text-v1.5-GGUF` | 768-dim embeddings for memory similarity |
+Set `OLLAMA_URL` if Ollama is not at `http://127.0.0.1:11434`.
 
-### Download Models in LM Studio
+### Pick the chat preset
 
-1. Open LM Studio
-2. Go to the **Discover** tab
-3. Search for your chosen chat model (e.g., "Qwen2.5-14B-Instruct")
-4. Click **Download**
-5. Search for "nomic-embed-text" and download the embedding model
-
-### Start the Local Server
-
-1. Go to the **Local Server** tab in LM Studio
-2. Load your chat model
-3. Click **Start Server**
-4. Server runs at `http://localhost:1234`
-
-**Important:** The embedding model loads automatically when needed, but you may want to verify it's available in the Models list.
+Setup assigns the chat preset for you. You can change it any time under **Settings > AI > Presets** and the assignments section. If the chat preset is not ready, chat fails with a clear message and a one-click fix; it never falls back to another preset silently.
 
 ---
 
@@ -124,18 +105,16 @@ NEO4J_USER=neo4j
 NEO4J_PASSWORD=voidserver
 NEO4J_DATABASE=neo4j
 
-# LM Studio (default: localhost:1234)
-LM_STUDIO_URL=http://localhost:1234/v1
+# Ollama (optional; default: http://127.0.0.1:11434)
+# OLLAMA_URL=http://127.0.0.1:11434
 ```
 
-### Enable LM Studio Provider
+### Open Settings
 
 1. Start Void Server: `./run.sh`
 2. Open [http://localhost:4480](http://localhost:4480)
-3. Go to **Settings** (gear icon in nav footer)
-4. Under **AI Providers**, find **LM Studio**
-5. Toggle it **ON**
-6. Click **Set Active** to make it the default provider
+3. Go to **Settings** (gear icon in nav footer), then **AI**
+4. Confirm the chat assignment points at a ready preset
 
 ---
 
@@ -265,7 +244,7 @@ User: {{userMessage}}
 
 - **Temperature**: 0.7-0.9 (higher = more creative)
 - **Max Tokens**: 2048-4096
-- **Provider**: LM Studio (or your preferred provider)
+- **Provider**: a preset (or leave it on the chat assignment)
 
 ---
 
@@ -290,47 +269,36 @@ Memories are auto-categorized based on content, but you can manually assign cate
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                        Chat Page                            │
-│  ┌─────────────────────────────────────────────────────┐   │
-│  │  User Input  →  Template + Variables + Memories     │   │
-│  └─────────────────────────┬───────────────────────────┘   │
-└────────────────────────────┼────────────────────────────────┘
-                             │
-                             ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    Prompt Executor                          │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐  │
-│  │   Resolve    │  │    Query     │  │     Build        │  │
-│  │   Provider   │→ │   Memories   │→ │     Prompt       │  │
-│  └──────────────┘  └──────────────┘  └──────────────────┘  │
-└────────────────────────────┬────────────────────────────────┘
-                             │
-              ┌──────────────┴──────────────┐
-              ▼                             ▼
-┌─────────────────────────┐    ┌─────────────────────────────┐
-│       LM Studio         │    │          Neo4j              │
-│  ┌───────────────────┐  │    │  ┌───────────────────────┐  │
-│  │   Chat Model      │  │    │  │   Memory Nodes        │  │
-│  │   (Qwen, Llama)   │  │    │  │   Relationships       │  │
-│  ├───────────────────┤  │    │  │   User Profiles       │  │
-│  │  Embedding Model  │  │    │  └───────────────────────┘  │
-│  │  (nomic-embed)    │  │    │                             │
-│  └───────────────────┘  │    │  bolt://localhost:7687     │
-│                         │    │                             │
-│  http://localhost:1234  │    └─────────────────────────────┘
-└─────────────────────────┘
++-------------------------------------------------------------+
+|                          Chat Page                          |
+|   User Input -> Template + Variables + Memories             |
++------------------------------+------------------------------+
+                               |
+                               v
++-------------------------------------------------------------+
+|                       Prompt Executor                       |
+|   Resolve Provider -> Query Memories -> Build Prompt        |
++------------------------------+------------------------------+
+                               |
+              +----------------+----------------+
+              v                                 v
++---------------------------+     +-------------------------------+
+|    Chat preset backend    |     |            Neo4j              |
+|   Splash :8001 (Mac),     |     |   Memory nodes                |
+|   Ollama, API or CLI      |     |   Relationships               |
+|                           |     |   User profiles               |
+|   Embeddings: Ollama      |     |   bolt://localhost:7687       |
+|   (nomic-embed-text)      |     |                               |
++---------------------------+     +-------------------------------+
 ```
 
 ---
 
 ## Troubleshooting
 
-### "No AI Provider configured"
+### Chat says the preset is not ready (409)
 
-1. Go to Settings
-2. Enable and activate LM Studio (or another provider)
-3. Ensure LM Studio server is running
+The message includes a fix (`PRESET_NOT_READY` or `NO_PRESET_ASSIGNED`). Use the one-click button in the banner, or go to **Settings > AI > Setup**: start Splash or Ollama, install or sign in to the CLI, or assign a preset.
 
 ### "Neo4j not connected"
 
@@ -338,17 +306,17 @@ Memories are auto-categorized based on content, but you can manually assign cate
 2. Verify credentials in `.env` match your Neo4j setup
 3. Default password is `voidserver` - update if you changed it
 
-### LM Studio not responding
+### Local runtime not responding
 
-1. Ensure the local server is started in LM Studio
-2. Check a model is loaded
-3. Verify the endpoint: `http://localhost:1234/v1`
+1. Splash: check **Settings > AI > Runtimes** shows it running; logs stream there. If another process holds port 8001, void-server will not start or stop it
+2. Ollama: check it is running (`brew services start ollama` on macOS, or `docker compose --profile ollama up -d`)
+3. Verify the endpoint, or set `OLLAMA_URL`
 
 ### Memories not being retrieved
 
 1. Check Neo4j connection on the Memories page
 2. Ensure memories exist (create some manually to test)
-3. Verify the embedding model is loaded in LM Studio
+3. Verify the embedding model is pulled in Ollama (embeddings use Ollama only)
 
 ### Slow responses
 
@@ -371,7 +339,7 @@ Memories are auto-categorized based on content, but you can manually assign cate
 ## Privacy Note
 
 Everything runs locally:
-- LM Studio processes on your machine
+- Splash or Ollama processes on your machine
 - Neo4j stores data on your machine
 - No data is sent to external services (unless you configure cloud providers)
 

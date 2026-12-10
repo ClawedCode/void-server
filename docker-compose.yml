@@ -60,6 +60,7 @@ services:
   ollama:
     image: ollama/ollama:latest
     container_name: void-ollama
+    profiles: ["ollama"]
     restart: unless-stopped
     ports:
       - "11434:11434"

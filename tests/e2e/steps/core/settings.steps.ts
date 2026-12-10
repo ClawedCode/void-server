@@ -11,6 +11,22 @@ When('I toggle the auto-collapse navigation setting', async function (this: Void
   await toggle.click();
 });
 
-Then('I should see a list of AI providers', async function (this: VoidWorld) {
-  await expect(this.page.locator('text=LM Studio, text=Provider')).toBeVisible();
+Then('I should see the AI recommendation card', async function (this: VoidWorld) {
+  await expect(this.page.getByTestId('card-recommendation')).toBeVisible({ timeout: 15000 });
+  await expect(this.page.getByTestId('recommendation-chain')).toContainText('→');
+});
+
+Then('I should see the AI setup step checklist', async function (this: VoidWorld) {
+  await expect(this.page.getByTestId('setup-steps')).toBeVisible();
+  await expect(this.page.getByTestId('setup-step-runtime')).toBeVisible();
+});
+
+When('I open the legacy settings providers URL', async function (this: VoidWorld) {
+  await this.page.goto(`${this.config.appUrl}/settings/providers`);
+  await this.page.waitForLoadState('load');
+});
+
+Then('I should be on the settings AI tab', async function (this: VoidWorld) {
+  await this.page.waitForURL(/\/settings\/ai/, { timeout: 5000 });
+  await expect(this.page.getByTestId('ai-settings')).toBeVisible();
 });

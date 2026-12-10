@@ -21,7 +21,7 @@ Memories are stored as nodes in a Neo4j graph database, enabling:
 | Component | Purpose |
 |-----------|---------|
 | [Neo4j](https://neo4j.com/download/) | Graph database for memory storage |
-| LM Studio (optional) | Embedding model for semantic search |
+| [Ollama](https://ollama.com/) (optional) | Embedding model for semantic search (the only embeddings backend) |
 
 **Neo4j Browser Access:**
 - Docker: [http://localhost:4421](http://localhost:4421)
@@ -157,7 +157,7 @@ Significant exchanges in chat can be saved as memories:
 When you send a message in chat, the system:
 
 1. **Extracts keywords** from your message
-2. **Generates embedding** (if LM Studio available)
+2. **Generates embedding** (if Ollama available)
 3. **Queries Neo4j** for relevant memories:
    - Semantic similarity (embedding distance)
    - Keyword matching
@@ -229,7 +229,9 @@ NEO4J_PASSWORD=voidserver
 NEO4J_DATABASE=neo4j
 
 # Embedding Service (for semantic search)
-LM_STUDIO_URL=http://localhost:1234/v1
+# Optional: Ollama endpoint (default http://127.0.0.1:11434)
+# OLLAMA_URL=http://127.0.0.1:11434
+# OLLAMA_EMBEDDING_MODEL=nomic-embed-text
 ```
 
 ---
@@ -269,12 +271,12 @@ LM_STUDIO_URL=http://localhost:1234/v1
    CREATE INDEX memory_content FOR (m:Memory) ON (m.content);
    ```
 
-2. Ensure LM Studio is running for embedding-based search
+2. Ensure Ollama is running for embedding-based search (native on macOS, or `docker compose --profile ollama up -d`)
 
 ### Embedding errors
 
-1. Verify LM Studio is running
-2. Check `nomic-embed-text-v1.5` model is loaded
+1. Verify Ollama is running (Settings > AI > Runtimes)
+2. Check an embedding model such as `nomic-embed-text` is pulled
 3. The system falls back to keyword search if embeddings unavailable
 
 ---

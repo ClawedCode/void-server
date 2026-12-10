@@ -6,7 +6,7 @@ The plugin touches void-server only through the `ctx` passed to its server entry
 
 ## Using it
 
-1. **AI provider**: configure one under AI Providers (Ollama, LM Studio, OpenAI, Anthropic, Gemini or a CLI). Every AI action answers `503 AI provider unavailable: <reason>` and shows a toast when none works; nothing is written in that case. The plugin picks the provider's `light`, `medium` or `deep` model per stage (narration and refinement use `deep`, validators `light`).
+1. **AI preset**: the plugin generates with the preset assigned to chat in Settings ▸ AI (see `docs/AI-PROVIDERS.md`). Every AI action answers `503 AI provider unavailable: <reason>` and shows a toast when that preset is missing or not ready; nothing is written in that case, and no other preset is used. The plugin picks the preset's `light`, `medium` or `deep` model per stage (narration and refinement use `deep`, validators `light`).
 2. **Owner key**: the whole `/api/mud` router needs it. A browser on the server machine unlocks automatically; others paste the key from `data/.owner-key` into the unlock dialog (see [docs/REMOTE-ACCESS.md](../../docs/REMOTE-ACCESS.md)).
 3. **Build or reuse a world**: themes, maps (library or procedural), templates, items, clues, encounters, locations and invitations are under the MUD sidebar section. Starter content is seeded on first load.
 4. **Players**: create host (game master) and player personas under Players; avatars are PNG/JPEG/WebP uploads up to 2 MB.

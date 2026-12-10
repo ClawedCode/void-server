@@ -1,4 +1,6 @@
 const os = require('os');
+const fs = require('fs');
+const path = require('path');
 if (process.platform === 'darwin' && process.arch === 'arm64' && !process.env.PLAYWRIGHT_HOST_PLATFORM_OVERRIDE) {
   const major = parseInt(os.release().split('.')[0], 10);
   let macVersion = 'mac15';
@@ -11,10 +13,12 @@ if (process.platform === 'darwin' && process.arch === 'arm64' && !process.env.PL
 
 const { Before, After, BeforeAll, AfterAll, setDefaultTimeout, Status } = require('@cucumber/cucumber');
 const { chromium, request } = require('@playwright/test');
-const { startMockLmStudio, stopMockLmStudio, MOCK_PORT } = require('./mocks/lmstudio');
+const { startMockLlm, stopMockLlm, MOCK_PORT } = require('./mocks/openai-compatible');
 
 let browser;
-let originalLmStudioEndpoint = null;
+const MOCK_PRESET_ID = 'e2e-mock';
+const STATE_FILE = path.resolve(__dirname, '../.state/original-assignments.json');
+let mockPresetCreated = false;
 let apiContext = null;
 
 // Cucumber step timeout (max time for a single step)
@@ -25,6 +29,22 @@ const APP_URL = process.env.TEST_APP_URL || (TEST_ENV === 'docker' ? 'http://loc
 const TEST_NO_BROWSER = process.env.TEST_NO_BROWSER === 'true';
 // When app runs in Docker, use host.docker.internal to reach mock on host
 const MOCK_HOST = TEST_ENV === 'docker' ? 'host.docker.internal' : 'localhost';
+// In Docker mode the mock runs as the openai-compatible-mock compose service
+const MOCK_URL = TEST_ENV === 'docker'
+  ? 'http://openai-compatible-mock:1234/v1'
+  : `http://${MOCK_HOST}:${MOCK_PORT}/v1`;
+
+// Put the previous chat assignment back and drop the mock preset. Safe to call twice.
+async function restoreAiConfig(ctx, original) {
+  const put = await ctx.put('/api/ai/assignments', { data: { chat: original } });
+  if (!put.ok()) {
+    console.warn(`Could not restore chat assignment (HTTP ${put.status()}); kept ${STATE_FILE}`);
+    return false;
+  }
+  await ctx.delete(`/api/ai/presets/${MOCK_PRESET_ID}`);
+  fs.rmSync(STATE_FILE, { force: true });
+  return true;
+}
 
 // Owner-only endpoints need the owner key. The runner is on loopback, so it can fetch it;
 // TEST_OWNER_KEY covers servers that don't see the runner as loopback (e.g. Docker).
@@ -39,23 +59,7 @@ const ownerHeaders = async (baseURL) => {
 };
 
 BeforeAll(async function () {
-  if (TEST_ENV !== 'docker') {
-    // Start mock LM Studio server (native mode)
-    await startMockLmStudio();
-
-    // Configure void-server to use mock LM Studio
-    apiContext = await request.newContext({ baseURL: APP_URL, extraHTTPHeaders: await ownerHeaders(APP_URL) });
-    const configResponse = await apiContext.get('/api/ai-providers');
-    const config = await configResponse.json();
-    originalLmStudioEndpoint = config.providers?.lmstudio?.endpoint;
-
-    // Update LM Studio to use mock endpoint
-    await apiContext.put('/api/ai-providers/lmstudio', {
-      data: { endpoint: `http://${MOCK_HOST}:${MOCK_PORT}/v1`, enabled: true }
-    });
-    console.log(`Configured LM Studio to use mock at ${MOCK_HOST}:${MOCK_PORT}`);
-  }
-
+  // Launch the browser first: if it fails, no configuration has been changed yet
   if (!TEST_NO_BROWSER) {
     browser = await chromium.launch({
       args: ['--remote-debugging-port=0'],
@@ -64,15 +68,54 @@ BeforeAll(async function () {
   } else {
     console.log('Browser launch skipped (TEST_NO_BROWSER=true)');
   }
+
+  if (TEST_ENV !== 'docker') await startMockLlm();
+
+  apiContext = await request.newContext({ baseURL: APP_URL, extraHTTPHeaders: await ownerHeaders(APP_URL) });
+
+  // A previous run that crashed may have left the mock assigned: put the real assignment back first
+  if (fs.existsSync(STATE_FILE)) {
+    const left = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    console.log('Replaying assignment left by an interrupted run');
+    // If the replay fails, stop here: the state file holds the user's real assignment and must not be overwritten
+    // with the current (mock) assignment below.
+    if (!(await restoreAiConfig(apiContext, left.chat ?? null))) {
+      throw new Error(`Could not restore the chat assignment saved in ${STATE_FILE}; the file was kept. Fix the server and rerun, or restore the assignment by hand and delete the file`);
+    }
+  }
+
+  // Point void-server at the mock through a direct x openai-compatible preset
+  const before = await (await apiContext.get('/api/ai/assignments')).json();
+  let original = before.assignments?.chat || null;
+  if (original?.preset === MOCK_PRESET_ID) original = null; // never record the mock as "original"
+  fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
+  fs.writeFileSync(STATE_FILE, JSON.stringify({ chat: original }));
+
+  const created = await apiContext.put(`/api/ai/presets/${MOCK_PRESET_ID}`, {
+    data: {
+      name: 'E2E mock',
+      harness: 'direct',
+      backend: 'openai-compatible',
+      enabled: true,
+      endpoint: MOCK_URL,
+      models: { light: 'test-model', medium: 'test-model', deep: 'test-model' },
+    },
+  });
+  mockPresetCreated = created.ok();
+  if (mockPresetCreated) {
+    const assigned = await apiContext.put('/api/ai/assignments', { data: { chat: { preset: MOCK_PRESET_ID, tier: 'medium' } } });
+    if (!assigned.ok()) console.warn(`Could not assign chat to ${MOCK_PRESET_ID}: HTTP ${assigned.status()}`);
+  } else {
+    fs.rmSync(STATE_FILE, { force: true });
+  }
+  console.log(`Configured preset ${MOCK_PRESET_ID} to use mock at ${MOCK_URL} (created=${mockPresetCreated})`);
 });
 
 AfterAll(async function () {
-  // Restore original LM Studio endpoint (native mode)
-  if (apiContext && originalLmStudioEndpoint) {
-    await apiContext.put('/api/ai-providers/lmstudio', {
-      data: { endpoint: originalLmStudioEndpoint }
-    });
-    console.log('Restored original LM Studio endpoint');
+  // Restore the previous chat assignment, then remove the mock preset
+  if (apiContext && mockPresetCreated && fs.existsSync(STATE_FILE)) {
+    const saved = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    if (await restoreAiConfig(apiContext, saved.chat ?? null)) console.log('Restored chat assignment and removed mock preset');
   }
   await apiContext?.dispose();
 
@@ -82,7 +125,7 @@ AfterAll(async function () {
   }
 
   if (TEST_ENV !== 'docker') {
-    await stopMockLmStudio();
+    await stopMockLlm();
   }
 });
 
@@ -132,6 +175,14 @@ After(async function ({ result }) {
   await this.request?.dispose();
 });
 
+// The fails-clearly scenario points chat at an unreachable preset. Put chat back on the mock and delete it,
+// pass or fail. The user's real assignment is only ever restored by AfterAll.
+After({ tags: '@unreachable-preset' }, async function () {
+  // apiContext is always set here: BeforeAll creates it before any scenario runs.
+  await apiContext.put('/api/ai/assignments', { data: { chat: { preset: MOCK_PRESET_ID, tier: 'medium' } } });
+  await apiContext.delete('/api/ai/presets/e2e-unreachable');
+});
+
 Before({ tags: '@requires-neo4j' }, async function () {
   if (this.shouldMock('neo4j')) {
     return 'skipped';
@@ -159,12 +210,12 @@ Before({ tags: '@automation' }, async function () {
   }
 });
 
-Before({ tags: '@requires-lmstudio' }, async function () {
-  // Mock LM Studio is always available during tests, no need to skip
-  // Just verify the mock is responding
-  const response = await this.request.post(`${this.config.appUrl}/api/ai-providers/lmstudio/test`);
-  if (!response.ok()) {
-    console.warn('Mock LM Studio test failed, skipping test');
+Before({ tags: '@requires-mock-llm' }, async function () {
+  // The mock preset is configured in BeforeAll; verify it answers
+  const response = await this.request.post(`${this.config.appUrl}/api/ai/presets/${MOCK_PRESET_ID}/test`);
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok() || !body.success) {
+    console.warn('Mock LLM preset test failed, skipping test');
     return 'skipped';
   }
 });

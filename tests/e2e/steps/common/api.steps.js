@@ -81,9 +81,10 @@ Then('the response should contain the version', async function () {
   expect(response.version).toBeDefined();
 });
 
-Then('the response should contain providers', async function () {
+Then('the response should contain presets', async function () {
   const response = this.testData.lastResponse;
-  expect(response.providers || response.activeProvider).toBeDefined();
+  expect(response.presets).toBeDefined();
+  expect(response.assignments).toBeDefined();
 });
 
 Then('the response should contain templates', async function () {

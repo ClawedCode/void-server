@@ -7,6 +7,7 @@ const express = require('express');
 const router = express.Router();
 const chatService = require('../services/chat-service');
 const promptExecutor = require('../services/prompt-executor');
+const { asyncRoute } = require('../lib/async-route');
 
 // ============================================================================
 // Chat Session Routes
@@ -91,7 +92,7 @@ router.delete('/:id', (req, res) => {
  * POST /api/chat/:id/message
  * Send a message and get a response
  */
-router.post('/:id/message', async (req, res) => {
+router.post('/:id/message', asyncRoute(async (req, res) => {
   const { content, providerOverride, modelType, maxHistory, debug, useMemory } = req.body;
 
   if (!content) {
@@ -107,11 +108,14 @@ router.post('/:id/message', async (req, res) => {
   });
 
   if (!result.success) {
+    if (result.code === 'PRESET_NOT_READY' || result.code === 'NO_PRESET_ASSIGNED') {
+      return res.status(409).json(result);
+    }
     return res.status(result.error?.includes('not found') ? 404 : 500).json(result);
   }
 
   res.json(result);
-});
+}));
 
 /**
  * GET /api/chat/:id/messages

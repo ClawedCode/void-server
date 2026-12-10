@@ -16,7 +16,7 @@ export const nativeConfig: TestConfig = {
       gateway: 'http://localhost:8080/ipfs',
       mock: false,
     },
-    lmstudio: {
+    mockLlm: {
       url: 'http://localhost:1234/v1',
       mock: true,
     },

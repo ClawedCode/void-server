@@ -27,6 +27,7 @@ const federationRoutes = require('./routes/federation');
 
 // Wallet management (core functionality for federation auth)
 const walletRoutes = require('./services/wallet/routes');
+const { registerSigninTerminal } = require('./sockets/signin-terminal');
 
 // Owner key: guards plugin management, server restart and plugin APIs (all modes)
 const ownerKeyService = require('./services/owner-key-service');
@@ -37,7 +38,7 @@ const { setIO } = require('./utils/broadcast');
 const { loadPlugins, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
 
 // The following services are skipped in bootstrap mode
-let aiProvider, aiProvidersRoutes, promptExecutor, promptsRoutes, chatRoutes;
+let aiProvider, aiRoutes, promptExecutor, promptsRoutes, chatRoutes;
 let memoriesRoutes, neo4jLauncher, backupRoutes, browsersRoutes, browserService, ffmpegService;
 let versionRoutes, versionService, ipfsRoutes, ollamaRoutes, ollamaService;
 let audioRoutes;
@@ -45,7 +46,7 @@ let audioRoutes;
 if (!BOOTSTRAP_MODE) {
   // Provider system
   aiProvider = require('./services/ai-provider');
-  aiProvidersRoutes = require('./routes/ai-providers');
+  aiRoutes = require('./routes/ai');
 
   // Prompt and Chat system
   promptExecutor = require('./services/prompt-executor');
@@ -159,6 +160,8 @@ const broadcastLog = (type, message) => {
 
 // Send buffered logs and app info to new clients
 io.on('connection', (socket) => {
+  registerSigninTerminal(socket);
+
   // Send app info (version, etc.) to the client
   socket.emit('app-info', {
     version: APP_VERSION,
@@ -291,8 +294,8 @@ app.use('/wallet', walletRoutes);
 
 // The following routes are skipped in bootstrap mode
 if (!BOOTSTRAP_MODE) {
-  // Providers API
-  app.use('/api/ai-providers', aiProvidersRoutes);
+  // AI API (catalog, presets, assignments, system)
+  app.use('/api/ai', aiRoutes);
 
   // Prompts and Chat API
   app.use('/api/prompts', promptsRoutes);

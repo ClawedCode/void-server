@@ -41,21 +41,6 @@ EOF
   "publicGateway": "https://gateway.pinata.cloud/ipfs"
 }
 EOF
-
-  cat > "$PROJECT_DIR/test-data/ai-providers.json" << EOF
-{
-  "activeProvider": "lmstudio",
-  "providers": {
-    "lmstudio": {
-      "name": "LM Studio (Mock)",
-      "type": "api",
-      "enabled": true,
-      "endpoint": "http://localhost:1234/v1",
-      "apiKey": "test-key"
-    }
-  }
-}
-EOF
 }
 
 wait_for_service() {
@@ -110,19 +95,6 @@ start_native() {
       ipfs/kubo:latest
   fi
 
-  if ! docker ps | grep -q "void-lmstudio-mock"; then
-    print_step "Starting LM Studio mock..."
-    if [ -d "$PROJECT_DIR/tests/e2e/mocks/lmstudio" ]; then
-      docker build -t void-lmstudio-mock "$PROJECT_DIR/tests/e2e/mocks/lmstudio"
-      docker run -d \
-        --name void-lmstudio-mock \
-        -p 1234:1234 \
-        void-lmstudio-mock
-    else
-      print_warning "LM Studio mock not found, skipping..."
-    fi
-  fi
-
   print_step "Waiting for services to be healthy..."
   wait_for_service "Neo4j" "http://localhost:7474" 60
   wait_for_service "IPFS" "http://localhost:5001/api/v0/id" 30
@@ -131,7 +103,6 @@ start_native() {
   echo ""
   echo "  Neo4j Browser: http://localhost:7474"
   echo "  IPFS API: http://localhost:5001"
-  echo "  LM Studio Mock: http://localhost:1234"
   echo ""
   echo "To start void-server:"
   echo "  NODE_ENV=test node server/index.js"
@@ -162,8 +133,8 @@ start_docker() {
 
 stop_native() {
   print_step "Stopping native test environment..."
-  docker stop void-neo4j-test void-ipfs-test void-lmstudio-mock 2>/dev/null || true
-  docker rm void-neo4j-test void-ipfs-test void-lmstudio-mock 2>/dev/null || true
+  docker stop void-neo4j-test void-ipfs-test 2>/dev/null || true
+  docker rm void-neo4j-test void-ipfs-test 2>/dev/null || true
 }
 
 stop_docker() {
@@ -178,7 +149,7 @@ status() {
   echo ""
 
   echo "Native mode containers:"
-  for container in void-neo4j-test void-ipfs-test void-lmstudio-mock; do
+  for container in void-neo4j-test void-ipfs-test; do
     if docker ps | grep -q "$container"; then
       echo -e "  $container: ${GREEN}running${NC}"
     else

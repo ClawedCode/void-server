@@ -20,10 +20,6 @@ export class DashboardPage extends BasePage {
     return this.page.locator('text=Neo4j').locator('..').locator('..');
   }
 
-  get lmStudioStatus(): Locator {
-    return this.page.locator('text=LM Studio').locator('..').locator('..');
-  }
-
   get ipfsStatus(): Locator {
     return this.page.locator('text=IPFS').locator('..').locator('..');
   }
@@ -51,9 +47,6 @@ export class DashboardPage extends BasePage {
     switch (service.toLowerCase()) {
       case 'neo4j':
         statusLocator = this.neo4jStatus;
-        break;
-      case 'lm studio':
-        statusLocator = this.lmStudioStatus;
         break;
       case 'ipfs':
         statusLocator = this.ipfsStatus;

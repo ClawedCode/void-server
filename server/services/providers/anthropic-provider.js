@@ -5,6 +5,7 @@
 
 const BaseProvider = require('./base-provider');
 const http = require('../../lib/http-client');
+const { backendById } = require('../ai/backends');
 
 class AnthropicProvider extends BaseProvider {
   constructor(config) {
@@ -98,15 +99,11 @@ class AnthropicProvider extends BaseProvider {
   }
 
   async getModels() {
-    // Anthropic doesn't have a public models endpoint
-    // Return the configured models
+    // No model listing is used here; offer the catalog's current ids (backends.js is the single source).
+    const catalogModels = backendById('anthropic-api')?.models || {};
     return {
       success: true,
-      models: [
-        { id: 'claude-sonnet-4-20250514', name: 'Claude Sonnet 4', description: 'Balanced performance' },
-        { id: 'claude-haiku-4-20250514', name: 'Claude Haiku 4', description: 'Fast and efficient' },
-        { id: 'claude-opus-4-20250514', name: 'Claude Opus 4', description: 'Most capable' }
-      ],
+      models: [...new Set(Object.values(catalogModels))].map((id) => ({ id, name: id })),
       configured: Object.entries(this.config.models || {}).map(([type, model]) => ({
         type,
         model,

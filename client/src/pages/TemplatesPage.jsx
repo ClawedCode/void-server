@@ -14,6 +14,7 @@ import {
   Shield,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { isEmbeddingsOnly } from '../components/ai/presetFilters';
 
 function TemplatesPage() {
   const [templates, setTemplates] = useState([]);
@@ -32,7 +33,7 @@ function TemplatesPage() {
     description: '',
     template: '',
     variables: [],
-    provider: { key: '', modelType: 'medium' },
+    provider: null,
     settings: { temperature: 0.7, max_tokens: 2048 },
   });
 
@@ -50,7 +51,7 @@ function TemplatesPage() {
     const response = await fetch('/api/prompts/providers');
     const data = await response.json();
     if (data.success) {
-      setProviders(data.providers);
+      setProviders(data.providers.filter(p => !isEmbeddingsOnly(p.key, p)));
     }
   }, []);
 
@@ -78,7 +79,7 @@ function TemplatesPage() {
       description: '',
       template: '',
       variables: [],
-      provider: { key: 'lmstudio', modelType: 'medium' },
+      provider: null,
       settings: { temperature: 0.7, max_tokens: 2048 },
     });
     setTestResult(null);
@@ -94,7 +95,8 @@ function TemplatesPage() {
       description: template.description || '',
       template: template.template,
       variables: template.variables || [],
-      provider: template.provider || { key: '', modelType: 'medium' },
+      // Older templates may carry a v1 { key } pin: only { preset } counts now.
+      provider: template.provider?.preset ? template.provider : null,
       settings: template.settings || { temperature: 0.7, max_tokens: 2048 },
     });
     setTestResult(null);
@@ -234,7 +236,11 @@ function TemplatesPage() {
           </div>
         ) : (
           templates.map(template => (
-            <div key={template.id} data-testid={`template-${template.id}`} className="card template-item">
+            <div
+              key={template.id}
+              data-testid={`template-${template.id}`}
+              className="card template-item"
+            >
               <div
                 className="flex items-center justify-between cursor-pointer"
                 onClick={() =>
@@ -262,9 +268,9 @@ function TemplatesPage() {
                       Core
                     </span>
                   )}
-                  {template.provider?.key && (
+                  {template.provider?.preset && (
                     <span className="text-xs px-2 py-1 rounded bg-border text-text-secondary">
-                      {template.provider.key}
+                      {template.provider.preset}
                     </span>
                   )}
                   <button
@@ -442,19 +448,25 @@ function TemplatesPage() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-text-secondary mb-1">
-                    Provider
+                    Preset
                   </label>
                   <select
-                    value={formData.provider.key}
+                    value={formData.provider?.preset || ''}
                     onChange={e =>
                       setFormData({
                         ...formData,
-                        provider: { ...formData.provider, key: e.target.value },
+                        provider: e.target.value
+                          ? {
+                              preset: e.target.value,
+                              modelType: formData.provider?.modelType || 'medium',
+                            }
+                          : null,
                       })
                     }
                     className="form-input w-full"
+                    data-testid="template-preset"
                   >
-                    <option value="">Use active provider</option>
+                    <option value="">Use chat assignment</option>
                     {providers.map(p => (
                       <option key={p.key} value={p.key}>
                         {p.name}
@@ -467,13 +479,15 @@ function TemplatesPage() {
                     Model Type
                   </label>
                   <select
-                    value={formData.provider.modelType}
+                    value={formData.provider?.modelType || 'medium'}
                     onChange={e =>
                       setFormData({
                         ...formData,
                         provider: { ...formData.provider, modelType: e.target.value },
                       })
                     }
+                    disabled={!formData.provider}
+                    title={formData.provider ? undefined : 'The chat assignment sets the tier'}
                     className="form-input w-full"
                   >
                     <option value="light">Light (fast)</option>
