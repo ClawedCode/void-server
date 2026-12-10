@@ -1,7 +1,24 @@
 import { Routes, Route, useParams } from 'react-router-dom';
 import { Swords } from 'lucide-react';
+import ThemesPage from './pages/library/ThemesPage';
+import CluesPage from './pages/library/CluesPage';
+import ItemsPage from './pages/library/ItemsPage';
+import EncountersPage from './pages/library/EncountersPage';
+import LocationsPage from './pages/library/LocationsPage';
+import InvitationsPage from './pages/library/InvitationsPage';
 
-const LIBRARY_KINDS = ['themes', 'clues', 'items', 'encounters', 'locations', 'maps', 'templates', 'invitations'];
+// Library kinds with real pages; an optional :id opens that entry's edit panel
+const LIBRARY_PAGES = {
+  themes: ThemesPage,
+  clues: CluesPage,
+  items: ItemsPage,
+  encounters: EncountersPage,
+  locations: LocationsPage,
+  invitations: InvitationsPage
+};
+
+// Kinds still waiting on their pages (maps/templates)
+const PLACEHOLDER_KINDS = ['maps', 'templates'];
 
 // Placeholder until the real page lands; shows the matched route params
 const Placeholder = ({ title }) => {
@@ -33,10 +50,13 @@ const MudApp = () => (
     <Route path="game/:id" element={<Placeholder title="Game" />} />
     <Route path="game/:id/:turn" element={<Placeholder title="Game Turn" />} />
     <Route path="game/:id/:turn/:role" element={<Placeholder title="Game Turn" />} />
-    {LIBRARY_KINDS.map(kind => (
+    {Object.entries(LIBRARY_PAGES).map(([kind, Page]) => (
+      <Route key={kind} path={`library/${kind}/:id?`} element={<Page />} />
+    ))}
+    {PLACEHOLDER_KINDS.map(kind => (
       <Route key={kind} path={`library/${kind}`} element={<Placeholder title={capitalize(kind)} />} />
     ))}
-    {LIBRARY_KINDS.map(kind => (
+    {PLACEHOLDER_KINDS.map(kind => (
       <Route key={`${kind}-id`} path={`library/${kind}/:id`} element={<Placeholder title={capitalize(kind)} />} />
     ))}
     <Route path="library/maps/:id/:roomId" element={<Placeholder title="Map Room" />} />
