@@ -254,7 +254,7 @@ const WalkthroughsPage = () => {
       </section>
 
       {duplicating && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-[var(--color-background-translucent)] z-50 flex items-center justify-center p-4">
           <div className="bg-[var(--color-surface-solid)] border border-[var(--color-border)] rounded-lg p-5 w-full max-w-md space-y-3">
             <h3 className="font-semibold text-[var(--color-text-primary)]">Duplicate {duplicating.id}</h3>
             <input
@@ -276,7 +276,7 @@ const WalkthroughsPage = () => {
       )}
 
       {editor && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-[var(--color-background-translucent)] z-50 flex items-center justify-center p-4">
           <div className="bg-[var(--color-surface-solid)] border border-[var(--color-border)] rounded-lg p-5 w-full max-w-3xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-[var(--color-text-primary)]">

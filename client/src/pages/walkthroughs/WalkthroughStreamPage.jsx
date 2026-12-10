@@ -7,12 +7,11 @@ import { WebSocketProvider } from '../../contexts/WebSocketContext';
 import OwnerGate from '../../components/OwnerGate';
 import { createRunner } from '../../walkthrough/runner';
 import { createTransport } from '../../walkthrough/transport';
+import { createProgressReporter } from '../../walkthrough/progress-reporter';
 import BootOverlay from './BootOverlay';
 import { useWalkthroughSession, totalSteps } from './useWalkthroughSession';
 
 const TERMINAL = ['completed', 'failed', 'stopped'];
-const PAUSED_RETRY_MS = 1000;
-const PAUSED_RETRY_MAX = 600;
 
 const GRID = {
   1: 'grid-cols-1 grid-rows-1',
@@ -24,13 +23,6 @@ const GRID = {
 const frameSrc = (route, n) => `${route}${route.includes('?') ? '&' : '?'}walkthrough=1&frame=${n}`;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// Position that follows a finished step, or null when the step was the last one.
-const nextPosition = (scenario, phase, step) => {
-  if (step + 1 < scenario.phases[phase].steps.length) return { phase, step: step + 1 };
-  if (phase + 1 < scenario.phases.length) return { phase: phase + 1, step: 0 };
-  return null;
-};
-
 const StreamView = ({ sessionId }) => {
   const { session, scenario, error, update } = useWalkthroughSession(sessionId);
   const frameRefs = useRef({});
@@ -38,9 +30,6 @@ const StreamView = ({ sessionId }) => {
   const runnerRef = useRef(null);
   const lifeRef = useRef('idle'); // idle | booting | running | done
   const bootRef = useRef(Promise.resolve());
-  const queueRef = useRef(Promise.resolve());
-  const posRef = useRef({ phase: 0, step: 0 });
-  const failureRef = useRef(null);
   const [overlay, setOverlay] = useState(false);
   const [runKey, setRunKey] = useState(0);
   const [pos, setPos] = useState(null);
@@ -71,82 +60,48 @@ const StreamView = ({ sessionId }) => {
     []
   );
 
-  // Progress posts are chained so they reach the server in order. Resolves to an Error or null.
   const postProgress = useCallback(
-    body => {
-      queueRef.current = queueRef.current.then(() =>
-        apiJson(`${sessionUrl}/progress`, { method: 'POST', body }).then(
-          data => {
-            update(data.session);
-            return null;
-          },
-          err => err
-        )
-      );
-      return queueRef.current;
-    },
+    body =>
+      apiJson(`${sessionUrl}/progress`, { method: 'POST', body }).then(data => {
+        update(data.session);
+      }),
     [sessionUrl, update]
-  );
-
-  // The terminal post is retried while the session is paused so the end of the run is never lost.
-  const postFinal = useCallback(
-    async body => {
-      for (let attempt = 0; attempt < PAUSED_RETRY_MAX; attempt++) {
-        const err = await postProgress(body);
-        if (!err || !/paused/.test(err.message)) return;
-        await sleep(PAUSED_RETRY_MS);
-      }
-    },
-    [postProgress]
-  );
-
-  const finish = useCallback(
-    (result, thrown) => {
-      lifeRef.current = 'done';
-      const here = posRef.current;
-      const lastPhase = scenario.phases.length - 1;
-      if (result === 'completed') {
-        postFinal({ phase: lastPhase, step: scenario.phases[lastPhase].steps.length, status: 'completed' });
-      } else if (result === 'stopped') {
-        postFinal({ ...here, status: 'stopped' });
-      } else {
-        const message = thrown?.message || failureRef.current || 'Walkthrough failed';
-        postFinal({ ...here, status: 'failed', error: message });
-      }
-    },
-    [scenario, postFinal]
   );
 
   const launch = useCallback(
     (fromPhase, fromStep) => {
       lifeRef.current = 'running';
-      failureRef.current = null;
       const transport = transportRef.current;
+      const reporter = createProgressReporter({
+        scenario,
+        post: postProgress,
+        onError: err => setProblem(`Progress not recorded: ${err.message}`),
+      });
+      reporter.reset({ phase: fromPhase, step: fromStep });
       const runner = createRunner({
         scenario,
         send: transport.send,
         waitForEvent: transport.waitForEvent,
         getState: transport.getState,
         sleep,
-        onProgress: ({ phase, step, status, error: stepError }) => {
-          if (status === 'running') {
-            posRef.current = { phase, step };
-            setPos({ phase, step });
-          } else if (status === 'done') {
-            const next = nextPosition(scenario, phase, step);
-            if (next) postProgress(next);
-          } else if (status === 'failed') {
-            failureRef.current = stepError;
-          }
+        onProgress: event => {
+          if (event.status === 'running') setPos({ phase: event.phase, step: event.step });
+          reporter.onProgress(event);
         },
       });
       runnerRef.current = runner;
       runner.run(fromPhase, fromStep).then(
-        result => finish(result),
-        thrown => finish('failed', thrown)
+        result => {
+          lifeRef.current = 'done';
+          return reporter.finish(result);
+        },
+        thrown => {
+          lifeRef.current = 'done';
+          return reporter.finish('failed', thrown);
+        }
       );
     },
-    [scenario, postProgress, finish]
+    [scenario, postProgress]
   );
 
   // Session status drives the lifecycle: created -> boot overlay -> start -> run; admin pause/stop/reset follow.
@@ -159,7 +114,6 @@ const StreamView = ({ sessionId }) => {
       if (life === 'done') {
         setRunKey(k => k + 1);
         setPos(null);
-        posRef.current = { phase: 0, step: 0 };
       }
       lifeRef.current = 'booting';
       setOverlay(true);
@@ -172,8 +126,7 @@ const StreamView = ({ sessionId }) => {
       setOverlay(true);
     } else if (status === 'running') {
       if (life === 'idle' || life === 'booting') {
-        posRef.current = { phase: session.currentPhase, step: session.currentStep };
-        setPos(posRef.current);
+        setPos({ phase: session.currentPhase, step: session.currentStep });
         launch(session.currentPhase, session.currentStep);
       } else if (life === 'running') {
         runnerRef.current?.resume();
