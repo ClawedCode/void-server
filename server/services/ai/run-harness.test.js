@@ -21,10 +21,16 @@ const fakeChild = ({ stdout = '', stderr = '', code = 0, hang = false } = {}) =>
   return c;
 };
 
+const withEnv = (vars, fn) => {
+  const prior = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, vars);
+  try { return fn(); } finally {
+    for (const [k, v] of Object.entries(prior)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+};
+
 test('claude x splash: model flag, model env, stdin, scrubbed env', () => {
-  process.env.OPENAI_API_KEY = 'leak';
-  const i = inv(preset('claude', 'splash', { light: 'inkling2-mini' }), 'hi', 'light');
-  delete process.env.OPENAI_API_KEY;
+  const i = withEnv({ OPENAI_API_KEY: 'leak' }, () => inv(preset('claude', 'splash', { light: 'inkling2-mini' }), 'hi', 'light'));
   const k = i.args.indexOf('--model');
   assert.equal(i.args[k + 1], 'inkling2-mini');
   for (const n of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL']) {
@@ -68,12 +74,16 @@ test('codex: "-" last, prompt on stdin', () => {
 });
 
 test('unsafe argv refused without spawning', async () => {
-  const p = preset('codex', 'codex-subscription', { medium: '--dangerously-bypass-approvals-and-sandbox' });
-  assert.throws(() => inv(p, 'x'), /forbidden/);
+  const p = preset('codex', 'codex-subscription', {});
+  const resolved = materialize(p, { runtimes: {}, env: {} }).resolved;
+  resolved.args = [...resolved.args, '--dangerously-bypass-approvals-and-sandbox'];
+  assert.throws(() => buildInvocation(p, resolved, 'x'), /forbidden/);
+  // Through runHarness: a model id carrying a forbidden token is refused before spawn.
   let spawned = false;
-  const r = await runHarness(p, 'x', { timeoutMs: 100, spawnImpl: () => { spawned = true; return fakeChild(); } });
+  const r = await runHarness(preset('codex', 'codex-subscription', { medium: '--dangerously-x' }), 'x', {
+    timeoutMs: 100, spawnImpl: () => { spawned = true; return fakeChild(); },
+  });
   assert.equal(r.success, false);
-  assert.match(r.error, /forbidden/);
   assert.equal(spawned, false);
 });
 
@@ -122,4 +132,83 @@ test('HarnessProvider.getModels hits /v1/models for splash', async () => {
   const r = await p.getModels();
   assert.equal(url, 'http://127.0.0.1:8001/v1/models');
   assert.equal(r.models[0].model, 'm1');
+});
+
+test('child env is an allowlist', () => {
+  const i = withEnv({
+    ANTHROPIC_BASE_URL: 'http://evil', CLAUDE_CODE_USE_BEDROCK: '1', CLAUDECODE: '1',
+    GOOGLE_APPLICATION_CREDENTIALS: '/x', PATH: process.env.PATH || '/bin', HOME: process.env.HOME || '/h',
+  }, () => inv(preset('claude', 'claude-subscription'), 'hi'));
+  for (const k of ['ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDECODE', 'GOOGLE_APPLICATION_CREDENTIALS']) {
+    assert.equal(i.env[k], undefined, k);
+  }
+  assert.ok(i.env.PATH);
+  assert.ok(i.env.HOME);
+});
+
+test('NUL prompt via agy resolves failure without spawning', async () => {
+  let spawned = false;
+  const r = await runHarness(preset('antigravity', 'antigravity-subscription'), 'a\u0000b', {
+    spawnImpl: () => { spawned = true; return fakeChild(); },
+  });
+  assert.equal(r.success, false);
+  assert.equal(spawned, false);
+});
+
+test('synchronous spawn throw resolves failure', async () => {
+  const r = await runHarness(preset('claude', 'claude-subscription'), 'hi', {
+    timeoutMs: 100, spawnImpl: () => { throw new Error('boom'); },
+  });
+  assert.equal(r.success, false);
+  assert.match(r.error, /boom/);
+});
+
+test('spawn error event resolves failure', async () => {
+  const r = await runHarness(preset('claude', 'claude-subscription'), 'hi', {
+    timeoutMs: 1000,
+    spawnImpl: () => { const c = fakeChild({ hang: true }); setImmediate(() => c.emit('error', new Error('ENOENT'))); return c; },
+  });
+  assert.equal(r.success, false);
+  assert.match(r.error, /ENOENT/);
+});
+
+test('invalid model ids are rejected without spawning', async () => {
+  for (const bad of ['--mcp-config=x', 'a b']) {
+    let spawned = false;
+    const r = await runHarness(preset('claude', 'claude-subscription', { medium: bad }), 'hi', {
+      timeoutMs: 100, spawnImpl: () => { spawned = true; return fakeChild(); },
+    });
+    assert.equal(r.success, false);
+    assert.equal(r.error, 'Invalid model id');
+    assert.equal(spawned, false);
+  }
+});
+
+test('spawn options hide windows', async () => {
+  let o;
+  await runHarness(preset('claude', 'claude-subscription'), 'hi', { timeoutMs: 1000, spawnImpl: (c, a, opts) => { o = opts; return fakeChild(); } });
+  assert.equal(o.windowsHide, true);
+});
+
+test('claude does not duplicate a pinned --model', () => {
+  const p = preset('claude', 'claude-subscription', { medium: 'sonnet-x' });
+  const resolved = materialize(p, { runtimes: {}, env: {} }).resolved;
+  resolved.args = [...resolved.args, '--model', 'pinned'];
+  const i = buildInvocation(p, resolved, 'hi');
+  assert.equal(i.args.filter((a) => a === '--model').length, 1);
+});
+
+test('forbidden-argument message truncates the token', () => {
+  const p = preset('codex', 'codex-subscription', {});
+  const resolved = materialize(p, { runtimes: {}, env: {} }).resolved;
+  resolved.args = [...resolved.args, '--dangerously-' + 'x'.repeat(200)];
+  assert.throws(() => buildInvocation(p, resolved, 'hi'), (e) => /forbidden/.test(e.message) && e.message.length < 120);
+});
+
+test('getModels: non-JSON local response resolves error', async () => {
+  const p = new HarnessProvider(preset('claude', 'splash'), {
+    fetchImpl: async () => ({ ok: true, json: async () => { throw new SyntaxError('bad'); } }),
+  });
+  const r = await p.getModels();
+  assert.equal(r.success, false);
 });

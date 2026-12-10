@@ -6,15 +6,22 @@ const { harnessById } = require('./harnesses');
 const { materialize, resolveSecrets } = require('./materialize');
 const { findUnsafeArgs } = require('./safety');
 
-const STRIPPED_ENV = /^(ANTHROPIC_|OPENAI_|GEMINI_|GOOGLE_API)/;
+const ENV_ALLOW = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TMPDIR', 'TZ',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy']);
+const ENV_ALLOW_WIN = new Set(['SystemRoot', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE', 'PATHEXT', 'COMSPEC']);
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/;
 const EFFORT_SUFFIX = /^(.+)-(low|medium|high|xhigh|max)$/;
 
 const tierModel = (preset, tier) => preset.models?.[tier] || preset.models?.medium || null;
 
+// Allowlisted inherited env only: nothing from the parent's provider/credential config leaks in.
+const baseEnv = (source = process.env) => Object.fromEntries(
+  Object.entries(source).filter(([k]) => ENV_ALLOW.has(k) || k.startsWith('LC_')
+    || (process.platform === 'win32' && ENV_ALLOW_WIN.has(k)))
+);
+
 const buildEnv = (preset, resolved, model) => {
-  const inherited = Object.fromEntries(
-    Object.entries(process.env).filter(([k]) => !STRIPPED_ENV.test(k))
-  );
+  const inherited = baseEnv();
   const modelEnv = model ? Object.fromEntries(resolved.modelEnv.map((n) => [n, model])) : {};
   return { ...inherited, ...resolveSecrets(resolved, preset), ...modelEnv };
 };
@@ -24,6 +31,7 @@ const buildInvocation = (preset, resolved, prompt, tier = 'medium', { harnessLoo
   const harness = harnessLookup(resolved.harness);
   const model = tierModel(preset, tier);
   const args = [...resolved.args];
+  if (model && !MODEL_ID.test(model)) throw new Error('Invalid model id');
 
   if (model && harness.modelFlag) {
     if (harness.effortFlag) {
@@ -44,9 +52,18 @@ const buildInvocation = (preset, resolved, prompt, tier = 'medium', { harnessLoo
   }
 
   const unsafe = findUnsafeArgs(args);
-  if (unsafe.length) throw new Error(`Refused to run: forbidden argument ${unsafe.join(' ')}`);
+  if (unsafe.length) {
+    const shown = unsafe.map((a) => String(a).slice(0, 40)).join(' ');
+    throw new Error(`Refused to run: forbidden argument ${shown}`);
+  }
 
-  return { command: resolved.command, args, env: buildEnv(preset, resolved, model), stdin, cwd: resolved.cwd };
+  const env = buildEnv(preset, resolved, model);
+  const hasNul = (v) => typeof v === 'string' && v.includes('\0');
+  if (args.some(hasNul) || Object.entries(env).some(([k, v]) => hasNul(k) || hasNul(v))) {
+    throw new Error('Refused to run: argument contains a NUL byte');
+  }
+
+  return { command: resolved.command, args, env, stdin, cwd: resolved.cwd };
 };
 
 const killTree = (child, killGroup) => {
@@ -77,7 +94,11 @@ const runHarness = (preset, prompt, opts = {}) => {
   } catch (e) {
     return Promise.resolve(done({ success: false, error: e.message }));
   }
-  if (inv.cwd) fs.mkdirSync(inv.cwd, { recursive: true });
+  if (inv.cwd) {
+    try { fs.mkdirSync(inv.cwd, { recursive: true }); } catch (e) {
+      return Promise.resolve(done({ success: false, error: `Cannot prepare working directory: ${e.message}` }));
+    }
+  }
   const limit = timeoutMs || harnessById(m.resolved.harness)?.defaultTimeoutMs || 120000;
 
   return new Promise((resolve) => {
@@ -93,12 +114,18 @@ const runHarness = (preset, prompt, opts = {}) => {
       resolve(done(r));
     };
 
-    const child = spawnImpl(inv.command, inv.args, {
-      cwd: inv.cwd || undefined,
-      env: inv.env,
-      detached: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    let child;
+    try {
+      child = spawnImpl(inv.command, inv.args, {
+        cwd: inv.cwd || undefined,
+        env: inv.env,
+        detached: true,
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (e) {
+      return finish({ success: false, error: `Failed to start ${inv.command}: ${e.message}` });
+    }
     timer = setTimeout(() => {
       timedOut = true;
       child.stdin?.end();
@@ -121,4 +148,4 @@ const runHarness = (preset, prompt, opts = {}) => {
   });
 };
 
-module.exports = { buildInvocation, runHarness, tierModel };
+module.exports = { buildInvocation, runHarness, tierModel, baseEnv };
