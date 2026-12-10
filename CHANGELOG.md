@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Features
+
+- **Client owner unlock** - `apiFetch`/`apiJson` helpers attach the owner key, an unlock dialog appears on 401, and the socket authenticates with the key; Vite dev server binds to 127.0.0.1 unless `VITE_HOST` is set
+
 ## [0.17.3] - 2026-02-20
 
 ### Features

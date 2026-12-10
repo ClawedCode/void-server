@@ -22,6 +22,7 @@ import * as LucideIcons from 'lucide-react';
 import toast from 'react-hot-toast';
 import IconPicker from '../components/IconPicker';
 import { useWebSocket } from '../contexts/WebSocketContext';
+import { apiFetch } from '../utils/api';
 
 // Convert kebab-case to PascalCase for lucide-react imports
 const kebabToPascal = str => {
@@ -113,14 +114,14 @@ const PluginManager = () => {
     setRestarting(true);
     toast.loading('Restarting server...', { id: 'restart' });
 
-    await fetch('/api/server/restart', { method: 'POST' });
+    await apiFetch('/api/server/restart', { method: 'POST' });
 
     // Wait for server to come back up
     let attempts = 0;
     const maxAttempts = 30;
     const checkServer = async () => {
       attempts++;
-      const response = await fetch('/api/plugins').catch(() => null);
+      const response = await apiFetch('/api/plugins').catch(() => null);
       if (response?.ok) {
         toast.success('Server restarted. Reloading...', { id: 'restart' });
         // Full page reload to reinitialize plugins and navigation
@@ -140,7 +141,7 @@ const PluginManager = () => {
   // Fetch plugins data
   const fetchPlugins = useCallback(async () => {
     setLoading(true);
-    const response = await fetch('/api/plugins');
+    const response = await apiFetch('/api/plugins');
     if (response.ok) {
       const data = await response.json();
       setInstalledPlugins(data.installed || []);
@@ -151,7 +152,7 @@ const PluginManager = () => {
 
   // Fetch plugin updates
   const fetchPluginUpdates = useCallback(async () => {
-    const response = await fetch('/api/plugins/updates');
+    const response = await apiFetch('/api/plugins/updates');
     if (response.ok) {
       const data = await response.json();
       const updates = {};
@@ -169,7 +170,7 @@ const PluginManager = () => {
     setUpdatingPlugin(plugin.name);
     toast.loading(`Updating ${plugin.name}...`, { id: `update-${plugin.name}` });
 
-    const response = await fetch(`/api/plugins/${plugin.name}/update`, {
+    const response = await apiFetch(`/api/plugins/${plugin.name}/update`, {
       method: 'POST',
     });
 
@@ -198,7 +199,7 @@ const PluginManager = () => {
     setTogglingPlugin(plugin.name);
     const newEnabled = !plugin.enabled;
 
-    const response = await fetch(`/api/plugins/${plugin.name}/enable`, {
+    const response = await apiFetch(`/api/plugins/${plugin.name}/enable`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled: newEnabled }),
@@ -234,7 +235,7 @@ const PluginManager = () => {
   const handleInstall = async plugin => {
     setInstalling(plugin.name);
 
-    const response = await fetch('/api/plugins/install', {
+    const response = await apiFetch('/api/plugins/install', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ plugin: plugin.name }),
@@ -264,7 +265,7 @@ const PluginManager = () => {
 
     setInstalling('url');
 
-    const response = await fetch('/api/plugins/install', {
+    const response = await apiFetch('/api/plugins/install', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ gitUrl: installUrl.trim() }),
@@ -292,7 +293,7 @@ const PluginManager = () => {
 
   // Handle uninstall
   const handleUninstall = async plugin => {
-    const response = await fetch(`/api/plugins/${plugin.name}`, {
+    const response = await apiFetch(`/api/plugins/${plugin.name}`, {
       method: 'DELETE',
     });
 
@@ -332,7 +333,7 @@ const PluginManager = () => {
     setSaving(true);
     const navSection = customSection || formData.navSection;
 
-    const response = await fetch(`/api/plugins/${editingPlugin.name}/config`, {
+    const response = await apiFetch(`/api/plugins/${editingPlugin.name}/config`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

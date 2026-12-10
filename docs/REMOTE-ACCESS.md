@@ -122,6 +122,15 @@ volumes:
 - **Device authorization** - New devices must be approved in your admin console
 - **Access controls** - Use Tailscale ACLs to restrict which devices can access what
 
+## Owner Key (Unlocking Owner-Only Actions)
+
+Some actions (plugin install/enable, MUD plugin endpoints) require the owner key stored in `data/.owner-key`.
+
+- **On the server machine** (`http://localhost:4401`): the browser unlocks automatically.
+- **From a remote browser** (Tailscale, LAN): the first owner-only action shows an "Owner key required" dialog. Paste the contents of `data/.owner-key` from the server. The key is kept in that browser's localStorage.
+- **Behind a reverse proxy on the same host**: the server only auto-unlocks genuine loopback requests. Make the proxy forward `X-Forwarded-For` and set `TRUST_PROXY=loopback` so remote clients are not mistaken for local ones. Never use `TRUST_PROXY=true` (it is rejected). Avoid hop counts such as `TRUST_PROXY=1` unless the server port is firewalled so only the proxy can reach it.
+- **Dev server**: Vite binds to `127.0.0.1` by default. Set `VITE_HOST=0.0.0.0` to expose it to other devices.
+
 ## Troubleshooting
 
 ### Can't connect from phone

@@ -4,6 +4,7 @@ import { Toaster } from 'react-hot-toast';
 import Navigation from './Navigation';
 import MobileHeader from './MobileHeader';
 import ServerLogsViewer from './ServerLogsViewer';
+import OwnerGate from './OwnerGate';
 import { WebSocketProvider } from '../contexts/WebSocketContext';
 
 const Layout = () => {
@@ -52,6 +53,7 @@ const Layout = () => {
     <WebSocketProvider>
       <div className="flex h-screen overflow-hidden text-[var(--color-text-primary)]">
         <Toaster position="top-right" />
+        <OwnerGate />
 
         {/* Mobile Header */}
         <MobileHeader sidebarOpen={sidebarOpen} toggleSidebar={toggleSidebar} />
