@@ -174,7 +174,7 @@ plugins/void-plugin-mud/
 
 ### 6. Dropped from the source
 
-Legacy X-mention live game (`mud-service`), queue/draft/publish code paths (return in Project 2), CatGPT world/story bridges, live-MUD probe, wallet helper + Solana deposit/treasure UI and rendering, `void-mud` iframe walkthrough + its scenarios, existing staged games, characters, avatars, unused components (`TimelineControls`, `mud-walkthrough/*`), dead `map-generator.js`, `MapView.jsx.bak2`, hardcoded ports/hosts/Chrome paths.
+Legacy X-mention live game (`mud-service`), queue/draft/publish code paths (return in Project 2), persona-specific world/story bridges, live-MUD probe, wallet helper + Solana deposit/treasure UI and rendering, live-MUD iframe walkthrough + its scenarios, existing staged games, characters, avatars, unused components (`TimelineControls`, `mud-walkthrough/*`), dead `map-generator.js`, `MapView.jsx.bak2`, hardcoded ports/hosts/Chrome paths.
 
 ### 7. Security fixes (required)
 
@@ -200,7 +200,7 @@ Copy from source: 5 themes (terminal, lovecraftian, void, backrooms, glitch), th
 - Port existing unit tests (game factory, orchestrator, narrator, staged repository) to the plugin with AI mocked.
 - New tests: `safeId`/path containment, renderer escaping (XSS payloads in narration/action/names), render service blocks network, owner guard (loopback vs remote vs token), plugin loader capability injection, walkthrough bridge origin checks.
 - E2E (existing Playwright/cucumber setup): MUD pages load; create player → generate game with mocked AI → render card; walkthrough stream runs example scenario.
-- **Leak check:** a test/script that greps the plugin + starter content for forbidden strings (absolute user paths, `localhost:9222`, known handles/personas, wallet addresses, other-repo names) and fails CI if found.
+- **Leak check:** a script (run in pre-commit) that scans tracked files for generic forbidden patterns (absolute user paths, local debug ports, wallet-address-like strings) plus literals listed in an **untracked** `.leakcheck.local` file (handles, persona names, private repo names) — so the forbidden list itself never gets committed.
 
 ### Docs
 
