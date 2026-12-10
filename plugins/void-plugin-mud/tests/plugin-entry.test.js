@@ -26,11 +26,13 @@ const startPlugin = async (t, { capabilities, aiProvider }) => {
   const server = app.listen(0)
   t.after(() => server.close())
   const base = `http://127.0.0.1:${server.address().port}/api/mud`
-  return (route, body) => fetch(`${base}${route}`, {
+  const post = (route, body) => fetch(`${base}${route}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body)
   }).then(async res => ({ status: res.status, body: await res.json() }))
+  post.dataDir = ctx.dataDir
+  return post
 }
 
 test('library generation runs the mudContentGenerate stage on the light tier', async (t) => {
@@ -63,4 +65,19 @@ test('library generation answers 503 when the ai capability is missing or the pr
   const down = await failing('/library/clues/generate', { count: 1 })
   assert.equal(down.status, 503)
   assert.equal(down.body.error, 'AI provider unavailable: no provider enabled')
+})
+
+test('games are mounted; a missing AI provider answers 503 and writes no turn', async (t) => {
+  const post = await startPlugin(t, { capabilities: ['broadcast'] })
+  const created = await post('/games', {
+    theme: 'terminal', hostPlayerId: 'narrator', playerPlayerId: 'adventurer', mapId: 'map_test_dungeon_template'
+  })
+  assert.equal(created.status, 200, JSON.stringify(created.body))
+  const { gameId } = created.body
+
+  const res = await post(`/games/${gameId}/next-turn`)
+  assert.equal(res.status, 503)
+  assert.match(res.body.error, /^AI provider unavailable/)
+  assert.deepEqual(fs.readdirSync(path.join(post.dataDir, 'games', gameId, 'turns')), [])
+  assert.deepEqual(fs.readdirSync(path.join(post.dataDir, 'games', gameId, 'messages')), ['000001_invitation.md'])
 })

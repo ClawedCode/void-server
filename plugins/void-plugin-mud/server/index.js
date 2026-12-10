@@ -7,6 +7,12 @@ const { createLibraryRouter } = require('./routes/library')
 const { createPlayerService } = require('./services/player-service')
 const { createPlayersRouter } = require('./routes/players')
 const { createRunStage } = require('./ai/run-stage')
+const { createTurnNarrator } = require('./services/turn-narrator')
+const { createValidator } = require('./engine/validator')
+const { createGameRepository } = require('./services/game-repository')
+const { createGameFactory } = require('./services/game-factory')
+const { createOrchestrator } = require('./services/orchestrator')
+const { createGamesRouter } = require('./routes/games')
 
 const STARTER_DIR = path.join(__dirname, '..', 'starter')
 
@@ -40,11 +46,37 @@ module.exports = async function mudPlugin(app, ctx) {
     aiLimit
   }))
 
+  const players = createPlayerService({ dirs })
   router.use('/players', createPlayersRouter({
     express,
-    service: createPlayerService({ dirs }),
+    service: players,
     asyncRoute: ctx.lib.asyncRoute,
     broadcast: ctx.services.broadcast
+  }))
+
+  // Games: the turn-card renderer is wired in once it exists; until then rendering is a no-op
+  const broadcast = ctx.services.broadcast || (() => {})
+  const repo = createGameRepository({ dirs, lib: ctx.lib })
+  const narrator = createTurnNarrator({ runStage })
+  const orchestrator = createOrchestrator({
+    repo,
+    narrator,
+    validator: createValidator({ runStage }),
+    broadcast,
+    content,
+    players,
+    runStage,
+    log: ctx.log
+  })
+  router.use('/games', createGamesRouter({
+    express,
+    factory: createGameFactory({ content, players, repo, narrator }),
+    orchestrator,
+    repo,
+    asyncRoute: ctx.lib.asyncRoute,
+    broadcast,
+    aiLimit,
+    assertSafeId: ctx.lib.assertSafeId
   }))
 
   app.use(ctx.apiPath, router)

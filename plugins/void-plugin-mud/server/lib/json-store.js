@@ -47,6 +47,9 @@ const withLock = (key, fn, { exclusive = false } = {}) => {
   return done
 }
 
+// True while some caller holds (or queues on) `key`
+const isLocked = (key) => chains.has(key)
+
 let tmpCounter = 0
 
 // Write-then-rename under a per-file lock so readers never see a partial file
@@ -64,4 +67,4 @@ const updateJson = (file, fallback, fn) => withLock(`update:${file}`, async () =
   return result
 })
 
-module.exports = { HttpError, assertSafeId, readJson, writeJsonAtomic, withLock, updateJson }
+module.exports = { HttpError, assertSafeId, readJson, writeJsonAtomic, withLock, isLocked, updateJson }
