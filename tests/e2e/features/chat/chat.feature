@@ -26,6 +26,13 @@ Feature: Chat System
     Then my message should appear in the chat
     And I should receive an AI response
 
+  @api @requires-mock-llm @unreachable-preset
+  Scenario: API - chat fails clearly when the assigned preset is not ready
+    Given the chat assignment points to a preset whose endpoint is unreachable
+    When I send a chat message via the API
+    Then the response should have code "PRESET_NOT_READY"
+    And the response status code should be 409
+
   @api @smoke
   Scenario: API - List chats
     When I GET "/api/chat"

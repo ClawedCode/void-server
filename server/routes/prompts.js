@@ -257,6 +257,10 @@ router.post('/execute', async (req, res) => {
     settings
   });
 
+  if (!result.success && (result.code === 'PRESET_NOT_READY' || result.code === 'NO_PRESET_ASSIGNED')) {
+    return res.status(409).json(result);
+  }
+
   res.json(result);
 });
 

@@ -2,19 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { Link2, Save, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getJson, sendJson, errorMessage } from './api';
+import { chatPresetOptions } from './presetFilters';
 
 const TIERS = ['light', 'medium', 'deep'];
-const EMBED_PRESET_ID = 'ollama-embed';
-
 const inputClass =
   'w-full px-3 py-2 rounded bg-[var(--color-background)] border border-[var(--color-border)] text-[var(--color-text-primary)] text-sm focus:outline-none focus:border-[var(--color-primary)]';
-
-// Embeddings-only rule: the `ollama-embed` preset, or any preset whose every tier model name contains "embed".
-const isEmbeddingsOnly = (id, preset) => {
-  if (id === EMBED_PRESET_ID) return true;
-  const names = Object.values(preset.models || {}).filter(Boolean);
-  return names.length > 0 && names.every(m => m.toLowerCase().includes('embed'));
-};
 
 const AssignmentsCard = ({ presets, assignments, onSaved }) => {
   const [embeddingBackends, setEmbeddingBackends] = useState(null);
@@ -42,7 +34,7 @@ const AssignmentsCard = ({ presets, assignments, onSaved }) => {
   }, [assignments]);
 
   const enabled = Object.entries(presets).filter(([, p]) => p.enabled);
-  const chatOptions = enabled.filter(([id, p]) => !isEmbeddingsOnly(id, p));
+  const chatOptions = chatPresetOptions(presets);
   const embedOptions = enabled.filter(([, p]) =>
     (embeddingBackends || ['ollama']).includes(p.backend)
   );

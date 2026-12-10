@@ -6,8 +6,29 @@ const { materialize } = require('./materialize');
 
 const SIGN_IN_PATTERN = /not (logged|signed) in|please (log|sign) ?in|run .* login|unauthori[sz]ed|invalid api key/i;
 
+const PROBE_TIMEOUT_MS = 2000;
+const PROBE_TTL_MS = 5000;
+const probeCache = new Map();
+const resetProbeCache = () => probeCache.clear();
+
+// Reachability of an OpenAI-compatible server: GET <endpoint>/models, bounded at 2 s, cached 5 s per endpoint.
+// The key only goes in a header; it never reaches a log line or a reason.
+const probeEndpoint = (endpoint, apiKey, { fetchImpl = (...a) => fetch(...a), now = Date.now } = {}) => {
+  const hit = probeCache.get(endpoint);
+  if (hit && now() - hit.at < PROBE_TTL_MS) return hit.value;
+  for (const [k, v] of probeCache) if (now() - v.at >= PROBE_TTL_MS) probeCache.delete(k);
+  const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
+  const value = Promise.resolve()
+    .then(() => fetchImpl(`${endpoint.replace(/\/+$/, '')}/models`, { headers, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) }))
+    .then((r) => !!r?.ok, () => false);
+  probeCache.set(endpoint, { at: now(), value });
+  return value;
+};
+
+const hostOf = (endpoint) => (URL.canParse(endpoint) ? new URL(endpoint).host : 'the configured endpoint');
+
 // Until the package and runtime services exist, a missing source means "not checked".
-const presetReadiness = async (preset, { packageStatus, runtimeProbe, runtimes = {} } = {}) => {
+const presetReadiness = async (preset, { packageStatus, runtimeProbe, runtimes = {}, fetchImpl, now } = {}) => {
   const checks = [];
   const result = (reason, fix) => ({ ready: false, checks, reason, fix });
 
@@ -64,7 +85,17 @@ const presetReadiness = async (preset, { packageStatus, runtimeProbe, runtimes =
     }
   }
 
+  if (backend.catalog === 'probe' && !backend.runtimeId && m.resolved.endpoint) {
+    const host = hostOf(m.resolved.endpoint);
+    const label = `${host} reachable`;
+    if (!(await probeEndpoint(m.resolved.endpoint, preset.apiKey, { fetchImpl, now }))) {
+      checks.push({ id: 'endpoint', label, state: 'blocked' });
+      return result(`Cannot reach ${host}. Check that the server is running and the endpoint is right.`, { kind: 'openSettings' });
+    }
+    checks.push({ id: 'endpoint', label, state: 'ok' });
+  }
+
   return { ready: true, checks, reason: null, fix: null };
 };
 
-module.exports = { presetReadiness, SIGN_IN_PATTERN };
+module.exports = { presetReadiness, SIGN_IN_PATTERN, resetProbeCache };

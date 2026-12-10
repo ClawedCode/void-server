@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { presetReadiness, SIGN_IN_PATTERN } = require('./readiness');
+const { presetReadiness, SIGN_IN_PATTERN, resetProbeCache } = require('./readiness');
 
 const claudeSplash = { harness: 'claude', backend: 'splash', enabled: true, models: {}, apiKey: '' };
 
@@ -74,4 +74,50 @@ test('an Ollama preset with Ollama stopped is blocked with a startRuntime fix', 
   assert.equal(r.ready, false);
   assert.match(r.reason, /Ollama/);
   assert.deepEqual(r.fix, { kind: 'startRuntime', runtime: 'ollama' });
+});
+
+// openai-compatible endpoint probe
+const compat = (endpoint, apiKey = '') => ({ harness: 'direct', backend: 'openai-compatible', enabled: true, endpoint, apiKey, models: {} });
+
+test('openai-compatible: reachable endpoint is ready and sends the key as a Bearer header', async () => {
+  resetProbeCache();
+  const calls = [];
+  const fetchImpl = async (url, opts) => { calls.push({ url, opts }); return { ok: true }; };
+  const r = await presetReadiness(compat('http://host-a.test:1234/v1', 'sekret'), { fetchImpl });
+  assert.equal(r.ready, true);
+  assert.equal(calls[0].url, 'http://host-a.test:1234/v1/models');
+  assert.equal(calls[0].opts.headers.Authorization, 'Bearer sekret');
+  assert.ok(calls[0].opts.signal);
+  assert.ok(!JSON.stringify(r).includes('sekret'));
+});
+
+test('openai-compatible: unreachable endpoint names the host and offers openSettings', async () => {
+  resetProbeCache();
+  const fetchImpl = async () => { throw new Error('ECONNREFUSED sekret'); };
+  const r = await presetReadiness(compat('http://host-b.test:9/v1', 'sekret'), { fetchImpl });
+  assert.equal(r.ready, false);
+  assert.match(r.reason, /host-b\.test:9/);
+  assert.ok(!r.reason.includes('sekret'));
+  assert.deepEqual(r.fix, { kind: 'openSettings' });
+});
+
+test('openai-compatible: a non-OK answer counts as unreachable', async () => {
+  resetProbeCache();
+  const r = await presetReadiness(compat('http://host-c.test/v1'), { fetchImpl: async () => ({ ok: false }) });
+  assert.equal(r.ready, false);
+});
+
+test('openai-compatible: probe is cached for 5 s per endpoint, then refreshed', async () => {
+  resetProbeCache();
+  let n = 0;
+  let t = 1000;
+  const opts = { fetchImpl: async () => { n++; return { ok: true }; }, now: () => t };
+  await presetReadiness(compat('http://host-d.test/v1'), opts);
+  await presetReadiness(compat('http://host-d.test/v1'), opts);
+  assert.equal(n, 1);
+  await presetReadiness(compat('http://host-e.test/v1'), opts);
+  assert.equal(n, 2);
+  t += 5001;
+  await presetReadiness(compat('http://host-d.test/v1'), opts);
+  assert.equal(n, 3);
 });

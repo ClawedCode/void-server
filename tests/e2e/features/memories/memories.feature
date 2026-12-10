@@ -131,7 +131,7 @@ Feature: Memories System
 
   @api
   Scenario: API - Switch embedding provider
-    When I PUT to "/api/memories/embedding/provider" with provider "auto"
+    When I PUT to "/api/memories/embedding/provider" with provider "ollama"
     Then the response should be successful
 
   @api

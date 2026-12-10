@@ -157,6 +157,14 @@ After(async function ({ result }) {
   await this.request?.dispose();
 });
 
+// The fails-clearly scenario points chat at an unreachable preset. Put chat back on the mock and delete it,
+// pass or fail. The user's real assignment is only ever restored by AfterAll.
+After({ tags: '@unreachable-preset' }, async function () {
+  const ctx = apiContext || this.request;
+  await ctx.put('/api/ai/assignments', { data: { chat: { preset: MOCK_PRESET_ID, tier: 'medium' } } });
+  await ctx.delete('/api/ai/presets/e2e-unreachable');
+});
+
 Before({ tags: '@requires-neo4j' }, async function () {
   if (this.shouldMock('neo4j')) {
     return 'skipped';

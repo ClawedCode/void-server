@@ -12,19 +12,18 @@ Feature: Dashboard
     Then I should see the page heading
     And the health check should return ok
 
-  @smoke @wip
+  @smoke
   Scenario: Service status indicators are displayed
     Then I should see the "Neo4j" service indicator
-    And I should see the "LM Studio" service indicator
+    And I should see the "Local AI" service indicator
     And I should see the "IPFS" service indicator
 
   @requires-neo4j
   Scenario: Neo4j connected status
     Then the "Neo4j" service should show "Connected" status
 
-  @requires-mock-llm @wip
-  Scenario: LM Studio running status
-    Then the "LM Studio" service should show "Running" status
+  Scenario: Local AI shows Splash and Ollama states
+    Then the Local AI indicator should show a state for Splash and for Ollama
 
   @requires-ipfs
   Scenario: IPFS online status

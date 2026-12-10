@@ -29,8 +29,15 @@ async function resolveProvider(template, options = {}) {
   let source = null;
   let modelType;
 
-  if (options.providerOverride) {
-    presetId = options.providerOverride;
+  // A saved chat can hold an override from an older version (or a deleted preset): ignore it, use the assignment.
+  let override = options.providerOverride;
+  if (override && !aiProvider.getPreset(override)) {
+    console.log(`⚠️ Ignoring unknown provider override "${String(override).slice(0, 60)}"; using the chat assignment`);
+    override = null;
+  }
+
+  if (override) {
+    presetId = override;
     source = 'override';
   } else if (template?.provider?.preset) {
     presetId = template.provider.preset;
@@ -78,6 +85,7 @@ async function executePrompt(templateId, variableValues = {}, options = {}) {
   const { prompt, template } = buildResult;
 
   // Resolve provider
+  // options.resolved is internal-only (set by executeChat); it must never come from a request body.
   const resolved = options.resolved || await resolveProvider(template, options);
   if (resolved.error) {
     const { code, reason, fix, presetId } = resolved.error;

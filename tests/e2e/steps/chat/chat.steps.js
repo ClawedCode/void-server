@@ -201,3 +201,43 @@ Then('I should see the branch indicator badge', async function () {
 Then('it should show the branch count', async function () {
   await expect(this.page.locator('text=(2)')).toBeVisible({ timeout: 5000 });
 });
+
+// Fails-clearly scenario: the @unreachable-preset After hook in support/hooks.js removes the preset.
+Given('the chat assignment points to a preset whose endpoint is unreachable', async function () {
+  const created = await this.request.put(`${this.config.appUrl}/api/ai/presets/e2e-unreachable`, {
+    data: {
+      name: 'E2E unreachable',
+      harness: 'direct',
+      backend: 'openai-compatible',
+      enabled: true,
+      endpoint: 'http://127.0.0.1:9/v1',
+      models: { light: 'm', medium: 'm', deep: 'm' },
+    },
+  });
+  expect(created.ok()).toBe(true);
+  const assigned = await this.request.put(`${this.config.appUrl}/api/ai/assignments`, {
+    data: { chat: { preset: 'e2e-unreachable', tier: 'medium' } },
+  });
+  expect(assigned.ok()).toBe(true);
+});
+
+When('I send a chat message via the API', async function () {
+  const created = await this.request.post(`${this.config.appUrl}/api/chat`, { data: { templateId: 'clawedegregore' } });
+  const chat = (await created.json()).chat;
+  this.testData.chatId = chat.id;
+  const response = await this.request.post(`${this.config.appUrl}/api/chat/${chat.id}/message`, {
+    data: { content: 'Hello' },
+  });
+  this.testData.lastStatus = response.status();
+  this.testData.lastResponse = await response.json();
+});
+
+Then('the response should have code {string}', async function (code) {
+  expect(this.testData.lastResponse.code).toBe(code);
+  expect(this.testData.lastResponse.fix).toBeDefined();
+  expect(this.testData.lastResponse.presetId).toBe('e2e-unreachable');
+});
+
+Then('the response status code should be {int}', async function (status) {
+  expect(this.testData.lastStatus).toBe(status);
+});

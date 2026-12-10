@@ -6,7 +6,7 @@ import {
   Cpu,
   HardDrive,
   MessageCircle,
-  ExternalLink,
+  Settings,
   Check,
   X,
   Loader,
@@ -49,7 +49,9 @@ const StatusBadge = ({ status, label }) => {
 
 const Dashboard = () => {
   const [neo4jStatus, setNeo4jStatus] = useState({ status: 'loading', label: 'Checking...' });
-  const [lmStudioStatus, setLmStudioStatus] = useState({ status: 'loading', label: 'Checking...' });
+  // Local AI: Splash (chat) and Ollama (embeddings), both from the runtimes status.
+  const [splashStatus, setSplashStatus] = useState({ status: 'loading', label: 'Checking...' });
+  const [ollamaStatus, setOllamaStatus] = useState({ status: 'loading', label: 'Checking...' });
   const [ipfsStatus, setIpfsStatus] = useState({ status: 'loading', label: 'Checking...' });
 
   useEffect(() => {
@@ -66,14 +68,28 @@ const Dashboard = () => {
       }
     };
 
-    const checkLmStudio = async () => {
-      const res = await fetch('/api/memories/embedding/status');
+    const checkLocalAi = async () => {
+      const res = await fetch('/api/ai/runtimes');
       const data = await res.json();
-      if (data.api?.connected) {
-        setLmStudioStatus({ status: 'connected', label: 'Running' });
-      } else {
-        setLmStudioStatus({ status: 'disconnected', label: 'Not Running' });
+      if (!data.available) {
+        const unavailable = { status: 'disconnected', label: 'Not available here' };
+        setSplashStatus(unavailable);
+        setOllamaStatus(unavailable);
+        return;
       }
+      const splashState = data.splash?.state;
+      if (splashState === 'running') {
+        setSplashStatus({ status: 'connected', label: 'Running' });
+      } else if (splashState === 'not-installed') {
+        setSplashStatus({ status: 'disconnected', label: 'Not installed' });
+      } else {
+        setSplashStatus({ status: 'disconnected', label: 'Stopped' });
+      }
+      setOllamaStatus(
+        data.ollama?.state === 'running'
+          ? { status: 'connected', label: 'Running' }
+          : { status: 'disconnected', label: 'Not running' }
+      );
     };
 
     const checkIpfs = async () => {
@@ -91,11 +107,13 @@ const Dashboard = () => {
     };
 
     checkNeo4j();
-    checkLmStudio();
+    checkLocalAi();
     checkIpfs();
   }, []);
 
-  const isReady = neo4jStatus.status === 'connected' && lmStudioStatus.status === 'connected';
+  const localAiReady = splashStatus.status === 'connected' || ollamaStatus.status === 'connected';
+  const localAiLoading = splashStatus.status === 'loading' || ollamaStatus.status === 'loading';
+  const isReady = neo4jStatus.status === 'connected' && localAiReady;
 
   return (
     <div className="space-y-6">
@@ -129,15 +147,25 @@ const Dashboard = () => {
             </div>
             <StatusBadge status={neo4jStatus.status} label={neo4jStatus.label} />
           </div>
-          <div className="flex items-center justify-between p-3 rounded-lg bg-surface-secondary">
+          <div
+            className="p-3 rounded-lg bg-surface-secondary space-y-2"
+            data-testid="local-ai"
+          >
             <div className="flex items-center gap-3">
               <Cpu className="w-5 h-5 text-primary" />
               <div>
-                <p className="text-sm font-medium text-text-primary">LM Studio</p>
-                <p className="text-xs text-text-secondary">Local AI</p>
+                <p className="text-sm font-medium text-text-primary">Local AI</p>
+                <p className="text-xs text-text-secondary">Splash and Ollama</p>
               </div>
             </div>
-            <StatusBadge status={lmStudioStatus.status} label={lmStudioStatus.label} />
+            <div className="flex items-center justify-between" data-testid="local-ai-splash">
+              <span className="text-xs text-text-secondary">Splash (chat)</span>
+              <StatusBadge status={splashStatus.status} label={splashStatus.label} />
+            </div>
+            <div className="flex items-center justify-between" data-testid="local-ai-ollama">
+              <span className="text-xs text-text-secondary">Ollama (embeddings)</span>
+              <StatusBadge status={ollamaStatus.status} label={ollamaStatus.label} />
+            </div>
           </div>
           <div className="flex items-center justify-between p-3 rounded-lg bg-surface-secondary">
             <div className="flex items-center gap-3">
@@ -171,22 +199,17 @@ const Dashboard = () => {
             ) : (
               <div className="mt-3">
                 <p className="text-text-secondary text-sm mb-3">
-                  {lmStudioStatus.status === 'disconnected'
-                    ? 'Install LM Studio to enable AI chat and memory embeddings.'
+                  {!localAiLoading && !localAiReady
+                    ? 'Set up local AI in Settings to enable chat and memory embeddings.'
                     : neo4jStatus.status === 'disconnected'
                       ? 'Neo4j is not connected. Check your Docker services or native installation.'
                       : 'Checking service status...'}
                 </p>
-                {lmStudioStatus.status === 'disconnected' && (
-                  <a
-                    href="https://lmstudio.ai/"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn btn-secondary inline-flex items-center gap-2"
-                  >
-                    <ExternalLink className="w-4 h-4" />
-                    Download LM Studio
-                  </a>
+                {!localAiLoading && !localAiReady && (
+                  <Link to="/settings/ai" className="btn btn-secondary inline-flex items-center gap-2">
+                    <Settings className="w-4 h-4" />
+                    Set up AI
+                  </Link>
                 )}
               </div>
             )}
