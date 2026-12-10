@@ -20,7 +20,7 @@ const execFileP = (file, args, opts = {}) => new Promise((resolve, reject) => {
   });
 });
 
-// Locate `command` on PATH without a shell; returns the symlink-resolved path or null.
+// Locate `command` on PATH without a shell; returns { path, real } (real is symlink-resolved) or null.
 const defaultWhich = (command) => {
   const exts = process.platform === 'win32' ? (process.env.PATHEXT || '.EXE;.CMD').split(';') : [''];
   for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
@@ -28,7 +28,7 @@ const defaultWhich = (command) => {
       const candidate = path.join(dir, command + ext);
       if (fs.existsSync(candidate)) {
         const real = fs.realpathSync(candidate);
-        if (fs.statSync(real).isFile()) return real;
+        if (fs.statSync(real).isFile()) return { path: candidate, real };
       }
     }
   }
@@ -99,11 +99,12 @@ function compareVersions(a, b) {
   return 0;
 }
 
-const cached = async (cache, key, ttl, load) => {
+// `keep(value)` decides whether a result is worth caching (failed lookups must not stick for hours).
+const cached = async (cache, key, ttl, load, keep = () => true) => {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < ttl) return hit.value;
   const value = await load();
-  cache.set(key, { at: Date.now(), value });
+  if (keep(value)) cache.set(key, { at: Date.now(), value });
   return value;
 };
 
@@ -131,9 +132,10 @@ async function channelFor(pkg, realPath) {
 
 async function detectLocal(pkg) {
   for (const command of [pkg.command, ...(pkg.aliases || [])]) {
-    const realPath = deps.which(command);
-    if (!realPath) continue;
-    const version = await deps.execFile(realPath, pkg.versionArgs, { env: installerEnv() })
+    const found = deps.which(command);
+    if (!found) continue;
+    const { path: candidate, real: realPath } = found;
+    const version = await deps.execFile(candidate, pkg.versionArgs, { env: installerEnv() })
       .then((r) => parseVersion(`${r.stdout}\n${r.stderr}`))
       .catch(() => null);
     return { installed: true, version, installChannel: await channelFor(pkg, realPath) };
@@ -167,7 +169,7 @@ async function packageStatus(id, { latest = false } = {}) {
   if (!pkg) return null;
   const platform = deps.platform();
   const local = await cached(versionCache, id, VERSION_TTL_MS, () => detectLocal(pkg));
-  const latestVersion = latest ? await cached(latestCache, id, LATEST_TTL_MS, () => fetchLatest(pkg)) : null;
+  const latestVersion = latest ? await cached(latestCache, id, LATEST_TTL_MS, () => fetchLatest(pkg), (v) => v !== null) : null;
 
   const installable = !local.installed && installCommand(pkg, 'install', platform) !== null;
   const updatable = local.installed && installCommand(pkg, 'update', platform) !== null;

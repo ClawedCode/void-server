@@ -54,18 +54,25 @@ async function runJob(res, req, name, run) {
 }
 
 // Never rejects. Resolves { code } (-1 when it could not start).
-function runStreaming(command, args, { emit = () => {}, signal, env = installerEnv() } = {}) {
+function runStreaming(command, args, { emit = () => {}, signal, env = installerEnv(), spawnFn = spawn } = {}) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(command, args, { detached: true, windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawnFn(command, args, { detached: true, windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (err) {
       emit(`Failed to start: ${err.message}`);
       return resolve({ code: -1 });
     }
 
+    let exited = false;
+    child.on('exit', () => { exited = true; });
     const onAbort = () => {
-      if (child.pid) process.kill(-child.pid, 'SIGKILL');
+      if (exited || !child.pid) return;
+      // The group can vanish between our check and the kill (ESRCH); an abort listener must never throw.
+      try {
+        if (process.platform === 'win32') child.kill('SIGKILL');
+        else process.kill(-child.pid, 'SIGKILL');
+      } catch { /* already gone */ }
     };
     if (signal?.aborted) onAbort();
     else signal?.addEventListener('abort', onAbort, { once: true });

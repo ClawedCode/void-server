@@ -74,3 +74,30 @@ test('runStreaming kills the process group on abort and never rejects', async ()
   assert.notEqual(r.code, 0);
   assert.equal((await runStreaming('/nonexistent/binary', [])).code, -1);
 });
+
+const fakeChild = () => {
+  const child = new EventEmitter();
+  child.pid = 99999999;
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  return child;
+};
+
+test('abort after the child has exited does not throw', async () => {
+  const child = fakeChild();
+  const ac = new AbortController();
+  const p = runStreaming('x', [], { signal: ac.signal, spawnFn: () => child });
+  child.emit('exit', 0);
+  assert.doesNotThrow(() => ac.abort());
+  child.emit('close', 0);
+  assert.equal((await p).code, 0);
+});
+
+test('abort with a vanished process group (ESRCH) does not throw', async () => {
+  const child = fakeChild();
+  const ac = new AbortController();
+  const p = runStreaming('x', [], { signal: ac.signal, spawnFn: () => child });
+  assert.doesNotThrow(() => ac.abort());
+  child.emit('close', null);
+  assert.equal((await p).code, -1);
+});

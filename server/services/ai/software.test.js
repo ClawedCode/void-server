@@ -25,7 +25,7 @@ beforeEach(() => {
   setSoftwareDeps({
     platform: () => 'darwin',
     npmPrefix: '/usr/local',
-    which: (c) => paths[c] || null,
+    which: (c) => (paths[c] ? { path: paths[c], real: paths[c] } : null),
     execFile: async (file, args) => {
       calls.push(['exec', file, args]);
       if (file === 'brew') return { stdout: JSON.stringify({ formulae: [{ versions: { stable: '0.6.0' } }] }), stderr: '' };
@@ -69,7 +69,7 @@ test('packageStatus: channels from the real path, no absolute paths returned', a
 });
 
 test('packageStatus: aliases are tried and missing is reported', async () => {
-  setSoftwareDeps({ which: (c) => (c === 'antigravity' ? paths.agy : null) });
+  setSoftwareDeps({ which: (c) => (c === 'antigravity' ? { path: paths.agy, real: paths.agy } : null) });
   assert.equal((await packageStatus('antigravity')).installed, true);
   setSoftwareDeps({ which: () => null });
   resetSoftwareCache();
@@ -95,7 +95,7 @@ test('brew latest via brew info; script installs have null latest', async () => 
 });
 
 test('listSoftware states', async () => {
-  setSoftwareDeps({ which: (c) => (c === 'codex' ? null : paths[c]), platform: () => 'darwin' });
+  setSoftwareDeps({ which: (c) => (c === 'codex' || !paths[c] ? null : { path: paths[c], real: paths[c] }), platform: () => 'darwin' });
   const rows = Object.fromEntries((await listSoftware()).map((r) => [r.id, r.state]));
   assert.deepEqual(rows, { claude: 'update', antigravity: 'unknown', codex: 'missing', ollama: 'update' });
 
@@ -118,4 +118,18 @@ test('installPackage runs the catalog command, invalidates cache, and rejects on
 
   await assert.rejects(installPackage('codex', 'install', () => {}, undefined, { run: async () => ({ code: 2 }) }), /code 2/);
   await assert.rejects(installPackage('nope', 'install', () => {}, undefined, { run }), /Unknown package/);
+});
+
+test('a failed latest lookup is not cached; the next one succeeds within the window', async () => {
+  let n = 0;
+  setSoftwareDeps({ fetch: async () => { n += 1; if (n === 1) throw new Error('offline'); return { ok: true, json: async () => ({ version: '2.5.0' }) }; } });
+  assert.equal((await packageStatus('claude', { latest: true })).latest, null);
+  assert.equal((await packageStatus('claude', { latest: true })).latest, '2.5.0');
+});
+
+test('--version probes the PATH candidate while the channel uses the real path', async () => {
+  setSoftwareDeps({ which: () => ({ path: '/usr/local/bin/codex', real: '/opt/homebrew/Cellar/codex/0.9.0/bin/codex' }) });
+  const s = await packageStatus('codex');
+  assert.equal(s.installChannel, 'brew');
+  assert.equal(calls.find((c) => c[0] === 'exec')[1], '/usr/local/bin/codex');
 });
