@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { seedIfEmpty } = require('../server/seed')
+const { seedIfEmpty, MARKER_FILE } = require('../server/seed')
 const { dataDirs } = require('../server/data-dirs')
 
 const STARTER_DIR = path.join(__dirname, '..', 'starter')
@@ -49,6 +49,50 @@ test('seedIfEmpty never overwrites existing file', async (t) => {
   assert.deepEqual(copied, ['templates.json'])
   assert.equal(fs.readFileSync(path.join(root, 'themes.json'), 'utf8'), '{"mine":true}')
   assert.deepEqual(await seedIfEmpty(dataDirs(fakeCtx(root)), starter), [])
+})
+
+test('seedIfEmpty writes a marker listing every seeded path', async (t) => {
+  const starter = tmpDir(t)
+  const root = tmpDir(t)
+  writeFile(path.join(starter, 'themes.json'), '{}')
+  writeFile(path.join(starter, 'players', 'narrator.json'), '{}')
+  writeFile(path.join(root, 'themes.json'), '{"mine":true}')
+
+  assert.deepEqual(await seedIfEmpty(dataDirs(fakeCtx(root)), starter), ['players/narrator.json'])
+
+  const marker = JSON.parse(fs.readFileSync(path.join(root, MARKER_FILE), 'utf8'))
+  assert.deepEqual(marker.seeded.sort(), ['players/narrator.json', 'themes.json'])
+  assert.deepEqual(fs.readdirSync(root).filter(name => name.endsWith('.tmp')), [])
+})
+
+test('seedIfEmpty does not restore a seeded file the user deleted', async (t) => {
+  const starter = tmpDir(t)
+  const root = tmpDir(t)
+  writeFile(path.join(starter, 'players', 'narrator.json'), '{"id":"narrator"}')
+  writeFile(path.join(starter, 'themes.json'), '{}')
+  await seedIfEmpty(dataDirs(fakeCtx(root)), starter)
+
+  fs.rmSync(path.join(root, 'players', 'narrator.json'))
+  fs.rmSync(path.join(root, 'themes.json'))
+
+  assert.deepEqual(await seedIfEmpty(dataDirs(fakeCtx(root)), starter), [])
+  assert.equal(fs.existsSync(path.join(root, 'players', 'narrator.json')), false)
+  assert.equal(fs.existsSync(path.join(root, 'themes.json')), false)
+})
+
+test('seedIfEmpty copies a starter file added later exactly once', async (t) => {
+  const starter = tmpDir(t)
+  const root = tmpDir(t)
+  writeFile(path.join(starter, 'themes.json'), '{}')
+  await seedIfEmpty(dataDirs(fakeCtx(root)), starter)
+
+  writeFile(path.join(starter, 'maps', 'void', 'new-map.json'), '{"id":"new-map"}')
+  assert.deepEqual(await seedIfEmpty(dataDirs(fakeCtx(root)), starter), ['maps/void/new-map.json'])
+  assert.equal(fs.readFileSync(path.join(root, 'maps', 'void', 'new-map.json'), 'utf8'), '{"id":"new-map"}')
+
+  fs.rmSync(path.join(root, 'maps', 'void', 'new-map.json'))
+  assert.deepEqual(await seedIfEmpty(dataDirs(fakeCtx(root)), starter), [])
+  assert.equal(fs.existsSync(path.join(root, 'maps', 'void', 'new-map.json')), false)
 })
 
 test('dataDirs keeps every path under ctx.dataDir', () => {

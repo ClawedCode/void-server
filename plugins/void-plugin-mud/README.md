@@ -21,7 +21,7 @@ All data lives in `data/void-plugin-mud/` (see `server/data-dirs.js`):
 
 ## Starter content
 
-On load, every file under `starter/` is copied to the same path in the data directory **only if that file does not exist yet**, so user edits are never overwritten. Delete a data file to restore its starter version on the next restart.
+On load, each file under `starter/` is copied to the same path in the data directory **once**: only if that file does not exist yet and it is not already listed in `.starter-seeded.json` (the seed marker in the data directory). User edits are never overwritten, files you delete stay deleted, and starter files added in a later version still arrive once. To restore a starter file, remove its path from `.starter-seeded.json` and restart.
 
 Starter content ships five themes (terminal, lovecraftian, void, backrooms, glitch), theme CSS and animations, templates, items/encounters/locations/clues, invitations, two library maps, and two example players (Narrator, Adventurer) with generic persona prompts.
 
