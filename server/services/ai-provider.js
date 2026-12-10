@@ -12,12 +12,10 @@ const GeminiProvider = require('./providers/gemini-provider');
 
 const WIRE_CLASSES = { openai: OpenAIProvider, anthropic: AnthropicProvider, gemini: GeminiProvider };
 
-// Later tasks plug in packageStatus(id) and runtimeProbe(runtimeId). Absent means "not checked".
-const readinessSources = { packageStatus: null, runtimeProbe: null };
+const { getStatusSources, setStatusSources } = require('./ai/system-sources');
 
-function setReadinessSources(sources = {}) {
-  Object.assign(readinessSources, sources);
-}
+// Kept as an alias: readiness and /api/ai/system share one status-source registry.
+const setReadinessSources = setStatusSources;
 
 function buildProvider(id, preset, runtimes) {
   if (preset.harness !== 'direct') {
@@ -40,7 +38,7 @@ function buildProvider(id, preset, runtimes) {
 // Providers are built on demand from the current stored preset, so edits apply immediately.
 function providerFor(presetId) {
   const cfg = getConfig();
-  const preset = cfg.presets[presetId];
+  const preset = Object.hasOwn(cfg.presets, presetId) ? cfg.presets[presetId] : undefined;
   if (!preset || !preset.enabled || !preset.resolved) return undefined;
   return buildProvider(presetId, preset, cfg.runtimes) || undefined;
 }
@@ -62,7 +60,8 @@ function getProviders() {
 
 // Returns the UNMASKED preset (apiKey included): server-internal use only.
 function getPreset(presetId) {
-  return getConfig().presets[presetId] || null;
+  const { presets } = getConfig();
+  return Object.hasOwn(presets, presetId) ? presets[presetId] : null;
 }
 
 function getAssignment(feature) {
@@ -75,11 +74,11 @@ function getProvider(presetId) {
 
 async function getReadiness(presetId) {
   const cfg = getConfig();
-  const preset = cfg.presets[presetId];
+  const preset = Object.hasOwn(cfg.presets, presetId) ? cfg.presets[presetId] : undefined;
   if (!preset) {
     return { ready: false, checks: [], reason: `Preset "${presetId}" not found`, fix: { kind: 'openSettings' } };
   }
-  return presetReadiness(preset, { ...readinessSources, runtimes: cfg.runtimes });
+  return presetReadiness(preset, { ...getStatusSources(), runtimes: cfg.runtimes });
 }
 
 async function testProvider(presetId) {

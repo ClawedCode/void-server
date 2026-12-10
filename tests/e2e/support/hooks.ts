@@ -78,7 +78,8 @@ Before({ tags: '@requires-mock-llm' }, async function (this: VoidWorld) {
     return 'skipped';
   }
   const response = await this.request.post(`${this.config.appUrl}/api/ai/presets/e2e-mock/test`);
-  if (!response.ok()) {
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok() || !body.success) {
     return 'skipped';
   }
 });

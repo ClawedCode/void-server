@@ -53,20 +53,24 @@ export default defineConfig({
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:4420',
-        changeOrigin: true
+        changeOrigin: true,
+        xfwd: true
       },
       '/socket.io': {
         target: 'http://127.0.0.1:4420',
-        ws: true
+        ws: true,
+        xfwd: true
       },
       // Plugin APIs should hit the server (UI stays on Vite)
       '/wallet/api': {
         target: 'http://127.0.0.1:4420',
-        changeOrigin: true
+        changeOrigin: true,
+        xfwd: true
       },
       '/wallet/socket.io': {
         target: 'http://127.0.0.1:4420',
-        ws: true
+        ws: true,
+        xfwd: true
       }
     }
   },

@@ -83,7 +83,7 @@ const maskPreset = (preset) => ({ ...preset, apiKey: preset.apiKey ? MASK : '' }
 
 const upsertPreset = (id, input = {}, opts) => {
   const cfg = loadAiConfig(opts);
-  const existing = cfg.presets[id] || { enabled: false, models: {}, settings: {}, endpoint: null, apiKey: '' };
+  const existing = (Object.hasOwn(cfg.presets, id) && cfg.presets[id]) || { enabled: false, models: {}, settings: {}, endpoint: null, apiKey: '' };
   const next = { ...existing };
   for (const field of USER_FIELDS) {
     if (field in input) next[field] = input[field];
@@ -103,7 +103,7 @@ const upsertPreset = (id, input = {}, opts) => {
 
 const deletePreset = (id, opts) => {
   const cfg = loadAiConfig(opts);
-  if (!cfg.presets[id]) return { ok: false, code: 'NOT_FOUND', error: `Unknown preset: ${id}` };
+  if (!Object.hasOwn(cfg.presets, id)) return { ok: false, code: 'NOT_FOUND', error: `Unknown preset: ${id}` };
   delete cfg.presets[id];
   for (const [slot, a] of Object.entries(cfg.assignments)) {
     if (a?.preset === id) delete cfg.assignments[slot];
@@ -118,7 +118,7 @@ const getAssignments = (opts) => loadAiConfig(opts).assignments;
 const setAssignments = (patch = {}, opts) => {
   const cfg = loadAiConfig(opts);
   for (const a of Object.values(patch)) {
-    if (a && !cfg.presets[a.preset]) {
+    if (a && !Object.hasOwn(cfg.presets, a.preset)) {
       return { ok: false, code: 'UNKNOWN_PRESET', error: `Unknown preset: ${a.preset}` };
     }
   }

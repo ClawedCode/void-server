@@ -14,11 +14,13 @@ const { PACKAGES } = require('../services/ai/packages');
 const { compatibilityMatrix } = require('../services/ai/compat');
 const { detect } = require('../services/ai/system-capabilities');
 const { recommend } = require('../services/ai/recommend');
-const { getSystemSources, setSystemSources } = require('../services/ai/system-sources');
+const { getStatusSources, setStatusSources } = require('../services/ai/system-sources');
 const { getEmbeddingService } = require('../services/embedding-service');
 const versionService = require('../services/version-service');
 const { requireLocalOrAdmin, requireLoopback } = require('../middleware/access');
 
+const PRESET_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const ASSIGNMENT_SLOTS = ['chat', 'embeddings'];
 const EMBED_PRESET_ID = 'ollama-embed';
 const TIERS = ['light', 'medium', 'deep'];
 
@@ -39,7 +41,7 @@ const fail = (res, status, result) =>
 
 async function splashSupported() {
   if (versionService.isDocker()) return false;
-  const status = await getSystemSources().splashStatus?.();
+  const status = await getStatusSources().splashStatus?.();
   return status === true || status?.supported === true;
 }
 
@@ -50,7 +52,7 @@ async function splashSupported() {
 const step = (id, label, state, action = null) => ({ id, label, state, action });
 
 async function buildSteps(rec) {
-  const { packageStatus, runtimeProbe } = getSystemSources();
+  const { packageStatus, runtimeProbe } = getStatusSources();
   const { presets, assignments } = aiProvider.getProviders();
   const steps = [];
 
@@ -119,10 +121,10 @@ router.get('/catalog', (req, res) => {
 
 router.get('/presets', async (req, res) => {
   const { presets, assignments } = aiProvider.getProviders();
-  const withReadiness = {};
-  for (const [id, preset] of Object.entries(presets)) {
-    withReadiness[id] = { ...preset, readiness: await aiProvider.getReadiness(id) };
-  }
+  const entries = await Promise.all(Object.entries(presets).map(
+    async ([id, preset]) => [id, { ...preset, readiness: await aiProvider.getReadiness(id) }]
+  ));
+  const withReadiness = Object.fromEntries(entries);
   res.json({ presets: withReadiness, assignments });
 });
 
@@ -130,8 +132,16 @@ const upsertHandler = (req, res) => {
   const { id } = req.params;
   const input = req.body || {};
 
+  if (!PRESET_ID_RE.test(id)) return fail(res, 400, { code: 'INVALID_ID', error: 'Preset id must match [a-z0-9][a-z0-9_-]{0,63}' });
+  if (typeof input !== 'object' || Array.isArray(input)) return fail(res, 400, { code: 'INVALID_BODY', error: 'Body must be an object' });
+  if ('harness' in input && !harnessById(input.harness)) return fail(res, 400, { code: 'UNKNOWN_HARNESS', error: `Unknown harness: ${input.harness}` });
+  if ('backend' in input && !backendById(input.backend)) return fail(res, 400, { code: 'UNKNOWN_BACKEND', error: `Unknown backend: ${input.backend}` });
+  if (!Object.hasOwn(aiProvider.getProviders().presets, id) && !(harnessById(input.harness) && backendById(input.backend))) {
+    return fail(res, 400, { code: 'INCOMPLETE_PRESET', error: 'A new preset needs a harness and a backend' });
+  }
+
   if (versionService.isDocker()) {
-    const harness = input.harness ?? aiProvider.getPreset(id)?.harness;
+    const harness = input.harness ?? (Object.hasOwn(aiProvider.getProviders().presets, id) ? aiProvider.getPreset(id)?.harness : undefined);
     if (harness !== 'direct') {
       return fail(res, 400, { code: 'NOT_AVAILABLE_IN_DOCKER', error: 'Only direct presets are available in the Docker image' });
     }
@@ -182,8 +192,9 @@ router.get('/assignments', (req, res) => {
 router.put('/assignments', requireLocalOrAdmin, (req, res) => {
   const patch = req.body;
   const valid = patch && typeof patch === 'object' && !Array.isArray(patch)
+    && Object.keys(patch).every((k) => ASSIGNMENT_SLOTS.includes(k))
     && Object.values(patch).every((a) => a === null || (typeof a === 'object' && typeof a.preset === 'string'));
-  if (!valid) return fail(res, 400, { code: 'INVALID_ASSIGNMENTS', error: 'Body must map slots to { preset, ... } or null' });
+  if (!valid) return fail(res, 400, { code: 'INVALID_ASSIGNMENTS', error: 'Body must map chat/embeddings to { preset, ... } or null' });
 
   const result = configStore.setAssignments(patch);
   if (!result.ok) return fail(res, 400, result);
@@ -243,6 +254,6 @@ router.post('/recommendation/apply', requireLoopback, async (req, res) => {
 });
 
 // Tasks 9/10 register real package, runtime and Splash status sources here.
-router.setSystemSources = setSystemSources;
+router.setStatusSources = setStatusSources;
 
 module.exports = router;
