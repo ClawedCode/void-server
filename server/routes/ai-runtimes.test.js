@@ -122,14 +122,21 @@ test('GET /runtimes stays 200 when pm2 describe rejects', async () => {
   assert.equal(res.body.splash.pm2, 'unknown');
 });
 
-test('POST actions answer JSON when the service rejects', async () => {
-  splash.setSplashDeps({ pm2: { pm2Describe: async () => ({ status: 'absent' }), pm2Start: async () => {}, pm2Stop: async () => { throw new Error(`failed at ${os.homedir()}/x`); } } });
-  fs.mkdirSync(path.join(dataDir, 'cache/runtimes/splash'), { recursive: true });
-  splash.setSplashDeps({ pm2: { pm2Describe: async () => ({ status: 'online', args: ['-i', path.join(dataDir, 'cache/runtimes/splash/runtime-1.7.8/py')] }), pm2Start: async () => {}, pm2Stop: async () => { throw new Error(`failed at ${os.homedir()}/x`); } } });
+test('POST actions answer redacted JSON when pm2Stop rejects', async () => {
+  const rt = path.join(dataDir, 'cache/runtimes/splash/runtime-1.7.8');
+  fs.mkdirSync(path.join(rt, 'python/bin'), { recursive: true });
+  let stopCalled = 0;
+  splash.setSplashDeps({ pm2: {
+    pm2Describe: async () => ({ status: 'online', args: ['-i', path.join(rt, 'python/bin/python3'), path.join(rt, 'install/launcher.py'), 'serve'] }),
+    pm2Start: async () => {},
+    pm2Stop: async () => { stopCalled += 1; throw new Error(`failed at ${os.homedir()}/x`); },
+  } });
   const res = await call('POST', '/runtimes/splash/uninstall', {});
+  assert.equal(stopCalled, 1);
   assert.equal(res.statusCode, 409);
   assert.equal(res.body.success, false);
   assert.equal(res.body.error.includes(os.homedir()), false);
+  assert.match(res.body.error, /~\/x/);
 });
 
 test('start/stop/uninstall are refused with JOB_BUSY while a job runs', async () => {

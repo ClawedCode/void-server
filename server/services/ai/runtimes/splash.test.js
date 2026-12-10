@@ -355,8 +355,8 @@ test('install: verified download is extracted via staging, device-checked, and t
   const calls = [];
   splash.setSplashDeps(fullInstallDeps(['engine/', 'engine/splash'], calls));
   await splash.installSplash({ model: 'inkling2-mini' });
-  assert.deepEqual(calls.map((c) => c.cmd.split('/').pop()), ['tar', 'tar', 'tar', 'splash', 'python3']);
-  assert.deepEqual(calls[3].args, ['device-check']);
+  assert.deepEqual(calls.map((c) => c.cmd.split('/').pop()), ['tar', 'tar', 'splash', 'python3']);
+  assert.deepEqual(calls[2].args, ['device-check']);
   const cache = path.join(dataDir, 'cache', 'runtimes', 'splash');
   assert.ok(fs.existsSync(path.join(cache, 'runtime-1.7.8', 'engine', 'splash')));
   assert.equal(fs.readFileSync(path.join(cache, 'active-version'), 'utf8'), '1.7.8');
@@ -373,16 +373,50 @@ test('install: archives with absolute or .. members are rejected before extracti
   }
 });
 
-test('install: link members pointing outside are rejected before extraction', async () => {
-  for (const target of ['/etc/passwd', '../../etc/passwd']) {
-    const calls = [];
-    splash.setSplashDeps(fullInstallDeps(['engine/splash', 'link'], calls, [
-      '-rwxr-xr-x  0 u g 0 Jan  1 00:00 engine/splash',
-      `lrwxr-xr-x  0 u g 0 Jan  1 00:00 link -> ${target}`,
-    ]));
-    await assert.rejects(splash.installSplash({ model: 'inkling2-mini' }), /unsafe link/);
-    assert.deepEqual(calls.map((c) => c.args[0]), ['-tzf', '-tvzf']);
-  }
+test('install: an archive whose extraction contains an escaping link is rejected and staging removed', async () => {
+  const calls = [];
+  const deps = fullInstallDeps(['engine/splash'], calls);
+  const inner = deps.runStreaming;
+  splash.setSplashDeps({ ...deps, runStreaming: async (cmd, args, opts) => {
+    const r = await inner(cmd, args, opts);
+    if (cmd === 'tar' && args[0] === '-xzf') fs.symlinkSync('/etc', path.join(args[3], 'evil'));
+    return r;
+  } });
+  await assert.rejects(splash.installSplash({ model: 'inkling2-mini' }), /link outside the runtime/);
+  assert.equal(fs.existsSync(path.join(dataDir, 'cache/runtimes/splash/staging-1.7.8')), false);
+  assert.deepEqual(calls.map((c) => c.args[0]), ['-tzf', '-xzf']);
+});
+
+test('findEscapingLinks allows in-tree links and catches outward, chained and dangling ones', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'links-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'outside-'));
+  fs.mkdirSync(path.join(root, 'lib'));
+  fs.writeFileSync(path.join(root, 'y'), '');
+  fs.symlinkSync('../y', path.join(root, 'lib', 'x'));            // in-tree, uses ..
+  fs.symlinkSync('missing', path.join(root, 'lib', 'dangling-in')); // dangling but inside
+  assert.deepEqual(splash.findEscapingLinks(root), []);
+
+  fs.symlinkSync('/etc', path.join(root, 'abs'));
+  fs.symlinkSync(outside, path.join(root, 'dir'));
+  fs.symlinkSync('dir/secret', path.join(root, 'chained'));       // escapes through a symlinked directory
+  fs.symlinkSync('../../nowhere', path.join(root, 'lib', 'dangling-out'));
+  assert.deepEqual(splash.findEscapingLinks(root).sort(), ['abs', 'chained', 'dir', path.join('lib', 'dangling-out')].sort());
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(outside, { recursive: true, force: true });
+});
+
+test('a process with -i and a stray prefixed arg is not ours', async () => {
+  installedFixture();
+  const rt = path.join(dataDir, 'cache/runtimes/splash/runtime-1.7.8');
+  pm2State = { status: 'online', args: ['-i', path.join(rt, 'stray')] };
+  assert.equal((await splash.splashStatus()).owned, false);
+  assert.equal((await splash.splashStatus()).state, 'external');
+  splash.setSplashDeps({});
+  pm2State = { status: 'online', args: ['-i', path.join(rt, 'python/bin/python3')] }; // no launcher.py
+  assert.equal((await splash.splashStatus()).owned, false);
+  splash.setSplashDeps({});
+  pm2State = { status: 'online', args: ['-i', path.join(rt, 'x/python/bin/python3'), path.join(rt, 'x/install/launcher.py')] };
+  assert.equal((await splash.splashStatus()).owned, false);
 });
 
 test('install: missing bundled python fails with a reinstall hint', async () => {

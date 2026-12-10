@@ -139,8 +139,12 @@ function splashLaunchArgs(version, modelId, context, port) {
 // bump never orphans the old process).
 const isOurLaunch = (pm2Args) => {
   if (!Array.isArray(pm2Args) || pm2Args[0] !== '-i') return false;
-  const prefix = path.join(cacheDir(), 'runtime-');
-  return pm2Args.some((a) => typeof a === 'string' && a.startsWith(prefix));
+  const base = cacheDir() + path.sep;
+  return pm2Args.some((python) => {
+    if (typeof python !== 'string' || !python.startsWith(`${base}runtime-`) || !python.endsWith(`${path.sep}python${path.sep}bin${path.sep}python3`)) return false;
+    const runtime = python.slice(0, -`${path.sep}python${path.sep}bin${path.sep}python3`.length);
+    return path.dirname(runtime) === cacheDir() && pm2Args.includes(path.join(runtime, 'install', 'launcher.py'));
+  });
 };
 
 const portOf = (pm2Args) => {
@@ -398,22 +402,52 @@ async function downloadAsset(archive, { emit, signal }) {
 
 const unsafeMember = (name) => name.startsWith('/') || name.split(/[\\/]/).includes('..');
 
+const inside = (root, target) => {
+  const rel = path.relative(root, target);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+};
+
+// Resolves a dangling link's target: the deepest existing ancestor is realpath'd (so a symlinked
+// directory in the chain is followed) and the missing remainder is appended textually.
+const resolveDangling = (dir, link) => {
+  const target = path.resolve(fs.realpathSync(dir), fs.readlinkSync(link));
+  let existing = target;
+  const rest = [];
+  while (!fs.existsSync(existing) && path.dirname(existing) !== existing) {
+    rest.unshift(path.basename(existing));
+    existing = path.dirname(existing);
+  }
+  return path.join(fs.realpathSync(existing), ...rest);
+};
+
+// Relative paths of symlinks under rootDir whose resolved target leaves rootDir.
+function findEscapingLinks(rootDir) {
+  const root = fs.realpathSync(rootDir);
+  const escaping = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir)) {
+      const full = path.join(dir, entry);
+      const stat = fs.lstatSync(full);
+      if (stat.isDirectory()) { walk(full); continue; }
+      if (!stat.isSymbolicLink()) continue;
+      let resolved;
+      // A dangling link has no realpath: resolve its target textually from its real directory instead.
+      try { resolved = fs.realpathSync(full); } catch (err) {
+        resolved = err.code === 'ENOENT' ? resolveDangling(dir, full) : null; // loops and other failures count as escaping
+      }
+      if (resolved === null || !inside(root, resolved)) escaping.push(path.relative(root, full));
+    }
+  };
+  walk(root);
+  return escaping;
+}
+
 async function extractAsset(archive, { emit, signal }) {
   const members = [];
   const listing = await deps.runStreaming('tar', ['-tzf', archive], { emit: (l) => members.push(l), signal, env: stepEnv() });
   if (listing.code !== 0) throw new Error('Could not read the Splash archive');
   const bad = members.find(unsafeMember);
   if (bad) throw new Error(`Refusing archive with unsafe path: ${bad}`);
-
-  // Link members must not point outside the extraction directory either.
-  const verbose = [];
-  const detailed = await deps.runStreaming('tar', ['-tvzf', archive], { emit: (l) => verbose.push(l), signal, env: stepEnv() });
-  if (detailed.code !== 0) throw new Error('Could not read the Splash archive');
-  const badLink = verbose.find((line) => {
-    const target = /^[lh]/.test(line) && (line.match(/ -> (.+)$/) || line.match(/ link to (.+)$/))?.[1];
-    return target && unsafeMember(target);
-  });
-  if (badLink) throw new Error(`Refusing archive with unsafe link: ${badLink.replace(/^.*?\d\d:\d\d\s+/, '')}`);
 
   const staging = path.join(cacheDir(), `staging-${SPLASH_VERSION}`);
   fs.rmSync(staging, { recursive: true, force: true });
@@ -422,6 +456,10 @@ async function extractAsset(archive, { emit, signal }) {
   if (extracted.code !== 0) {
     fs.rmSync(staging, { recursive: true, force: true });
     throw new Error('Extracting the Splash archive failed');
+  }
+  if (findEscapingLinks(staging).length) {
+    fs.rmSync(staging, { recursive: true, force: true });
+    throw new Error('Splash archive contains a link outside the runtime');
   }
 
   // Some archives wrap everything in one top-level directory.
@@ -496,7 +534,7 @@ module.exports = {
   SPLASH_VERSION, SPLASH_ASSET_URL, SPLASH_ASSET_SHA256, SPLASH_MODELS, SPLASH_CONTEXT_WINDOWS, SPLASH_PM2_NAME,
   supportsSplash, recommendedSplashContext, splashLaunchArgs, classifyProbe, ownershipVerdict,
   probeSplash, splashStatus, splashProbeForReadiness, installSplash, startSplash, stopSplash, uninstallSplash,
-  autostartSplash, setSplashDeps, resetSplashDeps,
+  autostartSplash, findEscapingLinks, setSplashDeps, resetSplashDeps,
   splashSettings: settingsNow,
   saveSplashSettings: (patch) => deps.setSettings(patch),
 };
