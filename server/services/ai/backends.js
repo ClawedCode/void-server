@@ -1,12 +1,7 @@
 // Backend catalog: where the model runs. Read-only, shipped with the code.
-// Static cloud model ids are the best-known current ids (not verified online).
-const deepFreeze = (o) => {
-  if (o && typeof o === 'object' && !Object.isFrozen(o)) {
-    Object.freeze(o);
-    Object.values(o).forEach(deepFreeze);
-  }
-  return o;
-};
+// Static cloud model ids were checked against the providers' model docs.
+// Gemini lists no stable Pro model, so its deep tier uses the newest stable Flash.
+const { deepFreeze } = require('./freeze');
 
 const BACKENDS = deepFreeze([
   {
@@ -33,14 +28,14 @@ const BACKENDS = deepFreeze([
     wire: ['openai'], defaultEndpoint: 'https://api.openai.com/v1',
     credential: { required: true, keyUrl: 'https://platform.openai.com/api-keys' },
     catalog: 'static', embeddings: false,
-    models: { light: 'gpt-4o-mini', medium: 'gpt-4o', deep: 'gpt-4o' },
+    models: { light: 'gpt-6-luna', medium: 'gpt-6.2-sol', deep: 'gpt-6.2-astra' },
   },
   {
     id: 'gemini-api', label: 'Gemini API', family: 'api',
     wire: ['gemini'], defaultEndpoint: 'https://generativelanguage.googleapis.com/v1beta',
     credential: { required: true, keyUrl: 'https://aistudio.google.com/apikey' },
     catalog: 'static', embeddings: false,
-    models: { light: 'gemini-1.5-flash', medium: 'gemini-1.5-pro', deep: 'gemini-1.5-pro' },
+    models: { light: 'gemini-3.5-flash-lite', medium: 'gemini-3.6-flash', deep: 'gemini-3.8-flash' },
   },
   {
     id: 'openai-compatible', label: 'OpenAI-compatible server', family: 'api',

@@ -25,7 +25,9 @@ test('claude subscription and api bindings carry their extra args', () => {
 
 test('antigravity only uses its subscription', () => {
   assert.equal(compatible(harnessById('antigravity'), backendById('antigravity-subscription')).ok, true);
-  assert.equal(compatible(harnessById('antigravity'), backendById('splash')).ok, false);
+  const r = compatible(harnessById('antigravity'), backendById('splash'));
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'Antigravity only runs on its own subscription.');
 });
 
 test('codex uses its subscription and openai-api only', () => {

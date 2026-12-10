@@ -23,8 +23,9 @@ const compatible = (harness, backend) => {
   if (binding) return { ok: true, binding, reason: null };
 
   if (backend.family === 'subscription') return no(`${harness.label} can't use ${backend.label}.`);
-  const wires = harness.wire.map((w) => w[0].toUpperCase() + w.slice(1)).join('/');
-  return no(`${harness.label} speaks the ${wires || 'subscription-only'} API; ${backend.label} doesn't.`);
+  if (!harness.wire.length) return no(`${harness.label} only runs on its own subscription.`);
+  const wires =harness.wire.map((w) => w[0].toUpperCase() + w.slice(1)).join('/');
+  return no(`${harness.label} speaks the ${wires} API; ${backend.label} doesn't.`);
 };
 
 const compatibilityMatrix = () => {
