@@ -6,7 +6,7 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const { HttpError } = require('../lib/http-error')
-const { assertSafeId, resolveInside } = require('../lib/safe-path')
+const { isSafeId, assertSafeId, resolveInside } = require('../lib/safe-path')
 const { validateScenario, SCENARIO_ID } = require('../lib/walkthrough-schema')
 
 const TERMINAL = ['completed', 'failed', 'stopped']
@@ -47,7 +47,18 @@ const assertValid = (obj) => {
   return result.scenario
 }
 
-const readJson = (file) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null)
+// Missing or corrupt files read as null so one bad file cannot break listing; corruption is logged once.
+const warnedFiles = new Set()
+const readJson = (file) => {
+  if (!fs.existsSync(file)) return null
+  const raw = fs.readFileSync(file, 'utf8')
+  const parsed = (() => { try { return JSON.parse(raw) } catch { return null } })()
+  if (parsed === null && !warnedFiles.has(file)) {
+    warnedFiles.add(file)
+    console.log(`⚠️ Skipping unreadable walkthrough file ${file}`)
+  }
+  return parsed
+}
 
 const writeJsonAtomic = (file, data) => {
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -84,6 +95,7 @@ const createWalkthroughService = ({ dataRoot, getPlugins = () => [], broadcast =
       if (!plugin.walkthroughsDir || !fs.existsSync(plugin.walkthroughsDir)) continue
       for (const file of fs.readdirSync(plugin.walkthroughsDir).filter(f => f.endsWith('.json')).sort()) {
         const parsed = readJson(path.join(plugin.walkthroughsDir, file))
+        if (parsed === null) continue
         const result = validateScenario(parsed)
         if (!result.ok) {
           const key = `${plugin.name}/${file}`
@@ -112,7 +124,7 @@ const createWalkthroughService = ({ dataRoot, getPlugins = () => [], broadcast =
   const listScenarios = () => {
     const userDir = path.join(base, 'scenarios')
     const users = fs.existsSync(userDir)
-      ? fs.readdirSync(userDir).filter(f => f.endsWith('.json')).map(f => userScenario(f.slice(0, -5))).filter(Boolean)
+      ? fs.readdirSync(userDir).filter(f => f.endsWith('.json') && SCENARIO_ID.test(f.slice(0, -5))).map(f => userScenario(f.slice(0, -5))).filter(Boolean)
       : []
     const plugin = pluginScenarios()
     return [...plugin.values(), ...users.filter(s => !plugin.has(s.id))]
@@ -175,7 +187,8 @@ const createWalkthroughService = ({ dataRoot, getPlugins = () => [], broadcast =
   const listSessions = () => {
     const dir = path.join(base, 'sessions')
     if (!fs.existsSync(dir)) return []
-    return fs.readdirSync(dir).filter(f => f.endsWith('.json')).map(f => readJson(path.join(dir, f))).filter(Boolean)
+    return fs.readdirSync(dir).filter(f => f.endsWith('.json') && isSafeId(f.slice(0, -5)))
+      .map(f => readJson(path.join(dir, f))).filter(s => s && typeof s.createdAt === 'string')
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   }
 
