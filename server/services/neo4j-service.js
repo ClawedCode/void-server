@@ -162,9 +162,9 @@ class Neo4jService {
         message: 'Neo4j is not running',
         details: 'Please start Neo4j to enable the memory system.',
         help: [
+          'Click "Start Neo4j" to start it automatically (Docker or Homebrew)',
           'If using Neo4j Desktop: Open the app and start your database',
-          'If using Homebrew: Run "neo4j start"',
-          'If using Docker: Run "docker start neo4j-void"',
+          'If using Docker manually: Run "docker compose up -d neo4j"',
           'See docs/CHAT.md for setup instructions'
         ]
       };
@@ -307,6 +307,17 @@ class Neo4jService {
    * Get full status including connection attempt
    */
   async getFullStatus() {
+    // Re-verify a cached connection so a Neo4j that died after connecting shows as down
+    if (this.connected && this.driver) {
+      await this.driver.verifyConnectivity().catch(async err => {
+        const parsed = this.parseConnectionError(err);
+        console.log(`⚠️ Neo4j connection lost: ${parsed.message}`);
+        await this.driver.close().catch(() => {});
+        this.driver = null;
+        this.connected = false;
+      });
+    }
+
     // Try to connect if not connected
     if (!this.connected) {
       await this.tryConnect().catch(err => {

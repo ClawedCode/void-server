@@ -22,6 +22,7 @@ import {
   Settings,
   Eye,
   EyeOff,
+  Play,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ToggleSwitch from '../components/ui/ToggleSwitch';
@@ -2399,6 +2400,8 @@ function MemoriesPage() {
   const navigate = useNavigate();
   const activeTab = tab || 'memories';
   const [neo4jStatus, setNeo4jStatus] = useState({ connected: null });
+  const [neo4jAction, setNeo4jAction] = useState(null); // 'starting' | 'retrying' | null
+  const [startFailure, setStartFailure] = useState(null);
 
   // Handle tab change
   const setActiveTab = useCallback(
@@ -2424,6 +2427,32 @@ function MemoriesPage() {
   useEffect(() => {
     fetchStatus();
   }, [fetchStatus]);
+
+  // One-click start: server starts Neo4j (Docker/Homebrew) and reconnects in-process
+  const startNeo4j = async () => {
+    setNeo4jAction('starting');
+    setStartFailure(null);
+    const toastId = toast.loading('Starting Neo4j... this can take up to a minute');
+    const data = await fetch('/api/memories/neo4j/start', { method: 'POST' })
+      .then(res => res.json())
+      .catch(err => ({ success: false, error: err.message }));
+    setNeo4jAction(null);
+
+    if (data.status) setNeo4jStatus(data.status);
+    if (data.success) {
+      toast.success(data.message || 'Neo4j started', { id: toastId });
+      fetchStatus();
+      return;
+    }
+    toast.error(data.error || 'Failed to start Neo4j', { id: toastId });
+    setStartFailure({ error: data.error, hint: data.hint });
+  };
+
+  const retryConnection = async () => {
+    setNeo4jAction('retrying');
+    await fetchStatus();
+    setNeo4jAction(null);
+  };
 
   return (
     <div className="space-y-6">
@@ -2484,6 +2513,38 @@ function MemoriesPage() {
                   ))}
                 </ul>
               )}
+              {startFailure && (
+                <div className="mt-3 p-3 rounded bg-error/10 border border-error/20 text-sm">
+                  <p className="text-error">{startFailure.error}</p>
+                  {startFailure.hint && (
+                    <p className="mt-1 text-text-secondary">{startFailure.hint}</p>
+                  )}
+                </div>
+              )}
+              <div className="mt-3 flex flex-wrap gap-2">
+                {neo4jStatus.errorCode !== 'AUTH_FAILED' && (
+                  <button
+                    onClick={startNeo4j}
+                    disabled={neo4jAction !== null}
+                    className="btn btn-primary flex items-center gap-2 text-sm"
+                  >
+                    {neo4jAction === 'starting' ? (
+                      <RefreshCw size={14} className="animate-spin" />
+                    ) : (
+                      <Play size={14} />
+                    )}
+                    {neo4jAction === 'starting' ? 'Starting Neo4j...' : 'Start Neo4j'}
+                  </button>
+                )}
+                <button
+                  onClick={retryConnection}
+                  disabled={neo4jAction !== null}
+                  className="btn btn-secondary flex items-center gap-2 text-sm"
+                >
+                  <RefreshCw size={14} className={neo4jAction === 'retrying' ? 'animate-spin' : ''} />
+                  Retry Connection
+                </button>
+              </div>
             </div>
           </div>
         </div>
