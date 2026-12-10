@@ -979,8 +979,9 @@ server.listen(PORT, '0.0.0.0', () => {
 const gracefulShutdown = () => {
   console.log('🛑 Received shutdown signal, closing gracefully...');
 
-  // Close shared html-to-png renderer
-  require('./services/render-service').close().catch(() => {});
+  // Close shared html-to-png renderer (only if it was ever loaded)
+  const renderModule = require.cache[require.resolve('./services/render-service')];
+  if (renderModule) renderModule.exports.close().catch(() => {});
 
   // Close log streamer
   if (logStreamer) {

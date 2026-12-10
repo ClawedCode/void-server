@@ -37,3 +37,30 @@ test('htmlToPng blocks network and local files', { skip: !chromiumAvailable }, a
   )
   assert.equal(hits, 0)
 })
+
+test('htmlToPng runs inline scripts', { skip: !chromiumAvailable }, async () => {
+  const opts = { width: 200, height: 200 }
+  const plain = await render.htmlToPng('<body style="background:#fff"></body>', opts)
+  const scripted = await render.htmlToPng(
+    '<body style="background:#fff"><script>document.body.style.background="#f00"</script></body>', opts)
+  assert.ok(!plain.equals(scripted))
+})
+
+test('htmlToPng scripts cannot reach the network', { skip: !chromiumAvailable }, async (t) => {
+  let hits = 0
+  const server = http.createServer((req, res) => { hits++; res.end('x') })
+  server.on('upgrade', (req, socket) => { hits++; socket.destroy() })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  t.after(() => server.close())
+  const { port } = server.address()
+  const url = `http://127.0.0.1:${port}`
+  const script = `
+    fetch('${url}/f').catch(() => {});
+    const x = new XMLHttpRequest(); x.open('GET', '${url}/x'); x.send();
+    try { new WebSocket('ws://127.0.0.1:${port}/ws') } catch (e) {}
+    new Image().src = '${url}/i';
+    navigator.sendBeacon('${url}/b', 'x');
+  `
+  await render.htmlToPng(`<body><script>${script}</script></body>`, { width: 200, height: 200, delayMs: 300 })
+  assert.equal(hits, 0)
+})

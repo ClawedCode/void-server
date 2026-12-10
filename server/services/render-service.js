@@ -2,8 +2,9 @@
  * Render Service
  *
  * Sandboxed HTML -> PNG renderer backed by one shared chromium instance.
- * Rendered pages can never reach the network or local files: JavaScript is
- * disabled and every request except data:/about: URLs is aborted.
+ * Rendered pages may run inline JavaScript (animated themes) but can never
+ * reach the network or local files: every request except data:/about: URLs is
+ * aborted, WebSockets are closed, WebRTC is restricted, service workers blocked.
  */
 
 const { chromium } = require('playwright');
@@ -13,7 +14,12 @@ const { HttpError } = require('../lib/http-error');
 const MAX_CONCURRENT_PAGES = 2;
 
 function chromiumLaunchArgs(env = process.env) {
-  const args = ['--disable-gpu', '--disable-dev-shm-usage'];
+  const args = [
+    '--disable-gpu',
+    '--disable-dev-shm-usage',
+    '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+    '--webrtc-ip-handling-policy=disable_non_proxied_udp'
+  ];
   if (env.VOID_IN_CONTAINER === '1') args.push('--no-sandbox');
   return args;
 }
@@ -61,11 +67,11 @@ async function renderOnce(html, { width, height, delayMs, timeoutMs }) {
   const browser = await getBrowser();
   const context = await browser.newContext({
     viewport: { width, height },
-    javaScriptEnabled: false,
     serviceWorkers: 'block',
     acceptDownloads: false
   });
   try {
+    await context.routeWebSocket(/.*/, (ws) => ws.close());
     const page = await context.newPage();
     await page.route('**/*', (route) =>
       isAllowedUrl(route.request().url()) ? route.continue() : route.abort());
