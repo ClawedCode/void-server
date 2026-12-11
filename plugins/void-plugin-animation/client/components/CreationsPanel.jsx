@@ -40,7 +40,7 @@ const Player = ({ creation }) => {
   if (!ready) return null;
   if (!url) return <Spinner label="Loading the video" showLabel />;
   return creation.settings.format === 'gif' ? (
-    <img src={url} alt={creation.title} className="w-full rounded border border-border bg-background" data-testid="animation-player" />
+    <img src={url} loading="lazy" alt={creation.title} className="w-full rounded border border-border bg-background" data-testid="animation-player" />
   ) : (
     <video
       src={url}
