@@ -485,10 +485,12 @@ class DHTService {
           this.federationService.addPeer({
             serverId: result.serverId,
             publicKey: result.publicKey,
-            capabilities: result.capabilities || ['dht-bootstrap'],
-            trustLevel: bootstrap.trusted ? 'trusted' : 'unknown',
-            isProtected: bootstrap.protected || false
-          }, bootstrap.endpoint);
+            capabilities: result.capabilities || ['dht-bootstrap']
+          }, bootstrap.endpoint, {
+            // From this server's bootstrap config, not from the remote's answer
+            ...(bootstrap.trusted && { trustLevel: 'trusted' }),
+            ...(bootstrap.protected && { isProtected: true })
+          });
 
           broadcast('federation:bootstrap', {
             status: 'connected',

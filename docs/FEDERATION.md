@@ -312,6 +312,8 @@ Peers progress through trust levels based on interactions:
 | `trusted` | Manually trusted or high reputation |
 | `blocked` | Blocked from federation |
 
+Trust and the protected flag are always local decisions: they come from your own actions (verify, trust, block) and the built-in bootstrap configuration, never from a manifest or peer list another node sends. A remote node can't make itself, or anyone it lists, `trusted`.
+
 ### Managing Trust
 
 ```bash
