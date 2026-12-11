@@ -2,7 +2,7 @@
  * Access guards for sensitive endpoints.
  */
 
-const { isLoopbackAddress } = require('./federation-auth');
+const { isLoopbackAddress } = require('./require-owner');
 const versionService = require('../services/version-service');
 
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
@@ -96,5 +96,5 @@ function requireLoopback(req, res, next) {
 
 module.exports = {
   requireLocalOrAdmin, requireLoopback, isLoopbackSocket, isLocalRequest, isLocalHttp,
-  isPrivateAddress, hostHeaderName,
+  isPrivateAddress, hostHeaderName, originIsLocal,
 };
