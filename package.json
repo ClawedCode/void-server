@@ -4,7 +4,7 @@
   "description": "Void Server",
   "main": "server/index.js",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "postinstall": "node -e \"require('fs').existsSync('scripts/fix-node-pty.js')&&require('./scripts/fix-node-pty.js')\"",
@@ -21,10 +21,6 @@
     "infra": "docker compose up -d",
     "infra:down": "docker compose down",
     "infra:logs": "docker compose logs -f",
-    "plugin:add": "./scripts/plugin-add.sh",
-    "plugin:remove": "./scripts/plugin-remove.sh",
-    "plugin:update": "./scripts/plugin-update.sh",
-    "plugin:status": "./scripts/plugin-status.sh",
     "hooks:install": "bash ./.githooks/install-hooks.sh",
     "test": "npm run test:native",
     "test:unit": "node scripts/test-unit.js",
