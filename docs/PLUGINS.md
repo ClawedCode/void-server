@@ -189,7 +189,7 @@ Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyn
 | `ctx.dataDir` | `data/<plugin-name>/`, created for you |
 | `ctx.services.express` | The `express` module (`express.Router()`, `express.json()`), so a plugin needs no copy of its own |
 | `ctx.services.browserService`, `ctx.services.ffmpegService` | Existing core services (always present) |
-| `ctx.services.ai` | `{ generate(prompt, { tier, system, json }) }`, only with the `ai` capability |
+| `ctx.services.ai` | `{ generate(prompt, { tier, system, json, images }) }`, only with the `ai` capability |
 | `ctx.services.render` | `{ htmlToPng(html, options) }`, only with the `render` capability |
 | `ctx.services.broadcast` | `broadcast(event, payload)`, only with the `broadcast` capability |
 | `ctx.services.secrets` | `{ get(name), set(name, value, { description }), delete(name), list() }`, only with the `secrets` capability |
@@ -217,13 +217,29 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 
 | Capability | Effect |
 |------------|--------|
-| `ai` | `ctx.services.ai.generate(prompt, { tier, system, json })` runs the prompt through the configured AI provider. `tier` is the provider's model type (`light`, `medium` by default, or `deep`); `json: true` parses the reply (a fenced block is accepted) into an object. A missing, disabled or failing provider throws `HttpError(503, "AI provider unavailable: <reason>")`; unparseable JSON throws a 502. |
+| `ai` | `ctx.services.ai.generate(prompt, { tier, system, json, images })` runs the prompt through the configured AI provider. `tier` is the provider's model type (`light`, `medium` by default, or `deep`); `json: true` parses the reply (a fenced block is accepted) into an object. `images` is an optional array of `{ data, mimeType? }` (`data` a Buffer or base64 string) or `{ path }` (a file inside the data directory, e.g. `data/<plugin-name>/shot.png`); see [Images](#images-in-plugin-ai) below. A missing, disabled or failing provider throws `HttpError(503, "AI provider unavailable: <reason>")`; unparseable JSON throws a 502; invalid images throw a 400. |
 | `render` | `ctx.services.render.htmlToPng(html, { width = 1080, height = 1350, delayMs = 0, timeoutMs = 30000 })` returns a PNG `Buffer` from a sandboxed chromium. Page scripts may run, but all network requests except `data:` URLs are blocked, as are WebSockets, popups and local files (see [SECURITY.md](SECURITY.md)). At most two pages render at once. When chromium cannot start the call rejects: save your HTML first and answer `503 Renderer unavailable: ...`. |
 | `broadcast` | `ctx.services.broadcast(event, payload)` emits `<plugin-short-name>:<event>` (for example `mud:game:progress`) over Socket.IO to the owner only, meaning sockets that authenticated with the owner key. Send small payloads such as ids and names, never whole documents. |
 | `walkthrough` | The plugin's `walkthroughs/*.json` scenarios are listed read-only by the core walkthrough service. See [WALKTHROUGHS.md](WALKTHROUGHS.md). |
 | `secrets` | `ctx.services.secrets` stores encrypted named values (AES-256-GCM, see [SECURITY.md](SECURITY.md#named-secrets)), all async: `get(name)` resolves to the value or `null`, `set(name, value, { description })` resolves to metadata, `delete(name)` to `true`/`false`, `list()` to metadata (`name`, `description`, `createdAt`, `updatedAt`; never values). Names match `^[A-Za-z0-9_.-]{1,80}$` and are stored as `<plugin-name>/<name>`, so a plugin only ever sees its own secrets; any other name throws `HttpError(400)`. Values (up to 64 KiB) are registered with the log scrubber when set or read, and set/delete are audited by name. The owner can set a plugin's secret in Settings → Secrets as `void-plugin-name/NAME`, which is the usual way to hand a plugin an API key. Never log, return or broadcast a value you read. |
 | `schedule` | `ctx.services.schedule` registers recurring jobs with the core scheduler; see [Scheduled jobs](#scheduled-jobs-schedule-capability) below. |
 | `tools` | `ctx.services.tools.register({ name, description, inputSchema, handler, write })` adds a tool to the MCP server (see [MCP.md](MCP.md)), named `<plugin-short-name>_<name>` (for example `weather_forecast`; the full name must fit in 64 characters) and returns that full name. `name` is 1-64 letters, digits, `_` or `-`; `description` is required (at most 1000 characters); `inputSchema` is a JSON schema with `type: "object"` (at most 8 KiB, default: no properties); `handler(args)` may be async and returns a string or a JSON value, sent to the client as text and cut at 32 KiB. A thrown `HttpError` or `Error` becomes a tool error whose message is scrubbed of secrets. Set `write: true` for tools that change anything: they are hidden and refused unless the owner has allowed MCP writes. Calls are audited (`mcp.tool.call`, tool name and outcome, never arguments). Tools are offered over HTTP only (the stdio entry does not load plugins) and are removed when the plugin is disabled, uninstalled or fails to initialize. A plugin whose short name is `memory` cannot register tools. Validate `args` yourself: they come from an AI agent. |
+
+### Images in plugin AI
+
+Pass images with the prompt to a preset that can see them:
+
+```javascript
+const caption = await ctx.services.ai.generate('Describe this screenshot in one sentence.', {
+  images: [{ path: ctx.lib.resolveInside(ctx.dataDir, 'shot.png') }], // or { data: <Buffer or base64> }
+})
+```
+
+- **Formats:** png, jpeg, webp and gif, identified by their magic bytes. A file name, extension or `mimeType` you pass is not trusted; anything else is a 400.
+- **Limits:** at most 8 images per call and 10 MiB per image (400 beyond either).
+- **Paths:** a `path` must resolve inside the data directory (a relative path is taken from `data/`), and so must the file a symlink points to. Keep your files under `ctx.dataDir`.
+- **Vision:** the chat preset needs vision (the **vision** badge in Settings > AI). A call with images skips presets that can't see and tries the preset's vision-capable fallbacks; with none, it fails with a 503 whose `kind` is `unsupported-input`.
+- The usage ledger records how many images a call carried, never their content.
 
 ### Scheduled jobs (`schedule` capability)
 

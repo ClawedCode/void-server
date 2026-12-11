@@ -6,12 +6,12 @@ How void-server talks to language models: harnesses, backends, presets and assig
 
 | Term | Meaning |
 |------|---------|
-| **Harness** | What drives the model. `direct` (built-in HTTP client), or a text-only CLI: Claude Code (`claude`), Antigravity (`agy`), Codex (`codex`). Read-only, shipped with the code (`server/services/ai/harnesses.js`). |
-| **Backend** | Where the model runs: Splash, Ollama, Anthropic / OpenAI / Gemini API, an OpenAI-compatible server, or a CLI subscription (Claude, Antigravity, Codex). See `server/services/ai/backends.js`. |
+| **Harness** | What drives the model. `direct` (built-in HTTP client), or a text-only CLI: Claude Code (`claude`), Antigravity (`agy`), Codex (`codex`), OpenCode (`opencode`). Read-only, shipped with the code (`server/services/ai/harnesses.js`). |
+| **Backend** | Where the model runs: Splash, Ollama, Anthropic / OpenAI / Gemini API, NVIDIA NIM, an OpenAI-compatible server, a CLI subscription (Claude, Antigravity, Codex), or OpenCode's own providers. See `server/services/ai/backends.js`. |
 | **Preset** | A saved Harness + Backend + models + settings (endpoint, API key, timeout) and an optional ordered list of fallback presets. Incompatible harness/backend pairs are greyed out in the editor with the reason. |
 | **Assignment** | Which preset does a job. `chat` (preset and tier light/medium/deep) and `embeddings` (Ollama preset and model). Prompt templates may pin a preset; otherwise they use the chat assignment. |
 
-Software (Claude Code, Antigravity, Codex, Ollama) and runtimes (Splash, Ollama) are managed on the **Software** and **Runtimes** views of Settings > AI. Token usage and cooldowns are on the **Usage** view.
+Software (Claude Code, Antigravity, Codex, OpenCode, Ollama) and runtimes (Splash, Ollama) are managed on the **Software** and **Runtimes** views of Settings > AI. Token usage and cooldowns are on the **Usage** view.
 
 ## Recommended local setup
 
@@ -58,6 +58,15 @@ Chat now uses `claude-splash`. If any step is missing, chat returns a 409 with a
 - Models are pulled on an explicit click. Ollama is the only embeddings backend (`OLLAMA_EMBEDDING_MODEL`, default `nomic-embed-text`).
 - A built-in-client preset on Ollama generates through Ollama's native `POST /api/chat` with `stream: false` and `think: false`, so reasoning models answer directly instead of spending the token budget on hidden reasoning. Model listing and the preset Test use the OpenAI-compatible `/v1` API, and embeddings keep using `/v1/embeddings`. A CLI harness on Ollama (Claude Code over the Anthropic wire) is unchanged.
 
+### NVIDIA NIM
+
+NVIDIA's hosted inference API (`https://integrate.api.nvidia.com/v1`) is an OpenAI-compatible backend for the built-in client.
+
+- Create a preset with Harness **Built-in** and Backend **NVIDIA NIM**, and paste an API key from [build.nvidia.com](https://build.nvidia.com/) (`nvapi-...`). The key is stored on the preset like other API keys, masked in every response and scrubbed from logs and prompts.
+- The catalog is large and changes often, so there are no default models: save the preset, edit it and use **Fetch models** (`GET /v1/models`), then pick a model per tier.
+- Some NIM models see images and some don't. Tick **These models accept images** on the preset's Settings step when the chosen models are vision models (see [Images](#images-vision)).
+- To use a self-hosted NIM container instead, set its URL (for example `http://gpu-box:8000/v1`) as the endpoint.
+
 ## Text-only harnesses
 
 Harnesses generate text. They are never run as coding agents.
@@ -66,6 +75,10 @@ Harnesses generate text. They are never run as coding agents.
 - Antigravity runs `agy --mode plan --print=<prompt>`. Plan mode may still write plan artifacts under `~/.gemini` (for example `~/.gemini/antigravity-cli/brain/<id>/implementation_plan.md`), outside void-server's control. They do not touch the isolated working directory. To clear them, delete those folders by hand.
   - agy has no per-run flag to turn off MCP, so **MCP servers configured for agy stay reachable in plan mode**. Don't configure MCP servers on the account void-server uses for chat.
   - The whole prompt is one argument (`--print=<prompt>`). On Linux a single argument is limited to 128 KiB, so a very long chat can fail to start with `E2BIG`.
+- OpenCode runs `opencode run --standalone --agent plan --archived --format default` with the prompt on stdin (it is never an argument, so prompt text can't be read as a flag) and `--model <provider/model>` from the preset.
+  - `--standalone` gives each call a private server in the isolated working directory instead of the shared background service; `--agent plan` is OpenCode's built-in agent that does not edit project files; `--archived` keeps these sessions out of OpenCode's session lists.
+  - Models and credentials come from OpenCode itself (`opencode auth login`, its own config file): the backend is **OpenCode (its own providers)**, and **Fetch models** lists `opencode models`.
+  - OpenCode has no per-run switch to turn off its tools or the user's MCP servers. The plan agent still has read tools, and its shell commands follow your OpenCode permission rules. Don't configure MCP servers or allow shell commands on the account void-server uses for chat. `--auto` is never passed (see below).
 - Codex runs `exec --sandbox read-only --skip-git-repo-check --ephemeral --ignore-user-config --ignore-rules --color never -` with the prompt on stdin. `--ignore-user-config` skips `$CODEX_HOME/config.toml` (so no user MCP servers, profiles or model overrides; sign-in still works) and `--ignore-rules` skips execpolicy `.rules` files.
 - Each harness runs in an empty directory (`data/cache/harness-cwd/`) with an allowlisted environment, so no provider credentials from void-server's own environment leak in.
 - Combined stdout and stderr are capped at 50 MiB. Past that the process group is killed and the call fails with kind `output-limit`, instead of buffering without limit.
@@ -73,11 +86,11 @@ Harnesses generate text. They are never run as coding agents.
 
 ### Why permission-skipping flags are refused
 
-A text generator has no reason to bypass approvals, and a mistaken or hostile preset must not be able to turn a chat backend into an unattended agent. Presets have no user-editable argv. A safety guard (`server/services/ai/safety.js`) also refuses any argument matching `--dangerously...`, `--allow-dangerously...`, `--yolo` or `bypass-approvals`, both when a preset is saved and again just before spawn. No setting overrides it.
+A text generator has no reason to bypass approvals, and a mistaken or hostile preset must not be able to turn a chat backend into an unattended agent. Presets have no user-editable argv. A safety guard (`server/services/ai/safety.js`) also refuses any argument matching `--dangerously...`, `--allow-dangerously...`, `--yolo` or `bypass-approvals`, and the auto-approval flags `--auto` and `--approve-for-me`, both when a preset is saved and again just before spawn. No setting overrides it.
 
 ## Sign-in terminal
 
-Subscription CLIs need a one-time sign-in. The Software tab opens an in-app terminal that runs exactly `claude auth login`, `agy login` or `codex login` (never a shell).
+Subscription CLIs need a one-time sign-in. The Software tab opens an in-app terminal that runs exactly `claude auth login`, `agy login`, `codex login` or `opencode auth login` (never a shell).
 
 - Loopback-only, and only from the Software tab.
 - First checks that the installed CLI supports that subcommand.
@@ -117,6 +130,7 @@ Every generation (chat, prompt templates, plugin AI, preset tests) goes through 
 | `auth` | HTTP 401, 403; `authentication_error`, `invalid_api_key`, `API_KEY_INVALID`; "invalid API key", "not logged in", "run ... login" | no | no |
 | `timeout` | HTTP 408; aborted requests; a harness that timed out; "timed out" | yes | yes |
 | `network` | `ECONNREFUSED`, `ENOTFOUND`, `ECONNRESET` and similar; "fetch failed", "socket hang up" | yes | yes |
+| `unsupported-input` | invalid images (format, size, count, path); a harness that can't take images; "does not support images", "image_url is only supported by certain models" | no | only to presets with vision |
 | `unknown` | anything else | no | no |
 
 For `rate-limit`, `usage-limit` and `overloaded`, `waitMs` comes from (in order) `retry-after-ms`, `Retry-After` (seconds or an HTTP date), OpenAI's `x-ratelimit-reset-*` for an exhausted limit, Gemini's `retryDelay`, "try again in 6.5s" / "retry in 2 days 3 hours" text, or a `limit reached|<epoch>` reset time.
@@ -129,9 +143,39 @@ For `rate-limit`, `usage-limit` and `overloaded`, `waitMs` comes from (in order)
 - **Never silent.** Each hop is logged (`↪️ AI fallback: ...`), the ledger line records `fallbackFrom`, and the result carries `servedBy` (the preset that answered) and `fallbackFrom`. Chat stores both in the reply's metadata.
 - **Saving a preset** with `fallbacks` checks the list: preset ids, no duplicates, no self-reference (`FALLBACK_SELF`), every id exists (`FALLBACK_UNKNOWN`), no loop through other presets' fallbacks (`FALLBACK_CYCLE`), and each fallback's models are in the list its provider offers (the same list as "Fetch models"; `FALLBACK_MODEL_UNAVAILABLE`). If a list can't be fetched the preset is saved and the response has a `warnings` array. Deleting a preset removes it from every fallback list.
 
+## Images (vision)
+
+Any generation can carry images: `generate(prompt, { images })` from server code, or `ctx.services.ai.generate(prompt, { images })` from a plugin ([PLUGINS.md](PLUGINS.md#images-in-plugin-ai)). Image upload in chat is not offered yet.
+
+- **Input:** `images` is an array of `{ data, mimeType? }` (`data` a Buffer, base64 or a `data:` URL) or `{ path }`.
+- **Validation** (`server/services/ai/images.js`, once per call in the call chain):
+  - **Formats:** png, jpeg, webp and gif, read from the magic bytes. The extension and the claimed `mimeType` are ignored; the sniffed type is what providers receive.
+  - **Limits:** at most 8 images, 10 MiB each.
+  - **Paths:** a `path` must resolve inside the data directory (or a root the server-side caller passes explicitly), and the real file behind any symlink must too.
+  - Invalid input fails at once with kind `unsupported-input`, before any provider is contacted.
+- **Which presets can see:** shown as a **vision** badge in Settings > AI > Presets and as `capabilities.vision` in `GET /api/ai/presets`. It takes two things:
+  - **A harness that can pass images:** the built-in client, Claude Code, Codex and OpenCode can; Antigravity can't.
+  - **A backend that serves a vision model.** The catalog's `vision` field on each backend is `true` (Anthropic, OpenAI and Gemini APIs, Claude and Codex subscriptions), `false` (Antigravity subscription) or `per-model` (Splash, Ollama, NVIDIA NIM, OpenAI-compatible servers, OpenCode). For a `per-model` backend, tick **These models accept images** on the preset (stored as `vision: true`) once its models are vision models (for example `llava` or `qwen2.5vl` on Ollama).
+- **Routing:** a call with images skips presets that can't see (logged as `🖼️ ... can't take images; skipped`) and walks the preset's fallback list for one that can. A model that rejects the images at runtime fails with `unsupported-input`: it is not retried, and the chain moves on only to fallbacks with vision. With no vision-capable preset in the chain the call fails with `unsupported-input`. Text-only calls are unchanged.
+
+How each preset hands the images to its model:
+
+| Harness / backend | Encoding |
+|-------------------|----------|
+| Built-in: OpenAI API, NVIDIA NIM, OpenAI-compatible, Splash | `image_url` content parts on the last user message, each a `data:<type>;base64,...` URL |
+| Built-in: Anthropic API | `image` blocks with a base64 `source`, before the text |
+| Built-in: Gemini API | `inline_data` parts (`mime_type`, `data`) after the text |
+| Built-in: Ollama | the native `/api/chat` message's `images` field (bare base64) |
+| Claude Code | one stream-json user message on stdin with base64 `image` blocks (`--input-format stream-json --output-format stream-json --verbose`); tools stay off, and the reply is read from the final `result` event |
+| Codex | `--image=<file>` per image, right after `exec` |
+| OpenCode | `--file <file>` per image |
+| Antigravity | not supported: fails with `unsupported-input` without starting the CLI |
+
+For Codex and OpenCode the images are written to a fresh directory per call under the system temp directory (`void-ai-images-*`, mode 0700, files 0600, named `image-<n>.<ext>` from the sniffed type). It is removed when the run ends, whether it succeeded, failed, timed out or never started.
+
 ## Usage ledger
 
-Every call appends one line to `data/ai/usage.jsonl` (format in [DATA.md](DATA.md#ai-usage-ledger-dataaiusagejsonl)): time, preset that answered, backend, harness, model, feature, plugin, input and output tokens, cost when the backend reports one (`usage.cost`), duration, ok or error kind, attempts and `fallbackFrom`. Prompt, reply and error text are never recorded. Token counts are what the backend reported (Anthropic, OpenAI-compatible, Gemini and Ollama report them; CLI harnesses do not).
+Every call appends one line to `data/ai/usage.jsonl` (format in [DATA.md](DATA.md#ai-usage-ledger-dataaiusagejsonl)): time, preset that answered, backend, harness, model, feature, plugin, input and output tokens, cost when the backend reports one (`usage.cost`), duration, ok or error kind, attempts, `fallbackFrom` and, for calls with images, `images` (the count). Prompt, reply, image and error text are never recorded. Token counts are what the backend reported (Anthropic, OpenAI-compatible, Gemini and Ollama report them; CLI harnesses do not).
 
 Features: `chat`, `chat-fold` (summaries of long chats), `prompt` (template runs), `audio`, `plugin` (with the plugin name), `test` (preset Test) and `other`.
 

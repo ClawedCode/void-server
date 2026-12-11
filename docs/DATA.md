@@ -92,7 +92,7 @@ Every AI call (chat, prompt templates, plugin AI, preset tests) appends one JSON
 {"ts":"2026-12-10T12:00:00.000Z","preset":"cloud","backend":"openai-api","harness":"direct","model":"gpt-x","feature":"chat","inputTokens":812,"outputTokens":95,"durationMs":1840,"ok":true,"attempts":1}
 ```
 
-Optional fields: `plugin` (plugin AI calls), `costUsd` (when the backend reports a cost), `errorKind` (failed calls), `fallbackFrom` (the preset that was called when a fallback answered; `preset` is the one that answered) and `truncated` (the reply hit the token limit). Prompt, reply and error text are never written. The file is only appended to; delete it to reset the totals. Settings > AI > Usage and `GET /api/ai/usage` read it (see [AI-PROVIDERS.md](AI-PROVIDERS.md#usage-ledger)).
+Optional fields: `plugin` (plugin AI calls), `costUsd` (when the backend reports a cost), `errorKind` (failed calls), `fallbackFrom` (the preset that was called when a fallback answered; `preset` is the one that answered), `truncated` (the reply hit the token limit) and `images` (how many images the call carried). Prompt, reply, image and error content are never written. The file is only appended to; delete it to reset the totals. Settings > AI > Usage and `GET /api/ai/usage` read it (see [AI-PROVIDERS.md](AI-PROVIDERS.md#usage-ledger)).
 
 ## Snapshots
 
