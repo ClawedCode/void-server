@@ -54,7 +54,6 @@ const buildEnv = (tmp, port) => {
     VOID_DATA_DIR: path.join(tmp, 'data'),
     // Legacy-layout migrations look here instead of the checkout, so the boot never moves its files
     VOID_MIGRATIONS_APP_DIR: path.join(tmp, 'app'),
-    CONTENT_DIR: path.join(tmp, 'content'),
     PORT: String(port)
   }
 }

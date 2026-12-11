@@ -153,12 +153,6 @@ console.log(`🔑 Owner password ${ownerPasswordService.isPasswordSet() ? 'set: 
 // Sockets that present the owner key join the owner room; others still connect as guests
 io.use(authenticateOwnerSocket);
 
-if (!process.env.CONTENT_DIR) {
-  // Point to the existing void-server content directory for development
-  process.env.CONTENT_DIR = path.resolve(__dirname, '../../void-server/content');
-}
-const CONTENT_DIR = process.env.CONTENT_DIR;
-
 // Read version from package.json
 const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
 const APP_VERSION = packageJson.version;
@@ -504,7 +498,6 @@ const startHttp = () => {
       console.log(`💡 Connect peers to this node for DHT discovery`);
     } else {
       console.log(`🚀 Void Server Core running on port ${PORT}`);
-      console.log(`📂 Content Directory: ${CONTENT_DIR}`);
     }
     console.log(`🔌 WebSocket server ready`);
     if (!bootMigrations.ok) {
