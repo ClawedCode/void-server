@@ -246,4 +246,4 @@ const tagNames = (template) => {
   return names
 }
 
-module.exports = { render, renderWithReport, lint, parse, tagNames, TemplateError, NAME_RE }
+module.exports = { render, renderWithReport, lint, tagNames, TemplateError }

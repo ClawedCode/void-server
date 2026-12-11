@@ -2,7 +2,7 @@
   "description": "Write a short note in three passes: outline the points, draft the note, then tighten it.",
   "inputs": [
     { "name": "topic", "description": "What the note is about" },
-    { "name": "audience", "description": "Who will read it (optional)", "required": false }
+    { "name": "audience", "description": "Who will read it", "required": false }
   ],
   "stages": [
     {

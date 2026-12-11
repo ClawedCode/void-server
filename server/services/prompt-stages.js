@@ -407,10 +407,8 @@ const defaultStages = createPromptStages();
 module.exports = {
   createPromptStages,
   isStagedName,
-  validateConfig,
   getStaged: defaultStages.getStaged,
   listStaged: defaultStages.listStaged,
   runStaged: defaultStages.runStaged,
-  SHIPPED_DIR,
-  USER_DIR
+  SHIPPED_DIR
 };
