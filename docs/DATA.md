@@ -29,6 +29,7 @@ data/
 ├── update/             # Self-update: status.json, update.log (+ update.prev.log) and update.lock while a run is active
 ├── audit/              # Append-only operator audit log, one YYYY-MM.jsonl per month (0600)
 ├── mcp/                # MCP server: config.json ({ enabled, allowWrite }, both off by default) and .key (HTTP bearer key, 0600); see MCP.md
+├── config/             # features.json: owner overrides for optional features (Settings › Features)
 ├── logs/               # client-errors.jsonl (+ client-errors.1.jsonl): browser error reports (0700 / 0600)
 ├── incidents/          # incidents.json: recurring failures grouped by fingerprint (0600)
 ├── notifications/      # notifications.json: the notification center behind the header bell (0600)
@@ -50,6 +51,14 @@ data/
 `incidents/incidents.json` is `{ "version": 1, "incidents": [...] }`, written atomically. Each incident has `id`, `source` (a scheduler job id, `plugin:<name>` or `client:<page pattern>`), `fingerprint`, `errorClass`, `message`, `stack` (a scrubbed sample), `status` (`open`, `dismissed` or `resolved`), `count`, `firstSeen`, `lastSeen`, `dismissedAt` and `resolvedAt`. Resolved and dismissed incidents are pruned 7 days after they close and the file keeps at most 200 incidents (closed ones go first). An unreadable file is logged and replaced on the next write; it holds nothing that is not derived from failures, so deleting it is safe.
 
 `notifications/notifications.json` is `{ "version": 1, "items": [...] }`, written atomically (0600) with every change serialised through one lock. See [Notifications](#notifications) below.
+
+`config/features.json` holds the owner's choices from **Settings › Features**, written atomically:
+
+```json
+{ "version": 1, "overrides": { "wallet": false, "audio": true } }
+```
+
+Only features listed here are pinned; any other feature follows auto-detection or its default (every optional feature is on by default). `PUT /api/features/:id` with `{ "enabled": null }` removes an entry. Turning a feature off never touches its data (`data/wallets/`, `data/federation/`, `data/ipfs/`, `data/audio/`, `data/browsers/`, `data/walkthroughs/`): it only hides the pages, suspends the jobs and blocks the API routes, and turning it back on brings everything back. A file that is not valid JSON is logged and left alone: every feature uses its default and changes answer 500 until you fix or delete it. Deleting the file resets every feature to its default.
 
 `scheduler/state.json` keeps entries for jobs that are not registered right now (a disabled plugin, say), so their history and the owner's settings come back with them. A lock file left behind by a process that died mid-run is reported as an interrupted run at the next boot and removed.
 

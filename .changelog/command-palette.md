@@ -1,0 +1,5 @@
+---
+section: Added
+---
+- **Command palette** - Cmd/Ctrl+K (or the new search button in the sidebar and the mobile top bar) opens a palette that jumps to any page, settings or memories tab, plugin page or plugin action. Fuzzy search matches labels and aliases ("slna" finds Wallet), recently used entries come first (kept by id in localStorage), entries of turned-off features are left out, and it is fully keyboard driven (Up/Down, Enter, Escape) with combobox and listbox semantics for screen readers. Plugins add commands with a new manifest `actions` field (`id`, `label`, `keywords`, `path` and/or `event`; see docs/PLUGINS.md)
+- **One nav manifest** - `client/src/config/navManifest.js` is now the single source for core navigation: the sidebar and the palette render from it merged with plugin nav entries, the sidebar looks and behaves exactly as before (same order, groups, test ids and mobile behaviour), nav items can carry badges (`setNavBadge(id, value)`), and old paths live in one redirect table honoured by the router (`/settings/providers` → `/settings/ai`). `MobileHeader` takes `headerActions` so header controls can sit in the mobile top bar

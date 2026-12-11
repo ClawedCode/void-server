@@ -347,6 +347,44 @@ module.exports = (app, ctx) => {
 
 The Plugin Manager can still override section, title and icon per installation, and shows each plugin's capabilities as badges.
 
+Plugin nav entries merge with the core items of `client/src/config/navManifest.js` into one list, so they also show up in the command palette (Cmd/Ctrl+K), with nav item titles as their search text. The palette lists a plugin page under the plugin's nav title.
+
+## Command Palette Actions
+
+`manifest.json` `actions` adds commands to the command palette (Cmd/Ctrl+K, or the search button in the sidebar). Each action is listed under the plugin's nav title and found by its label and keywords:
+
+```json
+{
+  "actions": [
+    { "id": "new-game", "label": "New game", "keywords": ["start", "play"], "path": "/games/new" },
+    { "id": "roll-dice", "label": "Roll dice", "event": "dice:roll" },
+    { "id": "open-lobby", "label": "Open lobby", "path": "", "event": "lobby:focus" }
+  ]
+}
+```
+
+| Field | Required | Rules |
+|-------|----------|-------|
+| `id` | yes | `^[a-z0-9][a-z0-9-]{0,63}$`, unique within the plugin |
+| `label` | yes | 1-80 characters |
+| `keywords` | no | up to 10 strings of at most 40 characters, matched like the label (aliases, what it does) |
+| `path` | `path` and/or `event` | relative to the mount path (`""` is the plugin's first page); no `..`, no `//`, at most 200 characters |
+| `event` | `path` and/or `event` | `^[A-Za-z0-9][A-Za-z0-9:._-]{0,63}$` |
+
+Choosing an action navigates to `<mountPath><path>` when it has a `path`, then, when it has an `event`, dispatches a `void:plugin-action` DOM event on `window` with `detail: { plugin, action, event }`. Plugin client code runs only while one of its pages is open, so give an event action a `path` too when its listener lives in a page:
+
+```jsx
+useEffect(() => {
+  const onAction = e => {
+    if (e.detail.plugin === 'void-plugin-example' && e.detail.event === 'dice:roll') rollDice();
+  };
+  window.addEventListener('void:plugin-action', onAction);
+  return () => window.removeEventListener('void:plugin-action', onAction);
+}, []);
+```
+
+At most 20 actions are kept. The loader drops malformed entries and logs why (`⚠️ void-plugin-x declares invalid actions (ignored): ...`); the rest load normally. Loaded plugins carry the normalized list as `actions` in `GET /api/plugins` (`loadedPlugins`). Recently used actions are remembered by id in the browser's localStorage, like pages.
+
 ## Nested Client Apps (`App` export)
 
 Instead of listing every page in `client.routes`, a plugin with its own sub-routing exports an `App` loader from its client entry. The core client mounts it at `<mountPath>/*` and the plugin renders its own `<Routes>` relative to that mount:

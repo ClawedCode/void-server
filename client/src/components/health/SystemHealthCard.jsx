@@ -11,11 +11,12 @@ import {
   EyeOff,
   Eye,
   Siren,
+  PowerOff,
 } from 'lucide-react';
 import { apiJson } from '../../utils/api';
 import { statusView, summaryText, versionLabel, dismissPath, methodsLabel } from './healthView';
 
-const STATUS_ICONS = { ok: Check, warn: AlertTriangle, fail: X };
+const STATUS_ICONS = { ok: Check, warn: AlertTriangle, fail: X, disabled: PowerOff };
 
 const StatusPill = ({ status, label, testId }) => {
   const view = statusView(status);
@@ -49,7 +50,7 @@ const SubsystemRow = ({ subsystem, busy, onToggleDismiss }) => {
   const { id, label, status, message, hint, details, dismissed } = subsystem;
   return (
     <li
-      className={`p-3 rounded-lg bg-surface-raised flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-3 ${dismissed ? 'opacity-60' : ''}`}
+      className={`p-3 rounded-lg bg-surface-raised flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-3 ${dismissed || status === 'disabled' ? 'opacity-60' : ''}`}
       data-testid={`system-health-row-${id}`}
     >
       <div className="sm:w-40 shrink-0 flex items-center justify-between sm:block">
@@ -62,6 +63,15 @@ const SubsystemRow = ({ subsystem, busy, onToggleDismiss }) => {
       </div>
       <div className="flex-1 min-w-0">
         <p className="text-sm text-text-secondary break-words">{message}</p>
+        {status === 'disabled' && (
+          <Link
+            to="/settings/features"
+            className="text-xs text-accent hover:underline"
+            data-testid={`system-health-features-${id}`}
+          >
+            Settings › Features
+          </Link>
+        )}
         {status !== 'ok' && hint && (
           <p className="text-xs text-text-tertiary mt-1 break-words">
             <span className="text-accent">→</span> {hint}

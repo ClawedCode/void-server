@@ -53,6 +53,7 @@ const createHealthProbes = (overrides = {}) => {
   const ipfs = {
     id: 'ipfs',
     label: 'IPFS',
+    feature: 'ipfs',
     run: async () => {
       const service = deps.ipfs()
       const config = await service.loadConfig()

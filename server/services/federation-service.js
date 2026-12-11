@@ -274,9 +274,25 @@ class FederationService {
       id: BOOTSTRAP_JOB,
       name: 'Federation peer discovery',
       owner: 'core',
+      feature: 'federation',
       schedule: { type: 'interval', everyMs: BOOTSTRAP_INTERVAL },
       run: () => this.bootstrapFromKnownNodes()
     }).id;
+  }
+
+  /**
+   * Federation switched off or on in Settings › Features. Off drops the relay connection and any
+   * pending first discovery (the scheduler suspends the periodic jobs itself); on reconnects the
+   * relay. Identity, peers and settings are kept either way.
+   */
+  setActive(active) {
+    if (!active) {
+      clearTimeout(this._bootstrapTimer);
+      this._bootstrapTimer = null;
+      this.relayClient?.disconnect();
+      return;
+    }
+    this.relayClient?.connect();
   }
 
   /**
@@ -893,10 +909,14 @@ function getFederationService() {
 // Shutdown hook: stops the shared service without creating it.
 const stop = () => instance?.stop();
 
+// Feature toggle hook: suspends or resumes the shared service, if it was ever started.
+const setActive = (active) => instance?.setActive(active);
+
 module.exports = {
   FederationService,
   getFederationService,
   stop,
+  setActive,
   signMessage,
   verifySignature,
   generateChallenge,

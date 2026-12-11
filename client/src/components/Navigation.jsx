@@ -1,33 +1,17 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
-  Home,
   ChevronDown,
   ChevronRight,
   ChevronLeft,
-  Box,
-  Cat,
-  Music,
-  Video,
-  FileText,
-  Settings,
-  MessageSquare,
-  FileCode,
-  Braces,
-  Brain,
-  Globe,
-  Network,
   ArrowUpCircle,
   RefreshCw,
-  HardDrive,
   Copy,
   X,
   Terminal,
   Check,
-  Wallet,
-  Clapperboard,
+  Search,
 } from 'lucide-react';
-import * as LucideIcons from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useWebSocket } from '../contexts/WebSocketContext';
 import { waitForServer } from '../utils/wait-for-server';
@@ -35,27 +19,38 @@ import { startInterval } from '../utils/interval.js';
 import { apiFetch } from '../utils/api.js';
 import { getOwnerKey } from '../utils/owner.js';
 import UpdateProgress from './UpdateProgress';
+import { NAV_ITEMS } from '../config/navManifest';
+import { buildSidebar } from '../lib/nav';
+import { isFeatureOn } from '../lib/featureStore';
+import { paletteShortcutLabel } from '../lib/palette';
+import { useFeatures } from '../hooks/useFeatures';
+import { useNavBadges } from '../hooks/useNavBadges';
+import NavIcon from './NavIcon';
 
-// Convert kebab-case to PascalCase for lucide-react imports
-const kebabToPascal = str => {
-  return str
-    .split('-')
-    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-    .join('');
-};
+// Count or short word beside a nav item (lib/navBadges.js). Collapsed, it shrinks to a dot on the icon.
+const NavBadge = ({ value, testId }) => (
+  <span
+    className="ml-auto min-w-[1.25rem] px-1.5 py-0.5 rounded-full text-xs leading-none text-center bg-accent/20 text-accent"
+    data-testid={testId}
+  >
+    {value}
+  </span>
+);
 
-// Dynamic icon lookup from lucide-react
-const getIcon = iconName => {
-  if (!iconName) return Box;
-  const pascalName = kebabToPascal(iconName);
-  return LucideIcons[pascalName] || Box;
-};
+const NavBadgeDot = ({ testId, label }) => (
+  <span
+    className="absolute top-1 right-1 w-2 h-2 rounded-full bg-accent"
+    data-testid={testId}
+    role="img"
+    aria-label={label}
+  />
+);
 
 // Sidebar icons cycle through the theme's accent colors (see .nav-accent-* in index.css)
 const NAV_ACCENT_COUNT = 5;
 const navAccent = index => `nav-accent-${index % NAV_ACCENT_COUNT}`;
 
-function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
+function Navigation({ sidebarOpen, toggleSidebar, plugins = [], onOpenPalette }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { appInfo, setLogsExpanded } = useWebSocket();
@@ -210,175 +205,20 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  // Build navigation sections dynamically from plugins
-  const navigationSections = useMemo(() => {
-    const sections = [
-      {
-        title: 'Dashboard',
-        icon: Home,
-        path: '/',
-        single: true,
-      },
-      // Divider between Dashboard and content pages
-      { divider: true },
-    ];
-
-    // Collect all content items to sort alphabetically
-    const contentItems = [];
-
-    // Group plugins by their navSection
-    const sectionMap = {};
-
-    plugins.forEach(plugin => {
-      // Loaded plugins expose nav config as flat fields; navConfig is the legacy shape
-      const navConfig = plugin.navConfig || {};
-      const navSection = plugin.navSection !== undefined ? plugin.navSection : navConfig.navSection;
-      const navTitle =
-        plugin.navTitle ||
-        navConfig.navTitle ||
-        plugin.name?.replace('void-plugin-', '') ||
-        'Plugin';
-      const navIcon = plugin.navIcon || navConfig.navIcon || 'box';
-
-      // Plugins with nav items get their own section with one child per item
-      if (Array.isArray(plugin.navItems) && plugin.navItems.length > 0) {
-        contentItems.push({
-          title: navTitle,
-          icon: getIcon(navIcon),
-          children: plugin.navItems.map(item => ({
-            title: item.title,
-            path: plugin.mountPath + (item.path || ''),
-            icon: getIcon(item.icon),
-          })),
-        });
-        return;
-      }
-
-      const navItem = {
-        title: navTitle,
-        path: plugin.mountPath,
-        icon: getIcon(navIcon),
-      };
-
-      if (navSection === null || navSection === '' || navSection === undefined) {
-        // Standalone nav item (no parent section)
-        contentItems.push({
-          ...navItem,
-          single: true,
-        });
-      } else {
-        // Group under a section
-        const sectionName = navSection;
-        if (!sectionMap[sectionName]) {
-          sectionMap[sectionName] = [];
-        }
-        sectionMap[sectionName].push(navItem);
-      }
-    });
-
-    // Add grouped sections to content items
-    Object.entries(sectionMap).forEach(([sectionName, children]) => {
-      // Determine section icon based on name
-      let sectionIcon = Box;
-      if (sectionName.toLowerCase() === 'clawed') sectionIcon = Cat;
-      else if (sectionName.toLowerCase() === 'audio') sectionIcon = Music;
-      else if (sectionName.toLowerCase() === 'media') sectionIcon = Video;
-
-      contentItems.push({
-        title: sectionName,
-        icon: sectionIcon,
-        children,
-      });
-    });
-
-    // Add core pages
-    contentItems.push({
-      title: 'Chat',
-      icon: MessageSquare,
-      path: '/chat',
-      single: true,
-    });
-
-    contentItems.push({
-      title: 'Logs',
-      icon: FileText,
-      path: '/logs',
-      single: true,
-    });
-
-    contentItems.push({
-      title: 'Memories',
-      icon: Brain,
-      path: '/memories',
-      single: true,
-    });
-
-    contentItems.push({
-      title: 'Audio',
-      icon: Music,
-      path: '/audio',
-      single: true,
-    });
-
-    contentItems.push({
-      title: 'Browsers',
-      icon: Globe,
-      path: '/browsers',
-      single: true,
-    });
-
-    contentItems.push({
-      title: 'Federation',
-      icon: Network,
-      path: '/federation',
-      single: true,
-    });
-
-    contentItems.push({
-      title: 'Wallet',
-      icon: Wallet,
-      path: '/wallet',
-      single: true,
-    });
-
-    contentItems.push({
-      title: 'IPFS',
-      icon: HardDrive,
-      path: '/ipfs',
-      single: true,
-    });
-
-    contentItems.push({
-      title: 'Walkthroughs',
-      icon: Clapperboard,
-      path: '/walkthroughs',
-      single: true,
-    });
-
-    contentItems.push({
-      title: 'Plugins',
-      icon: Box,
-      path: '/plugins',
-      single: true,
-    });
-
-    contentItems.push({
-      title: 'Prompts',
-      icon: FileCode,
-      children: [
-        { title: 'Templates', icon: FileCode, path: '/prompts/templates' },
-        { title: 'Variables', icon: Braces, path: '/prompts/variables' },
-      ],
-    });
-
-    // Sort all content items alphabetically by title
-    contentItems.sort((a, b) => a.title.localeCompare(b.title));
-
-    // Add sorted content items to sections
-    sections.push(...contentItems);
-
-    return sections;
-  }, [plugins]);
+  // Core items come from config/navManifest.js; plugin entries merge in, and items of features the
+  // owner turned off (Settings › Features) drop out. lib/nav.js builds the model, tested under Node.
+  const features = useFeatures();
+  const badges = useNavBadges();
+  const { entries, footer } = useMemo(
+    () =>
+      buildSidebar({
+        items: NAV_ITEMS,
+        plugins,
+        isEnabled: id => isFeatureOn(features, id),
+        badges,
+      }),
+    [plugins, features, badges]
+  );
 
   useEffect(() => {
     const handleResize = () => {
@@ -393,25 +233,23 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
   useEffect(() => {
     const newExpandedSections = {};
 
-    navigationSections.forEach(section => {
-      if (section.children) {
-        const isChildActive = section.children.some(
-          child =>
-            location.pathname === child.path || location.pathname.startsWith(child.path + '/')
-        );
-        if (isChildActive) {
-          newExpandedSections[section.title] = true;
-        }
+    entries.forEach(entry => {
+      if (entry.kind !== 'section') return;
+      const isChildActive = entry.children.some(
+        child => location.pathname === child.path || location.pathname.startsWith(child.path + '/')
+      );
+      if (isChildActive) {
+        newExpandedSections[entry.id] = true;
       }
     });
 
     setExpandedSections(prev => ({ ...prev, ...newExpandedSections }));
-  }, [location.pathname, plugins, navigationSections]);
+  }, [location.pathname, entries]);
 
-  const toggleSection = title => {
+  const toggleSection = id => {
     setExpandedSections(prev => ({
       ...prev,
-      [title]: !prev[title],
+      [id]: !prev[id],
     }));
   };
 
@@ -419,15 +257,8 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
     return location.pathname === path;
   };
 
-  const isSectionActive = section => {
-    if (section.single && section.path) {
-      return location.pathname === section.path;
-    }
-    if (section.children) {
-      return section.children.some(child => location.pathname === child.path);
-    }
-    return false;
-  };
+  const isSectionActive = section =>
+    section.children.some(child => location.pathname === child.path);
 
   const handleNavigation = path => {
     navigate(path);
@@ -499,60 +330,115 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
             )}
           </div>
 
+          {/* Command palette (also Cmd/Ctrl+K) */}
+          {onOpenPalette && (
+            <div className={`px-4 pt-3 ${isMobile ? 'hidden' : ''}`}>
+              <button
+                type="button"
+                data-testid="nav-command-palette-button"
+                onClick={onOpenPalette}
+                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg border border-border text-sm text-text-secondary hover:text-text-primary hover:border-primary/50 transition-colors min-h-[40px]"
+                style={{ justifyContent: sidebarOpen ? 'flex-start' : 'center' }}
+                title={sidebarOpen ? undefined : `Search (${paletteShortcutLabel()})`}
+                aria-label="Search pages and actions"
+                aria-keyshortcuts="Meta+K Control+K"
+              >
+                <Search size={16} className="flex-shrink-0" aria-hidden="true" />
+                {sidebarOpen && (
+                  <>
+                    <span>Search…</span>
+                    <kbd className="ml-auto text-xs font-mono text-text-tertiary">
+                      {paletteShortcutLabel()}
+                    </kbd>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+
           {/* Navigation sections */}
           <nav className="flex-1 overflow-y-auto p-4">
-            {navigationSections.map((section, index) =>
-              section.divider ? (
-                <div key={`divider-${index}`} className="my-3 border-t border-border" />
+            {entries.map(entry =>
+              entry.kind === 'divider' ? (
+                <div key={entry.id} className="my-3 border-t border-border" />
               ) : (
-                <div key={section.title} className="mb-2">
-                  {section.single ? (
+                <div key={entry.id} className="mb-2">
+                  {entry.kind === 'link' ? (
                     // Single item navigation
                     <button
-                      data-testid={`nav-link-${section.title.toLowerCase().replace(/\s+/g, '-')}`}
-                      onClick={() => handleNavigation(section.path)}
+                      data-testid={entry.testId}
+                      onClick={() => handleNavigation(entry.path)}
                       className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-colors min-h-[44px] ${
-                        isActive(section.path)
+                        isActive(entry.path)
                           ? 'nav-item-active text-primary'
                           : 'nav-item text-text-primary'
-                      }`}
+                      }${entry.badge !== null && !sidebarOpen ? ' relative' : ''}`}
                       style={{
                         justifyContent: sidebarOpen ? 'flex-start' : 'center',
                       }}
-                      title={!sidebarOpen ? section.title : undefined}
+                      title={!sidebarOpen ? entry.label : undefined}
                     >
-                      <section.icon size={20} className={`flex-shrink-0 ${navAccent(index)}`} />
-                      {sidebarOpen && <span>{section.title}</span>}
+                      <NavIcon
+                        name={entry.icon}
+                        size={20}
+                        className={`flex-shrink-0 ${navAccent(entry.accent)}`}
+                      />
+                      {sidebarOpen && <span>{entry.label}</span>}
+                      {entry.badge !== null &&
+                        (sidebarOpen ? (
+                          <NavBadge value={entry.badge} testId={`nav-badge-${entry.id}`} />
+                        ) : (
+                          <NavBadgeDot
+                            testId={`nav-badge-${entry.id}`}
+                            label={`${entry.label}: ${entry.badge}`}
+                          />
+                        ))}
                     </button>
                   ) : (
                     // Collapsible section
                     <>
                       <button
-                        data-testid={`nav-section-${section.title.toLowerCase().replace(/\s+/g, '-')}`}
+                        data-testid={entry.testId}
                         onClick={() => {
                           if (sidebarOpen) {
-                            toggleSection(section.title);
-                          } else if (section.children && section.children.length > 0) {
+                            toggleSection(entry.id);
+                          } else if (entry.children.length > 0) {
                             // When collapsed, navigate to first child
-                            handleNavigation(section.children[0].path);
+                            handleNavigation(entry.children[0].path);
                           }
                         }}
                         className={`w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors min-h-[44px] ${
-                          isSectionActive(section)
+                          isSectionActive(entry)
                             ? 'nav-item-active text-primary'
                             : 'nav-item text-text-primary'
-                        }`}
+                        }${entry.badge !== null && !sidebarOpen ? ' relative' : ''}`}
                         style={{
                           justifyContent: sidebarOpen ? 'space-between' : 'center',
                         }}
-                        title={!sidebarOpen ? section.title : undefined}
+                        title={!sidebarOpen ? entry.label : undefined}
+                        aria-expanded={
+                          sidebarOpen ? Boolean(expandedSections[entry.id]) : undefined
+                        }
                       >
                         <div className={`flex items-center ${sidebarOpen ? 'gap-3' : ''}`}>
-                          <section.icon size={20} className={`flex-shrink-0 ${navAccent(index)}`} />
-                          {sidebarOpen && <span>{section.title}</span>}
+                          <NavIcon
+                            name={entry.icon}
+                            size={20}
+                            className={`flex-shrink-0 ${navAccent(entry.accent)}`}
+                          />
+                          {sidebarOpen && <span>{entry.label}</span>}
                         </div>
+                        {sidebarOpen && entry.badge !== null && !expandedSections[entry.id] && (
+                          <NavBadge value={entry.badge} testId={`nav-badge-${entry.id}`} />
+                        )}
+                        {!sidebarOpen && entry.badge !== null && (
+                          <NavBadgeDot
+                            testId={`nav-badge-${entry.id}`}
+                            label={`${entry.label}: ${entry.badge}`}
+                          />
+                        )}
                         {sidebarOpen &&
-                          (expandedSections[section.title] ? (
+                          (expandedSections[entry.id] ? (
                             <ChevronDown size={16} />
                           ) : (
                             <ChevronRight size={16} />
@@ -560,12 +446,12 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
                       </button>
 
                       {/* Children items */}
-                      {expandedSections[section.title] && sidebarOpen && (
+                      {expandedSections[entry.id] && sidebarOpen && (
                         <div className="ml-4 mt-1">
-                          {section.children.map(child => (
+                          {entry.children.map(child => (
                             <button
-                              key={child.path}
-                              data-testid={`nav-link-${child.path.replace(/\//g, '-').substring(1)}`}
+                              key={child.id}
+                              data-testid={child.testId}
                               onClick={() => handleNavigation(child.path)}
                               className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-colors text-sm min-h-[44px] ${
                                 isActive(child.path)
@@ -573,8 +459,11 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
                                   : 'nav-item text-secondary'
                               }`}
                             >
-                              {child.icon && <child.icon size={16} />}
-                              <span>{child.title}</span>
+                              <NavIcon name={child.icon} size={16} />
+                              <span>{child.label}</span>
+                              {child.badge !== null && (
+                                <NavBadge value={child.badge} testId={`nav-badge-${child.id}`} />
+                              )}
                             </button>
                           ))}
                         </div>
@@ -611,14 +500,23 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
                   )}
                 </div>
               )}
-              <button
-                data-testid="nav-settings-button"
-                onClick={() => handleNavigation('/settings')}
-                className={`p-2 rounded-lg transition-colors hover:bg-opacity-10 min-w-[44px] min-h-[44px] flex items-center justify-center bg-transparent ${isActive('/settings') ? 'text-primary' : 'text-text-primary'}`}
-                title="Settings"
-              >
-                <Settings size={18} />
-              </button>
+              {footer.map(entry => (
+                <button
+                  key={entry.id}
+                  data-testid={entry.testId}
+                  onClick={() => handleNavigation(entry.path)}
+                  className={`p-2 rounded-lg transition-colors hover:bg-opacity-10 min-w-[44px] min-h-[44px] flex items-center justify-center bg-transparent ${isActive(entry.path) ? 'text-primary' : 'text-text-primary'}${entry.badge !== null ? ' relative' : ''}`}
+                  title={entry.label}
+                >
+                  <NavIcon name={entry.icon} size={18} />
+                  {entry.badge !== null && (
+                    <NavBadgeDot
+                      testId={`nav-badge-${entry.id}`}
+                      label={`${entry.label}: ${entry.badge}`}
+                    />
+                  )}
+                </button>
+              ))}
             </div>
           </div>
         </div>

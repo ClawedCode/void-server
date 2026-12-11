@@ -1,8 +1,10 @@
 import React, { useState, useEffect, Suspense } from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Layout from './components/Layout';
 import { lazyWithReload } from './lib/lazyWithReload';
 import { ErrorBoundary, Spinner } from './components/ui';
+import { REDIRECTS } from './config/navManifest';
+import { resolveRedirect } from './lib/nav';
 
 // Routed pages load on demand (each is its own chunk). lazyWithReload retries a failed download
 // and, when the failure comes from a newer deploy, reloads the page once to pick up the new build.
@@ -28,6 +30,12 @@ const WalkthroughAdminPage = lazyWithReload(
 const WalkthroughStreamPage = lazyWithReload(
   () => import('./pages/walkthroughs/WalkthroughStreamPage')
 );
+
+// Old paths (REDIRECTS in config/navManifest.js) land on their new page, query and hash kept.
+const RedirectOldPath = () => {
+  const { pathname, search, hash } = useLocation();
+  return <Navigate to={`${resolveRedirect(pathname, search)}${hash}`} replace />;
+};
 
 function App() {
   const [plugins, setPlugins] = useState([]);
@@ -82,6 +90,10 @@ function App() {
         <Route path="audio/*" element={<AudioPage />} />
         <Route path="walkthroughs" element={<WalkthroughsPage />} />
         <Route path="walkthroughs/:sessionId/admin" element={<WalkthroughAdminPage />} />
+
+        {REDIRECTS.map(({ from }) => (
+          <Route key={from} path={from.slice(1)} element={<RedirectOldPath />} />
+        ))}
 
         {/* Dynamic plugin routes - all handled by PluginViewer */}
         {pluginsLoaded &&

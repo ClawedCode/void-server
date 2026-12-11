@@ -690,6 +690,7 @@ class PeerService {
       id: HEALTH_CHECK_JOB,
       name: 'Peer health checks',
       owner: 'core',
+      feature: 'federation',
       schedule: { type: 'interval', everyMs: HEALTH_CHECK_INTERVAL },
       run: () => this.runHealthChecks()
     }).id;
