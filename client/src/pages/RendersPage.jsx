@@ -5,17 +5,13 @@ import { EmptyState, PageHeader, Spinner, confirm } from '../components/ui';
 import RenderForm from '../components/renders/RenderForm';
 import RenderList from '../components/renders/RenderList';
 import RenderPreview from '../components/renders/RenderPreview';
-import { useWebSocket } from '../contexts/WebSocketContext';
+import { useSocketEvent } from '../hooks/useSocketEvent';
 import { apiJson } from '../utils/api';
-import { startInterval } from '../utils/interval';
 import { ACTIVE_STATUSES, mergeRenderEvent } from '../lib/renders';
-
-const POLL_MS = 3000;
 
 // Renders: generative code (GLSL, canvas, three.js) to MP4, WebM, GIF or PNG, with progress over
 // the socket and the quality checks of each finished video. See docs/MEDIA.md.
 const RendersPage = () => {
-  const { on, off } = useWebSocket();
   const [renders, setRenders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState(null);
@@ -37,18 +33,11 @@ const RendersPage = () => {
     load();
   }, [load]);
 
-  // Live progress from the server; polling covers a dropped socket while something is running
-  useEffect(() => {
-    const onProgress = payload => setRenders(list => mergeRenderEvent(list, payload));
-    on('media-render:progress', onProgress);
-    return () => off('media-render:progress', onProgress);
-  }, [on, off]);
-
-  const anyActive = renders.some(r => ACTIVE_STATUSES.includes(r.status));
-  useEffect(() => {
-    if (!anyActive) return undefined;
-    return startInterval(() => load({ quiet: true }), POLL_MS);
-  }, [anyActive, load]);
+  // Live progress from the server; a reconnect reloads the list (events missed while it was down)
+  useSocketEvent('media-render:progress', payload =>
+    setRenders(list => mergeRenderEvent(list, payload))
+  );
+  useSocketEvent('connect', () => load({ quiet: true }));
 
   const queued = id => {
     setSelectedId(id);

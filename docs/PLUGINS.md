@@ -533,6 +533,8 @@ import { useWalkthroughBridge } from '@void/walkthrough/useWalkthroughBridge';
 - Use `apiFetch`/`apiJson` instead of bare `fetch` for owner-only routes: they attach the owner key and show the unlock dialog on a 401. `apiJson` also sends object bodies as JSON and throws an `Error` carrying the server's message on a non-2xx reply.
 - Never render untrusted HTML (generated cards, model output) directly. Show it in `<iframe sandbox="allow-scripts">` (never `allow-same-origin`) or as an `<img>` of the PNG.
 - An `<img src>` cannot send the owner key: fetch the image with `apiFetch` and use an object URL.
+- Live data: refresh on your plugin's own socket events (the `broadcast` capability; they arrive as `<short-name>:<event>`) with `useSocketEvent` from `@void/hooks/useSocketEvent`, or poll with `useVisibleRefetch` from `@void/hooks/useVisibleRefetch` (only while the tab is visible, no overlapping calls, aborted on unmount, backs off on errors). Lint rejects `setInterval` and `startInterval` in plugin clients. See [STYLE-GUIDE.md](STYLE-GUIDE.md#live-data-socket-events-and-polling).
+- Keyboard shortcuts and remembered UI state: `useShortcut` / `useSearchShortcut` from `@void/shortcuts/useShortcut` (listed in the `?` overlay), `useSessionState` from `@void/hooks/useSessionState`, and `local` / `session` from `@void/utils/storage` instead of `localStorage`.
 
 ## Linting Plugin Client Code
 

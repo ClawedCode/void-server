@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { CSS_VARS, themes, DEFAULT_THEME } from '../theme/themes.js';
+import { local } from '../utils/storage';
 
 const STORAGE_KEY = 'void-theme';
 // Set once the stored theme has been checked against the neon redesign. `clawed`
@@ -11,9 +12,9 @@ const MIGRATION_KEY = 'void-theme-neon-migrated';
 // Pure: StrictMode runs state initializers twice, so the migration flag is
 // written in the effect below, not here.
 const readInitialTheme = () => {
-  const saved = localStorage.getItem(STORAGE_KEY);
+  const saved = local.raw.get(STORAGE_KEY);
   if (!saved || !themes[saved]) return DEFAULT_THEME;
-  if (saved === 'clawed' && localStorage.getItem(MIGRATION_KEY) !== '1') return DEFAULT_THEME;
+  if (saved === 'clawed' && local.raw.get(MIGRATION_KEY) !== '1') return DEFAULT_THEME;
   return saved;
 };
 
@@ -33,8 +34,8 @@ export const ThemeProvider = ({ children }) => {
   const theme = themes[themeName] || themes[DEFAULT_THEME];
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, themeName);
-    localStorage.setItem(MIGRATION_KEY, '1');
+    local.raw.set(STORAGE_KEY, themeName);
+    local.raw.set(MIGRATION_KEY, '1');
 
     const root = document.documentElement;
     for (const [key, cssVar] of Object.entries(CSS_VARS)) {

@@ -87,6 +87,7 @@ The client reports uncaught errors and unhandled rejections (`client/src/utils/e
 - **Redaction**: query strings and fragments are removed from every URL in every field (stack frames keep their `:line:col`), `url` is reduced to the page path, and every field passes through `scrub()`. The client already sends only `location.pathname` and the script URL without its query. Incident messages and sample stacks are scrubbed too, and the data directory, the install directory and the home directory are removed from them.
 - **Abuse limits**: 60 reports a minute per client address (429); the client sends at most 10 a minute and each distinct error once per 10 minutes. On the server, repeats of one fingerprint within a minute are counted instead of written, and the log rotates at 1 MiB.
 - **Storage**: `data/logs/client-errors.jsonl` (directory 0700, file 0600, appended) and `data/incidents/incidents.json` (0600, written atomically). See [DATA.md](DATA.md).
+- **Live updates**: each stored report emits `client-errors:recorded` (`{ fingerprint }` only) and incidents emit `incident:opened` / `incident:resolved`, all through `broadcastToOwner`, so only owner-authenticated sockets receive them. The same holds for the other change announcements views refresh on: `jobs:changed` (`{ id, running }`, scheduler runs) and `browser:status` (`{ id, running, authenticated }`, a launched browser exiting).
 
 ## Notifications
 

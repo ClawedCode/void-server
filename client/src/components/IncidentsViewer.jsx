@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle, EyeOff, RefreshCw, Siren } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../utils/api';
-import { startInterval } from '../utils/interval';
-import { useWebSocket } from '../contexts/WebSocketContext';
+import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
+import { useSocketEvent } from '../hooks/useSocketEvent';
 
+// Openings and resolutions arrive over the socket; the poll picks up repeat counts.
 const POLL_MS = 60_000;
 
 const when = iso => (iso ? new Date(iso).toLocaleString() : '—');
@@ -65,40 +66,18 @@ const IncidentRow = ({ incident, busy, onDismiss }) => {
 // Logs → Incidents: recurring failures grouped by fingerprint. A later success of the same source
 // (scheduler job, plugin) resolves them; the owner can dismiss one meanwhile.
 const IncidentsViewer = () => {
-  const { on, off } = useWebSocket();
-  const [data, setData] = useState({ open: [], recent: [] });
-  const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState(null);
-
-  const load = useCallback(async ({ quiet = false } = {}) => {
-    setLoading(true);
-    const result = await apiJson('/api/incidents').then(
-      body => ({ body }),
-      error => ({ error })
-    );
-    setLoading(false);
-    if (result.error) {
-      if (!quiet) toast.error(`Incidents: ${result.error.message}`);
-      return;
-    }
-    setData({ open: result.body.open, recent: result.body.recent });
-  }, []);
-
+  const {
+    data: body,
+    error,
+    loading,
+    refetch,
+  } = useVisibleRefetch(signal => apiJson('/api/incidents', { signal }), { intervalMs: POLL_MS });
+  useSocketEvent(['incident:opened', 'incident:resolved', 'connect'], refetch);
   useEffect(() => {
-    load();
-    return startInterval(() => load({ quiet: true }), POLL_MS);
-  }, [load]);
-
-  // The server announces openings and resolutions to the owner room.
-  useEffect(() => {
-    const refresh = () => load({ quiet: true });
-    on('incident:opened', refresh);
-    on('incident:resolved', refresh);
-    return () => {
-      off('incident:opened', refresh);
-      off('incident:resolved', refresh);
-    };
-  }, [on, off, load]);
+    if (error) toast.error(`Incidents: ${error.message}`, { id: 'incidents' });
+  }, [error]);
+  const data = { open: body?.open ?? [], recent: body?.recent ?? [] };
 
   const dismiss = async incident => {
     setBusyId(incident.id);
@@ -110,7 +89,7 @@ const IncidentsViewer = () => {
       }
     );
     setBusyId(null);
-    if (ok) load({ quiet: true });
+    if (ok) refetch();
   };
 
   return (
@@ -118,7 +97,7 @@ const IncidentsViewer = () => {
       <div className="flex flex-wrap items-center gap-3">
         <button
           data-testid="incidents-refresh-button"
-          onClick={() => load()}
+          onClick={() => refetch()}
           disabled={loading}
           className="btn btn-secondary flex items-center gap-2"
         >

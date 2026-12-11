@@ -2,12 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { AudioWaveform, CheckCircle, AlertTriangle } from 'lucide-react';
 import { Spinner } from '../ui';
-import { useWebSocket } from '../../contexts/WebSocketContext';
+import { useSocketEvent } from '../../hooks/useSocketEvent';
 import { apiFetch, apiJson } from '../../utils/api';
-import { startInterval } from '../../utils/interval';
 
 const ACTIVE = ['queued', 'rendering', 'encoding'];
-const POLL_MS = 3000;
 
 const formatDb = value => (value === null || value === undefined ? '–' : `${value.toFixed(1)} dB`);
 
@@ -84,19 +82,18 @@ const CheckResult = ({ render }) => {
 
 /**
  * TrackRender - renders the track's Tone.js code offline to a WAV on the server (progress over the
- * socket, polling as a fallback), then shows the audio checks and a player. onRendered() reloads the
+ * socket; a reconnect re-reads the job), then shows the audio checks and a player. onRendered() reloads the
  * track so its `render` metadata (and the Analysis panel) pick up the new file. See docs/MEDIA.md.
  */
 export default function TrackRender({ track, onRendered }) {
-  const { on, off } = useWebSocket();
   const [job, setJob] = useState(null);
   const [starting, setStarting] = useState(false);
   const trackId = track.id;
   const active = ACTIVE.includes(job?.status);
   const wasActive = useRef(false);
 
-  // A job update from the socket or a poll. A render seen running that ends (the socket's 'done', or a
-  // poll finding no job) reloads the track once; a job that had already ended is only shown.
+  // A job update from the socket or a fetch. A render seen running that ends (the socket's 'done', or
+  // a fetch finding no job) reloads the track once; a job that had already ended is only shown.
   const finish = useCallback(
     next => {
       setJob(next);
@@ -111,7 +108,7 @@ export default function TrackRender({ track, onRendered }) {
     [onRendered]
   );
 
-  const poll = useCallback(async () => {
+  const loadJob = useCallback(async () => {
     const result = await apiJson(`/api/audio/library/${encodeURIComponent(trackId)}/render`).then(
       body => body.job,
       () => undefined
@@ -121,26 +118,19 @@ export default function TrackRender({ track, onRendered }) {
 
   useEffect(() => {
     wasActive.current = false;
-    poll();
-  }, [poll]);
+    loadJob();
+  }, [loadJob]);
 
-  useEffect(() => {
-    const onProgress = payload => {
-      if (payload.trackId !== trackId) return;
-      if (payload.status === 'done' || payload.status === 'failed') finish(payload);
-      else {
-        wasActive.current = true;
-        setJob(payload);
-      }
-    };
-    on('audio-render:progress', onProgress);
-    return () => off('audio-render:progress', onProgress);
-  }, [on, off, trackId, finish]);
-
-  useEffect(() => {
-    if (!active) return undefined;
-    return startInterval(poll, POLL_MS);
-  }, [active, poll]);
+  useSocketEvent('audio-render:progress', payload => {
+    if (payload.trackId !== trackId) return;
+    if (payload.status === 'done' || payload.status === 'failed') finish(payload);
+    else {
+      wasActive.current = true;
+      setJob(payload);
+    }
+  });
+  // Progress missed while the socket was down: read the job again on reconnect
+  useSocketEvent('connect', loadJob);
 
   const start = async () => {
     setStarting(true);

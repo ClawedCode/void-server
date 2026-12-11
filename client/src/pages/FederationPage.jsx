@@ -24,8 +24,8 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { useWebSocket } from '../contexts/WebSocketContext';
-import { startInterval } from '../utils/interval.js';
+import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
+import { useSocketEvent } from '../hooks/useSocketEvent';
 
 const StatusBadge = ({ status, label }) => {
   const config = {
@@ -219,16 +219,15 @@ const FederationPage = () => {
   const [reconnecting, setReconnecting] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [nameInput, setNameInput] = useState('');
-  const { on, off } = useWebSocket();
 
-  const fetchData = useCallback(async () => {
+  const loadData = useCallback(async signal => {
     setLoading(true);
     const [manifestRes, statusRes, relayRes, peersRes, graphRes] = await Promise.all([
-      fetch('/api/federation/manifest').then(r => r.json()),
-      fetch('/api/federation/status').then(r => r.json()),
-      fetch('/api/federation/relay/status').then(r => r.json()),
-      fetch('/api/federation/peers/neo4j').then(r => r.json()),
-      fetch('/api/federation/peers/neo4j/graph').then(r => r.json()),
+      fetch('/api/federation/manifest', { signal }).then(r => r.json()),
+      fetch('/api/federation/status', { signal }).then(r => r.json()),
+      fetch('/api/federation/relay/status', { signal }).then(r => r.json()),
+      fetch('/api/federation/peers/neo4j', { signal }).then(r => r.json()),
+      fetch('/api/federation/peers/neo4j/graph', { signal }).then(r => r.json()),
     ]);
     setManifest(manifestRes.manifest);
     setStatus(statusRes.status);
@@ -237,44 +236,40 @@ const FederationPage = () => {
     setTrustGraph(graphRes);
     setLoading(false);
   }, []);
+  // No timer: the server announces federation changes over the socket (here and below); 'connect'
+  // catches up after a reconnect. Refetches wait while the tab is hidden.
+  const { refetch: fetchData } = useVisibleRefetch(loadData);
+  useSocketEvent(
+    [
+      'federation:relay-registered',
+      'federation:bootstrap',
+      'federation:relay-auth-failed',
+      'connect',
+    ],
+    fetchData
+  );
 
-  // Listen for WebSocket federation events
-  useEffect(() => {
-    const handleRelayStatus = data => {
-      if (data.connected) {
-        toast.success('Connected to relay hub', { duration: 3000, id: 'relay-status' });
-      } else if (data.error) {
-        toast.error(`Relay: ${data.error}`, { duration: 4000, id: 'relay-status' });
-      }
-      fetchData();
-    };
-
-    const handlePeerUpdate = data => {
-      const peerName = data.peer?.customName || data.peer?.serverId;
-      if (data.type === 'joined') {
-        toast.success(`Peer joined: ${peerName}`, { duration: 3000 });
-      } else if (data.type === 'left') {
-        toast(`Peer left: ${peerName}`, { icon: '👋', duration: 2000 });
-      } else if (data.type === 'added') {
-        toast.success(`New peer: ${peerName}`, { duration: 3000 });
-      }
-      // Refresh peer list
-      fetchData();
-    };
-
-    on('federation:relay-status', handleRelayStatus);
-    on('federation:peer-update', handlePeerUpdate);
-
-    return () => {
-      off('federation:relay-status', handleRelayStatus);
-      off('federation:peer-update', handlePeerUpdate);
-    };
-  }, [on, off, fetchData]);
-
-  useEffect(() => {
+  // Federation events: say what happened, then refresh
+  useSocketEvent('federation:relay-status', data => {
+    if (data.connected) {
+      toast.success('Connected to relay hub', { duration: 3000, id: 'relay-status' });
+    } else if (data.error) {
+      toast.error(`Relay: ${data.error}`, { duration: 4000, id: 'relay-status' });
+    }
     fetchData();
-    return startInterval(fetchData, 30000);
-  }, [fetchData]);
+  });
+
+  useSocketEvent('federation:peer-update', data => {
+    const peerName = data.peer?.customName || data.peer?.serverId;
+    if (data.type === 'joined') {
+      toast.success(`Peer joined: ${peerName}`, { duration: 3000 });
+    } else if (data.type === 'left') {
+      toast(`Peer left: ${peerName}`, { icon: '👋', duration: 2000 });
+    } else if (data.type === 'added') {
+      toast.success(`New peer: ${peerName}`, { duration: 3000 });
+    }
+    fetchData();
+  });
 
   const copyToClipboard = text => {
     navigator.clipboard.writeText(text);

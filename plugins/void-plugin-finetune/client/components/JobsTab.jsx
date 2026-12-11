@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { ListTodo, ScrollText, Box, Ban, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { startInterval } from '@void/utils/interval';
+import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import { EmptyState, confirm } from '@void/components/ui';
 import { ACTIVE_STATES, jobBadge, progressView, displayCommand } from '../lib/view.js';
 import { request } from '../lib/request.js';
@@ -92,15 +92,13 @@ const OllamaForm = ({ job, onRegistered, ollamaCli }) => {
 const JobDetail = ({ id, refreshList, ollamaCli }) => {
   const [job, setJob] = useState(null);
 
-  const refresh = useCallback(
+  const { refetch: refresh } = useVisibleRefetch(
     () =>
       request(`/jobs/${id}`).then(data => {
         if (data) setJob(data.job);
       }),
-    [id]
+    { intervalMs: 3000, deps: [id] }
   );
-
-  useEffect(() => startInterval(refresh, 3000, { immediate: true }), [refresh]);
 
   if (!job) return null;
   const active = ACTIVE_STATES.includes(job.state);
@@ -191,15 +189,13 @@ export default function JobsTab({ ollamaCli }) {
   const [jobs, setJobs] = useState(null);
   const [selected, setSelected] = useState(null);
 
-  const refresh = useCallback(
+  const { refetch: refresh } = useVisibleRefetch(
     () =>
       request('/jobs').then(data => {
         if (data) setJobs(data.jobs);
       }),
-    []
+    { intervalMs: 3000 }
   );
-
-  useEffect(() => startInterval(refresh, 3000, { immediate: true }), [refresh]);
 
   const current = selected || jobs?.[0]?.id || null;
 

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, Timer, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../../utils/api';
-import { startInterval } from '../../utils/interval';
+import { useVisibleRefetch } from '../../hooks/useVisibleRefetch';
 import { inputClass, Pill } from './ui';
 import {
   DAY_MS,
@@ -160,16 +160,16 @@ const UsageTab = () => {
     setCooldowns(data.cooldowns || []);
   }, [from, to, groupBy]);
 
-  const loadCooldowns = useCallback(async () => {
-    const data = await apiJson('/api/ai/cooldowns').catch(() => null);
-    if (data) setCooldowns(data.cooldowns || []);
-  }, []);
+  // Cooldowns expire on their own, so they are polled (only while the tab is visible)
+  const { refetch: loadCooldowns } = useVisibleRefetch(
+    signal =>
+      apiJson('/api/ai/cooldowns', { signal }).then(data => setCooldowns(data.cooldowns || [])),
+    { intervalMs: COOLDOWN_POLL_MS }
+  );
 
   useEffect(() => {
     loadUsage();
   }, [loadUsage]);
-
-  useEffect(() => startInterval(loadCooldowns, COOLDOWN_POLL_MS), [loadCooldowns]);
 
   const clearCooldown = async presetId => {
     const ok = await apiJson(`/api/ai/cooldowns/${encodeURIComponent(presetId)}`, {

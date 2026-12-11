@@ -23,6 +23,7 @@ import toast from 'react-hot-toast';
 import IconPicker from '../components/IconPicker';
 import { useWebSocket } from '../contexts/WebSocketContext';
 import { apiFetch } from '../utils/api';
+import { useSessionState } from '../hooks/useSessionState';
 
 // Convert kebab-case to PascalCase for lucide-react imports
 const kebabToPascal = str => {
@@ -72,7 +73,7 @@ const PluginManager = () => {
   const [loading, setLoading] = useState(true);
 
   // UI state
-  const [activeTab, setActiveTab] = useState('installed');
+  const [activeTab, setActiveTab] = useSessionState('plugins:tab', 'installed');
   const [pendingChanges, setPendingChanges] = useState([]);
   const [rebuilding, setRebuilding] = useState(null); // Plugin name being rebuilt
 
