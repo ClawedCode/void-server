@@ -17,8 +17,8 @@ Then('the response should contain health check results', async function () {
 When('I POST to {string} with backup settings', async function (endpoint) {
   const response = await this.request.post(`${this.config.appUrl}${endpoint}`, {
     data: {
-      retentionDays: 7,
-      schedule: '0 0 * * *'
+      schedule: 'daily',
+      retention: { keepDays: 7 }
     }
   });
   this.testData.lastResponse = await response.json();

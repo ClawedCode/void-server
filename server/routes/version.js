@@ -70,7 +70,7 @@ router.post('/update', async (req, res) => {
 
   res.json({
     ...result,
-    note: 'Poll /api/health to detect when server is back online'
+    note: 'Poll /health to detect when server is back online'
   });
 });
 

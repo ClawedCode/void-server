@@ -1,12 +1,14 @@
 /**
  * Backup API Routes
  *
- * Provides REST endpoints for database backup management
+ * Provides REST endpoints for database backup management.
+ * Reads are open; every write route requires the owner key.
  */
 
 const express = require('express');
 const router = express.Router();
 const BackupService = require('../services/backup-service');
+const { requireOwner } = require('../middleware/require-owner');
 
 const backupService = new BackupService();
 
@@ -18,22 +20,22 @@ router.get('/status', async (req, res) => {
 });
 
 // POST /api/backup/toggle - Enable/disable automated backups
-router.post('/toggle', async (req, res) => {
-  const { enabled } = req.body;
+router.post('/toggle', requireOwner, async (req, res) => {
+  const enabled = req.body?.enabled === true;
   console.log(`📦 POST /api/backup/toggle enabled=${enabled}`);
   const result = await backupService.toggle(enabled);
   res.json(result);
 });
 
 // POST /api/backup/config - Update backup configuration
-router.post('/config', async (req, res) => {
+router.post('/config', requireOwner, async (req, res) => {
   console.log('📦 POST /api/backup/config');
   const result = await backupService.updateConfig(req.body);
-  res.json(result);
+  res.status(result.success ? 200 : 400).json(result);
 });
 
 // POST /api/backup/run - Manually trigger a backup
-router.post('/run', async (req, res) => {
+router.post('/run', requireOwner, async (req, res) => {
   console.log('📦 POST /api/backup/run');
   const result = await backupService.runBackup();
   res.json(result);
@@ -62,7 +64,7 @@ router.get('/list', async (req, res) => {
 });
 
 // POST /api/backup/restore - Restore from a backup file
-router.post('/restore', async (req, res) => {
+router.post('/restore', requireOwner, async (req, res) => {
   const { fileName, clearExisting } = req.body;
   console.log(`📦 POST /api/backup/restore fileName=${fileName} clearExisting=${clearExisting}`);
 
@@ -80,7 +82,7 @@ router.post('/restore', async (req, res) => {
 });
 
 // POST /api/backup/restore/upload - Restore from uploaded JSON
-router.post('/restore/upload', async (req, res) => {
+router.post('/restore/upload', requireOwner, async (req, res) => {
   console.log('📦 POST /api/backup/restore/upload');
 
   const backupData = req.body;

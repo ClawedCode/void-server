@@ -7,12 +7,63 @@
 const fs = require('fs').promises;
 const fsSync = require('fs');
 const path = require('path');
-const { exec, execFile } = require('child_process');
-const { promisify } = require('util');
-const execAsync = promisify(exec);
+const zlib = require('zlib');
+const { pipeline } = require('stream/promises');
+const { execFile } = require('child_process');
 const EventEmitter = require('events');
 const { broadcast } = require('../utils/broadcast');
 const { Neo4jService } = require('./neo4j-service');
+
+const SCHEDULES = ['manual', 'hourly', 'daily', 'weekly'];
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const isDayCount = (value) => Number.isFinite(value) && value >= 0;
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+// Known nested config fields and their validators.
+const NESTED_FIELDS = {
+  retention: { keepDays: isDayCount, archiveDays: isDayCount },
+  compression: { enabled: (v) => typeof v === 'boolean', afterDays: isDayCount }
+};
+
+// Validate a config update and keep only known keys; `enabled` changes only through toggle().
+// Returns { updates } or { error }.
+function sanitizeConfigUpdate(input) {
+  if (!isPlainObject(input)) return { error: 'Config must be an object' };
+  const updates = {};
+
+  if (input.backupPath !== undefined) {
+    const p = input.backupPath;
+    if (typeof p !== 'string' || p.includes('\0') || !path.isAbsolute(p)) {
+      return { error: 'backupPath must be an absolute path' };
+    }
+    updates.backupPath = path.normalize(p);
+  }
+
+  if (input.schedule !== undefined) {
+    if (!SCHEDULES.includes(input.schedule)) return { error: `schedule must be one of ${SCHEDULES.join(', ')}` };
+    updates.schedule = input.schedule;
+  }
+
+  if (input.time !== undefined) {
+    if (typeof input.time !== 'string' || !TIME_RE.test(input.time)) return { error: 'time must be HH:MM (24-hour)' };
+    updates.time = input.time;
+  }
+
+  for (const [section, fields] of Object.entries(NESTED_FIELDS)) {
+    if (input[section] === undefined) continue;
+    if (!isPlainObject(input[section])) return { error: `${section} must be an object` };
+    const picked = {};
+    for (const [field, isValid] of Object.entries(fields)) {
+      const value = input[section][field];
+      if (value === undefined) continue;
+      if (!isValid(value)) return { error: `${section}.${field} is invalid` };
+      picked[field] = value;
+    }
+    updates[section] = picked;
+  }
+
+  return { updates };
+}
 
 class BackupService extends EventEmitter {
   constructor() {
@@ -165,14 +216,22 @@ class BackupService extends EventEmitter {
     };
   }
 
-  async updateConfig(updates) {
+  async updateConfig(input) {
+    const { updates, error } = sanitizeConfigUpdate(input);
+    if (error) return { success: false, error };
+
     await this.initialize();
 
     if (updates.backupPath) {
       await fs.mkdir(updates.backupPath, { recursive: true });
     }
 
-    this.config = { ...this.config, ...updates };
+    this.config = {
+      ...this.config,
+      ...updates,
+      retention: { ...this.config.retention, ...updates.retention },
+      compression: { ...this.config.compression, ...updates.compression }
+    };
     await this.saveConfig(this.config);
 
     if (this.config.enabled) {
@@ -481,7 +540,6 @@ class BackupService extends EventEmitter {
 
     // Handle gzipped files
     if (sanitizedFileName.endsWith('.gz')) {
-      const zlib = require('zlib');
       const buffer = await fs.readFile(backupPath);
       content = zlib.gunzipSync(buffer).toString('utf8');
     }
@@ -543,8 +601,11 @@ class BackupService extends EventEmitter {
       const ageInDays = (Date.now() - stats.mtimeMs) / (1000 * 60 * 60 * 24);
 
       if (ageInDays > this.config.compression.afterDays) {
-        await execAsync(`gzip "${filePath}"`).catch(() => {});
-        compressed++;
+        const ok = await this.gzipFile(filePath).then(() => true).catch(err => {
+          this.log(`Failed to compress ${file}: ${err.message}`, 'warning');
+          return false;
+        });
+        if (ok) compressed++;
       }
     }
 
@@ -563,6 +624,25 @@ class BackupService extends EventEmitter {
     if (compressed > 0 || deleted > 0) {
       this.log(`   Compressed ${compressed} files, deleted ${deleted} old backups`);
     }
+  }
+
+  // Like `gzip file`: writes file.gz (never overwriting), keeps the source mtime, then removes the source.
+  async gzipFile(filePath) {
+    const gzPath = `${filePath}.gz`;
+    const stats = await fs.lstat(filePath);
+    if (!stats.isFile()) throw new Error('not a regular file');
+
+    await pipeline(
+      fsSync.createReadStream(filePath),
+      zlib.createGzip(),
+      fsSync.createWriteStream(gzPath, { flags: 'wx' })
+    ).catch(async err => {
+      if (err.code !== 'EEXIST') await fs.unlink(gzPath).catch(() => {});
+      throw err;
+    });
+
+    await fs.utimes(gzPath, stats.atime, stats.mtime);
+    await fs.unlink(filePath);
   }
 
   async getBackupHistory(limit = 10) {

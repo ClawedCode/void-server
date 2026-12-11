@@ -30,6 +30,7 @@ import {
 import * as LucideIcons from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useWebSocket } from '../contexts/WebSocketContext';
+import { waitForServer } from '../utils/wait-for-server';
 
 // Convert kebab-case to PascalCase for lucide-react imports
 const kebabToPascal = str => {
@@ -61,17 +62,6 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
   const [dockerModal, setDockerModal] = useState({ show: false, command: '' });
   const [copied, setCopied] = useState(false);
 
-  // Poll for server to come back after update
-  const pollForRestart = () => {
-    const poll = setInterval(async () => {
-      const healthRes = await fetch('/api/health');
-      if (healthRes.ok) {
-        clearInterval(poll);
-        window.location.reload();
-      }
-    }, 2000);
-  };
-
   // Handle update action (auto-detects Docker vs native)
   const handleUpdate = useCallback(async () => {
     if (isUpdating) return;
@@ -90,8 +80,8 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
       toast.success('Update started! Server will restart shortly.', {
         id: 'update-progress',
       });
-      // Poll for server to come back
-      pollForRestart();
+      // Poll /health and reload once the restarted server answers
+      waitForServer({ fromVersion: appInfo.version, onReady: () => window.location.reload() });
       return;
     }
 
@@ -111,7 +101,7 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
       toast.error(`Update failed: ${data.error || 'Unknown error'}`);
     }
     setIsUpdating(false);
-  }, [isUpdating, setLogsExpanded]);
+  }, [isUpdating, setLogsExpanded, appInfo.version]);
 
   // Check for updates periodically
   useEffect(() => {

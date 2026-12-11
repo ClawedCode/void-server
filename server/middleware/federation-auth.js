@@ -1,4 +1,5 @@
-const crypto = require('crypto');
+const { safeEqual } = require('../services/owner-key-service');
+const { isLoopbackAddress } = require('./require-owner');
 
 const DEFAULT_ALLOW_PATHS = new Set(['/manifest', '/identity', '/ping']);
 
@@ -10,19 +11,6 @@ function getFederationServiceLazy() {
     federationServiceInstance = getFederationService();
   }
   return federationServiceInstance;
-}
-
-function safeEqual(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string') return false;
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
-}
-
-function isLoopbackAddress(ip) {
-  if (!ip) return false;
-  if (ip === '127.0.0.1' || ip === '::1') return true;
-  if (ip.startsWith('::ffff:127.')) return true;
-  return false;
 }
 
 function getAuthToken(req) {
