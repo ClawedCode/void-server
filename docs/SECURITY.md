@@ -12,6 +12,7 @@ All sensitive data is stored in the `data/` directory, which is excluded from ve
 | `data/wallets/wallets.json` | Wallet seed phrases | gitignored + encrypted |
 | `data/secrets.json` | Named secrets (core and plugin) | gitignored + encrypted, 0600 |
 | `data/audit/` | Operator audit log | gitignored, 0700 / 0600 |
+| `data/mcp/.key` | MCP HTTP bearer key | gitignored, 0600 in a 0700 directory |
 | `data/models/id_ed25519` | SSH private key for model downloads | gitignored |
 | `data/federation-session.json` | Federation auth token | gitignored |
 | `data/ai-providers.json` | API key configuration | gitignored |
@@ -64,9 +65,9 @@ Owner actions are appended to `data/audit/YYYY-MM.jsonl` (UTC month; directory 0
 {"ts":"2026-12-10T20:41:07.512Z","actor":{"type":"session","id":"4f2a…","label":"iPhone · Safari"},"action":"plugin.enable","target":"void-plugin-mud","detail":{}}
 ```
 
-- **Actor**: `owner-key`, `admin-token`, `session` (with the owner-password device label and session id), `federation-admin` or `local` (federation admin routes), `plugin` (named-secret calls from a plugin) or `system`. Routes that end the caller's own credential (key rotation, sign-out, password removal) capture the actor when the request arrives.
+- **Actor**: `owner-key`, `admin-token`, `session` (with the owner-password device label and session id), `federation-admin` or `local` (federation admin routes), `plugin` (named-secret calls from a plugin), `mcp` (MCP tool calls, labelled with the transport) or `system`. Routes that end the caller's own credential (key rotation, sign-out, password removal) capture the actor when the request arrives.
 - **Detail**: a small object passed through `scrubDeep`, with strings clipped to 300 characters and objects kept shallow. Call sites log which fields changed, never values: no seeds, API keys, passwords, secret values or send amounts.
-- **Actions**: `config.ai.preset.save|delete`, `config.ai.assignments`, `config.ai.recommendation.apply`, `config.backup`, `config.backup.toggle`, `config.wallet.settings`, `config.memories`, `config.ipfs`, `config.plugin`; `backup.run`, `backup.restore`; `plugin.install|uninstall|enable|disable|update`; `federation.peer.add|remove|trust|block|unblock|trust-relationship`; `owner.password.set|change|remove`, `owner.login`, `owner.session.signout|revoke|revoke-all`, `owner.key.rotate`; `wallet.create|delete|send|buy|sign|seed.export`; `secret.set|delete`.
+- **Actions**: `config.ai.preset.save|delete`, `config.ai.assignments`, `config.ai.recommendation.apply`, `config.backup`, `config.backup.toggle`, `config.wallet.settings`, `config.memories`, `config.ipfs`, `config.plugin`, `config.mcp`; `backup.run`, `backup.restore`; `plugin.install|uninstall|enable|disable|update`; `federation.peer.add|remove|trust|block|unblock|trust-relationship`; `owner.password.set|change|remove`, `owner.login`, `owner.session.signout|revoke|revoke-all`, `owner.key.rotate`; `wallet.create|delete|send|buy|sign|seed.export`; `secret.set|delete`; `mcp.key.rotate`, `mcp.tool.call` (tool name as target; detail is transport, outcome and result count, never the arguments).
 - **Reading**: `GET /api/audit?month=YYYY-MM&limit=&before=&action=` (owner only) returns `{ events, nextBefore, months }`, newest first. `limit` defaults to 100 (at most 500), `action` is a prefix such as `wallet.`, and `before` is the `nextBefore` cursor from the previous page (each event's `seq` is its line number in the month file). The Logs page shows it under the Audit tab.
 - **Writes never fail the action**: `record()` does not reject; a failed append is logged as a warning.
 
@@ -80,6 +81,10 @@ Owner actions are appended to `data/audit/YYYY-MM.jsonl` (UTC month; directory 0
 - **Plugins**: the `secrets` capability gives `ctx.services.secrets`, scoped to the plugin's namespace (see [PLUGINS.md](PLUGINS.md#capabilities)). A plugin cannot name a secret outside it.
 - **Scrubbing and audit**: values are registered with the scrubber when set or read, so they never appear in logs, error responses or AI prompts. `secret.set` and `secret.delete` are audited with the name only.
 - **UI**: Settings → General → Secrets adds, replaces and deletes secrets and shows only metadata.
+
+## MCP Server
+
+The MCP server ([MCP.md](MCP.md)) is off until the owner enables it in Settings › General › MCP. Its HTTP endpoint `/api/mcp` is the one API path where the owner gate takes a different credential: `server/middleware/mcp-auth.js` rate limits it, then requires a loopback socket peer (`req.socket.remoteAddress`; forwarding headers can only deny), a loopback `Host` and `Origin`, MCP enabled, and the MCP key from `data/mcp/.key` (compared with `safeEqual`). The owner key does not open it and the MCP key opens nothing else. `memory.add` and other write tools need the separate `allowWrite` grant. The stdio entry (`scripts/mcp-stdio.js`) needs no key, since the local user who launches it can read `data/` anyway, but obeys the same config. Tool calls are audited without their arguments.
 
 ## Pre-commit Secret Scanning
 
