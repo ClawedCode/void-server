@@ -105,3 +105,13 @@ test('close detaches the listener and settles pending requests', async () => {
   assert.equal((await p).ok, false)
   assert.equal(h.listeners.size, 0)
 })
+
+test('clearEvents drops buffered events so a DOM step only sees ones it caused', async () => {
+  const h = await harness()
+  h.deliver(h.wins[1], { type: 'walkthrough:event', name: 'saved' })
+  h.deliver(h.wins[2], { type: 'walkthrough:event', name: 'saved' })
+  h.transport.clearEvents(1)
+  assert.equal(await h.transport.waitForEvent(1, 'saved', 20), false)
+  assert.equal(await h.transport.waitForEvent(2, 'saved', 20), true)
+  h.transport.clearEvents(9)
+})
