@@ -12,7 +12,7 @@ const path = require('path');
 const { rateLimit } = require('express-rate-limit');
 const { HttpError, asyncRoute } = require('./lib/http-error');
 const { isSafeId, assertSafeId, resolveInside } = require('./lib/safe-path');
-const { readJson, writeJsonAtomic, updateJson } = require('./lib/atomic-json');
+const { readJson, writeJsonAtomic, writeFileAtomic, updateJson, withLock } = require('./lib/atomic-json');
 const { runMigrations } = require('./lib/migrations');
 const { wrapUntrusted, detectInjection } = require('./lib/input-sanitizer');
 const { scrub, secretKinds } = require('./lib/scrub');
@@ -291,7 +291,8 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
     },
     guards: { requireOwner },
     lib: {
-      assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, rateLimit, readJson, writeJsonAtomic, updateJson,
+      assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, rateLimit,
+      readJson, writeJsonAtomic, writeFileAtomic, updateJson, withLock,
       wrapUntrusted, detectInjection, parseJsonFromModel, agentSafety: pluginAgentSafety(dataDir),
       scrubSecrets: scrub, secretKinds
     },

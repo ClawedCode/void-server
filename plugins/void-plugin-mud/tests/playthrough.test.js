@@ -4,6 +4,7 @@ const path = require('path')
 const dice = require('../server/engine/dice')
 const { runPlaythrough, compareRuns, POLICIES, MOVE_LOG_LIMIT } = require('../server/world/playthrough')
 const { room, makeWorld, corridor } = require('./support/world-fixture')
+require('./support/core-lib')
 
 const STARTER = path.join(__dirname, '..', 'starter')
 const keyed = (file) => Object.fromEntries(Object.entries(require(path.join(STARTER, 'assets', file))).filter(([k]) => k !== '_meta'))

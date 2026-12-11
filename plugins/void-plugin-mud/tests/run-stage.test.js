@@ -7,6 +7,7 @@ const { STAGES } = require('../server/ai/stages')
 const { createRunStage, renderTemplate, PROMPTS_DIR } = require('../server/ai/run-stage')
 // The real core wrapper behind ctx.services.ai, so the 503 contract is exercised end to end
 const { createPluginAi } = require('../../../server/services/plugin-ai')
+require('./support/core-lib')
 
 const tempPrompts = (t, files) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mud-prompts-'))
