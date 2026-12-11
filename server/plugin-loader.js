@@ -386,10 +386,16 @@ const getLoadFailures = () => loadFailures;
 // True when a lower-cased request path is the prefix itself or below it (express mounts match case-insensitively)
 const isUnderPrefix = (requestPath, prefix) => requestPath === prefix || requestPath.startsWith(`${prefix}/`);
 
+// Core routes that take larger JSON bodies than express's 100 kB default
+const CORE_BODY_LIMITS = [
+  // Render requests carry up to 200 kB of code (server/lib/media-render/validate.js), JSON-escaped
+  { prefix: '/api/media/renders', limit: '1mb' }
+];
+
 /**
- * App-wide JSON body parser. Core routes keep express's 100 kB default; requests under a
- * loaded plugin's apiPath use that plugin's manifest bodyLimit when it declares one.
- * Registered before any route, so it is the parser that actually reads the body.
+ * App-wide JSON body parser. Core routes keep express's 100 kB default unless CORE_BODY_LIMITS
+ * lists them; requests under a loaded plugin's apiPath use that plugin's manifest bodyLimit when
+ * it declares one. Registered before any route, so it is the parser that actually reads the body.
  */
 function createJsonBodyParser(expressModule, { getPlugins = getLoadedPlugins } = {}) {
   const parsers = new Map();
@@ -399,8 +405,9 @@ function createJsonBodyParser(expressModule, { getPlugins = getLoadedPlugins } =
   };
   return (req, res, next) => {
     const requestPath = req.path.toLowerCase();
-    const plugin = getPlugins().find(p => p.bodyLimit && isUnderPrefix(requestPath, `/api${p.mountPath}`.toLowerCase()));
-    parserFor(plugin?.bodyLimit || null)(req, res, next);
+    const core = CORE_BODY_LIMITS.find(entry => isUnderPrefix(requestPath, entry.prefix));
+    const plugin = core ? null : getPlugins().find(p => p.bodyLimit && isUnderPrefix(requestPath, `/api${p.mountPath}`.toLowerCase()));
+    parserFor(core?.limit || plugin?.bodyLimit || null)(req, res, next);
   };
 }
 

@@ -72,6 +72,14 @@ const FEATURES = [
     dataPaths: ['browsers']
   },
   {
+    id: 'renders',
+    label: 'Renders',
+    description: 'Render GLSL, canvas and three.js code to MP4, WebM, GIF or PNG in a sandboxed headless browser.',
+    defaultEnabled: true,
+    routes: ['/api/media/renders'],
+    dataPaths: ['media/renders']
+  },
+  {
     id: 'walkthroughs',
     label: 'Walkthroughs',
     description: 'Scripted, recordable tours of void-server and plugin pages.',
