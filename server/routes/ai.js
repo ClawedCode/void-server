@@ -370,8 +370,7 @@ router.post('/recommendation/apply', requireLoopback, asyncRoute(async (req, res
 
 const DOCKER_UNAVAILABLE = { available: false, reason: 'Not available in the Docker image' };
 
-// Unavailable in Docker, checked before access control so every caller gets the same answer; the legacy
-// /api/ollama routes stay loopback-only.
+// Unavailable in Docker, checked before access control so every caller gets the same answer.
 const dockerGate = (req, res, next) => (versionService.isDocker() ? res.json(DOCKER_UNAVAILABLE) : next());
 
 router.get('/software', asyncRoute(async (req, res) => {
