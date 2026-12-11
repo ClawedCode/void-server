@@ -133,6 +133,9 @@ Enhance the plugin system for community contributions.
 
 Enhance the client experience.
 
+### 5.0 Theme Debt
+- Move the hardcoded colors in `LEGACY_COLOR_FILES` (`client/eslint.config.js`: branch tree overlay, mood audio timeline, federation graph, memories page and graph, logs page) to theme variables, then drop the list
+
 ### 5.1 Memory Visualization
 - 3D knowledge graph explorer (enhance existing)
 - Timeline view for memory evolution

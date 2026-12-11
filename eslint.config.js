@@ -40,6 +40,14 @@ const correctness = {
   }]
 }
 
+// Commands run through execFile/spawn with argument arrays (server/services/pm2-service.js shows the
+// pattern); a shell command built from a template string is how injection bugs start.
+const noShellCommands = ['error',
+  { selector: "CallExpression[callee.name=/^exec(Sync)?$/][arguments.0.type='TemplateLiteral']", message: 'No shell commands from template strings: use execFile/spawn with an argument array.' },
+  { selector: "CallExpression[callee.property.name=/^exec(Sync)?$/][callee.object.name=/child_?process|^cp$/i]", message: 'No child_process.exec: use execFile/spawn with an argument array.' },
+  { selector: "Property[key.name='shell'][value.value=true]", message: 'No shell: true: pass an argument array without a shell.' }
+]
+
 module.exports = [
   { ignores: ['**/node_modules/**', 'client/**', 'plugins/**', 'data/**', 'coverage/**', 'tests/e2e/**'] },
   {
@@ -50,6 +58,6 @@ module.exports = [
       globals: { ...globals.node }
     },
     linterOptions: { reportUnusedDisableDirectives: 'off' },
-    rules: correctness
+    rules: { ...correctness, 'no-restricted-syntax': noShellCommands }
   }
 ]

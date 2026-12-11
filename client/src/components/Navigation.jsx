@@ -31,6 +31,7 @@ import * as LucideIcons from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useWebSocket } from '../contexts/WebSocketContext';
 import { waitForServer } from '../utils/wait-for-server';
+import { startInterval } from '../utils/interval.js';
 
 // Convert kebab-case to PascalCase for lucide-react imports
 const kebabToPascal = str => {
@@ -152,8 +153,7 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
     }
 
     // Check every 30 minutes
-    const interval = setInterval(checkForUpdate, 30 * 60 * 1000);
-    return () => clearInterval(interval);
+    return startInterval(checkForUpdate, 30 * 60 * 1000);
   }, [handleUpdate, isUpdating]);
 
   // Copy Docker command to clipboard

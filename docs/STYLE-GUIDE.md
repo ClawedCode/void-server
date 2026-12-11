@@ -11,6 +11,10 @@ Code conventions and standards for void-server development.
 - **Functional components** - prefer functions over classes
 - **Responsive design** - use Tailwind responsive prefixes (sm:, md:, lg:)
 - **Test IDs** - add `data-testid` attributes to interactive elements (see below)
+- **No raw `setInterval` in views** - use `startInterval(fn, ms)` from `client/src/utils/interval.js` and return its stop function from the effect; it skips ticks while the tab is hidden
+- **No shell commands** - run processes with `execFile`/`spawn` and an argument array, never `exec` with a built string or `shell: true`
+
+Lint enforces the color, alert/confirm, `setInterval` and shell rules (`client/eslint.config.js`, `eslint.config.js`). Files that predate the color rule are listed in `LEGACY_COLOR_FILES` and report warnings until they move to theme variables; don't add to that list.
 
 ## Test IDs (data-testid)
 

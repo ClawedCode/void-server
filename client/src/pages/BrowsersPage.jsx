@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Globe,
   Plus,
@@ -15,13 +15,20 @@ import {
   Terminal,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { startInterval } from '../utils/interval.js';
 
 export default function BrowsersPage() {
   const [browsers, setBrowsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [showCreateForm, setShowCreateForm] = useState(false);
-  const [newBrowser, setNewBrowser] = useState({ id: '', name: '', description: '', port: '', startUrl: '' });
+  const [newBrowser, setNewBrowser] = useState({
+    id: '',
+    name: '',
+    description: '',
+    port: '',
+    startUrl: '',
+  });
   const [portRange, setPortRange] = useState({ start: 9111, end: 9199 });
   const [editingBrowser, setEditingBrowser] = useState(null);
   const [editForm, setEditForm] = useState({ name: '', description: '', port: '', startUrl: '' });
@@ -152,21 +159,35 @@ export default function BrowsersPage() {
     loadBrowsers();
   };
 
+  // Status polls started by launches; stopped when the browser exits, after 5 minutes, or on unmount
+  const pollers = useRef(new Set());
+  useEffect(() => {
+    const active = pollers.current;
+    return () => {
+      for (const stop of active) stop();
+      active.clear();
+    };
+  }, []);
+
   const pollBrowserStatus = id => {
-    const interval = setInterval(async () => {
+    const stop = () => {
+      stopTimer();
+      pollers.current.delete(stop);
+    };
+    const stopTimer = startInterval(async () => {
       const response = await fetch(`/api/browsers/${id}/status`);
       const data = await response.json();
 
       if (!data.running) {
-        clearInterval(interval);
+        stop();
         loadBrowsers();
         if (data.authenticated) {
           toast.success(`Browser "${data.name}" session saved`);
         }
       }
     }, 2000);
-
-    setTimeout(() => clearInterval(interval), 300000);
+    pollers.current.add(stop);
+    setTimeout(stop, 300000);
   };
 
   const fetchAuthCommand = async (id, url) => {
@@ -513,7 +534,9 @@ export default function BrowsersPage() {
                         <button
                           onClick={() => handleLaunch(browser.id)}
                           className="btn btn-primary btn-sm flex items-center gap-1"
-                          title={browser.startUrl ? `Launch to ${browser.startUrl}` : 'Launch browser'}
+                          title={
+                            browser.startUrl ? `Launch to ${browser.startUrl}` : 'Launch browser'
+                          }
                         >
                           <Play size={16} />
                           Launch
@@ -586,16 +609,15 @@ export default function BrowsersPage() {
           </pre>
 
           <div className="flex items-center justify-between mt-4">
-            <button
-              onClick={copyCommand}
-              className="btn btn-primary flex items-center gap-2"
-            >
+            <button onClick={copyCommand} className="btn btn-primary flex items-center gap-2">
               <Copy size={16} />
               Copy Command
             </button>
             <div className="text-sm text-secondary">
               <ol className="list-decimal list-inside space-y-1">
-                <li>Paste and run in Terminal{selectedPlatform === 'win32' ? '/PowerShell' : ''}</li>
+                <li>
+                  Paste and run in Terminal{selectedPlatform === 'win32' ? '/PowerShell' : ''}
+                </li>
                 <li>Log into the website</li>
                 <li>Close the browser window</li>
               </ol>
@@ -614,8 +636,8 @@ export default function BrowsersPage() {
           {isDocker ? (
             <>
               <p>
-                <strong>Setup:</strong> Click &quot;Authenticate&quot;, copy the command, and run it in your
-                terminal. Log into the website, then close the browser.
+                <strong>Setup:</strong> Click &quot;Authenticate&quot;, copy the command, and run it
+                in your terminal. Log into the website, then close the browser.
               </p>
               <p>
                 <strong>Why:</strong> Docker cannot open browser windows on your desktop, so you run

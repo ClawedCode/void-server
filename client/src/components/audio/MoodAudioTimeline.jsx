@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Music } from 'lucide-react';
+import { startInterval } from '../../utils/interval.js';
 
 /**
  * MoodAudioTimeline - Interactive audio timeline for mood presets
@@ -64,7 +65,7 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
 
   // Listen for play/stop events from iframe
   useEffect(() => {
-    const interval = setInterval(() => {
+    return startInterval(() => {
       const iframe = document.querySelector('.audio-preview-iframe');
       if (iframe?.contentWindow?.Tone) {
         const Tone = iframe.contentWindow.Tone;
@@ -78,8 +79,6 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
         }
       }
     }, 100);
-
-    return () => clearInterval(interval);
   }, [isPlaying]);
 
   const toggleInstrumentMute = instrumentType => {

@@ -4,6 +4,37 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
+// House rules from AGENTS.md, enforced for core and plugin client code.
+// Colors come from the theme (CSS variables / Tailwind theme classes), never literals; a
+// `var(--x, #fallback)` string is fine. src/theme/themes.js is where literal colors live.
+const COLOR_LITERAL = String.raw`/^(?!\s*var\()(.*[\s'"(:,\[])?(#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\()/`;
+const COLOR_MESSAGE = 'Hardcoded color: use a theme CSS variable or Tailwind theme class (see docs/THEME.md).';
+const houseRules = {
+  'no-alert': 'error',
+  'no-restricted-syntax': [
+    'error',
+    { selector: `Literal[value=${COLOR_LITERAL}]`, message: COLOR_MESSAGE },
+    { selector: `TemplateElement[value.raw=${COLOR_LITERAL}]`, message: COLOR_MESSAGE },
+  ],
+  'no-restricted-globals': [
+    'error',
+    { name: 'setInterval', message: 'Use startInterval from src/utils/interval.js (pauses while the tab is hidden, returns a stop function for effect cleanup).' },
+  ],
+  'no-restricted-properties': [
+    'error',
+    { object: 'window', property: 'setInterval', message: 'Use startInterval from src/utils/interval.js.' },
+  ],
+};
+
+// Files that predate the color rule; it reports them as warnings until they move to theme variables.
+const LEGACY_COLOR_FILES = [
+  'src/components/chat/BranchTreeOverlay.jsx',
+  'src/components/audio/MoodAudioTimeline.jsx',
+  'src/pages/FederationPage.jsx',
+  'src/pages/MemoriesPage.jsx',
+  'src/pages/LogsPage.jsx',
+];
+
 export default defineConfig([
   globalIgnores(['dist']),
   // Node.js config files (vite.config.js, etc.)
@@ -88,5 +119,15 @@ export default defineConfig([
       'react-hooks/set-state-in-effect': 'off', // Data fetching in effects is standard React pattern
       'react-hooks/exhaustive-deps': 'error',
     },
+  },
+  // House rules (after the configs above so they apply on top)
+  {
+    files: ['src/**/*.{js,jsx}', 'plugins/void-plugin-mud/client/**/*.{js,jsx}'],
+    ignores: ['src/theme/themes.js'],
+    rules: houseRules,
+  },
+  {
+    files: LEGACY_COLOR_FILES,
+    rules: { 'no-restricted-syntax': ['warn', ...houseRules['no-restricted-syntax'].slice(1)] },
   },
 ])

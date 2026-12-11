@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useWebSocket } from '../contexts/WebSocketContext';
+import { startInterval } from '../utils/interval.js';
 
 const StatusBadge = ({ status, label }) => {
   const config = {
@@ -272,8 +273,7 @@ const FederationPage = () => {
 
   useEffect(() => {
     fetchData();
-    const interval = setInterval(fetchData, 30000);
-    return () => clearInterval(interval);
+    return startInterval(fetchData, 30000);
   }, [fetchData]);
 
   const copyToClipboard = text => {
