@@ -207,3 +207,20 @@ test('bad requests are 400, a disabled adapter 409, and a failing backend fails 
   assert.equal(job.kind, 'network')
   assert.match(job.error, /unreachable/)
 })
+
+test('adapter health is cached briefly, and a config change checks again', async (t) => {
+  let probes = 0
+  const fake = await startFakeServer(t, (req, res) => {
+    if (req.path === '/sdapi/v1/sd-models') probes++
+    sendJson(res, 200, [{ title: 'one' }])
+  })
+  const { call } = await startApp(t, { backend: fake })
+  probes = 0
+  await call('GET', '/adapters')
+  await call('GET', '/adapters')
+  assert.equal(probes, 1, 'second listing reuses the health result')
+
+  await call('PUT', '/config', { body: { adapters: { 'http-sd': { enabled: true, baseUrl: fake.base, defaults: { steps: 14 } } } } })
+  await call('GET', '/adapters')
+  assert.equal(probes, 2, 'changed settings are checked afresh')
+})

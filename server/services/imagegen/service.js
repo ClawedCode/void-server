@@ -14,10 +14,14 @@ const { isPlainObject } = require('./adapters/shared')
 const { validateParams } = require('./params')
 const { createImageStore } = require('./store')
 const { configFile } = require('./detect')
+const { createTtlCache } = require('../../lib/ttl-cache')
 
 const CONFIG_VERSION = 1
 const DEFAULT_MAX_QUEUE = 3
 const HEALTH_TIMEOUT_MS = 4000
+// Listing adapters must not call a paid API on every page load; a settings change gets a fresh check
+const HEALTH_TTL_MS = 30_000
+const UNHEALTHY_TTL_MS = 5_000
 const KEEP_FINISHED_JOBS = 50
 const FEATURE_ID = 'imagegen'
 
@@ -88,13 +92,16 @@ const createImagegenService = ({
 
   // ---- adapters and health ----
 
+  const healthCache = createTtlCache({ maxSize: 50 })
+  const checkHealth = (adapter, settings) =>
+    healthCache.getOrSet(`${adapter.id}:${sha256(JSON.stringify(settings))}`, (health) => (health?.ok ? HEALTH_TTL_MS : UNHEALTHY_TTL_MS), () =>
+      adapter.checkHealth(settings, { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS), secrets }))
+
   const listAdapters = async () => {
     const config = await getConfig()
     const list = await Promise.all(adapters.map(async (adapter) => {
       const settings = config.adapters[adapter.id]
-      const health = settings.enabled
-        ? await adapter.checkHealth(settings, { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS), secrets })
-        : null
+      const health = settings.enabled ? await checkHealth(adapter, settings) : null
       return {
         id: adapter.id,
         label: adapter.label,

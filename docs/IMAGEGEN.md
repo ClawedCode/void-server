@@ -81,7 +81,7 @@ All routes are owner-only.
 |-------|------|
 | `GET /api/imagegen/config` | `{ config: { version, defaultAdapter, adapters: { <id>: settings } } }` |
 | `PUT /api/imagegen/config` | `{ defaultAdapter?, adapters?: { <id>: settings } }`; listed adapters are replaced, others kept. Audited |
-| `GET /api/imagegen/adapters` | `{ adapters: [{ id, label, kind, paramSpec, sizes, enabled, defaults, health }], defaultAdapter }`; health (`{ ok, detail }` or `{ ok: false, error }`) only for enabled adapters, 4 s timeout |
+| `GET /api/imagegen/adapters` | `{ adapters: [{ id, label, kind, paramSpec, sizes, enabled, defaults, health }], defaultAdapter }`; health (`{ ok, detail }` or `{ ok: false, error }`) only for enabled adapters, 4 s timeout, cached for 30 s (5 s when unhealthy) per adapter settings |
 | `POST /api/imagegen/generate` | `{ adapter?, prompt, negativePrompt?, width?, height?, steps?, guidance?, seed?, count?, initImage?, strength? }` -> `202 { job }`; 400 invalid, 409 adapter not enabled, 429 queue full. Audited |
 | `GET /api/imagegen/jobs/:id` | `{ job }` |
 | `GET /api/imagegen/images?limit=` | `{ images }`: sidecars, newest first (default 60, at most 200) |
