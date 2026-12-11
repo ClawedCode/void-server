@@ -51,6 +51,8 @@ The Dashboard's **System Health** card shows one row per subsystem of the runnin
 
 Lite/bootstrap mode reports only Disk space and PM2. Probes run at the same time, each with its own timeout (3 s), so one hung service shows as failing without holding up the rest.
 
+**Incidents.** Below the rows, the card shows how many incidents are open and links to **Logs → Incidents**. An incident is a failure that keeps happening: a scheduler job that throws (peer health checks, DHT refresh, backups, plugin jobs), a plugin that fails to load, or an error thrown in a browser (also listed under **Logs → Browser**). Occurrences of the same error are counted on one incident; the next success of the same job or plugin resolves it. **Dismiss** hides an open incident; it stays quiet until its source succeeds once.
+
 **Dismissing warnings.** A warning row has a **Dismiss** button. A dismissed warning stays listed (dimmed, with **Restore**) but no longer counts toward the overall status. Dismissals are saved in `data/health/dismissed.json` together with a hash of the warning's message: when the message changes (for example a second plugin fails), the warning shows again. Failures cannot be dismissed.
 
 ```bash

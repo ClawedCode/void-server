@@ -13,6 +13,8 @@ All sensitive data is stored in the `data/` directory, which is excluded from ve
 | `data/secrets.json` | Named secrets (core and plugin) | gitignored + encrypted, 0600 |
 | `data/audit/` | Operator audit log | gitignored, 0700 / 0600 |
 | `data/mcp/.key` | MCP HTTP bearer key | gitignored, 0600 in a 0700 directory |
+| `data/logs/client-errors.jsonl` | Browser error reports | gitignored, scrubbed, 0700 / 0600 |
+| `data/incidents/incidents.json` | Recurring-failure incidents | gitignored, scrubbed, 0600 |
 | `data/models/id_ed25519` | SSH private key for model downloads | gitignored |
 | `data/federation-session.json` | Federation auth token | gitignored |
 | `data/ai-providers.json` | API key configuration | gitignored |
@@ -54,6 +56,7 @@ Where it runs:
 - **Error responses**: the global error handler (`server/middleware/error-handler.js`) and `server/lib/async-route.js` scrub `{ success: false, error }` messages.
 - **AI providers**: `server/services/ai-provider.js` wraps every provider it builds (`server/services/ai/outbound-scrub.js`), so the prompt, system prompt and chat history lose registered secrets and key shapes before any backend sees them. Mnemonic detection is skipped there, because a run of common words can be ordinary user text.
 - **Audit log**: entry details pass through `scrubDeep`.
+- **Browser error reports and incidents**: every field of a report, and the message and sample stack of every incident, are scrubbed before they are stored (see below).
 
 `scrubDeep(value)` returns a scrubbed copy of a JSON value. Patterns are compiled once (the registered-value pattern is rebuilt only when a new value is registered), and scrubbing 1 MB of log text takes a few milliseconds.
 
@@ -67,9 +70,19 @@ Owner actions are appended to `data/audit/YYYY-MM.jsonl` (UTC month; directory 0
 
 - **Actor**: `owner-key`, `admin-token`, `session` (with the owner-password device label and session id), `federation-admin` or `local` (federation admin routes), `plugin` (named-secret calls from a plugin), `mcp` (MCP tool calls, labelled with the transport) or `system`. Routes that end the caller's own credential (key rotation, sign-out, password removal) capture the actor when the request arrives.
 - **Detail**: a small object passed through `scrubDeep`, with strings clipped to 300 characters and objects kept shallow. Call sites log which fields changed, never values: no seeds, API keys, passwords, secret values or send amounts.
-- **Actions**: `config.ai.preset.save|delete`, `config.ai.assignments`, `config.ai.recommendation.apply`, `config.backup`, `config.backup.toggle`, `config.wallet.settings`, `config.memories`, `config.ipfs`, `config.plugin`, `config.mcp`; `backup.run`, `backup.restore`; `plugin.install|uninstall|enable|disable|update`; `federation.peer.add|remove|trust|block|unblock|trust-relationship`; `owner.password.set|change|remove`, `owner.login`, `owner.session.signout|revoke|revoke-all`, `owner.key.rotate`; `wallet.create|delete|send|buy|sign|seed.export`; `secret.set|delete`; `mcp.key.rotate`, `mcp.tool.call` (tool name as target; detail is transport, outcome and result count, never the arguments).
+- **Actions**: `incident.dismiss`; `config.ai.preset.save|delete`, `config.ai.assignments`, `config.ai.recommendation.apply`, `config.backup`, `config.backup.toggle`, `config.wallet.settings`, `config.memories`, `config.ipfs`, `config.plugin`, `config.mcp`; `backup.run`, `backup.restore`; `plugin.install|uninstall|enable|disable|update`; `federation.peer.add|remove|trust|block|unblock|trust-relationship`; `owner.password.set|change|remove`, `owner.login`, `owner.session.signout|revoke|revoke-all`, `owner.key.rotate`; `wallet.create|delete|send|buy|sign|seed.export`; `secret.set|delete`; `mcp.key.rotate`, `mcp.tool.call` (tool name as target; detail is transport, outcome and result count, never the arguments).
 - **Reading**: `GET /api/audit?month=YYYY-MM&limit=&before=&action=` (owner only) returns `{ events, nextBefore, months }`, newest first. `limit` defaults to 100 (at most 500), `action` is a prefix such as `wallet.`, and `before` is the `nextBefore` cursor from the previous page (each event's `seq` is its line number in the month file). The Logs page shows it under the Audit tab.
 - **Writes never fail the action**: `record()` does not reject; a failed append is logged as a warning.
+
+## Browser Error Reports and Incidents
+
+The client reports uncaught errors and unhandled rejections (`client/src/utils/error-reporter.js`) to `POST /api/client-errors`; the server groups recurring failures from jobs, plugins and browsers into incidents (`server/services/incident-service.js`).
+
+- **Gating**: both routes are owner-only through the deny-by-default gate; neither is on the public list. The reporter sends with `fetch` (`keepalive: true`, so a report made while the page unloads still goes out) and sets `Authorization: Bearer <stored credential>` itself, using the browser's own `fetch` captured before the credential interceptor wraps it, so a refused report never raises the sign-in dialog. With no stored credential nothing is sent. `navigator.sendBeacon` is used only when `fetch` is missing or throws; a beacon cannot carry the header, so the gate answers it 401 like any unauthenticated request. Reports from a browser that is not signed in are therefore lost by design: accepting them would mean an unauthenticated write endpoint.
+- **Validation**: the body is capped at 16 KB (413), `message` is required, and `message` (1000), `stack` (8000), `source` and `url` (500) and `userAgent` (300) are clipped; `line` and `col` must be non-negative integers and `time` a timestamp (400 otherwise).
+- **Redaction**: query strings and fragments are removed from every URL in every field (stack frames keep their `:line:col`), `url` is reduced to the page path, and every field passes through `scrub()`. The client already sends only `location.pathname` and the script URL without its query. Incident messages and sample stacks are scrubbed too, and the data directory, the install directory and the home directory are removed from them.
+- **Abuse limits**: 60 reports a minute per client address (429); the client sends at most 10 a minute and each distinct error once per 10 minutes. On the server, repeats of one fingerprint within a minute are counted instead of written, and the log rotates at 1 MiB.
+- **Storage**: `data/logs/client-errors.jsonl` (directory 0700, file 0600, appended) and `data/incidents/incidents.json` (0600, written atomically). See [DATA.md](DATA.md).
 
 ## Named Secrets
 
@@ -278,6 +291,8 @@ data/.secret-key          0600 (owner read/write only)
 data/.owner-key           0600 (owner read/write only)
 data/secrets.json         0600 (owner read/write only)
 data/audit/               0700, each YYYY-MM.jsonl 0600
+data/logs/                0700, client-errors*.jsonl 0600
+data/incidents/incidents.json 0600
 data/models/id_ed25519    0600 (owner read/write only)
 ```
 

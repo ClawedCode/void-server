@@ -25,6 +25,8 @@ data/
 ├── migrations/         # Migration ledger (applied.json) and lock (.lock)
 ├── audit/              # Append-only operator audit log, one YYYY-MM.jsonl per month (0600)
 ├── mcp/                # MCP server: config.json ({ enabled, allowWrite }, both off by default) and .key (HTTP bearer key, 0600); see MCP.md
+├── logs/               # client-errors.jsonl (+ client-errors.1.jsonl): browser error reports (0700 / 0600)
+├── incidents/          # incidents.json: recurring failures grouped by fingerprint (0600)
 ├── video-downloads/    # Video download plugin data
 ├── ai/                 # usage.jsonl: append-only AI usage ledger, one line per call (no prompt or reply text)
 ├── ai-providers.json   # AI provider configuration
@@ -37,6 +39,10 @@ data/
     ├── state.json      # Per job: owner toggles and schedule edits, last run, result, error, next run
     └── locks/          # <job id>.lock while a run is in progress (pid + start time)
 ```
+
+`logs/client-errors.jsonl` holds browser error reports (Logs → Browser), one JSON line each: `time`, `fingerprint`, `errorClass`, `message`, `stack`, `source`, `line`, `col`, `url` (page path only), `userAgent`, `clientTime` and `repeats` (occurrences of the same fingerprint folded into this line by the one-minute dedupe). Every field is scrubbed and stripped of URL query strings before it is written. When the file would pass 1 MiB it is renamed to `client-errors.1.jsonl` (replacing the previous one) and a new file starts. Deleting either file only clears the Browser tab.
+
+`incidents/incidents.json` is `{ "version": 1, "incidents": [...] }`, written atomically. Each incident has `id`, `source` (a scheduler job id, `plugin:<name>` or `client:<page pattern>`), `fingerprint`, `errorClass`, `message`, `stack` (a scrubbed sample), `status` (`open`, `dismissed` or `resolved`), `count`, `firstSeen`, `lastSeen`, `dismissedAt` and `resolvedAt`. Resolved and dismissed incidents are pruned 7 days after they close and the file keeps at most 200 incidents (closed ones go first). An unreadable file is logged and replaced on the next write; it holds nothing that is not derived from failures, so deleting it is safe.
 
 `scheduler/state.json` keeps entries for jobs that are not registered right now (a disabled plugin, say), so their history and the owner's settings come back with them. A lock file left behind by a process that died mid-run is reported as an interrupted run at the next boot and removed.
 
