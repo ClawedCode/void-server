@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { io } from 'socket.io-client';
 import { getOwnerKey } from '../utils/owner';
+import { serverLogStore } from '../lib/serverLogStore';
 
 const WebSocketContext = createContext(null);
 
@@ -15,7 +16,6 @@ export const useWebSocket = () => {
 export const WebSocketProvider = ({ children }) => {
   const [socket, setSocket] = useState(null);
   const [connectionStatus, setConnectionStatus] = useState('connecting');
-  const [logs, setLogs] = useState([]);
   const [appInfo, setAppInfo] = useState({ version: null, name: null });
   const [logsExpanded, setLogsExpanded] = useState(false);
 
@@ -45,19 +45,7 @@ export const WebSocketProvider = ({ children }) => {
       setAppInfo(info);
     });
 
-    socketInstance.on('server-log', log => {
-      setLogs(prev => [
-        ...prev.slice(-199),
-        {
-          id: Date.now() + Math.random(),
-          timestamp: log.timestamp || new Date().toISOString(),
-          type: log.type || 'log',
-          message: log.message,
-          level:
-            log.level || (log.type === 'error' ? 'error' : log.type === 'warn' ? 'warn' : 'info'),
-        },
-      ]);
-    });
+    socketInstance.on('server-log', serverLogStore.add);
 
     setSocket(socketInstance);
 
@@ -65,10 +53,6 @@ export const WebSocketProvider = ({ children }) => {
       window.removeEventListener('void:owner-changed', reconnect);
       socketInstance.disconnect();
     };
-  }, []);
-
-  const clearLogs = useCallback(() => {
-    setLogs([]);
   }, []);
 
   const on = useCallback(
@@ -98,24 +82,12 @@ export const WebSocketProvider = ({ children }) => {
     [socket]
   );
 
-  return (
-    <WebSocketContext.Provider
-      value={{
-        socket,
-        connectionStatus,
-        logs,
-        clearLogs,
-        appInfo,
-        logsExpanded,
-        setLogsExpanded,
-        on,
-        off,
-        emit,
-      }}
-    >
-      {children}
-    </WebSocketContext.Provider>
+  const value = useMemo(
+    () => ({ socket, connectionStatus, appInfo, logsExpanded, setLogsExpanded, on, off, emit }),
+    [socket, connectionStatus, appInfo, logsExpanded, on, off, emit]
   );
+
+  return <WebSocketContext.Provider value={value}>{children}</WebSocketContext.Provider>;
 };
 
 export default WebSocketContext;

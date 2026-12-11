@@ -8,6 +8,8 @@
 const fs = require('fs').promises;
 const fsSync = require('fs');
 const path = require('path');
+const { randomUUID } = require('crypto');
+const { HttpError } = require('../lib/http-error');
 const { dataPath } = require('../utils/data-dir');
 const { getNeo4jService } = require('./neo4j-service');
 const { getEmbeddingService } = require('./embedding-service');
@@ -142,21 +144,10 @@ function autoTag(memory) {
 }
 
 /**
- * Generate next memory ID
+ * A new memory id: random, so a delete or a concurrent create never hands out an id already in use.
+ * Older ids (mem_001) stay valid; nothing reads meaning from the part after "mem_".
  */
-async function generateMemoryId() {
-  const neo4j = getNeo4jService();
-
-  const result = await neo4j.read(`
-    MATCH (m:Memory)
-    RETURN count(m) as count
-  `);
-
-  const count = result[0]?.count || 0;
-  const nextNum = (typeof count === 'object' ? count.toNumber() : count) + 1;
-
-  return `mem_${String(nextNum).padStart(3, '0')}`;
-}
+const generateMemoryId = () => `mem_${randomUUID()}`;
 
 /**
  * Ensure config directory exists
@@ -266,8 +257,12 @@ async function createMemory(data) {
   const neo4j = getNeo4jService();
   const embedding = getEmbeddingService();
 
-  // Generate ID
-  const id = data.id || await generateMemoryId();
+  // The graph is the only store a new memory goes to: without it nothing would be saved
+  if (!await neo4j.isAvailable()) {
+    throw new HttpError(503, 'Neo4j is not connected: creating a memory needs the graph database');
+  }
+
+  const id = data.id || generateMemoryId();
 
   // Prepare memory object
   const memory = {
@@ -297,11 +292,11 @@ async function createMemory(data) {
     memory.embedding = memoryEmbedding;
   }
 
-  // Save to Neo4j
-  if (await neo4j.isAvailable()) {
-    await neo4j.upsertMemory(memory);
-    console.log(`🧠 Created memory: ${memory.id}`);
+  // Create, never overwrite: a caller-supplied id that is taken is a conflict
+  if (!await neo4j.createMemory(memory)) {
+    throw new HttpError(409, `A memory with id ${id} already exists`);
   }
+  console.log(`🧠 Created memory: ${memory.id}`);
 
   return memory;
 }

@@ -21,7 +21,7 @@ const defaultMemory = {
   recall: (context, limit, scopes) => require('../memory-query-service').getRelevantMemories({ message: context, limit, scopes }),
   add: async ({ content, category, importance, scope }) => {
     const service = memoryService()
-    // createMemory returns without saving when Neo4j is down; an agent must not be told it was stored
+    // createMemory throws when Neo4j is down; say why in a tool error the agent can read
     if (!await service.isNeo4jAvailable()) throw new ToolError('Memory graph unavailable: Neo4j is not running')
     return service.createMemory({
       content: { text: content, context: 'mcp', impact: '', significance: 'normal' },
