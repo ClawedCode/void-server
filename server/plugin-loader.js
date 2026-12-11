@@ -12,6 +12,7 @@ const path = require('path');
 const { rateLimit } = require('express-rate-limit');
 const { HttpError, asyncRoute } = require('./lib/http-error');
 const { isSafeId, assertSafeId, resolveInside } = require('./lib/safe-path');
+const { readJson, writeJsonAtomic, updateJson } = require('./lib/atomic-json');
 const { requireOwner } = require('./middleware/require-owner');
 const { broadcastToOwner } = require('./utils/broadcast');
 const { createPluginAi } = require('./services/plugin-ai');
@@ -76,7 +77,7 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
         : undefined
     },
     guards: { requireOwner },
-    lib: { assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, rateLimit },
+    lib: { assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, rateLimit, readJson, writeJsonAtomic, updateJson },
     log: {
       info: (...args) => console.log(prefix, ...args),
       warn: (...args) => console.warn(prefix, ...args),

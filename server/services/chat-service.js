@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { dataPath } = require('../utils/data-dir');
 const crypto = require('crypto');
+const { writeJsonAtomicSync } = require('../lib/atomic-json');
 
 const CHATS_DIR = dataPath('chats');
 const LEGACY_CHATS_DIR = path.resolve(__dirname, '../../config/prompts/chats');
@@ -120,7 +121,7 @@ function migrateChatToFolder(chatId) {
   ensureChatDir(chatId);
 
   // Write to new location
-  fs.writeFileSync(getChatPath(chatId), JSON.stringify(data, null, 2));
+  writeJsonAtomicSync(getChatPath(chatId), data);
 
   // Remove old file
   fs.unlinkSync(legacyPath);
@@ -323,7 +324,7 @@ function createBranch(chatId, options = {}) {
   chat.updatedAt = new Date().toISOString();
 
   const chatPath = getChatPath(chatId);
-  fs.writeFileSync(chatPath, JSON.stringify(chat, null, 2));
+  writeJsonAtomicSync(chatPath, chat);
 
   console.log(`🌿 Created branch "${newBranch.name}" from message ${forkPointMessageId || 'root'}`);
   return { success: true, branch: newBranch, chat };
@@ -349,7 +350,7 @@ function setActiveBranch(chatId, branchId) {
   chat.updatedAt = new Date().toISOString();
 
   const chatPath = getChatPath(chatId);
-  fs.writeFileSync(chatPath, JSON.stringify(chat, null, 2));
+  writeJsonAtomicSync(chatPath, chat);
 
   console.log(`🔀 Switched to branch "${branch.name}"`);
   return { success: true, branch, chat };
@@ -377,7 +378,7 @@ function updateBranch(chatId, branchId, updates) {
   chat.updatedAt = new Date().toISOString();
 
   const chatPath = getChatPath(chatId);
-  fs.writeFileSync(chatPath, JSON.stringify(chat, null, 2));
+  writeJsonAtomicSync(chatPath, chat);
 
   console.log(`✏️ Updated branch "${chat.branches[branchIndex].name}"`);
   return { success: true, branch: chat.branches[branchIndex], chat };
@@ -436,7 +437,7 @@ function deleteBranch(chatId, branchId, deleteMessages = false) {
   chat.updatedAt = new Date().toISOString();
 
   const chatPath = getChatPath(chatId);
-  fs.writeFileSync(chatPath, JSON.stringify(chat, null, 2));
+  writeJsonAtomicSync(chatPath, chat);
 
   console.log(`🗑️ Deleted branch "${branch.name}"`);
   return { success: true, message: `Deleted branch "${branch.name}"`, chat };
@@ -543,7 +544,7 @@ function getChat(chatId) {
   if (chat.schemaVersion !== CURRENT_SCHEMA_VERSION) {
     chat = migrateToTreeStructure(chat);
     // Persist the migrated chat
-    fs.writeFileSync(chatPath, JSON.stringify(chat, null, 2));
+    writeJsonAtomicSync(chatPath, chat);
   }
 
   return chat;
@@ -583,7 +584,7 @@ function createChat(templateId, title = null, providerOverride = null) {
   ensureChatDir(id);
 
   const chatPath = getChatPath(id);
-  fs.writeFileSync(chatPath, JSON.stringify(chat, null, 2));
+  writeJsonAtomicSync(chatPath, chat);
 
   console.log(`💬 Created chat: ${chat.title} (${id})`);
   return { success: true, chat };
@@ -609,7 +610,7 @@ function updateChat(chatId, updates) {
   chat.updatedAt = new Date().toISOString();
 
   const chatPath = getChatPath(chatId);
-  fs.writeFileSync(chatPath, JSON.stringify(chat, null, 2));
+  writeJsonAtomicSync(chatPath, chat);
 
   console.log(`✏️ Updated chat: ${chat.title}`);
   return { success: true, chat };
@@ -704,7 +705,7 @@ function addMessage(chatId, message, options = {}) {
   }
 
   const chatPath = getChatPath(chatId);
-  fs.writeFileSync(chatPath, JSON.stringify(chat, null, 2));
+  writeJsonAtomicSync(chatPath, chat);
 
   return { success: true, message: msg, chat };
 }
@@ -764,7 +765,7 @@ function clearMessages(chatId) {
   chat.updatedAt = new Date().toISOString();
 
   const chatPath = getChatPath(chatId);
-  fs.writeFileSync(chatPath, JSON.stringify(chat, null, 2));
+  writeJsonAtomicSync(chatPath, chat);
 
   console.log(`🧹 Cleared messages in chat: ${chat.title}`);
   return { success: true, message: `Cleared messages in "${chat.title}"` };
@@ -856,7 +857,7 @@ function logTurnRequest(chatId, turnNumber, data) {
   }
 
   const requestPath = path.join(turnDir, 'request.json');
-  fs.writeFileSync(requestPath, JSON.stringify(data, null, 2));
+  writeJsonAtomicSync(requestPath, data);
 }
 
 /**
@@ -871,7 +872,7 @@ function logTurnResponse(chatId, turnNumber, data) {
   }
 
   const responsePath = path.join(turnDir, 'response.json');
-  fs.writeFileSync(responsePath, JSON.stringify(data, null, 2));
+  writeJsonAtomicSync(responsePath, data);
 }
 
 /**
@@ -886,7 +887,7 @@ function logTurnMemory(chatId, turnNumber, data) {
   }
 
   const memoryPath = path.join(turnDir, 'memory.json');
-  fs.writeFileSync(memoryPath, JSON.stringify(data, null, 2));
+  writeJsonAtomicSync(memoryPath, data);
 }
 
 /**

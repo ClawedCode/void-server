@@ -39,6 +39,7 @@ const walkthroughRoutes = require('./routes/walkthroughs');
 const { setIO } = require('./utils/broadcast');
 const { createLogRelay } = require('./utils/log-relay');
 const { loadPlugins, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
+const { writeJsonAtomicSync } = require('./lib/atomic-json');
 
 // The following services are skipped in bootstrap mode
 let aiProvider, aiRoutes, promptExecutor, promptsRoutes, chatRoutes;
@@ -361,7 +362,7 @@ function loadPluginConfig() {
 
 // Save plugin configurations
 function savePluginConfig(config) {
-  fs.writeFileSync(PLUGINS_CONFIG_PATH, JSON.stringify(config, null, 2));
+  writeJsonAtomicSync(PLUGINS_CONFIG_PATH, config);
 }
 
 // Get default nav config for a plugin

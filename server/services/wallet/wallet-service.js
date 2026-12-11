@@ -10,6 +10,7 @@ const bs58Pkg = require('bs58');
 const bs58 = bs58Pkg.default || bs58Pkg; // v6+ exposes .default in CJS
 const { encrypt, decrypt } = require('./encryption');
 const http = require('../../lib/http-client');
+const { writeJsonAtomicSync } = require('../../lib/atomic-json');
 
 // Main app data directory - centralized for Docker volume mounting
 const DATA_DIR = dataPath('wallets');
@@ -165,7 +166,7 @@ function saveSettings(newSettings) {
     updatedAt: new Date().toISOString()
   };
 
-  fs.writeFileSync(SETTINGS_PATH, JSON.stringify(data, null, 2));
+  writeJsonAtomicSync(SETTINGS_PATH, data);
 
   // Re-configure with merged settings
   configure(mergedSettings);
@@ -273,7 +274,7 @@ function saveWallets(data) {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
-  fs.writeFileSync(WALLETS_PATH, JSON.stringify(data, null, 2));
+  writeJsonAtomicSync(WALLETS_PATH, data, { mode: 0o600 }); // holds the seeds: owner-only
 }
 
 /**

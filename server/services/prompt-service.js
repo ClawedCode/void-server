@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { dataPath } = require('../utils/data-dir');
+const { writeJsonAtomicSync } = require('../lib/atomic-json');
 
 const CONFIG_DIR = dataPath('prompts');
 const LEGACY_CONFIG_DIR = path.resolve(__dirname, '../../config/prompts');
@@ -141,7 +142,7 @@ function loadTemplates() {
       fs.copyFileSync(TEMPLATE_TEMPLATES_PATH, TEMPLATES_PATH);
       console.log('📋 Initialized templates from data_template');
     } else if (!fs.existsSync(TEMPLATES_PATH)) {
-      fs.writeFileSync(TEMPLATES_PATH, JSON.stringify({ templates: {} }, null, 2));
+      writeJsonAtomicSync(TEMPLATES_PATH, { templates: {} });
     }
   }
   templatesData = JSON.parse(fs.readFileSync(TEMPLATES_PATH, 'utf8'));
@@ -168,7 +169,7 @@ function loadTemplates() {
  */
 function saveTemplates() {
   if (!templatesData) return;
-  fs.writeFileSync(TEMPLATES_PATH, JSON.stringify(templatesData, null, 2));
+  writeJsonAtomicSync(TEMPLATES_PATH, templatesData);
 }
 
 /**
@@ -183,7 +184,7 @@ function loadVariables() {
       fs.copyFileSync(TEMPLATE_VARIABLES_PATH, VARIABLES_PATH);
       console.log('📋 Initialized variables from data_template');
     } else if (!fs.existsSync(VARIABLES_PATH)) {
-      fs.writeFileSync(VARIABLES_PATH, JSON.stringify({ variables: {} }, null, 2));
+      writeJsonAtomicSync(VARIABLES_PATH, { variables: {} });
     }
   }
   variablesData = JSON.parse(fs.readFileSync(VARIABLES_PATH, 'utf8'));
@@ -210,7 +211,7 @@ function loadVariables() {
  */
 function saveVariables() {
   if (!variablesData) return;
-  fs.writeFileSync(VARIABLES_PATH, JSON.stringify(variablesData, null, 2));
+  writeJsonAtomicSync(VARIABLES_PATH, variablesData);
 }
 
 // ============================================================================

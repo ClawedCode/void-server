@@ -11,6 +11,7 @@ const path = require('path');
 const { dataPath } = require('../utils/data-dir');
 const https = require('https');
 const http = require('http');
+const { writeJsonAtomic } = require('../lib/atomic-json');
 
 // Configuration paths
 const DATA_DIR = dataPath('ipfs');
@@ -63,7 +64,7 @@ async function initialize() {
       await fs.copyFile(TEMPLATE_PATH, CONFIG_PATH);
       console.log('📋 IPFS config initialized from template');
     } else {
-      await fs.writeFile(CONFIG_PATH, JSON.stringify(DEFAULT_CONFIG, null, 2));
+      await writeJsonAtomic(CONFIG_PATH, DEFAULT_CONFIG);
       console.log('📋 IPFS config initialized with defaults');
     }
   } else {
@@ -83,7 +84,7 @@ async function initialize() {
     }
 
     if (needsSave) {
-      await fs.writeFile(CONFIG_PATH, JSON.stringify(config, null, 2));
+      await writeJsonAtomic(CONFIG_PATH, config);
       console.log('📋 IPFS config migrated to localhost (from Docker hostnames)');
     }
   }
@@ -91,7 +92,7 @@ async function initialize() {
   // Initialize pins registry if needed
   const pinsExists = fsSync.existsSync(PINS_PATH);
   if (!pinsExists) {
-    await fs.writeFile(PINS_PATH, JSON.stringify({ pins: [], stats: { totalPinned: 0, lastPinned: null } }, null, 2));
+    await writeJsonAtomic(PINS_PATH, { pins: [], stats: { totalPinned: 0, lastPinned: null } });
   }
 }
 
@@ -111,7 +112,7 @@ async function loadConfig() {
  * Save configuration
  */
 async function saveConfig(config) {
-  await fs.writeFile(CONFIG_PATH, JSON.stringify(config, null, 2));
+  await writeJsonAtomic(CONFIG_PATH, config);
 }
 
 /**
@@ -503,7 +504,7 @@ async function addPinToRegistry(pin) {
     data.pins.unshift(pin); // Add to beginning (newest first)
     data.stats.totalPinned = data.pins.length;
     data.stats.lastPinned = pin.pinnedAt;
-    await fs.writeFile(PINS_PATH, JSON.stringify(data, null, 2));
+    await writeJsonAtomic(PINS_PATH, data);
   }
 
   return pin;
@@ -515,7 +516,7 @@ async function removePinFromRegistry(cid) {
 
   data.pins = data.pins.filter(p => p.cid !== cid);
   data.stats.totalPinned = data.pins.length;
-  await fs.writeFile(PINS_PATH, JSON.stringify(data, null, 2));
+  await writeJsonAtomic(PINS_PATH, data);
 }
 
 async function getDirectorySize(dirPath) {
@@ -785,7 +786,7 @@ async function updatePinPinataStatus(cid, pinataData) {
   const pin = data.pins.find(p => p.cid === cid);
   if (pin) {
     pin.pinata = pinataData;
-    await fs.writeFile(PINS_PATH, JSON.stringify(data, null, 2));
+    await writeJsonAtomic(PINS_PATH, data);
   }
 
   return pin;

@@ -12,6 +12,7 @@ const http = require('http');
 const { spawnSync } = require('child_process');
 const AdmZip = require('adm-zip');
 const { normalizeCapabilities } = require('./plugin-loader');
+const { writeJsonAtomicSync } = require('./lib/atomic-json');
 
 // Paths
 const PROJECT_ROOT = path.resolve(__dirname, '..');
@@ -62,7 +63,7 @@ const loadConfig = () => {
  * @param {Object} config - Configuration to save
  */
 const saveConfig = (config) => {
-  fs.writeFileSync(PLUGINS_CONFIG_PATH, JSON.stringify(config, null, 2));
+  writeJsonAtomicSync(PLUGINS_CONFIG_PATH, config);
 };
 
 /**

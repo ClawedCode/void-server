@@ -7,6 +7,7 @@
 const fs = require('fs').promises;
 const path = require('path');
 const { dataPath } = require('../utils/data-dir');
+const { writeJsonAtomic } = require('../lib/atomic-json');
 
 const LIBRARY_DIR = dataPath('audio', 'library');
 const INDEX_PATH = path.join(LIBRARY_DIR, 'index.json');
@@ -91,7 +92,7 @@ async function loadIndex() {
  */
 async function saveIndex(index) {
   index.lastUpdated = new Date().toISOString();
-  await fs.writeFile(INDEX_PATH, JSON.stringify(index, null, 2), 'utf-8');
+  await writeJsonAtomic(INDEX_PATH, index);
 }
 
 /**
@@ -202,7 +203,7 @@ async function updateTrackMood(trackId, newMood) {
 
   // Update individual metadata file
   const metaPath = path.join(LIBRARY_DIR, `${trackId}.json`);
-  await fs.writeFile(metaPath, JSON.stringify(index.tracks[trackIndex], null, 2), 'utf-8');
+  await writeJsonAtomic(metaPath, index.tracks[trackIndex]);
 
   console.log(`✅ Reclassified track ${trackId} from ${oldMood} to ${newMood}`);
 
@@ -259,7 +260,7 @@ async function updateTrackMetadata(trackId, updates) {
 
   // Update individual metadata file
   const metaPath = path.join(LIBRARY_DIR, `${trackId}.json`);
-  await fs.writeFile(metaPath, JSON.stringify(track, null, 2), 'utf-8');
+  await writeJsonAtomic(metaPath, track);
 
   return track;
 }
@@ -292,7 +293,7 @@ async function markTrackAsUsed(trackId, postId) {
 
   // Update individual metadata file
   const metaPath = path.join(LIBRARY_DIR, `${trackId}.json`);
-  await fs.writeFile(metaPath, JSON.stringify(track, null, 2), 'utf-8');
+  await writeJsonAtomic(metaPath, track);
 
   return track;
 }
@@ -399,7 +400,7 @@ async function addTrack(trackId, audioCode, metadata) {
   const metaPath = path.join(LIBRARY_DIR, `${trackId}.json`);
   const audioPath = path.join(LIBRARY_DIR, `${trackId}.js`);
 
-  await fs.writeFile(metaPath, JSON.stringify(track, null, 2), 'utf-8');
+  await writeJsonAtomic(metaPath, track);
   await fs.writeFile(audioPath, audioCode, 'utf-8');
 
   console.log(`✅ Added track ${trackId} to library`);

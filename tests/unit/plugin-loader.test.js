@@ -42,7 +42,7 @@ test('undeclared capabilities are undefined', () => {
   assert.deepEqual(ctx.services.browserService, { name: 'browser' })
   assert.deepEqual(ctx.services.ffmpegService, { name: 'ffmpeg' })
   assert.equal(typeof ctx.guards.requireOwner, 'function')
-  for (const fn of ['assertSafeId', 'isSafeId', 'resolveInside', 'asyncRoute', 'HttpError', 'rateLimit']) {
+  for (const fn of ['assertSafeId', 'isSafeId', 'resolveInside', 'asyncRoute', 'HttpError', 'rateLimit', 'readJson', 'writeJsonAtomic', 'updateJson']) {
     assert.equal(typeof ctx.lib[fn], 'function', fn)
   }
 })

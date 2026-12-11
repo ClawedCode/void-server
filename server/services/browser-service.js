@@ -4,6 +4,7 @@ const path = require('path');
 const { dataPath } = require('../utils/data-dir');
 const { spawn } = require('child_process');
 const { findChrome, getChromeInfo } = require('./chrome-finder');
+const { writeJsonAtomic } = require('../lib/atomic-json');
 
 /**
  * Browser Management Service
@@ -99,7 +100,7 @@ async function loadConfig() {
 
 async function saveConfig(config) {
   await ensureDataDir();
-  await fs.writeFile(CONFIG_FILE, JSON.stringify(config, null, 2));
+  await writeJsonAtomic(CONFIG_FILE, config);
 }
 
 /**

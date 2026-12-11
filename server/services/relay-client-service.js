@@ -14,6 +14,7 @@ const { broadcast } = require('../utils/broadcast');
 const { getPeerService } = require('./peer-service');
 const walletService = require('./wallet/wallet-service');
 const { getMemorySyncService } = require('./memory-sync-service');
+const { writeJsonAtomicSync } = require('../lib/atomic-json');
 
 // Default relay URL
 const DEFAULT_RELAY_URL = 'https://void-mud.onrender.com';
@@ -42,7 +43,7 @@ function saveFederationSettings(settings) {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
-  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2));
+  writeJsonAtomicSync(SETTINGS_FILE, settings);
 }
 
 // Chunk size for large payloads (64KB)
@@ -91,7 +92,7 @@ class RelayClientService {
    */
   persistSession(sessionToken, expiresAt) {
     const data = { sessionToken, expiresAt, savedAt: Date.now() };
-    fs.writeFileSync(SESSION_FILE, JSON.stringify(data, null, 2));
+    writeJsonAtomicSync(SESSION_FILE, data);
     console.log('🌐 Relay: Session token persisted to disk');
   }
 

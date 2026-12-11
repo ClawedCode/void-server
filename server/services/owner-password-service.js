@@ -10,6 +10,7 @@ const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
 const { promisify } = require('util')
+const { writeJsonAtomicSync } = require('../lib/atomic-json')
 const { safeEqual } = require('./owner-key-service')
 
 const scrypt = promisify(crypto.scrypt)
@@ -32,14 +33,8 @@ const sessions = new Map()
 
 const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex')
 
-// Temp file + rename so a crash never leaves a half-written credential file.
-const writeSecureJson = (name, value) => {
-  const file = path.join(dir, name)
-  const tmp = `${file}.${process.pid}.tmp`
-  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
-  fs.chmodSync(tmp, 0o600)
-  fs.renameSync(tmp, file)
-}
+// Owner-only (0600) and crash-safe: a crash never leaves a half-written credential file.
+const writeSecureJson = (name, value) => writeJsonAtomicSync(path.join(dir, name), value, { mode: 0o600 })
 
 const readJson = (name) => {
   const file = path.join(dir, name)
