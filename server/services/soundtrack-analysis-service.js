@@ -19,15 +19,6 @@ const CACHE_DIR = dataPath('audio', 'analysis')
 const MAX_AUDIO_BYTES = 256 * 1024 * 1024
 const MAX_SECONDS = 330
 
-const findTrackAudio = async (trackId) => {
-  for (const ext of libraryService.AUDIO_EXTENSIONS) {
-    const file = path.join(libraryService.LIBRARY_DIR, `${trackId}.${ext}`)
-    const stat = await fs.stat(file).catch(() => null)
-    if (stat?.isFile()) return { file, size: stat.size }
-  }
-  return null
-}
-
 // Any format ffmpeg reads -> mono 16-bit WAV bytes, at most MAX_SECONDS long
 const transcodeToWav = async (file) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'void-soundtrack-'))
@@ -52,7 +43,7 @@ const decodeAudio = async (file, bytes) => {
 const analyzeTrack = async (trackId) => {
   assertSafeId(trackId, 'track id')
   if (!(await libraryService.getTrackById(trackId))) throw new HttpError(404, 'Track not found')
-  const audio = await findTrackAudio(trackId)
+  const audio = await libraryService.findTrackAudio(trackId)
   if (!audio) throw new HttpError(404, `Track has no audio file (expected data/audio/library/${trackId}.wav)`)
   if (audio.size > MAX_AUDIO_BYTES) throw new HttpError(413, 'Audio file is larger than 256 MiB')
 

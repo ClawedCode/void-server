@@ -1,6 +1,6 @@
 // RIFF/WAVE reading and writing in plain JS. parseWav decodes PCM (8-bit unsigned, 16/24/32-bit signed),
 // IEEE float 32 and WAVE_FORMAT_EXTENSIBLE wrappers of those, mixed down to mono Float32 samples in [-1, 1].
-// encodeWav writes 16-bit mono PCM.
+// encodeWav writes 16-bit PCM: mono from `samples`, or one channel per entry of `channelData` (interleaved).
 
 const FORMAT_PCM = 1
 const FORMAT_FLOAT = 3
@@ -95,23 +95,32 @@ const parseWav = (input) => {
   }
 }
 
-const encodeWav = ({ sampleRate, samples }) => {
+// Non-finite samples are written as 0, the rest clamped to [-1, 1]
+const toInt16 = (x) => (Number.isFinite(x) ? Math.round(Math.max(-1, Math.min(1, x)) * 32767) : 0)
+
+const encodeWav = ({ sampleRate, samples, channelData = [samples] }) => {
   if (!Number.isInteger(sampleRate) || sampleRate < 1) throw new RangeError('sampleRate must be a positive integer')
-  const out = Buffer.alloc(44 + samples.length * 2)
+  const channels = channelData.length
+  const frames = channelData[0].length
+  if (channelData.some(c => c.length !== frames)) throw new RangeError('Every channel must have the same length')
+  const blockAlign = channels * 2
+  const dataSize = frames * blockAlign
+  const out = Buffer.alloc(44 + dataSize)
   out.write('RIFF', 0, 'ascii')
-  out.writeUInt32LE(36 + samples.length * 2, 4)
+  out.writeUInt32LE(36 + dataSize, 4)
   out.write('WAVEfmt ', 8, 'ascii')
   out.writeUInt32LE(16, 16)
   out.writeUInt16LE(FORMAT_PCM, 20)
-  out.writeUInt16LE(1, 22)
+  out.writeUInt16LE(channels, 22)
   out.writeUInt32LE(sampleRate, 24)
-  out.writeUInt32LE(sampleRate * 2, 28)
-  out.writeUInt16LE(2, 32)
+  out.writeUInt32LE(sampleRate * blockAlign, 28)
+  out.writeUInt16LE(blockAlign, 32)
   out.writeUInt16LE(16, 34)
   out.write('data', 36, 'ascii')
-  out.writeUInt32LE(samples.length * 2, 40)
-  for (let i = 0; i < samples.length; i++) {
-    out.writeInt16LE(Math.round(Math.max(-1, Math.min(1, samples[i])) * 32767), 44 + i * 2)
+  out.writeUInt32LE(dataSize, 40)
+  for (let c = 0; c < channels; c++) {
+    const data = channelData[c]
+    for (let f = 0, o = 44 + c * 2; f < frames; f++, o += blockAlign) out.writeInt16LE(toInt16(data[f]), o)
   }
   return out
 }

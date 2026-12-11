@@ -1,10 +1,11 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Library, Trash2, ChevronRight, Heart, Copy, Check, ArrowLeft, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import AudioPreviewPlayer from './AudioPreviewPlayer';
 import AudioTimeline from './AudioTimeline';
 import SoundtrackAnalysis from './SoundtrackAnalysis';
+import TrackRender from './TrackRender';
 
 /**
  * TrackLibrary - Browse and manage saved audio tracks
@@ -46,21 +47,22 @@ export default function TrackLibrary() {
     loadMoods();
   }, []);
 
-  // Load specific track when trackId changes
-  useEffect(() => {
+  // Load specific track when trackId changes (and again after a render updates its metadata)
+  const loadDetails = useCallback(async () => {
     if (!trackId) {
       setSelectedTrack(null);
       return;
     }
-    const loadDetails = async () => {
-      const response = await fetch(`/api/audio/library/${trackId}`);
-      if (response.ok) {
-        const data = await response.json();
-        setSelectedTrack(data);
-      }
-    };
-    loadDetails();
+    const response = await fetch(`/api/audio/library/${trackId}`);
+    if (response.ok) {
+      const data = await response.json();
+      setSelectedTrack(data);
+    }
   }, [trackId]);
+
+  useEffect(() => {
+    loadDetails();
+  }, [loadDetails]);
 
   // Filter and sort tracks
   const filteredTracks = useMemo(() => {
@@ -288,7 +290,12 @@ export default function TrackLibrary() {
           )}
         </div>
 
-        <SoundtrackAnalysis key={selectedTrack.id} trackId={selectedTrack.id} />
+        <TrackRender key={selectedTrack.id} track={selectedTrack} onRendered={loadDetails} />
+
+        <SoundtrackAnalysis
+          key={`${selectedTrack.id}-${selectedTrack.render?.renderedAt || ''}`}
+          trackId={selectedTrack.id}
+        />
 
         {/* Code */}
         {selectedTrack.audioCode && (
