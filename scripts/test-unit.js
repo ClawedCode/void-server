@@ -33,19 +33,17 @@ const findTestFiles = () => {
   return files
 }
 
-// Before Node 22 the `--test` runner can fail with "Unable to deserialize cloned data" when a test
-// file logs to stdout, so older Nodes run each file in its own process instead.
-const runTests = (files, env) => {
-  const major = Number(process.versions.node.split('.')[0])
-  if (major >= 22) {
-    const result = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit', cwd: root, env })
-    return result.status === null ? 1 : result.status
-  }
+// Before v24.18.0 / v26.2.0 (and on every Node 22 so far) the `--test` runner can misread a child's
+// stdout when a pipe chunk ends inside a frame header, failing a random file with "Unable to
+// deserialize cloned data" (nodejs/node#62704). CI and the Docker image get the latest Node 24, which has the fix.
+const runnerHasFrameFix = ([major, minor]) => major === 24 ? minor >= 18 : major === 26 ? minor >= 2 : major > 26
 
-  const failed = files.filter(file => spawnSync(process.execPath, [file], { stdio: 'inherit', cwd: root, env }).status !== 0)
-  console.log(`\nUnit test files: ${files.length - failed.length} passed, ${failed.length} failed`)
-  failed.forEach(file => console.log(`  failed: ${path.relative(root, file)}`))
-  return failed.length ? 1 : 0
+const runTests = (files, env) => {
+  if (!runnerHasFrameFix(process.versions.node.split('.').map(Number))) {
+    console.log(`Note: Node ${process.versions.node}'s test runner can fail a random file with "Unable to deserialize cloned data"; use Node 24.18+ or 26.2+ for reliable runs.\n`)
+  }
+  const result = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit', cwd: root, env })
+  return result.status === null ? 1 : result.status
 }
 
 const main = () => {
