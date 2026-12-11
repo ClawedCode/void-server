@@ -66,7 +66,7 @@ export default defineConfig({
         ws: true,
         xfwd: true
       },
-      // Plugin APIs should hit the server (UI stays on Vite)
+      // Core wallet API and socket should hit the server (UI stays on Vite)
       '/wallet/api': {
         target: 'http://127.0.0.1:4420',
         changeOrigin: true,
