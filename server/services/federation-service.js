@@ -338,11 +338,11 @@ class FederationService {
         const manifest = data.manifest || data;
 
         if (manifest.serverId && manifest.serverId !== this.identity.serverId) {
-          // Enrich with trust info from bootstrap config
-          if (node.trusted) manifest.trustLevel = 'trusted';
-          if (node.protected) manifest.isProtected = true;
-
-          this.addPeer(manifest, node.endpoint);
+          // Trust and protection come from this server's own bootstrap config, never from the manifest
+          this.addPeer(manifest, node.endpoint, {
+            ...(node.trusted && { trustLevel: 'trusted' }),
+            ...(node.protected && { isProtected: true })
+          });
           discovered++;
           console.log(`🌐 Relay bootstrap: Discovered ${manifest.serverId} at ${node.endpoint}`);
         }
@@ -561,9 +561,15 @@ class FederationService {
   }
 
   /**
-   * Add or update a peer
+   * Add or update a peer.
+   * `manifest` is what the peer (or another node) reports about it, so it is remote data: it never sets trust or
+   * protection. Those come only from `local` (this server's own bootstrap configuration)
+   * or from what the owner already decided for this peer.
+   * @param {object} manifest
+   * @param {string} endpoint
+   * @param {{trustLevel?: string, isProtected?: boolean}} [local]
    */
-  addPeer(manifest, endpoint) {
+  addPeer(manifest, endpoint, local = {}) {
     // Clean up any stale peers with same endpoint but different serverId
     // This handles cases where a server's identity changed (e.g., after redeploy)
     for (const [existingId, existingPeer] of this.peers.entries()) {
@@ -582,9 +588,9 @@ class FederationService {
       version: manifest.version,
       capabilities: manifest.capabilities,
       plugins: manifest.plugins,
-      trustLevel: manifest.trustLevel || existingPeer?.trustLevel || 'unknown',
-      isProtected: manifest.isProtected || existingPeer?.isProtected || false,
-      customName: manifest.customName || existingPeer?.customName || null,
+      trustLevel: local.trustLevel || existingPeer?.trustLevel || 'unknown',
+      isProtected: local.isProtected || existingPeer?.isProtected || false,
+      customName: manifest.customName || existingPeer?.customName || null, // the peer's own advertised name
       lastSeen: new Date().toISOString(),
       addedAt: existingPeer?.addedAt || new Date().toISOString(),
       healthScore: 1.0,
