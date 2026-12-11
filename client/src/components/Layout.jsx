@@ -52,7 +52,26 @@ const Layout = () => {
   return (
     <WebSocketProvider>
       <div className="flex h-screen overflow-hidden text-[var(--color-text-primary)]">
-        <Toaster position="top-right" />
+        <Toaster
+          position="top-right"
+          toastOptions={{
+            style: {
+              background: 'var(--color-surface-solid)',
+              color: 'var(--color-text-primary)',
+              border: '1px solid var(--color-border)',
+              borderLeft: '3px solid var(--color-secondary)',
+              borderRadius: '0.25rem',
+              fontFamily: 'var(--font-mono)',
+              boxShadow: '0 0 24px color-mix(in srgb, var(--color-highlight) 20%, transparent)',
+            },
+            success: {
+              iconTheme: { primary: 'var(--color-success)', secondary: 'var(--color-on-primary)' },
+            },
+            error: {
+              iconTheme: { primary: 'var(--color-error)', secondary: 'var(--color-background)' },
+            },
+          }}
+        />
         <OwnerGate />
 
         {/* Mobile Header */}

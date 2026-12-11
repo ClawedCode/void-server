@@ -409,25 +409,25 @@ const PluginManager = () => {
 
       {/* Rebuilding Banner (Docker auto-rebuild) */}
       {rebuilding && (
-        <div className="mb-4 p-4 bg-blue-500/10 border border-blue-500 rounded-lg flex items-center gap-3">
-          <Hammer className="w-5 h-5 text-blue-500 animate-pulse" />
+        <div className="mb-4 p-4 bg-info/10 border border-info rounded-lg flex items-center gap-3">
+          <Hammer className="w-5 h-5 text-info animate-pulse" />
           <div>
-            <p className="font-medium text-blue-500">Rebuilding Client Bundle</p>
+            <p className="font-medium text-info">Rebuilding Client Bundle</p>
             <p className="text-sm text-[var(--color-text-secondary)]">
               Building plugin "{rebuilding}" into the client... This may take a minute.
             </p>
           </div>
-          <RotateCw className="w-5 h-5 text-blue-500 animate-spin ml-auto" />
+          <RotateCw className="w-5 h-5 text-info animate-spin ml-auto" />
         </div>
       )}
 
       {/* Restart Required Banner */}
       {pendingChanges.length > 0 && !rebuilding && (
-        <div className="mb-4 p-4 bg-amber-500/10 border border-amber-500 rounded-lg flex items-center justify-between">
+        <div className="mb-4 p-4 bg-warning/10 border border-warning rounded-lg flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <AlertTriangle className="w-5 h-5 text-amber-500" />
+            <AlertTriangle className="w-5 h-5 text-warning" />
             <div>
-              <p className="font-medium text-amber-500">Restart Required</p>
+              <p className="font-medium text-warning">Restart Required</p>
               <p className="text-sm text-[var(--color-text-secondary)]">
                 {pendingChanges.length} change(s) will take effect after restart
               </p>
@@ -525,8 +525,8 @@ const PluginManager = () => {
                           </span>
                           {pluginUpdates[plugin.name] && (
                             <span className="badge bg-[var(--color-primary)]/20 text-[var(--color-primary)] text-xs flex items-center gap-1">
-                              <ArrowUpCircle className="w-3 h-3" />
-                              v{pluginUpdates[plugin.name].latestVersion} available
+                              <ArrowUpCircle className="w-3 h-3" />v
+                              {pluginUpdates[plugin.name].latestVersion} available
                             </span>
                           )}
                           <span
@@ -570,8 +570,8 @@ const PluginManager = () => {
                         disabled={togglingPlugin === plugin.name}
                         className={`p-2 rounded-lg transition-colors ${
                           isDisabled
-                            ? 'text-[var(--color-text-secondary)] hover:text-green-500'
-                            : 'text-green-500 hover:text-[var(--color-text-secondary)]'
+                            ? 'text-[var(--color-text-secondary)] hover:text-success'
+                            : 'text-success hover:text-[var(--color-text-secondary)]'
                         }`}
                         title={isDisabled ? 'Enable' : 'Disable'}
                       >
@@ -618,7 +618,7 @@ const PluginManager = () => {
                       {!plugin.builtIn && (
                         <button
                           onClick={() => setUninstallingPlugin(plugin)}
-                          className="p-2 text-[var(--color-text-secondary)] hover:text-red-500 transition-colors"
+                          className="p-2 text-[var(--color-text-secondary)] hover:text-error transition-colors"
                           title="Uninstall"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -776,12 +776,12 @@ const PluginManager = () => {
           onClick={() => setUninstallingPlugin(null)}
         >
           <div
-            className="bg-[var(--color-surface)] border border-red-500 rounded-lg w-full max-w-sm"
+            className="bg-[var(--color-surface)] border border-error rounded-lg w-full max-w-sm"
             onClick={e => e.stopPropagation()}
           >
             <div className="p-6 text-center">
-              <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-red-500/10 flex items-center justify-center">
-                <Trash2 className="w-8 h-8 text-red-500" />
+              <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-error/10 flex items-center justify-center">
+                <Trash2 className="w-8 h-8 text-error" />
               </div>
               <h2 className="text-xl font-semibold text-[var(--color-text-primary)] mb-2">
                 Uninstall {uninstallingPlugin.navConfig?.navTitle || uninstallingPlugin.name}?
@@ -798,7 +798,7 @@ const PluginManager = () => {
                 </button>
                 <button
                   onClick={() => handleUninstall(uninstallingPlugin)}
-                  className="flex-1 btn bg-red-600 hover:bg-red-700 text-white flex items-center justify-center gap-2"
+                  className="flex-1 btn bg-error hover:bg-error/85 text-white flex items-center justify-center gap-2"
                 >
                   <Trash2 className="w-4 h-4" />
                   Uninstall

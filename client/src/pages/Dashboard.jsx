@@ -35,9 +35,9 @@ const ASCII_VOID = `
 
 const StatusBadge = ({ status, label }) => {
   const config = {
-    connected: { icon: Check, color: 'text-green-400', bg: 'bg-green-400/10' },
-    disconnected: { icon: X, color: 'text-red-400', bg: 'bg-red-400/10' },
-    loading: { icon: Loader, color: 'text-yellow-400', bg: 'bg-yellow-400/10' },
+    connected: { icon: Check, color: 'text-success', bg: 'bg-success/10' },
+    disconnected: { icon: X, color: 'text-error', bg: 'bg-error/10' },
+    loading: { icon: Loader, color: 'text-warning', bg: 'bg-warning/10' },
   };
   const { icon: Icon, color, bg } = config[status] || config.loading;
 
@@ -144,7 +144,7 @@ const Dashboard = () => {
     <div className="space-y-6">
       {/* Hero Section */}
       <div className="card text-center py-8">
-        <pre className="text-primary font-mono text-xs sm:text-sm leading-tight inline-block">
+        <pre className="text-neon-gradient font-mono text-xs sm:text-sm leading-tight inline-block">
           {ASCII_VOID}
         </pre>
         <h1 className="text-2xl sm:text-3xl font-bold text-text-primary mt-4">
@@ -158,7 +158,7 @@ const Dashboard = () => {
       {/* Service Status */}
       <div className="card">
         <h3 className="text-sm font-semibold text-text-primary mb-4 flex items-center gap-2">
-          <Terminal className="w-4 h-4" />
+          <Terminal className="w-4 h-4 text-accent" />
           Service Status
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -174,7 +174,7 @@ const Dashboard = () => {
           </div>
           <div className="p-3 rounded-lg bg-surface-secondary space-y-2" data-testid="local-ai">
             <div className="flex items-center gap-3">
-              <Cpu className="w-5 h-5 text-primary" />
+              <Cpu className="w-5 h-5 text-highlight" />
               <div>
                 <p className="text-sm font-medium text-text-primary">Local AI</p>
                 <p className="text-xs text-text-secondary">Splash and Ollama</p>
@@ -191,7 +191,7 @@ const Dashboard = () => {
           </div>
           <div className="flex items-center justify-between p-3 rounded-lg bg-surface-secondary">
             <div className="flex items-center gap-3">
-              <HardDrive className="w-5 h-5 text-primary" />
+              <HardDrive className="w-5 h-5 text-info" />
               <div>
                 <p className="text-sm font-medium text-text-primary">IPFS</p>
                 <p className="text-xs text-text-secondary">Distributed storage</p>
@@ -205,7 +205,7 @@ const Dashboard = () => {
       {/* ASCII Cat Section */}
       <div className="card">
         <div className="flex flex-col sm:flex-row items-center gap-6">
-          <pre className="text-primary/60 font-mono text-xs leading-tight">{ASCII_CAT}</pre>
+          <pre className="text-accent/70 font-mono text-xs leading-tight">{ASCII_CAT}</pre>
           <div className="text-center sm:text-left">
             <h2 className="text-lg font-semibold text-text-primary">Ready to explore?</h2>
             <div className="mt-3 space-y-3">
@@ -248,30 +248,30 @@ const Dashboard = () => {
       {/* Quick Tips */}
       <div className="card">
         <h3 className="text-sm font-semibold text-text-primary mb-3 flex items-center gap-2">
-          <Terminal className="w-4 h-4" />
+          <Terminal className="w-4 h-4 text-accent" />
           Getting Started
         </h3>
         <ul className="space-y-2 text-sm text-text-secondary">
           <li className="flex items-start gap-2">
-            <span className="text-primary">→</span>
+            <span className="text-accent">→</span>
             <span>
               <strong>Chat</strong> — Talk with your configured AI persona
             </span>
           </li>
           <li className="flex items-start gap-2">
-            <span className="text-primary">→</span>
+            <span className="text-accent">→</span>
             <span>
               <strong>Memories</strong> — Store and visualize knowledge in the graph
             </span>
           </li>
           <li className="flex items-start gap-2">
-            <span className="text-primary">→</span>
+            <span className="text-accent">→</span>
             <span>
               <strong>Templates</strong> — Create reusable prompts with variables
             </span>
           </li>
           <li className="flex items-start gap-2">
-            <span className="text-primary">→</span>
+            <span className="text-accent">→</span>
             <span>
               <strong>Settings</strong> — Configure Neo4j, themes, and more
             </span>

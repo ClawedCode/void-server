@@ -101,7 +101,7 @@ export default function TrackLibrary() {
     if (filteredTracks.length > 0) {
       loadAudioCodeForTracks();
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filteredTracks]);
 
   const handleToggleFavorite = async (trackId, currentFavorite) => {
@@ -117,7 +117,7 @@ export default function TrackLibrary() {
     }
 
     const { track: updatedTrack } = await response.json();
-    setTracks(tracks.map(t => t.id === trackId ? updatedTrack : t));
+    setTracks(tracks.map(t => (t.id === trackId ? updatedTrack : t)));
     if (selectedTrack?.id === trackId) {
       setSelectedTrack({ ...selectedTrack, favorite: !currentFavorite });
     }
@@ -142,14 +142,14 @@ export default function TrackLibrary() {
     }
 
     const { track: updatedTrack } = await response.json();
-    setTracks(tracks.map(t => t.id === trackId ? updatedTrack : t));
+    setTracks(tracks.map(t => (t.id === trackId ? updatedTrack : t)));
 
     const moodLabel = availableMoods.find(m => m.value === newMood)?.label || newMood;
     toast.success(`Track moved to ${moodLabel}`);
     setEditingMood(null);
   };
 
-  const handleDelete = async (id) => {
+  const handleDelete = async id => {
     const response = await fetch(`/api/audio/library/${id}`, { method: 'DELETE' });
 
     if (!response.ok) {
@@ -165,7 +165,7 @@ export default function TrackLibrary() {
     }
   };
 
-  const handleCopyCode = async (track) => {
+  const handleCopyCode = async track => {
     const code = trackAudioCode[track.id];
     if (code) {
       await navigator.clipboard.writeText(code);
@@ -187,7 +187,7 @@ export default function TrackLibrary() {
     }
   };
 
-  const formatDate = (dateStr) => {
+  const formatDate = dateStr => {
     if (!dateStr) return '-';
     return new Date(dateStr).toLocaleDateString();
   };
@@ -223,9 +223,9 @@ export default function TrackLibrary() {
                 {selectedTrack.id}
               </h2>
               <div className="text-sm text-[var(--color-text-secondary)]">
-                {availableMoods.find(m => m.value === selectedTrack.mood)?.label || selectedTrack.mood}
-                {' '}&bull;{' '}
-                {formatDate(selectedTrack.generatedAt)}
+                {availableMoods.find(m => m.value === selectedTrack.mood)?.label ||
+                  selectedTrack.mood}{' '}
+                &bull; {formatDate(selectedTrack.generatedAt)}
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -233,15 +233,15 @@ export default function TrackLibrary() {
                 onClick={() => handleToggleFavorite(selectedTrack.id, selectedTrack.favorite)}
                 className={`p-2 rounded ${
                   selectedTrack.favorite
-                    ? 'text-red-400'
-                    : 'text-[var(--color-text-tertiary)] hover:text-red-400'
+                    ? 'text-error'
+                    : 'text-[var(--color-text-tertiary)] hover:text-error'
                 }`}
               >
                 <Heart className={`w-5 h-5 ${selectedTrack.favorite ? 'fill-current' : ''}`} />
               </button>
               <button
                 onClick={() => handleDelete(selectedTrack.id)}
-                className="p-2 text-red-400 hover:text-red-300"
+                className="p-2 text-error hover:text-error"
               >
                 <Trash2 className="w-5 h-5" />
               </button>
@@ -249,9 +249,7 @@ export default function TrackLibrary() {
           </div>
 
           {/* Player */}
-          {selectedTrack.audioCode && (
-            <AudioPreviewPlayer toneJsCode={selectedTrack.audioCode} />
-          )}
+          {selectedTrack.audioCode && <AudioPreviewPlayer toneJsCode={selectedTrack.audioCode} />}
 
           {/* Fingerprint */}
           {selectedTrack.fingerprint && (
@@ -262,19 +260,27 @@ export default function TrackLibrary() {
               <div className="grid grid-cols-4 gap-4 text-sm">
                 <div>
                   <div className="text-[var(--color-text-tertiary)]">BPM</div>
-                  <div className="text-[var(--color-text-primary)]">{selectedTrack.fingerprint.bpm}</div>
+                  <div className="text-[var(--color-text-primary)]">
+                    {selectedTrack.fingerprint.bpm}
+                  </div>
                 </div>
                 <div>
                   <div className="text-[var(--color-text-tertiary)]">Instruments</div>
-                  <div className="text-[var(--color-text-primary)]">{selectedTrack.fingerprint.instrumentCount}</div>
+                  <div className="text-[var(--color-text-primary)]">
+                    {selectedTrack.fingerprint.instrumentCount}
+                  </div>
                 </div>
                 <div>
                   <div className="text-[var(--color-text-tertiary)]">Effects</div>
-                  <div className="text-[var(--color-text-primary)]">{selectedTrack.fingerprint.effectChainDepth}</div>
+                  <div className="text-[var(--color-text-primary)]">
+                    {selectedTrack.fingerprint.effectChainDepth}
+                  </div>
                 </div>
                 <div>
                   <div className="text-[var(--color-text-tertiary)]">Events</div>
-                  <div className="text-[var(--color-text-primary)]">{selectedTrack.fingerprint.scheduledEvents}</div>
+                  <div className="text-[var(--color-text-primary)]">
+                    {selectedTrack.fingerprint.scheduledEvents}
+                  </div>
                 </div>
               </div>
             </div>
@@ -293,7 +299,7 @@ export default function TrackLibrary() {
                   navigator.clipboard.writeText(selectedTrack.audioCode);
                   toast.success('Copied to clipboard');
                 }}
-                className="text-xs text-purple-400 hover:text-purple-300 flex items-center gap-1"
+                className="text-xs text-highlight hover:text-highlight flex items-center gap-1"
               >
                 <Copy className="w-3 h-3" />
                 Copy
@@ -328,11 +334,13 @@ export default function TrackLibrary() {
       <div className="p-4 border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)]">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
-            <label className="block text-xs text-[var(--color-text-tertiary)] mb-1">Search Track ID</label>
+            <label className="block text-xs text-[var(--color-text-tertiary)] mb-1">
+              Search Track ID
+            </label>
             <input
               type="text"
               value={filters.search}
-              onChange={(e) => setFilters({ ...filters, search: e.target.value })}
+              onChange={e => setFilters({ ...filters, search: e.target.value })}
               placeholder="Search by ID..."
               className="w-full px-3 py-1.5 bg-[var(--color-background)] border border-[var(--color-border)] rounded text-sm text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-primary)]"
             />
@@ -342,12 +350,14 @@ export default function TrackLibrary() {
             <label className="block text-xs text-[var(--color-text-tertiary)] mb-1">Mood</label>
             <select
               value={filters.mood}
-              onChange={(e) => setFilters({ ...filters, mood: e.target.value })}
+              onChange={e => setFilters({ ...filters, mood: e.target.value })}
               className="w-full px-3 py-1.5 bg-[var(--color-background)] border border-[var(--color-border)] rounded text-sm text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-primary)]"
             >
               <option value="">All Moods</option>
-              {availableMoods.map((mood) => (
-                <option key={mood.value} value={mood.value}>{mood.label}</option>
+              {availableMoods.map(mood => (
+                <option key={mood.value} value={mood.value}>
+                  {mood.label}
+                </option>
               ))}
             </select>
           </div>
@@ -357,7 +367,7 @@ export default function TrackLibrary() {
               <input
                 type="checkbox"
                 checked={filters.favoritesOnly}
-                onChange={(e) => setFilters({ ...filters, favoritesOnly: e.target.checked })}
+                onChange={e => setFilters({ ...filters, favoritesOnly: e.target.checked })}
                 className="form-checkbox h-4 w-4 rounded border-[var(--color-border)] bg-[var(--color-background)]"
               />
               <span className="text-sm text-[var(--color-text-primary)]">Favorites Only</span>
@@ -380,7 +390,9 @@ export default function TrackLibrary() {
 
       {/* Tracks table */}
       {loading ? (
-        <div className="text-[var(--color-text-secondary)] text-center py-12">Loading tracks...</div>
+        <div className="text-[var(--color-text-secondary)] text-center py-12">
+          Loading tracks...
+        </div>
       ) : filteredTracks.length === 0 ? (
         <div className="text-center py-12 text-[var(--color-text-secondary)]">
           <Library className="w-12 h-12 mx-auto mb-4 opacity-30" />
@@ -394,12 +406,24 @@ export default function TrackLibrary() {
           <table className="w-full bg-[var(--color-surface)] border border-[var(--color-primary)]/30 rounded-lg">
             <thead className="border-b border-[var(--color-primary)]/30">
               <tr>
-                <th className="px-3 py-2 text-left text-[var(--color-primary)] font-semibold text-sm">Play</th>
-                <th className="px-3 py-2 text-left text-[var(--color-primary)] font-semibold text-sm w-64">Timeline</th>
-                <th className="px-3 py-2 text-left text-[var(--color-primary)] font-semibold text-sm">Track ID</th>
-                <th className="px-3 py-2 text-left text-[var(--color-primary)] font-semibold text-sm">Mood</th>
-                <th className="px-3 py-2 text-left text-[var(--color-primary)] font-semibold text-sm">Favorite</th>
-                <th className="px-3 py-2 text-left text-[var(--color-primary)] font-semibold text-sm">Actions</th>
+                <th className="px-3 py-2 text-left text-[var(--color-primary)] font-semibold text-sm">
+                  Play
+                </th>
+                <th className="px-3 py-2 text-left text-[var(--color-primary)] font-semibold text-sm w-64">
+                  Timeline
+                </th>
+                <th className="px-3 py-2 text-left text-[var(--color-primary)] font-semibold text-sm">
+                  Track ID
+                </th>
+                <th className="px-3 py-2 text-left text-[var(--color-primary)] font-semibold text-sm">
+                  Mood
+                </th>
+                <th className="px-3 py-2 text-left text-[var(--color-primary)] font-semibold text-sm">
+                  Favorite
+                </th>
+                <th className="px-3 py-2 text-left text-[var(--color-primary)] font-semibold text-sm">
+                  Actions
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -419,7 +443,7 @@ export default function TrackLibrary() {
                         onProgressUpdate={(currentTime, duration, isPlaying) => {
                           setTrackProgress(prev => ({
                             ...prev,
-                            [track.id]: { currentTime, duration, isPlaying }
+                            [track.id]: { currentTime, duration, isPlaying },
                           }));
                         }}
                       />
@@ -457,22 +481,26 @@ export default function TrackLibrary() {
                       <div className="flex items-center gap-1">
                         <select
                           value={editingMood.newMood}
-                          onChange={(e) => setEditingMood({ trackId: track.id, newMood: e.target.value })}
+                          onChange={e =>
+                            setEditingMood({ trackId: track.id, newMood: e.target.value })
+                          }
                           className="px-2 py-1 bg-[var(--color-background)] border border-[var(--color-border)] rounded text-xs text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-primary)]"
                         >
-                          {availableMoods.map((mood) => (
-                            <option key={mood.value} value={mood.value}>{mood.label}</option>
+                          {availableMoods.map(mood => (
+                            <option key={mood.value} value={mood.value}>
+                              {mood.label}
+                            </option>
                           ))}
                         </select>
                         <button
                           onClick={() => handleMoodChange(track.id, editingMood.newMood)}
-                          className="text-green-400 hover:text-green-300 text-xs px-1"
+                          className="text-success hover:text-success text-xs px-1"
                         >
                           <Check className="w-3 h-3" />
                         </button>
                         <button
                           onClick={() => setEditingMood(null)}
-                          className="text-red-400 hover:text-red-300 text-xs px-1"
+                          className="text-error hover:text-error text-xs px-1"
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -480,7 +508,7 @@ export default function TrackLibrary() {
                     ) : (
                       <button
                         onClick={() => setEditingMood({ trackId: track.id, newMood: track.mood })}
-                        className="text-sm text-purple-400 hover:text-purple-300"
+                        className="text-sm text-highlight hover:text-highlight"
                       >
                         {availableMoods.find(m => m.value === track.mood)?.label || track.mood}
                       </button>
@@ -493,8 +521,8 @@ export default function TrackLibrary() {
                       onClick={() => handleToggleFavorite(track.id, track.favorite)}
                       className={`p-1 rounded transition-colors ${
                         track.favorite
-                          ? 'text-red-400'
-                          : 'text-[var(--color-text-tertiary)] hover:text-red-400'
+                          ? 'text-error'
+                          : 'text-[var(--color-text-tertiary)] hover:text-error'
                       }`}
                       title={track.favorite ? 'Remove from favorites' : 'Add to favorites'}
                     >
@@ -511,14 +539,14 @@ export default function TrackLibrary() {
                         title="Copy code"
                       >
                         {copiedTrackId === track.id ? (
-                          <Check className="w-4 h-4 text-green-400" />
+                          <Check className="w-4 h-4 text-success" />
                         ) : (
                           <Copy className="w-4 h-4" />
                         )}
                       </button>
                       <button
                         onClick={() => handleDelete(track.id)}
-                        className="text-red-400 hover:text-red-300"
+                        className="text-error hover:text-error"
                         title="Delete track"
                       >
                         <Trash2 className="w-4 h-4" />

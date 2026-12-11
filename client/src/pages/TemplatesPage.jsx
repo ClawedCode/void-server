@@ -263,7 +263,7 @@ function TemplatesPage() {
                     {template.id}
                   </span>
                   {template.isCore && (
-                    <span className="text-xs px-2 py-1 rounded bg-amber-500/20 text-amber-500 flex items-center gap-1">
+                    <span className="text-xs px-2 py-1 rounded bg-warning/20 text-warning flex items-center gap-1">
                       <Shield size={12} />
                       Core
                     </span>
@@ -299,7 +299,7 @@ function TemplatesPage() {
                         e.stopPropagation();
                         handleReset(template.id);
                       }}
-                      className="p-2 rounded hover:bg-amber-500/20 text-amber-500"
+                      className="p-2 rounded hover:bg-warning/20 text-warning"
                       title="Reset to default"
                     >
                       <RotateCcw size={16} />

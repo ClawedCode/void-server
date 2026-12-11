@@ -1,8 +1,22 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import {
-  Wallet, Plus, Trash2, Copy, Check, RefreshCw, Send, PenTool,
-  ChevronDown, ChevronRight, Eye, EyeOff, ExternalLink, ShoppingCart, Settings, Twitter
+  Wallet,
+  Plus,
+  Trash2,
+  Copy,
+  Check,
+  RefreshCw,
+  Send,
+  PenTool,
+  ChevronDown,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  ExternalLink,
+  ShoppingCart,
+  Settings,
+  Twitter,
 } from 'lucide-react';
 
 const API_BASE = '/wallet/api/wallet';
@@ -17,7 +31,7 @@ const truncateKey = (key, first = 4, last = 4) => {
 const CopyButton = ({ text, size = 'sm' }) => {
   const [copied, setCopied] = useState(false);
 
-  const handleCopy = async (e) => {
+  const handleCopy = async e => {
     e.stopPropagation();
     await navigator.clipboard.writeText(text);
     setCopied(true);
@@ -33,7 +47,7 @@ const CopyButton = ({ text, size = 'sm' }) => {
       className="p-1.5 hover:bg-[var(--color-primary)]/10 rounded text-[var(--color-text-secondary)] hover:text-[var(--color-primary)] transition-colors"
       title="Copy to clipboard"
     >
-      {copied ? <Check className={`${iconSize} text-green-500`} /> : <Copy className={iconSize} />}
+      {copied ? <Check className={`${iconSize} text-success`} /> : <Copy className={iconSize} />}
     </button>
   );
 };
@@ -76,14 +90,16 @@ const WalletPage = () => {
       setGroups(data.groups);
       // Auto-expand all groups
       const expanded = {};
-      data.groups.forEach(g => { expanded[g.id] = true; });
+      data.groups.forEach(g => {
+        expanded[g.id] = true;
+      });
       setExpandedGroups(expanded);
     }
     setLoading(false);
   }, []);
 
   // Load wallet details
-  const loadWalletDetails = useCallback(async (walletId) => {
+  const loadWalletDetails = useCallback(async walletId => {
     const res = await fetch(`${API_BASE}/${walletId}`);
     const data = await res.json();
     if (data.success) {
@@ -142,16 +158,19 @@ const WalletPage = () => {
 
       if (type === 'wallet') {
         // Compute updated groups
-        const updatedGroups = groups.map(group => ({
-          ...group,
-          addresses: group.addresses.filter(addr => addr.id !== id)
-        })).filter(group => group.addresses.length > 0);
+        const updatedGroups = groups
+          .map(group => ({
+            ...group,
+            addresses: group.addresses.filter(addr => addr.id !== id),
+          }))
+          .filter(group => group.addresses.length > 0);
 
         // Update groups state
         setGroups(updatedGroups);
 
         // Clear selection if the group was removed (became empty) or wallet was deleted
-        const groupStillExists = selectedGroup && updatedGroups.find(g => g.id === selectedGroup.id);
+        const groupStillExists =
+          selectedGroup && updatedGroups.find(g => g.id === selectedGroup.id);
         if (!groupStillExists && selectedGroup) {
           setSelectedGroup(null);
           setSelectedWallet(null);
@@ -177,7 +196,7 @@ const WalletPage = () => {
     setDeleteConfirmation(null);
   };
 
-  const toggleGroup = (groupId) => {
+  const toggleGroup = groupId => {
     setExpandedGroups(prev => ({ ...prev, [groupId]: !prev[groupId] }));
   };
 
@@ -188,7 +207,9 @@ const WalletPage = () => {
         <div className="flex items-center gap-3">
           <Wallet className="w-6 h-6 sm:w-8 sm:h-8 text-[var(--color-primary)] flex-shrink-0" />
           <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-[var(--color-text-primary)]">Wallet Manager</h1>
+            <h1 className="text-xl sm:text-2xl font-bold text-[var(--color-text-primary)]">
+              Wallet Manager
+            </h1>
             <p className="text-xs sm:text-sm text-[var(--color-text-secondary)]">
               Manage your Crypto wallets
             </p>
@@ -293,7 +314,7 @@ const WalletPage = () => {
                             {group.hasSeed && (
                               <>
                                 <button
-                                  onClick={(e) => {
+                                  onClick={e => {
                                     e.stopPropagation();
                                     setSelectedGroup(group);
                                     setShowDeriveModal(true);
@@ -305,7 +326,7 @@ const WalletPage = () => {
                                   <span className="hidden sm:inline">Add</span>
                                 </button>
                                 <button
-                                  onClick={(e) => {
+                                  onClick={e => {
                                     e.stopPropagation();
                                     setSelectedGroup(group);
                                     setShowSeedModal(true);
@@ -319,8 +340,8 @@ const WalletPage = () => {
                               </>
                             )}
                             <button
-                              onClick={(e) => handleDeleteGroup(group.id, group.name, e)}
-                              className={`${group.hasSeed ? 'border-l border-[var(--color-border)]' : ''} flex-1 px-2 sm:px-3 py-2 text-sm flex items-center justify-center gap-1.5 text-red-400 hover:bg-red-500/10 transition-colors`}
+                              onClick={e => handleDeleteGroup(group.id, group.name, e)}
+                              className={`${group.hasSeed ? 'border-l border-[var(--color-border)]' : ''} flex-1 px-2 sm:px-3 py-2 text-sm flex items-center justify-center gap-1.5 text-error hover:bg-error/10 transition-colors`}
                               title="Delete Wallet"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -340,9 +361,13 @@ const WalletPage = () => {
                               }`}
                             >
                               {/* Selection indicator */}
-                              <div className={`w-2 h-2 rounded-full flex-shrink-0 ${
-                                selectedWallet?.id === addr.id ? 'bg-[var(--color-primary)]' : 'bg-[var(--color-border)]'
-                              }`} />
+                              <div
+                                className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                                  selectedWallet?.id === addr.id
+                                    ? 'bg-[var(--color-primary)]'
+                                    : 'bg-[var(--color-border)]'
+                                }`}
+                              />
                               <div className="min-w-0 flex-1">
                                 <div className="text-sm truncate font-medium text-[var(--color-text-primary)]">
                                   {addr.label}
@@ -377,11 +402,7 @@ const WalletPage = () => {
                     <h2 className="text-xl sm:text-2xl font-bold text-[var(--color-text-primary)] mb-2">
                       {walletDetails.label}
                     </h2>
-                    <CopyableKey
-                      value={walletDetails.publicKey}
-                      first={8}
-                      last={6}
-                    />
+                    <CopyableKey value={walletDetails.publicKey} first={8} last={6} />
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0">
                     <button
@@ -392,8 +413,14 @@ const WalletPage = () => {
                       <RefreshCw className="w-4 h-4" />
                     </button>
                     <button
-                      onClick={(e) => handleDeleteWallet(selectedWallet.id, walletDetails?.label || 'this address', e)}
-                      className="btn btn-secondary p-2 text-red-400 hover:bg-red-500/10"
+                      onClick={e =>
+                        handleDeleteWallet(
+                          selectedWallet.id,
+                          walletDetails?.label || 'this address',
+                          e
+                        )
+                      }
+                      className="btn btn-secondary p-2 text-error hover:bg-error/10"
                       title="Stop tracking this address"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -423,11 +450,12 @@ const WalletPage = () => {
                   <OverviewTab wallet={walletDetails} onBuyToken={setBuyToken} />
                 )}
                 {activeTab === 'send' && (
-                  <SendTab wallet={walletDetails} onSuccess={() => loadWalletDetails(selectedWallet.id)} />
+                  <SendTab
+                    wallet={walletDetails}
+                    onSuccess={() => loadWalletDetails(selectedWallet.id)}
+                  />
                 )}
-                {activeTab === 'sign' && (
-                  <SignTab wallet={walletDetails} />
-                )}
+                {activeTab === 'sign' && <SignTab wallet={walletDetails} />}
               </div>
             ) : (
               <div className="card text-center py-16">
@@ -469,10 +497,7 @@ const WalletPage = () => {
 
       {/* Seed Phrase Modal */}
       {showSeedModal && selectedGroup && (
-        <SeedModal
-          group={selectedGroup}
-          onClose={() => setShowSeedModal(false)}
-        />
+        <SeedModal group={selectedGroup} onClose={() => setShowSeedModal(false)} />
       )}
 
       {/* Buy Token Modal */}
@@ -505,8 +530,8 @@ const WalletPage = () => {
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
           <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-6 max-w-md w-full shadow-xl">
             <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 rounded-full bg-red-500/20 flex items-center justify-center flex-shrink-0">
-                <Trash2 className="w-5 h-5 text-red-500" />
+              <div className="w-10 h-10 rounded-full bg-error/20 flex items-center justify-center flex-shrink-0">
+                <Trash2 className="w-5 h-5 text-error" />
               </div>
               <h3 className="text-lg font-semibold text-[var(--color-text-primary)]">
                 {deleteConfirmation.type === 'wallet' ? 'Remove Address' : 'Delete Wallet Group'}
@@ -515,8 +540,7 @@ const WalletPage = () => {
             <p className="text-[var(--color-text-secondary)] mb-6">
               {deleteConfirmation.type === 'wallet'
                 ? `Are you sure you want to stop tracking "${deleteConfirmation.name}"? You can re-import it later using your seed phrase.`
-                : `Are you sure you want to delete "${deleteConfirmation.name}" and all its addresses? This action cannot be undone.`
-              }
+                : `Are you sure you want to delete "${deleteConfirmation.name}" and all its addresses? This action cannot be undone.`}
             </p>
             <div className="flex gap-3 justify-end">
               <button
@@ -527,7 +551,7 @@ const WalletPage = () => {
               </button>
               <button
                 onClick={confirmDelete}
-                className="btn px-4 py-2 bg-red-500 hover:bg-red-600 text-white"
+                className="btn px-4 py-2 bg-error hover:bg-error/85 text-white"
               >
                 {deleteConfirmation.type === 'wallet' ? 'Remove' : 'Delete'}
               </button>
@@ -577,7 +601,9 @@ const OverviewTab = ({ wallet, onBuyToken }) => (
 
     {/* Token Balances */}
     <div>
-      <h3 className="text-lg font-semibold mb-3 text-[var(--color-text-primary)]">Token Balances</h3>
+      <h3 className="text-lg font-semibold mb-3 text-[var(--color-text-primary)]">
+        Token Balances
+      </h3>
       {wallet.tokens?.length > 0 ? (
         <div className="space-y-2">
           {wallet.tokens.map(token => (
@@ -586,7 +612,10 @@ const OverviewTab = ({ wallet, onBuyToken }) => (
               className="bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg p-4 flex items-center justify-between gap-4"
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
-                <div className="rounded-full flex-shrink-0 overflow-hidden" style={{ width: '40px', height: '40px', minWidth: '40px', minHeight: '40px' }}>
+                <div
+                  className="rounded-full flex-shrink-0 overflow-hidden"
+                  style={{ width: '40px', height: '40px', minWidth: '40px', minHeight: '40px' }}
+                >
                   {token.logoURI ? (
                     <>
                       <img
@@ -594,12 +623,15 @@ const OverviewTab = ({ wallet, onBuyToken }) => (
                         alt={token.symbol}
                         className="w-full h-full object-cover rounded-full"
                         style={{ width: '40px', height: '40px' }}
-                        onError={(e) => {
+                        onError={e => {
                           e.target.style.display = 'none';
                           e.target.nextSibling && (e.target.nextSibling.style.display = 'flex');
                         }}
                       />
-                      <div className="w-full h-full rounded-full bg-[var(--color-primary)]/20 items-center justify-center text-[var(--color-primary)] font-bold" style={{ display: 'none', width: '40px', height: '40px' }}>
+                      <div
+                        className="w-full h-full rounded-full bg-[var(--color-primary)]/20 items-center justify-center text-[var(--color-primary)] font-bold"
+                        style={{ display: 'none', width: '40px', height: '40px' }}
+                      >
                         {token.symbol?.slice(0, 2) || '??'}
                       </div>
                     </>
@@ -611,9 +643,11 @@ const OverviewTab = ({ wallet, onBuyToken }) => (
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="font-medium text-[var(--color-text-primary)] flex items-center gap-2 flex-wrap">
-                    <span>{token.balance.toLocaleString()} {token.symbol}</span>
+                    <span>
+                      {token.balance.toLocaleString()} {token.symbol}
+                    </span>
                     {token.isKnown && (
-                      <span className="text-xs px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">
+                      <span className="text-xs px-2 py-0.5 rounded bg-info/20 text-info border border-info/30">
                         community
                       </span>
                     )}
@@ -625,7 +659,9 @@ const OverviewTab = ({ wallet, onBuyToken }) => (
               <div className="flex items-center gap-2 flex-shrink-0">
                 {token.isKnown && (
                   <button
-                    onClick={() => onBuyToken({ mint: token.mint, symbol: token.symbol, name: token.name })}
+                    onClick={() =>
+                      onBuyToken({ mint: token.mint, symbol: token.symbol, name: token.name })
+                    }
                     className="px-3 py-1.5 bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-black font-medium rounded-lg flex items-center gap-1.5 text-sm transition-colors"
                     title={`Buy ${token.symbol}`}
                   >
@@ -675,8 +711,8 @@ const SendTab = ({ wallet, onSuccess }) => {
       body: JSON.stringify({
         recipient,
         amount: parseFloat(amount),
-        tokenMint: tokenMint || null
-      })
+        tokenMint: tokenMint || null,
+      }),
     });
     const data = await res.json();
     setSending(false);
@@ -694,8 +730,8 @@ const SendTab = ({ wallet, onSuccess }) => {
     ...(wallet.tokens || []).map(t => ({
       mint: t.mint,
       label: t.symbol,
-      balance: t.balance
-    }))
+      balance: t.balance,
+    })),
   ];
 
   return (
@@ -706,7 +742,7 @@ const SendTab = ({ wallet, onSuccess }) => {
           <label className="block text-sm text-[var(--color-text-secondary)] mb-1">Token</label>
           <select
             value={tokenMint}
-            onChange={(e) => setTokenMint(e.target.value)}
+            onChange={e => setTokenMint(e.target.value)}
             className="w-full px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)]"
           >
             {tokens.map(t => (
@@ -719,11 +755,13 @@ const SendTab = ({ wallet, onSuccess }) => {
 
         {/* Recipient */}
         <div>
-          <label className="block text-sm text-[var(--color-text-secondary)] mb-1">Recipient Address</label>
+          <label className="block text-sm text-[var(--color-text-secondary)] mb-1">
+            Recipient Address
+          </label>
           <input
             type="text"
             value={recipient}
-            onChange={(e) => setRecipient(e.target.value)}
+            onChange={e => setRecipient(e.target.value)}
             placeholder="Solana address..."
             className="w-full px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg font-mono text-sm text-[var(--color-text-primary)]"
           />
@@ -735,7 +773,7 @@ const SendTab = ({ wallet, onSuccess }) => {
           <input
             type="number"
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            onChange={e => setAmount(e.target.value)}
             placeholder="0.0"
             step="0.000001"
             className="w-full px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)]"
@@ -764,7 +802,8 @@ const SendTab = ({ wallet, onSuccess }) => {
           <div className="flex justify-between">
             <span className="text-[var(--color-text-secondary)]">Available</span>
             <span className="text-[var(--color-text-primary)]">
-              {tokens.find(t => t.mint === tokenMint)?.balance?.toLocaleString() || 0} {tokens.find(t => t.mint === tokenMint)?.label}
+              {tokens.find(t => t.mint === tokenMint)?.balance?.toLocaleString() || 0}{' '}
+              {tokens.find(t => t.mint === tokenMint)?.label}
             </span>
           </div>
         </div>
@@ -791,8 +830,8 @@ const SignTab = ({ wallet }) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         publicKey: wallet.publicKey,
-        message
-      })
+        message,
+      }),
     });
     const data = await res.json();
     setSigning(false);
@@ -820,10 +859,12 @@ ${signature.signature}
       <div className="space-y-4">
         {/* Message Input */}
         <div>
-          <label className="block text-sm text-[var(--color-text-secondary)] mb-1">Message to Sign</label>
+          <label className="block text-sm text-[var(--color-text-secondary)] mb-1">
+            Message to Sign
+          </label>
           <textarea
             value={message}
-            onChange={(e) => setMessage(e.target.value)}
+            onChange={e => setMessage(e.target.value)}
             placeholder="Enter message..."
             rows={6}
             className="w-full px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg resize-none text-[var(--color-text-primary)]"
@@ -860,7 +901,9 @@ ${signature.signature}
         </div>
         <pre
           className={`bg-[var(--color-background)] border rounded-lg p-4 font-mono overflow-hidden ${
-            signature ? 'border-[var(--color-primary)] text-[var(--color-primary)]' : 'border-[var(--color-border)] text-[var(--color-text-secondary)]'
+            signature
+              ? 'border-[var(--color-primary)] text-[var(--color-primary)]'
+              : 'border-[var(--color-border)] text-[var(--color-text-secondary)]'
           }`}
           style={{
             fontSize: '9px',
@@ -868,7 +911,7 @@ ${signature.signature}
             maxHeight: '200px',
             overflowY: 'auto',
             wordBreak: 'break-all',
-            whiteSpace: 'pre-wrap'
+            whiteSpace: 'pre-wrap',
           }}
         >
           {signature ? getSignedMessageBlock() : 'Signature will appear here...'}
@@ -907,7 +950,7 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
     const res = await fetch(`${API_BASE}/derive`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ seedPhrase, count: 10 })
+      body: JSON.stringify({ seedPhrase, count: 10 }),
     });
     const data = await res.json();
     setLoading(false);
@@ -933,8 +976,8 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
       body: JSON.stringify({
         name,
         seedPhrase,
-        accountIndices: selectedIndices
-      })
+        accountIndices: selectedIndices,
+      }),
     });
     const data = await res.json();
     setLoading(false);
@@ -947,35 +990,43 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
     }
   };
 
-  const toggleIndex = (idx) => {
+  const toggleIndex = idx => {
     setSelectedIndices(prev =>
-      prev.includes(idx)
-        ? prev.filter(i => i !== idx)
-        : [...prev, idx].sort((a, b) => a - b)
+      prev.includes(idx) ? prev.filter(i => i !== idx) : [...prev, idx].sort((a, b) => a - b)
     );
   };
 
   return (
-    <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4"
+      onClick={onClose}
+    >
       <div
         className="bg-[var(--color-surface)] rounded-lg border border-[var(--color-border)] w-full max-w-lg max-h-[90vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
+        onClick={e => e.stopPropagation()}
       >
         <div className="p-4 border-b border-[var(--color-border)] flex items-center justify-between">
           <h2 className="text-lg font-semibold text-[var(--color-text-primary)]">Import Wallet</h2>
-          <button onClick={onClose} className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] text-xl">×</button>
+          <button
+            onClick={onClose}
+            className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] text-xl"
+          >
+            ×
+          </button>
         </div>
 
         <div className="p-4 space-y-4">
           {/* Name */}
           <div>
-            <label className="block text-sm text-[var(--color-text-secondary)] mb-1">Wallet Name</label>
+            <label className="block text-sm text-[var(--color-text-secondary)] mb-1">
+              Wallet Name
+            </label>
             <input
               type="text"
               name="name"
               data-testid="wallet-name"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={e => setName(e.target.value)}
               placeholder="My Wallet"
               className="w-full px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)]"
             />
@@ -983,11 +1034,13 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
 
           {/* Seed Phrase */}
           <div>
-            <label className="block text-sm text-[var(--color-text-secondary)] mb-1">Seed Phrase or Private Key</label>
+            <label className="block text-sm text-[var(--color-text-secondary)] mb-1">
+              Seed Phrase or Private Key
+            </label>
             <div className="relative">
               <textarea
                 value={seedPhrase}
-                onChange={(e) => setSeedPhrase(e.target.value)}
+                onChange={e => setSeedPhrase(e.target.value)}
                 placeholder="Enter 12/24 word seed phrase or base58 private key..."
                 rows={3}
                 className={`w-full px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg resize-none text-[var(--color-text-primary)] ${
@@ -1017,7 +1070,9 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
           {previewAddresses.length > 0 && (
             <div>
               <div className="flex items-center justify-between mb-2">
-                <label className="text-sm text-[var(--color-text-secondary)]">Select Addresses to Import</label>
+                <label className="text-sm text-[var(--color-text-secondary)]">
+                  Select Addresses to Import
+                </label>
                 <div className="space-x-2 text-xs">
                   <button
                     onClick={() => setSelectedIndices(previewAddresses.map(a => a.accountIndex))}
@@ -1038,7 +1093,9 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
                   <label
                     key={addr.accountIndex}
                     className={`flex items-center gap-3 p-2 cursor-pointer hover:bg-[var(--color-primary)]/10 ${
-                      selectedIndices.includes(addr.accountIndex) ? 'bg-[var(--color-primary)]/20' : ''
+                      selectedIndices.includes(addr.accountIndex)
+                        ? 'bg-[var(--color-primary)]/20'
+                        : ''
                     }`}
                   >
                     <input
@@ -1051,7 +1108,9 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
                       <div className="text-sm font-mono text-[var(--color-text-primary)]">
                         {truncateKey(addr.publicKey, 12, 8)}
                       </div>
-                      <div className="text-xs text-[var(--color-text-secondary)]">#{addr.accountIndex} - {addr.derivationPath}</div>
+                      <div className="text-xs text-[var(--color-text-secondary)]">
+                        #{addr.accountIndex} - {addr.derivationPath}
+                      </div>
                     </div>
                   </label>
                 ))}
@@ -1088,7 +1147,7 @@ const DeriveMoreModal = ({ group, onClose, onSuccess }) => {
       const res = await fetch(`${API_BASE}/${group.id}/derive-more`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ count: 20 })
+        body: JSON.stringify({ count: 20 }),
       });
       const data = await res.json();
       setLoading(false);
@@ -1109,8 +1168,8 @@ const DeriveMoreModal = ({ group, onClose, onSuccess }) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         accountIndices: selectedIndices,
-        baseName: group.name
-      })
+        baseName: group.name,
+      }),
     });
     const data = await res.json();
     setLoading(false);
@@ -1123,35 +1182,46 @@ const DeriveMoreModal = ({ group, onClose, onSuccess }) => {
     }
   };
 
-  const toggleIndex = (idx) => {
+  const toggleIndex = idx => {
     setSelectedIndices(prev =>
-      prev.includes(idx)
-        ? prev.filter(i => i !== idx)
-        : [...prev, idx].sort((a, b) => a - b)
+      prev.includes(idx) ? prev.filter(i => i !== idx) : [...prev, idx].sort((a, b) => a - b)
     );
   };
 
   const availableAddresses = addresses.filter(a => !a.alreadyImported);
 
   return (
-    <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4"
+      onClick={onClose}
+    >
       <div
         className="bg-[var(--color-surface)] rounded-lg border border-[var(--color-border)] w-full max-w-lg max-h-[90vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
+        onClick={e => e.stopPropagation()}
       >
         <div className="p-4 border-b border-[var(--color-border)] flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-[var(--color-text-primary)]">Add Addresses - {group.name}</h2>
-          <button onClick={onClose} className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] text-xl">×</button>
+          <h2 className="text-lg font-semibold text-[var(--color-text-primary)]">
+            Add Addresses - {group.name}
+          </h2>
+          <button
+            onClick={onClose}
+            className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] text-xl"
+          >
+            ×
+          </button>
         </div>
 
         <div className="p-4">
           {loading ? (
-            <div className="text-center text-[var(--color-text-secondary)] py-8">Loading addresses...</div>
+            <div className="text-center text-[var(--color-text-secondary)] py-8">
+              Loading addresses...
+            </div>
           ) : (
             <>
               <div className="flex items-center justify-between mb-2">
                 <span className="text-sm text-[var(--color-text-secondary)]">
-                  {availableAddresses.length} available, {addresses.length - availableAddresses.length} already imported
+                  {availableAddresses.length} available,{' '}
+                  {addresses.length - availableAddresses.length} already imported
                 </span>
                 <button
                   onClick={() => setSelectedIndices(availableAddresses.map(a => a.accountIndex))}
@@ -1168,7 +1238,9 @@ const DeriveMoreModal = ({ group, onClose, onSuccess }) => {
                       addr.alreadyImported
                         ? 'opacity-50 cursor-not-allowed bg-[var(--color-surface)]'
                         : `cursor-pointer hover:bg-[var(--color-primary)]/10 ${
-                            selectedIndices.includes(addr.accountIndex) ? 'bg-[var(--color-primary)]/20' : ''
+                            selectedIndices.includes(addr.accountIndex)
+                              ? 'bg-[var(--color-primary)]/20'
+                              : ''
                           }`
                     }`}
                   >
@@ -1185,7 +1257,9 @@ const DeriveMoreModal = ({ group, onClose, onSuccess }) => {
                       </div>
                       <div className="text-xs text-[var(--color-text-secondary)]">
                         #{addr.accountIndex}
-                        {addr.alreadyImported && <span className="ml-2 text-green-400">✓ Imported</span>}
+                        {addr.alreadyImported && (
+                          <span className="ml-2 text-success">✓ Imported</span>
+                        )}
                       </div>
                     </div>
                   </label>
@@ -1236,8 +1310,8 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           tokenMint: token.mint,
-          solAmount: parseFloat(solAmount)
-        })
+          solAmount: parseFloat(solAmount),
+        }),
       });
       data = await res.json();
     } catch {
@@ -1255,7 +1329,12 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
       toast.error(
         <div>
           <div>{data.error}</div>
-          <a href={data.explorerUrl} target="_blank" rel="noopener noreferrer" className="text-[var(--color-primary)] underline">
+          <a
+            href={data.explorerUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[var(--color-primary)] underline"
+          >
             View on Solscan →
           </a>
         </div>,
@@ -1269,10 +1348,13 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
   const quickAmounts = [0.01, 0.05, 0.1, 0.5];
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+      onClick={onClose}
+    >
       <div
         className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-6 max-w-md w-full shadow-xl"
-        onClick={(e) => e.stopPropagation()}
+        onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 mb-4">
           <div className="w-10 h-10 rounded-full bg-[var(--color-primary)]/20 flex items-center justify-center flex-shrink-0">
@@ -1303,7 +1385,7 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
             <input
               type="number"
               value={solAmount}
-              onChange={(e) => setSolAmount(e.target.value)}
+              onChange={e => setSolAmount(e.target.value)}
               placeholder="0.0"
               step="0.001"
               min="0"
@@ -1326,7 +1408,9 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
 
           {/* Max Button */}
           <button
-            onClick={() => setSolAmount(Math.max(0, (walletDetails?.balance || 0) - 0.01).toFixed(4))}
+            onClick={() =>
+              setSolAmount(Math.max(0, (walletDetails?.balance || 0) - 0.01).toFixed(4))
+            }
             className="w-full px-3 py-2 text-sm bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] transition-colors"
           >
             Max (keep 0.01 SOL for fees)
@@ -1339,10 +1423,7 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
         </div>
 
         <div className="flex gap-3 mt-6">
-          <button
-            onClick={onClose}
-            className="flex-1 btn btn-secondary py-3"
-          >
+          <button onClick={onClose} className="flex-1 btn btn-secondary py-3">
             Cancel
           </button>
           <button
@@ -1403,13 +1484,13 @@ const SettingsModal = ({ onClose, onSuccess }) => {
     const payload = {
       heliusApiKey: heliusApiKey || null,
       jupiterApiKey: jupiterApiKey || null,
-      rpcUrl: rpcUrl || null
+      rpcUrl: rpcUrl || null,
     };
 
     const res = await fetch(`${API_BASE}/settings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
     });
     const data = await res.json();
     setSaving(false);
@@ -1423,17 +1504,25 @@ const SettingsModal = ({ onClose, onSuccess }) => {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4"
+      onClick={onClose}
+    >
       <div
         className="bg-[var(--color-surface)] rounded-lg border border-[var(--color-border)] w-full max-w-lg max-h-[90vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
+        onClick={e => e.stopPropagation()}
       >
         <div className="p-4 border-b border-[var(--color-border)] flex items-center justify-between">
           <h2 className="text-lg font-semibold text-[var(--color-text-primary)] flex items-center gap-2">
             <Settings className="w-5 h-5 text-[var(--color-primary)]" />
             Wallet Settings
           </h2>
-          <button onClick={onClose} className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] text-xl">×</button>
+          <button
+            onClick={onClose}
+            className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] text-xl"
+          >
+            ×
+          </button>
         </div>
 
         {loading ? (
@@ -1451,7 +1540,12 @@ const SettingsModal = ({ onClose, onSuccess }) => {
               </label>
               <p className="text-xs text-[var(--color-text-secondary)] mb-2">
                 For reliable Solana RPC access. Get a free key at{' '}
-                <a href="https://helius.dev" target="_blank" rel="noopener noreferrer" className="text-[var(--color-primary)] hover:underline">
+                <a
+                  href="https://helius.dev"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[var(--color-primary)] hover:underline"
+                >
                   helius.dev
                 </a>
               </p>
@@ -1460,7 +1554,7 @@ const SettingsModal = ({ onClose, onSuccess }) => {
                   <input
                     type={showHelius ? 'text' : 'password'}
                     value={heliusApiKey}
-                    onChange={(e) => setHeliusApiKey(e.target.value)}
+                    onChange={e => setHeliusApiKey(e.target.value)}
                     placeholder="Enter Helius API key"
                     className="w-full px-3 py-2 pr-10 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)] font-mono text-sm"
                   />
@@ -1480,11 +1574,16 @@ const SettingsModal = ({ onClose, onSuccess }) => {
             <div>
               <label className="block text-sm font-medium text-[var(--color-text-primary)] mb-1">
                 Jupiter API Key
-                <span className="ml-2 text-xs text-yellow-400">(Required for token buying)</span>
+                <span className="ml-2 text-xs text-warning">(Required for token buying)</span>
               </label>
               <p className="text-xs text-[var(--color-text-secondary)] mb-2">
                 Required for token swaps. Get a key at{' '}
-                <a href="https://portal.jup.ag" target="_blank" rel="noopener noreferrer" className="text-[var(--color-primary)] hover:underline">
+                <a
+                  href="https://portal.jup.ag"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[var(--color-primary)] hover:underline"
+                >
                   portal.jup.ag
                 </a>
               </p>
@@ -1493,7 +1592,7 @@ const SettingsModal = ({ onClose, onSuccess }) => {
                   <input
                     type={showJupiter ? 'text' : 'password'}
                     value={jupiterApiKey}
-                    onChange={(e) => setJupiterApiKey(e.target.value)}
+                    onChange={e => setJupiterApiKey(e.target.value)}
                     placeholder="Enter Jupiter API key"
                     className="w-full px-3 py-2 pr-10 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)] font-mono text-sm"
                   />
@@ -1521,7 +1620,7 @@ const SettingsModal = ({ onClose, onSuccess }) => {
               <input
                 type="text"
                 value={rpcUrl}
-                onChange={(e) => setRpcUrl(e.target.value)}
+                onChange={e => setRpcUrl(e.target.value)}
                 placeholder="https://api.mainnet-beta.solana.com"
                 className="w-full px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)] font-mono text-sm"
               />
@@ -1530,7 +1629,8 @@ const SettingsModal = ({ onClose, onSuccess }) => {
             {/* Info Box */}
             <div className="p-3 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg">
               <p className="text-xs text-[var(--color-text-secondary)]">
-                <strong>Note:</strong> API keys are encrypted and stored locally. Changes take effect immediately.
+                <strong>Note:</strong> API keys are encrypted and stored locally. Changes take
+                effect immediately.
               </p>
             </div>
           </div>
@@ -1593,11 +1693,18 @@ const SeedModal = ({ group, onClose }) => {
     >
       <div
         className="bg-[var(--color-surface)] rounded-lg border border-[var(--color-border)] w-full max-w-md"
-        onClick={(e) => e.stopPropagation()}
+        onClick={e => e.stopPropagation()}
       >
         <div className="p-4 border-b border-[var(--color-border)] flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-[var(--color-text-primary)]">Seed Phrase - {group.name}</h2>
-          <button onClick={onClose} className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] text-xl">×</button>
+          <h2 className="text-lg font-semibold text-[var(--color-text-primary)]">
+            Seed Phrase - {group.name}
+          </h2>
+          <button
+            onClick={onClose}
+            className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] text-xl"
+          >
+            ×
+          </button>
         </div>
 
         <div className="p-4">
@@ -1605,8 +1712,8 @@ const SeedModal = ({ group, onClose }) => {
             <div className="text-center text-[var(--color-text-secondary)] py-8">Loading...</div>
           ) : (
             <>
-              <div className="mb-4 p-3 bg-yellow-500/10 border border-yellow-500/30 rounded-lg">
-                <p className="text-sm text-yellow-400">
+              <div className="mb-4 p-3 bg-warning/10 border border-warning/30 rounded-lg">
+                <p className="text-sm text-warning">
                   Keep your seed phrase private. Anyone with access can control your wallet.
                 </p>
               </div>

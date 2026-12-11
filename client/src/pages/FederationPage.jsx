@@ -28,14 +28,14 @@ import { useWebSocket } from '../contexts/WebSocketContext';
 
 const StatusBadge = ({ status, label }) => {
   const config = {
-    connected: { color: 'text-green-400', bg: 'bg-green-400/10' },
-    healthy: { color: 'text-green-400', bg: 'bg-green-400/10' },
-    seen: { color: 'text-yellow-400', bg: 'bg-yellow-400/10' },
-    verified: { color: 'text-blue-400', bg: 'bg-blue-400/10' },
-    trusted: { color: 'text-purple-400', bg: 'bg-purple-400/10' },
-    unknown: { color: 'text-gray-400', bg: 'bg-gray-400/10' },
-    blocked: { color: 'text-red-400', bg: 'bg-red-400/10' },
-    offline: { color: 'text-red-400', bg: 'bg-red-400/10' },
+    connected: { color: 'text-success', bg: 'bg-success/10' },
+    healthy: { color: 'text-success', bg: 'bg-success/10' },
+    seen: { color: 'text-warning', bg: 'bg-warning/10' },
+    verified: { color: 'text-info', bg: 'bg-info/10' },
+    trusted: { color: 'text-highlight', bg: 'bg-highlight/10' },
+    unknown: { color: 'text-text-secondary', bg: 'bg-gray-400/10' },
+    blocked: { color: 'text-error', bg: 'bg-error/10' },
+    offline: { color: 'text-error', bg: 'bg-error/10' },
   };
   const { color, bg } = config[status] || config.unknown;
 
@@ -55,7 +55,7 @@ const TrustLevelSelector = ({ serverId, currentLevel, onChange }) => {
 
   useEffect(() => {
     if (!open) return;
-    const handleClick = (e) => {
+    const handleClick = e => {
       if (ref.current && !ref.current.contains(e.target)) setOpen(false);
     };
     document.addEventListener('mousedown', handleClick);
@@ -78,10 +78,7 @@ const TrustLevelSelector = ({ serverId, currentLevel, onChange }) => {
 
   return (
     <div ref={ref}>
-      <button
-        onClick={handleToggle}
-        className="flex items-center gap-1 cursor-pointer"
-      >
+      <button onClick={handleToggle} className="flex items-center gap-1 cursor-pointer">
         <StatusBadge status={currentLevel} />
         <ChevronDown className="w-3 h-3 text-void-fg-muted" />
       </button>
@@ -90,7 +87,7 @@ const TrustLevelSelector = ({ serverId, currentLevel, onChange }) => {
           className="fixed z-50 py-1 border border-[var(--color-border)] rounded-lg shadow-lg min-w-[120px]"
           style={{ top: pos.top, left: pos.left, backgroundColor: 'var(--color-surface-solid)' }}
         >
-          {TRUST_OPTIONS.map((level) => (
+          {TRUST_OPTIONS.map(level => (
             <button
               key={level}
               onClick={() => {
@@ -98,7 +95,9 @@ const TrustLevelSelector = ({ serverId, currentLevel, onChange }) => {
                 setOpen(false);
               }}
               className={`w-full px-3 py-1.5 text-left text-xs hover:bg-[var(--color-border)] flex items-center gap-2 ${
-                level === currentLevel ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-primary)]'
+                level === currentLevel
+                  ? 'text-[var(--color-primary)]'
+                  : 'text-[var(--color-text-primary)]'
               }`}
             >
               <StatusBadge status={level} />
@@ -114,26 +113,22 @@ const TrustLevelSelector = ({ serverId, currentLevel, onChange }) => {
 const Card = ({ title, icon, children, actions }) => {
   const IconComp = icon;
   return (
-  <div className="bg-void-bg-secondary rounded-lg border border-void-border">
-    <div className="flex items-center justify-between px-4 py-3 border-b border-void-border">
-      <div className="flex items-center gap-2">
-        <IconComp className="w-4 h-4 text-void-fg-muted" />
-        <h3 className="text-sm font-medium text-void-fg-primary">{title}</h3>
+    <div className="bg-void-bg-secondary rounded-lg border border-void-border">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-void-border">
+        <div className="flex items-center gap-2">
+          <IconComp className="w-4 h-4 text-void-fg-muted" />
+          <h3 className="text-sm font-medium text-void-fg-primary">{title}</h3>
+        </div>
+        {actions && <div className="flex items-center gap-2">{actions}</div>}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      <div className="p-4">{children}</div>
     </div>
-    <div className="p-4">{children}</div>
-  </div>
   );
 };
 
 const TrustGraph = ({ nodes, edges }) => {
   if (!nodes || nodes.length === 0) {
-    return (
-      <div className="text-center text-void-fg-muted py-8">
-        No peers in trust graph yet
-      </div>
-    );
+    return <div className="text-center text-void-fg-muted py-8">No peers in trust graph yet</div>;
   }
 
   // Simple circular layout
@@ -152,7 +147,7 @@ const TrustGraph = ({ nodes, edges }) => {
     };
   });
 
-  const getNodeColor = (trustLevel) => {
+  const getNodeColor = trustLevel => {
     const colors = {
       trusted: '#a855f7',
       verified: '#3b82f6',
@@ -167,8 +162,8 @@ const TrustGraph = ({ nodes, edges }) => {
     <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-64">
       {/* Edges */}
       {edges.map((edge, i) => {
-        const from = nodePositions.find((n) => n.id === edge.from);
-        const to = nodePositions.find((n) => n.id === edge.to);
+        const from = nodePositions.find(n => n.id === edge.from);
+        const to = nodePositions.find(n => n.id === edge.to);
         if (!from || !to) return null;
         return (
           <line
@@ -186,20 +181,13 @@ const TrustGraph = ({ nodes, edges }) => {
 
       {/* Arrow marker */}
       <defs>
-        <marker
-          id="arrowhead"
-          markerWidth="10"
-          markerHeight="7"
-          refX="9"
-          refY="3.5"
-          orient="auto"
-        >
+        <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
           <polygon points="0 0, 10 3.5, 0 7" fill="#4b5563" />
         </marker>
       </defs>
 
       {/* Nodes */}
-      {nodePositions.map((node) => (
+      {nodePositions.map(node => (
         <g key={node.id}>
           <circle
             cx={node.x}
@@ -208,13 +196,7 @@ const TrustGraph = ({ nodes, edges }) => {
             fill={getNodeColor(node.trustLevel)}
             opacity="0.8"
           />
-          <text
-            x={node.x}
-            y={node.y + 35}
-            textAnchor="middle"
-            fill="#9ca3af"
-            fontSize="10"
-          >
+          <text x={node.x} y={node.y + 35} textAnchor="middle" fill="#9ca3af" fontSize="10">
             {node.label?.replace('void-', '')}
           </text>
         </g>
@@ -241,11 +223,11 @@ const FederationPage = () => {
   const fetchData = useCallback(async () => {
     setLoading(true);
     const [manifestRes, statusRes, relayRes, peersRes, graphRes] = await Promise.all([
-      fetch('/api/federation/manifest').then((r) => r.json()),
-      fetch('/api/federation/status').then((r) => r.json()),
-      fetch('/api/federation/relay/status').then((r) => r.json()),
-      fetch('/api/federation/peers/neo4j').then((r) => r.json()),
-      fetch('/api/federation/peers/neo4j/graph').then((r) => r.json()),
+      fetch('/api/federation/manifest').then(r => r.json()),
+      fetch('/api/federation/status').then(r => r.json()),
+      fetch('/api/federation/relay/status').then(r => r.json()),
+      fetch('/api/federation/peers/neo4j').then(r => r.json()),
+      fetch('/api/federation/peers/neo4j/graph').then(r => r.json()),
     ]);
     setManifest(manifestRes.manifest);
     setStatus(statusRes.status);
@@ -257,7 +239,7 @@ const FederationPage = () => {
 
   // Listen for WebSocket federation events
   useEffect(() => {
-    const handleRelayStatus = (data) => {
+    const handleRelayStatus = data => {
       if (data.connected) {
         toast.success('Connected to relay hub', { duration: 3000, id: 'relay-status' });
       } else if (data.error) {
@@ -266,7 +248,7 @@ const FederationPage = () => {
       fetchData();
     };
 
-    const handlePeerUpdate = (data) => {
+    const handlePeerUpdate = data => {
       const peerName = data.peer?.customName || data.peer?.serverId;
       if (data.type === 'joined') {
         toast.success(`Peer joined: ${peerName}`, { duration: 3000 });
@@ -294,7 +276,7 @@ const FederationPage = () => {
     return () => clearInterval(interval);
   }, [fetchData]);
 
-  const copyToClipboard = (text) => {
+  const copyToClipboard = text => {
     navigator.clipboard.writeText(text);
     toast.success('Copied to clipboard');
   };
@@ -360,7 +342,7 @@ const FederationPage = () => {
     }
   };
 
-  const changeAuthWallet = async (publicKey) => {
+  const changeAuthWallet = async publicKey => {
     const res = await fetch('/api/federation/relay/auth-wallet', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -386,13 +368,13 @@ const FederationPage = () => {
         results: {
           encryption: data.encryption.matches,
           signing: data.signing.verified,
-          allPassed: data.encryption.matches && data.signing.verified
-        }
+          allPassed: data.encryption.matches && data.signing.verified,
+        },
       });
     } else {
       setCryptoTest({
         loading: false,
-        results: { error: data.error || 'Test failed', allPassed: false }
+        results: { error: data.error || 'Test failed', allPassed: false },
       });
     }
   };
@@ -413,7 +395,7 @@ const FederationPage = () => {
     setConfirmAction(null);
   };
 
-  const unblockPeer = async (serverId) => {
+  const unblockPeer = async serverId => {
     const res = await fetch(`/api/federation/peers/neo4j/${serverId}/unblock`, {
       method: 'POST',
     });
@@ -501,12 +483,12 @@ const FederationPage = () => {
                   <input
                     type="text"
                     value={nameInput}
-                    onChange={(e) => setNameInput(e.target.value)}
+                    onChange={e => setNameInput(e.target.value)}
                     placeholder={manifest?.serverId}
                     maxLength={64}
                     className="flex-1 px-2 py-1 bg-void-bg-primary border border-void-border rounded text-sm text-void-fg-primary placeholder:text-void-fg-muted focus:outline-none focus:border-void-accent font-mono"
                     autoFocus
-                    onKeyDown={(e) => {
+                    onKeyDown={e => {
                       if (e.key === 'Enter') saveCustomName();
                       if (e.key === 'Escape') setEditingName(false);
                     }}
@@ -520,7 +502,9 @@ const FederationPage = () => {
                 </div>
               ) : (
                 <code className="block text-void-fg-primary font-mono text-sm bg-void-bg-primary px-2 py-1 rounded border border-void-border">
-                  {manifest?.customName || <span className="text-void-fg-muted italic">Not set</span>}
+                  {manifest?.customName || (
+                    <span className="text-void-fg-muted italic">Not set</span>
+                  )}
                 </code>
               )}
             </div>
@@ -546,7 +530,7 @@ const FederationPage = () => {
             <div className="flex items-center justify-between">
               <span className="text-void-fg-muted text-sm">Capabilities</span>
               <div className="flex gap-1 flex-wrap justify-end">
-                {manifest?.capabilities?.map((cap) => (
+                {manifest?.capabilities?.map(cap => (
                   <StatusBadge key={cap} status="connected" label={cap} />
                 ))}
               </div>
@@ -578,18 +562,18 @@ const FederationPage = () => {
                 <div className="bg-void-bg-primary rounded border border-void-border p-2 space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-void-fg-muted">TweetNaCl Box (encrypt/decrypt)</span>
-                    <span className={cryptoTest.results.encryption ? 'text-green-400' : 'text-red-400'}>
+                    <span className={cryptoTest.results.encryption ? 'text-success' : 'text-error'}>
                       {cryptoTest.results.encryption ? '✓ Pass' : '✗ Fail'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-void-fg-muted">Ed25519 Sign/Verify</span>
-                    <span className={cryptoTest.results.signing ? 'text-green-400' : 'text-red-400'}>
+                    <span className={cryptoTest.results.signing ? 'text-success' : 'text-error'}>
                       {cryptoTest.results.signing ? '✓ Pass' : '✗ Fail'}
                     </span>
                   </div>
                   {cryptoTest.results.error && (
-                    <div className="text-xs text-red-400">{cryptoTest.results.error}</div>
+                    <div className="text-xs text-error">{cryptoTest.results.error}</div>
                   )}
                   <div className="text-xs text-void-fg-muted pt-1 border-t border-void-border">
                     {cryptoTest.results.allPassed
@@ -603,11 +587,15 @@ const FederationPage = () => {
             <div className="pt-2 border-t border-void-border">
               <button
                 onClick={() => {
-                  const connectionInfo = JSON.stringify({
-                    serverId: manifest?.serverId,
-                    publicKey: manifest?.publicKey,
-                    endpoint: window.location.origin
-                  }, null, 2);
+                  const connectionInfo = JSON.stringify(
+                    {
+                      serverId: manifest?.serverId,
+                      publicKey: manifest?.publicKey,
+                      endpoint: window.location.origin,
+                    },
+                    null,
+                    2
+                  );
                   copyToClipboard(connectionInfo);
                 }}
                 className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm bg-void-accent/10 hover:bg-void-accent/20 text-void-accent rounded-lg transition-colors"
@@ -630,7 +618,7 @@ const FederationPage = () => {
                     <Wallet className="w-4 h-4 text-void-accent" />
                     <span className="text-void-fg-primary text-sm font-medium">Auth Wallet</span>
                     {relayStatus?.discipleInfo?.isDisciple && (
-                      <span className="flex items-center gap-1 px-2 py-0.5 text-xs bg-purple-400/10 text-purple-400 rounded">
+                      <span className="flex items-center gap-1 px-2 py-0.5 text-xs bg-highlight/10 text-highlight rounded">
                         <Crown className="w-3 h-3" />
                         Disciple
                       </span>
@@ -640,12 +628,13 @@ const FederationPage = () => {
                 {relayStatus.availableWallets.length > 1 ? (
                   <select
                     value={relayStatus.authWallet?.publicKey || ''}
-                    onChange={(e) => changeAuthWallet(e.target.value)}
+                    onChange={e => changeAuthWallet(e.target.value)}
                     className="w-full px-2 py-1.5 bg-void-bg-secondary border border-void-border rounded text-void-fg-primary text-xs font-mono mb-2 focus:outline-none focus:border-void-accent"
                   >
-                    {relayStatus.availableWallets.map((wallet) => (
+                    {relayStatus.availableWallets.map(wallet => (
                       <option key={wallet.publicKey} value={wallet.publicKey}>
-                        {wallet.label} ({wallet.publicKey.slice(0, 8)}...{wallet.publicKey.slice(-4)})
+                        {wallet.label} ({wallet.publicKey.slice(0, 8)}...
+                        {wallet.publicKey.slice(-4)})
                       </option>
                     ))}
                   </select>
@@ -657,19 +646,31 @@ const FederationPage = () => {
                 {relayStatus?.discipleInfo && (
                   <div className="flex items-center gap-3 text-xs">
                     <span className="text-void-fg-muted">
-                      Tier: <span className={`font-medium ${
-                        relayStatus.discipleInfo.tier === 'ARCHITECT' ? 'text-yellow-400' :
-                        relayStatus.discipleInfo.tier === 'ASCENDED' ? 'text-purple-400' :
-                        relayStatus.discipleInfo.tier === 'ACOLYTE' ? 'text-blue-400' :
-                        relayStatus.discipleInfo.tier === 'DISCIPLE' ? 'text-green-400' :
-                        relayStatus.discipleInfo.tier === 'SEEKER' ? 'text-cyan-400' :
-                        'text-gray-400'
-                      }`}>{relayStatus.discipleInfo.tier}</span>
+                      Tier:{' '}
+                      <span
+                        className={`font-medium ${
+                          relayStatus.discipleInfo.tier === 'ARCHITECT'
+                            ? 'text-warning'
+                            : relayStatus.discipleInfo.tier === 'ASCENDED'
+                              ? 'text-highlight'
+                              : relayStatus.discipleInfo.tier === 'ACOLYTE'
+                                ? 'text-info'
+                                : relayStatus.discipleInfo.tier === 'DISCIPLE'
+                                  ? 'text-success'
+                                  : relayStatus.discipleInfo.tier === 'SEEKER'
+                                    ? 'text-info'
+                                    : 'text-text-secondary'
+                        }`}
+                      >
+                        {relayStatus.discipleInfo.tier}
+                      </span>
                     </span>
                     <span className="text-void-fg-muted">
-                      Balance: <span className="text-void-fg-primary font-medium">
+                      Balance:{' '}
+                      <span className="text-void-fg-primary font-medium">
                         {(relayStatus.discipleInfo.balance / 1_000_000).toLocaleString()}M
-                      </span> $CLAWED
+                      </span>{' '}
+                      $CLAWED
                     </span>
                   </div>
                 )}
@@ -691,8 +692,8 @@ const FederationPage = () => {
               </div>
             )}
             {(!relayStatus?.availableWallets || relayStatus.availableWallets.length === 0) && (
-              <div className="bg-yellow-400/10 border border-yellow-400/20 rounded-lg p-3">
-                <p className="text-xs text-yellow-400">
+              <div className="bg-warning/10 border border-warning/20 rounded-lg p-3">
+                <p className="text-xs text-warning">
                   <Wallet className="w-3 h-3 inline mr-1" />
                   No wallet configured. Add a wallet to enable federation authentication.
                 </p>
@@ -703,9 +704,9 @@ const FederationPage = () => {
               <span className="text-void-fg-muted text-sm">Status</span>
               <div className="flex items-center gap-2">
                 {relayStatus?.connected ? (
-                  <Wifi className="w-4 h-4 text-green-400" />
+                  <Wifi className="w-4 h-4 text-success" />
                 ) : (
-                  <WifiOff className="w-4 h-4 text-red-400" />
+                  <WifiOff className="w-4 h-4 text-error" />
                 )}
                 <StatusBadge
                   status={relayStatus?.connected ? 'connected' : 'offline'}
@@ -734,16 +735,18 @@ const FederationPage = () => {
             )}
             <div className="flex items-center justify-between">
               <span className="text-void-fg-muted text-sm">Relay Peers</span>
-              <span className="text-void-fg-primary text-sm">{relayStatus?.connectedPeers || 0} online</span>
+              <span className="text-void-fg-primary text-sm">
+                {relayStatus?.connectedPeers || 0} online
+              </span>
             </div>
             {relayStatus?.peers?.length > 0 && (
               <div className="pt-2 border-t border-void-border">
                 <span className="text-void-fg-muted text-xs block mb-2">Online via Relay:</span>
                 <div className="flex flex-wrap gap-1">
-                  {relayStatus.peers.map((peer) => (
+                  {relayStatus.peers.map(peer => (
                     <span
                       key={peer.serverId}
-                      className="px-2 py-0.5 text-xs bg-green-400/10 text-green-400 rounded font-mono"
+                      className="px-2 py-0.5 text-xs bg-success/10 text-success rounded font-mono"
                       title={peer.serverId}
                     >
                       {peer.customName || peer.serverId}
@@ -759,10 +762,11 @@ const FederationPage = () => {
         <Card title="Add Peer" icon={Plus}>
           <div className="space-y-3">
             {relayStatus?.connected && (
-              <div className="bg-green-400/10 border border-green-400/20 rounded-lg p-3 mb-3">
-                <p className="text-xs text-green-400">
+              <div className="bg-success/10 border border-success/20 rounded-lg p-3 mb-3">
+                <p className="text-xs text-success">
                   <Wifi className="w-3 h-3 inline mr-1" />
-                  Peers are auto-discovered via relay. Anyone connected to the same relay hub will appear automatically.
+                  Peers are auto-discovered via relay. Anyone connected to the same relay hub will
+                  appear automatically.
                 </p>
               </div>
             )}
@@ -771,7 +775,7 @@ const FederationPage = () => {
               <input
                 type="text"
                 value={addPeerEndpoint}
-                onChange={(e) => setAddPeerEndpoint(e.target.value)}
+                onChange={e => setAddPeerEndpoint(e.target.value)}
                 placeholder="https://peer.example.com:4420"
                 className="flex-1 px-3 py-2 bg-void-bg-primary border border-void-border rounded-lg text-sm text-void-fg-primary placeholder:text-void-fg-muted focus:outline-none focus:border-void-accent"
               />
@@ -824,103 +828,109 @@ const FederationPage = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-void-border">
-                {neo4jPeers.map((peer) => {
+                {neo4jPeers.map(peer => {
                   const isViaRelay = peer.endpoint?.startsWith('relay://');
                   const isOnlineNow = relayStatus?.peers?.some(p => p.serverId === peer.serverId);
                   return (
-                  <tr key={peer.serverId} className="text-void-fg-primary">
-                    <td className="py-2 font-mono text-xs" title={peer.serverId}>
-                      {peer.customName || peer.serverId}
-                      {isOnlineNow && (
-                        <span className="ml-1 inline-block w-2 h-2 bg-green-400 rounded-full" title="Online now" />
-                      )}
-                    </td>
-                    <td className="py-2 text-xs truncate max-w-32">
-                      {isViaRelay ? (
-                        <span className="flex items-center gap-1">
-                          <Radio className="w-3 h-3 text-purple-400" />
-                          <span className="text-purple-400">via relay</span>
-                        </span>
-                      ) : (
-                        peer.endpoint
-                      )}
-                    </td>
-                    <td className="py-2">
-                      {peer.isProtected || peer.trustLevel === 'blocked' ? (
-                        <StatusBadge status={peer.trustLevel} />
-                      ) : (
-                        <TrustLevelSelector
-                          serverId={peer.serverId}
-                          currentLevel={peer.trustLevel}
-                          onChange={changeTrustLevel}
-                        />
-                      )}
-                    </td>
-                    <td className="py-2">
-                      <div className="flex items-center gap-2">
-                        <div className="w-16 h-1.5 bg-void-bg-tertiary rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-green-500 rounded-full"
-                            style={{ width: `${(peer.healthScore || 0) * 100}%` }}
-                          />
-                        </div>
-                        <span className="text-xs text-void-fg-muted">
-                          {Math.round((peer.healthScore || 0) * 100)}%
-                        </span>
-                      </div>
-                    </td>
-                    <td className="py-2">
-                      <div className="flex gap-1 flex-wrap">
-                        {peer.capabilities?.slice(0, 3).map((cap) => (
+                    <tr key={peer.serverId} className="text-void-fg-primary">
+                      <td className="py-2 font-mono text-xs" title={peer.serverId}>
+                        {peer.customName || peer.serverId}
+                        {isOnlineNow && (
                           <span
-                            key={cap}
-                            className="px-1.5 py-0.5 text-xs bg-void-bg-tertiary rounded"
-                          >
-                            {cap}
+                            className="ml-1 inline-block w-2 h-2 bg-success rounded-full"
+                            title="Online now"
+                          />
+                        )}
+                      </td>
+                      <td className="py-2 text-xs truncate max-w-32">
+                        {isViaRelay ? (
+                          <span className="flex items-center gap-1">
+                            <Radio className="w-3 h-3 text-highlight" />
+                            <span className="text-highlight">via relay</span>
                           </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="py-2 text-xs text-void-fg-muted">
-                      {peer.lastSeen ? new Date(peer.lastSeen).toLocaleString() : 'Never'}
-                    </td>
-                    <td className="py-2">
-                      {peer.isProtected ? (
-                        <div className="flex items-center gap-1 text-void-fg-muted" title="Protected bootstrap peer">
-                          <ShieldCheck className="w-4 h-4 text-green-400" />
-                          <span className="text-xs">Protected</span>
+                        ) : (
+                          peer.endpoint
+                        )}
+                      </td>
+                      <td className="py-2">
+                        {peer.isProtected || peer.trustLevel === 'blocked' ? (
+                          <StatusBadge status={peer.trustLevel} />
+                        ) : (
+                          <TrustLevelSelector
+                            serverId={peer.serverId}
+                            currentLevel={peer.trustLevel}
+                            onChange={changeTrustLevel}
+                          />
+                        )}
+                      </td>
+                      <td className="py-2">
+                        <div className="flex items-center gap-2">
+                          <div className="w-16 h-1.5 bg-void-bg-tertiary rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-success rounded-full"
+                              style={{ width: `${(peer.healthScore || 0) * 100}%` }}
+                            />
+                          </div>
+                          <span className="text-xs text-void-fg-muted">
+                            {Math.round((peer.healthScore || 0) * 100)}%
+                          </span>
                         </div>
-                      ) : (
-                        <div className="flex items-center gap-1">
-                          {peer.trustLevel === 'blocked' ? (
-                            <button
-                              onClick={() => unblockPeer(peer.serverId)}
-                              className="p-1 hover:bg-void-bg-tertiary rounded text-green-400"
-                              title="Unblock peer"
+                      </td>
+                      <td className="py-2">
+                        <div className="flex gap-1 flex-wrap">
+                          {peer.capabilities?.slice(0, 3).map(cap => (
+                            <span
+                              key={cap}
+                              className="px-1.5 py-0.5 text-xs bg-void-bg-tertiary rounded"
                             >
-                              <Unlock className="w-4 h-4" />
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() => setConfirmAction({ type: 'block', peer })}
-                              className="flex items-center gap-1 px-2 py-1 hover:bg-void-bg-tertiary rounded text-yellow-400 text-xs"
-                              title="Block peer"
-                            >
-                              <ShieldOff className="w-4 h-4" />
-                              <span>Block</span>
-                            </button>
-                          )}
-                          <button
-                            onClick={() => setConfirmAction({ type: 'delete', peer })}
-                            className="p-1 hover:bg-void-bg-tertiary rounded text-red-400"
-                            title="Delete peer"
+                              {cap}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="py-2 text-xs text-void-fg-muted">
+                        {peer.lastSeen ? new Date(peer.lastSeen).toLocaleString() : 'Never'}
+                      </td>
+                      <td className="py-2">
+                        {peer.isProtected ? (
+                          <div
+                            className="flex items-center gap-1 text-void-fg-muted"
+                            title="Protected bootstrap peer"
                           >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
+                            <ShieldCheck className="w-4 h-4 text-success" />
+                            <span className="text-xs">Protected</span>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1">
+                            {peer.trustLevel === 'blocked' ? (
+                              <button
+                                onClick={() => unblockPeer(peer.serverId)}
+                                className="p-1 hover:bg-void-bg-tertiary rounded text-success"
+                                title="Unblock peer"
+                              >
+                                <Unlock className="w-4 h-4" />
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => setConfirmAction({ type: 'block', peer })}
+                                className="flex items-center gap-1 px-2 py-1 hover:bg-void-bg-tertiary rounded text-warning text-xs"
+                                title="Block peer"
+                              >
+                                <ShieldOff className="w-4 h-4" />
+                                <span>Block</span>
+                              </button>
+                            )}
+                            <button
+                              onClick={() => setConfirmAction({ type: 'delete', peer })}
+                              className="p-1 hover:bg-void-bg-tertiary rounded text-error"
+                              title="Delete peer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
                   );
                 })}
               </tbody>
@@ -937,16 +947,22 @@ const FederationPage = () => {
         >
           <div
             className="bg-void-bg-secondary border border-void-border rounded-lg p-6 max-w-md w-full"
-            onClick={(e) => e.stopPropagation()}
+            onClick={e => e.stopPropagation()}
           >
             <h3 className="text-lg font-medium text-void-fg-primary mb-2">
               {confirmAction.type === 'block' ? 'Block Peer' : 'Delete Peer'}
             </h3>
             <p className="text-void-fg-muted mb-4">
               {confirmAction.type === 'block' ? (
-                <>Are you sure you want to block <strong>{confirmAction.peer.serverId}</strong>? This will prevent communication with this peer.</>
+                <>
+                  Are you sure you want to block <strong>{confirmAction.peer.serverId}</strong>?
+                  This will prevent communication with this peer.
+                </>
               ) : (
-                <>Are you sure you want to delete <strong>{confirmAction.peer.serverId}</strong>? This will remove this peer from your federation network.</>
+                <>
+                  Are you sure you want to delete <strong>{confirmAction.peer.serverId}</strong>?
+                  This will remove this peer from your federation network.
+                </>
               )}
             </p>
             <div className="flex justify-end gap-2">
@@ -960,8 +976,8 @@ const FederationPage = () => {
                 onClick={confirmAction.type === 'block' ? confirmBlockPeer : confirmDeletePeer}
                 className={`px-4 py-2 text-sm text-white rounded-lg transition-colors flex items-center gap-2 ${
                   confirmAction.type === 'block'
-                    ? 'bg-yellow-600 hover:bg-yellow-700'
-                    : 'bg-red-600 hover:bg-red-700'
+                    ? 'bg-warning hover:bg-warning/85'
+                    : 'bg-error hover:bg-error/85'
                 }`}
               >
                 {confirmAction.type === 'block' ? (

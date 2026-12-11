@@ -82,7 +82,7 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
     return () => clearInterval(interval);
   }, [isPlaying]);
 
-  const toggleInstrumentMute = (instrumentType) => {
+  const toggleInstrumentMute = instrumentType => {
     setMutedInstruments(prev => {
       const newMuted = new Set(prev);
       const willMute = !newMuted.has(instrumentType);
@@ -96,17 +96,20 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
       // Send postMessage to iframe to mute/unmute
       const iframe = document.querySelector('.audio-preview-iframe');
       if (iframe && iframe.contentWindow) {
-        iframe.contentWindow.postMessage({
-          type: willMute ? 'mute-instrument' : 'unmute-instrument',
-          instrumentType: instrumentType
-        }, '*');
+        iframe.contentWindow.postMessage(
+          {
+            type: willMute ? 'mute-instrument' : 'unmute-instrument',
+            instrumentType: instrumentType,
+          },
+          '*'
+        );
       }
 
       return newMuted;
     });
   };
 
-  const toggleEffectMute = (effectType) => {
+  const toggleEffectMute = effectType => {
     setMutedEffects(prev => {
       const newMuted = new Set(prev);
       const willMute = !newMuted.has(effectType);
@@ -120,10 +123,13 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
       // Send postMessage to iframe to mute/unmute effect
       const iframe = document.querySelector('.audio-preview-iframe');
       if (iframe && iframe.contentWindow) {
-        iframe.contentWindow.postMessage({
-          type: willMute ? 'mute-effect' : 'unmute-effect',
-          effectType: effectType
-        }, '*');
+        iframe.contentWindow.postMessage(
+          {
+            type: willMute ? 'mute-effect' : 'unmute-effect',
+            effectType: effectType,
+          },
+          '*'
+        );
       }
 
       return newMuted;
@@ -142,7 +148,9 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <Music className="w-5 h-5 text-[var(--color-primary)]" />
-          <h4 className="text-sm font-bold text-[var(--color-primary)]">Audio Fingerprint & Timeline</h4>
+          <h4 className="text-sm font-bold text-[var(--color-primary)]">
+            Audio Fingerprint & Timeline
+          </h4>
         </div>
         <div className="text-xs text-[var(--color-text-tertiary)] italic">
           Click lanes to mute/unmute
@@ -157,15 +165,21 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
         </div>
         <div>
           <div className="text-[var(--color-text-tertiary)]">Instruments</div>
-          <div className="text-[var(--color-text-primary)] font-bold">{fingerprint.instrumentCount || fingerprint.synthTypes.length}</div>
+          <div className="text-[var(--color-text-primary)] font-bold">
+            {fingerprint.instrumentCount || fingerprint.synthTypes.length}
+          </div>
         </div>
         <div>
           <div className="text-[var(--color-text-tertiary)]">Effects</div>
-          <div className="text-[var(--color-text-primary)] font-bold">{fingerprint.effectChainDepth || fingerprint.effectTypes?.length || 0}</div>
+          <div className="text-[var(--color-text-primary)] font-bold">
+            {fingerprint.effectChainDepth || fingerprint.effectTypes?.length || 0}
+          </div>
         </div>
         <div>
           <div className="text-[var(--color-text-tertiary)]">Events</div>
-          <div className="text-[var(--color-text-primary)] font-bold">{fingerprint.scheduledEvents || 0}</div>
+          <div className="text-[var(--color-text-primary)] font-bold">
+            {fingerprint.scheduledEvents || 0}
+          </div>
         </div>
       </div>
 
@@ -181,7 +195,7 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
         {/* Playback progress bar */}
         <div className="relative h-2 bg-[var(--color-surface)] rounded mb-3">
           <div
-            className="absolute inset-y-0 left-0 bg-green-400 rounded transition-all"
+            className="absolute inset-y-0 left-0 bg-success rounded transition-all"
             style={{ width: `${(currentTime / duration) * 100}%` }}
           />
           {/* Time markers */}
@@ -189,7 +203,7 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
             <span>0:00</span>
             <span>{Math.floor(duration / 4)}s</span>
             <span>{Math.floor(duration / 2)}s</span>
-            <span>{Math.floor(duration * 3 / 4)}s</span>
+            <span>{Math.floor((duration * 3) / 4)}s</span>
             <span>{duration}s</span>
           </div>
         </div>
@@ -225,12 +239,23 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
               <button
                 key={idx}
                 onClick={() => toggleInstrumentMute(synth.type)}
-                className="relative w-full text-left p-2 rounded border transition-all hover:border-cyan-300 cursor-pointer"
+                className="relative w-full text-left p-2 rounded border transition-all hover:border-info cursor-pointer"
                 style={{
-                  borderColor: isMuted ? 'rgba(34, 211, 238, 0.2)' : (isLikelyActive ? 'rgba(34, 211, 238, 0.6)' : 'rgba(34, 211, 238, 0.3)'),
-                  backgroundColor: isMuted ? 'rgba(10, 10, 10, 0.5)' : (isLikelyActive ? 'rgba(34, 211, 238, 0.08)' : 'rgba(34, 211, 238, 0.02)'),
+                  borderColor: isMuted
+                    ? 'rgba(34, 211, 238, 0.2)'
+                    : isLikelyActive
+                      ? 'rgba(34, 211, 238, 0.6)'
+                      : 'rgba(34, 211, 238, 0.3)',
+                  backgroundColor: isMuted
+                    ? 'rgba(10, 10, 10, 0.5)'
+                    : isLikelyActive
+                      ? 'rgba(34, 211, 238, 0.08)'
+                      : 'rgba(34, 211, 238, 0.02)',
                   opacity: isMuted ? 0.5 : 1,
-                  boxShadow: isLikelyActive && !isMuted && isPlaying ? '0 0 8px rgba(34, 211, 238, 0.4)' : 'none'
+                  boxShadow:
+                    isLikelyActive && !isMuted && isPlaying
+                      ? '0 0 8px rgba(34, 211, 238, 0.4)'
+                      : 'none',
                 }}
                 title={isMuted ? `Click to unmute ${synth.type}` : `Click to mute ${synth.type}`}
               >
@@ -242,13 +267,16 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
                         className="w-2 h-2 rounded-full transition-all"
                         style={{
                           backgroundColor: isLikelyActive && !isMuted ? '#22d3ee' : '#374151',
-                          opacity: isLikelyActive && !isMuted ? (0.4 + volumeLevel * 0.6) : 0.3,
-                          boxShadow: isLikelyActive && !isMuted ? `0 0 6px rgba(34, 211, 238, ${volumeLevel})` : 'none'
+                          opacity: isLikelyActive && !isMuted ? 0.4 + volumeLevel * 0.6 : 0.3,
+                          boxShadow:
+                            isLikelyActive && !isMuted
+                              ? `0 0 6px rgba(34, 211, 238, ${volumeLevel})`
+                              : 'none',
                         }}
                       />
                     )}
                     <span
-                      className="text-sm text-cyan-400 font-mono font-bold"
+                      className="text-sm text-info font-mono font-bold"
                       style={{ textDecoration: isMuted ? 'line-through' : 'none' }}
                     >
                       {synth.type}
@@ -267,7 +295,7 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
                             style={{
                               backgroundColor: 'rgba(168, 85, 247, 0.2)',
                               color: '#a855f7',
-                              opacity: isMuted ? 0.5 : 1
+                              opacity: isMuted ? 0.5 : 1,
                             }}
                           >
                             {effect}
@@ -277,7 +305,7 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
                     )}
                   </div>
                   <span className="text-xs text-[var(--color-text-tertiary)]">
-                    {isMuted ? 'silent' : (isLikelyActive ? 'playing' : 'silent')}
+                    {isMuted ? 'silent' : isLikelyActive ? 'playing' : 'silent'}
                   </span>
                 </div>
               </button>
@@ -285,39 +313,46 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
           })}
 
           {/* Effect Lanes (if not already shown with instruments) */}
-          {fingerprint.effectTypes && fingerprint.effectTypes.filter(effect => {
-            // Only show effects that aren't already attached to specific instruments
-            const attachedEffects = Object.values(fingerprint.instrumentEffects || {}).flat();
-            return !attachedEffects.includes(effect.type);
-          }).map((effect, idx) => {
-            const isMuted = mutedEffects.has(effect.type);
+          {fingerprint.effectTypes &&
+            fingerprint.effectTypes
+              .filter(effect => {
+                // Only show effects that aren't already attached to specific instruments
+                const attachedEffects = Object.values(fingerprint.instrumentEffects || {}).flat();
+                return !attachedEffects.includes(effect.type);
+              })
+              .map((effect, idx) => {
+                const isMuted = mutedEffects.has(effect.type);
 
-            return (
-              <button
-                key={`effect-${idx}`}
-                onClick={() => toggleEffectMute(effect.type)}
-                className="relative w-full text-left p-2 rounded border transition-all hover:border-purple-300 cursor-pointer"
-                style={{
-                  borderColor: isMuted ? 'rgba(168, 85, 247, 0.2)' : 'rgba(168, 85, 247, 0.4)',
-                  backgroundColor: isMuted ? 'rgba(10, 10, 10, 0.5)' : 'rgba(168, 85, 247, 0.05)',
-                  opacity: isMuted ? 0.5 : 1
-                }}
-                title={isMuted ? `Click to unmute ${effect.type}` : `Click to mute ${effect.type}`}
-              >
-                <div className="flex items-center justify-between">
-                  <span
-                    className="text-sm text-purple-400 font-mono"
-                    style={{ textDecoration: isMuted ? 'line-through' : 'none' }}
+                return (
+                  <button
+                    key={`effect-${idx}`}
+                    onClick={() => toggleEffectMute(effect.type)}
+                    className="relative w-full text-left p-2 rounded border transition-all hover:border-highlight cursor-pointer"
+                    style={{
+                      borderColor: isMuted ? 'rgba(168, 85, 247, 0.2)' : 'rgba(168, 85, 247, 0.4)',
+                      backgroundColor: isMuted
+                        ? 'rgba(10, 10, 10, 0.5)'
+                        : 'rgba(168, 85, 247, 0.05)',
+                      opacity: isMuted ? 0.5 : 1,
+                    }}
+                    title={
+                      isMuted ? `Click to unmute ${effect.type}` : `Click to mute ${effect.type}`
+                    }
                   >
-                    {effect.type}
-                  </span>
-                  <span className="text-xs text-[var(--color-text-tertiary)]">
-                    {isMuted ? 'silent' : 'active'}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
+                    <div className="flex items-center justify-between">
+                      <span
+                        className="text-sm text-highlight font-mono"
+                        style={{ textDecoration: isMuted ? 'line-through' : 'none' }}
+                      >
+                        {effect.type}
+                      </span>
+                      <span className="text-xs text-[var(--color-text-tertiary)]">
+                        {isMuted ? 'silent' : 'active'}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
         </div>
       </div>
     </div>

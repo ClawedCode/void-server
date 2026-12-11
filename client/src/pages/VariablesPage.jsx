@@ -237,7 +237,11 @@ function VariablesPage() {
           Object.entries(groupedVariables).map(([category, vars]) => {
             const catInfo = getCategoryInfo(category);
             return (
-              <div key={category} data-testid={`category-${category}`} className="variable-category">
+              <div
+                key={category}
+                data-testid={`category-${category}`}
+                className="variable-category"
+              >
                 <h2 className="text-lg font-semibold text-text-primary mb-3 flex items-center gap-2">
                   {catInfo.label}
                   <span className="text-sm font-normal text-text-tertiary">({vars.length})</span>
@@ -271,7 +275,7 @@ function VariablesPage() {
                               {`{{${variable.id}}}`}
                             </span>
                             {variable.isCore && (
-                              <span className="text-xs px-2 py-1 rounded bg-amber-500/20 text-amber-500 flex items-center gap-1">
+                              <span className="text-xs px-2 py-1 rounded bg-warning/20 text-warning flex items-center gap-1">
                                 <Shield size={12} />
                                 Core
                               </span>
@@ -298,7 +302,7 @@ function VariablesPage() {
                                   e.stopPropagation();
                                   handleReset(variable.id);
                                 }}
-                                className="p-2 rounded hover:bg-amber-500/20 text-amber-500"
+                                className="p-2 rounded hover:bg-warning/20 text-warning"
                                 title="Reset to default"
                               >
                                 <RotateCcw size={16} />

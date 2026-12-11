@@ -13,10 +13,11 @@ function ToggleSwitch({ enabled, onChange, disabled = false, label }) {
           type="checkbox"
           className="sr-only peer"
           checked={enabled}
-          onChange={(e) => onChange(e.target.checked)}
+          onChange={e => onChange(e.target.checked)}
           disabled={disabled}
         />
-        <div className={`
+        <div
+          className={`
           w-11 h-6
           bg-gray-600
           peer-focus:outline-none
@@ -38,9 +39,10 @@ function ToggleSwitch({ enabled, onChange, disabled = false, label }) {
           after:h-5
           after:w-5
           after:transition-all
-          peer-checked:bg-green-500
+          peer-checked:bg-success
           ${disabled ? 'opacity-50 cursor-not-allowed' : ''}
-        `} />
+        `}
+        />
       </label>
     </div>
   );
