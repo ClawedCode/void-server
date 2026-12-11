@@ -89,6 +89,24 @@ test('checkPatternSafety rejects nested quantifiers and patterns that time out o
   }
 })
 
+const timeoutError = () => Object.assign(new Error('Script execution timed out'), { code: 'ERR_SCRIPT_EXECUTION_TIMEOUT' })
+
+test('checkPatternSafety retries a timed-out probe, so a busy machine does not reject a safe pattern', () => {
+  let calls = 0
+  const slowOnce = () => { calls++; if (calls === 1) throw timeoutError() }
+  assert.deepEqual(checkPatternSafety('[a-z]+@[a-z]+\\.com', 'i', { probe: slowOnce }), { ok: true })
+  assert.equal(calls, 2)
+})
+
+test('checkPatternSafety rejects a pattern whose every probe attempt times out', () => {
+  let calls = 0
+  const alwaysSlow = () => { calls++; throw timeoutError() }
+  const res = checkPatternSafety('^(a|a)+$', '', { probe: alwaysSlow })
+  assert.equal(res.ok, false)
+  assert.match(res.error, /too long/)
+  assert.equal(calls, 3)
+})
+
 // ---- persistence ----
 
 test('rules start empty; saveRules writes atomically to rules.json and reloads', async (t) => {

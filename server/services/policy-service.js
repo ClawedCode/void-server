@@ -34,6 +34,8 @@ const MAX_NAME = 80
 const MAX_EXCEPTIONS = 10
 const RULE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/
 const PROBE_TIMEOUT_MS = 100
+// A catastrophic pattern times out on every attempt; a safe one only when the machine is busy
+const PROBE_ATTEMPTS = 3
 const PROBE_LENGTH = 2500
 const DEFAULT_MAX_ATTEMPTS = 2
 const MAX_LOG_BYTES = 1024 * 1024
@@ -86,7 +88,19 @@ const probeRuns = (regex) => vm.runInNewContext('probes.forEach(p => re.test(p))
 const compile = (source, flags) => new RegExp(source, flags)
 
 /** { ok: true } or { ok: false, error } for a pattern source and its flags. */
-const checkPatternSafety = (source, flags = '') => {
+const probeFinishes = (regex, probe) => {
+  for (let attempt = 0; attempt < PROBE_ATTEMPTS; attempt++) {
+    try {
+      probe(regex)
+      return true
+    } catch (err) {
+      if (err.code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw err
+    }
+  }
+  return false
+}
+
+const checkPatternSafety = (source, flags = '', { probe = probeRuns } = {}) => {
   if (typeof source !== 'string' || !source) return { ok: false, error: 'pattern must be a non-empty string' }
   if (source.length > MAX_PATTERN) return { ok: false, error: `pattern must be at most ${MAX_PATTERN} characters` }
   let regex
@@ -97,10 +111,7 @@ const checkPatternSafety = (source, flags = '') => {
   }
   if (regex.test('')) return { ok: false, error: 'pattern matches empty text' }
   if (hasNestedQuantifier(source)) return { ok: false, error: 'a repeated group contains a repeating quantifier, which can backtrack catastrophically' }
-  try {
-    probeRuns(regex)
-  } catch (err) {
-    if (err.code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw err
+  if (!probeFinishes(regex, probe)) {
     return { ok: false, error: `pattern takes too long on repetitive text (over ${PROBE_TIMEOUT_MS} ms) and can backtrack catastrophically` }
   }
   return { ok: true }

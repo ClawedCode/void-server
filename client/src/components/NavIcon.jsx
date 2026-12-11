@@ -1,18 +1,20 @@
-import { createElement } from 'react';
+import { createElement, useEffect, useReducer } from 'react';
 import { Box } from 'lucide-react';
-import * as LucideIcons from 'lucide-react';
+import { getIcon, loadIcon } from '../lib/icons';
 
-// Convert kebab-case to PascalCase for lucide-react imports
-const kebabToPascal = str =>
-  str
-    .split('-')
-    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-    .join('');
-
-// Dynamic icon lookup from lucide-react
-const getIcon = iconName => (iconName && LucideIcons[kebabToPascal(iconName)]) || Box;
-
-// A nav or palette icon by lucide name in kebab-case (manifest and plugin `nav` icons); Box when unknown.
-const NavIcon = ({ name, ...props }) => createElement(getIcon(name), props);
+// A lucide icon by name in kebab-case (manifest and plugin `nav` icons, the icon picker); Box while
+// an icon outside the static set loads, and when lucide has no icon of that name.
+const NavIcon = ({ name, ...props }) => {
+  const [, loaded] = useReducer(count => count + 1, 0);
+  useEffect(() => {
+    if (getIcon(name)) return undefined;
+    let mounted = true;
+    loadIcon(name).then(() => mounted && loaded());
+    return () => {
+      mounted = false;
+    };
+  }, [name]);
+  return createElement(getIcon(name) || Box, props);
+};
 
 export default NavIcon;

@@ -1,10 +1,10 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { useLocation, useOutletContext, Routes, Route } from 'react-router-dom';
 import { Box, AlertTriangle, Terminal, Copy, Check } from 'lucide-react';
-import toast from 'react-hot-toast';
 import { pluginModules } from 'virtual:plugins';
 import { Spinner } from '../components/ui';
 import { apiJson } from '../utils/api.js';
+import { copyText } from '../utils/clipboard';
 
 const lazyApps = new Map();
 
@@ -72,9 +72,8 @@ const PluginViewer = ({ plugin: propPlugin }) => {
   const subPath = plugin ? location.pathname.slice(plugin.mountPath.length) || '' : '';
 
   const copyCommand = async () => {
-    await navigator.clipboard.writeText(hint.command);
+    if (!(await copyText(hint.command, { success: 'Command copied to clipboard' }))) return;
     setCopied(true);
-    toast.success('Command copied to clipboard');
     setTimeout(() => setCopied(false), 2000);
   };
 
