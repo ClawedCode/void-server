@@ -36,6 +36,7 @@ const { createPm2Routes } = require('./routes/pm2');
 const pm2Service = require('./services/pm2-service');
 const walkthroughRoutes = require('./routes/walkthroughs');
 const { setIO } = require('./utils/broadcast');
+const { createLogRelay } = require('./utils/log-relay');
 const { loadPlugins, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
 
 // The following services are skipped in bootstrap mode
@@ -139,28 +140,9 @@ if (!fs.existsSync(CONFIG_DIR)) {
   fs.mkdirSync(CONFIG_DIR, { recursive: true });
 }
 
-// Log buffer to send to new clients
-const logBuffer = [];
-const MAX_LOG_BUFFER = 100;
-
-// Helper to broadcast logs to WebSocket clients
-const broadcastLog = (type, message) => {
-  const logEntry = {
-    type,
-    level: type === 'error' ? 'error' : 'info',
-    message,
-    timestamp: new Date().toISOString()
-  };
-
-  // Add to buffer
-  logBuffer.push(logEntry);
-  if (logBuffer.length > MAX_LOG_BUFFER) {
-    logBuffer.shift();
-  }
-
-  // Broadcast to connected clients
-  io.emit('server-log', logEntry);
-};
+// Server log lines go to owner sockets only (buffered for owners who connect later)
+const logRelay = createLogRelay();
+const broadcastLog = (type, message) => logRelay.push(type, message);
 
 // Send buffered logs and app info to new clients
 io.on('connection', (socket) => {
@@ -172,10 +154,8 @@ io.on('connection', (socket) => {
     name: packageJson.name
   });
 
-  // Send existing logs to the new client
-  logBuffer.forEach(log => {
-    socket.emit('server-log', log);
-  });
+  // Send buffered logs if this socket authenticated as the owner
+  logRelay.replay(socket);
 });
 
 // Capture console logs and broadcast (for non-PM2 mode)

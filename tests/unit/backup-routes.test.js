@@ -1,0 +1,65 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const express = require('express')
+const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-service')
+const backupRoutes = require('../../server/routes/backup')
+
+loadOrCreateKey(fs.mkdtempSync(path.join(os.tmpdir(), 'backup-routes-')))
+
+const startApp = async (t) => {
+  const app = express()
+  app.use(express.json())
+  app.use('/api/backup', backupRoutes)
+  const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const { port } = server.address()
+  return async (route, body, { owner = true } = {}) => {
+    const res = await fetch(`http://127.0.0.1:${port}/api/backup${route}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(owner ? { authorization: `Bearer ${getKey()}` } : {})
+      },
+      body: JSON.stringify(body)
+    })
+    return { status: res.status, body: await res.json() }
+  }
+}
+
+test('backup write routes without the owner key -> 401', async (t) => {
+  const post = await startApp(t)
+  const payloads = {
+    '/toggle': { enabled: true },
+    '/config': { backupPath: '/tmp/x"; touch /tmp/pwn; "' },
+    '/run': {},
+    '/restore': { fileName: 'backup_x.json' },
+    '/restore/upload': { metadata: {} }
+  }
+  for (const [route, body] of Object.entries(payloads)) {
+    const res = await post(route, body, { owner: false })
+    assert.equal(res.status, 401, route)
+    assert.equal(res.body.success, false, route)
+  }
+})
+
+test('owner requests reach the route handlers', async (t) => {
+  const post = await startApp(t)
+  const missing = await post('/restore', {})
+  assert.equal(missing.status, 400)
+  assert.equal(missing.body.error, 'fileName is required')
+  const upload = await post('/restore/upload', {})
+  assert.equal(upload.status, 400)
+})
+
+test('POST /config with an invalid backup path -> 400', async (t) => {
+  const post = await startApp(t)
+  for (const backupPath of ['relative/dir', 'x"; touch pwned; "']) {
+    const res = await post('/config', { backupPath })
+    assert.equal(res.status, 400, backupPath)
+    assert.equal(res.body.success, false)
+    assert.match(res.body.error, /backupPath/)
+  }
+})

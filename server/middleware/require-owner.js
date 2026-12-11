@@ -8,6 +8,9 @@ const { OWNER_ROOM } = require('../utils/broadcast')
 const LOOPBACK = /^(127(\.\d{1,3}){3}|::1|::ffff:127(\.\d{1,3}){3})$/
 const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i
 
+// Bare address in 127.0.0.0/8, ::1 or IPv4-mapped 127.0.0.0/8.
+const isLoopbackAddress = (ip) => typeof ip === 'string' && LOOPBACK.test(ip)
+
 // TRUST_PROXY -> Express 'trust proxy' setting, or false when proxies are not trusted.
 // Safe values: an address list such as "loopback" (trusts only a proxy on this machine).
 // A hop count ("1") is only safe when the port is reachable solely through that proxy.
@@ -42,9 +45,9 @@ const forwardedAddresses = (headers = {}) => {
 // must be loopback and any proxy-reported client must be loopback too: a same-host proxy
 // (Vite dev server, nginx) otherwise makes every LAN client look local.
 const isLoopback = (req) => {
-  if (parseTrustProxy(process.env.TRUST_PROXY) !== false) return LOOPBACK.test(req.ip || '')
-  if (!LOOPBACK.test(req.socket?.remoteAddress || '')) return false
-  return forwardedAddresses(req.headers).every(addr => LOOPBACK.test(addr))
+  if (parseTrustProxy(process.env.TRUST_PROXY) !== false) return isLoopbackAddress(req.ip)
+  if (!isLoopbackAddress(req.socket?.remoteAddress)) return false
+  return forwardedAddresses(req.headers).every(isLoopbackAddress)
 }
 
 // Host must name this machine; blocks DNS-rebinding pages that reach 127.0.0.1 same-origin.
@@ -92,6 +95,7 @@ module.exports = {
   isKeyHolder,
   ownerSession,
   isLoopback,
+  isLoopbackAddress,
   isLoopbackHost,
   extractToken,
   parseTrustProxy,

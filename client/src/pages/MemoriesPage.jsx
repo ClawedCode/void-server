@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ToggleSwitch from '../components/ui/ToggleSwitch';
-import { apiFetch } from '../utils/api';
+import { apiFetch, apiJson } from '../utils/api';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Text } from '@react-three/drei';
 import * as THREE from 'three';
@@ -188,9 +188,9 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
       toast.success('Memory deleted');
     } else {
       // Restore on failure
-      setMemories(prev => [...prev, memoryToDelete].sort((a, b) =>
-        new Date(b.timestamp) - new Date(a.timestamp)
-      ));
+      setMemories(prev =>
+        [...prev, memoryToDelete].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
+      );
       toast.error(data.error || 'Failed to delete memory');
     }
   };
@@ -825,12 +825,10 @@ function MaintenanceTab() {
     setRestoring(true);
     toast.loading('Restoring backup...', { id: 'restore-progress' });
 
-    const res = await fetch('/api/backup/restore', {
+    const data = await apiJson('/api/backup/restore', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fileName: selectedBackup }),
-    });
-    const data = await res.json();
+      body: { fileName: selectedBackup },
+    }).catch(err => ({ success: false, error: err.message }));
 
     toast.dismiss('restore-progress');
     setRestoring(false);
@@ -844,12 +842,14 @@ function MaintenanceTab() {
   };
 
   const toggleBackups = async () => {
-    const res = await fetch('/api/backup/toggle', {
+    const data = await apiJson('/api/backup/toggle', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: !status?.enabled }),
+      body: { enabled: !status?.enabled },
+    }).catch(err => {
+      toast.error(`Toggle failed: ${err.message}`);
+      return null;
     });
-    const data = await res.json();
+    if (!data) return;
     toast.success(data.message);
     loadStatus();
   };
@@ -858,8 +858,10 @@ function MaintenanceTab() {
     setRunning(true);
     toast.loading('Backup started...', { id: 'backup-progress' });
 
-    const res = await fetch('/api/backup/run', { method: 'POST' });
-    const data = await res.json();
+    const data = await apiJson('/api/backup/run', { method: 'POST' }).catch(err => ({
+      success: false,
+      error: err.message,
+    }));
 
     toast.dismiss('backup-progress');
     setRunning(false);
@@ -874,12 +876,13 @@ function MaintenanceTab() {
   };
 
   const updateConfig = async () => {
-    const res = await fetch('/api/backup/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(config),
-    });
-    await res.json();
+    const data = await apiJson('/api/backup/config', { method: 'POST', body: config }).catch(
+      err => {
+        toast.error(`Configuration not saved: ${err.message}`);
+        return null;
+      }
+    );
+    if (!data) return;
     toast.success('Configuration updated');
     loadStatus();
   };
@@ -2130,7 +2133,7 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
     setLoading(false);
   };
 
-  const handleToggleMemory = async (newState) => {
+  const handleToggleMemory = async newState => {
     setTogglingMemory(true);
     const response = await fetch('/api/memories/toggle', {
       method: 'POST',
@@ -2542,7 +2545,10 @@ function MemoriesPage() {
                   disabled={neo4jAction !== null}
                   className="btn btn-secondary flex items-center gap-2 text-sm"
                 >
-                  <RefreshCw size={14} className={neo4jAction === 'retrying' ? 'animate-spin' : ''} />
+                  <RefreshCw
+                    size={14}
+                    className={neo4jAction === 'retrying' ? 'animate-spin' : ''}
+                  />
                   Retry Connection
                 </button>
               </div>
