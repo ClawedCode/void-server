@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { broadcast } = require('../utils/broadcast');
+const { coreNotice } = require('./core-notices');
 
 // Lazy load peer-service to avoid circular dependencies
 let peerServiceInstance = null;
@@ -600,6 +601,7 @@ class FederationService {
     this.peers.set(manifest.serverId, peer);
     this.savePeers();
     console.log(`🌐 Added/updated peer: ${peer.serverId}${peer.isProtected ? ' (protected)' : ''}`);
+    if (isNew && !peer.isProtected && ['unknown', 'seen'].includes(peer.trustLevel)) coreNotice('peer-trust', peer);
 
     // Save to Neo4j for persistent storage
     const peerService = getPeerServiceLazy();

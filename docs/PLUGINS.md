@@ -196,6 +196,7 @@ Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyn
 | `ctx.services.schedule` | `{ register, unregister, list, get, runNow }` for recurring jobs, only with the `schedule` capability |
 | `ctx.services.tools` | `{ register({ name, description, inputSchema, handler, write }) }`, only with the `tools` capability |
 | `ctx.services.memory` | `{ search(query, { limit, scopes }), recall(context, { limit, scopes }) }`, read-only, only with the `memory` capability |
+| `ctx.services.notify` | `notify({ title, body, priority, dedupKey, link })` posts to the owner's notification center, only with the `notify` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
 | `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `updateJson` |
 | `ctx.log` | `info`, `warn`, `error` loggers prefixed with the plugin's short name |
@@ -213,7 +214,7 @@ Ids that arrive in a request must pass `ctx.lib.assertSafeId` (`^[A-Za-z0-9_-]{1
 Plugins declare what they need in `manifest.json`; unknown names are ignored with a warning.
 
 ```json
-{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory"] }
+{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify"] }
 ```
 
 | Capability | Effect |
@@ -226,6 +227,8 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 | `schedule` | `ctx.services.schedule` registers recurring jobs with the core scheduler; see [Scheduled jobs](#scheduled-jobs-schedule-capability) below. |
 | `tools` | `ctx.services.tools.register({ name, description, inputSchema, handler, write })` adds a tool to the MCP server (see [MCP.md](MCP.md)), named `<plugin-short-name>_<name>` (for example `weather_forecast`; the full name must fit in 64 characters) and returns that full name. `name` is 1-64 letters, digits, `_` or `-`; `description` is required (at most 1000 characters); `inputSchema` is a JSON schema with `type: "object"` (at most 8 KiB, default: no properties); `handler(args)` may be async and returns a string or a JSON value, sent to the client as text and cut at 32 KiB. A thrown `HttpError` or `Error` becomes a tool error whose message is scrubbed of secrets. Set `write: true` for tools that change anything: they are hidden and refused unless the owner has allowed MCP writes. Calls are audited (`mcp.tool.call`, tool name and outcome, never arguments). Tools are offered over HTTP only (the stdio entry does not load plugins) and are removed when the plugin is disabled, uninstalled or fails to initialize. A plugin whose short name is `memory` cannot register tools. Validate `args` yourself: they come from an AI agent. |
 | `memory` | Read-only recall from the memory graph. `ctx.services.memory.search(query, { limit, scopes })` runs the hybrid search and `recall(context, { limit, scopes })` the retrieval chat uses; both resolve to `{ count, truncated, memories }` shaped like the MCP memory tools (id, trimmed text, category, importance, tags, provenance; never embeddings). Results are `shared` memories plus the scopes you name, for example `{ scopes: ['person:' + userId] }` for memories about someone your plugin identifies (see [MEMORIES.md](MEMORIES.md#scopes)). Bad arguments or scopes throw. `limit` is 1-25 (default 10). |
+
+| `notify` | `ctx.services.notify({ title, body, priority, dedupKey, link })` adds an item to the notification center under the header bell; see [Notifications](#notifications-notify-capability) below. |
 
 ### Images in plugin AI
 
@@ -283,6 +286,46 @@ A plugin can only reach jobs in its own namespace. Its jobs are removed when its
 | Manual | `'manual'` | only through Run now |
 
 Pass a trigger string, or `{ trigger, days, quietHours }`: `days` is a list of weekdays (`0` = Sunday) the job may run on, and a run that falls inside `quietHours: { start: 'HH:MM', end: 'HH:MM' }` waits until they end. A run missed while the server was down happens once, shortly after the next boot (runs are staggered). Each run holds a lock file in `data/scheduler/locks/`, so a restart mid-run never starts a second copy; a lock whose process is gone, or that is older than `maxRuntimeMs`, is taken over, and the next boot records the interrupted run. A failing run records its error and keeps its schedule.
+
+### Notifications (`notify` capability)
+
+Tell the owner about something that needs their attention later (a finished digest, a failed sync, an expiring token) without them watching your page. Items show under the bell in the header; new `high` and `critical` ones also raise a toast.
+
+```javascript
+module.exports = (app, ctx) => {
+  const { notify } = ctx.services;
+
+  ctx.services.schedule.register({            // needs the "schedule" capability too
+    id: 'sync',
+    schedule: 'every 1h',
+    run: async () => {
+      const ok = await syncWithRemote();
+      if (ok) return;
+      await notify({
+        title: 'Sync failed',                 // required, one line, at most 200 characters
+        body: 'The remote answered 503.',      // optional plain text, at most 2000 characters
+        priority: 'high',                      // low | normal (default) | high
+        dedupKey: 'sync-failed',               // optional: repeats fold into one item while it is unread
+        link: `${ctx.mountPath}/settings`      // optional in-app path; opened from the item
+      });
+    }
+  });
+};
+```
+
+| Field | Rules |
+|-------|-------|
+| `title` | Required non-empty string. Newlines collapse to spaces; longer titles are cut. |
+| `body` | Optional plain string (never rendered as HTML); control characters are removed. |
+| `priority` | `low`, `normal` or `high` (`critical` is kept for the core and is stored as `high`); anything else is a 400. |
+| `dedupKey` | Optional string of 1-100 characters, stored as `<plugin-name>:<key>`, so it only ever folds your own notifications. While an item with the key is unread, a repeat raises its count (shown as ×N), moves it to the top and takes the newer text instead of adding another. Once read, the next one starts a new item. |
+| `link` | Optional in-app path starting with `/` (not `//`, no backslashes, whitespace or control characters). External URLs are refused with a 400. |
+
+- The source is always `plugin:<plugin-name>`; a `source` you pass is ignored.
+- Every text field is run through the secret scrubber before it is stored, but don't put secrets in notifications anyway.
+- `notify()` resolves to the stored item. Invalid input rejects with `HttpError(400)`, so await it (or attach `.catch`) to avoid an unhandled rejection.
+- **Rate limit:** 30 notifications a minute per plugin (a sliding window that survives a plugin reload). Calls past the limit resolve to `null` and are dropped; the server logs one warning per minute. Use `dedupKey` for anything that can repeat.
+- The store keeps the newest 500 items (see [DATA.md](DATA.md#notifications)).
 
 ## Navigation
 

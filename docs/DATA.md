@@ -31,6 +31,7 @@ data/
 ├── mcp/                # MCP server: config.json ({ enabled, allowWrite }, both off by default) and .key (HTTP bearer key, 0600); see MCP.md
 ├── logs/               # client-errors.jsonl (+ client-errors.1.jsonl): browser error reports (0700 / 0600)
 ├── incidents/          # incidents.json: recurring failures grouped by fingerprint (0600)
+├── notifications/      # notifications.json: the notification center behind the header bell (0600)
 ├── video-downloads/    # Video download plugin data
 ├── ai/                 # usage.jsonl: append-only AI usage ledger, one line per call (no prompt or reply text)
 ├── ai-providers.json   # AI provider configuration
@@ -48,7 +49,38 @@ data/
 
 `incidents/incidents.json` is `{ "version": 1, "incidents": [...] }`, written atomically. Each incident has `id`, `source` (a scheduler job id, `plugin:<name>` or `client:<page pattern>`), `fingerprint`, `errorClass`, `message`, `stack` (a scrubbed sample), `status` (`open`, `dismissed` or `resolved`), `count`, `firstSeen`, `lastSeen`, `dismissedAt` and `resolvedAt`. Resolved and dismissed incidents are pruned 7 days after they close and the file keeps at most 200 incidents (closed ones go first). An unreadable file is logged and replaced on the next write; it holds nothing that is not derived from failures, so deleting it is safe.
 
+`notifications/notifications.json` is `{ "version": 1, "items": [...] }`, written atomically (0600) with every change serialised through one lock. See [Notifications](#notifications) below.
+
 `scheduler/state.json` keeps entries for jobs that are not registered right now (a disabled plugin, say), so their history and the owner's settings come back with them. A lock file left behind by a process that died mid-run is reported as an interrupted run at the next boot and removed.
+
+## Notifications
+
+The bell in the header lists short messages for the owner. The core adds them for a failed Neo4j backup or snapshot (`high`), a newly discovered federation peer that is not yet trusted (`normal`, folded into one item), a plugin update (`low`, once per version per server run), a finished (`low`) or failed (`high`) client rebuild, and each newly opened incident (`high`). Plugins with the `notify` capability add their own ([PLUGINS.md](PLUGINS.md#notifications-notify-capability)).
+
+```json
+{
+  "id": "ntf_0123456789ab",
+  "createdAt": "2026-12-10T09:00:00.000Z",
+  "updatedAt": "2026-12-10T09:05:00.000Z",
+  "priority": "high",
+  "title": "Scheduled backup failed",
+  "body": "No space left on device",
+  "source": "core:backup",
+  "dedupKey": "snapshot-failed",
+  "link": "/settings/jobs",
+  "read": false,
+  "dismissed": false,
+  "count": 2
+}
+```
+
+- `priority` is `low`, `normal`, `high` or `critical`. `source` is `core:<area>` or `plugin:<plugin-name>`. `link` is an in-app path or `null`.
+- `title` (one line, 200 characters), `body` (plain text, 2000 characters), `dedupKey` and `link` are scrubbed of secrets before they are written.
+- **Dedupe:** a new notification whose `dedupKey` matches an unread, undismissed item raises that item's `count`, sets `updatedAt` and takes the newer title, body and link (its priority never goes down). Once the item is read or dismissed, the next one starts a new item.
+- **Cap:** at most 500 items. Read items (dismissed ones count as read) are dropped first, oldest activity first; only then the oldest unread items.
+- **Dismiss** hides an item and marks it read; **Clear read** (`DELETE /api/notifications`) removes every read item, dismissed ones included.
+- API (owner only): `GET /api/notifications` (`unread=true|false`, `priority`, `limit` 1-200, default 50, `offset`; answers `items`, `total` and unread `counts` by priority), `POST /api/notifications/:id/read`, `POST /api/notifications/read-all`, `POST /api/notifications/:id/dismiss`, `DELETE /api/notifications`. Every change emits `notifications:changed` with the unread counts to the owner's sockets.
+- An unreadable file is logged and replaced on the next write. Deleting the file only empties the bell.
 
 ## Prompt history and shipped defaults
 

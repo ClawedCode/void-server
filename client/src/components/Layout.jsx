@@ -5,6 +5,7 @@ import Navigation from './Navigation';
 import MobileHeader from './MobileHeader';
 import ServerLogsViewer from './ServerLogsViewer';
 import OwnerGate from './OwnerGate';
+import NotificationBell from './notifications/NotificationBell';
 import { WebSocketProvider } from '../contexts/WebSocketContext';
 import { ErrorBoundary, Spinner } from './ui';
 
@@ -56,6 +57,7 @@ const Layout = () => {
       <div className="flex h-screen overflow-hidden text-[var(--color-text-primary)]">
         <Toaster
           position="top-right"
+          containerStyle={{ top: 60 }} // below the header bell and the mobile header
           toastOptions={{
             style: {
               background: 'var(--color-surface-solid)',
@@ -91,6 +93,12 @@ const Layout = () => {
             paddingBottom: '48px', // Space for ServerLogsViewer footer
           }}
         >
+          <header
+            className="flex items-center justify-end px-2 pt-1 md:px-6 md:pt-2"
+            data-testid="layout-header"
+          >
+            <NotificationBell />
+          </header>
           <main className="flex-1 overflow-y-auto p-2 md:p-6">
             {/* A page that fails to render or download shows a fallback here; the sidebar keeps
                 working and navigating to another path clears the error. */}

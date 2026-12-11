@@ -17,6 +17,7 @@ const { HttpError } = require('../lib/http-error')
 const { scrub } = require('../lib/scrub')
 const { fingerprintError, describeError, stripLocations } = require('../lib/incidents')
 const { broadcastToOwner } = require('../utils/broadcast')
+const { coreNotice } = require('./core-notices')
 
 const STORE_VERSION = 1
 const DAY = 24 * 60 * 60 * 1000
@@ -141,6 +142,7 @@ function createIncidentStore (options = {}) {
       const { incident } = outcome
       log(`🚨 Incident opened [${source}] ${incident.errorClass}: ${incident.message} (${fingerprint})`)
       notify('incident:opened', incident)
+      coreNotice('incident-opened', incident)
     }
     return outcome
   }
