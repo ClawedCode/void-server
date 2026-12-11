@@ -119,3 +119,104 @@ test('Gemini failure carries status and details', async () => {
   assert.equal(r.errorType, 'RESOURCE_EXHAUSTED');
   assert.match(r.errorDetail, /34s/);
 });
+
+// --- Images (already normalized by the call chain: { mimeType, base64, data, bytes }) ----------------------------
+const IMG = [
+  { mimeType: 'image/png', base64: 'iVBORw0KGgo=', bytes: 8 },
+  { mimeType: 'image/jpeg', base64: '/9j/4A==', bytes: 4 },
+];
+const okOpenAI = () => fakeHttp(reply(200, { choices: [{ message: { content: 'seen' }, finish_reason: 'stop' }] }));
+
+test('OpenAI-compatible: images become image_url parts with data URLs on the user message', async () => {
+  const http = okOpenAI();
+  const r = await new OpenAIProvider({ endpoint: 'http://o/v1', models: { medium: 'm' }, http })
+    .generate('What is this?', { images: IMG, systemPrompt: 'Be brief' });
+  assert.equal(r.success, true);
+  assert.deepEqual(http.calls[0].body.messages, [
+    { role: 'system', content: 'Be brief' },
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'What is this?' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+        { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,/9j/4A==' } },
+      ],
+    },
+  ]);
+  assert.equal('images' in http.calls[0].body, false);
+});
+
+test('OpenAI-compatible: with a message history, images attach to the last user message only', async () => {
+  const http = okOpenAI();
+  const messages = [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }, { role: 'user', content: 'c' }];
+  await new OpenAIProvider({ endpoint: 'http://o/v1', models: { medium: 'm' }, http }).generate('ignored', { messages, images: [IMG[0]] });
+  const sent = http.calls[0].body.messages;
+  assert.equal(sent[0].content, 'a');
+  assert.deepEqual(sent[2].content, [{ type: 'text', text: 'c' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } }]);
+  assert.equal(messages[2].content, 'c'); // the caller's array is not mutated
+});
+
+test('OpenAI-compatible: text-only bodies are exactly as before', async () => {
+  const http = okOpenAI();
+  await new OpenAIProvider({ endpoint: 'http://o/v1', models: { medium: 'm' }, http }).generate('hi', { images: [] });
+  assert.deepEqual(http.calls[0].body.messages, [{ role: 'user', content: 'hi' }]);
+});
+
+test('NVIDIA NIM goes through the OpenAI provider: bearer key, /chat/completions, same image parts', async () => {
+  const http = okOpenAI();
+  await new OpenAIProvider({ endpoint: 'https://integrate.api.nvidia.com/v1', apiKey: 'nvapi-k', models: { medium: 'vlm' }, http })
+    .generate('see', { images: [IMG[1]] });
+  assert.equal(http.calls[0].url, 'https://integrate.api.nvidia.com/v1/chat/completions');
+  assert.equal(http.calls[0].headers.Authorization, 'Bearer nvapi-k');
+  assert.deepEqual(http.calls[0].body.messages[0].content[1], { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,/9j/4A==' } });
+});
+
+test('Anthropic: images become base64 image source blocks before the text', async () => {
+  const http = fakeHttp(reply(200, { content: [{ type: 'text', text: 'seen' }], stop_reason: 'end_turn' }));
+  const r = await new AnthropicProvider({ models: { medium: 'c' }, apiKey: 'k', http }).generate('What is this?', { images: IMG });
+  assert.equal(r.success, true);
+  assert.deepEqual(http.calls[0].body.messages, [{
+    role: 'user',
+    content: [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } },
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: '/9j/4A==' } },
+      { type: 'text', text: 'What is this?' },
+    ],
+  }]);
+});
+
+test('Anthropic: text-only body unchanged', async () => {
+  const http = fakeHttp(reply(200, { content: [{ type: 'text', text: 'x' }] }));
+  await new AnthropicProvider({ models: { medium: 'c' }, apiKey: 'k', http }).generate('hi');
+  assert.deepEqual(http.calls[0].body.messages, [{ role: 'user', content: 'hi' }]);
+});
+
+test('Gemini: images become inline_data parts after the text', async () => {
+  const http = fakeHttp(reply(200, { candidates: [{ content: { parts: [{ text: 'seen' }] }, finishReason: 'STOP' }] }));
+  const r = await new GeminiProvider({ models: { medium: 'g' }, apiKey: 'k', http }).generate('What is this?', { images: IMG });
+  assert.equal(r.success, true);
+  assert.deepEqual(http.calls[0].body.contents, [{
+    role: 'user',
+    parts: [
+      { text: 'What is this?' },
+      { inline_data: { mime_type: 'image/png', data: 'iVBORw0KGgo=' } },
+      { inline_data: { mime_type: 'image/jpeg', data: '/9j/4A==' } },
+    ],
+  }]);
+});
+
+test('Gemini: text-only contents unchanged', async () => {
+  const http = fakeHttp(reply(200, { candidates: [{ content: { parts: [{ text: 'x' }] } }] }));
+  await new GeminiProvider({ models: { medium: 'g' }, apiKey: 'k', http }).generate('hi');
+  assert.deepEqual(http.calls[0].body.contents, [{ role: 'user', parts: [{ text: 'hi' }] }]);
+});
+
+test('Ollama native /api/chat: images go in the user message images field as bare base64', async () => {
+  const http = fakeHttp(reply(200, { message: { content: 'seen' }, done_reason: 'stop' }));
+  const r = await ollama(http).generate('What is this?', { images: IMG, systemPrompt: 'Be brief' });
+  assert.equal(r.success, true);
+  assert.deepEqual(http.calls[0].body.messages, [
+    { role: 'system', content: 'Be brief' },
+    { role: 'user', content: 'What is this?', images: ['iVBORw0KGgo=', '/9j/4A=='] },
+  ]);
+});

@@ -10,7 +10,7 @@ const { registerSecret } = require('../../lib/scrub');
 const TEMPLATE_FILE = path.resolve(__dirname, '../../../data_template/ai-providers.json');
 const MASK = '••••••••';
 // The only fields a user owns on a preset; everything else (extraArgs, resolved, ...) is dropped.
-const USER_FIELDS = ['name', 'harness', 'backend', 'enabled', 'models', 'settings', 'timeout', 'endpoint', 'apiKey', 'fallbacks'];
+const USER_FIELDS = ['name', 'harness', 'backend', 'enabled', 'models', 'settings', 'timeout', 'endpoint', 'apiKey', 'fallbacks', 'vision'];
 
 const dirOf = (opts) => opts?.dataDir || DEFAULT_DATA_DIR;
 const configPath = (opts) => path.join(dirOf(opts), 'ai-providers.json');

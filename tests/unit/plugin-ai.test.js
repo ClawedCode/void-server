@@ -81,3 +81,31 @@ test('the error handler includes an error kind when one is set', () => {
   assert.equal(res.code, 503)
   assert.deepEqual(sent, { success: false, error: 'AI provider unavailable: slow down', kind: 'rate-limit' })
 })
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])
+
+test('plugin-ai passes validated images to the provider', async () => {
+  const provider = fakeProvider({ success: true, content: 'a cat' })
+  const ai = createPluginAi(provider, 'void-plugin-demo')
+  assert.equal(await ai.generate('what is this?', { images: [{ data: PNG.toString('base64'), mimeType: 'image/gif' }] }), 'a cat')
+  const { images, ...rest } = provider.calls[0].options
+  assert.deepEqual(rest, { modelType: 'medium', systemPrompt: undefined, feature: 'plugin', plugin: 'void-plugin-demo' })
+  assert.equal(images.length, 1)
+  assert.equal(images[0].mimeType, 'image/png')
+  assert.equal(images[0].base64, PNG.toString('base64'))
+})
+
+test('plugin-ai rejects bad images with a 400 before calling the provider', async () => {
+  const provider = fakeProvider({ success: true, content: 'x' })
+  const ai = createPluginAi(provider, 'void-plugin-demo')
+  await assert.rejects(ai.generate('x', { images: [{ data: Buffer.from('<svg/>') }] }), e => e.status === 400 && /png, jpeg, webp or gif/.test(e.message))
+  await assert.rejects(ai.generate('x', { images: Array.from({ length: 9 }, () => ({ data: PNG })) }), e => e.status === 400 && /At most 8/.test(e.message))
+  await assert.rejects(ai.generate('x', { images: [{ path: '/etc/hosts' }] }), e => e.status === 400 && /outside/.test(e.message))
+  await assert.rejects(ai.generate('x', { images: 'cat.png' }), e => e.status === 400)
+  assert.equal(provider.calls.length, 0)
+})
+
+test('plugin-ai: a model that cannot see is a 503 carrying unsupported-input', async () => {
+  const ai = createPluginAi(fakeProvider({ success: false, error: 'Preset "x" can\'t take images', kind: 'unsupported-input' }), 'void-plugin-demo')
+  await assert.rejects(ai.generate('x', { images: [{ data: PNG }] }), e => e.status === 503 && e.kind === 'unsupported-input')
+})

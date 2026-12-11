@@ -40,6 +40,18 @@ class BaseProvider {
   }
 
   /**
+   * Returns messages with the last user message rebuilt by attach(message, images); the input array and its
+   * messages are left untouched. Without images the same array comes back, so text-only requests are unchanged.
+   * images are the call chain's normalized images ({ mimeType, base64, ... }, see ai/images.js).
+   */
+  withImages(messages, images, attach) {
+    if (!Array.isArray(images) || images.length === 0) return messages;
+    const at = messages.findLastIndex((m) => m?.role === 'user');
+    if (at < 0) return messages;
+    return messages.map((m, i) => (i === at ? attach(m, images) : m));
+  }
+
+  /**
    * Generate content from a prompt
    * @param {string} prompt - The prompt to send
    * @param {Object} options - Generation options

@@ -191,3 +191,12 @@ test('fallbacks are stored on a preset; deleting a preset removes it from every 
   assert.equal(store.deletePreset('a', o).ok, true);
   assert.deepEqual(store.loadAiConfig(o).presets.c.fallbacks, ['b']);
 });
+
+test('a preset can say its model sees images (vision is a user field)', () => {
+  const o = setup();
+  store.loadAiConfig(o);
+  store.upsertPreset('eyes', { harness: 'direct', backend: 'ollama', models: { medium: 'llava' }, vision: true }, o);
+  assert.equal(store.loadAiConfig(o).presets.eyes.vision, true);
+  store.upsertPreset('eyes', { vision: false }, o);
+  assert.equal(store.loadAiConfig(o).presets.eyes.vision, false);
+});

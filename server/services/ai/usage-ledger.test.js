@@ -116,3 +116,12 @@ test('parseRange: defaults, date-only bounds and validation', () => {
   assert.match(parseRange({ from: '2026-12-09', to: '2026-12-01' }, now).error, /before/);
   assert.match(parseRange({ to: ['a', 'b'] }, now).error, /to/);
 });
+
+test('buildUsageLine records an image count, never image data', () => {
+  const line = buildUsageLine({ preset: 'a', ok: true, images: 3 });
+  assert.equal(line.images, 3);
+  assert.equal(JSON.stringify(buildUsageLine({ preset: 'a', ok: true, images: [{ data: 'iVBORw0K' }] })).includes('iVBOR'), false);
+  for (const none of [0, undefined, -1, 'x', [{ data: 'x' }]]) {
+    assert.equal('images' in buildUsageLine({ preset: 'a', ok: true, images: none }), false, String(none));
+  }
+});

@@ -1,6 +1,10 @@
 // Spawns a harness CLI headless as a pure text generator. Argv is built only from the
-// catalog + preset-resolved args + model/effort flags + prompt delivery, then re-checked.
+// catalog + preset-resolved args + model/effort flags + image input + prompt delivery, then re-checked.
+// Images reach a CLI the way its catalog row says (harnesses.js `imageInput`): inline on stdin as stream-json, or as
+// files staged in a fresh per-call directory (0700, files 0600) that is removed when the run ends, whatever the outcome.
 const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const childProcess = require('child_process');
 const { harnessById } = require('./harnesses');
 const { materialize, resolveSecrets } = require('./materialize');
@@ -30,12 +34,56 @@ const buildEnv = (preset, resolved, model) => {
   return { ...inherited, ...resolveSecrets(resolved, preset), ...modelEnv };
 };
 
+const EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+
+// Sets `flag value` in argv, replacing an existing value.
+const setFlag = (args, flag, value) => {
+  const at = args.indexOf(flag);
+  if (at >= 0) args[at + 1] = value;
+  else args.push(flag, value);
+};
+
+// One stream-json user message: base64 image blocks, then the prompt.
+const streamJsonMessage = (prompt, images) => `${JSON.stringify({
+  type: 'user',
+  message: {
+    role: 'user',
+    content: [
+      ...images.map((img) => ({ type: 'image', source: { type: 'base64', media_type: img.mimeType, data: img.base64 } })),
+      { type: 'text', text: prompt },
+    ],
+  },
+})}\n`;
+
+// stream-json output -> { ok, text } from its final `result` line, or null when there is none. Other lines
+// (progress events, plain-text notices) are ignored.
+const parseStreamJsonResult = (stdout) => {
+  const lines = String(stdout).split('\n').map((l) => l.trim()).filter((l) => l.startsWith('{'));
+  for (const line of lines.reverse()) {
+    let event = null;
+    try { event = JSON.parse(line); } catch { continue; } // not every line is an event
+    if (event?.type === 'result') return { ok: event.is_error !== true, text: String(event.result ?? '') };
+  }
+  return null;
+};
+
 // Pure. Throws on forbidden argv (checked on the FINAL argv).
-const buildInvocation = (preset, resolved, prompt, tier = 'medium', { harnessLookup = harnessById } = {}) => {
+// images: normalized images (ai/images.js); imagePaths: their staged files, for a 'file-flag' harness.
+const buildInvocation = (preset, resolved, prompt, tier = 'medium', { harnessLookup = harnessById, images = [], imagePaths = [] } = {}) => {
   const harness = harnessLookup(resolved.harness);
   const model = tierModel(preset, tier);
   const args = [...resolved.args];
   if (model && !MODEL_ID.test(model)) throw new Error('Invalid model id');
+  const imageInput = images.length ? harness.imageInput : null;
+  if (images.length && !imageInput) throw new Error(`${harness.label} can't take images`);
+
+  if (imageInput?.kind === 'stream-json') {
+    for (const [flag, value] of Object.entries(imageInput.setFlags)) setFlag(args, flag, value);
+    args.push(...imageInput.addArgs);
+  } else if (imageInput?.kind === 'file-flag') {
+    const fileArgs = imagePaths.flatMap((f) => (imageInput.joined ? [`${imageInput.flag}=${f}`] : [imageInput.flag, f]));
+    args.splice(imageInput.insertAt ?? args.length, 0, ...fileArgs);
+  }
 
   if (model && harness.modelFlag) {
     if (harness.effortFlag) {
@@ -51,7 +99,7 @@ const buildInvocation = (preset, resolved, prompt, tier = 'medium', { harnessLoo
   if (harness.promptDelivery === 'argValue') {
     args.push(`${harness.printFlag}=${prompt}`);
   } else {
-    stdin = prompt;
+    stdin = imageInput?.kind === 'stream-json' ? streamJsonMessage(prompt, images) : prompt;
     if (harness.stdinMarker) args.push(harness.stdinMarker);
   }
 
@@ -67,7 +115,28 @@ const buildInvocation = (preset, resolved, prompt, tier = 'medium', { harnessLoo
     throw new Error('Refused to run: argument contains a NUL byte');
   }
 
-  return { command: resolved.command, args, env, stdin, cwd: resolved.cwd };
+  const outputFormat = imageInput?.kind === 'stream-json' ? 'stream-json' : 'text';
+  return { command: resolved.command, args, env, stdin, cwd: resolved.cwd, outputFormat };
+};
+
+// Writes the images into a fresh 0700 directory under root as image-<n>.<ext> (0600).
+// -> { dir, paths, remove() } | { error }. A partial staging is removed before returning the error.
+const stageImages = (images, root) => {
+  let dir = null;
+  const remove = () => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); };
+  try {
+    dir = fs.mkdtempSync(path.join(root, 'void-ai-images-'));
+    fs.chmodSync(dir, 0o700);
+    const paths = images.map((img, i) => {
+      const file = path.join(dir, `image-${i + 1}.${EXTENSIONS[img.mimeType] || 'img'}`);
+      fs.writeFileSync(file, img.data, { mode: 0o600, flag: 'wx' });
+      return file;
+    });
+    return { dir, paths, remove };
+  } catch (e) {
+    remove();
+    return { error: `Cannot stage images: ${e.message}` };
+  }
 };
 
 const killTree = (child, killGroup) => {
@@ -85,17 +154,39 @@ const runHarness = (preset, prompt, opts = {}) => {
     killGroup = process.kill.bind(process),
     runtimes = {},
     maxOutputBytes = OUTPUT_LIMIT_BYTES,
+    images = [],
+    stageRoot = os.tmpdir(),
   } = opts;
   const model = tierModel(preset, tier);
   const start = Date.now();
-  const done = (r) => ({ model, duration: Date.now() - start, ...r });
+  let staged = null;
+  // Every result passes through here, so staged images never outlive the run.
+  const done = (r) => {
+    staged?.remove();
+    staged = null;
+    return { model, duration: Date.now() - start, ...r };
+  };
 
   const m = materialize(preset, { runtimes });
   if (!m.ok) return Promise.resolve(done({ success: false, error: m.error }));
 
+  const harness = harnessById(m.resolved.harness);
+  if (images.length && !harness.imageInput) {
+    return Promise.resolve(done({
+      success: false,
+      errorCode: 'unsupported-input',
+      error: `${harness.label} can't take images; use a preset with vision`,
+    }));
+  }
+  if (images.length && harness.imageInput.kind === 'file-flag') {
+    const result = stageImages(images, stageRoot);
+    if (result.error) return Promise.resolve(done({ success: false, error: result.error }));
+    staged = result;
+  }
+
   let inv;
   try {
-    inv = buildInvocation(preset, m.resolved, prompt, tier);
+    inv = buildInvocation(preset, m.resolved, prompt, tier, { images, imagePaths: staged?.paths });
   } catch (e) {
     return Promise.resolve(done({ success: false, error: e.message }));
   }
@@ -164,7 +255,13 @@ const runHarness = (preset, prompt, opts = {}) => {
     child.on('error', (e) => finish({ success: false, error: `Failed to start ${inv.command}: ${e.message}` }));
     child.on('close', (code) => {
       if (timedOut) return;
+      const streamed = inv.outputFormat === 'stream-json' ? parseStreamJsonResult(text(out)) : null;
+      if (streamed) {
+        if (!streamed.ok) return finish({ success: false, error: (streamed.text.trim() || `Exited with code ${code}`).slice(0, 2000) });
+        return finish({ success: true, content: streamed.text.trim() });
+      }
       if (code !== 0) return finish({ success: false, error: (text(err).trim() || `Exited with code ${code}`).slice(0, 2000) });
+      if (inv.outputFormat === 'stream-json') return finish({ success: false, error: 'The CLI returned no result' });
       finish({ success: true, content: text(out).trim() });
     });
 
@@ -173,4 +270,4 @@ const runHarness = (preset, prompt, opts = {}) => {
   });
 };
 
-module.exports = { buildInvocation, runHarness, tierModel, baseEnv, OUTPUT_LIMIT_BYTES };
+module.exports = { buildInvocation, runHarness, parseStreamJsonResult, tierModel, baseEnv, OUTPUT_LIMIT_BYTES };

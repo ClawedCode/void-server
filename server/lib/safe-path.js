@@ -9,13 +9,20 @@ const assertSafeId = (id, label = 'id') => {
   return id
 }
 
+// True when target (resolved) is baseDir itself or lies below it. Never throws.
+const isInside = (baseDir, target) => {
+  const base = path.resolve(baseDir)
+  const resolved = path.resolve(base, target)
+  return resolved === base || resolved.startsWith(base + path.sep)
+}
+
 const resolveInside = (baseDir, ...segments) => {
   const base = path.resolve(baseDir)
   const target = path.resolve(base, ...segments)
-  if (target !== base && !target.startsWith(base + path.sep)) {
+  if (!isInside(base, target)) {
     throw new HttpError(400, 'Path escapes data directory')
   }
   return target
 }
 
-module.exports = { isSafeId, assertSafeId, resolveInside }
+module.exports = { isSafeId, assertSafeId, resolveInside, isInside }
