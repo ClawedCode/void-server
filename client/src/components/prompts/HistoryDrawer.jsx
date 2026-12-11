@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { History, X, RotateCcw, Loader2 } from 'lucide-react';
+import { History, X, RotateCcw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../../utils/api';
+import { confirm, DiffViewer, EmptyState, Spinner } from '../ui';
 
 const REASONS = {
   create: 'Created',
@@ -12,23 +13,15 @@ const REASONS = {
   'default-upgrade': 'Default updated',
 };
 
-const LINE_STYLES = {
-  add: 'bg-success/10 text-success',
-  del: 'bg-error/10 text-error',
-  same: 'text-text-secondary',
-};
-const LINE_MARKS = { add: '+', del: '-', same: ' ' };
-
 const formatDate = iso => new Date(iso).toLocaleString();
 
 // Side drawer listing the saved versions of a template or variable. Selecting a version shows its
-// diff against the current item; restoring it (after an in-page confirmation) saves a new version.
+// diff against the current item; restoring it (after a confirmation dialog) saves a new version.
 const HistoryDrawer = ({ kind, id, name, onClose, onReverted }) => {
   const base = `/api/prompts/${kind}/${encodeURIComponent(id)}/history`;
   const [versions, setVersions] = useState(null);
   const [selected, setSelected] = useState(null);
   const [diff, setDiff] = useState(null);
-  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const loadVersions = useCallback(
@@ -48,7 +41,6 @@ const HistoryDrawer = ({ kind, id, name, onClose, onReverted }) => {
 
   useEffect(() => {
     setDiff(null);
-    setConfirming(false);
     if (!selected) return;
     apiJson(`${base}/diff?from=${encodeURIComponent(selected.version)}&to=current`)
       .then(data => setDiff(data.diff))
@@ -56,6 +48,12 @@ const HistoryDrawer = ({ kind, id, name, onClose, onReverted }) => {
   }, [base, selected]);
 
   const revert = async () => {
+    const ok = await confirm({
+      title: 'Restore this version?',
+      body: `The version from ${formatDate(selected.savedAt)} becomes current. The current version stays in the history.`,
+      confirmLabel: 'Restore',
+    });
+    if (!ok) return;
     setBusy(true);
     const data = await apiJson(`${base}/${encodeURIComponent(selected.version)}/revert`, {
       method: 'POST',
@@ -64,7 +62,6 @@ const HistoryDrawer = ({ kind, id, name, onClose, onReverted }) => {
       return null;
     });
     setBusy(false);
-    setConfirming(false);
     if (!data) return;
     toast.success(`Restored the version from ${formatDate(selected.savedAt)}`);
     setSelected(null);
@@ -99,14 +96,18 @@ const HistoryDrawer = ({ kind, id, name, onClose, onReverted }) => {
             data-testid="prompt-history-list"
           >
             {versions === null && (
-              <div className="p-4 text-text-tertiary flex items-center gap-2">
-                <Loader2 size={14} className="animate-spin" /> Loading...
+              <div className="p-4">
+                <Spinner size="sm" showLabel label="Loading..." />
               </div>
             )}
             {versions?.length === 0 && (
-              <p className="p-4 text-sm text-text-tertiary">
-                No saved versions yet. Each save from now on is kept here.
-              </p>
+              <EmptyState
+                compact
+                icon={History}
+                title="No saved versions yet"
+                hint="Each save from now on is kept here."
+                testId="prompt-history-empty"
+              />
             )}
             {versions?.map((v, index) => (
               <button
@@ -140,60 +141,23 @@ const HistoryDrawer = ({ kind, id, name, onClose, onReverted }) => {
                   <span className="text-sm text-text-secondary flex-1">
                     {formatDate(selected.savedAt)} compared with current
                   </span>
-                  {!confirming ? (
-                    <button
-                      className="btn btn-secondary text-sm flex items-center gap-2"
-                      disabled={!changed || busy}
-                      onClick={() => setConfirming(true)}
-                      data-testid="prompt-history-revert-button"
-                    >
-                      <RotateCcw size={14} />
-                      Restore this version
-                    </button>
-                  ) : (
-                    <div
-                      className="flex flex-wrap items-center gap-2 p-2 rounded border border-warning/50 bg-warning/10"
-                      data-testid="prompt-history-confirm"
-                    >
-                      <span className="text-sm text-text-primary">
-                        Restore it? The current version stays in the history.
-                      </span>
-                      <button
-                        className="btn btn-secondary text-sm"
-                        disabled={busy}
-                        onClick={() => setConfirming(false)}
-                        data-testid="prompt-history-cancel-revert"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        className="btn btn-warning text-sm"
-                        disabled={busy}
-                        onClick={revert}
-                        data-testid="prompt-history-confirm-revert"
-                      >
-                        {busy ? 'Restoring...' : 'Restore'}
-                      </button>
-                    </div>
-                  )}
+                  <button
+                    className="btn btn-secondary text-sm flex items-center gap-2"
+                    disabled={!changed || busy}
+                    onClick={revert}
+                    data-testid="prompt-history-revert-button"
+                  >
+                    <RotateCcw size={14} />
+                    {busy ? 'Restoring...' : 'Restore this version'}
+                  </button>
                 </div>
                 <div className="flex-1 overflow-auto p-3" data-testid="prompt-history-diff">
-                  {!diff && (
-                    <div className="text-text-tertiary flex items-center gap-2 text-sm">
-                      <Loader2 size={14} className="animate-spin" /> Loading diff...
-                    </div>
-                  )}
+                  {!diff && <Spinner size="sm" showLabel label="Loading diff..." />}
                   {diff && !changed && (
                     <p className="text-sm text-text-tertiary">Same as the current version.</p>
                   )}
                   {diff && changed && (
-                    <pre className="text-xs font-mono whitespace-pre-wrap break-words">
-                      {diff.lines.map((line, i) => (
-                        <div key={i} className={`px-2 ${LINE_STYLES[line.type]}`}>
-                          {LINE_MARKS[line.type]} {line.text}
-                        </div>
-                      ))}
-                    </pre>
+                    <DiffViewer lines={diff.lines} label="Selected version compared with current" />
                   )}
                 </div>
               </>

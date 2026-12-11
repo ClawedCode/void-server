@@ -8,6 +8,13 @@ import OwnerAccessCard from '../components/OwnerAccessCard';
 import SecretsCard from '../components/SecretsCard';
 import JobsSettings from '../components/JobsSettings';
 import McpCard from '../components/McpCard';
+import { PageHeader, Tabs } from '../components/ui';
+
+const TABS = [
+  { id: 'general', label: 'General', icon: Settings },
+  { id: 'ai', label: 'AI', icon: Cpu },
+  { id: 'jobs', label: 'Jobs', icon: Clock },
+];
 
 const SettingsPage = () => {
   const { tab } = useParams();
@@ -28,54 +35,13 @@ const SettingsPage = () => {
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex items-center gap-3 mb-6">
-        <Settings className="w-8 h-8 text-[var(--color-primary)]" />
-        <div>
-          <h1 className="text-2xl font-bold text-[var(--color-text-primary)]">Settings</h1>
-          <p className="text-sm text-[var(--color-text-secondary)]">
-            Configure system preferences, AI and scheduled jobs
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        icon={Settings}
+        title="Settings"
+        description="Configure system preferences, AI and scheduled jobs"
+      />
 
-      {/* Tab Navigation */}
-      <div className="flex border-b border-[var(--color-border)] mb-4">
-        <button
-          onClick={() => handleTabChange('general')}
-          className={`px-4 py-2 font-medium transition-colors flex items-center gap-2 ${
-            activeTab === 'general'
-              ? 'text-[var(--color-primary)] border-b-2 border-[var(--color-primary)]'
-              : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
-          }`}
-        >
-          <Settings className="w-4 h-4" />
-          General
-        </button>
-        <button
-          onClick={() => handleTabChange('ai')}
-          className={`px-4 py-2 font-medium transition-colors flex items-center gap-2 ${
-            activeTab === 'ai'
-              ? 'text-[var(--color-primary)] border-b-2 border-[var(--color-primary)]'
-              : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
-          }`}
-        >
-          <Cpu className="w-4 h-4" />
-          AI
-        </button>
-        <button
-          data-testid="tab-jobs"
-          onClick={() => handleTabChange('jobs')}
-          className={`px-4 py-2 font-medium transition-colors flex items-center gap-2 ${
-            activeTab === 'jobs'
-              ? 'text-[var(--color-primary)] border-b-2 border-[var(--color-primary)]'
-              : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
-          }`}
-        >
-          <Clock className="w-4 h-4" />
-          Jobs
-        </button>
-      </div>
+      <Tabs tabs={TABS} value={activeTab} onChange={handleTabChange} label="Settings sections" />
 
       {/* General Settings Tab */}
       {activeTab === 'general' && (

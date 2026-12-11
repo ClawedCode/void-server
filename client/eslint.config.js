@@ -19,10 +19,13 @@ const houseRules = {
   'no-restricted-globals': [
     'error',
     { name: 'setInterval', message: 'Use startInterval from src/utils/interval.js (pauses while the tab is hidden, returns a stop function for effect cleanup).' },
+    { name: 'confirm', message: "Use confirm() from src/components/ui (a promise-returning dialog), not the browser's blocking confirm." },
   ],
   'no-restricted-properties': [
     'error',
     { object: 'window', property: 'setInterval', message: 'Use startInterval from src/utils/interval.js.' },
+    { object: 'window', property: 'confirm', message: 'Use confirm() from src/components/ui.' },
+    { object: 'globalThis', property: 'confirm', message: 'Use confirm() from src/components/ui.' },
   ],
 };
 
