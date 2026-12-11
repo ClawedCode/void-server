@@ -1,14 +1,9 @@
 // PM2 process list and log streaming (Logs page). Owner-only.
-// pm2 runs as `node <pm2 bin> ...args` with an argument array: no shell, so request values
-// cannot inject commands, and it works the same on Windows (where npx needs a shell).
+// All pm2 calls go through pm2-service (argument arrays, no shell).
 const express = require('express')
-const childProcess = require('child_process')
 const { requireOwner } = require('../middleware/require-owner')
+const { createPm2Service, isValidAppName } = require('../services/pm2-service')
 
-const PM2_BIN = require.resolve('pm2/bin/pm2')
-
-// A process name, id or 'all'. Must not start with '-' so it cannot be read as a pm2 option.
-const PROCESS_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const MAX_LINES = 1000
 
 const clampLines = (value) => {
@@ -19,15 +14,10 @@ const clampLines = (value) => {
 const logEvent = (message, stream) =>
   `data: ${JSON.stringify({ type: 'log', message, stream, timestamp: new Date().toISOString() })}\n\n`
 
-const createPm2Routes = ({ execFile = childProcess.execFile, spawn = childProcess.spawn } = {}) => {
+// deps: { execFile, spawn, pm2Bin } for tests, or a ready pm2 service as { pm2 }.
+const createPm2Routes = (deps = {}) => {
   const router = express.Router()
-  const pm2Args = (args) => [PM2_BIN, ...args]
-  const runPm2 = (args) => new Promise((resolve, reject) => {
-    execFile(process.execPath, pm2Args(args), { windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
-      if (error) reject(error)
-      else resolve(stdout)
-    })
-  })
+  const { runPm2, spawnPm2 } = deps.pm2 || createPm2Service(deps)
 
   router.use(requireOwner)
 
@@ -56,7 +46,7 @@ const createPm2Routes = ({ execFile = childProcess.execFile, spawn = childProces
   // Server-sent events: recent lines first, then live lines until the client disconnects.
   router.get('/logs', (req, res) => {
     const processName = req.query.process ?? 'all'
-    if (typeof processName !== 'string' || !PROCESS_NAME.test(processName)) {
+    if (!isValidAppName(processName)) {
       return res.status(400).json({ success: false, error: 'Invalid process name' })
     }
     const target = processName === 'all' ? [] : [processName]
@@ -87,7 +77,7 @@ const createPm2Routes = ({ execFile = childProcess.execFile, spawn = childProces
       .then(writeLines('out'), () => {})
       .then(() => {
         if (closed || res.writableEnded) return
-        tail = spawn(process.execPath, pm2Args(['logs', ...target, '--lines', '0', '--raw']), { windowsHide: true })
+        tail = spawnPm2(['logs', ...target, '--lines', '0', '--raw'])
         tail.stdout.on('data', writeLines('out'))
         tail.stderr.on('data', writeLines('err'))
         tail.on('error', (error) => {

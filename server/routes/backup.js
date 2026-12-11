@@ -93,3 +93,5 @@ router.post('/restore/upload', async (req, res) => {
 });
 
 module.exports = router;
+// Shutdown hook: clears the backup schedule interval.
+module.exports.stop = () => backupService.stopSchedule();

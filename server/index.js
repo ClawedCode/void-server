@@ -33,6 +33,7 @@ const ownerPasswordService = require('./services/owner-password-service');
 const { requireOwner, authenticateOwnerSocket, parseTrustProxy } = require('./middleware/require-owner');
 const ownerRoutes = require('./routes/owner');
 const { createPm2Routes } = require('./routes/pm2');
+const pm2Service = require('./services/pm2-service');
 const walkthroughRoutes = require('./routes/walkthroughs');
 const { setIO } = require('./utils/broadcast');
 const { loadPlugins, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
@@ -600,24 +601,16 @@ app.post('/api/server/restart', requireOwner, (req, res) => {
   console.log('🔄 Server restart requested via API');
   res.json({ success: true, message: 'Server restarting...' });
 
-  // Delay restart slightly to allow response to be sent
-  setTimeout(() => {
-    // Use PM2 to restart both server and client externally
-    const { spawn } = require('child_process');
-    spawn('npx', ['pm2', 'restart', 'void-server', 'void-client'], {
-      stdio: 'ignore',
-      detached: true,
-      windowsHide: true,
-      shell: true
-    }).unref();
-  }, 500);
+  // Delay restart slightly to allow response to be sent. Detached pm2 CLI (no shell) restarts
+  // both apps on the same daemon that manages this process.
+  setTimeout(() => pm2Service.restartApps(['void-server', 'void-client']), 500);
 });
 
 // ============================================================================
 // PM2 Logs API (owner-only)
 // ============================================================================
 
-app.use('/api/pm2', createPm2Routes());
+app.use('/api/pm2', createPm2Routes({ pm2: pm2Service }));
 
 // ============================================================================
 // Static Files / Dev Proxy
@@ -730,9 +723,20 @@ pluginsLoaded
 const gracefulShutdown = () => {
   console.log('🛑 Received shutdown signal, closing gracefully...');
 
-  // Close shared html-to-png renderer (only if it was ever loaded)
-  const renderModule = require.cache[require.resolve('./services/render-service')];
-  if (renderModule) renderModule.exports.close().catch(() => {});
+  // Only touch services that were actually loaded; requiring one here would start it.
+  const loadedModule = (name) => require.cache[require.resolve(name)]?.exports;
+
+  // Close shared html-to-png renderer
+  loadedModule('./services/render-service')?.close().catch(() => {});
+
+  // Stop background timers: backup schedule, federation bootstrap/relay, peer health checks, DHT refresh
+  backupRoutes?.stop();
+  ['./services/federation-service', './services/peer-service', './services/dht-service']
+    .forEach(name => loadedModule(name)?.stop());
+
+  // Close the Neo4j driver; exit waits for it (bounded by the forced-shutdown timer below)
+  const neo4jClosed = (loadedModule('./services/neo4j-service')?.closeNeo4j() ?? Promise.resolve())
+    .catch(error => console.log(`⚠️ Neo4j driver close failed: ${error.message}`));
 
   // Close log streamer
   if (logStreamer) {
@@ -746,11 +750,11 @@ const gracefulShutdown = () => {
     // Close WebSocket connections
     io.close(() => {
       console.log('✅ WebSocket server closed');
-      process.exit(0);
+      neo4jClosed.then(() => process.exit(0));
     });
   });
 
-  // Force close after 10 seconds
+  // Force close after 10 seconds (ecosystem.config.js kill_timeout must stay above this)
   setTimeout(() => {
     console.error('❌ Forced shutdown after 10 seconds');
     process.exit(1);

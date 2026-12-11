@@ -214,7 +214,7 @@ class FederationService {
     // Initialize based on federation mode
     const federationMode = process.env.FEDERATION_MODE || 'relay';
 
-    setTimeout(() => {
+    this._initTimer = setTimeout(() => {
       if (federationMode === 'dht') {
         // Legacy DHT mode
         this.initializeDHT();
@@ -259,6 +259,17 @@ class FederationService {
         console.error(`🌐 Periodic bootstrap discovery failed: ${err.message}`);
       });
     }, 5 * 60 * 1000);
+  }
+
+  /**
+   * Stop background work: pending init, periodic bootstrap and the relay connection.
+   */
+  stop() {
+    clearTimeout(this._initTimer);
+    clearInterval(this._bootstrapInterval);
+    this._initTimer = null;
+    this._bootstrapInterval = null;
+    this.relayClient?.disconnect();
   }
 
   /**
@@ -850,9 +861,13 @@ function getFederationService() {
   return instance;
 }
 
+// Shutdown hook: stops the shared service without creating it.
+const stop = () => instance?.stop();
+
 module.exports = {
   FederationService,
   getFederationService,
+  stop,
   signMessage,
   verifySignature,
   generateChallenge,
