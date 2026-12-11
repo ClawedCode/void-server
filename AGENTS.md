@@ -38,7 +38,7 @@ docker compose down               # Stop infrastructure
 void-server/
 ├── client/           # React frontend (Vite + Tailwind)
 ├── server/           # Express backend
-├── plugins/          # Core plugins (git submodules)
+├── plugins/          # Core plugins (tracked directories)
 ├── data/             # User data directory (v0.8.0+)
 │   └── plugins/      # User-installed plugins
 └── docs/             # Documentation
@@ -56,7 +56,7 @@ void-server/
 - [docs/AI-PROVIDERS.md](docs/AI-PROVIDERS.md) - AI harnesses, backends, presets, Splash/Ollama setup, access control
 - [docs/AI-SAFETY.md](docs/AI-SAFETY.md) - Untrusted-input sanitizer, output policy (Settings › Policy) and agent-safety helpers
 - [docs/PROMPTS.md](docs/PROMPTS.md) - Prompt template syntax, lint, and staged prompts
-- [docs/PLUGINS.md](docs/PLUGINS.md) - Plugin development guide
+- [docs/PLUGINS.md](docs/PLUGINS.md) - Plugin development guide (`plugins/README.md` is the index)
 - [docs/MCP.md](docs/MCP.md) - MCP server exposing the memory graph to coding agents (stdio and HTTP)
 - [docs/IMAGEGEN.md](docs/IMAGEGEN.md) - Image generation: backends (SD WebUI API, ComfyUI, OpenAI Images), parameters, jobs, gallery
 - [docs/MEDIA.md](docs/MEDIA.md) - Media quality gates (flash safety, frame checks, quality score, contact sheets, GLSL checks) and the code-to-video renderer
