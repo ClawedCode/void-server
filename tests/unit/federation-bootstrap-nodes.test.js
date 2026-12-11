@@ -1,0 +1,165 @@
+// Bootstrap node list (built-in node in code, only custom nodes on disk) and the DHT routes, which
+// leave the DHT service untouched unless FEDERATION_MODE is dht. The federation service is a stub,
+// so no relay, DHT bootstrap node or Neo4j is contacted.
+process.env.NEO4J_URI = 'bolt://127.0.0.1:9'
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+
+process.env.VOID_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'void-bootstrap-nodes-'))
+
+const express = require('express')
+const bootstrap = require('../../server/services/federation/bootstrap-nodes')
+const federation = require('../../server/services/federation-service')
+const dht = require('../../server/services/dht-service')
+const { getScheduler } = require('../../server/services/scheduler')
+
+let mode = 'relay'
+federation.getFederationService = () => ({
+  getFederationMode: () => mode,
+  identity: { publicKey: 'unit-test-public-key', serverId: 'void-unittest' }
+})
+const routes = require('../../server/routes/federation')
+
+const DEFAULT = bootstrap.DEFAULT_BOOTSTRAP_NODES[0].endpoint
+const readFile = () => JSON.parse(fs.readFileSync(bootstrap.BOOTSTRAP_PATH, 'utf8'))
+const reset = (nodes) => {
+  fs.mkdirSync(path.dirname(bootstrap.BOOTSTRAP_PATH), { recursive: true })
+  fs.writeFileSync(bootstrap.BOOTSTRAP_PATH, JSON.stringify(nodes))
+}
+
+let call = null
+let server = null
+test.before(async () => {
+  const app = express()
+  app.use(express.json())
+  app.use('/api/federation', routes)
+  server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
+  const { port } = server.address()
+  call = async (method, route, body) => {
+    const res = await fetch(`http://127.0.0.1:${port}/api/federation${route}`, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    })
+    return { status: res.status, body: await res.json() }
+  }
+})
+test.after(() => {
+  dht.stop()
+  fs.rmSync(process.env.VOID_DATA_DIR, { recursive: true, force: true })
+  return new Promise(resolve => server.close(resolve))
+})
+test.beforeEach((t) => {
+  t.mock.method(console, 'log', () => {})
+  mode = 'relay'
+})
+
+test('loading drops persisted copies of the built-in node and repeats, and rewrites the file once', () => {
+  reset([
+    { endpoint: DEFAULT, name: 'ClawedCode Primary', trusted: true, protected: true },
+    { endpoint: 'https://peer.example', name: 'a' },
+    { endpoint: `${DEFAULT}/`, name: 'ClawedCode Primary' },
+    { endpoint: 'https://peer.example/', name: 'a again' },
+    { name: 'no endpoint' }
+  ])
+  assert.deepEqual(bootstrap.loadCustomBootstrapNodes(), [{ endpoint: 'https://peer.example', name: 'a' }])
+  assert.deepEqual(readFile(), [{ endpoint: 'https://peer.example', name: 'a' }])
+  assert.deepEqual(bootstrap.getBootstrapNodes().map(n => n.endpoint), [DEFAULT, 'https://peer.example'])
+})
+
+test('adding persists only custom nodes, each endpoint once', () => {
+  reset([])
+  assert.equal(bootstrap.addBootstrapNode(DEFAULT, 'dup of built-in'), false)
+  assert.equal(bootstrap.addBootstrapNode('https://one.example', 'one'), true)
+  assert.equal(bootstrap.addBootstrapNode('https://one.example/', 'one again'), false)
+  assert.equal(bootstrap.addBootstrapNode('https://two.example', 'two'), true)
+  assert.deepEqual(readFile(), [
+    { endpoint: 'https://one.example', name: 'one' },
+    { endpoint: 'https://two.example', name: 'two' }
+  ])
+  assert.equal(bootstrap.getBootstrapNodes().filter(n => n.endpoint === DEFAULT).length, 1)
+})
+
+test('a missing or unreadable file means no custom nodes', (t) => {
+  fs.rmSync(bootstrap.BOOTSTRAP_PATH, { force: true })
+  assert.deepEqual(bootstrap.loadCustomBootstrapNodes(), [])
+  t.mock.method(console, 'error', () => {})
+  fs.writeFileSync(bootstrap.BOOTSTRAP_PATH, '{not json')
+  assert.deepEqual(bootstrap.loadCustomBootstrapNodes(), [])
+})
+
+test('the relay URL defaults to the built-in node and follows RELAY_URL', (t) => {
+  const saved = process.env.RELAY_URL
+  t.after(() => { if (saved === undefined) delete process.env.RELAY_URL; else process.env.RELAY_URL = saved })
+  delete process.env.RELAY_URL
+  assert.equal(bootstrap.getRelayUrl(), bootstrap.DEFAULT_RELAY_URL)
+  process.env.RELAY_URL = 'https://relay.example'
+  assert.equal(bootstrap.getRelayUrl(), 'https://relay.example')
+})
+
+test('in relay mode the DHT routes report it disabled and never start the DHT', async () => {
+  reset([{ endpoint: 'https://peer.example', name: 'a' }])
+
+  const status = await call('GET', '/dht/status')
+  assert.equal(status.status, 200)
+  assert.equal(status.body.success, true)
+  assert.equal(status.body.enabled, false)
+  assert.equal(status.body.mode, 'relay')
+  assert.equal(status.body.nodeId, null)
+  assert.equal(status.body.bootstrapNodes, 2)
+
+  const nodes = await call('GET', '/dht/nodes')
+  assert.deepEqual(nodes.body, { success: true, enabled: false, count: 0, nodes: [] })
+
+  const list = await call('GET', '/dht/bootstrap-nodes')
+  assert.deepEqual(list.body.bootstrapNodes.map(n => n.endpoint), [DEFAULT, 'https://peer.example'])
+
+  for (const [method, route, body] of [
+    ['POST', '/dht/announce', {}],
+    ['POST', '/dht/peer-push', {}],
+    ['POST', '/dht/find-node', { targetId: 'abc' }],
+    ['GET', '/dht/lookup/abc123'],
+    ['POST', '/peers/connect-by-id', { nodeId: 'abc' }]
+  ]) {
+    const res = await call(method, route, body)
+    assert.equal(res.status, 409, route)
+    assert.equal(res.body.enabled, false, route)
+  }
+
+  assert.equal(dht.getDHTService().nodeId, null)
+  assert.equal(getScheduler().get('dht-refresh'), null)
+})
+
+test('in DHT mode the status route starts the DHT and reports it enabled', async () => {
+  mode = 'dht'
+  dht.getDHTService().bootstrap = async () => {}
+  const status = await call('GET', '/dht/status')
+  assert.equal(status.body.enabled, true)
+  assert.equal(status.body.mode, 'dht')
+  assert.match(status.body.nodeId, /^[a-f0-9]{64}$/)
+  assert.ok(getScheduler().get('dht-refresh'))
+
+  // The announcement checks still run in DHT mode (relay-mode e2e runs can no longer reach them)
+  const publicKey = 'unit-test-peer-key'
+  const announcement = {
+    nodeId: dht.generateNodeId(publicKey),
+    endpoint: 'https://example.com',
+    publicKey,
+    serverId: 'void-peer',
+    capabilities: ['memory'],
+    timestamp: Date.now()
+  }
+  const unsigned = await call('POST', '/dht/announce', announcement)
+  assert.equal(unsigned.status, 400)
+  assert.equal(unsigned.body.error, 'Signed announcement required')
+  const expired = await call('POST', '/dht/announce', { ...announcement, timestamp: Date.now() - 10 * 60 * 1000, signature: 'x' })
+  assert.equal(expired.status, 400)
+  assert.match(expired.body.error, /expired/)
+  const mismatched = await call('POST', '/dht/announce', { ...announcement, nodeId: 'f'.repeat(64) })
+  assert.equal(mismatched.body.error, 'nodeId does not match publicKey')
+  dht.stop()
+})
