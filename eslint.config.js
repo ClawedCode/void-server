@@ -1,4 +1,5 @@
-// ESLint flat config for the Node side (server/ and scripts/). Correctness rules only, no style.
+// ESLint flat config for the Node side (server/, scripts/, tests/unit/ and in-tree plugin servers).
+// Correctness rules only, no style.
 // Run with `npm run lint:server`; ESLint and `globals` are reused from client/node_modules.
 const path = require('path')
 
@@ -49,9 +50,9 @@ const noShellCommands = ['error',
 ]
 
 module.exports = [
-  { ignores: ['**/node_modules/**', 'client/**', 'plugins/**', 'data/**', 'coverage/**', 'tests/e2e/**'] },
+  { ignores: ['**/node_modules/**', 'client/**', 'data/**', 'coverage/**', 'tests/e2e/**'] },
   {
-    files: ['server/**/*.js', 'scripts/**/*.js', 'eslint.config.js'],
+    files: ['server/**/*.js', 'scripts/**/*.js', 'tests/unit/**/*.js', 'plugins/void-plugin-*/server/**/*.js', 'plugins/void-plugin-*/tests/**/*.js', 'eslint.config.js'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'commonjs',
