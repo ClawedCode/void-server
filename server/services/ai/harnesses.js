@@ -96,7 +96,15 @@ const HARNESSES = deepFreeze([
     modelFlag: '--model', // provider/model, as `opencode models` lists them
     effortFlag: null,
     imageInput: { kind: 'file-flag', flag: '--file' },
-    bindings: [{ backend: 'opencode-account' }],
+    // Text only, like every other harness: deny every tool (built-in and the user's MCP servers) through inline
+    // config, which OpenCode applies over the user's own, and ignore project config in the working directory.
+    bindings: [{
+      backend: 'opencode-account',
+      extraEnv: {
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({ tools: { '*': false }, permission: { '*': 'deny' } }),
+        OPENCODE_DISABLE_PROJECT_CONFIG: '1',
+      },
+    }],
     listModels: { args: ['models', '--standalone'], format: 'lines' },
   },
   {

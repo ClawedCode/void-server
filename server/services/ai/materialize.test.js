@@ -130,3 +130,14 @@ test('resolveSecrets substitutes key or placeholder', () => {
   assert.equal(resolveSecrets(resolved, p).ANTHROPIC_API_KEY, 'sk-1');
   assert.equal(resolveSecrets(resolved, { ...p, apiKey: '' }).ANTHROPIC_API_KEY, 'splash');
 });
+
+// Like the other text-only harnesses, OpenCode runs with no tools: an inline config denies every tool
+// (including the user's MCP servers) and project config in the working directory is ignored.
+test('materialize opencode denies every tool through inline config', () => {
+  const r = run(preset('opencode', 'opencode-account'));
+  assert.equal(r.ok, true);
+  const config = JSON.parse(r.resolved.env.OPENCODE_CONFIG_CONTENT);
+  assert.deepEqual(config.tools, { '*': false });
+  assert.equal(config.permission['*'], 'deny');
+  assert.equal(r.resolved.env.OPENCODE_DISABLE_PROJECT_CONFIG, '1');
+});
