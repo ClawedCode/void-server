@@ -61,6 +61,7 @@ const secretsRoutes = require('./routes/secrets');
 const { createClientErrorRoutes } = require('./routes/client-errors');
 const { createIncidentRoutes } = require('./routes/incidents');
 const { createNotificationRoutes } = require('./routes/notifications');
+const { createPolicyRoutes } = require('./routes/policy');
 const { coreNotice } = require('./services/core-notices');
 const { getFeatureRegistry } = require('./services/feature-registry');
 const { createFeatureRoutes } = require('./routes/features');
@@ -332,6 +333,9 @@ app.use('/api/secrets', secretsRoutes);
 app.use('/api/client-errors', createClientErrorRoutes());
 app.use('/api/incidents', createIncidentRoutes());
 app.use('/api/notifications', createNotificationRoutes());
+
+// Output policy rules, test, stats and violations (owner only, all modes; rule changes audited)
+app.use('/api/policy', createPolicyRoutes());
 
 // Federation API (always mounted - core of bootstrap mode)
 app.use('/api/federation', federationRoutes);

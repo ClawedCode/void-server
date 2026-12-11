@@ -15,6 +15,8 @@ All sensitive data is stored in the `data/` directory, which is excluded from ve
 | `data/mcp/.key` | MCP HTTP bearer key | gitignored, 0600 in a 0700 directory |
 | `data/logs/client-errors.jsonl` | Browser error reports | gitignored, scrubbed, 0700 / 0600 |
 | `data/incidents/incidents.json` | Recurring-failure incidents | gitignored, scrubbed, 0600 |
+| `data/policy/` | Output policy rules and violation log (rule ids, hashes and lengths, never text) | gitignored, 0700 / 0600 |
+| `data/agent-safety/trust.json` | Agent-safety trust tiers and block fingerprints (hashes, never message text); unused until a feature adopts the helpers | gitignored, 0600 |
 | `data/backups/snapshots/` | Full snapshots of `data/`, including the keys and wallets above | gitignored, 0700 / 0600 |
 | `data/models/id_ed25519` | SSH private key for model downloads | gitignored |
 | `data/federation-session.json` | Federation auth token | gitignored |
@@ -71,7 +73,7 @@ Owner actions are appended to `data/audit/YYYY-MM.jsonl` (UTC month; directory 0
 
 - **Actor**: `owner-key`, `admin-token`, `session` (with the owner-password device label and session id), `federation-admin` or `local` (federation admin routes), `plugin` (named-secret calls from a plugin), `mcp` (MCP tool calls, labelled with the transport) or `system`. Routes that end the caller's own credential (key rotation, sign-out, password removal) capture the actor when the request arrives.
 - **Detail**: a small object passed through `scrubDeep`, with strings clipped to 300 characters and objects kept shallow. Call sites log which fields changed, never values: no seeds, API keys, passwords, secret values or send amounts.
-- **Actions**: `incident.dismiss`; `config.ai.preset.save|delete`, `config.ai.assignments`, `config.ai.recommendation.apply`, `config.backup`, `config.backup.toggle`, `config.wallet.settings`, `config.memories`, `config.ipfs`, `config.plugin`, `config.mcp`; `backup.run`, `backup.restore`, `backup.snapshot.create|restore|delete` (restore details hold the dry-run flag and file counts, never file contents); `plugin.install|uninstall|enable|disable|update`; `federation.peer.add|remove|trust|block|unblock|trust-relationship`; `owner.password.set|change|remove`, `owner.login`, `owner.session.signout|revoke|revoke-all`, `owner.key.rotate`; `wallet.create|delete|send|buy|sign|seed.export`; `secret.set|delete`; `memory.merge`, `memory.source.backfill`, `memory.inbox.approve|dismiss|bulk|settings` (inbox item ids, the new memory id, which fields the owner edited and counts, never memory text); `mcp.key.rotate`, `mcp.tool.call` (tool name as target; detail is transport, outcome and result count, never the arguments); `system.update` (run id as target; detail is `native` or `docker`); `feature.enable|disable|reset` (feature id as target; detail is the resulting state, the previous state and its source).
+- **Actions**: `incident.dismiss`; `config.ai.preset.save|delete`, `config.ai.assignments`, `config.ai.recommendation.apply`, `config.backup`, `config.backup.toggle`, `config.wallet.settings`, `config.memories`, `config.ipfs`, `config.plugin`, `config.mcp`; `backup.run`, `backup.restore`, `backup.snapshot.create|restore|delete` (restore details hold the dry-run flag and file counts, never file contents); `plugin.install|uninstall|enable|disable|update`; `federation.peer.add|remove|trust|block|unblock|trust-relationship`; `owner.password.set|change|remove`, `owner.login`, `owner.session.signout|revoke|revoke-all`, `owner.key.rotate`; `wallet.create|delete|send|buy|sign|seed.export`; `secret.set|delete`; `memory.merge`, `memory.source.backfill`, `memory.inbox.approve|dismiss|bulk|settings` (inbox item ids, the new memory id, which fields the owner edited and counts, never memory text); `mcp.key.rotate`, `mcp.tool.call` (tool name as target; detail is transport, outcome and result count, never the arguments); `system.update` (run id as target; detail is `native` or `docker`); `feature.enable|disable|reset` (feature id as target; detail is the resulting state, the previous state and its source); `policy.rules.update` (no target; detail is the added, removed and changed rule ids and the total and enabled counts, never rule names or patterns).
 - **Reading**: `GET /api/audit?month=YYYY-MM&limit=&before=&action=` (owner only) returns `{ events, nextBefore, months }`, newest first. `limit` defaults to 100 (at most 500), `action` is a prefix such as `wallet.`, and `before` is the `nextBefore` cursor from the previous page (each event's `seq` is its line number in the month file). The Logs page shows it under the Audit tab.
 - **Writes never fail the action**: `record()` does not reject; a failed append is logged as a warning.
 
@@ -316,6 +318,14 @@ Plugins that declare the `render` capability convert HTML to PNG through `server
 
 Generated HTML shown in the client must go in `<iframe sandbox="allow-scripts">` (never `allow-same-origin`) or be shown as the PNG. The MUD plugin also serves turn-card HTML with `Content-Security-Policy: default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'`, and HTML-escapes all user, library and model text before building a card.
 
+## AI Safety
+
+Details in [AI-SAFETY.md](AI-SAFETY.md).
+
+- **Untrusted input**: memories from federation peers and the marketplace reach chat between per-call random markers (`crypto.randomBytes`) with an instruction that the text is data; marker characters inside the text are replaced so it cannot close the block early. Plugins pass outside text the same way with `untrusted`. Prompt-injection heuristics flag inbox items (`signals`) and plugin inputs; logs carry signal codes only.
+- **Output policy**: `/api/policy/*` is owner-only (deny-by-default gate plus `requireOwner` in the router). Rule patterns are validated on save: compile check, 500-character cap, no empty match, a nested-quantifier check and a 100 ms probe against pathological strings run in a `vm` context with a timeout, so a catastrophic-backtracking pattern is refused rather than run on replies. `POST /api/policy/test` logs nothing. The violation log holds rule ids, surfaces, actions, a 16-hex sha256 prefix and the length of the checked text, never the text. Rule changes are audited (`policy.rules.update`).
+- **Agent-safety helpers**: tier changes live on a separate `operator` object that message-handling code is never given; a dry-run sender is built without the real send function; the safety log keeps only allowlisted numeric, boolean and enum fields.
+
 ## Media Quality Checks
 
 `POST /api/media/quality/glsl` and `POST /api/media/quality/video` ([MEDIA.md](MEDIA.md)) are owner-only (deny-by-default gate plus `requireOwner` in the router) and change nothing, so they are not audited.
@@ -342,6 +352,7 @@ data/audit/               0700, each YYYY-MM.jsonl 0600
 data/logs/                0700, client-errors*.jsonl 0600
 data/incidents/incidents.json 0600
 data/notifications/notifications.json 0600
+data/policy/               0700, rules.json and violations*.jsonl 0600
 data/backups/snapshots/   0700 directories, 0600 files (also in the mirror)
 data/models/id_ed25519    0600 (owner read/write only)
 ```

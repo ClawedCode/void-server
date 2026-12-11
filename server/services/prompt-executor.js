@@ -12,6 +12,7 @@ const memoryQueryService = require('./memory-query-service');
 const memoryExtractor = require('./memory-extractor');
 const { getNeo4jService } = require('./neo4j-service');
 const memoryScope = require('./memory-scope');
+const { getPolicyService, revisePrompt } = require('./policy-service');
 
 const { harnessById } = require('./ai/harnesses');
 const { backendById } = require('./ai/backends');
@@ -201,6 +202,23 @@ async function buildChatHistory(chatId, userMessageId, resolved, options) {
 }
 
 /**
+ * A chat reply through the output policy, or null when no enabled rule applies to chat (nothing runs).
+ */
+async function enforceChatPolicy(content, resolved, requestedModelType) {
+  const policy = getPolicyService();
+  if (!policy.appliesTo('chat')) return null;
+  const modelType = requestedModelType || resolved.modelType || 'medium';
+  return policy.enforce(content, {
+    surface: 'chat',
+    revise: async (text, violations) => {
+      const revised = await resolved.provider.generate(revisePrompt(text, violations), { modelType, temperature: 0.2, feature: 'policy-revise' });
+      if (!revised.success) throw new Error(revised.error || 'revise failed');
+      return revised.content;
+    }
+  });
+}
+
+/**
  * Execute a chat message within a chat session
  */
 async function executeChat(chatId, userMessage, options = {}) {
@@ -314,6 +332,14 @@ async function executeChat(chatId, userMessage, options = {}) {
     return result;
   }
 
+  // Output policy (policy-service.js), only when an enabled rule applies to chat: revised with the chat's own
+  // provider, or replaced by the refusal. Runs before memory extraction, so a withheld reply proposes nothing.
+  const policyReport = await enforceChatPolicy(result.content, resolvedForLog, options.modelType);
+  if (policyReport) result.content = policyReport.text;
+  const policy = policyReport && policyReport.outcome !== 'clean'
+    ? { outcome: policyReport.outcome, attempts: policyReport.attempts, rules: [...new Set(policyReport.violations.map(v => v.ruleId))] }
+    : null;
+
   // Recalled memories and why each matched (search mode, sources, ranks); nothing to show with memory off
   const memoryDebug = useMemory
     ? memoryQueryService.buildMemoryDebug(relevantMemories, memorySearch)
@@ -395,6 +421,7 @@ async function executeChat(chatId, userMessage, options = {}) {
       memoriesProposed,
       ...(result.servedBy && { servedBy: result.servedBy }),
       ...(result.fallbackFrom && { fallbackFrom: result.fallbackFrom }),
+      ...(policy && { policy }),
       ...(debugInfo && { debug: debugInfo })
     }
   });
@@ -410,6 +437,7 @@ async function executeChat(chatId, userMessage, options = {}) {
     memoriesProposed,
     ...(result.servedBy && { servedBy: result.servedBy }),
     ...(result.fallbackFrom && { fallbackFrom: result.fallbackFrom }),
+    ...(policy && { policy }),
     chat: messageResult.chat,
     ...(debugInfo && { debug: debugInfo })
   };

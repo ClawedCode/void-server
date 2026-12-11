@@ -1,6 +1,6 @@
 import React from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Settings, Check, Palette, Cpu, Clock, ToggleRight } from 'lucide-react';
+import { Settings, Check, Palette, Cpu, Clock, ToggleRight, ShieldCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useTheme } from '../contexts/ThemeContext';
 import AiSettings from '../components/ai/AiSettings';
@@ -9,6 +9,7 @@ import SecretsCard from '../components/SecretsCard';
 import JobsSettings from '../components/JobsSettings';
 import McpCard from '../components/McpCard';
 import FeaturesSettings from '../components/FeaturesSettings';
+import PolicySettings from '../components/PolicySettings';
 import { PageHeader, Tabs } from '../components/ui';
 
 const TABS = [
@@ -16,6 +17,7 @@ const TABS = [
   { id: 'ai', label: 'AI', icon: Cpu },
   { id: 'jobs', label: 'Jobs', icon: Clock },
   { id: 'features', label: 'Features', icon: ToggleRight },
+  { id: 'policy', label: 'Policy', icon: ShieldCheck },
 ];
 
 const SettingsPage = () => {
@@ -35,7 +37,7 @@ const SettingsPage = () => {
       <PageHeader
         icon={Settings}
         title="Settings"
-        description="Configure system preferences, AI, scheduled jobs and optional features"
+        description="Configure system preferences, AI, scheduled jobs, optional features and the output policy"
       />
 
       <Tabs tabs={TABS} value={activeTab} onChange={handleTabChange} label="Settings sections" />
@@ -130,6 +132,8 @@ const SettingsPage = () => {
       {activeTab === 'jobs' && <JobsSettings />}
 
       {activeTab === 'features' && <FeaturesSettings />}
+
+      {activeTab === 'policy' && <PolicySettings />}
     </div>
   );
 };

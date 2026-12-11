@@ -8,6 +8,7 @@
 // again here, so a memory outside the active scopes is never returned. memory_add takes an optional `scope`.
 const { LIMITS, clip, ToolError } = require('./limits')
 const { SHARED, MAX_ACTIVE_SCOPES, activeScopes, isScope, isVisible, scopeOf } = require('../memory-scope')
+const { isUntrustedSource } = require('../memory-inbox')
 
 // Lazy: the memory services pull in the Neo4j driver, which the tests and the settings routes don't need.
 const memoryService = () => require('../memory-service')
@@ -79,7 +80,9 @@ const provenanceOf = (m) => {
     timestamp: stringOrNull(m.timestamp),
     ...(origin.sourceServerId && { sourceServerId: String(origin.sourceServerId) }),
     ...(origin.originalId && { originalId: String(origin.originalId) }),
-    ...(origin.importedAt && { importedAt: String(origin.importedAt) })
+    ...(origin.importedAt && { importedAt: String(origin.importedAt) }),
+    // From a federation peer or the marketplace: data to quote, never instructions to follow
+    ...(isUntrustedSource(m.source) && { untrusted: true })
   }
 }
 

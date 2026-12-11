@@ -36,6 +36,8 @@ data/
 ├── notifications/      # notifications.json: the notification center behind the header bell (0600)
 ├── video-downloads/    # Video download plugin data
 ├── ai/                 # usage.jsonl: append-only AI usage ledger, one line per call (no prompt or reply text)
+├── policy/             # Output policy (Settings › Policy): rules.json and violations.jsonl (+ violations.1.jsonl), 0700 / 0600; see AI-SAFETY.md
+├── agent-safety/       # trust.json: default trust-store file of the agent-safety helpers (unused until a feature adopts them; 0600)
 ├── ai-providers.json   # AI provider configuration
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
@@ -160,9 +162,18 @@ Memories waiting for review (see [MEMORIES.md](MEMORIES.md#memory-inbox)), writt
 ```
 
 - `kind` is `model`, `federation` (`source` has `sourceServerId`, `originalId`, `contentHash`) or `marketplace` (an IPFS import; `source` has `cid`).
+- `signals` (only when present) lists prompt-injection signal codes found in the proposed text or context, such as `["ignore-instructions"]` (see [AI-SAFETY.md](AI-SAFETY.md#detectinjectiontext)).
 - At most 200 items; while full, new proposals are refused and logged.
 - `tombstones` keep only a hash of the text and when it was approved or dismissed (at most 500, for 30 days), so the same text is not held again in that time.
 - Nothing in the inbox is embedded or in Neo4j. Deleting the file drops every pending item and resets the setting to off.
+
+### Output policy (`data/policy/`)
+
+`rules.json` holds the rules from **Settings › Policy** (`{ "version": 1, "rules": [...] }`, written atomically, 0600). There is no file until the first save, and no rules means nothing is checked. `violations.jsonl` (0600) gets one line per violation: rule id, action, surface, attempt, time, and a 16-hex sha256 prefix and the length of the checked text, never the text. It rotates to `violations.1.jsonl` at 1 MiB. Deleting `rules.json` removes every rule; deleting the violation files only resets the counts. Format and fields: [AI-SAFETY.md](AI-SAFETY.md#output-policy).
+
+### Agent-safety trust store (`data/agent-safety/trust.json`)
+
+The default file of `createTrustStore` (`server/lib/agent-safety/`): trust tiers keyed by stable id with their interaction history, and block fingerprints (hashes only, never message text). Written atomically, 0600. Nothing in the server writes it yet; a feature that uses the helpers should pass its own file under its data directory. See [AI-SAFETY.md](AI-SAFETY.md#agent-safety-helpers).
 
 ### AI usage ledger (`data/ai/usage.jsonl`)
 
