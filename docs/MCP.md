@@ -73,11 +73,15 @@ For HTTP, point the client at `http://127.0.0.1:<port>/api/mcp` and have it send
 
 | Tool | Arguments | What it does |
 |------|-----------|--------------|
-| `memory_search` | `query`, `limit?` | Hybrid search (vector + full-text, rank-fused; the same search as the Memories page), see [MEMORIES.md](MEMORIES.md#hybrid-search) |
-| `memory_get` | `id` | One memory by id |
-| `memory_related` | `id`, `limit?` | Memories linked to that memory in the graph (up to two hops), most important first |
-| `memory_recall` | `context`, `limit?` | The memories chat would pull in as context for that text: hybrid search, memories about the user and recent important memories, ranked; each says how it matched (`match`, plus `score`, the cosine similarity, when it matched by vector) |
-| `memory_add` | `content`, `category?`, `importance?` | Stores a new memory (`source: "mcp"`). Only with write access, see below |
+| `memory_search` | `query`, `limit?`, `scopes?` | Hybrid search (vector + full-text, rank-fused; the same search as the Memories page), see [MEMORIES.md](MEMORIES.md#hybrid-search) |
+| `memory_get` | `id`, `scopes?` | One memory by id |
+| `memory_related` | `id`, `limit?`, `scopes?` | Memories linked to that memory in the graph (up to two hops), most important first |
+| `memory_recall` | `context`, `limit?`, `scopes?` | The memories chat would pull in as context for that text: hybrid search, memories about the user and recent important memories, ranked; each says how it matched (`match`, plus `score`, the cosine similarity, when it matched by vector) |
+| `memory_add` | `content`, `category?`, `importance?`, `scope?` | Stores a new memory (`source: "mcp"`, scope `shared` unless given). Only with write access, see below |
+
+### Scopes
+
+The read tools return `shared` memories plus memories in the scopes the call names in `scopes`, a list such as `["space:work"]` or `["person:ana"]` (at most 16). With no `scopes` an agent sees shared memories only. A memory outside the active scopes is never returned: `memory_get` answers "Memory not found" for it, and `memory_related` refuses to list its neighbours. The scopes go into the search queries and every result is checked again before it is returned. See [MEMORIES.md](MEMORIES.md#scopes).
 
 Each tool returns one text block holding JSON:
 

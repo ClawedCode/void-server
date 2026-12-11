@@ -195,6 +195,7 @@ Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyn
 | `ctx.services.secrets` | `{ get(name), set(name, value, { description }), delete(name), list() }`, only with the `secrets` capability |
 | `ctx.services.schedule` | `{ register, unregister, list, get, runNow }` for recurring jobs, only with the `schedule` capability |
 | `ctx.services.tools` | `{ register({ name, description, inputSchema, handler, write }) }`, only with the `tools` capability |
+| `ctx.services.memory` | `{ search(query, { limit, scopes }), recall(context, { limit, scopes }) }`, read-only, only with the `memory` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
 | `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `updateJson` |
 | `ctx.log` | `info`, `warn`, `error` loggers prefixed with the plugin's short name |
@@ -212,7 +213,7 @@ Ids that arrive in a request must pass `ctx.lib.assertSafeId` (`^[A-Za-z0-9_-]{1
 Plugins declare what they need in `manifest.json`; unknown names are ignored with a warning.
 
 ```json
-{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools"] }
+{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory"] }
 ```
 
 | Capability | Effect |
@@ -224,6 +225,7 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 | `secrets` | `ctx.services.secrets` stores encrypted named values (AES-256-GCM, see [SECURITY.md](SECURITY.md#named-secrets)), all async: `get(name)` resolves to the value or `null`, `set(name, value, { description })` resolves to metadata, `delete(name)` to `true`/`false`, `list()` to metadata (`name`, `description`, `createdAt`, `updatedAt`; never values). Names match `^[A-Za-z0-9_.-]{1,80}$` and are stored as `<plugin-name>/<name>`, so a plugin only ever sees its own secrets; any other name throws `HttpError(400)`. Values (up to 64 KiB) are registered with the log scrubber when set or read, and set/delete are audited by name. The owner can set a plugin's secret in Settings → Secrets as `void-plugin-name/NAME`, which is the usual way to hand a plugin an API key. Never log, return or broadcast a value you read. |
 | `schedule` | `ctx.services.schedule` registers recurring jobs with the core scheduler; see [Scheduled jobs](#scheduled-jobs-schedule-capability) below. |
 | `tools` | `ctx.services.tools.register({ name, description, inputSchema, handler, write })` adds a tool to the MCP server (see [MCP.md](MCP.md)), named `<plugin-short-name>_<name>` (for example `weather_forecast`; the full name must fit in 64 characters) and returns that full name. `name` is 1-64 letters, digits, `_` or `-`; `description` is required (at most 1000 characters); `inputSchema` is a JSON schema with `type: "object"` (at most 8 KiB, default: no properties); `handler(args)` may be async and returns a string or a JSON value, sent to the client as text and cut at 32 KiB. A thrown `HttpError` or `Error` becomes a tool error whose message is scrubbed of secrets. Set `write: true` for tools that change anything: they are hidden and refused unless the owner has allowed MCP writes. Calls are audited (`mcp.tool.call`, tool name and outcome, never arguments). Tools are offered over HTTP only (the stdio entry does not load plugins) and are removed when the plugin is disabled, uninstalled or fails to initialize. A plugin whose short name is `memory` cannot register tools. Validate `args` yourself: they come from an AI agent. |
+| `memory` | Read-only recall from the memory graph. `ctx.services.memory.search(query, { limit, scopes })` runs the hybrid search and `recall(context, { limit, scopes })` the retrieval chat uses; both resolve to `{ count, truncated, memories }` shaped like the MCP memory tools (id, trimmed text, category, importance, tags, provenance; never embeddings). Results are `shared` memories plus the scopes you name, for example `{ scopes: ['person:' + userId] }` for memories about someone your plugin identifies (see [MEMORIES.md](MEMORIES.md#scopes)). Bad arguments or scopes throw. `limit` is 1-25 (default 10). |
 
 ### Images in plugin AI
 

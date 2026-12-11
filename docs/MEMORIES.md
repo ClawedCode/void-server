@@ -45,7 +45,8 @@ Each memory contains:
 | `tags` | Keywords for search |
 | `timestamp` | When the memory was created |
 | `embedding` | Vector from the embedding model (its size depends on the model, e.g. 768 for `nomic-embed-text`) |
-| `source` | Where the memory came from (`manual`, `chat`, `llm-extracted`, `federation`, ...) |
+| `source` | Where the memory came from (`manual`, `chat`, `llm-extracted`, `federation`, `marketplace`, ...) |
+| `scope` | Where it is recalled: `shared` (default) or `space:<id>` / `person:<id>`; see [Scopes](#scopes). A memory without the property counts as `shared` |
 | `mergedFrom` | Ids of duplicates merged into this memory (set by Hygiene → Merge) |
 | `sourceBackfilledAt` | When Hygiene → Backfill set the source |
 
@@ -110,6 +111,10 @@ Tools for managing your memory graph.
 - Breakdown by category
 - Stage distribution
 
+### Inbox Tab
+
+Memories the server did not get from you wait here for review; see [Memory Inbox](#memory-inbox). The tab shows the pending count as a badge, updated live.
+
 ### Hygiene Tab
 
 Keeps the graph clean. Merges and backfills are recorded in the audit log.
@@ -117,6 +122,8 @@ Keeps the graph clean. Merges and backfills are recorded in the audit log.
 - **Search indexes** - Whether the full-text and vector indexes are ready, the vector dimension, and how many memories need re-embedding after an embedding model change
 - **Duplicates** - Groups memories with identical text (after folding case, punctuation and whitespace) or near-identical embeddings (cosine similarity at or above the threshold, 0.95 by default). Pick the memory to keep and merge: the others' relationships and the highest importance move onto it, their ids are added to its `mergedFrom` list, and they are deleted, all in one transaction
 - **Memories without a source** - Memories with no `source` property (federated memories record their origin and are not listed). Select some, choose a label such as `manual` or `imported`, and backfill; memories that already have a source are never overwritten
+
+**Scope filter:** the Memories tab has a scope selector (all scopes, shared, or each space and person in use with its count), and the edit dialog has a Scope field. Searching with a scope selected searches shared memories plus that scope.
 
 ### Visualization Tab
 
@@ -198,17 +205,66 @@ The indexes are created when Neo4j connects (`CREATE ... INDEX ... IF NOT EXISTS
 | Neo4j older than 5.11 (no vector indexes) | Cosine similarity computed in the server over every stored embedding (slow on large graphs; logged as a warning) | `hybrid-in-process-vector`, note `vector-index-unsupported` |
 | Neo4j offline | Substring search of the JSON file backup | `file-backup` |
 
+## Scopes
+
+Each memory has one scope:
+
+| Scope | Meaning |
+|-------|---------|
+| `shared` | The default, and what every memory saved before scopes existed counts as. Recalled everywhere |
+| `space:<id>` | A space is a label you give a chat (the layers button next to the chat title). That chat recalls shared memories plus the space's memories, and memories written in it default to the space |
+| `person:<id>` | Someone a plugin or a federation peer identifies, for example a peer's server id. Only callers that name the person recall these |
+
+Ids are 1-64 letters, digits, `_ . @ -`, starting with a letter or digit.
+
+**Recall rule.** Recall returns `shared` memories plus memories whose scope is in the call's *active scopes*, and nothing else:
+
+| Caller | Active scopes |
+|--------|---------------|
+| Chat | `shared`, plus `space:<id>` when the chat has a space |
+| MCP `memory_search`, `memory_recall`, `memory_get`, `memory_related` | `shared`, plus the `scopes` argument (see [MCP.md](MCP.md#scopes)) |
+| Plugins (`memory` capability) | `shared`, plus the `scopes` option (see [PLUGINS.md](PLUGINS.md#capabilities)) |
+| `GET /api/memories/search`, `GET /api/memories/context` | `shared`, plus `?scopes=space:a,person:b` |
+
+The filter is part of every recall query: the vector index query, the full-text index query, the in-process cosine fallback, the memories-about-the-user, same-category and recent-important queries, and the file-backup search used while Neo4j is down. Results are checked again in the server before they are returned. The vector index picks its nearest neighbours before the filter runs, so it is asked for twice the usual candidates.
+
+**Writes.** A memory written in a chat with a space (a model proposal, a folded-history recollection) gets that space as its scope. `POST /api/memories`, `PUT /api/memories/:id` and MCP `memory_add` take a `scope`; a malformed scope answers 400. Updating a memory without a scope never changes its scope.
+
+**Sharing.** Scoped memories never leave the server: federation exports, IPFS pins and marketplace listings include `shared` memories only. Scopes keep recall contexts apart; they are not an access-control boundary between callers you have already authorised.
+
+**Upgrading.** Nothing is migrated: queries read `coalesce(m.scope, 'shared')`, so existing memories stay shared until you change one.
+
+## Memory Inbox
+
+Memories that did not come from you are held in an inbox (`data/memories/inbox.json`, see [DATA.md](DATA.md#memory-inbox-datamemoriesinboxjson)) instead of going straight into the graph:
+
+| Kind | Where it comes from |
+|------|---------------------|
+| Model proposal | `<memory>` tags in a chat reply. Held unless **Save model memories without review** is on (Inbox tab, off by default) |
+| Federation import | A peer's export (import, delta sync, gated import, relay bootstrap). Always held |
+| IPFS import | `POST /api/federation/ipfs/import/:cid`. Always held |
+
+Each item records why it is there (the reason and its source: chat, peer or CID) and the proposed text, category, importance, tags and scope (the chat's scope for model proposals, `shared` for imports). Nothing is embedded or recalled while it waits.
+
+- **Approve** writes it through the normal create path (embedding included). You can edit the text, category and scope first. A proposed id that already exists is refused (409).
+- **Dismiss** drops it and keeps a tombstone: a hash of the normalised text (never the text) for 30 days, so the same proposal is not held again in that time. Approved text is remembered the same way.
+- **Bulk** approve (as proposed, without edits) or dismiss the selected items; confirm in the page.
+- The inbox holds at most 200 items. While it is full, new proposals are refused and logged rather than pushing pending ones out.
+- Approvals, dismissals, bulk actions and the auto-approve setting are audited (`memory.inbox.approve|dismiss|bulk|settings`, ids and counts only).
+- The pending count is pushed to the owner over Socket.IO as `memory:inbox` (`{ count }`).
+
 ## API Endpoints
 
 The memory system exposes a REST API:
 
 ```
 GET    /api/memories              # List all memories with stats
-GET    /api/memories/search?q=&limit=   # Hybrid search; each memory has provenance, plus a search mode
+GET    /api/memories/search?q=&limit=&scopes=   # Hybrid search (shared + scopes); each memory has provenance, plus a search mode
+GET    /api/memories/scopes       # Scopes in use with memory counts
 GET    /api/memories/filter       # Advanced filtering
 GET    /api/memories/stats        # Statistics by category/stage
 GET    /api/memories/graph        # Graph data for visualization
-GET    /api/memories/context      # Get relevant memories for chat
+GET    /api/memories/context      # Get relevant memories for chat (shared + ?scopes=)
 GET    /api/memories/:id          # Get single memory
 GET    /api/memories/:id/related  # Find related memories
 POST   /api/memories              # Create memory
@@ -222,7 +278,16 @@ POST   /api/memories/hygiene/merge                   # { survivorId, duplicateId
 GET    /api/memories/hygiene/missing-source?limit=   # Memories with no source
 POST   /api/memories/hygiene/backfill-source         # { ids, source }
 GET    /api/memories/hygiene/index-status            # Index state and re-embedding needed
+
+GET    /api/memories/inbox                     # Pending items, count, cap and settings
+GET    /api/memories/inbox/settings            # { autoApproveModel }
+PUT    /api/memories/inbox/settings            # { autoApproveModel: true|false }
+POST   /api/memories/inbox/:id/approve         # { content?, category?, scope? } edits, then save
+POST   /api/memories/inbox/:id/dismiss         # Drop it (hash tombstone)
+POST   /api/memories/inbox/bulk                # { action: "approve"|"dismiss", ids: [...] } (at most 100)
 ```
+
+Inbox ids are `inbox_` followed by 16 hex digits; anything else answers 400. Approving answers 503 while Neo4j is offline.
 
 Bad input to the hygiene routes answers 400; they answer 503 while Neo4j is offline.
 

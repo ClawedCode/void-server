@@ -19,7 +19,7 @@ data/
 ├── prompts/            # Prompt templates and variables (templates.json, variables.json)
 │   ├── history/        # Saved versions: <templates|variables>/<id>/<timestamp>.json
 │   └── stages/         # Your staged prompts: <name>/stage-config.json + <stage>.md (see PROMPTS.md)
-├── memories/           # Memory system JSON files
+├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review (see below)
 ├── wallets/            # Wallet plugin data
 ├── health/             # dismissed.json: dismissed System Health warnings (id + message hash)
 ├── backups/            # Default backup location (see Snapshots below)
@@ -91,6 +91,36 @@ The fold state is stored per branch in the chat's `chat.json`:
 - When the memory system is available, each new recollection is also stored as a memory with `source: "chat-fold"` and the tags `chat-fold` and `chat:<chat id>` (`memoryId` above).
 - If summarising fails, that turn sends the newest history that fits the budget and the fold is tried again on the next turn.
 - With folding off, prompts carry the last 20 messages (or `maxHistory`) as before.
+
+- A chat may have a memory `space` (in `chat.json`, set from the chat header): the chat then recalls shared memories plus memories in `space:<id>`, and memories written in it (model proposals, recollections) default to that scope. See [MEMORIES.md](MEMORIES.md#scopes).
+
+### Memory inbox (`data/memories/inbox.json`)
+
+Memories waiting for review (see [MEMORIES.md](MEMORIES.md#memory-inbox)), written atomically:
+
+```json
+{
+  "version": 1,
+  "settings": { "autoApproveModel": false },
+  "items": [
+    {
+      "id": "inbox_0f3a9c1b2d4e5f60",
+      "kind": "model",
+      "reason": "Proposed by the model in a chat reply",
+      "source": { "chatId": "chat-...", "templateId": "clawedegregore" },
+      "proposed": { "text": "...", "context": "", "category": "social", "importance": 0.7, "tags": [], "scope": "space:work" },
+      "hash": "<sha256 of the normalised text>",
+      "createdAt": "2026-12-10T09:00:00.000Z"
+    }
+  ],
+  "tombstones": [{ "hash": "<sha256>", "at": "2026-12-10T09:05:00.000Z", "outcome": "dismissed" }]
+}
+```
+
+- `kind` is `model`, `federation` (`source` has `sourceServerId`, `originalId`, `contentHash`) or `marketplace` (an IPFS import; `source` has `cid`).
+- At most 200 items; while full, new proposals are refused and logged.
+- `tombstones` keep only a hash of the text and when it was approved or dismissed (at most 500, for 30 days), so the same text is not held again in that time.
+- Nothing in the inbox is embedded or in Neo4j. Deleting the file drops every pending item and resets the setting to off.
 
 ### AI usage ledger (`data/ai/usage.jsonl`)
 

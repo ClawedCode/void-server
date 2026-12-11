@@ -71,7 +71,7 @@ Owner actions are appended to `data/audit/YYYY-MM.jsonl` (UTC month; directory 0
 
 - **Actor**: `owner-key`, `admin-token`, `session` (with the owner-password device label and session id), `federation-admin` or `local` (federation admin routes), `plugin` (named-secret calls from a plugin), `mcp` (MCP tool calls, labelled with the transport) or `system`. Routes that end the caller's own credential (key rotation, sign-out, password removal) capture the actor when the request arrives.
 - **Detail**: a small object passed through `scrubDeep`, with strings clipped to 300 characters and objects kept shallow. Call sites log which fields changed, never values: no seeds, API keys, passwords, secret values or send amounts.
-- **Actions**: `incident.dismiss`; `config.ai.preset.save|delete`, `config.ai.assignments`, `config.ai.recommendation.apply`, `config.backup`, `config.backup.toggle`, `config.wallet.settings`, `config.memories`, `config.ipfs`, `config.plugin`, `config.mcp`; `backup.run`, `backup.restore`, `backup.snapshot.create|restore|delete` (restore details hold the dry-run flag and file counts, never file contents); `plugin.install|uninstall|enable|disable|update`; `federation.peer.add|remove|trust|block|unblock|trust-relationship`; `owner.password.set|change|remove`, `owner.login`, `owner.session.signout|revoke|revoke-all`, `owner.key.rotate`; `wallet.create|delete|send|buy|sign|seed.export`; `secret.set|delete`; `memory.merge`, `memory.source.backfill`; `mcp.key.rotate`, `mcp.tool.call` (tool name as target; detail is transport, outcome and result count, never the arguments); `system.update` (run id as target; detail is `native` or `docker`).
+- **Actions**: `incident.dismiss`; `config.ai.preset.save|delete`, `config.ai.assignments`, `config.ai.recommendation.apply`, `config.backup`, `config.backup.toggle`, `config.wallet.settings`, `config.memories`, `config.ipfs`, `config.plugin`, `config.mcp`; `backup.run`, `backup.restore`, `backup.snapshot.create|restore|delete` (restore details hold the dry-run flag and file counts, never file contents); `plugin.install|uninstall|enable|disable|update`; `federation.peer.add|remove|trust|block|unblock|trust-relationship`; `owner.password.set|change|remove`, `owner.login`, `owner.session.signout|revoke|revoke-all`, `owner.key.rotate`; `wallet.create|delete|send|buy|sign|seed.export`; `secret.set|delete`; `memory.merge`, `memory.source.backfill`, `memory.inbox.approve|dismiss|bulk|settings` (inbox item ids, the new memory id, which fields the owner edited and counts, never memory text); `mcp.key.rotate`, `mcp.tool.call` (tool name as target; detail is transport, outcome and result count, never the arguments); `system.update` (run id as target; detail is `native` or `docker`).
 - **Reading**: `GET /api/audit?month=YYYY-MM&limit=&before=&action=` (owner only) returns `{ events, nextBefore, months }`, newest first. `limit` defaults to 100 (at most 500), `action` is a prefix such as `wallet.`, and `before` is the `nextBefore` cursor from the previous page (each event's `seq` is its line number in the month file). The Logs page shows it under the Audit tab.
 - **Writes never fail the action**: `record()` does not reject; a failed append is logged as a warning.
 
@@ -242,6 +242,16 @@ Federation implements defense-in-depth with multiple security layers.
 | Memory operations | 10 ops/min | `FEDERATION_RATE_LIMIT_MEMORY_MAX` |
 | Body size | 5MB | `FEDERATION_MAX_BODY_SIZE` |
 | Memory imports | 10MB | `FEDERATION_MAX_MEMORY_IMPORT_SIZE` |
+
+### Scoped Memories Stay Local
+
+A memory scoped to a space or a person (see [MEMORIES.md](MEMORIES.md#scopes)) never leaves the server: federation export (`/memories/export`, delta sync, the gated export, relay publish and bootstrap push all use the same export), IPFS pinning (single, collection, auto-pin), publishing to a pinning service and the marketplace top list only include `shared` memories. Pinning or publishing a scoped memory is refused. A memory that was pinned while shared stays pinned if its scope changes later; unpin it first.
+
+Within the server, scopes separate recall contexts (a chat's space, an MCP or plugin call naming a person); they are not an access-control boundary between callers the owner has already authorised.
+
+### Imports Wait for Review
+
+Memories received from peers (import, delta sync, gated import, relay bootstrap) and from an IPFS CID are not written to the graph. They are held in the memory inbox (`data/memories/inbox.json`, capped at 200 pending items; new proposals are refused while it is full) and are neither embedded nor recalled until the owner approves them. Approving runs the normal create path; an id that already exists is refused (409) rather than overwritten.
 
 ### Memory Signing
 
