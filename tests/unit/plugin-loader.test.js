@@ -5,7 +5,7 @@ const os = require('os')
 const path = require('path')
 const express = require('express')
 const { setIO, OWNER_ROOM } = require('../../server/utils/broadcast')
-const { buildPluginContext, loadPlugins, getLoadedPlugins, toPublicPlugin, createJsonBodyParser, normalizeBodyLimit } = require('../../server/plugin-loader')
+const { buildPluginContext, loadPlugins, getLoadedPlugins, getLoadFailures, toPublicPlugin, createJsonBodyParser, normalizeBodyLimit } = require('../../server/plugin-loader')
 
 const tmpDir = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 
@@ -247,4 +247,36 @@ test('JSON parser: a plugin bodyLimit lifts the cap under its apiPath only', asy
   assert.equal((await post('/api/small/echo')).status, 413)
   assert.equal((await post('/api/bogus/echo')).status, 413)
   assert.equal((await post('/api/core/echo')).body.error, 'request entity too large')
+})
+
+test('loadPlugins records each failed plugin with its reason; disabled plugins are not failures', async (t) => {
+  quiet(t)
+  const pluginsDir = tmpDir('plugins-')
+  writePlugin(pluginsDir, 'void-plugin-fine', {}, 'module.exports = () => {}')
+  writePlugin(pluginsDir, 'void-plugin-off', {}, 'module.exports = () => {}')
+  writePlugin(pluginsDir, 'void-plugin-init', {}, `module.exports = async () => { throw new Error('init exploded') }`)
+  writePlugin(pluginsDir, 'void-plugin-syntax', {}, 'module.exports = (')
+  writePlugin(pluginsDir, 'void-plugin-object', {}, 'module.exports = {}')
+  const badJson = path.join(pluginsDir, 'void-plugin-json')
+  fs.mkdirSync(badJson)
+  fs.writeFileSync(path.join(badJson, 'manifest.json'), '{ nope')
+  fs.writeFileSync(path.join(badJson, 'index.js'), 'module.exports = () => {}')
+  const misnamed = path.join(pluginsDir, 'void-plugin-misnamed')
+  fs.mkdirSync(misnamed)
+  fs.writeFileSync(path.join(misnamed, 'manifest.json'), JSON.stringify({ name: 'misnamed' }))
+  fs.writeFileSync(path.join(misnamed, 'index.js'), 'module.exports = () => {}')
+  const core = makeCore({ pluginDirs: [pluginsDir], pluginConfig: { 'void-plugin-off': { enabled: false } } })
+
+  await loadPlugins(express(), core)
+
+  const failures = Object.fromEntries(getLoadFailures().map(f => [f.name, f.reason]))
+  assert.deepEqual(Object.keys(failures).sort(), ['misnamed', 'void-plugin-init', 'void-plugin-json', 'void-plugin-object', 'void-plugin-syntax'])
+  assert.match(failures['void-plugin-init'], /init exploded/)
+  assert.match(failures['void-plugin-object'], /does not export a function/)
+  assert.match(failures.misnamed, /void-plugin-/)
+  for (const f of getLoadFailures()) assert.equal(JSON.stringify(f).includes(pluginsDir), false, 'no absolute paths')
+
+  // A reload starts a fresh list.
+  await loadPlugins(express(), makeCore({ pluginDirs: [] }))
+  assert.deepEqual(getLoadFailures(), [])
 })

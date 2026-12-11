@@ -52,6 +52,7 @@ void-server/
 - [docs/SECURITY-AUDIT-FEDERATION-2026-01-28.md](docs/SECURITY-AUDIT-FEDERATION-2026-01-28.md) - Federation/memory sharing audit findings
 - [docs/STYLE-GUIDE.md](docs/STYLE-GUIDE.md) - Code conventions, logging format, icons
 - [docs/TESTING.md](docs/TESTING.md) - E2E workflows and coverage reporting
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) - `npm run doctor` and the System Health endpoint/card
 - [docs/AI-PROVIDERS.md](docs/AI-PROVIDERS.md) - AI harnesses, backends, presets, Splash/Ollama setup, access control
 - [docs/PLUGINS.md](docs/PLUGINS.md) - Plugin development guide
 - [docs/WALKTHROUGHS.md](docs/WALKTHROUGHS.md) - Walkthrough scenarios, sessions and the page bridge

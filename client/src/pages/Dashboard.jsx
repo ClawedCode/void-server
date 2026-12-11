@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { fixLabel } from '../components/ai/presetFilters';
 import { splashStateView } from '../components/ai/splashState';
+import SystemHealthCard from '../components/health/SystemHealthCard';
 import {
   Terminal,
   Database,
@@ -201,6 +202,9 @@ const Dashboard = () => {
           </div>
         </div>
       </div>
+
+      {/* Aggregate health: every subsystem, dismissible warnings, version */}
+      <SystemHealthCard />
 
       {/* ASCII Cat Section */}
       <div className="card">

@@ -26,6 +26,14 @@ const MAX_BODY_LIMIT_BYTES = 16 * 1024 * 1024;
 
 // Plugins that loaded successfully; same array instance for the process lifetime
 const loadedPlugins = [];
+// Plugins that were found but failed to load: { name, reason } (shown by GET /api/system/health)
+const loadFailures = [];
+
+// Records a failure; the reason never carries the absolute plugin directory.
+const recordFailure = (pluginPath, name, reason) => {
+  const parent = path.dirname(pluginPath) + path.sep;
+  loadFailures.push({ name, reason: String(reason).split(parent).join('') });
+};
 
 const shortName = (pluginName) => pluginName.replace(PLUGIN_PREFIX, '');
 
@@ -108,6 +116,7 @@ async function loadPlugin(app, core, pluginPath) {
   // The name becomes the data directory under data/, so it must be a void-plugin-* name
   if (typeof pluginName !== 'string' || !pluginName.startsWith(PLUGIN_PREFIX)) {
     console.log(`❌ Skipping plugin whose manifest name does not start with ${PLUGIN_PREFIX}: ${JSON.stringify(pluginName)}`);
+    recordFailure(pluginPath, String(pluginName), `Manifest name must start with ${PLUGIN_PREFIX}`);
     return null;
   }
 
@@ -117,6 +126,7 @@ async function loadPlugin(app, core, pluginPath) {
   }
   if (!isSafeId(pluginName)) {
     console.log(`❌ Skipping plugin with invalid name: ${JSON.stringify(pluginName)}`);
+    recordFailure(pluginPath, path.basename(pluginPath), 'Manifest name may only use letters, digits, - and _');
     return null;
   }
 
@@ -147,10 +157,12 @@ async function loadPlugin(app, core, pluginPath) {
     plugin = require(pluginPath);
   } catch (err) {
     console.log(`❌ Failed to load ${pluginName}: ${err.message}`);
+    recordFailure(pluginPath, pluginName, `Failed to load: ${err.message}`);
     return null;
   }
   if (typeof plugin !== 'function') {
     console.log(`⚠️ ${pluginName} found but does not export a function`);
+    recordFailure(pluginPath, pluginName, 'Server entry does not export a function');
     return null;
   }
 
@@ -174,6 +186,7 @@ async function loadPlugin(app, core, pluginPath) {
     .then(() => null, err => err);
   if (initError) {
     console.log(`❌ Failed to initialize ${pluginName}: ${initError?.message || initError}`);
+    recordFailure(pluginPath, pluginName, `Failed to initialize: ${initError?.message || initError}`);
     return null;
   }
 
@@ -216,11 +229,13 @@ async function loadPlugin(app, core, pluginPath) {
 async function loadPlugins(app, core) {
   console.log('🔌 Loading plugins...');
   loadedPlugins.length = 0;
+  loadFailures.length = 0;
 
   for (const pluginPath of findPluginPaths(core.pluginDirs)) {
     // Anything unexpected (e.g. a malformed manifest.json) skips this plugin, not the rest
     const entry = await loadPlugin(app, core, pluginPath).catch(err => {
       console.log(`❌ Failed to load plugin ${path.basename(pluginPath)}: ${err.message}`);
+      recordFailure(pluginPath, path.basename(pluginPath), err.message);
       return null;
     });
     if (entry) loadedPlugins.push(entry);
@@ -229,6 +244,7 @@ async function loadPlugins(app, core) {
 }
 
 const getLoadedPlugins = () => loadedPlugins;
+const getLoadFailures = () => loadFailures;
 
 // True when a lower-cased request path is the prefix itself or below it (express mounts match case-insensitively)
 const isUnderPrefix = (requestPath, prefix) => requestPath === prefix || requestPath.startsWith(`${prefix}/`);
@@ -260,5 +276,6 @@ module.exports = {
   buildPluginContext,
   loadPlugins,
   getLoadedPlugins,
+  getLoadFailures,
   toPublicPlugin
 };

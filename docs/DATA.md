@@ -19,6 +19,7 @@ data/
 ├── prompts/            # Prompt templates and variables
 ├── memories/           # Memory system JSON files
 ├── wallets/            # Wallet plugin data
+├── health/             # dismissed.json: dismissed System Health warnings (id + message hash)
 ├── backups/            # Neo4j database backups
 ├── video-downloads/    # Video download plugin data
 ├── ai-providers.json   # AI provider configuration

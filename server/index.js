@@ -33,6 +33,7 @@ const ownerPasswordService = require('./services/owner-password-service');
 const { requireOwner, authenticateOwnerSocket, parseTrustProxy } = require('./middleware/require-owner');
 const ownerRoutes = require('./routes/owner');
 const { createPm2Routes } = require('./routes/pm2');
+const { createSystemRoutes, createDefaultHealthService } = require('./routes/system');
 const { ownerGate } = require('./middleware/owner-gate');
 const pm2Service = require('./services/pm2-service');
 const walkthroughRoutes = require('./routes/walkthroughs');
@@ -597,6 +598,12 @@ app.post('/api/server/restart', requireOwner, (req, res) => {
 // ============================================================================
 
 app.use('/api/pm2', createPm2Routes({ pm2: pm2Service }));
+
+// ============================================================================
+// System health API (owner-only): aggregate subsystem report + warning dismissals
+// ============================================================================
+
+app.use('/api/system', createSystemRoutes({ health: createDefaultHealthService({ bootstrap: BOOTSTRAP_MODE }) }));
 
 // ============================================================================
 // Static Files / Dev Proxy

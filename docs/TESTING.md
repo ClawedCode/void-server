@@ -12,6 +12,9 @@ npm run smoke
 # Server/scripts lint (correctness rules only)
 npm run lint:server
 
+# Install diagnostics (read-only; see TROUBLESHOOTING.md)
+npm run doctor
+
 # Native mode (development)
 npm run test:coverage           # Full E2E with coverage report
 
@@ -29,7 +32,7 @@ npm run test:coverage:report    # Generate HTML report from V8 data
 
 ## Boot Smoke Test
 
-`npm run smoke` (`scripts/smoke-boot.js`) starts `node server/index.js` in lite mode (`VOID_LITE_MODE=true`, so no Neo4j, IPFS or Ollama) with a throwaway `VOID_DATA_DIR`, a minimal allowlisted environment and a random free port. It passes when `GET /health` returns 200 within 30s, the process is still running 2s later, and SIGTERM makes it exit 0 within 15s. It never touches `data/` or a server already running on the default ports. CI runs it after the unit tests.
+`npm run smoke` (`scripts/smoke-boot.js`) starts `node server/index.js` in lite mode (`VOID_LITE_MODE=true`, so no Neo4j, IPFS or Ollama) with a throwaway `VOID_DATA_DIR`, a minimal allowlisted environment and a random free port. It passes when `GET /health` returns 200 within 30s, the process is still running 2s later, API routes refuse callers without the owner key, `GET /api/system/health` answers with the owner key, and SIGTERM makes it exit 0 within 15s. It never touches `data/` or a server already running on the default ports. CI runs it after the unit tests.
 
 `VOID_DATA_DIR` (default `<repo>/data`) relocates the whole data directory for any server run.
 
