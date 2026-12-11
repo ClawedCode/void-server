@@ -19,7 +19,7 @@ Lint enforces the color, alert/confirm, polling and shell rules (`client/eslint.
 
 ## UI Kit
 
-`client/src/components/ui/` holds the shared, accessible, theme-based components: Modal, ConfirmDialog (`confirm()`), Tabs, CustomSelect, MultiSelect, PageHeader, StatsCard, EmptyState, Spinner, DiffViewer, ErrorBoundary, ConnectionStatus, MobileDrawer and ToggleSwitch. The catalog with every component's props is [client/src/components/ui/README.md](../client/src/components/ui/README.md).
+`client/src/components/ui/` holds the shared, accessible, theme-based components: Modal, ConfirmDialog (`confirm()`), Tabs, CustomSelect, MultiSelect, PageHeader, StatsCard, EmptyState, Spinner, DiffViewer, ErrorBoundary, ConnectionStatus, MobileDrawer, ProgressBar and ToggleSwitch. The catalog with every component's props is [client/src/components/ui/README.md](../client/src/components/ui/README.md).
 
 **Use the kit before writing a new one.** Import from the barrel (`import { Modal, confirm } from '../components/ui'`; plugins use `@void/components/ui`). If a page needs something the kit lacks and another page could use it too, add it to the kit with a README section; a unit test fails when a component in that folder is missing from `index.js` or the README.
 

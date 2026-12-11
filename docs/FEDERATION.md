@@ -491,7 +491,7 @@ Memories are scored based on:
 
 ### Reputation Tiers
 
-Contributors earn reputation based on their shared memories:
+Contributors earn reputation based on their shared memories (quality + 5 per citation + 2 per upvote - 3 per downvote + 1 per memory shared). A vote, a citation or a new attribution re-scores the memory and updates the reputation and tier of every contributor that shared it:
 
 | Tier | Reputation |
 |------|------------|
