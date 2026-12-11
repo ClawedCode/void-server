@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Security
+
+- **PM2 log routes: command injection fixed and owner key required** - `GET /api/pm2/logs` put the `process` query value into a shell command, so any client that could reach the port (including a web page the owner visited, via a plain GET) could run commands. The PM2 routes moved to `server/routes/pm2.js`: pm2 now runs as `node <pm2 bin>` with an argument array and no shell, process names must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (no leading `-`), `lines` is clamped to 1-1000, and both `/api/pm2/processes` and `/api/pm2/logs` require the owner key (the process list exposed every PM2 app on the machine). The Logs page reads the stream through a new `openEventStream` helper (`client/src/utils/sse.js`) that sends the owner key, since `EventSource` cannot, and stops retrying after a 401
+
 ### Features
 
 #### Core: owner key, plugin interface, walkthroughs, rendering

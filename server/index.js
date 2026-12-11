@@ -3,10 +3,8 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
-const crypto = require('crypto');
 const http = require('http');
 const { Server } = require('socket.io');
-const { spawn } = require('child_process');
 const { createProxyMiddleware } = require('http-proxy-middleware');
 
 // Lite mode: 60-second sovereign node (federation relay + wallet/ritual signer, no Docker/Neo4j/Ollama)
@@ -33,6 +31,7 @@ const { registerSigninTerminal } = require('./sockets/signin-terminal');
 const ownerKeyService = require('./services/owner-key-service');
 const { requireOwner, authenticateOwnerSocket, parseTrustProxy } = require('./middleware/require-owner');
 const ownerRoutes = require('./routes/owner');
+const { createPm2Routes } = require('./routes/pm2');
 const walkthroughRoutes = require('./routes/walkthroughs');
 const { setIO } = require('./utils/broadcast');
 const { loadPlugins, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
@@ -611,153 +610,10 @@ app.post('/api/server/restart', requireOwner, (req, res) => {
 });
 
 // ============================================================================
-// PM2 Logs API
+// PM2 Logs API (owner-only)
 // ============================================================================
 
-// Store active PM2 log streams
-const activeLogStreams = new Map();
-
-// Get list of PM2 processes
-app.get('/api/pm2/processes', async (req, res) => {
-  const { promisify } = require('util');
-  const { exec } = require('child_process');
-  const execAsync = promisify(exec);
-
-  const { stdout } = await execAsync('npx pm2 jlist', { windowsHide: true });
-  // PM2 sometimes outputs extra text before the JSON (e.g., ">>> In-memory PM2...")
-  const jsonStart = stdout.indexOf('[');
-  const jsonString = jsonStart >= 0 ? stdout.slice(jsonStart) : '[]';
-  const processes = JSON.parse(jsonString);
-
-  const processList = processes.map(p => ({
-    name: p.name,
-    pm_id: p.pm_id,
-    status: p.pm2_env?.status,
-    memory: p.monit?.memory,
-    cpu: p.monit?.cpu,
-    uptime: p.pm2_env?.pm_uptime
-  }));
-
-  res.json({
-    success: true,
-    processes: processList
-  });
-});
-
-// SSE endpoint for streaming PM2 logs
-app.get('/api/pm2/logs', (req, res) => {
-  const { exec } = require('child_process');
-  const processName = req.query.process || 'all';
-  const initialLines = parseInt(req.query.lines) || 100;
-  const streamId = `${Date.now()}_${crypto.randomBytes(8).toString('hex')}`;
-
-  // Set SSE headers
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  res.setHeader('X-Accel-Buffering', 'no');
-
-  // Send initial connection message
-  res.write(': connected\n\n');
-
-  let pm2Process = null;
-
-  // Cleanup function
-  const cleanup = () => {
-    if (pm2Process && !pm2Process.killed) {
-      pm2Process.kill();
-      pm2Process = null;
-    }
-    activeLogStreams.delete(streamId);
-  };
-
-  // Register cleanup handlers
-  req.on('close', cleanup);
-  res.on('close', cleanup);
-
-  // Store stream reference
-  activeLogStreams.set(streamId, { process: null, processName });
-
-  // Get initial logs
-  const initialLogsCmd = processName === 'all'
-    ? `pm2 logs --lines ${initialLines} --nostream --raw`
-    : `pm2 logs ${processName} --lines ${initialLines} --nostream --raw`;
-
-  exec(initialLogsCmd, { windowsHide: true }, (error, stdout, stderr) => {
-    if (res.writableEnded) return;
-
-    if (!error && stdout) {
-      const lines = stdout.split('\n').filter(line => line.trim());
-      lines.forEach(line => {
-        const event = {
-          type: 'log',
-          message: line,
-          stream: 'out',
-          timestamp: new Date().toISOString()
-        };
-        res.write(`data: ${JSON.stringify(event)}\n\n`);
-      });
-    }
-
-    // Now start streaming new logs
-    const pm2Args = processName === 'all'
-      ? ['logs', '--lines', '0', '--raw']
-      : ['logs', processName, '--lines', '0', '--raw'];
-
-    pm2Process = spawn('npx', ['pm2', ...pm2Args], { windowsHide: true, shell: true });
-    activeLogStreams.set(streamId, { process: pm2Process, processName });
-
-    pm2Process.stdout.on('data', (data) => {
-      if (res.writableEnded) {
-        cleanup();
-        return;
-      }
-
-      const lines = data.toString().split('\n').filter(line => line.trim());
-      lines.forEach(line => {
-        const event = {
-          type: 'log',
-          message: line,
-          stream: 'out',
-          timestamp: new Date().toISOString()
-        };
-        res.write(`data: ${JSON.stringify(event)}\n\n`);
-      });
-    });
-
-    pm2Process.stderr.on('data', (data) => {
-      if (res.writableEnded) {
-        cleanup();
-        return;
-      }
-
-      const lines = data.toString().split('\n').filter(line => line.trim());
-      lines.forEach(line => {
-        const event = {
-          type: 'log',
-          message: line,
-          stream: 'err',
-          timestamp: new Date().toISOString()
-        };
-        res.write(`data: ${JSON.stringify(event)}\n\n`);
-      });
-    });
-
-    pm2Process.on('error', (error) => {
-      if (!res.writableEnded) {
-        res.write(`data: ${JSON.stringify({
-          type: 'log',
-          message: `[ERROR] Failed to spawn pm2: ${error.message}`,
-          stream: 'err',
-          timestamp: new Date().toISOString()
-        })}\n\n`);
-      }
-      cleanup();
-    });
-
-    pm2Process.on('exit', cleanup);
-  });
-});
+app.use('/api/pm2', createPm2Routes());
 
 // ============================================================================
 // Static Files / Dev Proxy

@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { FileText, Trash2, Pause, Play, RefreshCw, Settings } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { apiFetch } from '../utils/api';
+import { openEventStream } from '../utils/sse';
 
 const INITIAL_LINES_OPTIONS = [
   { value: 50, label: '50 lines' },
@@ -31,12 +33,13 @@ function LogsPage() {
   const [filter, setFilter] = useState('');
 
   const logsContainerRef = useRef(null);
-  const eventSourceRef = useRef(null);
+  const closeStreamRef = useRef(null);
+  const reconnectTimerRef = useRef(null);
   const pausedLogsRef = useRef([]);
 
   // Fetch PM2 processes
   const fetchProcesses = useCallback(async () => {
-    const response = await fetch('/api/pm2/processes');
+    const response = await apiFetch('/api/pm2/processes');
     const data = await response.json();
 
     if (data.success) {
@@ -51,50 +54,43 @@ function LogsPage() {
   // Ref to hold connect function for self-referencing in reconnection
   const connectRef = useRef(null);
 
-  // Connect to log stream
+  const disconnect = useCallback(() => {
+    clearTimeout(reconnectTimerRef.current);
+    closeStreamRef.current?.();
+    closeStreamRef.current = null;
+  }, []);
+
+  // Connect to log stream (owner-only: read through apiFetch so the owner key is sent)
   const connect = useCallback(() => {
-    if (eventSourceRef.current) {
-      eventSourceRef.current.close();
-    }
+    disconnect();
 
-    const url = `/api/pm2/logs?process=${selectedProcess}&lines=${initialLines}`;
-    const eventSource = new EventSource(url);
-    eventSourceRef.current = eventSource;
+    const url = `/api/pm2/logs?process=${encodeURIComponent(selectedProcess)}&lines=${initialLines}`;
+    closeStreamRef.current = openEventStream(url, {
+      onOpen: () => {
+        setIsConnected(true);
+        toast.success(`Connected to ${selectedProcess} logs`);
+      },
+      onMessage: raw => {
+        const data = JSON.parse(raw);
+        if (data.type !== 'log') return;
 
-    eventSource.onopen = () => {
-      setIsConnected(true);
-      toast.success(`Connected to ${selectedProcess} logs`);
-    };
-
-    eventSource.onmessage = event => {
-      const data = JSON.parse(event.data);
-
-      if (data.type === 'log') {
         if (isPaused) {
           pausedLogsRef.current.push(data);
           return;
         }
 
-        setLogs(prev => {
-          const newLogs = [...prev, data];
-          // Trim to max DOM lines
-          if (newLogs.length > maxDomLines) {
-            return newLogs.slice(-maxDomLines);
-          }
-          return newLogs;
-        });
-
+        // Trim to max DOM lines
+        setLogs(prev => [...prev, data].slice(-maxDomLines));
         setTotalLines(prev => prev + 1);
-      }
-    };
-
-    eventSource.onerror = () => {
-      setIsConnected(false);
-      eventSource.close();
-      // Reconnect after 3 seconds
-      setTimeout(() => connectRef.current?.(), 3000);
-    };
-  }, [selectedProcess, initialLines, isPaused, maxDomLines]);
+      },
+      onError: err => {
+        setIsConnected(false);
+        // A 401 already asked for the owner unlock; retrying would only repeat the prompt.
+        if (err.status === 401) return;
+        reconnectTimerRef.current = setTimeout(() => connectRef.current?.(), 3000);
+      },
+    });
+  }, [disconnect, selectedProcess, initialLines, isPaused, maxDomLines]);
 
   // Keep ref in sync with latest connect function
   useEffect(() => {
@@ -104,13 +100,8 @@ function LogsPage() {
   // Connect on mount and when process changes
   useEffect(() => {
     connect();
-
-    return () => {
-      if (eventSourceRef.current) {
-        eventSourceRef.current.close();
-      }
-    };
-  }, [connect]);
+    return disconnect;
+  }, [connect, disconnect]);
 
   // Auto-scroll to bottom
   useEffect(() => {

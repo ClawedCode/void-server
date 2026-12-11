@@ -1,15 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LOOPBACK_MESSAGE } from './api';
-
-const FRAME_SPLIT = /\r?\n\r?\n/;
-
-// Extract the payload of one SSE frame: join its `data:` lines, stripping the prefix and optional space.
-const frameData = part =>
-  part
-    .split(/\r?\n/)
-    .filter(l => l.startsWith('data:'))
-    .map(l => l.replace(/^data:\s?/, ''))
-    .join('\n');
+import { parseSse } from '../../utils/sse';
 
 // POST + ReadableStream reader for the server's `data: {type, line|error}` frames.
 // Returns { run(body), cancel(), lines, running, error }; run resolves true when a `done` frame arrived.
@@ -107,14 +98,14 @@ const useSseAction = url => {
           });
           if (chunk.done) break;
           buffer += decoder.decode(chunk.value, { stream: true });
-          const parts = buffer.split(FRAME_SPLIT);
-          buffer = parts.pop();
-          parts.forEach(part => handleData(frameData(part)));
+          const { events, rest } = parseSse(buffer);
+          buffer = rest;
+          events.forEach(handleData);
         }
         // Flush a final frame that had no trailing blank line.
         if (!dropped) {
           buffer += decoder.decode();
-          if (buffer.trim()) handleData(frameData(buffer));
+          if (buffer.trim()) parseSse(`${buffer}\n\n`).events.forEach(handleData);
         }
         readerRef.current = null;
         if (dropped) live(() => setError('Connection lost'));
