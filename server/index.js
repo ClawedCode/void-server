@@ -47,7 +47,7 @@ const { createDegradedGate } = require('./middleware/degraded-gate');
 const pm2Service = require('./services/pm2-service');
 const walkthroughRoutes = require('./routes/walkthroughs');
 const { setIO } = require('./utils/broadcast');
-const { createLogRelay } = require('./utils/log-relay');
+const { createLogRelay, followLogFile } = require('./utils/log-relay');
 const { loadPlugins, stopWorkers, createJsonBodyParser } = require('./plugin-loader');
 const { getScheduler, stop: stopScheduler } = require('./services/scheduler');
 const { createJobsRoutes } = require('./routes/jobs');
@@ -194,76 +194,8 @@ console.error = function (...args) {
   }
 };
 
-// PM2 log streaming setup (cross-platform, works on Windows)
+// Under PM2 console output goes to logs/server-out.log, which is followed once the server listens
 let logStreamer = null;
-
-const setupLogStreaming = () => {
-  const logPath = path.join(__dirname, '../logs/server-out.log');
-
-  // Check if log file exists, create it if not
-  if (!fs.existsSync(logPath)) {
-    const logsDir = path.dirname(logPath);
-    if (!fs.existsSync(logsDir)) {
-      fs.mkdirSync(logsDir, { recursive: true });
-    }
-    fs.writeFileSync(logPath, '');
-  }
-
-  // Cross-platform log streaming using fs.watch + file reading
-  let lastSize = 0;
-  let lastLines = [];
-
-  // Initial read of last 50 lines
-  const content = fs.readFileSync(logPath, 'utf8');
-  lastLines = content.split('\n').slice(-50).filter(line => line.trim());
-  lastSize = fs.statSync(logPath).size;
-
-  // Broadcast initial lines
-  lastLines.forEach(line => broadcastLog('info', line));
-
-  // Watch for file changes (with Windows error handling)
-  let watcher;
-  try {
-    watcher = fs.watch(logPath, (eventType) => {
-      if (eventType !== 'change') return;
-
-      try {
-        // Check if file still exists
-        if (!fs.existsSync(logPath)) return;
-
-        const stats = fs.statSync(logPath);
-        if (stats.size <= lastSize) {
-          // File was truncated, reset
-          lastSize = stats.size;
-          return;
-        }
-
-        // Read only new content
-        const fd = fs.openSync(logPath, 'r');
-        const buffer = Buffer.alloc(stats.size - lastSize);
-        fs.readSync(fd, buffer, 0, buffer.length, lastSize);
-        fs.closeSync(fd);
-
-        const newContent = buffer.toString('utf8');
-        const lines = newContent.split('\n').filter(line => line.trim());
-        lines.forEach(line => broadcastLog('info', line));
-
-        lastSize = stats.size;
-      } catch (err) {
-        // Silently ignore file access errors (common on Windows)
-      }
-    });
-
-    watcher.on('error', (error) => {
-      // Silently ignore - log streaming is non-critical
-    });
-  } catch (err) {
-    console.log('📋 Log streaming not available (non-critical)');
-    return { close: () => {} };
-  }
-
-  return { close: () => watcher?.close() };
-};
 
 // req.id and the X-Request-Id header, named in error log lines
 app.use(requestId);
@@ -506,7 +438,7 @@ const startHttp = () => {
 
     // Start PM2 log streaming if running under PM2
     if (process.env.PM2_HOME) {
-      logStreamer = setupLogStreaming();
+      logStreamer = followLogFile(path.join(__dirname, '../logs/server-out.log'), line => broadcastLog('info', line));
       console.log(`📋 PM2 log streaming initialized`);
     }
 
