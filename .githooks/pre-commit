@@ -206,22 +206,23 @@ lint_client() {
   exit 1
 }
 
-# Scan tracked files for private details (see scripts/leak-check.js)
+# Scan tracked files for private details and check the git identity (see scripts/leak-check.js).
+# Fails closed: a missing node or a failing check blocks the commit.
 leak_check() {
   echo ""
   echo "Running leak check..."
 
   if ! command -v node &>/dev/null; then
-    echo -e "${YELLOW}Skipping leak check: node not found${NC}"
-    return 0
+    echo -e "${RED}Leak check needs node; commit blocked.${NC}"
+    exit 1
   fi
 
-  if node "$PROJECT_ROOT/scripts/leak-check.js"; then
+  if node "$PROJECT_ROOT/scripts/leak-check.js" --identity; then
     return 0
   fi
 
   echo ""
-  echo -e "${RED}Leak check failed. Remove the flagged text before committing.${NC}"
+  echo -e "${RED}Leak check failed. Remove the flagged text or fix the git identity before committing.${NC}"
   echo -e "${RED}Commit blocked.${NC}"
   exit 1
 }
@@ -254,7 +255,7 @@ main() {
     fi
   fi
 
-  # Leak check (private paths, ports, wallet addresses, .leakcheck.local literals)
+  # Leak check (private paths, ports, wallet addresses, .leakcheck.local literals, identity)
   leak_check
 
   # Format and lint client files

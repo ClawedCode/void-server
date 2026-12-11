@@ -1,6 +1,13 @@
 # Copy to .leakcheck.local (gitignored) and list one private literal per line:
 # handles, account names, persona names, private repo names, wallet addresses.
 # Matching is case-insensitive; all-digit entries (e.g. ports) only match whole numbers.
-# Literals are checked in plugins/void-plugin-mud/ only; run with `npm run leak-check`.
+# Literals are checked in every scanned file, commit message, commit identity and pushed diff;
+# run `npm run leak-check` for the file scan. Hooks: `npm run hooks:install`.
 example-handle
 example-private-repo
+
+# Optional: commits and pushes fail unless git's author and committer match one of these
+# identity: Example Name <name@example.com>
+
+# Optional: pushes fail unless the remote URL contains one of these
+# remote: github.com/example-org/

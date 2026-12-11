@@ -1,10 +1,58 @@
 #!/bin/bash
 
 # pre-push hook for void-server
-# Runs e2e tests when pushing version tags (v*)
+# 1. Leak check over the commits being pushed: messages, author/committer identities and
+#    added lines (scripts/leak-check.js --range), plus the git identity and remote URL checks
+#    from .leakcheck.local. Fails closed.
+# 2. Runs e2e tests when pushing version tags (v*)
 
-# Read stdin for refs being pushed
-while read local_ref local_sha remote_ref remote_sha; do
+PROJECT_ROOT="$(git rev-parse --show-toplevel)"
+REMOTE_NAME="$1"
+REMOTE_URL="$2"
+ZERO_SHA="0000000000000000000000000000000000000000"
+
+# githooks(5): one "<local ref> <local sha> <remote ref> <remote sha>" line per ref on stdin
+refs=()
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [[ -z "$local_ref" ]] && continue
+  refs+=("$local_ref $local_sha $remote_ref $remote_sha")
+done
+
+# ----------------------------------------------------------------------------
+# Leak check
+# ----------------------------------------------------------------------------
+if ! command -v node &>/dev/null; then
+  echo "Leak check needs node; push blocked."
+  exit 1
+fi
+
+leak_args=(--identity --remote-url "$REMOTE_URL")
+for entry in "${refs[@]}"; do
+  read -r local_ref local_sha remote_ref remote_sha <<< "$entry"
+  # Deleting a remote ref pushes no commits
+  [[ "$local_sha" == "$ZERO_SHA" ]] && continue
+  if [[ "$remote_sha" != "$ZERO_SHA" ]] && git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
+    leak_args+=(--range "${remote_sha}..${local_sha}")
+  else
+    # New remote ref (or remote tip unknown locally): everything not already on this remote
+    leak_args+=(--range "${local_sha} --not --remotes=${REMOTE_NAME}")
+  fi
+done
+
+if ! node "$PROJECT_ROOT/scripts/leak-check.js" "${leak_args[@]}"; then
+  echo ""
+  echo "========================================"
+  echo "Leak check failed. Push blocked."
+  echo "Reword or amend the flagged commits, or fix the git identity / remote."
+  echo "========================================"
+  exit 1
+fi
+
+# ----------------------------------------------------------------------------
+# E2E tests for version tags
+# ----------------------------------------------------------------------------
+for entry in "${refs[@]}"; do
+  read -r local_ref local_sha remote_ref remote_sha <<< "$entry"
   # Check if this is a version tag push
   if [[ "$local_ref" =~ ^refs/tags/v ]]; then
     tag_name=$(echo "$local_ref" | sed 's|refs/tags/||')
@@ -15,8 +63,8 @@ while read local_ref local_sha remote_ref remote_sha; do
     echo "========================================"
     echo ""
 
-    # Run e2e tests
-    npm test
+    # Run e2e tests (stdin detached: the ref list was already consumed)
+    npm test < /dev/null
     test_exit_code=$?
 
     if [ $test_exit_code -ne 0 ]; then

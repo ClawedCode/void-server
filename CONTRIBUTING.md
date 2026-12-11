@@ -14,7 +14,7 @@ git remote add upstream https://github.com/ClawedCode/void-server.git
 npm install
 cd client && npm install && cd ..
 
-# Install git hooks (linting + secret scanning)
+# Install git hooks (linting, secret scanning, leak check)
 bash .githooks/install-hooks.sh
 
 # Start development server
@@ -26,7 +26,10 @@ npm start
 ### Pre-commit Hook
 The pre-commit hook automatically runs:
 1. **Secret scanning** - blocks commits containing API keys, passwords, etc.
-2. **ESLint** - blocks commits with lint errors in `client/src/`
+2. **Leak check** - blocks private literals, home-directory paths and wrong git identities (see `docs/SECURITY.md`; set up `.leakcheck.local` from `.leakcheck.local.example`)
+3. **ESLint** - blocks commits with lint errors in `client/src/`
+
+The `commit-msg` and `pre-push` hooks run the same leak check on commit messages and on every pushed commit.
 
 ### Running Lint Manually
 ```bash
