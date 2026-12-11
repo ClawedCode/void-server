@@ -21,14 +21,6 @@ Client-side Ed25519 signature verification plugin for void-server.
 3. Click **Install**
 4. Restart the server when prompted
 
-### Via Command Line
-
-```bash
-cd void-server
-git submodule add https://github.com/anthropics/void-plugin-verify.git plugins/void-plugin-verify
-git submodule update --init --recursive
-```
-
 ## Usage
 
 This plugin provides a simple UI for verifying Ed25519 signatures from Solana wallets.
