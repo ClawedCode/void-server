@@ -33,7 +33,7 @@ const createRouter = (service) => {
 
   router.get('/sessions', asyncRoute(async (req, res) => ok(res, { sessions: service.listSessions() })))
   router.post('/sessions', requireOwner, asyncRoute(async (req, res) =>
-    ok(res, { session: service.createSession(req.body?.scenarioId) }, 201)))
+    ok(res, { session: service.createSession(req.body?.scenarioId, { loop: req.body?.loop, loopPauseSec: req.body?.loopPauseSec }) }, 201)))
   router.get('/sessions/:id', asyncRoute(async (req, res) => ok(res, { session: service.getSession(req.params.id) })))
   router.delete('/sessions/:id', requireOwner, asyncRoute(async (req, res) => {
     service.deleteSession(req.params.id)
