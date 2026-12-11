@@ -32,7 +32,20 @@ const transition = (session, to) => {
 const reset = (session) => {
   if (!TERMINAL.includes(session.status)) throw new HttpError(409, `Cannot reset a ${session.status} session`)
   const { error, ...rest } = session
-  return { ...rest, status: 'created', currentPhase: 0, currentStep: 0, completedSteps: 0, updatedAt: new Date().toISOString() }
+  return { ...rest, status: 'created', currentPhase: 0, currentStep: 0, completedSteps: 0, run: 1, updatedAt: new Date().toISOString() }
+}
+
+const MAX_LOOP_PAUSE_SEC = 600
+
+// Loop sessions restart the scenario after each completed run, waiting loopPauseSec in between.
+const loopOptions = ({ loop, loopPauseSec } = {}) => {
+  if (loop !== undefined && typeof loop !== 'boolean') throw new HttpError(400, 'loop must be a boolean')
+  if (loopPauseSec === undefined) return loop ? { loop: true, loopPauseSec: 0 } : {}
+  if (!loop) throw new HttpError(400, 'loopPauseSec needs loop: true')
+  if (!Number.isInteger(loopPauseSec) || loopPauseSec < 0 || loopPauseSec > MAX_LOOP_PAUSE_SEC) {
+    throw new HttpError(400, `loopPauseSec must be an integer 0..${MAX_LOOP_PAUSE_SEC}`)
+  }
+  return { loop: true, loopPauseSec }
 }
 
 const newSessionId = () => `wt-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`
@@ -189,12 +202,13 @@ const createWalkthroughService = ({ dataRoot, getPlugins = () => [], broadcast =
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   }
 
-  const createSession = (scenarioId) => {
+  const createSession = (scenarioId, opts) => {
     getScenario(scenarioId)
+    const loop = loopOptions(opts)
     const now = new Date().toISOString()
     return saveSession({
-      id: newSessionId(), scenarioId, status: 'created',
-      currentPhase: 0, currentStep: 0, completedSteps: 0, createdAt: now, updatedAt: now
+      id: newSessionId(), scenarioId, status: 'created', ...loop,
+      currentPhase: 0, currentStep: 0, completedSteps: 0, run: 1, createdAt: now, updatedAt: now
     })
   }
 
@@ -224,6 +238,10 @@ const createWalkthroughService = ({ dataRoot, getPlugins = () => [], broadcast =
       ...session, currentPhase: phase, currentStep: step,
       completedSteps: Math.max(session.completedSteps, stepIndex(scenario, phase, step)),
       updatedAt: new Date().toISOString()
+    }
+    if (status === 'completed' && session.loop) {
+      // The run is over but the session is not: count it and start again from the top.
+      return { ...next, currentPhase: 0, currentStep: 0, completedSteps: 0, run: (session.run || 1) + 1 }
     }
     if (status !== undefined) {
       if (!['completed', 'failed', 'stopped'].includes(status)) throw new HttpError(400, 'status must be completed, failed or stopped')

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Trash2 } from 'lucide-react';
-import { ACTIVE_STATUSES, formatBytes } from '../../lib/renders';
+import { ACTIVE_STATUSES, RENDER_SIZE_FORMAT } from '../../lib/renders';
+import { formatBytes } from '../../utils/format';
 
 const STATUS_BADGE = {
   queued: 'badge-secondary',
@@ -53,7 +54,7 @@ const RenderList = ({ renders, selectedId, onSelect, onDelete }) => (
               <div className="text-xs text-text-tertiary mt-1">
                 {render.width}×{render.height}
                 {render.format !== 'png' && ` · ${render.durationSec}s @ ${render.fps} fps`}
-                {render.size ? ` · ${formatBytes(render.size)}` : ''}
+                {render.size ? ` · ${formatBytes(render.size, RENDER_SIZE_FORMAT)}` : ''}
                 {render.createdAt ? ` · ${new Date(render.createdAt).toLocaleString()}` : ''}
               </div>
             </button>

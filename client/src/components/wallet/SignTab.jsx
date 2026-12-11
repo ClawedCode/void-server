@@ -2,6 +2,7 @@ import { useState } from 'react';
 import toast from 'react-hot-toast';
 import { Copy, PenTool, Twitter } from 'lucide-react';
 import { API_BASE } from './walletUtils';
+import { copyText } from '../../utils/clipboard';
 
 // Sign Tab
 const SignTab = ({ wallet }) => {
@@ -77,10 +78,9 @@ ${signature.signature}
           <label className="text-sm text-text-secondary">Signed Message</label>
           {signature && (
             <button
-              onClick={() => {
-                navigator.clipboard.writeText(getSignedMessageBlock());
-                toast.success('Signature copied to clipboard');
-              }}
+              onClick={() =>
+                copyText(getSignedMessageBlock(), { success: 'Signature copied to clipboard' })
+              }
               className="btn btn-secondary text-xs px-3 py-1 flex items-center gap-1"
             >
               <Copy className="w-3 h-3" />

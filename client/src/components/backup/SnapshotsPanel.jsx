@@ -13,17 +13,9 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../../utils/api';
+import { formatBytes, formatDate } from '../../utils/format';
 
 const MAX_PATHS_SHOWN = 50;
-
-const formatBytes = bytes => {
-  if (!bytes) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  return `${Math.round((bytes / Math.pow(1024, i)) * 100) / 100} ${units[i]}`;
-};
-
-const formatDate = iso => (iso ? new Date(iso).toLocaleString() : 'Never');
 
 // Editable copy of the snapshot and mirror settings (exclude patterns as one per line).
 const toForm = settings => ({

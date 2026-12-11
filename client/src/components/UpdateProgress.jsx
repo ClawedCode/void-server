@@ -21,6 +21,7 @@ import {
   reloadedRun,
   shouldReload,
 } from '../utils/update-progress.js';
+import { copyText } from '../utils/clipboard';
 
 const POLL_MS = 2000;
 
@@ -49,10 +50,7 @@ const StepRow = ({ step }) => {
   );
 };
 
-const copy = async text => {
-  await navigator.clipboard.writeText(text);
-  toast.success('Copied to clipboard');
-};
+const copy = text => copyText(text);
 
 // Fetches /health; null while the server is down.
 const serverVersion = () =>
