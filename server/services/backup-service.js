@@ -14,6 +14,7 @@ const { DATA_DIR, dataPath } = require('../utils/data-dir');
 const EventEmitter = require('events');
 const { broadcast } = require('../utils/broadcast');
 const { Neo4jService } = require('./neo4j-service');
+const { writeJsonAtomic } = require('../lib/atomic-json');
 
 const SCHEDULES = ['manual', 'hourly', 'daily', 'weekly'];
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -147,7 +148,7 @@ class BackupService extends EventEmitter {
   }
 
   async saveConfig(config) {
-    await fs.writeFile(this.configFile, JSON.stringify(config, null, 2));
+    await writeJsonAtomic(this.configFile, config);
     this.config = config;
     this.emit('config:updated', config);
   }
@@ -660,7 +661,7 @@ class BackupService extends EventEmitter {
 
     const content = await fs.readFile(this.historyFile, 'utf8').catch(() => null);
     if (!content) {
-      await fs.writeFile(this.historyFile, JSON.stringify(defaultHistory, null, 2));
+      await writeJsonAtomic(this.historyFile, defaultHistory);
       return defaultHistory;
     }
 
@@ -691,7 +692,7 @@ class BackupService extends EventEmitter {
       );
     }
 
-    await fs.writeFile(this.historyFile, JSON.stringify(history, null, 2));
+    await writeJsonAtomic(this.historyFile, history);
   }
 
   async startSchedule() {

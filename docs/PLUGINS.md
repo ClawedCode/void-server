@@ -160,12 +160,14 @@ Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyn
 | `ctx.services.render` | `{ htmlToPng(html, options) }`, only with the `render` capability |
 | `ctx.services.broadcast` | `broadcast(event, payload)`, only with the `broadcast` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
-| `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit) |
+| `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `updateJson` |
 | `ctx.log` | `info`, `warn`, `error` loggers prefixed with the plugin's short name |
 
 Plugin code must not `require` anything under `server/`; everything it may use arrives through `ctx`. Services are capability-scoped: a service whose capability is not declared is `undefined`.
 
 ### Safe paths and ids
+
+Persist JSON with `ctx.lib.writeJsonAtomic(file, data, { mode })`: it writes a temp file, fsyncs it and renames it over the target, and queues writes to the same file, so a crash or a concurrent request never leaves a half-written file. `ctx.lib.readJson(file, fallback)` returns `fallback` only when the file is missing (a corrupt file throws), and `ctx.lib.updateJson(file, fallback, current => next)` runs read-modify-write cycles one at a time.
 
 Ids that arrive in a request must pass `ctx.lib.assertSafeId` (`^[A-Za-z0-9_-]{1,80}$`), and every path under the data directory must be built with `ctx.lib.resolveInside(base, ...parts)`, which throws if the result would leave `base`. Ids such as `constructor` or `__proto__` are valid ids, so when looking up a record in a plain object by request id, use `Object.hasOwn(obj, id)`.
 

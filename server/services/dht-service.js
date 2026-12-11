@@ -15,6 +15,7 @@ const { broadcast } = require('../utils/broadcast');
 const ANNOUNCEMENT_TTL_MS = 5 * 60 * 1000;
 
 const { DATA_DIR } = require('../utils/data-dir');
+const { writeJsonAtomicSync } = require('../lib/atomic-json');
 const DHT_DIR = path.join(DATA_DIR, 'federation');
 const DHT_STATE_PATH = path.join(DHT_DIR, 'dht-state.json');
 const BOOTSTRAP_PATH = path.join(DHT_DIR, 'bootstrap-nodes.json');
@@ -391,7 +392,7 @@ class DHTService {
     if (!fs.existsSync(DHT_DIR)) {
       fs.mkdirSync(DHT_DIR, { recursive: true });
     }
-    fs.writeFileSync(DHT_STATE_PATH, JSON.stringify(this.routingTable.toJSON(), null, 2));
+    writeJsonAtomicSync(DHT_STATE_PATH, this.routingTable.toJSON());
   }
 
   /**
@@ -416,7 +417,7 @@ class DHTService {
       if (!fs.existsSync(DHT_DIR)) {
         fs.mkdirSync(DHT_DIR, { recursive: true });
       }
-      fs.writeFileSync(BOOTSTRAP_PATH, JSON.stringify([], null, 2));
+      writeJsonAtomicSync(BOOTSTRAP_PATH, []);
     }
 
     console.log(`🌐 Loaded ${this.bootstrapNodes.length} bootstrap nodes`);
@@ -429,7 +430,7 @@ class DHTService {
     const existing = this.bootstrapNodes.find(n => n.endpoint === endpoint);
     if (!existing) {
       this.bootstrapNodes.push({ endpoint, name });
-      fs.writeFileSync(BOOTSTRAP_PATH, JSON.stringify(this.bootstrapNodes, null, 2));
+      writeJsonAtomicSync(BOOTSTRAP_PATH, this.bootstrapNodes);
     }
   }
 

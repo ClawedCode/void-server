@@ -16,6 +16,7 @@ const { getFederationService } = require('./federation-service');
 const libraryService = require('./audio-library-service');
 const walletService = require('./wallet/wallet-service');
 const memorySigningService = require('./memory-signing-service');
+const { writeJsonAtomic } = require('../lib/atomic-json');
 
 const SYNC_STATE_PATH = dataPath('audio', 'sync-state.json');
 
@@ -108,7 +109,7 @@ async function loadSyncState() {
 async function saveSyncState(state) {
   const dir = path.dirname(SYNC_STATE_PATH);
   await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(SYNC_STATE_PATH, JSON.stringify(state, null, 2), 'utf-8');
+  await writeJsonAtomic(SYNC_STATE_PATH, state);
 }
 
 async function getSyncState(peerId) {

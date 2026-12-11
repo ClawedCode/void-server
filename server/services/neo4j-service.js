@@ -9,6 +9,7 @@ const neo4j = require('neo4j-driver');
 const fs = require('fs');
 const path = require('path');
 const { DATA_DIR } = require('../utils/data-dir');
+const { writeJsonAtomicSync } = require('../lib/atomic-json');
 
 const CONFIG_DIR = DATA_DIR;
 const LEGACY_CONFIG_DIR = path.resolve(__dirname, '../../config');
@@ -46,7 +47,7 @@ function loadConfig() {
       fs.copyFileSync(TEMPLATE_NEO4J_CONFIG_PATH, NEO4J_CONFIG_PATH);
       console.log('🔧 Initialized neo4j.json from data_template');
     } else {
-      fs.writeFileSync(NEO4J_CONFIG_PATH, JSON.stringify(DEFAULT_CONFIG, null, 2));
+      writeJsonAtomicSync(NEO4J_CONFIG_PATH, DEFAULT_CONFIG);
     }
   }
 
@@ -61,7 +62,7 @@ function saveConfig(config) {
   if (!fs.existsSync(CONFIG_DIR)) {
     fs.mkdirSync(CONFIG_DIR, { recursive: true });
   }
-  fs.writeFileSync(NEO4J_CONFIG_PATH, JSON.stringify(config, null, 2));
+  writeJsonAtomicSync(NEO4J_CONFIG_PATH, config);
 }
 
 class Neo4jService {

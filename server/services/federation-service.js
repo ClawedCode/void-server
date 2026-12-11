@@ -25,6 +25,7 @@ function getPeerServiceLazy() {
 }
 
 const { DATA_DIR } = require('../utils/data-dir');
+const { writeJsonAtomicSync } = require('../lib/atomic-json');
 const FEDERATION_DIR = path.join(DATA_DIR, 'federation');
 const IDENTITY_PATH = path.join(FEDERATION_DIR, 'identity.json');
 const PEERS_PATH = path.join(FEDERATION_DIR, 'peers.json');
@@ -65,7 +66,7 @@ function loadIdentity() {
 
   const identity = generateIdentity();
   identity.serverId = generateServerId(identity.publicKey);
-  fs.writeFileSync(IDENTITY_PATH, JSON.stringify(identity, null, 2));
+  writeJsonAtomicSync(IDENTITY_PATH, identity);
   console.log(`🌐 Generated new server identity: ${identity.publicKey.slice(0, 8)}...`);
   return identity;
 }
@@ -424,7 +425,7 @@ class FederationService {
       return { success: false, error: 'Name may only contain letters, numbers, spaces, hyphens, dots, underscores, and colons' };
     }
     this.identity.customName = trimmed || undefined;
-    fs.writeFileSync(IDENTITY_PATH, JSON.stringify(this.identity, null, 2));
+    writeJsonAtomicSync(IDENTITY_PATH, this.identity);
     console.log(`🌐 Server custom name set: ${trimmed || '(cleared)'}`);
     return { success: true, customName: trimmed || null };
   }
@@ -536,7 +537,7 @@ class FederationService {
    */
   savePeers() {
     const peersArray = Array.from(this.peers.values());
-    fs.writeFileSync(PEERS_PATH, JSON.stringify(peersArray, null, 2));
+    writeJsonAtomicSync(PEERS_PATH, peersArray);
   }
 
   /**

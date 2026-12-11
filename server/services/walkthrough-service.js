@@ -8,6 +8,7 @@ const crypto = require('crypto')
 const { HttpError } = require('../lib/http-error')
 const { isSafeId, assertSafeId, resolveInside } = require('../lib/safe-path')
 const { validateScenario, SCENARIO_ID } = require('../lib/walkthrough-schema')
+const { writeJsonAtomicSync } = require('../lib/atomic-json')
 
 const TERMINAL = ['completed', 'failed', 'stopped']
 const TRANSITIONS = {
@@ -61,12 +62,7 @@ const readJson = (file) => {
   return parsed
 }
 
-const writeJsonAtomic = (file, data) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2))
-  fs.renameSync(tmp, file)
-}
+const writeJsonAtomic = writeJsonAtomicSync
 
 const totalSteps = (scenario) => scenario.phases.reduce((n, p) => n + p.steps.length, 0)
 

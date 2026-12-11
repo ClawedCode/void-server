@@ -11,6 +11,7 @@ const path = require('path');
 const { dataPath } = require('../utils/data-dir');
 const { getNeo4jService } = require('./neo4j-service');
 const { getEmbeddingService } = require('./embedding-service');
+const { writeJsonAtomic } = require('../lib/atomic-json');
 
 const CONFIG_DIR = dataPath('memories');
 const LEGACY_CONFIG_DIR = path.resolve(__dirname, '../../config/memories');
@@ -210,7 +211,7 @@ async function saveToFile(memories) {
     memories
   };
 
-  await fs.writeFile(MEMORIES_FILE, JSON.stringify(data, null, 2));
+  await writeJsonAtomic(MEMORIES_FILE, data);
 }
 
 /**
