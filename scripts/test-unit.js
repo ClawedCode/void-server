@@ -25,7 +25,10 @@ if (!files.length) {
 // Tests never write to the real data/ directory (it holds the owner key, wallets and the audit log):
 // unless VOID_DATA_DIR is already set, every test process gets a throwaway <tmp>/data.
 const tmpRoot = process.env.VOID_DATA_DIR ? null : fs.mkdtempSync(path.join(os.tmpdir(), 'void-unit-'))
-const env = tmpRoot ? { ...process.env, VOID_DATA_DIR: path.join(tmpRoot, 'data') } : process.env
+// Unit tests never reach a real Neo4j or model server, whatever the shell exports: they get endpoints
+// that refuse connections (port 9). Tests that need either inject fakes.
+const OFFLINE = { NEO4J_URI: 'bolt://127.0.0.1:9', OLLAMA_URL: 'http://127.0.0.1:9' }
+const env = { ...process.env, ...(tmpRoot ? { VOID_DATA_DIR: path.join(tmpRoot, 'data') } : {}), ...OFFLINE }
 const finish = (status) => {
   if (tmpRoot) fs.rmSync(tmpRoot, { recursive: true, force: true })
   process.exit(status)
