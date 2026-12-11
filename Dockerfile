@@ -1,11 +1,12 @@
 # Void Server - Production Dockerfile
 # Multi-stage build for optimized production image
-# Uses Debian slim images (Alpine musl libc can cause esbuild/Vite issues)
+# Uses Debian slim images (Alpine musl libc can cause esbuild/Vite issues), pinned to
+# bookworm: on trixie libasound2 is a virtual package and the apt-get install below fails
 
 # =============================================================================
 # Stage 1: Builder - Install dependencies and build client
 # =============================================================================
-FROM node:20-slim AS builder
+FROM node:24-bookworm-slim AS builder
 
 WORKDIR /app
 
@@ -28,7 +29,7 @@ RUN npm run build --prefix client
 # =============================================================================
 # Stage 2: Production - Runtime image with rebuild capability
 # =============================================================================
-FROM node:20-slim
+FROM node:24-bookworm-slim
 
 # Install system dependencies:
 # - ffmpeg: video processing (video-download plugin)
