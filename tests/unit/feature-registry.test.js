@@ -39,9 +39,13 @@ test('the shipped registry covers the optional features with labels, description
   }
 })
 
-test('with nothing stored every shipped feature is on by default', (t) => {
+test('with nothing stored every shipped feature is on by default, except image generation (off until set up)', (t) => {
   const { registry } = make(t)
   for (const f of registry.list()) {
+    if (f.id === 'imagegen') {
+      assert.deepEqual(pick(f), { enabled: false, source: 'detected' })
+      continue
+    }
     assert.equal(f.enabled, true, f.id)
     assert.equal(f.source, 'default', f.id)
   }

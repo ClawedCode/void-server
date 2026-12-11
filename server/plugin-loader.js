@@ -23,11 +23,12 @@ const { createPluginAi } = require('./services/plugin-ai');
 const { createPluginSchedule } = require('./services/plugin-schedule');
 const { createPluginMemory } = require('./services/plugin-memory');
 const { createPluginNotify } = require('./services/plugin-notify');
+const { createPluginImagegen } = require('./services/plugin-imagegen');
 const { createWorkerSupervisor } = require('./services/plugin-worker');
 const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-registry');
 const { getIncidents } = require('./services/incident-service');
 
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker'];
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen'];
 const PLUGIN_PREFIX = 'void-plugin-';
 
 // Manifest "bodyLimit" (e.g. "4mb"): JSON body cap for requests under the plugin's apiPath
@@ -255,7 +256,11 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
       // Read-only recall; core.memory overrides the memory facade (tests)
       memory: has('memory') ? createPluginMemory({ memory: core.memory }) : undefined,
       notify: has('notify') ? createPluginNotify(core.notifications, pluginName) : undefined,
-      worker: has('worker') ? createPluginWorker(pluginName) : undefined
+      worker: has('worker') ? createPluginWorker(pluginName) : undefined,
+      // core.imagegen overrides the shared image generation service (tests)
+      imagegen: has('imagegen')
+        ? createPluginImagegen(core.imagegen || require('./services/imagegen/service').getImagegenService(), pluginName)
+        : undefined
     },
     guards: { requireOwner },
     lib: {
@@ -503,9 +508,15 @@ const getLoadFailures = () => loadFailures;
 // True when a lower-cased request path is the prefix itself or below it (express mounts match case-insensitively)
 const isUnderPrefix = (requestPath, prefix) => requestPath === prefix || requestPath.startsWith(`${prefix}/`);
 
+// Core routes that take more than 100 kB: an init image (at most 10 MiB, base64) and an uploaded ComfyUI workflow
+const CORE_BODY_LIMITS = [
+  { prefix: '/api/imagegen/generate', limit: '16mb' },
+  { prefix: '/api/imagegen/config', limit: '1mb' }
+];
+
 /**
- * App-wide JSON body parser. Core routes keep express's 100 kB default; requests under a
- * loaded plugin's apiPath use that plugin's manifest bodyLimit when it declares one.
+ * App-wide JSON body parser. Core routes keep express's 100 kB default (CORE_BODY_LIMITS lists the exceptions);
+ * requests under a loaded plugin's apiPath use that plugin's manifest bodyLimit when it declares one.
  * Registered before any route, so it is the parser that actually reads the body.
  */
 function createJsonBodyParser(expressModule, { getPlugins = getLoadedPlugins } = {}) {
@@ -516,8 +527,9 @@ function createJsonBodyParser(expressModule, { getPlugins = getLoadedPlugins } =
   };
   return (req, res, next) => {
     const requestPath = req.path.toLowerCase();
+    const core = CORE_BODY_LIMITS.find(c => isUnderPrefix(requestPath, c.prefix));
     const plugin = getPlugins().find(p => p.bodyLimit && isUnderPrefix(requestPath, `/api${p.mountPath}`.toLowerCase()));
-    parserFor(plugin?.bodyLimit || null)(req, res, next);
+    parserFor(core?.limit || plugin?.bodyLimit || null)(req, res, next);
   };
 }
 

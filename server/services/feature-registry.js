@@ -6,7 +6,7 @@
  *   1. a stored override in data/config/features.json ({ version: 1, overrides: { <id>: bool } }),
  *   2. auto-detection, where a feature has a cheap and honest check (detect() returns
  *      { enabled, reason } or null when it has no opinion),
- *   3. the feature's default (every shipped feature defaults to on).
+ *   3. the feature's default (on, except image generation, which is off until a generator is set up).
  * A feature required by the current run mode (federation and the wallet on a bootstrap/lite node)
  * is locked on and refuses overrides.
  *
@@ -20,6 +20,7 @@ const path = require('path')
 const { DATA_DIR, dataPath } = require('../utils/data-dir')
 const { readJsonSync, writeJsonAtomic, withLock } = require('../lib/atomic-json')
 const { HttpError } = require('../lib/http-error')
+const { hasEnabledAdapter } = require('./imagegen/detect')
 
 const FILE_VERSION = 1
 const MAX_SCAN_DEPTH = 4
@@ -86,6 +87,18 @@ const FEATURES = [
     defaultEnabled: true,
     routes: ['/api/walkthroughs'],
     dataPaths: ['walkthroughs/sessions']
+  },
+  {
+    id: 'imagegen',
+    label: 'Image generation',
+    description: 'Generate images with a Stable Diffusion WebUI API, ComfyUI or OpenAI Images backend. Turns on by itself once a generator is enabled in Settings › Image generation.',
+    defaultEnabled: false,
+    // Settings and adapter health (/api/imagegen/config, /adapters) stay open so a generator can be set up while off.
+    routes: ['/api/imagegen/generate', '/api/imagegen/jobs', '/api/imagegen/images'],
+    dataPaths: ['imagegen/images'],
+    detect: ({ dataDir }) => (hasEnabledAdapter(dataDir)
+      ? { enabled: true, reason: 'An image generator is enabled' }
+      : { enabled: false, reason: 'No image generator is enabled' })
   }
 ]
 
