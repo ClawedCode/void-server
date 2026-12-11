@@ -7,6 +7,9 @@
  * - Caching for performance (balance checks are expensive)
  */
 
+const nacl = require('tweetnacl');
+const bs58Pkg = require('bs58');
+const bs58 = bs58Pkg.default || bs58Pkg; // v6+ exposes .default in CJS
 const { Connection, PublicKey } = require('@solana/web3.js');
 const { getAssociatedTokenAddress, getAccount } = require('@solana/spl-token');
 const { createTtlCache } = require('../lib/ttl-cache');
@@ -129,8 +132,48 @@ async function checkAccess(publicKey, feature) {
   };
 }
 
+// Wallet ownership proof. A wallet address is public, so naming one proves nothing: the caller asks for
+// a challenge for its wallet, signs the returned message with the wallet key (Ed25519, the signature
+// base58-encoded, which is what a Solana wallet's signMessage produces) and sends challenge + signature.
+// A challenge is single-use, expires, and names the wallet and the server that issued it.
+const walletChallenges = createTtlCache({ maxSize: 1000 });
+const WALLET_CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const BASE58 = /^[1-9A-HJ-NP-Za-km-z]+$/;
+
 /**
- * Express middleware for token-gated routes
+ * Issue a challenge for a wallet to sign
+ * @param {string} wallet - Solana wallet address (base58)
+ * @param {string} audience - This server's ID, shown in the signed message
+ * @returns {Promise<{challenge: string, message: string, expiresAt: number}>}
+ */
+async function createWalletChallenge(wallet, audience) {
+  const challenge = bs58.encode(nacl.randomBytes(32));
+  const message = `void-server wallet proof\nserver: ${audience}\nwallet: ${wallet}\nchallenge: ${challenge}`;
+  await walletChallenges.getOrSet(challenge, WALLET_CHALLENGE_TTL_MS, () => ({ wallet, message }));
+  return { challenge, message, expiresAt: Date.now() + WALLET_CHALLENGE_TTL_MS };
+}
+
+/**
+ * Verify that the caller holds the wallet's key: `signature` must sign the message of an unused
+ * challenge issued for that wallet. The challenge is spent by the attempt, valid or not.
+ * @returns {Promise<boolean>}
+ */
+async function verifyWalletProof(wallet, challenge, signature) {
+  if (![wallet, challenge, signature].every(v => typeof v === 'string' && BASE58.test(v))) return false;
+
+  const issued = await walletChallenges.getOrSet(challenge, 0, () => null);
+  walletChallenges.delete(challenge);
+  if (!issued || issued.wallet !== wallet) return false;
+
+  const publicKey = bs58.decode(wallet);
+  const signatureBytes = bs58.decode(signature);
+  if (publicKey.length !== nacl.sign.publicKeyLength || signatureBytes.length !== nacl.sign.signatureLength) return false;
+  return nacl.sign.detached.verify(Buffer.from(issued.message), signatureBytes, publicKey);
+}
+
+/**
+ * Express middleware for token-gated routes: the caller proves it holds a wallet (see
+ * createWalletChallenge), and that wallet's balance must reach the feature's tier.
  * @param {string} feature - Feature to gate
  * @param {Object} options - Options
  * @param {boolean} options.bypass - Bypass check if no wallet provided
@@ -157,6 +200,24 @@ function requireTokens(feature, options = {}) {
 
     if (!isValidWallet(walletAddress)) {
       return res.status(400).json({ success: false, error: 'Invalid wallet address format' });
+    }
+
+    const challenge = req.headers['x-wallet-challenge'] || req.body?.walletChallenge;
+    const signature = req.headers['x-wallet-signature'] || req.body?.walletSignature;
+    if (!challenge || !signature) {
+      return res.status(401).json({
+        success: false,
+        error: 'Wallet ownership proof required',
+        hint: 'POST /api/federation/token-gate/challenge with the wallet, sign the returned message with the wallet key, then send X-Wallet-Challenge and X-Wallet-Signature (base58)'
+      });
+    }
+
+    if (!await verifyWalletProof(walletAddress, challenge, signature)) {
+      return res.status(401).json({
+        success: false,
+        error: 'Invalid wallet ownership proof',
+        hint: 'The challenge is single-use and expires; request a new one'
+      });
     }
 
     const result = await checkAccess(walletAddress, feature);
@@ -222,7 +283,7 @@ function isValidWallet(address) {
   // Solana addresses are 32-44 characters base58
   if (address.length < 32 || address.length > 44) return false;
   // Check for valid base58 characters
-  return /^[1-9A-HJ-NP-Za-km-z]+$/.test(address);
+  return BASE58.test(address);
 }
 
 module.exports = {
@@ -232,6 +293,8 @@ module.exports = {
   getClawedBalance,
   getTierForBalance,
   checkAccess,
+  createWalletChallenge,
+  verifyWalletProof,
   requireTokens,
   clearCache,
   getConfig,

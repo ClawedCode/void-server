@@ -18,27 +18,12 @@ import {
   Hammer,
   ArrowUpCircle,
 } from 'lucide-react';
-import * as LucideIcons from 'lucide-react';
 import toast from 'react-hot-toast';
 import IconPicker from '../components/IconPicker';
+import NavIcon from '../components/NavIcon';
 import { useWebSocket } from '../contexts/WebSocketContext';
 import { apiFetch } from '../utils/api';
 import { useSessionState } from '../hooks/useSessionState';
-
-// Convert kebab-case to PascalCase for lucide-react imports
-const kebabToPascal = str => {
-  return str
-    .split('-')
-    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-    .join('');
-};
-
-// Get icon component dynamically
-const getPluginIcon = iconName => {
-  if (!iconName) return Box;
-  const pascalName = kebabToPascal(iconName);
-  return LucideIcons[pascalName] || Box;
-};
 
 const SECTION_PRESETS = [
   { value: '', label: 'Standalone (no parent section)' },
@@ -505,7 +490,6 @@ const PluginManager = () => {
             </div>
           ) : (
             installedPlugins.map(plugin => {
-              const PluginIcon = getPluginIcon(plugin.navConfig?.navIcon);
               const isDisabled = plugin.enabled === false;
 
               return (
@@ -521,7 +505,8 @@ const PluginManager = () => {
                           isDisabled ? 'bg-[var(--color-border)]' : 'bg-[var(--color-background)]'
                         }`}
                       >
-                        <PluginIcon
+                        <NavIcon
+                          name={plugin.navConfig?.navIcon}
                           className={`w-6 h-6 ${
                             isDisabled
                               ? 'text-[var(--color-text-secondary)]'
@@ -660,8 +645,6 @@ const PluginManager = () => {
             </div>
           ) : (
             availablePlugins.map(plugin => {
-              const PluginIcon = getPluginIcon(plugin.icon);
-
               return (
                 <div
                   key={plugin.name}
@@ -670,7 +653,10 @@ const PluginManager = () => {
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-4">
                       <div className="w-12 h-12 rounded-lg bg-[var(--color-background)] flex items-center justify-center">
-                        <PluginIcon className="w-6 h-6 text-[var(--color-primary)]" />
+                        <NavIcon
+                          name={plugin.icon}
+                          className="w-6 h-6 text-[var(--color-primary)]"
+                        />
                       </div>
                       <div>
                         <h3 className="font-semibold text-[var(--color-text-primary)]">

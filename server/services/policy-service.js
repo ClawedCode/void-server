@@ -34,6 +34,8 @@ const MAX_NAME = 80
 const MAX_EXCEPTIONS = 10
 const RULE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/
 const PROBE_TIMEOUT_MS = 100
+// A catastrophic pattern times out on every attempt; a safe one only when the machine is busy
+const PROBE_ATTEMPTS = 3
 const PROBE_LENGTH = 2500
 const DEFAULT_MAX_ATTEMPTS = 2
 const MAX_LOG_BYTES = 1024 * 1024
@@ -85,11 +87,23 @@ const probeRuns = (regex, timeoutMs) => vm.runInNewContext('probes.forEach(p => 
 
 const compile = (source, flags) => new RegExp(source, flags)
 
+const probeFinishes = (regex, probe, timeoutMs) => {
+  for (let attempt = 0; attempt < PROBE_ATTEMPTS; attempt++) {
+    try {
+      probe(regex, timeoutMs)
+      return true
+    } catch (err) {
+      if (err.code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw err
+    }
+  }
+  return false
+}
+
 /**
- * { ok: true } or { ok: false, error } for a pattern source and its flags. timeoutMs is the probe run's
- * budget (tests pass a large one so a busy machine cannot turn an ordinary pattern into a rejection).
+ * { ok: true } or { ok: false, error } for a pattern source and its flags. timeoutMs is each probe attempt's
+ * budget; tests pass a large one so a busy machine cannot turn a slow but finite probe run into a rejection.
  */
-const checkPatternSafety = (source, flags = '', { timeoutMs = PROBE_TIMEOUT_MS } = {}) => {
+const checkPatternSafety = (source, flags = '', { probe = probeRuns, timeoutMs = PROBE_TIMEOUT_MS } = {}) => {
   if (typeof source !== 'string' || !source) return { ok: false, error: 'pattern must be a non-empty string' }
   if (source.length > MAX_PATTERN) return { ok: false, error: `pattern must be at most ${MAX_PATTERN} characters` }
   let regex
@@ -100,10 +114,7 @@ const checkPatternSafety = (source, flags = '', { timeoutMs = PROBE_TIMEOUT_MS }
   }
   if (regex.test('')) return { ok: false, error: 'pattern matches empty text' }
   if (hasNestedQuantifier(source)) return { ok: false, error: 'a repeated group contains a repeating quantifier, which can backtrack catastrophically' }
-  try {
-    probeRuns(regex, timeoutMs)
-  } catch (err) {
-    if (err.code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw err
+  if (!probeFinishes(regex, probe, timeoutMs)) {
     return { ok: false, error: `pattern takes too long on repetitive text (over ${timeoutMs} ms) and can backtrack catastrophically` }
   }
   return { ok: true }

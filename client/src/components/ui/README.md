@@ -189,6 +189,17 @@ Badge for the Socket.IO connection (`connected`, `connecting`, `disconnected`), 
 | `status`    | string | from context | Override the context value                           |
 | `showLabel` | bool   | `true`       | Dot only when false (label stays for screen readers) |
 
+### CopyButton
+
+Icon button that copies text through `copyText()` (`utils/clipboard.js`: toasts the result, and an error toast when the browser refuses) and shows a check for two seconds. Use `copyText` directly when the trigger is not an icon button.
+
+| Prop      | Type           | Default                 | Notes                       |
+| --------- | -------------- | ----------------------- | --------------------------- |
+| `text`    | string         |                         | What to copy                |
+| `size`    | `'sm' \| 'md'` | `'sm'`                  | Icon size                   |
+| `label`   | string         | `'Copy to clipboard'`   | Tooltip and accessible name |
+| `success` | string         | `'Copied to clipboard'` | Toast text                  |
+
 ### ErrorBoundary
 
 Catches render errors below it and shows a fallback with "Try again" and "Reload page". A failed page download (stale chunk after an update) gets its own message, and "Try again" re-imports a page loaded through `lazyWithReload`. Layout wraps every routed page in one, keyed on the path, so navigating away recovers. Caught errors are sent to Logs → Browser through the error reporter (`reportError`), since React does not pass them to `window.onerror`.
@@ -203,6 +214,7 @@ Catches render errors below it and shows a fallback with "Try again" and "Reload
 ## Helpers (not components)
 
 - `keyNav.js` - `nextTabIndex`, `nextOptionIndex`, `typeaheadIndex`: the roving-index key logic, unit-tested.
+- `../../utils/clipboard.js` - `copyText(text, { success, failure })`, the one place that calls `navigator.clipboard`.
 - `confirmStore.js` - the queue behind `confirm()`.
 - `useOverlay.js` - focus trap, Escape, scroll lock and focus restore for Modal and MobileDrawer.
 - `useListbox.js` - open state and keyboard handling for CustomSelect and MultiSelect.

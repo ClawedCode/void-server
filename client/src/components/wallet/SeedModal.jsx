@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { Copy, Eye, EyeOff } from 'lucide-react';
 import { API_BASE } from './walletUtils';
+import { copyText } from '../../utils/clipboard';
 
 // Seed Phrase Modal
 const SeedModal = ({ group, onClose }) => {
@@ -24,10 +25,7 @@ const SeedModal = ({ group, onClose }) => {
     fetchSeed();
   }, [group.id, onClose]);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(seedPhrase);
-    toast.success('Seed phrase copied');
-  };
+  const handleCopy = () => copyText(seedPhrase, { success: 'Seed phrase copied' });
 
   return (
     <div
