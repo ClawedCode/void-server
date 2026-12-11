@@ -43,6 +43,7 @@ data/
 ├── agent-safety/       # trust.json: default trust-store file of the agent-safety helpers (features pass their own file; 0600)
 ├── plugin-workers/     # status.json: last known state of each plugin worker, read by npm run doctor
 ├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
+├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── ai-providers.json   # AI provider configuration
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
@@ -204,6 +205,21 @@ Deleting the directory resets the bot to its defaults (off, dry run, no channels
 | `images/<id>.json` | Our sidecar, written after the image: `id`, `file`, `mime`, `bytes`, `sha256`, `createdAt`, `adapter`, `model`, `prompt`, `negativePrompt`, `seed`, `params` (size, steps, guidance, count, strength), `initImage` (`mime` and `sha256` of a start image, never its bytes), `jobId` and `source` (`owner` or `plugin:<name>`). |
 
 Deleting an image from the gallery removes both files. Deleting `images/` empties the gallery; deleting `config.json` switches every generator off. See [IMAGEGEN.md](IMAGEGEN.md).
+
+### Fine-tune plugin (`data/void-plugin-finetune/`)
+
+| Path | Contents |
+|------|----------|
+| `datasets/<id>/train.jsonl`, `val.jsonl` | An exported dataset, one record per line in the chosen format (`chat`, `alpaca` or `sharegpt`). Written to a temp file, fsynced and renamed; 0600 in a 0700 directory. |
+| `datasets/<id>/manifest.json` | Name, format, Axolotl type, counts (train, validation, excluded, dropped per reason, secret kinds, untrusted skipped), token estimate, the sources, filters and split (ratio, seed) used, AI rewrite counts, and bytes, lines and sha256 of each JSONL file. Written last, so a dataset with a manifest is complete. |
+| `jobs/<id>/job.json` | A training job: state, target, dataset, training form, times, pid, parsed progress, the last 200 log lines (scrubbed), exit code, error, adapter path, ssh host and remote directory or the runner's job id. Never the runner token. Written atomically, 0600. |
+| `jobs/<id>/config.yml` | The generated Axolotl config (0600). |
+| `jobs/<id>/train.log`, `exit.json` | Output of a local or ssh job and the launcher's exit record (`{ code, signal, endedAt }`), both 0600. |
+| `jobs/<id>/out/`, `prepared/` | Axolotl's adapter output and tokenized dataset cache (local jobs only). |
+| `jobs/<id>/Modelfile` | Written by **Register with Ollama** (`FROM` base, `ADAPTER` path). |
+| `settings.json` | Runner settings: ssh host alias, remote directory, HTTP runner URL. 0600. The runner token is the named secret `void-plugin-finetune/RUNNER_TOKEN` in `secrets.json`. |
+
+Deleting a dataset or a finished job from the page removes its directory; deleting the whole directory removes every dataset, job and runner setting (a job that is still training keeps running until it ends). See the [plugin README](../plugins/void-plugin-finetune/README.md).
 
 ### AI usage ledger (`data/ai/usage.jsonl`)
 

@@ -1,0 +1,31 @@
+{
+  "name": "void-plugin-finetune",
+  "version": "0.1.0",
+  "minServerVersion": "0.18.0",
+  "description": "Build curated fine-tuning datasets from your own chats and memories, and run QLoRA training with Axolotl locally or on a runner you configure",
+  "server": {
+    "entry": "server/index.js"
+  },
+  "client": {
+    "entry": "client/index.jsx",
+    "routes": [
+      {
+        "path": "",
+        "component": "FinetunePage",
+        "title": "Fine-tune"
+      }
+    ]
+  },
+  "capabilities": ["datasets", "ai", "secrets", "notify", "worker"],
+  "bodyLimit": "1mb",
+  "nav": {
+    "section": null,
+    "title": "Fine-tune",
+    "icon": "graduation-cap"
+  },
+  "defaultMountPath": "/finetune",
+  "dependencies": {
+    "runtime": ["react-hot-toast", "lucide-react"],
+    "devDependencies": []
+  }
+}
