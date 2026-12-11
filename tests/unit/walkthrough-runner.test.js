@@ -162,3 +162,115 @@ test('bridge ignores foreign origins and answers commands/queries', async () => 
     { type: 'walkthrough:event', name: 'ev', data: { k: 1 } }
   ])
 })
+
+const domScenario = {
+  phases: [{ steps: [{ action: 'click', selector: '#go', frame: 2 }, { action: 'a.one' }, { action: 'type', selector: '#q', text: 'x', wait: { event: 'typed' } }] }]
+}
+
+test('DOM steps run through dom() with fresh events, page actions through send', async () => {
+  const { createRunner } = await load()
+  const h = harness({ scenario: domScenario })
+  h.opts.clearEvents = (frame) => h.log.push(['clear', frame])
+  h.opts.dom = async (frame, step, signal) => { h.log.push(['dom', frame, step.action, signal.aborted]); return null }
+  assert.equal(await createRunner(h.opts).run(), 'completed')
+  assert.deepEqual(h.log.map(e => e.slice(0, 3)), [
+    ['clear', 2], ['dom', 2, 'click'], ['send', 1, 'a.one'], ['clear', 1], ['dom', 1, 'type'], ['event', 1, 'typed']
+  ])
+})
+
+test('a failing DOM step fails the run with its message; without dom() it fails clearly', async () => {
+  const { createRunner } = await load()
+  const h = harness({ scenario: domScenario })
+  h.opts.dom = async () => 'Element not found: #go (waited 10000 ms)'
+  assert.equal(await createRunner(h.opts).run(), 'failed')
+  assert.equal(h.progress.at(-1).error, 'Element not found: #go (waited 10000 ms)')
+
+  const bare = harness({ scenario: domScenario })
+  assert.equal(await createRunner(bare.opts).run(), 'failed')
+  assert.equal(bare.progress.at(-1).error, 'DOM actions are not available')
+})
+
+test('stop returns at once while an action is still pending', async () => {
+  const { createRunner } = await load()
+  const h = harness({ scenario })
+  h.opts.send = () => new Promise(() => {})
+  const runner = createRunner(h.opts)
+  const done = runner.run()
+  await new Promise(r => setImmediate(r))
+  runner.stop()
+  assert.equal(await done, 'stopped')
+})
+
+test('sleep resolves early and clears its timer when the signal aborts', async () => {
+  const { sleep } = await load()
+  const timers = () => process.getActiveResourcesInfo().filter(r => r === 'Timeout').length
+  const before = timers()
+  const controller = new AbortController()
+  const nap = sleep(600000, controller.signal)
+  assert.equal(timers(), before + 1)
+  controller.abort()
+  await nap
+  assert.equal(timers(), before)
+  await sleep(1, controller.signal)
+  await sleep(5)
+})
+
+const loopScenario = { phases: [{ steps: [{ action: 'a.one' }, { action: 'a.two' }] }] }
+
+test('loop mode restarts the scenario after each completed run until stopped', async () => {
+  const { createRunner } = await load()
+  const h = harness({ scenario: loopScenario })
+  let runner
+  const completed = []
+  h.opts.loop = true
+  h.opts.loopPauseMs = 5000
+  h.opts.onRunComplete = async () => {
+    completed.push(h.clock)
+    if (completed.length === 3) runner.stop()
+  }
+  runner = createRunner(h.opts)
+  assert.equal(await runner.run(0, 1), 'stopped')
+  assert.deepEqual(h.log.filter(e => e[0] === 'send').map(e => e[2]), ['a.two', 'a.one', 'a.two', 'a.one', 'a.two'])
+  assert.deepEqual(completed, [0, 5000, 10000])
+  assert.deepEqual(h.log.filter(e => e[0] === 'sleep').map(e => e[1]), [5000, 5000])
+})
+
+test('loop mode stops at once during the pause between runs, leaving no timer behind', async () => {
+  const { createRunner, sleep } = await load()
+  const h = harness({ scenario: loopScenario })
+  const timers = () => process.getActiveResourcesInfo().filter(r => r === 'Timeout').length
+  const before = timers()
+  let runner
+  h.opts.sleep = sleep
+  h.opts.loop = true
+  h.opts.loopPauseMs = 600000
+  h.opts.onRunComplete = async () => { setImmediate(() => runner.stop()) }
+  runner = createRunner(h.opts)
+  const started = Date.now()
+  assert.equal(await runner.run(), 'stopped')
+  assert.ok(Date.now() - started < 1000)
+  assert.equal(timers(), before)
+  assert.equal(h.log.filter(e => e[0] === 'send').length, 2)
+})
+
+test('loop mode ends on a failed run and holds the next run while paused', async () => {
+  const { createRunner } = await load()
+  const h = harness({ scenario: loopScenario, sendImpl: () => ({ ok: false, error: 'boom' }) })
+  h.opts.loop = true
+  let runs = 0
+  h.opts.onRunComplete = async () => { runs++ }
+  assert.equal(await createRunner(h.opts).run(), 'failed')
+  assert.equal(runs, 0)
+
+  const p = harness({ scenario: loopScenario })
+  let runner
+  p.opts.loop = true
+  p.opts.onRunComplete = async () => { if (++runs === 1) runner.pause(); else runner.stop() }
+  runner = createRunner(p.opts)
+  const done = runner.run()
+  await new Promise(r => setImmediate(r))
+  assert.equal(p.log.filter(e => e[0] === 'send').length, 2, 'second run waits for resume')
+  runner.resume()
+  assert.equal(await done, 'stopped')
+  assert.equal(p.log.filter(e => e[0] === 'send').length, 4)
+})

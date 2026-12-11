@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Globe, Download, Upload, RefreshCw, Radio, Music, Users, BarChart3 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { copyText } from '../../utils/clipboard';
 
 const Card = ({ title, icon, children, actions }) => {
   const IconComp = icon;
@@ -140,8 +141,7 @@ export default function AudioSharing() {
 
   const copyExport = () => {
     if (!lastExport) return;
-    navigator.clipboard.writeText(JSON.stringify(lastExport, null, 2));
-    toast.success('Export data copied to clipboard');
+    copyText(JSON.stringify(lastExport, null, 2), { success: 'Export data copied to clipboard' });
   };
 
   if (loading) {

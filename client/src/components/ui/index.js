@@ -1,6 +1,7 @@
 // The void-server UI kit. Check here (and README.md) before writing a new component.
 export { default as ConfirmDialog } from './ConfirmDialog.jsx';
 export { default as ConnectionStatus } from './ConnectionStatus.jsx';
+export { default as CopyButton } from './CopyButton.jsx';
 export { default as CustomSelect } from './CustomSelect.jsx';
 export { default as DiffViewer } from './DiffViewer.jsx';
 export { default as EmptyState } from './EmptyState.jsx';

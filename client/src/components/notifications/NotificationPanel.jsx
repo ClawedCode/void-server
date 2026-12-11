@@ -8,8 +8,8 @@ import {
   formatCount,
   groupNotifications,
   isInAppLink,
-  relativeTime,
 } from '../../utils/notifications';
+import { relativeTime } from '../../utils/format';
 
 const FILTERS = [
   { id: 'all', label: 'All' },
@@ -54,7 +54,7 @@ function NotificationItem({ item, now, onOpen, onRead, onDismiss }) {
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-text-tertiary">
             <span className={`rounded px-1.5 font-medium ${tone.badge}`}>{tone.label}</span>
             <time dateTime={item.updatedAt} title={when.toLocaleString()}>
-              {relativeTime(item.updatedAt, now)}
+              {relativeTime(item.updatedAt, now, { short: true })}
             </time>
             <span className="truncate font-mono">{item.source}</span>
           </div>
