@@ -200,6 +200,8 @@ Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyn
 | `ctx.services.worker` | `{ register({ start, stop }), status() }` for one long-running worker, only with the `worker` capability |
 | `ctx.services.imagegen` | `{ generate(input) }` runs an image generation with the owner's generators, only with the `imagegen` capability |
 | `ctx.services.datasets` | `{ listChats(), chatMessages(id), listMemories() }`, read-only bulk access to the owner's chats and memories, only with the `datasets` capability |
+| `ctx.services.media` | `{ render, still, get, file, remove, checkGlsl }` for the code-to-video renderer and its quality gates, only with the `media` capability |
+| `ctx.services.ipfs` | `{ status(), add(input, { name }) }` pins content on the owner's IPFS node, only with the `ipfs` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
 | `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `updateJson`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)) |
 | `ctx.audit(req, action, target, detail)` | Records an owner action in the audit log as `plugin.<short-name>.<action>`; `action` matches `^[a-z][a-z0-9_.-]{0,63}$`. Put ids and changed keys in `detail`, never secrets or message text |
@@ -218,7 +220,7 @@ Ids that arrive in a request must pass `ctx.lib.assertSafeId` (`^[A-Za-z0-9_-]{1
 Plugins declare what they need in `manifest.json`; unknown names are ignored with a warning.
 
 ```json
-{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets"] }
+{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets", "media", "ipfs"] }
 ```
 
 | Capability | Effect |
@@ -235,6 +237,8 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 | `worker` | `ctx.services.worker.register({ start, stop })` hands the loader one long-running worker (a bot connection, a watcher) that it starts, stops and restarts for you; see [Workers](#workers-worker-capability) below. |
 | `imagegen` | `ctx.services.imagegen.generate({ prompt, ... })` generates images with the owner's configured generators; see [Image generation](#image-generation-imagegen-capability) below. |
 | `datasets` | Read-only bulk access to the owner's own chats and memories, for plugins that export them (the fine-tune plugin builds training data with it). `listChats()` resolves to chat metadata (`id`, `title`, `templateId`, `space`, `createdAt`, `updatedAt`, `messageCount`); `chatMessages(id)` to the active branch's user and assistant text turns (`role`, `content`, `timestamp`), or `null` for an unknown or unsafe id; `listMemories()` to every memory (up to 10000) as `id`, `text`, `context`, `category`, `scope`, `importance`, `tags`, `source`, `timestamp` and `untrusted` (true for federation and marketplace memories). Embeddings, wallets and secrets are never reachable. Leave untrusted memories out by default, and drop anything `ctx.lib.secretKinds` flags before it leaves the server. |
+| `media` | `ctx.services.media` renders GLSL, canvas or three.js code to video or a still with the shared renderer and runs its quality gates; see [Rendering media](#rendering-media-media-capability) below. |
+| `ipfs` | `ctx.services.ipfs` pins files or buffers on the owner's IPFS node; see [Pinning to IPFS](#pinning-to-ipfs-ipfs-capability) below. |
 
 ### Images in plugin AI
 
@@ -322,6 +326,40 @@ const caption = await ctx.services.ai.generate('Describe this image.', { images:
 - The call waits for the job and resolves `{ jobId, images }`: each image's sidecar plus `path`, the absolute path of the stored file (inside the data directory, so it can go straight to `ctx.services.ai.generate`). The images also appear in the owner's gallery.
 - Generations share the owner's queue: one runs at a time and a full queue is an `HttpError(429)`. A failed generation is an `HttpError(502)` (504 for a timeout) with `kind` (`auth`, `rate-limit`, `upstream`, `timeout`, ...).
 - Each call is audited as `imagegen.generate` under your plugin's name, with the prompt's length and hash, never its text.
+
+### Rendering media (`media` capability)
+
+Render generative code with the same renderer as the **Renders** page ([MEDIA.md](MEDIA.md#renderer)):
+
+```javascript
+const { media } = ctx.services;
+const { id } = await media.render({ kind: 'canvas', code, width: 480, height: 270, fps: 30, durationSec: 4, format: 'mp4', seed: 7 });
+// later: { status, progress, quality, flashSafe, ... } once done
+const render = await media.get(id);
+const { png, check } = await media.still({ kind: 'glsl', code: shader, width: 320, height: 180, fps: 30, format: 'png', atSec: 1 });
+```
+
+| Method | Description |
+|--------|-------------|
+| `render(input)` | Queues a render; `input` is the body of `POST /api/media/renders` (same validation: 400 for bad input, 422 with `line` for code errors, 503 without ffmpeg for video, 429 when the queue is full). Resolves `{ id, status }`. The render is tagged `source: "plugin:<name>"` and audited as `media.render.create` under the plugin. |
+| `still(input)` | One PNG frame rendered in memory (no job, no file, never needs ffmpeg): `input.format` must be `png`. Resolves `{ png, check }`: `check` is `{ passed, issues, metrics }` from the frame checks (black, blank or low-contrast frame; `metrics` as `analyzeFrame`), or `null` if the frame could not be decoded. |
+| `get(id)` / `file(id)` | The render (as `GET /api/media/renders/:id`) and `{ path, contentType, name }` of its file, or `null`. Only renders the plugin started are visible. |
+| `remove(id)` | Cancels or deletes one of the plugin's own renders (`false` for any other id); audited as `media.render.delete`. |
+| `checkGlsl(source)` | The static GLSL checks: `{ ok, issues }`. |
+
+`render` and `still` answer 503 while the **Renders** feature is off (Settings › Features). Renders from plugins also show on the Renders page.
+
+### Pinning to IPFS (`ipfs` capability)
+
+```javascript
+const { available, reason } = await ctx.services.ipfs.status();     // reason says what to fix when unavailable
+const pin = await ctx.services.ipfs.add({ path: file.path }, { name: 'clip.mp4' }); // or add(buffer, { name })
+// pin: { cid, name, size, gatewayUrl, ... } (also listed on the IPFS page)
+```
+
+- `status()` checks the **IPFS** feature, the IPFS settings and the daemon (3 s timeout).
+- `add(input, { name })` takes a Buffer or `{ path }`. A path must resolve inside the data directory (symlinks included) and be a regular file; anything else is a 400, a missing file a 404, empty content a 400. When IPFS is unavailable it answers 503 with the reason. Pins are recorded in the IPFS pin registry with `source: "plugin:<name>"` and audited as `ipfs.add` (cid and size) under the plugin.
+- Publishing is permanent once a pin spreads: call `add` only from an owner-only route the owner triggered, never from a schedule or a worker.
 
 ### Scheduled jobs (`schedule` capability)
 
@@ -498,7 +536,7 @@ import { useWalkthroughBridge } from '@void/walkthrough/useWalkthroughBridge';
 
 ## Linting Plugin Client Code
 
-`npm run lint` in `client/` lints the core client and the in-tree plugin clients (`plugins/void-plugin-mud/client`, `plugins/void-plugin-discord/client`, `plugins/void-plugin-finetune/client`) with the same React and react-hooks rules. The pre-commit hook runs it whenever staged files touch any of them.
+`npm run lint` in `client/` lints the core client and the in-tree plugin clients (`plugins/void-plugin-mud/client`, `plugins/void-plugin-discord/client`, `plugins/void-plugin-finetune/client`, `plugins/void-plugin-animation/client`) with the same React and react-hooks rules. The pre-commit hook runs it whenever staged files touch any of them.
 
 ## Plugin Locations
 

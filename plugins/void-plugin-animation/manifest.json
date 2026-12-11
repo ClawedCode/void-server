@@ -1,0 +1,31 @@
+{
+  "name": "void-plugin-animation",
+  "version": "0.1.0",
+  "minServerVersion": "0.18.0",
+  "description": "Generative animation workspace: content skills, versioned code assets and seeded variations rendered to video, reviewed and optionally pinned to IPFS",
+  "server": {
+    "entry": "server/index.js"
+  },
+  "client": {
+    "entry": "client/index.jsx",
+    "routes": [
+      {
+        "path": "",
+        "component": "AnimationPage",
+        "title": "Animation"
+      }
+    ]
+  },
+  "capabilities": ["media", "ipfs"],
+  "bodyLimit": "1mb",
+  "nav": {
+    "section": null,
+    "title": "Animation",
+    "icon": "palette"
+  },
+  "defaultMountPath": "/animation",
+  "dependencies": {
+    "runtime": ["react-hot-toast", "lucide-react"],
+    "devDependencies": []
+  }
+}

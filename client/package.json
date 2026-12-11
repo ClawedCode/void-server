@@ -8,7 +8,7 @@
     "build": "vite build",
     "format": "prettier --write src/",
     "format:check": "prettier --check src/",
-    "lint": "eslint . && cd .. && client/node_modules/.bin/eslint -c client/eslint.config.js --no-error-on-unmatched-pattern 'plugins/void-plugin-mud/client/**/*.{js,jsx}' 'plugins/void-plugin-discord/client/**/*.{js,jsx}' 'plugins/void-plugin-finetune/client/**/*.{js,jsx}'",
+    "lint": "eslint . && cd .. && client/node_modules/.bin/eslint -c client/eslint.config.js --no-error-on-unmatched-pattern 'plugins/void-plugin-mud/client/**/*.{js,jsx}' 'plugins/void-plugin-discord/client/**/*.{js,jsx}' 'plugins/void-plugin-finetune/client/**/*.{js,jsx}' 'plugins/void-plugin-animation/client/**/*.{js,jsx}'",
     "preview": "vite preview"
   },
   "dependencies": {

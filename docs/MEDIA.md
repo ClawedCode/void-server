@@ -25,6 +25,7 @@ if (!flash.passed) console.log(`⚠️ Flashing in ${flash.worstWindow.startSec}
 | `scoreFrames(frames)` / `scoreVideo(videoPath, { samples = 12 })` | `{ score, issues, metrics }` |
 | `computeQualityScore(metrics)` | `{ score, issues }` |
 | `encodeContactSheet(frames, { columns })` | PNG `Buffer` of the frames in a grid (`encodePng(frame)` for one frame) |
+| `decodePng(png)` | RGB24 frame from an 8-bit RGB or RGBA PNG without interlacing (every row filter; alpha is composited over black), such as a renderer still |
 | `checkGlslSource(source)` | `{ ok, issues: [{ code, severity, message, line? }] }` |
 | `probeVideo(path)`, `sampleVideoFrames(path, { samples = 12 })`, `analyzeVideo(path)` | Size, frame rate and duration; evenly spaced frames; `{ flash, score, sequence }` |
 
@@ -182,7 +183,7 @@ Everything is built in `data/media/renders/.tmp/<id>/` and the result is renamed
 }
 ```
 
-The code itself is never stored, only its sha256. A render that fails the flash check is kept, with `flashSafe: false`; a quality analysis that cannot run gives `quality: null`, `flashSafe: null` and `qualityError`. PNG renders have `quality: null`.
+A render started by a plugin through the `media` capability also has `"source": "plugin:<name>"`. The code itself is never stored, only its sha256. A render that fails the flash check is kept, with `flashSafe: false`; a quality analysis that cannot run gives `quality: null`, `flashSafe: null` and `qualityError`. PNG renders have `quality: null`.
 
 ### Jobs and routes
 
@@ -198,7 +199,9 @@ Owner only, part of the optional **Renders** feature (Settings › Features). No
 
 Before queueing, `POST` validates the input (400), checks that ffmpeg and ffprobe exist for video output (503, never downloads them), resolves `audio` (400 outside `data/`, 404 missing, 422 without audio), and runs a preflight that loads the code and draws its first frame: code errors answer 422 `{ error, line, column, errors }` right away (for shaders `errors` lists every compiler message). One render runs at a time; with four renders queued or running, `POST` answers 429. Failed jobs stay listed (the last 20) until deleted or the server restarts.
 
-Ids match `[A-Za-z0-9_-]` (400 otherwise, 404 when unknown). The JSON body limit for this route is 1 MB, enough for 200 KB of escaped code.
+Ids match `[A-Za-z0-9_-]` (400 otherwise, 404 when unknown).
+
+The service also has `still(input)`: the same validation and preflight for PNG input only, returning the frame's PNG bytes without queueing a job or writing a file (so it never needs ffmpeg). Plugins reach it, and the rest of the renderer, through the `media` capability ([PLUGINS.md](PLUGINS.md#rendering-media-media-capability)). The JSON body limit for this route is 1 MB, enough for 200 KB of escaped code.
 
 Progress goes to owner sockets as `media-render:progress`: the job (as `GET /:id` returns it) on every status change and at most every 250 ms while frames render, the finished record with `status: 'done'`, and `{ id, deleted: true }` after a delete.
 

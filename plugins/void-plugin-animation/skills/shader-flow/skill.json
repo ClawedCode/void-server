@@ -1,0 +1,17 @@
+{
+  "id": "shader-flow",
+  "name": "Shader flow",
+  "kind": "glsl",
+  "version": "1.0.0",
+  "description": "A domain-warped noise field: fbm fed back into its own coordinates, coloured with a cosine palette and drifting slowly.",
+  "tags": ["shader", "noise", "abstract", "loop"],
+  "params": [
+    { "name": "speed", "type": "float", "min": 0.02, "max": 0.4, "default": 0.12, "role": "speed", "label": "Drift speed", "step": 0.01 },
+    { "name": "scale", "type": "float", "min": 1.0, "max": 5.0, "default": 1.6, "role": "density", "label": "Feature scale", "step": 0.1 },
+    { "name": "warp", "type": "float", "min": 0.3, "max": 2.5, "default": 1.1, "label": "Warp strength", "step": 0.05 },
+    { "name": "hue", "type": "float", "min": 0.0, "max": 1.0, "default": 0.6, "label": "Palette shift", "step": 0.01 },
+    { "name": "shade", "type": "float", "min": 0.0, "max": 0.8, "default": 0.45, "label": "Shadow depth", "step": 0.05 }
+  ],
+  "assets": ["noise@1", "palette@1"],
+  "example": "example.glsl"
+}

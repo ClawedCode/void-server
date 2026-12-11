@@ -1,0 +1,9 @@
+{
+  "name": "void-plugin-animation",
+  "version": "0.1.0",
+  "description": "Generative animation workspace for void-server: content skills, versioned code assets, seeded variations and reviewed creations",
+  "main": "server/index.js",
+  "private": true,
+  "keywords": ["void-plugin", "animation", "generative"],
+  "license": "ISC"
+}

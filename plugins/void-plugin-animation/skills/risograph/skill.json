@@ -1,0 +1,18 @@
+{
+  "id": "risograph",
+  "name": "Risograph",
+  "kind": "canvas",
+  "version": "1.0.0",
+  "description": "A two-ink halftone print: rotated dot screens multiplied over paper, slightly out of register, with paper grain.",
+  "tags": ["print", "halftone", "two-ink", "texture"],
+  "params": [
+    { "name": "speed", "type": "float", "min": 0.05, "max": 0.6, "default": 0.2, "role": "speed", "label": "Drift speed", "step": 0.01 },
+    { "name": "cell", "type": "int", "min": 4, "max": 12, "default": 7, "role": "size", "label": "Dot spacing (px)" },
+    { "name": "shapes", "type": "int", "min": 2, "max": 8, "default": 4, "role": "density", "label": "Shapes per ink" },
+    { "name": "misregister", "type": "float", "min": 0, "max": 6, "default": 2.5, "label": "Misregistration (px)", "step": 0.5 },
+    { "name": "inkHue", "type": "float", "min": 0, "max": 360, "default": 0, "label": "Ink hue shift", "step": 5 },
+    { "name": "grain", "type": "float", "min": 0, "max": 1, "default": 0.5, "label": "Paper grain", "step": 0.05 }
+  ],
+  "assets": ["prng@1", "easing@1"],
+  "example": "example.js"
+}

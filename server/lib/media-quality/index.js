@@ -3,7 +3,7 @@
 const { createFlashAnalyzer } = require('./flash')
 const { analyzeFrame, compareFrames, assessFrameSequence } = require('./frame-checks')
 const { scoreFrames, computeQualityScore } = require('./score')
-const { encodePng } = require('./png')
+const { encodePng, decodePng } = require('./png')
 const { encodeContactSheet } = require('./contact-sheet')
 const { checkGlslSource } = require('./glsl')
 const video = require('./video')
@@ -16,6 +16,7 @@ module.exports = {
   scoreFrames,
   computeQualityScore,
   encodePng,
+  decodePng,
   encodeContactSheet,
   checkGlslSource,
   probeVideo: video.probeVideo,
