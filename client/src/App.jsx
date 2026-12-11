@@ -1,24 +1,33 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { Routes, Route } from 'react-router-dom';
 import Layout from './components/Layout';
-import Dashboard from './pages/Dashboard';
-import PluginManager from './pages/PluginManager';
-import LogsPage from './pages/LogsPage';
-import PluginViewer from './pages/PluginViewer';
-import SettingsPage from './pages/SettingsPage';
-import ChatPage from './pages/ChatPage';
-import BranchTreePage from './pages/BranchTreePage';
-import TemplatesPage from './pages/TemplatesPage';
-import VariablesPage from './pages/VariablesPage';
-import MemoriesPage from './pages/MemoriesPage';
-import BrowsersPage from './pages/BrowsersPage';
-import IPFSPage from './pages/IPFSPage';
-import FederationPage from './pages/FederationPage';
-import WalletPage from './pages/WalletPage';
-import AudioPage from './pages/AudioPage';
-import WalkthroughsPage from './pages/walkthroughs/WalkthroughsPage';
-import WalkthroughAdminPage from './pages/walkthroughs/WalkthroughAdminPage';
-import WalkthroughStreamPage from './pages/walkthroughs/WalkthroughStreamPage';
+import { lazyWithReload } from './lib/lazyWithReload';
+import { ErrorBoundary, Spinner } from './components/ui';
+
+// Routed pages load on demand (each is its own chunk). lazyWithReload retries a failed download
+// and, when the failure comes from a newer deploy, reloads the page once to pick up the new build.
+const Dashboard = lazyWithReload(() => import('./pages/Dashboard'));
+const PluginManager = lazyWithReload(() => import('./pages/PluginManager'));
+const LogsPage = lazyWithReload(() => import('./pages/LogsPage'));
+const PluginViewer = lazyWithReload(() => import('./pages/PluginViewer'));
+const SettingsPage = lazyWithReload(() => import('./pages/SettingsPage'));
+const ChatPage = lazyWithReload(() => import('./pages/ChatPage'));
+const BranchTreePage = lazyWithReload(() => import('./pages/BranchTreePage'));
+const TemplatesPage = lazyWithReload(() => import('./pages/TemplatesPage'));
+const VariablesPage = lazyWithReload(() => import('./pages/VariablesPage'));
+const MemoriesPage = lazyWithReload(() => import('./pages/MemoriesPage'));
+const BrowsersPage = lazyWithReload(() => import('./pages/BrowsersPage'));
+const IPFSPage = lazyWithReload(() => import('./pages/IPFSPage'));
+const FederationPage = lazyWithReload(() => import('./pages/FederationPage'));
+const WalletPage = lazyWithReload(() => import('./pages/WalletPage'));
+const AudioPage = lazyWithReload(() => import('./pages/AudioPage'));
+const WalkthroughsPage = lazyWithReload(() => import('./pages/walkthroughs/WalkthroughsPage'));
+const WalkthroughAdminPage = lazyWithReload(
+  () => import('./pages/walkthroughs/WalkthroughAdminPage')
+);
+const WalkthroughStreamPage = lazyWithReload(
+  () => import('./pages/walkthroughs/WalkthroughStreamPage')
+);
 
 function App() {
   const [plugins, setPlugins] = useState([]);
@@ -43,7 +52,16 @@ function App() {
   return (
     <Routes>
       {/* Full-screen capture view: intentionally outside Layout (no sidebar/chrome) */}
-      <Route path="walkthroughs/:sessionId/stream" element={<WalkthroughStreamPage />} />
+      <Route
+        path="walkthroughs/:sessionId/stream"
+        element={
+          <ErrorBoundary>
+            <Suspense fallback={<Spinner center label="Loading page" />}>
+              <WalkthroughStreamPage />
+            </Suspense>
+          </ErrorBoundary>
+        }
+      />
       <Route path="/" element={<Layout />}>
         <Route index element={<Dashboard />} />
         <Route path="logs" element={<LogsPage />} />
@@ -76,16 +94,7 @@ function App() {
           ))}
 
         {/* Loading state */}
-        {!pluginsLoaded && (
-          <Route
-            path="*"
-            element={
-              <div className="flex items-center justify-center h-64">
-                <div className="text-[var(--color-text-secondary)]">Loading...</div>
-              </div>
-            }
-          />
-        )}
+        {!pluginsLoaded && <Route path="*" element={<Spinner center label="Loading plugins" />} />}
 
         {/* Catch-all for unmatched routes */}
         {pluginsLoaded && <Route path="*" element={<PluginViewer />} />}

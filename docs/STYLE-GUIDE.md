@@ -6,7 +6,7 @@ Code conventions and standards for void-server development.
 
 - **No hardcoded colors** - use CSS variables (`var(--color-primary)`) or Tailwind theme classes (`text-primary`)
 - **No `window.alert`** - use `toast` from react-hot-toast
-- **No `window.confirm`** - use inline confirmation modals
+- **No `window.confirm`** - use `confirm()` from the UI kit (`client/src/components/ui`), a promise-returning dialog
 - **No try/catch** where avoidable - let errors propagate naturally
 - **Functional components** - prefer functions over classes
 - **Responsive design** - use Tailwind responsive prefixes (sm:, md:, lg:)
@@ -15,6 +15,14 @@ Code conventions and standards for void-server development.
 - **No shell commands** - run processes with `execFile`/`spawn` and an argument array, never `exec` with a built string or `shell: true`
 
 Lint enforces the color, alert/confirm, `setInterval` and shell rules (`client/eslint.config.js`, `eslint.config.js`). Files that predate the color rule are listed in `LEGACY_COLOR_FILES` and report warnings until they move to theme variables; don't add to that list.
+
+## UI Kit
+
+`client/src/components/ui/` holds the shared, accessible, theme-based components: Modal, ConfirmDialog (`confirm()`), Tabs, CustomSelect, MultiSelect, PageHeader, StatsCard, EmptyState, Spinner, DiffViewer, ErrorBoundary, ConnectionStatus, MobileDrawer and ToggleSwitch. The catalog with every component's props is [client/src/components/ui/README.md](../client/src/components/ui/README.md).
+
+**Use the kit before writing a new one.** Import from the barrel (`import { Modal, confirm } from '../components/ui'`; plugins use `@void/components/ui`). If a page needs something the kit lacks and another page could use it too, add it to the kit with a README section; a unit test fails when a component in that folder is missing from `index.js` or the README.
+
+Routed pages are lazy-loaded through `client/src/lib/lazyWithReload.js` and rendered inside an ErrorBoundary and a Suspense spinner (see `App.jsx` and `Layout.jsx`); add new pages the same way.
 
 ## Test IDs (data-testid)
 
