@@ -25,6 +25,7 @@
 - **Boot smoke test** - `npm run smoke` (`scripts/smoke-boot.js`) boots the server in lite mode with a temp data dir, a minimal environment and a random port, then checks `GET /health`, that the process stays up, and a clean exit on SIGTERM; runs in CI after the unit tests
 - **Configurable data directory** - `VOID_DATA_DIR` relocates `data/` (default unchanged); every server module now resolves it through `server/utils/data-dir.js`, including the few that used the working directory
 - **Server lint** - Root `eslint.config.js` with correctness rules only for `server/` and `scripts/` (`npm run lint:server`, reusing the client's ESLint); runs in CI
+- **Actions pinned to commit SHAs** - Every GitHub Action in `.github/workflows/` is pinned to a full commit SHA with a `# vX.Y.Z` comment; `tests/unit/actions-pinned.test.js` fails on any tag or branch reference (local `./` actions and `docker://` images excepted)
 
 ### Features
 
