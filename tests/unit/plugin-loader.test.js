@@ -18,6 +18,8 @@ const makeCore = (overrides = {}) => ({
   browserService: { name: 'browser' },
   ffmpegService: { name: 'ffmpeg' },
   aiProvider: { generate: async () => ({ success: true, content: 'ok' }) },
+  // Load failures would otherwise open incidents in the shared store under data/
+  incidents: { report: async () => {}, resolve: async () => {} },
   ...overrides
 })
 

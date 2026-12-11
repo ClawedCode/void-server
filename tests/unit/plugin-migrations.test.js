@@ -26,6 +26,7 @@ const makeCore = (overrides = {}) => ({
   browserService: {},
   ffmpegService: {},
   aiProvider: {},
+  incidents: { report: async () => {}, resolve: async () => {} },
   ...overrides
 })
 

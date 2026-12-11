@@ -1,3 +1,5 @@
+// First: report uncaught browser errors (Logs → Browser) from the very start.
+import './utils/report-errors.js';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';

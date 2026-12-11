@@ -13,6 +13,8 @@
  * - Jobs that came due while the server was down run once after a boot grace delay, staggered.
  * - Timers longer than setTimeout's 2^31-1 ms limit are chained.
  * - stop() stops new runs and waits, bounded, for running jobs.
+ * - With options.incidents, a failed run reports an incident (source = job id) and a successful
+ *   run resolves that job's incidents (services/incident-service.js), so jobs need no code for it.
  *
  * Clock, timers, randomness, pid checks and the data dir are injectable for tests.
  */
@@ -22,6 +24,7 @@ const { readJson, writeJsonAtomic } = require('../lib/atomic-json');
 const { HttpError } = require('../lib/http-error');
 const { createRunLocks, isPidAlive: realIsPidAlive } = require('../lib/run-lock');
 const { normalizeSchedule, formatTrigger, scheduleKey, nextRunTime, inQuietHours, quietHoursEnd } = require('../lib/schedule');
+const { getIncidents } = require('./incident-service');
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const JOB_ID_RE = /^[A-Za-z0-9_-]{1,80}(?::[A-Za-z0-9_-]{1,80})?$/;
@@ -86,6 +89,7 @@ function createScheduler(options = {}) {
   const pid = options.pid ?? process.pid;
   const isPidAlive = options.isPidAlive || realIsPidAlive;
   const log = options.log || ((line) => console.log(line));
+  const incidents = options.incidents || null;
   const { bootGraceMs, staggerMs, lockRetryMs, drainTimeoutMs } = { ...DEFAULTS, ...options };
 
   const locks = createRunLocks({ dir: locksDir, pid, now, isPidAlive });
@@ -291,6 +295,14 @@ function createScheduler(options = {}) {
     startRun(job, 'schedule');
   };
 
+  // Failure -> incident report, success -> resolve. Bookkeeping only: it never affects the run.
+  const noteIncident = (id, error) => {
+    if (!incidents) return;
+    track(Promise.resolve()
+      .then(() => (error ? incidents.report(id, error) : incidents.resolve(id)))
+      .catch(err => log(`⚠️ Job ${id}: incident ${error ? 'report' : 'resolve'} failed: ${errorMessage(err)}`)));
+  };
+
   const finish = async (job, startedAt, error) => {
     const duration = now() - startedAt;
     Object.assign(entryFor(job.id), {
@@ -301,6 +313,7 @@ function createScheduler(options = {}) {
     });
     if (error) log(`❌ Job ${job.id} failed after ${formatDuration(duration)}: ${errorMessage(error)}`);
     else log(`✅ Job ${job.id} finished in ${formatDuration(duration)}`);
+    noteIncident(job.id, error);
 
     await locks.release(job.id).catch(err => log(`❌ Job ${job.id}: lock release failed: ${err.message}`));
     runs.delete(job.id);
@@ -491,7 +504,7 @@ function createScheduler(options = {}) {
 // register jobs before index.js starts it.
 let instance = null;
 const getScheduler = () => {
-  if (!instance) instance = createScheduler();
+  if (!instance) instance = createScheduler({ incidents: getIncidents() });
   return instance;
 };
 
