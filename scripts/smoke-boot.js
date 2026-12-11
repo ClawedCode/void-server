@@ -115,7 +115,7 @@ const run = async (log, tmp) => {
     console.log(`smoke: still running after ${STAY_UP_MS}ms`)
 
     // The owner gate: API routes refuse callers without the owner key; sign-in status stays public.
-    for (const [urlPath, expected] of [['/api/memories', 401], ['/api/system/health', 401], ['/api/jobs', 401], ['/wallet/api/wallet/groups', 401], ['/api/owner/status', 200]]) {
+    for (const [urlPath, expected] of [['/api/memories', 401], ['/api/system/health', 401], ['/api/jobs', 401], ['/api/plugins', 401], ['/wallet/api/wallet/groups', 401], ['/api/owner/status', 200]]) {
       const got = await getStatus(port, urlPath)
       if (got !== expected) throw new Error(`GET ${urlPath} returned ${got}, expected ${expected}`)
     }
@@ -131,6 +131,13 @@ const run = async (log, tmp) => {
     const ids = (health.body?.subsystems || []).map(s => s.id).join(',')
     if (health.status !== 200 || ids !== 'disk,pm2') throw new Error(`GET /api/system/health returned ${health.status} with subsystems [${ids}]`)
     console.log(`smoke: GET /api/system/health -> ${health.body.status} (${ids})`)
+
+    // The plugin router is mounted; lite mode runs no plugins, so it serves the empty bootstrap list.
+    const plugins = await getJson(port, '/api/plugins', { authorization: `Bearer ${ownerKey}` })
+    if (plugins.status !== 200 || plugins.body?.bootstrapMode !== true || plugins.body.installed?.length !== 0) {
+      throw new Error(`GET /api/plugins returned ${plugins.status} ${JSON.stringify(plugins.body)}`)
+    }
+    console.log('smoke: GET /api/plugins -> empty list (lite mode)')
 
     // Startup ran the core migrations (no-ops on a fresh data dir) and recorded them.
     const ledgerPath = path.join(dataDir, 'migrations', 'applied.json')
