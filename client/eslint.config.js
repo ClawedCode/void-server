@@ -54,7 +54,9 @@ const LEGACY_COLOR_FILES = [
   'src/components/chat/BranchTreeOverlay.jsx',
   'src/components/audio/MoodAudioTimeline.jsx',
   'src/pages/FederationPage.jsx',
-  'src/pages/MemoriesPage.jsx',
+  'src/components/memories/categoryColors.js',
+  'src/components/memories/MemoriesTab.jsx',
+  'src/components/memories/VisualizationTab.jsx',
   'src/pages/LogsPage.jsx',
 ];
 
