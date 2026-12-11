@@ -63,3 +63,14 @@ test('POST /config with an invalid backup path -> 400', async (t) => {
     assert.match(res.body.error, /backupPath/)
   }
 })
+
+test('backup and restore answer 409 while another backup runs', async (t) => {
+  const post = await startApp(t)
+  const { backupService } = backupRoutes
+  backupService.isRunning = true
+  t.after(() => { backupService.isRunning = false })
+  const run = await post('/run', {})
+  assert.equal(run.status, 409)
+  assert.equal(run.body.busy, true)
+  assert.equal((await post('/restore/upload', { metadata: {} })).status, 409)
+})
