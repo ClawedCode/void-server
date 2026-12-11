@@ -1278,7 +1278,12 @@ class ActionProcessor {
 
     // Remove used items
     if (stateChanges.itemsUsed && stateChanges.itemsUsed.length > 0) {
-      hero.inventory = hero.inventory.filter(item => !stateChanges.itemsUsed.includes(item.id));
+      // One inventory copy per use (entries are { id, name }; older callers may pass bare ids)
+      for (const used of stateChanges.itemsUsed) {
+        const id = typeof used === 'string' ? used : used?.id;
+        const index = hero.inventory.findIndex(item => item.id === id);
+        if (index !== -1) hero.inventory.splice(index, 1);
+      }
     }
 
     // Track explored areas

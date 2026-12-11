@@ -67,8 +67,10 @@ test('playthrough: the speedrunner finishes in fewer steps than the explorer on 
 
 test('playthrough: the completionist searches rooms and loots, so it gathers items and currency', (t) => {
   t.mock.method(console, 'log', () => {})
-  const run = runPlaythrough({ world: starterWorld(), policy: 'completionist', seed: 11 })
+  // A seed that beats the boss: potions are used up now, so the completionist wins only some seeds
+  const run = runPlaythrough({ world: starterWorld(), policy: 'completionist', seed: 1 })
   assert.equal(run.outcome, 'victory', run.endReason)
+  assert.ok(run.economy.itemsUsed >= 1)
   assert.ok(run.economy.itemsCollected >= 3, JSON.stringify(run.economy))
   assert.ok(run.economy.currency > 0)
   assert.equal(run.economy.itemsPlaced, 5)

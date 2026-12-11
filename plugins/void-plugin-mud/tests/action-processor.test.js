@@ -117,3 +117,11 @@ test('action-processor: a navigation item reveals the neighbouring rooms', (t) =
   const res = processor.processAction('use compass', state, state.map, { encounters: {}, items: {} })
   assert.deepEqual(res.stateChanges.navigationRevealed.map(r => [r.direction, r.name]), [['east', 'Hall']])
 })
+
+test('a used item leaves the inventory, one copy per use', (t) => {
+  quiet(t)
+  const potion = () => ({ id: 'potion', name: 'Potion', type: 'consumable' })
+  const hero = { level: 1, xp: 0, hp: { current: 5, max: 10 }, inventory: [potion(), potion(), { id: 'key', name: 'Key', type: 'key' }] }
+  processor.applyStateChanges(hero, { itemsUsed: [{ id: 'potion', name: 'Potion' }] })
+  assert.deepEqual(hero.inventory.map(i => i.id), ['potion', 'key'])
+})
