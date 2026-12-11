@@ -11,6 +11,7 @@ import TemplatesPage from './pages/library/TemplatesPage';
 import TemplateBuilderPage from './pages/library/TemplateBuilderPage';
 import PlayersPage from './pages/PlayersPage';
 import DashboardPage from './pages/dashboard/DashboardPage';
+import WorldLabPage from './pages/world/WorldLabPage';
 
 // Library kinds with real pages; an optional :id opens that entry's edit panel
 const LIBRARY_PAGES = {
@@ -57,6 +58,7 @@ const MudApp = () => (
     <Route path="library/maps/:id?/:roomId?" element={<MapsPage />} />
     <Route path="library/templates/builder/:id?" element={<TemplateBuilderPage />} />
     <Route path="library/templates/:id?" element={<TemplatesPage />} />
+    <Route path="world" element={<WorldLabPage />} />
     <Route path="players" element={<PlayersPage />} />
     <Route path="players/:id" element={<PlayersPage />} />
     <Route path="*" element={<Placeholder title="Not Found" />} />

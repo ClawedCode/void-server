@@ -14,7 +14,9 @@ const dataDirs = (ctx) => {
     themeAnimDir: at('themes', 'animations'),
     playersDir: at('players'),
     avatarsDir: at('avatars'),
-    gamesDir: at('games')
+    gamesDir: at('games'),
+    stagingDir: at('staging'),
+    balanceDir: at('balance')
   }
 }
 

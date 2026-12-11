@@ -13,7 +13,10 @@ const STAGES = Object.freeze({
   mudActionValidator: { file: 'mudActionValidator.md', tier: 'light', json: true },
   mudTurnValidator: { file: 'mudTurnValidator.md', tier: 'light', json: true },
   // Library content generation (items, clues, encounters, ...): the content service builds the whole prompt
-  mudContentGenerate: { file: 'mudContentGenerate.md', tier: 'light', json: false }
+  mudContentGenerate: { file: 'mudContentGenerate.md', tier: 'light', json: false },
+  // Batch world generation: names and describes a generated map's rooms, may add items and NPCs. The reply
+  // is parsed and schema-checked by server/world/world-dresser.js, so the stage itself returns text
+  mudWorldDress: { file: 'mudWorldDress.md', tier: 'medium', json: false }
 })
 
 module.exports = { STAGES }
