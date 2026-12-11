@@ -15,6 +15,7 @@ const { validateParams } = require('./params')
 const { createImageStore } = require('./store')
 const { configFile } = require('./detect')
 const { createTtlCache } = require('../../lib/ttl-cache')
+const { createSerialQueue } = require('../../lib/serial-queue')
 
 const CONFIG_VERSION = 1
 const DEFAULT_MAX_QUEUE = 3
@@ -118,10 +119,6 @@ const createImagegenService = ({
 
   // ---- jobs ----
 
-  const jobs = new Map()
-  const pending = []
-  let running = null
-
   // What leaves the service (routes, sockets): no prompt, no parameters, no image bytes.
   const publicJob = (job) => ({
     id: job.id,
@@ -129,7 +126,7 @@ const createImagegenService = ({
     source: job.source,
     status: job.status,
     count: job.count,
-    position: job.status === 'queued' ? pending.indexOf(job) + 1 : 0,
+    position: job.status === 'queued' ? queue.position(job) : 0,
     createdAt: job.createdAt,
     startedAt: job.startedAt,
     finishedAt: job.finishedAt,
@@ -139,11 +136,6 @@ const createImagegenService = ({
   })
 
   const emit = (job) => broadcast('imagegen:job', publicJob(job))
-
-  const prune = () => {
-    const finished = [...jobs.values()].filter(j => j.finishedAt)
-    finished.slice(0, Math.max(0, finished.length - KEEP_FINISHED_JOBS)).forEach(j => jobs.delete(j.id))
-  }
 
   const sidecarFor = (job, image, meta) => {
     const { prompt, negativePrompt, seed, initImage, ...params } = job.params
@@ -163,20 +155,20 @@ const createImagegenService = ({
   const finish = (job) => {
     job.finishedAt = new Date().toISOString()
     job.params = null
-    running = null
     emit(job)
     job.resolve(job)
-    prune()
-    pump()
   }
 
+  // Never rejects: a failure is recorded on the job
   const run = (job) => {
+    // Everyone still waiting moved up one place
+    queue.waiting().forEach(emit)
     job.status = 'running'
     job.startedAt = new Date().toISOString()
     emit(job)
     const adapter = getAdapter(job.adapter, adapters)
     const started = Date.now()
-    Promise.resolve()
+    return Promise.resolve()
       .then(() => adapter.generate(job.params, { signal: AbortSignal.timeout(job.settings.timeoutMs), config: job.settings, secrets }))
       .then(async (result) => {
         for (const image of result.images.slice(0, job.count)) {
@@ -194,12 +186,13 @@ const createImagegenService = ({
       .finally(() => finish(job))
   }
 
-  const pump = () => {
-    if (running || !pending.length) return
-    running = pending.shift()
-    pending.forEach(emit)
-    run(running)
-  }
+  // The running job does not count toward maxQueue; the newest finished jobs (done or failed) stay listed
+  const queue = createSerialQueue({
+    run,
+    maxPending: maxQueue,
+    countRunning: false,
+    keep: { when: (job) => job.finishedAt, max: KEEP_FINISHED_JOBS }
+  })
 
   /**
    * Queues a generation. body: { adapter?, prompt, ...params }. Resolves the queued job (public view).
@@ -217,7 +210,7 @@ const createImagegenService = ({
     const settings = config.adapters[adapter.id]
     if (!settings.enabled) throw new HttpError(409, `${adapter.label} is not enabled (Settings › Image generation)`)
     const params = validateParams(input, adapter, { defaults: settings.defaults })
-    if (pending.length >= maxQueue) throw new HttpError(429, `Image generation is busy (${pending.length} waiting); try again when a job finishes`)
+    if (queue.isFull()) throw new HttpError(429, `Image generation is busy (${queue.waiting().length} waiting); try again when a job finishes`)
 
     const job = {
       id: `job-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`,
@@ -235,8 +228,7 @@ const createImagegenService = ({
       settings
     }
     job.done = new Promise(resolve => { job.resolve = resolve })
-    jobs.set(job.id, job)
-    pending.push(job)
+    queue.add(job)
     audit.record(req, 'imagegen.generate', job.id, {
       adapter: adapter.id,
       count: params.count,
@@ -247,15 +239,15 @@ const createImagegenService = ({
       promptSha256: sha256(params.prompt).slice(0, 16)
     })
     emit(job)
-    pump()
+    queue.pump()
     return publicJob(job)
   }
 
-  const getJob = (id) => (jobs.has(id) ? publicJob(jobs.get(id)) : null)
+  const getJob = (id) => (queue.jobs.has(id) ? publicJob(queue.jobs.get(id)) : null)
 
   // Resolves { job, records } once the job has finished (done or failed).
   const waitFor = async (id) => {
-    const job = jobs.get(id)
+    const job = queue.jobs.get(id)
     if (!job) throw new HttpError(404, 'Job not found')
     await job.done
     return { job: publicJob(job), records: job.records }

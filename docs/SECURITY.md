@@ -157,7 +157,7 @@ bash .githooks/install-hooks.sh
 ### Configuration
 
 - **Patterns**: `scripts/lib/secret-patterns.txt`
-- **Allowlist**: `config/secrets-allowlist.json`
+- **Allowlist**: `.githooks/secrets-allowlist.json` (tracked, shared); an optional untracked `config/secrets-allowlist.json` is merged in for machine-local entries. The hook works when either is absent.
 
 ### Bypass (Not Recommended)
 
@@ -417,6 +417,14 @@ Image generation ([IMAGEGEN.md](IMAGEGEN.md)) calls a backend the owner configur
 - **Checks**: before anything is queued the code is compiled with `vm.Script` (never run on the server) for syntax errors, and scanned (comments and strings blanked) for APIs that cannot work offline: network, `import()`, workers, microphone or screen capture, remote URLs and sample files. This is an early explanation for the owner, not the boundary; the sandbox above is.
 - **Limits**: at most 200 KB of code, 330 s, 22050-48000 Hz, 1-2 channels; unknown fields refused. Loading the code is bounded at 30 s and the render at 10 minutes, after which the page is closed (stopping an endless loop). One render at a time, three queued or running at most (429 beyond), one job per track (409).
 - **Files**: track ids pass `assertSafeId` before any path is built; the output name is always `<trackId>.wav` in `data/audio/library/`, written to a temporary file there and renamed. Audio is served with its content type from a fixed table, `X-Content-Type-Options: nosniff` and `Content-Disposition: inline`. Metadata holds the code's sha256, not a copy of it.
+
+## Walkthroughs
+
+`/api/walkthroughs` ([WALKTHROUGHS.md](WALKTHROUGHS.md)) stores scenarios and sessions; reads are open and every write needs the owner key. Scenarios run only in the owner's browser, in same-origin frames of the stream page (the app sends `X-Frame-Options: SAMEORIGIN`).
+
+- **Validation**: `target.route` must be a same-origin path; `step.action` is a `namespace.name` page action or one of the four DOM actions (`click`, `type`, `scroll`, `hover`), anything else is refused. Selectors and typed text are capped at 500 characters, scroll targets and timeouts are bounded (a DOM step waits at most 60 s for its element), and a `type` selector may not mention `password` or `type=file`. Loop sessions take `loop` (boolean) and `loopPauseSec` (integer 0 to 600) only.
+- **DOM actions stay on the app**: they act only on a frame document whose origin is the app's own, `click` refuses links and submit buttons that resolve to another origin (or a `javascript:` URL), and `type` refuses password and file inputs by the element's real type, not just the selector.
+- **Stopping is immediate**: stop cancels the running step and the pause between loop runs and clears their timers.
 
 ## Follow-ups
 

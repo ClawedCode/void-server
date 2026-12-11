@@ -34,7 +34,7 @@ const readBase64 = file => new Promise((resolve, reject) => {
 const Avatar = ({ player, size }) => {
   const url = useAvatarUrl(player.id, !!player.avatar, player.updatedAt);
   const box = `${size} rounded-full flex-shrink-0`;
-  if (url) return <img src={url} alt={`${player.name} avatar`} data-testid="player-avatar" className={`${box} object-cover`} />;
+  if (url) return <img src={url} loading="lazy" alt={`${player.name} avatar`} data-testid="player-avatar" className={`${box} object-cover`} />;
   return (
     <div className={`${box} bg-[var(--color-surface-solid)] border border-[var(--color-border)] flex items-center justify-center`}>
       <span className="font-mono text-[var(--color-text-secondary)]">{player.name.charAt(0)}</span>
