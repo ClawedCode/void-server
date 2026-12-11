@@ -13,9 +13,8 @@ const { Server } = require('socket.io');
 const { createProxyMiddleware } = require('http-proxy-middleware');
 
 // Lite mode: 60-second sovereign node (federation relay + wallet/ritual signer, no Docker/Neo4j/Ollama)
-const LITE_MODE = process.env.VOID_LITE_MODE === 'true' || process.argv.includes('--lite');
 // Bootstrap mode: lightweight DHT/relay node (no Neo4j, IPFS, Ollama, memories)
-const BOOTSTRAP_MODE = process.env.BOOTSTRAP_MODE === 'true' || LITE_MODE;
+const { LITE_MODE, BOOTSTRAP_MODE } = require('./lib/run-mode');
 if (LITE_MODE) {
   console.log('✨ Starting in LITE MODE (Relay Federation + Local Ritual Signer — no Docker/Neo4j/Ollama required)');
 } else if (BOOTSTRAP_MODE) {
@@ -62,6 +61,9 @@ const { createClientErrorRoutes } = require('./routes/client-errors');
 const { createIncidentRoutes } = require('./routes/incidents');
 const { createNotificationRoutes } = require('./routes/notifications');
 const { coreNotice } = require('./services/core-notices');
+const { getFeatureRegistry } = require('./services/feature-registry');
+const { createFeatureRoutes } = require('./routes/features');
+const { createFeatureGate } = require('./middleware/feature-gate');
 
 // The following services are skipped in bootstrap mode
 let aiProvider, aiRoutes, promptExecutor, promptsRoutes, chatRoutes;
@@ -300,6 +302,17 @@ if (!bootMigrations.ok) {
   app.use(createDegradedGate(bootMigrations.reason));
 }
 
+// Optional features turned off in Settings › Features: their API routes answer 404 (one gate for all
+// route files; services/feature-registry.js lists each feature's prefixes). Switching federation off
+// or on also drops or restores the relay connection; the scheduler suspends feature jobs by itself.
+const features = getFeatureRegistry();
+app.use(createFeatureGate(features));
+features.subscribe(({ id, enabled }) => {
+  if (id === 'federation') require('./services/federation-service').setActive(enabled);
+});
+const featuresOff = features.list().filter(f => !f.enabled).map(f => f.id);
+if (featuresOff.length) console.log(`🔌 Features turned off: ${featuresOff.join(', ')} (Settings › Features)`);
+
 // Basic health check
 app.get('/health', (req, res) => {
   res.json({ status: bootMigrations.ok ? 'ok' : 'degraded', version: APP_VERSION });
@@ -322,6 +335,9 @@ app.use('/api/federation', federationRoutes);
 
 // Scheduled jobs API (always mounted; owner-only)
 app.use('/api/jobs', createJobsRoutes({ scheduler }));
+
+// Optional features (always mounted; owner-only, audited)
+app.use('/api/features', createFeatureRoutes({ registry: features }));
 
 // Wallet API (core functionality - not a plugin)
 app.use('/wallet', walletRoutes);

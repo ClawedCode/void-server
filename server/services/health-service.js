@@ -2,13 +2,15 @@
 // its own timeout, so one slow or hung service cannot hold up the rest. A probe resolves
 // { status: 'ok' | 'warn' | 'fail', message, hint?, details? }; a throw or timeout becomes 'fail'.
 // Warnings are keyed by the probe id. A dismissal stores that id with a hash of the warning's
-// message, so it stops applying as soon as the message changes.
+// message, so it stops applying as soon as the message changes. A probe tagged with a `feature`
+// the owner turned off (Settings › Features) is not run: its row reports 'disabled', which never
+// counts against the overall status.
 const crypto = require('crypto')
 const { readJson, updateJson } = require('../lib/atomic-json')
 const { HttpError } = require('../lib/http-error')
 
 const STATUSES = ['ok', 'warn', 'fail']
-const RANK = { ok: 0, warn: 1, fail: 2 }
+const RANK = { ok: 0, disabled: 0, warn: 1, fail: 2 }
 const DEFAULT_TIMEOUT_MS = 3000
 // Probe ids are short slugs; this also keeps names like __proto__ out of the dismissals map.
 const ID_PATTERN = /^[a-z0-9][a-z0-9:.-]{0,63}$/
@@ -23,6 +25,16 @@ const normalize = (result) => {
   }
   return result
 }
+
+const disabledRow = (probe) => ({
+  id: probe.id,
+  label: probe.label,
+  status: 'disabled',
+  message: `${probe.label} is turned off in Settings › Features`,
+  hint: null,
+  details: null,
+  durationMs: 0
+})
 
 // Resolves the probe's result, or a fail when it throws or exceeds its timeout.
 const runProbe = (probe, timeoutMs) => {
@@ -71,8 +83,11 @@ const assertId = (id) => {
  * @param {Function} options.getVersion () => { version, commit, shortCommit, branch }
  * @param {Array} [options.publicRoutes] public (non-owner) API routes, for display
  * @param {number} [options.timeoutMs] default per-probe timeout
+ * @param {{ isEnabled: Function }} [options.features] feature registry; probes may name a `feature`
  */
-const createHealthService = ({ probes, dismissedFile, getVersion, publicRoutes = [], timeoutMs = DEFAULT_TIMEOUT_MS }) => {
+const createHealthService = ({ probes, dismissedFile, getVersion, publicRoutes = [], timeoutMs = DEFAULT_TIMEOUT_MS, features = null }) => {
+  const isOff = (probe) => Boolean(probe.feature && features && !features.isEnabled(probe.feature))
+
   let lastRun = null // { checkedAt, durationMs, results } from the latest check
 
   // Dismissals, or an error the report shows (a corrupt file is left on disk for the owner).
@@ -97,7 +112,7 @@ const createHealthService = ({ probes, dismissedFile, getVersion, publicRoutes =
   const check = async () => {
     const started = Date.now()
     const [results, dismissals] = await Promise.all([
-      Promise.all(probes.map(probe => runProbe(probe, timeoutMs))),
+      Promise.all(probes.map(probe => (isOff(probe) ? disabledRow(probe) : runProbe(probe, timeoutMs)))),
       loadDismissals()
     ])
     lastRun = { checkedAt: new Date(started).toISOString(), durationMs: Date.now() - started, results }

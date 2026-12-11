@@ -927,6 +927,7 @@ class DHTService {
       id: REFRESH_JOB,
       name: 'DHT routing table refresh',
       owner: 'core',
+      feature: 'federation',
       schedule: { type: 'interval', everyMs: REFRESH_INTERVAL },
       run: () => this.refresh()
     }).id;

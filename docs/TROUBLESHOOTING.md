@@ -42,12 +42,14 @@ The Dashboard's **System Health** card shows one row per subsystem of the runnin
 | Subsystem | Source | Not OK when |
 |-----------|--------|-------------|
 | Neo4j | The memory service's connection status | Not connected (fail); OK when memories are turned off |
-| IPFS | The IPFS daemon check | Daemon unreachable (fail); OK when IPFS is turned off |
+| IPFS | The IPFS daemon check | Daemon unreachable (fail); OK when IPFS is turned off in its settings; `disabled` when the IPFS feature is off |
 | Ollama | The Ollama runtime status | Not running (warn) |
 | Embedding model | The embedding service's model list | Configured model not pulled, or Ollama unreachable (warn) |
 | Plugins | Plugins that failed to load, with each reason | Any failure (warn) |
 | Disk space | `statfs` on the data directory | Under 5 GiB or 5% free (warn), under 1 GiB (fail) |
 | PM2 | This process's restart count | Unstable restarts, i.e. crashes right after start (warn) |
+
+**Disabled features.** A subsystem that belongs to an optional feature you turned off in **Settings › Features** shows as **Disabled** (greyed, with "turned off in Settings › Features"). Its probe is not run, it never counts against the overall status and it cannot be dismissed. If a page or an API call answers `404 Feature disabled`, that is the same switch: turn the feature back on there (or delete its entry from `data/config/features.json`). The feature's data was never removed.
 
 Lite/bootstrap mode reports only Disk space and PM2. Probes run at the same time, each with its own timeout (3 s), so one hung service shows as failing without holding up the rest.
 

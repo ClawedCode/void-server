@@ -15,6 +15,10 @@
  * - stop() stops new runs and waits, bounded, for running jobs.
  * - With options.incidents, a failed run reports an incident (source = job id) and a successful
  *   run resolves that job's incidents (services/incident-service.js), so jobs need no code for it.
+ * - With options.features (the feature registry: isEnabled(id), subscribe(fn)), a job tagged with
+ *   `feature` is suspended while that feature is off: it stays listed, arms no timer and refuses
+ *   Run now. It is re-armed (from now) as soon as the feature is back on, without a restart. The
+ *   owner's own toggle, schedule edits and run history are left as they are.
  *
  * Clock, timers, randomness, pid checks and the data dir are injectable for tests.
  */
@@ -25,9 +29,11 @@ const { HttpError } = require('../lib/http-error');
 const { createRunLocks, isPidAlive: realIsPidAlive } = require('../lib/run-lock');
 const { normalizeSchedule, formatTrigger, scheduleKey, nextRunTime, inQuietHours, quietHoursEnd } = require('../lib/schedule');
 const { getIncidents } = require('./incident-service');
+const { getFeatureRegistry } = require('./feature-registry');
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const JOB_ID_RE = /^[A-Za-z0-9_-]{1,80}(?::[A-Za-z0-9_-]{1,80})?$/;
+const FEATURE_ID_RE = /^[a-z][a-z0-9-]{0,40}$/;
 const MAX_NAME_LENGTH = 120;
 const PATCH_KEYS = ['enabled', 'schedule'];
 const STATE_VERSION = 1;
@@ -63,6 +69,7 @@ function normalizeDefinition(def) {
   const conflictsWith = def.conflictsWith === undefined ? [] : def.conflictsWith;
   if (!Array.isArray(conflictsWith) || !conflictsWith.every(isJobId)) throw bad(`Job ${def.id}: conflictsWith must be a list of job ids`);
   if (def.onUpdate !== undefined && typeof def.onUpdate !== 'function') throw bad(`Job ${def.id}: onUpdate must be a function`);
+  if (def.feature !== undefined && !(typeof def.feature === 'string' && FEATURE_ID_RE.test(def.feature))) throw bad(`Job ${def.id}: feature must be a feature id`);
 
   return {
     id: def.id,
@@ -74,7 +81,8 @@ function normalizeDefinition(def) {
     maxRuntimeMs,
     conflictsWith: [...new Set(conflictsWith)].filter(id => id !== def.id),
     ownsSettings: def.ownsSettings === true,
-    onUpdate: def.onUpdate
+    onUpdate: def.onUpdate,
+    feature: def.feature || null
   };
 }
 
@@ -90,6 +98,7 @@ function createScheduler(options = {}) {
   const isPidAlive = options.isPidAlive || realIsPidAlive;
   const log = options.log || ((line) => console.log(line));
   const incidents = options.incidents || null;
+  const features = options.features || null;
   const { bootGraceMs, staggerMs, lockRetryMs, drainTimeoutMs } = { ...DEFAULTS, ...options };
 
   const locks = createRunLocks({ dir: locksDir, pid, now, isPidAlive });
@@ -142,6 +151,12 @@ function createScheduler(options = {}) {
     } while (ops.size);
   };
 
+  // Why the job may not run right now (its feature is off), or null.
+  const suspendedReason = (job) => {
+    const { feature } = job.def;
+    return feature && features && !features.isEnabled(feature) ? `Feature disabled: ${feature}` : null;
+  };
+
   // ---- status ------------------------------------------------------------
 
   const status = (job) => {
@@ -154,6 +169,8 @@ function createScheduler(options = {}) {
       schedule: job.schedule,
       trigger: formatTrigger(job.schedule),
       enabled: job.enabled,
+      feature: def.feature,
+      suspended: suspendedReason(job),
       scheduleEditable: !def.ownsSettings,
       conflictsWith: def.conflictsWith,
       running: Boolean(job.running),
@@ -246,7 +263,7 @@ function createScheduler(options = {}) {
     job.schedule = settings.schedule;
     job.enabled = settings.enabled;
     if (!ready || stopping) return;
-    if (!job.enabled) { job.deferred = null; setNext(job, null); return; }
+    if (!job.enabled || suspendedReason(job)) { job.deferred = null; setNext(job, null); return; }
     if (job.running) return; // finish() arms the next run
 
     const entry = entryFor(job.id);
@@ -275,7 +292,7 @@ function createScheduler(options = {}) {
   };
 
   const fire = (job) => {
-    if (stopping || jobs.get(job.id) !== job || !job.enabled) return;
+    if (stopping || jobs.get(job.id) !== job || !job.enabled || suspendedReason(job)) return;
     if (job.running) { job.deferred = 'still running'; return; }
     const quiet = job.schedule.quietHours;
     if (quiet && inQuietHours(quiet, now())) {
@@ -320,7 +337,7 @@ function createScheduler(options = {}) {
     job.running = null;
     if (jobs.get(job.id) === job && !stopping) {
       job.deferred = null;
-      setNext(job, job.enabled ? nextAfterRun(job, startedAt) : null);
+      setNext(job, job.enabled && !suspendedReason(job) ? nextAfterRun(job, startedAt) : null);
     } else {
       persist();
     }
@@ -339,7 +356,7 @@ function createScheduler(options = {}) {
         if (lock.error) log(`❌ Job ${job.id}: could not take its run lock: ${lock.error.message}`);
         else if (lock.ok) await locks.release(job.id);
         else log(`⚠️ Job ${job.id} not started: still running in another process (pid ${lock.holder?.pid})`);
-        if (reason === 'schedule' && !stopping && jobs.get(job.id) === job && job.enabled) setNext(job, now() + lockRetryMs);
+        if (reason === 'schedule' && !stopping && jobs.get(job.id) === job && job.enabled && !suspendedReason(job)) setNext(job, now() + lockRetryMs);
         wakeDeferred();
         return { started: false, holder: lock.holder || null };
       }
@@ -366,6 +383,13 @@ function createScheduler(options = {}) {
       return { started: true, done };
     })());
   };
+
+  // A feature switched on or off: suspend or re-arm its jobs now (from now, not from the stored next run).
+  features?.subscribe?.(({ id, enabled }) => {
+    const affected = [...jobs.values()].filter(job => job.def.feature === id);
+    affected.forEach(job => activate(job, { fresh: true }));
+    if (affected.length) log(`⏰ Feature ${id} ${enabled ? 'on' : 'off'}: ${affected.length} job(s) ${enabled ? 'resumed' : 'suspended'}`);
+  });
 
   // ---- public API --------------------------------------------------------
 
@@ -431,6 +455,8 @@ function createScheduler(options = {}) {
     const job = requireJob(id);
     if (!ready || stopping) throw new HttpError(503, stopping ? 'Scheduler is shutting down' : 'Scheduler is not running');
     if (job.running) throw new HttpError(409, 'Job is already running');
+    const suspended = suspendedReason(job);
+    if (suspended) throw new HttpError(409, `${suspended}; turn it on in Settings › Features`);
     const blocking = runningConflicts(job);
     if (blocking.length) throw new HttpError(409, `Job conflicts with running job: ${blocking.join(', ')}`);
     const result = await startRun(job, 'manual');
@@ -504,7 +530,7 @@ function createScheduler(options = {}) {
 // register jobs before index.js starts it.
 let instance = null;
 const getScheduler = () => {
-  if (!instance) instance = createScheduler({ incidents: getIncidents() });
+  if (!instance) instance = createScheduler({ incidents: getIncidents(), features: getFeatureRegistry() });
   return instance;
 };
 

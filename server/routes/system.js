@@ -9,6 +9,7 @@ const { asyncRoute } = require('../lib/http-error')
 const { PUBLIC_ROUTES } = require('../middleware/owner-gate')
 const { createHealthService } = require('../services/health-service')
 const { createHealthProbes } = require('../services/health-probes')
+const { getFeatureRegistry } = require('../services/feature-registry')
 const { readGitInfo } = require('../lib/git-info')
 const { dataPath } = require('../utils/data-dir')
 
@@ -33,7 +34,8 @@ const createDefaultHealthService = ({ bootstrap = false } = {}) => createHealthS
   probes: createHealthProbes({ bootstrap }),
   dismissedFile: dataPath('health', 'dismissed.json'),
   getVersion,
-  publicRoutes: publicRouteList()
+  publicRoutes: publicRouteList(),
+  features: getFeatureRegistry()
 })
 
 const createSystemRoutes = ({ health = createDefaultHealthService() } = {}) => {
