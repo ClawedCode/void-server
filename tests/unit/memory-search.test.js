@@ -12,6 +12,7 @@ const {
   DEFAULT_RRF_K
 } = require('../../server/services/memory-search')
 const { VECTOR_INDEX_NAME, FULLTEXT_INDEX_NAME } = require('../../server/services/memory-indexes')
+const { fakeEmbed, createFakeEmbeddingService } = require('./helpers/fake-embedder')
 
 const hits = (...ids) => ids.map((id, i) => ({ id, score: 1 - i / 10 }))
 
@@ -240,3 +241,52 @@ test('vector search notes when stored embeddings of another size are left out (r
   assert.equal(out.mode, 'hybrid')
   assert.deepEqual(out.notes, ['reembed-needed'])
 })
+
+// ---------- vector ranking with the deterministic fake embedder ----------
+
+const DIM = 64
+const MEMORIES = {
+  sofa: 'cats purring on the warm sofa',
+  dog: 'a dog asleep on the sofa',
+  tax: 'quarterly tax filing deadline'
+}
+const stored = Object.entries(MEMORIES).map(([id, content]) => ({ id, content, embedding: fakeEmbed(content, DIM) }))
+
+// Behaves like Neo4j: the vector index scores (1 + cosine) / 2 and returns the best `candidates` nodes; the
+// in-process fallback query returns every stored embedding of the query's size.
+const graphDb = (embedder) => {
+  const read = async (cypher, params) => {
+    if (cypher.includes('db.index.vector.queryNodes')) {
+      return stored
+        .map(m => ({ m: { properties: { id: m.id, content: m.content } }, score: (1 + embedder.cosineSimilarity(params.embedding, m.embedding)) / 2 }))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, params.candidates.toNumber())
+    }
+    if (cypher.includes('m.embedding IS NOT NULL')) {
+      return stored.filter(m => m.embedding.length === params.dimension).map(m => ({ m: { properties: { ...m } } }))
+    }
+    throw new Error(`unexpected cypher: ${cypher}`)
+  }
+  return { read, write: read }
+}
+
+for (const [label, state, mode] of [
+  ['the vector index', { vectorDimension: DIM }, 'vector-only'],
+  ['the in-process fallback', { vectorSupported: false, vectorDimension: null }, 'in-process-vector-only']
+]) {
+  test(`vector search through ${label} ranks memories by embedding similarity to the query`, async () => {
+    const embedder = createFakeEmbeddingService({ dimension: DIM })
+    const search = createHybridSearch({ db: graphDb(embedder), embedding: embedder, indexes: fakeIndexes({ fulltext: false, ...state }), log: silent })
+    const query = 'purring cats on the sofa'
+    const out = await search.search(query, { limit: 3 })
+    assert.equal(out.mode, mode)
+    assert.deepEqual(out.results.map(r => r.memory.properties.id), ['sofa', 'dog', 'tax'])
+    const q = fakeEmbed(query, DIM)
+    for (const r of out.results) {
+      const expected = embedder.cosineSimilarity(q, fakeEmbed(MEMORIES[r.memory.properties.id], DIM))
+      assert.ok(Math.abs(r.provenance.vectorScore - expected) < 1e-9, `${r.memory.properties.id} scored by cosine similarity`)
+    }
+    const scores = out.results.map(r => r.provenance.vectorScore)
+    assert.ok(scores[0] > scores[1] && scores[1] > scores[2], 'strictly decreasing similarity')
+  })
+}

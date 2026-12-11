@@ -17,6 +17,7 @@ const queryService = require('../../server/services/memory-query-service')
 const { Neo4jService, getNeo4jService } = require('../../server/services/neo4j-service')
 const { getEmbeddingService } = require('../../server/services/embedding-service')
 const { dataPath } = require('../../server/utils/data-dir')
+const { fakeEmbed, fakeOllamaFetch } = require('./helpers/fake-embedder')
 
 // Replace methods on a shared service for one test; anything not replaced must not be reached.
 const patch = (t, target, overrides) => {
@@ -53,19 +54,21 @@ test('createMemory rejects a bad scope before touching the graph or the embeddin
   await assert.rejects(memoryService.createMemory({ content: { text: 'x' }, scope: 'space:' }), (err) => err.status === 400)
 })
 
-test('createMemory stores the given scope, shared by default', async (t) => {
+test('createMemory stores the given scope, shared by default, with the content embedding', async (t) => {
   const saved = []
   patch(t, getNeo4jService(), {
     isAvailable: async () => true,
     read: async () => [{ count: 4 }],
     upsertMemory: async (m) => { saved.push(m) }
   })
-  patch(t, getEmbeddingService(), { generateEmbedding: async () => null })
-  const scoped = await memoryService.createMemory({ content: { text: 'x' }, scope: 'space:work' })
-  const plain = await memoryService.createMemory({ content: { text: 'y' } })
+  // The real embedding service, with its HTTP calls answered by the deterministic fake
+  patch(t, getEmbeddingService(), { fetch: fakeOllamaFetch(), available: null })
+  const scoped = await memoryService.createMemory({ content: { text: 'void cats' }, scope: 'space:work' })
+  const plain = await memoryService.createMemory({ content: { text: 'quiet sofa' } })
   assert.equal(scoped.scope, 'space:work')
   assert.equal(plain.scope, 'shared')
   assert.deepEqual(saved.map(m => m.scope), ['space:work', 'shared'])
+  assert.deepEqual(saved.map(m => m.embedding), [fakeEmbed('void cats'), fakeEmbed('quiet sofa')])
 })
 
 test('updateMemory validates a new scope and keeps the old one when none is given', async (t) => {

@@ -30,6 +30,31 @@ npm run test:coverage:report    # Generate HTML report from V8 data
 
 `npm run test:unit` runs `node --test` over every `*.test.js` in `tests/unit/`, `server/` and `plugins/void-plugin-mud/tests/` (see `scripts/test-unit.js`). On Node 20/21 it runs each file in its own process, because the older `--test` runner can crash with "Unable to deserialize cloned data" when a test logs to stdout. The Docker image does not run unit tests; the PR Checks workflow does, on the Node major of the Dockerfile base image.
 
+### Clean-tree guard
+
+Tests must write only to temp dirs or git-ignored paths. `scripts/lib/clean-tree.js` snapshots `git status --porcelain` (tracked changes plus untracked, non-ignored files, each with a SHA-256 of its content) before a run and compares after it. `npm run test:unit` (`scripts/test-unit.js`) and every Cucumber script (`test:native`, `test:docker`, `test:docker:api`, `test:ci`, `test:e2e`, `test:e2e:smoke`, all through `scripts/test-e2e.js`) fail when the run created, modified, deleted or reverted a file, and list the files:
+
+```
+❌ The unit test run changed 1 file(s) in the working tree. Tests must write only to temp dirs or ignored paths:
+   ?? tests/unit/out.json (created)
+```
+
+Your own uncommitted edits are fine: a file already dirty before the run is only flagged if its content changes during it, so don't edit files while the suite runs. A run that already failed keeps its own exit status. Outside a git checkout of the repo (Docker builds, archive installs, or no `git` on the PATH) the guard does nothing. Generated E2E reports go to the ignored `tests/e2e/reports/`.
+
+### Neo4j test guard
+
+Test code may only connect to the throwaway Neo4j of `docker-compose.test.yml` (bolt on host port 4432), never to a real graph on 7687. `scripts/lib/test-neo4j-guard.js` exports `assertTestNeo4jUri(uri)`, which returns the URI for `bolt://localhost:4432` (or `127.0.0.1`/`[::1]`, any bolt or neo4j scheme) and throws `Refusing to connect test code to Neo4j at ...` for anything else. Call it before creating a driver in any test script or E2E helper; `scripts/seed-test-data.js` does (its default URI is now the test instance). To allow one other test database, set `VOID_TEST_NEO4J_URI` to its exact URI. Unit tests never get that far: the runner forces `NEO4J_URI=bolt://127.0.0.1:9`, a port that refuses connections, and the guard refuses that address too.
+
+### Fake embedder
+
+Unit tests never need Ollama for embeddings. `tests/unit/helpers/fake-embedder.js` provides:
+
+- `fakeEmbed(text, dimension = 64)`: hashes each lower-cased word into a bucket and normalises to unit length, so texts sharing words score a higher cosine similarity. Deterministic across runs and machines.
+- `fakeOllamaFetch({ dimension, models })`: a `fetch` that answers the two Ollama endpoints `EmbeddingService` calls (`GET /models`, `POST /embeddings`) with `fakeEmbed` vectors and records the calls in `.calls`.
+- `createFakeEmbeddingService(options)`: a real `EmbeddingService` wired to the fake fetch through its `fetchImpl` constructor option.
+
+Pass the service to factories that take an `embedding` dependency (`createHybridSearch`, `createMemoryIndexes`, `createMemoryHygiene`). For code that uses the `getEmbeddingService()` singleton, replace its `fetch` (and reset `available` to `null`) for the test, as `tests/unit/memory-service-scope.test.js` does. `tests/unit/memory-search.test.js` uses it to check that vector search ranks memories by similarity, both through the vector index and the in-process fallback.
+
 ## Boot Smoke Test
 
 `npm run smoke` (`scripts/smoke-boot.js`) starts `node server/index.js` in lite mode (`VOID_LITE_MODE=true`, so no Neo4j, IPFS or Ollama) with a throwaway `VOID_DATA_DIR`, a minimal allowlisted environment and a random free port. It passes when `GET /health` returns 200 within 30s, the process is still running 2s later, API routes refuse callers without the owner key, `GET /api/system/health` answers with the owner key, and SIGTERM makes it exit 0 within 15s. It never touches `data/` or a server already running on the default ports. CI runs it after the unit tests.

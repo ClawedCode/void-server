@@ -5,8 +5,10 @@
  */
 
 const neo4j = require('neo4j-driver');
+const { assertTestNeo4jUri, TEST_NEO4J_URI } = require('./lib/test-neo4j-guard');
 
-const NEO4J_URI = process.env.NEO4J_URI || 'bolt://localhost:7687';
+// Throws before any connection unless this is the test instance (never the real graph on 7687)
+const NEO4J_URI = assertTestNeo4jUri(process.env.NEO4J_URI || TEST_NEO4J_URI);
 const NEO4J_USER = process.env.NEO4J_USER || 'neo4j';
 const NEO4J_PASSWORD = process.env.NEO4J_PASSWORD || 'testpassword';
 
