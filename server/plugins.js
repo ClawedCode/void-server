@@ -13,6 +13,7 @@ const { spawnSync } = require('child_process');
 const AdmZip = require('adm-zip');
 const { normalizeCapabilities } = require('./plugin-loader');
 const { writeJsonAtomicSync } = require('./lib/atomic-json');
+const { scanTree, summarize, formatFinding } = require('./lib/content-scan');
 
 // Paths
 const PROJECT_ROOT = path.resolve(__dirname, '..');
@@ -513,6 +514,38 @@ const moveDirectory = (src, dest) => {
 };
 
 /**
+ * Hidden-content scan of plugin code before it is installed (server/lib/content-scan.js): bidi controls
+ * and symlinks leaving the plugin refuse the install; invisible characters, encoded payloads, binaries
+ * and submodules are returned as warnings.
+ * @param {string} dir - Plugin directory to scan
+ * @returns {{ok: boolean, error?: string, warnings: string[]}}
+ */
+const checkPluginContent = (dir) => {
+  const findings = scanTree(dir);
+  const { errors } = summarize(findings);
+  const warnings = findings.filter(f => f.severity === 'warn').map(formatFinding);
+  for (const w of warnings) console.log(`⚠️ Plugin scan: ${w}`);
+  if (!errors) return { ok: true, warnings };
+  const listed = findings.filter(f => f.severity === 'error').map(formatFinding).join('; ');
+  return { ok: false, error: `Refused by the hidden-content scan: ${listed}`, warnings };
+};
+
+/**
+ * Swap a freshly installed copy in place of the live plugin, keeping the live copy's data/ directory.
+ * @param {string} stagingPath - New plugin copy
+ * @param {string} pluginPath - Live plugin directory
+ */
+const swapPluginDir = (stagingPath, pluginPath) => {
+  const liveData = path.join(pluginPath, 'data');
+  if (fs.existsSync(liveData)) {
+    fs.rmSync(path.join(stagingPath, 'data'), { recursive: true, force: true });
+    fs.cpSync(liveData, path.join(stagingPath, 'data'), { recursive: true });
+  }
+  fs.rmSync(pluginPath, { recursive: true, force: true });
+  moveDirectory(stagingPath, pluginPath);
+};
+
+/**
  * Install plugin from zip URL
  * @param {string} zipUrl - URL to zip file
  * @param {string} pluginName - Target plugin name
@@ -551,14 +584,21 @@ const installFromZip = async (zipUrl, pluginName, pluginPath) => {
     return { success: false, error: `Extraction failed: ${extractResult.error}` };
   }
 
-  // Move extracted directory to final location
+  // Scan before the code reaches the plugins directory
   const extractedPath = path.join(tempDir, extractResult.extractedDir);
+  const scan = checkPluginContent(extractedPath);
+  if (!scan.ok) {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    return { success: false, error: scan.error };
+  }
+
+  // Move extracted directory to final location
   moveDirectory(extractedPath, pluginPath);
 
   // Cleanup temp directory
   fs.rmSync(tempDir, { recursive: true, force: true });
 
-  return { success: true };
+  return { success: true, warnings: scan.warnings };
 };
 
 /**
@@ -588,7 +628,10 @@ const installFromGitToPath = (gitUrl, pluginName, branch, pluginPath) => {
     fs.rmSync(gitDir, { recursive: true, force: true });
   }
 
-  return { success: true };
+  const scan = checkPluginContent(pluginPath);
+  if (!scan.ok) return { success: false, error: scan.error };
+
+  return { success: true, warnings: scan.warnings };
 };
 
 /**
@@ -705,6 +748,7 @@ const installPlugin = async (source, options = {}) => {
     success: true,
     plugin: pluginName,
     requiresRestart: true,
+    warnings: installResult.warnings,
     message: `Plugin "${pluginName}" installed. Restart required to activate.`
   };
 };
@@ -1048,38 +1092,19 @@ const updatePlugin = async (pluginName) => {
   // Build release URL
   const releaseUrl = buildReleaseUrl(repoUrl, latestResult.version);
 
-  // Backup old plugin data directory if it exists
-  const pluginDataDir = path.join(pluginPath, 'data');
-  const hasData = fs.existsSync(pluginDataDir);
-  const tempDataBackup = hasData ? path.join(USER_PLUGINS_DIR, '.temp-data-backup') : null;
-
-  if (hasData) {
-    console.log(`📦 Backing up plugin data...`);
-    if (fs.existsSync(tempDataBackup)) {
-      fs.rmSync(tempDataBackup, { recursive: true, force: true });
-    }
-    fs.cpSync(pluginDataDir, tempDataBackup, { recursive: true });
-  }
-
-  // Remove old plugin
-  console.log(`🗑️ Removing old version...`);
-  fs.rmSync(pluginPath, { recursive: true, force: true });
-
-  // Install new version
+  // Install the new version beside the live one; the live plugin is untouched unless this succeeds
+  const stagingPath = path.join(USER_PLUGINS_DIR, `.staging-${pluginName}`);
+  fs.rmSync(stagingPath, { recursive: true, force: true });
   console.log(`📥 Installing ${pluginName} v${latestResult.version}...`);
-  const installResult = await installFromZip(releaseUrl, pluginName, pluginPath);
+  const installResult = await installFromZip(releaseUrl, pluginName, stagingPath);
 
   if (!installResult.success) {
-    // Attempt to restore on failure
+    fs.rmSync(stagingPath, { recursive: true, force: true });
     return { success: false, error: `Update failed: ${installResult.error}` };
   }
 
-  // Restore data directory
-  if (tempDataBackup && fs.existsSync(tempDataBackup)) {
-    console.log(`📦 Restoring plugin data...`);
-    fs.cpSync(tempDataBackup, pluginDataDir, { recursive: true });
-    fs.rmSync(tempDataBackup, { recursive: true, force: true });
-  }
+  console.log(`🔁 Replacing old version (keeping its data/)...`);
+  swapPluginDir(stagingPath, pluginPath);
 
   // Update config with new version
   config[pluginName] = config[pluginName] || {};
@@ -1096,6 +1121,7 @@ const updatePlugin = async (pluginName) => {
     oldVersion,
     newVersion: latestResult.version,
     requiresRestart: true,
+    warnings: installResult.warnings,
     message: `Plugin "${pluginName}" updated from v${oldVersion} to v${latestResult.version}. Restart required.`
   };
 };
@@ -1105,6 +1131,8 @@ const updatePlugin = async (pluginName) => {
 // ============================================================================
 
 module.exports = {
+  checkPluginContent,
+  swapPluginDir,
   // Paths
   PROJECT_ROOT,
   CONFIG_DIR,
