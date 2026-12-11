@@ -58,6 +58,15 @@ test('analyzeVideoFlashSafety passes a test pattern and fails a strobe', needsFf
   assert.equal(strobe.flashingAreaRatio, 1)
 }))
 
+test('flash analysis decodes at most maxSeconds of a long video and says so', needsFfmpeg(async () => {
+  const capped = await quality.analyzeVideoFlashSafety(videos.testsrc, { maxSeconds: 1 })
+  assert.equal(capped.decodedFrames, 30)
+  assert.equal(capped.truncated, true)
+
+  const full = await quality.analyzeVideoFlashSafety(videos.testsrc)
+  assert.equal(full.truncated, false)
+}))
+
 test('sampleVideoFrames returns evenly spaced small RGB frames', needsFfmpeg(async () => {
   const frames = await quality.sampleVideoFrames(videos.testsrc, { samples: 6 })
   assert.equal(frames.length, 6)

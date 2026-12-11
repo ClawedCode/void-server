@@ -11,6 +11,8 @@ const { scoreFrames } = require('./score')
 // Frames are decoded at this size (aspect ratio is not kept: the checks work on area ratios)
 const DECODE_SIZE = 160
 const FRAME_BYTES = DECODE_SIZE * DECODE_SIZE * 3
+// Flash analysis decodes every frame, so longer videos are checked only up to this point
+const MAX_FLASH_SECONDS = 600
 
 // Errors about the file itself (unreadable, not a video, too short), as opposed to bugs
 const decodeError = (message) => Object.assign(new Error(message), { code: 'MEDIA_DECODE_FAILED' })
@@ -90,12 +92,14 @@ const decodeFrames = async (videoPath, { filters = [], maxFrames, onFrame }) => 
 }
 
 // Every frame at the video's own rate (constant-rate resampled), through the flash analyzer
-const analyzeVideoFlashSafety = async (videoPath, { loop = true } = {}) => {
+const analyzeVideoFlashSafety = async (videoPath, { loop = true, maxSeconds = MAX_FLASH_SECONDS } = {}) => {
   const info = await probeVideo(videoPath)
   const analyzer = createFlashAnalyzer({ width: DECODE_SIZE, height: DECODE_SIZE, fps: info.fps })
-  const count = await decodeFrames(videoPath, { filters: [`fps=${info.rate}`], onFrame: analyzer.addFrame })
+  const maxFrames = Math.ceil(info.fps * maxSeconds)
+  const count = await decodeFrames(videoPath, { filters: [`fps=${info.rate}`], maxFrames, onFrame: analyzer.addFrame })
   if (count < 2) throw decodeError(`${target(videoPath).name} has ${count} frame(s); flash analysis needs at least 2`)
-  return analyzer.finish({ loop })
+  const truncated = count >= maxFrames && (!info.duration || info.duration > maxSeconds)
+  return { ...analyzer.finish({ loop: loop && !truncated }), truncated }
 }
 
 // `samples` frames evenly spaced over the video's duration

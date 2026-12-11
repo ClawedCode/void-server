@@ -14,7 +14,7 @@ if (!flash.passed) console.log(`⚠️ Flashing in ${flash.worstWindow.startSec}
 | Function | Returns |
 |----------|---------|
 | `createFlashAnalyzer({ width, height, fps })` | `{ addFrame(frame), finish({ loop = true }) }`; `finish` gives `{ passed, maxFlashesPerSecond, maxRedFlashesPerSecond, worstWindow: { startSec, endSec } \| null, flashingAreaRatio, decodedFrames, fps }` |
-| `analyzeVideoFlashSafety(videoPath, { loop = true })` | The same, for every frame of a video at its own frame rate |
+| `analyzeVideoFlashSafety(videoPath, { loop = true, maxSeconds = 600 })` | The same, for every frame of a video at its own frame rate, plus `truncated`. Only the first `maxSeconds` are decoded; a truncated check skips the loop-seam replay |
 | `analyzeFrame(frame)` | `{ meanLuminance, stdDev, p10, p50, p99, brightPixelRatio, saturation, hueDiversity, hash }` (luminance on the 0-255 scale, saturation 0-1, hue diversity out of 36) |
 | `compareFrames(a, b)` | `{ meanAbsoluteDifference, changedPixelRatio, maxDifference }` |
 | `assessFrameSequence(frames, { requireMotion = true, requireLoopClosure = false })` | `{ passed, issues: [{ code, message }] }` |
