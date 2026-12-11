@@ -1,6 +1,6 @@
 # Media
 
-Two parts: the [quality gates](#quality-gates) check rendered video and animation, and the [renderer](#renderer) turns generative code into MP4, WebM, GIF or PNG (and runs the quality gates on every video it makes).
+Three parts: the [quality gates](#quality-gates) check rendered video and animation, the [renderer](#renderer) turns generative code into MP4, WebM, GIF or PNG (and runs the quality gates on every video it makes), and [audio rendering](#audio-rendering) turns a library track's Tone.js code into a WAV and checks it.
 
 ## Quality gates
 
@@ -209,3 +209,76 @@ curl -s -X POST http://localhost:4401/api/media/renders \
 ```
 
 The **Renders** page (`/renders`) has a form with an example per kind, the job list with progress, a player for the selected render (fetched with the owner credential into an object URL), its quality score, flash-safety badge and issues, and delete.
+
+## Audio rendering
+
+Library tracks are Tone.js code that the Audio pages play live in the browser. The audio renderer turns a track's stored code (`data/audio/library/<trackId>.js`) into a 16-bit PCM WAV next to it, `data/audio/library/<trackId>.wav`, without an audio device: the code runs in a sandboxed headless Chromium inside `Tone.Offline`, so it renders faster than real time and the same code gives the same file. The [soundtrack analysis](DATA.md#soundtrack-analysis) then works on that file, and since its cache is keyed by the file's hash, a new render gets a fresh analysis.
+
+Strudel patterns are not supported yet (the packages are not installed); see [PLAN.md](../PLAN.md).
+
+### Code contract
+
+The code is the body of an `async` function, so top-level `await` works. It runs inside the offline render, with `Tone` (the installed `tone` package, 15.x) as a global:
+
+- Create instruments and effects at the top level, connect them to the output with `.toDestination()`, and schedule notes with `Tone.Transport`, `Tone.Part`, `Tone.Sequence`, `Tone.Loop` or `triggerAttackRelease(note, duration, time)`. The Transport is started at time 0 after the code (and `initToneJsEngine`) finishes, unless the code started it.
+- Library-style tracks that define `window.initToneJsEngine = async function () { ... }` work as stored: the renderer awaits it inside the offline render, as the player does before pressing play.
+- `Tone.Transport`, `Tone.Destination`, `Tone.Master`, `Tone.Listener`, `Tone.Draw` and `Tone.context` follow the current context (inside the render, the offline one). `Tone.start()` resolves at once.
+- The length is `durationSec` from the request, else `window.audioDuration = <seconds>` in the code, else 30 s.
+- `Math.random` is seeded, so noise and random choices repeat from run to run. `requestAnimationFrame` callbacks never run (nothing is drawn), so `Tone.Draw` callbacks and visuals stay idle. `setTimeout`/`setInterval` run on the wall clock, not the render clock: anything they trigger lands at an unpredictable place in the audio.
+- AudioWorklet-based nodes work (`Tone.BitCrusher`, and `Tone.FeedbackCombFilter` with what is built on it: `Tone.LowpassCombFilter`, `Tone.Freeverb`, `Tone.JCReverb`, `Tone.PluckSynth`); combined with other effects their output can differ between runs in the last bits.
+
+### Checks before rendering
+
+`POST /api/audio/render/check` runs these on any code, and a render runs them on the track's code before queueing. Problems answer 422 `{ error, line, column, errors: [{ line, column, code, message }] }`:
+
+| Code | Cause |
+|------|-------|
+| `syntax` | The code does not parse as an async function body (`import`/`export` statements included); line and column point into the code |
+| `network` | `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, `RTCPeerConnection` |
+| `dynamic-import` | `import()` |
+| `worker` | `Worker`, `SharedWorker`, service workers, `importScripts` |
+| `input-device` | `Tone.UserMedia`, `getUserMedia`, `getDisplayMedia` |
+| `remote-url` | A string that is a URL (`https://...`, `//host/...`), such as a `Tone.Player` or `Tone.Sampler` source |
+| `sample-file` | A string naming an audio file (`.mp3`, `.wav`, `.ogg`, ...): samples cannot be loaded offline |
+| `no-tone` / `no-output` | The code never uses `Tone`, or nothing reaches the output (`.toDestination()`, `Tone.Destination`) |
+
+Comments and string contents are ignored by the API checks. These checks explain early what cannot work offline; the sandbox is what keeps the page off the network (see [SECURITY.md](SECURITY.md#audio-renderer)). Wall-clock timers come back as `warnings` (code `wall-clock-timer`) without failing.
+
+### Checks of the result
+
+After a render, `server/lib/audio-render/checks.js` checks the float samples (before they are quantised to 16-bit) and returns `{ ok, issues: [{ code, message }], stats }`. `ok` is true when there are no issues.
+
+| Issue | When |
+|-------|------|
+| `silent` | Nothing rises above -60 dBFS |
+| `mostly-silent` | More than half of the 50 ms windows are under -60 dBFS (RMS) |
+| `leading-silence` / `trailing-silence` | More than 2 s before the first or after the last sample above -60 dBFS |
+| `clipping` | More than 0.1% of samples are at or past full scale (|x| ≥ 0.999); the WAV clips them |
+| `dc-offset` | A channel's mean is further than 0.01 from zero |
+| `invalid-samples` | NaN or infinite samples (written as 0) |
+| `script-error` | The code raised an error during the render that did not stop it (an unhandled rejection, a failing callback) |
+
+`stats`: `durationSec`, `sampleRate`, `channels`, `peakDbfs`, `rmsDbfs`, `loudnessDb` (BS.1770-style gating over 400 ms blocks, without the K-weighting filter: a LUFS-like estimate), `clippedFraction`, `dcOffset`, `silentFraction`, `leadingSilenceSec`, `trailingSilenceSec`, `nonFiniteSamples`. Levels are `null` for silence.
+
+### Routes
+
+Owner only, part of the **Audio** feature. Not mounted on a bootstrap node.
+
+| Route | Response |
+|-------|----------|
+| `POST /api/audio/render/check` | Body `{ code, durationSec?, sampleRate?, channels? }`. `{ success, ok: true, warnings, options }` with the options a render would use; 422 for code problems, 400 for bad input |
+| `POST /api/audio/library/:trackId/render` | Body `{ durationSec?, sampleRate?, channels? }`. `202 { success, trackId, status: 'queued', options }` |
+| `GET /api/audio/library/:trackId/render` | `{ success, job }`: the queued, running or failed render (`status`, `progress`, and `error`/`line` when failed), or `null` |
+| `GET /api/audio/library/:trackId/audio` | The track's audio file (`<trackId>.wav`, or another format placed there by hand) |
+
+Options: `durationSec` above 0 and up to 330, `sampleRate` an integer from 22050 to 48000 (default 44100), `channels` 1 or 2 (default 2). Code is at most 200 KB; the check route takes a 1 MB JSON body. Before queueing, a render answers 400 for a bad id or options, 404 when the track or its code is missing, 422 for code problems, 409 when the track is already queued or rendering, and 429 when three renders are queued or running. One render runs at a time. Loading the code is bounded at 30 s and the render at 10 minutes; a runtime error fails the job with the line in the code.
+
+The WAV is written to a temporary file in the library directory and renamed over `<trackId>.wav`, so a failed render leaves the previous audio in place. The track metadata gets a `render` record ([DATA.md](DATA.md#rendered-audio)). Progress goes to owner sockets as `audio-render:progress`: the job on every status change and at most every 250 ms while rendering, then `{ trackId, status: 'done', progress: 1, render }` or the failed job.
+
+```bash
+curl -s -X POST http://localhost:4401/api/audio/render/check \
+  -H "Authorization: Bearer $(cat data/.owner-key)" -H 'Content-Type: application/json' \
+  -d '{"code":"const s = new Tone.Synth().toDestination()\ns.triggerAttackRelease(\"C4\", \"8n\", 0)","durationSec":2}'
+```
+
+The track page (**Audio › Library › a track**) has **Render to WAV** with progress, the check result and its issues, a player for the WAV (fetched with the owner credential into an object URL), and the Analysis panel, which reads the rendered file.

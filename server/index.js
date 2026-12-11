@@ -389,6 +389,9 @@ if (!BOOTSTRAP_MODE) {
   // Audio API
   app.use('/api/audio', audioRoutes);
 
+  // Offline audio rendering: library track code to WAV, plus code checks (owner only; jobs in the background)
+  app.use('/api/audio', require('./routes/audio-render').createAudioRenderRoutes());
+
   // Media quality checks: GLSL static checks and video flash/quality analysis (owner only)
   app.use('/api/media/quality', require('./routes/media-quality').createMediaQualityRoutes());
 
@@ -811,9 +814,10 @@ const gracefulShutdown = () => {
   // Only touch services that were actually loaded; requiring one here would start it.
   const loadedModule = (name) => require.cache[require.resolve(name)]?.exports;
 
-  // Close shared html-to-png renderer and the media renderer's browser
+  // Close shared html-to-png renderer and the media and audio renderers' browsers
   loadedModule('./services/render-service')?.close().catch(() => {});
   loadedModule('./services/media-render-service')?.close().catch(() => {});
+  loadedModule('./services/audio-render-service')?.close().catch(() => {});
 
   // Scheduled jobs: start nothing new and give running jobs a bounded drain (exit waits for it)
   const jobsDrained = stopScheduler({ timeoutMs: SHUTDOWN_DRAIN_MS })

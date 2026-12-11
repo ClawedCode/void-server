@@ -146,4 +146,4 @@ window.__harnessReady = ${start}
 `
 }
 
-module.exports = { buildHarnessHtml, buildFragmentShader, mapShaderLog, loadThreeModules, loadInstalledThree }
+module.exports = { buildHarnessHtml, buildFragmentShader, mapShaderLog, loadThreeModules, loadInstalledThree, scriptJson }

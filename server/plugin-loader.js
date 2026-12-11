@@ -517,6 +517,8 @@ const isUnderPrefix = (requestPath, prefix) => requestPath === prefix || request
 const CORE_BODY_LIMITS = [
   // Render requests carry up to 200 kB of code (server/lib/media-render/validate.js), JSON-escaped
   { prefix: '/api/media/renders', limit: '1mb' },
+  // Tone.js code checks carry up to 200 kB of code (server/lib/audio-render/validate.js)
+  { prefix: '/api/audio/render/check', limit: '1mb' },
   // An init image (at most 10 MiB, base64) and an uploaded ComfyUI workflow
   { prefix: '/api/imagegen/generate', limit: '16mb' },
   { prefix: '/api/imagegen/config', limit: '1mb' }

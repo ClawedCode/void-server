@@ -73,4 +73,4 @@ const createHarnessRunner = ({
   return { open, close: () => browser.close() }
 }
 
-module.exports = { RenderCodeError, createMediaBrowser, createHarnessRunner }
+module.exports = { RenderCodeError, createMediaBrowser, createHarnessRunner, withTimeout }
