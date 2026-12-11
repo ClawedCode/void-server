@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Brain,
@@ -23,10 +24,12 @@ import {
   Eye,
   EyeOff,
   Play,
+  Sparkles,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ToggleSwitch from '../components/ui/ToggleSwitch';
 import SnapshotsPanel from '../components/backup/SnapshotsPanel';
+import MemoryHygienePanel from '../components/memories/MemoryHygienePanel';
 import { apiFetch, apiJson } from '../utils/api';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Text } from '@react-three/drei';
@@ -53,6 +56,7 @@ const CATEGORY_COLORS = {
 const TABS = [
   { id: 'memories', label: 'Memories', icon: List },
   { id: 'maintenance', label: 'Maintenance', icon: Wrench },
+  { id: 'hygiene', label: 'Hygiene', icon: Sparkles },
   { id: 'visualization', label: 'Visualization', icon: Share2 },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -68,6 +72,9 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
   void categories; // Set by API for future filtering
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  // Each search embeds the query, so wait for typing to pause
+  const debouncedQuery = useDebouncedValue(searchQuery, 300);
+  const latestRequest = useRef(0);
   const [filterCategory, setFilterCategory] = useState('');
   const [sortBy, setSortBy] = useState('timestamp-desc'); // Default: newest first
   const [expandedMemory, setExpandedMemory] = useState(null);
@@ -88,6 +95,8 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
 
   // Fetch memories - no limit, get all
   const fetchMemories = useCallback(async () => {
+    // Only the newest request may update the list (an older, slower search must not overwrite it)
+    const requestId = ++latestRequest.current;
     setLoading(true);
 
     // Parse sort params from sortBy state
@@ -96,14 +105,15 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
     let url;
     if (filterCategory) {
       url = `/api/memories/filter?category=${filterCategory}`;
-    } else if (searchQuery) {
-      url = `/api/memories/search?q=${encodeURIComponent(searchQuery)}`;
+    } else if (debouncedQuery) {
+      url = `/api/memories/search?q=${encodeURIComponent(debouncedQuery)}`;
     } else {
       url = `/api/memories?limit=0&sort=${sort}&order=${order.toUpperCase()}`;
     }
 
     const response = await fetch(url);
     const data = await response.json();
+    if (requestId !== latestRequest.current) return;
 
     if (data.success) {
       setMemories(data.memories || []);
@@ -112,7 +122,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
     }
 
     setLoading(false);
-  }, [filterCategory, searchQuery, sortBy]);
+  }, [filterCategory, debouncedQuery, sortBy]);
 
   useEffect(() => {
     fetchMemories();
@@ -2569,6 +2579,7 @@ function MemoriesPage() {
           {TABS.map(tab => (
             <button
               key={tab.id}
+              data-testid={`tab-${tab.id}`}
               onClick={() => setActiveTab(tab.id)}
               className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
                 activeTab === tab.id
@@ -2588,6 +2599,7 @@ function MemoriesPage() {
         <MemoriesTab neo4jStatus={neo4jStatus} fetchStatus={fetchStatus} />
       )}
       {activeTab === 'maintenance' && <MaintenanceTab />}
+      {activeTab === 'hygiene' && <MemoryHygienePanel />}
       {activeTab === 'visualization' && <VisualizationTab />}
       {activeTab === 'settings' && (
         <SettingsTab neo4jStatus={neo4jStatus} fetchStatus={fetchStatus} />

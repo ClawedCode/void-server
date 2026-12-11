@@ -12,6 +12,7 @@ const { dataPath } = require('../utils/data-dir');
 const { getNeo4jService } = require('./neo4j-service');
 const { getEmbeddingService } = require('./embedding-service');
 const { writeJsonAtomic } = require('../lib/atomic-json');
+const { getHybridSearch } = require('./memory-search');
 
 const CONFIG_DIR = dataPath('memories');
 const MEMORIES_FILE = path.join(CONFIG_DIR, 'memories.json');
@@ -358,23 +359,43 @@ async function deleteMemory(id) {
 }
 
 /**
- * Search memories by text
+ * Search memories in the JSON file backup (used when Neo4j is down)
  */
-async function searchMemories(query, filters = {}) {
-  const neo4j = getNeo4jService();
+async function searchMemoriesInFile(query) {
+  const data = await loadFromFile();
+  const searchTerm = query.toLowerCase();
 
-  if (!await neo4j.isAvailable()) {
-    const data = await loadFromFile();
-    const searchTerm = query.toLowerCase();
+  return data.memories.filter(mem =>
+    (mem.content?.text || mem.content || '').toLowerCase().includes(searchTerm) ||
+    (mem.tags || []).some(tag => tag.toLowerCase().includes(searchTerm))
+  );
+}
 
-    return data.memories.filter(mem =>
-      (mem.content?.text || mem.content || '').toLowerCase().includes(searchTerm) ||
-      (mem.tags || []).some(tag => tag.toLowerCase().includes(searchTerm))
-    );
+/**
+ * Hybrid search (vector + full-text, rank-fused). Each memory carries `provenance`; `search`
+ * reports the mode and any fallback notes.
+ */
+async function searchMemoriesWithProvenance(query, { limit = 20 } = {}, { db = getNeo4jService(), search = getHybridSearch() } = {}) {
+  if (!await db.isAvailable()) {
+    const memories = (await searchMemoriesInFile(query)).slice(0, limit);
+    return {
+      memories: memories.map(m => ({ ...m, provenance: null })),
+      search: { mode: 'file-backup', notes: ['neo4j-unavailable'], k: null }
+    };
   }
 
-  const result = await neo4j.searchMemories(query, filters);
-  return result.map(r => formatMemoryFromNeo4j(r.m));
+  const found = await search.search(query, { limit });
+  return {
+    memories: found.results.map(({ memory, provenance }) => ({ ...formatMemoryFromNeo4j(memory), provenance })),
+    search: { mode: found.mode, notes: found.notes, k: found.k }
+  };
+}
+
+/**
+ * Hybrid search returning only the memories (each still carries `provenance`)
+ */
+async function searchMemories(query, { limit = 10 } = {}, deps) {
+  return (await searchMemoriesWithProvenance(query, { limit }, deps)).memories;
 }
 
 /**
@@ -759,6 +780,7 @@ module.exports = {
   updateMemory,
   deleteMemory,
   searchMemories,
+  searchMemoriesWithProvenance,
   getMemoriesByKeywords,
   getMemoriesByCategory,
   getRecentMemories,
