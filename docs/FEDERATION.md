@@ -90,6 +90,25 @@ curl http://localhost:4420/api/federation/relay/status
 
 Federation includes multiple security layers to protect against malicious peers and attacks.
 
+### Access Control
+
+`/api/federation/*` is the one API prefix that is not behind the owner sign-in, because peers call it server-to-server. Each route therefore belongs to one of four groups:
+
+| Group | Routes | Who may call |
+|-------|--------|--------------|
+| Public discovery and status | `/manifest`, `/identity`, `/ping`, `/status`, `/peers` (GET), `/peers/neo4j*` (GET), `/dht/status`, `/dht/nodes`, `/dht/bootstrap-nodes` (GET), `/relay/status`, `/memories/bootstrap/status`, the `stats` and sync-state routes, the marketplace contributor and attribution reads, `/token-gate/config`, `/token-gate/check`, `/token-gate/challenge` | Anyone (or any holder of the peer token when `FEDERATION_AUTH_MODE` is set) |
+| Peer protocol | `/verify/challenge`, `/verify/respond`, `/verify/complete`, `/message`, `/dht/announce` (with a signed body), `/dht/peer-push`, `/dht/find-node` | Peers; each checks a signature or validates its input |
+| Peer data transfer | `/memories/export`, `/memories/import`, `/audio/export`, and the `memory_*` / `audio_*` message types of `/message` | Peers at trust level `verified` or `trusted` (see Trust Gating) |
+| Owner actions | Everything else: adding, removing, trusting and blocking peers, `/peers/connect-by-id`, `/verify-peer`, `/secure-message`, `/test-crypto`, `/dht/bootstrap`, `/dht/lookup/:nodeId`, `/dht/announce` (no body), `/memories/sync/:peerId` (and `/preview`), `/memories/publish`, `/memories/bootstrap/push|fetch`, `/audio/import`, `/audio/sync/:peerId`, `/audio/publish`, every `/ipfs/*` route except `/ipfs/stats`, the marketplace writes, `/marketplace/top-memories`, `/marketplace/memory/:id/quality`, relay and identity settings | The owner only: admin role |
+
+The admin role is required even with `FEDERATION_AUTH_MODE=off`. A caller has it when it is one of:
+
+- **The owner**: the request carries the owner key or a device session (the web UI attaches it to every request), or `ADMIN_TOKEN`.
+- **A local caller**, unless `FEDERATION_AUTH_ALLOW_LOCAL=false`: the connection comes from this machine, no proxy header (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) names a client elsewhere, the `Host` header names this machine (`localhost`, `127.0.0.1`, `[::1]`) and an `Origin` header, if a browser sent one, is a loopback origin. A request relayed by a reverse proxy on the same host, a DNS-rebinding page and a cross-site form post are therefore not local. With `TRUST_PROXY` set, the client address Express derives from the trusted proxy chain is used.
+- **`FEDERATION_ADMIN_TOKEN`** as a bearer token, when `FEDERATION_AUTH_MODE` is set.
+
+The `curl http://localhost:4420/...` examples in this guide for owner actions work as written on the machine that runs the server. From anywhere else add `-H "Authorization: Bearer <owner key>"`.
+
 ### DHT Security
 
 | Variable | Default | Description |
@@ -107,7 +126,7 @@ When enabled, all DHT announcements must include:
 |----------|---------|-------------|
 | `FEDERATION_TRUST_GATING` | `true` | Require trusted peers for memory operations |
 
-When enabled, memory export/import/sync operations require the requesting peer to have `verified` or `trusted` trust level. Local and admin requests bypass this check.
+When enabled, memory and audio export and memory import require the requesting peer to have `verified` or `trusted` trust level. The same holds for the encrypted `/message` types that move data (`memory_query`, `memory_share`, `audio_query`, `audio_share`): being in the peer list is not enough. Local and admin requests bypass this check.
 
 ### Memory Signing
 
@@ -392,12 +411,24 @@ Memory sharing can be gated by $CLAWED token balance:
 # Check access for a wallet
 curl "http://localhost:4420/api/federation/token-gate/check?wallet=YOUR_WALLET&feature=federation:read_memories"
 
-# Use gated endpoints with wallet header
+# 1. Ask for a challenge for the wallet
+curl -X POST http://localhost:4420/api/federation/token-gate/challenge \
+  -H "Content-Type: application/json" \
+  -d '{"wallet": "YOUR_WALLET"}'
+# -> { "challenge": "...", "message": "void-server wallet proof\nserver: ...", "expiresAt": ... }
+
+# 2. Sign `message` with the wallet key (a wallet's signMessage; base58-encode the signature)
+
+# 3. Call the gated endpoint with the wallet, the challenge and the signature
 curl -X POST http://localhost:4420/api/federation/gated/memories/export \
   -H "X-Wallet-Address: YOUR_WALLET" \
+  -H "X-Wallet-Challenge: CHALLENGE" \
+  -H "X-Wallet-Signature: SIGNATURE" \
   -H "Content-Type: application/json" \
   -d '{"limit": 50}'
 ```
+
+A wallet address is public, so the gated routes (`/gated/memories/*`, `/gated/audio/*`) never accept one on its own: the caller must prove it holds the wallet's key. A challenge is valid for 5 minutes, works once, and its message names the wallet and this server, so a signature cannot be replayed or reused on another server. The three values may also be sent in the JSON body as `walletAddress`, `walletChallenge` and `walletSignature`.
 
 ## IPFS Memory Distribution
 
@@ -510,3 +541,4 @@ See the full API at `/api/federation/`:
 | `/ipfs/pin/:id` | POST | Pin memory to IPFS |
 | `/marketplace/stats` | GET | Get marketplace stats |
 | `/token-gate/config` | GET | Get token gate config |
+| `/token-gate/challenge` | POST | Get a challenge to sign for the gated routes |
