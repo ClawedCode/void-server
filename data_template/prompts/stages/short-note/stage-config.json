@@ -1,0 +1,36 @@
+{
+  "description": "Write a short note in three passes: outline the points, draft the note, then tighten it.",
+  "inputs": [
+    { "name": "topic", "description": "What the note is about" },
+    { "name": "audience", "description": "Who will read it", "required": false }
+  ],
+  "stages": [
+    {
+      "name": "outline",
+      "description": "Pick a title and three to five points, as JSON",
+      "tier": "light",
+      "output": "json",
+      "include": ["topic", "audience"],
+      "maxTokens": 400,
+      "temperature": 0.3
+    },
+    {
+      "name": "draft",
+      "description": "Write the note from the outline",
+      "tier": "medium",
+      "output": "text",
+      "include": ["topic", "audience", "stages.outline.output"],
+      "maxTokens": 800,
+      "temperature": 0.7
+    },
+    {
+      "name": "tighten",
+      "description": "Cut filler and repetition from the draft",
+      "tier": "medium",
+      "output": "text",
+      "include": ["audience", "stages.draft.output"],
+      "maxTokens": 600,
+      "temperature": 0.2
+    }
+  ]
+}

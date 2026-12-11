@@ -54,6 +54,7 @@ void-server/
 - [docs/TESTING.md](docs/TESTING.md) - E2E workflows and coverage reporting
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) - `npm run doctor` and the System Health endpoint/card
 - [docs/AI-PROVIDERS.md](docs/AI-PROVIDERS.md) - AI harnesses, backends, presets, Splash/Ollama setup, access control
+- [docs/PROMPTS.md](docs/PROMPTS.md) - Prompt template syntax, lint, and staged prompts
 - [docs/PLUGINS.md](docs/PLUGINS.md) - Plugin development guide
 - [docs/MCP.md](docs/MCP.md) - MCP server exposing the memory graph to coding agents (stdio and HTTP)
 - [docs/WALKTHROUGHS.md](docs/WALKTHROUGHS.md) - Walkthrough scenarios, sessions and the page bridge

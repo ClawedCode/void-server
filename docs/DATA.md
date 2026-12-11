@@ -17,7 +17,8 @@ data/
 ├── chats/              # Chat history and conversations (<id>/chat.json, <id>/turns/)
 ├── browsers/           # Browser profile configurations
 ├── prompts/            # Prompt templates and variables (templates.json, variables.json)
-│   └── history/        # Saved versions: <templates|variables>/<id>/<timestamp>.json
+│   ├── history/        # Saved versions: <templates|variables>/<id>/<timestamp>.json
+│   └── stages/         # Your staged prompts: <name>/stage-config.json + <stage>.md (see PROMPTS.md)
 ├── memories/           # Memory system JSON files
 ├── wallets/            # Wallet plugin data
 ├── health/             # dismissed.json: dismissed System Health warnings (id + message hash)
@@ -59,6 +60,12 @@ Every save of a prompt template or variable (create, edit, reset to default, res
 The Templates and Variables pages open the history from each item: compare a version with the current one and restore it. Restoring saves a new version; nothing is removed from the history. API: `GET /api/prompts/<kind>/<id>/history`, `GET .../history/<version>`, `GET .../history/diff?from=<version|current>&to=<version|current>`, `POST .../history/<version>/revert`.
 
 **Upgrading shipped defaults.** `data_template/prompts/defaults-manifest.json` holds the content hash (sha256 of the item without `createdAt`/`updatedAt`, keys sorted) of every shipped template and variable and of their earlier shipped versions. At startup, a stored template or variable whose hash matches an earlier shipped version was never customised: it is replaced with the current default, the change is saved as a history version (`reason: "default-upgrade"`, with the old copy kept as its baseline) and logged. Anything else is left alone, and a second start changes nothing. After editing `data_template/prompts/`, run `node scripts/prompt-defaults-manifest.js` and commit the manifest with the change; a unit test fails while it is stale.
+
+The manifest covers `templates.json` and `variables.json` only. Shipped staged prompts (`data_template/prompts/stages/`) are never copied into `data/`: they are read from `data_template` directly, so a new version takes effect without an upgrade step.
+
+## Staged prompts
+
+A staged prompt runs as a series of AI calls, one per stage, each stage able to use the outputs of earlier ones. Each is a directory holding `stage-config.json` and one `<stage>.md` template per stage. Shipped ones are in `data_template/prompts/stages/<name>/`; your own go in `data/prompts/stages/<name>/`. A directory in `data/` replaces the shipped one of the same name as a whole (files are not merged), so to change a shipped staged prompt, copy its directory into `data/prompts/stages/` and edit the copy; delete the copy to go back to the shipped one. Configs are validated strictly whenever they are read; a staged prompt with any error is listed but not run. Nothing is written to these directories by the server. The config format, the template syntax and the API are in [PROMPTS.md](PROMPTS.md).
 
 ## Chat folding
 

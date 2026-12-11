@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import HistoryDrawer from '../components/prompts/HistoryDrawer';
+import StagedPromptsPanel from '../components/prompts/StagedPromptsPanel';
+import { apiJson } from '../utils/api';
 import { isEmbeddingsOnly } from '../components/ai/presetFilters';
 
 function TemplatesPage() {
@@ -28,6 +30,7 @@ function TemplatesPage() {
   const [historyFor, setHistoryFor] = useState(null);
   const [testResult, setTestResult] = useState(null);
   const [expandedTemplate, setExpandedTemplate] = useState(null);
+  const [lintErrors, setLintErrors] = useState([]);
 
   // Form state
   const [formData, setFormData] = useState({
@@ -84,8 +87,10 @@ function TemplatesPage() {
       variables: [],
       provider: null,
       settings: { temperature: 0.7, max_tokens: 2048 },
+      trimStandalone: true,
     });
     setTestResult(null);
+    setLintErrors([]);
     setShowModal(true);
   };
 
@@ -101,14 +106,29 @@ function TemplatesPage() {
       // Older templates may carry a v1 { key } pin: only { preset } counts now.
       provider: template.provider?.preset ? template.provider : null,
       settings: template.settings || { temperature: 0.7, max_tokens: 2048 },
+      trimStandalone: template.trimStandalone === true,
     });
     setTestResult(null);
+    setLintErrors([]);
     setShowModal(true);
   };
 
-  // Save template
+  // Save template: lint first; errors are shown under the editor and block the save.
   const handleSave = async () => {
     const isNew = !editingTemplate;
+    const lintResult = await apiJson('/api/prompts/lint', {
+      method: 'POST',
+      body: { template: formData.template },
+    }).catch(err => {
+      toast.error(`Lint: ${err.message}`);
+      return null;
+    });
+    if (!lintResult) return;
+    setLintErrors(lintResult.errors);
+    if (!lintResult.valid) {
+      toast.error('Fix the template errors before saving');
+      return;
+    }
     const url = isNew ? '/api/prompts/templates' : `/api/prompts/templates/${editingTemplate.id}`;
     const method = isNew ? 'POST' : 'PUT';
 
@@ -188,14 +208,14 @@ function TemplatesPage() {
       name: `${template.name} (Copy)`,
     });
     setTestResult(null);
+    setLintErrors([]);
     setShowModal(true);
   };
 
-  // Extract variables from template string
+  // Extract variables (the first segment of each name, sections included) from a template string
   const extractVariables = templateStr => {
-    const matches = templateStr.match(/\{\{#?(\w+)\}\}/g) || [];
-    const vars = matches.map(m => m.replace(/\{\{#?|\}\}/g, ''));
-    return [...new Set(vars)];
+    const matches = [...templateStr.matchAll(/\{\{\s*[#^]?\s*([A-Za-z0-9_-]+)[^}]*\}\}/g)];
+    return [...new Set(matches.map(m => m[1]))];
   };
 
   // Auto-extract variables when template changes
@@ -206,6 +226,7 @@ function TemplatesPage() {
       template: value,
       variables: extracted,
     }));
+    setLintErrors([]);
   };
 
   return (
@@ -456,6 +477,27 @@ function TemplatesPage() {
                 <p className="text-xs text-text-tertiary mt-1">
                   Detected variables: {formData.variables.join(', ') || 'none'}
                 </p>
+                {lintErrors.length > 0 && (
+                  <ul
+                    data-testid="template-lint-errors"
+                    className="mt-2 space-y-1 text-xs text-error"
+                  >
+                    {lintErrors.map((e, i) => (
+                      <li key={i} className="font-mono">
+                        Line {e.line}, column {e.column}: {e.message}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <label className="flex items-center gap-2 mt-2 text-sm text-text-secondary">
+                  <input
+                    type="checkbox"
+                    checked={formData.trimStandalone === true}
+                    onChange={e => setFormData({ ...formData, trimStandalone: e.target.checked })}
+                    data-testid="template-trim-standalone"
+                  />
+                  Remove the line of a section or comment tag that stands alone on it
+                </label>
               </div>
 
               {/* Provider settings */}
@@ -587,6 +629,8 @@ function TemplatesPage() {
           </div>
         </div>
       )}
+
+      <StagedPromptsPanel />
 
       {historyFor && (
         <HistoryDrawer
