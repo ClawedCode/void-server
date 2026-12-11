@@ -58,8 +58,7 @@ test('createMemory stores the given scope, shared by default, with the content e
   const saved = []
   patch(t, getNeo4jService(), {
     isAvailable: async () => true,
-    read: async () => [{ count: 4 }],
-    upsertMemory: async (m) => { saved.push(m) }
+    createMemory: async (m) => { saved.push(m); return {} }
   })
   // The real embedding service, with its HTTP calls answered by the deterministic fake
   patch(t, getEmbeddingService(), { fetch: fakeOllamaFetch(), available: null })
