@@ -382,6 +382,9 @@ if (!BOOTSTRAP_MODE) {
   // Audio API
   app.use('/api/audio', audioRoutes);
 
+  // Media quality checks: GLSL static checks and video flash/quality analysis (owner only)
+  app.use('/api/media/quality', require('./routes/media-quality').createMediaQualityRoutes());
+
   // Walkthroughs API (scenarios + sessions; writes require owner key)
   app.use('/api/walkthroughs', walkthroughRoutes);
 }

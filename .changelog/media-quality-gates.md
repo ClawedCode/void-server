@@ -1,0 +1,4 @@
+---
+section: Added
+---
+- **Media quality gates** - A core library, `server/lib/media-quality/`, checks rendered video and animation output without new dependencies: photosensitive flash detection after the WCAG 2.3.1 general and red flash thresholds (8x8 grid, sliding 1-second window, slow ramps and the loop seam included), single-frame metrics and sequence checks (`black_screen`, `blank_screen`, `low_contrast`, `static_animation`, `loop_seam`, each with plain-English advice), a 0-100 quality score from sampled frames, PNG contact sheets and text-level GLSL checks (missing entry point, unbalanced brackets, expensive nested loops, unreachable helpers, no time uniform, WebGL1 loop limits). Videos are decoded through ffmpeg. The owner can call `POST /api/media/quality/glsl` and `POST /api/media/quality/video` (files inside `data/` only; 503 without ffmpeg). See `docs/MEDIA.md`
