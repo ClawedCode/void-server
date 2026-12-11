@@ -3,6 +3,11 @@
  * All providers must extend this class and implement required methods
  */
 
+const http = require('../../lib/http-client');
+
+// Response headers that carry a wait hint for the error classifier (ai/errors.js); all others are dropped.
+const WAIT_HEADERS = /^(retry-after(-ms)?|x-ratelimit-(remaining|reset)-(requests|tokens))$/i;
+
 class BaseProvider {
   constructor(config) {
     this.config = config;
@@ -10,6 +15,28 @@ class BaseProvider {
     this.type = config.type;
     this.enabled = config.enabled;
     this.timeout = config.timeout || 120000;
+    this.http = config.http || http; // injectable for tests
+  }
+
+  /**
+   * A failed HTTP call as a provider result. Besides the message it keeps what the error classifier
+   * (ai/errors.js) needs: status, wait headers, the error type/code and any structured details.
+   */
+  httpFailure(result, duration) {
+    const raw = result.data?.error;
+    const err = raw && typeof raw === 'object' ? raw : {};
+    const message = typeof raw === 'string' ? raw : err.message;
+    const errorType = [err.type, err.code, err.status].filter((v) => typeof v === 'string' && v).join(' ');
+    const headers = Object.fromEntries(Object.entries(result.headers || {}).filter(([k]) => WAIT_HEADERS.test(k)));
+    return {
+      success: false,
+      error: message || `API error: ${result.status}`,
+      duration,
+      httpStatus: result.status,
+      headers,
+      ...(errorType && { errorType }),
+      ...(err.details && { errorDetail: JSON.stringify(err.details).slice(0, 2000) }),
+    };
   }
 
   /**

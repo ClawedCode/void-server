@@ -180,3 +180,14 @@ test('R12 on migration: an enabled v1 preset that cannot materialize starts disa
   assert.equal(cfg.presets.claude.enabled, true);
   assert.equal(cfg.presets.codex.enabled, false);
 });
+
+test('fallbacks are stored on a preset; deleting a preset removes it from every fallback list', () => {
+  const o = setup();
+  store.loadAiConfig(o);
+  store.upsertPreset('a', { harness: 'direct', backend: 'ollama', models: { medium: 'x' } }, o);
+  store.upsertPreset('b', { harness: 'direct', backend: 'ollama', models: { medium: 'y' } }, o);
+  store.upsertPreset('c', { harness: 'direct', backend: 'ollama', models: { medium: 'z' }, fallbacks: ['a', 'b'] }, o);
+  assert.deepEqual(store.loadAiConfig(o).presets.c.fallbacks, ['a', 'b']);
+  assert.equal(store.deletePreset('a', o).ok, true);
+  assert.deepEqual(store.loadAiConfig(o).presets.c.fallbacks, ['b']);
+});

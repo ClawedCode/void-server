@@ -140,3 +140,44 @@ test('an auth failure on an API-key backend opens settings ("Check the API key")
   const direct = await executePrompt('t', {}, {});
   assert.deepEqual(direct.fix, { kind: 'openSettings' });
 });
+
+test('executePrompt tags the call with its feature and passes servedBy/fallbackFrom through', async () => {
+  state.assignment = { preset: 'cloud', tier: 'medium' };
+  state.readiness = {};
+  const seen = [];
+  state.providers = { cloud: { generate: async (prompt, options) => { seen.push(options); return { success: true, content: 'x', servedBy: 'local', fallbackFrom: 'cloud' }; } } };
+  const r = await executePrompt('t', {}, {});
+  assert.equal(seen[0].feature, 'prompt');
+  assert.equal(r.servedBy, 'local');
+  assert.equal(r.fallbackFrom, 'cloud');
+  await executePrompt('t', {}, { feature: 'audio' });
+  assert.equal(seen[1].feature, 'audio');
+});
+
+test('a failed generation reports its error kind, retryability and wait', async () => {
+  state.assignment = { preset: 'cloud', tier: 'medium' };
+  state.readiness = {};
+  state.presets = { cloud: { harness: 'direct', backend: 'openai-api', enabled: true } };
+  state.providers = { cloud: { generate: async () => ({ success: false, error: 'Too many requests', kind: 'rate-limit', retryable: true, waitMs: 5000, servedBy: 'cloud' }) } };
+  const r = await executePrompt('t', {}, {});
+  assert.equal(r.success, false);
+  assert.equal(r.kind, 'rate-limit');
+  assert.equal(r.retryable, true);
+  assert.equal(r.waitMs, 5000);
+  assert.equal(r.servedBy, 'cloud');
+});
+
+test('a sign-in failure from a fallback names the fallback preset in the fix', async () => {
+  state.assignment = { preset: 'cloud', tier: 'medium' };
+  state.readiness = {};
+  state.presets = {
+    cloud: { harness: 'direct', backend: 'openai-api', enabled: true },
+    agy: { harness: 'antigravity', backend: 'antigravity-subscription', enabled: true }
+  };
+  state.providers = { cloud: { generate: async () => ({ success: false, error: 'Please run agy login to sign in', kind: 'auth', servedBy: 'agy', fallbackFrom: 'cloud' }) } };
+  const r = await executePrompt('t', {}, {});
+  assert.equal(r.code, 'PRESET_NOT_READY');
+  assert.equal(r.presetId, 'agy');
+  assert.deepEqual(r.fix, { kind: 'signIn', package: 'antigravity' });
+  assert.equal(r.provider, 'cloud');
+});

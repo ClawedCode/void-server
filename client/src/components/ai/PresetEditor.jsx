@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, ArrowLeft, ArrowRight, RefreshCw, Save } from 'lucide-react';
+import { X, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, RefreshCw, Save } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getJson, sendJson, errorMessage } from './api';
 import { inputClass } from './ui';
@@ -8,6 +8,7 @@ import { TIERS } from './presetFilters';
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const STEPS = ['Harness', 'Backend', 'Models', 'Settings'];
 const MASK = '••••••••';
+const MAX_FALLBACKS = 5;
 
 const slugify = name =>
   name
@@ -40,7 +41,91 @@ const OptionCard = ({ active, disabled, onClick, title, sub, testId }) => (
   </button>
 );
 
-const PresetEditor = ({ catalog, existingIds, id: initialId, preset, onClose, onSaved }) => {
+// Ordered list of other presets to try when this one fails with a retryable error.
+const FallbackEditor = ({ value, onChange, candidates, labelOf }) => {
+  const move = (i, delta) => {
+    const next = [...value];
+    [next[i], next[i + delta]] = [next[i + delta], next[i]];
+    onChange(next);
+  };
+  return (
+    <div className="space-y-2" data-testid="fallback-editor">
+      {value.length === 0 && (
+        <p className="text-xs text-[var(--color-text-secondary)]">No fallbacks.</p>
+      )}
+      <ol className="space-y-1" data-testid="fallback-list">
+        {value.map((fb, i) => (
+          <li
+            key={fb}
+            data-testid={`fallback-item-${fb}`}
+            className="flex items-center gap-2 px-2 py-1 rounded border border-[var(--color-border)] bg-[var(--color-background)] text-sm"
+          >
+            <span className="text-xs text-[var(--color-text-tertiary)] w-4">{i + 1}.</span>
+            <span className="flex-1 min-w-0 truncate text-[var(--color-text-primary)]">
+              {labelOf(fb)}
+            </span>
+            <button
+              type="button"
+              aria-label={`Move ${fb} up`}
+              disabled={i === 0}
+              onClick={() => move(i, -1)}
+              data-testid={`fallback-up-${fb}`}
+              className="text-[var(--color-text-secondary)] disabled:opacity-30"
+            >
+              <ArrowUp className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label={`Move ${fb} down`}
+              disabled={i === value.length - 1}
+              onClick={() => move(i, 1)}
+              data-testid={`fallback-down-${fb}`}
+              className="text-[var(--color-text-secondary)] disabled:opacity-30"
+            >
+              <ArrowDown className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label={`Remove ${fb}`}
+              onClick={() => onChange(value.filter(f => f !== fb))}
+              data-testid={`fallback-remove-${fb}`}
+              className="text-[var(--color-text-secondary)] hover:text-[var(--color-error)]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </li>
+        ))}
+      </ol>
+      {candidates.length > 0 && value.length < MAX_FALLBACKS && (
+        <select
+          className={inputClass}
+          value=""
+          onChange={e => e.target.value && onChange([...value, e.target.value])}
+          data-testid="fallback-add"
+        >
+          <option value="">Add a fallback preset...</option>
+          {candidates.map(c => (
+            <option key={c} value={c}>
+              {labelOf(c)}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
+  );
+};
+
+const sameList = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+const PresetEditor = ({
+  catalog,
+  existingIds,
+  presets = {},
+  id: initialId,
+  preset,
+  onClose,
+  onSaved,
+}) => {
   const isNew = initialId === null;
   const [step, setStep] = useState(0);
   const [harness, setHarness] = useState(preset?.harness || '');
@@ -63,6 +148,7 @@ const PresetEditor = ({ catalog, existingIds, id: initialId, preset, onClose, on
   const [endpoint, setEndpoint] = useState(preset?.endpoint || '');
   const [apiKey, setApiKey] = useState(preset?.apiKey || '');
   const [removeKey, setRemoveKey] = useState(false);
+  const [fallbacks, setFallbacks] = useState(preset?.fallbacks || []);
   const [fetched, setFetched] = useState([]);
   const [fetching, setFetching] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -104,6 +190,10 @@ const PresetEditor = ({ catalog, existingIds, id: initialId, preset, onClose, on
 
   const canNext = [!!harness, !!backend, true, true][step];
 
+  const fallbackCandidates = Object.keys(presets).filter(p => p !== id && !fallbacks.includes(p));
+  const presetLabel = p =>
+    presets[p]?.name && presets[p].name !== p ? `${presets[p].name} (${p})` : p;
+
   const onName = v => {
     setName(v);
     if (isNew && !idTouched) setId(slugify(v));
@@ -126,12 +216,15 @@ const PresetEditor = ({ catalog, existingIds, id: initialId, preset, onClose, on
       ...(needsEndpoint ? { endpoint: endpoint.trim() || null } : {}),
       ...(needsKey && removeKey ? { apiKey: null } : {}),
       ...(needsKey && !removeKey && apiKey && apiKey !== MASK ? { apiKey } : {}),
+      // Sent only when changed: the server checks each fallback's models against its provider's list.
+      ...(sameList(fallbacks, preset?.fallbacks || []) ? {} : { fallbacks }),
     };
     setSaving(true);
     const data = await sendJson(`/api/ai/presets/${id}`, 'PUT', body);
     setSaving(false);
     if (data.success) {
       toast.success(`Saved ${id}`);
+      (data.warnings || []).forEach(w => toast(w, { duration: 8000 }));
       onSaved();
     } else {
       toast.error(errorMessage(data, 'Could not save the preset'));
@@ -348,6 +441,17 @@ const PresetEditor = ({ catalog, existingIds, id: initialId, preset, onClose, on
                 )}
               </Field>
             )}
+            <Field
+              label="Fallbacks"
+              hint="Tried in order after this preset still fails with a rate or usage limit, an overload, a timeout, a network error or out of memory. Never after auth, billing, refusal or truncation errors."
+            >
+              <FallbackEditor
+                value={fallbacks}
+                onChange={setFallbacks}
+                candidates={fallbackCandidates}
+                labelOf={presetLabel}
+              />
+            </Field>
             <label className="flex items-center gap-2 text-sm text-[var(--color-text-primary)]">
               <input
                 type="checkbox"

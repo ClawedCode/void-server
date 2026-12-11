@@ -6,7 +6,11 @@ const errorHandler = (err, req, res, _next) => {
   const status = err?.statusCode || err?.status || 500
   console.error(`❌ Unhandled route error [${req.method} ${req.path}]: ${scrub(String(err?.message ?? err))}`)
   if (res.headersSent) return
-  res.status(status).json({ success: false, error: status === 500 ? 'Internal server error' : scrub(String(err?.message ?? err)) })
+  res.status(status).json({
+    success: false,
+    error: status === 500 ? 'Internal server error' : scrub(String(err?.message ?? err)),
+    ...(status !== 500 && typeof err?.kind === 'string' && { kind: err.kind }) // AI error kind (services/ai/errors.js)
+  })
 }
 
 module.exports = { errorHandler }

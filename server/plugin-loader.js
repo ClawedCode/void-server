@@ -95,7 +95,7 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
       express: core.express,
       browserService: core.browserService,
       ffmpegService: core.ffmpegService,
-      ai: has('ai') ? createPluginAi(core.aiProvider) : undefined,
+      ai: has('ai') ? createPluginAi(core.aiProvider, pluginName) : undefined,
       render: has('render') ? { htmlToPng: lazyHtmlToPng } : undefined,
       broadcast: has('broadcast')
         ? (event, payload) => broadcastToOwner(`${short}:${event}`, payload)

@@ -26,9 +26,10 @@ const { requireLocalOrAdmin, requireLoopback } = require('../middleware/access')
 const { asyncRoute } = require('../lib/async-route');
 const audit = require('../services/audit-log');
 
-const { EMBED_PRESET_ID, TIERS } = require('../services/ai/constants');
+const { validateFallbacks } = require('../services/ai/fallback-validate');
+const { ledger, aggregateUsage, parseRange, GROUP_BY } = require('../services/ai/usage-ledger');
 
-const PRESET_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const { EMBED_PRESET_ID, TIERS, PRESET_ID_RE } = require('../services/ai/constants');
 const ASSIGNMENT_SLOTS = ['chat', 'embeddings'];
 const TIMEOUT_MIN_MS = 1000;
 const TIMEOUT_MAX_MS = 30 * 60 * 1000;
@@ -142,7 +143,16 @@ router.get('/presets', asyncRoute(async (req, res) => {
   res.json({ presets: withReadiness, assignments });
 }));
 
-const upsertHandler = (req, res) => {
+// A fallback's models are checked against the list its provider offers (same source as "Fetch models").
+const listPresetModels = async (presetId) => {
+  const provider = aiProvider.getProvider(presetId);
+  if (!provider) return { success: false, error: 'the preset is disabled or unavailable' };
+  const result = await provider.getModels();
+  if (!result?.success) return { success: false, error: redactHome(result?.error || 'Could not list models') };
+  return { success: true, models: normalizeModels(result.models) };
+};
+
+const upsertHandler = async (req, res) => {
   const { id } = req.params;
   const input = req.body || {};
 
@@ -171,6 +181,15 @@ const upsertHandler = (req, res) => {
   if (Number.isFinite(fields.timeout)) {
     fields.timeout = Math.min(TIMEOUT_MAX_MS, Math.max(TIMEOUT_MIN_MS, Math.round(fields.timeout)));
   }
+  let warnings = [];
+  if ('fallbacks' in input) {
+    const checked = await validateFallbacks({
+      id, fallbacks: input.fallbacks, presets: aiProvider.getProviders().presets, listModels: listPresetModels,
+    });
+    if (!checked.ok) return fail(res, 400, checked);
+    fields.fallbacks = checked.fallbacks;
+    warnings = checked.warnings;
+  }
   const result = configStore.upsertPreset(id, fields);
   if (!result.ok) {
     console.log(`🤖 Preset ${id} not saved: ${result.code}`);
@@ -178,8 +197,9 @@ const upsertHandler = (req, res) => {
   }
   reresolveEmbeddings();
   console.log(`🤖 Preset saved: ${id}`);
+  for (const w of warnings) console.log(`⚠️ Preset ${id}: ${w}`);
   audit.record(req, 'config.ai.preset.save', id, { fields: Object.keys(fields), apiKeyChanged: 'apiKey' in fields && !['', configStore.MASK].includes(fields.apiKey) });
-  res.json({ success: true, preset: publicPreset(result.preset) });
+  res.json({ success: true, preset: publicPreset(result.preset), ...(warnings.length && { warnings }) });
 };
 
 router.put('/presets/:id', requireLocalOrAdmin, asyncRoute(upsertHandler));
@@ -223,6 +243,43 @@ router.get('/presets/:id/models', requireLocalOrAdmin, asyncRoute(async (req, re
   const result = await provider.getModels();
   if (!result?.success) return res.json({ success: false, error: redactHome(result?.error || 'Could not list models') });
   res.json({ success: true, models: normalizeModels(result.models) });
+}));
+
+// ---------------------------------------------------------------------------
+// Usage ledger and cooldowns
+// ---------------------------------------------------------------------------
+
+// Totals from data/ai/usage.jsonl. from/to: YYYY-MM-DD (UTC) or ISO; default the last 30 days.
+router.get('/usage', asyncRoute(async (req, res) => {
+  const groupBy = req.query.groupBy ?? 'preset';
+  if (!GROUP_BY.includes(groupBy)) {
+    return fail(res, 400, { code: 'INVALID_GROUP_BY', error: `groupBy must be one of: ${GROUP_BY.join(', ')}` });
+  }
+  const range = parseRange({ from: req.query.from, to: req.query.to });
+  if (range.error) return fail(res, 400, { code: 'INVALID_RANGE', error: range.error });
+  const { rows, totals } = aggregateUsage(await ledger.read(range), groupBy);
+  res.json({
+    success: true,
+    from: new Date(range.from).toISOString(),
+    to: new Date(range.to).toISOString(),
+    groupBy,
+    rows,
+    totals,
+    cooldowns: aiProvider.getCooldowns(),
+  });
+}));
+
+router.get('/cooldowns', asyncRoute((req, res) => {
+  res.json({ success: true, cooldowns: aiProvider.getCooldowns() });
+}));
+
+router.delete('/cooldowns/:id', requireLocalOrAdmin, asyncRoute((req, res) => {
+  const cleared = aiProvider.clearCooldown(req.params.id);
+  if (cleared) {
+    console.log(`🔄 AI cooldown cleared: ${req.params.id}`);
+    audit.record(req, 'config.ai.cooldown.clear', req.params.id);
+  }
+  res.json({ success: true, cleared });
 }));
 
 // ---------------------------------------------------------------------------

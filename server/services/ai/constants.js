@@ -9,4 +9,7 @@ const EMBED_PRESET_ID = 'ollama-embed';
 // Model tiers a preset maps to model ids.
 const TIERS = Object.freeze(['light', 'medium', 'deep']);
 
-module.exports = { PROXY_VARS, EMBED_PRESET_ID, TIERS };
+// Preset ids: used in URLs, assignments and fallback lists.
+const PRESET_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+module.exports = { PROXY_VARS, EMBED_PRESET_ID, TIERS, PRESET_ID_RE };

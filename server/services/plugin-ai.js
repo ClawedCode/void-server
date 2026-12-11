@@ -10,7 +10,8 @@ const { HttpError } = require('../lib/http-error');
 
 const FENCED = /^```[A-Za-z]*\s*([\s\S]*?)\s*```$/;
 
-const unavailable = (reason) => new HttpError(503, `AI provider unavailable: ${reason}`);
+// kind is the AI error kind (rate-limit, auth, ...) when the call chain classified the failure.
+const unavailable = (reason, kind) => Object.assign(new HttpError(503, `AI provider unavailable: ${reason}`), kind ? { kind } : {});
 
 function parseJson(content) {
   const text = typeof content === 'string' ? content.trim() : '';
@@ -22,12 +23,14 @@ function parseJson(content) {
   }
 }
 
-function createPluginAi(aiProvider) {
+// pluginName tags each call in the usage ledger (data/ai/usage.jsonl).
+function createPluginAi(aiProvider, pluginName) {
+  const tag = pluginName ? { feature: 'plugin', plugin: pluginName } : {};
   const generate = async (prompt, { tier = 'medium', system, json = false } = {}) => {
     const result = await Promise.resolve()
-      .then(() => aiProvider.generate(prompt, { modelType: tier, systemPrompt: system }))
+      .then(() => aiProvider.generate(prompt, { modelType: tier, systemPrompt: system, ...tag }))
       .catch((err) => { throw unavailable(err?.message || String(err)); });
-    if (!result?.success) throw unavailable(result?.error || 'unknown error');
+    if (!result?.success) throw unavailable(result?.error || 'unknown error', result?.kind);
     return json ? parseJson(result.content) : result.content;
   };
   return { generate };
