@@ -175,58 +175,6 @@ function isDocker() {
 }
 
 /**
- * Run the update script (native installations only)
- * Returns a promise that resolves when the update script starts
- */
-function runUpdate() {
-  return new Promise((resolve, reject) => {
-    if (isDocker()) {
-      reject(new Error('Docker installation. Use Watchtower or run: docker compose down && git pull && docker compose up -d'));
-      return;
-    }
-
-    const projectRoot = path.resolve(__dirname, '../..');
-    const isWindows = process.platform === 'win32';
-
-    let scriptPath, command, args;
-
-    if (isWindows) {
-      scriptPath = path.join(projectRoot, 'update.ps1');
-      command = 'powershell.exe';
-      args = ['-ExecutionPolicy', 'Bypass', '-File', scriptPath];
-    } else {
-      scriptPath = path.join(projectRoot, 'update.sh');
-      command = 'bash';
-      args = [scriptPath];
-    }
-
-    if (!fs.existsSync(scriptPath)) {
-      reject(new Error(`Update script not found: ${scriptPath}`));
-      return;
-    }
-
-    console.log(`🔄 Running update script: ${scriptPath}`);
-
-    const child = spawn(command, args, {
-      cwd: projectRoot,
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true
-    });
-
-    // Unref to allow parent to exit while child continues
-    child.unref();
-
-    // Resolve immediately - the script will restart PM2
-    resolve({
-      success: true,
-      message: 'Update started. Server will restart shortly.',
-      scriptPath
-    });
-  });
-}
-
-/**
  * Clear the version cache (useful after update)
  */
 function clearCache() {
@@ -411,7 +359,6 @@ function rebuildClient() {
 module.exports = {
   getCurrentVersion,
   checkForUpdate,
-  runUpdate,
   clearCache,
   compareVersions,
   isDocker,

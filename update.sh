@@ -1,10 +1,20 @@
 #!/bin/bash
 # Void Server - Update Script
-# Supports both git repos and zip downloads.
+#
+# A thin wrapper around the safe updater (scripts/update.js), which the in-app Update button uses too.
+#   Git checkout: preflight (clean tree, branch, remote, no major or breaking release), fast-forward
+#   only, install when package files changed, migrations, client build, PM2 restart, health check.
+#   Local changes are never stashed: the update refuses a dirty working tree.
+#   Release archive (no .git): downloads the latest release, runs the same version checks on it,
+#   copies it over (keeping data/ and .env), then runs the install/migrate/build/restart/health steps.
+# Docker containers are no longer taken down: they are only updated (docker compose up -d) when
+# docker-compose.yml changed, and the output says so.
+#
+# Options are passed to scripts/update.js; run ./update.sh --help to list them.
+# Exit codes: 0 updated or up to date, 1 failed, 2 bad arguments, 3 refused (nothing changed).
 
 set -e
 
-# Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -37,156 +47,77 @@ print_error() {
   echo -e "${RED}✖${NC} $1"
 }
 
-# Get script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+if ! command -v node >/dev/null 2>&1; then
+  print_error "Node.js is required (https://nodejs.org/)"
+  exit 1
+fi
+
+report() {
+  local code=$1
+  case $code in
+    0) print_header "Update Complete" ;;
+    3) print_warning "Update refused; nothing was changed. See the message above." ;;
+    2) ;;
+    *) print_error "Update failed. See the message above and data/update/update.log." ;;
+  esac
+  exit "$code"
+}
+
 print_header "Void Server Update"
 
-# Stop old Docker containers first (migration from Docker-only to hybrid)
-# This is safe to do early since void-server runs via PM2, not Docker
-print_step "Stopping old Docker containers..."
-docker compose down --remove-orphans 2>/dev/null || true
-# Explicitly stop void-server container if it exists (handles different compose project names)
-docker stop void-server 2>/dev/null || true
-docker rm void-server 2>/dev/null || true
-
-# NOTE: We delay PM2 delete until AFTER code update to avoid killing the
-# update script when triggered from within void-server
-
-# Check if this is a git repo or zip download
 if [ -d ".git" ]; then
-  # Git repo - use git pull
-  print_step "Detected git repository"
-
-  # Auto-stash uncommitted changes
-  STASHED=false
-  if [[ -n $(git status --porcelain 2>/dev/null) ]]; then
-    print_step "Stashing local changes..."
-    if git stash push -m "void-update-auto-stash" --include-untracked 2>/dev/null; then
-      STASHED=true
-      print_success "Changes stashed"
-    else
-      print_warning "Could not stash changes, continuing anyway..."
-    fi
-  fi
-
-  print_step "Pulling latest code..."
-  git pull --rebase
-
-  # Restore stashed changes at the end
-  RESTORE_STASH=$STASHED
-else
-  # Zip download - fetch latest release
-  print_step "Detected zip installation (no .git directory)"
-  print_step "Downloading latest release..."
-
-  # Get latest release tag from GitHub API
-  LATEST_TAG=$(curl -s "https://api.github.com/repos/ClawedCode/void-server/releases/latest" | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/')
-
-  if [ -z "$LATEST_TAG" ]; then
-    print_error "Could not fetch latest release version"
-    exit 1
-  fi
-
-  print_success "Latest version: $LATEST_TAG"
-
-  # Download and extract to temp directory
-  TEMP_DIR=$(mktemp -d)
-  ZIP_URL="${REPO_URL}/archive/refs/tags/${LATEST_TAG}.zip"
-
-  print_step "Downloading ${ZIP_URL}..."
-  curl -L -o "${TEMP_DIR}/release.zip" "$ZIP_URL"
-
-  print_step "Extracting..."
-  unzip -q "${TEMP_DIR}/release.zip" -d "${TEMP_DIR}"
-
-  # Find extracted directory (void-server-0.x.x)
-  EXTRACTED_DIR=$(find "${TEMP_DIR}" -maxdepth 1 -type d -name "void-server-*" | head -1)
-
-  if [ -z "$EXTRACTED_DIR" ]; then
-    print_error "Could not find extracted directory"
-    rm -rf "$TEMP_DIR"
-    exit 1
-  fi
-
-  # Preserve data directory
-  if [ -d "data" ]; then
-    print_step "Preserving data directory..."
-    mv data "${TEMP_DIR}/data_backup"
-  fi
-
-  # Preserve .env file
-  if [ -f ".env" ]; then
-    print_step "Preserving .env file..."
-    cp .env "${TEMP_DIR}/.env_backup"
-  fi
-
-  # Copy new files (excluding data and .env)
-  print_step "Updating files..."
-  rsync -a --exclude='data' --exclude='.env' "${EXTRACTED_DIR}/" ./
-
-  # Restore data directory
-  if [ -d "${TEMP_DIR}/data_backup" ]; then
-    mv "${TEMP_DIR}/data_backup" data
-    print_success "Data directory restored"
-  fi
-
-  # Restore .env file
-  if [ -f "${TEMP_DIR}/.env_backup" ]; then
-    mv "${TEMP_DIR}/.env_backup" .env
-    print_success ".env file restored"
-  fi
-
-  # Cleanup
-  rm -rf "$TEMP_DIR"
-  print_success "Updated to $LATEST_TAG"
-
-  RESTORE_STASH=false
+  set +e
+  node scripts/update.js "$@"
+  report $?
 fi
 
-# Start fresh infrastructure containers
-print_step "Starting infrastructure containers..."
-docker compose pull
-docker compose up -d
+# Release archive install (no .git): fetch the latest release, check it, copy it in.
+print_step "Detected archive installation (no .git directory)"
+print_step "Looking up the latest release..."
 
-# Update npm dependencies
-print_step "Updating server dependencies..."
-npm install
+LATEST_TAG=$(curl -fsSL "https://api.github.com/repos/ClawedCode/void-server/releases/latest" | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/')
+if [ -z "$LATEST_TAG" ]; then
+  print_error "Could not fetch the latest release version"
+  exit 1
+fi
+print_success "Latest version: $LATEST_TAG"
 
-print_step "Updating client dependencies..."
-npm install --prefix client
+TEMP_DIR=$(mktemp -d)
+trap 'rm -rf "$TEMP_DIR"' EXIT
+ZIP_URL="${REPO_URL}/archive/refs/tags/${LATEST_TAG}.zip"
 
-print_step "Rebuilding client..."
-npm run build --prefix client
+print_step "Downloading ${ZIP_URL}..."
+curl -fL -o "${TEMP_DIR}/release.zip" "$ZIP_URL"
+unzip -q "${TEMP_DIR}/release.zip" -d "${TEMP_DIR}"
 
-# Update PM2 if needed
-print_step "Updating PM2..."
-npx pm2 update 2>/dev/null || true
-
-# Now it's safe to stop PM2 services (code is already updated)
-print_step "Stopping PM2 services..."
-pm2 delete void-server void-client 2>/dev/null || true
-
-# Start PM2 with fresh config
-print_step "Starting services..."
-pm2 start ecosystem.config.js
-
-echo ""
-pm2 status
-
-# Restore stashed changes (git only)
-if [[ "$RESTORE_STASH" == true ]]; then
-  print_step "Restoring stashed changes..."
-  git stash pop || print_warning "Could not auto-restore stash. Run 'git stash pop' manually."
+EXTRACTED_DIR=$(find "${TEMP_DIR}" -maxdepth 1 -type d -name "void-server-*" | head -1)
+if [ -z "$EXTRACTED_DIR" ]; then
+  print_error "Could not find the extracted release directory"
+  exit 1
 fi
 
-print_header "Update Complete!"
+# Same version checks as a git update: majors and breaking releases need a manual update.
+set +e
+node scripts/update.js --check-archive "$EXTRACTED_DIR"
+CHECK=$?
+set -e
+if [ "$CHECK" -ne 0 ]; then
+  report "$CHECK"
+fi
 
-echo -e "${GREEN}Void Server has been updated and restarted.${NC}"
-echo ""
-echo "  App:     http://localhost:4420"
-echo "  Neo4j:   http://localhost:7474"
-echo "  IPFS:    http://localhost:5001"
-echo "  Ollama:  http://localhost:11434"
-echo ""
+FROM_VERSION=$(node -p "require('./package.json').version")
+COMPOSE_FLAG=""
+if ! cmp -s docker-compose.yml "${EXTRACTED_DIR}/docker-compose.yml"; then
+  COMPOSE_FLAG="--compose-changed"
+fi
+
+print_step "Copying the release over this install (data/ and .env are kept)..."
+rsync -a --exclude='data' --exclude='.env' "${EXTRACTED_DIR}/" ./
+print_success "Files updated to $LATEST_TAG"
+
+set +e
+node scripts/update.js --from-archive --from-version "$FROM_VERSION" $COMPOSE_FLAG "$@"
+report $?

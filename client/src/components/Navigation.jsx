@@ -32,6 +32,9 @@ import toast from 'react-hot-toast';
 import { useWebSocket } from '../contexts/WebSocketContext';
 import { waitForServer } from '../utils/wait-for-server';
 import { startInterval } from '../utils/interval.js';
+import { apiFetch } from '../utils/api.js';
+import { getOwnerKey } from '../utils/owner.js';
+import UpdateProgress from './UpdateProgress';
 
 // Convert kebab-case to PascalCase for lucide-react imports
 const kebabToPascal = str => {
@@ -61,6 +64,8 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
   const [updateInfo, setUpdateInfo] = useState(null);
   const [isUpdating, setIsUpdating] = useState(false);
   const [dockerModal, setDockerModal] = useState({ show: false, command: '' });
+  // The self-update run whose progress panel is open: { id } (id null: whichever run is current)
+  const [updateRun, setUpdateRun] = useState(null);
   const [copied, setCopied] = useState(false);
 
   // Handle update action (auto-detects Docker vs native)
@@ -73,9 +78,18 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
     toast.dismiss('update-available');
     toast.loading('Updating...', { id: 'update-progress' });
 
-    // Use unified update endpoint (auto-detects Docker vs native)
-    const res = await fetch('/api/version/update', { method: 'POST' });
-    const data = await res.json();
+    // Docker: asks Watchtower. Native: starts the safe updater and answers with its run id.
+    const res = await apiFetch('/api/version/update', { method: 'POST' }).catch(err => ({
+      status: 0,
+      json: async () => ({ success: false, error: err.message }),
+    }));
+    const data = await res.json().catch(() => ({}));
+
+    if (data.success && data.mode === 'native') {
+      toast.dismiss('update-progress');
+      setUpdateRun({ id: data.id });
+      return;
+    }
 
     if (data.success) {
       toast.success('Update started! Server will restart shortly.', {
@@ -83,6 +97,14 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
       });
       // Poll /health and reload once the restarted server answers
       waitForServer({ fromVersion: appInfo.version, onReady: () => window.location.reload() });
+      return;
+    }
+
+    if (res.status === 409) {
+      // Another update is already running: show its progress
+      toast.dismiss('update-progress');
+      toast.error(data.error || 'An update is already running');
+      setUpdateRun({ id: data.status?.id ?? null });
       return;
     }
 
@@ -103,6 +125,30 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
     }
     setIsUpdating(false);
   }, [isUpdating, setLogsExpanded, appInfo.version]);
+
+  // An update started elsewhere (another tab, update.sh) or before a reload: show its progress.
+  // Checked once the owner is known (the key may arrive after mount, e.g. loopback auto-unlock).
+  useEffect(() => {
+    const check = () => {
+      if (!getOwnerKey()) return;
+      apiFetch('/api/version/update/status')
+        .then(res => (res.ok ? res.json() : null))
+        .then(data => {
+          if (!data?.running) return;
+          setIsUpdating(true);
+          setUpdateRun(current => current ?? { id: data.status?.id ?? null });
+        })
+        .catch(() => {});
+    };
+    check();
+    window.addEventListener('void:owner-changed', check);
+    return () => window.removeEventListener('void:owner-changed', check);
+  }, []);
+
+  const closeUpdateProgress = useCallback(() => {
+    setUpdateRun(null);
+    setIsUpdating(false);
+  }, []);
 
   // Check for updates periodically
   useEffect(() => {
@@ -589,6 +635,8 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
           }}
         />
       )}
+
+      {updateRun && <UpdateProgress runId={updateRun.id} onClose={closeUpdateProgress} />}
 
       {/* Docker Update Modal */}
       {dockerModal.show && (

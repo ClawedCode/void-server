@@ -146,7 +146,7 @@ See [docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md) for detailed setup instructio
 | [Federation](docs/FEDERATION.md) | Peer discovery, memory sharing, trust levels |
 | [Security](docs/SECURITY.md) | Encryption, secret scanning, federation security |
 | [Testing](docs/TESTING.md) | E2E tests and coverage reporting |
-| [Troubleshooting](docs/TROUBLESHOOTING.md) | `npm run doctor` and the System Health card |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | `npm run doctor`, the System Health card and update failures |
 | [Remote Access](docs/REMOTE-ACCESS.md) | Tailscale setup for mobile/remote access |
 
 ## Commands
@@ -165,6 +165,26 @@ npm run doctor       # Read-only install diagnostics (add -- --json for JSON)
 When something is off, `npm run doctor` checks Node, dependencies, the client build, `data/`, Docker, Neo4j, IPFS, Ollama, the port, PM2 and plugin manifests; paste its output into an issue. The Dashboard's System Health card shows the running server's view. See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 PM2 watches for file changes in `server/` and `plugins/` directories, automatically restarting the server when you edit code. The client uses Vite's built-in HMR for instant updates.
+
+### Updating
+
+Click the version badge in the sidebar (or **Update** on the update notice), or run the update script:
+
+```bash
+./update.sh          # macOS / Linux
+.\update.ps1         # Windows
+npm run update       # same updater, without the archive-install fallback
+```
+
+The update is careful rather than forceful. It refuses, changing nothing, when:
+
+- the working tree has local changes (tracked or untracked outside ignored paths); nothing is ever stashed
+- HEAD is detached or on a branch other than `main` (set `VOID_UPDATE_BRANCH` or pass `--branch` to follow another)
+- the remote cannot be reached
+- the new version is a major version, or its changelog, changelog fragments or release tag mark it as breaking: these need a manual update after reading the release notes
+- the branch has local commits, so it cannot be fast-forwarded (it never rebases or creates merge commits)
+
+Otherwise it fast-forwards, runs `npm ci` only where a lockfile changed, applies data migrations, builds the client, restarts void-server with PM2 and waits for it to report healthy. Docker containers keep running; they are updated with `docker compose up -d` only when `docker-compose.yml` changed. The in-app button shows each step; the log is in `data/update/update.log`. If the server is not healthy afterwards it restarts it once more, then reports the previous commit and the exact rollback command (see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#update-failures)). Docker installs update through Watchtower as before.
 
 ### Plugin Management
 
