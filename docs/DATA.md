@@ -21,6 +21,7 @@ data/
 │   └── stages/         # Your staged prompts: <name>/stage-config.json + <stage>.md (see PROMPTS.md)
 ├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review (see below)
 ├── wallets/            # Wallet plugin data
+├── audio/              # library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav); analysis/: soundtrack analysis cache
 ├── health/             # dismissed.json: dismissed System Health warnings (id + message hash)
 ├── backups/            # Default backup location (see Snapshots below)
 │   ├── neo4j/          # Neo4j exports (backup_<timestamp>.json[.gz])
@@ -172,6 +173,31 @@ Every AI call (chat, prompt templates, plugin AI, preset tests) appends one JSON
 ```
 
 Optional fields: `plugin` (plugin AI calls), `costUsd` (when the backend reports a cost), `errorKind` (failed calls), `fallbackFrom` (the preset that was called when a fallback answered; `preset` is the one that answered), `truncated` (the reply hit the token limit) and `images` (how many images the call carried). Prompt, reply, image and error content are never written. The file is only appended to; delete it to reset the totals. Settings > AI > Usage and `GET /api/ai/usage` read it (see [AI-PROVIDERS.md](AI-PROVIDERS.md#usage-ledger)).
+
+## Soundtrack analysis
+
+`GET /api/audio/library/:trackId/analysis` (owner only) turns a library track's rendered audio into per-frame data for audio-reactive visuals. The audio is `data/audio/library/<trackId>.<ext>`, next to the track's `.json` and `.js`; the first of `wav`, `flac`, `mp3`, `ogg`, `opus`, `m4a`, `aac` that exists is used. WAV (PCM 8/16/24/32-bit, float 32, extensible) is decoded in JS; other formats need ffmpeg on the PATH or in `data/bin/` (else `415`). Files over 256 MiB answer `413`, and only the first 330 seconds are analysed. The answer is `{ success, cached, analysis }`.
+
+Results are cached as `data/audio/analysis/<sha256 of the audio bytes>.json` (written atomically), so a re-rendered file gets a fresh analysis and an unchanged one is served from the cache. An entry with another `kind` or `version` is recomputed. The cache holds nothing that cannot be rebuilt: delete the directory to clear it.
+
+```json
+{
+  "kind": "void.soundtrack-analysis", "version": 1, "encoding": "base64",
+  "sampleRate": 44100, "durationSec": 8, "truncated": false,
+  "frameRate": 30, "frameCount": 240, "fftSize": 2048, "waveformPoints": 32, "levelFloorDb": -60,
+  "bands": [{ "id": "sub", "label": "Sub", "lowHz": 20, "highHz": 80 }, "..."],
+  "planes": { "level": "<base64>", "peak": "...", "waveform": "...", "sub": "...", "bass": "...", "lowMid": "...", "mid": "...", "presence": "...", "air": "..." }
+}
+```
+
+- **Frames:** frame `i` covers samples `[round(i * sampleRate / frameRate), round((i + 1) * sampleRate / frameRate))` of the mono mixdown, so frame `i` is the video frame shown at `i / frameRate` seconds. The last frame may be partial.
+- **Planes:** each is base64 of one unsigned byte per frame (`frameCount` bytes), except `waveform` (`frameCount * waveformPoints` bytes, frame-major).
+- **`level`:** the frame's RMS in dB, mapped from `[levelFloorDb, 0]` to `0..255` (`db = levelFloorDb * (1 - value / 255)`; 0 means at or below the floor). A full-scale sine reads about 242 (-3 dB).
+- **`peak`:** the largest absolute sample, linear, `0..255`.
+- **`waveform`:** the frame split into `waveformPoints` slices, each the signed sample with the largest magnitude in it (so transients survive), stored as `127 + round(v * 127)`: 127 is zero, 0 is -1, 254 is +1.
+- **Bands** (`sub` 20-80 Hz, `bass` 80-250, `lowMid` 250-800, `mid` 800-2500, `presence` 2500-6000, `air` 6000-16000): the mean power of the band from a Hann-windowed FFT of `fftSize` samples (the smallest power of two of at least 256 and `sampleRate / 24`) centred on the frame, on the same dB scale as `level`, so a full-scale sine reads about the same in its band as in `level`. A band above the Nyquist frequency reads 0.
+
+Server code can use `server/lib/audio/soundtrack-analysis.js` directly: `analyzeSamples(samples, sampleRate, { frameRate, waveformPoints, maxSeconds })` and `analyzeWavFile(path)` return the planes as `Uint8Array`s, `serialize(analysis)` gives the JSON above and `decode(json)` turns it back. `server/lib/audio/wav.js` has `parseWav(buffer)` and `encodeWav({ sampleRate, samples })`. In the browser, decode a plane with `Uint8Array.from(atob(plane), c => c.charCodeAt(0))`.
 
 ## Snapshots
 
