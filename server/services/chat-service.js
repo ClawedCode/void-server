@@ -10,9 +10,10 @@
 
 const fs = require('fs');
 const path = require('path');
+const { dataPath } = require('../utils/data-dir');
 const crypto = require('crypto');
 
-const CHATS_DIR = path.resolve(__dirname, '../../data/chats');
+const CHATS_DIR = dataPath('chats');
 const LEGACY_CHATS_DIR = path.resolve(__dirname, '../../config/prompts/chats');
 
 const CURRENT_SCHEMA_VERSION = 2;

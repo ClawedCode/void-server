@@ -9,6 +9,7 @@
 const { io } = require('socket.io-client');
 const fs = require('fs');
 const path = require('path');
+const { dataPath } = require('../utils/data-dir');
 const { broadcast } = require('../utils/broadcast');
 const { getPeerService } = require('./peer-service');
 const walletService = require('./wallet/wallet-service');
@@ -18,10 +19,10 @@ const { getMemorySyncService } = require('./memory-sync-service');
 const DEFAULT_RELAY_URL = 'https://void-mud.onrender.com';
 
 // Session token persistence file
-const SESSION_FILE = path.join(process.cwd(), 'data', 'federation-session.json');
+const SESSION_FILE = dataPath('federation-session.json');
 
 // Federation settings file (stores selected auth wallet, etc.)
-const SETTINGS_FILE = path.join(process.cwd(), 'data', 'federation-settings.json');
+const SETTINGS_FILE = dataPath('federation-settings.json');
 
 /**
  * Load federation settings from disk

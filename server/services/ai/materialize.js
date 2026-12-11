@@ -1,12 +1,12 @@
 // Turns a user preset (harness + backend + models) into the concrete spawn recipe.
-const path = require('path');
+const { dataPath } = require('../../utils/data-dir');
 const { harnessById: defaultHarnessById } = require('./harnesses');
 const { backendById } = require('./backends');
 const { compatible } = require('./compat');
 const { findUnsafeArgs } = require('./safety');
 const { ollamaEndpoint } = require('./runtimes/ollama');
 
-const HARNESS_CWD = path.resolve(__dirname, '../../../data/cache/harness-cwd');
+const HARNESS_CWD = dataPath('cache', 'harness-cwd');
 const API_KEY_REF = '$apiKey';
 
 const fail = (code, error) => ({ ok: false, code, error });

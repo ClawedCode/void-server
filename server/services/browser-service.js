@@ -1,6 +1,7 @@
 const fs = require('fs').promises;
 const fsSync = require('fs');
 const path = require('path');
+const { dataPath } = require('../utils/data-dir');
 const { spawn } = require('child_process');
 const { findChrome, getChromeInfo } = require('./chrome-finder');
 
@@ -15,7 +16,7 @@ const { findChrome, getChromeInfo } = require('./chrome-finder');
  */
 
 // Use data directory for persistence
-const DATA_DIR = path.join(__dirname, '../../data/browsers');
+const DATA_DIR = dataPath('browsers');
 const LEGACY_DATA_DIR = path.join(__dirname, '../../config/browsers');
 const CONFIG_FILE = path.join(DATA_DIR, 'browsers.json');
 const LEGACY_CONFIG_FILE = path.join(LEGACY_DATA_DIR, 'browsers.json');

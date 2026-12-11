@@ -10,6 +10,7 @@ const path = require('path');
 const zlib = require('zlib');
 const { pipeline } = require('stream/promises');
 const { execFile } = require('child_process');
+const { DATA_DIR, dataPath } = require('../utils/data-dir');
 const EventEmitter = require('events');
 const { broadcast } = require('../utils/broadcast');
 const { Neo4jService } = require('./neo4j-service');
@@ -69,7 +70,7 @@ class BackupService extends EventEmitter {
   constructor() {
     super();
 
-    this.configDir = path.join(__dirname, '../../data');
+    this.configDir = DATA_DIR;
     this.legacyConfigDir = path.join(__dirname, '../../config');
     this.legacyBackupsDir = path.join(__dirname, '../../backups');
     this.configFile = path.join(this.configDir, 'backup.json');
@@ -125,7 +126,7 @@ class BackupService extends EventEmitter {
       enabled: false,
       schedule: 'daily',
       time: '02:00',
-      backupPath: path.join(__dirname, '../../data/backups/neo4j'),
+      backupPath: dataPath('backups', 'neo4j'),
       retention: {
         keepDays: 7,
         archiveDays: 30

@@ -19,6 +19,13 @@
 - **Graceful shutdown completes** - PM2 `kill_timeout` for `void-server` is now 12s (was 5s, below the 10s shutdown budget, so PM2 could SIGKILL mid-shutdown). Shutdown also closes the Neo4j driver and stops the backup schedule, federation bootstrap timer and relay connection, peer health checks and DHT refresh (new `stop()`/`closeNeo4j()` hooks that never create a service just to stop it)
 - **Reload after update** - The post-update poll used `/api/health`, which does not exist, so the page never reloaded. It now polls `/health`, treats network errors while the server restarts as "not yet", and reloads once the server has been seen down or reports a new version
 
+### CI and tooling
+
+- **Unit tests in CI** - PR Checks runs `npm ci` and `npm run test:unit` on Node 20 (the Dockerfile base image)
+- **Boot smoke test** - `npm run smoke` (`scripts/smoke-boot.js`) boots the server in lite mode with a temp data dir, a minimal environment and a random port, then checks `GET /health`, that the process stays up, and a clean exit on SIGTERM; runs in CI after the unit tests
+- **Configurable data directory** - `VOID_DATA_DIR` relocates `data/` (default unchanged); every server module now resolves it through `server/utils/data-dir.js`, including the few that used the working directory
+- **Server lint** - Root `eslint.config.js` with correctness rules only for `server/` and `scripts/` (`npm run lint:server`, reusing the client's ESLint); runs in CI
+
 ### Features
 
 #### Core: owner key, plugin interface, walkthroughs, rendering

@@ -3,8 +3,14 @@
 ## Quick Reference
 
 ```bash
-# Unit tests (node:test, server/**/*.test.js)
+# Unit tests (node:test: tests/unit, server/**/*.test.js, MUD plugin tests)
 npm run test:unit
+
+# Boot smoke test (lite mode, temp data dir, random port)
+npm run smoke
+
+# Server/scripts lint (correctness rules only)
+npm run lint:server
 
 # Native mode (development)
 npm run test:coverage           # Full E2E with coverage report
@@ -19,7 +25,17 @@ npm run test:coverage:report    # Generate HTML report from V8 data
 
 ## Unit Tests
 
-`npm run test:unit` runs `node --test "server/**/*.test.js"` (Node 21+). The Docker image does not run unit tests.
+`npm run test:unit` runs `node --test` over every `*.test.js` in `tests/unit/`, `server/` and `plugins/void-plugin-mud/tests/` (see `scripts/test-unit.js`). The Docker image does not run unit tests; the PR Checks workflow does, on the Node major of the Dockerfile base image.
+
+## Boot Smoke Test
+
+`npm run smoke` (`scripts/smoke-boot.js`) starts `node server/index.js` in lite mode (`VOID_LITE_MODE=true`, so no Neo4j, IPFS or Ollama) with a throwaway `VOID_DATA_DIR`, a minimal allowlisted environment and a random free port. It passes when `GET /health` returns 200 within 30s, the process is still running 2s later, and SIGTERM makes it exit 0 within 15s. It never touches `data/` or a server already running on the default ports. CI runs it after the unit tests.
+
+`VOID_DATA_DIR` (default `<repo>/data`) relocates the whole data directory for any server run.
+
+## Server Lint
+
+`npm run lint:server` lints `server/` and `scripts/` with the root `eslint.config.js` (correctness rules such as `no-undef` and `no-unreachable` are errors; unused variables are warnings). It reuses the ESLint install in `client/node_modules`, so run `npm install --prefix client` first.
 
 ## Mock LLM in E2E
 

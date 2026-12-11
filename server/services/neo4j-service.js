@@ -8,8 +8,9 @@
 const neo4j = require('neo4j-driver');
 const fs = require('fs');
 const path = require('path');
+const { DATA_DIR } = require('../utils/data-dir');
 
-const CONFIG_DIR = path.resolve(__dirname, '../../data');
+const CONFIG_DIR = DATA_DIR;
 const LEGACY_CONFIG_DIR = path.resolve(__dirname, '../../config');
 const TEMPLATE_DIR = path.resolve(__dirname, '../../data_template');
 const NEO4J_CONFIG_PATH = path.join(CONFIG_DIR, 'neo4j.json');

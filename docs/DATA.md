@@ -8,6 +8,8 @@ All user-specific data must be stored in the `./data/` directory. This is the si
 - **Easy backups**: Copy one directory to backup everything
 - **Clean separation**: Code and user data don't mix
 
+The server resolves the directory through `server/utils/data-dir.js` (`DATA_DIR`, `dataPath(...)`). Set `VOID_DATA_DIR` to use another location (the boot smoke test points it at a temp directory); it defaults to `<repo>/data`.
+
 ## Directory Structure
 
 ```

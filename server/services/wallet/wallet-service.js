@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { dataPath } = require('../../utils/data-dir');
 const { Connection, PublicKey, Keypair, Transaction, VersionedTransaction, SystemProgram, LAMPORTS_PER_SOL } = require('@solana/web3.js');
 const { getAccount, getMint, getAssociatedTokenAddress, createTransferInstruction, createAssociatedTokenAccountInstruction, TOKEN_PROGRAM_ID } = require('@solana/spl-token');
 const { derivePath } = require('ed25519-hd-key');
@@ -11,7 +12,7 @@ const { encrypt, decrypt } = require('./encryption');
 const http = require('../../lib/http-client');
 
 // Main app data directory - centralized for Docker volume mounting
-const DATA_DIR = path.join(__dirname, '../../../data/wallets');
+const DATA_DIR = dataPath('wallets');
 const LEGACY_DATA_DIR = path.join(__dirname, '../../../plugins/void-plugin-wallet/data');
 const TEMPLATE_DIR = path.join(__dirname, '../../../data_template/wallets');
 const WALLETS_PATH = path.join(DATA_DIR, 'wallets.json');

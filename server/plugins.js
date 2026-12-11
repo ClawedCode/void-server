@@ -6,6 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { dataPath } = require('./utils/data-dir');
 const https = require('https');
 const http = require('http');
 const { spawnSync } = require('child_process');
@@ -16,7 +17,7 @@ const { normalizeCapabilities } = require('./plugin-loader');
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const CONFIG_DIR = path.join(PROJECT_ROOT, 'config');
 const CORE_PLUGINS_DIR = path.join(PROJECT_ROOT, 'plugins');
-const USER_PLUGINS_DIR = path.join(PROJECT_ROOT, 'data', 'plugins');
+const USER_PLUGINS_DIR = dataPath('plugins');
 const PLUGINS_DIR = CORE_PLUGINS_DIR; // Backward compatibility alias
 const PLUGINS_CONFIG_PATH = path.join(CONFIG_DIR, 'plugins.json');
 const PLUGINS_MANIFEST_PATH = path.join(CORE_PLUGINS_DIR, 'manifest.json');

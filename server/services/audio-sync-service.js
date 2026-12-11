@@ -11,12 +11,13 @@
 const crypto = require('crypto');
 const fs = require('fs').promises;
 const path = require('path');
+const { dataPath } = require('../utils/data-dir');
 const { getFederationService } = require('./federation-service');
 const libraryService = require('./audio-library-service');
 const walletService = require('./wallet/wallet-service');
 const memorySigningService = require('./memory-signing-service');
 
-const SYNC_STATE_PATH = path.join(process.cwd(), 'data', 'audio', 'sync-state.json');
+const SYNC_STATE_PATH = dataPath('audio', 'sync-state.json');
 
 /**
  * Generate signed identity headers for outbound trust-gated requests.
