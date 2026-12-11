@@ -91,7 +91,6 @@ Improve memory retrieval, embedding quality, and model flexibility.
 - Fallback chains (try Claude → OpenAI → local)
 - Cost tracking per provider
 - Response quality metrics
-- [ ] Share one "parse a model's JSON reply (fenced or bare)" helper between `server/services/plugin-ai.js:16` (throws HttpError) and `server/services/prompt-stages.js:52` (returns `{ ok, value }`); left duplicated while the AI provider code is being changed in parallel
 
 ### 3.4 Memory Graph Enhancements
 - Automatic relationship extraction from chat
@@ -122,6 +121,7 @@ Enhance the plugin system for community contributions.
 - Memory access API for plugins
 - Chat context injection API
 - Cross-plugin communication
+- [ ] Trust-store block listing: the agent-safety trust store has no method that lists block fingerprints, so the Discord plugin reads `trust.json` itself to show them (plugins/void-plugin-discord/server/runtime.js:188 `blocks`); add an `operator.listBlocks()` to `server/lib/agent-safety/trust-store.js` and use it there
 
 ### 4.3 Community Plugin Ideas
 - `void-plugin-chat` - Federation-based chat (from Void-Chat patterns)

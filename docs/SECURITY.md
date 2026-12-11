@@ -15,6 +15,8 @@ All sensitive data is stored in the `data/` directory, which is excluded from ve
 | `data/mcp/.key` | MCP HTTP bearer key | gitignored, 0600 in a 0700 directory |
 | `data/logs/client-errors.jsonl` | Browser error reports | gitignored, scrubbed, 0700 / 0600 |
 | `data/incidents/incidents.json` | Recurring-failure incidents | gitignored, scrubbed, 0600 |
+| `data/policy/` | Output policy rules and violation log (rule ids, hashes and lengths, never text) | gitignored, 0700 / 0600 |
+| `data/agent-safety/trust.json` | Agent-safety trust tiers and block fingerprints (hashes, never message text); unused until a feature adopts the helpers | gitignored, 0600 |
 | `data/backups/snapshots/` | Full snapshots of `data/`, including the keys and wallets above | gitignored, 0700 / 0600 |
 | `data/models/id_ed25519` | SSH private key for model downloads | gitignored |
 | `data/federation-session.json` | Federation auth token | gitignored |
@@ -54,7 +56,7 @@ Where it runs:
 
 - **Console**: `scrubConsole(console)` is installed first thing in `server/index.js`, so stdout, stderr and the PM2 log files they feed are scrubbed.
 - **Logs page**: the Socket.IO log relay (`server/utils/log-relay.js`) and the PM2 log stream (`server/routes/pm2.js`) scrub each line, including lines written before the scrubber existed.
-- **Error responses**: the global error handler (`server/middleware/error-handler.js`) and `server/lib/async-route.js` scrub `{ success: false, error }` messages.
+- **Error responses**: the global error handler (`server/middleware/error-handler.js`) and `server/lib/async-route.js` scrub `{ success: false, error }` messages. Their log lines name the request id (`server/middleware/request-id.js`, also sent back as `X-Request-Id`); a client-supplied `X-Request-Id` is kept only when it matches `[A-Za-z0-9._-]{1,64}`, otherwise a random UUID replaces it, so the header cannot inject text into the logs.
 - **AI providers**: `server/services/ai-provider.js` wraps every provider it builds (`server/services/ai/outbound-scrub.js`), so the prompt, system prompt and chat history lose registered secrets and key shapes before any backend sees them. Mnemonic detection is skipped there, because a run of common words can be ordinary user text.
 - **Audit log**: entry details pass through `scrubDeep`.
 - **Browser error reports and incidents**: every field of a report, and the message and sample stack of every incident, are scrubbed before they are stored (see below).
@@ -71,7 +73,7 @@ Owner actions are appended to `data/audit/YYYY-MM.jsonl` (UTC month; directory 0
 
 - **Actor**: `owner-key`, `admin-token`, `session` (with the owner-password device label and session id), `federation-admin` or `local` (federation admin routes), `plugin` (named-secret calls from a plugin), `mcp` (MCP tool calls, labelled with the transport) or `system`. Routes that end the caller's own credential (key rotation, sign-out, password removal) capture the actor when the request arrives.
 - **Detail**: a small object passed through `scrubDeep`, with strings clipped to 300 characters and objects kept shallow. Call sites log which fields changed, never values: no seeds, API keys, passwords, secret values or send amounts.
-- **Actions**: `incident.dismiss`; `config.ai.preset.save|delete`, `config.ai.assignments`, `config.ai.recommendation.apply`, `config.backup`, `config.backup.toggle`, `config.wallet.settings`, `config.memories`, `config.ipfs`, `config.plugin`, `config.mcp`; `backup.run`, `backup.restore`, `backup.snapshot.create|restore|delete` (restore details hold the dry-run flag and file counts, never file contents); `plugin.install|uninstall|enable|disable|update`; `federation.peer.add|remove|trust|block|unblock|trust-relationship`; `owner.password.set|change|remove`, `owner.login`, `owner.session.signout|revoke|revoke-all`, `owner.key.rotate`; `wallet.create|delete|send|buy|sign|seed.export`; `secret.set|delete`; `memory.merge`, `memory.source.backfill`, `memory.inbox.approve|dismiss|bulk|settings` (inbox item ids, the new memory id, which fields the owner edited and counts, never memory text); `mcp.key.rotate`, `mcp.tool.call` (tool name as target; detail is transport, outcome and result count, never the arguments); `system.update` (run id as target; detail is `native` or `docker`); `feature.enable|disable|reset` (feature id as target; detail is the resulting state, the previous state and its source); `media.render.create|delete` (render id as target; detail is kind and format, never the code).
+- **Actions**: `incident.dismiss`; `config.ai.preset.save|delete`, `config.ai.assignments`, `config.ai.recommendation.apply`, `config.backup`, `config.backup.toggle`, `config.wallet.settings`, `config.memories`, `config.ipfs`, `config.plugin`, `config.mcp`; `backup.run`, `backup.restore`, `backup.snapshot.create|restore|delete` (restore details hold the dry-run flag and file counts, never file contents); `plugin.install|uninstall|enable|disable|update`; `federation.peer.add|remove|trust|block|unblock|trust-relationship`; `owner.password.set|change|remove`, `owner.login`, `owner.session.signout|revoke|revoke-all`, `owner.key.rotate`; `wallet.create|delete|send|buy|sign|seed.export`; `secret.set|delete`; `memory.merge`, `memory.source.backfill`, `memory.inbox.approve|dismiss|bulk|settings` (inbox item ids, the new memory id, which fields the owner edited and counts, never memory text); `mcp.key.rotate`, `mcp.tool.call` (tool name as target; detail is transport, outcome and result count, never the arguments); `system.update` (run id as target; detail is `native` or `docker`); `feature.enable|disable|reset` (feature id as target; detail is the resulting state, the previous state and its source); `policy.rules.update` (no target; detail is the added, removed and changed rule ids and the total and enabled counts, never rule names or patterns); `media.render.create|delete` (render id as target; detail is kind and format, never the code).
 - **Reading**: `GET /api/audit?month=YYYY-MM&limit=&before=&action=` (owner only) returns `{ events, nextBefore, months }`, newest first. `limit` defaults to 100 (at most 500), `action` is a prefix such as `wallet.`, and `before` is the `nextBefore` cursor from the previous page (each event's `seq` is its line number in the month file). The Logs page shows it under the Audit tab.
 - **Writes never fail the action**: `record()` does not reject; a failed append is logged as a warning.
 
@@ -316,6 +318,27 @@ Plugins that declare the `render` capability convert HTML to PNG through `server
 
 Generated HTML shown in the client must go in `<iframe sandbox="allow-scripts">` (never `allow-same-origin`) or be shown as the PNG. The MUD plugin also serves turn-card HTML with `Content-Security-Policy: default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'`, and HTML-escapes all user, library and model text before building a card.
 
+## AI Safety
+
+Details in [AI-SAFETY.md](AI-SAFETY.md).
+
+- **Untrusted input**: memories from federation peers and the marketplace reach chat between per-call random markers (`crypto.randomBytes`) with an instruction that the text is data; marker characters inside the text are replaced so it cannot close the block early. Plugins pass outside text the same way with `untrusted`. Prompt-injection heuristics flag inbox items (`signals`) and plugin inputs; logs carry signal codes only.
+- **Output policy**: `/api/policy/*` is owner-only (deny-by-default gate plus `requireOwner` in the router). Rule patterns are validated on save: compile check, 500-character cap, no empty match, a nested-quantifier check and a 100 ms probe against pathological strings run in a `vm` context with a timeout, so a catastrophic-backtracking pattern is refused rather than run on replies. `POST /api/policy/test` logs nothing. The violation log holds rule ids, surfaces, actions, a 16-hex sha256 prefix and the length of the checked text, never the text. Rule changes are audited (`policy.rules.update`).
+- **Agent-safety helpers**: tier changes live on a separate `operator` object that message-handling code is never given; a dry-run sender is built without the real send function; the safety log keeps only allowlisted numeric, boolean and enum fields. Plugins get them through `ctx.lib.agentSafety`, whose trust file is forced inside the plugin's data directory.
+
+## Discord Presence Plugin
+
+`plugins/void-plugin-discord` runs a bot on the owner's own Discord server ([AI-SAFETY.md](AI-SAFETY.md#discord-presence-bot) has the message pipeline).
+
+- **Off and blind by default**: disabled, dry run, empty guild and channel allowlist. It connects only when the owner turns it on and has set a token; messages outside the allowlist and direct messages are dropped before any processing, counting or logging. The gateway is opened with server-message intents only (no direct messages).
+- **Token**: write-only. `PUT /api/discord/token` checks its shape and stores it as the named secret `void-plugin-discord/DISCORD_BOT_TOKEN` (encrypted, registered with the scrubber); no route, log line, status or settings file returns it. Set and delete are audited without the value.
+- **Routes** (all owner-only via `ctx.guards.requireOwner`, under `/api/discord`): `GET /status`, `PUT /settings`, `PUT`/`DELETE /token`, `GET /templates`, `GET /people`, `PUT /people/:id`, `GET /blocks`, `DELETE /blocks/:hash`, `GET`/`DELETE /outbox`, `GET /archive`. Ids are validated (Discord ids are 17-20 digits, hashes 16 hex digits).
+- **Audit**: `plugin.discord.settings.update` (changed keys only), `plugin.discord.live.enable` (leaving dry run, which also needs `confirmLive: true`), `plugin.discord.token.set`, `plugin.discord.token.delete`, `plugin.discord.trust.set` (user id and tier) and `plugin.discord.block.remove` (hash).
+- **Trust**: only the owner sets tiers; message handling gets the read side only. The one automatic write is a spam fingerprint block, which only restricts.
+- **Fail closed**: the guardian classifier's answer must parse as `{ allow: boolean }`; anything else, or an AI error, is silence. Drafts also pass the `discord` output-policy surface.
+- **Outbound**: replies are sent with `allowed_mentions: { parse: [] }`, so the bot cannot ping `@everyone`, roles or users; rate limited per channel and globally (persisted). The plugin talks to Discord only (`gateway.discord.gg` and `discord.com/api/v10`).
+- **Records**: the archive holds codes, ids, lengths and hashes; message text only while the owner's **Store message text** switch is on (the UI warns).
+
 ## Media Quality Checks
 
 `POST /api/media/quality/glsl` and `POST /api/media/quality/video` ([MEDIA.md](MEDIA.md)) are owner-only (deny-by-default gate plus `requireOwner` in the router) and change nothing, so they are not audited.
@@ -352,6 +375,8 @@ data/audit/               0700, each YYYY-MM.jsonl 0600
 data/logs/                0700, client-errors*.jsonl 0600
 data/incidents/incidents.json 0600
 data/notifications/notifications.json 0600
+data/policy/               0700, rules.json and violations*.jsonl 0600
+data/void-plugin-discord/ settings.json, state.json, trust.json, archive*.jsonl 0600
 data/backups/snapshots/   0700 directories, 0600 files (also in the mirror)
 data/models/id_ed25519    0600 (owner read/write only)
 ```

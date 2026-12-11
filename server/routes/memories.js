@@ -13,6 +13,7 @@ const { getNeo4jService } = require('../services/neo4j-service');
 const audit = require('../services/audit-log');
 // HttpErrors (bad scopes, validation) answer with their status through the error handler
 const { asyncRoute } = require('../lib/http-error');
+const { parseLimit } = require('../lib/pagination');
 const { createHygieneRouter } = require('./memory-hygiene');
 const { createInboxRouter } = require('./memory-inbox');
 const { parseScopeList } = require('../services/memory-scope');
@@ -54,10 +55,7 @@ router.get('/search', asyncRoute(async (req, res) => {
   if (q.length > MAX_QUERY_LENGTH) {
     return res.status(400).json({ success: false, error: `Query must be at most ${MAX_QUERY_LENGTH} characters` });
   }
-  const limit = req.query.limit === undefined ? 20 : Number(req.query.limit);
-  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_SEARCH_LIMIT) {
-    return res.status(400).json({ success: false, error: `limit must be an integer from 1 to ${MAX_SEARCH_LIMIT}` });
-  }
+  const limit = parseLimit(req.query.limit, { fallback: 20, max: MAX_SEARCH_LIMIT });
   const scopes = parseScopeList(req.query.scopes);
 
   const { memories, search } = await memoryService.searchMemoriesWithProvenance(q, { limit, scopes });

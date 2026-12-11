@@ -88,6 +88,12 @@ test('latest only fetched on request; version cached 60s; latest cached', async 
   assert.deepEqual(calls.find((c) => c[0] === 'fetch'), ['fetch', 'https://registry.npmjs.org/@anthropic-ai/claude-code/latest', true]);
 });
 
+test('concurrent status requests share one detection and one latest lookup', async () => {
+  await Promise.all([packageStatus('claude', { latest: true }), packageStatus('claude', { latest: true })]);
+  assert.equal(calls.filter((c) => c[0] === 'exec' && c[1] === paths.claude).length, 1);
+  assert.equal(calls.filter((c) => c[0] === 'fetch').length, 1);
+});
+
 test('brew latest via brew info; script installs have null latest', async () => {
   assert.equal((await packageStatus('ollama', { latest: true })).latest, '0.6.0');
   assert.deepEqual(calls.find((c) => c[1] === 'brew')[2], ['info', '--json=v2', 'ollama']);

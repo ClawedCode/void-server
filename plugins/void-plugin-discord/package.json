@@ -1,0 +1,9 @@
+{
+  "name": "void-plugin-discord",
+  "version": "0.1.0",
+  "description": "Discord presence bot for void-server: allowlisted channels, guardian classifier, trust tiers, dry run by default",
+  "main": "server/index.js",
+  "private": true,
+  "keywords": ["void-plugin", "discord", "bot"],
+  "license": "ISC"
+}

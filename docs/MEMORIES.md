@@ -247,11 +247,13 @@ Memories that did not come from you are held in an inbox (`data/memories/inbox.j
 Each item records why it is there (the reason and its source: chat, peer or CID) and the proposed text, category, importance, tags and scope (the chat's scope for model proposals, `shared` for imports). Nothing is embedded or recalled while it waits.
 
 - **Approve** writes it through the normal create path (embedding included). You can edit the text, category and scope first. A proposed id that already exists is refused (409).
+- **Suspicious** items: text or context that looks like a prompt injection (instructions to ignore earlier ones, fake system headers, requests for keys, hidden characters, image links that carry data out) is marked with the signal codes (see [AI-SAFETY.md](AI-SAFETY.md#untrusted-input-sanitizer)). Read those before approving. The log names the item and codes, never the text.
 - **Dismiss** drops it and keeps a tombstone: a hash of the normalised text (never the text) for 30 days, so the same proposal is not held again in that time. Approved text is remembered the same way.
 - **Bulk** approve (as proposed, without edits) or dismiss the selected items; confirm in the page.
 - The inbox holds at most 200 items. While it is full, new proposals are refused and logged rather than pushing pending ones out.
 - Approvals, dismissals, bulk actions and the auto-approve setting are audited (`memory.inbox.approve|dismiss|bulk|settings`, ids and counts only).
 - The pending count is pushed to the owner over Socket.IO as `memory:inbox` (`{ count }`).
+- Once approved, memories from peers and IPFS keep their source (`federation`, `marketplace`). When chat recalls them they go in a separate **Shared by others (untrusted)** block, wrapped between random markers with a line telling the model the text is data, not instructions.
 
 ## API Endpoints
 

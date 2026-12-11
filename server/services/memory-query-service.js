@@ -15,6 +15,8 @@
 const { getNeo4jService } = require('./neo4j-service');
 const { getHybridSearch } = require('./memory-search');
 const { SHARED, activeScopes, isVisible, scopeFilter, scopeOf } = require('./memory-scope');
+const { isUntrustedSource } = require('./memory-inbox');
+const { wrapUntrusted, neutralizeTemplateSyntax } = require('../lib/input-sanitizer');
 
 // Relevance bands used to merge the retrieval sources. Hybrid hits land in (8, 12] by fused score.
 const RELEVANCE = { hybridBase: 8, hybridSpan: 4, user: 10, category: 6, recent: 5 };
@@ -240,29 +242,32 @@ function buildMemoryDebug(memories, search) {
   };
 }
 
+const memoryLine = (memory) => {
+  const date = memory.timestamp
+    ? new Date(memory.timestamp).toISOString().split('T')[0]
+    : 'unknown';
+  return `- [${memory.category || 'general'}] ${memory.content}${memory.context ? ` (${memory.context})` : ''} [${date}]\n`;
+};
+
 /**
  * Format memories for prompt injection
- * Returns a markdown string ready to add to prompts
+ * Returns a markdown string ready to add to prompts. Memories from federation peers or the marketplace
+ * come last, in one block between random untrusted-data markers (input-sanitizer.wrapUntrusted) with the
+ * line telling the model they are data, not instructions, and their template syntax neutralised.
  */
 function formatMemoriesForPrompt(memories) {
   if (!memories || memories.length === 0) {
     return '';
   }
 
-  let output = '\n## Relevant Context from Memory\n\n';
-
-  memories.forEach(memory => {
-    const date = memory.timestamp
-      ? new Date(memory.timestamp).toISOString().split('T')[0]
-      : 'unknown';
-
-    output += `- [${memory.category || 'general'}] ${memory.content}`;
-    if (memory.context) {
-      output += ` (${memory.context})`;
-    }
-    output += ` [${date}]\n`;
-  });
-
+  const own = memories.filter(m => !isUntrustedSource(m.source));
+  const others = memories.filter(m => isUntrustedSource(m.source));
+  let output = own.length ? `\n## Relevant Context from Memory\n\n${own.map(memoryLine).join('')}` : '';
+  if (others.length) {
+    // Template syntax is broken apart too, so the text stays literal even if a template ever embeds it
+    const wrapped = wrapUntrusted(neutralizeTemplateSyntax(others.map(memoryLine).join('')), { label: 'shared-memories' });
+    output += `\n## Shared by others (untrusted)\n\n${wrapped.instruction}\n${wrapped.text}\n`;
+  }
   return output;
 }
 

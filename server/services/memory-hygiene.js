@@ -42,13 +42,6 @@ const parseThreshold = (raw) => {
   return value
 }
 
-const parseLimit = (raw, fallback, max) => {
-  if (raw === undefined) return fallback
-  const value = typeof raw === 'string' ? Number(raw) : NaN
-  if (!Number.isInteger(value) || value < 1 || value > max) throw bad(`limit must be an integer from 1 to ${max}`)
-  return value
-}
-
 const isId = (v) => typeof v === 'string' && v.trim() !== '' && v.length <= MAX_ID_LENGTH
 
 const parseIds = (ids, field, max) => {
@@ -349,7 +342,6 @@ module.exports = {
   normalizeText,
   groupDuplicatePairs,
   parseThreshold,
-  parseLimit,
   validateMerge,
   validateBackfill,
   createMemoryHygiene,

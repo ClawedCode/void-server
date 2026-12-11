@@ -15,6 +15,7 @@ const { getPeerService } = require('./peer-service');
 const walletService = require('./wallet/wallet-service');
 const { getMemorySyncService } = require('./memory-sync-service');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
+const { safeListener } = require('../lib/safe-listener');
 
 // Default relay URL
 const DEFAULT_RELAY_URL = 'https://void-mud.onrender.com';
@@ -146,7 +147,10 @@ class RelayClientService {
    */
   setupEventHandlers() {
     // Connection events
-    this.socket.on('connect', async () => {
+    // Async: a throw while authenticating (a corrupt session or settings file, say) is logged and
+    // reported as an auth failure instead of escaping as an unhandled rejection.
+    const reportAuthError = (err) => broadcast('federation:relay-auth-failed', { error: err?.message || String(err) });
+    this.socket.on('connect', safeListener('Relay connect', async () => {
       console.log('🌐 Relay: Connected to relay hub');
       this.isConnected = true;
       this.reconnectAttempts = 0;
@@ -168,7 +172,7 @@ class RelayClientService {
           threshold: authResult.threshold
         });
       }
-    });
+    }, { onError: reportAuthError }));
 
     this.socket.on('disconnect', (reason) => {
       console.log(`🌐 Relay: Disconnected (${reason})`);

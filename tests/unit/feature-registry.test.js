@@ -33,7 +33,8 @@ test('the shipped registry covers the optional features with labels, description
   for (const f of FEATURES) {
     assert.match(f.id, /^[a-z][a-z0-9-]*$/)
     assert.ok(f.label && f.description, `${f.id} has a label and description`)
-    assert.ok(Array.isArray(f.routes) && f.routes.length, `${f.id} names its API routes`)
+    // plugin-workers gates background workers only; their plugins' pages and routes stay reachable
+    assert.ok(Array.isArray(f.routes) && (f.routes.length || f.id === 'plugin-workers'), `${f.id} names its API routes`)
     for (const route of f.routes) assert.match(route, /^\/(api\/[a-z]|wallet\/api$)/, `${f.id} route ${route} is an API prefix`)
   }
 })

@@ -10,6 +10,7 @@ if (!process.env.VOID_DATA_DIR) process.env.VOID_DATA_DIR = path.join(fs.mkdtemp
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const express = require('express')
+const { errorHandler } = require('../../server/middleware/error-handler')
 
 const memoryService = require('../../server/services/memory-service')
 
@@ -62,6 +63,7 @@ const startApp = async (t, stub) => {
   const app = express()
   app.use(express.json())
   app.use('/api/memories', router)
+  app.use(errorHandler)
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
   t.after(() => new Promise(resolve => server.close(resolve)))
   const base = `http://127.0.0.1:${server.address().port}/api/memories`
@@ -95,5 +97,6 @@ test('GET /search validates q and limit', async (t) => {
   assert.equal((await get('/search?q=x&limit=0')).status, 400)
   assert.equal((await get('/search?q=x&limit=abc')).status, 400)
   assert.equal((await get('/search?q=x&limit=1000')).status, 400)
+  assert.deepEqual((await get('/search?q=x&limit=1.5')).body, { success: false, error: 'limit must be an integer from 1 to 100' })
   assert.equal((await get(`/search?q=${'a'.repeat(2001)}`)).status, 400)
 })

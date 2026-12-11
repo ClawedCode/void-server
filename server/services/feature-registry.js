@@ -80,6 +80,14 @@ const FEATURES = [
     dataPaths: ['media/renders']
   },
   {
+    id: 'plugin-workers',
+    label: 'Plugin workers',
+    description: 'Long-running plugin workers (the worker capability), such as a chat bot connection. Off stops every worker; plugin pages and data stay.',
+    defaultEnabled: true,
+    routes: [],
+    dataPaths: ['plugin-workers']
+  },
+  {
     id: 'walkthroughs',
     label: 'Walkthroughs',
     description: 'Scripted, recordable tours of void-server and plugin pages.',

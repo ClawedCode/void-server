@@ -248,6 +248,13 @@ test('JSON output: fenced JSON is accepted; invalid JSON gets one retry with a r
   assert.equal(second.stages[0].jsonRetried, true)
 })
 
+test('JSON output wrapped in prose is accepted without a retry', async () => {
+  const ai = fakeAi(['Here is the plan:\n```json\n{"steps": ["a"]}\n```\nGood luck!', 'ok'])
+  const result = await setup({ shipped: { two: TWO_STAGES }, ai }).stages.runStaged('two', { subject: 'x' })
+  assert.deepEqual(result.outputs.plan, { steps: ['a'] })
+  assert.equal(ai.calls.length, 2)
+})
+
 test('JSON output that is still invalid after the retry fails the stage and stops the run', async () => {
   const ai = fakeAi(['nope', 'still nope', 'never used'])
   const result = await setup({ shipped: { two: TWO_STAGES }, ai }).stages.runStaged('two', { subject: 'x' })

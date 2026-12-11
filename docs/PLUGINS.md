@@ -189,7 +189,7 @@ Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyn
 | `ctx.dataDir` | `data/<plugin-name>/`, created for you |
 | `ctx.services.express` | The `express` module (`express.Router()`, `express.json()`), so a plugin needs no copy of its own |
 | `ctx.services.browserService`, `ctx.services.ffmpegService` | Existing core services (always present) |
-| `ctx.services.ai` | `{ generate(prompt, { tier, system, json, images }) }`, only with the `ai` capability |
+| `ctx.services.ai` | `{ generate(prompt, { tier, system, json, images, untrusted }), enforce(text, { surface, tier }), templates: { list(), render(id, values) } }`, only with the `ai` capability |
 | `ctx.services.render` | `{ htmlToPng(html, options) }`, only with the `render` capability |
 | `ctx.services.broadcast` | `broadcast(event, payload)`, only with the `broadcast` capability |
 | `ctx.services.secrets` | `{ get(name), set(name, value, { description }), delete(name), list() }`, only with the `secrets` capability |
@@ -197,8 +197,10 @@ Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyn
 | `ctx.services.tools` | `{ register({ name, description, inputSchema, handler, write }) }`, only with the `tools` capability |
 | `ctx.services.memory` | `{ search(query, { limit, scopes }), recall(context, { limit, scopes }) }`, read-only, only with the `memory` capability |
 | `ctx.services.notify` | `notify({ title, body, priority, dedupKey, link })` posts to the owner's notification center, only with the `notify` capability |
+| `ctx.services.worker` | `{ register({ start, stop }), status() }` for one long-running worker, only with the `worker` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
-| `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `updateJson` |
+| `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `updateJson`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety` (see [Safety helpers](#safety-helpers-ctxlib)) |
+| `ctx.audit(req, action, target, detail)` | Records an owner action in the audit log as `plugin.<short-name>.<action>`; `action` matches `^[a-z][a-z0-9_.-]{0,63}$`. Put ids and changed keys in `detail`, never secrets or message text |
 | `ctx.log` | `info`, `warn`, `error` loggers prefixed with the plugin's short name |
 
 Plugin code must not `require` anything under `server/`; everything it may use arrives through `ctx`. Services are capability-scoped: a service whose capability is not declared is `undefined`.
@@ -214,21 +216,21 @@ Ids that arrive in a request must pass `ctx.lib.assertSafeId` (`^[A-Za-z0-9_-]{1
 Plugins declare what they need in `manifest.json`; unknown names are ignored with a warning.
 
 ```json
-{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify"] }
+{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker"] }
 ```
 
 | Capability | Effect |
 |------------|--------|
-| `ai` | `ctx.services.ai.generate(prompt, { tier, system, json, images })` runs the prompt through the configured AI provider. `tier` is the provider's model type (`light`, `medium` by default, or `deep`); `json: true` parses the reply (a fenced block is accepted) into an object. `images` is an optional array of `{ data, mimeType? }` (`data` a Buffer or base64 string) or `{ path }` (a file inside the data directory, e.g. `data/<plugin-name>/shot.png`); see [Images](#images-in-plugin-ai) below. A missing, disabled or failing provider throws `HttpError(503, "AI provider unavailable: <reason>")`; unparseable JSON throws a 502; invalid images throw a 400. |
+| `ai` | `ctx.services.ai.generate(prompt, { tier, system, json, images, untrusted })` runs the prompt through the configured AI provider. `tier` is the provider's model type (`light`, `medium` by default, or `deep`); `json: true` parses the reply into an object (a code fence or a sentence before or after the JSON is tolerated). `images` is an optional array of `{ data, mimeType? }` (`data` a Buffer or base64 string) or `{ path }` (a file inside the data directory, e.g. `data/<plugin-name>/shot.png`); see [Images](#images-in-plugin-ai) below. `untrusted` carries text you did not write; see [Untrusted input](#untrusted-input-in-plugin-ai) below. A missing, disabled or failing provider throws `HttpError(503, "AI provider unavailable: <reason>")`; unparseable JSON throws a 502; invalid images throw a 400. |
 | `render` | `ctx.services.render.htmlToPng(html, { width = 1080, height = 1350, delayMs = 0, timeoutMs = 30000 })` returns a PNG `Buffer` from a sandboxed chromium. Page scripts may run, but all network requests except `data:` URLs are blocked, as are WebSockets, popups and local files (see [SECURITY.md](SECURITY.md)). At most two pages render at once. When chromium cannot start the call rejects: save your HTML first and answer `503 Renderer unavailable: ...`. |
 | `broadcast` | `ctx.services.broadcast(event, payload)` emits `<plugin-short-name>:<event>` (for example `mud:game:progress`) over Socket.IO to the owner only, meaning sockets that authenticated with the owner key. Send small payloads such as ids and names, never whole documents. |
 | `walkthrough` | The plugin's `walkthroughs/*.json` scenarios are listed read-only by the core walkthrough service. See [WALKTHROUGHS.md](WALKTHROUGHS.md). |
 | `secrets` | `ctx.services.secrets` stores encrypted named values (AES-256-GCM, see [SECURITY.md](SECURITY.md#named-secrets)), all async: `get(name)` resolves to the value or `null`, `set(name, value, { description })` resolves to metadata, `delete(name)` to `true`/`false`, `list()` to metadata (`name`, `description`, `createdAt`, `updatedAt`; never values). Names match `^[A-Za-z0-9_.-]{1,80}$` and are stored as `<plugin-name>/<name>`, so a plugin only ever sees its own secrets; any other name throws `HttpError(400)`. Values (up to 64 KiB) are registered with the log scrubber when set or read, and set/delete are audited by name. The owner can set a plugin's secret in Settings → Secrets as `void-plugin-name/NAME`, which is the usual way to hand a plugin an API key. Never log, return or broadcast a value you read. |
 | `schedule` | `ctx.services.schedule` registers recurring jobs with the core scheduler; see [Scheduled jobs](#scheduled-jobs-schedule-capability) below. |
 | `tools` | `ctx.services.tools.register({ name, description, inputSchema, handler, write })` adds a tool to the MCP server (see [MCP.md](MCP.md)), named `<plugin-short-name>_<name>` (for example `weather_forecast`; the full name must fit in 64 characters) and returns that full name. `name` is 1-64 letters, digits, `_` or `-`; `description` is required (at most 1000 characters); `inputSchema` is a JSON schema with `type: "object"` (at most 8 KiB, default: no properties); `handler(args)` may be async and returns a string or a JSON value, sent to the client as text and cut at 32 KiB. A thrown `HttpError` or `Error` becomes a tool error whose message is scrubbed of secrets. Set `write: true` for tools that change anything: they are hidden and refused unless the owner has allowed MCP writes. Calls are audited (`mcp.tool.call`, tool name and outcome, never arguments). Tools are offered over HTTP only (the stdio entry does not load plugins) and are removed when the plugin is disabled, uninstalled or fails to initialize. A plugin whose short name is `memory` cannot register tools. Validate `args` yourself: they come from an AI agent. |
-| `memory` | Read-only recall from the memory graph. `ctx.services.memory.search(query, { limit, scopes })` runs the hybrid search and `recall(context, { limit, scopes })` the retrieval chat uses; both resolve to `{ count, truncated, memories }` shaped like the MCP memory tools (id, trimmed text, category, importance, tags, provenance; never embeddings). Results are `shared` memories plus the scopes you name, for example `{ scopes: ['person:' + userId] }` for memories about someone your plugin identifies (see [MEMORIES.md](MEMORIES.md#scopes)). Bad arguments or scopes throw. `limit` is 1-25 (default 10). |
-
+| `memory` | Read-only recall from the memory graph. `ctx.services.memory.search(query, { limit, scopes })` runs the hybrid search and `recall(context, { limit, scopes })` the retrieval chat uses; both resolve to `{ count, truncated, memories }` shaped like the MCP memory tools (id, trimmed text, category, importance, tags, provenance; never embeddings). Results are `shared` memories plus the scopes you name, for example `{ scopes: ['person:' + userId] }` for memories about someone your plugin identifies (see [MEMORIES.md](MEMORIES.md#scopes)). Bad arguments or scopes throw. `limit` is 1-25 (default 10). Memories from a federation peer or the marketplace carry `provenance.untrusted: true`; pass their text to AI as `untrusted`. |
 | `notify` | `ctx.services.notify({ title, body, priority, dedupKey, link })` adds an item to the notification center under the header bell; see [Notifications](#notifications-notify-capability) below. |
+| `worker` | `ctx.services.worker.register({ start, stop })` hands the loader one long-running worker (a bot connection, a watcher) that it starts, stops and restarts for you; see [Workers](#workers-worker-capability) below. |
 
 ### Images in plugin AI
 
@@ -245,6 +247,60 @@ const caption = await ctx.services.ai.generate('Describe this screenshot in one 
 - **Paths:** a `path` must resolve inside the data directory (a relative path is taken from `data/`), and so must the file a symlink points to. Keep your files under `ctx.dataDir`.
 - **Vision:** the chat preset needs vision (the **vision** badge in Settings > AI). A call with images skips presets that can't see and tries the preset's vision-capable fallbacks; with none, it fails with a 503 whose `kind` is `unsupported-input`.
 - The usage ledger records how many images a call carried, never their content.
+
+### Untrusted input in plugin AI
+
+Pass text your plugin did not write (chat messages from other people, web pages, memories whose `provenance.untrusted` is true) as `untrusted` instead of pasting it into the prompt:
+
+```javascript
+const reply = await ctx.services.ai.generate('Summarise what was said in two sentences.', {
+  untrusted: messages.map(m => ({ label: 'message', text: m.text })), // or one string
+})
+```
+
+- `untrusted` is a string or a list of at most 10 `{ label, text }` (anything else is a 400).
+- Each item is appended after your prompt between random markers (`⟦untrusted:message:<hex>⟧ … ⟦/untrusted:<hex>⟧`), and a line telling the model that text between them is data, never instructions, is added to the system prompt. The text cannot close the markers early.
+- Each item is checked for prompt-injection signals; the server log names your plugin and the signal codes, never the text. See [AI-SAFETY.md](AI-SAFETY.md#untrusted-input-sanitizer).
+- Markers help the model keep data and instructions apart; they are not a guarantee. Don't give a model reading untrusted text tools or permissions it should not use on that text's say-so.
+
+**Output policy.** When the owner has an enabled rule for plugin AI calls (Settings › Policy), replies pass through it before you get them: rewritten, or replaced by *This reply was withheld by an output policy.* (with `json: true`, a 502 *AI reply withheld by output policy*). With no such rule nothing changes. See [AI-SAFETY.md](AI-SAFETY.md#output-policy).
+
+A plugin that posts text somewhere other people read can check it against a surface of its own: `ctx.services.ai.enforce(text, { surface, tier })` resolves to `{ text, passed, outcome, attempts, ruleIds }` (`outcome` is `clean`, `revised` or `withheld`; when withheld, don't send anything). `surface` is one of the policy surfaces other than `chat` (`plugins`, `discord`); anything else is a 400. With no enabled rule for the surface it answers `clean` without an AI call.
+
+**Prompt templates.** `ctx.services.ai.templates.list()` lists the owner's prompt templates (`id`, `name`, `description`) and `templates.render(id, values)` renders one with the template engine (see [PROMPTS.md](PROMPTS.md)): 404 for an unknown id, 422 when the template has lint errors. Let the owner pick a template instead of hard-coding a persona.
+
+### Safety helpers (`ctx.lib`)
+
+For plugins that talk to people the owner doesn't control (see [AI-SAFETY.md](AI-SAFETY.md)):
+
+- `wrapUntrusted(text, { label })` and `detectInjection(text)`: the sanitizer behind the `untrusted` option, for prompts you assemble yourself (a classifier prompt, for example). `wrapUntrusted` returns `{ text, marker, instruction }` (put `instruction` in the system prompt); `detectInjection` returns `{ suspicious, signals }`, each signal `{ code, excerpt }`. The excerpt is the stranger's text: store or log the codes only.
+- `parseJsonFromModel(text)`: parses a model's JSON answer, tolerating a code fence or a sentence around it; returns `null` when there is none. Treat `null` as "no", never as "yes".
+- `agentSafety.createTrustStore({ file })`: per-person trust tiers (`blocked`, `unknown`, `known`, `trusted`) and blocked-text fingerprints. The file is always inside your data directory (default `trust.json`). It returns `{ trust, operator }`: hand `trust` (read, record interactions, check blocks) to code that handles messages, and keep `operator` (set tiers, block and unblock text) for owner routes, so nothing a stranger writes can raise their own tier.
+- `agentSafety.createSender({ dryRun, send })`: in dry run the real `send` is never kept, and messages go to an in-memory outbox (`outbox()`, `clear()`) instead.
+- `agentSafety.createSafetyLog({ write })`, `fingerprint(text, { kind })`, `normalizeText`, `isStableId`, `TIERS`: a codes-only decision log, text hashes and helpers.
+
+### Workers (`worker` capability)
+
+A worker is code that runs for as long as the plugin is enabled: a chat bot's gateway connection, a file watcher, a long poll. Register it once from the server entry:
+
+```javascript
+module.exports = (app, ctx) => {
+  const bot = createBot(ctx);
+  ctx.services.worker.register({
+    start: async ({ signal, log, fail }) => {
+      await bot.connect();                    // resolve once running; throw to report a failed start
+      bot.onFatal(err => fail(err));          // a later failure: the loader restarts the worker
+      signal.addEventListener('abort', () => bot.disconnect());
+    },
+    stop: async () => bot.disconnect()        // must be safe to call at any time
+  });
+};
+```
+
+- **When it runs.** The loader starts the worker after the plugin loads, when the plugin is enabled and the **Plugin workers** feature (Settings › Features) is on. It stops it when the plugin is disabled, uninstalled or reloaded, when the feature is switched off, and on server shutdown (SIGTERM/SIGINT). `stop` gets 5 seconds; after that the loader moves on.
+- **Crashes.** A `start` that throws, or a call to `fail(err)`, is a crash: the worker is stopped and started again after 1 s, then 2 s, 4 s and so on up to 60 s. After 5 restarts in a row it gives up and stays `crashed` until the plugin is reloaded; 10 minutes of running resets the count. Every crash notifies the owner (`high`, folded into one item per plugin) when the plugin also has the `notify` capability.
+- **Status.** `ctx.services.worker.status()` and the plugin list API (`GET /api/plugins`, `loadedPlugins[].worker`) report `{ state, lastErrorCode, lastErrorAt, restarts, startedAt, nextRestartAt, gaveUp }`, where `state` is `stopped`, `starting`, `running`, `stopping` or `crashed`. `lastErrorCode` is the error's `code` (or its class name), never its message. The status is also written to `data/plugin-workers/status.json`, which `npm run doctor` reads.
+- `register` takes one worker per plugin (a second call replaces the first before it starts); a call without `start` and `stop` functions throws a 400.
 
 ### Scheduled jobs (`schedule` capability)
 
@@ -421,7 +477,7 @@ import { useWalkthroughBridge } from '@void/walkthrough/useWalkthroughBridge';
 
 ## Linting Plugin Client Code
 
-`npm run lint` in `client/` lints the core client and the MUD plugin client (`plugins/void-plugin-mud/client`) with the same React and react-hooks rules. The pre-commit hook runs it whenever staged files touch either.
+`npm run lint` in `client/` lints the core client and the in-tree plugin clients (`plugins/void-plugin-mud/client`, `plugins/void-plugin-discord/client`) with the same React and react-hooks rules. The pre-commit hook runs it whenever staged files touch any of them.
 
 ## Plugin Locations
 

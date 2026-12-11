@@ -10,10 +10,10 @@
 
 const express = require('express')
 const { HttpError, asyncRoute } = require('../lib/http-error')
+const { parseLimit } = require('../lib/pagination')
 const {
   getMemoryHygiene,
   parseThreshold,
-  parseLimit,
   validateMerge,
   validateBackfill
 } = require('../services/memory-hygiene')
@@ -60,7 +60,7 @@ function createHygieneRouter({
   }))
 
   router.get('/missing-source', asyncRoute(async (req, res) => {
-    const limit = parseLimit(req.query.limit, 200, MAX_MISSING_SOURCE)
+    const limit = parseLimit(req.query.limit, { fallback: 200, max: MAX_MISSING_SOURCE })
     console.log(`📋 GET /api/memories/hygiene/missing-source limit=${limit}`)
     const result = await service().findMissingSource({ limit })
     res.json({ success: true, ...result })
