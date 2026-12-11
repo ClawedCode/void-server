@@ -351,6 +351,16 @@ Details in [AI-SAFETY.md](AI-SAFETY.md).
 - **Approval and export**: a creation can only be approved when its render passed the flash check; only approved creations can be exported. Export pins the rendered file (resolved inside `data/`) and only runs on the owner's request.
 - **Audit**: `plugin.animation.creation.create` (source, skill id, format, render id), `plugin.animation.creation.approve`, `plugin.animation.creation.reject`, `plugin.animation.creation.export` (cid) and `plugin.animation.creation.delete` (render id), plus `media.render.create|delete` and `ipfs.add` with the plugin as actor. Never code or HTML.
 
+## MUD World Lab
+
+`plugins/void-plugin-mud` generates worlds in the background into a staging area and runs headless play-throughs against them ([README](../plugins/void-plugin-mud/README.md#world-lab)).
+
+- **Routes** (all owner-only via `ctx.guards.requireOwner`, under `/api/mud`): `GET /staging`, `POST /staging/batch` (in the 30-a-minute AI limit; 1 to 10 requests, at most 20 waiting or running, then 429), `GET`/`DELETE /staging/:id`, `POST /staging/:id/promote`, `GET /balance/worlds`, `GET /balance/report`, `GET`/`POST /balance/runs`, `GET`/`DELETE /balance/runs/:id`, `GET /balance/compare`. Staging, run and map ids pass `assertSafeId` and paths are built with `resolveInside`; batch requests and run options with unknown keys or out-of-range values are refused with 400. A play-through is bounded (at most 2000 steps, 300 logged moves) and runs inline with the engine's console output silenced.
+- **Model output is untrusted**: the generation reply is parsed with the fenced-JSON helper and checked against a strict schema (unknown keys including `__proto__` refused, safe ids, bounded numbers, dice and text lengths, a fixed effect list, at most 10 entries); nothing is evaluated. A reply that fails fails the entry and writes nothing outside `staging/<id>/`.
+- **Review before the library**: a staged world is only written to the library by `POST /staging/:id/promote`, and one with validator errors only with `acceptErrors: true`. Promotion runs under one lock, backs up every file it changes to `staging/<id>/backup/` first, and restores all of them byte for byte if any write fails. New entries never overwrite library ids.
+- **Audit**: `plugin.mud.staging.promote` (staging id; map id, whether it replaced a map, room and error counts, `acceptErrors`) and `plugin.mud.staging.discard` (staging id; status, map id). Never world text.
+- **Test seam**: `VOID_MUD_FAKE_AI=1` (unset by default) answers generation with the bundled `tests/support/fake-world-ai.js` instead of the AI provider; the server logs a warning and the Staging tab shows a **Test AI** banner while it is on.
+
 ## Image Generation
 
 Image generation ([IMAGEGEN.md](IMAGEGEN.md)) calls a backend the owner configured: a Stable-Diffusion-WebUI-style API or ComfyUI-style server, or the OpenAI Images API.
