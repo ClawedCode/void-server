@@ -1,6 +1,20 @@
 # Media
 
-Three parts: the [quality gates](#quality-gates) check rendered video and animation, the [renderer](#renderer) turns generative code into MP4, WebM, GIF or PNG (and runs the quality gates on every video it makes), and [audio rendering](#audio-rendering) turns a library track's Tone.js code into a WAV and checks it.
+Three parts: the [quality gates](#quality-gates) check rendered video and animation, the [renderer](#renderer) turns generative code into MP4, WebM, GIF or PNG (and runs the quality gates on every video it makes), and [audio rendering](#audio-rendering) turns a library track's Tone.js code into a WAV and checks it. All of them use ffmpeg; see [Installing ffmpeg](#installing-ffmpeg).
+
+## Installing ffmpeg
+
+`server/services/ffmpeg-service.js` looks for ffmpeg in `data/bin/`, then on the `PATH`. The routes above only check (`isFfmpegAvailable`) and answer 503 without it; only callers of `getFfmpegPath()` (plugins through the server's `ffmpegService`) trigger a download.
+
+The download is pinned: ffmpeg 9.1 builds with a SHA-256 per platform and architecture, taken from the publisher's own checksum file.
+
+| Platform | Source |
+|----------|--------|
+| Linux x64, arm64 | BtbN FFmpeg-Builds, `autobuild-2026-11-30-12-45`, `n9.1` GPL (`.tar.xz`) |
+| Windows x64, arm64 | BtbN FFmpeg-Builds, same release (`.zip`) |
+| macOS arm64, x64 | martin-riedl.de 9.1 release builds (`ffmpeg.zip`, `ffprobe.zip`) |
+
+Each archive streams to a staging directory under `data/bin/`, is hashed on the way and refused unless its SHA-256 matches (the same verified-download code, `server/utils/verified-download.js`, installs the Splash runtime). Only https is followed, redirects included. Only the named `ffmpeg` and `ffprobe` entries are extracted (a tar entry that is not a regular file is refused); ffprobe is installed before ffmpeg, so `data/bin/ffmpeg` exists only after a complete install. Concurrent callers share one in-flight download. Any other platform or architecture downloads nothing and gets a 503 asking to install ffmpeg. To move to a newer build, update the URLs and digests in `FFMPEG_DOWNLOADS` from the publisher's checksum file.
 
 ## Quality gates
 
