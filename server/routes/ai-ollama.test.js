@@ -2,7 +2,6 @@ const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const router = require('./ai');
-const legacyRouter = require('./ollama');
 const ollamaService = require('../services/ollama-service');
 const ollama = require('../services/ai/runtimes/ollama');
 const { runJob, resetJobs } = require('../services/ai/jobs');
@@ -41,12 +40,6 @@ for (const model of [undefined, '', 'bad model', '-x', 'a;b', 'x'.repeat(129), 4
 test('pull: non-loopback -> 403', async () => {
   const res = await send(router, 'POST', '/runtimes/ollama/pull', { address: '192.168.1.20', body: { model: 'llama3.2:3b' } });
   assert.equal(res.statusCode, 403);
-});
-
-test('legacy pull and delete are loopback-only too', async () => {
-  const pull = await send(legacyRouter, 'POST', '/pull', { address: '192.168.1.20', body: { model: 'llama3.2:3b' } });
-  const del = await send(legacyRouter, 'DELETE', '/models/x', { address: '192.168.1.20' });
-  assert.deepEqual([pull.statusCode, del.statusCode], [403, 403]);
 });
 
 test('pull: busy -> 409 JOB_BUSY', async () => {

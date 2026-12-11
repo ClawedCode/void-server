@@ -14,7 +14,7 @@ const { createOllama } = require('./ollama')
 const { createRouter } = require('./routes')
 
 const ENVIRONMENT_TTL_MS = 10 * 60 * 1000
-const FAKE_TRAINER = path.join(__dirname, '..', 'tests', 'fake-axolotl.js')
+const FAKE_TRAINER = path.join(__dirname, '..', 'support', 'fake-axolotl.js')
 
 // Detects the training environment on first use and caches it; refresh() detects again
 const createEnvironment = (detect) => {
