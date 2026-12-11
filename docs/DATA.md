@@ -14,7 +14,7 @@ The server resolves the directory through `server/utils/data-dir.js` (`DATA_DIR`
 
 ```
 data/
-├── chats/              # Chat history and conversations
+├── chats/              # Chat history and conversations (<id>/chat.json, <id>/turns/)
 ├── browsers/           # Browser profile configurations
 ├── prompts/            # Prompt templates and variables
 ├── memories/           # Memory system JSON files
@@ -25,6 +25,7 @@ data/
 ├── audit/              # Append-only operator audit log, one YYYY-MM.jsonl per month (0600)
 ├── video-downloads/    # Video download plugin data
 ├── ai-providers.json   # AI provider configuration
+├── chat-settings.json  # Chat settings: conversation folding on/off and history budget
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
 ├── neo4j.json          # Neo4j connection settings
 ├── backup.json         # Backup configuration
@@ -35,6 +36,30 @@ data/
 ```
 
 `scheduler/state.json` keeps entries for jobs that are not registered right now (a disabled plugin, say), so their history and the owner's settings come back with them. A lock file left behind by a process that died mid-run is reported as an interrupted run at the next boot and removed.
+
+## Chat folding
+
+Long chats are folded so their history fits a token budget (estimated as characters / 4). When the history of the active branch passes the budget in `chat-settings.json` (`{ "folding": { "enabled": true, "budgetTokens": 8000 } }`, editable from the chat view), the oldest messages not yet folded are summarised by the chat's AI preset into a recollection, and prompts carry the recollection plus the recent messages.
+
+The fold state is stored per branch in the chat's `chat.json`:
+
+```json
+"folds": {
+  "branch-main": {
+    "boundaryMessageId": "msg-...",
+    "recollection": "Summary of every message up to and including the boundary",
+    "foldedCount": 24,
+    "updatedAt": "2026-12-10T09:00:00.000Z",
+    "memoryId": "mem_042"
+  }
+}
+```
+
+- The boundary only moves forward, several messages at a time, and the recollection for a boundary is reused word for word, so the start of the prompt stays the same between turns.
+- A branch without its own state uses the state of a branch whose boundary is on its path, and keeps a copy. Deleting a branch removes its state; clearing a chat removes all of it.
+- When the memory system is available, each new recollection is also stored as a memory with `source: "chat-fold"` and the tags `chat-fold` and `chat:<chat id>` (`memoryId` above).
+- If summarising fails, that turn sends the newest history that fits the budget and the fold is tried again on the next turn.
+- With folding off, prompts carry the last 20 messages (or `maxHistory`) as before.
 
 ## For Plugin Developers
 

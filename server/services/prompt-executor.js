@@ -5,6 +5,8 @@
 
 const promptService = require('./prompt-service');
 const chatService = require('./chat-service');
+const chatFold = require('./chat-fold');
+const chatSettings = require('./chat-settings');
 const aiProvider = require('./ai-provider');
 const memoryQueryService = require('./memory-query-service');
 const memoryExtractor = require('./memory-extractor');
@@ -160,6 +162,25 @@ async function executePrompt(templateId, variableValues = {}, options = {}) {
 }
 
 /**
+ * History lines for a chat prompt, excluding the message being answered. With folding on (chat
+ * settings) the history is folded to the token budget by chat-fold.js, summarising with the chat's
+ * own resolved preset; with it off, it is the last maxHistory messages as before.
+ */
+async function buildChatHistory(chatId, userMessageId, resolved, options) {
+  const { folding } = chatSettings.getChatSettings();
+  if (!folding.enabled || resolved.error) {
+    return { lines: chatService.getChatHistory(chatId, options.maxHistory || 20).slice(0, -1), fold: null };
+  }
+  const modelType = options.modelType || resolved.modelType || 'medium';
+  const summarise = (prompt) => resolved.provider.generate(prompt, { modelType, temperature: 0.2, max_tokens: 1024 });
+  return chatFold.prepareHistory(chatId, {
+    excludeMessageId: userMessageId,
+    budgetTokens: folding.budgetTokens,
+    summarise
+  });
+}
+
+/**
  * Execute a chat message within a chat session
  */
 async function executeChat(chatId, userMessage, options = {}) {
@@ -179,13 +200,19 @@ async function executeChat(chatId, userMessage, options = {}) {
   const turnNumber = chatService.getCurrentTurnNumber(chatId) + 1;
 
   // Add user message to chat
-  chatService.addMessage(chatId, {
+  const added = chatService.addMessage(chatId, {
     role: 'user',
     content: userMessage
   });
 
-  // Get chat history for context
-  const chatHistory = chatService.getChatHistory(chatId, options.maxHistory || 20);
+  // Determine provider - chat provider override takes precedence. Resolved once: it answers the
+  // message and, when the history is folded, writes the recollection.
+  const providerOverride = options.providerOverride || chat.providerOverride;
+  const resolvedForLog = await resolveProvider(template, { providerOverride });
+  const resolvedProviderKey = resolvedForLog.key || resolvedForLog.error?.presetId || null;
+
+  // Chat history for context (without the message just added)
+  const { lines: chatHistory, fold } = await buildChatHistory(chatId, added.message?.id, resolvedForLog, options);
 
   // Query relevant memories if Neo4j is available and memory is enabled
   let memoryContext = '';
@@ -216,24 +243,17 @@ async function executeChat(chatId, userMessage, options = {}) {
   // Build variable values - include chat history and memory context
   const variableValues = {
     userMessage,
-    chatHistory: chatHistory.slice(0, -1), // Exclude the message we just added
+    chatHistory,
     memoryContext,
     memoryInstructions,
     ...options.variables
   };
-
-  // Determine provider - chat provider override takes precedence
-  const providerOverride = options.providerOverride || chat.providerOverride;
 
   // Build the prompt to capture it for debug mode
   const buildResult = promptService.buildPrompt(chat.templateId, variableValues);
   if (!buildResult.success) {
     return buildResult;
   }
-
-  // Resolve provider for logging
-  const resolvedForLog = await resolveProvider(template, { providerOverride });
-  const resolvedProviderKey = resolvedForLog.key || resolvedForLog.error?.presetId || null;
 
   // Log turn request
   chatService.logTurnRequest(chatId, turnNumber, {
@@ -243,7 +263,8 @@ async function executeChat(chatId, userMessage, options = {}) {
     templateId: chat.templateId,
     provider: resolvedProviderKey,
     modelType: options.modelType || 'medium',
-    chatHistoryLength: chatHistory.length - 1,
+    chatHistoryLength: chatHistory.length,
+    fold,
     memoryContextLength: memoryContext.length,
     memoriesRetrieved: relevantMemories.length
   });
@@ -277,7 +298,8 @@ async function executeChat(chatId, userMessage, options = {}) {
       importance: m.importance,
       score: m.score
     })),
-    chatHistoryUsed: chatHistory.slice(0, -1),
+    chatHistoryUsed: chatHistory,
+    fold,
     templateId: chat.templateId,
     variableValues: Object.keys(variableValues).reduce((acc, key) => {
       // Truncate long values for debug display

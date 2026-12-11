@@ -19,6 +19,7 @@ import {
   Bug,
   Code,
   GitBranch,
+  FoldVertical,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import PresetNotReadyBanner from '../components/ai/PresetNotReadyBanner';
@@ -26,6 +27,9 @@ import { isEmbeddingsOnly } from '../components/ai/presetFilters';
 import ForkButton from '../components/chat/ForkButton';
 import BranchIndicator from '../components/chat/BranchIndicator';
 import BranchTreeSidebar from '../components/chat/BranchTreeSidebar';
+import FoldMarker from '../components/chat/FoldMarker';
+import FoldSettings from '../components/chat/FoldSettings';
+import { apiJson } from '../utils/api';
 
 /**
  * Parse message content for special tags like <think> and <purr>
@@ -255,6 +259,9 @@ function ChatPage() {
   const [branches, setBranches] = useState([]);
   const [activeBranchId, setActiveBranchId] = useState(null);
   const [branchMessages, setBranchMessages] = useState([]);
+  // Where the branch's history is folded into a recollection (null when it is not)
+  const [fold, setFold] = useState(null);
+  const [showFoldSettings, setShowFoldSettings] = useState(false);
 
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
@@ -320,6 +327,10 @@ function ChatPage() {
     if (data.success) {
       setBranchMessages(data.messages);
     }
+    const foldData = await apiJson(
+      `/api/chat/${chatId}/fold?branchId=${encodeURIComponent(branchId)}`
+    ).catch(() => null);
+    setFold(foldData?.fold || null);
   }, []);
 
   // Initial data fetch
@@ -808,6 +819,16 @@ function ChatPage() {
                 </div>
 
                 <div className="flex items-center gap-1 flex-shrink-0">
+                  <button
+                    onClick={() => setShowFoldSettings(!showFoldSettings)}
+                    className={`p-2 rounded hover:bg-border/50 ${
+                      showFoldSettings ? 'text-primary' : 'text-text-secondary'
+                    }`}
+                    title="Long chat summaries"
+                    data-testid="chat-fold-settings-button"
+                  >
+                    <FoldVertical size={18} />
+                  </button>
                   {/* Settings button - only on mobile */}
                   <button
                     onClick={() => setShowSettings(!showSettings)}
@@ -883,6 +904,12 @@ function ChatPage() {
                 </div>
               )}
 
+              {showFoldSettings && (
+                <div className="p-3 border-b border-border bg-background/50">
+                  <FoldSettings />
+                </div>
+              )}
+
               {/* Messages */}
               <div className="flex-1 overflow-y-auto p-4 space-y-4">
                 {branchMessages.length === 0 ? (
@@ -897,44 +924,46 @@ function ChatPage() {
                         : { thinkContent: null, memories: [], displayContent: msg.content };
 
                     return (
-                      <div
-                        key={msg.id || index}
-                        className={`group flex items-start gap-2 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                      >
-                        {/* Fork button - left side for assistant messages (not on first message) */}
-                        {msg.role === 'assistant' &&
-                          msg.id &&
-                          !msg.id.startsWith('temp-') &&
-                          msg.parentId && (
-                            <div className="flex-shrink-0 pt-2">
-                              <ForkButton
-                                messageId={msg.id}
-                                onFork={handleFork}
-                                disabled={isLoading}
-                              />
-                            </div>
-                          )}
+                      <React.Fragment key={msg.id || index}>
                         <div
-                          className={`max-w-[80%] rounded-lg px-4 py-2 ${
-                            msg.role === 'user'
-                              ? 'bg-primary text-background'
-                              : 'bg-border/50 text-text-primary'
-                          }`}
-                          data-role={msg.role}
+                          className={`group flex items-start gap-2 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
                         >
-                          {thinkContent && <ThinkingBlock content={thinkContent} />}
-                          <p className="whitespace-pre-wrap">{displayContent}</p>
-                          {memories.length > 0 && <MemoryBlock memories={memories} />}
-                          {msg.duration && (
-                            <p className="text-xs opacity-60 mt-1">
-                              {msg.provider}
-                              {msg.model ? ` (${msg.model})` : ''} •{' '}
-                              {(msg.duration / 1000).toFixed(1)}s
-                            </p>
-                          )}
-                          {msg.debug && <DebugPanel debug={msg.debug} />}
+                          {/* Fork button - left side for assistant messages (not on first message) */}
+                          {msg.role === 'assistant' &&
+                            msg.id &&
+                            !msg.id.startsWith('temp-') &&
+                            msg.parentId && (
+                              <div className="flex-shrink-0 pt-2">
+                                <ForkButton
+                                  messageId={msg.id}
+                                  onFork={handleFork}
+                                  disabled={isLoading}
+                                />
+                              </div>
+                            )}
+                          <div
+                            className={`max-w-[80%] rounded-lg px-4 py-2 ${
+                              msg.role === 'user'
+                                ? 'bg-primary text-background'
+                                : 'bg-border/50 text-text-primary'
+                            }`}
+                            data-role={msg.role}
+                          >
+                            {thinkContent && <ThinkingBlock content={thinkContent} />}
+                            <p className="whitespace-pre-wrap">{displayContent}</p>
+                            {memories.length > 0 && <MemoryBlock memories={memories} />}
+                            {msg.duration && (
+                              <p className="text-xs opacity-60 mt-1">
+                                {msg.provider}
+                                {msg.model ? ` (${msg.model})` : ''} •{' '}
+                                {(msg.duration / 1000).toFixed(1)}s
+                              </p>
+                            )}
+                            {msg.debug && <DebugPanel debug={msg.debug} />}
+                          </div>
                         </div>
-                      </div>
+                        {fold && msg.id === fold.boundaryMessageId && <FoldMarker fold={fold} />}
+                      </React.Fragment>
                     );
                   })
                 )}
