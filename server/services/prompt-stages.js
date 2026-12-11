@@ -16,6 +16,7 @@ const path = require('path');
 const { dataPath } = require('../utils/data-dir');
 const { lint, render, tagNames } = require('../lib/prompt-template');
 const { resolveInside } = require('../lib/safe-path');
+const { parseJsonFromModel } = require('../lib/fenced-json');
 const { TIERS, PRESET_ID_RE } = require('./ai/constants');
 
 const SHIPPED_DIR = path.resolve(__dirname, '../../data_template/prompts/stages');
@@ -32,7 +33,6 @@ const INPUT_KEYS = ['name', 'description', 'required'];
 const STAGE_KEYS = ['name', 'description', 'tier', 'preset', 'provider', 'output', 'include', 'maxTokens', 'temperature'];
 const OUTPUTS = ['text', 'json'];
 const MAX_TOKENS = 200000;
-const FENCED = /^```[A-Za-z]*\s*([\s\S]*?)\s*```$/;
 const JSON_REMINDER = '\n\nYour previous reply was not valid JSON. Reply again with valid JSON only: no code fences and no text before or after it.';
 
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -46,16 +46,6 @@ function readJsonFile(file) {
     return { value: JSON.parse(text) };
   } catch (err) {
     return { error: err.message };
-  }
-}
-
-function parseJsonOutput(content) {
-  const text = typeof content === 'string' ? content.trim() : '';
-  const body = text.match(FENCED)?.[1] ?? text;
-  try {
-    return { ok: true, value: JSON.parse(body) };
-  } catch {
-    return { ok: false };
   }
 }
 
@@ -315,11 +305,11 @@ function createPromptStages({
     if (!result.success) return failed(result);
     if (stage.output === 'text') return { success: true, output: result.content, meta: meta(result) };
 
-    let parsed = parseJsonOutput(result.content);
+    let parsed = parseJsonFromModel(result.content);
     if (!parsed.ok) {
       result = await generate(prompt + JSON_REMINDER);
       if (!result.success) return failed(result);
-      parsed = parseJsonOutput(result.content);
+      parsed = parseJsonFromModel(result.content);
     }
     if (!parsed.ok) {
       return { success: false, error: `Stage "${stage.name}" did not return valid JSON after one retry`, kind: 'invalid-json', meta: meta(result) };

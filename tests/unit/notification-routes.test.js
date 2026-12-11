@@ -74,11 +74,13 @@ test('GET lists items with counts; unread, priority, limit and offset filter it'
   assert.equal(page.body.total, 3)
   assert.equal(page.body.limit, 1)
   assert.equal(page.body.offset, 1)
+  assert.equal(page.body.hasMore, true)
+  assert.equal((await call('GET', '?limit=1&offset=2')).body.hasMore, false)
 })
 
 test('GET refuses malformed filters', async (t) => {
   const { call } = await startApp(t)
-  for (const query of ['?unread=maybe', '?priority=urgent', '?limit=0', '?limit=500', '?limit=abc', '?offset=-1', '?offset=1.5', '?limit=1e2', '?priority=low&priority=high']) {
+  for (const query of ['?unread=maybe', '?priority=urgent', '?limit=0', '?limit=500', '?limit=abc', '?offset=-1', '?offset=1.5', '?limit=1e2', '?priority=low&priority=high', '?limit=1&limit=2', '?offset=1&offset=2']) {
     assert.equal((await call('GET', query)).status, 400, query)
   }
 })

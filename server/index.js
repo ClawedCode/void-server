@@ -54,6 +54,7 @@ const { createJobsRoutes } = require('./routes/jobs');
 const { createMcpRoutes } = require('./routes/mcp');
 const { writeJsonAtomicSync } = require('./lib/atomic-json');
 const { errorHandler } = require('./middleware/error-handler');
+const { requestId } = require('./middleware/request-id');
 const audit = require('./services/audit-log');
 const auditRoutes = require('./routes/audit');
 const secretsRoutes = require('./routes/secrets');
@@ -279,6 +280,8 @@ const setupLogStreaming = () => {
   return { close: () => watcher?.close() };
 };
 
+// req.id and the X-Request-Id header, named in error log lines
+app.use(requestId);
 app.use(cors({ origin: ALLOWED_ORIGINS }));
 // 100 kB JSON bodies for core routes; plugins may raise their own cap with manifest "bodyLimit"
 app.use(createJsonBodyParser(express));

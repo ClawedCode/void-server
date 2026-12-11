@@ -8,6 +8,7 @@
 const crypto = require('crypto')
 const { readJson, updateJson } = require('../lib/atomic-json')
 const { HttpError } = require('../lib/http-error')
+const { coalesce } = require('../lib/coalesce')
 
 const STATUSES = ['ok', 'warn', 'fail']
 const RANK = { ok: 0, disabled: 0, warn: 1, fail: 2 }
@@ -109,14 +110,17 @@ const createHealthService = ({ probes, dismissedFile, getVersion, publicRoutes =
     }
   }
 
-  const check = async () => {
+  // Concurrent checks (several open tabs, a dismiss before the first check) share one probe run.
+  const runProbes = coalesce(() => 'probes', async () => {
     const started = Date.now()
-    const [results, dismissals] = await Promise.all([
-      Promise.all(probes.map(probe => (isOff(probe) ? disabledRow(probe) : runProbe(probe, timeoutMs)))),
-      loadDismissals()
-    ])
+    const results = await Promise.all(probes.map(probe => (isOff(probe) ? disabledRow(probe) : runProbe(probe, timeoutMs))))
     lastRun = { checkedAt: new Date(started).toISOString(), durationMs: Date.now() - started, results }
-    return buildReport(lastRun, dismissals)
+    return lastRun
+  })
+
+  const check = async () => {
+    const [run, dismissals] = await Promise.all([runProbes(), loadDismissals()])
+    return buildReport(run, dismissals)
   }
 
   // Report from the latest results with the current dismissals (no probes re-run).
