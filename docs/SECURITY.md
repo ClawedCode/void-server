@@ -60,6 +60,7 @@ Where it runs:
 - **AI providers**: `server/services/ai-provider.js` wraps every provider it builds (`server/services/ai/outbound-scrub.js`), so the prompt, system prompt and chat history lose registered secrets and key shapes before any backend sees them. Mnemonic detection is skipped there, because a run of common words can be ordinary user text.
 - **Audit log**: entry details pass through `scrubDeep`.
 - **Browser error reports and incidents**: every field of a report, and the message and sample stack of every incident, are scrubbed before they are stored (see below).
+- **Plugins**: `ctx.lib.scrubSecrets` is `scrub`, and `ctx.lib.secretKinds(text)` lists the kinds `scrub` would redact, for code that must drop text instead of redacting it (the fine-tune plugin's dataset builder).
 
 `scrubDeep(value)` returns a scrubbed copy of a JSON value. Patterns are compiled once (the registered-value pattern is rebuilt only when a new value is registered), and scrubbing 1 MB of log text takes a few milliseconds.
 
@@ -339,6 +340,20 @@ Details in [AI-SAFETY.md](AI-SAFETY.md).
 - **Outbound**: replies are sent with `allowed_mentions: { parse: [] }`, so the bot cannot ping `@everyone`, roles or users; rate limited per channel and globally (persisted). The plugin talks to Discord only (`gateway.discord.gg` and `discord.com/api/v10`).
 - **Records**: the archive holds codes, ids, lengths and hashes; message text only while the owner's **Store message text** switch is on (the UI warns).
 
+## Fine-tune Plugin
+
+`plugins/void-plugin-finetune` exports the owner's chats and memories as training data and runs Axolotl jobs ([README](../plugins/void-plugin-finetune/README.md)). It loads by default but runs nothing until the owner acts.
+
+- **Data access**: chats and memories come through the read-only `datasets` capability (`server/services/plugin-datasets.js`): active-branch user and assistant turns, memory text and metadata, never embeddings, wallets or secrets. Chat ids are checked with `isSafeId` before the chat store sees them.
+- **Secrets in datasets**: every item is checked with `secretKinds` plus stricter dataset-only shapes (long base58 strings, JSON byte arrays, 64-hex keys next to a key word, credential assignments, numbered or comma-separated mnemonics). Matching items are dropped, not redacted, counted per kind, and their text is not returned by the preview. AI rewrites are checked again. Memories from federation peers and the marketplace are left out unless the owner opts in per export.
+- **Routes** (all owner-only via `ctx.guards.requireOwner`, under `/api/finetune`): `GET /status`, `POST /environment/refresh`, `GET /sources`, `POST /preview`, `GET`/`POST /datasets`, `GET`/`DELETE /datasets/:id`, `GET /datasets/:id/files/:file` (`file` is one of `train.jsonl`, `val.jsonl`, `manifest.json`), `POST /config/preview`, `PUT /settings`, `PUT`/`DELETE /runner-token`, `GET`/`POST /jobs`, `GET`/`DELETE /jobs/:id`, `POST /jobs/:id/cancel`, `POST /jobs/:id/ollama`. Dataset ids match `^ds-\d{8}-[0-9a-f]{6}$` and job ids `^job-\d{8}-[0-9a-f]{6}$`; paths are built with `resolveInside`. The JSON body cap is 1 MB (manifest `bodyLimit`).
+- **Audit**: `plugin.finetune.dataset.export` (dataset id, format, train and validation counts, rewrite on/off), `plugin.finetune.dataset.delete`, `plugin.finetune.job.launch` (job id, dataset id, target, base model), `plugin.finetune.job.cancel`, `plugin.finetune.job.delete`, `plugin.finetune.job.ollama` (model name, created), `plugin.finetune.settings.update` (changed keys), `plugin.finetune.token.set` and `plugin.finetune.token.delete`. Never dataset text, YAML or the token.
+- **Command execution**: every command goes through one wrapper (`server/commands.js`) that takes a program name and an argument array and runs `execFile`/`spawn` with `shell: false` and a timeout; a string argument list or a `shell` option is refused. Commands are `python3 -c <fixed probe script>`, `axolotl train <config>` or `accelerate launch -m axolotl.cli.train <config>`, `ps -ww -o command= -p <pid>`, `ssh`, `scp`, `ollama list` and `ollama create <name> -f <Modelfile>`. Training runs detached in its own process group through `server/launch.js` (which also spawns without a shell); cancel signals that group.
+- **ssh**: the host must be an explicit `Host` alias from the owner's `~/.ssh/config` matching `^[A-Za-z0-9._-]+$` and not starting with `-`, and it always follows `--`. Because the remote side joins ssh arguments into a shell command line, every remote token (remote directory, job id, config path) is limited to `[A-Za-z0-9_./:=-]`, the remote directory to plain path segments (no `..`, no leading dash or dot), and the commands are fixed (`mkdir -p`, `axolotl train`, `pkill -TERM -f`). ssh runs with `BatchMode=yes`, so it never prompts.
+- **HTTP runner**: https, or plain http to localhost only; URLs with credentials, a query or a fragment are refused. The bearer token is the named secret `void-plugin-finetune/RUNNER_TOKEN` (write-only, registered with the scrubber), sent only to the configured runner. Runner answers are capped at 1 MiB, its job id must match `^[A-Za-z0-9_-]{1,80}$`, and its log lines are scrubbed before they are stored.
+- **Ollama**: model names and the `FROM` base are validated (`[a-z0-9._-]` with an optional namespace and tag), the adapter path must be the job's own output directory, and `ollama create` runs only when `ollama list` succeeds; otherwise the command is shown to the owner instead.
+- **Test seam**: `VOID_FINETUNE_FAKE_TRAINER=1` (unset by default) runs the bundled `tests/fake-axolotl.js` instead of Axolotl for local jobs; it can only run that file, and the page shows a badge while it is on.
+
 ## Media Quality Checks
 
 `POST /api/media/quality/glsl` and `POST /api/media/quality/video` ([MEDIA.md](MEDIA.md)) are owner-only (deny-by-default gate plus `requireOwner` in the router) and change nothing, so they are not audited.
@@ -367,6 +382,7 @@ data/incidents/incidents.json 0600
 data/notifications/notifications.json 0600
 data/policy/               0700, rules.json and violations*.jsonl 0600
 data/void-plugin-discord/ settings.json, state.json, trust.json, archive*.jsonl 0600
+data/void-plugin-finetune/ datasets/<id>/ and jobs/<id>/ 0700, dataset files, job.json, config.yml, train.log, settings.json 0600
 data/backups/snapshots/   0700 directories, 0600 files (also in the mirror)
 data/models/id_ed25519    0600 (owner read/write only)
 ```
