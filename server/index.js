@@ -53,6 +53,7 @@ const { writeJsonAtomicSync } = require('./lib/atomic-json');
 const { errorHandler } = require('./middleware/error-handler');
 const audit = require('./services/audit-log');
 const auditRoutes = require('./routes/audit');
+const secretsRoutes = require('./routes/secrets');
 
 // The following services are skipped in bootstrap mode
 let aiProvider, aiRoutes, promptExecutor, promptsRoutes, chatRoutes;
@@ -294,8 +295,9 @@ app.get('/health', (req, res) => {
 // Owner key API (always mounted - guards restart in every mode)
 app.use('/api/owner', ownerRoutes);
 
-// Operator audit log (owner only, all modes)
+// Operator audit log and encrypted named secrets (owner only, all modes; secrets never leave in a response)
 app.use('/api/audit', auditRoutes);
+app.use('/api/secrets', secretsRoutes);
 
 // Federation API (always mounted - core of bootstrap mode)
 app.use('/api/federation', federationRoutes);

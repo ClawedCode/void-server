@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import { useTheme } from '../contexts/ThemeContext';
 import AiSettings from '../components/ai/AiSettings';
 import OwnerAccessCard from '../components/OwnerAccessCard';
+import SecretsCard from '../components/SecretsCard';
 
 const SettingsPage = () => {
   const { tab } = useParams();
@@ -65,6 +66,7 @@ const SettingsPage = () => {
       {activeTab === 'general' && (
         <div className="space-y-6">
           <OwnerAccessCard />
+          <SecretsCard />
 
           {/* Theme Selection */}
           <div className="card">

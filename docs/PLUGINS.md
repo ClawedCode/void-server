@@ -192,6 +192,7 @@ Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyn
 | `ctx.services.ai` | `{ generate(prompt, { tier, system, json }) }`, only with the `ai` capability |
 | `ctx.services.render` | `{ htmlToPng(html, options) }`, only with the `render` capability |
 | `ctx.services.broadcast` | `broadcast(event, payload)`, only with the `broadcast` capability |
+| `ctx.services.secrets` | `{ get(name), set(name, value, { description }), delete(name), list() }`, only with the `secrets` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
 | `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `updateJson` |
 | `ctx.log` | `info`, `warn`, `error` loggers prefixed with the plugin's short name |
@@ -209,7 +210,7 @@ Ids that arrive in a request must pass `ctx.lib.assertSafeId` (`^[A-Za-z0-9_-]{1
 Plugins declare what they need in `manifest.json`; unknown names are ignored with a warning.
 
 ```json
-{ "capabilities": ["ai", "render", "broadcast", "walkthrough"] }
+{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets"] }
 ```
 
 | Capability | Effect |
@@ -218,6 +219,7 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 | `render` | `ctx.services.render.htmlToPng(html, { width = 1080, height = 1350, delayMs = 0, timeoutMs = 30000 })` returns a PNG `Buffer` from a sandboxed chromium. Page scripts may run, but all network requests except `data:` URLs are blocked, as are WebSockets, popups and local files (see [SECURITY.md](SECURITY.md)). At most two pages render at once. When chromium cannot start the call rejects: save your HTML first and answer `503 Renderer unavailable: ...`. |
 | `broadcast` | `ctx.services.broadcast(event, payload)` emits `<plugin-short-name>:<event>` (for example `mud:game:progress`) over Socket.IO to the owner only, meaning sockets that authenticated with the owner key. Send small payloads such as ids and names, never whole documents. |
 | `walkthrough` | The plugin's `walkthroughs/*.json` scenarios are listed read-only by the core walkthrough service. See [WALKTHROUGHS.md](WALKTHROUGHS.md). |
+| `secrets` | `ctx.services.secrets` stores encrypted named values (AES-256-GCM, see [SECURITY.md](SECURITY.md#named-secrets)), all async: `get(name)` resolves to the value or `null`, `set(name, value, { description })` resolves to metadata, `delete(name)` to `true`/`false`, `list()` to metadata (`name`, `description`, `createdAt`, `updatedAt`; never values). Names match `^[A-Za-z0-9_.-]{1,80}$` and are stored as `<plugin-name>/<name>`, so a plugin only ever sees its own secrets; any other name throws `HttpError(400)`. Values (up to 64 KiB) are registered with the log scrubber when set or read, and set/delete are audited by name. The owner can set a plugin's secret in Settings → Secrets as `void-plugin-name/NAME`, which is the usual way to hand a plugin an API key. Never log, return or broadcast a value you read. |
 
 ## Navigation
 

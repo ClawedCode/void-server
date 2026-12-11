@@ -10,6 +10,8 @@ All sensitive data is stored in the `data/` directory, which is excluded from ve
 |------|---------|------------|
 | `data/.secret-key` | AES-256-GCM master encryption key | gitignored, 0600 permissions |
 | `data/wallets/wallets.json` | Wallet seed phrases | gitignored + encrypted |
+| `data/secrets.json` | Named secrets (core and plugin) | gitignored + encrypted, 0600 |
+| `data/audit/` | Operator audit log | gitignored, 0700 / 0600 |
 | `data/models/id_ed25519` | SSH private key for model downloads | gitignored |
 | `data/federation-session.json` | Federation auth token | gitignored |
 | `data/ai-providers.json` | API key configuration | gitignored |
@@ -67,6 +69,17 @@ Owner actions are appended to `data/audit/YYYY-MM.jsonl` (UTC month; directory 0
 - **Actions**: `config.ai.preset.save|delete`, `config.ai.assignments`, `config.ai.recommendation.apply`, `config.backup`, `config.backup.toggle`, `config.wallet.settings`, `config.memories`, `config.ipfs`, `config.plugin`; `backup.run`, `backup.restore`; `plugin.install|uninstall|enable|disable|update`; `federation.peer.add|remove|trust|block|unblock|trust-relationship`; `owner.password.set|change|remove`, `owner.login`, `owner.session.signout|revoke|revoke-all`, `owner.key.rotate`; `wallet.create|delete|send|buy|sign|seed.export`; `secret.set|delete`.
 - **Reading**: `GET /api/audit?month=YYYY-MM&limit=&before=&action=` (owner only) returns `{ events, nextBefore, months }`, newest first. `limit` defaults to 100 (at most 500), `action` is a prefix such as `wallet.`, and `before` is the `nextBefore` cursor from the previous page (each event's `seq` is its line number in the month file). The Logs page shows it under the Audit tab.
 - **Writes never fail the action**: `record()` does not reject; a failed append is logged as a warning.
+
+## Named Secrets
+
+`server/services/secrets-service.js` keeps named secrets (API tokens for plugins and integrations) in `data/secrets.json`, written atomically with mode 0600. Each record holds `name`, `description`, `createdAt`, `updatedAt` and `ciphertext`.
+
+- **Encryption**: the wallet helpers in `server/services/wallet/encryption.js`: AES-256-GCM with a fresh 64-byte salt and 16-byte IV per value, and a per-value key derived with PBKDF2 from the random key in `data/.secret-key` (0600). The GCM tag is checked on every read, so a tampered or foreign record fails with "could not be decrypted" instead of returning garbage. Sharing the wallet key keeps one key file to back up; as with wallet seeds, anyone who can read both `data/.secret-key` and `data/secrets.json` can decrypt them, so back up and protect `data/` as a whole.
+- **Names**: `^[A-Za-z0-9_.-]{1,80}$` for core secrets; plugin secrets are stored as `<plugin>/<name>`.
+- **Routes** (owner only): `GET /api/secrets` returns metadata only; `PUT /api/secrets/:name` with `{ value, description? }` sets or replaces a value (at most 64 KiB) and returns metadata; `DELETE /api/secrets/:name` removes one. No route returns a value. The owner can manage a plugin's secret by its full name, URL-encoded (`void-plugin-x%2FAPI_KEY`).
+- **Plugins**: the `secrets` capability gives `ctx.services.secrets`, scoped to the plugin's namespace (see [PLUGINS.md](PLUGINS.md#capabilities)). A plugin cannot name a secret outside it.
+- **Scrubbing and audit**: values are registered with the scrubber when set or read, so they never appear in logs, error responses or AI prompts. `secret.set` and `secret.delete` are audited with the name only.
+- **UI**: Settings → General → Secrets adds, replaces and deletes secrets and shows only metadata.
 
 ## Pre-commit Secret Scanning
 
@@ -258,6 +271,7 @@ Critical files use restrictive permissions:
 ```
 data/.secret-key          0600 (owner read/write only)
 data/.owner-key           0600 (owner read/write only)
+data/secrets.json         0600 (owner read/write only)
 data/audit/               0700, each YYYY-MM.jsonl 0600
 data/models/id_ed25519    0600 (owner read/write only)
 ```
