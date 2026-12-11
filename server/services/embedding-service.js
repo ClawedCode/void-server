@@ -193,7 +193,9 @@ class EmbeddingService {
   }
 
   /**
-   * Generate embeddings for multiple texts in batch
+   * Generate embeddings for multiple texts in batch. The result lines up with `texts`; a batch the
+   * model did not answer (unreachable, error status) comes back as nulls. Empty when the model is
+   * unavailable.
    */
   async generateEmbeddingsBatch(texts, options = {}) {
     if (!Array.isArray(texts) || texts.length === 0) {
@@ -228,7 +230,7 @@ class EmbeddingService {
           model: this.model,
           input: batch
         })
-      });
+      }).catch(err => ({ ok: false, status: err.message }));
 
       if (!response.ok) {
         console.log(`⚠️ Batch embedding failed: ${response.status}`);
@@ -238,8 +240,9 @@ class EmbeddingService {
       }
 
       const data = await response.json();
-      const embeddings = data.data.map(item => item.embedding);
-      allEmbeddings.push(...embeddings);
+      // OpenAI-style responses carry each input's index; order by it rather than trusting the array order
+      const items = [...(data.data || [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+      allEmbeddings.push(...batch.map((_, j) => items[j]?.embedding || null));
     }
 
     return allEmbeddings;
