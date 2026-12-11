@@ -172,3 +172,16 @@ test('installing in Docker rebuilds the client and tells owner sockets only', as
   await failed.done
   assert.deepEqual(events, [[OWNER_ROOM, 'plugin:rebuild:failed', { plugin: 'void-plugin-c', error: 'vite failed' }]])
 })
+
+test('enabling or disabling never rebuilds the client, even in Docker', async (t) => {
+  const events = fakeIO(t)
+  let rebuilds = 0
+  const { call } = await startApp(t, { versionService: { isDocker: () => true, rebuildClient: async () => { rebuilds++ } } })
+  for (const enabled of [false, true]) {
+    const res = await call('PUT', '/void-plugin-a/enable', { enabled })
+    assert.equal(res.body.rebuilding, undefined)
+    assert.equal(res.body.requiresRestart, true)
+  }
+  assert.equal(rebuilds, 0)
+  assert.deepEqual(events, [])
+})

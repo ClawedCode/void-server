@@ -6,7 +6,7 @@
  * GET    /api/plugins/manifest           the plugin catalog
  * POST   /api/plugins/install            { plugin } from the catalog or { gitUrl, branch?, name? }
  * DELETE /api/plugins/:name              uninstall a user plugin
- * PUT    /api/plugins/:name/enable       { enabled } (takes effect on restart)
+ * PUT    /api/plugins/:name/enable       { enabled } (takes effect on restart; no client rebuild)
  * PUT    /api/plugins/:name/config       { mountPath?, navSection?, navTitle?, navIcon? }
  * GET    /api/plugins/updates            update check for every plugin
  * GET    /api/plugins/:name/check-update update check for one plugin
@@ -38,11 +38,12 @@ const rebuildClientInBackground = (versionService, payload, readyMessage) =>
 const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugins = getLoadedPlugins }) => {
   const router = express.Router();
 
-  // In Docker the bundle is rebuilt in the background so a plugin's pages appear without a manual
-  // rebuild; the response says so with `rebuilding: true`.
-  const rebuildClientIfDocker = (result, logMessage) => {
+  // In Docker the bundle is rebuilt in the background so a new plugin's pages appear without a manual
+  // rebuild; the response says so with `rebuilding: true`. Only installs need it: the bundle holds
+  // every plugin on disk with a client entry, enabled or not (client/vite-plugin-discover-plugins.js).
+  const rebuildClientIfDocker = (result) => {
     if (!versionService.isDocker()) return;
-    console.log(`🐳 Docker detected - ${logMessage}`);
+    console.log('🐳 Docker detected - auto-rebuilding client bundle...');
     result.rebuilding = true;
     rebuildClientInBackground(versionService, { plugin: result.plugin }, 'plugin ready to use');
   };
@@ -96,7 +97,7 @@ const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugi
     }
     audit.record(req, 'plugin.install', result.plugin || name || source, { source, branch });
 
-    rebuildClientIfDocker(result, 'auto-rebuilding client bundle...');
+    rebuildClientIfDocker(result);
     res.json(result);
   });
 
@@ -138,7 +139,7 @@ const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugi
     // A disabled plugin's scheduled jobs, MCP tools and worker go now; enabling it registers them again on restart
     if (!enabled) unloadPlugin(name, { scheduler }).catch(err => console.log(`⚠️ ${name} worker stop failed: ${err.message}`));
 
-    rebuildClientIfDocker(result, `auto-rebuilding client after ${enabled ? 'enabling' : 'disabling'} plugin...`);
+    // No client rebuild: the bundle does not depend on enabled state, and the change applies on restart
     res.json(result);
   });
 
