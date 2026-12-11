@@ -1,4 +1,4 @@
-const { spawn, execSync } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const fs = require('fs').promises;
 const fsSync = require('fs');
 const path = require('path');
@@ -38,10 +38,8 @@ function checkBinaryInPath(binary) {
   const cmd = isWindows ? 'where' : 'which';
 
   return new Promise((resolve) => {
-    const check = spawn(cmd, [binary], {
-      shell: isWindows,
-      windowsHide: true
-    });
+    // where.exe / which are real executables: no shell needed on any platform
+    const check = spawn(cmd, [binary], { windowsHide: true });
 
     let output = '';
     check.stdout.on('data', (data) => { output += data.toString(); });
@@ -143,7 +141,7 @@ async function extractArchive(archivePath, destDir, extractPath) {
   } else {
     // tar.xz extraction (Linux)
     console.log('📦 Extracting tar.xz archive...');
-    execSync(`tar -xf "${archivePath}" -C "${destDir}"`, { stdio: 'inherit' });
+    execFileSync('tar', ['-xf', archivePath, '-C', destDir], { stdio: 'inherit', windowsHide: true });
 
     // Find extracted binary
     const files = await fs.readdir(destDir);

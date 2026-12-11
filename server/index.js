@@ -33,6 +33,7 @@ const ownerPasswordService = require('./services/owner-password-service');
 const { requireOwner, authenticateOwnerSocket, parseTrustProxy } = require('./middleware/require-owner');
 const ownerRoutes = require('./routes/owner');
 const { createPm2Routes } = require('./routes/pm2');
+const pm2Service = require('./services/pm2-service');
 const walkthroughRoutes = require('./routes/walkthroughs');
 const { setIO } = require('./utils/broadcast');
 const { loadPlugins, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
@@ -600,24 +601,16 @@ app.post('/api/server/restart', requireOwner, (req, res) => {
   console.log('🔄 Server restart requested via API');
   res.json({ success: true, message: 'Server restarting...' });
 
-  // Delay restart slightly to allow response to be sent
-  setTimeout(() => {
-    // Use PM2 to restart both server and client externally
-    const { spawn } = require('child_process');
-    spawn('npx', ['pm2', 'restart', 'void-server', 'void-client'], {
-      stdio: 'ignore',
-      detached: true,
-      windowsHide: true,
-      shell: true
-    }).unref();
-  }, 500);
+  // Delay restart slightly to allow response to be sent. Detached pm2 CLI (no shell) restarts
+  // both apps on the same daemon that manages this process.
+  setTimeout(() => pm2Service.restartApps(['void-server', 'void-client']), 500);
 });
 
 // ============================================================================
 // PM2 Logs API (owner-only)
 // ============================================================================
 
-app.use('/api/pm2', createPm2Routes());
+app.use('/api/pm2', createPm2Routes({ pm2: pm2Service }));
 
 // ============================================================================
 // Static Files / Dev Proxy
