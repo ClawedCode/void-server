@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../utils/api';
+import { startInterval } from '../utils/interval';
 import {
   describeSchedule,
   formatDuration,
@@ -213,8 +214,7 @@ const JobsSettings = () => {
   }, [load]);
 
   useEffect(() => {
-    const timer = setInterval(load, anyRunning ? BUSY_REFRESH_MS : IDLE_REFRESH_MS);
-    return () => clearInterval(timer);
+    return startInterval(load, anyRunning ? BUSY_REFRESH_MS : IDLE_REFRESH_MS);
   }, [load, anyRunning]);
 
   const act = async (id, action, request, success) => {
