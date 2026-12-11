@@ -73,3 +73,47 @@ test('action-processor: tolerates unknown loot item ids', (t) => {
   const assets = { encounters: { rat: { id: 'rat', name: 'Rat', loot: { items: [{ id: 'no_such_item', chance: 1 }], currency: { id: 'no_such_currency', min: 1, max: 2 } } } }, items: {} }
   assert.doesNotThrow(() => processor.processAction('loot the corpse', makeState(), map, assets))
 })
+
+test('action-processor: rest in a safe room restores full HP', (t) => {
+  quiet(t)
+  const state = makeState()
+  state.hero.hp.current = 3
+  const res = processor.processAction('rest for a while', state, makeMap([]), { encounters: {}, items: {} })
+  assert.equal(res.stateChanges.hpChange, 7)
+  assert.equal(res.narrationContext.rest.hpAfter, 10)
+})
+
+test('action-processor: loot drops and enemy attack picks follow the seeded dice', (t) => {
+  quiet(t)
+  const assets = {
+    encounters: {
+      rat: { id: 'rat', name: 'Rat', hp: 50, ac: 30, damage: '1d2', attacks: ['Bite', 'Scratch', 'Gnaw'], loot: { items: ['a', 'b', 'c'], currency: { id: 'bits', min: 1, max: 1000 } } }
+    },
+    items: { a: { id: 'a', name: 'A' }, b: { id: 'b', name: 'B' }, c: { id: 'c', name: 'C' }, bits: { id: 'bits', name: 'Bits' } }
+  }
+  const once = () => {
+    dice.seed(42)
+    const loot = processor.processAction('loot the corpse', makeState(), makeMap([{ id: 'rat', defeated: true, looted: false }]), assets)
+    const fight = processor.processAction('attack the rat', makeState(), makeMap([{ id: 'rat', defeated: false }]), assets)
+    return [loot.stateChanges.itemsGained, fight.rolls.map(r => r.attackName || r.result)]
+  }
+  assert.deepEqual(once(), once())
+})
+
+test('action-processor: quietly() silences engine logs for the call and returns its result', (t) => {
+  const log = t.mock.method(console, 'log', () => {})
+  const res = processor.quietly(() => processor.processAction('move east', makeState(), makeMap([{ id: 'rat', defeated: false }]), { encounters: {}, items: {} }))
+  assert.equal(res.stateChanges.movedTo, null)
+  assert.equal(log.mock.callCount(), 0)
+  processor.processAction('move east', makeState(), makeMap([{ id: 'rat', defeated: false }]), { encounters: {}, items: {} })
+  assert.ok(log.mock.callCount() > 0, 'logs again after quietly() returns')
+})
+
+test('action-processor: a navigation item reveals the neighbouring rooms', (t) => {
+  quiet(t)
+  const state = makeState()
+  state.map = makeMap([])
+  state.hero.inventory.push({ id: 'compass', name: 'Compass', type: 'tool', effect: 'navigation' })
+  const res = processor.processAction('use compass', state, state.map, { encounters: {}, items: {} })
+  assert.deepEqual(res.stateChanges.navigationRevealed.map(r => [r.direction, r.name]), [['east', 'Hall']])
+})
