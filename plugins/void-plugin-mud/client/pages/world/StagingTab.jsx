@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Layers, Upload, Trash2, Send } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { EmptyState, StatsCard, Spinner, confirm } from '@void/components/ui';
-import { startInterval } from '@void/utils/interval';
+import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import NumberInput from '../../components/NumberInput';
 import ValidatorReport from './ValidatorReport';
 import useMudLibrary from '../../hooks/useMudLibrary';
@@ -170,7 +170,7 @@ export default function StagingTab() {
 
   // Poll while anything is queued or generating
   const pending = (state?.queue?.pending || 0) > 0;
-  useEffect(() => (pending ? startInterval(load, POLL_MS) : undefined), [pending, load]);
+  useVisibleRefetch(load, { intervalMs: POLL_MS, enabled: pending });
 
   const selectedStatus = state?.entries.find(entry => entry.id === selected)?.status;
   useEffect(() => {
