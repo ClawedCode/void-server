@@ -50,7 +50,6 @@ void-server/
 - [docs/ROADMAP-COMPLETED.md](docs/ROADMAP-COMPLETED.md) - Completed roadmap milestones
 - [docs/SECURITY.md](docs/SECURITY.md) - Security practices and controls
 - [docs/SECURITY-AUDIT-FEDERATION-2026-01-28.md](docs/SECURITY-AUDIT-FEDERATION-2026-01-28.md) - Federation/memory sharing audit findings
-- [docs/SECURITY-HARDENING-PLAN.md](docs/SECURITY-HARDENING-PLAN.md) - Phase 2.5 implementation plan
 - [docs/STYLE-GUIDE.md](docs/STYLE-GUIDE.md) - Code conventions, logging format, icons
 - [docs/TESTING.md](docs/TESTING.md) - E2E workflows and coverage reporting
 - [docs/AI-PROVIDERS.md](docs/AI-PROVIDERS.md) - AI harnesses, backends, presets, Splash/Ollama setup, access control
