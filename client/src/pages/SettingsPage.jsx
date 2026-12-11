@@ -1,6 +1,6 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Settings, Check, Palette, Cpu, Clock } from 'lucide-react';
+import { Settings, Check, Palette, Cpu, Clock, ToggleRight } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useTheme } from '../contexts/ThemeContext';
 import AiSettings from '../components/ai/AiSettings';
@@ -8,12 +8,14 @@ import OwnerAccessCard from '../components/OwnerAccessCard';
 import SecretsCard from '../components/SecretsCard';
 import JobsSettings from '../components/JobsSettings';
 import McpCard from '../components/McpCard';
+import FeaturesSettings from '../components/FeaturesSettings';
 import { PageHeader, Tabs } from '../components/ui';
 
 const TABS = [
   { id: 'general', label: 'General', icon: Settings },
   { id: 'ai', label: 'AI', icon: Cpu },
   { id: 'jobs', label: 'Jobs', icon: Clock },
+  { id: 'features', label: 'Features', icon: ToggleRight },
 ];
 
 const SettingsPage = () => {
@@ -21,13 +23,8 @@ const SettingsPage = () => {
   const navigate = useNavigate();
   const { themeName, setTheme, themes } = useTheme();
 
-  // The old Providers tab now lives under AI
-  useEffect(() => {
-    if (tab === 'providers') navigate('/settings/ai', { replace: true });
-  }, [tab, navigate]);
-
-  const activeTab =
-    tab === 'ai' || tab === 'providers' ? 'ai' : tab === 'jobs' ? 'jobs' : 'general';
+  // Old tab paths (/settings/providers) redirect in the router (REDIRECTS in config/navManifest.js)
+  const activeTab = TABS.some(t => t.id === tab) ? tab : 'general';
 
   const handleTabChange = newTab => {
     navigate(newTab === 'general' ? '/settings' : `/settings/${newTab}`);
@@ -38,7 +35,7 @@ const SettingsPage = () => {
       <PageHeader
         icon={Settings}
         title="Settings"
-        description="Configure system preferences, AI and scheduled jobs"
+        description="Configure system preferences, AI, scheduled jobs and optional features"
       />
 
       <Tabs tabs={TABS} value={activeTab} onChange={handleTabChange} label="Settings sections" />
@@ -131,6 +128,8 @@ const SettingsPage = () => {
       {activeTab === 'ai' && <AiSettings />}
 
       {activeTab === 'jobs' && <JobsSettings />}
+
+      {activeTab === 'features' && <FeaturesSettings />}
     </div>
   );
 };

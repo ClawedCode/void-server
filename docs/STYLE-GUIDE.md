@@ -24,6 +24,16 @@ Lint enforces the color, alert/confirm, `setInterval` and shell rules (`client/e
 
 Routed pages are lazy-loaded through `client/src/lib/lazyWithReload.js` and rendered inside an ErrorBoundary and a Suspense spinner (see `App.jsx` and `Layout.jsx`); add new pages the same way.
 
+## Navigation and the command palette
+
+`client/src/config/navManifest.js` is the single list of core nav items. The sidebar (`Navigation.jsx`) and the command palette (`CommandPalette.jsx`, Cmd/Ctrl+K) both render from it, merged with plugin `nav` entries and `actions` by `client/src/lib/nav.js`.
+
+- **New page:** add its route in `App.jsx` and an item in `NAV_ITEMS` (`id`, `label`, `path`, `icon` as a kebab-case lucide name, `group`, `keywords`, and `feature` when it belongs to an optional feature). A page that only needs to be findable (a tab, say) goes in its parent's `children`: an item with a `path` is a link whose children are palette-only sub-pages, an item without one is a sidebar section whose children are its links. A unit test checks every manifest path has a route.
+- **Moved page:** add `{ from, to }` to `REDIRECTS` in the same file; the router redirects the old path (query kept). Don't write per-page redirect effects.
+- **Badges:** `setNavBadge(id, value)` from `client/src/lib/navBadges.js` puts a count or short word on a nav item (`0`, `null` or `''` clears it); `id` is a manifest id (`'memories'`), a child id (`'prompts-templates'`) or a plugin entry id (`'plugin:<name>'`, `'plugin:<name>:<item path>'`). A static `badge` in the manifest works too; a value set at run time wins.
+- **Optional features:** read their state with `useFeatures()` (`client/src/hooks/useFeatures.js`) and `isFeatureOn(snapshot, id)`. Items with a `feature` drop out of the sidebar and palette when it is off, and Layout shows a "turned off" notice instead of their pages.
+- **Mobile top bar:** `MobileHeader` takes `headerActions` (a node) for header controls such as a notification bell; Layout passes them in, so they share the bar with the menu, search and restart buttons instead of taking a row of their own.
+
 ## Test IDs (data-testid)
 
 All interactive elements should have unique `data-testid` attributes for e2e testing. This enables reliable test automation without depending on CSS classes or text content that may change.

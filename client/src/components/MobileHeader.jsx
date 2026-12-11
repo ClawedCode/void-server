@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
-import { Menu, X, RotateCw } from 'lucide-react';
+import { Menu, X, RotateCw, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { confirm } from './ui';
 
-function MobileHeader({ sidebarOpen, toggleSidebar }) {
+// Mobile top bar: menu toggle, title, then header actions, search and restart.
+// headerActions: optional node rendered in the bar before the search button (e.g. a notification
+// bell), so header controls need no row of their own on small screens.
+function MobileHeader({ sidebarOpen, toggleSidebar, onOpenPalette, headerActions = null }) {
   const [restarting, setRestarting] = useState(false);
 
   const handleRestart = async () => {
@@ -41,6 +44,27 @@ function MobileHeader({ sidebarOpen, toggleSidebar }) {
           </span>
         )}
       </div>
+
+      {/* Header actions slot (Layout passes them in) */}
+      {headerActions && (
+        <div className="flex items-center" data-testid="mobile-header-actions">
+          {headerActions}
+        </div>
+      )}
+
+      {/* Command palette */}
+      {onOpenPalette && (
+        <button
+          type="button"
+          onClick={onOpenPalette}
+          data-testid="mobile-command-palette-button"
+          className="p-2 rounded-lg transition-colors hover:bg-opacity-10 min-w-[44px] min-h-[44px] flex items-center justify-center text-[var(--color-text-primary)]"
+          aria-label="Search pages and actions"
+          title="Search"
+        >
+          <Search size={20} />
+        </button>
+      )}
 
       {/* Restart button */}
       <button

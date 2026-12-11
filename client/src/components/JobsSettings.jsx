@@ -178,6 +178,8 @@ const LastRun = ({ job, now }) => {
 
 const NextRun = ({ job, now }) => {
   if (!job.enabled) return <span className="text-text-tertiary">Paused</span>;
+  // Its optional feature is off (Settings › Features); it resumes when the feature is back on
+  if (job.suspended) return <span className="text-text-tertiary">Suspended: {job.suspended}</span>;
   if (job.deferred) return <span className="text-warning">Deferred: {job.deferred}</span>;
   if (!job.nextRun) return <span className="text-text-tertiary">Not scheduled</span>;
   return <span title={localTime(job.nextRun)}>{relativeTime(job.nextRun, now)}</span>;
@@ -313,6 +315,11 @@ const JobsSettings = () => {
                       {ownerLabel(job.owner)}
                     </span>
                     <span className="text-xs font-mono text-text-tertiary">{job.id}</span>
+                    {job.suspended && (
+                      <span className="badge badge-warning" data-testid={`job-suspended-${job.id}`}>
+                        feature off
+                      </span>
+                    )}
                   </div>
                   <p className="text-sm text-text-secondary" title={job.trigger}>
                     {describeSchedule(job.schedule)}
