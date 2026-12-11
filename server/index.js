@@ -10,7 +10,7 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const { Server } = require('socket.io');
-const { createProxyMiddleware } = require('http-proxy-middleware');
+const { createDevClientProxy } = require('./lib/dev-client-proxy');
 
 // Lite mode: 60-second sovereign node (federation relay + wallet/ritual signer, no Docker/Neo4j/Ollama)
 // Bootstrap mode: lightweight DHT/relay node (no Neo4j, IPFS, Ollama, memories)
@@ -71,7 +71,7 @@ const { createFeatureGate } = require('./middleware/feature-gate');
 // The following services are skipped in bootstrap mode
 let aiProvider, aiRoutes, promptExecutor, promptsRoutes, chatRoutes;
 let memoriesRoutes, neo4jLauncher, backupRoutes, browsersRoutes, browserService, ffmpegService;
-let versionRoutes, versionService, ipfsRoutes, ollamaRoutes, ollamaService;
+let versionRoutes, versionService, ipfsRoutes, ollamaService;
 let audioRoutes;
 
 if (!BOOTSTRAP_MODE) {
@@ -106,7 +106,6 @@ if (!BOOTSTRAP_MODE) {
   ipfsRoutes = require('./routes/ipfs');
 
   // Ollama management
-  ollamaRoutes = require('./routes/ollama');
   ollamaService = require('./services/ollama-service');
 
   // Audio management
@@ -386,9 +385,6 @@ if (!BOOTSTRAP_MODE) {
 
   // IPFS API
   app.use('/api/ipfs', ipfsRoutes);
-
-  // Ollama API
-  app.use('/api/ollama', ollamaRoutes);
 
   // Audio API
   app.use('/api/audio', audioRoutes);
@@ -715,38 +711,22 @@ app.use('/api/system', createSystemRoutes({ health: createDefaultHealthService({
 
 const isDev = process.env.NODE_ENV !== 'production';
 const VITE_DEV_PORT = 4480;
+const isApiPath = (pathname) => pathname.startsWith('/api') || pathname.startsWith('/health');
 const clientDistPath = path.join(__dirname, '../client/dist');
 
 // Client routes, error handler and listen() run only after every plugin finished loading,
 // so plugin routes always precede the SPA catch-all.
 const startHttp = () => {
   if (isDev) {
-    // In development, proxy to Vite dev server for HMR
-    // Note: ws: false because Vite's HMR WebSocket connects directly to Vite (port 4480)
-    // and we need Socket.IO WebSocket connections to stay on Express (port 4401)
-    const viteProxy = createProxyMiddleware({
-      target: `http://127.0.0.1:${VITE_DEV_PORT}`,
-      changeOrigin: true,
-      ws: false,
-      // Don't proxy API routes
-      filter: (pathname) => {
-        return !pathname.startsWith('/api') &&
-               !pathname.startsWith('/health') &&
-               !pathname.startsWith('/socket.io');
-      }
-    });
-
-    app.use(viteProxy);
+    app.use(createDevClientProxy({ port: VITE_DEV_PORT }));
     console.log(`🔧 Development mode: Proxying client requests to Vite dev server at port ${VITE_DEV_PORT}`);
   } else if (fs.existsSync(clientDistPath)) {
     // In production, serve static files from client/dist
     app.use(express.static(clientDistPath));
 
     // Handle SPA routing - return index.html for any unknown route that isn't an API
-    app.get('*', (req, res) => {
-      if (req.path.startsWith('/api') || req.path.startsWith('/health')) {
-        return res.status(404).json({ error: 'Not found' });
-      }
+    app.get('*', (req, res, next) => {
+      if (isApiPath(req.path)) return next();
       res.sendFile(path.join(clientDistPath, 'index.html'));
     });
   } else {
@@ -755,6 +735,12 @@ const startHttp = () => {
       res.send('Void Server Core is running. Client build not found. Please build the client.');
     });
   }
+
+  // Unknown API and health paths answer JSON in every mode
+  app.use((req, res, next) => {
+    if (!isApiPath(req.path)) return next();
+    res.status(404).json({ error: 'Not found' });
+  });
 
   // Global async error handler - catches unhandled errors in async route handlers (messages scrubbed)
   app.use(errorHandler);

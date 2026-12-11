@@ -11,13 +11,21 @@ void-plugin-example/
 │   └── pages/
 │       └── ExamplePage.jsx    # Page components
 ├── server/
-│   └── index.js               # Express routes
+│   └── index.js               # Express routes (the server entry, see below)
 ├── migrations/                # Optional numbered data migrations
 │   └── 001-short-name.js
 ├── manifest.json              # Plugin metadata
-├── package.json
+├── package.json               # "main" names the server entry
 └── README.md
 ```
+
+## How Plugins Are Found and Loaded
+
+- **Discovery.** The server scans `plugins/` (core) and `data/plugins/` (user-installed) for directories whose name starts with `void-plugin-`. The client build (`client/vite-plugin-discover-plugins.js`) scans the same two directories, follows symlinks, and bundles every plugin whose `manifest.json` has a `client.entry` that exists. When both directories hold the same name, the one in `plugins/` wins in the client bundle.
+- **Server entry.** The loader calls `require()` on the plugin directory itself, so Node resolves the entry from `package.json` `"main"` (for example `server/index.js`) or, without one, `index.js` at the plugin root. There is no `server.entry` manifest field. The module must export a function `(app, ctx)`; the second argument is the `ctx` object, not a config object. A non-function export is recorded as a load failure (see System Health) and the rest of the server starts normally.
+- **Dependencies.** Installing a plugin never runs `npm install`. A plugin's server code can use what void-server already depends on (declare it under `peerDependencies`), and its client code can use the runtime dependencies listed at the end of this page. Do not rely on a per-plugin `node_modules`.
+- **Client rebuild.** Plugin pages are compiled into the client bundle, so a new, removed, enabled or disabled plugin needs a client rebuild. Installing or toggling a plugin from the Plugins page starts the rebuild in the background and the server also rebuilds at boot when it finds a user plugin missing from the bundle. A plugin you place in `data/plugins/` by hand needs `npm run build --prefix client`.
+- **Restart.** Server routes load at startup, so restart the server (`pm2 restart void-server`) after adding, removing or changing a plugin's server code. Settings (enabled, mount path, navigation) live in `config/plugins.json` and are edited on the Plugins page at `/plugins`.
 
 ## manifest.json
 
@@ -26,9 +34,6 @@ void-plugin-example/
   "name": "void-plugin-example",
   "version": "1.0.0",
   "description": "Example plugin description",
-  "server": {
-    "entry": "server/index.js"
-  },
   "client": {
     "entry": "client/index.jsx",
     "routes": [
@@ -599,7 +604,7 @@ import { useWalkthroughBridge } from '@void/walkthrough/useWalkthroughBridge';
 | Type | Location | Notes |
 |------|----------|-------|
 | Core plugins | `plugins/` | Shipped with void-server |
-| User plugins | `data/plugins/` | Installed via UI, persists in Docker |
+| User plugins | `data/plugins/` | Installed from the Plugins page (or placed by hand, then rebuild the client); persists in Docker |
 | Plugin data | `data/<plugin-name>/` | User data for any plugin |
 
 ## Available Runtime Dependencies

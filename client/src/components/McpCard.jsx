@@ -3,6 +3,7 @@ import { Copy, KeyRound, Plug, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../utils/api';
 import { fetchOwnerStatus } from '../utils/owner';
+import { copyText } from '../utils/clipboard';
 
 const SERVER_NAME = 'void-memory';
 // Used in snippets when the key is not on screen: MCP clients and shells expand it from the environment
@@ -57,14 +58,7 @@ const snippetsFor = (config, key) => {
   ];
 };
 
-const copy = async (text, what) => {
-  const result = await navigator.clipboard.writeText(text).then(
-    () => true,
-    () => false
-  );
-  if (result) toast.success(`${what} copied`);
-  else toast.error('Could not copy: select the text and copy it by hand');
-};
+const copy = (text, what) => copyText(text, { success: `${what} copied` });
 
 // Settings → General: the MCP server that exposes the memory graph to coding agents.
 const McpCard = () => {

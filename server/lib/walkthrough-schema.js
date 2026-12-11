@@ -4,8 +4,18 @@ const ACTION = /^[a-z0-9]+\.[A-Za-z0-9]+$/
 // One leading slash, not followed by another slash or a backslash ("//host" and "/\host" leave the origin)
 const SAME_ORIGIN_ROUTE = /^\/(?![/\\])/
 
+// Built-in DOM actions, run by the stream page against the frame's document (no bridge needed).
+const DOM_ACTIONS = ['click', 'type', 'scroll', 'hover']
+const MAX_SELECTOR = 500
+const MAX_TEXT = 500
+const MAX_SCROLL = 1000000
+// `type` must never fill credentials or file pickers; the stream page re-checks the element itself.
+const SENSITIVE_SELECTOR = /password|type\s*=\s*["']?file\b/i
+
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const inRange = (v, min, max) => Number.isInteger(v) && v >= min && v <= max
+const isScrollTarget = (to) => to === 'top' || to === 'bottom' ||
+  (isObject(to) && inRange(to.x, 0, MAX_SCROLL) && inRange(to.y, 0, MAX_SCROLL))
 
 const validateWait = (wait, at, errors) => {
   if (!isObject(wait)) return errors.push(`${at}.wait must be an object`)
@@ -20,15 +30,47 @@ const validateWait = (wait, at, errors) => {
   }
 }
 
+const validateSelector = (selector, at, errors) => {
+  if (typeof selector !== 'string' || selector.trim() === '') return errors.push(`${at}.selector is required`)
+  if (selector.length > MAX_SELECTOR) errors.push(`${at}.selector must be at most ${MAX_SELECTOR} characters`)
+}
+
+const validateDomStep = (step, at, errors) => {
+  const { action } = step
+  if (step.args !== undefined) errors.push(`${at}.args is only for page actions`)
+  if (step.text !== undefined && action !== 'type') errors.push(`${at}.text is only for type`)
+  if (step.to !== undefined && action !== 'scroll') errors.push(`${at}.to is only for scroll`)
+  if (action === 'scroll') {
+    if ((step.selector === undefined) === (step.to === undefined)) return errors.push(`${at}: scroll needs a selector or to, not both`)
+    if (step.selector !== undefined) return validateSelector(step.selector, at, errors)
+    if (!isScrollTarget(step.to)) errors.push(`${at}.to must be "top", "bottom" or { x, y } (integers 0..${MAX_SCROLL})`)
+    return
+  }
+  validateSelector(step.selector, at, errors)
+  if (action !== 'type') return
+  if (typeof step.text !== 'string') errors.push(`${at}.text must be a string`)
+  else if (step.text.length > MAX_TEXT) errors.push(`${at}.text must be at most ${MAX_TEXT} characters`)
+  if (typeof step.selector === 'string' && SENSITIVE_SELECTOR.test(step.selector)) {
+    errors.push(`${at}: type may not target password or file inputs`)
+  }
+}
+
 const validateStep = (step, at, frames, errors) => {
   if (!isObject(step)) return errors.push(`${at} must be an object`)
   if (step.action === undefined && step.wait === undefined) errors.push(`${at} needs an action or wait`)
   if (step.frame !== undefined && !inRange(step.frame, 1, 4)) errors.push(`${at}.frame must be an integer 1..4`)
   else if (Number.isInteger(frames) && (step.frame ?? 1) > frames) errors.push(`${at}.frame exceeds target.frames`)
-  if (step.action !== undefined && !(typeof step.action === 'string' && ACTION.test(step.action))) {
-    errors.push(`${at}.action must look like "namespace.name"`)
+  const isDom = DOM_ACTIONS.includes(step.action)
+  if (step.action !== undefined && !isDom && !(typeof step.action === 'string' && ACTION.test(step.action))) {
+    errors.push(`${at}.action must look like "namespace.name" or be one of ${DOM_ACTIONS.join(', ')}`)
   }
-  if (step.args !== undefined && !isObject(step.args)) errors.push(`${at}.args must be an object`)
+  if (isDom) validateDomStep(step, at, errors)
+  else {
+    for (const key of ['selector', 'text', 'to']) {
+      if (step[key] !== undefined) errors.push(`${at}.${key} is only for click, type, scroll and hover`)
+    }
+    if (step.args !== undefined && !isObject(step.args)) errors.push(`${at}.args must be an object`)
+  }
   if (step.delay !== undefined && !inRange(step.delay, 0, 600000)) errors.push(`${at}.delay must be an integer 0..600000`)
   if (step.timeout !== undefined && !inRange(step.timeout, 100, 3600000)) errors.push(`${at}.timeout must be an integer 100..3600000`)
   if (step.description !== undefined && typeof step.description !== 'string') errors.push(`${at}.description must be a string`)
