@@ -9,7 +9,7 @@
   "client": {
     "entry": "client/index.jsx"
   },
-  "capabilities": ["ai", "render", "broadcast", "walkthrough"],
+  "capabilities": ["ai", "render", "broadcast", "walkthrough", "worker"],
   "bodyLimit": "4mb",
   "nav": {
     "section": "MUD",
@@ -25,6 +25,7 @@
       { "title": "Encounters", "path": "/library/encounters", "icon": "skull" },
       { "title": "Locations", "path": "/library/locations", "icon": "map-pin" },
       { "title": "Invitations", "path": "/library/invitations", "icon": "mail" },
+      { "title": "World Lab", "path": "/world", "icon": "flask-conical" },
       { "title": "Players", "path": "/players", "icon": "users" }
     ]
   },

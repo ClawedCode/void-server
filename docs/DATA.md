@@ -228,6 +228,20 @@ Deleting an image from the gallery removes both files. Deleting `images/` emptie
 
 Deleting a dataset or a finished job from the page removes its directory; deleting the whole directory removes every dataset, job and runner setting (a job that is still training keeps running until it ends). See the [plugin README](../plugins/void-plugin-finetune/README.md).
 
+### MUD world lab (`data/void-plugin-mud/staging/`, `balance/`)
+
+The rest of `data/void-plugin-mud/` (themes, library, maps, players, games) is listed in the [plugin README](../plugins/void-plugin-mud/README.md#data). The World Lab adds:
+
+| Path | Contents |
+|------|----------|
+| `staging/<id>/meta.json` | A queued generation: `id` (`stg_<ms>_<hex>`), `seq`, `mapId`, `request` (theme, size, seed, room count, the map it replaces), `status` (`queued`, `running`, `ready`, `failed`, `promoted`), `summary` (rooms, items and NPCs placed, error and warning counts), `error`, and the timestamps. Written atomically. These files are the generation queue: on start, `running` entries go back to `queued`. |
+| `staging/<id>/world.json` | The staged world: the map and only its new library entries (items, NPCs, clues). Never read by games. |
+| `staging/<id>/report.json` | The world validator's report: counts, issues (code, severity, message, pointer), groups and the reachability analysis. |
+| `staging/<id>/backup/` | Written by **Promote** before it changes anything: `<n>.json`, a byte-exact copy of each library file it changed (asset files, the map file, `maps/index.json`), and `manifest.json` (`stagingId`, `createdAt`, and for each file its path relative to the plugin directory, whether it existed and its copy). To roll back by hand, copy each file back (and delete the ones that did not exist). |
+| `balance/<runId>.json` | One play-through run (`run_<ms>_<hex>`): the world (source, id, name), policy, seed, step limit, outcome, rooms, softlocks, requirements, loops, economy and the first 300 moves. The newest 200 are kept. |
+
+**Discard** deletes `staging/<id>/` (its backup too). Deleting `staging/` empties the queue and forgets every staged world without touching the library. Deleting `balance/` forgets every run.
+
 ### AI usage ledger (`data/ai/usage.jsonl`)
 
 Every AI call (chat, prompt templates, plugin AI, preset tests) appends one JSON line with `fs.appendFile`:

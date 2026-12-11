@@ -34,7 +34,8 @@ test('STAGES maps every stage to a prompt file, tier and json flag', () => {
     mudSummarizer: 'light',
     mudActionValidator: 'light',
     mudTurnValidator: 'light',
-    mudContentGenerate: 'light'
+    mudContentGenerate: 'light',
+    mudWorldDress: 'medium'
   })
   const jsonStages = Object.keys(STAGES).filter(stage => STAGES[stage].json)
   assert.deepEqual(jsonStages.sort(), ['mudActionValidator', 'mudTurnValidator'])

@@ -140,6 +140,40 @@ const assertStorableId = (id, label) => {
   return id
 }
 
+// Map stats and the auto difficulty rating, as stored in the maps index
+const calculateStats = (map) => {
+  const areas = Object.values(map.level.areas)
+  const sumOf = (pick) => areas.reduce((sum, area) => sum + pick(area).length, 0)
+  return {
+    gridSize: map.level.gridSize ? map.level.gridSize.w * map.level.gridSize.h : null,
+    areaCount: areas.length,
+    encounterCount: sumOf(a => a.metadata?.encounters || []),
+    itemCount: sumOf(a => a.metadata?.items || []),
+    corridorCount: Object.keys(map.level.corridors || {}).length,
+    darkAreaCount: areas.filter(a => a.metadata?.features?.isDark).length,
+    hazardCount: areas.filter(a => (a.metadata?.features?.hazards || []).length > 0).length
+  }
+}
+
+const calculateDifficulty = ({ stats }) => {
+  const areaCount = stats.areaCount || 1
+  const encounterDensity = (stats.encounterCount || 0) / areaCount
+  const score = Math.min(areaCount / 20, 1) * 0.3 +
+    Math.min(encounterDensity, 1) * 0.4 +
+    ((stats.darkAreaCount || 0) / areaCount) * 0.15 +
+    ((stats.hazardCount || 0) / areaCount) * 0.15
+  return {
+    rating: Math.max(1, Math.min(5, Math.ceil(score * 5))),
+    autoCalculated: true,
+    factors: {
+      areaCount: stats.areaCount,
+      encounterDensity: Math.round(encounterDensity * 100),
+      hazardCount: stats.hazardCount,
+      darkAreaCount: stats.darkAreaCount
+    }
+  }
+}
+
 const createContentService = ({ dirs, generate }) => {
   const assetFile = (kind) => {
     if (!KINDS[kind]) throw new HttpError(400, `Unknown content kind: ${kind}`)
@@ -239,6 +273,9 @@ Omit entries that need no change.`
 
   // ===== assets: items | clues | encounters | locations =====
   const list = async (kind) => entriesOf(await readAssets(kind))
+
+  // Entries keyed by their stored key, as the engine reads them
+  const keyed = async (kind) => Object.fromEntries(Object.entries(await readAssets(kind)).filter(([key]) => key !== '_meta'))
 
   const get = async (kind, id) => {
     assertSafeId(id)
@@ -498,39 +535,6 @@ Return ONLY a valid JSON array of ${wanted} objects shaped {"text": "..."}, noth
     return meta
   }
 
-  const calculateStats = (map) => {
-    const areas = Object.values(map.level.areas)
-    const sumOf = (pick) => areas.reduce((sum, area) => sum + pick(area).length, 0)
-    return {
-      gridSize: map.level.gridSize ? map.level.gridSize.w * map.level.gridSize.h : null,
-      areaCount: areas.length,
-      encounterCount: sumOf(a => a.metadata?.encounters || []),
-      itemCount: sumOf(a => a.metadata?.items || []),
-      corridorCount: Object.keys(map.level.corridors || {}).length,
-      darkAreaCount: areas.filter(a => a.metadata?.features?.isDark).length,
-      hazardCount: areas.filter(a => (a.metadata?.features?.hazards || []).length > 0).length
-    }
-  }
-
-  const calculateDifficulty = ({ stats }) => {
-    const areaCount = stats.areaCount || 1
-    const encounterDensity = (stats.encounterCount || 0) / areaCount
-    const score = Math.min(areaCount / 20, 1) * 0.3 +
-      Math.min(encounterDensity, 1) * 0.4 +
-      ((stats.darkAreaCount || 0) / areaCount) * 0.15 +
-      ((stats.hazardCount || 0) / areaCount) * 0.15
-    return {
-      rating: Math.max(1, Math.min(5, Math.ceil(score * 5))),
-      autoCalculated: true,
-      factors: {
-        areaCount: stats.areaCount,
-        encounterDensity: Math.round(encounterDensity * 100),
-        hazardCount: stats.hazardCount,
-        darkAreaCount: stats.darkAreaCount
-      }
-    }
-  }
-
   const withLocationNames = (mapData, locations) => {
     for (const area of Object.values(mapData.level?.areas || {})) {
       if (typeof area.location === 'string' && has(locations, area.location)) area.locationName = locations[area.location].name
@@ -684,6 +688,9 @@ Return ONLY a valid JSON array of ${wanted} objects shaped {"text": "..."}, noth
       return current
     }),
 
+    // Places library encounters, items and clues in the rooms of a generated map (seeded, in place)
+    enrich: (mapData, themeId, seed) => enrichMap(mapData, themeId, seed),
+
     // Procedural generation: returns the raw level and the library-ready gameMap (not saved)
     generate: async ({ theme: themeId, seed, templateId, size, config = {} } = {}) => {
       if (!themeId) throw new HttpError(400, 'theme is required')
@@ -725,7 +732,7 @@ Return ONLY a valid JSON array of ${wanted} objects shaped {"text": "..."}, noth
     }
   }
 
-  return { list, get, create, update, remove, generateEntries, themes, maps, templates, invitations }
+  return { list, keyed, get, create, update, remove, generateEntries, themes, maps, templates, invitations }
 }
 
-module.exports = { createContentService, KINDS }
+module.exports = { createContentService, calculateStats, calculateDifficulty, KINDS }

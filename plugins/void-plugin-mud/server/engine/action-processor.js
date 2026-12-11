@@ -4,9 +4,28 @@
  */
 
 const diceRoller = require('./dice');
-const { getArea, getDestination } = require('./map-helpers');
+const { getArea, getDestination, getExits } = require('./map-helpers');
+
+// Engine logs; quietly() silences them while a headless run (a balance play-through) drives the engine
+let quietDepth = 0;
+const log = (...args) => {
+  if (!quietDepth) console.log(...args);
+};
 
 class ActionProcessor {
+  /**
+   * Run fn with the engine's logs silenced; returns fn's result
+   * @param {Function} fn - synchronous work that drives the engine
+   */
+  quietly(fn) {
+    quietDepth++;
+    try {
+      return fn();
+    } finally {
+      quietDepth--;
+    }
+  }
+
   /**
    * Process a player action
    * @param {string} action - Player action text
@@ -68,7 +87,7 @@ class ActionProcessor {
               lootNames.push(`${treasureResult.currencyGained.bits} Bits`);
             }
             narrationContext.treasureAutoLooted = lootNames;
-            console.log(`   💎 Auto-looted treasure room: ${lootNames.join(', ')}`);
+            log(`   💎 Auto-looted treasure room: ${lootNames.join(', ')}`);
           }
         }
       } else {
@@ -129,7 +148,7 @@ class ActionProcessor {
                 lootNames.push(`${treasureResult.currencyGained.bits} Bits`);
               }
               narrationContext.treasureAutoLooted = lootNames;
-              console.log(`   💎 Auto-looted treasure room: ${lootNames.join(', ')}`);
+              log(`   💎 Auto-looted treasure room: ${lootNames.join(', ')}`);
             }
           }
         } else {
@@ -200,14 +219,14 @@ class ActionProcessor {
           narrationContext.lootingEncounter = false;
           defeatedEncounter.looted = true; // Mark as looted so it doesn't show again
           defeatedEncounter.lootedOnTurn = gameState.turn;
-          console.log(`   👻 ${encounterData?.name || defeatedEncounter.id} left no corpse to loot`);
+          log(`   👻 ${encounterData?.name || defeatedEncounter.id} left no corpse to loot`);
         } else {
           // Has corpse, give loot drops
           if (encounterData?.loot) {
             // Currency drop
             if (encounterData.loot.currency) {
               const currencyLoot = encounterData.loot.currency;
-              const amount = Math.floor(Math.random() * (currencyLoot.max - currencyLoot.min + 1)) + currencyLoot.min;
+              const amount = Math.floor(diceRoller.random() * (currencyLoot.max - currencyLoot.min + 1)) + currencyLoot.min;
               const currencyItem = assets.items[currencyLoot.id];
               if (currencyItem) {
                 stateChanges.itemsGained.push({
@@ -218,13 +237,13 @@ class ActionProcessor {
                   description: currencyItem.description,
                   emoji: currencyItem.emoji
                 });
-                console.log(`   💰 Looted from encounter: ${amount} ${currencyItem.name}`);
+                log(`   💰 Looted from encounter: ${amount} ${currencyItem.name}`);
               }
             }
 
             // Item drops (random one from loot table)
             if (encounterData.loot.items && encounterData.loot.items.length > 0) {
-              const lootItemId = encounterData.loot.items[Math.floor(Math.random() * encounterData.loot.items.length)];
+              const lootItemId = encounterData.loot.items[Math.floor(diceRoller.random() * encounterData.loot.items.length)];
               const lootItem = assets.items[lootItemId];
               if (lootItem) {
                 stateChanges.itemsGained.push({
@@ -234,7 +253,7 @@ class ActionProcessor {
                   description: lootItem.description,
                   emoji: lootItem.emoji
                 });
-                console.log(`   📦 Looted from encounter: ${lootItem.name}`);
+                log(`   📦 Looted from encounter: ${lootItem.name}`);
               }
             }
           }
@@ -243,14 +262,14 @@ class ActionProcessor {
           defeatedEncounter.looted = true;
           defeatedEncounter.lootedOnTurn = gameState.turn;
           narrationContext.lootedEncounterName = encounterData?.name || 'the fallen foe';
-          console.log(`   ☠️  Looted encounter: ${defeatedEncounter.id}`);
+          log(`   ☠️  Looted encounter: ${defeatedEncounter.id}`);
         }
 
       } else if (wantsEncounterLoot && !defeatedEncounter) {
         // Player wants to loot encounter but none available
         narrationContext.observation = true;
         narrationContext.noEncounterToLoot = true;
-        console.log(`   🔍 No defeated encounter to loot in this area`);
+        log(`   🔍 No defeated encounter to loot in this area`);
 
       } else {
         // SEARCH ROOM - give room items
@@ -260,7 +279,7 @@ class ActionProcessor {
           // Area already searched - nothing new to find
           narrationContext.observation = true;
           narrationContext.alreadyExplored = true;
-          console.log(`   🔍 Area ${gameState.currentAreaId} already explored - no new items`);
+          log(`   🔍 Area ${gameState.currentAreaId} already explored - no new items`);
         } else {
           // General observation actions - mark room as explored
           narrationContext.observation = true;
@@ -286,7 +305,7 @@ class ActionProcessor {
                     emoji: itemData.emoji
                   });
                   itemMeta.taken = true;
-                  console.log(`   📦 Found in room: ${itemData.name}`);
+                  log(`   📦 Found in room: ${itemData.name}`);
                 }
               });
             }
@@ -322,7 +341,7 @@ class ActionProcessor {
           hpAfter: gameState.hero.hp.max,
           restoreAmount
         };
-        console.log(`   💤 Auto-rest during look: ${narrationContext.autoRest.hpBefore} → ${narrationContext.autoRest.hpAfter} HP (+${restoreAmount})`);
+        log(`   💤 Auto-rest during look: ${narrationContext.autoRest.hpBefore} → ${narrationContext.autoRest.hpAfter} HP (+${restoreAmount})`);
       }
     } else if (actionLower.startsWith('inspect ') || actionLower.startsWith('examine ') || actionLower.startsWith('look at ') || actionLower.startsWith('check ')) {
       // Clue inspection actions
@@ -410,10 +429,10 @@ class ActionProcessor {
     // CRITICAL: Check if there's an active encounter blocking movement
     const currentArea = getArea(currentAreaId, map.level);
     if (currentArea?.metadata?.encounters) {
-      console.log(`   🔍 Checking encounters in ${currentAreaId}:`, JSON.stringify(currentArea.metadata.encounters, null, 2));
+      log(`   🔍 Checking encounters in ${currentAreaId}:`, JSON.stringify(currentArea.metadata.encounters, null, 2));
       const activeEncounter = currentArea.metadata.encounters.find(e => !e.defeated);
       if (activeEncounter) {
-        console.log(`   ⚠️  Active encounter blocks movement:`, activeEncounter.name);
+        log(`   ⚠️  Active encounter blocks movement:`, activeEncounter.name);
         // Encounter blocks all movement - player must use FLEE command to escape
         return {
           success: false,
@@ -421,7 +440,7 @@ class ActionProcessor {
           encounterBlocking: true
         };
       }
-      console.log(`   ✅ No active encounters, movement allowed`);
+      log(`   ✅ No active encounters, movement allowed`);
     }
 
     const destinationAreaId = getDestination(currentAreaId, direction, map.level);
@@ -542,7 +561,7 @@ class ActionProcessor {
         context.noLightWeapon = true;
         context.lightVulnerableEnemy = encounter.name;
         context.encounterName = encounter.name;
-        console.log(`   🌑 Cannot damage ${encounter.name} without a light weapon!`);
+        log(`   🌑 Cannot damage ${encounter.name} without a light weapon!`);
         return { stateChanges, rolls, context };
       }
     }
@@ -572,7 +591,7 @@ class ActionProcessor {
     });
 
     const advLog = playerAttackRoll.advantage ? ` [ADV: ${playerAttackRoll.advantageRolls.join('/')}→${playerAttackRoll.roll}]` : '';
-    console.log(`🎲 PLAYER attacks ${encounter.name}: Roll ${playerAttackRoll.roll}+${playerBonus}=${playerAttackRoll.total}${advLog} vs AC ${encounter.ac} → ${playerAttackRoll.hit ? 'HIT' : 'MISS'}`);
+    log(`🎲 PLAYER attacks ${encounter.name}: Roll ${playerAttackRoll.roll}+${playerBonus}=${playerAttackRoll.total}${advLog} vs AC ${encounter.ac} → ${playerAttackRoll.hit ? 'HIT' : 'MISS'}`);
 
     if (playerAttackRoll.hit) {
       const weaponDamage = gameState.hero.equipment?.weapon?.damage || '1d4';
@@ -590,7 +609,7 @@ class ActionProcessor {
                            encounter.name?.toLowerCase().includes('virus');
         if (isCorrupted) {
           corruptedBonus = weaponData.bonusVsCorrupted;
-          console.log(`   🔧 Debug Tool bonus vs corrupted: +${corruptedBonus}`);
+          log(`   🔧 Debug Tool bonus vs corrupted: +${corruptedBonus}`);
         }
       }
 
@@ -601,7 +620,7 @@ class ActionProcessor {
                                   ['grue', 'grue_spawn', 'grue_queen', 'void_wraith'].includes(encounter.id);
         if (isLightVulnerable) {
           grueBonus = weaponData.bonusVsGrue;
-          console.log(`   ☀️ Light weapon bonus vs grue: +${grueBonus}`);
+          log(`   ☀️ Light weapon bonus vs grue: +${grueBonus}`);
         }
       }
 
@@ -634,7 +653,7 @@ class ActionProcessor {
           context.weaponConsumed = true;
           context.weaponConsumedName = equippedWeapon.name;
           context.weaponConsumedMessage = weaponAsset.onUseMessage || `The ${equippedWeapon.name} is destroyed after use.`;
-          console.log(`   ⚡ Single-use weapon ${equippedWeapon.name} consumed!`);
+          log(`   ⚡ Single-use weapon ${equippedWeapon.name} consumed!`);
         }
       }
 
@@ -642,7 +661,7 @@ class ActionProcessor {
       encounterMeta.currentHP = Math.max(0, encounterMeta.currentHP - totalDamage);
       context.encounterNewHP = encounterMeta.currentHP;
 
-      console.log(`   💥 Damage: ${weaponDamage}+${playerBonus}=${totalDamage} → ${encounter.name} HP: ${encounterMeta.currentHP}/${encounter.hp}`);
+      log(`   💥 Damage: ${weaponDamage}+${playerBonus}=${totalDamage} → ${encounter.name} HP: ${encounterMeta.currentHP}/${encounter.hp}`);
 
       // Check if enemy defeated
       if (encounterMeta.currentHP <= 0) {
@@ -698,7 +717,7 @@ class ActionProcessor {
               north: 'void_realm_throne'
             };
           }
-          console.log(`   🌀 VOID REALM UNLOCKED! A portal to the depths has opened.`);
+          log(`   🌀 VOID REALM UNLOCKED! A portal to the depths has opened.`);
         }
 
         // Check if this XP gain will trigger a level-up
@@ -710,11 +729,11 @@ class ActionProcessor {
           stateChanges.levelUp = true;
           stateChanges.newLevel = currentLevel + 1;
           stateChanges.newMaxHP = (gameState.hero.hp.max || 20) + 5;
-          console.log(`   🎉 LEVEL UP! ${currentLevel} → ${stateChanges.newLevel} (Max HP: ${stateChanges.newMaxHP})`);
+          log(`   🎉 LEVEL UP! ${currentLevel} → ${stateChanges.newLevel} (Max HP: ${stateChanges.newMaxHP})`);
         }
 
         // Note: Room is NOT auto-explored - player must LOOT encounter then SEARCH room separately
-        console.log(`   ☠️  ${encounter.name} DEFEATED! +${stateChanges.xpGained} XP`);
+        log(`   ☠️  ${encounter.name} DEFEATED! +${stateChanges.xpGained} XP`);
         return { stateChanges, rolls, context }; // Enemy defeated, no counter-attack
       }
     } else {
@@ -736,7 +755,7 @@ class ActionProcessor {
       if (availableAttacks.length === 0) availableAttacks = enemyAttacks;
     }
 
-    const selectedAttackIndex = Math.floor(Math.random() * availableAttacks.length);
+    const selectedAttackIndex = Math.floor(diceRoller.random() * availableAttacks.length);
     const selectedAttack = availableAttacks[selectedAttackIndex];
 
     const enemyBonus = 2; // Fixed +2 attack bonus for enemies
@@ -755,7 +774,7 @@ class ActionProcessor {
       attackName: selectedAttack
     });
 
-    console.log(`🎲 ${encounter.name.toUpperCase()} uses ${selectedAttack}: Roll ${enemyAttackRoll.roll}+${enemyBonus}=${enemyAttackRoll.total} vs AC ${playerAC} → ${enemyAttackRoll.hit ? 'HIT' : 'MISS'}`);
+    log(`🎲 ${encounter.name.toUpperCase()} uses ${selectedAttack}: Roll ${enemyAttackRoll.roll}+${enemyBonus}=${enemyAttackRoll.total} vs AC ${playerAC} → ${enemyAttackRoll.hit ? 'HIT' : 'MISS'}`);
 
     // Store the attack used in context for narration
     context.enemyAttackName = selectedAttack;
@@ -772,7 +791,7 @@ class ActionProcessor {
         finalDamage = Math.max(1, finalDamage - reduction); // Minimum 1 damage
         context.damageReduced = reduction;
         context.protectionActive = true;
-        console.log(`   🛡️ Protection buff reduces damage by ${reduction}!`);
+        log(`   🛡️ Protection buff reduces damage by ${reduction}!`);
       }
 
       // Extract base dice without modifier for display
@@ -794,7 +813,7 @@ class ActionProcessor {
       context.enemyRawDamage = enemyDamageRoll.damage;
 
       const newHP = Math.max(0, gameState.hero.hp.current + stateChanges.hpChange);
-      console.log(`   💥 ${selectedAttack} hits for ${finalDamage} damage → Player HP: ${newHP}/${gameState.hero.hp.max}`);
+      log(`   💥 ${selectedAttack} hits for ${finalDamage} damage → Player HP: ${newHP}/${gameState.hero.hp.max}`);
     } else {
       context.enemyMissed = true;
     }
@@ -1039,7 +1058,7 @@ class ActionProcessor {
       });
       meta.taken = true;
       meta.takenOnTurn = gameState.turn;
-      console.log(`   📦 Took: ${data.name}`);
+      log(`   📦 Took: ${data.name}`);
 
       // Check if item grants permanent ability
       if (data.permanent && data.effect) {
@@ -1056,7 +1075,7 @@ class ActionProcessor {
         if (!gameState.hero.abilities.find(a => a.id === ability.id)) {
           gameState.hero.abilities.push(ability);
           abilitiesGranted.push(ability);
-          console.log(`   ✨ Gained permanent ability: ${data.name} (${data.effect})`);
+          log(`   ✨ Gained permanent ability: ${data.name} (${data.effect})`);
         }
       }
     }
@@ -1101,7 +1120,7 @@ class ActionProcessor {
         if (itemData.type === 'currency') {
           // Currency goes into currencyGained, not inventory
           currencyGained.bits = (currencyGained.bits || 0) + quantity;
-          console.log(`   💰 Gained ${quantity} bits`);
+          log(`   💰 Gained ${quantity} bits`);
         } else {
           // Regular items go into itemsGained
           itemsGained.push({
@@ -1259,7 +1278,12 @@ class ActionProcessor {
 
     // Remove used items
     if (stateChanges.itemsUsed && stateChanges.itemsUsed.length > 0) {
-      hero.inventory = hero.inventory.filter(item => !stateChanges.itemsUsed.includes(item.id));
+      // One inventory copy per use (entries are { id, name }; older callers may pass bare ids)
+      for (const used of stateChanges.itemsUsed) {
+        const id = typeof used === 'string' ? used : used?.id;
+        const index = hero.inventory.findIndex(item => item.id === id);
+        if (index !== -1) hero.inventory.splice(index, 1);
+      }
     }
 
     // Track explored areas
@@ -1277,7 +1301,7 @@ class ActionProcessor {
       hero.activeBuffs = hero.activeBuffs.filter(buff => {
         buff.turnsRemaining--;
         if (buff.turnsRemaining <= 0) {
-          console.log(`   ⏰ ${buff.name} buff expired`);
+          log(`   ⏰ ${buff.name} buff expired`);
           return false;
         }
         return true;
@@ -1288,7 +1312,7 @@ class ActionProcessor {
     if (hero.lightDuration > 0) {
       hero.lightDuration--;
       if (hero.lightDuration <= 0) {
-        console.log(`   🕯️ ${hero.activeLight} has burned out!`);
+        log(`   🕯️ ${hero.activeLight} has burned out!`);
         hero.activeLight = null;
       }
     }
@@ -1332,7 +1356,7 @@ class ActionProcessor {
 
     context.success = true;
     context.hpBefore = currentHP;
-    context.hpAfter = newHP;
+    context.hpAfter = maxHP;
     context.restoreAmount = actualRestore;
 
     return { stateChanges, context };

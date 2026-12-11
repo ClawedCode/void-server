@@ -1,4 +1,5 @@
 // MUD game-master plugin: server entry. Touches void-server only through ctx.
+const fs = require('fs')
 const path = require('path')
 const { dataDirs } = require('./data-dirs')
 const { seedIfEmpty } = require('./seed')
@@ -15,8 +16,16 @@ const { createOrchestrator } = require('./services/orchestrator')
 const { createGamesRouter } = require('./routes/games')
 const { createHtmlGenerator } = require('./services/html-generator')
 const { createRendersRouter } = require('./routes/renders')
+const { createStagingStore } = require('./world/staging-store')
+const { createWorldSource } = require('./world/world-source')
+const { createWorldGenerator, createRequestCheck } = require('./world/world-generator')
+const { createBatchQueue } = require('./world/batch-queue')
+const { createBalanceStore } = require('./world/balance-store')
+const { validateWorld } = require('./world/world-validator')
+const { createWorldRouter } = require('./routes/world')
 
 const STARTER_DIR = path.join(__dirname, '..', 'starter')
+const FAKE_WORLD_AI = path.join(__dirname, '..', 'tests', 'support', 'fake-world-ai.js')
 
 module.exports = async function mudPlugin(app, ctx) {
   const { express } = ctx.services
@@ -92,6 +101,41 @@ module.exports = async function mudPlugin(app, ctx) {
     asyncRoute: ctx.lib.asyncRoute,
     aiLimit,
     assertSafeId: ctx.lib.assertSafeId
+  }))
+
+  // World lab: batch generation into staging (run by the worker), world validation, balance play-throughs.
+  // Test seam, off unless set: batch generation answers with a fixed test dressing instead of the AI provider
+  const fakeAi = process.env.VOID_MUD_FAKE_AI === '1' && fs.existsSync(FAKE_WORLD_AI)
+  if (fakeAi) ctx.log.warn('⚠️ VOID_MUD_FAKE_AI=1: batch world generation uses the test AI, not the AI provider')
+  const staging = createStagingStore({ dirs, lib: ctx.lib })
+  const worlds = createWorldSource({ content, staging })
+  const queue = createBatchQueue({
+    store: staging,
+    generate: createWorldGenerator({
+      content,
+      worlds,
+      runStage: fakeAi ? createRunStage({ ai: require(FAKE_WORLD_AI) }) : runStage,
+      parseJson: ctx.lib.parseJsonFromModel
+    }),
+    validate: async (world) => validateWorld({ map: world.map, assets: worlds.withOwn(await worlds.libraryAssets(), world.assets) }),
+    checkRequest: createRequestCheck(content),
+    log: ctx.log
+  })
+  const { worker } = ctx.services
+  if (worker) worker.register({ start: () => queue.start(), stop: () => queue.stop() })
+  else await queue.start()
+  router.use(createWorldRouter({
+    express,
+    staging,
+    queue,
+    worlds,
+    balance: createBalanceStore({ dir: dirs.balanceDir, lib: ctx.lib }),
+    content,
+    audit: ctx.audit,
+    asyncRoute: ctx.lib.asyncRoute,
+    aiLimit,
+    workerStatus: () => (worker ? worker.status() : null),
+    fakeAi
   }))
 
   app.use(ctx.apiPath, router)
