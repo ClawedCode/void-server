@@ -1,13 +1,15 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Outlet } from 'react-router-dom';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import { Outlet, useLocation } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import Navigation from './Navigation';
 import MobileHeader from './MobileHeader';
 import ServerLogsViewer from './ServerLogsViewer';
 import OwnerGate from './OwnerGate';
 import { WebSocketProvider } from '../contexts/WebSocketContext';
+import { ErrorBoundary, Spinner } from './ui';
 
 const Layout = () => {
+  const { pathname } = useLocation();
   const [plugins, setPlugins] = useState([]);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
 
@@ -90,7 +92,13 @@ const Layout = () => {
           }}
         >
           <main className="flex-1 overflow-y-auto p-2 md:p-6">
-            <Outlet context={{ plugins, setPlugins }} />
+            {/* A page that fails to render or download shows a fallback here; the sidebar keeps
+                working and navigating to another path clears the error. */}
+            <ErrorBoundary resetKeys={[pathname]}>
+              <Suspense fallback={<Spinner center label="Loading page" />}>
+                <Outlet context={{ plugins, setPlugins }} />
+              </Suspense>
+            </ErrorBoundary>
           </main>
         </div>
 

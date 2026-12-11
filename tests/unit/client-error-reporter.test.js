@@ -190,3 +190,15 @@ test('installing twice on one target is a no-op, and uninstall stops reporting',
   first.fire(errorEvent('Uncaught Error: after uninstall'))
   assert.equal(first.sent.length, 1)
 })
+
+// React passes errors caught by an ErrorBoundary to the boundary, not to window.onerror, so the
+// boundary hands them to the installed reporter directly.
+test('reportError sends an error caught by an ErrorBoundary through the installed reporter', async (t) => {
+  const module = await load()
+  const { target, sent } = setup(t, { module })
+  module.reportError(new Error('render failed in Widget'), { target })
+  assert.equal(sent.length, 1)
+  assert.match(JSON.parse(sent[0].init.body).message, /render failed in Widget/)
+  // No reporter installed on a target: a quiet no-op, never a throw
+  assert.doesNotThrow(() => module.reportError(new Error('x'), { target: new EventTarget() }))
+})

@@ -1,17 +1,13 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { useLocation, useOutletContext, Routes, Route } from 'react-router-dom';
-import { Box, RefreshCw, AlertTriangle, Terminal, Copy, Check } from 'lucide-react';
+import { Box, AlertTriangle, Terminal, Copy, Check } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { pluginModules } from 'virtual:plugins';
+import { Spinner } from '../components/ui';
 
 const lazyApps = new Map();
 
-// Loading spinner component
-const LoadingSpinner = () => (
-  <div className="flex items-center justify-center h-64">
-    <RefreshCw className="w-6 h-6 animate-spin text-[var(--color-primary)]" />
-  </div>
-);
+const LoadingSpinner = () => <Spinner center label="Loading plugin" />;
 
 // Error boundary for plugin components
 class PluginErrorBoundary extends React.Component {

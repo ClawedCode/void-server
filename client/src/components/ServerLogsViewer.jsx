@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Server, ChevronDown, ChevronUp, Trash2, Maximize2, Minimize2 } from 'lucide-react';
 import { useWebSocket } from '../contexts/WebSocketContext';
+import { ConnectionStatus } from './ui';
 
 const ServerLogsViewer = ({ sidebarOpen }) => {
-  const { connectionStatus, logs, clearLogs, logsExpanded, setLogsExpanded } = useWebSocket();
+  const { logs, clearLogs, logsExpanded, setLogsExpanded } = useWebSocket();
   const [isFullHeight, setIsFullHeight] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
   const logContainerRef = useRef(null);
@@ -78,21 +79,7 @@ const ServerLogsViewer = ({ sidebarOpen }) => {
               </span>
             )}
 
-            {/* Connection Status Badge */}
-            <div
-              className={`badge ${connectionStatus === 'connected' ? 'badge-success' : 'badge-danger'}`}
-            >
-              <div
-                className={`w-2 h-2 rounded-full ${connectionStatus === 'connected' ? 'animate-pulse bg-success' : 'bg-error'}`}
-              />
-              <span className="text-sm">
-                {connectionStatus === 'connected'
-                  ? 'Connected'
-                  : connectionStatus === 'connecting'
-                    ? 'Connecting...'
-                    : 'Offline'}
-              </span>
-            </div>
+            <ConnectionStatus />
           </div>
 
           <div className="flex items-center gap-2">

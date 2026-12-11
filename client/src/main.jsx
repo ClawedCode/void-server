@@ -5,6 +5,7 @@ import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { ThemeProvider } from './contexts/ThemeContext.jsx';
 import App from './App.jsx';
+import { ConfirmDialog, ErrorBoundary } from './components/ui';
 import { installFetchAuth } from './utils/fetch-auth.js';
 import './index.css';
 
@@ -15,7 +16,10 @@ ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <ThemeProvider>
       <BrowserRouter>
-        <App />
+        <ErrorBoundary>
+          <App />
+        </ErrorBoundary>
+        <ConfirmDialog />
       </BrowserRouter>
     </ThemeProvider>
   </React.StrictMode>

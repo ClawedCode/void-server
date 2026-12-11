@@ -18,6 +18,8 @@ export const LIMITS = { message: 1000, stack: 8000, source: 500, userAgent: 300 
 
 const MINUTE = 60_000;
 const MARK = Symbol.for('void.errorReporter');
+// The installed reporter's handler, for errors that never reach the window's listeners
+const HANDLE = Symbol.for('void.errorReporter.handle');
 
 const clip = (text, max) => (typeof text === 'string' && text ? text.slice(0, max) : null);
 const position = value => (Number.isInteger(value) && value >= 0 ? value : null);
@@ -158,9 +160,17 @@ export const installErrorReporter = ({
   target.addEventListener('error', onError);
   target.addEventListener('unhandledrejection', onRejection);
   target[MARK] = true;
+  target[HANDLE] = handle;
   return () => {
     target.removeEventListener('error', onError);
     target.removeEventListener('unhandledrejection', onRejection);
     delete target[MARK];
+    delete target[HANDLE];
   };
+};
+
+// Reports an error that was caught rather than thrown to the window (an ErrorBoundary's componentDidCatch)
+// through the installed reporter, with the same dedupe, throttle and redaction. No-op when none is installed.
+export const reportError = (error, { target = globalThis.window } = {}) => {
+  target?.[HANDLE]?.({ error, message: error?.message || String(error) });
 };

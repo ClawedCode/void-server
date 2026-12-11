@@ -148,3 +148,9 @@ className="bg-error/15"     // error tint
 Theme variables are defined in:
 - `client/src/index.css` - CSS variables and utility classes
 - `client/src/contexts/ThemeContext.jsx` - React context for theme switching
+
+## App Manifest and Icons
+
+`client/public/manifest.webmanifest` makes the app installable (standalone display, start URL `/`). Its `background_color` and `theme_color` are the default theme's `background` and `surfaceSolid`, as is the `theme-color` meta tag in `client/index.html`; a unit test keeps them in step with `themes.js`, and `ThemeContext` updates the meta tag when the theme changes. There is no service worker.
+
+The icons in `client/public/icons/` are rendered from `icon.svg` (rounded tile) and `icon-maskable.svg` (full bleed, glyph inside the central 80% safe zone). After editing either SVG, run `node scripts/render-pwa-icons.js` and commit the PNGs.

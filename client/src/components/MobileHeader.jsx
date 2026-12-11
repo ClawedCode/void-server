@@ -1,14 +1,19 @@
 import React, { useState } from 'react';
 import { Menu, X, RotateCw } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { confirm } from './ui';
 
 function MobileHeader({ sidebarOpen, toggleSidebar }) {
   const [restarting, setRestarting] = useState(false);
-  const [confirmRestart, setConfirmRestart] = useState(false);
 
   const handleRestart = async () => {
+    const ok = await confirm({
+      title: 'Restart application?',
+      body: 'This will restart the server and reload the page. It will take approximately 10 seconds.',
+      confirmLabel: 'Restart',
+    });
+    if (!ok) return;
     setRestarting(true);
-    setConfirmRestart(false);
     toast.loading('Restarting application...');
 
     // Mock restart for now
@@ -39,7 +44,7 @@ function MobileHeader({ sidebarOpen, toggleSidebar }) {
 
       {/* Restart button */}
       <button
-        onClick={() => setConfirmRestart(true)}
+        onClick={handleRestart}
         disabled={restarting}
         className="p-2 rounded-lg transition-colors hover:bg-opacity-10 min-w-[44px] min-h-[44px] flex items-center justify-center text-[var(--color-text-primary)]"
         style={{
@@ -49,46 +54,6 @@ function MobileHeader({ sidebarOpen, toggleSidebar }) {
       >
         <RotateCw size={20} className={restarting ? 'animate-spin' : ''} />
       </button>
-
-      {/* Restart Confirmation Modal */}
-      {confirmRestart && (
-        <div
-          className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[100]"
-          onClick={() => setConfirmRestart(false)}
-        >
-          <div
-            className="card rounded-lg max-w-sm w-full p-6 shadow-xl"
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="flex items-start gap-3 mb-4">
-              <div className="text-2xl">⚠️</div>
-              <div className="flex-1">
-                <h3 className="font-semibold mb-2 text-[var(--color-text-primary)]">
-                  Restart Application?
-                </h3>
-                <p className="text-sm text-secondary">
-                  This will restart the server and reload the page. It will take approximately 10
-                  seconds.
-                </p>
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <button
-                onClick={() => setConfirmRestart(false)}
-                className="btn-secondary flex-1 px-4 py-2 rounded-lg font-medium transition-colors min-h-[44px]"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleRestart}
-                className="btn-primary flex-1 px-4 py-2 rounded-lg font-medium transition-colors min-h-[44px]"
-              >
-                Restart
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
