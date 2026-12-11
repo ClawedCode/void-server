@@ -177,10 +177,11 @@ function ipfsRequest(endpoint, options = {}) {
 }
 
 /**
- * Check if IPFS daemon is running
+ * Check if IPFS daemon is running (rejects when it is not)
+ * @param {object} [options] { timeout } in ms (default 30s)
  */
-async function checkDaemon() {
-  const result = await ipfsRequest('id');
+async function checkDaemon({ timeout } = {}) {
+  const result = await ipfsRequest('id', { timeout });
   return { online: true, peerId: result.ID, addresses: result.Addresses };
 }
 

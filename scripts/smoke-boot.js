@@ -62,6 +62,21 @@ const exitOf = (child) => new Promise(resolve => {
   child.once('exit', (code, signal) => resolve({ code, signal }))
 })
 
+// Resolves { status, body } (body parsed as JSON, or null)
+const getJson = (port, urlPath, headers = {}) => new Promise(resolve => {
+  const req = http.get({ host: '127.0.0.1', port, path: urlPath, headers, timeout: 10000 }, res => {
+    let text = ''
+    res.setEncoding('utf8')
+    res.on('data', chunk => { text += chunk })
+    res.on('end', () => {
+      const body = text.startsWith('{') ? JSON.parse(text) : null
+      resolve({ status: res.statusCode, body })
+    })
+  })
+  req.on('timeout', () => req.destroy())
+  req.on('error', () => resolve({ status: null, body: null }))
+})
+
 // Resolves null on timeout; the timer is unref'd so it never holds the process open
 const withTimeout = (promise, ms) => Promise.race([promise, new Promise(resolve => setTimeout(resolve, ms, null).unref())])
 
@@ -99,7 +114,7 @@ const run = async (log, tmp) => {
     console.log(`smoke: still running after ${STAY_UP_MS}ms`)
 
     // The owner gate: API routes refuse callers without the owner key; sign-in status stays public.
-    for (const [urlPath, expected] of [['/api/memories', 401], ['/wallet/api/wallet/groups', 401], ['/api/owner/status', 200]]) {
+    for (const [urlPath, expected] of [['/api/memories', 401], ['/api/system/health', 401], ['/wallet/api/wallet/groups', 401], ['/api/owner/status', 200]]) {
       const got = await getStatus(port, urlPath)
       if (got !== expected) throw new Error(`GET ${urlPath} returned ${got}, expected ${expected}`)
     }
@@ -107,6 +122,13 @@ const run = async (log, tmp) => {
 
     if (!fs.existsSync(path.join(dataDir, '.owner-key'))) throw new Error('owner key not created in VOID_DATA_DIR')
     console.log('smoke: data written to the temp data dir')
+
+    // Aggregate health with the owner key: lite mode reports only disk and PM2.
+    const ownerKey = fs.readFileSync(path.join(dataDir, '.owner-key'), 'utf8').trim()
+    const health = await getJson(port, '/api/system/health', { authorization: `Bearer ${ownerKey}` })
+    const ids = (health.body?.subsystems || []).map(s => s.id).join(',')
+    if (health.status !== 200 || ids !== 'disk,pm2') throw new Error(`GET /api/system/health returned ${health.status} with subsystems [${ids}]`)
+    console.log(`smoke: GET /api/system/health -> ${health.body.status} (${ids})`)
 
     child.kill('SIGTERM')
     const result = await withTimeout(exited, SHUTDOWN_TIMEOUT_MS)
