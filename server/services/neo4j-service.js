@@ -12,10 +12,8 @@ const { DATA_DIR } = require('../utils/data-dir');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
 
 const CONFIG_DIR = DATA_DIR;
-const LEGACY_CONFIG_DIR = path.resolve(__dirname, '../../config');
 const TEMPLATE_DIR = path.resolve(__dirname, '../../data_template');
 const NEO4J_CONFIG_PATH = path.join(CONFIG_DIR, 'neo4j.json');
-const LEGACY_NEO4J_CONFIG_PATH = path.join(LEGACY_CONFIG_DIR, 'neo4j.json');
 const TEMPLATE_NEO4J_CONFIG_PATH = path.join(TEMPLATE_DIR, 'neo4j.json');
 
 const DEFAULT_CONFIG = {
@@ -32,13 +30,6 @@ const DEFAULT_CONFIG = {
 function loadConfig() {
   if (!fs.existsSync(CONFIG_DIR)) {
     fs.mkdirSync(CONFIG_DIR, { recursive: true });
-  }
-
-  // Migrate from legacy location if needed
-  if (fs.existsSync(LEGACY_NEO4J_CONFIG_PATH) && !fs.existsSync(NEO4J_CONFIG_PATH)) {
-    fs.copyFileSync(LEGACY_NEO4J_CONFIG_PATH, NEO4J_CONFIG_PATH);
-    fs.unlinkSync(LEGACY_NEO4J_CONFIG_PATH);
-    console.log('📦 Migrated neo4j.json from config/ to data/');
   }
 
   if (!fs.existsSync(NEO4J_CONFIG_PATH)) {

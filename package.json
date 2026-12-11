@@ -32,6 +32,7 @@
     "lint:server": "client/node_modules/.bin/eslint server scripts eslint.config.js",
     "leak-check": "node scripts/leak-check.js",
     "doctor": "node scripts/doctor.js",
+    "migrations": "node scripts/migrate.js",
     "test:native": "cross-env TEST_ENV=native npx cucumber-js",
     "test:docker": "cross-env TEST_ENV=docker npx cucumber-js",
     "test:docker:api": "cross-env TEST_ENV=docker TEST_NO_BROWSER=true npx cucumber-js --tags \"not @ui\"",

@@ -17,6 +17,10 @@ if (LITE_MODE) {
   console.log('🌐 Starting in BOOTSTRAP MODE (DHT routing only)');
 }
 
+// Pending core data migrations run to completion before any service module loads (and reads) its
+// data. A failure does not crash-loop: the server comes up degraded (server/lib/boot-migrations.js).
+const bootMigrations = require('./lib/boot-migrations').runBootMigrations();
+
 // Plugin management module (skip in bootstrap mode)
 const pluginManager = BOOTSTRAP_MODE ? null : require('./plugins');
 
@@ -35,6 +39,7 @@ const ownerRoutes = require('./routes/owner');
 const { createPm2Routes } = require('./routes/pm2');
 const { createSystemRoutes, createDefaultHealthService } = require('./routes/system');
 const { ownerGate } = require('./middleware/owner-gate');
+const { createDegradedGate } = require('./middleware/degraded-gate');
 const pm2Service = require('./services/pm2-service');
 const walkthroughRoutes = require('./routes/walkthroughs');
 const { setIO } = require('./utils/broadcast');
@@ -269,9 +274,14 @@ app.use((req, res, next) => {
 // public list in middleware/owner-gate.js. Mounted before all routes, plugins included.
 app.use(ownerGate);
 
+// Startup migrations failed: data APIs answer 503 until they succeed and the server restarts
+if (!bootMigrations.ok) {
+  app.use(createDegradedGate(bootMigrations.reason));
+}
+
 // Basic health check
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', version: APP_VERSION });
+  res.json({ status: bootMigrations.ok ? 'ok' : 'degraded', version: APP_VERSION });
 });
 
 // Owner key API (always mounted - guards restart in every mode)
@@ -327,8 +337,8 @@ if (!BOOTSTRAP_MODE) {
 // Note: Plugin routes are defined inline below for enhanced functionality
 // (Docker auto-rebuild, runtime status, etc.)
 
-// Initialize services (skip in bootstrap mode)
-if (!BOOTSTRAP_MODE) {
+// Initialize services (skip in bootstrap mode, and in degraded mode after failed migrations)
+if (!BOOTSTRAP_MODE && bootMigrations.ok) {
   // Initialize Provider system
   aiProvider.initialize();
 
@@ -377,10 +387,11 @@ function getDefaultNavConfig(pluginName) {
 
 // Load plugins BEFORE defining the catch-all route (skip in bootstrap mode).
 // Async plugin init is awaited: the client catch-all and listen() wait on this.
-const pluginsLoaded = BOOTSTRAP_MODE
+const pluginsLoaded = BOOTSTRAP_MODE || !bootMigrations.ok
   ? Promise.resolve()
   : loadPlugins(app, {
       dataRoot: DATA_DIR,
+      appVersion: APP_VERSION,
       pluginDirs: [path.resolve(__dirname, '../plugins'), path.join(DATA_DIR, 'plugins')],
       pluginConfig: loadPluginConfig(),
       express,
@@ -675,6 +686,9 @@ const startHttp = () => {
       console.log(`📂 Content Directory: ${CONTENT_DIR}`);
     }
     console.log(`🔌 WebSocket server ready`);
+    if (!bootMigrations.ok) {
+      console.warn(`⚠️ DEGRADED MODE: ${bootMigrations.reason}; data APIs answer 503 until "npm run migrations" succeeds and the server restarts`);
+    }
 
     // Start PM2 log streaming if running under PM2
     if (process.env.PM2_HOME) {

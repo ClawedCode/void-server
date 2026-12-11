@@ -52,6 +52,8 @@ const buildEnv = (tmp, port) => {
     NODE_ENV: 'production',
     VOID_LITE_MODE: 'true',
     VOID_DATA_DIR: path.join(tmp, 'data'),
+    // Legacy-layout migrations look here instead of the checkout, so the boot never moves its files
+    VOID_MIGRATIONS_APP_DIR: path.join(tmp, 'app'),
     CONTENT_DIR: path.join(tmp, 'content'),
     PORT: String(port)
   }
@@ -129,6 +131,14 @@ const run = async (log, tmp) => {
     const ids = (health.body?.subsystems || []).map(s => s.id).join(',')
     if (health.status !== 200 || ids !== 'disk,pm2') throw new Error(`GET /api/system/health returned ${health.status} with subsystems [${ids}]`)
     console.log(`smoke: GET /api/system/health -> ${health.body.status} (${ids})`)
+
+    // Startup ran the core migrations (no-ops on a fresh data dir) and recorded them.
+    const ledgerPath = path.join(dataDir, 'migrations', 'applied.json')
+    if (!fs.existsSync(ledgerPath)) throw new Error('migration ledger not written to VOID_DATA_DIR')
+    const coreApplied = JSON.parse(fs.readFileSync(ledgerPath, 'utf8')).applied.filter(e => e.namespace === 'core')
+    if (!coreApplied.length) throw new Error('no core migrations recorded at startup')
+    if (fs.existsSync(path.join(dataDir, 'migrations', '.lock'))) throw new Error('migration lock left behind')
+    console.log(`smoke: ${coreApplied.length} core migrations recorded, lock released`)
 
     child.kill('SIGTERM')
     const result = await withTimeout(exited, SHUTDOWN_TIMEOUT_MS)
