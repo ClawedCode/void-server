@@ -191,7 +191,7 @@ Badge for the Socket.IO connection (`connected`, `connecting`, `disconnected`), 
 
 ### ErrorBoundary
 
-Catches render errors below it and shows a fallback with "Try again" and "Reload page". A failed page download (stale chunk after an update) gets its own message, and "Try again" re-imports a page loaded through `lazyWithReload`. Layout wraps every routed page in one, keyed on the path, so navigating away recovers.
+Catches render errors below it and shows a fallback with "Try again" and "Reload page". A failed page download (stale chunk after an update) gets its own message, and "Try again" re-imports a page loaded through `lazyWithReload`. Layout wraps every routed page in one, keyed on the path, so navigating away recovers. Caught errors are sent to Logs → Browser through the error reporter (`reportError`), since React does not pass them to `window.onerror`.
 
 | Prop        | Type                 | Notes                                   |
 | ----------- | -------------------- | --------------------------------------- |

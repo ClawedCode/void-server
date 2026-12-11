@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw, RotateCcw } from 'lucide-react';
 import { isChunkLoadError } from '../../lib/chunkReload.js';
+import { reportError } from '../../utils/error-reporter.js';
 
 const keysChanged = (a = [], b = []) =>
   a.length !== b.length || a.some((value, i) => !Object.is(value, b[i]));
@@ -17,6 +18,7 @@ class ErrorBoundary extends React.Component {
 
   componentDidCatch(error, info) {
     console.error(`❌ UI error: ${error?.message || error}`, info?.componentStack || '');
+    reportError(error);
     this.props.onError?.(error, info);
   }
 
