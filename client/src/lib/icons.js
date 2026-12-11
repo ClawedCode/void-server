@@ -90,12 +90,10 @@ export const loadIcon = (name, importMap = importLucideMap) => {
       map => new Map(Object.entries(map).map(([kebab, load]) => [iconKey(kebab), load]))
     );
     const loading = loaders
-      .then(
-        map =>
-          map
-            .get(key)?.()
-            .then(module => module.default) ?? BoxIcon
-      )
+      .then(map => {
+        const load = map.get(key);
+        return load ? load().then(module => module.default) : BoxIcon;
+      })
       .then(
         icon => {
           known.set(key, icon);
