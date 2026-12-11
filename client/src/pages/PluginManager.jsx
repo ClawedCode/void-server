@@ -48,6 +48,16 @@ const SECTION_PRESETS = [
   { value: 'Tools', label: 'Tools' },
 ];
 
+// Install and update run a hidden-content scan of the plugin code; anything it flagged short of
+// refusing the install (binaries, invisible characters, encoded blobs) is worth a look.
+const showScanWarnings = result => {
+  if (!result.warnings?.length) return;
+  const shown = result.warnings.slice(0, 5).join('\n');
+  const more =
+    result.warnings.length > 5 ? `\n…and ${result.warnings.length - 5} more (see server log)` : '';
+  toast(`Plugin scan warnings:\n${shown}${more}`, { icon: '⚠️', duration: 12000 });
+};
+
 const PluginManager = () => {
   const { plugins: _plugins, setPlugins } = useOutletContext() || {
     plugins: [],
@@ -175,6 +185,7 @@ const PluginManager = () => {
     });
 
     const result = await response.json();
+    showScanWarnings(result);
     setUpdatingPlugin(null);
 
     if (result.success) {
@@ -242,6 +253,7 @@ const PluginManager = () => {
     });
 
     const result = await response.json();
+    showScanWarnings(result);
     setInstalling(null);
 
     if (result.success) {
@@ -272,6 +284,7 @@ const PluginManager = () => {
     });
 
     const result = await response.json();
+    showScanWarnings(result);
     setInstalling(null);
 
     if (result.success) {

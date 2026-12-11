@@ -59,6 +59,23 @@ bash .githooks/install-hooks.sh
 git commit --no-verify
 ```
 
+## Hidden-Content Scan
+
+`server/lib/content-scan.js` checks code we didn't write for content a reviewer reading it would miss:
+
+| Finding | Severity | Why |
+|---------|----------|-----|
+| `bidi-control` | error | Unicode direction overrides (U+202A-202E, U+2066-2069) make code display differently than it runs |
+| `symlink-escape` | error | A symlink pointing outside the scanned tree can read or overwrite files elsewhere |
+| `invisible-char` | warn | Zero-width, soft-hyphen, word-joiner, BOM (other than at the start) and tag characters; joiners inside emoji sequences are allowed |
+| `encoded-payload` | warn | A base64 or hex run of 200+ characters, the usual shape of a smuggled payload (lockfiles and source maps exempt) |
+| `binary-file` | warn | A binary that isn't a known image, audio, video, font or PDF type |
+| `submodule` | warn | `.gitmodules` or a gitlink, which pulls in code from elsewhere |
+
+- **Plugin install and update:** the downloaded code is scanned before it reaches `data/plugins/`. Errors refuse the install. Warnings are logged and shown in the plugin manager. An update installs beside the live plugin and swaps in only on success.
+- **PR Checks:** `scripts/scan-diff.js` scans what the PR adds (added lines, new symlinks, binaries and submodules), and errors fail the check.
+- **Locally:** `npm run scan` (default `origin/main...HEAD`), `npm run scan -- --tree <dir>`, `npm run scan -- --tracked`; `--strict` makes warnings fail too.
+
 ## Leak Check (Public Boundary)
 
 `scripts/leak-check.js` keeps private details out of anything that gets pushed. The hooks installed by `bash .githooks/install-hooks.sh` run it at three points:
