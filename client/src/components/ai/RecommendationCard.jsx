@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { sendJson, errorMessage } from './api';
+import { copyText } from '../../utils/clipboard';
 
 const OS_NAMES = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' };
 
@@ -54,14 +55,8 @@ const StepIcon = ({ state }) => {
   return <Circle className="w-4 h-4 text-[var(--color-warning)]" />;
 };
 
-const copyHint = async hint => {
-  const copied = await Promise.resolve(navigator.clipboard?.writeText(hint)).then(
-    () => !!navigator.clipboard,
-    () => false
-  );
-  if (copied) toast.success('Copied');
-  else toast.error('Copy failed — select the text manually');
-};
+const copyHint = hint =>
+  copyText(hint, { success: 'Copied', failure: 'Copy failed — select the text manually' });
 
 const RecommendationCard = ({ system, onNavigate, onApplied }) => {
   const { caps, recommendation: rec, steps = [], docker } = system;

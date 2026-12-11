@@ -3,6 +3,7 @@ import { History, X, RotateCcw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../../utils/api';
 import { confirm, DiffViewer, EmptyState, Spinner } from '../ui';
+import { formatDate } from '../../utils/format';
 
 const REASONS = {
   create: 'Created',
@@ -12,8 +13,6 @@ const REASONS = {
   baseline: 'Before first save',
   'default-upgrade': 'Default updated',
 };
-
-const formatDate = iso => new Date(iso).toLocaleString();
 
 // Side drawer listing the saved versions of a template or variable. Selecting a version shows its
 // diff against the current item; restoring it (after a confirmation dialog) saves a new version.

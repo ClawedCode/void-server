@@ -25,10 +25,6 @@ export const PRIORITY_TONES = {
   },
 };
 
-const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
-
 const timeOf = value => Date.parse(value || '') || 0;
 const activity = item => timeOf(item.updatedAt || item.createdAt);
 
@@ -48,17 +44,6 @@ export const bellLabel = counts => {
   if (!unread) return 'Notifications, none unread';
   const critical = counts.critical ? `, ${counts.critical} critical` : '';
   return `Notifications, ${unread} unread${critical}`;
-};
-
-export const relativeTime = (iso, now = Date.now()) => {
-  const at = Date.parse(iso || '');
-  if (Number.isNaN(at)) return '';
-  const elapsed = Math.max(0, now - at);
-  if (elapsed < MINUTE) return 'just now';
-  if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)}m ago`;
-  if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)}h ago`;
-  if (elapsed < 7 * DAY) return `${Math.floor(elapsed / DAY)}d ago`;
-  return new Date(at).toLocaleDateString();
 };
 
 // Newest activity first (a repeat moves an item up), ties broken by creation time.

@@ -1,10 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Server, ChevronDown, ChevronUp, Trash2, Maximize2, Minimize2 } from 'lucide-react';
 import { useWebSocket } from '../contexts/WebSocketContext';
+import { useServerLogs } from '../hooks/useServerLogs';
+import { serverLogStore } from '../lib/serverLogStore';
 import { ConnectionStatus } from './ui';
 
 const ServerLogsViewer = ({ sidebarOpen }) => {
-  const { logs, clearLogs, logsExpanded, setLogsExpanded } = useWebSocket();
+  const { logsExpanded, setLogsExpanded } = useWebSocket();
+  const logs = useServerLogs();
   const [isFullHeight, setIsFullHeight] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
   const logContainerRef = useRef(null);
@@ -85,7 +88,7 @@ const ServerLogsViewer = ({ sidebarOpen }) => {
           <div className="flex items-center gap-2">
             {logs.length > 0 && (
               <button
-                onClick={clearLogs}
+                onClick={serverLogStore.clear}
                 className="p-2 text-text-secondary hover:text-text-primary transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
                 title="Clear logs"
               >

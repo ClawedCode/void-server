@@ -26,6 +26,7 @@ import { paletteShortcutLabel } from '../lib/palette';
 import { useFeatures } from '../hooks/useFeatures';
 import { useNavBadges } from '../hooks/useNavBadges';
 import NavIcon from './NavIcon';
+import { copyText } from '../utils/clipboard';
 
 // Count or short word beside a nav item (lib/navBadges.js). Collapsed, it shrinks to a dot on the icon.
 const NavBadge = ({ value, testId }) => (
@@ -189,9 +190,8 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [], onOpenPalette })
 
   // Copy Docker command to clipboard
   const copyDockerCommand = async () => {
-    await navigator.clipboard.writeText(dockerModal.command);
+    if (!(await copyText(dockerModal.command, { success: 'Command copied to clipboard' }))) return;
     setCopied(true);
-    toast.success('Command copied to clipboard');
     setTimeout(() => setCopied(false), 2000);
   };
 

@@ -3,10 +3,9 @@ import { KeyRound, Smartphone, LogOut, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../utils/api';
 import { fetchOwnerStatus, signOut } from '../utils/owner';
+import { formatDate } from '../utils/format';
 
 const MIN_LENGTH = 8;
-
-const formatDate = ms => new Date(ms).toLocaleString();
 
 // Settings → General: set/change/remove the owner password and manage signed-in devices.
 const OwnerAccessCard = () => {

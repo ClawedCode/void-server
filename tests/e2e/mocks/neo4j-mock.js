@@ -38,6 +38,11 @@ const neo4jMock = {
     return memory;
   },
 
+  async createMemory(memory) {
+    if (memories.has(memory.id)) return null;
+    return this.upsertMemory(memory);
+  },
+
   async deleteMemory(memoryId) {
     const existed = memories.has(memoryId);
     memories.delete(memoryId);
