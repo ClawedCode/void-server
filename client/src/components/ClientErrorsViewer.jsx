@@ -1,10 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { Globe, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../utils/api';
-import { startInterval } from '../utils/interval';
-
-const POLL_MS = 30_000;
+import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
+import { useSocketEvent } from '../hooks/useSocketEvent';
 
 const when = iso => (iso ? new Date(iso).toLocaleString() : '—');
 
@@ -49,34 +48,22 @@ const ErrorGroup = ({ group }) => {
 
 // Logs → Browser: uncaught errors reported by browsers (core and plugin pages), grouped by fingerprint.
 const ClientErrorsViewer = () => {
-  const [groups, setGroups] = useState([]);
-  const [loading, setLoading] = useState(false);
-
-  const load = useCallback(async ({ quiet = false } = {}) => {
-    setLoading(true);
-    const result = await apiJson('/api/client-errors').then(
-      data => ({ data }),
-      error => ({ error })
-    );
-    setLoading(false);
-    if (result.error) {
-      if (!quiet) toast.error(`Browser errors: ${result.error.message}`);
-      return;
-    }
-    setGroups(result.data.groups);
-  }, []);
-
+  const { data, error, loading, refetch } = useVisibleRefetch(signal =>
+    apiJson('/api/client-errors', { signal })
+  );
+  // The server announces each newly stored report; 'connect' catches up after a reconnect
+  useSocketEvent(['client-errors:recorded', 'connect'], refetch);
   useEffect(() => {
-    load();
-    return startInterval(() => load({ quiet: true }), POLL_MS);
-  }, [load]);
+    if (error) toast.error(`Browser errors: ${error.message}`, { id: 'client-errors' });
+  }, [error]);
+  const groups = data?.groups ?? [];
 
   return (
     <div className="flex-1 flex flex-col min-h-0" data-testid="client-errors">
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <button
           data-testid="client-errors-refresh-button"
-          onClick={() => load()}
+          onClick={() => refetch()}
           disabled={loading}
           className="btn btn-secondary flex items-center gap-2"
         >

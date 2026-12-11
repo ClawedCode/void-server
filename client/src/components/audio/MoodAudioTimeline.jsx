@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Music } from 'lucide-react';
+// eslint-disable-next-line no-restricted-imports -- reads the preview iframe's playback state, no requests
 import { startInterval } from '../../utils/interval.js';
 
 /**

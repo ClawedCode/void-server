@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { GraduationCap } from 'lucide-react';
-import { startInterval } from '@void/utils/interval';
+import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import { PageHeader, Tabs, Spinner } from '@void/components/ui';
 import { request } from '../lib/request.js';
 import DatasetsTab from '../components/DatasetsTab.jsx';
@@ -55,12 +55,12 @@ export default function FinetunePage() {
   const [datasets, setDatasets] = useState([]);
   const [tab, setTab] = useState('datasets');
 
-  const refreshStatus = useCallback(
+  const { refetch: refreshStatus } = useVisibleRefetch(
     () =>
       request('/status').then(data => {
         if (data) setStatus(data);
       }),
-    []
+    { intervalMs: 15_000 }
   );
 
   const refreshDatasets = useCallback(
@@ -71,7 +71,6 @@ export default function FinetunePage() {
     []
   );
 
-  useEffect(() => startInterval(refreshStatus, 15_000, { immediate: true }), [refreshStatus]);
   useEffect(() => {
     refreshDatasets();
   }, [refreshDatasets]);

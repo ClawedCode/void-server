@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { BellOff, CheckCheck, ExternalLink, Trash2, X } from 'lucide-react';
 import { EmptyState, MobileDrawer, Spinner, Tabs } from '../ui';
+// eslint-disable-next-line no-restricted-imports -- a clock for relative times ("5 min ago"), no requests
 import { startInterval } from '../../utils/interval';
 import {
   PRIORITY_TONES,

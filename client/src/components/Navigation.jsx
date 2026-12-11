@@ -15,7 +15,7 @@ import {
 import toast from 'react-hot-toast';
 import { useWebSocket } from '../contexts/WebSocketContext';
 import { waitForServer } from '../utils/wait-for-server';
-import { startInterval } from '../utils/interval.js';
+import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
 import { apiFetch } from '../utils/api.js';
 import { getOwnerKey } from '../utils/owner.js';
 import UpdateProgress from './UpdateProgress';
@@ -48,6 +48,7 @@ const NavBadgeDot = ({ testId, label }) => (
 
 // Sidebar icons cycle through the theme's accent colors (see .nav-accent-* in index.css)
 const NAV_ACCENT_COUNT = 5;
+const UPDATE_CHECK_MS = 30 * 60 * 1000;
 const navAccent = index => `nav-accent-${index % NAV_ACCENT_COUNT}`;
 
 function Navigation({ sidebarOpen, toggleSidebar, plugins = [], onOpenPalette }) {
@@ -145,57 +146,46 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [], onOpenPalette })
     setIsUpdating(false);
   }, []);
 
-  // Check for updates periodically
+  // Check for updates every 30 minutes while the tab is visible (the server caches the release
+  // lookup, so the check on returning to the tab is cheap), except during an update.
+  const { data: versionCheck } = useVisibleRefetch(
+    signal => fetch('/api/version/check', { signal }).then(res => res.json()),
+    { intervalMs: UPDATE_CHECK_MS, enabled: !isUpdating }
+  );
   useEffect(() => {
-    const checkForUpdate = async () => {
-      // Skip if already updating
-      if (isUpdating) return;
-
-      const res = await fetch('/api/version/check');
-      const data = await res.json();
-      if (data.success && data.updateAvailable) {
-        setUpdateInfo(data);
-        // Show persistent toast notification (only if not already shown)
-        toast(
-          t => (
-            <div className="flex items-center gap-3">
-              <ArrowUpCircle className="text-primary flex-shrink-0" size={20} />
-              <div className="flex-1">
-                <div className="font-medium">Update Available</div>
-                <div className="text-sm text-secondary">
-                  v{data.currentVersion} → v{data.latestVersion}
-                </div>
-              </div>
-              <button
-                onClick={() => {
-                  toast.dismiss(t.id);
-                  handleUpdate();
-                }}
-                className="px-3 py-1 bg-[var(--color-primary)] text-background rounded text-sm hover:bg-[var(--color-primary)]/80"
-              >
-                Update
-              </button>
-              <button
-                onClick={() => toast.dismiss(t.id)}
-                className="text-secondary hover:text-text-primary"
-              >
-                ✕
-              </button>
+    if (isUpdating || !versionCheck?.success || !versionCheck.updateAvailable) return;
+    setUpdateInfo(versionCheck);
+    // Show persistent toast notification (only if not already shown)
+    toast(
+      t => (
+        <div className="flex items-center gap-3">
+          <ArrowUpCircle className="text-primary flex-shrink-0" size={20} />
+          <div className="flex-1">
+            <div className="font-medium">Update Available</div>
+            <div className="text-sm text-secondary">
+              v{versionCheck.currentVersion} → v{versionCheck.latestVersion}
             </div>
-          ),
-          { duration: Infinity, id: 'update-available' }
-        );
-      }
-    };
-
-    // Check on mount (unless already updating)
-    if (!isUpdating) {
-      checkForUpdate();
-    }
-
-    // Check every 30 minutes
-    return startInterval(checkForUpdate, 30 * 60 * 1000);
-  }, [handleUpdate, isUpdating]);
+          </div>
+          <button
+            onClick={() => {
+              toast.dismiss(t.id);
+              handleUpdate();
+            }}
+            className="px-3 py-1 bg-[var(--color-primary)] text-background rounded text-sm hover:bg-[var(--color-primary)]/80"
+          >
+            Update
+          </button>
+          <button
+            onClick={() => toast.dismiss(t.id)}
+            className="text-secondary hover:text-text-primary"
+          >
+            ✕
+          </button>
+        </div>
+      ),
+      { duration: Infinity, id: 'update-available' }
+    );
+  }, [versionCheck, handleUpdate, isUpdating]);
 
   // Copy Docker command to clipboard
   const copyDockerCommand = async () => {
