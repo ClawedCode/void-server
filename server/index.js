@@ -723,9 +723,20 @@ pluginsLoaded
 const gracefulShutdown = () => {
   console.log('🛑 Received shutdown signal, closing gracefully...');
 
-  // Close shared html-to-png renderer (only if it was ever loaded)
-  const renderModule = require.cache[require.resolve('./services/render-service')];
-  if (renderModule) renderModule.exports.close().catch(() => {});
+  // Only touch services that were actually loaded; requiring one here would start it.
+  const loadedModule = (name) => require.cache[require.resolve(name)]?.exports;
+
+  // Close shared html-to-png renderer
+  loadedModule('./services/render-service')?.close().catch(() => {});
+
+  // Stop background timers: backup schedule, federation bootstrap/relay, peer health checks, DHT refresh
+  backupRoutes?.stop();
+  ['./services/federation-service', './services/peer-service', './services/dht-service']
+    .forEach(name => loadedModule(name)?.stop());
+
+  // Close the Neo4j driver; exit waits for it (bounded by the forced-shutdown timer below)
+  const neo4jClosed = (loadedModule('./services/neo4j-service')?.closeNeo4j() ?? Promise.resolve())
+    .catch(error => console.log(`⚠️ Neo4j driver close failed: ${error.message}`));
 
   // Close log streamer
   if (logStreamer) {
@@ -739,11 +750,11 @@ const gracefulShutdown = () => {
     // Close WebSocket connections
     io.close(() => {
       console.log('✅ WebSocket server closed');
-      process.exit(0);
+      neo4jClosed.then(() => process.exit(0));
     });
   });
 
-  // Force close after 10 seconds
+  // Force close after 10 seconds (ecosystem.config.js kill_timeout must stay above this)
   setTimeout(() => {
     console.error('❌ Forced shutdown after 10 seconds');
     process.exit(1);

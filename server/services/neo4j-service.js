@@ -739,4 +739,7 @@ function getNeo4jService() {
   return instance;
 }
 
-module.exports = { Neo4jService, getNeo4jService };
+// Shutdown hook: closes the shared driver if one was ever created.
+const closeNeo4j = () => (instance ? instance.close() : Promise.resolve());
+
+module.exports = { Neo4jService, getNeo4jService, closeNeo4j };

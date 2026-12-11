@@ -1138,9 +1138,13 @@ function getDHTService() {
   return instance;
 }
 
+// Shutdown hook: stops the refresh loop without creating the service.
+const stop = () => instance?.stopRefreshLoop();
+
 module.exports = {
   DHTService,
   getDHTService,
+  stop,
   generateNodeId,
   xorDistance,
   getBucketIndex,

@@ -820,8 +820,12 @@ function getPeerService() {
   return instance;
 }
 
+// Shutdown hook: stops health checks without creating the service.
+const stop = () => instance?.stopHealthChecks();
+
 module.exports = {
   PeerService,
   getPeerService,
+  stop,
   TRUST_LEVELS
 };

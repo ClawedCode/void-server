@@ -11,6 +11,7 @@
 ### Fixes
 
 - **One PM2 daemon** - The npm scripts (`npm start`, `stop`, `restart`, `logs`, `status`, `kill`) no longer set `PM2_HOME=./.pm2`; like the setup/update/run scripts, the docs and the server's own pm2 calls, they use PM2's default home (`~/.pm2`, or `$PM2_HOME` when set), so the two could not start duplicate daemons. If you previously started the app with `npm start`, stop that daemon once with `PM2_HOME=./.pm2 npx pm2 kill`
+- **Graceful shutdown completes** - PM2 `kill_timeout` for `void-server` is now 12s (was 5s, below the 10s shutdown budget, so PM2 could SIGKILL mid-shutdown). Shutdown also closes the Neo4j driver and stops the backup schedule, federation bootstrap timer and relay connection, peer health checks and DHT refresh (new `stop()`/`closeNeo4j()` hooks that never create a service just to stop it)
 
 ### Features
 

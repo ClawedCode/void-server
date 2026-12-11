@@ -37,7 +37,8 @@ module.exports = {
       autorestart: true,
       max_restarts: 10,
       min_uptime: '10s',
-      kill_timeout: 5000,
+      // Above the 10s graceful-shutdown budget in server/index.js, so PM2 does not SIGKILL mid-shutdown
+      kill_timeout: 12000,
       wait_ready: true,
       listen_timeout: 3000
     },
