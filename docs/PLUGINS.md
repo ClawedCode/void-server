@@ -199,8 +199,9 @@ Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyn
 | `ctx.services.notify` | `notify({ title, body, priority, dedupKey, link })` posts to the owner's notification center, only with the `notify` capability |
 | `ctx.services.worker` | `{ register({ start, stop }), status() }` for one long-running worker, only with the `worker` capability |
 | `ctx.services.imagegen` | `{ generate(input) }` runs an image generation with the owner's generators, only with the `imagegen` capability |
+| `ctx.services.datasets` | `{ listChats(), chatMessages(id), listMemories() }`, read-only bulk access to the owner's chats and memories, only with the `datasets` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
-| `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `updateJson`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety` (see [Safety helpers](#safety-helpers-ctxlib)) |
+| `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `updateJson`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)) |
 | `ctx.audit(req, action, target, detail)` | Records an owner action in the audit log as `plugin.<short-name>.<action>`; `action` matches `^[a-z][a-z0-9_.-]{0,63}$`. Put ids and changed keys in `detail`, never secrets or message text |
 | `ctx.log` | `info`, `warn`, `error` loggers prefixed with the plugin's short name |
 
@@ -217,7 +218,7 @@ Ids that arrive in a request must pass `ctx.lib.assertSafeId` (`^[A-Za-z0-9_-]{1
 Plugins declare what they need in `manifest.json`; unknown names are ignored with a warning.
 
 ```json
-{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen"] }
+{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets"] }
 ```
 
 | Capability | Effect |
@@ -233,6 +234,7 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 | `notify` | `ctx.services.notify({ title, body, priority, dedupKey, link })` adds an item to the notification center under the header bell; see [Notifications](#notifications-notify-capability) below. |
 | `worker` | `ctx.services.worker.register({ start, stop })` hands the loader one long-running worker (a bot connection, a watcher) that it starts, stops and restarts for you; see [Workers](#workers-worker-capability) below. |
 | `imagegen` | `ctx.services.imagegen.generate({ prompt, ... })` generates images with the owner's configured generators; see [Image generation](#image-generation-imagegen-capability) below. |
+| `datasets` | Read-only bulk access to the owner's own chats and memories, for plugins that export them (the fine-tune plugin builds training data with it). `listChats()` resolves to chat metadata (`id`, `title`, `templateId`, `space`, `createdAt`, `updatedAt`, `messageCount`); `chatMessages(id)` to the active branch's user and assistant text turns (`role`, `content`, `timestamp`), or `null` for an unknown or unsafe id; `listMemories()` to every memory (up to 10000) as `id`, `text`, `context`, `category`, `scope`, `importance`, `tags`, `source`, `timestamp` and `untrusted` (true for federation and marketplace memories). Embeddings, wallets and secrets are never reachable. Leave untrusted memories out by default, and drop anything `ctx.lib.secretKinds` flags before it leaves the server. |
 
 ### Images in plugin AI
 
@@ -276,6 +278,7 @@ A plugin that posts text somewhere other people read can check it against a surf
 For plugins that talk to people the owner doesn't control (see [AI-SAFETY.md](AI-SAFETY.md)):
 
 - `wrapUntrusted(text, { label })` and `detectInjection(text)`: the sanitizer behind the `untrusted` option, for prompts you assemble yourself (a classifier prompt, for example). `wrapUntrusted` returns `{ text, marker, instruction }` (put `instruction` in the system prompt); `detectInjection` returns `{ suspicious, signals }`, each signal `{ code, excerpt }`. The excerpt is the stranger's text: store or log the codes only.
+- `scrubSecrets(text)` and `secretKinds(text)`: the core secret scrubber (see [SECURITY.md](SECURITY.md#secret-scrubber)). `scrubSecrets` redacts key shapes, JWTs, bearer headers, URL passwords, BIP39 mnemonics and every secret value the server knows; `secretKinds` returns the kinds it would redact (`api-key`, `mnemonic`, `secret`, ...), or `[]`, for code that must drop text rather than redact it.
 - `parseJsonFromModel(text)`: parses a model's JSON answer, tolerating a code fence or a sentence around it; returns `null` when there is none. Treat `null` as "no", never as "yes".
 - `agentSafety.createTrustStore({ file })`: per-person trust tiers (`blocked`, `unknown`, `known`, `trusted`) and blocked-text fingerprints. The file is always inside your data directory (default `trust.json`). It returns `{ trust, operator }`: hand `trust` (read, record interactions, check blocks) to code that handles messages, and keep `operator` (set tiers, block and unblock text) for owner routes, so nothing a stranger writes can raise their own tier.
 - `agentSafety.createSender({ dryRun, send })`: in dry run the real `send` is never kept, and messages go to an in-memory outbox (`outbox()`, `clear()`) instead.
@@ -495,7 +498,7 @@ import { useWalkthroughBridge } from '@void/walkthrough/useWalkthroughBridge';
 
 ## Linting Plugin Client Code
 
-`npm run lint` in `client/` lints the core client and the in-tree plugin clients (`plugins/void-plugin-mud/client`, `plugins/void-plugin-discord/client`) with the same React and react-hooks rules. The pre-commit hook runs it whenever staged files touch any of them.
+`npm run lint` in `client/` lints the core client and the in-tree plugin clients (`plugins/void-plugin-mud/client`, `plugins/void-plugin-discord/client`, `plugins/void-plugin-finetune/client`) with the same React and react-hooks rules. The pre-commit hook runs it whenever staged files touch any of them.
 
 ## Plugin Locations
 

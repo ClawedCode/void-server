@@ -1,0 +1,9 @@
+{
+  "name": "void-plugin-finetune",
+  "version": "0.1.0",
+  "description": "Fine-tuning for void-server: curated JSONL datasets from your chats and memories, Axolotl QLoRA jobs",
+  "main": "server/index.js",
+  "private": true,
+  "keywords": ["void-plugin", "fine-tuning", "axolotl", "qlora"],
+  "license": "ISC"
+}
