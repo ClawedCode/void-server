@@ -75,7 +75,7 @@ void-server/
 - App runs natively with PM2 - use `pm2 restart void-server` to apply server changes
 - PM2 watches server/ and plugins/ directories for auto-reload
 - Don't push automatically - only commit, let user review
-- Update CHANGELOG.md under current version when making changes
+- Log each change as a fragment in `.changelog/` (see [.changelog/README.md](.changelog/README.md)), not by editing CHANGELOG.md; fragments are folded in at release time
 
 ### Pre-commit Hook
 Runs automatically on commit:
@@ -93,7 +93,8 @@ git add -A && git commit -m "Description"
 ### Releases (User-initiated)
 ```bash
 # User tags after local testing
-git tag v0.x.x && git push origin main --tags
+node scripts/changelog.js --release 0.x.x   # fold .changelog/ fragments into CHANGELOG.md
+git commit -am "Release v0.x.x" && git tag v0.x.x && git push origin main --tags
 ```
 
 ### CI/CD
