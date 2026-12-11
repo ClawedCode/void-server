@@ -30,6 +30,7 @@ const { createRunLocks, isPidAlive: realIsPidAlive } = require('../lib/run-lock'
 const { normalizeSchedule, formatTrigger, scheduleKey, nextRunTime, inQuietHours, quietHoursEnd } = require('../lib/schedule');
 const { getIncidents } = require('./incident-service');
 const { getFeatureRegistry } = require('./feature-registry');
+const { broadcastToOwner } = require('../utils/broadcast');
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const JOB_ID_RE = /^[A-Za-z0-9_-]{1,80}(?::[A-Za-z0-9_-]{1,80})?$/;
@@ -97,6 +98,8 @@ function createScheduler(options = {}) {
   const pid = options.pid ?? process.pid;
   const isPidAlive = options.isPidAlive || realIsPidAlive;
   const log = options.log || ((line) => console.log(line));
+  // Announces runs starting and finishing (open Settings › Jobs views refresh on it)
+  const notify = options.notify || (() => {});
   const incidents = options.incidents || null;
   const features = options.features || null;
   const { bootGraceMs, staggerMs, lockRetryMs, drainTimeoutMs } = { ...DEFAULTS, ...options };
@@ -335,6 +338,7 @@ function createScheduler(options = {}) {
     await locks.release(job.id).catch(err => log(`❌ Job ${job.id}: lock release failed: ${err.message}`));
     runs.delete(job.id);
     job.running = null;
+    notify('jobs:changed', { id: job.id, running: false });
     if (jobs.get(job.id) === job && !stopping) {
       job.deferred = null;
       setNext(job, job.enabled && !suspendedReason(job) ? nextAfterRun(job, startedAt) : null);
@@ -368,6 +372,7 @@ function createScheduler(options = {}) {
       const startedAt = now();
       job.running.startedAt = startedAt;
       log(`⏰ Job ${job.id} started (${reason})`);
+      notify('jobs:changed', { id: job.id, running: true });
       const ctx = {
         id: job.id,
         name: job.def.name,
@@ -530,7 +535,7 @@ function createScheduler(options = {}) {
 // register jobs before index.js starts it.
 let instance = null;
 const getScheduler = () => {
-  if (!instance) instance = createScheduler({ incidents: getIncidents(), features: getFeatureRegistry() });
+  if (!instance) instance = createScheduler({ incidents: getIncidents(), features: getFeatureRegistry(), notify: broadcastToOwner });
   return instance;
 };
 

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import toast from 'react-hot-toast';
 import { apiFetch, apiJson } from '@void/utils/api';
-import { startInterval } from '@void/utils/interval';
+import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import { useWebSocket } from '@void/contexts/WebSocketContext';
 import { progressEffect, runOverAfterFetch, runFailure } from '../lib/backgroundRun';
 
@@ -147,10 +147,7 @@ export default function useMudGame(gameId) {
     checkRun();
   }, [gameId, reload, setStatus, checkRun]);
 
-  useEffect(() => {
-    if (status !== 'generating') return undefined;
-    return startInterval(checkRun, RUN_CHECK_MS);
-  }, [status, checkRun]);
+  useVisibleRefetch(checkRun, { intervalMs: RUN_CHECK_MS, enabled: status === 'generating' });
 
   // An AI request for one game: status is 'generating' until it settles; failures are toasted
   const generate = useCallback(async (label, request) => {

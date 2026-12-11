@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Clock,
   Play,
@@ -10,7 +10,8 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../utils/api';
-import { startInterval } from '../utils/interval';
+import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
+import { useSocketEvent } from '../hooks/useSocketEvent';
 import {
   describeSchedule,
   formatDuration,
@@ -18,8 +19,7 @@ import {
   WEEKDAY_LABELS,
 } from '../utils/schedule-text';
 
-const IDLE_REFRESH_MS = 15000;
-const BUSY_REFRESH_MS = 3000;
+const REFRESH_MS = 15000;
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 
 const RESULT_BADGES = {
@@ -190,38 +190,24 @@ const NextRun = ({ job, now }) => {
 const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 const JobsSettings = () => {
-  const [jobs, setJobs] = useState(null);
-  const [serverZone, setServerZone] = useState(null);
-  const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState({});
   const [editing, setEditing] = useState(null);
-  const [now, setNow] = useState(() => Date.now());
 
-  const load = useCallback(
-    () =>
-      apiJson('/api/jobs').then(
-        data => {
-          setJobs(data.jobs);
-          setServerZone(data.timeZone || null);
-          setLoadError(null);
-          setNow(Date.now());
-        },
-        error => setLoadError(error.message)
-      ),
-    []
+  // Runs starting and finishing arrive over the socket (jobs:changed; 'connect' catches up after a
+  // reconnect). The slow poll keeps next-run times and relative labels ("in 5 min") current.
+  const { data, error, refetch } = useVisibleRefetch(
+    signal => apiJson('/api/jobs', { signal }).then(body => ({ ...body, at: Date.now() })),
+    { intervalMs: REFRESH_MS }
   );
-
-  const anyRunning = Boolean(jobs?.some(job => job.running));
-
+  useSocketEvent(['jobs:changed', 'connect'], refetch);
   useEffect(() => {
-    load();
-    window.addEventListener('void:owner-changed', load);
-    return () => window.removeEventListener('void:owner-changed', load);
-  }, [load]);
-
-  useEffect(() => {
-    return startInterval(load, anyRunning ? BUSY_REFRESH_MS : IDLE_REFRESH_MS);
-  }, [load, anyRunning]);
+    window.addEventListener('void:owner-changed', refetch);
+    return () => window.removeEventListener('void:owner-changed', refetch);
+  }, [refetch]);
+  const jobs = data?.jobs ?? null;
+  const serverZone = data?.timeZone || null;
+  const loadError = error?.message ?? null;
+  const now = data?.at;
 
   const act = async (id, action, request, success) => {
     setBusy(current => ({ ...current, [id]: action }));
@@ -239,7 +225,7 @@ const JobsSettings = () => {
       return false;
     }
     toast.success(success);
-    await load();
+    await refetch();
     return true;
   };
 

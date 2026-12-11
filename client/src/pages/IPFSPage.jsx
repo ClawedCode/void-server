@@ -24,16 +24,17 @@ import {
   EyeOff,
   Globe,
 } from 'lucide-react';
+import { useSessionState } from '../hooks/useSessionState';
 
 const IPFSPage = () => {
   const [status, setStatus] = useState(null);
   const [pins, setPins] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('upload');
+  const [activeTab, setActiveTab] = useSessionState('ipfs:tab', 'upload');
   const [urlInput, setUrlInput] = useState('');
   const [isPinning, setIsPinning] = useState(false);
   const [deletingCid, setDeletingCid] = useState(null);
-  const [typeFilter, setTypeFilter] = useState('all');
+  const [typeFilter, setTypeFilter] = useSessionState('ipfs:type', 'all');
   const [isDragging, setIsDragging] = useState(false);
   const [config, setConfig] = useState(null);
   const [pinataStatus, setPinataStatus] = useState(null);

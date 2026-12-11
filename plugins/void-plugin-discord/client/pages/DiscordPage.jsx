@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Bot, Activity, Inbox, ShieldAlert, Gauge } from 'lucide-react';
-import { startInterval } from '@void/utils/interval';
+import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import { PageHeader, StatsCard, Tabs, Spinner } from '@void/components/ui';
 import { connectionView, workerView } from '../lib/view.js';
 import { request } from '../lib/request.js';
@@ -32,15 +32,13 @@ export default function DiscordPage() {
   const [status, setStatus] = useState(null);
   const [tab, setTab] = useState('overview');
 
-  const refresh = useCallback(
+  const { refetch: refresh } = useVisibleRefetch(
     () =>
       request('/status').then(data => {
         if (data) setStatus(data);
       }),
-    []
+    { intervalMs: 10_000 }
   );
-
-  useEffect(() => startInterval(refresh, 10_000, { immediate: true }), [refresh]);
 
   // Settings routes answer the saved settings; merge them in without waiting for the next poll
   const saveSettings = useCallback(

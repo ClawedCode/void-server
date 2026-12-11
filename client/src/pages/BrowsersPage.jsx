@@ -15,7 +15,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { startInterval } from '../utils/interval.js';
+import { useSocketEvent } from '../hooks/useSocketEvent';
 
 export default function BrowsersPage() {
   const [browsers, setBrowsers] = useState([]);
@@ -134,6 +134,16 @@ export default function BrowsersPage() {
     }
   };
 
+  // The server announces when a launched browser exits (browser:status); browsers opened from this
+  // page also get a toast when their session was saved.
+  const launched = useRef(new Set());
+  useSocketEvent('browser:status', status => {
+    loadBrowsers();
+    if (!launched.current.delete(status.id) || !status.authenticated) return;
+    const name = browsers.find(b => b.id === status.id)?.name || status.id;
+    toast.success(`Browser "${name}" session saved`);
+  });
+
   const handleLaunch = async (id, url) => {
     toast.loading('Opening browser...', { id: `launch-${id}` });
 
@@ -150,44 +160,12 @@ export default function BrowsersPage() {
         id: `launch-${id}`,
         duration: 5000,
       });
-      // Poll for status to detect when browser closes
-      pollBrowserStatus(id);
+      launched.current.add(id);
     } else {
       toast.error(data.error || 'Failed to open browser', { id: `launch-${id}` });
     }
 
     loadBrowsers();
-  };
-
-  // Status polls started by launches; stopped when the browser exits, after 5 minutes, or on unmount
-  const pollers = useRef(new Set());
-  useEffect(() => {
-    const active = pollers.current;
-    return () => {
-      for (const stop of active) stop();
-      active.clear();
-    };
-  }, []);
-
-  const pollBrowserStatus = id => {
-    const stop = () => {
-      stopTimer();
-      pollers.current.delete(stop);
-    };
-    const stopTimer = startInterval(async () => {
-      const response = await fetch(`/api/browsers/${id}/status`);
-      const data = await response.json();
-
-      if (!data.running) {
-        stop();
-        loadBrowsers();
-        if (data.authenticated) {
-          toast.success(`Browser "${data.name}" session saved`);
-        }
-      }
-    }, 2000);
-    pollers.current.add(stop);
-    setTimeout(stop, 300000);
   };
 
   const fetchAuthCommand = async (id, url) => {

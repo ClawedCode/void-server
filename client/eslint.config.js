@@ -4,11 +4,17 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
+// In-tree plugin clients (relative to the repo root, where the lint script's second pass runs)
+const PLUGIN_CLIENT_FILES = ['mud', 'discord', 'finetune', 'animation'].map(
+  name => `plugins/void-plugin-${name}/client/**/*.{js,jsx}`
+);
+
 // House rules from AGENTS.md, enforced for core and plugin client code.
 // Colors come from the theme (CSS variables / Tailwind theme classes), never literals; a
 // `var(--x, #fallback)` string is fine. src/theme/themes.js is where literal colors live.
 const COLOR_LITERAL = String.raw`/^(?!\s*var\()(.*[\s'"(:,\[])?(#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\()/`;
 const COLOR_MESSAGE = 'Hardcoded color: use a theme CSS variable or Tailwind theme class (see docs/THEME.md).';
+const POLL_MESSAGE = 'Poll with useVisibleRefetch (src/hooks/useVisibleRefetch.js), or refetch on a server event with useSocketEvent. A clock or animation tick may use startInterval (src/utils/interval.js) with an eslint-disable comment giving the reason.';
 const houseRules = {
   'no-alert': 'error',
   'no-restricted-syntax': [
@@ -18,14 +24,28 @@ const houseRules = {
   ],
   'no-restricted-globals': [
     'error',
-    { name: 'setInterval', message: 'Use startInterval from src/utils/interval.js (pauses while the tab is hidden, returns a stop function for effect cleanup).' },
+    { name: 'setInterval', message: POLL_MESSAGE },
     { name: 'confirm', message: "Use confirm() from src/components/ui (a promise-returning dialog), not the browser's blocking confirm." },
   ],
   'no-restricted-properties': [
     'error',
-    { object: 'window', property: 'setInterval', message: 'Use startInterval from src/utils/interval.js.' },
+    { object: 'window', property: 'setInterval', message: POLL_MESSAGE },
     { object: 'window', property: 'confirm', message: 'Use confirm() from src/components/ui.' },
     { object: 'globalThis', property: 'confirm', message: 'Use confirm() from src/components/ui.' },
+  ],
+};
+
+// Views poll through useVisibleRefetch (visibility-gated, no overlap, abort on unmount, backoff), not
+// startInterval directly; hooks and utils may still build on it.
+const VIEW_FILES = [
+  'src/pages/**/*.{js,jsx}',
+  'src/components/**/*.{js,jsx}',
+  ...PLUGIN_CLIENT_FILES,
+];
+const viewRules = {
+  'no-restricted-imports': [
+    'error',
+    { patterns: [{ regex: '(^|/)utils/interval(\\.js)?$', message: POLL_MESSAGE }] },
   ],
 };
 
@@ -102,7 +122,7 @@ export default defineConfig([
   // `({ icon: Icon }) => <Icon />` count as used: this config has no
   // react/jsx-uses-vars, so no-unused-vars reports them falsely.
   {
-    files: ['plugins/void-plugin-mud/client/**/*.{js,jsx}', 'plugins/void-plugin-discord/client/**/*.{js,jsx}', 'plugins/void-plugin-finetune/client/**/*.{js,jsx}', 'plugins/void-plugin-animation/client/**/*.{js,jsx}'],
+    files: PLUGIN_CLIENT_FILES,
     extends: [
       js.configs.recommended,
       reactHooks.configs.flat.recommended,
@@ -125,10 +145,11 @@ export default defineConfig([
   },
   // House rules (after the configs above so they apply on top)
   {
-    files: ['src/**/*.{js,jsx}', 'plugins/void-plugin-mud/client/**/*.{js,jsx}', 'plugins/void-plugin-discord/client/**/*.{js,jsx}', 'plugins/void-plugin-finetune/client/**/*.{js,jsx}', 'plugins/void-plugin-animation/client/**/*.{js,jsx}'],
+    files: ['src/**/*.{js,jsx}', ...PLUGIN_CLIENT_FILES],
     ignores: ['src/theme/themes.js'],
     rules: houseRules,
   },
+  { files: VIEW_FILES, rules: viewRules },
   {
     files: LEGACY_COLOR_FILES,
     rules: { 'no-restricted-syntax': ['warn', ...houseRules['no-restricted-syntax'].slice(1)] },

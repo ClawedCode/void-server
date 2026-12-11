@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiJson } from '../utils/api.js';
-import { startInterval } from '../utils/interval.js';
+import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
 import {
   describeVersion,
   headline,
@@ -65,41 +65,30 @@ const serverVersion = () =>
 // once when the update succeeded and the server reports a new version.
 function UpdateProgress({ runId, onClose }) {
   const [status, setStatus] = useState(null);
+  const final = isFinal(status);
+
+  // Errors are expected while the server restarts: they read as "no news" and polling goes on.
+  const { data } = useVisibleRefetch(
+    signal => apiJson('/api/version/update/status', { signal }).catch(() => null),
+    { intervalMs: POLL_MS, enabled: !final, deps: [runId] }
+  );
 
   useEffect(() => {
-    let finished = false;
-    let stop = () => {};
-    const poll = async () => {
-      if (finished) return;
-      // Errors are expected while the server restarts: keep polling.
-      const data = await apiJson('/api/version/update/status').catch(() => null);
-      if (finished || !isRun(data?.status, runId)) return;
-      setStatus(data.status);
-      if (!isFinal(data.status)) return;
-      finished = true;
-      stop();
-      const { state, result } = data.status;
-      if (state === 'succeeded') toast.success(result?.message || 'Update complete');
-      else toast.error(result?.message?.split('\n')[0] || 'Update failed');
-      const version = await serverVersion();
-      const reload = shouldReload({
-        status: data.status,
-        serverVersion: version,
-        reloadedId: reloadedRun(),
-      });
-      if (reload) {
-        markReloaded(data.status.id);
+    const next = data?.status;
+    if (!isRun(next, runId)) return;
+    setStatus(next);
+    if (!isFinal(next)) return;
+    const { state, result } = next;
+    if (state === 'succeeded')
+      toast.success(result?.message || 'Update complete', { id: 'update-result' });
+    else toast.error(result?.message?.split('\n')[0] || 'Update failed', { id: 'update-result' });
+    serverVersion().then(version => {
+      if (shouldReload({ status: next, serverVersion: version, reloadedId: reloadedRun() })) {
+        markReloaded(next.id);
         window.location.reload();
       }
-    };
-    stop = startInterval(poll, POLL_MS, { immediate: true });
-    return () => {
-      finished = true;
-      stop();
-    };
-  }, [runId]);
-
-  const final = isFinal(status);
+    });
+  }, [data, runId]);
   const result = status?.result;
   const failedStep = status?.steps?.find(step => step.state === 'failed');
   const from = describeVersion(status?.from);

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Palette, RefreshCw } from 'lucide-react';
 import { PageHeader, Spinner, confirm } from '@void/components/ui';
-import { startInterval } from '@void/utils/interval';
+import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import SourcePanel from '../components/SourcePanel.jsx';
 import CreationsPanel from '../components/CreationsPanel.jsx';
 import { request } from '../lib/request.js';
@@ -84,7 +84,8 @@ export default function AnimationPage() {
   }, [source.skillId]);
 
   const rendering = anyRendering(creations);
-  useEffect(() => (rendering ? startInterval(loadCreations, POLL_MS) : undefined), [rendering, loadCreations]);
+  // Render progress lives on the creations, so they are re-read while one renders
+  useVisibleRefetch(loadCreations, { intervalMs: POLL_MS, enabled: rendering });
 
   const run = async fn => {
     setBusy(true);

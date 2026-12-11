@@ -46,7 +46,7 @@ export const useWalkthroughSession = sessionId => {
     if (!loaded) return undefined;
     // Plain setInterval on purpose: walkthrough runs drive pages in background tabs, so this poll must
     // keep going while the tab is hidden (startInterval would pause it).
-    // eslint-disable-next-line no-restricted-globals
+    // eslint-disable-next-line no-restricted-globals -- must keep polling in a hidden tab (see above)
     const timer = setInterval(() => {
       apiJson(`/api/walkthroughs/sessions/${sessionId}`)
         .then(data => setSession(data.session))

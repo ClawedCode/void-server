@@ -15,12 +15,10 @@ import { PageHeader, EmptyState, Spinner, CustomSelect, confirm } from '../compo
 import ParamFields from '../components/imagegen/ParamFields';
 import HealthBadge from '../components/imagegen/HealthBadge';
 import { apiJson, apiFetch } from '../utils/api';
-import { startInterval } from '../utils/interval';
-import { useWebSocket } from '../contexts/WebSocketContext';
+import { useSocketEvent } from '../hooks/useSocketEvent';
 import { buildRequest, imageParams, paramsToValues, supports } from '../lib/imagegen';
 
 const MAX_PROMPT = 4000;
-const JOB_POLL_MS = 2000;
 const isActive = job => job && (job.status === 'queued' || job.status === 'running');
 
 const readAsDataUrl = file =>
@@ -142,10 +140,9 @@ const JobStatus = ({ job }) => {
 /**
  * Images: generate pictures with the owner's image generators (Settings › Images) and browse what was made.
  * The form's fields come from the chosen adapter's paramSpec; jobs report progress over the socket ("imagegen:job"),
- * with a poll as a fallback.
+ * and a reconnect re-reads the watched job.
  */
 const ImagesPage = () => {
-  const { socket } = useWebSocket();
   const [adapters, setAdapters] = useState(null);
   const [adapterId, setAdapterId] = useState('');
   const [prompt, setPrompt] = useState('');
@@ -177,7 +174,7 @@ const ImagesPage = () => {
     loadImages();
   }, [loadImages]);
 
-  // Socket and poll updates replace the watched job while it is queued or running; later ones are ignored.
+  // Socket updates (and the reconnect re-read) replace the watched job while it is queued or running; later ones are ignored.
   const onJobUpdate = useCallback(
     update =>
       setJob(current =>
@@ -199,21 +196,16 @@ const ImagesPage = () => {
     }
   }, [finished, loadImages]);
 
-  useEffect(() => {
-    if (!socket) return undefined;
-    socket.on('imagegen:job', onJobUpdate);
-    return () => socket.off('imagegen:job', onJobUpdate);
-  }, [socket, onJobUpdate]);
+  useSocketEvent('imagegen:job', onJobUpdate);
 
+  // Updates missed while the socket was down: read the watched job again on reconnect
   const activeJobId = isActive(job) ? job.id : null;
-  useEffect(() => {
-    if (!activeJobId) return undefined;
-    return startInterval(() => {
-      apiJson(`/api/imagegen/jobs/${encodeURIComponent(activeJobId)}`)
-        .then(data => onJobUpdate(data.job))
-        .catch(() => {});
-    }, JOB_POLL_MS);
-  }, [activeJobId, onJobUpdate]);
+  useSocketEvent('connect', () => {
+    if (!activeJobId) return;
+    apiJson(`/api/imagegen/jobs/${encodeURIComponent(activeJobId)}`)
+      .then(data => onJobUpdate(data.job))
+      .catch(() => {});
+  });
 
   const enabled = (adapters || []).filter(a => a.enabled);
   const adapter = enabled.find(a => a.id === adapterId) || enabled[0] || null;

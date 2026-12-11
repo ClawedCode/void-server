@@ -11,10 +11,11 @@ Code conventions and standards for void-server development.
 - **Functional components** - prefer functions over classes
 - **Responsive design** - use Tailwind responsive prefixes (sm:, md:, lg:)
 - **Test IDs** - add `data-testid` attributes to interactive elements (see below)
-- **No raw `setInterval` in views** - use `startInterval(fn, ms)` from `client/src/utils/interval.js` and return its stop function from the effect; it skips ticks while the tab is hidden
+- **No polling loops in views** - refresh on a socket event with `useSocketEvent`, or poll with `useVisibleRefetch` (see [Live data](#live-data-socket-events-and-polling)); never a raw `setInterval`
+- **No direct `localStorage` / `sessionStorage`** - use `local` / `session` from `client/src/utils/storage.js` (see [Browser storage](#browser-storage))
 - **No shell commands** - run processes with `execFile`/`spawn` and an argument array, never `exec` with a built string or `shell: true`
 
-Lint enforces the color, alert/confirm, `setInterval` and shell rules (`client/eslint.config.js`, `eslint.config.js`). Files that predate the color rule are listed in `LEGACY_COLOR_FILES` and report warnings until they move to theme variables; don't add to that list.
+Lint enforces the color, alert/confirm, polling and shell rules (`client/eslint.config.js`, `eslint.config.js`). Files that predate the color rule are listed in `LEGACY_COLOR_FILES` and report warnings until they move to theme variables; don't add to that list.
 
 ## UI Kit
 
@@ -33,6 +34,70 @@ Routed pages are lazy-loaded through `client/src/lib/lazyWithReload.js` and rend
 - **Badges:** `setNavBadge(id, value)` from `client/src/lib/navBadges.js` puts a count or short word on a nav item (`0`, `null` or `''` clears it); `id` is a manifest id (`'memories'`), a child id (`'prompts-templates'`) or a plugin entry id (`'plugin:<name>'`, `'plugin:<name>:<item path>'`). A static `badge` in the manifest works too; a value set at run time wins.
 - **Optional features:** read their state with `useFeatures()` (`client/src/hooks/useFeatures.js`) and `isFeatureOn(snapshot, id)`. Items with a `feature` drop out of the sidebar and palette when it is off, and Layout shows a "turned off" notice instead of their pages.
 - **Mobile top bar:** `MobileHeader` takes `headerActions` (a node) for header controls such as a notification bell; Layout passes them in, so they share the bar with the menu, search and restart buttons instead of taking a row of their own.
+
+## Live data: socket events and polling
+
+A view that shows server state which changes on its own keeps it fresh in this order of preference:
+
+1. **A socket event the server already emits.** `useSocketEvent(event, handler)` (`client/src/hooks/useSocketEvent.js`) subscribes while the component is mounted; `event` may be a list, and the handler may change between renders without resubscribing. Subscribe to `'connect'` as well to catch up on events missed while the socket was down (it fires on every reconnect).
+2. **A new emit where the data changes.** Server code calls `broadcastToOwner(event, payload)` from `server/utils/broadcast.js` (owner-authenticated sockets only). Keep payloads small (ids and states, not records) and let the view refetch; emit at most once per meaningful change (`client-errors:recorded` is deduped like the log, `jobs:changed` fires when a run starts and ends).
+3. **Polling, through `useVisibleRefetch`** (`client/src/hooks/useVisibleRefetch.js`), when nothing announces the change (cooldowns that expire, relative times, a server that is restarting):
+
+```jsx
+const { data, error, loading, refetch } = useVisibleRefetch(
+  signal => apiJson('/api/jobs', { signal }),
+  { intervalMs: 15_000, enabled: open, deps: [jobId] }
+);
+useSocketEvent(['jobs:changed', 'connect'], refetch);
+```
+
+It fetches at once and then every `intervalMs` (omit it to fetch once, plus on `refetch()`), only while `document.visibilityState` is `visible` (one fetch on returning to the tab), never overlaps calls (a tick during a call is skipped; `refetch()` during a call runs once more after it), passes an `AbortSignal` that is aborted on unmount, `enabled: false` or a `deps` change, and stretches the interval on consecutive errors (doubling, at most 8x) while keeping the last data. The logic lives in `client/src/lib/visibleRefetch.js` (unit-tested under Node).
+
+**Lint:** `setInterval` is banned in all client code, and importing `startInterval` (`client/src/utils/interval.js`) is banned in `client/src/pages`, `client/src/components` and the in-tree plugin clients; both messages point here. A tick that makes no requests (a clock for "5 min ago", reading an iframe's playback state) may use `startInterval` with `// eslint-disable-next-line no-restricted-imports -- <reason>`.
+
+Polling sites and what they use now:
+
+| View | Before | Now |
+|------|--------|-----|
+| Federation | 30 s poll of five routes | socket: `federation:*` events and `connect` |
+| Browsers (after a launch) | 2 s status poll per browser | socket: `browser:status` (emitted when the process exits) |
+| Logs › Browser errors | 30 s poll | socket: `client-errors:recorded` |
+| Logs › Incidents | 60 s poll + socket | socket (`incident:opened`/`resolved`) + `useVisibleRefetch` 60 s for repeat counts |
+| Settings › Jobs | 3 s / 15 s poll | socket: `jobs:changed` + `useVisibleRefetch` 15 s for next-run times |
+| Audio render, Renders, Images (while running) | fallback poll + socket | socket, re-read on `connect` |
+| Update check (sidebar), update progress, AI cooldowns | `startInterval` | `useVisibleRefetch` |
+| Plugin pages (Discord status, fine-tune jobs, animation renders, MUD auto-play) | `startInterval` | `useVisibleRefetch` |
+
+Kept as they are: the walkthrough session poll (it must run in hidden tabs; plain `setInterval` with a disable comment), the plugin-restart and self-update waits (the server is down, so there is no socket), and the Logs SSE reconnect timer.
+
+## Browser storage
+
+`client/src/utils/storage.js` exports `local` and `session` (localStorage and sessionStorage):
+
+- `get(key, fallback, { version })` / `set(key, value, { version })` / `remove(key)`: JSON under `void:<key>`, wrapped as `{ "v": version, "value": ... }`. A missing, malformed or other-version value reads as `fallback`; bump `version` when a value's shape changes. `set` and `remove` return `false` instead of throwing.
+- `raw.get/set/remove(key)`: plain strings under the exact key, for keys that predate the module (`void-theme`, `sidebarOpen`, the palette recents) so saved values survive.
+- `createStorage(() => area)` wraps any Storage-like object (tests use an in-memory one).
+
+Web Storage can throw (site data blocked, private modes, quota), and that cannot be detected without trying, so the module holds the one try/catch for it; nothing else needs one. The owner credential (`void-owner-key`, `client/src/utils/owner.js`) stays as it is.
+
+UI state that should survive leaving a page and coming back in the same tab (the selected tab, a list's filters) uses `useSessionState(key, initial)` (`client/src/hooks/useSessionState.js`), a `useState` stored in sessionStorage under `void:ui:<key>`. In use: Plugins tab, IPFS tab and type filter, Memories category, scope and sort. Not for data or anything secret.
+
+## Keyboard shortcuts
+
+`client/src/shortcuts/` is the shortcut registry. `ShortcutsLayer` (mounted once by Layout) owns the single keydown listener, the `?` help overlay (the kit's Modal) and the global shortcuts; components add their own:
+
+```jsx
+import { useShortcut, useSearchShortcut } from '../shortcuts/useShortcut';
+
+useShortcut('n', openNewForm, { description: 'New item', scope: 'This page' });
+useSearchShortcut(searchInputRef, 'Search memories'); // `/` focuses it
+```
+
+- **Keys:** space-separated steps, each `[mod+][alt+][shift+]key` (`'?'`, `'g m'`, `'mod+k'`, `'Escape'`); `mod` is Cmd on macOS and Ctrl elsewhere. A sequence must be completed within 1.5 s.
+- **Scope** is the heading the shortcut is listed under in the help overlay; registrations exist only while their component is mounted, so the overlay lists what is active. When several registrations share keys, the latest wins.
+- **Suppressed** while the focus is in an input, textarea, select or contenteditable element (a direct `shortcuts.register({ ..., allowInInputs: true })` opts out), inside an open dialog, during IME composition and for key repeats. Browser shortcuts with Ctrl/Cmd are left alone unless registered with `mod`.
+- **Go to:** `g` then a letter opens a page. Letters are the `shortcut` field of `NAV_ITEMS` (`client/src/config/navManifest.js`, unique; a unit test checks), offered only while the page's feature is on.
+- Cmd/Ctrl+K (command palette, handled by Layout) and Escape (closes the kit's overlays) are listed in the overlay for reference.
 
 ## Test IDs (data-testid)
 

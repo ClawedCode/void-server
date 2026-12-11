@@ -13,6 +13,7 @@ const { HttpError } = require('../lib/http-error')
 const { scrub } = require('../lib/scrub')
 const { fingerprintError, describeError } = require('../lib/incidents')
 const { getIncidents } = require('./incident-service')
+const { broadcastToOwner } = require('../utils/broadcast')
 
 const fsp = fs.promises
 const DEFAULTS = { maxBytes: 1024 * 1024, dedupeMs: 60_000 }
@@ -108,6 +109,8 @@ function createClientErrorLog (options = {}) {
   const now = options.now || Date.now
   const incidents = options.incidents || getIncidents()
   const log = options.log || ((line) => console.log(line))
+  // Tells open Logs › Browser views to refresh (at most once per fingerprint per dedupe window)
+  const notify = options.notify || broadcastToOwner
   const { maxBytes, dedupeMs } = { ...DEFAULTS, ...options }
 
   // fingerprint -> { writtenAt, lastSeen, suppressed } for the dedupe window
@@ -157,6 +160,7 @@ function createClientErrorLog (options = {}) {
     })
     recent.set(fingerprint, { writtenAt: t, lastSeen: t, suppressed: 0 })
     forgetOld(t)
+    notify('client-errors:recorded', { fingerprint })
     return { fingerprint, stored: true }
   }
 

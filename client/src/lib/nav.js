@@ -213,3 +213,11 @@ export const resolveRedirect = (pathname, search = '', redirects = REDIRECTS) =>
   const match = redirects.find(r => r.from === normalized);
   return match ? `${match.to}${search}` : null;
 };
+
+// `g <letter>` targets for the keyboard shortcuts: pages (and sub-pages) with a manifest `shortcut`
+// letter whose feature is on. [{ keys: 'g m', path: '/memories', label: 'Memories' }]
+export const navShortcuts = (items, isEnabled = alwaysOn) =>
+  visibleItems(items, isEnabled)
+    .flatMap(item => [item, ...(item.children || [])])
+    .filter(item => item.shortcut && item.path !== undefined)
+    .map(item => ({ keys: `g ${item.shortcut}`, path: item.path, label: item.label }));
