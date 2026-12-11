@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 env:
-  # Keep in step with the Dockerfile base image (node:20-slim)
-  NODE_VERSION: '20'
+  # Keep in step with the Dockerfile base image (node:24-bookworm-slim)
+  NODE_VERSION: '24'
 
 jobs:
   lint:
