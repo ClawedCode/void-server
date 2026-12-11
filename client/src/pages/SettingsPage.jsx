@@ -1,11 +1,12 @@
 import React, { useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Settings, Check, Palette, Cpu } from 'lucide-react';
+import { Settings, Check, Palette, Cpu, Clock } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useTheme } from '../contexts/ThemeContext';
 import AiSettings from '../components/ai/AiSettings';
 import OwnerAccessCard from '../components/OwnerAccessCard';
 import SecretsCard from '../components/SecretsCard';
+import JobsSettings from '../components/JobsSettings';
 
 const SettingsPage = () => {
   const { tab } = useParams();
@@ -17,7 +18,8 @@ const SettingsPage = () => {
     if (tab === 'providers') navigate('/settings/ai', { replace: true });
   }, [tab, navigate]);
 
-  const activeTab = tab === 'ai' || tab === 'providers' ? 'ai' : 'general';
+  const activeTab =
+    tab === 'ai' || tab === 'providers' ? 'ai' : tab === 'jobs' ? 'jobs' : 'general';
 
   const handleTabChange = newTab => {
     navigate(newTab === 'general' ? '/settings' : `/settings/${newTab}`);
@@ -31,7 +33,7 @@ const SettingsPage = () => {
         <div>
           <h1 className="text-2xl font-bold text-[var(--color-text-primary)]">Settings</h1>
           <p className="text-sm text-[var(--color-text-secondary)]">
-            Configure system preferences and AI
+            Configure system preferences, AI and scheduled jobs
           </p>
         </div>
       </div>
@@ -59,6 +61,18 @@ const SettingsPage = () => {
         >
           <Cpu className="w-4 h-4" />
           AI
+        </button>
+        <button
+          data-testid="tab-jobs"
+          onClick={() => handleTabChange('jobs')}
+          className={`px-4 py-2 font-medium transition-colors flex items-center gap-2 ${
+            activeTab === 'jobs'
+              ? 'text-[var(--color-primary)] border-b-2 border-[var(--color-primary)]'
+              : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+          }`}
+        >
+          <Clock className="w-4 h-4" />
+          Jobs
         </button>
       </div>
 
@@ -147,6 +161,8 @@ const SettingsPage = () => {
       )}
 
       {activeTab === 'ai' && <AiSettings />}
+
+      {activeTab === 'jobs' && <JobsSettings />}
     </div>
   );
 };
