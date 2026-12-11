@@ -161,3 +161,11 @@ test('bad files never break scenario or session listing', (t) => {
   assert.ok(lines.some(l => l.includes('scenarios/corrupt.json')), lines.join('\n'))
   assert.equal(lines.some(l => l.includes(root)), false)
 })
+
+// The Walkthroughs page renders target route, frame count and phase count from the list.
+test('listed scenarios include their target and phases', () => {
+  const { service } = setup(true)
+  const [listed] = service.listScenarios()
+  assert.equal(typeof listed.target?.route, 'string')
+  assert.ok(Array.isArray(listed.phases))
+})

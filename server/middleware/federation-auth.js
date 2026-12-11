@@ -1,5 +1,5 @@
 const { safeEqual } = require('../services/owner-key-service');
-const { isLoopbackAddress } = require('./require-owner');
+const { isLoopbackAddress, isOwner } = require('./require-owner');
 
 const DEFAULT_ALLOW_PATHS = new Set(['/manifest', '/identity', '/ping']);
 
@@ -47,6 +47,12 @@ function requireFederationAuth(options = {}) {
       return next();
     }
 
+    // The owner (key or password session) administers federation from any device.
+    if (isOwner(req)) {
+      req.federationAuth = { mode, role: 'admin', isLocal: false };
+      return next();
+    }
+
     const token = getAuthToken(req);
     if (!token) {
       return res.status(401).json({ success: false, error: 'Federation auth token required' });
@@ -78,12 +84,17 @@ function requireFederationAuth(options = {}) {
 function requireFederationRole(role) {
   return (req, res, next) => {
     const mode = process.env.FEDERATION_AUTH_MODE || 'off';
-    if (mode === 'off') return next();
-
     const currentRole = req.federationAuth?.role;
-    if (role === 'admin' && currentRole !== 'admin' && currentRole !== 'local') {
-      return res.status(403).json({ success: false, error: 'Admin role required' });
+
+    // Admin actions (peers, trust, DHT, relay settings) belong to this server's owner, so they need
+    // a local caller, the owner or the admin token even when federation auth is off.
+    if (role === 'admin') {
+      const allowed = currentRole === 'admin' || currentRole === 'local' || req.federationAuth?.isLocal || isOwner(req);
+      if (!allowed) return res.status(403).json({ success: false, error: 'Admin role required' });
+      return next();
     }
+
+    if (mode === 'off') return next();
 
     if (role === 'peer' && !['peer', 'admin', 'local'].includes(currentRole)) {
       return res.status(403).json({ success: false, error: 'Peer role required' });

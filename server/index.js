@@ -33,6 +33,7 @@ const ownerPasswordService = require('./services/owner-password-service');
 const { requireOwner, authenticateOwnerSocket, parseTrustProxy } = require('./middleware/require-owner');
 const ownerRoutes = require('./routes/owner');
 const { createPm2Routes } = require('./routes/pm2');
+const { ownerGate } = require('./middleware/owner-gate');
 const pm2Service = require('./services/pm2-service');
 const walkthroughRoutes = require('./routes/walkthroughs');
 const { setIO } = require('./utils/broadcast');
@@ -261,6 +262,10 @@ app.use((req, res, next) => {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   next();
 });
+
+// Every /api/* and /wallet/* route needs the owner (key or password session) unless it is on the
+// public list in middleware/owner-gate.js. Mounted before all routes, plugins included.
+app.use(ownerGate);
 
 // Basic health check
 app.get('/health', (req, res) => {

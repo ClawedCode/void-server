@@ -566,10 +566,20 @@ function ChatPage() {
     }
   };
 
-  // Export chat
+  // Export chat: fetched (so the owner credential is sent) and saved through an object URL
   const handleExport = async (format = 'markdown') => {
     if (!activeChat) return;
-    window.open(`/api/chat/${activeChat.id}/export?format=${format}`, '_blank');
+    const res = await fetch(`/api/chat/${activeChat.id}/export?format=${format}`).catch(() => null);
+    if (!res?.ok) {
+      toast.error('Failed to export chat');
+      return;
+    }
+    const url = URL.createObjectURL(await res.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `chat-${activeChat.id}.${format === 'markdown' ? 'md' : 'json'}`;
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   // Handle key press in input
