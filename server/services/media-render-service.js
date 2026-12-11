@@ -22,6 +22,7 @@ const defaultQuality = require('../lib/media-quality')
 const { validateRenderInput } = require('../lib/media-render/validate')
 const { FORMATS, encodeArgs, gifPaletteArgs, gifEncodeArgs, startEncoder } = require('../lib/media-render/encode')
 const { createHarnessRunner } = require('../lib/media-render/runner')
+const { createSerialQueue, createStatusReporter } = require('../lib/serial-queue')
 
 const MAX_PENDING = 4
 const MAX_FAILED_KEPT = 20
@@ -50,10 +51,6 @@ const createMediaRenderService = ({
   let harness = runner
   const getRunner = () => harness || (harness = createHarnessRunner())
 
-  const jobs = new Map() // queued, rendering, encoding and failed jobs; done renders live on disk
-  const queue = []
-  let running = null
-  let idleWaiters = []
   let staleTempCleared = false
 
   const recordPath = (id) => path.join(rendersDir, `${id}.json`)
@@ -68,21 +65,11 @@ const createMediaRenderService = ({
     ...(job.error ? { error: job.error, line: job.line } : {})
   })
 
-  let lastProgressEmit = 0
   const emit = (payload) => broadcast(PROGRESS_EVENT, payload)
-  const setStatus = (job, status, progress = job.progress) => {
-    Object.assign(job, { status, progress })
-    lastProgressEmit = Date.now()
-    emit(publicJob(job))
-  }
-  const setProgress = (job, progress) => {
-    job.progress = progress
-    if (Date.now() - lastProgressEmit >= PROGRESS_INTERVAL_MS) setStatus(job, job.status)
-  }
+  const { setStatus, setProgress } = createStatusReporter({ emit, publicJob, intervalMs: PROGRESS_INTERVAL_MS })
 
-  const pendingCount = () => queue.length + (running ? 1 : 0)
   const assertRoom = () => {
-    if (pendingCount() >= maxPending) throw new HttpError(429, `The render queue is full (${maxPending} renders); try again when one finishes`)
+    if (queue.isFull()) throw new HttpError(429, `The render queue is full (${maxPending} renders); try again when one finishes`)
   }
 
   // isFfmpegAvailable never downloads; getFfprobePath is only reached once ffmpeg is known to exist
@@ -132,11 +119,10 @@ const createMediaRenderService = ({
         createdAt: new Date().toISOString()
       }
     }
-    jobs.set(job.id, job)
-    queue.push(job)
+    queue.add(job)
     console.log(`🎞️ Render ${job.id} queued: ${params.kind} -> ${params.format} ${params.width}x${params.height}, ${params.frames} frame(s)`)
     emit(publicJob(job))
-    pump()
+    queue.pump()
     return { id: job.id, status: job.status }
   }
 
@@ -224,7 +210,7 @@ const createMediaRenderService = ({
         renderMs: Date.now() - started
       }
       await writeJsonAtomic(recordPath(job.id), record)
-      jobs.delete(job.id)
+      queue.jobs.delete(job.id)
       const flash = record.flashSafe === false ? ' ⚠️ fails the flash check' : ''
       console.log(`✅ Render ${job.id} done: ${file}, ${size} bytes in ${record.renderMs} ms${flash}`)
       emit({ ...record, status: 'done', progress: 1 })
@@ -233,33 +219,18 @@ const createMediaRenderService = ({
       Object.assign(job, { error: publicMessage(err), line: err.line ?? null })
       console.log(`❌ Render ${job.id} failed: ${job.error}`)
       setStatus(job, 'failed')
-      const failed = [...jobs.values()].filter(j => j.status === 'failed')
-      failed.slice(0, Math.max(0, failed.length - MAX_FAILED_KEPT)).forEach(j => jobs.delete(j.id))
     } finally {
       await fsp.rm(dir, { recursive: true, force: true })
     }
   }
 
-  const pump = () => {
-    if (running) return
-    const job = queue.shift()
-    if (!job) {
-      const waiters = idleWaiters
-      idleWaiters = []
-      waiters.forEach(resolve => resolve())
-      return
-    }
-    running = job
-    job.finished = run(job)
-      .catch(err => console.log(`❌ Render ${job.id} cleanup failed: ${err.message}`))
-      .finally(() => {
-        running = null
-        pump()
-      })
-  }
-
-  // Resolves once nothing is queued or rendering
-  const idle = () => (running || queue.length ? new Promise(resolve => idleWaiters.push(resolve)) : Promise.resolve())
+  // Finished renders leave the Map (they live on disk); the newest failures stay listed
+  const queue = createSerialQueue({
+    run,
+    maxPending,
+    keep: { when: (job) => job.status === 'failed', max: MAX_FAILED_KEPT },
+    onError: (job, err) => console.log(`❌ Render ${job.id} cleanup failed: ${err.message}`)
+  })
 
   const readRecord = (id) => readJson(recordPath(id), null).catch(() => null)
 
@@ -270,13 +241,13 @@ const createMediaRenderService = ({
     })
     const records = await Promise.all(names.filter(n => RECORD_FILE.test(n)).map(n => readRecord(n.slice(0, -5))))
     const done = records.filter(Boolean).map(r => ({ ...r, status: 'done', progress: 1 }))
-    return [...[...jobs.values()].map(publicJob), ...done]
+    return [...[...queue.jobs.values()].map(publicJob), ...done]
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
   }
 
   const get = async (id) => {
     assertSafeId(id)
-    const job = jobs.get(id)
+    const job = queue.jobs.get(id)
     if (job) return publicJob(job)
     const record = await readRecord(id)
     return record ? { ...record, status: 'done', progress: 1 } : null
@@ -297,14 +268,14 @@ const createMediaRenderService = ({
   // Cancels a queued or running job, or deletes a finished render. False when the id is unknown.
   const remove = async (id) => {
     assertSafeId(id)
-    const job = jobs.get(id)
-    if (job && job.status === 'queued') queue.splice(queue.indexOf(job), 1)
-    if (job && job === running) {
+    const job = queue.jobs.get(id)
+    if (job) queue.dequeue(job)
+    if (job && job === queue.running()) {
       job.cancelled = true
       if (job.encoder) job.encoder.kill()
-      await job.finished
+      await queue.settled()
     }
-    jobs.delete(id)
+    queue.jobs.delete(id)
     const names = [`${id}.json`, ...Object.values(FORMATS).map(f => `${id}.${f.ext}`)]
     const removed = await Promise.all(names.map(name => fsp.rm(path.join(rendersDir, name)).then(() => true, () => false)))
     const found = Boolean(job) || removed.some(Boolean)
@@ -317,7 +288,7 @@ const createMediaRenderService = ({
 
   const close = () => (harness ? harness.close() : Promise.resolve())
 
-  return { start, still, list, get, file, remove, idle, close }
+  return { start, still, list, get, file, remove, idle: queue.idle, close }
 }
 
 let instance = null

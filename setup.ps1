@@ -86,7 +86,7 @@ if ($missing.Count -gt 0) {
         Write-Host "  Docker Desktop: https://www.docker.com/products/docker-desktop/" -ForegroundColor Cyan
     }
     if ($missing -contains "node") {
-        Write-Host "  Node.js 18+:    https://nodejs.org/" -ForegroundColor Cyan
+        Write-Host "  Node.js 22+:    https://nodejs.org/" -ForegroundColor Cyan
     }
     Write-Host ""
     exit 1

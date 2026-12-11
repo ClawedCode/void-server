@@ -1,11 +1,12 @@
 # Void Server - Production Dockerfile
 # Multi-stage build for optimized production image
-# Uses Debian slim images (Alpine musl libc can cause esbuild/Vite issues)
+# Uses Debian slim images (Alpine musl libc can cause esbuild/Vite issues), pinned to
+# bookworm: on trixie libasound2 is a virtual package and the apt-get install below fails
 
 # =============================================================================
 # Stage 1: Builder - Install dependencies and build client
 # =============================================================================
-FROM node:20-slim AS builder
+FROM node:24-bookworm-slim AS builder
 
 WORKDIR /app
 
@@ -28,7 +29,7 @@ RUN npm run build --prefix client
 # =============================================================================
 # Stage 2: Production - Runtime image with rebuild capability
 # =============================================================================
-FROM node:20-slim
+FROM node:24-bookworm-slim
 
 # Install system dependencies:
 # - ffmpeg: video processing (video-download plugin)
@@ -95,7 +96,7 @@ EXPOSE 4401
 
 # Health check (using node since wget/curl not in slim image)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-  CMD node -e "fetch('http://localhost:4401/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"
+  CMD node -e "fetch('http://localhost:' + (process.env.PORT || 4401) + '/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"
 
 # Start server with PM2 for process management and log streaming
 # pm2-runtime is designed for Docker: keeps foreground, handles signals, streams logs
