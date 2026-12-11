@@ -51,10 +51,10 @@ test('registered tools are namespaced <plugin-short-name>.<tool> and listed', as
   const registry = createToolRegistry()
   const tools = registry.forPlugin('void-plugin-weather')
   const registered = tools.register({ name: 'forecast', ...echo, inputSchema: { type: 'object', properties: { city: { type: 'string' } } } })
-  assert.equal(registered, 'weather.forecast')
+  assert.equal(registered, 'weather_forecast')
   tools.register({ name: 'alerts', ...echo, write: true })
   const listed = registry.list()
-  assert.deepEqual(listed.map(t => t.name), ['weather.forecast', 'weather.alerts'])
+  assert.deepEqual(listed.map(t => t.name), ['weather_forecast', 'weather_alerts'])
   assert.deepEqual(listed[0].inputSchema, { type: 'object', properties: { city: { type: 'string' } } })
   assert.deepEqual(listed[1].inputSchema, { type: 'object', properties: {} })
   assert.equal(listed[0].write, false)
@@ -66,6 +66,8 @@ test('registered tools are namespaced <plugin-short-name>.<tool> and listed', as
 test('invalid registrations are refused', () => {
   const tools = createToolRegistry().forPlugin('void-plugin-weather')
   assert.throws(() => tools.register({ ...echo, name: 'has.dot' }), /name/)
+  // The full "<short>_<name>" must still fit the 64 characters model APIs accept
+  assert.throws(() => tools.register({ ...echo, name: 'x'.repeat(64) }), /longer than 64/)
   assert.throws(() => tools.register({ ...echo, name: '' }), /name/)
   assert.throws(() => tools.register({ ...echo, name: 'x'.repeat(65) }), /name/)
   assert.throws(() => tools.register({ name: 'ok', handler: echo.handler }), /description/)
@@ -85,7 +87,7 @@ test('unregistering a plugin removes only its tools', () => {
   registry.forPlugin('void-plugin-a').register({ name: 'one', ...echo })
   registry.forPlugin('void-plugin-b').register({ name: 'two', ...echo })
   registry.unregisterPlugin('void-plugin-a')
-  assert.deepEqual(registry.list().map(t => t.name), ['b.two'])
+  assert.deepEqual(registry.list().map(t => t.name), ['b_two'])
 })
 
 test('loading registers plugin tools; unloadPlugin and a failed init remove them', async (t) => {
@@ -106,12 +108,12 @@ test('loading registers plugin tools; unloadPlugin and a failed init remove them
   const core = makeCore({ pluginDirs: [pluginsDir] })
   const loaded = await loadPlugins(express(), core)
   assert.deepEqual(loaded.map(p => p.name).sort(), ['void-plugin-good', 'void-plugin-nocap'])
-  assert.deepEqual(core.toolRegistry.list().map(t => t.name), ['good.ping'])
+  assert.deepEqual(core.toolRegistry.list().map(t => t.name), ['good_ping'])
   assert.equal(await core.toolRegistry.list()[0].handler({}), 'pong')
 
   // Loading again starts from a clean registry instead of failing on duplicates
   await loadPlugins(express(), core)
-  assert.deepEqual(core.toolRegistry.list().map(t => t.name), ['good.ping'])
+  assert.deepEqual(core.toolRegistry.list().map(t => t.name), ['good_ping'])
 
   unloadPlugin('void-plugin-good', { toolRegistry: core.toolRegistry })
   assert.deepEqual(core.toolRegistry.list(), [])

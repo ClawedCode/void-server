@@ -72,18 +72,18 @@ test('initialize, tools/list and tools/call over stdio, with stdout kept clean',
   client.send(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }))
 
   const list = await client.request('tools/list')
-  assert.deepEqual(list.result.tools.map(tool => tool.name), ['memory.search', 'memory.get', 'memory.related', 'memory.recall'])
+  assert.deepEqual(list.result.tools.map(tool => tool.name), ['memory_search', 'memory_get', 'memory_related', 'memory_recall'])
 
-  const search = await client.request('tools/call', { name: 'memory.search', arguments: { query: SECRET_QUERY } })
+  const search = await client.request('tools/call', { name: 'memory_search', arguments: { query: SECRET_QUERY } })
   assert.equal(search.result.isError, false)
   const payload = JSON.parse(search.result.content[0].text)
   assert.equal(payload.memories[0].id, 'mem_1')
   assert.equal(payload.memories[0].embedding, undefined)
 
-  const recall = await client.request('tools/call', { name: 'memory.recall', arguments: { context: 'anything' } })
+  const recall = await client.request('tools/call', { name: 'memory_recall', arguments: { context: 'anything' } })
   assert.equal(JSON.parse(recall.result.content[0].text).memories[0].match, 'keyword')
 
-  const add = await client.request('tools/call', { name: 'memory.add', arguments: { content: 'x' } })
+  const add = await client.request('tools/call', { name: 'memory_add', arguments: { content: 'x' } })
   assert.equal(add.result.isError, true)
 
   // A line that is not JSON gets a parse error and the session goes on
@@ -103,7 +103,7 @@ test('initialize, tools/list and tools/call over stdio, with stdout kept clean',
   const auditDir = path.join(dataDir, 'audit')
   const raw = fs.readdirSync(auditDir).map(f => fs.readFileSync(path.join(auditDir, f), 'utf8')).join('')
   const entries = raw.trim().split('\n').map(line => JSON.parse(line))
-  assert.deepEqual(entries.map(e => [e.target, e.detail.status]), [['memory.search', 'ok'], ['memory.recall', 'ok'], ['memory.add', 'refused']])
+  assert.deepEqual(entries.map(e => [e.target, e.detail.status]), [['memory_search', 'ok'], ['memory_recall', 'ok'], ['memory_add', 'refused']])
   assert.deepEqual(entries[0].actor, { type: 'mcp', label: 'MCP client (stdio)' })
   assert.ok(!raw.includes('spare keys'))
 })

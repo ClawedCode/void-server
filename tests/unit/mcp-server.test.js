@@ -45,7 +45,7 @@ test('initialize negotiates the protocol version and advertises tools', async ()
   assert.deepEqual(res.result.capabilities, { tools: { listChanged: false } })
   assert.equal(res.result.serverInfo.name, 'void-server')
   assert.equal(res.result.serverInfo.version, '9.9.9')
-  assert.ok(res.result.instructions.includes('memory.recall'))
+  assert.ok(res.result.instructions.includes('memory_recall'))
 
   const unknown = await request('initialize', { protocolVersion: '1999-01-01' })
   assert.equal(unknown.result.protocolVersion, SUPPORTED_PROTOCOL_VERSIONS[0])
@@ -67,39 +67,39 @@ test('malformed messages and unknown methods are JSON-RPC errors', async () => {
   assert.equal((await server.handle({ jsonrpc: '2.0', id: 1, method: 42 })).error.code, -32600)
   const missing = await request('resources/list')
   assert.equal(missing.error.code, -32601)
-  const badParams = await request('tools/call', { name: 'memory.search', arguments: 'query' })
+  const badParams = await request('tools/call', { name: 'memory_search', arguments: 'query' })
   assert.equal(badParams.error.code, -32602)
 })
 
-test('tools/list hides memory.add without the write grant and shows it with it', async () => {
+test('tools/list hides memory_add without the write grant and shows it with it', async () => {
   const ctx = setup()
   const names = (await ctx.request('tools/list')).result.tools.map(t => t.name)
-  assert.deepEqual(names, ['memory.search', 'memory.get', 'memory.related', 'memory.recall'])
+  assert.deepEqual(names, ['memory_search', 'memory_get', 'memory_related', 'memory_recall'])
   ctx.state.allowWrite = true
   const tools = (await ctx.request('tools/list')).result.tools
-  assert.deepEqual(tools.map(t => t.name), ['memory.search', 'memory.get', 'memory.related', 'memory.recall', 'memory.add'])
+  assert.deepEqual(tools.map(t => t.name), ['memory_search', 'memory_get', 'memory_related', 'memory_recall', 'memory_add'])
   for (const tool of tools) {
     assert.deepEqual(Object.keys(tool).sort(), ['description', 'inputSchema', 'name'])
   }
 })
 
-test('memory.add is refused without the write grant and never reaches the memory service', async () => {
+test('memory_add is refused without the write grant and never reaches the memory service', async () => {
   const ctx = setup()
-  const res = await ctx.call('memory.add', { content: 'remember this' })
+  const res = await ctx.call('memory_add', { content: 'remember this' })
   assert.equal(res.result.isError, true)
   assert.match(res.result.content[0].text, /write access/)
   assert.deepEqual(ctx.memoryCalls, [])
   assert.equal(ctx.audits.at(-1).detail.status, 'refused')
 
   ctx.state.allowWrite = true
-  const ok = await ctx.call('memory.add', { content: 'remember this' })
+  const ok = await ctx.call('memory_add', { content: 'remember this' })
   assert.equal(ok.result.isError, false)
   assert.deepEqual(ctx.memoryCalls, [['add', { content: 'remember this', category: undefined, importance: undefined }]])
 })
 
 test('tools/call returns the result as JSON text', async () => {
   const { call, memoryCalls } = setup()
-  const res = await call('memory.search', { query: 'cats', limit: 3 })
+  const res = await call('memory_search', { query: 'cats', limit: 3 })
   assert.equal(res.result.isError, false)
   assert.equal(res.result.content[0].type, 'text')
   const payload = JSON.parse(res.result.content[0].text)
@@ -110,24 +110,24 @@ test('tools/call returns the result as JSON text', async () => {
 
 test('unknown tools are a protocol error; bad arguments and failures are tool errors', async () => {
   const { call } = setup()
-  assert.equal((await call('memory.nope', {})).error.code, -32602)
-  const bad = await call('memory.search', {})
+  assert.equal((await call('memory_nope', {})).error.code, -32602)
+  const bad = await call('memory_search', {})
   assert.equal(bad.result.isError, true)
   assert.match(bad.result.content[0].text, /query/)
-  const failed = await call('memory.recall', { context: 'anything' })
+  const failed = await call('memory_recall', { context: 'anything' })
   assert.equal(failed.result.isError, true)
   assert.match(failed.result.content[0].text, /^Tool failed/)
 })
 
 test('audit entries name the tool and result count, never the query text', async () => {
   const ctx = setup()
-  await ctx.call('memory.search', { query: SECRET_QUERY })
-  await ctx.call('memory.recall', { context: SECRET_QUERY })
-  await ctx.call('memory.get', { id: SECRET_QUERY })
+  await ctx.call('memory_search', { query: SECRET_QUERY })
+  await ctx.call('memory_recall', { context: SECRET_QUERY })
+  await ctx.call('memory_get', { id: SECRET_QUERY })
   assert.deepEqual(ctx.audits.map(a => [a.action, a.target, a.detail.status, a.detail.results]), [
-    ['mcp.tool.call', 'memory.search', 'ok', 1],
-    ['mcp.tool.call', 'memory.recall', 'error', 0],
-    ['mcp.tool.call', 'memory.get', 'error', 0]
+    ['mcp.tool.call', 'memory_search', 'ok', 1],
+    ['mcp.tool.call', 'memory_recall', 'error', 0],
+    ['mcp.tool.call', 'memory_get', 'error', 0]
   ])
   assert.deepEqual(ctx.audits[0].actor, { type: 'mcp', label: 'MCP client (http)' })
   assert.equal(ctx.audits[0].detail.transport, 'http')
@@ -142,14 +142,14 @@ test('plugin tools are listed, called with their arguments, capped and audited',
   ]
   const ctx = setup({ pluginTools })
   const names = (await ctx.request('tools/list')).result.tools.map(t => t.name)
-  assert.ok(names.includes('demo.echo') && names.includes('demo.flood'))
-  assert.ok(!names.includes('demo.erase'))
+  assert.ok(names.includes('demo_echo') && names.includes('demo_flood'))
+  assert.ok(!names.includes('demo_erase'))
 
-  const echoed = await ctx.call('demo.echo', { a: 1 })
+  const echoed = await ctx.call('demo_echo', { a: 1 })
   assert.deepEqual(JSON.parse(echoed.result.content[0].text), { got: { a: 1 } })
-  const flooded = await ctx.call('demo.flood', {})
+  const flooded = await ctx.call('demo_flood', {})
   assert.ok(Buffer.byteLength(flooded.result.content[0].text) <= LIMITS.MAX_RESPONSE_BYTES)
   assert.match(flooded.result.content[0].text, /truncated/)
-  assert.equal((await ctx.call('demo.erase', {})).result.isError, true)
-  assert.deepEqual(ctx.audits.map(a => a.target), ['demo.echo', 'demo.flood', 'demo.erase'])
+  assert.equal((await ctx.call('demo_erase', {})).result.isError, true)
+  assert.deepEqual(ctx.audits.map(a => a.target), ['demo_echo', 'demo_flood', 'demo_erase'])
 })

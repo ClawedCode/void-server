@@ -7,9 +7,9 @@ const LIMITS = Object.freeze({
   MAX_TAGS: 10,
   MAX_TAG_CHARS: 50,
   MAX_RESPONSE_BYTES: 32 * 1024, // serialized tool result, whole response
-  MAX_QUERY_CHARS: 500,       // memory.search query, memory.get/related id
-  MAX_RECALL_CHARS: 4000,     // memory.recall context
-  MAX_ADD_CHARS: 4000         // memory.add content
+  MAX_QUERY_CHARS: 500,       // memory_search query, memory_get/related id
+  MAX_RECALL_CHARS: 4000,     // memory_recall context
+  MAX_ADD_CHARS: 4000         // memory_add content
 })
 
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}…` : text)

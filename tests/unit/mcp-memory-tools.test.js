@@ -38,33 +38,33 @@ const fakeMemory = (answers = {}) => {
 
 const toolsFor = (memory) => Object.fromEntries(createMemoryTools({ memory }).map(t => [t.name, t]))
 
-test('the five memory tools are defined with object input schemas; only memory.add writes', () => {
+test('the five memory tools are defined with object input schemas; only memory_add writes', () => {
   const tools = createMemoryTools({ memory: fakeMemory() })
-  assert.deepEqual(tools.map(t => t.name), ['memory.search', 'memory.get', 'memory.related', 'memory.recall', 'memory.add'])
+  assert.deepEqual(tools.map(t => t.name), ['memory_search', 'memory_get', 'memory_related', 'memory_recall', 'memory_add'])
   for (const tool of tools) {
     assert.equal(tool.inputSchema.type, 'object', tool.name)
     assert.ok(tool.description.length > 20, tool.name)
     assert.equal(typeof tool.handler, 'function')
   }
-  assert.deepEqual(tools.filter(t => t.write).map(t => t.name), ['memory.add'])
+  assert.deepEqual(tools.filter(t => t.write).map(t => t.name), ['memory_add'])
 })
 
-test('memory.search passes the query and a clamped limit', async () => {
+test('memory_search passes the query and a clamped limit', async () => {
   const memory = fakeMemory({ search: [memoryNode(1)] })
   const tools = toolsFor(memory)
-  const result = await tools['memory.search'].handler({ query: 'void cats' })
+  const result = await tools['memory_search'].handler({ query: 'void cats' })
   assert.deepEqual(memory.calls.at(-1), ['search', 'void cats', 10])
   assert.equal(result.count, 1)
   assert.equal(result.memories[0].id, 'mem_1')
-  await tools['memory.search'].handler({ query: 'x', limit: 500 })
+  await tools['memory_search'].handler({ query: 'x', limit: 500 })
   assert.deepEqual(memory.calls.at(-1), ['search', 'x', LIMITS.MAX_ITEMS])
-  await tools['memory.search'].handler({ query: 'x', limit: 0 })
+  await tools['memory_search'].handler({ query: 'x', limit: 0 })
   assert.deepEqual(memory.calls.at(-1), ['search', 'x', 1])
-  await tools['memory.search'].handler({ query: 'x', limit: 'lots' })
+  await tools['memory_search'].handler({ query: 'x', limit: 'lots' })
   assert.deepEqual(memory.calls.at(-1), ['search', 'x', 10])
 })
 
-test('memory.get, memory.related and memory.recall map onto their services', async () => {
+test('memory_get, memory_related and memory_recall map onto their services', async () => {
   const memory = fakeMemory({
     get: (id) => (id === 'mem_1' ? memoryNode(1) : null),
     related: [memoryNode(2), memoryNode(3)],
@@ -72,49 +72,49 @@ test('memory.get, memory.related and memory.recall map onto their services', asy
   })
   const tools = toolsFor(memory)
 
-  const got = await tools['memory.get'].handler({ id: 'mem_1' })
+  const got = await tools['memory_get'].handler({ id: 'mem_1' })
   assert.deepEqual(memory.calls.at(-1), ['get', 'mem_1'])
   assert.equal(got.memories[0].content, 'memory 1')
-  await assert.rejects(tools['memory.get'].handler({ id: 'mem_404' }), /not found/i)
+  await assert.rejects(tools['memory_get'].handler({ id: 'mem_404' }), /not found/i)
 
-  const related = await tools['memory.related'].handler({ id: 'mem_1', limit: 2 })
+  const related = await tools['memory_related'].handler({ id: 'mem_1', limit: 2 })
   assert.deepEqual(memory.calls.at(-1), ['related', 'mem_1', 2])
   assert.deepEqual(related.memories.map(m => m.id), ['mem_2', 'mem_3'])
 
-  const recalled = await tools['memory.recall'].handler({ context: 'what do we know about the void?', limit: 3 })
+  const recalled = await tools['memory_recall'].handler({ context: 'what do we know about the void?', limit: 3 })
   assert.deepEqual(memory.calls.at(-1), ['recall', 'what do we know about the void?', 3])
   assert.equal(recalled.memories[0].content, 'flat text')
   assert.equal(recalled.memories[0].match, 'semantic')
   assert.equal(recalled.memories[0].score, 0.8)
 })
 
-test('memory.add validates input and passes content, category and importance', async () => {
+test('memory_add validates input and passes content, category and importance', async () => {
   const memory = fakeMemory()
   const tools = toolsFor(memory)
-  await assert.rejects(tools['memory.add'].handler({}), /content/)
-  await assert.rejects(tools['memory.add'].handler({ content: '   ' }), /content/)
-  await assert.rejects(tools['memory.add'].handler({ content: 'x'.repeat(LIMITS.MAX_ADD_CHARS + 1) }), /content/)
-  await assert.rejects(tools['memory.add'].handler({ content: 'ok', category: 'nope' }), /category/)
-  await assert.rejects(tools['memory.add'].handler({ content: 'ok', importance: 2 }), /importance/)
+  await assert.rejects(tools['memory_add'].handler({}), /content/)
+  await assert.rejects(tools['memory_add'].handler({ content: '   ' }), /content/)
+  await assert.rejects(tools['memory_add'].handler({ content: 'x'.repeat(LIMITS.MAX_ADD_CHARS + 1) }), /content/)
+  await assert.rejects(tools['memory_add'].handler({ content: 'ok', category: 'nope' }), /category/)
+  await assert.rejects(tools['memory_add'].handler({ content: 'ok', importance: 2 }), /importance/)
   assert.equal(memory.calls.length, 0)
 
-  const added = await tools['memory.add'].handler({ content: ' learned a thing ', category: 'social', importance: 0.9 })
+  const added = await tools['memory_add'].handler({ content: ' learned a thing ', category: 'social', importance: 0.9 })
   assert.deepEqual(memory.calls.at(-1), ['add', { content: 'learned a thing', category: 'social', importance: 0.9 }])
   assert.equal(added.count, 1)
   assert.equal(added.memories[0].provenance.source, 'mcp')
 
-  await tools['memory.add'].handler({ content: 'no extras' })
+  await tools['memory_add'].handler({ content: 'no extras' })
   assert.deepEqual(memory.calls.at(-1), ['add', { content: 'no extras', category: undefined, importance: undefined }])
 })
 
 test('query, id and context arguments are required strings of bounded length', async () => {
   const tools = toolsFor(fakeMemory())
-  await assert.rejects(tools['memory.search'].handler({}), /query/)
-  await assert.rejects(tools['memory.search'].handler({ query: 42 }), /query/)
-  await assert.rejects(tools['memory.search'].handler({ query: 'x'.repeat(LIMITS.MAX_QUERY_CHARS + 1) }), /query/)
-  await assert.rejects(tools['memory.get'].handler({ id: '' }), /id/)
-  await assert.rejects(tools['memory.related'].handler({ id: ['a'] }), /id/)
-  await assert.rejects(tools['memory.recall'].handler({ context: '' }), /context/)
+  await assert.rejects(tools['memory_search'].handler({}), /query/)
+  await assert.rejects(tools['memory_search'].handler({ query: 42 }), /query/)
+  await assert.rejects(tools['memory_search'].handler({ query: 'x'.repeat(LIMITS.MAX_QUERY_CHARS + 1) }), /query/)
+  await assert.rejects(tools['memory_get'].handler({ id: '' }), /id/)
+  await assert.rejects(tools['memory_related'].handler({ id: ['a'] }), /id/)
+  await assert.rejects(tools['memory_recall'].handler({ context: '' }), /context/)
 })
 
 test('results carry ids and provenance but never embeddings or metrics', async () => {
@@ -123,7 +123,7 @@ test('results carry ids and provenance but never embeddings or metrics', async (
     provenance: { sourceServerId: 'void-abc', originalId: 'mem_9', importedAt: '2026-11-01T00:00:00.000Z', contentHash: 'h' }
   })
   const tools = toolsFor(fakeMemory({ search: [federated] }))
-  const result = await tools['memory.search'].handler({ query: 'x' })
+  const result = await tools['memory_search'].handler({ query: 'x' })
   const [m] = result.memories
   assert.equal(m.id, 'mem_5')
   assert.deepEqual(m.provenance, {
@@ -142,7 +142,7 @@ test('at most 25 items, each trimmed, are returned even when a service ignores t
     tags: Array.from({ length: 40 }, (_, t) => `tag-${t}-${'y'.repeat(100)}`)
   }))
   const tools = toolsFor(fakeMemory({ search: many, related: many, recall: many }))
-  for (const [name, args] of [['memory.search', { query: 'x', limit: 25 }], ['memory.related', { id: 'mem_1', limit: 99 }], ['memory.recall', { context: 'x', limit: 25 }]]) {
+  for (const [name, args] of [['memory_search', { query: 'x', limit: 25 }], ['memory_related', { id: 'mem_1', limit: 99 }], ['memory_recall', { context: 'x', limit: 25 }]]) {
     const result = await tools[name].handler(args)
     assert.ok(result.memories.length <= LIMITS.MAX_ITEMS, name)
     for (const m of result.memories) {
@@ -158,12 +158,12 @@ test('the whole response stays under the byte cap, dropping trailing items and s
   // 3-byte characters: 25 items x 1000 chars would be ~75 KB without the cap
   const heavy = Array.from({ length: 25 }, (_, i) => memoryNode(i, { content: { text: '€'.repeat(5000) } }))
   const tools = toolsFor(fakeMemory({ search: heavy }))
-  const result = await tools['memory.search'].handler({ query: 'x', limit: 25 })
+  const result = await tools['memory_search'].handler({ query: 'x', limit: 25 })
   assert.ok(Buffer.byteLength(JSON.stringify(result)) <= LIMITS.MAX_RESPONSE_BYTES)
   assert.equal(result.truncated, true)
   assert.equal(result.count, result.memories.length)
   assert.ok(result.memories.length > 0 && result.memories.length < 25)
 
-  const light = await toolsFor(fakeMemory({ search: [memoryNode(1)] }))['memory.search'].handler({ query: 'x' })
+  const light = await toolsFor(fakeMemory({ search: [memoryNode(1)] }))['memory_search'].handler({ query: 'x' })
   assert.equal(light.truncated, false)
 })

@@ -156,7 +156,7 @@ const McpCard = () => {
             onChange={e => update({ allowWrite: e.target.checked })}
             data-testid="mcp-write-toggle"
           />
-          Allow writes (the <span className="font-mono">memory.add</span> tool)
+          Allow writes (the <span className="font-mono">memory_add</span> tool)
         </label>
       </div>
 

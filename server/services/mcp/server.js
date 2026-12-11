@@ -2,7 +2,7 @@
 // tools/list, tools/call), independent of transport. scripts/mcp-stdio.js and server/routes/mcp.js feed it
 // one parsed message at a time and send back what handle() returns (null: nothing to send).
 //
-// Write tools (memory.add, plugin tools registered with write: true) are hidden from tools/list and refused
+// Write tools (memory_add, plugin tools registered with write: true) are hidden from tools/list and refused
 // unless allowWrite() is true. Every tools/call on a known tool is audited with the tool name, outcome and
 // result count; arguments (query text) are never recorded.
 const { LIMITS, clip, ToolError } = require('./limits')
@@ -13,9 +13,9 @@ const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '
 
 const INSTRUCTIONS = [
   'Tools for the void-server memory graph.',
-  'Use memory.recall with the task or conversation at hand to pull relevant context,',
-  'memory.search for specific words, and memory.get or memory.related to follow memory ids.',
-  'memory.add (when available) stores a new memory.'
+  'Use memory_recall with the task or conversation at hand to pull relevant context,',
+  'memory_search for specific words, and memory_get or memory_related to follow memory ids.',
+  'memory_add (when available) stores a new memory.'
 ].join(' ')
 
 const ERRORS = {

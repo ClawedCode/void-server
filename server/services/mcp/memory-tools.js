@@ -97,7 +97,7 @@ const idSchema = { type: 'string', description: 'Memory id, as returned by anoth
 
 const createMemoryTools = ({ memory = defaultMemory } = {}) => [
   {
-    name: 'memory.search',
+    name: 'memory_search',
     description: 'Search the void-server memory graph for memories whose text or tags contain the query. Returns ids, text, category, importance, tags and provenance.',
     inputSchema: {
       type: 'object',
@@ -111,7 +111,7 @@ const createMemoryTools = ({ memory = defaultMemory } = {}) => [
     }
   },
   {
-    name: 'memory.get',
+    name: 'memory_get',
     description: 'Fetch one memory from the void-server memory graph by id.',
     inputSchema: { type: 'object', properties: { id: idSchema }, required: ['id'] },
     handler: async (args) => {
@@ -122,7 +122,7 @@ const createMemoryTools = ({ memory = defaultMemory } = {}) => [
     }
   },
   {
-    name: 'memory.related',
+    name: 'memory_related',
     description: 'List memories linked to a memory in the void-server memory graph (up to two hops away), most important first.',
     inputSchema: { type: 'object', properties: { id: idSchema, limit: limitSchema }, required: ['id'] },
     handler: async (args) => {
@@ -132,7 +132,7 @@ const createMemoryTools = ({ memory = defaultMemory } = {}) => [
     }
   },
   {
-    name: 'memory.recall',
+    name: 'memory_recall',
     description: 'Recall the memories most relevant to a piece of conversation or a task description, ranked the same way void-server chat picks memory context (semantic match, keywords, recent important memories). Each result says how it matched.',
     inputSchema: {
       type: 'object',
@@ -146,7 +146,7 @@ const createMemoryTools = ({ memory = defaultMemory } = {}) => [
     }
   },
   {
-    name: 'memory.add',
+    name: 'memory_add',
     description: 'Store a new memory in the void-server memory graph. Only available when the owner has granted MCP write access.',
     write: true,
     inputSchema: {

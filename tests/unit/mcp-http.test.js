@@ -113,9 +113,9 @@ test('initialize, tools/list and tools/call over Streamable HTTP', async () => {
 
   const headers = { 'mcp-protocol-version': '2025-06-18' }
   const list = await rpc(mcpKey, 'tools/list', undefined, headers)
-  assert.deepEqual(list.body.result.tools.map(t => t.name), ['memory.search', 'memory.get', 'memory.related', 'memory.recall'])
+  assert.deepEqual(list.body.result.tools.map(t => t.name), ['memory_search', 'memory_get', 'memory_related', 'memory_recall'])
 
-  const call = await rpc(mcpKey, 'tools/call', { name: 'memory.search', arguments: { query: SECRET_QUERY, limit: 5 } }, headers)
+  const call = await rpc(mcpKey, 'tools/call', { name: 'memory_search', arguments: { query: SECRET_QUERY, limit: 5 } }, headers)
   assert.equal(call.status, 200)
   assert.equal(call.body.result.isError, false)
   const payload = JSON.parse(call.body.result.content[0].text)
@@ -126,16 +126,16 @@ test('initialize, tools/list and tools/call over Streamable HTTP', async () => {
   assert.equal((await rpc(mcpKey, 'tools/list', undefined, { 'mcp-protocol-version': '1999-01-01' })).status, 400)
 })
 
-test('memory.add needs the write grant', async () => {
-  const refused = await rpc(mcpKey, 'tools/call', { name: 'memory.add', arguments: { content: 'note' } })
+test('memory_add needs the write grant', async () => {
+  const refused = await rpc(mcpKey, 'tools/call', { name: 'memory_add', arguments: { content: 'note' } })
   assert.equal(refused.body.result.isError, true)
   assert.ok(!memoryCalls.some(([name]) => name === 'add'))
 
   const granted = await owner('PUT', '/api/mcp/config', { allowWrite: true })
   assert.equal(granted.body.allowWrite, true)
   const names = (await rpc(mcpKey, 'tools/list')).body.result.tools.map(t => t.name)
-  assert.ok(names.includes('memory.add'))
-  const added = await rpc(mcpKey, 'tools/call', { name: 'memory.add', arguments: { content: 'note' } })
+  assert.ok(names.includes('memory_add'))
+  const added = await rpc(mcpKey, 'tools/call', { name: 'memory_add', arguments: { content: 'note' } })
   assert.equal(added.body.result.isError, false)
   assert.deepEqual(memoryCalls.at(-1), ['add', { content: 'note', category: undefined, importance: undefined }])
   await owner('PUT', '/api/mcp/config', { allowWrite: false })
@@ -171,7 +171,7 @@ test('tool calls and settings changes are audited without query text or keys', a
   assert.ok(actions.includes('mcp.tool.call'))
   assert.ok(actions.includes('config.mcp'))
   assert.ok(actions.includes('mcp.key.rotate'))
-  const search = events.find(e => e.action === 'mcp.tool.call' && e.target === 'memory.search')
+  const search = events.find(e => e.action === 'mcp.tool.call' && e.target === 'memory_search')
   assert.deepEqual(search.actor, { type: 'mcp', label: 'MCP client (http)' })
   assert.deepEqual(search.detail, { transport: 'http', status: 'ok', results: 1 })
   const raw = fs.readdirSync(path.join(dataDir, 'audit')).map(f => fs.readFileSync(path.join(dataDir, 'audit', f), 'utf8')).join('')

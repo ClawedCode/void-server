@@ -73,11 +73,11 @@ For HTTP, point the client at `http://127.0.0.1:<port>/api/mcp` and have it send
 
 | Tool | Arguments | What it does |
 |------|-----------|--------------|
-| `memory.search` | `query`, `limit?` | Memories whose text or tags contain the query (the same search as the Memories page) |
-| `memory.get` | `id` | One memory by id |
-| `memory.related` | `id`, `limit?` | Memories linked to that memory in the graph (up to two hops), most important first |
-| `memory.recall` | `context`, `limit?` | The memories chat would pull in as context for that text: semantic match, keywords and recent important memories, ranked; each says how it matched (`match`, plus `score` for semantic matches) |
-| `memory.add` | `content`, `category?`, `importance?` | Stores a new memory (`source: "mcp"`). Only with write access, see below |
+| `memory_search` | `query`, `limit?` | Memories whose text or tags contain the query (the same search as the Memories page) |
+| `memory_get` | `id` | One memory by id |
+| `memory_related` | `id`, `limit?` | Memories linked to that memory in the graph (up to two hops), most important first |
+| `memory_recall` | `context`, `limit?` | The memories chat would pull in as context for that text: semantic match, keywords and recent important memories, ranked; each says how it matched (`match`, plus `score` for semantic matches) |
+| `memory_add` | `content`, `category?`, `importance?` | Stores a new memory (`source: "mcp"`). Only with write access, see below |
 
 Each tool returns one text block holding JSON:
 
@@ -122,12 +122,12 @@ Bad arguments, a missing memory or a refused write come back as a tool result wi
 - **HTTP is loopback only.** The check uses the socket's peer address (`req.socket.remoteAddress`), never `req.ip` or `X-Forwarded-For`, so `TRUST_PROXY` cannot widen it. Forwarding headers can only deny: a same-host proxy forwarding a LAN client is refused. `Host` must name this machine and an `Origin`, when sent, must too, which keeps web pages and DNS-rebinding tricks out. When void-server runs in Docker, host clients arrive from the bridge network and are refused: use stdio there.
 - **HTTP needs the MCP key.** `data/mcp/.key` holds 32 random bytes (hex), mode 0600 in a 0700 directory, created when MCP is first enabled. It is compared in constant time and registered with the log scrubber. The Settings card shows it only right after it is created or rotated; **Rotate key** replaces it at once and existing HTTP clients stop working.
 - **Separate from the owner key.** `/api/mcp` is the one path under `/api` where the owner gate (`server/middleware/owner-gate.js`) asks for the MCP key instead of the owner credentials, through `server/middleware/mcp-auth.js`. The owner key does not open the MCP endpoint, and the MCP key opens nothing else: `/api/mcp/config` and `/api/mcp/key/rotate` stay owner-only.
-- **Writes need a grant.** `memory.add` (and plugin tools registered as writes) are hidden from `tools/list` and refused unless **Allow writes** is ticked (`allowWrite: true`).
+- **Writes need a grant.** `memory_add` (and plugin tools registered as writes) are hidden from `tools/list` and refused unless **Allow writes** is ticked (`allowWrite: true`).
 - **Audited.** Every call to a known tool is appended to the audit log as `mcp.tool.call`, actor `MCP client (http)` or `MCP client (stdio)`, with the tool name, outcome (`ok`, `error` or `refused`) and result count. Arguments, including query text, are never recorded. Settings changes are audited as `config.mcp` and key rotation as `mcp.key.rotate`.
 
 ## Plugin tools
 
-Plugins that declare the `tools` capability can add their own tools, named `<plugin-short-name>.<tool>`; see [PLUGINS.md](PLUGINS.md#capabilities). They follow the same write grant, result cap and audit rules, and disappear when the plugin is disabled or uninstalled.
+Plugins that declare the `tools` capability can add their own tools, named `<plugin-short-name>_<tool>`; see [PLUGINS.md](PLUGINS.md#capabilities). They follow the same write grant, result cap and audit rules, and disappear when the plugin is disabled or uninstalled.
 
 ## Files
 

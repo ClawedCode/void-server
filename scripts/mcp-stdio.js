@@ -7,7 +7,7 @@
 //
 // No key is needed: the client spawns this process as the local user, who can read data/ anyway. It still
 // obeys data/mcp/config.json: it refuses to start while MCP is disabled, refuses requests if MCP is
-// disabled while it runs, and offers memory.add only with the write grant. Tool calls are audited.
+// disabled while it runs, and offers memory_add only with the write grant. Tool calls are audited.
 const path = require('path')
 
 // stdout carries protocol messages only: everything the services log goes to stderr.

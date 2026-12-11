@@ -84,7 +84,7 @@ Owner actions are appended to `data/audit/YYYY-MM.jsonl` (UTC month; directory 0
 
 ## MCP Server
 
-The MCP server ([MCP.md](MCP.md)) is off until the owner enables it in Settings › General › MCP. Its HTTP endpoint `/api/mcp` is the one API path where the owner gate takes a different credential: `server/middleware/mcp-auth.js` rate limits it, then requires a loopback socket peer (`req.socket.remoteAddress`; forwarding headers can only deny), a loopback `Host` and `Origin`, MCP enabled, and the MCP key from `data/mcp/.key` (compared with `safeEqual`). The owner key does not open it and the MCP key opens nothing else. `memory.add` and other write tools need the separate `allowWrite` grant. The stdio entry (`scripts/mcp-stdio.js`) needs no key, since the local user who launches it can read `data/` anyway, but obeys the same config. Tool calls are audited without their arguments.
+The MCP server ([MCP.md](MCP.md)) is off until the owner enables it in Settings › General › MCP. Its HTTP endpoint `/api/mcp` is the one API path where the owner gate takes a different credential: `server/middleware/mcp-auth.js` rate limits it, then requires a loopback socket peer (`req.socket.remoteAddress`; forwarding headers can only deny), a loopback `Host` and `Origin`, MCP enabled, and the MCP key from `data/mcp/.key` (compared with `safeEqual`). The owner key does not open it and the MCP key opens nothing else. `memory_add` and other write tools need the separate `allowWrite` grant. The stdio entry (`scripts/mcp-stdio.js`) needs no key, since the local user who launches it can read `data/` anyway, but obeys the same config. Tool calls are audited without their arguments.
 
 ## Pre-commit Secret Scanning
 
