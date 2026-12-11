@@ -15,6 +15,7 @@ const { isSafeId, assertSafeId, resolveInside } = require('./lib/safe-path');
 const { readJson, writeJsonAtomic, updateJson } = require('./lib/atomic-json');
 const { runMigrations } = require('./lib/migrations');
 const { wrapUntrusted, detectInjection } = require('./lib/input-sanitizer');
+const { scrub, secretKinds } = require('./lib/scrub');
 const { parseJsonFromModel } = require('./lib/fenced-json');
 const agentSafety = require('./lib/agent-safety');
 const { requireOwner } = require('./middleware/require-owner');
@@ -22,12 +23,13 @@ const { broadcastToOwner } = require('./utils/broadcast');
 const { createPluginAi } = require('./services/plugin-ai');
 const { createPluginSchedule } = require('./services/plugin-schedule');
 const { createPluginMemory } = require('./services/plugin-memory');
+const { createPluginDatasets } = require('./services/plugin-datasets');
 const { createPluginNotify } = require('./services/plugin-notify');
 const { createWorkerSupervisor } = require('./services/plugin-worker');
 const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-registry');
 const { getIncidents } = require('./services/incident-service');
 
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker'];
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'datasets'];
 const PLUGIN_PREFIX = 'void-plugin-';
 
 // Manifest "bodyLimit" (e.g. "4mb"): JSON body cap for requests under the plugin's apiPath
@@ -255,12 +257,15 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
       // Read-only recall; core.memory overrides the memory facade (tests)
       memory: has('memory') ? createPluginMemory({ memory: core.memory }) : undefined,
       notify: has('notify') ? createPluginNotify(core.notifications, pluginName) : undefined,
-      worker: has('worker') ? createPluginWorker(pluginName) : undefined
+      worker: has('worker') ? createPluginWorker(pluginName) : undefined,
+      // Read-only bulk export of the owner's chats and memories; core.datasets overrides the stores (tests)
+      datasets: has('datasets') ? createPluginDatasets(core.datasets) : undefined
     },
     guards: { requireOwner },
     lib: {
       assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, rateLimit, readJson, writeJsonAtomic, updateJson,
-      wrapUntrusted, detectInjection, parseJsonFromModel, agentSafety: pluginAgentSafety(dataDir)
+      wrapUntrusted, detectInjection, parseJsonFromModel, agentSafety: pluginAgentSafety(dataDir),
+      scrubSecrets: scrub, secretKinds
     },
     audit: pluginAudit(core, short),
     log: {
