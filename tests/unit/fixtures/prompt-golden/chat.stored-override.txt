@@ -1,0 +1,7 @@
+## Memory Storage
+
+Wrap anything worth keeping in a <memory> tag.
+
+User: hi
+User: Who are you?
+Assistant:
