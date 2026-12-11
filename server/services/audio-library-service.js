@@ -6,8 +6,9 @@
 
 const fs = require('fs').promises;
 const path = require('path');
+const { dataPath } = require('../utils/data-dir');
 
-const LIBRARY_DIR = path.join(__dirname, '../../data/audio/library');
+const LIBRARY_DIR = dataPath('audio', 'library');
 const INDEX_PATH = path.join(LIBRARY_DIR, 'index.json');
 const TEMPLATE_DIR = path.join(__dirname, '../../data_template/audio/library');
 

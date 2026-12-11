@@ -6,6 +6,7 @@
 const express = require('express');
 const router = express.Router();
 const path = require('path');
+const { DATA_DIR } = require('../utils/data-dir');
 const fs = require('fs').promises;
 const os = require('os');
 const ipfsService = require('../services/ipfs-service');
@@ -128,7 +129,7 @@ router.post('/pin/directory', async (req, res) => {
   }
 
   // Validate directory is within allowed paths (data dir only)
-  const dataDir = path.resolve(process.env.DATA_DIR || path.join(__dirname, '../../data'));
+  const dataDir = path.resolve(process.env.DATA_DIR || DATA_DIR);
   const resolvedDir = path.resolve(dirPath);
   if (!resolvedDir.startsWith(dataDir)) {
     return res.status(403).json({

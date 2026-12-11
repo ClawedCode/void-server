@@ -5,8 +5,9 @@
 
 const fs = require('fs');
 const path = require('path');
+const { dataPath } = require('../utils/data-dir');
 
-const CONFIG_DIR = path.resolve(__dirname, '../../data/prompts');
+const CONFIG_DIR = dataPath('prompts');
 const LEGACY_CONFIG_DIR = path.resolve(__dirname, '../../config/prompts');
 const TEMPLATE_DIR = path.resolve(__dirname, '../../data_template/prompts');
 const TEMPLATES_PATH = path.join(CONFIG_DIR, 'templates.json');

@@ -24,7 +24,7 @@ function getPeerServiceLazy() {
   return peerServiceInstance;
 }
 
-const DATA_DIR = path.resolve(__dirname, '../../data');
+const { DATA_DIR } = require('../utils/data-dir');
 const FEDERATION_DIR = path.join(DATA_DIR, 'federation');
 const IDENTITY_PATH = path.join(FEDERATION_DIR, 'identity.json');
 const PEERS_PATH = path.join(FEDERATION_DIR, 'peers.json');
@@ -468,7 +468,7 @@ class FederationService {
    */
   getPluginList() {
     const pluginsDir = path.resolve(__dirname, '../../plugins');
-    const userPluginsDir = path.resolve(__dirname, '../../data/plugins');
+    const userPluginsDir = path.join(DATA_DIR, 'plugins');
 
     const plugins = [];
 

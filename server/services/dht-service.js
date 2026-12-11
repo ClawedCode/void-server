@@ -14,7 +14,7 @@ const { broadcast } = require('../utils/broadcast');
 // DHT announcement signature validity window (5 minutes)
 const ANNOUNCEMENT_TTL_MS = 5 * 60 * 1000;
 
-const DATA_DIR = path.resolve(__dirname, '../../data');
+const { DATA_DIR } = require('../utils/data-dir');
 const DHT_DIR = path.join(DATA_DIR, 'federation');
 const DHT_STATE_PATH = path.join(DHT_DIR, 'dht-state.json');
 const BOOTSTRAP_PATH = path.join(DHT_DIR, 'bootstrap-nodes.json');

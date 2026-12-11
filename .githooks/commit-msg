@@ -1,0 +1,16 @@
+#!/bin/bash
+# commit-msg hook: scans the commit message for private details (see scripts/leak-check.js).
+# Install: ./.githooks/install-hooks.sh
+
+PROJECT_ROOT="$(git rev-parse --show-toplevel)"
+
+if ! command -v node &>/dev/null; then
+  echo "Leak check needs node; commit blocked."
+  exit 1
+fi
+
+if ! node "$PROJECT_ROOT/scripts/leak-check.js" --commit-msg "$1"; then
+  echo ""
+  echo "Leak check failed on the commit message. Commit blocked."
+  exit 1
+fi

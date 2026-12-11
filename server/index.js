@@ -114,7 +114,7 @@ const io = new Server(server, {
 setIO(io);
 
 // Owner key lives in data/.owner-key; the key itself is never logged (logs are streamed to sockets)
-const DATA_DIR = path.resolve(__dirname, '../data');
+const { DATA_DIR } = require('./utils/data-dir');
 ownerKeyService.loadOrCreateKey(DATA_DIR);
 console.log('🔑 Owner key ready: open void-server on this machine to unlock automatically, or paste the key from data/.owner-key');
 // Optional owner password (data/.owner-password.json) lets other devices sign in as the owner

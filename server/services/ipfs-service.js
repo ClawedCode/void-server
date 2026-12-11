@@ -8,12 +8,13 @@
 const fs = require('fs').promises;
 const fsSync = require('fs');
 const path = require('path');
+const { dataPath } = require('../utils/data-dir');
 const https = require('https');
 const http = require('http');
 
 // Configuration paths
-const DATA_DIR = path.resolve(__dirname, '../../data/ipfs');
-const CONFIG_PATH = path.resolve(__dirname, '../../data/ipfs.json');
+const DATA_DIR = dataPath('ipfs');
+const CONFIG_PATH = dataPath('ipfs.json');
 const PINS_PATH = path.join(DATA_DIR, 'pins.json');
 const TEMPLATE_PATH = path.resolve(__dirname, '../../data_template/ipfs.json');
 

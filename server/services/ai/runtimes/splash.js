@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { DATA_DIR } = require('../../../utils/data-dir');
 const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const { runStreaming } = require('../jobs');
@@ -42,7 +43,7 @@ const CLEAN_PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
 const PROBE_TTL_MS = 5000;
 
 const defaultDeps = () => ({
-  dataDir: path.resolve(__dirname, '../../../../data'),
+  dataDir: DATA_DIR,
   fetch: (...a) => fetch(...a),
   runStreaming,
   statfs: (p) => fs.promises.statfs(p),

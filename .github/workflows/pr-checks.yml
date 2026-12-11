@@ -6,16 +6,20 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 env:
+  # Keep in step with the Dockerfile base image (node:20-slim)
   NODE_VERSION: '20'
 
 jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
@@ -26,12 +30,15 @@ jobs:
       - name: Lint client
         run: npm run lint --prefix client
 
+      - name: Lint server and scripts
+        run: npm run lint:server
+
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
@@ -43,3 +50,25 @@ jobs:
         run: npm run build --prefix client
         env:
           NODE_OPTIONS: '--max-old-space-size=4096'
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit tests
+        run: npm run test:unit
+        env:
+          # Runner VMs restrict unprivileged user namespaces, so Chromium's sandbox cannot start there
+          VOID_IN_CONTAINER: '1'
+
+      - name: Boot smoke test
+        run: npm run smoke

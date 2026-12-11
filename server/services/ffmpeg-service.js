@@ -6,7 +6,7 @@ const https = require('https');
 const http = require('http');
 const AdmZip = require('adm-zip');
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const { DATA_DIR } = require('../utils/data-dir');
 const BIN_DIR = path.join(DATA_DIR, 'bin');
 
 // Static ffmpeg download URLs (auto-updated from GitHub releases)

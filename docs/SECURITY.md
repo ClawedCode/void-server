@@ -59,6 +59,43 @@ bash .githooks/install-hooks.sh
 git commit --no-verify
 ```
 
+## Leak Check (Public Boundary)
+
+`scripts/leak-check.js` keeps private details out of anything that gets pushed. The hooks installed by `bash .githooks/install-hooks.sh` run it at three points:
+
+| Hook | Check |
+|------|-------|
+| `pre-commit` | Tracked files under `server/`, `client/src/`, `docs/`, the MUD plugin and the root docs (`README.md`, `CHANGELOG.md`, `PLAN.md`, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`), plus the git identity |
+| `commit-msg` | The commit message (git comment lines ignored) |
+| `pre-push` | Every pushed commit: message, author/committer names and emails, and added diff lines; plus the git identity and the push remote URL |
+
+Built-in patterns flag absolute home-directory paths, local debug ports and wallet-address-like strings. Private literals come from `.leakcheck.local` in the repo root (gitignored; linked worktrees fall back to the main checkout's copy). Start from the example:
+
+```bash
+cp .leakcheck.local.example .leakcheck.local
+```
+
+```
+# One literal per line, case-insensitive; all-digit entries match whole numbers only
+example-handle
+example-private-repo
+
+# Optional: author and committer must match one of these
+identity: Example Name <name@example.com>
+
+# Optional: the push remote URL must contain one of these
+remote: github.com/example-org/
+```
+
+The checks fail closed (a missing `node` or an unreadable range blocks the commit or push) and have no bypass flag. Run them by hand with:
+
+```bash
+npm run leak-check                                     # tracked files
+node scripts/leak-check.js --commit-msg <file>         # a commit message
+node scripts/leak-check.js --range origin/main..HEAD   # commits (git rev-list arguments)
+node scripts/leak-check.js --identity --remote-url <url>
+```
+
 ## API Key Handling
 
 API keys for AI providers are stored encrypted in `data/ai-providers.json`:

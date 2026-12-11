@@ -15,7 +15,7 @@ const KEY_LENGTH = 32;
 const ITERATIONS = 100000;
 
 // Use main data directory for secret key storage
-const DATA_DIR = path.join(__dirname, '../../../data');
+const { DATA_DIR } = require('../../utils/data-dir');
 const SECRET_KEY_PATH = path.join(DATA_DIR, '.secret-key');
 
 let cachedKey = null;

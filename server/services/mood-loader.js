@@ -7,9 +7,10 @@
 
 const fs = require('fs').promises;
 const path = require('path');
+const { dataPath } = require('../utils/data-dir');
 const matter = require('gray-matter');
 
-const MOODS_DIR = path.join(__dirname, '../../data/audio/moods');
+const MOODS_DIR = dataPath('audio', 'moods');
 
 const VALID_SLUG = /^[a-z0-9][a-z0-9-]*$/;
 

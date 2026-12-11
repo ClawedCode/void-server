@@ -1906,7 +1906,7 @@ router.put('/relay/auth-wallet', requireFederationRole('admin'), async (req, res
 
   // Clear the persisted session so next reconnect uses new wallet
   const fs = require('fs');
-  const sessionFile = require('path').join(process.cwd(), 'data', 'federation-session.json');
+  const sessionFile = require('../utils/data-dir').dataPath('federation-session.json');
   if (fs.existsSync(sessionFile)) {
     fs.unlinkSync(sessionFile);
     console.log('🌐 Relay: Cleared persisted session for new wallet');

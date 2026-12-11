@@ -14,12 +14,13 @@ const { getMemoryMarketplaceService } = require('./memory-marketplace-service');
 const crypto = require('crypto');
 const fs = require('fs').promises;
 const path = require('path');
+const { dataPath } = require('../utils/data-dir');
 
 // Quality threshold for auto-pinning
 const AUTO_PIN_QUALITY_THRESHOLD = 10.0;
 
 // Data directory for temporary files
-const TEMP_DIR = path.resolve(__dirname, '../../data/ipfs/temp');
+const TEMP_DIR = dataPath('ipfs', 'temp');
 
 /**
  * Initialize the memory IPFS service

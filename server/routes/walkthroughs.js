@@ -1,6 +1,6 @@
 // Walkthrough API: scenarios (user + read-only plugin) and runner sessions.
 // Reads are open like other core APIs; every write requires the owner key.
-const path = require('path')
+const { DATA_DIR } = require('../utils/data-dir')
 const express = require('express')
 const { asyncRoute } = require('../lib/http-error')
 const { requireOwner } = require('../middleware/require-owner')
@@ -9,7 +9,7 @@ const { getLoadedPlugins } = require('../plugin-loader')
 const { createWalkthroughService } = require('../services/walkthrough-service')
 
 const defaultService = createWalkthroughService({
-  dataRoot: path.resolve(__dirname, '../../data'),
+  dataRoot: DATA_DIR,
   getPlugins: () => getLoadedPlugins(),
   broadcast: broadcastToOwner
 })

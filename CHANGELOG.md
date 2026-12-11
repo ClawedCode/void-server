@@ -19,6 +19,15 @@
 - **Graceful shutdown completes** - PM2 `kill_timeout` for `void-server` is now 12s (was 5s, below the 10s shutdown budget, so PM2 could SIGKILL mid-shutdown). Shutdown also closes the Neo4j driver and stops the backup schedule, federation bootstrap timer and relay connection, peer health checks and DHT refresh (new `stop()`/`closeNeo4j()` hooks that never create a service just to stop it)
 - **Reload after update** - The post-update poll used `/api/health`, which does not exist, so the page never reloaded. It now polls `/health`, treats network errors while the server restarts as "not yet", and reloads once the server has been seen down or reports a new version
 
+### CI and tooling
+
+- **Unit tests in CI** - PR Checks runs `npm ci` and `npm run test:unit` on Node 20 (the Dockerfile base image); on Node below 22 `scripts/test-unit.js` runs each test file in its own process, avoiding an intermittent "Unable to deserialize cloned data" failure of the older `--test` runner
+- **Boot smoke test** - `npm run smoke` (`scripts/smoke-boot.js`) boots the server in lite mode with a temp data dir, a minimal environment and a random port, then checks `GET /health`, that the process stays up, and a clean exit on SIGTERM; runs in CI after the unit tests
+- **Configurable data directory** - `VOID_DATA_DIR` relocates `data/` (default unchanged); every server module now resolves it through `server/utils/data-dir.js`, including the few that used the working directory
+- **Server lint** - Root `eslint.config.js` with correctness rules only for `server/` and `scripts/` (`npm run lint:server`, reusing the client's ESLint); runs in CI
+- **Actions pinned to commit SHAs** - Every GitHub Action in `.github/workflows/` is pinned to a full commit SHA with a `# vX.Y.Z` comment; `tests/unit/actions-pinned.test.js` fails on any tag or branch reference (local `./` actions and `docker://` images excepted)
+- **Leak check covers commits and pushes** - `.leakcheck.local` literals now apply to every scanned directory and the root docs; new `--commit-msg`, `--range` (commit messages, author/committer identities and added diff lines), `--identity` and `--remote-url` modes; optional `identity:` and `remote:` directives make commits and pushes fail on the wrong git identity or remote. New `commit-msg` and `pre-push` hooks (the version-tag e2e run is kept), the pre-commit hook also checks the identity, all checks fail closed, and `install-hooks.sh` installs every hook (worktree-aware). Setup is documented in `docs/SECURITY.md`
+
 ### Features
 
 #### Core: owner key, plugin interface, walkthroughs, rendering
@@ -188,7 +197,7 @@ Patch release.
 ### New Features
 
 - **Audio Moods System** - LLM-generated Tone.js audio compositions with training workflow
-  - 45 mood presets seeded from void-private (ambient, cinematic, electronic, etc.)
+  - 45 mood presets (ambient, cinematic, electronic, etc.)
   - Mood files stored as markdown with YAML frontmatter (category, tags, energy level)
   - Real-time audio preview via sandboxed Tone.js iframe player
   - Audio fingerprint extraction (BPM, synth types, effects, loop patterns)
@@ -196,7 +205,7 @@ Patch release.
   - AI-powered refinement suggestions based on ratings and feedback
   - Track library with filtering by mood, usage, and favorites
   - Deep-linkable routes: `/audio/moods`, `/audio/moods/:slug/train`, `/audio/library`
-- **Audio Library table view** - Table-based track browser matching void-private layout
+- **Audio Library table view** - Table-based track browser
   - Inline play/stop per track with lazy-loaded iframe (efficient for many tracks)
   - Real-time AudioTimeline progress bar per track row
   - Inline mood reclassification via dropdown

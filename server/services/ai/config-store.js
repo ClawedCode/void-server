@@ -4,7 +4,7 @@ const path = require('path');
 const { materialize } = require('./materialize');
 const { migrateConfig, migrateTemplates, isCurrent, DEFAULT_RUNTIMES } = require('./migrate');
 
-const DEFAULT_DATA_DIR = path.resolve(__dirname, '../../../data');
+const { DATA_DIR: DEFAULT_DATA_DIR } = require('../../utils/data-dir');
 const TEMPLATE_FILE = path.resolve(__dirname, '../../../data_template/ai-providers.json');
 const MASK = '••••••••';
 // The only fields a user owns on a preset; everything else (extraArgs, resolved, ...) is dropped.

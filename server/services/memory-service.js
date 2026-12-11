@@ -8,10 +8,11 @@
 const fs = require('fs').promises;
 const fsSync = require('fs');
 const path = require('path');
+const { dataPath } = require('../utils/data-dir');
 const { getNeo4jService } = require('./neo4j-service');
 const { getEmbeddingService } = require('./embedding-service');
 
-const CONFIG_DIR = path.resolve(__dirname, '../../data/memories');
+const CONFIG_DIR = dataPath('memories');
 const LEGACY_CONFIG_DIR = path.resolve(__dirname, '../../config/memories');
 const MEMORIES_FILE = path.join(CONFIG_DIR, 'memories.json');
 const BACKUP_FILE = path.join(CONFIG_DIR, 'backups/memories.backup.json');
