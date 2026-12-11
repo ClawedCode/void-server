@@ -6,19 +6,21 @@
  */
 
 const { getNeo4jService } = require('./neo4j-service');
+const { getScheduler } = require('./scheduler');
 
 // Trust levels in order of increasing trust
 const TRUST_LEVELS = ['unknown', 'seen', 'verified', 'trusted', 'blocked'];
 
 // Health check constants
 const HEALTH_CHECK_INTERVAL = 5 * 60 * 1000; // 5 minutes
+const HEALTH_CHECK_JOB = 'peer-health';
 const MAX_FAILED_CHECKS = 5;
 const HEALTH_DECAY_RATE = 0.1;
 const HEALTH_RECOVERY_RATE = 0.05;
 
 class PeerService {
   constructor() {
-    this.healthCheckInterval = null;
+    this.healthCheckJob = null;
     this.federationService = null;
     this.relayClient = null;
   }
@@ -679,14 +681,18 @@ class PeerService {
   }
 
   /**
-   * Start periodic health checks
+   * Start periodic health checks (a scheduler job, so they show up and can be paused under Jobs)
    */
   startHealthChecks() {
-    if (this.healthCheckInterval) return;
+    if (this.healthCheckJob) return;
 
-    this.healthCheckInterval = setInterval(() => {
-      this.runHealthChecks().catch(console.error);
-    }, HEALTH_CHECK_INTERVAL);
+    this.healthCheckJob = getScheduler().register({
+      id: HEALTH_CHECK_JOB,
+      name: 'Peer health checks',
+      owner: 'core',
+      schedule: { type: 'interval', everyMs: HEALTH_CHECK_INTERVAL },
+      run: () => this.runHealthChecks()
+    }).id;
 
     console.log('🌐 Peer health checks started');
   }
@@ -695,9 +701,9 @@ class PeerService {
    * Stop health checks
    */
   stopHealthChecks() {
-    if (this.healthCheckInterval) {
-      clearInterval(this.healthCheckInterval);
-      this.healthCheckInterval = null;
+    if (this.healthCheckJob) {
+      getScheduler().unregister(this.healthCheckJob);
+      this.healthCheckJob = null;
     }
   }
 

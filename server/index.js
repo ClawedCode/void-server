@@ -48,7 +48,9 @@ const pm2Service = require('./services/pm2-service');
 const walkthroughRoutes = require('./routes/walkthroughs');
 const { setIO } = require('./utils/broadcast');
 const { createLogRelay } = require('./utils/log-relay');
-const { loadPlugins, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
+const { loadPlugins, unloadPluginJobs, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
+const { getScheduler, stop: stopScheduler } = require('./services/scheduler');
+const { createJobsRoutes } = require('./routes/jobs');
 const { writeJsonAtomicSync } = require('./lib/atomic-json');
 const { errorHandler } = require('./middleware/error-handler');
 const audit = require('./services/audit-log');
@@ -130,6 +132,11 @@ setIO(io);
 
 // Owner key lives in data/.owner-key; the key itself is never logged (logs are streamed to sockets)
 const { DATA_DIR } = require('./utils/data-dir');
+
+// Scheduler for recurring core and plugin jobs (data/scheduler/). Services register their jobs as
+// they start; jobs registered before the state has loaded are armed once it has.
+const scheduler = getScheduler();
+scheduler.start().catch(err => console.log(`❌ Scheduler failed to start: ${err.message}`));
 ownerKeyService.loadOrCreateKey(DATA_DIR);
 console.log('🔑 Owner key ready: open void-server on this machine to unlock automatically, or paste the key from data/.owner-key');
 // Optional owner password (data/.owner-password.json) lets other devices sign in as the owner
@@ -302,6 +309,9 @@ app.use('/api/secrets', secretsRoutes);
 // Federation API (always mounted - core of bootstrap mode)
 app.use('/api/federation', federationRoutes);
 
+// Scheduled jobs API (always mounted; owner-only)
+app.use('/api/jobs', createJobsRoutes({ scheduler }));
+
 // Wallet API (core functionality - not a plugin)
 app.use('/wallet', walletRoutes);
 
@@ -364,6 +374,9 @@ if (!BOOTSTRAP_MODE && bootMigrations.ok) {
 
   // Initialize Prompt Executor (which initializes prompt and chat services)
   promptExecutor.initialize();
+
+  // Register the automated-backup job from data/backup.json
+  backupRoutes.start().catch(err => console.log(`❌ Backup schedule failed to start: ${err.message}`));
 }
 
 // Bootstrap mode skips all plugin functionality
@@ -409,7 +422,8 @@ const pluginsLoaded = BOOTSTRAP_MODE || !bootMigrations.ok
       express,
       browserService,
       ffmpegService,
-      aiProvider
+      aiProvider,
+      scheduler
     });
 
 // API to get plugins (enhanced to include installed and available) - skip in bootstrap mode
@@ -499,6 +513,9 @@ app.delete('/api/plugins/:name', requireOwner, (req, res) => {
   }
   audit.record(req, 'plugin.uninstall', name);
 
+  // Its routes stay mounted until restart, but its scheduled jobs stop now
+  unloadPluginJobs(name, { scheduler });
+
   res.json(result);
 });
 
@@ -517,6 +534,9 @@ app.put('/api/plugins/:name/enable', requireOwner, (req, res) => {
     return res.status(404).json({ error: result.error });
   }
   audit.record(req, enabled ? 'plugin.enable' : 'plugin.disable', name);
+
+  // A disabled plugin's scheduled jobs stop now; enabling it registers them again on restart
+  if (!enabled) unloadPluginJobs(name, { scheduler });
 
   // In Docker, auto-rebuild client to include/exclude plugin
   if (versionService.isDocker()) {
@@ -737,7 +757,8 @@ pluginsLoaded
   .catch(err => console.error(`❌ Plugin loading failed: ${err.message}`))
   .then(startHttp);
 
-// Graceful shutdown
+// Graceful shutdown. Running jobs get SHUTDOWN_DRAIN_MS, inside the 10 s forced-exit bound.
+const SHUTDOWN_DRAIN_MS = 6000;
 const gracefulShutdown = () => {
   console.log('🛑 Received shutdown signal, closing gracefully...');
 
@@ -747,13 +768,20 @@ const gracefulShutdown = () => {
   // Close shared html-to-png renderer
   loadedModule('./services/render-service')?.close().catch(() => {});
 
-  // Stop background timers: backup schedule, federation bootstrap/relay, peer health checks, DHT refresh
+  // Scheduled jobs: start nothing new and give running jobs a bounded drain (exit waits for it)
+  const jobsDrained = stopScheduler({ timeoutMs: SHUTDOWN_DRAIN_MS })
+    .catch(error => console.log(`⚠️ Scheduler drain failed: ${error.message}`));
+
+  // Remove the services' jobs and one-shot timers: backup schedule, federation bootstrap/relay,
+  // peer health checks, DHT refresh
   backupRoutes?.stop();
   ['./services/federation-service', './services/peer-service', './services/dht-service']
     .forEach(name => loadedModule(name)?.stop());
 
-  // Close the Neo4j driver; exit waits for it (bounded by the forced-shutdown timer below)
-  const neo4jClosed = (loadedModule('./services/neo4j-service')?.closeNeo4j() ?? Promise.resolve())
+  // Close the Neo4j driver once running jobs (a backup, say) are done with it; exit waits for it
+  // (bounded by the forced-shutdown timer below)
+  const neo4jClosed = jobsDrained
+    .then(() => loadedModule('./services/neo4j-service')?.closeNeo4j())
     .catch(error => console.log(`⚠️ Neo4j driver close failed: ${error.message}`));
 
   // Close log streamer

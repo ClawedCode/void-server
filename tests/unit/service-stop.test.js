@@ -1,47 +1,61 @@
-// Shutdown hooks: each background service exposes a stop that clears its timers and never
-// creates the service just to stop it.
+// Shutdown hooks: each background service runs its periodic work as a scheduler job, and its stop
+// removes the job (and clears any one-shot timer) without creating the service just to stop it.
+// The shared scheduler is never started here, so registering arms no timers and writes nothing.
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const { getScheduler } = require('../../server/services/scheduler')
 
-const neverFires = () => setInterval(() => assert.fail('interval should have been cleared'), 60 * 60 * 1000)
+const job = (id) => getScheduler().get(id)
 
 test('neo4j closeNeo4j resolves when the service was never created', async () => {
   const { closeNeo4j } = require('../../server/services/neo4j-service')
   await closeNeo4j()
 })
 
-test('peer service stop clears the health-check interval', () => {
+test('peer health checks run as a 5-minute scheduler job that stop removes', () => {
   const peer = require('../../server/services/peer-service')
   peer.stop()
   const service = peer.getPeerService()
-  service.healthCheckInterval = neverFires()
+  service.startHealthChecks()
+  service.startHealthChecks()
+  assert.equal(job('peer-health').trigger, 'every 5m')
+  assert.equal(job('peer-health').owner, 'core')
   peer.stop()
-  assert.equal(service.healthCheckInterval, null)
+  assert.equal(job('peer-health'), null)
 })
 
-test('dht service stop clears the refresh interval', () => {
+test('dht refresh runs as an hourly scheduler job; stop removes it and the initial bootstrap timer', () => {
   const dht = require('../../server/services/dht-service')
   dht.stop()
   const service = dht.getDHTService()
-  service.refreshInterval = neverFires()
+  service.bootstrap = async () => assert.fail('initial bootstrap should have been cancelled')
+  service.startRefreshLoop()
+  assert.equal(job('dht-refresh').trigger, 'every 1h')
+  assert.notEqual(service.bootstrapTimer, null)
   dht.stop()
-  assert.equal(service.refreshInterval, null)
+  assert.equal(job('dht-refresh'), null)
+  assert.equal(service.bootstrapTimer, null)
 })
 
-test('federation service stop clears timers and disconnects the relay', () => {
+test('federation peer discovery runs as a 5-minute scheduler job; stop removes it and disconnects the relay', () => {
   const federation = require('../../server/services/federation-service')
   federation.stop()
   const service = new federation.FederationService()
   let disconnected = false
-  service._bootstrapInterval = neverFires()
+  service.bootstrapFromKnownNodes = async () => assert.fail('initial discovery should have been cancelled')
   service.relayClient = { disconnect: () => { disconnected = true } }
+  service.startBootstrapDiscovery()
+  assert.equal(job('federation-bootstrap').trigger, 'every 5m')
   service.stop()
-  assert.equal(service._bootstrapInterval, null)
+  assert.equal(job('federation-bootstrap'), null)
+  assert.equal(service._bootstrapTimer, null)
   assert.equal(disconnected, true)
 })
 
-test('backup routes stop the backup schedule', async () => {
+test('backup routes stop removes the backup job', async () => {
   const backupRoutes = require('../../server/routes/backup')
   assert.equal(typeof backupRoutes.stop, 'function')
+  assert.equal(typeof backupRoutes.start, 'function')
   await backupRoutes.stop()
+  assert.equal(job('backup'), null)
 })

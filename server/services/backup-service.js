@@ -1,7 +1,9 @@
 /**
  * Database Backup Service
  *
- * Manages automated Neo4j database backups with scheduling
+ * Manages automated Neo4j database backups. The schedule in backup.json (manual, hourly, daily
+ * or weekly at a time) runs as the "backup" scheduler job, which this service owns: toggling it
+ * from the Jobs page writes through to backup.json, and its schedule is edited here.
  */
 
 const fs = require('fs').promises;
@@ -15,6 +17,34 @@ const EventEmitter = require('events');
 const { broadcast } = require('../utils/broadcast');
 const { Neo4jService } = require('./neo4j-service');
 const { writeJsonAtomic } = require('../lib/atomic-json');
+const { getScheduler } = require('./scheduler');
+const { parseCron } = require('../lib/cron');
+
+const BACKUP_JOB = 'backup';
+const BACKUP_MAX_RUNTIME_MS = 2 * 60 * 60 * 1000;
+
+// backup.json schedule + time -> scheduler schedule (local time; weekly runs on Sunday)
+function scheduleFromConfig({ schedule, time }) {
+  const [hours, minutes] = (TIME_RE.test(time || '') ? time : '02:00').split(':').map(Number);
+  switch (schedule) {
+    case 'hourly': return { type: 'cron', cron: `${minutes} * * * *` };
+    case 'daily': return { type: 'cron', cron: `${minutes} ${hours} * * *` };
+    case 'weekly': return { type: 'cron', cron: `${minutes} ${hours} * * 0` };
+    default: return isCronExpression(schedule) ? { type: 'cron', cron: schedule.trim() } : { type: 'manual' };
+  }
+}
+
+// Older installs stored a cron expression in backup.json's schedule; it keeps its meaning.
+// parseCron throws on bad input, and a corrupt config must not stop the server booting.
+function isCronExpression(value) {
+  if (typeof value !== 'string' || value.trim().split(/\s+/).length !== 5) return false;
+  try {
+    parseCron(value.trim());
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const SCHEDULES = ['manual', 'hourly', 'daily', 'weekly'];
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -68,8 +98,9 @@ function sanitizeConfigUpdate(input) {
 }
 
 class BackupService extends EventEmitter {
-  constructor() {
+  constructor({ scheduler } = {}) {
     super();
+    this.scheduler = scheduler || getScheduler();
 
     this.configDir = DATA_DIR;
     this.configFile = path.join(this.configDir, 'backup.json');
@@ -78,8 +109,6 @@ class BackupService extends EventEmitter {
     this.config = null;
     this.isRunning = false;
     this.lastRun = null;
-    this.nextRun = null;
-    this.scheduleInterval = null;
     this.initialized = false;
   }
 
@@ -155,7 +184,7 @@ class BackupService extends EventEmitter {
       time: this.config.time,
       backupPath: this.config.backupPath,
       lastRun: this.lastRun || lastBackup?.timestamp || null,
-      nextRun: this.nextRun,
+      nextRun: this.scheduler.get(BACKUP_JOB)?.nextRun ?? null,
       metrics: {
         totalBackups: backupCount,
         totalSize: backupDirSize,
@@ -173,12 +202,7 @@ class BackupService extends EventEmitter {
 
     this.config.enabled = enabled;
     await this.saveConfig(this.config);
-
-    if (enabled) {
-      await this.startSchedule();
-    } else {
-      await this.stopSchedule();
-    }
+    await this.startSchedule();
 
     broadcast('backup:toggled', { enabled });
 
@@ -206,11 +230,7 @@ class BackupService extends EventEmitter {
       compression: { ...this.config.compression, ...updates.compression }
     };
     await this.saveConfig(this.config);
-
-    if (this.config.enabled) {
-      await this.stopSchedule();
-      await this.startSchedule();
-    }
+    await this.startSchedule();
 
     return {
       success: true,
@@ -666,72 +686,47 @@ class BackupService extends EventEmitter {
     await writeJsonAtomic(this.historyFile, history);
   }
 
+  // The scheduler job for the current config; enabled and schedule come from backup.json.
+  jobDefinition() {
+    return {
+      id: BACKUP_JOB,
+      name: 'Neo4j backup',
+      owner: 'core',
+      schedule: scheduleFromConfig(this.config),
+      enabled: this.config.enabled === true,
+      ownsSettings: true,
+      maxRuntimeMs: BACKUP_MAX_RUNTIME_MS,
+      // Toggled from the Jobs page: persist it like POST /api/backup/toggle does
+      onUpdate: async ({ enabled }) => {
+        if (enabled === undefined || enabled === this.config.enabled) return;
+        this.config.enabled = enabled;
+        await this.saveConfig(this.config);
+        this.log(`Automated backups ${enabled ? 'enabled' : 'disabled'} from Jobs`);
+        broadcast('backup:toggled', { enabled });
+      },
+      run: async () => {
+        if (this.isRunning) {
+          this.log('Scheduled backup skipped: a backup is already running', 'warning');
+          return;
+        }
+        const result = await this.runBackup();
+        if (!result.success) throw new Error(result.error || 'Backup failed');
+      }
+    };
+  }
+
+  // Registers (or refreshes) the backup job from the current config.
   async startSchedule() {
-    if (this.scheduleInterval) {
-      clearInterval(this.scheduleInterval);
-    }
-
-    const intervalMs = this.getScheduleInterval();
-
-    this.scheduleInterval = setInterval(async () => {
-      if (this.config.enabled && !this.isRunning) {
-        await this.runBackup();
-      }
-    }, intervalMs);
-
-    this.calculateNextRun();
-
-    this.log(`Backup schedule started (${this.config.schedule} at ${this.config.time})`);
-
-    return { success: true, nextRun: this.nextRun };
+    await this.initialize();
+    const job = this.scheduler.register(this.jobDefinition());
+    this.log(`Backup schedule: ${this.config.schedule} at ${this.config.time} (${job.enabled ? 'enabled' : 'disabled'})`);
+    return { success: true, nextRun: job.nextRun };
   }
 
+  // Removes the backup job (shutdown).
   async stopSchedule() {
-    if (this.scheduleInterval) {
-      clearInterval(this.scheduleInterval);
-      this.scheduleInterval = null;
-    }
-
-    this.nextRun = null;
-    this.log('Backup schedule stopped');
-
+    if (this.scheduler.unregister(BACKUP_JOB)) this.log('Backup schedule stopped');
     return { success: true };
-  }
-
-  getScheduleInterval() {
-    switch (this.config.schedule) {
-      case 'hourly':
-        return 60 * 60 * 1000;
-      case 'daily':
-        return 24 * 60 * 60 * 1000;
-      case 'weekly':
-        return 7 * 24 * 60 * 60 * 1000;
-      default:
-        return 24 * 60 * 60 * 1000;
-    }
-  }
-
-  calculateNextRun() {
-    if (!this.config.enabled || this.config.schedule === 'manual') {
-      this.nextRun = null;
-      return;
-    }
-
-    const now = new Date();
-    const [hours, minutes] = this.config.time.split(':').map(Number);
-
-    let nextRun = new Date();
-    nextRun.setHours(hours, minutes, 0, 0);
-
-    if (nextRun <= now) {
-      if (this.config.schedule === 'daily') {
-        nextRun.setDate(nextRun.getDate() + 1);
-      } else if (this.config.schedule === 'weekly') {
-        nextRun.setDate(nextRun.getDate() + 7);
-      }
-    }
-
-    this.nextRun = nextRun.toISOString();
   }
 
   formatBytes(bytes) {
@@ -843,3 +838,5 @@ class BackupService extends EventEmitter {
 }
 
 module.exports = BackupService;
+module.exports.scheduleFromConfig = scheduleFromConfig;
+module.exports.BACKUP_JOB = BACKUP_JOB;

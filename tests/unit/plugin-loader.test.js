@@ -5,7 +5,8 @@ const os = require('os')
 const path = require('path')
 const express = require('express')
 const { setIO, OWNER_ROOM } = require('../../server/utils/broadcast')
-const { buildPluginContext, loadPlugins, getLoadedPlugins, getLoadFailures, toPublicPlugin, createJsonBodyParser, normalizeBodyLimit } = require('../../server/plugin-loader')
+const { buildPluginContext, loadPlugins, getLoadedPlugins, getLoadFailures, toPublicPlugin, createJsonBodyParser, normalizeBodyLimit, unloadPluginJobs } = require('../../server/plugin-loader')
+const { createScheduler } = require('../../server/services/scheduler')
 
 const tmpDir = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 
@@ -38,6 +39,7 @@ test('undeclared capabilities are undefined', () => {
   assert.equal(ctx.services.render, undefined)
   assert.equal(ctx.services.broadcast, undefined)
   assert.equal(ctx.services.walkthrough, undefined)
+  assert.equal(ctx.services.schedule, undefined)
   assert.equal(ctx.services.express, express)
   assert.deepEqual(ctx.services.browserService, { name: 'browser' })
   assert.deepEqual(ctx.services.ffmpegService, { name: 'ffmpeg' })
@@ -279,4 +281,63 @@ test('loadPlugins records each failed plugin with its reason; disabled plugins a
   // A reload starts a fresh list.
   await loadPlugins(express(), makeCore({ pluginDirs: [] }))
   assert.deepEqual(getLoadFailures(), [])
+})
+
+const makeScheduler = async (t) => {
+  const scheduler = createScheduler({ dir: tmpDir('plugin-scheduler-'), log: () => {} })
+  await scheduler.start()
+  t.after(() => scheduler.stop())
+  return scheduler
+}
+
+test('schedule capability exposes ctx.services.schedule bound to the plugin', async (t) => {
+  const scheduler = await makeScheduler(t)
+  const core = makeCore({ scheduler })
+  assert.equal(contextFor({}, core).services.schedule, undefined)
+  assert.equal(contextFor({ capabilities: ['ai'] }, core).services.schedule, undefined)
+
+  const ctx = contextFor({ capabilities: ['schedule'] }, core)
+  for (const fn of ['register', 'unregister', 'list', 'runNow']) {
+    assert.equal(typeof ctx.services.schedule[fn], 'function', fn)
+  }
+  const job = ctx.services.schedule.register({ id: 'tick', name: 'Tick', schedule: 'every 1h', run: () => {} })
+  assert.equal(job.id, 'void-plugin-demo:tick')
+  assert.equal(job.owner, 'void-plugin-demo')
+})
+
+test('a plugin whose init fails, or that is unloaded, loses its scheduled jobs', async (t) => {
+  quiet(t)
+  const scheduler = await makeScheduler(t)
+  const pluginsDir = tmpDir('plugins-')
+  writePlugin(pluginsDir, 'void-plugin-cron', { capabilities: ['schedule'] },
+    `module.exports = (app, ctx) => { ctx.services.schedule.register({ id: 'tick', schedule: 'every 1h', run: () => {} }) }`)
+  writePlugin(pluginsDir, 'void-plugin-halfway', { capabilities: ['schedule'] },
+    `module.exports = async (app, ctx) => {
+       ctx.services.schedule.register({ id: 'tick', schedule: 'every 1h', run: () => {} })
+       throw new Error('later step failed')
+     }`)
+  const core = makeCore({ pluginDirs: [pluginsDir], scheduler })
+
+  const loaded = await loadPlugins(express(), core)
+  assert.deepEqual(loaded.map(p => p.name), ['void-plugin-cron'])
+  assert.deepEqual(loaded[0].capabilities, ['schedule'])
+  assert.deepEqual(scheduler.list().map(j => j.id), ['void-plugin-cron:tick'])
+
+  assert.equal(unloadPluginJobs('void-plugin-cron', core), 1)
+  assert.deepEqual(scheduler.list(), [])
+})
+
+test('reloading plugins drops the jobs of the previous load first', async (t) => {
+  quiet(t)
+  const scheduler = await makeScheduler(t)
+  const pluginsDir = tmpDir('plugins-')
+  const dir = writePlugin(pluginsDir, 'void-plugin-cron', { capabilities: ['schedule'] },
+    `module.exports = (app, ctx) => { ctx.services.schedule.register({ id: 'first', schedule: 'every 1h', run: () => {} }) }`)
+  const core = makeCore({ pluginDirs: [pluginsDir], scheduler })
+  await loadPlugins(express(), core)
+  assert.deepEqual(scheduler.list().map(j => j.id), ['void-plugin-cron:first'])
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ name: 'void-plugin-cron', capabilities: [] }))
+  delete require.cache[require.resolve(dir)]
+  await loadPlugins(express(), core)
+  assert.deepEqual(scheduler.list(), [])
 })

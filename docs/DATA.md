@@ -28,8 +28,13 @@ data/
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
 ├── neo4j.json          # Neo4j connection settings
 ├── backup.json         # Backup configuration
-└── backup-history.json # Backup history log
+├── backup-history.json # Backup history log
+└── scheduler/          # Scheduled jobs (Settings → Jobs)
+    ├── state.json      # Per job: owner toggles and schedule edits, last run, result, error, next run
+    └── locks/          # <job id>.lock while a run is in progress (pid + start time)
 ```
+
+`scheduler/state.json` keeps entries for jobs that are not registered right now (a disabled plugin, say), so their history and the owner's settings come back with them. A lock file left behind by a process that died mid-run is reported as an interrupted run at the next boot and removed.
 
 ## For Plugin Developers
 

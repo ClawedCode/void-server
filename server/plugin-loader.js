@@ -17,8 +17,9 @@ const { runMigrations } = require('./lib/migrations');
 const { requireOwner } = require('./middleware/require-owner');
 const { broadcastToOwner } = require('./utils/broadcast');
 const { createPluginAi } = require('./services/plugin-ai');
+const { createPluginSchedule } = require('./services/plugin-schedule');
 
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets'];
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule'];
 const PLUGIN_PREFIX = 'void-plugin-';
 
 // Manifest "bodyLimit" (e.g. "4mb"): JSON body cap for requests under the plugin's apiPath
@@ -66,6 +67,13 @@ const lazyHtmlToPng = (...args) => require('./services/render-service').htmlToPn
 const pluginSecrets = (core, pluginName) =>
   require('./services/secrets-service').createPluginSecrets(core.secrets || require('./services/secrets-service'), pluginName);
 
+// The scheduler plugins register jobs with: core.scheduler, else the shared server scheduler
+const schedulerFor = (core) => core.scheduler || require('./services/scheduler').getScheduler();
+
+// Removes every scheduled job a plugin registered (on failed init, disable, uninstall or reload).
+// Returns how many jobs were removed.
+const unloadPluginJobs = (pluginName, core = {}) => schedulerFor(core).unregisterOwner(pluginName);
+
 function buildPluginContext({ manifest, pluginName, mountPath, core }) {
   const short = shortName(pluginName);
   const capabilities = normalizeCapabilities(manifest?.capabilities);
@@ -88,7 +96,8 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
       broadcast: has('broadcast')
         ? (event, payload) => broadcastToOwner(`${short}:${event}`, payload)
         : undefined,
-      secrets: has('secrets') ? pluginSecrets(core, pluginName) : undefined
+      secrets: has('secrets') ? pluginSecrets(core, pluginName) : undefined,
+      schedule: has('schedule') ? createPluginSchedule(schedulerFor(core), pluginName) : undefined
     },
     guards: { requireOwner },
     lib: { assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, rateLimit, readJson, writeJsonAtomic, updateJson },
@@ -231,6 +240,7 @@ async function loadPlugin(app, core, pluginPath) {
   if (initError) {
     console.log(`❌ Failed to initialize ${pluginName}: ${initError?.message || initError}`);
     recordFailure(pluginPath, pluginName, `Failed to initialize: ${initError?.message || initError}`);
+    if (capabilities.includes('schedule')) unloadPluginJobs(pluginName, core);
     return null;
   }
 
@@ -267,11 +277,12 @@ async function loadPlugin(app, core, pluginPath) {
 
 /**
  * Load every plugin found in core.pluginDirs, one at a time.
- * core: { dataRoot, pluginDirs, pluginConfig, appVersion, express, browserService, ffmpegService, aiProvider }
+ * core: { dataRoot, pluginDirs, pluginConfig, appVersion, express, browserService, ffmpegService, aiProvider, scheduler }
  * Resolves with the loaded-plugin list (also available via getLoadedPlugins()).
  */
 async function loadPlugins(app, core) {
   console.log('🔌 Loading plugins...');
+  loadedPlugins.filter(p => p.capabilities.includes('schedule')).forEach(p => unloadPluginJobs(p.name, core));
   loadedPlugins.length = 0;
   loadFailures.length = 0;
 
@@ -321,6 +332,7 @@ module.exports = {
   pluginMigrationOptions,
   findMigratablePlugins,
   loadPlugins,
+  unloadPluginJobs,
   getLoadedPlugins,
   getLoadFailures,
   toPublicPlugin
