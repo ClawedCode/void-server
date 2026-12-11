@@ -11,8 +11,10 @@ import {
   FileText,
   RotateCcw,
   Shield,
+  History,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import HistoryDrawer from '../components/prompts/HistoryDrawer';
 
 const CATEGORIES = [
   { value: 'persona', label: 'Persona', description: 'Character definitions and personalities' },
@@ -27,6 +29,7 @@ function VariablesPage() {
   const [usage, setUsage] = useState({});
   const [editingVariable, setEditingVariable] = useState(null);
   const [showModal, setShowModal] = useState(false);
+  const [historyFor, setHistoryFor] = useState(null);
   const [expandedVariable, setExpandedVariable] = useState(null);
   const [categoryFilter, setCategoryFilter] = useState('');
   const [searchFilter, setSearchFilter] = useState('');
@@ -289,6 +292,17 @@ function VariablesPage() {
                             <button
                               onClick={e => {
                                 e.stopPropagation();
+                                setHistoryFor(variable);
+                              }}
+                              className="p-2 rounded hover:bg-border/50 text-text-secondary"
+                              title="History"
+                              data-testid={`variable-history-${variable.id}`}
+                            >
+                              <History size={16} />
+                            </button>
+                            <button
+                              onClick={e => {
+                                e.stopPropagation();
                                 handleEdit(variable);
                               }}
                               className="p-2 rounded hover:bg-border/50 text-text-secondary"
@@ -491,6 +505,19 @@ function VariablesPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {historyFor && (
+        <HistoryDrawer
+          kind="variables"
+          id={historyFor.id}
+          name={historyFor.name}
+          onClose={() => setHistoryFor(null)}
+          onReverted={() => {
+            fetchVariables();
+            fetchUsage();
+          }}
+        />
       )}
     </div>
   );

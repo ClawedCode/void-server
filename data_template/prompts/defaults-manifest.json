@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "generatedBy": "scripts/prompt-defaults-manifest.js",
+  "note": "Content hashes of the shipped prompt defaults and of their earlier shipped versions. Regenerate, do not edit.",
+  "templates": {
+    "chat": {
+      "current": "24e53dba34687ead764f1416ff2188e533bf038567b3faddafb95b905520853d",
+      "previous": [
+        "afeb5923fe3722be5fb0d88c6407d4ee2449141be8913c1eb2e4894a10edf626",
+        "c9cbcc85c71360bae6960a3cb2f0051129e0fe6beaaaae1d4857c890ae1f63db"
+      ]
+    },
+    "clawedegregore": {
+      "current": "488445d89391ddfcee6c3a1105a54a3ef66a1826979a63f7eb12a8cdc7a0fa56",
+      "previous": [
+        "99fab3c79ceb16f5aa1acaa2cf71576431f4674b7b7fc4118ecf490203b40267",
+        "7e6b9cac24c29cc02b8c3a5acd06638e841d057d5ee4f73e288cf3da602f4d6d"
+      ]
+    }
+  },
+  "variables": {
+    "clawedPersona": {
+      "current": "ffda8e93b1164f807676de9e5b5f74637475d5e895570329d4a6c8eabac2fb26",
+      "previous": []
+    },
+    "memoryInstructions": {
+      "current": "320a5c472afc35b3a7099806d2ee760b07a790bc6da946fa9a49df1ba296bd4d",
+      "previous": []
+    },
+    "systemContext": {
+      "current": "967f83d6684d9f231d4ff4189fe99432b91468376af77558715e4bf25ff28e1b",
+      "previous": []
+    },
+    "systemPrompt": {
+      "current": "de142448135728f9cacc88d2a0737a77f94a06809d82846502fc87a4f38f6968",
+      "previous": []
+    }
+  }
+}

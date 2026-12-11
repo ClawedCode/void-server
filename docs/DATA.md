@@ -16,7 +16,8 @@ The server resolves the directory through `server/utils/data-dir.js` (`DATA_DIR`
 data/
 ├── chats/              # Chat history and conversations (<id>/chat.json, <id>/turns/)
 ├── browsers/           # Browser profile configurations
-├── prompts/            # Prompt templates and variables
+├── prompts/            # Prompt templates and variables (templates.json, variables.json)
+│   └── history/        # Saved versions: <templates|variables>/<id>/<timestamp>.json
 ├── memories/           # Memory system JSON files
 ├── wallets/            # Wallet plugin data
 ├── health/             # dismissed.json: dismissed System Health warnings (id + message hash)
@@ -36,6 +37,18 @@ data/
 ```
 
 `scheduler/state.json` keeps entries for jobs that are not registered right now (a disabled plugin, say), so their history and the owner's settings come back with them. A lock file left behind by a process that died mid-run is reported as an interrupted run at the next boot and removed.
+
+## Prompt history and shipped defaults
+
+Every save of a prompt template or variable (create, edit, reset to default, restore, default upgrade) writes a snapshot to `data/prompts/history/<kind>/<id>/<timestamp>.json`, where `<kind>` is `templates` or `variables` and `<timestamp>` is the save time with `:` and `.` replaced by `-` (for example `2026-12-10T09-00-00-123Z`). The first save of an item with no history also keeps the version it replaced. The newest 50 versions per item are kept. An id that is not a plain file name gets a hashed directory name.
+
+```json
+{ "version": "2026-12-10T09-00-00-123Z", "kind": "variables", "id": "systemPrompt", "savedAt": "2026-12-10T09:00:00.123Z", "reason": "update", "hash": "<sha256 of the item>", "item": { "...": "..." } }
+```
+
+The Templates and Variables pages open the history from each item: compare a version with the current one and restore it. Restoring saves a new version; nothing is removed from the history. API: `GET /api/prompts/<kind>/<id>/history`, `GET .../history/<version>`, `GET .../history/diff?from=<version|current>&to=<version|current>`, `POST .../history/<version>/revert`.
+
+**Upgrading shipped defaults.** `data_template/prompts/defaults-manifest.json` holds the content hash (sha256 of the item without `createdAt`/`updatedAt`, keys sorted) of every shipped template and variable and of their earlier shipped versions. At startup, a stored template or variable whose hash matches an earlier shipped version was never customised: it is replaced with the current default, the change is saved as a history version (`reason: "default-upgrade"`, with the old copy kept as its baseline) and logged. Anything else is left alone, and a second start changes nothing. After editing `data_template/prompts/`, run `node scripts/prompt-defaults-manifest.js` and commit the manifest with the change; a unit test fails while it is stale.
 
 ## Chat folding
 

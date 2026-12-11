@@ -7,6 +7,8 @@ const fs = require('fs');
 const path = require('path');
 const { dataPath } = require('../utils/data-dir');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
+const { loadManifest, upgradeShippedDefaults } = require('../lib/prompt-defaults');
+const history = require('./prompt-history');
 
 const CONFIG_DIR = dataPath('prompts');
 const TEMPLATE_DIR = path.resolve(__dirname, '../../data_template/prompts');
@@ -99,6 +101,26 @@ function isEmptyConfig(filePath, key) {
 }
 
 /**
+ * Replace stored items that are untouched copies of an earlier shipped default with the current
+ * default (see lib/prompt-defaults.js). Mutates `items`; returns the upgrades for the history.
+ * Idempotent: an upgraded item hashes as the current default and is skipped next time.
+ */
+function findDefaultUpgrades(kind, items, defaults) {
+  const manifest = loadManifest()?.[kind];
+  if (!manifest) return [];
+  const upgrades = upgradeShippedDefaults({ kind, stored: items, defaults, manifest });
+  for (const { id, next } of upgrades) items[id] = next;
+  return upgrades;
+}
+
+// Recorded after the upgraded file is saved, so history never runs ahead of what is stored.
+function recordDefaultUpgrades(kind, upgrades) {
+  for (const { id, previous, next } of upgrades) {
+    history.recordVersion(kind, id, next, { reason: 'default-upgrade', previous });
+  }
+}
+
+/**
  * Load templates from disk and merge missing core templates
  */
 function loadTemplates() {
@@ -124,10 +146,12 @@ function loadTemplates() {
       merged++;
     }
   }
-  if (merged > 0) {
+  const upgrades = findDefaultUpgrades('templates', templatesData.templates, defaults.templates);
+  if (merged > 0 || upgrades.length > 0) {
     saveTemplates();
-    console.log(`📋 Added ${merged} missing core template(s)`);
+    if (merged > 0) console.log(`📋 Added ${merged} missing core template(s)`);
   }
+  recordDefaultUpgrades('templates', upgrades);
 
   return templatesData;
 }
@@ -166,10 +190,12 @@ function loadVariables() {
       merged++;
     }
   }
-  if (merged > 0) {
+  const upgrades = findDefaultUpgrades('variables', variablesData.variables, defaults.variables);
+  if (merged > 0 || upgrades.length > 0) {
     saveVariables();
-    console.log(`📋 Added ${merged} missing core variable(s)`);
+    if (merged > 0) console.log(`📋 Added ${merged} missing core variable(s)`);
   }
+  recordDefaultUpgrades('variables', upgrades);
 
   return variablesData;
 }
@@ -229,6 +255,7 @@ function createTemplate(data) {
 
   templatesData.templates[id] = template;
   saveTemplates();
+  history.recordVersion('templates', id, template, { reason: 'create' });
 
   console.log(`📝 Created template: ${template.name}`);
   return { success: true, template };
@@ -254,6 +281,7 @@ function updateTemplate(id, updates) {
   };
 
   saveTemplates();
+  history.recordVersion('templates', id, templatesData.templates[id], { reason: 'update', previous: template });
 
   console.log(`✏️ Updated template: ${templatesData.templates[id].name}`);
   return { success: true, template: templatesData.templates[id] };
@@ -292,8 +320,10 @@ function resetTemplate(id) {
     return { success: false, error: `Template "${id}" is not a core template and cannot be reset` };
   }
 
+  const previous = templatesData.templates[id];
   templatesData.templates[id] = { ...defaults.templates[id] };
   saveTemplates();
+  history.recordVersion('templates', id, templatesData.templates[id], { reason: 'reset', previous });
 
   console.log(`🔄 Reset template to default: ${templatesData.templates[id].name}`);
   return { success: true, template: templatesData.templates[id] };
@@ -341,6 +371,7 @@ function createVariable(data) {
 
   variablesData.variables[id] = variable;
   saveVariables();
+  history.recordVersion('variables', id, variable, { reason: 'create' });
 
   console.log(`📝 Created variable: ${variable.name}`);
   return { success: true, variable };
@@ -365,6 +396,7 @@ function updateVariable(id, updates) {
   };
 
   saveVariables();
+  history.recordVersion('variables', id, variablesData.variables[id], { reason: 'update', previous: variable });
 
   console.log(`✏️ Updated variable: ${variablesData.variables[id].name}`);
   return { success: true, variable: variablesData.variables[id] };
@@ -403,11 +435,58 @@ function resetVariable(id) {
     return { success: false, error: `Variable "${id}" is not a core variable and cannot be reset` };
   }
 
+  const previous = variablesData.variables[id];
   variablesData.variables[id] = { ...defaults.variables[id] };
   saveVariables();
+  history.recordVersion('variables', id, variablesData.variables[id], { reason: 'reset', previous });
 
   console.log(`🔄 Reset variable to default: ${variablesData.variables[id].name}`);
   return { success: true, variable: variablesData.variables[id] };
+}
+
+// ============================================================================
+// History
+// ============================================================================
+
+/**
+ * Restore a version from an item's history. The restored state is saved as a new version
+ * (reason "revert"); no history is removed.
+ */
+function revertItem(kind, id, version) {
+  const isTemplate = kind === 'templates';
+  const store = isTemplate ? (templatesData || loadTemplates()).templates : (variablesData || loadVariables()).variables;
+  const label = isTemplate ? 'Template' : 'Variable';
+  const current = store[id];
+  if (!current) {
+    return { success: false, error: `${label} "${id}" not found` };
+  }
+  const snapshot = history.getVersion(kind, id, version);
+  if (!snapshot) {
+    return { success: false, error: `Version "${version}" of ${label.toLowerCase()} "${id}" not found` };
+  }
+
+  const next = { ...snapshot.item, id };
+  if (isTemplate) {
+    if (current.createdAt) next.createdAt = current.createdAt;
+    next.updatedAt = new Date().toISOString();
+  }
+  store[id] = next;
+  if (isTemplate) saveTemplates();
+  else saveVariables();
+  const saved = history.recordVersion(kind, id, next, { reason: 'revert', revertedFrom: version });
+
+  console.log(`⏪ Reverted ${label.toLowerCase()} ${id} to version ${version}`);
+  return { success: true, item: next, version: saved.version };
+}
+
+function revertTemplate(id, version) {
+  const { item, ...rest } = revertItem('templates', id, version);
+  return item ? { ...rest, template: item } : rest;
+}
+
+function revertVariable(id, version) {
+  const { item, ...rest } = revertItem('variables', id, version);
+  return item ? { ...rest, variable: item } : rest;
 }
 
 // ============================================================================
@@ -579,6 +658,7 @@ module.exports = {
   updateTemplate,
   deleteTemplate,
   resetTemplate,
+  revertTemplate,
   isCoreTemplate,
   getCoreTemplateIds,
   getVariables,
@@ -587,6 +667,7 @@ module.exports = {
   updateVariable,
   deleteVariable,
   resetVariable,
+  revertVariable,
   isCoreVariable,
   getCoreVariableIds,
   buildPrompt,
