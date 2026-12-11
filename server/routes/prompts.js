@@ -4,10 +4,13 @@
  */
 
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const promptService = require('../services/prompt-service');
 const promptExecutor = require('../services/prompt-executor');
 const promptHistory = require('../services/prompt-history');
+const promptStages = require('../services/prompt-stages');
+const { lint, tagNames } = require('../lib/prompt-template');
 const { asyncRoute } = require('../lib/async-route');
 
 // ============================================================================
@@ -295,6 +298,82 @@ router.post(`/${KIND}/:id/history/:version/revert`, (req, res) => {
   if (!result.success) return notFound(res, result.error);
   res.json(result);
 });
+
+// ============================================================================
+// Lint and Staged Prompt Routes
+// ============================================================================
+
+/**
+ * POST /api/prompts/lint
+ * Lint one template body: { valid, errors: [{ line, column, message }], names }
+ */
+router.post('/lint', (req, res) => {
+  const template = req.body?.template;
+  if (typeof template !== 'string') {
+    return res.status(400).json({ success: false, error: 'template (a string) required' });
+  }
+  const errors = lint(template);
+  const names = [...new Set(tagNames(template).map(t => t.name))];
+  res.json({ success: true, valid: errors.length === 0, errors, names });
+});
+
+// Runs call AI (possibly a paid backend) once per stage, so they get their own limit.
+const stageRunLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { xForwardedForHeader: false },
+  handler: (req, res) => res.status(429).json({ success: false, error: 'Too many staged prompt runs; try again in a minute' })
+});
+
+const RUN_STATUS = { STAGED_INVALID: 400, MISSING_INPUTS: 400, INVALID_INPUTS: 400, PRESET_NOT_READY: 409, NO_PRESET_ASSIGNED: 409 };
+
+router.use('/stages/:name', (req, res, next) => {
+  if (!promptStages.isStagedName(req.params.name)) {
+    return res.status(400).json({ success: false, error: 'Invalid staged prompt name' });
+  }
+  next();
+});
+
+/**
+ * GET /api/prompts/stages
+ * List staged prompts (user ones replace shipped ones of the same name)
+ */
+router.get('/stages', (req, res) => {
+  res.json({ success: true, stages: promptStages.listStaged() });
+});
+
+/**
+ * GET /api/prompts/stages/:name
+ * One staged prompt: config, stage templates and validation errors
+ */
+router.get('/stages/:name', (req, res) => {
+  const staged = promptStages.getStaged(req.params.name);
+  if (!staged) return notFound(res, 'Staged prompt not found');
+  res.json({ success: true, staged });
+});
+
+/**
+ * POST /api/prompts/stages/:name/lint
+ * Validate a staged prompt's config and lint its stage files
+ */
+router.post('/stages/:name/lint', (req, res) => {
+  const staged = promptStages.getStaged(req.params.name);
+  if (!staged) return notFound(res, 'Staged prompt not found');
+  res.json({ success: true, valid: staged.errors.length === 0, errors: staged.errors });
+});
+
+/**
+ * POST /api/prompts/stages/:name/run
+ * Run the stages in order: { inputs, dryRun }. dryRun renders every stage without calling AI.
+ */
+router.post('/stages/:name/run', stageRunLimiter, asyncRoute(async (req, res) => {
+  const { inputs = {}, dryRun } = req.body || {};
+  const result = await promptStages.runStaged(req.params.name, inputs, { dryRun: dryRun === true });
+  if (!result) return notFound(res, 'Staged prompt not found');
+  res.status(RUN_STATUS[result.code] || 200).json(result);
+}));
 
 // ============================================================================
 // Execution Routes
