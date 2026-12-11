@@ -30,6 +30,8 @@ pm2 logs                          # View all logs
 docker compose down               # Stop infrastructure
 ```
 
+`pm2 ...`, `npm start`/`npm run logs` and the setup/update/run scripts all use PM2's default home (`~/.pm2`, or `$PM2_HOME` if set), so they manage the same daemon. Server code runs pm2 only through `server/services/pm2-service.js` (argument arrays, no shell).
+
 ## Architecture
 
 ```

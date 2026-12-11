@@ -8,6 +8,10 @@
 - **PM2 log routes: command injection fixed and owner key required** - `GET /api/pm2/logs` put the `process` query value into a shell command, so any client that could reach the port (including a web page the owner visited, via a plain GET) could run commands. The PM2 routes moved to `server/routes/pm2.js`: pm2 now runs as `node <pm2 bin>` with an argument array and no shell, process names must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (no leading `-`), `lines` is clamped to 1-1000, and both `/api/pm2/processes` and `/api/pm2/logs` require the owner key (the process list exposed every PM2 app on the machine). The Logs page reads the stream through a new `openEventStream` helper (`client/src/utils/sse.js`) that sends the owner key, since `EventSource` cannot, and stops retrying after a 401
 - **One shell-free way to run pm2 and other tools** - New `server/services/pm2-service.js` (`runPm2`, `spawnPm2`, `restartApps`) runs pm2 as `node <pm2 bin>` with argument arrays and `shell: false`, validates app names, and falls back to a `pm2` on `PATH` when the local package is absent (production Docker image, which previously failed to load the PM2 routes). `POST /api/server/restart` uses it instead of `npx pm2` with `shell: true` (still detached so the restart outlives the server), `server/routes/pm2.js` is built on it, and the Linux ffmpeg download extracts with `execFileSync('tar', [...])` instead of an interpolated shell string. A unit test (`tests/unit/no-shell-exec.test.js`) fails on `shell: true` or `exec`/`execSync`/`execAsync` with a template literal or string concatenation in server and plugin server code
 
+### Fixes
+
+- **One PM2 daemon** - The npm scripts (`npm start`, `stop`, `restart`, `logs`, `status`, `kill`) no longer set `PM2_HOME=./.pm2`; like the setup/update/run scripts, the docs and the server's own pm2 calls, they use PM2's default home (`~/.pm2`, or `$PM2_HOME` when set), so the two could not start duplicate daemons. If you previously started the app with `npm start`, stop that daemon once with `PM2_HOME=./.pm2 npx pm2 kill`
+
 ### Features
 
 #### Core: owner key, plugin interface, walkthroughs, rendering

@@ -1,3 +1,6 @@
+// PM2 home: every entry point (npm scripts, setup/update/run scripts, plain `pm2`) uses PM2's
+// default home (~/.pm2, or $PM2_HOME when set) so they all manage the same daemon. The server
+// inherits PM2_HOME from that daemon and its own pm2 calls follow it (server/services/pm2-service.js).
 const isProduction = process.env.NODE_ENV === 'production';
 
 module.exports = {
