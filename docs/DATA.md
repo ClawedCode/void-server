@@ -21,7 +21,7 @@ data/
 │   └── stages/         # Your staged prompts: <name>/stage-config.json + <stage>.md (see PROMPTS.md)
 ├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review (see below)
 ├── wallets/            # Wallet plugin data
-├── audio/              # library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav); analysis/: soundtrack analysis cache
+├── audio/              # library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav from the audio renderer); analysis/: soundtrack analysis cache
 ├── media/
 │   └── renders/        # Rendered media: <id>.<mp4|webm|gif|png> + <id>.json metadata; .tmp/ while a job runs (see Renders below)
 ├── health/             # dismissed.json: dismissed System Health warnings (id + message hash)
@@ -44,6 +44,7 @@ data/
 ├── plugin-workers/     # status.json: last known state of each plugin worker, read by npm run doctor
 ├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
 ├── void-plugin-animation/ # Animation workspace: creations/<id>.json, one per creation (see below)
+├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── ai-providers.json   # AI provider configuration
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
@@ -212,6 +213,21 @@ The video is never copied: it is the renderer's file in `data/media/renders/` (s
 
 Deleting an image from the gallery removes both files. Deleting `images/` empties the gallery; deleting `config.json` switches every generator off. See [IMAGEGEN.md](IMAGEGEN.md).
 
+### Fine-tune plugin (`data/void-plugin-finetune/`)
+
+| Path | Contents |
+|------|----------|
+| `datasets/<id>/train.jsonl`, `val.jsonl` | An exported dataset, one record per line in the chosen format (`chat`, `alpaca` or `sharegpt`). Written to a temp file, fsynced and renamed; 0600 in a 0700 directory. |
+| `datasets/<id>/manifest.json` | Name, format, Axolotl type, counts (train, validation, excluded, dropped per reason, secret kinds, untrusted skipped), token estimate, the sources, filters and split (ratio, seed) used, AI rewrite counts, and bytes, lines and sha256 of each JSONL file. Written last, so a dataset with a manifest is complete. |
+| `jobs/<id>/job.json` | A training job: state, target, dataset, training form, times, pid, parsed progress, the last 200 log lines (scrubbed), exit code, error, adapter path, ssh host and remote directory or the runner's job id. Never the runner token. Written atomically, 0600. |
+| `jobs/<id>/config.yml` | The generated Axolotl config (0600). |
+| `jobs/<id>/train.log`, `exit.json` | Output of a local or ssh job and the launcher's exit record (`{ code, signal, endedAt }`), both 0600. |
+| `jobs/<id>/out/`, `prepared/` | Axolotl's adapter output and tokenized dataset cache (local jobs only). |
+| `jobs/<id>/Modelfile` | Written by **Register with Ollama** (`FROM` base, `ADAPTER` path). |
+| `settings.json` | Runner settings: ssh host alias, remote directory, HTTP runner URL. 0600. The runner token is the named secret `void-plugin-finetune/RUNNER_TOKEN` in `secrets.json`. |
+
+Deleting a dataset or a finished job from the page removes its directory; deleting the whole directory removes every dataset, job and runner setting (a job that is still training keeps running until it ends). See the [plugin README](../plugins/void-plugin-finetune/README.md).
+
 ### AI usage ledger (`data/ai/usage.jsonl`)
 
 Every AI call (chat, prompt templates, plugin AI, preset tests) appends one JSON line with `fs.appendFile`:
@@ -221,6 +237,27 @@ Every AI call (chat, prompt templates, plugin AI, preset tests) appends one JSON
 ```
 
 Optional fields: `plugin` (plugin AI calls), `costUsd` (when the backend reports a cost), `errorKind` (failed calls), `fallbackFrom` (the preset that was called when a fallback answered; `preset` is the one that answered), `truncated` (the reply hit the token limit) and `images` (how many images the call carried). Prompt, reply, image and error content are never written. The file is only appended to; delete it to reset the totals. Settings > AI > Usage and `GET /api/ai/usage` read it (see [AI-PROVIDERS.md](AI-PROVIDERS.md#usage-ledger)).
+
+## Rendered audio
+
+`POST /api/audio/library/:trackId/render` ([MEDIA.md](MEDIA.md#audio-rendering)) renders a track's code (`data/audio/library/<trackId>.js`) offline to `data/audio/library/<trackId>.wav`: 16-bit PCM, mono or stereo, at the requested sample rate. The file is written as `.<trackId>.<random>.wav.tmp` in the same directory and renamed into place, so a failed render keeps the previous file; deleting the track deletes it too. The track's metadata (`<trackId>.json` and its entry in `index.json`) gets the last render:
+
+```json
+"render": {
+  "file": "<trackId>.wav", "format": "wav", "size": 5292044,
+  "durationSec": 30, "sampleRate": 44100, "channels": 2,
+  "codeSha256": "<sha256 of the code rendered>", "renderedAt": "2026-12-11T10:00:00.000Z", "renderMs": 8400,
+  "check": {
+    "ok": false,
+    "issues": [{ "code": "trailing-silence", "message": "The render ends with 4.2 s of silence: ..." }],
+    "stats": { "durationSec": 30, "sampleRate": 44100, "channels": 2, "peakDbfs": -1.2, "rmsDbfs": -16.4, "loudnessDb": -13.9,
+               "clippedFraction": 0, "dcOffset": 0.0001, "silentFraction": 0.14, "leadingSilenceSec": 0,
+               "trailingSilenceSec": 4.2, "nonFiniteSamples": 0 }
+  }
+}
+```
+
+`codeSha256` tells whether the WAV is stale: compare it with the hash of the current `.js`. The issue codes and statistics are listed in [MEDIA.md](MEDIA.md#checks-of-the-result). Queued, running and failed renders live only in memory.
 
 ## Soundtrack analysis
 
@@ -245,7 +282,7 @@ Results are cached as `data/audio/analysis/<sha256 of the audio bytes>.json` (wr
 - **`waveform`:** the frame split into `waveformPoints` slices, each the signed sample with the largest magnitude in it (so transients survive), stored as `127 + round(v * 127)`: 127 is zero, 0 is -1, 254 is +1.
 - **Bands** (`sub` 20-80 Hz, `bass` 80-250, `lowMid` 250-800, `mid` 800-2500, `presence` 2500-6000, `air` 6000-16000): the mean power of the band from a Hann-windowed FFT of `fftSize` samples (the smallest power of two of at least 256 and `sampleRate / 24`) centred on the frame, on the same dB scale as `level`, so a full-scale sine reads about the same in its band as in `level`. A band above the Nyquist frequency reads 0.
 
-Server code can use `server/lib/audio/soundtrack-analysis.js` directly: `analyzeSamples(samples, sampleRate, { frameRate, waveformPoints, maxSeconds })` and `analyzeWavFile(path)` return the planes as `Uint8Array`s, `serialize(analysis)` gives the JSON above and `decode(json)` turns it back. `server/lib/audio/wav.js` has `parseWav(buffer)` and `encodeWav({ sampleRate, samples })`. In the browser, decode a plane with `Uint8Array.from(atob(plane), c => c.charCodeAt(0))`.
+Server code can use `server/lib/audio/soundtrack-analysis.js` directly: `analyzeSamples(samples, sampleRate, { frameRate, waveformPoints, maxSeconds })` and `analyzeWavFile(path)` return the planes as `Uint8Array`s, `serialize(analysis)` gives the JSON above and `decode(json)` turns it back. `server/lib/audio/wav.js` has `parseWav(buffer)` and `encodeWav({ sampleRate, samples })` (mono) or `encodeWav({ sampleRate, channelData: [left, right] })`. In the browser, decode a plane with `Uint8Array.from(atob(plane), c => c.charCodeAt(0))`.
 
 ## Renders
 

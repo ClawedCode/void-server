@@ -38,6 +38,7 @@ plugins/*
 !plugins/void-plugin-verify/
 !plugins/void-plugin-mud/
 !plugins/void-plugin-discord/
+!plugins/void-plugin-finetune/
 !plugins/void-plugin-animation/
 
 # Legacy config directory (v0.7.x and earlier)

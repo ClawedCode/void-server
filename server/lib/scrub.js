@@ -113,6 +113,24 @@ const scrubForModel = (text) => {
   return applyShapes(applyRegistered(text))
 }
 
+// The kinds of secret scrub() would redact in text: 'secret' (a registered value), a key shape's kind,
+// 'mnemonic'. Empty when there is nothing to redact. For callers that must drop text rather than redact it.
+const secretKinds = (text) => {
+  if (typeof text !== 'string' || !text) return []
+  const kinds = new Set()
+  const matches = (regex) => {
+    regex.lastIndex = 0
+    const found = regex.test(text)
+    regex.lastIndex = 0
+    return found
+  }
+  const pattern = currentRegisteredPattern()
+  if (pattern && matches(pattern)) kinds.add('secret')
+  for (const [kind, regex] of KEY_SHAPES) if (matches(regex)) kinds.add(kind)
+  if (text.replace(WORD_RUN, redactMnemonicRun) !== text) kinds.add('mnemonic')
+  return [...kinds]
+}
+
 // Scrubbed copy of a JSON-like value: strings scrubbed, arrays and objects copied, cycles cut.
 const scrubDeep = (value, scrubText = scrub, seen = new WeakSet()) => {
   if (typeof value === 'string') return scrubText(value)
@@ -144,6 +162,7 @@ module.exports = {
   scrub,
   scrubDeep,
   scrubForModel,
+  secretKinds,
   registerSecret,
   registerEnvSecrets,
   scrubConsole

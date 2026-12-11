@@ -191,6 +191,10 @@ Enhance the client experience.
    - Discovery registry, version compatibility
    - Files: 1 new service, plugin system enhancements
 
+8. **Offline audio rendering: Strudel patterns**
+   - Tone.js tracks render offline to WAV (`server/lib/audio-render/`, docs/MEDIA.md "Audio rendering"); Strudel is not installed, so its patterns cannot be rendered yet
+   - Add the Strudel packages to the client, inline their browser build in the audio harness like Tone.js, render a pattern for a duration through an `OfflineAudioContext`, and extend the code checks (shape: a pattern ending in `.play()`/returned; samples need inlined sample banks or are refused)
+
 ---
 
 ## Architecture Decisions

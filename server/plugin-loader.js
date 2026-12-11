@@ -15,6 +15,7 @@ const { isSafeId, assertSafeId, resolveInside } = require('./lib/safe-path');
 const { readJson, writeJsonAtomic, updateJson } = require('./lib/atomic-json');
 const { runMigrations } = require('./lib/migrations');
 const { wrapUntrusted, detectInjection } = require('./lib/input-sanitizer');
+const { scrub, secretKinds } = require('./lib/scrub');
 const { parseJsonFromModel } = require('./lib/fenced-json');
 const agentSafety = require('./lib/agent-safety');
 const { requireOwner } = require('./middleware/require-owner');
@@ -22,6 +23,7 @@ const { broadcastToOwner } = require('./utils/broadcast');
 const { createPluginAi } = require('./services/plugin-ai');
 const { createPluginSchedule } = require('./services/plugin-schedule');
 const { createPluginMemory } = require('./services/plugin-memory');
+const { createPluginDatasets } = require('./services/plugin-datasets');
 const { createPluginNotify } = require('./services/plugin-notify');
 const { createPluginImagegen } = require('./services/plugin-imagegen');
 const { createPluginMedia } = require('./services/plugin-media');
@@ -30,7 +32,7 @@ const { createWorkerSupervisor } = require('./services/plugin-worker');
 const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-registry');
 const { getIncidents } = require('./services/incident-service');
 
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'media', 'ipfs'];
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs'];
 const PLUGIN_PREFIX = 'void-plugin-';
 
 // Manifest "bodyLimit" (e.g. "4mb"): JSON body cap for requests under the plugin's apiPath
@@ -265,6 +267,8 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
       imagegen: has('imagegen')
         ? createPluginImagegen(core.imagegen || require('./services/imagegen/service').getImagegenService(), pluginName)
         : undefined,
+      // Read-only bulk export of the owner's chats and memories; core.datasets overrides the stores (tests)
+      datasets: has('datasets') ? createPluginDatasets(core.datasets) : undefined,
       // core.mediaRender / core.ipfs override the shared services (tests)
       media: has('media')
         ? createPluginMedia({
@@ -288,7 +292,8 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
     guards: { requireOwner },
     lib: {
       assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, rateLimit, readJson, writeJsonAtomic, updateJson,
-      wrapUntrusted, detectInjection, parseJsonFromModel, agentSafety: pluginAgentSafety(dataDir)
+      wrapUntrusted, detectInjection, parseJsonFromModel, agentSafety: pluginAgentSafety(dataDir),
+      scrubSecrets: scrub, secretKinds
     },
     audit: pluginAudit(core, short),
     log: {
@@ -535,6 +540,8 @@ const isUnderPrefix = (requestPath, prefix) => requestPath === prefix || request
 const CORE_BODY_LIMITS = [
   // Render requests carry up to 200 kB of code (server/lib/media-render/validate.js), JSON-escaped
   { prefix: '/api/media/renders', limit: '1mb' },
+  // Tone.js code checks carry up to 200 kB of code (server/lib/audio-render/validate.js)
+  { prefix: '/api/audio/render/check', limit: '1mb' },
   // An init image (at most 10 MiB, base64) and an uploaded ComfyUI workflow
   { prefix: '/api/imagegen/generate', limit: '16mb' },
   { prefix: '/api/imagegen/config', limit: '1mb' }

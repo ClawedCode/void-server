@@ -102,7 +102,7 @@ export default defineConfig([
   // `({ icon: Icon }) => <Icon />` count as used: this config has no
   // react/jsx-uses-vars, so no-unused-vars reports them falsely.
   {
-    files: ['plugins/void-plugin-mud/client/**/*.{js,jsx}', 'plugins/void-plugin-discord/client/**/*.{js,jsx}', 'plugins/void-plugin-animation/client/**/*.{js,jsx}'],
+    files: ['plugins/void-plugin-mud/client/**/*.{js,jsx}', 'plugins/void-plugin-discord/client/**/*.{js,jsx}', 'plugins/void-plugin-finetune/client/**/*.{js,jsx}', 'plugins/void-plugin-animation/client/**/*.{js,jsx}'],
     extends: [
       js.configs.recommended,
       reactHooks.configs.flat.recommended,
@@ -125,7 +125,7 @@ export default defineConfig([
   },
   // House rules (after the configs above so they apply on top)
   {
-    files: ['src/**/*.{js,jsx}', 'plugins/void-plugin-mud/client/**/*.{js,jsx}', 'plugins/void-plugin-discord/client/**/*.{js,jsx}', 'plugins/void-plugin-animation/client/**/*.{js,jsx}'],
+    files: ['src/**/*.{js,jsx}', 'plugins/void-plugin-mud/client/**/*.{js,jsx}', 'plugins/void-plugin-discord/client/**/*.{js,jsx}', 'plugins/void-plugin-finetune/client/**/*.{js,jsx}', 'plugins/void-plugin-animation/client/**/*.{js,jsx}'],
     ignores: ['src/theme/themes.js'],
     rules: houseRules,
   },

@@ -56,6 +56,7 @@ Chat now uses `claude-splash`. If any step is missing, chat returns a 409 with a
 - **Other platforms:** `docker compose --profile ollama up -d` (the compose service is opt-in).
 - `OLLAMA_URL` overrides the endpoint (otherwise the saved endpoint, then `http://127.0.0.1:11434`).
 - Models are pulled on an explicit click. Ollama is the only embeddings backend (`OLLAMA_EMBEDDING_MODEL`, default `nomic-embed-text`).
+- A model you build from a fine-tuned adapter (the fine-tune plugin's **Register with Ollama**, or `ollama create` with a Modelfile of `FROM <base>` and `ADAPTER <adapter dir>`) is an ordinary Ollama model: pick it in a preset like any other. See [the plugin README](../plugins/void-plugin-finetune/README.md#after-training).
 - A built-in-client preset on Ollama generates through Ollama's native `POST /api/chat` with `stream: false` and `think: false`, so reasoning models answer directly instead of spending the token budget on hidden reasoning. Model listing and the preset Test use the OpenAI-compatible `/v1` API, and embeddings keep using `/v1/embeddings`. A CLI harness on Ollama (Claude Code over the Anthropic wire) is unchanged.
 
 ### NVIDIA NIM

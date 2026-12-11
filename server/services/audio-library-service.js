@@ -170,6 +170,20 @@ async function getTrackById(trackId) {
 }
 
 /**
+ * Find a track's rendered audio: the first <trackId>.<ext> in AUDIO_EXTENSIONS order that is a file
+ * @param {string} trackId - Track ID (already checked to be a safe id)
+ * @returns {Promise<{ file: string, ext: string, size: number }|null>}
+ */
+async function findTrackAudio(trackId) {
+  for (const ext of AUDIO_EXTENSIONS) {
+    const file = path.join(LIBRARY_DIR, `${trackId}.${ext}`);
+    const stat = await fs.stat(file).catch(() => null);
+    if (stat?.isFile()) return { file, ext, size: stat.size };
+  }
+  return null;
+}
+
+/**
  * Update track mood classification
  * @param {string} trackId - Track ID
  * @param {string} newMood - New mood slug
@@ -246,6 +260,11 @@ async function updateTrackMetadata(trackId, updates) {
 
   if (updates.fingerprint) {
     track.fingerprint = updates.fingerprint;
+  }
+
+  // The last offline render: file, settings and audio check result (audio-render-service.js)
+  if (updates.render) {
+    track.render = updates.render;
   }
 
   // Recalculate mood average rating if rating changed
@@ -428,6 +447,7 @@ module.exports = {
   saveIndex,
   getAllTracks,
   getTrackById,
+  findTrackAudio,
   updateTrackMood,
   updateTrackMetadata,
   markTrackAsUsed,
