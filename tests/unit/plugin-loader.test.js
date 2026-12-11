@@ -341,3 +341,16 @@ test('reloading plugins drops the jobs of the previous load first', async (t) =>
   await loadPlugins(express(), core)
   assert.deepEqual(scheduler.list(), [])
 })
+
+test('unloadPlugin (disable, uninstall) removes the plugin\'s scheduled jobs as well as its tools', async (t) => {
+  quiet(t)
+  const scheduler = await makeScheduler(t)
+  const pluginsDir = tmpDir('plugins-')
+  writePlugin(pluginsDir, 'void-plugin-cron', { capabilities: ['schedule'] },
+    `module.exports = (app, ctx) => { ctx.services.schedule.register({ id: 'tick', schedule: 'every 1h', run: () => {} }) }`)
+  const core = makeCore({ pluginDirs: [pluginsDir], scheduler })
+  await loadPlugins(express(), core)
+  assert.deepEqual(scheduler.list().map(j => j.id), ['void-plugin-cron:tick'])
+  require('../../server/plugin-loader').unloadPlugin('void-plugin-cron', core)
+  assert.deepEqual(scheduler.list(), [])
+})

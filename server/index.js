@@ -48,9 +48,10 @@ const pm2Service = require('./services/pm2-service');
 const walkthroughRoutes = require('./routes/walkthroughs');
 const { setIO } = require('./utils/broadcast');
 const { createLogRelay } = require('./utils/log-relay');
-const { loadPlugins, unloadPluginJobs, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
+const { loadPlugins, unloadPlugin, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
 const { getScheduler, stop: stopScheduler } = require('./services/scheduler');
 const { createJobsRoutes } = require('./routes/jobs');
+const { createMcpRoutes } = require('./routes/mcp');
 const { writeJsonAtomicSync } = require('./lib/atomic-json');
 const { errorHandler } = require('./middleware/error-handler');
 const audit = require('./services/audit-log');
@@ -333,6 +334,10 @@ if (!BOOTSTRAP_MODE) {
   });
   app.use('/api/memories', memoriesRoutes);
 
+  // MCP memory tools for coding agents. The endpoint takes the MCP key, not the owner key
+  // (middleware/owner-gate.js -> middleware/mcp-auth.js); its settings routes are owner-only.
+  app.use('/api/mcp', createMcpRoutes({ version: APP_VERSION, port: PORT }));
+
   // Backup API
   app.use('/api/backup', backupRoutes);
 
@@ -512,9 +517,8 @@ app.delete('/api/plugins/:name', requireOwner, (req, res) => {
     return res.status(404).json({ error: result.error });
   }
   audit.record(req, 'plugin.uninstall', name);
-
-  // Its routes stay mounted until restart, but its scheduled jobs stop now
-  unloadPluginJobs(name, { scheduler });
+  // Its routes stay mounted until restart, but its scheduled jobs and MCP tools go now
+  unloadPlugin(name, { scheduler });
 
   res.json(result);
 });
@@ -534,9 +538,8 @@ app.put('/api/plugins/:name/enable', requireOwner, (req, res) => {
     return res.status(404).json({ error: result.error });
   }
   audit.record(req, enabled ? 'plugin.enable' : 'plugin.disable', name);
-
-  // A disabled plugin's scheduled jobs stop now; enabling it registers them again on restart
-  if (!enabled) unloadPluginJobs(name, { scheduler });
+  // A disabled plugin's scheduled jobs and MCP tools go now; enabling it registers them again on restart
+  if (!enabled) unloadPlugin(name, { scheduler });
 
   // In Docker, auto-rebuild client to include/exclude plugin
   if (versionService.isDocker()) {

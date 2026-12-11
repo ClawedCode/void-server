@@ -306,9 +306,11 @@ async function loadPlugins(app, core) {
   return loadedPlugins;
 }
 
-// A disabled or uninstalled plugin's MCP tools go away at once; its routes stay until the restart.
+// A disabled or uninstalled plugin's MCP tools and scheduled jobs go away at once; its routes stay until
+// the restart.
 function unloadPlugin(pluginName, core = {}) {
   toolRegistryOf(core).unregisterPlugin(pluginName);
+  unloadPluginJobs(pluginName, core);
 }
 
 const getLoadedPlugins = () => loadedPlugins;
