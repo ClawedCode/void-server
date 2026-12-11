@@ -70,7 +70,7 @@ const { createFeatureGate } = require('./middleware/feature-gate');
 // The following services are skipped in bootstrap mode
 let aiProvider, aiRoutes, promptExecutor, promptsRoutes, chatRoutes;
 let memoriesRoutes, neo4jLauncher, backupRoutes, browsersRoutes, browserService, ffmpegService;
-let versionRoutes, versionService, ipfsRoutes, ollamaRoutes, ollamaService;
+let versionRoutes, versionService, ipfsRoutes, ollamaService;
 let audioRoutes;
 
 if (!BOOTSTRAP_MODE) {
@@ -105,7 +105,6 @@ if (!BOOTSTRAP_MODE) {
   ipfsRoutes = require('./routes/ipfs');
 
   // Ollama management
-  ollamaRoutes = require('./routes/ollama');
   ollamaService = require('./services/ollama-service');
 
   // Audio management
@@ -382,9 +381,6 @@ if (!BOOTSTRAP_MODE) {
 
   // IPFS API
   app.use('/api/ipfs', ipfsRoutes);
-
-  // Ollama API
-  app.use('/api/ollama', ollamaRoutes);
 
   // Audio API
   app.use('/api/audio', audioRoutes);

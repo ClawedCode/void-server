@@ -13,7 +13,7 @@ const { createDatasetStore } = require('../server/dataset-store')
 const { createJobManager, canTransition, STATES } = require('../server/jobs')
 
 const lib = { readJson, writeJsonAtomic, updateJson, resolveInside }
-const FAKE = path.join(__dirname, 'fake-axolotl.js')
+const FAKE = path.join(__dirname, '..', 'support', 'fake-axolotl.js')
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'finetune-jobs-'))
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
 

@@ -2,7 +2,7 @@
 
 ASCII text generator plugin for void-server. Generates block letter ASCII art with optional terminal-style box framing.
 
-![ASCII Text Generator](screenshot.png)
+![ASCII Text Generator](screenshot.webp)
 
 ## Features
 
