@@ -60,6 +60,8 @@ const auditRoutes = require('./routes/audit');
 const secretsRoutes = require('./routes/secrets');
 const { createClientErrorRoutes } = require('./routes/client-errors');
 const { createIncidentRoutes } = require('./routes/incidents');
+const { createNotificationRoutes } = require('./routes/notifications');
+const { coreNotice } = require('./services/core-notices');
 
 // The following services are skipped in bootstrap mode
 let aiProvider, aiRoutes, promptExecutor, promptsRoutes, chatRoutes;
@@ -310,9 +312,10 @@ app.use('/api/owner', ownerRoutes);
 app.use('/api/audit', auditRoutes);
 app.use('/api/secrets', secretsRoutes);
 
-// Browser error reports and recurring-failure incidents (owner only, all modes)
+// Browser error reports, recurring-failure incidents and the notification center (owner only, all modes)
 app.use('/api/client-errors', createClientErrorRoutes());
 app.use('/api/incidents', createIncidentRoutes());
+app.use('/api/notifications', createNotificationRoutes());
 
 // Federation API (always mounted - core of bootstrap mode)
 app.use('/api/federation', federationRoutes);
@@ -622,6 +625,7 @@ app.put('/api/plugins/:name/config', requireOwner, (req, res) => {
 app.get('/api/plugins/updates', async (req, res) => {
   const updates = await pluginManager.checkAllPluginUpdates();
   const hasUpdates = updates.some(u => u.hasUpdate);
+  updates.filter(u => u.hasUpdate).forEach(u => coreNotice('plugin-update', u));
   res.json({ success: true, hasUpdates, plugins: updates });
 });
 

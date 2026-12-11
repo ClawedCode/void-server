@@ -23,6 +23,7 @@ const { getScheduler } = require('./scheduler');
 const { parseCron } = require('../lib/cron');
 const { HttpError } = require('../lib/http-error');
 const snaps = require('./backup-snapshots');
+const { coreNotice } = require('./core-notices');
 
 const BACKUP_JOB = 'backup';
 const BACKUP_MAX_RUNTIME_MS = 2 * 60 * 60 * 1000;
@@ -270,7 +271,8 @@ class BackupService extends EventEmitter {
     };
   }
 
-  async runBackup() {
+  // inSnapshot: part of a full snapshot, where Neo4j being down is a skip rather than a failure.
+  async runBackup({ inSnapshot = false } = {}) {
     await this.initialize();
 
     this.isRunning = true;
@@ -302,6 +304,7 @@ class BackupService extends EventEmitter {
       result.error = 'Neo4j is not available';
       result.duration = Date.now() - startTime;
       this.log(`Backup failed: ${result.error}`, 'error');
+      if (!inSnapshot) coreNotice('backup-failed', { error: result.error });
       await this.addToHistory(result);
       this.isRunning = false;
       broadcast('backup:completed', result);
@@ -798,13 +801,14 @@ class BackupService extends EventEmitter {
       this.log(`Snapshot ${result.id}: ${files} files (${linked} linked, ${copied} copied), Neo4j ${result.neo4j.status}, verified`, 'success');
     } else {
       this.log(`Snapshot failed: ${result.error}`, 'error');
+      coreNotice('snapshot-failed', { error: result.error, scheduled: fromJob });
     }
     broadcast('backup:snapshot:completed', this.lastSnapshot);
     return result;
   }
 
   async snapshotSteps(reason) {
-    const exported = await this.runBackup().catch(err => {
+    const exported = await this.runBackup({ inSnapshot: true }).catch(err => {
       this.isRunning = false;
       return { success: false, error: err.message };
     });

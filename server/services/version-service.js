@@ -7,6 +7,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const { coreNotice } = require('./core-notices');
 
 const REPO_OWNER = 'ClawedCode';
 const REPO_NAME = 'void-server';
@@ -356,6 +357,12 @@ function rebuildClient() {
   });
 }
 
+// Every caller (plugin install/enable in Docker, the boot check, the rebuild route) gets a notice.
+const rebuildClientWithNotice = () => rebuildClient().then(
+  (result) => { coreNotice('rebuild-done'); return result; },
+  (err) => { coreNotice('rebuild-failed', { error: err.message }); throw err; }
+);
+
 module.exports = {
   getCurrentVersion,
   checkForUpdate,
@@ -363,6 +370,6 @@ module.exports = {
   compareVersions,
   isDocker,
   triggerWatchtowerUpdate,
-  rebuildClient,
+  rebuildClient: rebuildClientWithNotice,
   getPluginsNeedingRebuild
 };
