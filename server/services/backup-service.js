@@ -1,9 +1,11 @@
 /**
- * Database Backup Service
+ * Backup Service
  *
- * Manages automated Neo4j database backups. The schedule in backup.json (manual, hourly, daily
- * or weekly at a time) runs as the "backup" scheduler job, which this service owns: toggling it
- * from the Jobs page writes through to backup.json, and its schedule is edited here.
+ * Neo4j exports plus full snapshots of data/ (backup-snapshots.js). The schedule in backup.json
+ * (manual, hourly, daily or weekly at a time) runs as the "backup" scheduler job, which this
+ * service owns: each run takes a snapshot of data/ together with a Neo4j export (or without it,
+ * marked skipped, when Neo4j is down), verifies it, prunes old snapshots and mirrors it when a
+ * mirror is set. Toggling the job from the Jobs page writes through to backup.json.
  */
 
 const fs = require('fs').promises;
@@ -12,13 +14,15 @@ const path = require('path');
 const zlib = require('zlib');
 const { pipeline } = require('stream/promises');
 const { execFile } = require('child_process');
-const { DATA_DIR, dataPath } = require('../utils/data-dir');
+const { DATA_DIR } = require('../utils/data-dir');
 const EventEmitter = require('events');
 const { broadcast } = require('../utils/broadcast');
 const { Neo4jService } = require('./neo4j-service');
 const { writeJsonAtomic } = require('../lib/atomic-json');
 const { getScheduler } = require('./scheduler');
 const { parseCron } = require('../lib/cron');
+const { HttpError } = require('../lib/http-error');
+const snaps = require('./backup-snapshots');
 
 const BACKUP_JOB = 'backup';
 const BACKUP_MAX_RUNTIME_MS = 2 * 60 * 60 * 1000;
@@ -50,12 +54,21 @@ const SCHEDULES = ['manual', 'hourly', 'daily', 'weekly'];
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const isDayCount = (value) => Number.isFinite(value) && value >= 0;
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isKeepCount = (value) => Number.isInteger(value) && value >= 0 && value <= 1000;
+const isOptionalAbsolutePath = (value) => value === null || value === '' ||
+  (typeof value === 'string' && !value.includes('\0') && path.isAbsolute(value));
+const isExcludeList = (value) => Array.isArray(value) && value.length <= 100 && value.every(snaps.isValidExcludePattern);
 
 // Known nested config fields and their validators.
 const NESTED_FIELDS = {
   retention: { keepDays: isDayCount, archiveDays: isDayCount },
-  compression: { enabled: (v) => typeof v === 'boolean', afterDays: isDayCount }
+  compression: { enabled: (v) => typeof v === 'boolean', afterDays: isDayCount },
+  snapshots: { path: isOptionalAbsolutePath, keepLast: isKeepCount, keepDaily: isKeepCount, keepWeekly: isKeepCount, exclude: isExcludeList },
+  mirror: { path: isOptionalAbsolutePath, keepLast: isKeepCount, keepDaily: isKeepCount, keepWeekly: isKeepCount }
 };
+
+// '' clears an optional path; others are normalized.
+const normalizeOptionalPath = (value) => (value ? path.normalize(value) : null);
 
 // Validate a config update and keep only known keys; `enabled` changes only through toggle().
 // Returns { updates } or { error }.
@@ -89,7 +102,7 @@ function sanitizeConfigUpdate(input) {
       const value = input[section][field];
       if (value === undefined) continue;
       if (!isValid(value)) return { error: `${section}.${field} is invalid` };
-      picked[field] = value;
+      picked[field] = field === 'path' ? normalizeOptionalPath(value) : value;
     }
     updates[section] = picked;
   }
@@ -98,16 +111,20 @@ function sanitizeConfigUpdate(input) {
 }
 
 class BackupService extends EventEmitter {
-  constructor({ scheduler } = {}) {
+  constructor({ scheduler, dataDir } = {}) {
     super();
     this.scheduler = scheduler || getScheduler();
 
-    this.configDir = DATA_DIR;
+    this.dataDir = dataDir || DATA_DIR;
+    this.configDir = this.dataDir;
     this.configFile = path.join(this.configDir, 'backup.json');
     this.historyFile = path.join(this.configDir, 'backup-history.json');
 
     this.config = null;
     this.isRunning = false;
+    this.snapshotRunning = false;
+    this.restoring = false;
+    this.lastSnapshot = null;
     this.lastRun = null;
     this.initialized = false;
   }
@@ -127,7 +144,7 @@ class BackupService extends EventEmitter {
       enabled: false,
       schedule: 'daily',
       time: '02:00',
-      backupPath: dataPath('backups', 'neo4j'),
+      backupPath: path.join(this.dataDir, 'backups', 'neo4j'),
       retention: {
         keepDays: 7,
         archiveDays: 30
@@ -135,7 +152,9 @@ class BackupService extends EventEmitter {
       compression: {
         enabled: true,
         afterDays: 7
-      }
+      },
+      snapshots: { ...snaps.DEFAULT_SNAPSHOT_SETTINGS },
+      mirror: { ...snaps.DEFAULT_MIRROR_SETTINGS }
     };
 
     const content = await fs.readFile(this.configFile, 'utf8').catch(() => null);
@@ -144,7 +163,13 @@ class BackupService extends EventEmitter {
       return defaultConfig;
     }
 
-    return { ...defaultConfig, ...JSON.parse(content) };
+    // Sections fill in field by field, so older files pick up new settings with their defaults
+    const loaded = JSON.parse(content);
+    const config = { ...defaultConfig, ...loaded };
+    for (const section of Object.keys(NESTED_FIELDS)) {
+      config[section] = { ...defaultConfig[section], ...(isPlainObject(loaded[section]) ? loaded[section] : {}) };
+    }
+    return config;
   }
 
   async saveConfig(config) {
@@ -193,6 +218,12 @@ class BackupService extends EventEmitter {
         failCount: history.backups.filter(b => !b.success).length
       },
       lastBackup,
+      snapshots: {
+        root: this.snapshotRoot(),
+        running: this.snapshotRunning,
+        restoring: this.restoring,
+        last: this.lastSnapshot
+      },
       config: this.config
     };
   }
@@ -219,16 +250,17 @@ class BackupService extends EventEmitter {
 
     await this.initialize();
 
+    const next = { ...this.config, ...updates };
+    for (const section of Object.keys(NESTED_FIELDS)) next[section] = { ...this.config[section], ...updates[section] };
+
+    const locationError = await this.checkSnapshotLocations(next, updates);
+    if (locationError) return { success: false, error: locationError };
+
     if (updates.backupPath) {
       await fs.mkdir(updates.backupPath, { recursive: true });
     }
 
-    this.config = {
-      ...this.config,
-      ...updates,
-      retention: { ...this.config.retention, ...updates.retention },
-      compression: { ...this.config.compression, ...updates.compression }
-    };
+    this.config = next;
     await this.saveConfig(this.config);
     await this.startSchedule();
 
@@ -686,11 +718,250 @@ class BackupService extends EventEmitter {
     await writeJsonAtomic(this.historyFile, history);
   }
 
+  // ---- snapshots ----------------------------------------------------------
+
+  snapshotRoot(config = this.config) {
+    return snaps.resolveSnapshotRoot(config);
+  }
+
+  // Directories a snapshot of data/ must not enter besides the snapshot root itself.
+  snapshotExcludePaths() {
+    return [this.config.backupPath, this.config.mirror?.path].filter(Boolean);
+  }
+
+  // A config error for snapshot or mirror locations that changed, or null.
+  async checkSnapshotLocations(next, updates) {
+    const root = this.snapshotRoot(next);
+    if (snaps.isInside(await snaps.realpathLoose(this.dataDir), await snaps.realpathLoose(root))) {
+      return 'snapshots.path must not be the data directory or contain it';
+    }
+    const mirrorChanged = updates.mirror?.path !== undefined || updates.snapshots?.path !== undefined;
+    if (next.mirror.path && mirrorChanged) {
+      const check = await snaps.validateMirrorPath(next.mirror.path, { root, dataDir: this.dataDir });
+      if (!check.ok) return check.error;
+    }
+    return null;
+  }
+
+  // Why a snapshot, restore or delete cannot start now, or null. A run of the scheduled job
+  // passes fromJob, since the job itself shows as running.
+  busyReason({ fromJob = false } = {}) {
+    if (this.restoring) return 'A restore is in progress';
+    if (this.snapshotRunning) return 'A snapshot is in progress';
+    if (this.isRunning) return 'A Neo4j backup is in progress';
+    if (!fromJob && this.scheduler.get(BACKUP_JOB)?.running) return 'The scheduled backup is running';
+    return null;
+  }
+
+  isBusy() {
+    return Boolean(this.busyReason());
+  }
+
+  assertIdle() {
+    const reason = this.busyReason();
+    if (reason) throw new HttpError(409, reason);
+  }
+
+  createDataSnapshot({ reason, neo4j }) {
+    return snaps.createSnapshot({
+      dataDir: this.dataDir,
+      root: this.snapshotRoot(),
+      exclude: this.config.snapshots.exclude,
+      excludePaths: this.snapshotExcludePaths(),
+      neo4j,
+      reason
+    });
+  }
+
+  /**
+   * Full snapshot: Neo4j export (skipped with the reason when Neo4j is down), copy of data/,
+   * verification, retention and the mirror. Resolves { success, id, totals, neo4j,
+   * verification, pruned, mirror } or { success: false, error } (busy: true when refused).
+   */
+  async runSnapshot({ reason = 'manual', fromJob = false } = {}) {
+    await this.initialize();
+    const busy = this.busyReason({ fromJob });
+    if (busy) return { success: false, busy: true, error: busy };
+
+    this.snapshotRunning = true;
+    const startedAt = Date.now();
+    this.log(`Starting full snapshot (${reason})...`);
+    broadcast('backup:snapshot:started', { timestamp: new Date(startedAt).toISOString() });
+
+    const result = await this.snapshotSteps(reason).catch(err => ({ success: false, error: err.message }));
+    result.duration = Date.now() - startedAt;
+    this.lastSnapshot = { ...this.describeSnapshot(result), finishedAt: new Date().toISOString() };
+    this.snapshotRunning = false;
+
+    if (result.success) {
+      const { files, linked, copied } = result.totals;
+      this.log(`Snapshot ${result.id}: ${files} files (${linked} linked, ${copied} copied), Neo4j ${result.neo4j.status}, verified`, 'success');
+    } else {
+      this.log(`Snapshot failed: ${result.error}`, 'error');
+    }
+    broadcast('backup:snapshot:completed', this.lastSnapshot);
+    return result;
+  }
+
+  async snapshotSteps(reason) {
+    const exported = await this.runBackup().catch(err => {
+      this.isRunning = false;
+      return { success: false, error: err.message };
+    });
+    const neo4j = exported.success
+      ? { status: 'ok', path: exported.path, fileName: exported.fileName }
+      : { status: 'skipped', reason: exported.error || 'Neo4j export failed' };
+    if (!exported.success) this.log(`Neo4j export skipped: ${neo4j.reason}`, 'warning');
+
+    const snapshot = await this.createDataSnapshot({ reason, neo4j });
+    if (!snapshot.verification.ok) {
+      return { ...snapshot, success: false, error: `Snapshot ${snapshot.id} failed verification`, pruned: [], mirror: null };
+    }
+
+    const root = this.snapshotRoot();
+    const { removed: pruned } = await snaps.pruneSnapshots(root, this.config.snapshots);
+    if (pruned.length) this.log(`Pruned ${pruned.length} old snapshot(s)`);
+
+    let mirror = null;
+    if (this.config.mirror?.path) {
+      mirror = await snaps.mirrorSnapshot({
+        root,
+        id: snapshot.id,
+        mirrorPath: this.config.mirror.path,
+        dataDir: this.dataDir,
+        retention: this.config.mirror
+      });
+      mirror = { ...mirror, at: new Date().toISOString() };
+      if (!mirror.ok) this.log(`Mirror failed (snapshot kept): ${mirror.error}`, 'warning');
+      await snaps.annotateSnapshot(root, snapshot.id, { mirror });
+    }
+    return { ...snapshot, pruned, mirror };
+  }
+
+  describeSnapshot(result) {
+    return {
+      success: result.success === true,
+      id: result.id || null,
+      error: result.error || null,
+      duration: result.duration,
+      totals: result.totals || null,
+      neo4j: result.neo4j || null,
+      verified: result.verification?.ok === true,
+      pruned: result.pruned || [],
+      mirror: result.mirror || null
+    };
+  }
+
+  async listSnapshots() {
+    await this.initialize();
+    return {
+      success: true,
+      root: this.snapshotRoot(),
+      running: this.snapshotRunning,
+      restoring: this.restoring,
+      last: this.lastSnapshot,
+      settings: { snapshots: this.config.snapshots, mirror: this.config.mirror },
+      snapshots: await snaps.listSnapshots(this.snapshotRoot())
+    };
+  }
+
+  async verifySnapshot(id) {
+    snaps.assertSnapshotId(id);
+    await this.initialize();
+    return snaps.verifySnapshot(this.snapshotRoot(), id);
+  }
+
+  async deleteSnapshot(id) {
+    snaps.assertSnapshotId(id);
+    await this.initialize();
+    this.assertIdle();
+    const result = await snaps.deleteSnapshot(this.snapshotRoot(), id);
+    this.log(`Deleted snapshot ${id}`);
+    return result;
+  }
+
+  // What to tell the owner about the graph: it is never restored from here.
+  neo4jPairing(neo4j) {
+    if (neo4j?.status !== 'ok') {
+      return { status: 'skipped', fileName: null, note: `Neo4j is not restored automatically, and this snapshot has no Neo4j export (${neo4j?.reason || 'skipped'}).` };
+    }
+    return {
+      status: 'ok',
+      fileName: neo4j.fileName,
+      note: `Neo4j is not restored automatically. The export taken with this snapshot is ${neo4j.fileName}: restore it under Restore from Backup (a copy is also in the snapshot's neo4j/ folder).`
+    };
+  }
+
+  /**
+   * Restores data/ from a snapshot. dryRun (the default) lists what would change. A real restore
+   * verifies the snapshot, takes a safety snapshot of the current data/, then copies files back
+   * with their modes; files not in the snapshot are kept unless deleteExtra. Refused (409) while
+   * a backup, snapshot or restore runs. Neo4j is left alone.
+   */
+  async restoreSnapshot(id, { dryRun = true, deleteExtra = false } = {}) {
+    snaps.assertSnapshotId(id);
+    await this.initialize();
+    this.assertIdle();
+    this.restoring = true;
+    return this.restoreSteps(id, { dryRun: dryRun !== false, deleteExtra: deleteExtra === true })
+      .finally(() => { this.restoring = false; });
+  }
+
+  async restoreSteps(id, { dryRun, deleteExtra }) {
+    const root = this.snapshotRoot();
+    const verification = await snaps.verifySnapshot(root, id);
+    const plan = await snaps.planRestore({ dataDir: this.dataDir, root, id, excludePaths: this.snapshotExcludePaths() });
+    const neo4jExport = this.neo4jPairing(plan.neo4j);
+
+    if (dryRun) {
+      return {
+        success: true,
+        dryRun: true,
+        snapshotId: id,
+        verification: { ok: verification.ok, missing: verification.missing, changed: verification.changed, extra: verification.extra },
+        add: plan.add,
+        update: plan.update,
+        unchanged: plan.unchanged,
+        extra: plan.extra,
+        preserved: plan.preserved,
+        deleteExtra,
+        neo4jExport
+      };
+    }
+
+    if (!verification.ok) throw new HttpError(422, `Snapshot ${id} failed verification; restore refused`);
+
+    this.log(`Restoring data/ from snapshot ${id}: taking a safety snapshot first...`);
+    const safety = await this.createDataSnapshot({
+      reason: 'pre-restore',
+      neo4j: { status: 'skipped', reason: `Safety snapshot taken before restoring ${id}` }
+    });
+    if (!safety.verification.ok) throw new HttpError(500, `Safety snapshot ${safety.id} failed verification; restore refused`);
+
+    const summary = await snaps.applyRestore({ dataDir: this.dataDir, root, id, plan, deleteExtra });
+    this.log(`Restored snapshot ${id}: ${summary.added} added, ${summary.updated} updated, ${summary.deleted} deleted, ${summary.errors.length} errors (safety snapshot ${safety.id})`,
+      summary.errors.length ? 'warning' : 'success');
+
+    // backup.json may have come back with the rest
+    this.config = await this.loadConfig();
+    await this.startSchedule();
+
+    return {
+      success: summary.errors.length === 0,
+      dryRun: false,
+      snapshotId: id,
+      safetySnapshotId: safety.id,
+      ...summary,
+      neo4jExport,
+      restartRecommended: true
+    };
+  }
+
   // The scheduler job for the current config; enabled and schedule come from backup.json.
   jobDefinition() {
     return {
       id: BACKUP_JOB,
-      name: 'Neo4j backup',
+      name: 'Backup (data snapshot + Neo4j export)',
       owner: 'core',
       schedule: scheduleFromConfig(this.config),
       enabled: this.config.enabled === true,
@@ -705,12 +976,12 @@ class BackupService extends EventEmitter {
         broadcast('backup:toggled', { enabled });
       },
       run: async () => {
-        if (this.isRunning) {
-          this.log('Scheduled backup skipped: a backup is already running', 'warning');
+        const result = await this.runSnapshot({ reason: 'scheduled', fromJob: true });
+        if (result.busy) {
+          this.log(`Scheduled backup skipped: ${result.error}`, 'warning');
           return;
         }
-        const result = await this.runBackup();
-        if (!result.success) throw new Error(result.error || 'Backup failed');
+        if (!result.success) throw new Error(result.error || 'Snapshot failed');
       }
     };
   }
