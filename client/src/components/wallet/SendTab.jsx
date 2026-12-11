@@ -52,11 +52,11 @@ const SendTab = ({ wallet, onSuccess }) => {
       <div className="space-y-4">
         {/* Token Selection */}
         <div>
-          <label className="block text-sm text-[var(--color-text-secondary)] mb-1">Token</label>
+          <label className="block text-sm text-text-secondary mb-1">Token</label>
           <select
             value={tokenMint}
             onChange={e => setTokenMint(e.target.value)}
-            className="w-full px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)]"
+            className="w-full px-3 py-2 bg-background border border-border rounded-lg text-text-primary"
           >
             {tokens.map(t => (
               <option key={t.mint} value={t.mint}>
@@ -68,28 +68,26 @@ const SendTab = ({ wallet, onSuccess }) => {
 
         {/* Recipient */}
         <div>
-          <label className="block text-sm text-[var(--color-text-secondary)] mb-1">
-            Recipient Address
-          </label>
+          <label className="block text-sm text-text-secondary mb-1">Recipient Address</label>
           <input
             type="text"
             value={recipient}
             onChange={e => setRecipient(e.target.value)}
             placeholder="Solana address..."
-            className="w-full px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg font-mono text-sm text-[var(--color-text-primary)]"
+            className="w-full px-3 py-2 bg-background border border-border rounded-lg font-mono text-sm text-text-primary"
           />
         </div>
 
         {/* Amount */}
         <div>
-          <label className="block text-sm text-[var(--color-text-secondary)] mb-1">Amount</label>
+          <label className="block text-sm text-text-secondary mb-1">Amount</label>
           <input
             type="number"
             value={amount}
             onChange={e => setAmount(e.target.value)}
             placeholder="0.0"
             step="0.000001"
-            className="w-full px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)]"
+            className="w-full px-3 py-2 bg-background border border-border rounded-lg text-text-primary"
           />
         </div>
 
@@ -105,16 +103,16 @@ const SendTab = ({ wallet, onSuccess }) => {
       </div>
 
       {/* Send Info Panel */}
-      <div className="bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg p-4">
-        <h4 className="font-medium text-[var(--color-text-primary)] mb-3">Transaction Info</h4>
+      <div className="bg-background border border-border rounded-lg p-4">
+        <h4 className="font-medium text-text-primary mb-3">Transaction Info</h4>
         <div className="space-y-2 text-sm">
           <div className="flex justify-between">
-            <span className="text-[var(--color-text-secondary)]">From</span>
+            <span className="text-text-secondary">From</span>
             <CopyableKey value={wallet.publicKey} first={6} last={4} />
           </div>
           <div className="flex justify-between">
-            <span className="text-[var(--color-text-secondary)]">Available</span>
-            <span className="text-[var(--color-text-primary)]">
+            <span className="text-text-secondary">Available</span>
+            <span className="text-text-primary">
               {tokens.find(t => t.mint === tokenMint)?.balance?.toLocaleString() || 0}{' '}
               {tokens.find(t => t.mint === tokenMint)?.label}
             </span>

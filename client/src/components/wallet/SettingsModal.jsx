@@ -64,24 +64,21 @@ const SettingsModal = ({ onClose, onSuccess }) => {
       onClick={onClose}
     >
       <div
-        className="bg-[var(--color-surface)] rounded-lg border border-[var(--color-border)] w-full max-w-lg max-h-[90vh] overflow-y-auto"
+        className="bg-surface rounded-lg border border-border w-full max-w-lg max-h-[90vh] overflow-y-auto"
         onClick={e => e.stopPropagation()}
       >
-        <div className="p-4 border-b border-[var(--color-border)] flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-[var(--color-text-primary)] flex items-center gap-2">
-            <Settings className="w-5 h-5 text-[var(--color-primary)]" />
+        <div className="p-4 border-b border-border flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-text-primary flex items-center gap-2">
+            <Settings className="w-5 h-5 text-primary" />
             Wallet Settings
           </h2>
-          <button
-            onClick={onClose}
-            className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] text-xl"
-          >
+          <button onClick={onClose} className="text-text-secondary hover:text-text-primary text-xl">
             ×
           </button>
         </div>
 
         {loading ? (
-          <div className="p-8 text-center text-[var(--color-text-secondary)]">
+          <div className="p-8 text-center text-text-secondary">
             <RefreshCw className="w-6 h-6 mx-auto mb-2 animate-spin" />
             Loading settings...
           </div>
@@ -89,17 +86,17 @@ const SettingsModal = ({ onClose, onSuccess }) => {
           <div className="p-4 space-y-6">
             {/* Helius API Key */}
             <div>
-              <label className="block text-sm font-medium text-[var(--color-text-primary)] mb-1">
+              <label className="block text-sm font-medium text-text-primary mb-1">
                 Helius API Key
-                <span className="ml-2 text-xs text-[var(--color-text-secondary)]">(Optional)</span>
+                <span className="ml-2 text-xs text-text-secondary">(Optional)</span>
               </label>
-              <p className="text-xs text-[var(--color-text-secondary)] mb-2">
+              <p className="text-xs text-text-secondary mb-2">
                 For reliable Solana RPC access. Get a free key at{' '}
                 <a
                   href="https://helius.dev"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-[var(--color-primary)] hover:underline"
+                  className="text-primary hover:underline"
                 >
                   helius.dev
                 </a>
@@ -111,12 +108,12 @@ const SettingsModal = ({ onClose, onSuccess }) => {
                     value={heliusApiKey}
                     onChange={e => setHeliusApiKey(e.target.value)}
                     placeholder="Enter Helius API key"
-                    className="w-full px-3 py-2 pr-10 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)] font-mono text-sm"
+                    className="w-full px-3 py-2 pr-10 bg-background border border-border rounded-lg text-text-primary font-mono text-sm"
                   />
                   <button
                     type="button"
                     onClick={() => setShowHelius(!showHelius)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-text-secondary hover:text-text-primary"
                   >
                     {showHelius ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -127,17 +124,17 @@ const SettingsModal = ({ onClose, onSuccess }) => {
 
             {/* Jupiter API Key */}
             <div>
-              <label className="block text-sm font-medium text-[var(--color-text-primary)] mb-1">
+              <label className="block text-sm font-medium text-text-primary mb-1">
                 Jupiter API Key
                 <span className="ml-2 text-xs text-warning">(Required for token buying)</span>
               </label>
-              <p className="text-xs text-[var(--color-text-secondary)] mb-2">
+              <p className="text-xs text-text-secondary mb-2">
                 Required for token swaps. Get a key at{' '}
                 <a
                   href="https://portal.jup.ag"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-[var(--color-primary)] hover:underline"
+                  className="text-primary hover:underline"
                 >
                   portal.jup.ag
                 </a>
@@ -149,12 +146,12 @@ const SettingsModal = ({ onClose, onSuccess }) => {
                     value={jupiterApiKey}
                     onChange={e => setJupiterApiKey(e.target.value)}
                     placeholder="Enter Jupiter API key"
-                    className="w-full px-3 py-2 pr-10 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)] font-mono text-sm"
+                    className="w-full px-3 py-2 pr-10 bg-background border border-border rounded-lg text-text-primary font-mono text-sm"
                   />
                   <button
                     type="button"
                     onClick={() => setShowJupiter(!showJupiter)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-text-secondary hover:text-text-primary"
                   >
                     {showJupiter ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -165,11 +162,11 @@ const SettingsModal = ({ onClose, onSuccess }) => {
 
             {/* Custom RPC URL */}
             <div>
-              <label className="block text-sm font-medium text-[var(--color-text-primary)] mb-1">
+              <label className="block text-sm font-medium text-text-primary mb-1">
                 Custom RPC URL
-                <span className="ml-2 text-xs text-[var(--color-text-secondary)]">(Optional)</span>
+                <span className="ml-2 text-xs text-text-secondary">(Optional)</span>
               </label>
-              <p className="text-xs text-[var(--color-text-secondary)] mb-2">
+              <p className="text-xs text-text-secondary mb-2">
                 Override default RPC. Leave empty to use Helius (if configured) or public mainnet.
               </p>
               <input
@@ -177,13 +174,13 @@ const SettingsModal = ({ onClose, onSuccess }) => {
                 value={rpcUrl}
                 onChange={e => setRpcUrl(e.target.value)}
                 placeholder="https://api.mainnet-beta.solana.com"
-                className="w-full px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)] font-mono text-sm"
+                className="w-full px-3 py-2 bg-background border border-border rounded-lg text-text-primary font-mono text-sm"
               />
             </div>
 
             {/* Info Box */}
-            <div className="p-3 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg">
-              <p className="text-xs text-[var(--color-text-secondary)]">
+            <div className="p-3 bg-background border border-border rounded-lg">
+              <p className="text-xs text-text-secondary">
                 <strong>Note:</strong> API keys are encrypted and stored locally. Changes take
                 effect immediately.
               </p>
@@ -191,7 +188,7 @@ const SettingsModal = ({ onClose, onSuccess }) => {
           </div>
         )}
 
-        <div className="p-4 border-t border-[var(--color-border)] flex justify-end gap-2">
+        <div className="p-4 border-t border-border flex justify-end gap-2">
           <button onClick={onClose} className="btn btn-secondary">
             Cancel
           </button>

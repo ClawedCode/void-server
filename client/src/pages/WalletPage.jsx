@@ -164,14 +164,10 @@ const WalletPage = () => {
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div className="flex items-center gap-3">
-          <Wallet className="w-6 h-6 sm:w-8 sm:h-8 text-[var(--color-primary)] flex-shrink-0" />
+          <Wallet className="w-6 h-6 sm:w-8 sm:h-8 text-primary flex-shrink-0" />
           <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-[var(--color-text-primary)]">
-              Wallet Manager
-            </h1>
-            <p className="text-xs sm:text-sm text-[var(--color-text-secondary)]">
-              Manage your Crypto wallets
-            </p>
+            <h1 className="text-xl sm:text-2xl font-bold text-text-primary">Wallet Manager</h1>
+            <p className="text-xs sm:text-sm text-text-secondary">Manage your Crypto wallets</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -204,8 +200,8 @@ const WalletPage = () => {
       {/* Loading State */}
       {loading ? (
         <div className="card text-center py-12">
-          <RefreshCw className="w-8 h-8 mx-auto mb-4 text-[var(--color-text-secondary)] animate-spin" />
-          <p className="text-[var(--color-text-secondary)]">Loading wallets...</p>
+          <RefreshCw className="w-8 h-8 mx-auto mb-4 text-text-secondary animate-spin" />
+          <p className="text-text-secondary">Loading wallets...</p>
         </div>
       ) : (
         <div className="wallet-grid">
@@ -213,22 +209,22 @@ const WalletPage = () => {
           <div>
             <div className="card">
               <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold text-[var(--color-text-primary)] flex items-center gap-2">
-                  <Wallet className="w-5 h-5 text-[var(--color-primary)]" />
+                <h2 className="text-lg font-semibold text-text-primary flex items-center gap-2">
+                  <Wallet className="w-5 h-5 text-primary" />
                   Wallets
                 </h2>
-                <span className="text-sm text-[var(--color-text-secondary)]">
+                <span className="text-sm text-text-secondary">
                   {groups.length} group{groups.length !== 1 ? 's' : ''}
                 </span>
               </div>
 
               {groups.length === 0 ? (
                 <div className="text-center py-8">
-                  <Wallet className="w-12 h-12 mx-auto mb-4 text-[var(--color-text-secondary)] opacity-50" />
-                  <p className="text-[var(--color-text-secondary)] mb-3">No wallets yet</p>
+                  <Wallet className="w-12 h-12 mx-auto mb-4 text-text-secondary opacity-50" />
+                  <p className="text-text-secondary mb-3">No wallets yet</p>
                   <button
                     onClick={() => setShowCreateModal(true)}
-                    className="text-[var(--color-primary)] hover:underline text-sm"
+                    className="text-primary hover:underline text-sm"
                   >
                     Import your first wallet
                   </button>
@@ -238,38 +234,36 @@ const WalletPage = () => {
                   {groups.map(group => (
                     <div
                       key={group.id}
-                      className="border border-[var(--color-border)] rounded-lg overflow-hidden hover:border-[var(--color-primary)] transition-colors"
+                      className="border border-border rounded-lg overflow-hidden hover:border-primary transition-colors"
                     >
                       {/* Group Header */}
                       <button
                         onClick={() => toggleGroup(group.id)}
                         className={`w-full px-3 py-3 flex items-center justify-between transition-colors ${
-                          selectedGroup?.id === group.id
-                            ? 'bg-[var(--color-primary)]/10'
-                            : 'hover:bg-[var(--color-surface)]'
+                          selectedGroup?.id === group.id ? 'bg-primary/10' : 'hover:bg-surface'
                         }`}
                       >
-                        <span className="font-medium truncate flex items-center gap-2 text-[var(--color-text-primary)]">
-                          <Wallet className="w-4 h-4 text-[var(--color-primary)] flex-shrink-0" />
+                        <span className="font-medium truncate flex items-center gap-2 text-text-primary">
+                          <Wallet className="w-4 h-4 text-primary flex-shrink-0" />
                           <span className="truncate">{group.name}</span>
                         </span>
                         <div className="flex items-center gap-2 flex-shrink-0">
-                          <span className="text-xs text-[var(--color-text-secondary)]">
+                          <span className="text-xs text-text-secondary">
                             {group.addresses.length}
                           </span>
                           {expandedGroups[group.id] ? (
-                            <ChevronDown className="w-4 h-4 text-[var(--color-text-secondary)]" />
+                            <ChevronDown className="w-4 h-4 text-text-secondary" />
                           ) : (
-                            <ChevronRight className="w-4 h-4 text-[var(--color-text-secondary)]" />
+                            <ChevronRight className="w-4 h-4 text-text-secondary" />
                           )}
                         </div>
                       </button>
 
                       {/* Expanded Content */}
                       {expandedGroups[group.id] && (
-                        <div className="border-t border-[var(--color-border)]">
+                        <div className="border-t border-border">
                           {/* Action Buttons - Top */}
-                          <div className="flex border-b border-[var(--color-border)]">
+                          <div className="flex border-b border-border">
                             {group.hasSeed && (
                               <>
                                 <button
@@ -278,7 +272,7 @@ const WalletPage = () => {
                                     setSelectedGroup(group);
                                     setShowDeriveModal(true);
                                   }}
-                                  className="flex-1 px-2 sm:px-3 py-2 text-sm flex items-center justify-center gap-1.5 text-[var(--color-primary)] hover:bg-[var(--color-primary)]/10 transition-colors"
+                                  className="flex-1 px-2 sm:px-3 py-2 text-sm flex items-center justify-center gap-1.5 text-primary hover:bg-primary/10 transition-colors"
                                   title="Add Address"
                                 >
                                   <Plus className="w-4 h-4" />
@@ -290,7 +284,7 @@ const WalletPage = () => {
                                     setSelectedGroup(group);
                                     setShowSeedModal(true);
                                   }}
-                                  className="flex-1 px-2 sm:px-3 py-2 text-sm flex items-center justify-center gap-1.5 border-l border-[var(--color-border)] text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] transition-colors"
+                                  className="flex-1 px-2 sm:px-3 py-2 text-sm flex items-center justify-center gap-1.5 border-l border-border text-text-secondary hover:bg-surface-raised transition-colors"
                                   title="View Seed"
                                 >
                                   <Eye className="w-4 h-4" />
@@ -300,7 +294,7 @@ const WalletPage = () => {
                             )}
                             <button
                               onClick={e => handleDeleteGroup(group.id, group.name, e)}
-                              className={`${group.hasSeed ? 'border-l border-[var(--color-border)]' : ''} flex-1 px-2 sm:px-3 py-2 text-sm flex items-center justify-center gap-1.5 text-error hover:bg-error/10 transition-colors`}
+                              className={`${group.hasSeed ? 'border-l border-border' : ''} flex-1 px-2 sm:px-3 py-2 text-sm flex items-center justify-center gap-1.5 text-error hover:bg-error/10 transition-colors`}
                               title="Delete Wallet"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -313,30 +307,28 @@ const WalletPage = () => {
                             <div
                               key={addr.id}
                               onClick={() => handleSelectWallet(addr, group)}
-                              className={`px-3 py-2 cursor-pointer flex items-center gap-3 border-b border-[var(--color-border)] last:border-b-0 transition-colors ${
+                              className={`px-3 py-2 cursor-pointer flex items-center gap-3 border-b border-border last:border-b-0 transition-colors ${
                                 selectedWallet?.id === addr.id
-                                  ? 'bg-[var(--color-primary)]/20'
-                                  : 'hover:bg-[var(--color-surface)]'
+                                  ? 'bg-primary/20'
+                                  : 'hover:bg-surface'
                               }`}
                             >
                               {/* Selection indicator */}
                               <div
                                 className={`w-2 h-2 rounded-full flex-shrink-0 ${
-                                  selectedWallet?.id === addr.id
-                                    ? 'bg-[var(--color-primary)]'
-                                    : 'bg-[var(--color-border)]'
+                                  selectedWallet?.id === addr.id ? 'bg-primary' : 'bg-border'
                                 }`}
                               />
                               <div className="min-w-0 flex-1">
-                                <div className="text-sm truncate font-medium text-[var(--color-text-primary)]">
+                                <div className="text-sm truncate font-medium text-text-primary">
                                   {addr.label}
                                 </div>
-                                <div className="text-xs text-[var(--color-text-secondary)] font-mono">
+                                <div className="text-xs text-text-secondary font-mono">
                                   {truncateKey(addr.publicKey, 6, 4)}
                                 </div>
                               </div>
                               <div className="text-right flex-shrink-0">
-                                <div className="text-sm font-mono text-[var(--color-primary)]">
+                                <div className="text-sm font-mono text-primary">
                                   {addr.balance?.toFixed(4) || '0'} SOL
                                 </div>
                               </div>
@@ -358,7 +350,7 @@ const WalletPage = () => {
                 {/* Wallet Header */}
                 <div className="flex items-start justify-between gap-2 mb-6">
                   <div className="min-w-0 flex-1">
-                    <h2 className="text-xl sm:text-2xl font-bold text-[var(--color-text-primary)] mb-2">
+                    <h2 className="text-xl sm:text-2xl font-bold text-text-primary mb-2">
                       {walletDetails.label}
                     </h2>
                     <CopyableKey value={walletDetails.publicKey} first={8} last={6} />
@@ -388,15 +380,15 @@ const WalletPage = () => {
                 </div>
 
                 {/* Tabs */}
-                <div className="flex gap-1 mb-6 border-b border-[var(--color-border)]">
+                <div className="flex gap-1 mb-6 border-b border-border">
                   {['overview', 'send', 'sign'].map(tab => (
                     <button
                       key={tab}
                       onClick={() => setActiveTab(tab)}
                       className={`px-4 py-3 text-sm capitalize font-medium transition-colors ${
                         activeTab === tab
-                          ? 'border-b-2 border-[var(--color-primary)] text-[var(--color-primary)]'
-                          : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+                          ? 'border-b-2 border-primary text-primary'
+                          : 'text-text-secondary hover:text-text-primary'
                       }`}
                     >
                       {tab}
@@ -418,13 +410,9 @@ const WalletPage = () => {
               </div>
             ) : (
               <div className="card text-center py-16">
-                <Wallet className="w-16 h-16 mx-auto mb-4 text-[var(--color-text-secondary)] opacity-50" />
-                <p className="text-lg text-[var(--color-text-primary)] mb-2">
-                  Select a wallet to view details
-                </p>
-                <p className="text-sm text-[var(--color-text-secondary)]">
-                  Or import a new wallet to get started
-                </p>
+                <Wallet className="w-16 h-16 mx-auto mb-4 text-text-secondary opacity-50" />
+                <p className="text-lg text-text-primary mb-2">Select a wallet to view details</p>
+                <p className="text-sm text-text-secondary">Or import a new wallet to get started</p>
               </div>
             )}
           </div>
@@ -487,16 +475,16 @@ const WalletPage = () => {
       {/* Delete Confirmation Modal */}
       {deleteConfirmation && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-6 max-w-md w-full shadow-xl">
+          <div className="bg-surface border border-border rounded-xl p-6 max-w-md w-full shadow-xl">
             <div className="flex items-center gap-3 mb-4">
               <div className="w-10 h-10 rounded-full bg-error/20 flex items-center justify-center flex-shrink-0">
                 <Trash2 className="w-5 h-5 text-error" />
               </div>
-              <h3 className="text-lg font-semibold text-[var(--color-text-primary)]">
+              <h3 className="text-lg font-semibold text-text-primary">
                 {deleteConfirmation.type === 'wallet' ? 'Remove Address' : 'Delete Wallet Group'}
               </h3>
             </div>
-            <p className="text-[var(--color-text-secondary)] mb-6">
+            <p className="text-text-secondary mb-6">
               {deleteConfirmation.type === 'wallet'
                 ? `Are you sure you want to stop tracking "${deleteConfirmation.name}"? You can re-import it later using your seed phrase.`
                 : `Are you sure you want to delete "${deleteConfirmation.name}" and all its addresses? This action cannot be undone.`}

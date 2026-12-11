@@ -50,7 +50,7 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
             href={data.explorerUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-[var(--color-primary)] underline"
+            className="text-primary underline"
           >
             View on Solscan →
           </a>
@@ -70,35 +70,31 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
       onClick={onClose}
     >
       <div
-        className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-6 max-w-md w-full shadow-xl"
+        className="bg-surface border border-border rounded-xl p-6 max-w-md w-full shadow-xl"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 rounded-full bg-[var(--color-primary)]/20 flex items-center justify-center flex-shrink-0">
-            <ShoppingCart className="w-5 h-5 text-[var(--color-primary)]" />
+          <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center flex-shrink-0">
+            <ShoppingCart className="w-5 h-5 text-primary" />
           </div>
           <div>
-            <h3 className="text-lg font-semibold text-[var(--color-text-primary)]">
-              Buy {token.symbol}
-            </h3>
-            <p className="text-sm text-[var(--color-text-secondary)]">{token.name}</p>
+            <h3 className="text-lg font-semibold text-text-primary">Buy {token.symbol}</h3>
+            <p className="text-sm text-text-secondary">{token.name}</p>
           </div>
         </div>
 
         <div className="space-y-4">
           {/* Available Balance */}
           <div className="flex justify-between text-sm">
-            <span className="text-[var(--color-text-secondary)]">Available Balance</span>
-            <span className="text-[var(--color-primary)] font-mono">
+            <span className="text-text-secondary">Available Balance</span>
+            <span className="text-primary font-mono">
               {walletDetails?.balance?.toFixed(4) || '0'} SOL
             </span>
           </div>
 
           {/* SOL Amount Input */}
           <div>
-            <label className="block text-sm text-[var(--color-text-secondary)] mb-2">
-              Amount to Spend (SOL)
-            </label>
+            <label className="block text-sm text-text-secondary mb-2">Amount to Spend (SOL)</label>
             <input
               type="number"
               value={solAmount}
@@ -106,7 +102,7 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
               placeholder="0.0"
               step="0.001"
               min="0"
-              className="w-full px-3 py-3 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg text-lg font-mono text-[var(--color-text-primary)] focus:border-[var(--color-primary)] focus:outline-none"
+              className="w-full px-3 py-3 bg-background border border-border rounded-lg text-lg font-mono text-text-primary focus:border-primary focus:outline-none"
             />
           </div>
 
@@ -116,7 +112,7 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
               <button
                 key={amt}
                 onClick={() => setSolAmount(amt.toString())}
-                className="flex-1 px-2 py-1.5 text-sm bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] transition-colors"
+                className="flex-1 px-2 py-1.5 text-sm bg-background border border-border rounded-lg hover:border-primary hover:text-primary transition-colors"
               >
                 {amt} SOL
               </button>
@@ -128,13 +124,13 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
             onClick={() =>
               setSolAmount(Math.max(0, (walletDetails?.balance || 0) - 0.01).toFixed(4))
             }
-            className="w-full px-3 py-2 text-sm bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] transition-colors"
+            className="w-full px-3 py-2 text-sm bg-background border border-border rounded-lg hover:border-primary hover:text-primary transition-colors"
           >
             Max (keep 0.01 SOL for fees)
           </button>
 
           {/* Info */}
-          <div className="p-3 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg text-xs text-[var(--color-text-secondary)]">
+          <div className="p-3 bg-background border border-border rounded-lg text-xs text-text-secondary">
             <p>Uses Jupiter aggregator for best swap rates. 1% slippage tolerance.</p>
           </div>
         </div>

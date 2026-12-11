@@ -35,24 +35,19 @@ const SeedModal = ({ group, onClose }) => {
       onClick={onClose}
     >
       <div
-        className="bg-[var(--color-surface)] rounded-lg border border-[var(--color-border)] w-full max-w-md"
+        className="bg-surface rounded-lg border border-border w-full max-w-md"
         onClick={e => e.stopPropagation()}
       >
-        <div className="p-4 border-b border-[var(--color-border)] flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-[var(--color-text-primary)]">
-            Seed Phrase - {group.name}
-          </h2>
-          <button
-            onClick={onClose}
-            className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] text-xl"
-          >
+        <div className="p-4 border-b border-border flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-text-primary">Seed Phrase - {group.name}</h2>
+          <button onClick={onClose} className="text-text-secondary hover:text-text-primary text-xl">
             ×
           </button>
         </div>
 
         <div className="p-4">
           {loading ? (
-            <div className="text-center text-[var(--color-text-secondary)] py-8">Loading...</div>
+            <div className="text-center text-text-secondary py-8">Loading...</div>
           ) : (
             <>
               <div className="mb-4 p-3 bg-warning/10 border border-warning/30 rounded-lg">
@@ -63,8 +58,8 @@ const SeedModal = ({ group, onClose }) => {
 
               <div className="relative">
                 <div
-                  className={`p-4 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg font-mono text-sm leading-relaxed ${
-                    visible ? 'text-[var(--color-text-primary)]' : 'blur-md select-none'
+                  className={`p-4 bg-background border border-border rounded-lg font-mono text-sm leading-relaxed ${
+                    visible ? 'text-text-primary' : 'blur-md select-none'
                   }`}
                 >
                   {seedPhrase}
@@ -73,7 +68,7 @@ const SeedModal = ({ group, onClose }) => {
                 {!visible && (
                   <button
                     onClick={() => setVisible(true)}
-                    className="absolute inset-0 flex items-center justify-center gap-2 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+                    className="absolute inset-0 flex items-center justify-center gap-2 text-text-secondary hover:text-text-primary"
                   >
                     <Eye className="w-5 h-5" />
                     Click to reveal
@@ -103,7 +98,7 @@ const SeedModal = ({ group, onClose }) => {
           )}
         </div>
 
-        <div className="p-4 border-t border-[var(--color-border)] flex justify-end">
+        <div className="p-4 border-t border-border flex justify-end">
           <button onClick={onClose} className="btn btn-secondary">
             Close
           </button>

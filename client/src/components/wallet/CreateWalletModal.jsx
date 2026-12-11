@@ -71,15 +71,12 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
       onClick={onClose}
     >
       <div
-        className="bg-[var(--color-surface)] rounded-lg border border-[var(--color-border)] w-full max-w-lg max-h-[90vh] overflow-y-auto"
+        className="bg-surface rounded-lg border border-border w-full max-w-lg max-h-[90vh] overflow-y-auto"
         onClick={e => e.stopPropagation()}
       >
-        <div className="p-4 border-b border-[var(--color-border)] flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-[var(--color-text-primary)]">Import Wallet</h2>
-          <button
-            onClick={onClose}
-            className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] text-xl"
-          >
+        <div className="p-4 border-b border-border flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-text-primary">Import Wallet</h2>
+          <button onClick={onClose} className="text-text-secondary hover:text-text-primary text-xl">
             ×
           </button>
         </div>
@@ -87,9 +84,7 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
         <div className="p-4 space-y-4">
           {/* Name */}
           <div>
-            <label className="block text-sm text-[var(--color-text-secondary)] mb-1">
-              Wallet Name
-            </label>
+            <label className="block text-sm text-text-secondary mb-1">Wallet Name</label>
             <input
               type="text"
               name="name"
@@ -97,13 +92,13 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
               value={name}
               onChange={e => setName(e.target.value)}
               placeholder="My Wallet"
-              className="w-full px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)]"
+              className="w-full px-3 py-2 bg-background border border-border rounded-lg text-text-primary"
             />
           </div>
 
           {/* Seed Phrase */}
           <div>
-            <label className="block text-sm text-[var(--color-text-secondary)] mb-1">
+            <label className="block text-sm text-text-secondary mb-1">
               Seed Phrase or Private Key
             </label>
             <div className="relative">
@@ -112,14 +107,14 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
                 onChange={e => setSeedPhrase(e.target.value)}
                 placeholder="Enter 12/24 word seed phrase or base58 private key..."
                 rows={3}
-                className={`w-full px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg resize-none text-[var(--color-text-primary)] ${
+                className={`w-full px-3 py-2 bg-background border border-border rounded-lg resize-none text-text-primary ${
                   showSeed ? '' : 'text-security-disc'
                 }`}
                 style={!showSeed ? { WebkitTextSecurity: 'disc' } : {}}
               />
               <button
                 onClick={() => setShowSeed(!showSeed)}
-                className="absolute right-2 top-2 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+                className="absolute right-2 top-2 text-text-secondary hover:text-text-primary"
               >
                 {showSeed ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -139,45 +134,41 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
           {previewAddresses.length > 0 && (
             <div>
               <div className="flex items-center justify-between mb-2">
-                <label className="text-sm text-[var(--color-text-secondary)]">
-                  Select Addresses to Import
-                </label>
+                <label className="text-sm text-text-secondary">Select Addresses to Import</label>
                 <div className="space-x-2 text-xs">
                   <button
                     onClick={() => setSelectedIndices(previewAddresses.map(a => a.accountIndex))}
-                    className="text-[var(--color-primary)] hover:underline"
+                    className="text-primary hover:underline"
                   >
                     Select All
                   </button>
                   <button
                     onClick={() => setSelectedIndices([])}
-                    className="text-[var(--color-primary)] hover:underline"
+                    className="text-primary hover:underline"
                   >
                     Clear
                   </button>
                 </div>
               </div>
-              <div className="max-h-48 overflow-y-auto space-y-1 border border-[var(--color-border)] rounded-lg">
+              <div className="max-h-48 overflow-y-auto space-y-1 border border-border rounded-lg">
                 {previewAddresses.map(addr => (
                   <label
                     key={addr.accountIndex}
-                    className={`flex items-center gap-3 p-2 cursor-pointer hover:bg-[var(--color-primary)]/10 ${
-                      selectedIndices.includes(addr.accountIndex)
-                        ? 'bg-[var(--color-primary)]/20'
-                        : ''
+                    className={`flex items-center gap-3 p-2 cursor-pointer hover:bg-primary/10 ${
+                      selectedIndices.includes(addr.accountIndex) ? 'bg-primary/20' : ''
                     }`}
                   >
                     <input
                       type="checkbox"
                       checked={selectedIndices.includes(addr.accountIndex)}
                       onChange={() => toggleIndex(addr.accountIndex)}
-                      className="w-4 h-4 accent-[var(--color-primary)]"
+                      className="w-4 h-4 accent-primary"
                     />
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-mono text-[var(--color-text-primary)]">
+                      <div className="text-sm font-mono text-text-primary">
                         {truncateKey(addr.publicKey, 12, 8)}
                       </div>
-                      <div className="text-xs text-[var(--color-text-secondary)]">
+                      <div className="text-xs text-text-secondary">
                         #{addr.accountIndex} - {addr.derivationPath}
                       </div>
                     </div>
@@ -188,7 +179,7 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
           )}
         </div>
 
-        <div className="p-4 border-t border-[var(--color-border)] flex justify-end gap-2">
+        <div className="p-4 border-t border-border flex justify-end gap-2">
           <button onClick={onClose} className="btn btn-secondary">
             Cancel
           </button>

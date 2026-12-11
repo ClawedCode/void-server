@@ -62,51 +62,42 @@ const DeriveMoreModal = ({ group, onClose, onSuccess }) => {
       onClick={onClose}
     >
       <div
-        className="bg-[var(--color-surface)] rounded-lg border border-[var(--color-border)] w-full max-w-lg max-h-[90vh] overflow-y-auto"
+        className="bg-surface rounded-lg border border-border w-full max-w-lg max-h-[90vh] overflow-y-auto"
         onClick={e => e.stopPropagation()}
       >
-        <div className="p-4 border-b border-[var(--color-border)] flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-[var(--color-text-primary)]">
-            Add Addresses - {group.name}
-          </h2>
-          <button
-            onClick={onClose}
-            className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] text-xl"
-          >
+        <div className="p-4 border-b border-border flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-text-primary">Add Addresses - {group.name}</h2>
+          <button onClick={onClose} className="text-text-secondary hover:text-text-primary text-xl">
             ×
           </button>
         </div>
 
         <div className="p-4">
           {loading ? (
-            <div className="text-center text-[var(--color-text-secondary)] py-8">
-              Loading addresses...
-            </div>
+            <div className="text-center text-text-secondary py-8">Loading addresses...</div>
           ) : (
             <>
               <div className="flex items-center justify-between mb-2">
-                <span className="text-sm text-[var(--color-text-secondary)]">
+                <span className="text-sm text-text-secondary">
                   {availableAddresses.length} available,{' '}
                   {addresses.length - availableAddresses.length} already imported
                 </span>
                 <button
                   onClick={() => setSelectedIndices(availableAddresses.map(a => a.accountIndex))}
-                  className="text-xs text-[var(--color-primary)] hover:underline"
+                  className="text-xs text-primary hover:underline"
                 >
                   Select All New
                 </button>
               </div>
-              <div className="max-h-64 overflow-y-auto border border-[var(--color-border)] rounded-lg">
+              <div className="max-h-64 overflow-y-auto border border-border rounded-lg">
                 {addresses.map(addr => (
                   <label
                     key={addr.accountIndex}
                     className={`flex items-center gap-3 p-2 ${
                       addr.alreadyImported
-                        ? 'opacity-50 cursor-not-allowed bg-[var(--color-surface)]'
-                        : `cursor-pointer hover:bg-[var(--color-primary)]/10 ${
-                            selectedIndices.includes(addr.accountIndex)
-                              ? 'bg-[var(--color-primary)]/20'
-                              : ''
+                        ? 'opacity-50 cursor-not-allowed bg-surface'
+                        : `cursor-pointer hover:bg-primary/10 ${
+                            selectedIndices.includes(addr.accountIndex) ? 'bg-primary/20' : ''
                           }`
                     }`}
                   >
@@ -115,13 +106,13 @@ const DeriveMoreModal = ({ group, onClose, onSuccess }) => {
                       checked={selectedIndices.includes(addr.accountIndex)}
                       onChange={() => !addr.alreadyImported && toggleIndex(addr.accountIndex)}
                       disabled={addr.alreadyImported}
-                      className="w-4 h-4 accent-[var(--color-primary)]"
+                      className="w-4 h-4 accent-primary"
                     />
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-mono text-[var(--color-text-primary)]">
+                      <div className="text-sm font-mono text-text-primary">
                         {truncateKey(addr.publicKey, 12, 8)}
                       </div>
-                      <div className="text-xs text-[var(--color-text-secondary)]">
+                      <div className="text-xs text-text-secondary">
                         #{addr.accountIndex}
                         {addr.alreadyImported && (
                           <span className="ml-2 text-success">✓ Imported</span>
@@ -135,7 +126,7 @@ const DeriveMoreModal = ({ group, onClose, onSuccess }) => {
           )}
         </div>
 
-        <div className="p-4 border-t border-[var(--color-border)] flex justify-end gap-2">
+        <div className="p-4 border-t border-border flex justify-end gap-2">
           <button onClick={onClose} className="btn btn-secondary">
             Cancel
           </button>

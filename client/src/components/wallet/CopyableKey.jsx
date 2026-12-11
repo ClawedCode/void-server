@@ -20,7 +20,7 @@ export const CopyButton = ({ text, size = 'sm' }) => {
   return (
     <button
       onClick={handleCopy}
-      className="p-1.5 hover:bg-[var(--color-primary)]/10 rounded text-[var(--color-text-secondary)] hover:text-[var(--color-primary)] transition-colors"
+      className="p-1.5 hover:bg-primary/10 rounded text-text-secondary hover:text-primary transition-colors"
       title="Copy to clipboard"
     >
       {copied ? <Check className={`${iconSize} text-success`} /> : <Copy className={iconSize} />}
@@ -31,7 +31,7 @@ export const CopyButton = ({ text, size = 'sm' }) => {
 // Copyable Key Component - shows truncated key with copy button
 export const CopyableKey = ({ value, truncate = true, first = 8, last = 6, className = '' }) => (
   <div className={`inline-flex items-center gap-1 font-mono text-sm ${className}`}>
-    <span className="text-[var(--color-text-secondary)]">
+    <span className="text-text-secondary">
       {truncate ? truncateKey(value, first, last) : value}
     </span>
     <CopyButton text={value} />

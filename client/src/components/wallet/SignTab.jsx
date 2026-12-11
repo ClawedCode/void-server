@@ -50,15 +50,13 @@ ${signature.signature}
       <div className="space-y-4">
         {/* Message Input */}
         <div>
-          <label className="block text-sm text-[var(--color-text-secondary)] mb-1">
-            Message to Sign
-          </label>
+          <label className="block text-sm text-text-secondary mb-1">Message to Sign</label>
           <textarea
             value={message}
             onChange={e => setMessage(e.target.value)}
             placeholder="Enter message..."
             rows={6}
-            className="w-full px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg resize-none text-[var(--color-text-primary)]"
+            className="w-full px-3 py-2 bg-background border border-border rounded-lg resize-none text-text-primary"
           />
         </div>
 
@@ -76,7 +74,7 @@ ${signature.signature}
       {/* Signature Output */}
       <div>
         <div className="flex items-center justify-between mb-2">
-          <label className="text-sm text-[var(--color-text-secondary)]">Signed Message</label>
+          <label className="text-sm text-text-secondary">Signed Message</label>
           {signature && (
             <button
               onClick={() => {
@@ -91,10 +89,8 @@ ${signature.signature}
           )}
         </div>
         <pre
-          className={`bg-[var(--color-background)] border rounded-lg p-4 font-mono overflow-hidden ${
-            signature
-              ? 'border-[var(--color-primary)] text-[var(--color-primary)]'
-              : 'border-[var(--color-border)] text-[var(--color-text-secondary)]'
+          className={`bg-background border rounded-lg p-4 font-mono overflow-hidden ${
+            signature ? 'border-primary text-primary' : 'border-border text-text-secondary'
           }`}
           style={{
             fontSize: '9px',
