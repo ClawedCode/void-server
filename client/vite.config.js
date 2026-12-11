@@ -30,8 +30,9 @@ export default defineConfig({
       'react-dom': path.resolve(__dirname, 'node_modules/react-dom'),
       'react-router-dom': path.resolve(__dirname, 'node_modules/react-router-dom'),
       'react-hot-toast': path.resolve(__dirname, 'node_modules/react-hot-toast'),
-      '@heroicons/react': path.resolve(__dirname, 'node_modules/@heroicons/react'),
       'lucide-react': path.resolve(__dirname, 'node_modules/lucide-react'),
+      // Also read by the server's audio render harness (server/lib/audio-render/harness.js), which loads
+      // client/node_modules/tone/build/Tone.js to render Tone.js code offline; keep it a client dependency
       'tone': path.resolve(__dirname, 'node_modules/tone'),
       // Three.js packages for 3D visualization
       'three': path.resolve(__dirname, 'node_modules/three'),
@@ -66,7 +67,7 @@ export default defineConfig({
         ws: true,
         xfwd: true
       },
-      // Plugin APIs should hit the server (UI stays on Vite)
+      // Core wallet API and socket should hit the server (UI stays on Vite)
       '/wallet/api': {
         target: 'http://127.0.0.1:4420',
         changeOrigin: true,

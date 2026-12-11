@@ -157,7 +157,7 @@ bash .githooks/install-hooks.sh
 ### Configuration
 
 - **Patterns**: `scripts/lib/secret-patterns.txt`
-- **Allowlist**: `config/secrets-allowlist.json`
+- **Allowlist**: `.githooks/secrets-allowlist.json` (tracked, shared); an optional untracked `config/secrets-allowlist.json` is merged in for machine-local entries. The hook works when either is absent.
 
 ### Bypass (Not Recommended)
 

@@ -70,6 +70,7 @@ const ImageCard = ({ image, onDelete, onReuse }) => {
         {url ? (
           <img
             src={url}
+            loading="lazy"
             alt={image.prompt}
             className="w-full h-full object-contain"
             data-testid="imagegen-image-preview"
