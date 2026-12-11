@@ -210,10 +210,10 @@ Feature: Federation System
     Then the response status should be 401
     And the response should contain "Wallet address required"
 
-  Scenario: Gated endpoint rejects insufficient balance
+  Scenario: Gated endpoint rejects a wallet address without proof of ownership
     When I POST to "/api/federation/gated/memories/export" with wallet header "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
-    Then the response status should be 403
-    And the response should contain "Insufficient $CLAWED balance"
+    Then the response status should be 401
+    And the response should contain "Wallet ownership proof required"
 
   # Memory Marketplace Tests
 

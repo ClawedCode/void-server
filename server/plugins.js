@@ -24,13 +24,6 @@ const PLUGINS_DIR = CORE_PLUGINS_DIR; // Backward compatibility alias
 const PLUGINS_CONFIG_PATH = path.join(CONFIG_DIR, 'plugins.json');
 const PLUGINS_MANIFEST_PATH = path.join(CORE_PLUGINS_DIR, 'manifest.json');
 
-// Built-in plugins that ship with void-server and cannot be uninstalled
-const BUILT_IN_PLUGINS = [
-  'void-plugin-ascii',
-  'void-plugin-verify',
-  'void-plugin-wallet'
-];
-
 // Cache for plugin version checks (avoid rate limiting)
 const pluginVersionCache = new Map();
 const PLUGIN_CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
@@ -147,6 +140,14 @@ const isUserPlugin = (pluginName) => {
   const userPath = path.join(USER_PLUGINS_DIR, pluginName);
   return fs.existsSync(userPath);
 };
+
+/**
+ * Whether a plugin ships with void-server: anything under plugins/ is core and updates with the
+ * server; only data/plugins/ holds plugins the owner can uninstall or update.
+ * @param {string} pluginName - Plugin name
+ * @returns {boolean}
+ */
+const isCorePlugin = (pluginName) => fs.existsSync(path.join(CORE_PLUGINS_DIR, pluginName));
 
 /**
  * Get the installation type of a plugin
@@ -284,7 +285,7 @@ const scanPluginsDir = (dir, config, manifest, isUserDir = false) => {
           name,
           installed: true,
           enabled: pluginConfig.enabled !== false, // default true
-          builtIn: BUILT_IN_PLUGINS.includes(name),
+          builtIn: !isUserDir,
           userInstalled: isUserDir,
           installationType: getInstallationType(name),
           version: pluginManifest?.version || 'unknown',
@@ -606,6 +607,19 @@ const installFromGitToPath = (gitUrl, pluginName, branch, pluginPath) => {
 };
 
 /**
+ * Version to install for a catalog entry: its latest release, or the catalog pin when that cannot
+ * be fetched (offline, rate limited, no releases).
+ * @param {Object} catalogEntry - Entry from plugins/manifest.json
+ * @param {Function} fetchLatest - Latest-release lookup (injectable for tests)
+ * @returns {Promise<string|undefined>}
+ */
+const resolveCatalogVersion = async (catalogEntry, fetchLatest = fetchLatestVersion) => {
+  if (!catalogEntry.repository) return catalogEntry.version;
+  const latest = await fetchLatest(catalogEntry.repository);
+  return (latest.success && latest.version) || catalogEntry.version;
+};
+
+/**
  * Install a plugin from manifest, git URL, or zip URL
  * @param {string} source - Plugin name from manifest, git URL, or zip URL
  * @param {Object} options - Installation options
@@ -644,7 +658,7 @@ const installPlugin = async (source, options = {}) => {
     }
 
     pluginName = source;
-    version = catalogEntry.version;
+    version = await resolveCatalogVersion(catalogEntry);
 
     // Prefer release zip if version is specified
     if (version && catalogEntry.repository) {
@@ -736,8 +750,8 @@ const uninstallPlugin = (pluginName) => {
     return { success: false, error: nameValidation.error };
   }
 
-  // Block uninstallation of built-in plugins
-  if (BUILT_IN_PLUGINS.includes(pluginName)) {
+  // Core plugins are part of the checkout and are never deleted
+  if (isCorePlugin(pluginName)) {
     return { success: false, error: `Cannot uninstall built-in plugin "${pluginName}"` };
   }
 
@@ -1032,8 +1046,8 @@ const updatePlugin = async (pluginName) => {
     return { success: false, error: 'Plugin not found' };
   }
 
-  // Block update of built-in plugins
-  if (BUILT_IN_PLUGINS.includes(pluginName)) {
+  // Core plugins update with void-server
+  if (isCorePlugin(pluginName)) {
     return { success: false, error: 'Built-in plugins update with void-server' };
   }
 
@@ -1124,6 +1138,7 @@ module.exports = {
   isSubmodule,
   getPluginPath,
   isUserPlugin,
+  isCorePlugin,
   getInstallationType,
   isDevMode,
 
@@ -1138,6 +1153,7 @@ module.exports = {
 
   // Operations
   installPlugin,
+  resolveCatalogVersion,
   uninstallPlugin,
   setPluginEnabled,
 

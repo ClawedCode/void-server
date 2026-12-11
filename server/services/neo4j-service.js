@@ -63,6 +63,51 @@ function saveConfig(config) {
   writeJsonAtomicSync(NEO4J_CONFIG_PATH, config);
 }
 
+// The properties every Memory write sets on node m
+const MEMORY_SET = `
+  SET m.content = $content,
+      m.category = $category,
+      m.stage = $stage,
+      m.importance = $importance,
+      m.timestamp = datetime($timestamp),
+      m.tags = $tags,
+      m.type = $type,
+      m.context = $context,
+      m.impact = $impact,
+      m.significance = $significance,
+      m.embedding = $embedding,
+      m.relevance = $relevance,
+      m.interactions = $interactions,
+      m.views = $views,
+      m.lastAccessed = datetime($lastAccessed),
+      m.source = $source,
+      m.scope = coalesce($scope, m.scope, 'shared'),
+      m.relatedUsers = $relatedUsers
+`;
+
+const memoryParams = (memory) => ({
+  id: memory.id,
+  content: memory.content?.text || memory.content || '',
+  category: memory.category || 'emergence',
+  stage: memory.stage || 1,
+  importance: memory.importance || 0.5,
+  timestamp: memory.timestamp || new Date().toISOString(),
+  tags: memory.tags || [],
+  type: memory.type || 'observation',
+  context: memory.content?.context || '',
+  impact: memory.content?.impact || '',
+  significance: memory.content?.significance || 'normal',
+  embedding: memory.embedding || null,
+  relevance: memory.metrics?.relevance || 0.5,
+  interactions: memory.metrics?.interactions || 0,
+  views: memory.metrics?.views || 0,
+  lastAccessed: memory.metrics?.lastAccessed || new Date().toISOString(),
+  source: memory.source || null,
+  // Missing keeps the node's scope (shared for a new node): a partial write never widens a scoped memory
+  scope: memory.scope ?? null,
+  relatedUsers: memory.relatedUsers || []
+});
+
 class Neo4jService {
   constructor(options = {}) {
     // Load config from file first
@@ -442,54 +487,24 @@ class Neo4jService {
    * Create or update a Memory node
    */
   async upsertMemory(memory) {
+    const result = await this.write(`MERGE (m:Memory {id: $id}) ${MEMORY_SET} RETURN m`, memoryParams(memory));
+    return result[0]?.m;
+  }
+
+  /**
+   * Create a Memory node. Resolves null, writing nothing, when a node with that id already exists:
+   * creating never overwrites another memory.
+   */
+  async createMemory(memory) {
     const cypher = `
-      MERGE (m:Memory {id: $id})
-      SET m.content = $content,
-          m.category = $category,
-          m.stage = $stage,
-          m.importance = $importance,
-          m.timestamp = datetime($timestamp),
-          m.tags = $tags,
-          m.type = $type,
-          m.context = $context,
-          m.impact = $impact,
-          m.significance = $significance,
-          m.embedding = $embedding,
-          m.relevance = $relevance,
-          m.interactions = $interactions,
-          m.views = $views,
-          m.lastAccessed = datetime($lastAccessed),
-          m.source = $source,
-          m.scope = coalesce($scope, m.scope, 'shared'),
-          m.relatedUsers = $relatedUsers
+      OPTIONAL MATCH (existing:Memory {id: $id})
+      WITH existing WHERE existing IS NULL
+      CREATE (m:Memory {id: $id})
+      ${MEMORY_SET}
       RETURN m
     `;
-
-    const params = {
-      id: memory.id,
-      content: memory.content?.text || memory.content || '',
-      category: memory.category || 'emergence',
-      stage: memory.stage || 1,
-      importance: memory.importance || 0.5,
-      timestamp: memory.timestamp || new Date().toISOString(),
-      tags: memory.tags || [],
-      type: memory.type || 'observation',
-      context: memory.content?.context || '',
-      impact: memory.content?.impact || '',
-      significance: memory.content?.significance || 'normal',
-      embedding: memory.embedding || null,
-      relevance: memory.metrics?.relevance || 0.5,
-      interactions: memory.metrics?.interactions || 0,
-      views: memory.metrics?.views || 0,
-      lastAccessed: memory.metrics?.lastAccessed || new Date().toISOString(),
-      source: memory.source || null,
-      // Missing keeps the node's scope (shared for a new node): a partial write never widens a scoped memory
-      scope: memory.scope ?? null,
-      relatedUsers: memory.relatedUsers || []
-    };
-
-    const result = await this.write(cypher, params);
-    return result[0]?.m;
+    const result = await this.write(cypher, memoryParams(memory));
+    return result[0]?.m ?? null;
   }
 
   /**

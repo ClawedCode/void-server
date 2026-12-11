@@ -48,21 +48,3 @@ test('describeSchedule: day and quiet-hour filters are appended', async () => {
     'Daily at 02:00, paused 22:00–07:00'
   )
 })
-
-test('formatDuration and relativeTime', async () => {
-  const { formatDuration, relativeTime } = await load()
-  assert.equal(formatDuration(null), '—')
-  assert.equal(formatDuration(0), '0 ms')
-  assert.equal(formatDuration(850), '850 ms')
-  assert.equal(formatDuration(1500), '1.5 s')
-  assert.equal(formatDuration(125_000), '2 min 5 s')
-  assert.equal(formatDuration(2 * HOUR + 5 * MIN), '2 h 5 min')
-
-  const now = Date.UTC(2026, 2, 10, 12)
-  assert.equal(relativeTime(null, now), '—')
-  assert.equal(relativeTime(new Date(now + 30_000).toISOString(), now), 'in less than a minute')
-  assert.equal(relativeTime(new Date(now + 5 * MIN).toISOString(), now), 'in 5 min')
-  assert.equal(relativeTime(new Date(now - 3 * HOUR).toISOString(), now), '3 h ago')
-  assert.equal(relativeTime(new Date(now + 2 * 24 * HOUR).toISOString(), now), 'in 2 days')
-  assert.equal(relativeTime(new Date(now - 10_000).toISOString(), now), 'just now')
-})

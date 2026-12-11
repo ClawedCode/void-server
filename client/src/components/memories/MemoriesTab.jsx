@@ -25,6 +25,7 @@ import {
 } from './memoryScope';
 import { apiJson } from '../../utils/api';
 import { CATEGORY_COLORS } from './categoryColors';
+import { formatDate } from '../../utils/format';
 
 // ============================================
 // MEMORIES TAB COMPONENT
@@ -207,16 +208,6 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
     setFormData({ ...formData, tags: formData.tags.filter(t => t !== tag) });
   };
 
-  // Format date
-  const formatDate = timestamp => {
-    if (!timestamp) return 'Unknown';
-    return new Date(timestamp).toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    });
-  };
-
   return (
     <div className="space-y-6">
       {/* Action Buttons */}
@@ -395,7 +386,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                         </span>
                       )}
                       <span className="text-xs text-text-tertiary">
-                        {formatDate(memory.timestamp)}
+                        {formatDate(memory.timestamp, { style: 'short', fallback: 'Unknown' })}
                       </span>
                     </div>
                     <p className="text-text-primary line-clamp-2">
@@ -482,7 +473,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                       <div className="space-y-1 text-sm">
                         <p>
                           <span className="text-text-tertiary">ID:</span>{' '}
-                          {memory.id?.startsWith('mem_') ? (
+                          {/^mem_\d+$/.test(memory.id ?? '') ? (
                             <a
                               href={`https://x.com/ClawedCode/status/${memory.id.split('_')[1]}`}
                               target="_blank"

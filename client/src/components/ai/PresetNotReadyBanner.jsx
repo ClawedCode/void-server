@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import { getJson, sendJson, errorMessage } from './api';
 import SigninTerminalModal from './SigninTerminalModal';
 import { fixLabel } from './presetFilters';
+import { copyText } from '../../utils/clipboard';
 
 const SETTINGS = '/settings/ai';
 
@@ -40,10 +41,7 @@ const PresetNotReadyBanner = ({ code, error, fix, presetId, onFixed, onRetry }) 
     }
   };
 
-  const copyHint = async () => {
-    await navigator.clipboard?.writeText(startHint);
-    toast.success('Copied');
-  };
+  const copyHint = () => copyText(startHint, { success: 'Copied' });
 
   const retry = () => {
     onFixed?.();
