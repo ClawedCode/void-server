@@ -46,3 +46,42 @@ export const verifyOwnerKey = async key => {
   }
   return { result: res.status === 429 ? 'rate-limited' : 'error', status: res.status };
 };
+
+// Plain fetch with the stored credential (api.js imports this module, so it is not used here).
+const withCredential = (opts = {}) => {
+  const key = getOwnerKey();
+  return {
+    ...opts,
+    headers: { ...(opts.headers || {}), ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+  };
+};
+
+// { owner, passwordSet } for the stored credential, or null when the server is unreachable.
+export const fetchOwnerStatus = async () => {
+  const res = await fetch('/api/owner/status', withCredential()).catch(() => null);
+  return res?.ok ? res.json().catch(() => null) : null;
+};
+
+// Signs this device in with the owner password. Resolves to 'unlocked' (session token stored),
+// 'invalid', 'rate-limited', 'no-password' (none set on the server), 'error' or 'unreachable'.
+export const loginWithPassword = async password => {
+  const res = await fetch('/api/owner/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  }).catch(() => null);
+  if (!res) return { result: 'unreachable' };
+  const data = await res.json().catch(() => null);
+  if (res.ok && data?.token) {
+    setOwnerKey(data.token);
+    return { result: 'unlocked' };
+  }
+  const byStatus = { 401: 'invalid', 409: 'no-password', 429: 'rate-limited' };
+  return { result: byStatus[res.status] || 'error', status: res.status };
+};
+
+// Ends this device's password session on the server (a no-op for the owner key) and forgets it here.
+export const signOut = async () => {
+  await fetch('/api/owner/logout', withCredential({ method: 'POST' })).catch(() => null);
+  clearOwnerKey();
+};

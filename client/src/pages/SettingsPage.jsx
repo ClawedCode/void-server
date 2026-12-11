@@ -4,6 +4,7 @@ import { Settings, Check, Palette, Cpu } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useTheme } from '../contexts/ThemeContext';
 import AiSettings from '../components/ai/AiSettings';
+import OwnerAccessCard from '../components/OwnerAccessCard';
 
 const SettingsPage = () => {
   const { tab } = useParams();
@@ -63,6 +64,8 @@ const SettingsPage = () => {
       {/* General Settings Tab */}
       {activeTab === 'general' && (
         <div className="space-y-6">
+          <OwnerAccessCard />
+
           {/* Theme Selection */}
           <div className="card">
             <h3 className="text-lg font-medium text-[var(--color-text-primary)] mb-4 flex items-center gap-2">
