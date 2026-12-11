@@ -55,8 +55,6 @@ tests/
 *.spec.js
 coverage/
 cucumber.js
-playwright.config.ts
-tsconfig.test.json
 
 # Playwright
 .playwright-mcp/

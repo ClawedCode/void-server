@@ -156,7 +156,7 @@ test('missing python, missing torch and missing axolotl each give a reason', asy
 
 test('the fake trainer seam reports a ready local target without probing', async () => {
   const run = fakeRun({})
-  const env = await detectEnvironment({ run, which: () => false, platform: 'darwin', fakeTrainer: '/plugin/tests/fake-axolotl.js' })
+  const env = await detectEnvironment({ run, which: () => false, platform: 'darwin', fakeTrainer: '/plugin/support/fake-axolotl.js' })
   assert.equal(env.local.ready, true)
   assert.equal(env.local.fake, true)
 })

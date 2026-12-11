@@ -1,11 +1,9 @@
 // Managed Splash runtime: pinned, SHA-256-verified download, model preparation and PM2 supervision.
 // Everything happens on explicit user actions (plus the opt-in "start with void-server" toggle).
-const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { DATA_DIR } = require('../../../utils/data-dir');
-const { Readable, Transform } = require('stream');
-const { pipeline } = require('stream/promises');
+const { downloadVerified } = require('../../../utils/verified-download');
 const { runStreaming } = require('../jobs');
 const configStore = require('../config-store');
 const systemCapabilities = require('../system-capabilities');
@@ -375,33 +373,12 @@ async function preflightDisk(modelId) {
 }
 
 async function downloadAsset(archive, { emit, signal }) {
-  const partial = `${archive}.partial`;
-  const res = await deps.fetch(SPLASH_ASSET_URL, { signal });
-  if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}`);
-  const total = Number(res.headers?.get?.('content-length')) || 0;
-
-  const hash = crypto.createHash('sha256');
-  let seen = 0;
   let lastDecile = -1;
-  const hasher = new Transform({
-    transform(chunk, _enc, cb) {
-      hash.update(chunk);
-      seen += chunk.length;
-      const decile = total ? Math.floor((seen / total) * 10) : -1;
-      if (decile > lastDecile) { lastDecile = decile; emit(`Downloading Splash: ${decile * 10}%`); }
-      cb(null, chunk);
-    },
-  });
-
-  await pipeline(Readable.from(res.body), hasher, fs.createWriteStream(partial), { signal })
-    .catch((err) => { fs.rmSync(partial, { force: true }); throw err; });
-
-  const digest = hash.digest('hex');
-  if (digest !== deps.expectedSha256) {
-    fs.rmSync(partial, { force: true });
-    throw new Error(`Downloaded file failed SHA-256 verification (expected ${deps.expectedSha256}, got ${digest})`);
-  }
-  fs.renameSync(partial, archive);
+  const onProgress = (seen, total) => {
+    const decile = total ? Math.floor((seen / total) * 10) : -1;
+    if (decile > lastDecile) { lastDecile = decile; emit(`Downloading Splash: ${decile * 10}%`); }
+  };
+  await downloadVerified(SPLASH_ASSET_URL, archive, { sha256: deps.expectedSha256, fetch: deps.fetch, signal, onProgress });
   emit('Download verified (SHA-256 matches)');
 }
 

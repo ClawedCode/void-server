@@ -120,7 +120,7 @@ if [[ -n "$MISSING" ]]; then
     echo -e "  Docker Desktop: ${CYAN}https://www.docker.com/products/docker-desktop/${NC}"
   fi
   if [[ "$MISSING" == *"node"* ]]; then
-    echo -e "  Node.js 18+:    ${CYAN}https://nodejs.org/${NC}"
+    echo -e "  Node.js 22+:    ${CYAN}https://nodejs.org/${NC}"
   fi
   echo ""
   exit 1

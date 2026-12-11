@@ -125,7 +125,7 @@ See [docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md) for detailed setup instructio
 - **Memory System** - Neo4j-powered knowledge graph with semantic search and embeddings
 - **Federation Network** - Share memories across void-server instances with trust-based access
 - **Audio Moods** - LLM-generated Tone.js compositions with training workflow and library management
-- **Plugin System** - Install, enable/disable, and configure plugins via UI or CLI
+- **Plugin System** - Install, enable/disable, and configure plugins from the Plugins page
 - **Conversation Loom** - Branch chat conversations into explorable tree structures
 - **Real-time Logs** - WebSocket-powered server log viewer in the browser
 - **IPFS Integration** - Decentralized content pinning with optional Pinata publishing
@@ -200,42 +200,11 @@ The update is careful rather than forceful. It refuses, changing nothing, when:
 
 Otherwise it fast-forwards, runs `npm ci` only where a lockfile changed, applies data migrations, builds the client, restarts void-server with PM2 and waits for it to report healthy. Docker containers keep running; they are updated with `docker compose up -d` only when `docker-compose.yml` changed. The in-app button shows each step; the log is in `data/update/update.log`. If the server is not healthy afterwards it restarts it once more, then reports the previous commit and the exact rollback command (see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#update-failures)). Docker installs update through Watchtower as before.
 
-### Plugin Management
-
-```bash
-npm run plugin:status              # Show installed plugins
-npm run plugin:add <git-url>       # Install plugin from git
-npm run plugin:remove <name>       # Uninstall plugin
-npm run plugin:update -- --all     # Update all plugins
-```
-
 ## Plugin Development
 
-**Zero-config plugin system** - add a plugin and restart, no core code changes needed.
+Plugins are installed, enabled, disabled and removed from the **Plugins** page. The six core plugins live in `plugins/`; plugins you install go to `data/plugins/`. Installing, enabling or disabling from the page rebuilds the client in the background; restart the server to load the plugin's routes.
 
-```bash
-# Add plugin, restart, done
-git submodule add https://github.com/org/void-plugin-example.git plugins/void-plugin-example
-npm run restart
-```
-
-See [docs/PLUGINS.md](docs/PLUGINS.md) for complete plugin development guide including manifest format, client/server structure, and data storage.
-
-### Development Mode (Symlinks)
-
-For local development, symlink plugins to sibling repos:
-
-```bash
-./scripts/plugin-dev-setup.sh
-```
-
-### Production Mode (Submodules)
-
-For deployment, install plugins as git submodules:
-
-```bash
-npm run plugin:add https://github.com/org/void-plugin-example.git
-```
+To develop one, put a `void-plugin-<name>` directory in `data/plugins/` (a symlink to your working copy is fine), run `npm run build --prefix client` and restart. See [docs/PLUGINS.md](docs/PLUGINS.md) for the manifest format, client/server structure, and data storage.
 
 ## Architecture
 
