@@ -28,9 +28,9 @@ class PluginErrorBoundary extends React.Component {
     if (this.state.hasError) {
       return (
         <div className="p-6">
-          <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-4">
-            <h3 className="text-red-400 font-semibold mb-2">Plugin Error</h3>
-            <p className="text-red-300 text-sm font-mono">
+          <div className="bg-error/10 border border-error/20 rounded-lg p-4">
+            <h3 className="text-error font-semibold mb-2">Plugin Error</h3>
+            <p className="text-error text-sm font-mono">
               {this.state.error?.message || 'Unknown error'}
             </p>
           </div>
@@ -148,8 +148,8 @@ const PluginViewer = ({ plugin: propPlugin }) => {
     return (
       <div className="p-6 max-w-2xl mx-auto">
         <div className="flex items-center gap-3 mb-6">
-          <div className="p-3 rounded-lg bg-amber-500/10">
-            <AlertTriangle className="w-8 h-8 text-amber-500" />
+          <div className="p-3 rounded-lg bg-warning/10">
+            <AlertTriangle className="w-8 h-8 text-warning" />
           </div>
           <div>
             <h2 className="text-2xl font-bold text-[var(--color-text-primary)]">
@@ -182,7 +182,7 @@ const PluginViewer = ({ plugin: propPlugin }) => {
                 onClick={copyCommand}
                 className={`absolute top-2 right-2 p-2 rounded transition-colors ${
                   copied
-                    ? 'bg-green-500/20 text-green-500'
+                    ? 'bg-success/20 text-success'
                     : 'bg-[var(--color-background)] hover:bg-[var(--color-border)] text-[var(--color-text-secondary)]'
                 }`}
                 title="Copy to clipboard"
@@ -214,7 +214,7 @@ const PluginViewer = ({ plugin: propPlugin }) => {
           </div>
           <div className="flex justify-between">
             <span className="text-[var(--color-text-secondary)]">Status</span>
-            <span className="text-green-400">Active</span>
+            <span className="text-success">Active</span>
           </div>
           <p className="text-[var(--color-text-secondary)] text-sm mt-4">
             This plugin is active but has no client-side interface.

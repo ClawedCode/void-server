@@ -218,17 +218,17 @@ const IPFSPage = () => {
   const getTypeIcon = type => {
     switch (type) {
       case 'image':
-        return <Image size={16} className="text-purple-400" />;
+        return <Image size={16} className="text-highlight" />;
       case 'document':
-        return <FileText size={16} className="text-blue-400" />;
+        return <FileText size={16} className="text-info" />;
       case 'media':
-        return <Music size={16} className="text-green-400" />;
+        return <Music size={16} className="text-success" />;
       case 'code':
-        return <Code size={16} className="text-yellow-400" />;
+        return <Code size={16} className="text-warning" />;
       case 'archive':
-        return <Archive size={16} className="text-orange-400" />;
+        return <Archive size={16} className="text-signal" />;
       case 'directory':
-        return <FolderOpen size={16} className="text-cyan-400" />;
+        return <FolderOpen size={16} className="text-info" />;
       default:
         return <File size={16} className="text-secondary" />;
     }
@@ -237,17 +237,17 @@ const IPFSPage = () => {
   const getTypeColor = type => {
     switch (type) {
       case 'image':
-        return 'text-purple-400';
+        return 'text-highlight';
       case 'document':
-        return 'text-blue-400';
+        return 'text-info';
       case 'media':
-        return 'text-green-400';
+        return 'text-success';
       case 'code':
-        return 'text-yellow-400';
+        return 'text-warning';
       case 'archive':
-        return 'text-orange-400';
+        return 'text-signal';
       case 'directory':
-        return 'text-cyan-400';
+        return 'text-info';
       default:
         return 'text-secondary';
     }
@@ -304,13 +304,13 @@ const IPFSPage = () => {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* Daemon Status */}
         <div
-          className={`card ${status?.daemonOnline ? 'border-green-500/50 bg-green-500/5' : 'border-red-500/50 bg-red-500/5'}`}
+          className={`card ${status?.daemonOnline ? 'border-success/50 bg-success/5' : 'border-error/50 bg-error/5'}`}
         >
           <div className="flex items-center gap-3">
             {status?.daemonOnline ? (
-              <CheckCircle className="w-6 h-6 text-green-400" />
+              <CheckCircle className="w-6 h-6 text-success" />
             ) : (
-              <XCircle className="w-6 h-6 text-red-400" />
+              <XCircle className="w-6 h-6 text-error" />
             )}
             <div>
               <h3 className="font-semibold text-text-primary">
@@ -327,17 +327,17 @@ const IPFSPage = () => {
         <div
           className={`card ${
             status?.nat?.status === 'public'
-              ? 'border-green-500/50 bg-green-500/5'
+              ? 'border-success/50 bg-success/5'
               : status?.nat?.status === 'relay'
-                ? 'border-yellow-500/50 bg-yellow-500/5'
+                ? 'border-warning/50 bg-warning/5'
                 : 'border-border'
           }`}
         >
           <div className="flex items-center gap-3">
             {status?.nat?.status === 'public' ? (
-              <Globe className="w-6 h-6 text-green-400" />
+              <Globe className="w-6 h-6 text-success" />
             ) : status?.nat?.status === 'relay' ? (
-              <Globe className="w-6 h-6 text-yellow-400" />
+              <Globe className="w-6 h-6 text-warning" />
             ) : (
               <Globe className="w-6 h-6 text-secondary" />
             )}
@@ -366,14 +366,14 @@ const IPFSPage = () => {
         <div
           className={`card ${
             config?.pinata?.enabled && pinataStatus?.authenticated
-              ? 'border-blue-500/50 bg-blue-500/5'
+              ? 'border-info/50 bg-info/5'
               : 'border-border'
           }`}
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               {config?.pinata?.enabled && pinataStatus?.authenticated ? (
-                <Cloud className="w-6 h-6 text-blue-400" />
+                <Cloud className="w-6 h-6 text-info" />
               ) : (
                 <Cloud className="w-6 h-6 text-secondary" />
               )}
@@ -402,9 +402,9 @@ const IPFSPage = () => {
 
       {/* NAT Warning/Guidance Banner */}
       {status?.daemonOnline && status?.nat?.needsPortForward && !config?.pinata?.enabled && (
-        <div className="card border-yellow-500/50 bg-yellow-500/5">
+        <div className="card border-warning/50 bg-warning/5">
           <div className="flex items-start gap-3">
-            <Globe className="w-5 h-5 text-yellow-400 mt-0.5 flex-shrink-0" />
+            <Globe className="w-5 h-5 text-warning mt-0.5 flex-shrink-0" />
             <div className="flex-1">
               <h4 className="font-medium text-text-primary">Improve Public Accessibility</h4>
               <p className="text-sm text-secondary mt-1">
@@ -412,13 +412,13 @@ const IPFSPage = () => {
               </p>
               <div className="mt-3 space-y-2 text-sm">
                 <div className="flex items-center gap-2">
-                  <span className="text-green-400 font-medium">Option 1:</span>
+                  <span className="text-success font-medium">Option 1:</span>
                   <span className="text-text-primary">
                     Port forward TCP/UDP 4001 on your router for direct connections
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-blue-400 font-medium">Option 2:</span>
+                  <span className="text-info font-medium">Option 2:</span>
                   <span className="text-text-primary">
                     Enable Pinata in{' '}
                     <button
@@ -722,7 +722,7 @@ const IPFSPage = () => {
                             href={`${config.publicGateway}/${pin.cid}`}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="p-2 text-blue-400 hover:text-blue-300 rounded-lg hover:bg-surface"
+                            className="p-2 text-info hover:text-info rounded-lg hover:bg-surface"
                             title="Open on Pinata"
                           >
                             <Globe size={16} />
@@ -733,7 +733,7 @@ const IPFSPage = () => {
                           <button
                             onClick={() => handlePublishToPinata(pin.cid, pin.name)}
                             disabled={publishingCid === pin.cid}
-                            className="p-2 text-secondary hover:text-blue-400 rounded-lg hover:bg-surface disabled:opacity-50"
+                            className="p-2 text-secondary hover:text-info rounded-lg hover:bg-surface disabled:opacity-50"
                             title="Publish to Pinata"
                           >
                             {publishingCid === pin.cid ? (
@@ -745,7 +745,7 @@ const IPFSPage = () => {
                         )}
                         {/* Already on Pinata indicator */}
                         {pin.pinata && (
-                          <span className="p-2 text-blue-400" title="Published to Pinata">
+                          <span className="p-2 text-info" title="Published to Pinata">
                             <Cloud size={16} />
                           </span>
                         )}
@@ -753,7 +753,7 @@ const IPFSPage = () => {
                         <button
                           onClick={() => handleUnpin(pin.cid, pin.name)}
                           disabled={deletingCid === pin.cid || !status?.daemonOnline}
-                          className="p-2 text-secondary hover:text-red-400 rounded-lg hover:bg-surface disabled:opacity-50"
+                          className="p-2 text-secondary hover:text-error rounded-lg hover:bg-surface disabled:opacity-50"
                           title="Unpin"
                         >
                           {deletingCid === pin.cid ? (

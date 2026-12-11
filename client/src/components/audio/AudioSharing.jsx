@@ -1,14 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import {
-  Globe,
-  Download,
-  Upload,
-  RefreshCw,
-  Radio,
-  Music,
-  Users,
-  BarChart3,
-} from 'lucide-react';
+import { Globe, Download, Upload, RefreshCw, Radio, Music, Users, BarChart3 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const Card = ({ title, icon, children, actions }) => {
@@ -53,7 +44,7 @@ export default function AudioSharing() {
     const [statsRes, relayRes, peersRes] = await Promise.all([
       fetch('/api/federation/audio/sync/stats').then(r => r.json()),
       fetch('/api/federation/relay/status').then(r => r.json()),
-      fetch('/api/federation/peers/neo4j').then(r => r.json())
+      fetch('/api/federation/peers/neo4j').then(r => r.json()),
     ]);
 
     if (statsRes.success) setStats(statsRes.stats);
@@ -71,7 +62,7 @@ export default function AudioSharing() {
     const res = await fetch('/api/federation/audio/export', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mood: exportMood || undefined })
+      body: JSON.stringify({ mood: exportMood || undefined }),
     }).then(r => r.json());
 
     setExporting(false);
@@ -89,7 +80,7 @@ export default function AudioSharing() {
     const res = await fetch('/api/federation/audio/publish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mood: exportMood || undefined })
+      body: JSON.stringify({ mood: exportMood || undefined }),
     }).then(r => r.json());
 
     setPublishing(false);
@@ -115,7 +106,7 @@ export default function AudioSharing() {
     const res = await fetch('/api/federation/audio/import', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ exportData, dryRun })
+      body: JSON.stringify({ exportData, dryRun }),
     }).then(r => r.json());
 
     setImporting(false);
@@ -130,11 +121,11 @@ export default function AudioSharing() {
     }
   };
 
-  const handlePeerSync = async (peerId) => {
+  const handlePeerSync = async peerId => {
     setSyncing(peerId);
     const res = await fetch(`/api/federation/audio/sync/${peerId}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' }
+      headers: { 'Content-Type': 'application/json' },
     }).then(r => r.json());
 
     setSyncing(null);
@@ -186,7 +177,7 @@ export default function AudioSharing() {
           <StatRow
             label="Relay"
             value={
-              <span className={relayStatus?.connected ? 'text-green-400' : 'text-red-400'}>
+              <span className={relayStatus?.connected ? 'text-success' : 'text-error'}>
                 {relayStatus?.connected ? 'Connected' : 'Disconnected'}
               </span>
             }
@@ -225,16 +216,24 @@ export default function AudioSharing() {
               disabled={exporting}
               className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded border border-[var(--color-border)] text-[var(--color-text-primary)] hover:border-[var(--color-text-secondary)] disabled:opacity-50"
             >
-              {exporting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+              {exporting ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Upload className="w-3.5 h-3.5" />
+              )}
               Export
             </button>
             {relayStatus?.connected && relayStatus?.authenticated && (
               <button
                 onClick={handlePublish}
                 disabled={publishing}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded bg-purple-600 text-white hover:opacity-90 disabled:opacity-50"
+                className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded bg-highlight text-white hover:opacity-90 disabled:opacity-50"
               >
-                {publishing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Radio className="w-3.5 h-3.5" />}
+                {publishing ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Radio className="w-3.5 h-3.5" />
+                )}
                 Publish to Relay
               </button>
             )}
@@ -267,7 +266,7 @@ export default function AudioSharing() {
             <textarea
               value={importJson}
               onChange={e => setImportJson(e.target.value)}
-              placeholder='Paste export data from another server...'
+              placeholder="Paste export data from another server..."
               rows={4}
               className="w-full px-3 py-1.5 text-sm rounded bg-[var(--color-bg-primary)] border border-[var(--color-border)] text-[var(--color-text-primary)] placeholder-[var(--color-text-tertiary)] font-mono"
             />
@@ -287,7 +286,11 @@ export default function AudioSharing() {
               disabled={importing || !importJson.trim()}
               className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded border border-[var(--color-border)] text-[var(--color-text-primary)] hover:border-[var(--color-text-secondary)] disabled:opacity-50"
             >
-              {importing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+              {importing ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
               {dryRun ? 'Preview' : 'Import'}
             </button>
           </div>
@@ -319,12 +322,14 @@ export default function AudioSharing() {
                   className="flex items-center justify-between p-2 rounded bg-[var(--color-bg-primary)] border border-[var(--color-border)]"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className={`w-2 h-2 rounded-full flex-shrink-0 ${isOnline ? 'bg-green-400' : 'bg-gray-500'}`} />
+                    <span
+                      className={`w-2 h-2 rounded-full flex-shrink-0 ${isOnline ? 'bg-success' : 'bg-gray-500'}`}
+                    />
                     <span className="text-sm text-[var(--color-text-primary)] truncate">
                       {peer.serverId}
                     </span>
                     {isOnline && (
-                      <span className="text-[10px] text-green-400 flex-shrink-0">online</span>
+                      <span className="text-[10px] text-success flex-shrink-0">online</span>
                     )}
                   </div>
                   <button

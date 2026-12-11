@@ -1,6 +1,17 @@
 import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ChevronRight, Zap, Play, Star, RefreshCw, Save, Sparkles, CheckCircle, XCircle, Lightbulb } from 'lucide-react';
+import {
+  ChevronRight,
+  Zap,
+  Play,
+  Star,
+  RefreshCw,
+  Save,
+  Sparkles,
+  CheckCircle,
+  XCircle,
+  Lightbulb,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 import AudioPreviewPlayer from './AudioPreviewPlayer';
 import { extractAudioFingerprint } from '../../utils/audioFingerprintExtractor';
@@ -46,7 +57,7 @@ export default function MoodTraining() {
     const batchRes = await fetch('/api/audio/training/generate-batch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ moodSlug: slug, count: batchCount })
+      body: JSON.stringify({ moodSlug: slug, count: batchCount }),
     });
     const batchData = await batchRes.json();
     setSession(batchData);
@@ -58,7 +69,7 @@ export default function MoodTraining() {
       audioCode: null,
       fingerprint: null,
       rating: null,
-      feedback: ''
+      feedback: '',
     }));
     setTracks(pendingTracks);
 
@@ -68,9 +79,7 @@ export default function MoodTraining() {
       setGeneratingTrackId(track.id);
 
       // Update status to generating
-      setTracks(prev => prev.map(t =>
-        t.id === track.id ? { ...t, status: 'generating' } : t
-      ));
+      setTracks(prev => prev.map(t => (t.id === track.id ? { ...t, status: 'generating' } : t)));
 
       const genRes = await fetch('/api/audio/training/generate-track', {
         method: 'POST',
@@ -78,14 +87,12 @@ export default function MoodTraining() {
         body: JSON.stringify({
           moodSlug: slug,
           trackId: track.id,
-          sessionId: batchData.sessionId
-        })
+          sessionId: batchData.sessionId,
+        }),
       });
 
       if (!genRes.ok) {
-        setTracks(prev => prev.map(t =>
-          t.id === track.id ? { ...t, status: 'error' } : t
-        ));
+        setTracks(prev => prev.map(t => (t.id === track.id ? { ...t, status: 'error' } : t)));
         continue;
       }
 
@@ -100,15 +107,17 @@ export default function MoodTraining() {
           moodSlug: slug,
           trackId: track.id,
           audioCode: genData.audioCode,
-          sessionId: batchData.sessionId
-        })
+          sessionId: batchData.sessionId,
+        }),
       });
 
-      setTracks(prev => prev.map(t =>
-        t.id === track.id
-          ? { ...t, status: 'ready', audioCode: genData.audioCode, fingerprint }
-          : t
-      ));
+      setTracks(prev =>
+        prev.map(t =>
+          t.id === track.id
+            ? { ...t, status: 'ready', audioCode: genData.audioCode, fingerprint }
+            : t
+        )
+      );
     }
 
     setGeneratingTrackId(null);
@@ -117,9 +126,7 @@ export default function MoodTraining() {
   };
 
   const handleRateTrack = async (trackId, rating) => {
-    setTracks(prev => prev.map(t =>
-      t.id === trackId ? { ...t, rating } : t
-    ));
+    setTracks(prev => prev.map(t => (t.id === trackId ? { ...t, rating } : t)));
 
     // Save rating to backend
     await fetch('/api/audio/training/feedback', {
@@ -128,18 +135,16 @@ export default function MoodTraining() {
       body: JSON.stringify({
         moodSlug: slug,
         trackId,
-        rating
-      })
+        rating,
+      }),
     });
   };
 
   const handleFeedbackChange = (trackId, feedback) => {
-    setTracks(prev => prev.map(t =>
-      t.id === trackId ? { ...t, feedback } : t
-    ));
+    setTracks(prev => prev.map(t => (t.id === trackId ? { ...t, feedback } : t)));
   };
 
-  const handleSaveFeedback = async (trackId) => {
+  const handleSaveFeedback = async trackId => {
     const track = tracks.find(t => t.id === trackId);
     if (!track) return;
 
@@ -150,8 +155,8 @@ export default function MoodTraining() {
         moodSlug: slug,
         trackId,
         rating: track.rating,
-        feedback: track.feedback
-      })
+        feedback: track.feedback,
+      }),
     });
 
     toast.success('Feedback saved');
@@ -172,8 +177,8 @@ export default function MoodTraining() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         moodSlug: slug,
-        trackIds: ratedTracks.map(t => t.id)
-      })
+        trackIds: ratedTracks.map(t => t.id),
+      }),
     });
 
     const data = await res.json();
@@ -182,14 +187,14 @@ export default function MoodTraining() {
     setAnalyzing(false);
   };
 
-  const handleApplySuggestion = async (suggestion) => {
+  const handleApplySuggestion = async suggestion => {
     const res = await fetch('/api/audio/training/apply-suggestions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         moodSlug: slug,
-        suggestions: [suggestion]
-      })
+        suggestions: [suggestion],
+      }),
     });
 
     if (res.ok) {
@@ -200,17 +205,17 @@ export default function MoodTraining() {
     }
   };
 
-  const getSuggestionIcon = (type) => {
+  const getSuggestionIcon = type => {
     switch (type) {
       case 'add_characteristics':
       case 'add_examples':
-        return <CheckCircle className="w-5 h-5 text-green-400" />;
+        return <CheckCircle className="w-5 h-5 text-success" />;
       case 'update_mistakes':
-        return <XCircle className="w-5 h-5 text-red-400" />;
+        return <XCircle className="w-5 h-5 text-error" />;
       case 'improve_criteria':
-        return <Lightbulb className="w-5 h-5 text-yellow-400" />;
+        return <Lightbulb className="w-5 h-5 text-warning" />;
       default:
-        return <Sparkles className="w-5 h-5 text-purple-400" />;
+        return <Sparkles className="w-5 h-5 text-highlight" />;
     }
   };
 
@@ -246,7 +251,7 @@ export default function MoodTraining() {
             <span className="text-sm text-[var(--color-text-secondary)]">Generate</span>
             <select
               value={batchCount}
-              onChange={(e) => setBatchCount(parseInt(e.target.value))}
+              onChange={e => setBatchCount(parseInt(e.target.value))}
               className="px-2 py-1 rounded bg-[var(--color-background)] border border-[var(--color-border)] text-sm text-[var(--color-text-primary)]"
             >
               <option value={2}>2</option>
@@ -305,18 +310,18 @@ export default function MoodTraining() {
               className="p-4 border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)]"
             >
               <div className="flex items-center justify-between mb-3">
-                <h4 className="font-medium text-[var(--color-text-primary)]">
-                  Sample {idx + 1}
-                </h4>
-                <span className={`text-xs px-2 py-1 rounded ${
-                  track.status === 'ready'
-                    ? 'bg-green-500/10 text-green-400'
-                    : track.status === 'generating'
-                    ? 'bg-yellow-500/10 text-yellow-400'
-                    : track.status === 'error'
-                    ? 'bg-red-500/10 text-red-400'
-                    : 'bg-[var(--color-border)] text-[var(--color-text-secondary)]'
-                }`}>
+                <h4 className="font-medium text-[var(--color-text-primary)]">Sample {idx + 1}</h4>
+                <span
+                  className={`text-xs px-2 py-1 rounded ${
+                    track.status === 'ready'
+                      ? 'bg-success/10 text-success'
+                      : track.status === 'generating'
+                        ? 'bg-warning/10 text-warning'
+                        : track.status === 'error'
+                          ? 'bg-error/10 text-error'
+                          : 'bg-[var(--color-border)] text-[var(--color-text-secondary)]'
+                  }`}
+                >
                   {track.status}
                 </span>
               </div>
@@ -345,7 +350,7 @@ export default function MoodTraining() {
                   {/* Rating */}
                   <div className="flex items-center gap-1">
                     <span className="text-sm text-[var(--color-text-secondary)] mr-2">Rate:</span>
-                    {[1, 2, 3, 4, 5].map((star) => (
+                    {[1, 2, 3, 4, 5].map(star => (
                       <button
                         key={star}
                         onClick={() => handleRateTrack(track.id, star)}
@@ -354,7 +359,7 @@ export default function MoodTraining() {
                         <Star
                           className={`w-5 h-5 ${
                             star <= (track.rating || 0)
-                              ? 'fill-yellow-400 text-yellow-400'
+                              ? 'fill-warning text-warning'
                               : 'text-[var(--color-border)]'
                           }`}
                         />
@@ -366,7 +371,7 @@ export default function MoodTraining() {
                   <div className="space-y-2">
                     <textarea
                       value={track.feedback}
-                      onChange={(e) => handleFeedbackChange(track.id, e.target.value)}
+                      onChange={e => handleFeedbackChange(track.id, e.target.value)}
                       placeholder="Optional feedback..."
                       className="w-full p-2 rounded bg-[var(--color-background)] border border-[var(--color-border)] text-sm text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-primary)] resize-none h-20"
                     />
@@ -393,7 +398,7 @@ export default function MoodTraining() {
           <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg w-full max-w-2xl max-h-[80vh] overflow-y-auto">
             <div className="p-4 border-b border-[var(--color-border)] flex items-center justify-between">
               <h3 className="font-bold text-[var(--color-text-primary)] flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-purple-400" />
+                <Sparkles className="w-5 h-5 text-highlight" />
                 Refinement Suggestions
               </h3>
               <button
@@ -406,10 +411,7 @@ export default function MoodTraining() {
 
             <div className="p-4 space-y-4">
               {suggestions.map((suggestion, idx) => (
-                <div
-                  key={idx}
-                  className="p-4 border border-[var(--color-border)] rounded-lg"
-                >
+                <div key={idx} className="p-4 border border-[var(--color-border)] rounded-lg">
                   <div className="flex items-start gap-3">
                     {getSuggestionIcon(suggestion.type)}
                     <div className="flex-1">

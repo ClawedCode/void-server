@@ -46,6 +46,10 @@ const getIcon = iconName => {
   return LucideIcons[pascalName] || Box;
 };
 
+// Sidebar icons cycle through the theme's accent colors (see .nav-accent-* in index.css)
+const NAV_ACCENT_COUNT = 5;
+const navAccent = index => `nav-accent-${index % NAV_ACCENT_COUNT}`;
+
 function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -194,7 +198,10 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
       const navConfig = plugin.navConfig || {};
       const navSection = plugin.navSection !== undefined ? plugin.navSection : navConfig.navSection;
       const navTitle =
-        plugin.navTitle || navConfig.navTitle || plugin.name?.replace('void-plugin-', '') || 'Plugin';
+        plugin.navTitle ||
+        navConfig.navTitle ||
+        plugin.name?.replace('void-plugin-', '') ||
+        'Plugin';
       const navIcon = plugin.navIcon || navConfig.navIcon || 'box';
 
       // Plugins with nav items get their own section with one child per item
@@ -413,6 +420,7 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
           height: isMobile ? 'calc(100% - 56px)' : '100%', // Adjust height on mobile
           width: sidebarOpen ? '250px' : isMobile ? '250px' : '60px',
           backgroundColor: 'var(--color-surface-solid)', // Solid opaque background for sidebar
+          borderImage: 'linear-gradient(180deg, var(--fx-gradient)) 1',
         }}
       >
         <div className="flex flex-col h-full">
@@ -429,7 +437,9 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
                 display: sidebarOpen ? 'flex' : 'none',
               }}
             >
-              <span style={{ textShadow: 'none' }}>🐈‍⬛</span> @void:~
+              <span style={{ textShadow: 'none' }}>🐈‍⬛</span>
+              <span className="text-neon-gradient">@void:~</span>
+              <span className="text-accent animate-terminal-blink">_</span>
             </h1>
             {!sidebarOpen && !isMobile && (
               <button
@@ -467,15 +477,15 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
                       onClick={() => handleNavigation(section.path)}
                       className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-colors min-h-[44px] ${
                         isActive(section.path)
-                          ? 'bg-primary/10 text-primary'
-                          : 'hover:bg-border/50 text-text-primary'
+                          ? 'nav-item-active text-primary'
+                          : 'nav-item text-text-primary'
                       }`}
                       style={{
                         justifyContent: sidebarOpen ? 'flex-start' : 'center',
                       }}
                       title={!sidebarOpen ? section.title : undefined}
                     >
-                      <section.icon size={20} className="flex-shrink-0" />
+                      <section.icon size={20} className={`flex-shrink-0 ${navAccent(index)}`} />
                       {sidebarOpen && <span>{section.title}</span>}
                     </button>
                   ) : (
@@ -493,8 +503,8 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
                         }}
                         className={`w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors min-h-[44px] ${
                           isSectionActive(section)
-                            ? 'bg-primary/10 text-primary'
-                            : 'hover:bg-border/50 text-text-primary'
+                            ? 'nav-item-active text-primary'
+                            : 'nav-item text-text-primary'
                         }`}
                         style={{
                           justifyContent: sidebarOpen ? 'space-between' : 'center',
@@ -502,7 +512,7 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
                         title={!sidebarOpen ? section.title : undefined}
                       >
                         <div className={`flex items-center ${sidebarOpen ? 'gap-3' : ''}`}>
-                          <section.icon size={20} className="flex-shrink-0" />
+                          <section.icon size={20} className={`flex-shrink-0 ${navAccent(index)}`} />
                           {sidebarOpen && <span>{section.title}</span>}
                         </div>
                         {sidebarOpen &&
@@ -523,8 +533,8 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
                               onClick={() => handleNavigation(child.path)}
                               className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-colors text-sm min-h-[44px] ${
                                 isActive(child.path)
-                                  ? 'bg-primary/10 text-primary'
-                                  : 'hover:bg-border/50 text-secondary'
+                                  ? 'nav-item-active text-primary'
+                                  : 'nav-item text-secondary'
                               }`}
                             >
                               {child.icon && <child.icon size={16} />}
@@ -603,7 +613,7 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
             {/* Modal Header */}
             <div className="flex items-center justify-between p-4 border-b border-[var(--color-border)]">
               <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-blue-500/10 text-blue-500">
+                <div className="p-2 rounded-lg bg-info/10 text-info">
                   <Terminal size={20} />
                 </div>
                 <div>
@@ -626,11 +636,11 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
             {/* Modal Content */}
             <div className="p-4 space-y-4">
               {dockerModal.watchtowerError && (
-                <div className="p-3 bg-yellow-500/10 border border-yellow-500/30 rounded-lg">
-                  <p className="text-sm text-yellow-500">
+                <div className="p-3 bg-warning/10 border border-warning/30 rounded-lg">
+                  <p className="text-sm text-warning">
                     <strong>Automatic update unavailable:</strong> {dockerModal.watchtowerError}
                   </p>
-                  <p className="text-xs text-yellow-500/70 mt-1">
+                  <p className="text-xs text-warning/70 mt-1">
                     Tip: Enable Watchtower in docker-compose.yml for automatic updates.
                   </p>
                 </div>
@@ -649,7 +659,7 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [] }) {
                   onClick={copyDockerCommand}
                   className={`absolute top-2 right-2 p-2 rounded transition-colors ${
                     copied
-                      ? 'bg-green-500/20 text-green-500'
+                      ? 'bg-success/20 text-success'
                       : 'bg-[var(--color-surface)] hover:bg-[var(--color-border)] text-[var(--color-text-secondary)]'
                   }`}
                   title="Copy to clipboard"

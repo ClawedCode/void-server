@@ -139,7 +139,7 @@ export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProg
 
   // Listen for messages from iframe
   useEffect(() => {
-    const handleMessage = (event) => {
+    const handleMessage = event => {
       if (!event.data || typeof event.data !== 'object') return;
       if (!event.data.type) return;
       // Only handle messages from our iframe (ignore if no iframe loaded)
@@ -183,7 +183,6 @@ export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProg
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
   }, [onProgressUpdate, toneJsCode]);
-
 
   const handlePlay = () => {
     if (isPlaying) {
@@ -250,8 +249,19 @@ export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProg
             title="Loading audio..."
           >
             <svg className="h-5 w-5 animate-spin" fill="none" viewBox="0 0 24 24">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+              <circle
+                className="opacity-25"
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                strokeWidth="4"
+              ></circle>
+              <path
+                className="opacity-75"
+                fill="currentColor"
+                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+              ></path>
             </svg>
           </button>
         ) : !isPlaying ? (
@@ -261,7 +271,7 @@ export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProg
             className={`p-1 rounded transition-colors ${
               iframeLoaded && !iframeReady
                 ? 'text-[var(--color-text-tertiary)] cursor-not-allowed'
-                : 'text-green-400 hover:text-green-300'
+                : 'text-success hover:text-success'
             }`}
             title={iframeLoaded && !iframeReady ? 'Loading...' : 'Play Preview'}
           >
@@ -270,7 +280,7 @@ export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProg
         ) : (
           <button
             onClick={handleStop}
-            className="p-1 rounded transition-colors text-red-400 hover:text-red-300"
+            className="p-1 rounded transition-colors text-error hover:text-error"
             title="Stop"
           >
             <Square className="w-5 h-5" />
@@ -278,14 +288,16 @@ export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProg
         )}
 
         {isPlaying && (
-          <span className="text-xs text-green-400 flex items-center gap-1">
-            <span className="inline-block w-1.5 h-1.5 bg-green-400 rounded-full animate-pulse"></span>
+          <span className="text-xs text-success flex items-center gap-1">
+            <span className="inline-block w-1.5 h-1.5 bg-success rounded-full animate-pulse"></span>
             Playing
           </span>
         )}
 
         {error && (
-          <span className="text-xs text-red-400" title={error}>Error</span>
+          <span className="text-xs text-error" title={error}>
+            Error
+          </span>
         )}
       </div>
     );
@@ -302,14 +314,25 @@ export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProg
             disabled={isLoading}
             className={`flex items-center justify-center w-12 h-12 rounded-full transition-colors ${
               isPlaying
-                ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
+                ? 'bg-error/20 text-error hover:bg-error/30'
                 : 'bg-[var(--color-primary)]/20 text-[var(--color-primary)] hover:bg-[var(--color-primary)]/30'
             }`}
           >
             {isLoading ? (
               <svg className="h-5 w-5 animate-spin" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                <circle
+                  className="opacity-25"
+                  cx="12"
+                  cy="12"
+                  r="10"
+                  stroke="currentColor"
+                  strokeWidth="4"
+                ></circle>
+                <path
+                  className="opacity-75"
+                  fill="currentColor"
+                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                ></path>
               </svg>
             ) : isPlaying ? (
               <Square className="w-5 h-5" />
@@ -332,7 +355,7 @@ export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProg
                 onClick={handleMuteToggle}
                 className={`flex items-center justify-center w-8 h-8 rounded-full transition-colors ${
                   isMuted
-                    ? 'bg-yellow-500/20 text-yellow-400'
+                    ? 'bg-warning/20 text-warning'
                     : 'bg-[var(--color-border)] text-[var(--color-text-secondary)]'
                 }`}
                 title={isMuted ? 'Unmute' : 'Mute'}
@@ -346,7 +369,7 @@ export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProg
         <div className="text-sm text-[var(--color-text-secondary)]">
           {isPlaying ? (
             <span className="flex items-center gap-2">
-              <span className="w-2 h-2 bg-green-400 rounded-full animate-pulse" />
+              <span className="w-2 h-2 bg-success rounded-full animate-pulse" />
               Playing
             </span>
           ) : (
@@ -356,7 +379,7 @@ export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProg
       </div>
 
       {error && (
-        <div className="mt-3 p-2 bg-red-500/10 border border-red-500/20 rounded text-red-400 text-sm">
+        <div className="mt-3 p-2 bg-error/10 border border-error/20 rounded text-error text-sm">
           {error}
         </div>
       )}

@@ -8,7 +8,7 @@
 export default function AudioTimeline({ currentTime = 0, duration = 90, isPlaying = false }) {
   const progressPercentage = duration > 0 ? (currentTime / duration) * 100 : 0;
 
-  const formatTime = (seconds) => {
+  const formatTime = seconds => {
     const mins = Math.floor(seconds / 60);
     const secs = Math.floor(seconds % 60);
     return `${mins}:${secs.toString().padStart(2, '0')}`;
@@ -22,7 +22,7 @@ export default function AudioTimeline({ currentTime = 0, duration = 90, isPlayin
 
       <div className="flex-1 bg-[var(--color-border)] rounded-full h-1.5 overflow-hidden">
         <div
-          className={`h-full bg-gradient-to-r from-purple-500 to-[var(--color-primary)] ${
+          className={`h-full bg-gradient-to-r from-highlight to-[var(--color-primary)] ${
             isPlaying ? 'transition-all duration-100 ease-linear' : 'transition-all duration-300'
           }`}
           style={{ width: `${Math.min(progressPercentage, 100)}%` }}

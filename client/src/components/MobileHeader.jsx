@@ -31,7 +31,8 @@ function MobileHeader({ sidebarOpen, toggleSidebar }) {
       <div className="flex-1 text-center">
         {!sidebarOpen && (
           <span className="font-bold text-[var(--color-primary)]">
-            <span style={{ textShadow: 'none' }}>🐈‍⬛</span> @void:~
+            <span style={{ textShadow: 'none' }}>🐈‍⬛</span>{' '}
+            <span className="text-neon-gradient">@void:~</span>
           </span>
         )}
       </div>

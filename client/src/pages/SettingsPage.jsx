@@ -88,30 +88,38 @@ const SettingsPage = () => {
                       ? 'border-[var(--color-primary)] ring-1 ring-[var(--color-primary)]'
                       : 'border-[var(--color-border)] hover:border-[var(--color-primary)]/50'
                   }`}
-                  style={{ backgroundColor: themeConfig.background }}
+                  style={{
+                    backgroundColor: themeConfig.background,
+                    backgroundImage: themeConfig.backdrop,
+                    fontFamily: themeConfig.fontMono,
+                  }}
                 >
                   {/* Color preview swatches */}
-                  <div className="flex gap-2 mb-3">
-                    <div
-                      className="w-6 h-6 rounded-full border border-white/20"
-                      style={{ backgroundColor: themeConfig.primary }}
-                      title="Primary"
-                    />
-                    <div
-                      className="w-6 h-6 rounded-full border border-white/20"
-                      style={{ backgroundColor: themeConfig.secondary }}
-                      title="Secondary"
-                    />
-                    <div
-                      className="w-6 h-6 rounded-full border border-white/20"
-                      style={{ backgroundColor: themeConfig.surface }}
-                      title="Surface"
-                    />
+                  <div className="flex gap-1.5 mb-3">
+                    {[
+                      ['Primary', themeConfig.primary],
+                      ['Accent', themeConfig.secondary],
+                      ['Highlight', themeConfig.highlight],
+                      ['Signal', themeConfig.signal],
+                    ].map(([label, color]) => (
+                      <div
+                        key={label}
+                        className="w-6 h-6 rounded-sm border border-white/20"
+                        style={{ backgroundColor: color, boxShadow: `0 0 8px ${color}` }}
+                        title={label}
+                      />
+                    ))}
                   </div>
 
                   {/* Theme name */}
                   <div className="flex items-center justify-between">
-                    <span className="font-medium" style={{ color: themeConfig.textPrimary }}>
+                    <span
+                      className="font-medium"
+                      style={{
+                        color: themeConfig.textPrimary,
+                        textShadow: `0 0 8px ${themeConfig.glowColor}`,
+                      }}
+                    >
                       {themeConfig.name}
                     </span>
                     {themeName === key && (
@@ -119,9 +127,12 @@ const SettingsPage = () => {
                     )}
                   </div>
 
-                  {/* Sample text */}
-                  <span className="text-xs mt-1" style={{ color: themeConfig.textSecondary }}>
-                    Sample text
+                  {/* Description */}
+                  <span
+                    className="text-xs mt-1 text-left"
+                    style={{ color: themeConfig.textSecondary, textShadow: 'none' }}
+                  >
+                    {themeConfig.description}
                   </span>
                 </button>
               ))}

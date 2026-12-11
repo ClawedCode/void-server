@@ -30,17 +30,17 @@ const ServerLogsViewer = ({ sidebarOpen }) => {
   const getLogColor = level => {
     switch (level) {
       case 'error':
-        return 'text-red-400';
+        return 'text-error';
       case 'warn':
-        return 'text-yellow-400';
+        return 'text-warning';
       case 'success':
-        return 'text-green-400';
+        return 'text-success';
       case 'debug':
-        return 'text-blue-400';
+        return 'text-info';
       case 'event':
-        return 'text-purple-400';
+        return 'text-highlight';
       default:
-        return 'text-gray-300';
+        return 'text-text-primary';
     }
   };
 
@@ -70,10 +70,10 @@ const ServerLogsViewer = ({ sidebarOpen }) => {
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-2 border-b border-[var(--color-border)]">
           <div className="flex items-center gap-3">
-            <Server className="w-5 h-5 text-gray-400" />
-            <span className="text-sm font-medium text-gray-200">Server Logs</span>
+            <Server className="w-5 h-5 text-text-secondary" />
+            <span className="text-sm font-medium text-text-primary">Server Logs</span>
             {logs.length > 0 && (
-              <span className="px-2 py-0.5 bg-[var(--color-background)] text-gray-400 text-xs rounded-full">
+              <span className="px-2 py-0.5 bg-[var(--color-background)] text-text-secondary text-xs rounded-full">
                 {logs.length}
               </span>
             )}
@@ -83,7 +83,7 @@ const ServerLogsViewer = ({ sidebarOpen }) => {
               className={`badge ${connectionStatus === 'connected' ? 'badge-success' : 'badge-danger'}`}
             >
               <div
-                className={`w-2 h-2 rounded-full ${connectionStatus === 'connected' ? 'animate-pulse bg-green-500' : 'bg-red-500'}`}
+                className={`w-2 h-2 rounded-full ${connectionStatus === 'connected' ? 'animate-pulse bg-success' : 'bg-error'}`}
               />
               <span className="text-sm">
                 {connectionStatus === 'connected'
@@ -99,7 +99,7 @@ const ServerLogsViewer = ({ sidebarOpen }) => {
             {logs.length > 0 && (
               <button
                 onClick={clearLogs}
-                className="p-2 text-gray-400 hover:text-gray-200 transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
+                className="p-2 text-text-secondary hover:text-text-primary transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
                 title="Clear logs"
               >
                 <Trash2 className="w-4 h-4" />
@@ -108,7 +108,7 @@ const ServerLogsViewer = ({ sidebarOpen }) => {
             {isExpanded && (
               <button
                 onClick={() => setIsFullHeight(!isFullHeight)}
-                className="p-2 text-gray-400 hover:text-gray-200 transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
+                className="p-2 text-text-secondary hover:text-text-primary transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
                 title={isFullHeight ? 'Minimize height' : 'Maximize height'}
               >
                 {isFullHeight ? (
@@ -125,7 +125,7 @@ const ServerLogsViewer = ({ sidebarOpen }) => {
                   setIsFullHeight(false);
                 }
               }}
-              className="p-2 text-gray-400 hover:text-gray-200 transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
+              className="p-2 text-text-secondary hover:text-text-primary transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
               title={isExpanded ? 'Collapse logs' : 'Expand logs'}
             >
               {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
@@ -143,12 +143,12 @@ const ServerLogsViewer = ({ sidebarOpen }) => {
             }}
           >
             {logs.length === 0 ? (
-              <div className="text-gray-500 text-center py-8">No server logs yet...</div>
+              <div className="text-text-tertiary text-center py-8">No server logs yet...</div>
             ) : (
               <div className="space-y-1">
                 {logs.map(log => (
                   <div key={log.id} className="flex items-start gap-3">
-                    <span className="text-gray-600 text-xs whitespace-nowrap">
+                    <span className="text-text-tertiary text-xs whitespace-nowrap">
                       {new Date(log.timestamp).toLocaleTimeString()}
                     </span>
                     <span className={`flex-1 ${getLogColor(log.level || log.type)}`}>

@@ -293,9 +293,7 @@ function LogsPage() {
       <div className="mb-2 flex items-center justify-between text-sm text-text-secondary">
         <div className="flex items-center gap-4">
           <span className="flex items-center gap-2">
-            <span
-              className={`w-2 h-2 rounded-full ${isConnected ? 'bg-green-500' : 'bg-red-500'}`}
-            />
+            <span className={`w-2 h-2 rounded-full ${isConnected ? 'bg-success' : 'bg-error'}`} />
             <span style={{ color: isConnected ? 'var(--color-success)' : 'var(--color-error)' }}>
               {isConnected ? `Connected (${selectedProcess})` : 'Disconnected'}
             </span>

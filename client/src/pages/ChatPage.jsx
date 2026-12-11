@@ -114,7 +114,7 @@ function MemoryBlock({ memories }) {
     <div className="mb-2">
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center gap-1.5 text-xs text-purple-400 hover:text-purple-300 transition-colors"
+        className="flex items-center gap-1.5 text-xs text-highlight hover:text-highlight transition-colors"
       >
         <Brain size={12} />
         <ChevronDown size={14} className={`transition-transform ${isOpen ? '' : '-rotate-90'}`} />
@@ -127,11 +127,11 @@ function MemoryBlock({ memories }) {
           {memories.map((memory, index) => (
             <div
               key={index}
-              className="p-2 text-xs bg-purple-500/10 border border-purple-500/30 rounded"
+              className="p-2 text-xs bg-highlight/10 border border-highlight/30 rounded"
             >
               <div className="flex items-center justify-between mb-1">
-                <span className="text-purple-400 font-medium">Memory #{index + 1}</span>
-                <span className="text-purple-400/60">importance: {memory.importance}</span>
+                <span className="text-highlight font-medium">Memory #{index + 1}</span>
+                <span className="text-highlight/60">importance: {memory.importance}</span>
               </div>
               <div className="text-text-secondary whitespace-pre-wrap">{memory.content}</div>
             </div>
