@@ -191,7 +191,8 @@ router.delete('/pin/:cid', async (req, res) => {
  * Quick daemon status check
  */
 router.get('/daemon/check', async (req, res) => {
-  const status = await ipfsService.checkDaemon();
+  // Unreachable is an answer here, not an error
+  const status = await ipfsService.checkDaemon({ timeout: 5000 }).catch(() => ({ online: false }));
   res.json({ success: true, ...status });
 });
 

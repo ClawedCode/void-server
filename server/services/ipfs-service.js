@@ -458,13 +458,14 @@ async function getStatus() {
   let peerId = null;
   let natStatus = null;
 
-  const status = await checkDaemon();
+  // An unreachable daemon is a normal state here (the IPFS page shows Offline), not an error
+  const status = await checkDaemon().catch(() => ({ online: false, peerId: null }));
   daemonOnline = status.online;
   peerId = status.peerId;
 
-  // Get NAT status if daemon is online
+  // Get NAT status if daemon is online (it may stop between the two calls)
   if (daemonOnline) {
-    natStatus = await checkNatStatus();
+    natStatus = await checkNatStatus().catch(() => null);
   }
 
   const pins = await listPins();
