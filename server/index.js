@@ -92,7 +92,7 @@ if (!BOOTSTRAP_MODE) {
   ffmpegService = require('./services/ffmpeg-service');
 
   // Version management
-  versionRoutes = require('./routes/version');
+  versionRoutes = require('./routes/version').createVersionRoutes();
   versionService = require('./services/version-service');
 
   // IPFS management
