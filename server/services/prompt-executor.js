@@ -191,7 +191,7 @@ async function buildChatHistory(chatId, userMessageId, resolved, options) {
     return { lines: chatService.getChatHistory(chatId, options.maxHistory || 20).slice(0, -1), fold: null };
   }
   const modelType = options.modelType || resolved.modelType || 'medium';
-  const summarise = (prompt) => resolved.provider.generate(prompt, { modelType, temperature: 0.2, max_tokens: 1024 });
+  const summarise = (prompt) => resolved.provider.generate(prompt, { modelType, temperature: 0.2, max_tokens: 1024, feature: 'chat-fold' });
   return chatFold.prepareHistory(chatId, {
     excludeMessageId: userMessageId,
     budgetTokens: folding.budgetTokens,

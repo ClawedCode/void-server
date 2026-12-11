@@ -16,10 +16,12 @@ const stub = (rel, exports) => {
 
 const prompts = []
 const summaries = []
+const summaryOptions = []
 const provider = {
-  generate: async (prompt) => {
+  generate: async (prompt, options = {}) => {
     if (prompt.startsWith('Summarise the earlier part')) {
       summaries.push(prompt)
+      summaryOptions.push(options)
       return { success: true, content: `summary ${summaries.length}` }
     }
     prompts.push(prompt)
@@ -66,6 +68,8 @@ test('executeChat folds long chats and keeps the prompt prefix stable between fo
     turns.push({ prompt: prompts.at(-1), message, summaries: summaries.length })
   }
   assert.ok(summaries.length >= 1, 'folded at least once')
+  // Summaries are their own feature in the AI usage ledger
+  assert.ok(summaryOptions.every(o => o.feature === 'chat-fold'), JSON.stringify(summaryOptions))
   assert.ok(summaries.length <= 4, `folded ${summaries.length} times in 24 turns`)
 
   let stable = 0
