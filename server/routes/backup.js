@@ -101,5 +101,7 @@ router.post('/restore/upload', requireOwner, async (req, res) => {
 });
 
 module.exports = router;
-// Shutdown hook: clears the backup schedule interval.
+// Boot hook: registers the backup job from backup.json with the scheduler.
+module.exports.start = () => backupService.startSchedule();
+// Shutdown hook: removes the backup job.
 module.exports.stop = () => backupService.stopSchedule();

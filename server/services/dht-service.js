@@ -16,6 +16,7 @@ const ANNOUNCEMENT_TTL_MS = 5 * 60 * 1000;
 
 const { DATA_DIR } = require('../utils/data-dir');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
+const { getScheduler } = require('./scheduler');
 const DHT_DIR = path.join(DATA_DIR, 'federation');
 const DHT_STATE_PATH = path.join(DHT_DIR, 'dht-state.json');
 const BOOTSTRAP_PATH = path.join(DHT_DIR, 'bootstrap-nodes.json');
@@ -25,6 +26,7 @@ const K = 20; // K-bucket size (max peers per bucket)
 const ALPHA = 3; // Parallel lookups
 const ID_BITS = 256; // Node ID bit length
 const REFRESH_INTERVAL = 60 * 60 * 1000; // 1 hour
+const REFRESH_JOB = 'dht-refresh';
 const NODE_TIMEOUT = 15 * 60 * 1000; // 15 minutes without response = stale
 
 /**
@@ -345,7 +347,8 @@ class DHTService {
     this.routingTable = null;
     this.bootstrapNodes = [];
     this.federationService = null;
-    this.refreshInterval = null;
+    this.refreshJob = null;
+    this.bootstrapTimer = null;
     this.isBootstrapped = false;
   }
 
@@ -907,27 +910,35 @@ class DHTService {
   }
 
   /**
-   * Start the periodic refresh loop
+   * Start the periodic refresh loop (a scheduler job) after a one-off initial bootstrap
    */
   startRefreshLoop() {
     // Initial bootstrap after short delay
-    setTimeout(() => {
+    clearTimeout(this.bootstrapTimer);
+    this.bootstrapTimer = setTimeout(() => {
+      this.bootstrapTimer = null;
       this.bootstrap().catch(console.error);
     }, 5000);
 
     // Periodic refresh
-    this.refreshInterval = setInterval(() => {
-      this.refresh().catch(console.error);
-    }, REFRESH_INTERVAL);
+    this.refreshJob = getScheduler().register({
+      id: REFRESH_JOB,
+      name: 'DHT routing table refresh',
+      owner: 'core',
+      schedule: { type: 'interval', everyMs: REFRESH_INTERVAL },
+      run: () => this.refresh()
+    }).id;
   }
 
   /**
-   * Stop the refresh loop
+   * Stop the refresh loop and any pending initial bootstrap
    */
   stopRefreshLoop() {
-    if (this.refreshInterval) {
-      clearInterval(this.refreshInterval);
-      this.refreshInterval = null;
+    clearTimeout(this.bootstrapTimer);
+    this.bootstrapTimer = null;
+    if (this.refreshJob) {
+      getScheduler().unregister(this.refreshJob);
+      this.refreshJob = null;
     }
   }
 

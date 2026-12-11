@@ -26,6 +26,10 @@ function getPeerServiceLazy() {
 
 const { DATA_DIR } = require('../utils/data-dir');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
+const { getScheduler } = require('./scheduler');
+
+const BOOTSTRAP_JOB = 'federation-bootstrap';
+const BOOTSTRAP_INTERVAL = 5 * 60 * 1000; // 5 minutes
 const FEDERATION_DIR = path.join(DATA_DIR, 'federation');
 const IDENTITY_PATH = path.join(FEDERATION_DIR, 'identity.json');
 const PEERS_PATH = path.join(FEDERATION_DIR, 'peers.json');
@@ -247,29 +251,45 @@ class FederationService {
 
     console.log('🌐 Federation: Using relay mode (NAT-friendly)');
 
+    this.startBootstrapDiscovery();
+  }
+
+  /**
+   * Discover peers from the bootstrap nodes shortly after the relay connects, then every
+   * 5 minutes as a scheduler job.
+   */
+  startBootstrapDiscovery() {
     // Bootstrap from known nodes after relay connection establishes
-    setTimeout(() => {
+    clearTimeout(this._bootstrapTimer);
+    this._bootstrapTimer = setTimeout(() => {
+      this._bootstrapTimer = null;
       this.bootstrapFromKnownNodes().catch(err => {
         console.error(`🌐 Bootstrap discovery failed: ${err.message}`);
       });
     }, 5000);
 
     // Periodically re-discover peers (every 5 minutes)
-    this._bootstrapInterval = setInterval(() => {
-      this.bootstrapFromKnownNodes().catch(err => {
-        console.error(`🌐 Periodic bootstrap discovery failed: ${err.message}`);
-      });
-    }, 5 * 60 * 1000);
+    this._bootstrapJob = getScheduler().register({
+      id: BOOTSTRAP_JOB,
+      name: 'Federation peer discovery',
+      owner: 'core',
+      schedule: { type: 'interval', everyMs: BOOTSTRAP_INTERVAL },
+      run: () => this.bootstrapFromKnownNodes()
+    }).id;
   }
 
   /**
-   * Stop background work: pending init, periodic bootstrap and the relay connection.
+   * Stop background work: pending init, peer discovery and the relay connection.
    */
   stop() {
     clearTimeout(this._initTimer);
-    clearInterval(this._bootstrapInterval);
+    clearTimeout(this._bootstrapTimer);
     this._initTimer = null;
-    this._bootstrapInterval = null;
+    this._bootstrapTimer = null;
+    if (this._bootstrapJob) {
+      getScheduler().unregister(this._bootstrapJob);
+      this._bootstrapJob = null;
+    }
     this.relayClient?.disconnect();
   }
 
