@@ -19,4 +19,4 @@ const guardOutbound = (provider) => {
   return provider
 }
 
-module.exports = { guardOutbound, scrubOptions }
+module.exports = { guardOutbound }

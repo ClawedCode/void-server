@@ -146,6 +146,5 @@ module.exports = {
   scrubForModel,
   registerSecret,
   registerEnvSecrets,
-  scrubConsole,
-  MIN_SECRET_LENGTH
+  scrubConsole
 }

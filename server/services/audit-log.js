@@ -117,7 +117,7 @@ const createAuditLog = ({ dir = dataPath('audit'), now = () => new Date() } = {}
     return { month, events, nextBefore }
   }
 
-  return { record, list, months, dir }
+  return { record, list, months }
 }
 
 const defaultLog = createAuditLog()

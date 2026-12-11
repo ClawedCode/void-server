@@ -17,6 +17,7 @@ const PLUGIN_NAME = /^void-plugin-[A-Za-z0-9_-]{1,68}$/
 const MAX_VALUE_LENGTH = 64 * 1024
 const MAX_DESCRIPTION_LENGTH = 200
 const EMPTY = { version: 1, secrets: [] }
+const BAD_NAME = 'Secret names use letters, digits, "_", "." and "-" (1-80 characters)'
 
 // A core name, or "<plugin>/<name>" for a plugin's secret.
 const isValidName = (name) => {
@@ -27,7 +28,7 @@ const isValidName = (name) => {
 }
 
 const assertName = (name) => {
-  if (!isValidName(name)) throw new HttpError(400, 'Secret names use letters, digits, "_", "." and "-" (1-80 characters)')
+  if (!isValidName(name)) throw new HttpError(400, BAD_NAME)
   return name
 }
 
@@ -110,7 +111,7 @@ const createPluginSecrets = (service, pluginName, { audit = require('./audit-log
   const prefix = `${pluginName}/`
   const actor = { auditActor: { type: 'plugin', label: pluginName } }
   const qualify = (name) => {
-    if (typeof name !== 'string' || !NAME.test(name)) throw new HttpError(400, 'Secret names use letters, digits, "_", "." and "-" (1-80 characters)')
+    if (typeof name !== 'string' || !NAME.test(name)) throw new HttpError(400, BAD_NAME)
     return prefix + name
   }
   const local = (meta) => ({ ...meta, name: meta.name.slice(prefix.length) })
@@ -136,11 +137,8 @@ const defaultService = createSecretsService()
 module.exports = {
   createSecretsService,
   createPluginSecrets,
-  isValidName,
   list: defaultService.list,
   get: defaultService.get,
   set: defaultService.set,
-  delete: defaultService.delete,
-  MAX_VALUE_LENGTH,
-  MAX_DESCRIPTION_LENGTH
+  delete: defaultService.delete
 }
