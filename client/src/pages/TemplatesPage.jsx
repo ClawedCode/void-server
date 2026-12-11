@@ -12,8 +12,10 @@ import {
   ChevronRight,
   RotateCcw,
   Shield,
+  History,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import HistoryDrawer from '../components/prompts/HistoryDrawer';
 import { isEmbeddingsOnly } from '../components/ai/presetFilters';
 
 function TemplatesPage() {
@@ -23,6 +25,7 @@ function TemplatesPage() {
   void variables; // Set by API for template variable management
   const [editingTemplate, setEditingTemplate] = useState(null);
   const [showModal, setShowModal] = useState(false);
+  const [historyFor, setHistoryFor] = useState(null);
   const [testResult, setTestResult] = useState(null);
   const [expandedTemplate, setExpandedTemplate] = useState(null);
 
@@ -282,6 +285,17 @@ function TemplatesPage() {
                     title="Duplicate"
                   >
                     <Copy size={16} />
+                  </button>
+                  <button
+                    onClick={e => {
+                      e.stopPropagation();
+                      setHistoryFor(template);
+                    }}
+                    className="p-2 rounded hover:bg-border/50 text-text-secondary"
+                    title="History"
+                    data-testid={`template-history-${template.id}`}
+                  >
+                    <History size={16} />
                   </button>
                   <button
                     onClick={e => {
@@ -572,6 +586,16 @@ function TemplatesPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {historyFor && (
+        <HistoryDrawer
+          kind="templates"
+          id={historyFor.id}
+          name={historyFor.name}
+          onClose={() => setHistoryFor(null)}
+          onReverted={fetchTemplates}
+        />
       )}
     </div>
   );

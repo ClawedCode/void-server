@@ -423,8 +423,9 @@ function deleteBranch(chatId, branchId, deleteMessages = false) {
     }
   }
 
-  // Remove branch
+  // Remove branch and its fold state
   chat.branches.splice(branchIndex, 1);
+  if (chat.folds) delete chat.folds[branchId];
 
   // If deleted branch was active, switch to main
   if (chat.activeBranchId === branchId) {
@@ -761,6 +762,7 @@ function clearMessages(chatId) {
     isActive: true
   }];
   chat.activeBranchId = 'branch-main';
+  chat.folds = {};
   chat.updatedAt = new Date().toISOString();
 
   const chatPath = getChatPath(chatId);
@@ -768,6 +770,22 @@ function clearMessages(chatId) {
 
   console.log(`🧹 Cleared messages in chat: ${chat.title}`);
   return { success: true, message: `Cleared messages in "${chat.title}"` };
+}
+
+/**
+ * Store the conversation-fold state for one branch (see chat-fold.js). Reads the chat fresh so a
+ * write made while a summary was being generated is kept. null removes the branch's state.
+ */
+function setFoldState(chatId, branchId, state) {
+  const chat = getChat(chatId);
+  if (!chat) {
+    return { success: false, error: `Chat "${chatId}" not found` };
+  }
+  chat.folds = { ...chat.folds };
+  if (state) chat.folds[branchId] = state;
+  else delete chat.folds[branchId];
+  writeJsonAtomicSync(getChatPath(chatId), chat);
+  return { success: true };
 }
 
 /**
@@ -965,6 +983,7 @@ module.exports = {
   getMessages,
   clearMessages,
   getChatHistory,
+  setFoldState,
   exportChat,
   // Branch management
   createBranch,

@@ -14,9 +14,10 @@ The server resolves the directory through `server/utils/data-dir.js` (`DATA_DIR`
 
 ```
 data/
-├── chats/              # Chat history and conversations
+├── chats/              # Chat history and conversations (<id>/chat.json, <id>/turns/)
 ├── browsers/           # Browser profile configurations
-├── prompts/            # Prompt templates and variables
+├── prompts/            # Prompt templates and variables (templates.json, variables.json)
+│   └── history/        # Saved versions: <templates|variables>/<id>/<timestamp>.json
 ├── memories/           # Memory system JSON files
 ├── wallets/            # Wallet plugin data
 ├── health/             # dismissed.json: dismissed System Health warnings (id + message hash)
@@ -25,6 +26,7 @@ data/
 ├── audit/              # Append-only operator audit log, one YYYY-MM.jsonl per month (0600)
 ├── video-downloads/    # Video download plugin data
 ├── ai-providers.json   # AI provider configuration
+├── chat-settings.json  # Chat settings: conversation folding on/off and history budget
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
 ├── neo4j.json          # Neo4j connection settings
 ├── backup.json         # Backup configuration
@@ -35,6 +37,42 @@ data/
 ```
 
 `scheduler/state.json` keeps entries for jobs that are not registered right now (a disabled plugin, say), so their history and the owner's settings come back with them. A lock file left behind by a process that died mid-run is reported as an interrupted run at the next boot and removed.
+
+## Prompt history and shipped defaults
+
+Every save of a prompt template or variable (create, edit, reset to default, restore, default upgrade) writes a snapshot to `data/prompts/history/<kind>/<id>/<timestamp>.json`, where `<kind>` is `templates` or `variables` and `<timestamp>` is the save time with `:` and `.` replaced by `-` (for example `2026-12-10T09-00-00-123Z`). The first save of an item with no history also keeps the version it replaced. The newest 50 versions per item are kept. An id that is not a plain file name gets a hashed directory name.
+
+```json
+{ "version": "2026-12-10T09-00-00-123Z", "kind": "variables", "id": "systemPrompt", "savedAt": "2026-12-10T09:00:00.123Z", "reason": "update", "hash": "<sha256 of the item>", "item": { "...": "..." } }
+```
+
+The Templates and Variables pages open the history from each item: compare a version with the current one and restore it. Restoring saves a new version; nothing is removed from the history. API: `GET /api/prompts/<kind>/<id>/history`, `GET .../history/<version>`, `GET .../history/diff?from=<version|current>&to=<version|current>`, `POST .../history/<version>/revert`.
+
+**Upgrading shipped defaults.** `data_template/prompts/defaults-manifest.json` holds the content hash (sha256 of the item without `createdAt`/`updatedAt`, keys sorted) of every shipped template and variable and of their earlier shipped versions. At startup, a stored template or variable whose hash matches an earlier shipped version was never customised: it is replaced with the current default, the change is saved as a history version (`reason: "default-upgrade"`, with the old copy kept as its baseline) and logged. Anything else is left alone, and a second start changes nothing. After editing `data_template/prompts/`, run `node scripts/prompt-defaults-manifest.js` and commit the manifest with the change; a unit test fails while it is stale.
+
+## Chat folding
+
+Long chats are folded so their history fits a token budget (estimated as characters / 4). When the history of the active branch passes the budget in `chat-settings.json` (`{ "folding": { "enabled": true, "budgetTokens": 8000 } }`, editable from the chat view), the oldest messages not yet folded are summarised by the chat's AI preset into a recollection, and prompts carry the recollection plus the recent messages.
+
+The fold state is stored per branch in the chat's `chat.json`:
+
+```json
+"folds": {
+  "branch-main": {
+    "boundaryMessageId": "msg-...",
+    "recollection": "Summary of every message up to and including the boundary",
+    "foldedCount": 24,
+    "updatedAt": "2026-12-10T09:00:00.000Z",
+    "memoryId": "mem_042"
+  }
+}
+```
+
+- The boundary only moves forward, several messages at a time, and the recollection for a boundary is reused word for word, so the start of the prompt stays the same between turns.
+- A branch without its own state uses the state of a branch whose boundary is on its path, and keeps a copy. Deleting a branch removes its state; clearing a chat removes all of it.
+- When the memory system is available, each new recollection is also stored as a memory with `source: "chat-fold"` and the tags `chat-fold` and `chat:<chat id>` (`memoryId` above).
+- If summarising fails, that turn sends the newest history that fits the budget and the fold is tried again on the next turn.
+- With folding off, prompts carry the last 20 messages (or `maxHistory`) as before.
 
 ## For Plugin Developers
 

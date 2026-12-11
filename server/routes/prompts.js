@@ -7,6 +7,7 @@ const express = require('express');
 const router = express.Router();
 const promptService = require('../services/prompt-service');
 const promptExecutor = require('../services/prompt-executor');
+const promptHistory = require('../services/prompt-history');
 const { asyncRoute } = require('../lib/async-route');
 
 // ============================================================================
@@ -234,6 +235,64 @@ router.post('/variables/:id/reset', (req, res) => {
     return res.status(400).json(result);
   }
 
+  res.json(result);
+});
+
+// ============================================================================
+// History Routes (templates and variables)
+// ============================================================================
+
+const KIND = ':kind(templates|variables)';
+const currentItem = (kind, id) => (kind === 'templates' ? promptService.getTemplate(id) : promptService.getVariable(id));
+const notFound = (res, error) => res.status(404).json({ success: false, error });
+
+// Every history route needs the item to exist.
+router.use(`/${KIND}/:id/history`, (req, res, next) => {
+  if (!currentItem(req.params.kind, req.params.id)) return notFound(res, 'Not found');
+  next();
+});
+
+/**
+ * GET /api/prompts/:kind/:id/history
+ * List saved versions, newest first (summaries without the item)
+ */
+router.get(`/${KIND}/:id/history`, (req, res) => {
+  res.json({ success: true, versions: promptHistory.listVersions(req.params.kind, req.params.id) });
+});
+
+/**
+ * GET /api/prompts/:kind/:id/history/diff?from=<version|current>&to=<version|current>
+ * Line diff between two versions
+ */
+router.get(`/${KIND}/:id/history/diff`, (req, res) => {
+  const { kind, id } = req.params;
+  const { from, to = 'current' } = req.query;
+  if (typeof from !== 'string' || typeof to !== 'string') {
+    return res.status(400).json({ success: false, error: 'from and to versions required' });
+  }
+  const diff = promptHistory.diffVersions(kind, id, from, to, currentItem(kind, id));
+  if (!diff) return notFound(res, 'Version not found');
+  res.json({ success: true, diff });
+});
+
+/**
+ * GET /api/prompts/:kind/:id/history/:version
+ * One saved version, with the item
+ */
+router.get(`/${KIND}/:id/history/:version`, (req, res) => {
+  const version = promptHistory.getVersion(req.params.kind, req.params.id, req.params.version);
+  if (!version) return notFound(res, 'Version not found');
+  res.json({ success: true, version });
+});
+
+/**
+ * POST /api/prompts/:kind/:id/history/:version/revert
+ * Restore a version; saved as a new version, nothing is removed from the history
+ */
+router.post(`/${KIND}/:id/history/:version/revert`, (req, res) => {
+  const { kind, id, version } = req.params;
+  const result = kind === 'templates' ? promptService.revertTemplate(id, version) : promptService.revertVariable(id, version);
+  if (!result.success) return notFound(res, result.error);
   res.json(result);
 });
 

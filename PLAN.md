@@ -147,6 +147,7 @@ Enhance the client experience.
 - Memory citation highlights
 - Thinking block expansion controls
 - Voice input/output support
+- [ ] Prompt-cache order: the shipped chat templates put `{{memoryContext}}` (different every turn) before `{{chatHistory}}`, so the folded history's stable prefix (server/services/chat-fold.js) only helps provider caches once memory context moves after the history (data_template/prompts/templates.json; regenerate the defaults manifest)
 
 ### 5.3 Federation Dashboard
 - Connected peers visualization

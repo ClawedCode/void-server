@@ -7,6 +7,8 @@ const express = require('express');
 const router = express.Router();
 const chatService = require('../services/chat-service');
 const promptExecutor = require('../services/prompt-executor');
+const chatSettings = require('../services/chat-settings');
+const chatFold = require('../services/chat-fold');
 const { asyncRoute } = require('../lib/async-route');
 
 // ============================================================================
@@ -20,6 +22,32 @@ const { asyncRoute } = require('../lib/async-route');
 router.get('/', (req, res) => {
   const chats = chatService.listChats();
   res.json({ success: true, chats });
+});
+
+// ============================================================================
+// Settings Routes (before /:id so "settings" is not taken for a chat id)
+// ============================================================================
+
+/**
+ * GET /api/chat/settings
+ * Chat settings (conversation folding)
+ */
+router.get('/settings', (req, res) => {
+  res.json({ success: true, settings: chatSettings.getChatSettings() });
+});
+
+/**
+ * PUT /api/chat/settings
+ * Update chat settings: { folding: { enabled, budgetTokens } }
+ */
+router.put('/settings', (req, res) => {
+  const result = chatSettings.updateChatSettings(req.body || {});
+
+  if (!result.success) {
+    return res.status(400).json(result);
+  }
+
+  res.json(result);
 });
 
 /**
@@ -134,6 +162,19 @@ router.get('/:id/messages', (req, res) => {
   }
 
   res.json(result);
+});
+
+/**
+ * GET /api/chat/:id/fold?branchId=
+ * The recollection and fold boundary the branch (default: active) uses, or null when not folded
+ */
+router.get('/:id/fold', (req, res) => {
+  if (!chatService.getChat(req.params.id)) {
+    return res.status(404).json({ success: false, error: 'Chat not found' });
+  }
+
+  const branchId = typeof req.query.branchId === 'string' ? req.query.branchId : null;
+  res.json({ success: true, fold: chatFold.getFoldView(req.params.id, branchId) });
 });
 
 /**
