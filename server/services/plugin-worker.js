@@ -79,7 +79,6 @@ function createWorkerSupervisor ({
       log(`⚠️ ${pluginName} worker stop timed out after ${stopTimeoutMs}ms`)
       resolve()
     }, stopTimeoutMs)
-    timer.unref?.()
     Promise.resolve()
       .then(() => worker.stop?.())
       .catch(err => log(`⚠️ ${pluginName} worker stop failed (${errorCodeOf(err)})`))
