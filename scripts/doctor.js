@@ -21,7 +21,7 @@ const DEFAULT_EMBEDDING_MODEL = 'nomic-embed-text'
 
 // Keep in step with server/plugin-loader.js (a unit test compares them).
 const PLUGIN_PREFIX = 'void-plugin-'
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen']
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'media', 'ipfs']
 const BODY_LIMIT_PATTERN = /^(\d{1,5})(kb|mb)$/
 const MAX_BODY_LIMIT_BYTES = 16 * 1024 * 1024
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/

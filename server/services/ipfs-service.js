@@ -260,10 +260,15 @@ async function checkNatStatus() {
  * Pin a file to IPFS via HTTP API
  */
 async function pinFile(filePath, metadata = {}) {
+  return pinBuffer(await fs.readFile(filePath), { ...metadata, name: metadata.name || path.basename(filePath) });
+}
+
+/**
+ * Pin in-memory content via HTTP API; metadata.name names it (default "file")
+ */
+async function pinBuffer(fileContent, metadata = {}) {
   const config = await loadConfig();
-  const fileContent = await fs.readFile(filePath);
-  const filename = path.basename(filePath);
-  const stats = await fs.stat(filePath);
+  const filename = (metadata.name || 'file').replace(/["\r\n]/g, '_');
 
   // Create form data for multipart upload
   const boundary = '----IPFSBoundary' + Date.now();
@@ -286,9 +291,9 @@ async function pinFile(filePath, metadata = {}) {
 
   const pin = {
     cid: result.Hash,
-    name: metadata.name || filename,
+    name: filename,
     type: metadata.type || detectFileType(filename),
-    size: stats.size,
+    size: fileContent.length,
     pinnedAt: new Date().toISOString(),
     gatewayUrl: `${config.gateway}/${result.Hash}`,
     source: metadata.source || 'upload'
@@ -801,6 +806,7 @@ module.exports = {
   checkDaemon,
   checkNatStatus,
   pinFile,
+  pinBuffer,
   pinUrl,
   pinDirectory,
   unpin,

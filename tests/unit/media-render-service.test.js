@@ -220,3 +220,24 @@ test('a flashing render is kept but flagged, with quality results in its metadat
   assert.equal(record.frames, 20)
   assert.deepEqual(tempLeftovers(rendersDir), [])
 })
+
+test('still renders one png frame in memory: no job, no file, never needs ffmpeg', async (t) => {
+  const runner = fakeRunner()
+  const noFfmpeg = { isFfmpegAvailable: async () => false, getFfprobePath: async () => { throw new Error('missing') } }
+  const { service, rendersDir } = setup(t, { runner, ffmpeg: noFfmpeg })
+  const png = await service.still(canvasInput({ atSec: 0.5, fps: 10 }))
+  assert.ok(png.equals(PNG))
+  assert.equal(runner.calls.length, 1)
+  assert.equal(runner.calls[0].atSec, 0.5)
+  assert.deepEqual(await service.list(), [])
+  assert.equal(fs.existsSync(rendersDir), false)
+})
+
+test('still takes png input only, validates it and keeps code errors as 422s', async (t) => {
+  const { service } = setup(t, { runner: fakeRunner({ failOpen: new RenderCodeError('ReferenceError: x is not defined', { line: 3 }) }) })
+  await rejectsWith(service.still(canvasInput({ format: 'mp4' })), 400, /png/)
+  await rejectsWith(service.still(canvasInput({ width: 4 })), 400, /width/)
+  await assert.rejects(service.still(canvasInput()), (err) => err.status === 422 && err.line === 3)
+  const broken = setup(t, { runner: fakeRunner({ failOpen: new Error('browser crashed') }) })
+  await rejectsWith(broken.service.still(canvasInput()), 503, /Renderer unavailable/)
+})

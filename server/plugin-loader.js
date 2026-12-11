@@ -24,11 +24,13 @@ const { createPluginSchedule } = require('./services/plugin-schedule');
 const { createPluginMemory } = require('./services/plugin-memory');
 const { createPluginNotify } = require('./services/plugin-notify');
 const { createPluginImagegen } = require('./services/plugin-imagegen');
+const { createPluginMedia } = require('./services/plugin-media');
+const { createPluginIpfs } = require('./services/plugin-ipfs');
 const { createWorkerSupervisor } = require('./services/plugin-worker');
 const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-registry');
 const { getIncidents } = require('./services/incident-service');
 
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen'];
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'media', 'ipfs'];
 const PLUGIN_PREFIX = 'void-plugin-';
 
 // Manifest "bodyLimit" (e.g. "4mb"): JSON body cap for requests under the plugin's apiPath
@@ -222,10 +224,12 @@ const pluginAgentSafety = (dataDir) => ({
 });
 
 // ctx.audit(req, action, target, detail): the owner's actions in a plugin's routes, as plugin.<short>.<action>
+// core.audit overrides the audit log (tests)
+const auditOf = (core) => core.audit || require('./services/audit-log');
 const AUDIT_ACTION = /^[a-z][a-z0-9_.-]{0,63}$/;
 const pluginAudit = (core, short) => (req, action, target = null, detail = {}) => {
   if (typeof action !== 'string' || !AUDIT_ACTION.test(action)) throw new TypeError('audit action must be a short lower-case name such as "settings.update"');
-  return (core.audit || require('./services/audit-log')).record(req, `plugin.${short}.${action}`, target, detail);
+  return auditOf(core).record(req, `plugin.${short}.${action}`, target, detail);
 };
 
 function buildPluginContext({ manifest, pluginName, mountPath, core }) {
@@ -260,6 +264,25 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
       // core.imagegen overrides the shared image generation service (tests)
       imagegen: has('imagegen')
         ? createPluginImagegen(core.imagegen || require('./services/imagegen/service').getImagegenService(), pluginName)
+        : undefined,
+      // core.mediaRender / core.ipfs override the shared services (tests)
+      media: has('media')
+        ? createPluginMedia({
+          service: core.mediaRender || require('./services/media-render-service').getMediaRenderService(),
+          quality: require('./lib/media-quality'),
+          isEnabled: (id) => featuresOf(core).isEnabled(id),
+          audit: auditOf(core),
+          pluginName
+        })
+        : undefined,
+      ipfs: has('ipfs')
+        ? createPluginIpfs({
+          ipfs: core.ipfs || require('./services/ipfs-service'),
+          isEnabled: (id) => featuresOf(core).isEnabled(id),
+          audit: auditOf(core),
+          dataRoot: core.dataRoot,
+          pluginName
+        })
         : undefined
     },
     guards: { requireOwner },

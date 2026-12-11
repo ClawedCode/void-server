@@ -6,7 +6,8 @@
  * queued job that steps virtual time frame by frame in the sandboxed browser and pipes PNG frames
  * into ffmpeg. Output is built in data/media/renders/.tmp/<id>/ and renamed into
  * data/media/renders/<id>.<ext>, with <id>.json metadata (input minus code, code hash, size,
- * duration and the media-quality results). One job renders at a time; see docs/MEDIA.md.
+ * duration and the media-quality results). One job renders at a time. still() renders one PNG
+ * frame in memory without a job (previews); see docs/MEDIA.md.
  */
 const crypto = require('crypto')
 const fsp = require('fs').promises
@@ -96,7 +97,7 @@ const createMediaRenderService = ({
     if (!stdout.trim()) throw new HttpError(422, `${path.basename(file)} has no audio stream`)
   }
 
-  // Loads the code and draws its first frame, so code errors reach the caller before queueing
+  // Loads the code and draws its first frame (the PNG), so code errors reach the caller before queueing
   const preflight = (params) => getRunner()
     .open(params, (h) => h.frame(...firstFrame(params)))
     .catch((err) => {
@@ -104,7 +105,8 @@ const createMediaRenderService = ({
       throw new HttpError(503, `Renderer unavailable: ${String(err.message).split('\n')[0]}`)
     })
 
-  const start = async (input) => {
+  // options.source: who asked (e.g. "plugin:void-plugin-x"), kept in the record
+  const start = async (input, { source = null } = {}) => {
     const params = validateRenderInput(input)
     assertRoom()
     // Mistakes in the request (audio path, code errors) are reported before a missing ffmpeg
@@ -123,7 +125,12 @@ const createMediaRenderService = ({
       progress: 0,
       params,
       audioPath,
-      meta: { ...rest, codeSha256: crypto.createHash('sha256').update(code).digest('hex'), createdAt: new Date().toISOString() }
+      meta: {
+        ...rest,
+        codeSha256: crypto.createHash('sha256').update(code).digest('hex'),
+        ...(source ? { source } : {}),
+        createdAt: new Date().toISOString()
+      }
     }
     jobs.set(job.id, job)
     queue.push(job)
@@ -131,6 +138,13 @@ const createMediaRenderService = ({
     emit(publicJob(job))
     pump()
     return { id: job.id, status: job.status }
+  }
+
+  // One png frame rendered in memory (a preview): no job, no file. -> PNG Buffer
+  const still = async (input) => {
+    const params = validateRenderInput(input)
+    if (params.format !== 'png') throw new HttpError(400, 'A still must use format png')
+    return preflight(params)
   }
 
   const renderFrames = async (job, onFrame) => {
@@ -303,7 +317,7 @@ const createMediaRenderService = ({
 
   const close = () => (harness ? harness.close() : Promise.resolve())
 
-  return { start, list, get, file, remove, idle, close }
+  return { start, still, list, get, file, remove, idle, close }
 }
 
 let instance = null
