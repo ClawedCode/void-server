@@ -127,8 +127,11 @@ volumes:
 Some actions (plugin install/enable, MUD plugin endpoints) require the owner key stored in `data/.owner-key`.
 
 - **On the server machine** (`http://localhost:4401`): the browser unlocks automatically.
-- **From a remote browser** (Tailscale, LAN): the first owner-only action shows an "Owner key required" dialog. Paste the contents of `data/.owner-key` from the server. The key is kept in that browser's localStorage.
+- **From a remote browser with an owner password** (recommended for phones): on the server machine, open **Settings → Owner access** and set a password (8+ characters). On any other device, the first owner-only action (or **Settings → Owner access → Sign in**) shows an "Owner sign-in" dialog; enter the password. The device gets its own session token (valid 30 days, kept in that browser's localStorage); the owner key never leaves the server.
+- **From a remote browser without a password** (Tailscale, LAN): the dialog asks for the owner key instead. Paste the contents of `data/.owner-key` from the server. The key is kept in that browser's localStorage.
 - **Behind a reverse proxy on the same host**: the server only auto-unlocks genuine loopback requests. Make the proxy forward `X-Forwarded-For` and set `TRUST_PROXY=loopback` so remote clients are not mistaken for local ones. Never use `TRUST_PROXY=true` (it is rejected). Avoid hop counts such as `TRUST_PROXY=1` unless the server port is firewalled so only the proxy can reach it.
+- **Managing devices**: Settings → Owner access lists every device signed in with the password; sign out one device, all other devices, or this device. Changing the password signs out every other device, and removing it signs out all of them. A password session can do everything the owner can except rotate the owner key, which needs the key itself.
+- **At rest**: `data/.owner-password.json` stores only a scrypt hash and salt; `data/.owner-sessions.json` stores only SHA-256 hashes of session tokens (both mode 0600). Sign-in attempts are rate limited (10 per minute per client).
 - **Dev server**: Vite binds to `127.0.0.1` by default. Set `VITE_HOST=0.0.0.0` to expose it to other devices.
 
 ## Troubleshooting

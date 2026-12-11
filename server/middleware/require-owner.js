@@ -1,6 +1,8 @@
-// Owner guard: a request is the owner's when it carries the owner key (or ADMIN_TOKEN for scripts).
+// Owner guard: a request is the owner's when it carries the owner key (or ADMIN_TOKEN for scripts),
+// or a device session token issued by owner-password login.
 // Loopback alone is not enough: the dev proxy and Docker make the peer address unreliable.
 const { verifyKey, safeEqual } = require('../services/owner-key-service')
+const ownerPassword = require('../services/owner-password-service')
 const { OWNER_ROOM } = require('../utils/broadcast')
 
 const LOOPBACK = /^(127(\.\d{1,3}){3}|::1|::ffff:127(\.\d{1,3}){3})$/
@@ -54,21 +56,31 @@ const extractToken = (req) => {
   return match ? match[1] : null
 }
 
-const isOwner = (req) => {
+// The root credentials: the owner key itself, or ADMIN_TOKEN. Only these may rotate the key.
+const isKeyHolder = (req) => {
   const token = extractToken(req)
   const adminToken = process.env.ADMIN_TOKEN
   return verifyKey(token) || (Boolean(adminToken) && safeEqual(token, adminToken))
 }
+
+// The password-login session behind this request's bearer token, or null.
+const ownerSession = (req) => ownerPassword.verifySession(extractToken(req))
+
+const isOwner = (req) => isKeyHolder(req) || ownerSession(req) !== null
 
 const requireOwner = (req, res, next) => {
   if (isOwner(req)) return next()
   res.status(401).json({ success: false, error: 'Owner key required' })
 }
 
-// socket.io middleware: sockets presenting the owner key join the owner room; others connect as guests.
+// socket.io middleware: sockets presenting the owner key or a device session join the owner room;
+// others connect as guests. sessionId lets a revoked session's sockets be dropped.
 const authenticateOwnerSocket = (socket, next) => {
-  if (verifyKey(socket.handshake.auth?.key)) {
+  const credential = socket.handshake.auth?.key
+  const session = verifyKey(credential) ? null : ownerPassword.verifySession(credential)
+  if (verifyKey(credential) || session) {
     socket.data.owner = true
+    socket.data.sessionId = session?.id ?? null
     socket.join(OWNER_ROOM)
   }
   next()
@@ -77,6 +89,8 @@ const authenticateOwnerSocket = (socket, next) => {
 module.exports = {
   requireOwner,
   isOwner,
+  isKeyHolder,
+  ownerSession,
   isLoopback,
   isLoopbackHost,
   extractToken,

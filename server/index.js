@@ -29,6 +29,7 @@ const { registerSigninTerminal } = require('./sockets/signin-terminal');
 
 // Owner key: guards plugin management, server restart and plugin APIs (all modes)
 const ownerKeyService = require('./services/owner-key-service');
+const ownerPasswordService = require('./services/owner-password-service');
 const { requireOwner, authenticateOwnerSocket, parseTrustProxy } = require('./middleware/require-owner');
 const ownerRoutes = require('./routes/owner');
 const { createPm2Routes } = require('./routes/pm2');
@@ -113,6 +114,9 @@ setIO(io);
 const DATA_DIR = path.resolve(__dirname, '../data');
 ownerKeyService.loadOrCreateKey(DATA_DIR);
 console.log('🔑 Owner key ready: open void-server on this machine to unlock automatically, or paste the key from data/.owner-key');
+// Optional owner password (data/.owner-password.json) lets other devices sign in as the owner
+ownerPasswordService.init(DATA_DIR);
+console.log(`🔑 Owner password ${ownerPasswordService.isPasswordSet() ? 'set: other devices can sign in with it' : 'not set (Settings → Owner access)'}`);
 
 // Sockets that present the owner key join the owner room; others still connect as guests
 io.use(authenticateOwnerSocket);
