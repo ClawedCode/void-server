@@ -21,7 +21,7 @@
 
 ### CI and tooling
 
-- **Unit tests in CI** - PR Checks runs `npm ci` and `npm run test:unit` on Node 20 (the Dockerfile base image)
+- **Unit tests in CI** - PR Checks runs `npm ci` and `npm run test:unit` on Node 20 (the Dockerfile base image); on Node below 22 `scripts/test-unit.js` runs each test file in its own process, avoiding an intermittent "Unable to deserialize cloned data" failure of the older `--test` runner
 - **Boot smoke test** - `npm run smoke` (`scripts/smoke-boot.js`) boots the server in lite mode with a temp data dir, a minimal environment and a random port, then checks `GET /health`, that the process stays up, and a clean exit on SIGTERM; runs in CI after the unit tests
 - **Configurable data directory** - `VOID_DATA_DIR` relocates `data/` (default unchanged); every server module now resolves it through `server/utils/data-dir.js`, including the few that used the working directory
 - **Server lint** - Root `eslint.config.js` with correctness rules only for `server/` and `scripts/` (`npm run lint:server`, reusing the client's ESLint); runs in CI

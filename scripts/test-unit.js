@@ -20,5 +20,16 @@ if (!files.length) {
   console.log('No unit tests found')
   process.exit(0)
 }
-const result = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit', cwd: root })
-process.exit(result.status === null ? 1 : result.status)
+
+// Before Node 22 the `--test` runner can fail with "Unable to deserialize cloned data" when a test
+// file logs to stdout, so older Nodes run each file in its own process instead.
+const major = Number(process.versions.node.split('.')[0])
+if (major >= 22) {
+  const result = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit', cwd: root })
+  process.exit(result.status === null ? 1 : result.status)
+}
+
+const failed = files.filter(file => spawnSync(process.execPath, [file], { stdio: 'inherit', cwd: root }).status !== 0)
+console.log(`\nUnit test files: ${files.length - failed.length} passed, ${failed.length} failed`)
+failed.forEach(file => console.log(`  failed: ${path.relative(root, file)}`))
+process.exit(failed.length ? 1 : 0)
