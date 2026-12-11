@@ -18,6 +18,7 @@ const { encodeWav } = require('../lib/audio/wav')
 const { assertRenderableCode, validateRenderOptions } = require('../lib/audio-render/validate')
 const { checkRenderedAudio } = require('../lib/audio-render/checks')
 const { createAudioRenderRunner } = require('../lib/audio-render/runner')
+const { createSerialQueue, createStatusReporter } = require('../lib/serial-queue')
 
 const MAX_PENDING = 3
 const PROGRESS_EVENT = 'audio-render:progress'
@@ -35,11 +36,6 @@ const createAudioRenderService = ({
   let pageRunner = runner
   const getRunner = () => pageRunner || (pageRunner = createAudioRenderRunner())
 
-  const jobs = new Map() // trackId -> queued, rendering, encoding or failed job
-  const queue = []
-  let running = null
-  let idleWaiters = []
-
   const publicJob = (job) => ({
     trackId: job.trackId,
     status: job.status,
@@ -49,17 +45,8 @@ const createAudioRenderService = ({
     ...(job.error ? { error: job.error, line: job.line } : {})
   })
 
-  let lastEmit = 0
   const emit = (payload) => broadcast(PROGRESS_EVENT, payload)
-  const setStatus = (job, status, progress = job.progress) => {
-    Object.assign(job, { status, progress })
-    lastEmit = Date.now()
-    emit(publicJob(job))
-  }
-  const setProgress = (job, progress) => {
-    job.progress = progress
-    if (Date.now() - lastEmit >= PROGRESS_INTERVAL_MS) setStatus(job, job.status)
-  }
+  const { setStatus, setProgress } = createStatusReporter({ emit, publicJob, intervalMs: PROGRESS_INTERVAL_MS })
 
   // { code, ...options } -> { ok, warnings, options } or a 400/422
   const check = (input) => {
@@ -77,22 +64,19 @@ const createAudioRenderService = ({
     return track.audioCode
   }
 
-  const pendingCount = () => queue.length + (running ? 1 : 0)
-
   const renderTrack = async (trackId, input = {}) => {
     const code = await loadCode(trackId)
     assertRenderableCode(code)
     const options = validateRenderOptions(input, code)
-    const existing = jobs.get(trackId)
+    const existing = queue.jobs.get(trackId)
     if (existing && existing.status !== 'failed') throw new HttpError(409, 'This track is already being rendered')
-    if (pendingCount() >= maxPending) throw new HttpError(429, `The audio render queue is full (${maxPending} renders); try again when one finishes`)
+    if (queue.isFull()) throw new HttpError(429, `The audio render queue is full (${maxPending} renders); try again when one finishes`)
 
     const job = { trackId, code, options, status: 'queued', progress: 0, createdAt: new Date().toISOString() }
-    jobs.set(trackId, job)
-    queue.push(job)
+    queue.add(job)
     console.log(`🎵 Audio render queued: ${trackId}, ${options.durationSec} s at ${options.sampleRate} Hz, ${options.channels} channel(s)`)
     emit(publicJob(job))
-    pump()
+    queue.pump()
     return { trackId, status: 'queued', options }
   }
 
@@ -123,7 +107,7 @@ const createAudioRenderService = ({
         check: result
       }
       await library.updateTrackMetadata(trackId, { render })
-      jobs.delete(trackId)
+      queue.jobs.delete(trackId)
       const issues = result.issues.length ? ` ⚠️ ${result.issues.map(i => i.code).join(', ')}` : ''
       console.log(`✅ Audio render ${trackId} done: ${file}, ${wav.length} bytes in ${render.renderMs} ms${issues}`)
       emit({ trackId, status: 'done', progress: 1, render })
@@ -134,36 +118,22 @@ const createAudioRenderService = ({
       Object.assign(job, { error, line: err.line ?? null })
       console.log(`❌ Audio render ${trackId} failed: ${job.error}`)
       setStatus(job, 'failed')
-      const failed = [...jobs.values()].filter(j => j.status === 'failed')
-      failed.slice(0, Math.max(0, failed.length - MAX_FAILED_KEPT)).forEach(j => jobs.delete(j.trackId))
     }
   }
 
-  const pump = () => {
-    if (running) return
-    const job = queue.shift()
-    if (!job) {
-      const waiters = idleWaiters
-      idleWaiters = []
-      waiters.forEach(resolve => resolve())
-      return
-    }
-    running = job
-    run(job)
-      .catch(err => console.log(`❌ Audio render ${job.trackId} cleanup failed: ${err.message}`))
-      .finally(() => {
-        running = null
-        pump()
-      })
-  }
-
-  // Resolves once nothing is queued or rendering
-  const idle = () => (running || queue.length ? new Promise(resolve => idleWaiters.push(resolve)) : Promise.resolve())
+  // Finished renders leave the Map (they live in the track metadata); the newest failures stay listed
+  const queue = createSerialQueue({
+    run,
+    key: (job) => job.trackId,
+    maxPending,
+    keep: { when: (job) => job.status === 'failed', max: MAX_FAILED_KEPT },
+    onError: (job, err) => console.log(`❌ Audio render ${job.trackId} cleanup failed: ${err.message}`)
+  })
 
   // The queued, running or failed job for a track, or null (a finished render is in the track metadata)
   const status = (trackId) => {
     assertSafeId(trackId, 'track id')
-    const job = jobs.get(trackId)
+    const job = queue.jobs.get(trackId)
     return job ? publicJob(job) : null
   }
 
@@ -176,7 +146,7 @@ const createAudioRenderService = ({
 
   const close = () => (pageRunner ? pageRunner.close() : Promise.resolve())
 
-  return { check, renderTrack, status, audioFile, idle, close }
+  return { check, renderTrack, status, audioFile, idle: queue.idle, close }
 }
 
 let instance = null
