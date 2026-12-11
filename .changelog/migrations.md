@@ -1,0 +1,4 @@
+---
+section: Added
+---
+- **Numbered data migrations** - Data layout changes now ship as numbered migrations (`scripts/migrations/NNN-name.js`) that every install applies once, in order, at startup before any service reads its data. Applied migrations are recorded in `data/migrations/applied.json`, and `data/migrations/.lock` keeps two runs apart (a lock left by a crashed process is taken over). If a migration fails, the server stays up in a degraded mode instead of restart-looping: `/health` reports `degraded` and data APIs answer 503 until `npm run migrations` succeeds and the server restarts. The pre-v0.8 moves out of `config/`, `backups/` and the old wallet plugin directory are now migrations `001` to `007` instead of code inside each service. `npm run migrations` runs them by hand, with `--status` and `--dry-run`. Plugins can ship their own `migrations/` directory, which runs before the plugin loads. See docs/DATA.md and docs/PLUGINS.md

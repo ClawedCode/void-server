@@ -14,7 +14,6 @@ const { writeJsonAtomicSync } = require('../../lib/atomic-json');
 
 // Main app data directory - centralized for Docker volume mounting
 const DATA_DIR = dataPath('wallets');
-const LEGACY_DATA_DIR = path.join(__dirname, '../../../plugins/void-plugin-wallet/data');
 const TEMPLATE_DIR = path.join(__dirname, '../../../data_template/wallets');
 const WALLETS_PATH = path.join(DATA_DIR, 'wallets.json');
 const KNOWN_TOKENS_PATH = path.join(DATA_DIR, 'known-tokens.json');
@@ -25,38 +24,6 @@ const TEMPLATE_KNOWN_TOKENS_PATH = path.join(TEMPLATE_DIR, 'known-tokens.json');
 let connection = null;
 let rpcUrl = null;
 let jupiterApiKey = null;
-
-/**
- * Migrate wallet data from legacy plugin location to main data directory
- */
-function migrateFromLegacy() {
-  if (!fs.existsSync(LEGACY_DATA_DIR)) return;
-
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-
-  const filesToMigrate = ['wallets.json', 'known-tokens.json', 'settings.json'];
-  let migrated = 0;
-
-  for (const file of filesToMigrate) {
-    const legacyPath = path.join(LEGACY_DATA_DIR, file);
-    const newPath = path.join(DATA_DIR, file);
-
-    if (fs.existsSync(legacyPath) && !fs.existsSync(newPath)) {
-      fs.copyFileSync(legacyPath, newPath);
-      fs.unlinkSync(legacyPath);
-      migrated++;
-    }
-  }
-
-  if (migrated > 0) {
-    console.log(`📦 Migrated ${migrated} wallet file(s) to data/wallets/`);
-  }
-}
-
-// Run migration on module load
-migrateFromLegacy();
 
 // Jupiter API base URLs
 const JUPITER_API_BASE = 'https://api.jup.ag';

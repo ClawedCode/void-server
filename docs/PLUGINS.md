@@ -12,6 +12,8 @@ void-plugin-example/
 │       └── ExamplePage.jsx    # Page components
 ├── server/
 │   └── index.js               # Express routes
+├── migrations/                # Optional numbered data migrations
+│   └── 001-short-name.js
 ├── manifest.json              # Plugin metadata
 ├── package.json
 └── README.md
@@ -117,6 +119,37 @@ This ensures:
 - User data persists across plugin updates
 - Docker volume mounting works correctly
 - Backups include plugin data
+
+## Data Migrations
+
+A plugin that changes how it stores data ships numbered migrations in a `migrations/` directory at its root. The files have the same shape as core migrations (see [DATA.md](DATA.md#writing-a-migration)):
+
+```javascript
+// migrations/001-split-settings.js
+const path = require('path')
+
+module.exports = {
+  id: '001-split-settings',                    // must equal the file name without .js
+  description: 'Move theme options out of settings.json into theme.json',
+  async up ({ dataDir, log, readJson, writeJsonAtomic }) {
+    const settingsFile = path.join(dataDir, 'settings.json')
+    const settings = await readJson(settingsFile, null)
+    if (!settings || settings.theme === undefined) return   // fresh install or already migrated
+    const { theme, ...rest } = settings
+    await writeJsonAtomic(path.join(dataDir, 'theme.json'), theme)
+    await writeJsonAtomic(settingsFile, rest)
+    log.info('✏️ Split theme options into theme.json')
+  }
+}
+```
+
+- **When:** pending migrations run each time the plugin loads, before its server entry is required and before its routes mount. Disabled plugins are skipped.
+- **ctx:** `dataDir` is the plugin's `data/<plugin-name>/` (created before the first migration runs), `pluginDir` is the plugin's own directory (for moving data that used to live inside it), plus `namespace`, `log`, `readJson`, `writeJsonAtomic` and `updateJson`. Migrations are plain Node modules: unlike the server entry they may use `fs` and `path` directly.
+- **Ledger:** applied migrations are recorded in the shared `data/migrations/applied.json` under the plugin's name as `namespace` (with the manifest `version` as `pluginVersion`), so plugin ids never clash with core ids or with other plugins.
+- **Failure:** a malformed migration set or a failing migration skips the plugin, with the reason in the log; nothing of the plugin runs and the rest of the server starts normally. Fix it, then restart or run `npm run migrations`.
+- **By hand:** `npm run migrations` applies core and plugin migrations, and `npm run migrations -- --status` lists each plugin's applied and pending ones.
+
+Migrations must be idempotent and must never overwrite newer data; see the rules in [DATA.md](DATA.md#writing-a-migration).
 
 ## Server Entry and the Plugin Context
 

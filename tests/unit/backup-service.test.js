@@ -24,8 +24,6 @@ const makeService = () => {
   const dir = tempDir('backup-service-')
   const service = new BackupService()
   service.configDir = dir
-  service.legacyConfigDir = path.join(dir, 'legacy-config')
-  service.legacyBackupsDir = path.join(dir, 'legacy-backups')
   service.configFile = path.join(dir, 'backup.json')
   service.historyFile = path.join(dir, 'backup-history.json')
   return { service, dir }

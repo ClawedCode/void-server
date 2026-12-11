@@ -29,4 +29,4 @@ const ownerGate = (req, res, next) => {
   return requireOwner(req, res, next)
 }
 
-module.exports = { ownerGate, isPublicRoute, PUBLIC_ROUTES }
+module.exports = { ownerGate, isPublicRoute, isApiPath, PUBLIC_ROUTES }

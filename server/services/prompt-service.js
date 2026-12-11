@@ -9,12 +9,9 @@ const { dataPath } = require('../utils/data-dir');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
 
 const CONFIG_DIR = dataPath('prompts');
-const LEGACY_CONFIG_DIR = path.resolve(__dirname, '../../config/prompts');
 const TEMPLATE_DIR = path.resolve(__dirname, '../../data_template/prompts');
 const TEMPLATES_PATH = path.join(CONFIG_DIR, 'templates.json');
 const VARIABLES_PATH = path.join(CONFIG_DIR, 'variables.json');
-const LEGACY_TEMPLATES_PATH = path.join(LEGACY_CONFIG_DIR, 'templates.json');
-const LEGACY_VARIABLES_PATH = path.join(LEGACY_CONFIG_DIR, 'variables.json');
 const TEMPLATE_TEMPLATES_PATH = path.join(TEMPLATE_DIR, 'templates.json');
 const TEMPLATE_VARIABLES_PATH = path.join(TEMPLATE_DIR, 'variables.json');
 
@@ -93,34 +90,6 @@ function ensureConfigDir() {
 }
 
 /**
- * Migrate prompts from legacy location (config/prompts) to new location (data/prompts)
- */
-function migrateFromLegacy() {
-  ensureConfigDir();
-  let migrated = 0;
-
-  // Migrate templates.json
-  if (fs.existsSync(LEGACY_TEMPLATES_PATH) && !fs.existsSync(TEMPLATES_PATH)) {
-    fs.copyFileSync(LEGACY_TEMPLATES_PATH, TEMPLATES_PATH);
-    fs.unlinkSync(LEGACY_TEMPLATES_PATH);
-    migrated++;
-  }
-
-  // Migrate variables.json
-  if (fs.existsSync(LEGACY_VARIABLES_PATH) && !fs.existsSync(VARIABLES_PATH)) {
-    fs.copyFileSync(LEGACY_VARIABLES_PATH, VARIABLES_PATH);
-    fs.unlinkSync(LEGACY_VARIABLES_PATH);
-    migrated++;
-  }
-
-  if (migrated > 0) {
-    console.log(`📦 Migrated ${migrated} prompt file(s) from config/prompts to data/prompts`);
-  }
-
-  return migrated;
-}
-
-/**
  * Check if a config file is empty or has no meaningful content
  */
 function isEmptyConfig(filePath, key) {
@@ -134,7 +103,6 @@ function isEmptyConfig(filePath, key) {
  */
 function loadTemplates() {
   ensureConfigDir();
-  migrateFromLegacy();
 
   // Copy from data_template if file doesn't exist OR is empty
   if (isEmptyConfig(TEMPLATES_PATH, 'templates')) {

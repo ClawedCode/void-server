@@ -13,6 +13,7 @@ const { rateLimit } = require('express-rate-limit');
 const { HttpError, asyncRoute } = require('./lib/http-error');
 const { isSafeId, assertSafeId, resolveInside } = require('./lib/safe-path');
 const { readJson, writeJsonAtomic, updateJson } = require('./lib/atomic-json');
+const { runMigrations } = require('./lib/migrations');
 const { requireOwner } = require('./middleware/require-owner');
 const { broadcastToOwner } = require('./utils/broadcast');
 const { createPluginAi } = require('./services/plugin-ai');
@@ -104,6 +105,34 @@ function findPluginPaths(dirs) {
   );
 }
 
+// True for a manifest name the loader accepts: void-plugin-*, and safe as a data directory name
+const isPluginName = (name) => typeof name === 'string' && name.startsWith(PLUGIN_PREFIX) && isSafeId(name);
+
+// runMigrations/getMigrationStatus options for a plugin's migrations/ directory. Ledger entries
+// are namespaced by plugin name; ctx.dataDir is the plugin's data/<name>/ and ctx.pluginDir its code.
+function pluginMigrationOptions({ pluginName, pluginPath, manifest, dataRoot }) {
+  return {
+    dir: path.join(pluginPath, 'migrations'),
+    dataDir: dataRoot,
+    namespace: pluginName,
+    context: { dataDir: resolveInside(dataRoot, pluginName), pluginDir: pluginPath },
+    entry: typeof manifest?.version === 'string' ? { pluginVersion: manifest.version } : {}
+  };
+}
+
+// Plugins the loader would load (valid name, not disabled) that ship a migrations/ directory.
+// A manifest.json that does not parse throws, naming the file.
+function findMigratablePlugins({ pluginDirs, pluginConfig = {} }) {
+  return findPluginPaths(pluginDirs)
+    .filter(pluginPath => fs.existsSync(path.join(pluginPath, 'migrations')))
+    .flatMap(pluginPath => {
+      const manifest = loadPluginManifest(pluginPath);
+      const pluginName = manifest?.name || path.basename(pluginPath);
+      const enabled = pluginConfig[pluginName]?.enabled !== false;
+      return isPluginName(pluginName) && enabled ? [{ pluginName, pluginPath, manifest }] : [];
+    });
+}
+
 // Loaded-plugin entry as exposed over HTTP (no absolute filesystem paths)
 const toPublicPlugin = ({ walkthroughsDir, ...plugin }) => plugin;
 
@@ -149,6 +178,16 @@ async function loadPlugin(app, core, pluginPath) {
   const bodyLimit = normalizeBodyLimit(manifest?.bodyLimit);
   if (manifest?.bodyLimit !== undefined && !bodyLimit) {
     console.log(`⚠️ ${pluginName} declares an invalid bodyLimit (ignored): ${JSON.stringify(manifest.bodyLimit)}`);
+  }
+
+  // The plugin's data migrations run before its code loads and its routes mount; a failure skips it
+  const migrationError = await runMigrations({
+    ...pluginMigrationOptions({ pluginName, pluginPath, manifest, dataRoot: core.dataRoot }),
+    appVersion: core.appVersion ?? null
+  }).then(() => null, err => err);
+  if (migrationError) {
+    console.log(`❌ Skipping ${pluginName}: ${migrationError.message}`);
+    return null;
   }
 
   // Load the plugin module (wrapped to prevent one bad plugin from crashing the server)
@@ -223,7 +262,7 @@ async function loadPlugin(app, core, pluginPath) {
 
 /**
  * Load every plugin found in core.pluginDirs, one at a time.
- * core: { dataRoot, pluginDirs, pluginConfig, express, browserService, ffmpegService, aiProvider }
+ * core: { dataRoot, pluginDirs, pluginConfig, appVersion, express, browserService, ffmpegService, aiProvider }
  * Resolves with the loaded-plugin list (also available via getLoadedPlugins()).
  */
 async function loadPlugins(app, core) {
@@ -274,6 +313,8 @@ module.exports = {
   createJsonBodyParser,
   loadPluginManifest,
   buildPluginContext,
+  pluginMigrationOptions,
+  findMigratablePlugins,
   loadPlugins,
   getLoadedPlugins,
   getLoadFailures,

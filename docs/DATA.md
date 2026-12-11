@@ -21,6 +21,7 @@ data/
 ├── wallets/            # Wallet plugin data
 ├── health/             # dismissed.json: dismissed System Health warnings (id + message hash)
 ├── backups/            # Neo4j database backups
+├── migrations/         # Migration ledger (applied.json) and lock (.lock)
 ├── video-downloads/    # Video download plugin data
 ├── ai-providers.json   # AI provider configuration
 ├── neo4j.json          # Neo4j connection settings
@@ -56,23 +57,105 @@ module.exports = (app, config = {}) => {
 
 ### Migration Pattern
 
-If your plugin previously stored data inside its own directory, add automatic migration:
+If your plugin previously stored data inside its own directory, or needs to change the shape of what it stores, ship a numbered migration in the plugin's `migrations/` directory instead of migrating on load. See [Plugin data migrations](PLUGINS.md#data-migrations).
 
-```javascript
-const LEGACY_DATA_DIR = path.join(__dirname, '..', 'data');
-const DATA_DIR = path.join(__dirname, '../../../data/my-plugin');
+## Migrations
 
-// Migrate on load if needed
-if (fs.existsSync(LEGACY_DATA_DIR) && !fs.existsSync(DATA_DIR)) {
-  fs.cpSync(LEGACY_DATA_DIR, DATA_DIR, { recursive: true });
-  fs.rmSync(LEGACY_DATA_DIR, { recursive: true, force: true });
-  console.log(`Migrated data to data/my-plugin/`);
+Changes to the layout or shape of stored data ship as numbered migrations. Every install applies the same migrations in the same order exactly once, and records which ones it applied.
+
+### When they run
+
+- **Startup:** `server/index.js` applies the pending core migrations (`scripts/migrations/`) before any service module loads, so no service reads data in an old layout. Startup waits for them to finish. They run in a child process (`node scripts/migrate.js --core`) because the services read their data as soon as they are required.
+- **Plugin load:** a plugin's own migrations run just before its code loads and its routes mount (see [PLUGINS.md](PLUGINS.md#data-migrations)).
+- **By hand:** `npm run migrations` (below).
+
+### Commands
+
+```bash
+npm run migrations                  # apply pending core and plugin migrations
+npm run migrations -- --status      # list applied and pending migrations
+npm run migrations -- --dry-run     # list what would run; changes nothing
+npm run migrations -- --core        # core migrations only
+```
+
+All of them use `VOID_DATA_DIR` like the server. Exit codes: `0` success, `1` a migration failed (or the set is invalid, or another run holds the lock), `2` bad arguments.
+
+### Ledger
+
+`data/migrations/applied.json` lists every applied migration. It is written atomically after each migration succeeds:
+
+```json
+{
+  "version": 1,
+  "applied": [
+    { "namespace": "core", "id": "001-backup-files-to-data-dir", "appliedAt": "2026-12-10T09:00:00.000Z", "durationMs": 3, "appVersion": "0.18.0" },
+    { "namespace": "void-plugin-example", "id": "001-split-settings", "appliedAt": "2026-12-10T09:00:01.000Z", "durationMs": 12, "appVersion": "0.18.0", "pluginVersion": "1.2.0" }
+  ]
 }
 ```
 
+`namespace` is `core` or the plugin name, so a core migration and a plugin migration may share an id. A ledger that is not valid JSON stops every run (running every migration again would not be safe): repair it by hand. Deleting an entry makes that migration run again on the next start.
+
+### Lock
+
+While a run applies migrations it holds `data/migrations/.lock`, which contains `{ "pid": ..., "startedAt": ... }`. Another run that finds the lock:
+
+- refuses with a clear message when that pid is still running;
+- takes the lock over, with a log line, when the pid is gone (for example after a crash). A lock carrying the runner's own pid also counts as stale, since a container restart can reuse the pid.
+
+Runs inside one process (several plugins loading) wait for each other instead. A run with nothing pending never takes the lock.
+
+### When a migration fails
+
+The run stops at the first failure: the failing migration is not recorded, later ones do not run, and the error names the migration and the cause. Fix the cause, then run `npm run migrations` again; the failed migration runs again from the start.
+
+At startup a failure does not crash the server (PM2 would only restart it into the same failure). It comes up in **degraded mode** instead: the log says what failed, `/health` reports `"status": "degraded"`, core services and plugins are not started, and data APIs answer `503`. Owner sign-in, PM2 logs and restart, and the version/update routes stay available, so the owner can read the logs and recover from the browser. Nothing reads or writes data in a half-migrated layout meanwhile: a service creating fresh default files would otherwise hide data that a migration has not moved yet. After `npm run migrations` succeeds, restart void-server.
+
+A failing plugin migration only skips that plugin; the server and other plugins start normally.
+
+### Writing a migration
+
+Add a file `scripts/migrations/NNN-short-name.js` with the next free number (three or more digits, lower-case kebab-case name):
+
+```javascript
+// Explain why the migration exists and what layout it expects.
+const path = require('path')
+
+module.exports = {
+  id: '008-rename-chat-title-field',          // must equal the file name without .js
+  description: 'Rename chat "name" to "title"',
+  async up ({ dataDir, appDir, log, readJson, writeJsonAtomic, updateJson }) {
+    const file = path.join(dataDir, 'chat-index.json')
+    const index = await readJson(file, null)
+    if (!index || index.title !== undefined) return     // nothing to do: missing or already current
+    const { name, ...rest } = index
+    await writeJsonAtomic(file, { ...rest, title: name })
+    log.info(`✏️ Renamed chat index field name -> title`)
+  }
+}
+```
+
+| ctx field | Description |
+|-----------|-------------|
+| `dataDir` | The data directory (`VOID_DATA_DIR`); for plugin migrations, `data/<plugin-name>/` |
+| `appDir` | Core only: the install directory, where pre-v0.8 data lived (`VOID_MIGRATIONS_APP_DIR` overrides it, which the boot smoke test uses) |
+| `pluginDir` | Plugin only: the plugin's own directory |
+| `namespace` | `core` or the plugin name |
+| `log` | `info`, `warn`, `error` |
+| `readJson`, `writeJsonAtomic`, `updateJson` | The crash-safe JSON helpers from `server/lib/atomic-json.js` |
+
+Rules:
+
+- **Idempotent.** Running a migration again on data it already migrated (or on a fresh install) must change nothing. The ledger normally prevents a second run, but a restored backup, a deleted ledger or a crash between the work and the ledger write can repeat it.
+- **Never overwrite** newer data: check before you write, and leave the old copy in place when the target already exists.
+- **Throw on real problems.** Don't swallow errors: a throw stops the run and is reported.
+- **Never edit a released migration.** Installs that already applied it will not run it again; add a new one instead.
+- Only `NNN-name.js` files directly in the directory are migrations. Other `.js` files there are rejected, so put shared helpers in a subdirectory (`scripts/migrations/lib/`). Every file is checked before anything runs: a malformed file (bad name, `id` that does not match, no `description`, no `up` function, a load error) or two files with the same number stop the whole run.
+- Test each migration in `tests/unit/` on a fixture of the old layout and on an already-current layout (see `tests/unit/legacy-migrations.test.js`).
+
 ## Migration from v0.7.x
 
-When updating from v0.7.x, services automatically migrate data on first load. You can also run the migration script manually:
+Earlier versions kept data in `config/`, `backups/` and the old wallet plugin directory. Core migrations `001` to `007` move it into the data directory at startup (backup config and history, `backups/`, browser profiles, chats, memories, prompt templates and variables, wallets, `neo4j.json`). Each one moves only what is missing in the data directory and leaves the old copy otherwise. You can also preview and run the older all-in-one script by hand:
 
 ```bash
 # Preview what will be migrated
