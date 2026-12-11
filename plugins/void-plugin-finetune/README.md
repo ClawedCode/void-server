@@ -104,6 +104,6 @@ All routes are owner-only, under `/api/finetune`: `GET /status`, `POST /environm
 
 ## Tests
 
-`plugins/void-plugin-finetune/tests/` runs with `npm run test:unit`: dataset building per format, the secret and untrusted filters, dedupe, split determinism, YAML generation and bounds, command construction (argument arrays, injection attempts refused), the job state machine with a fake trainer (`tests/fake-axolotl.js`, a node script printing Axolotl-shaped progress), cancel, restart recovery, the ssh steps with faked commands and the HTTP runner against a fake fetch. Nothing trains, opens a network connection or runs ssh.
+`plugins/void-plugin-finetune/tests/` runs with `npm run test:unit`: dataset building per format, the secret and untrusted filters, dedupe, split determinism, YAML generation and bounds, command construction (argument arrays, injection attempts refused), the job state machine with a fake trainer (`support/fake-axolotl.js`, a node script printing Axolotl-shaped progress), cancel, restart recovery, the ssh steps with faked commands and the HTTP runner against a fake fetch. Nothing trains, opens a network connection or runs ssh.
 
 `VOID_FINETUNE_FAKE_TRAINER=1` (off unless set) makes local jobs run that fake trainer instead of Axolotl, for trying the page on a machine without a GPU. The page shows a **Test trainer** badge while it is on.
