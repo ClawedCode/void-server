@@ -4,10 +4,9 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
-// In-tree plugin clients (relative to the repo root, where the lint script's second pass runs)
-const PLUGIN_CLIENT_FILES = ['mud', 'discord', 'finetune', 'animation'].map(
-  name => `plugins/void-plugin-${name}/client/**/*.{js,jsx}`
-);
+// In-tree plugin clients (relative to the repo root, where the lint script's second pass runs).
+// Every plugins/void-plugin-* directory is in-tree: user-installed plugins live in data/plugins/.
+const PLUGIN_CLIENT_FILES = ['plugins/void-plugin-*/client/**/*.{js,jsx}'];
 
 // House rules from AGENTS.md, enforced for core and plugin client code.
 // Colors come from the theme (CSS variables / Tailwind theme classes), never literals; a

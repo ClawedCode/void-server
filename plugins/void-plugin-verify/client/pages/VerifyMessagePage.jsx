@@ -159,6 +159,7 @@ export default function VerifyMessagePage() {
         clearTimeout(verifyTimeoutRef.current);
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- debounced re-verify only when an input changes
   }, [publicKey, message, signature]);
 
   const handlePasteSignedMessage = async () => {
@@ -186,6 +187,7 @@ export default function VerifyMessagePage() {
   // Auto-verify on mount with example data
   useEffect(() => {
     performVerification();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- verify the example data once on mount
   }, []);
 
   return (
@@ -351,7 +353,7 @@ verified
         <div
           className="mt-6 p-4 rounded text-center"
           style={{
-            backgroundColor: result === 'valid' ? 'rgba(76, 175, 80, 0.15)' : 'rgba(244, 67, 54, 0.15)',
+            backgroundColor: result === 'valid' ? 'color-mix(in srgb, var(--color-success) 15%, transparent)' : 'color-mix(in srgb, var(--color-error) 15%, transparent)',
             border: `2px solid ${result === 'valid' ? 'var(--color-success)' : 'var(--color-error)'}`
           }}
           data-testid="verify-result"
