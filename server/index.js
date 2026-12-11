@@ -1,4 +1,8 @@
 require('dotenv').config();
+// Secrets never reach stdout or stored logs: console output is scrubbed from here on (server/lib/scrub.js)
+const { scrubConsole, registerEnvSecrets } = require('./lib/scrub');
+registerEnvSecrets();
+scrubConsole(console);
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
@@ -46,6 +50,7 @@ const { setIO } = require('./utils/broadcast');
 const { createLogRelay } = require('./utils/log-relay');
 const { loadPlugins, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
 const { writeJsonAtomicSync } = require('./lib/atomic-json');
+const { errorHandler } = require('./middleware/error-handler');
 
 // The following services are skipped in bootstrap mode
 let aiProvider, aiRoutes, promptExecutor, promptsRoutes, chatRoutes;
@@ -663,14 +668,8 @@ const startHttp = () => {
     });
   }
 
-  // Global async error handler - catches unhandled errors in async route handlers
-  app.use((err, req, res, _next) => {
-    const status = err.statusCode || err.status || 500;
-    console.error(`❌ Unhandled route error [${req.method} ${req.path}]:`, err.message);
-    if (!res.headersSent) {
-      res.status(status).json({ success: false, error: status === 500 ? 'Internal server error' : err.message });
-    }
-  });
+  // Global async error handler - catches unhandled errors in async route handlers (messages scrubbed)
+  app.use(errorHandler);
 
   server.listen(PORT, '0.0.0.0', () => {
     if (LITE_MODE) {

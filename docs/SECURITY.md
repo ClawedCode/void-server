@@ -26,6 +26,33 @@ Wallet seed phrases are encrypted using:
 
 The master encryption key is generated on first run and stored with restrictive permissions (0600).
 
+## Secret Scrubber
+
+`server/lib/scrub.js` removes secrets from text before it leaves the process. A redaction reads `[redacted:<kind>]`.
+
+| Kind | Shape |
+|------|-------|
+| `api-key` | `sk-…` style keys (including project and Anthropic-style prefixes) with at least one digit |
+| `jwt` | `eyJ….eyJ….<signature>` |
+| `private-key` | PEM private key blocks, whole or truncated |
+| `github-token` | `ghp_`, `gho_`, `ghs_`, `ghu_`, `ghr_` and `github_pat_` tokens |
+| `aws-access-key` | AWS access key ids |
+| `bearer` | The token after `Authorization: Bearer` (the header text is kept) |
+| `mnemonic` | 12 or more consecutive lowercase BIP39 words separated by whitespace |
+| `secret` | Any value registered with `registerSecret(value)` |
+
+**Registered secrets** are exact values the server knows: the owner key (also after rotation), `ADMIN_TOKEN` and the other credential variables listed in `ENV_SECRET_NAMES`, AI provider API keys when `ai-providers.json` loads, and every value encrypted or decrypted by `server/services/wallet/encryption.js` (wallet seeds, wallet API keys, named secrets). Values shorter than 8 characters are ignored so common strings are never redacted.
+
+Where it runs:
+
+- **Console**: `scrubConsole(console)` is installed first thing in `server/index.js`, so stdout, stderr and the PM2 log files they feed are scrubbed.
+- **Logs page**: the Socket.IO log relay (`server/utils/log-relay.js`) and the PM2 log stream (`server/routes/pm2.js`) scrub each line, including lines written before the scrubber existed.
+- **Error responses**: the global error handler (`server/middleware/error-handler.js`) and `server/lib/async-route.js` scrub `{ success: false, error }` messages.
+- **AI providers**: `server/services/ai-provider.js` wraps every provider it builds (`server/services/ai/outbound-scrub.js`), so the prompt, system prompt and chat history lose registered secrets and key shapes before any backend sees them. Mnemonic detection is skipped there, because a run of common words can be ordinary user text.
+- **Audit log**: entry details pass through `scrubDeep`.
+
+`scrubDeep(value)` returns a scrubbed copy of a JSON value. Patterns are compiled once (the registered-value pattern is rebuilt only when a new value is registered), and scrubbing 1 MB of log text takes a few milliseconds.
+
 ## Pre-commit Secret Scanning
 
 A pre-commit hook scans staged files for secrets before allowing commits.
