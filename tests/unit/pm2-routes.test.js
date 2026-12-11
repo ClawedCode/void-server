@@ -106,3 +106,11 @@ test('GET /processes runs pm2 jlist without a shell and maps the result', async 
   assert.notEqual(runner.calls[0].opts?.shell, true)
   assert.equal(JSON.parse(res.text).processes[0].name, 'void-server')
 })
+
+test('stored log lines streamed from pm2 are scrubbed', () => {
+  const { logEvent } = require('../../server/routes/pm2')
+  const event = logEvent(`owner key ${getKey()} and ${['ghp', 'Rt5'.repeat(12)].join('_')}`, 'out')
+  const data = JSON.parse(event.replace(/^data: /, ''))
+  assert.equal(data.message, 'owner key [redacted:secret] and [redacted:github-token]')
+  assert.equal(data.stream, 'out')
+})

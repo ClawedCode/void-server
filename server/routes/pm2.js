@@ -3,6 +3,7 @@
 const express = require('express')
 const { requireOwner } = require('../middleware/require-owner')
 const { createPm2Service, isValidAppName } = require('../services/pm2-service')
+const { scrub } = require('../lib/scrub')
 
 const MAX_LINES = 1000
 
@@ -11,8 +12,9 @@ const clampLines = (value) => {
   return Number.isFinite(n) ? Math.min(Math.max(n, 1), MAX_LINES) : 100
 }
 
+// Log files may predate the console scrubber (or come from other apps), so lines are scrubbed on the way out.
 const logEvent = (message, stream) =>
-  `data: ${JSON.stringify({ type: 'log', message, stream, timestamp: new Date().toISOString() })}\n\n`
+  `data: ${JSON.stringify({ type: 'log', message: scrub(message), stream, timestamp: new Date().toISOString() })}\n\n`
 
 // deps: { execFile, spawn, pm2Bin } for tests, or a ready pm2 service as { pm2 }.
 const createPm2Routes = (deps = {}) => {
@@ -91,4 +93,4 @@ const createPm2Routes = (deps = {}) => {
   return router
 }
 
-module.exports = { createPm2Routes }
+module.exports = { createPm2Routes, logEvent }

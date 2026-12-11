@@ -24,6 +24,7 @@ const ollamaService = require('../services/ollama-service');
 const { runJob, currentJob, redactHome } = require('../services/ai/jobs');
 const { requireLocalOrAdmin, requireLoopback } = require('../middleware/access');
 const { asyncRoute } = require('../lib/async-route');
+const audit = require('../services/audit-log');
 
 const { EMBED_PRESET_ID, TIERS } = require('../services/ai/constants');
 
@@ -177,6 +178,7 @@ const upsertHandler = (req, res) => {
   }
   reresolveEmbeddings();
   console.log(`🤖 Preset saved: ${id}`);
+  audit.record(req, 'config.ai.preset.save', id, { fields: Object.keys(fields), apiKeyChanged: 'apiKey' in fields && !['', configStore.MASK].includes(fields.apiKey) });
   res.json({ success: true, preset: publicPreset(result.preset) });
 };
 
@@ -188,6 +190,7 @@ router.delete('/presets/:id', requireLocalOrAdmin, asyncRoute((req, res) => {
   if (!result.ok) return fail(res, result.code === 'NOT_FOUND' ? 404 : 400, result);
   reresolveEmbeddings();
   console.log(`🤖 Preset deleted: ${req.params.id}`);
+  audit.record(req, 'config.ai.preset.delete', req.params.id);
   res.json({ success: true });
 }));
 
@@ -241,6 +244,7 @@ router.put('/assignments', requireLocalOrAdmin, asyncRoute((req, res) => {
   if (!result.ok) return fail(res, 400, result);
   if ('embeddings' in patch) reresolveEmbeddings();
   console.log(`🤖 Assignments updated: ${Object.keys(patch).join(', ')}`);
+  audit.record(req, 'config.ai.assignments', null, { assignments: patch });
   res.json({ success: true, assignments: result.assignments });
 }));
 
@@ -286,6 +290,7 @@ router.post('/recommendation/apply', requireLoopback, asyncRoute(async (req, res
 
   reresolveEmbeddings();
   console.log(`🤖 Recommendation applied: ${rec.presetId} (${rec.model})`);
+  audit.record(req, 'config.ai.recommendation.apply', rec.presetId, { model: rec.model, embeddingModel: rec.embeddingModel });
   res.json({
     success: true,
     recommendation: rec,

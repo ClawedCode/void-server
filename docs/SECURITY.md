@@ -10,6 +10,8 @@ All sensitive data is stored in the `data/` directory, which is excluded from ve
 |------|---------|------------|
 | `data/.secret-key` | AES-256-GCM master encryption key | gitignored, 0600 permissions |
 | `data/wallets/wallets.json` | Wallet seed phrases | gitignored + encrypted |
+| `data/secrets.json` | Named secrets (core and plugin) | gitignored + encrypted, 0600 |
+| `data/audit/` | Operator audit log | gitignored, 0700 / 0600 |
 | `data/models/id_ed25519` | SSH private key for model downloads | gitignored |
 | `data/federation-session.json` | Federation auth token | gitignored |
 | `data/ai-providers.json` | API key configuration | gitignored |
@@ -25,6 +27,59 @@ Wallet seed phrases are encrypted using:
 - **Implementation**: `server/services/wallet/encryption.js`
 
 The master encryption key is generated on first run and stored with restrictive permissions (0600).
+
+## Secret Scrubber
+
+`server/lib/scrub.js` removes secrets from text before it leaves the process. A redaction reads `[redacted:<kind>]`.
+
+| Kind | Shape |
+|------|-------|
+| `api-key` | `sk-…` style keys (including project and Anthropic-style prefixes) with at least one digit |
+| `jwt` | `eyJ….eyJ….<signature>` |
+| `private-key` | PEM private key blocks, whole or truncated |
+| `github-token` | `ghp_`, `gho_`, `ghs_`, `ghu_`, `ghr_` and `github_pat_` tokens |
+| `aws-access-key` | AWS access key ids |
+| `bearer` | The token after `Authorization: Bearer` (the header text is kept) |
+| `url-password` | The password in `scheme://user:password@host` (user and host are kept) |
+| `mnemonic` | 12 or more consecutive lowercase BIP39 words separated by whitespace |
+| `secret` | Any value registered with `registerSecret(value)` |
+
+**Registered secrets** are exact values the server knows: the owner key (also after rotation), `ADMIN_TOKEN` and the other credential variables listed in `ENV_SECRET_NAMES`, AI provider API keys when `ai-providers.json` loads, and every value encrypted or decrypted by `server/services/wallet/encryption.js` (wallet seeds, wallet API keys, named secrets). Values shorter than 8 characters are ignored so common strings are never redacted.
+
+Where it runs:
+
+- **Console**: `scrubConsole(console)` is installed first thing in `server/index.js`, so stdout, stderr and the PM2 log files they feed are scrubbed.
+- **Logs page**: the Socket.IO log relay (`server/utils/log-relay.js`) and the PM2 log stream (`server/routes/pm2.js`) scrub each line, including lines written before the scrubber existed.
+- **Error responses**: the global error handler (`server/middleware/error-handler.js`) and `server/lib/async-route.js` scrub `{ success: false, error }` messages.
+- **AI providers**: `server/services/ai-provider.js` wraps every provider it builds (`server/services/ai/outbound-scrub.js`), so the prompt, system prompt and chat history lose registered secrets and key shapes before any backend sees them. Mnemonic detection is skipped there, because a run of common words can be ordinary user text.
+- **Audit log**: entry details pass through `scrubDeep`.
+
+`scrubDeep(value)` returns a scrubbed copy of a JSON value. Patterns are compiled once (the registered-value pattern is rebuilt only when a new value is registered), and scrubbing 1 MB of log text takes a few milliseconds.
+
+## Audit Log
+
+Owner actions are appended to `data/audit/YYYY-MM.jsonl` (UTC month; directory 0700, files 0600) by `server/services/audit-log.js`. Lines are only ever appended with `fs.appendFile`, one JSON object per line, queued per file so concurrent actions keep their order; nothing rewrites or prunes old lines. A torn last line (a crash mid-append) is skipped when reading.
+
+```json
+{"ts":"2026-12-10T20:41:07.512Z","actor":{"type":"session","id":"4f2a…","label":"iPhone · Safari"},"action":"plugin.enable","target":"void-plugin-mud","detail":{}}
+```
+
+- **Actor**: `owner-key`, `admin-token`, `session` (with the owner-password device label and session id), `federation-admin` or `local` (federation admin routes), `plugin` (named-secret calls from a plugin) or `system`. Routes that end the caller's own credential (key rotation, sign-out, password removal) capture the actor when the request arrives.
+- **Detail**: a small object passed through `scrubDeep`, with strings clipped to 300 characters and objects kept shallow. Call sites log which fields changed, never values: no seeds, API keys, passwords, secret values or send amounts.
+- **Actions**: `config.ai.preset.save|delete`, `config.ai.assignments`, `config.ai.recommendation.apply`, `config.backup`, `config.backup.toggle`, `config.wallet.settings`, `config.memories`, `config.ipfs`, `config.plugin`; `backup.run`, `backup.restore`; `plugin.install|uninstall|enable|disable|update`; `federation.peer.add|remove|trust|block|unblock|trust-relationship`; `owner.password.set|change|remove`, `owner.login`, `owner.session.signout|revoke|revoke-all`, `owner.key.rotate`; `wallet.create|delete|send|buy|sign|seed.export`; `secret.set|delete`.
+- **Reading**: `GET /api/audit?month=YYYY-MM&limit=&before=&action=` (owner only) returns `{ events, nextBefore, months }`, newest first. `limit` defaults to 100 (at most 500), `action` is a prefix such as `wallet.`, and `before` is the `nextBefore` cursor from the previous page (each event's `seq` is its line number in the month file). The Logs page shows it under the Audit tab.
+- **Writes never fail the action**: `record()` does not reject; a failed append is logged as a warning.
+
+## Named Secrets
+
+`server/services/secrets-service.js` keeps named secrets (API tokens for plugins and integrations) in `data/secrets.json`, written atomically with mode 0600. Each record holds `name`, `description`, `createdAt`, `updatedAt` and `ciphertext`.
+
+- **Encryption**: the wallet helpers in `server/services/wallet/encryption.js`: AES-256-GCM with a fresh 64-byte salt and 16-byte IV per value, and a per-value key derived with PBKDF2 from the random key in `data/.secret-key` (0600). The GCM tag is checked on every read, so a tampered or foreign record fails with "could not be decrypted" instead of returning garbage. Sharing the wallet key keeps one key file to back up; as with wallet seeds, anyone who can read both `data/.secret-key` and `data/secrets.json` can decrypt them, so back up and protect `data/` as a whole.
+- **Names**: `^[A-Za-z0-9_.-]{1,80}$` for core secrets; plugin secrets are stored as `<plugin>/<name>`.
+- **Routes** (owner only): `GET /api/secrets` returns metadata only; `PUT /api/secrets/:name` with `{ value, description? }` sets or replaces a value (at most 64 KiB) and returns metadata; `DELETE /api/secrets/:name` removes one. No route returns a value. The owner can manage a plugin's secret by its full name, URL-encoded (`void-plugin-x%2FAPI_KEY`).
+- **Plugins**: the `secrets` capability gives `ctx.services.secrets`, scoped to the plugin's namespace (see [PLUGINS.md](PLUGINS.md#capabilities)). A plugin cannot name a secret outside it.
+- **Scrubbing and audit**: values are registered with the scrubber when set or read, so they never appear in logs, error responses or AI prompts. `secret.set` and `secret.delete` are audited with the name only.
+- **UI**: Settings → General → Secrets adds, replaces and deletes secrets and shows only metadata.
 
 ## Pre-commit Secret Scanning
 
@@ -216,6 +271,8 @@ Critical files use restrictive permissions:
 ```
 data/.secret-key          0600 (owner read/write only)
 data/.owner-key           0600 (owner read/write only)
+data/secrets.json         0600 (owner read/write only)
+data/audit/               0700, each YYYY-MM.jsonl 0600
 data/models/id_ed25519    0600 (owner read/write only)
 ```
 

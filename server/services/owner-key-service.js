@@ -2,6 +2,7 @@
 const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
+const { registerSecret } = require('../lib/scrub')
 
 const KEY_FILE = '.owner-key'
 const KEY_PATTERN = /^[0-9a-f]{64}$/
@@ -23,10 +24,11 @@ const loadOrCreateKey = (dataDir) => {
   const stored = fs.existsSync(keyPath) ? fs.readFileSync(keyPath, 'utf8').trim() : ''
   if (!KEY_PATTERN.test(stored)) {
     key = writeNewKey()
-    return key
+  } else {
+    fs.chmodSync(keyPath, 0o600)
+    key = stored
   }
-  fs.chmodSync(keyPath, 0o600)
-  key = stored
+  registerSecret(key) // never printed, streamed or returned in an error
   return key
 }
 
@@ -45,6 +47,7 @@ const verifyKey = (candidate) => key !== null && safeEqual(candidate, key)
 const rotateKey = () => {
   if (!keyPath) throw new Error('Owner key not loaded')
   key = writeNewKey()
+  registerSecret(key)
   return key
 }
 

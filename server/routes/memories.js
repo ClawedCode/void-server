@@ -10,6 +10,7 @@ const memoryService = require('../services/memory-service');
 const memoryQueryService = require('../services/memory-query-service');
 const { getEmbeddingService } = require('../services/embedding-service');
 const { getNeo4jService } = require('../services/neo4j-service');
+const audit = require('../services/audit-log');
 
 // GET /api/memories - List all memories with stats
 router.get('/', async (req, res) => {
@@ -150,6 +151,7 @@ router.put('/config', async (req, res) => {
 
   const neo4j = getNeo4jService();
   const result = await neo4j.updateConfig(req.body);
+  audit.record(req, 'config.memories', null, { fields: Object.keys(req.body || {}), connected: result.connected === true });
 
   res.json({
     success: result.connected,

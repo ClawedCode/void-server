@@ -18,7 +18,7 @@ const { requireOwner } = require('./middleware/require-owner');
 const { broadcastToOwner } = require('./utils/broadcast');
 const { createPluginAi } = require('./services/plugin-ai');
 
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough'];
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets'];
 const PLUGIN_PREFIX = 'void-plugin-';
 
 // Manifest "bodyLimit" (e.g. "4mb"): JSON body cap for requests under the plugin's apiPath
@@ -62,6 +62,10 @@ function loadPluginManifest(pluginPath) {
 // render-service pulls in playwright; load it only when a plugin actually renders
 const lazyHtmlToPng = (...args) => require('./services/render-service').htmlToPng(...args);
 
+// Named secrets scoped to "<plugin>/<name>"; core.secrets overrides the store (tests)
+const pluginSecrets = (core, pluginName) =>
+  require('./services/secrets-service').createPluginSecrets(core.secrets || require('./services/secrets-service'), pluginName);
+
 function buildPluginContext({ manifest, pluginName, mountPath, core }) {
   const short = shortName(pluginName);
   const capabilities = normalizeCapabilities(manifest?.capabilities);
@@ -83,7 +87,8 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
       render: has('render') ? { htmlToPng: lazyHtmlToPng } : undefined,
       broadcast: has('broadcast')
         ? (event, payload) => broadcastToOwner(`${short}:${event}`, payload)
-        : undefined
+        : undefined,
+      secrets: has('secrets') ? pluginSecrets(core, pluginName) : undefined
     },
     guards: { requireOwner },
     lib: { assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, rateLimit, readJson, writeJsonAtomic, updateJson },

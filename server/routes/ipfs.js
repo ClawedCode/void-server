@@ -10,6 +10,7 @@ const { DATA_DIR } = require('../utils/data-dir');
 const fs = require('fs').promises;
 const os = require('os');
 const ipfsService = require('../services/ipfs-service');
+const audit = require('../services/audit-log');
 
 /**
  * GET /api/ipfs/status
@@ -47,6 +48,7 @@ router.post('/config', async (req, res) => {
   const newConfig = { ...currentConfig, ...req.body };
   await ipfsService.saveConfig(newConfig);
   console.log('⚙️ IPFS config updated');
+  audit.record(req, 'config.ipfs', null, { fields: Object.keys(req.body || {}) });
   res.json({ success: true, config: newConfig });
 });
 

@@ -17,6 +17,7 @@ const { getPeerService } = require('../services/peer-service');
 const { getNeo4jService } = require('../services/neo4j-service');
 const { requireFederationAuth, requireFederationRole, requirePeerTrustLevel } = require('../middleware/federation-auth');
 const { validateFederationEndpoint } = require('../utils/endpoint-validation');
+const audit = require('../services/audit-log');
 
 // Rate limiting configuration (can be overridden via environment variables)
 // Bounded env var parser to prevent DoS via misconfiguration
@@ -195,6 +196,7 @@ router.post('/peers', requireFederationRole('admin'), async (req, res) => {
   const peer = federation.addPeer(data.manifest, endpoint);
 
   console.log(`✅ Added peer: ${peer.serverId}`);
+  audit.record(req, 'federation.peer.add', peer.serverId, { endpoint });
 
   res.json({
     success: true,
@@ -221,6 +223,7 @@ router.delete('/peers/:serverId', requireFederationRole('admin'), (req, res) => 
     return res.status(404).json({ success: false, error: 'Peer not found' });
   }
 
+  audit.record(req, 'federation.peer.remove', serverId);
   res.json({ success: true, message: `Peer ${serverId} removed` });
 });
 
@@ -735,6 +738,7 @@ router.post('/peers/neo4j', requireFederationRole('admin'), async (req, res) => 
   if (!peer) {
     return res.status(500).json({ success: false, error: 'Failed to add peer - Neo4j may be unavailable' });
   }
+  audit.record(req, 'federation.peer.add', serverId, { endpoint, trustLevel: trustLevel || 'unknown' });
 
   res.json({
     success: true,
@@ -754,6 +758,7 @@ router.delete('/peers/neo4j/:serverId', requireFederationRole('admin'), async (r
     return res.status(404).json({ success: false, error: 'Peer not found' });
   }
 
+  audit.record(req, 'federation.peer.remove', serverId);
   res.json({
     success: true,
     message: `Peer ${serverId} deleted`
@@ -884,6 +889,7 @@ router.put('/peers/neo4j/:serverId/trust', requireFederationRole('admin'), async
   // Also update in-memory federation service
   const federation = getFederationService();
   federation.setTrustLevel(serverId, trustLevel);
+  audit.record(req, 'federation.peer.trust', serverId, { trustLevel });
 
   res.json({
     success: true,
@@ -903,6 +909,7 @@ router.post('/peers/neo4j/:serverId/block', requireFederationRole('admin'), asyn
   if (!peer) {
     return res.status(404).json({ success: false, error: 'Peer not found' });
   }
+  audit.record(req, 'federation.peer.block', serverId, { reason });
 
   res.json({
     success: true,
@@ -921,6 +928,7 @@ router.post('/peers/neo4j/:serverId/unblock', requireFederationRole('admin'), as
   if (!peer) {
     return res.status(404).json({ success: false, error: 'Peer not found' });
   }
+  audit.record(req, 'federation.peer.unblock', serverId);
 
   res.json({
     success: true,
@@ -940,6 +948,7 @@ router.post('/peers/neo4j/:serverId/trust-relationship', requireFederationRole('
 
   const peerService = ensurePeerServiceInitialized();
   const created = await peerService.createTrustRelationship(serverId, targetServerId);
+  if (created) audit.record(req, 'federation.peer.trust-relationship', serverId, { targetServerId });
 
   res.json({
     success: created,

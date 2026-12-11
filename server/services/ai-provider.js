@@ -5,6 +5,7 @@
 
 const { loadAiConfig, getConfig, getAssignments, MASK } = require('./ai/config-store');
 const { presetReadiness } = require('./ai/readiness');
+const { guardOutbound } = require('./ai/outbound-scrub');
 const HarnessProvider = require('./providers/harness-provider');
 const OpenAIProvider = require('./providers/openai-provider');
 const AnthropicProvider = require('./providers/anthropic-provider');
@@ -46,11 +47,12 @@ function buildProvider(id, preset, runtimes) {
 }
 
 // Providers are built on demand from the current stored preset, so edits apply immediately.
+// Every provider leaves here with its prompts scrubbed of secrets (ai/outbound-scrub.js).
 function providerFor(presetId) {
   const cfg = getConfig();
   const preset = Object.hasOwn(cfg.presets, presetId) ? cfg.presets[presetId] : undefined;
   if (!preset || !preset.enabled || !preset.resolved) return undefined;
-  return buildProvider(presetId, preset, cfg.runtimes) || undefined;
+  return guardOutbound(buildProvider(presetId, preset, cfg.runtimes)) || undefined;
 }
 
 function maskedPreset(preset) {

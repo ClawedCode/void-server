@@ -1,0 +1,5 @@
+---
+section: Added
+---
+- **Operator audit log** - Owner actions are appended, one JSON line each, to `data/audit/YYYY-MM.jsonl` (mode 0600, never rewritten): AI, backup, wallet, memory, IPFS and plugin config changes; backup runs and restores; plugin install, uninstall, enable, disable and update; federation peer add, remove, trust, block and unblock; owner password set, change and removal, password sign-ins, sign-outs and session revocations; owner key rotation; wallet create, delete, send, buy, sign and seed export; named secret set and delete. Each entry names the actor (owner key, admin token, the password session's device label, a plugin or the system) and carries a small scrubbed detail object (never seeds, secret values or send amounts). `GET /api/audit?month=YYYY-MM&limit=&before=&action=` pages newest first, and the Logs page has a new Audit tab with month and action filters
+- **Unit tests use a throwaway data directory** - `npm run test:unit` points `VOID_DATA_DIR` at a temp `data/` (unless already set), so test runs never write audit entries or config into the real `data/`

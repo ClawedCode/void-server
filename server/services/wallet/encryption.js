@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { registerSecret } = require('../../lib/scrub');
 
 /**
  * Encryption utilities for securing sensitive wallet data
@@ -67,6 +68,7 @@ function deriveKey(password, salt) {
  */
 function encrypt(text) {
   const masterPassword = loadOrCreateKey();
+  registerSecret(text); // plaintexts (seeds, API keys, named secrets) are scrubbed from logs and errors
 
   // Generate random salt and IV
   const salt = crypto.randomBytes(SALT_LENGTH);
@@ -124,6 +126,7 @@ function decrypt(encryptedData) {
   let decrypted = decipher.update(encrypted, 'hex', 'utf8');
   decrypted += decipher.final('utf8');
 
+  registerSecret(decrypted);
   return decrypted;
 }
 

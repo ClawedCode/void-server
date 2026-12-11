@@ -83,3 +83,19 @@ test('log entries carry type, level, message and timestamp', () => {
   assert.ok(!Number.isNaN(Date.parse(entry.timestamp)))
   assert.equal(relay.push('info', 'ok').level, 'info')
 })
+
+test('relayed and replayed log lines are scrubbed', async (t) => {
+  const { registerSecret } = require('../../server/lib/scrub')
+  const secret = `relay-secret-${'x7'.repeat(12)}`
+  registerSecret(secret)
+  const apiKey = ['sk', 'proj', 'Ab1'.repeat(10)].join('-')
+  const relay = createLogRelay()
+  const entry = relay.push('log', `using ${secret} and ${apiKey}`)
+  assert.equal(entry.message, 'using [redacted:secret] and [redacted:api-key]')
+
+  const client = await startServer(t, relay)
+  const owner = await client({ key: getKey() })
+  relay.push('error', `owner key is ${getKey()}`)
+  await settle([owner])
+  assert.deepEqual(owner.seen, ['using [redacted:secret] and [redacted:api-key]', 'owner key is [redacted:secret]'])
+})

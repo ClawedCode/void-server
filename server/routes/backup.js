@@ -9,6 +9,7 @@ const express = require('express');
 const router = express.Router();
 const BackupService = require('../services/backup-service');
 const { requireOwner } = require('../middleware/require-owner');
+const audit = require('../services/audit-log');
 
 const backupService = new BackupService();
 
@@ -24,6 +25,7 @@ router.post('/toggle', requireOwner, async (req, res) => {
   const enabled = req.body?.enabled === true;
   console.log(`📦 POST /api/backup/toggle enabled=${enabled}`);
   const result = await backupService.toggle(enabled);
+  audit.record(req, 'config.backup.toggle', null, { enabled });
   res.json(result);
 });
 
@@ -31,6 +33,7 @@ router.post('/toggle', requireOwner, async (req, res) => {
 router.post('/config', requireOwner, async (req, res) => {
   console.log('📦 POST /api/backup/config');
   const result = await backupService.updateConfig(req.body);
+  if (result.success) audit.record(req, 'config.backup', null, { fields: Object.keys(req.body || {}) });
   res.status(result.success ? 200 : 400).json(result);
 });
 
@@ -38,6 +41,7 @@ router.post('/config', requireOwner, async (req, res) => {
 router.post('/run', requireOwner, async (req, res) => {
   console.log('📦 POST /api/backup/run');
   const result = await backupService.runBackup();
+  audit.record(req, 'backup.run', null, { success: result?.success === true });
   res.json(result);
 });
 
@@ -78,6 +82,7 @@ router.post('/restore', requireOwner, async (req, res) => {
   }
 
   const result = await backupService.restoreFromFile(fileName);
+  audit.record(req, 'backup.restore', fileName, { success: result?.success === true });
   res.json(result);
 });
 
@@ -91,6 +96,7 @@ router.post('/restore/upload', requireOwner, async (req, res) => {
   }
 
   const result = await backupService.restoreBackup(backupData, { clearExisting: false });
+  audit.record(req, 'backup.restore', 'upload', { success: result?.success === true });
   res.json(result);
 });
 

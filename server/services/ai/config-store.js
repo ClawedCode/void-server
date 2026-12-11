@@ -6,6 +6,7 @@ const { migrateConfig, migrateTemplates, isCurrent, DEFAULT_RUNTIMES } = require
 
 const { DATA_DIR: DEFAULT_DATA_DIR } = require('../../utils/data-dir');
 const { writeJsonAtomicSync } = require('../../lib/atomic-json');
+const { registerSecret } = require('../../lib/scrub');
 const TEMPLATE_FILE = path.resolve(__dirname, '../../../data_template/ai-providers.json');
 const MASK = '••••••••';
 // The only fields a user owns on a preset; everything else (extraArgs, resolved, ...) is dropped.
@@ -45,6 +46,7 @@ const writeAtomic = writeJsonAtomicSync;
 // Derive `resolved` / `materializeError` for every preset. A failure is data, not an error.
 const recompute = (cfg) => {
   for (const preset of Object.values(cfg.presets)) {
+    registerSecret(preset.apiKey); // loaded keys are scrubbed from logs, errors and prompts
     const r = materialize(preset, { runtimes: cfg.runtimes });
     if (r.ok) {
       preset.resolved = r.resolved;
