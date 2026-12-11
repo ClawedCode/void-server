@@ -53,15 +53,15 @@ test('memory_search passes the query and a clamped limit', async () => {
   const memory = fakeMemory({ search: [memoryNode(1)] })
   const tools = toolsFor(memory)
   const result = await tools['memory_search'].handler({ query: 'void cats' })
-  assert.deepEqual(memory.calls.at(-1), ['search', 'void cats', 10])
+  assert.deepEqual(memory.calls.at(-1), ['search', 'void cats', 10, ['shared']])
   assert.equal(result.count, 1)
   assert.equal(result.memories[0].id, 'mem_1')
   await tools['memory_search'].handler({ query: 'x', limit: 500 })
-  assert.deepEqual(memory.calls.at(-1), ['search', 'x', LIMITS.MAX_ITEMS])
+  assert.deepEqual(memory.calls.at(-1), ['search', 'x', LIMITS.MAX_ITEMS, ['shared']])
   await tools['memory_search'].handler({ query: 'x', limit: 0 })
-  assert.deepEqual(memory.calls.at(-1), ['search', 'x', 1])
+  assert.deepEqual(memory.calls.at(-1), ['search', 'x', 1, ['shared']])
   await tools['memory_search'].handler({ query: 'x', limit: 'lots' })
-  assert.deepEqual(memory.calls.at(-1), ['search', 'x', 10])
+  assert.deepEqual(memory.calls.at(-1), ['search', 'x', 10, ['shared']])
 })
 
 test('memory_get, memory_related and memory_recall map onto their services', async () => {
@@ -73,16 +73,16 @@ test('memory_get, memory_related and memory_recall map onto their services', asy
   const tools = toolsFor(memory)
 
   const got = await tools['memory_get'].handler({ id: 'mem_1' })
-  assert.deepEqual(memory.calls.at(-1), ['get', 'mem_1'])
+  assert.deepEqual(memory.calls.at(-1), ['get', 'mem_1', ['shared']])
   assert.equal(got.memories[0].content, 'memory 1')
   await assert.rejects(tools['memory_get'].handler({ id: 'mem_404' }), /not found/i)
 
   const related = await tools['memory_related'].handler({ id: 'mem_1', limit: 2 })
-  assert.deepEqual(memory.calls.at(-1), ['related', 'mem_1', 2])
+  assert.deepEqual(memory.calls.at(-1), ['related', 'mem_1', 2, ['shared']])
   assert.deepEqual(related.memories.map(m => m.id), ['mem_2', 'mem_3'])
 
   const recalled = await tools['memory_recall'].handler({ context: 'what do we know about the void?', limit: 3 })
-  assert.deepEqual(memory.calls.at(-1), ['recall', 'what do we know about the void?', 3])
+  assert.deepEqual(memory.calls.at(-1), ['recall', 'what do we know about the void?', 3, ['shared']])
   assert.equal(recalled.memories[0].content, 'flat text')
   assert.equal(recalled.memories[0].match, 'semantic')
   assert.equal(recalled.memories[0].score, 0.8)
@@ -141,7 +141,7 @@ test('at most 25 items, each trimmed, are returned even when a service ignores t
     content: { text: 'x'.repeat(5000), context: 'c'.repeat(1000) },
     tags: Array.from({ length: 40 }, (_, t) => `tag-${t}-${'y'.repeat(100)}`)
   }))
-  const tools = toolsFor(fakeMemory({ search: many, related: many, recall: many }))
+  const tools = toolsFor(fakeMemory({ search: many, related: many, recall: many, get: many[1] }))
   for (const [name, args] of [['memory_search', { query: 'x', limit: 25 }], ['memory_related', { id: 'mem_1', limit: 99 }], ['memory_recall', { context: 'x', limit: 25 }]]) {
     const result = await tools[name].handler(args)
     assert.ok(result.memories.length <= LIMITS.MAX_ITEMS, name)

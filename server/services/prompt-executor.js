@@ -11,6 +11,7 @@ const aiProvider = require('./ai-provider');
 const memoryQueryService = require('./memory-query-service');
 const memoryExtractor = require('./memory-extractor');
 const { getNeo4jService } = require('./neo4j-service');
+const memoryScope = require('./memory-scope');
 
 const { harnessById } = require('./ai/harnesses');
 const { backendById } = require('./ai/backends');
@@ -246,7 +247,9 @@ async function executeChat(chatId, userMessage, options = {}) {
       message: userMessage,
       userHandle: options.userHandle,
       category: template.category || options.category,
-      limit: 5
+      limit: 5,
+      // Shared memories plus the chat's space, if it has one
+      scopes: memoryScope.chatScopes(chat)
     });
     relevantMemories = retrieved.memories;
     memorySearch = retrieved.search;
@@ -341,6 +344,7 @@ async function executeChat(chatId, userMessage, options = {}) {
   // Process response to extract memories and get cleaned content (skip if memory disabled)
   let cleanedContent = result.content;
   let memoriesExtracted = 0;
+  let memoriesProposed = 0;
 
   if (useMemory) {
     const extracted = await memoryExtractor.processResponse(
@@ -348,11 +352,13 @@ async function executeChat(chatId, userMessage, options = {}) {
       {
         chatId,
         templateId: chat.templateId,
-        userMessage
+        userMessage,
+        scope: memoryScope.chatWriteScope(chat)
       }
     );
     cleanedContent = extracted.response;
     memoriesExtracted = extracted.memoriesExtracted;
+    memoriesProposed = extracted.memoriesProposed || 0;
   }
 
   // Log turn response
@@ -386,6 +392,7 @@ async function executeChat(chatId, userMessage, options = {}) {
       duration: result.duration,
       memoriesUsed: relevantMemories.length,
       memoriesCreated: memoriesExtracted,
+      memoriesProposed,
       ...(result.servedBy && { servedBy: result.servedBy }),
       ...(result.fallbackFrom && { fallbackFrom: result.fallbackFrom }),
       ...(debugInfo && { debug: debugInfo })
@@ -400,6 +407,7 @@ async function executeChat(chatId, userMessage, options = {}) {
     duration: result.duration,
     memoriesUsed: relevantMemories.length,
     memoriesCreated: memoriesExtracted,
+    memoriesProposed,
     ...(result.servedBy && { servedBy: result.servedBy }),
     ...(result.fallbackFrom && { fallbackFrom: result.fallbackFrom }),
     chat: messageResult.chat,

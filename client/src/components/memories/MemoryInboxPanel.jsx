@@ -1,0 +1,313 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Check, Inbox, Loader2, RefreshCw, X } from 'lucide-react';
+import toast from 'react-hot-toast';
+import ToggleSwitch from '../ui/ToggleSwitch';
+import { apiJson } from '../../utils/api';
+import { useWebSocket } from '../../contexts/WebSocketContext';
+import { inboxKindLabel, isScope, scopeBadgeClass, scopeLabel } from './memoryScope';
+
+const CATEGORY = /^[a-z][a-z0-9_-]{0,31}$/;
+
+const sourceText = source => {
+  if (!source) return '';
+  if (source.sourceServerId && source.cid) return `${source.cid} from ${source.sourceServerId}`;
+  if (source.sourceServerId) return `peer ${source.sourceServerId}`;
+  if (source.cid) return source.cid;
+  if (source.chatId) return `chat ${source.chatId}`;
+  return '';
+};
+
+// One pending memory: edit text, category and scope, then approve or dismiss.
+function InboxItem({ item, selected, onSelect, onDone }) {
+  const [text, setText] = useState(item.proposed.text);
+  const [category, setCategory] = useState(item.proposed.category);
+  const [scope, setScope] = useState(item.proposed.scope);
+  const [busy, setBusy] = useState(false);
+
+  const edits = {
+    ...(text.trim() !== item.proposed.text && { content: text.trim() }),
+    ...(category !== item.proposed.category && { category }),
+    ...(scope !== item.proposed.scope && { scope }),
+  };
+  const invalid = !text.trim() || !CATEGORY.test(category) || !isScope(scope);
+  const from = sourceText(item.source);
+
+  const act = async action => {
+    setBusy(true);
+    const result = await apiJson(`/api/memories/inbox/${item.id}/${action}`, {
+      method: 'POST',
+      body: action === 'approve' ? edits : {},
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
+    });
+    setBusy(false);
+    if (!result) return;
+    toast.success(action === 'approve' ? `Saved as ${result.memory.id}` : 'Dismissed');
+    onDone();
+  };
+
+  return (
+    <div className="card space-y-3" data-testid={`inbox-item-${item.id}`}>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={e => onSelect(e.target.checked)}
+          data-testid={`inbox-select-${item.id}`}
+          aria-label="Select"
+        />
+        <span className="badge badge-info">{inboxKindLabel(item.kind)}</span>
+        <span className={`px-2 py-0.5 rounded border ${scopeBadgeClass(scope)}`}>
+          {scopeLabel(scope)}
+        </span>
+        <span className="text-text-tertiary">
+          {item.reason}
+          {from && ` · ${from}`} · {new Date(item.createdAt).toLocaleString()}
+        </span>
+      </div>
+      <textarea
+        className="form-input w-full text-sm"
+        rows={3}
+        value={text}
+        onChange={e => setText(e.target.value)}
+        data-testid={`inbox-text-${item.id}`}
+      />
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="text-xs text-text-secondary">
+          Category
+          <input
+            className="form-input block text-sm mt-1"
+            value={category}
+            onChange={e => setCategory(e.target.value)}
+            data-testid={`inbox-category-${item.id}`}
+          />
+        </label>
+        <label className="text-xs text-text-secondary">
+          Scope
+          <input
+            className="form-input block text-sm mt-1"
+            value={scope}
+            onChange={e => setScope(e.target.value.trim())}
+            placeholder="shared, space:<id> or person:<id>"
+            data-testid={`inbox-scope-${item.id}`}
+          />
+        </label>
+        <div className="flex gap-2 ml-auto">
+          <button
+            className="btn btn-secondary flex items-center gap-1"
+            onClick={() => act('dismiss')}
+            disabled={busy}
+            data-testid={`inbox-dismiss-${item.id}`}
+          >
+            <X size={16} /> Dismiss
+          </button>
+          <button
+            className="btn btn-primary flex items-center gap-1"
+            onClick={() => act('approve')}
+            disabled={busy || invalid}
+            title={invalid ? 'Text, a lowercase category and a valid scope are required' : ''}
+            data-testid={`inbox-approve-${item.id}`}
+          >
+            {busy ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
+            {Object.keys(edits).length ? 'Approve edited' : 'Approve'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Memories waiting for review: model proposals (unless auto-approved) and federation/IPFS imports.
+export default function MemoryInboxPanel({ onCount }) {
+  const [inbox, setInbox] = useState(null);
+  const [selected, setSelected] = useState(new Set());
+  const [confirmBulk, setConfirmBulk] = useState(null); // 'approve' | 'dismiss'
+  const [working, setWorking] = useState(false);
+  const { on, off } = useWebSocket();
+
+  const load = useCallback(async () => {
+    const data = await apiJson('/api/memories/inbox').catch(err => {
+      toast.error(err.message);
+      return null;
+    });
+    if (!data) return;
+    setInbox(data);
+    onCount?.(data.count);
+    setSelected(prev => new Set([...prev].filter(id => data.items.some(i => i.id === id))));
+  }, [onCount]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  // Another tab, a chat or a federation sync changed the inbox
+  useEffect(() => {
+    const refresh = () => load();
+    on('memory:inbox', refresh);
+    return () => off('memory:inbox', refresh);
+  }, [on, off, load]);
+
+  const toggleAutoApprove = async enabled => {
+    const data = await apiJson('/api/memories/inbox/settings', {
+      method: 'PUT',
+      body: { autoApproveModel: enabled },
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
+    });
+    if (!data) return;
+    setInbox(prev => ({ ...prev, settings: data.settings }));
+    toast.success(
+      enabled ? 'Model memories are saved without review' : 'Model memories wait for review'
+    );
+  };
+
+  const runBulk = async action => {
+    setWorking(true);
+    const data = await apiJson('/api/memories/inbox/bulk', {
+      method: 'POST',
+      body: { action, ids: [...selected] },
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
+    });
+    setWorking(false);
+    setConfirmBulk(null);
+    if (!data) return;
+    const verb = action === 'approve' ? 'Approved' : 'Dismissed';
+    if (data.failed.length)
+      toast.error(
+        `${verb} ${data.done.length}; ${data.failed.length} failed: ${data.failed[0].error}`
+      );
+    else toast.success(`${verb} ${data.done.length}`);
+    load();
+  };
+
+  if (!inbox) {
+    return (
+      <div className="card flex items-center gap-2 text-text-secondary">
+        <Loader2 size={16} className="animate-spin" /> Loading inbox…
+      </div>
+    );
+  }
+
+  const allSelected = inbox.items.length > 0 && selected.size === inbox.items.length;
+
+  return (
+    <div className="space-y-4" data-testid="memory-inbox">
+      <div className="card space-y-3">
+        <div className="flex items-center gap-3">
+          <Inbox className="w-6 h-6 text-primary" />
+          <div className="flex-1">
+            <h2 className="text-lg font-semibold text-text-primary">Memory inbox</h2>
+            <p className="text-sm text-text-secondary">
+              Memories the model proposed and memories received from peers or IPFS wait here.
+              Nothing is saved or embedded until you approve it. {inbox.count} of {inbox.cap}{' '}
+              pending.
+            </p>
+          </div>
+          <button
+            className="btn btn-secondary"
+            onClick={load}
+            title="Refresh"
+            data-testid="inbox-refresh"
+          >
+            <RefreshCw size={16} />
+          </button>
+        </div>
+        <div data-testid="inbox-auto-approve-toggle">
+          <ToggleSwitch
+            enabled={inbox.settings.autoApproveModel}
+            onChange={toggleAutoApprove}
+            label="Save model memories without review"
+          />
+          <p className="text-xs text-text-tertiary mt-1">
+            Federation and IPFS imports always wait for review.
+          </p>
+        </div>
+      </div>
+
+      {inbox.items.length === 0 ? (
+        <div className="card text-sm text-text-secondary" data-testid="inbox-empty">
+          Nothing to review.
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-sm text-text-secondary">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                onChange={e =>
+                  setSelected(e.target.checked ? new Set(inbox.items.map(i => i.id)) : new Set())
+                }
+                data-testid="inbox-select-all"
+              />
+              Select all
+            </label>
+            {selected.size > 0 && !confirmBulk && (
+              <>
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setConfirmBulk('approve')}
+                  data-testid="inbox-bulk-approve"
+                >
+                  Approve {selected.size}
+                </button>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setConfirmBulk('dismiss')}
+                  data-testid="inbox-bulk-dismiss"
+                >
+                  Dismiss {selected.size}
+                </button>
+              </>
+            )}
+            {confirmBulk && (
+              <div className="flex items-center gap-2 text-sm" data-testid="inbox-bulk-confirm">
+                <span className="text-warning">
+                  {confirmBulk === 'approve'
+                    ? `Save ${selected.size} memories as proposed (without edits)?`
+                    : `Dismiss ${selected.size} memories?`}
+                </span>
+                <button
+                  className={`btn btn-sm ${confirmBulk === 'approve' ? 'btn-primary' : 'btn-danger'}`}
+                  onClick={() => runBulk(confirmBulk)}
+                  disabled={working}
+                  data-testid="inbox-bulk-confirm-button"
+                >
+                  {working ? <Loader2 size={14} className="animate-spin" /> : 'Confirm'}
+                </button>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setConfirmBulk(null)}
+                  disabled={working}
+                  data-testid="inbox-bulk-cancel"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+          {inbox.items.map(item => (
+            <InboxItem
+              key={item.id}
+              item={item}
+              selected={selected.has(item.id)}
+              onSelect={checked =>
+                setSelected(prev => {
+                  const next = new Set(prev);
+                  if (checked) next.add(item.id);
+                  else next.delete(item.id);
+                  return next;
+                })
+              }
+              onDone={load}
+            />
+          ))}
+        </>
+      )}
+    </div>
+  );
+}

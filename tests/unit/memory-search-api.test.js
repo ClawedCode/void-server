@@ -24,7 +24,7 @@ test('searchMemoriesWithProvenance formats hits and reports the search mode', as
     }
   }
   const out = await memoryService.searchMemoriesWithProvenance('cats', { limit: 7 }, { db: { isAvailable: async () => true }, search })
-  assert.deepEqual(calls, [{ text: 'cats', opts: { limit: 7 } }])
+  assert.deepEqual(calls, [{ text: 'cats', opts: { limit: 7, scopes: ['shared'] } }])
   assert.equal(out.memories[0].id, 'm1')
   assert.equal(out.memories[0].content.text, 'void cats')
   assert.deepEqual(out.memories[0].provenance, prov)
@@ -84,7 +84,7 @@ test('GET /search returns memories with provenance and the search mode', async (
   assert.equal(res.body.count, 1)
   assert.deepEqual(res.body.memories[0].provenance, prov)
   assert.deepEqual(res.body.search, { mode: 'hybrid', notes: [], k: 60 })
-  assert.deepEqual(seen, [{ q: 'void cats', opts: { limit: 5 } }])
+  assert.deepEqual(seen, [{ q: 'void cats', opts: { limit: 5, scopes: ['shared'] } }])
 })
 
 test('GET /search validates q and limit', async (t) => {

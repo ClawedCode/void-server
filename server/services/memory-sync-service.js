@@ -7,6 +7,9 @@
  * - Selective export by category, stage, or tag
  * - Delta sync support (only new/modified memories)
  * - Import with collision detection
+ *
+ * Only shared memories are exported (scoped memories never leave the server, see memory-scope.js), and
+ * imported memories are held in the review inbox (memory-inbox.js) until the owner approves them.
  */
 
 const crypto = require('crypto');
@@ -15,6 +18,8 @@ const { getFederationService } = require('./federation-service');
 const memoryService = require('./memory-service');
 const walletService = require('./wallet/wallet-service');
 const memorySigningService = require('./memory-signing-service');
+const { isShared, SHARED } = require('./memory-scope');
+const { getMemoryInbox, registerApprovalHook } = require('./memory-inbox');
 
 // Default void-mud relay URL
 const DEFAULT_RELAY_URL = 'https://void-mud.onrender.com';
@@ -117,8 +122,24 @@ function prepareForImport(federatedMemory, importedBy) {
 }
 
 class MemorySyncService {
-  constructor() {
+  /**
+   * @param {Object} [deps] - { federation, memories, inbox } injectable for tests
+   */
+  constructor(deps = {}) {
     this.syncInProgress = false;
+    this.deps = deps;
+  }
+
+  federationService() {
+    return this.deps.federation || getFederationService();
+  }
+
+  memories() {
+    return this.deps.memories || memoryService;
+  }
+
+  inbox() {
+    return this.deps.inbox || getMemoryInbox();
   }
 
   /**
@@ -134,12 +155,12 @@ class MemorySyncService {
    * @param {string} options.signingWallet - Public key of signing wallet (optional)
    */
   async exportMemories(options = {}) {
-    const federation = getFederationService();
+    const federation = this.federationService();
     const sourceServerId = federation.identity.serverId;
 
-    // Get all memories with filters
-    const data = await memoryService.getAllMemories(options.limit || 1000);
-    let memories = data.memories || [];
+    // Get all memories with filters; scoped memories are never exported
+    const data = await this.memories().getAllMemories(options.limit || 1000);
+    let memories = (data.memories || []).filter(isShared);
 
     // Apply filters
     if (options.category) {
@@ -230,7 +251,7 @@ class MemorySyncService {
    * @param {boolean} options.requireSignatures - Require valid signatures (default: true)
    */
   async importMemories(exportData, options = {}) {
-    const federation = getFederationService();
+    const federation = this.federationService();
     const { manifest, signature, memories } = exportData;
     // Default to requiring signatures for security; disable only if explicitly set to 'false'
     const requireSignatures = options.requireSignatures ?? (process.env.FEDERATION_REQUIRE_SIGNATURES !== 'false');
@@ -276,8 +297,10 @@ class MemorySyncService {
 
     // Check for duplicates
     const existingHashes = await this.getExistingContentHashes();
+    const toHold = [];
     const results = {
       imported: 0,
+      held: 0,
       skipped: 0,
       duplicates: [],
       errors: [],
@@ -323,29 +346,45 @@ class MemorySyncService {
         continue;
       }
 
-      // Prepare and import
-      const localMemory = prepareForImport(memory, federation.identity.serverId);
+      // Held for review: approving writes it and records the content hash mapping (memory-inbox.js)
+      toHold.push(prepareForImport(memory, federation.identity.serverId));
+      existingHashes.add(contentHash);
+    }
 
-      const created = await memoryService.createMemory(localMemory);
-      if (created) {
-        results.imported++;
-        existingHashes.add(contentHash);
-
-        // Store content hash mapping
-        await this.storeContentHashMapping(contentHash, localMemory.id, manifest.sourceServerId);
-      } else {
-        results.errors.push({
-          id: memory.id,
-          error: 'Failed to create memory'
-        });
-      }
+    if (toHold.length > 0) {
+      const { held, skipped } = await this.inbox().propose(toHold.map(local => ({
+        kind: 'federation',
+        reason: `Imported from peer ${manifest.sourceServerId}`,
+        source: {
+          sourceServerId: local.provenance.sourceServerId,
+          originalId: local.provenance.originalId,
+          contentHash: local.provenance.contentHash
+        },
+        proposed: {
+          id: local.id,
+          text: local.content?.text || (typeof local.content === 'string' ? local.content : ''),
+          context: local.content?.context || '',
+          category: local.category,
+          importance: local.importance,
+          tags: local.tags,
+          stage: local.stage,
+          type: local.type,
+          timestamp: local.timestamp,
+          scope: SHARED
+        }
+      })));
+      results.held = held.length;
+      // Not held: already pending, recently approved or dismissed, or the inbox is full
+      results.notHeld = skipped.map(({ index, reason }) => ({ id: toHold[index].provenance.originalId, reason }));
+      results.skipped += skipped.length;
+      console.log(`📥 Held ${held.length} memories from ${manifest.sourceServerId} for review in the memory inbox`);
     }
 
     // Update sync state
-    if (!options.dryRun && results.imported > 0) {
+    if (!options.dryRun && results.held > 0) {
       await this.updateSyncState(manifest.sourceServerId, {
         lastSync: new Date().toISOString(),
-        memoriesImported: results.imported,
+        memoriesImported: results.held,
         lastManifest: manifest
       });
     }
@@ -789,6 +828,10 @@ function getMemorySyncService() {
   }
   return instance;
 }
+
+// An approved federation item records which peer memory it came from (dedupe on later syncs)
+registerApprovalHook('federation', (item, memory) =>
+  getMemorySyncService().storeContentHashMapping(item.source.contentHash, memory.id, item.source.sourceServerId));
 
 module.exports = {
   MemorySyncService,

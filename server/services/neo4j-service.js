@@ -460,6 +460,7 @@ class Neo4jService {
           m.views = $views,
           m.lastAccessed = datetime($lastAccessed),
           m.source = $source,
+          m.scope = coalesce($scope, m.scope, 'shared'),
           m.relatedUsers = $relatedUsers
       RETURN m
     `;
@@ -482,6 +483,8 @@ class Neo4jService {
       views: memory.metrics?.views || 0,
       lastAccessed: memory.metrics?.lastAccessed || new Date().toISOString(),
       source: memory.source || null,
+      // Missing keeps the node's scope (shared for a new node): a partial write never widens a scoped memory
+      scope: memory.scope ?? null,
       relatedUsers: memory.relatedUsers || []
     };
 

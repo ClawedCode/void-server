@@ -16,16 +16,24 @@
  *   only; it loads every embedding), note `vector-index-unsupported`
  * - some stored embeddings have another size (model changed): the vector list only covers memories
  *   embedded with the current model, note `reembed-needed`
+ *
+ * Scoped recall (memory-scope.js): every path returns only `shared` memories and memories whose scope is in
+ * the call's active scopes. The filter is part of each Cypher query (vector, full-text and the in-process
+ * fallback) and the hits are checked again here, so a scoped memory cannot come back through any path.
+ * The vector index picks its nearest neighbours before the filter runs, so it is asked for twice the
+ * candidates to leave room for the memories the filter drops.
  */
 
 const neo4j = require('neo4j-driver')
 const { getNeo4jService } = require('./neo4j-service')
 const { getEmbeddingService } = require('./embedding-service')
 const { getMemoryIndexes, VECTOR_INDEX_NAME, FULLTEXT_INDEX_NAME } = require('./memory-indexes')
+const { activeScopes, isVisible, scopeFilter } = require('./memory-scope')
 
 const DEFAULT_RRF_K = 60
 const MAX_QUERY_TERMS = 64
 const MIN_CANDIDATES = 20
+const VECTOR_OVERSAMPLE = 2
 
 // Lucene query-syntax characters; && and || are covered by escaping & and |.
 const LUCENE_SPECIAL = /[+\-&|!(){}[\]^"~*?:\\/]/g
@@ -99,17 +107,19 @@ function reciprocalRankFusion({ vector = [], fulltext = [] } = {}, { k = DEFAULT
 
 const VECTOR_QUERY = `
   CALL db.index.vector.queryNodes($indexName, $candidates, $embedding) YIELD node, score
+  WHERE ${scopeFilter('node')}
   RETURN node { .*, embedding: null } AS m, score`
 
 const FULLTEXT_QUERY = `
   CALL db.index.fulltext.queryNodes($indexName, $query) YIELD node, score
+  WHERE ${scopeFilter('node')}
   RETURN node { .*, embedding: null } AS m, score
   LIMIT $candidates`
 
 // Fallback only (no vector index support): loads every embedding of the query's size.
 const IN_PROCESS_QUERY = `
   MATCH (m:Memory)
-  WHERE m.embedding IS NOT NULL AND size(m.embedding) = $dimension
+  WHERE m.embedding IS NOT NULL AND size(m.embedding) = $dimension AND ${scopeFilter('m')}
   RETURN m`
 
 const propsOf = (m) => m?.properties || m || {}
@@ -117,6 +127,9 @@ const toHit = (row, score) => {
   const props = propsOf(row.m)
   return { id: props.id, score, item: { properties: props } }
 }
+
+// Second check after the Cypher filter: a hit outside the active scopes is dropped.
+const visibleTo = (scopes) => (hit) => isVisible(hit.item.properties, scopes)
 
 const modeOf = (vectorUsed, inProcess, textUsed) => {
   if (vectorUsed && textUsed) return inProcess ? 'hybrid-in-process-vector' : 'hybrid'
@@ -139,12 +152,12 @@ function createHybridSearch({ db, embedding, indexes, k = DEFAULT_RRF_K, log = c
       .catch((err) => log(`⚠️ Memory vector index rebuild for ${dimension} dimensions failed: ${err.message}`))
   }
 
-  const inProcessHits = async (queryVector, candidates) => {
+  const inProcessHits = async (queryVector, candidates, scopes) => {
     if (!warnedInProcess) {
       log('⚠️ Neo4j has no usable vector index: ranking memories by in-process cosine similarity over every stored embedding (slow on large graphs)')
       warnedInProcess = true
     }
-    const rows = await db.read(IN_PROCESS_QUERY, { dimension: queryVector.length })
+    const rows = await db.read(IN_PROCESS_QUERY, { dimension: queryVector.length, scopes })
     return rows
       .map((row) => {
         const { embedding: vector, ...props } = propsOf(row.m)
@@ -154,12 +167,12 @@ function createHybridSearch({ db, embedding, indexes, k = DEFAULT_RRF_K, log = c
       .slice(0, candidates)
   }
 
-  const vectorHits = async (text, candidates, status) => {
+  const vectorHits = async (text, candidates, status, scopes) => {
     const queryVector = (await embedding.isAvailable()) ? await embedding.generateEmbedding(text) : null
     if (!queryVector) return { hits: [], note: 'embedding-unavailable' }
 
     if (status.vectorSupported === false) {
-      return { hits: await inProcessHits(queryVector, candidates), used: true, inProcess: true, note: 'vector-index-unsupported' }
+      return { hits: await inProcessHits(queryVector, candidates, scopes), used: true, inProcess: true, note: 'vector-index-unsupported' }
     }
     if (status.vectorDimension == null) {
       rebuildFor(queryVector.length)
@@ -173,18 +186,23 @@ function createHybridSearch({ db, embedding, indexes, k = DEFAULT_RRF_K, log = c
 
     const rows = await db.read(VECTOR_QUERY, {
       indexName: VECTOR_INDEX_NAME,
-      candidates: neo4j.int(candidates),
-      embedding: queryVector
+      candidates: neo4j.int(candidates * VECTOR_OVERSAMPLE),
+      embedding: queryVector,
+      scopes
     })
     // Memories embedded at another size are not in the index until re-embedded: say the vector list is partial.
     const note = status.reembedNeeded ? 'reembed-needed' : undefined
-    return { hits: rows.map((row) => toHit(row, scoreToCosine(row.score))), used: true, inProcess: false, note }
+    const hits = rows.map((row) => toHit(row, scoreToCosine(row.score))).filter(visibleTo(scopes)).slice(0, candidates)
+    return { hits, used: true, inProcess: false, note }
   }
 
   /**
+   * @param {string} text
+   * @param {{limit?: number, scopes?: string[]}} [options] scopes: the active scopes besides shared
    * @returns {Promise<{results: Array<{memory: {properties: object}, provenance: object}>, mode: string, notes: string[], k: number}>}
    */
-  const search = async (text, { limit = 10 } = {}) => {
+  const search = async (text, { limit = 10, scopes: requested } = {}) => {
+    const scopes = activeScopes(requested)
     await indexes.ready()
     const status = indexes.status()
     const size = Math.max(1, Math.floor(limit))
@@ -196,11 +214,12 @@ function createHybridSearch({ db, embedding, indexes, k = DEFAULT_RRF_K, log = c
     if (!status.fulltext) {
       notes.push('fulltext-index-unavailable')
     } else if (textQuery) {
-      const rows = await db.read(FULLTEXT_QUERY, { indexName: FULLTEXT_INDEX_NAME, query: textQuery, candidates: neo4j.int(candidates) })
-      textHits = rows.map((row) => toHit(row, row.score))
+      const rows = await db.read(FULLTEXT_QUERY, { indexName: FULLTEXT_INDEX_NAME, query: textQuery, candidates: neo4j.int(candidates), scopes })
+      textHits = rows.map((row) => toHit(row, row.score)).filter(visibleTo(scopes))
     }
 
-    const vector = await vectorHits(text, candidates, status)
+    const vector = await vectorHits(text, candidates, status, scopes)
+    vector.hits = vector.hits.filter(visibleTo(scopes))
     if (vector.note) notes.push(vector.note)
 
     const fused = reciprocalRankFusion({ vector: vector.hits, fulltext: textHits }, { k })

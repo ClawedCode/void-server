@@ -26,8 +26,8 @@ stub('memory-query-service.js', {
 const { defaultMemory } = require('../../server/services/mcp/memory-tools')
 
 test('search uses the memory search and trims to the limit', async () => {
-  const found = await defaultMemory.search('cats', 5)
-  assert.deepEqual(calls.at(-1), ['searchMemories', 'cats'])
+  const found = await defaultMemory.search('cats', 5, ['shared', 'space:work'])
+  assert.deepEqual(calls.at(-1), ['searchMemories', 'cats', { limit: 5, scopes: ['shared', 'space:work'] }])
   assert.equal(found.length, 5)
 })
 
@@ -39,8 +39,8 @@ test('get and related use getMemory and getRelatedMemories', async () => {
 })
 
 test('recall is the chat context retrieval: getRelevantMemories with the context as the message', async () => {
-  await defaultMemory.recall('tell me about the void', 7)
-  assert.deepEqual(calls.at(-1), ['getRelevantMemories', { message: 'tell me about the void', limit: 7 }])
+  await defaultMemory.recall('tell me about the void', 7, ['shared'])
+  assert.deepEqual(calls.at(-1), ['getRelevantMemories', { message: 'tell me about the void', limit: 7, scopes: ['shared'] }])
 })
 
 test('add creates an mcp-sourced memory and refuses when the graph is unavailable', async () => {

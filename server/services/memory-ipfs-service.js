@@ -6,6 +6,9 @@
  * - CID-based memory addressing for immutability
  * - Retrieve memories from IPFS by CID
  * - Batch pinning for memory collections
+ *
+ * Only shared memories are pinned or published (scoped memories never leave the server, see
+ * memory-scope.js). Imports from a CID are held in the review inbox until the owner approves them.
  */
 
 const ipfsService = require('./ipfs-service');
@@ -15,6 +18,13 @@ const crypto = require('crypto');
 const fs = require('fs').promises;
 const path = require('path');
 const { dataPath } = require('../utils/data-dir');
+const { SHARED, SHARED_ONLY, isShared } = require('./memory-scope');
+const { getMemoryInbox, registerApprovalHook } = require('./memory-inbox');
+
+const notShared = (ids) => ({
+  success: false,
+  error: `Only shared memories can be pinned or published; scoped: ${ids.slice(0, 10).join(', ')}`
+});
 
 // Quality threshold for auto-pinning
 const AUTO_PIN_QUALITY_THRESHOLD = 10.0;
@@ -79,6 +89,7 @@ function serializeMemory(memory) {
  * @returns {Promise<Object>} Pin result with CID
  */
 async function pinMemory(memory, options = {}) {
+  if (!isShared(memory)) return notShared([memory.id]);
   await initialize();
 
   const serialized = serializeMemory(memory);
@@ -141,6 +152,8 @@ async function pinMemory(memory, options = {}) {
  * @returns {Promise<Object>} Collection pin result
  */
 async function pinMemoryCollection(memories, metadata = {}) {
+  const scoped = memories.filter(m => !isShared(m)).map(m => m.id);
+  if (scoped.length) return notShared(scoped);
   await initialize();
 
   const collectionDir = path.join(TEMP_DIR, `collection-${Date.now()}`);
@@ -255,6 +268,7 @@ async function autoPinHighQualityMemories(options = {}) {
     MATCH (m:Memory)
     WHERE COALESCE(m.qualityScore, 0) >= $threshold
       AND m.ipfsCid IS NULL
+      AND ${SHARED_ONLY('m')}
     RETURN m
     ORDER BY m.qualityScore DESC
     LIMIT $limit
@@ -386,7 +400,7 @@ async function listPinnedMemories(options = {}) {
 
   const result = await neo4j.read(`
     MATCH (m:Memory)
-    WHERE m.ipfsCid IS NOT NULL ${categoryFilter}
+    WHERE m.ipfsCid IS NOT NULL AND ${SHARED_ONLY('m')} ${categoryFilter}
     RETURN m
     ORDER BY m.ipfsPinnedAt DESC
     LIMIT $limit
@@ -420,9 +434,10 @@ async function publishMemoryToPinata(memoryId) {
   // Get memory CID
   const result = await neo4j.read(`
     MATCH (m:Memory {id: $memoryId})
-    RETURN m.ipfsCid as cid, m.content as content
+    RETURN m.ipfsCid as cid, m.content as content, m.scope as scope
   `, { memoryId });
 
+  if (result[0] && !isShared(result[0])) return notShared([memoryId]);
   const cid = result[0]?.cid;
   if (!cid) {
     return { success: false, error: 'Memory not pinned to local IPFS' };
@@ -453,16 +468,17 @@ async function publishMemoryToPinata(memoryId) {
 }
 
 /**
- * Import a memory from IPFS CID
+ * Import a memory from IPFS CID: held in the memory review inbox until the owner approves it
  * @param {string} cid - IPFS CID of the memory
  * @param {Object} options - Import options
+ * @param {Object} [deps] - { inbox, fetchByCid } injectable for tests
  * @returns {Promise<Object>} Import result
  */
-async function importMemoryFromCid(cid, options = {}) {
+async function importMemoryFromCid(cid, options = {}, { inbox = getMemoryInbox(), fetchByCid = getMemoryByCid } = {}) {
   const { dryRun = false, sourceServerId = null } = options;
 
   // Fetch memory from IPFS
-  const fetchResult = await getMemoryByCid(cid);
+  const fetchResult = await fetchByCid(cid);
   const memory = fetchResult.memory;
 
   if (dryRun) {
@@ -477,7 +493,6 @@ async function importMemoryFromCid(cid, options = {}) {
     };
   }
 
-  // Import the memory
   const neo4j = getNeo4jService();
   if (!await neo4j.isAvailable()) {
     return { success: false, error: 'Neo4j unavailable' };
@@ -493,43 +508,58 @@ async function importMemoryFromCid(cid, options = {}) {
     return { success: false, error: 'Memory already exists', memoryId: memory.id };
   }
 
-  // Create the memory
-  await neo4j.write(`
-    CREATE (m:Memory {
-      id: $id,
-      content: $content,
-      category: $category,
-      stage: $stage,
-      tags: $tags,
-      importance: $importance,
-      timestamp: datetime($timestamp),
-      context: $context,
-      account: $account,
-      federationSource: $sourceServerId,
-      ipfsCid: $cid,
-      importedAt: datetime()
-    })
-  `, {
-    ...memory,
-    tags: memory.tags || [],
-    sourceServerId: sourceServerId || 'ipfs',
-    cid
-  });
+  const text = typeof memory.content === 'string' ? memory.content : String(memory.content?.text || '');
+  const { held, skipped } = await inbox.propose([{
+    kind: 'marketplace',
+    reason: `Imported from IPFS${sourceServerId ? ` (shared by ${sourceServerId})` : ''}`,
+    source: { cid, ...(sourceServerId && { sourceServerId }) },
+    proposed: {
+      id: memory.id,
+      text,
+      context: typeof memory.context === 'string' ? memory.context : '',
+      category: memory.category,
+      importance: memory.importance,
+      tags: memory.tags,
+      stage: typeof memory.stage === 'number' ? memory.stage : undefined,
+      timestamp: memory.timestamp,
+      scope: SHARED
+    }
+  }]);
 
-  // Record attribution if marketplace is available
-  if (sourceServerId) {
-    const marketplace = getMemoryMarketplaceService();
-    await marketplace.recordAttribution(memory.id, sourceServerId);
+  if (!held.length) {
+    return { success: false, error: `Not held for review: ${skipped[0]?.reason || 'unknown'}`, memoryId: memory.id };
   }
 
   return {
     success: true,
-    imported: true,
+    imported: false,
+    held: true,
+    inboxId: held[0].id,
     memoryId: memory.id,
     cid,
     category: memory.category
   };
 }
+
+/**
+ * After an IPFS import is approved from the inbox: record where it came from (and attribution)
+ */
+async function recordImportOrigin(memoryId, { cid, sourceServerId } = {}) {
+  const neo4j = getNeo4jService();
+  await neo4j.write(`
+    MATCH (m:Memory {id: $memoryId})
+    SET m.federationSource = $sourceServerId,
+        m.ipfsCid = $cid,
+        m.importedAt = datetime()
+  `, { memoryId, cid: cid || null, sourceServerId: sourceServerId || 'ipfs' });
+
+  if (sourceServerId) {
+    await getMemoryMarketplaceService().recordAttribution(memoryId, sourceServerId);
+  }
+}
+
+// An approved IPFS import records its CID, origin and attribution
+registerApprovalHook('marketplace', (item, memory) => recordImportOrigin(memory.id, item.source));
 
 module.exports = {
   initialize,
@@ -542,5 +572,6 @@ module.exports = {
   listPinnedMemories,
   publishMemoryToPinata,
   importMemoryFromCid,
+  recordImportOrigin,
   AUTO_PIN_QUALITY_THRESHOLD
 };
