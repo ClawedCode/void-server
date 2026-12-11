@@ -18,6 +18,7 @@ const { broadcast } = require('../utils/broadcast');
 const { Neo4jService } = require('./neo4j-service');
 const { writeJsonAtomic } = require('../lib/atomic-json');
 const { getScheduler } = require('./scheduler');
+const { parseCron } = require('../lib/cron');
 
 const BACKUP_JOB = 'backup';
 const BACKUP_MAX_RUNTIME_MS = 2 * 60 * 60 * 1000;
@@ -29,7 +30,19 @@ function scheduleFromConfig({ schedule, time }) {
     case 'hourly': return { type: 'cron', cron: `${minutes} * * * *` };
     case 'daily': return { type: 'cron', cron: `${minutes} ${hours} * * *` };
     case 'weekly': return { type: 'cron', cron: `${minutes} ${hours} * * 0` };
-    default: return { type: 'manual' };
+    default: return isCronExpression(schedule) ? { type: 'cron', cron: schedule.trim() } : { type: 'manual' };
+  }
+}
+
+// Older installs stored a cron expression in backup.json's schedule; it keeps its meaning.
+// parseCron throws on bad input, and a corrupt config must not stop the server booting.
+function isCronExpression(value) {
+  if (typeof value !== 'string' || value.trim().split(/\s+/).length !== 5) return false;
+  try {
+    parseCron(value.trim());
+    return true;
+  } catch {
+    return false;
   }
 }
 

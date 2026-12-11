@@ -208,3 +208,12 @@ test('stopSchedule removes the backup job', async (t) => {
   await service.stopSchedule()
   assert.equal(scheduler.get('backup'), null)
 })
+
+// Older installs stored a cron expression in backup.json's schedule; it keeps its meaning.
+test('scheduleFromConfig maps named schedules and honours a stored cron expression', () => {
+  const { scheduleFromConfig } = require('../../server/services/backup-service')
+  assert.deepEqual(scheduleFromConfig({ schedule: 'daily', time: '02:30' }), { type: 'cron', cron: '30 2 * * *' })
+  assert.deepEqual(scheduleFromConfig({ schedule: '0 0 * * *', time: '02:00' }), { type: 'cron', cron: '0 0 * * *' })
+  assert.deepEqual(scheduleFromConfig({ schedule: 'manual', time: '02:00' }), { type: 'manual' })
+  assert.deepEqual(scheduleFromConfig({ schedule: 'not a schedule', time: '02:00' }), { type: 'manual' })
+})
