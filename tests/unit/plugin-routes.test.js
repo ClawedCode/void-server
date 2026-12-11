@@ -1,0 +1,131 @@
+// /api/plugins (server/routes/plugins.js): owner gating, response shapes, bootstrap stub and config saves.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const express = require('express')
+const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-service')
+const { ownerGate } = require('../../server/middleware/owner-gate')
+const { createPluginRoutes } = require('../../server/routes/plugins')
+
+loadOrCreateKey(fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-routes-')))
+
+const fakeManager = (overrides = {}) => {
+  let config = {}
+  return {
+    listInstalledPlugins: () => [{ name: 'void-plugin-a', mountPath: '/a' }, { name: 'void-plugin-b', mountPath: '/b' }],
+    listAvailablePlugins: () => [{ name: 'void-plugin-c' }],
+    loadManifest: () => ({ version: 1, plugins: {} }),
+    installPlugin: async (source) => ({ success: true, plugin: 'void-plugin-c', message: `installed ${source}` }),
+    validatePluginName: () => ({ valid: true }),
+    uninstallPlugin: (name) => ({ success: true, message: `removed ${name}` }),
+    setPluginEnabled: (name, enabled) => ({ success: true, plugin: name, enabled, requiresRestart: true, message: 'Restart required.' }),
+    checkAllPluginUpdates: async () => [{ name: 'void-plugin-a', hasUpdate: false }],
+    checkPluginUpdate: async (name) => ({ name, hasUpdate: false }),
+    updatePlugin: async (name) => ({ success: true, plugin: name }),
+    loadConfig: () => structuredClone(config),
+    saveConfig: (next) => { config = structuredClone(next) },
+    savedConfig: () => config,
+    ...overrides
+  }
+}
+
+const loadedPlugin = () => ({ name: 'void-plugin-a', mountPath: '/a', status: 'active', navSection: 'Plugins', navTitle: 'A', navIcon: 'box', walkthroughsDir: '/x' })
+
+const startApp = async (t, deps = {}) => {
+  const pluginManager = 'pluginManager' in deps ? deps.pluginManager : fakeManager()
+  const plugins = [loadedPlugin()]
+  const app = express()
+  app.use(express.json())
+  app.use(ownerGate)
+  app.use('/api/plugins', createPluginRoutes({
+    pluginManager,
+    versionService: { isDocker: () => false, rebuildClient: async () => {} },
+    scheduler: null,
+    getPlugins: () => plugins,
+    ...deps
+  }))
+  const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
+  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) }))
+  t.mock.method(console, 'log', () => {})
+  const { port } = server.address()
+  const call = async (method, route, body, { owner = true } = {}) => {
+    const res = await fetch(`http://127.0.0.1:${port}/api/plugins${route}`, {
+      method,
+      headers: {
+        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(owner ? { authorization: `Bearer ${getKey()}` } : {})
+      },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    })
+    return { status: res.status, body: await res.json() }
+  }
+  return { call, pluginManager, plugins }
+}
+
+const ROUTES = [
+  ['GET', ''], ['GET', '/manifest'], ['POST', '/install', { plugin: 'void-plugin-c' }], ['DELETE', '/void-plugin-a'],
+  ['PUT', '/void-plugin-a/enable', { enabled: false }], ['PUT', '/void-plugin-a/config', { navTitle: 'X' }],
+  ['GET', '/updates'], ['GET', '/void-plugin-a/check-update'], ['POST', '/void-plugin-a/update', {}]
+]
+
+test('every plugin route needs the owner', async (t) => {
+  const { call } = await startApp(t)
+  for (const [method, route, body] of ROUTES) {
+    const res = await call(method, route, body, { owner: false })
+    assert.equal(res.status, 401, `${method} ${route}`)
+  }
+})
+
+test('changes name requireOwner themselves, not only the app-wide gate', () => {
+  const router = createPluginRoutes({ pluginManager: fakeManager(), versionService: {}, scheduler: null })
+  const guarded = router.stack
+    .filter(layer => layer.route)
+    .filter(layer => layer.route.stack.some(s => s.name === 'requireOwner'))
+    .map(layer => `${Object.keys(layer.route.methods)[0].toUpperCase()} ${layer.route.path}`)
+  assert.deepEqual(guarded.sort(), ['DELETE /:name', 'POST /:name/update', 'POST /install', 'PUT /:name/config', 'PUT /:name/enable'])
+})
+
+test('GET /api/plugins merges runtime status and hides loader internals', async (t) => {
+  const { call } = await startApp(t)
+  const res = await call('GET', '')
+  assert.equal(res.status, 200)
+  assert.deepEqual(res.body.installed.map(p => [p.name, p.loaded, p.status]), [['void-plugin-a', true, 'active'], ['void-plugin-b', false, 'stopped']])
+  assert.deepEqual(res.body.available, [{ name: 'void-plugin-c' }])
+  assert.equal(res.body.loadedPlugins[0].name, 'void-plugin-a')
+  assert.equal('walkthroughsDir' in res.body.loadedPlugins[0], false)
+})
+
+test('bootstrap mode serves an empty plugin list', async (t) => {
+  const { call } = await startApp(t, { pluginManager: null })
+  const res = await call('GET', '')
+  assert.deepEqual(res.body, { installed: [], available: [], loadedPlugins: [], bootstrapMode: true })
+})
+
+test('install, enable and uninstall validate input and answer as before', async (t) => {
+  const { call } = await startApp(t)
+  assert.deepEqual((await call('POST', '/install', {})).body, { error: 'Plugin name or gitUrl required' })
+  const installed = await call('POST', '/install', { plugin: 'void-plugin-c' })
+  assert.equal(installed.status, 200)
+  assert.equal(installed.body.plugin, 'void-plugin-c')
+  assert.equal(installed.body.rebuilding, undefined)
+
+  assert.equal((await call('PUT', '/void-plugin-a/enable', { enabled: 'yes' })).status, 400)
+  const enabled = await call('PUT', '/void-plugin-a/enable', { enabled: true })
+  assert.deepEqual(enabled.body, { success: true, plugin: 'void-plugin-a', enabled: true, requiresRestart: true, message: 'Restart required.' })
+
+  assert.deepEqual((await call('DELETE', '/void-plugin-a')).body, { success: true, message: 'removed void-plugin-a' })
+})
+
+test('config saves nav settings through the plugin manager and updates the loaded plugin', async (t) => {
+  const { call, pluginManager, plugins } = await startApp(t)
+  assert.equal((await call('PUT', '/void-plugin-x/config', { navTitle: 'X' })).status, 404)
+
+  const res = await call('PUT', '/void-plugin-a/config', { navSection: null, navTitle: 'Renamed', navIcon: 'star' })
+  assert.equal(res.status, 200)
+  assert.equal(res.body.requiresRestart, undefined)
+  assert.equal(res.body.message, 'Configuration saved.')
+  assert.deepEqual(pluginManager.savedConfig(), { 'void-plugin-a': { mountPath: '/a', navConfig: { navSection: null, navTitle: 'Renamed', navIcon: 'star' } } })
+  assert.equal(plugins[0].navTitle, 'Renamed')
+})
