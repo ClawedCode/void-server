@@ -536,12 +536,14 @@ function buildPrompt(templateId, providedValues = {}) {
     const value = resolvedValues[varName];
     // If value is truthy (exists and not empty), render the content
     if (value && (Array.isArray(value) ? value.length > 0 : true)) {
-      // If it's an array, join with newlines (for chat history)
+      // An array renders the body once per item, {{.}} standing for the item (chat history);
+      // a body without {{.}} gets the items joined with newlines
       if (Array.isArray(value)) {
-        return value.join('\n');
+        if (!content.includes('{{.}}')) return value.join('\n');
+        return value.map(item => content.replace(/\{\{\.\}\}/g, () => String(item))).join('');
       }
-      // Otherwise substitute the variable in the content
-      return content.replace(new RegExp(`\\{\\{${varName}\\}\\}`, 'g'), value);
+      // Otherwise substitute the variable in the content (a function, so `$&` in values stays literal)
+      return content.replace(new RegExp(`\\{\\{${varName}\\}\\}`, 'g'), () => value);
     }
     return '';
   });
