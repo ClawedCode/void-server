@@ -4,7 +4,6 @@
  */
 
 const BaseProvider = require('./base-provider');
-const http = require('../../lib/http-client');
 const { backendById } = require('../ai/backends');
 
 class AnthropicProvider extends BaseProvider {
@@ -42,7 +41,7 @@ class AnthropicProvider extends BaseProvider {
 
     const startTime = Date.now();
 
-    const result = await http.post(`${this.endpoint}/messages`, {
+    const result = await this.http.post(`${this.endpoint}/messages`, {
       headers: this.getHeaders(),
       body,
       timeout: this.timeout
@@ -50,13 +49,7 @@ class AnthropicProvider extends BaseProvider {
 
     const duration = Date.now() - startTime;
 
-    if (!result.ok) {
-      return {
-        success: false,
-        error: result.data?.error?.message || `API error: ${result.status}`,
-        duration
-      };
-    }
+    if (!result.ok) return this.httpFailure(result, duration);
 
     const content = result.data?.content?.[0]?.text;
 
@@ -64,7 +57,8 @@ class AnthropicProvider extends BaseProvider {
       return {
         success: false,
         error: 'No content in response',
-        duration
+        duration,
+        stopReason: result.data?.stop_reason
       };
     }
 

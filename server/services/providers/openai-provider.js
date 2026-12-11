@@ -4,7 +4,6 @@
  */
 
 const BaseProvider = require('./base-provider');
-const http = require('../../lib/http-client');
 
 class OpenAIProvider extends BaseProvider {
   constructor(config) {
@@ -45,7 +44,7 @@ class OpenAIProvider extends BaseProvider {
 
     const startTime = Date.now();
 
-    const result = await http.post(`${this.endpoint}/chat/completions`, {
+    const result = await this.http.post(`${this.endpoint}/chat/completions`, {
       headers: this.getHeaders(),
       body,
       timeout: this.timeout
@@ -53,21 +52,18 @@ class OpenAIProvider extends BaseProvider {
 
     const duration = Date.now() - startTime;
 
-    if (!result.ok) {
-      return {
-        success: false,
-        error: result.data?.error?.message || `API error: ${result.status}`,
-        duration
-      };
-    }
+    if (!result.ok) return this.httpFailure(result, duration);
 
-    const content = result.data?.choices?.[0]?.message?.content;
+    const choice = result.data?.choices?.[0];
+    const content = choice?.message?.content;
+    const stopReason = choice?.message?.refusal ? 'refusal' : choice?.finish_reason;
 
     if (!content) {
       return {
         success: false,
-        error: 'No content in response',
-        duration
+        error: choice?.message?.refusal || 'No content in response',
+        duration,
+        stopReason
       };
     }
 
@@ -76,13 +72,14 @@ class OpenAIProvider extends BaseProvider {
       content,
       model,
       duration,
-      usage: result.data?.usage
+      usage: result.data?.usage,
+      stopReason
     };
   }
 
   async testConnection() {
     // Try to list models as a connection test
-    const result = await http.get(`${this.endpoint}/models`, {
+    const result = await this.http.get(`${this.endpoint}/models`, {
       headers: this.getHeaders(),
       timeout: 10000
     });
@@ -126,7 +123,7 @@ class OpenAIProvider extends BaseProvider {
   }
 
   async getModels() {
-    const result = await http.get(`${this.endpoint}/models`, {
+    const result = await this.http.get(`${this.endpoint}/models`, {
       headers: this.getHeaders(),
       timeout: 10000
     });

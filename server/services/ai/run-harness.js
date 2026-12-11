@@ -13,6 +13,9 @@ const ENV_ALLOW_WIN = new Set(['SystemRoot', 'APPDATA', 'LOCALAPPDATA', 'USERPRO
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/;
 const EFFORT_SUFFIX = /^(.+)-(low|medium|high|xhigh|max)$/;
 
+// Combined stdout + stderr a harness may produce before it is killed (a runaway CLI must not exhaust memory).
+const OUTPUT_LIMIT_BYTES = 50 * 1024 * 1024;
+
 const tierModel = (preset, tier) => preset.models?.[tier] || preset.models?.medium || null;
 
 // Allowlisted inherited env only: nothing from the parent's provider/credential config leaks in.
@@ -81,6 +84,7 @@ const runHarness = (preset, prompt, opts = {}) => {
     spawnImpl = childProcess.spawn,
     killGroup = process.kill.bind(process),
     runtimes = {},
+    maxOutputBytes = OUTPUT_LIMIT_BYTES,
   } = opts;
   const model = tierModel(preset, tier);
   const start = Date.now();
@@ -103,8 +107,9 @@ const runHarness = (preset, prompt, opts = {}) => {
   const limit = timeoutMs || harnessById(m.resolved.harness)?.defaultTimeoutMs || 120000;
 
   return new Promise((resolve) => {
-    let out = '';
-    let err = '';
+    const out = [];
+    const err = [];
+    let outputBytes = 0;
     let timedOut = false;
     let settled = false;
     let timer = null;
@@ -131,17 +136,36 @@ const runHarness = (preset, prompt, opts = {}) => {
       timedOut = true;
       child.stdin?.end();
       killTree(child, killGroup);
-      finish({ success: false, error: `Harness timed out after ${limit}ms` });
+      finish({ success: false, errorCode: 'timeout', error: `Harness timed out after ${limit}ms` });
     }, limit);
 
-    child.stdout?.on('data', (d) => { out += d; });
-    child.stderr?.on('data', (d) => { err += d; });
+    // Chunks are kept as Buffers and decoded once, so a multibyte character split across chunks survives.
+    const collect = (into) => (d) => {
+      if (settled) return;
+      const chunk = Buffer.isBuffer(d) ? d : Buffer.from(String(d));
+      outputBytes += chunk.length;
+      if (outputBytes > maxOutputBytes) {
+        timedOut = true; // the close that follows the kill is not a result
+        child.stdin?.end();
+        killTree(child, killGroup);
+        const mib = Math.round(maxOutputBytes / (1024 * 1024));
+        return finish({
+          success: false,
+          errorCode: 'output-limit',
+          error: `Harness output exceeded ${mib >= 1 ? `${mib} MiB` : `${maxOutputBytes} bytes`}; the process was stopped (output-limit)`,
+        });
+      }
+      into.push(chunk);
+    };
+    child.stdout?.on('data', collect(out));
+    child.stderr?.on('data', collect(err));
+    const text = (chunks) => Buffer.concat(chunks).toString('utf8');
     child.stdin?.on('error', () => {});
     child.on('error', (e) => finish({ success: false, error: `Failed to start ${inv.command}: ${e.message}` }));
     child.on('close', (code) => {
       if (timedOut) return;
-      if (code !== 0) return finish({ success: false, error: (err.trim() || `Exited with code ${code}`).slice(0, 2000) });
-      finish({ success: true, content: out.trim() });
+      if (code !== 0) return finish({ success: false, error: (text(err).trim() || `Exited with code ${code}`).slice(0, 2000) });
+      finish({ success: true, content: text(out).trim() });
     });
 
     if (inv.stdin != null) child.stdin?.write(inv.stdin);
@@ -149,4 +173,4 @@ const runHarness = (preset, prompt, opts = {}) => {
   });
 };
 
-module.exports = { buildInvocation, runHarness, tierModel, baseEnv };
+module.exports = { buildInvocation, runHarness, tierModel, baseEnv, OUTPUT_LIMIT_BYTES };

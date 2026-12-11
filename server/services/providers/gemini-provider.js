@@ -4,7 +4,6 @@
  */
 
 const BaseProvider = require('./base-provider');
-const http = require('../../lib/http-client');
 
 class GeminiProvider extends BaseProvider {
   constructor(config) {
@@ -66,7 +65,7 @@ class GeminiProvider extends BaseProvider {
     // Construct URL: endpoint + /models/{model}:generateContent
     const url = `${this.endpoint}/models/${model}:generateContent`;
 
-    const result = await http.post(url, {
+    const result = await this.http.post(url, {
       headers: this.getHeaders(),
       body,
       timeout: this.timeout
@@ -74,13 +73,7 @@ class GeminiProvider extends BaseProvider {
 
     const duration = Date.now() - startTime;
 
-    if (!result.ok) {
-      return {
-        success: false,
-        error: result.data?.error?.message || `API error: ${result.status}`,
-        duration
-      };
-    }
+    if (!result.ok) return this.httpFailure(result, duration);
 
     const candidate = result.data?.candidates?.[0];
     const content = candidate?.content?.parts?.[0]?.text;
@@ -91,14 +84,16 @@ class GeminiProvider extends BaseProvider {
           return {
               success: false,
               error: 'Generation blocked by safety settings',
-              duration
+              duration,
+              stopReason: candidate.finishReason
           };
       }
       
       return {
         success: false,
         error: 'No content in response',
-        duration
+        duration,
+        stopReason: candidate?.finishReason
       };
     }
 

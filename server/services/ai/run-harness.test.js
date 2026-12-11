@@ -216,3 +216,53 @@ test('getModels: non-JSON local response resolves error', async () => {
   const r = await p.getModels();
   assert.equal(r.success, false);
 });
+
+test('the output cap defaults to 50 MiB of combined stdout and stderr', () => {
+  const { OUTPUT_LIMIT_BYTES } = require('./run-harness');
+  assert.equal(OUTPUT_LIMIT_BYTES, 50 * 1024 * 1024);
+});
+
+test('output past the cap kills the process group and fails with output-limit', async () => {
+  const child = fakeChild({ hang: true });
+  const groupKills = [];
+  const pending = runHarness(preset('claude', 'claude-subscription'), 'hi', {
+    timeoutMs: 5000,
+    maxOutputBytes: 1000,
+    spawnImpl: () => child,
+    killGroup: (pid, sig) => groupKills.push([pid, sig]),
+  });
+  child.stdout.emit('data', Buffer.alloc(600, 'a'));
+  child.stderr.emit('data', Buffer.alloc(300, 'b'));
+  assert.deepEqual(child.kills, []);
+  child.stderr.emit('data', Buffer.alloc(200, 'c'));
+  const r = await pending;
+  assert.equal(r.success, false);
+  assert.equal(r.errorCode, 'output-limit');
+  assert.match(r.error, /output-limit/);
+  assert.deepEqual(child.kills, ['SIGKILL']);
+  if (process.platform !== 'win32') assert.deepEqual(groupKills, [[-child.pid, 'SIGKILL']]);
+  // Output arriving after the kill is ignored.
+  child.stdout.emit('data', Buffer.alloc(10, 'z'));
+});
+
+test('output at exactly the cap is kept; multibyte text split across chunks survives', async () => {
+  const text = 'héllo wörld';
+  const bytes = Buffer.from(text);
+  const child = fakeChild({ hang: true });
+  const pending = runHarness(preset('claude', 'claude-subscription'), 'hi', {
+    timeoutMs: 5000, maxOutputBytes: bytes.length, spawnImpl: () => child,
+  });
+  child.stdout.emit('data', bytes.subarray(0, 2));
+  child.stdout.emit('data', bytes.subarray(2));
+  child.emit('close', 0);
+  const r = await pending;
+  assert.equal(r.success, true);
+  assert.equal(r.content, text);
+});
+
+test('a harness timeout carries errorCode timeout', async () => {
+  const r = await runHarness(preset('claude', 'claude-subscription'), 'hi', {
+    timeoutMs: 20, spawnImpl: () => fakeChild({ hang: true }), killGroup: () => {},
+  });
+  assert.equal(r.errorCode, 'timeout');
+});
