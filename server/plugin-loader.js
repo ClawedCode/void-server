@@ -55,6 +55,49 @@ const normalizeBodyLimit = (value) => {
   return bytes > 0 && bytes <= MAX_BODY_LIMIT_BYTES ? `${Number(match[1])}${match[2]}` : null;
 };
 
+// Manifest "actions": command palette entries. Each is { id, label, keywords?, path?, event? } with a
+// path (relative to the mount path; the palette navigates there) and/or an event name (the palette
+// dispatches a "void:plugin-action" DOM event carrying it). Malformed entries are dropped.
+const MAX_ACTIONS = 20;
+const MAX_KEYWORDS = 10;
+const ACTION_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const ACTION_EVENT = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,63}$/;
+const isActionPath = (p) => typeof p === 'string' && p.length <= 200 && (p === '' || p.startsWith('/')) &&
+  !p.includes('//') && !p.split(/[/?#]/).includes('..');
+
+const checkAction = (raw, seen) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'not an object';
+  const { id, label, keywords = [], path: actionPath, event } = raw;
+  if (typeof id !== 'string' || !ACTION_ID.test(id)) return `invalid id ${JSON.stringify(id)}`;
+  if (seen.has(id)) return `duplicate id ${id}`;
+  if (typeof label !== 'string' || !label.trim() || label.length > 80) return `${id}: label must be 1-80 characters`;
+  if (!Array.isArray(keywords) || !keywords.every(k => typeof k === 'string' && k.length <= 40)) return `${id}: keywords must be short strings`;
+  if (actionPath === undefined && event === undefined) return `${id}: needs a path or an event`;
+  if (actionPath !== undefined && !isActionPath(actionPath)) return `${id}: path must be relative to the mount path`;
+  if (event !== undefined && !(typeof event === 'string' && ACTION_EVENT.test(event))) return `${id}: invalid event name`;
+  return null;
+};
+
+function normalizeActions(declared) {
+  const actions = [];
+  const rejected = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(declared) ? declared : []) {
+    const problem = checkAction(raw, seen);
+    if (problem) { rejected.push(problem); continue; }
+    if (actions.length === MAX_ACTIONS) { rejected.push(`${raw.id}: more than ${MAX_ACTIONS} actions`); continue; }
+    seen.add(raw.id);
+    actions.push({
+      id: raw.id,
+      label: raw.label.trim(),
+      keywords: (raw.keywords || []).slice(0, MAX_KEYWORDS),
+      ...(raw.path !== undefined && { path: raw.path }),
+      ...(raw.event !== undefined && { event: raw.event })
+    });
+  }
+  return { actions, rejected };
+}
+
 // Load manifest.json from a plugin directory
 function loadPluginManifest(pluginPath) {
   const manifestPath = path.join(pluginPath, 'manifest.json');
@@ -200,6 +243,11 @@ async function loadPlugin(app, core, pluginPath) {
   }
   const capabilities = normalizeCapabilities(declared);
 
+  const { actions, rejected: rejectedActions } = normalizeActions(manifest?.actions);
+  if (rejectedActions.length) {
+    console.log(`⚠️ ${pluginName} declares invalid actions (ignored): ${rejectedActions.join('; ')}`);
+  }
+
   const bodyLimit = normalizeBodyLimit(manifest?.bodyLimit);
   if (manifest?.bodyLimit !== undefined && !bodyLimit) {
     console.log(`⚠️ ${pluginName} declares an invalid bodyLimit (ignored): ${JSON.stringify(manifest.bodyLimit)}`);
@@ -279,6 +327,7 @@ async function loadPlugin(app, core, pluginPath) {
     navTitle: navConfig.navTitle,
     navIcon: navConfig.navIcon,
     navItems: Array.isArray(manifest?.nav?.items) ? manifest.nav.items : [],
+    actions,
     capabilities,
     clientRoutes: resolvedRoutes,
     clientEntry: manifest?.client?.entry || null,
@@ -359,6 +408,7 @@ module.exports = {
   CAPABILITIES,
   normalizeCapabilities,
   normalizeBodyLimit,
+  normalizeActions,
   createJsonBodyParser,
   loadPluginManifest,
   buildPluginContext,
