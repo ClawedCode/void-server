@@ -36,6 +36,7 @@ data/
 ├── notifications/      # notifications.json: the notification center behind the header bell (0600)
 ├── video-downloads/    # Video download plugin data
 ├── ai/                 # usage.jsonl: append-only AI usage ledger, one line per call (no prompt or reply text)
+├── imagegen/           # Image generation: config.json (Settings › Images) and images/ (<id>.<ext> + <id>.json sidecar); see below
 ├── policy/             # Output policy (Settings › Policy): rules.json and violations.jsonl (+ violations.1.jsonl), 0700 / 0600; see AI-SAFETY.md
 ├── agent-safety/       # trust.json: default trust-store file of the agent-safety helpers (features pass their own file; 0600)
 ├── plugin-workers/     # status.json: last known state of each plugin worker, read by npm run doctor
@@ -63,7 +64,7 @@ data/
 { "version": 1, "overrides": { "wallet": false, "audio": true } }
 ```
 
-Only features listed here are pinned; any other feature follows auto-detection or its default (every optional feature is on by default). `PUT /api/features/:id` with `{ "enabled": null }` removes an entry. Turning a feature off never touches its data (`data/wallets/`, `data/federation/`, `data/ipfs/`, `data/audio/`, `data/browsers/`, `data/walkthroughs/`): it only hides the pages, suspends the jobs and blocks the API routes, and turning it back on brings everything back. A file that is not valid JSON is logged and left alone: every feature uses its default and changes answer 500 until you fix or delete it. Deleting the file resets every feature to its default.
+Only features listed here are pinned; any other feature follows auto-detection or its default (every optional feature is on by default, except image generation, which is detected as on once a generator is enabled in `imagegen/config.json`). `PUT /api/features/:id` with `{ "enabled": null }` removes an entry. Turning a feature off never touches its data (`data/wallets/`, `data/federation/`, `data/ipfs/`, `data/audio/`, `data/browsers/`, `data/walkthroughs/`): it only hides the pages, suspends the jobs and blocks the API routes, and turning it back on brings everything back. A file that is not valid JSON is logged and left alone: every feature uses its default and changes answer 500 until you fix or delete it. Deleting the file resets every feature to its default.
 
 `scheduler/state.json` keeps entries for jobs that are not registered right now (a disabled plugin, say), so their history and the owner's settings come back with them. A lock file left behind by a process that died mid-run is reported as an interrupted run at the next boot and removed.
 
@@ -191,6 +192,16 @@ The default file of `createTrustStore` (`server/lib/agent-safety/`): trust tiers
 | `archive.jsonl` (+ `archive.1.jsonl`) | Append-only, one line per decision: time, code (`reply.sent`, `guard.in.deny`, ...), message, channel and user ids, tier, posture, reason or signal codes, lengths and 16-hex sha256 prefixes of the message and reply. Message and reply text are written only while **Store message text** is on. 0600; rotates to `archive.1.jsonl` at 5 MiB. Messages from channels outside the allowlist, direct messages, the bot's own and blocked people's messages are never written. |
 
 Deleting the directory resets the bot to its defaults (off, dry run, no channels) without touching the token.
+
+### Image generation (`data/imagegen/`)
+
+| File | Contents |
+|------|----------|
+| `config.json` | `{ "version": 1, "defaultAdapter", "adapters": { "http-sd" \| "comfy" \| "openai-images": { "enabled", "timeoutMs", "defaults", ... } } }` from Settings › Images, written atomically. Adapter settings are a base URL and model, an uploaded ComfyUI workflow, or the OpenAI model and the *name* of the secret holding the API key (the key itself stays encrypted in `secrets.json`). An adapter section that no longer validates is read as switched off, with a log line. |
+| `images/<id>.png\|jpg\|webp` | Generated images, byte for byte as the backend returned them (embedded metadata, provenance data and watermarks are kept). Written through a temp file and renamed. At most 25 MiB each. |
+| `images/<id>.json` | Our sidecar, written after the image: `id`, `file`, `mime`, `bytes`, `sha256`, `createdAt`, `adapter`, `model`, `prompt`, `negativePrompt`, `seed`, `params` (size, steps, guidance, count, strength), `initImage` (`mime` and `sha256` of a start image, never its bytes), `jobId` and `source` (`owner` or `plugin:<name>`). |
+
+Deleting an image from the gallery removes both files. Deleting `images/` empties the gallery; deleting `config.json` switches every generator off. See [IMAGEGEN.md](IMAGEGEN.md).
 
 ### AI usage ledger (`data/ai/usage.jsonl`)
 

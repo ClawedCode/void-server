@@ -58,6 +58,7 @@ void-server/
 - [docs/PROMPTS.md](docs/PROMPTS.md) - Prompt template syntax, lint, and staged prompts
 - [docs/PLUGINS.md](docs/PLUGINS.md) - Plugin development guide
 - [docs/MCP.md](docs/MCP.md) - MCP server exposing the memory graph to coding agents (stdio and HTTP)
+- [docs/IMAGEGEN.md](docs/IMAGEGEN.md) - Image generation: backends (SD WebUI API, ComfyUI, OpenAI Images), parameters, jobs, gallery
 - [docs/MEDIA.md](docs/MEDIA.md) - Media quality gates: flash safety, frame and sequence checks, quality score, contact sheets, GLSL checks
 - [docs/WALKTHROUGHS.md](docs/WALKTHROUGHS.md) - Walkthrough scenarios, sessions and the page bridge
 - [docs/THEME.md](docs/THEME.md) - Theme system, CSS variables, Tailwind classes
