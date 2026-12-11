@@ -194,8 +194,9 @@ test('a new federation peer that is not yet trusted (and not a built-in node) no
   const manifest = { serverId: 'void-1234abcd', publicKey: 'pk', version: '0.18.0', capabilities: [] }
   service.addPeer(manifest, 'https://peer.example:4420')
   service.addPeer(manifest, 'https://peer.example:4420') // known peer: an update, no notice
-  service.addPeer({ ...manifest, serverId: 'void-trusted1', trustLevel: 'trusted' }, 'https://trusted.example')
-  service.addPeer({ ...manifest, serverId: 'void-builtin1', isProtected: true }, 'https://bootstrap.example') // built-in node
+  // Trust and protection come from local bootstrap config (the third argument), never from a manifest
+  service.addPeer({ ...manifest, serverId: 'void-trusted1' }, 'https://trusted.example', { trustLevel: 'trusted' })
+  service.addPeer({ ...manifest, serverId: 'void-builtin1' }, 'https://bootstrap.example', { isProtected: true }) // built-in node
   await settle()
   assert.equal(rec.calls.length, 1)
   assert.equal(rec.calls[0].priority, 'normal')
