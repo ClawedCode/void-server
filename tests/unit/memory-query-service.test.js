@@ -40,6 +40,8 @@ test('chat retrieval uses hybrid search and keeps each memory\'s provenance', as
   assert.deepEqual(out.memories.map(m => m.id), ['a', 'b', 'r'])
   assert.equal(out.memories[0].matchSource, 'hybrid')
   assert.deepEqual(out.memories[0].provenance.sources, ['vector', 'fulltext'])
+  assert.equal(out.memories[0].similarity, 0.9, 'vector cosine kept as similarity (MCP recall score)')
+  assert.equal(out.memories[2].similarity, undefined)
   assert.equal(out.memories[2].matchSource, 'recent')
   assert.equal(out.memories[2].provenance, null)
   assert.equal(out.memories.filter(m => m.id === 'a').length, 1, 'deduplicated, hybrid entry wins')

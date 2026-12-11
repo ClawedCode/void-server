@@ -37,6 +37,13 @@ test('without Neo4j the search reads the file backup and says so', async () => {
   assert.deepEqual(out.search, { mode: 'file-backup', notes: ['neo4j-unavailable'], k: null })
 })
 
+test('searchMemories (used by the MCP memory tools) returns the hybrid results as a plain list', async () => {
+  const results = [{ memory: { properties: { id: 'm1', content: 'void' } }, provenance: prov }]
+  const search = { search: async (text, opts) => ({ results: results.slice(0, opts.limit), mode: 'hybrid', notes: [], k: 60 }) }
+  const memories = await memoryService.searchMemories('void', { limit: 3 }, { db: { isAvailable: async () => true }, search })
+  assert.deepEqual(memories.map(m => [m.id, m.provenance]), [['m1', prov]])
+})
+
 // ---------- the route, with the memory service stubbed ----------
 
 const servicePath = require.resolve('../../server/services/memory-service')

@@ -73,10 +73,10 @@ For HTTP, point the client at `http://127.0.0.1:<port>/api/mcp` and have it send
 
 | Tool | Arguments | What it does |
 |------|-----------|--------------|
-| `memory_search` | `query`, `limit?` | Memories whose text or tags contain the query (the same search as the Memories page) |
+| `memory_search` | `query`, `limit?` | Hybrid search (vector + full-text, rank-fused; the same search as the Memories page), see [MEMORIES.md](MEMORIES.md#hybrid-search) |
 | `memory_get` | `id` | One memory by id |
 | `memory_related` | `id`, `limit?` | Memories linked to that memory in the graph (up to two hops), most important first |
-| `memory_recall` | `context`, `limit?` | The memories chat would pull in as context for that text: semantic match, keywords and recent important memories, ranked; each says how it matched (`match`, plus `score` for semantic matches) |
+| `memory_recall` | `context`, `limit?` | The memories chat would pull in as context for that text: hybrid search, memories about the user and recent important memories, ranked; each says how it matched (`match`, plus `score`, the cosine similarity, when it matched by vector) |
 | `memory_add` | `content`, `category?`, `importance?` | Stores a new memory (`source: "mcp"`). Only with write access, see below |
 
 Each tool returns one text block holding JSON:

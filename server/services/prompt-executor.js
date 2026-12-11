@@ -311,8 +311,10 @@ async function executeChat(chatId, userMessage, options = {}) {
     return result;
   }
 
-  // Recalled memories and why each matched (search mode, sources, ranks)
-  const memoryDebug = memoryQueryService.buildMemoryDebug(relevantMemories, memorySearch);
+  // Recalled memories and why each matched (search mode, sources, ranks); nothing to show with memory off
+  const memoryDebug = useMemory
+    ? memoryQueryService.buildMemoryDebug(relevantMemories, memorySearch)
+    : { memorySearch: null, memoriesRetrieved: [] };
 
   // Build debug info if requested
   const debugInfo = options.debug ? {

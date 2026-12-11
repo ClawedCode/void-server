@@ -392,6 +392,13 @@ async function searchMemoriesWithProvenance(query, { limit = 20 } = {}, { db = g
 }
 
 /**
+ * Hybrid search returning only the memories (each still carries `provenance`)
+ */
+async function searchMemories(query, { limit = 10 } = {}, deps) {
+  return (await searchMemoriesWithProvenance(query, { limit }, deps)).memories;
+}
+
+/**
  * Get memories by keywords
  */
 async function getMemoriesByKeywords(keywords, limit = 5) {
@@ -772,6 +779,7 @@ module.exports = {
   createMemory,
   updateMemory,
   deleteMemory,
+  searchMemories,
   searchMemoriesWithProvenance,
   getMemoriesByKeywords,
   getMemoriesByCategory,

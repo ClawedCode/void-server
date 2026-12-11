@@ -179,7 +179,8 @@ async function retrieveRelevantMemories(context, { db = getNeo4jService(), searc
       ...formatMemory(memory),
       relevanceScore: RELEVANCE.hybridBase + RELEVANCE.hybridSpan * Math.min(1, provenance.fusedScore / maxFused),
       matchSource: 'hybrid',
-      provenance
+      provenance,
+      ...(provenance.vectorScore != null && { similarity: provenance.vectorScore })
     })));
   }
 
