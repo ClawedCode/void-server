@@ -7,7 +7,7 @@ const path = require('path')
 const express = require('express')
 const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-service')
 const { ownerGate } = require('../../server/middleware/owner-gate')
-const { createPluginRoutes } = require('../../server/routes/plugins')
+const { createPluginRoutes, RESERVED_MOUNT_SEGMENTS } = require('../../server/routes/plugins')
 const { setIO, OWNER_ROOM } = require('../../server/utils/broadcast')
 
 loadOrCreateKey(fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-routes-')))
@@ -184,4 +184,40 @@ test('enabling or disabling never rebuilds the client, even in Docker', async (t
   }
   assert.equal(rebuilds, 0)
   assert.deepEqual(events, [])
+})
+
+test('a changed mountPath must be one free segment outside the core routes', async (t) => {
+  const { call, pluginManager } = await startApp(t)
+  const refused = [
+    ['a/b', /one segment/], ['/a/b', /one segment/], ['/', /one segment/], ['/../x', /one segment/], ['/a b', /one segment/],
+    [`/${'x'.repeat(65)}`, /one segment/], [42, /one segment/], [{ path: '/x' }, /one segment/],
+    ['/api', /void-server itself/], ['/Settings', /void-server itself/], ['/owner', /void-server itself/], ['/assets', /void-server itself/],
+    ['/B', /already used by void-plugin-b/]
+  ]
+  for (const [mountPath, message] of refused) {
+    const res = await call('PUT', '/void-plugin-a/config', { mountPath })
+    assert.equal(res.status, 400, JSON.stringify(mountPath))
+    assert.match(res.body.error, message, JSON.stringify(mountPath))
+  }
+  assert.deepEqual(pluginManager.savedConfig(), {})
+
+  const unchanged = await call('PUT', '/void-plugin-a/config', { mountPath: '/a' })
+  assert.equal(unchanged.status, 200)
+  assert.equal(unchanged.body.requiresRestart, false)
+
+  const moved = await call('PUT', '/void-plugin-a/config', { mountPath: '/my_plugin-2' })
+  assert.equal(moved.status, 200)
+  assert.equal(moved.body.requiresRestart, true)
+  assert.equal(pluginManager.savedConfig()['void-plugin-a'].mountPath, '/my_plugin-2')
+})
+
+test('reserved mount segments cover every core API prefix, client page and public path', () => {
+  const root = path.join(__dirname, '../..')
+  const read = (file) => fs.readFileSync(path.join(root, file), 'utf8')
+  const apiPrefixes = [...read('server/index.js').matchAll(/app\.(?:use|get|post|put|patch|delete)\(\s*'\/api\/([^/']+)/g)].map(m => m[1])
+  const pages = [...read('client/src/App.jsx').matchAll(/path="\/?([^/":*]+)/g)].map(m => m[1])
+  const publicPaths = fs.readdirSync(path.join(root, 'client/public')).filter(name => !name.includes('.'))
+  assert.ok(apiPrefixes.length > 10 && pages.length > 10)
+  const missing = [...new Set([...apiPrefixes, ...pages, ...publicPaths])].filter(s => !RESERVED_MOUNT_SEGMENTS.has(s.toLowerCase()))
+  assert.deepEqual(missing, [])
 })

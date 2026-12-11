@@ -35,6 +35,35 @@ const rebuildClientInBackground = (versionService, payload, readyMessage) =>
       broadcastToOwner('plugin:rebuild:failed', { ...payload, error: err.message });
     });
 
+// A mount path is one URL segment: the plugin's pages live at /<segment>, its API at /api/<segment>
+// and its static assets at /<segment>/assets (server/plugin-loader.js, client/src/App.jsx).
+const MOUNT_PATH = /^\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+// Segments void-server itself answers at, compared lower-cased (Express and React Router match paths
+// case-insensitively). tests/unit/plugin-routes.test.js keeps this in step with server/index.js,
+// client/src/App.jsx and client/public.
+const RESERVED_MOUNT_SEGMENTS = new Set([
+  // Server paths, the built client's /assets, the Vite dev server's /src and /node_modules, client/public
+  'api', 'health', 'wallet', 'assets', 'src', 'node_modules', 'icons', 'tokens',
+  // Client pages
+  'logs', 'plugins', 'settings', 'chat', 'prompts', 'memories', 'browsers', 'ipfs', 'federation',
+  'audio', 'images', 'renders', 'walkthroughs',
+  // Core API prefixes (/api/<segment>)
+  'ai', 'audit', 'backup', 'client-errors', 'features', 'imagegen', 'incidents', 'jobs', 'mcp',
+  'media', 'notifications', 'owner', 'pm2', 'policy', 'secrets', 'server', 'system', 'version'
+]);
+
+// Why a requested mount path is refused, or null when it is usable
+const mountPathError = (mountPath) => {
+  if (typeof mountPath !== 'string' || !MOUNT_PATH.test(mountPath)) {
+    return 'mountPath must be "/" followed by one segment of letters, digits, "-" or "_" (at most 64 characters)';
+  }
+  if (RESERVED_MOUNT_SEGMENTS.has(mountPath.slice(1).toLowerCase())) {
+    return `mountPath ${mountPath} is used by void-server itself`;
+  }
+  return null;
+};
+
 const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugins = getLoadedPlugins }) => {
   const router = express.Router();
 
@@ -46,6 +75,14 @@ const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugi
     console.log('🐳 Docker detected - auto-rebuilding client bundle...');
     result.rebuilding = true;
     rebuildClientInBackground(versionService, { plugin: result.plugin }, 'plugin ready to use');
+  };
+
+  // Refuses a mount path another installed or loaded plugin already has (case-insensitive)
+  const mountPathTakenError = (name, mountPath) => {
+    const wanted = mountPath.toLowerCase();
+    const owner = [...pluginManager.listInstalledPlugins(), ...getPlugins()]
+      .find(p => p.name !== name && typeof p.mountPath === 'string' && p.mountPath.toLowerCase() === wanted);
+    return owner ? `mountPath ${mountPath} is already used by ${owner.name}` : null;
   };
 
   if (!pluginManager) {
@@ -152,6 +189,12 @@ const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugi
       return res.status(404).json({ error: 'Plugin not found' });
     }
 
+    // A changed mount path must be one free segment; an unchanged one is kept as it is
+    if (mountPath && mountPath !== plugin.mountPath) {
+      const error = mountPathError(mountPath) || mountPathTakenError(name, mountPath);
+      if (error) return res.status(400).json({ error });
+    }
+
     const savedConfig = pluginManager.loadConfig();
 
     savedConfig[name] = {
@@ -208,4 +251,4 @@ const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugi
   return router;
 };
 
-module.exports = { createPluginRoutes, rebuildClientInBackground };
+module.exports = { createPluginRoutes, rebuildClientInBackground, RESERVED_MOUNT_SEGMENTS };
