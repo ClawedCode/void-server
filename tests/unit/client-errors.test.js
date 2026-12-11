@@ -120,6 +120,18 @@ test('repeats within the dedupe window are counted, not written', async () => {
   assert.equal(group.count, 3)
 })
 
+test('each written report is announced to the owner once; deduped repeats are not', async () => {
+  const notes = []
+  const { log, advance } = makeLog({ dedupeMs: 60_000, notify: (event, payload) => notes.push([event, payload]) })
+  const first = await log.record(report())
+  advance(1000)
+  await log.record(report())
+  assert.deepEqual(notes, [['client-errors:recorded', { fingerprint: first.fingerprint }]])
+  advance(60_000)
+  await log.record(report())
+  assert.equal(notes.length, 2)
+})
+
 test('the log rotates at its size cap and keeps one previous file', async () => {
   const { log, dir, advance } = makeLog({ maxBytes: 2000, dedupeMs: 0 })
   for (let i = 0; i < 30; i++) {

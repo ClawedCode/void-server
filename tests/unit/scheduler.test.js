@@ -232,6 +232,20 @@ test('conflictsWith defers a job until the conflicting job finishes', async () =
   assert.equal(scheduler.get('backup').nextRun, iso(START + 20 * MIN))
 })
 
+test('runs are announced to the owner as they start and finish (jobs:changed)', async () => {
+  const notes = []
+  const { scheduler, clock } = await makeScheduler({ notify: (event, payload) => notes.push([event, payload]) })
+  const gate = deferred()
+  scheduler.register({ id: 'job', name: 'Job', schedule: 'manual', enabled: false, run: () => gate.promise })
+  const { done } = await scheduler.runNow('job')
+  assert.deepEqual(notes, [['jobs:changed', { id: 'job', running: true }]])
+  gate.resolve()
+  await done
+  await clock.settle()
+  assert.deepEqual(notes, [['jobs:changed', { id: 'job', running: true }], ['jobs:changed', { id: 'job', running: false }]])
+  await scheduler.stop()
+})
+
 test('runNow starts a job immediately, refuses while running and for unknown ids', async () => {
   const { scheduler, clock } = await makeScheduler()
   const gate = deferred()

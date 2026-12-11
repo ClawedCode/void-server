@@ -5,6 +5,7 @@ const { dataPath } = require('../utils/data-dir');
 const { spawn } = require('child_process');
 const { findChrome, getChromeInfo } = require('./chrome-finder');
 const { writeJsonAtomic } = require('../lib/atomic-json');
+const { broadcastToOwner } = require('../utils/broadcast');
 
 /**
  * Browser Management Service
@@ -310,6 +311,15 @@ async function getBrowserStatus(id) {
 }
 
 /**
+ * Tell the owner's open pages that a launched browser has exited (the Browsers page refreshes its
+ * list and reports a saved session on it instead of polling the status route).
+ */
+async function announceBrowserExit(id) {
+  const authenticated = await checkAuthentication(id);
+  broadcastToOwner('browser:status', { id, running: false, authenticated });
+}
+
+/**
  * Launch browser for authentication
  * Opens native Chrome/Chromium window with profile directory
  */
@@ -380,6 +390,7 @@ async function launchBrowser(id, options = {}) {
   // Handle process exit to clean up tracking
   browserProcess.on('exit', () => {
     runningBrowsers.delete(id);
+    announceBrowserExit(id);
   });
 
   browserProcess.on('error', (err) => {
@@ -592,6 +603,7 @@ module.exports = {
   launchBrowser,
   closeBrowser,
   checkAuthentication,
+  announceBrowserExit,
   getBrowserContext,
   getProfileDir,
   getUsedPorts,
