@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Terminal, Copy, Download, RefreshCw, Eye } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -580,11 +580,7 @@ function AsciiGeneratorPage() {
   const [output, setOutput] = useState('');
   const outputRef = useRef(null);
 
-  useEffect(() => {
-    generateOutput();
-  }, [inputText, boxWidth, useBox, headerText]);
-
-  const generateOutput = () => {
+  const generateOutput = useCallback(() => {
     if (!inputText.trim()) {
       setOutput('');
       return;
@@ -623,7 +619,11 @@ function AsciiGeneratorPage() {
     } else {
       setOutput(generateAsciiText(inputText));
     }
-  };
+  }, [inputText, boxWidth, useBox, headerText]);
+
+  useEffect(() => {
+    generateOutput();
+  }, [generateOutput]);
 
   const copyToClipboard = async () => {
     await navigator.clipboard.writeText(output);

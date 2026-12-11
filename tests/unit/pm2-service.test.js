@@ -34,6 +34,7 @@ test('isValidAppName accepts pm2 app names and rejects shell or option-like inpu
 test('runPm2 runs node with the pm2 bin and an argument array, never a shell', async () => {
   const runner = fakeRunner()
   const pm2 = createPm2Service({ ...runner, pm2Bin: PM2_BIN })
+  // eslint-disable-next-line no-restricted-syntax -- the service must ignore a caller's shell: true
   const out = await pm2.runPm2(['jlist'], { shell: true })
   assert.equal(out, 'ok\n')
   const [call] = runner.calls
@@ -68,6 +69,7 @@ test('falls back to a pm2 on PATH (still no shell) when the local bin is missing
 test('spawnPm2 spawns node with an argument array and no shell', () => {
   const runner = fakeRunner()
   const pm2 = createPm2Service({ ...runner, pm2Bin: PM2_BIN })
+  // eslint-disable-next-line no-restricted-syntax -- the service must ignore a caller's shell: true
   pm2.spawnPm2(['logs', '--raw'], { shell: true })
   const [call] = runner.calls
   assert.equal(call.file, process.execPath)

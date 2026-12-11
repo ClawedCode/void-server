@@ -495,7 +495,7 @@ router.post('/dht/bootstrap', requireFederationRole('admin'), async (req, res) =
 
 // POST /api/federation/dht/announce - Announce this node to the network
 router.post('/dht/announce', async (req, res) => {
-  const { nodeId, endpoint, publicKey, serverId, capabilities, timestamp, signature } = req.body;
+  const { nodeId, endpoint, publicKey, serverId, signature } = req.body;
 
   // If called without body, announce ourselves
   if (!nodeId) {
@@ -547,7 +547,7 @@ router.post('/dht/announce', async (req, res) => {
 
 // POST /api/federation/dht/peer-push - Receive push notification of new peer
 router.post('/dht/peer-push', (req, res) => {
-  const { nodeId, endpoint, publicKey, serverId, capabilities, timestamp, signature } = req.body;
+  const { nodeId, endpoint, publicKey, serverId, signature } = req.body;
   console.log(`🌐 POST /api/federation/dht/peer-push from=${serverId}`);
 
   if (!nodeId || !endpoint || !publicKey || !serverId) {
@@ -1441,7 +1441,7 @@ router.post('/memories/import',
   requireFederationRole('peer'),
   requirePeerTrustLevel(['verified', 'trusted']),
   async (req, res) => {
-    const { exportData, skipDuplicates, dryRun, requesterId } = req.body;
+    const { exportData, skipDuplicates, dryRun } = req.body;
     console.log(`🌐 POST /api/federation/memories/import dryRun=${dryRun || false} trustLevel=${req.federationPeer?.trustLevel || 'local'}`);
 
     if (!exportData || !exportData.manifest || !exportData.memories) {

@@ -11,13 +11,11 @@ const path = require('path');
 const { dataPath } = require('../utils/data-dir');
 const { getNeo4jService } = require('./neo4j-service');
 const { getEmbeddingService } = require('./embedding-service');
-const { writeJsonAtomic } = require('../lib/atomic-json');
 const { getHybridSearch } = require('./memory-search');
 const { SHARED, activeScopes, isVisible, parseScope, scopeOf } = require('./memory-scope');
 
 const CONFIG_DIR = dataPath('memories');
 const MEMORIES_FILE = path.join(CONFIG_DIR, 'memories.json');
-const BACKUP_FILE = path.join(CONFIG_DIR, 'backups/memories.backup.json');
 
 // Category and stage configurations
 const CATEGORIES = {
@@ -156,29 +154,6 @@ async function generateMemoryId() {
   const nextNum = (typeof count === 'object' ? count.toNumber() : count) + 1;
 
   return `mem_${String(nextNum).padStart(3, '0')}`;
-}
-
-/**
- * Ensure config directory exists
- */
-async function ensureConfigDir() {
-  await fs.mkdir(CONFIG_DIR, { recursive: true });
-  await fs.mkdir(path.dirname(BACKUP_FILE), { recursive: true });
-}
-
-/**
- * Save memories to file backup
- */
-async function saveToFile(memories) {
-  await ensureConfigDir();
-
-  const data = {
-    version: '2.0',
-    lastUpdated: new Date().toISOString(),
-    memories
-  };
-
-  await writeJsonAtomic(MEMORIES_FILE, data);
 }
 
 /**
@@ -685,7 +660,6 @@ async function getMaintenanceData() {
  * Bulk delete memories
  */
 async function bulkDeleteMemories(ids) {
-  const neo4j = getNeo4jService();
   let deleted = 0;
 
   for (const id of ids) {

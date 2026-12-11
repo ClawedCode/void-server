@@ -9,7 +9,6 @@
  */
 
 const { getNeo4jService } = require('./neo4j-service');
-const { getFederationService } = require('./federation-service');
 const { SHARED_ONLY } = require('./memory-scope');
 
 // Quality scoring weights

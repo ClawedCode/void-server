@@ -349,35 +349,6 @@ const listAvailablePlugins = () => {
 };
 
 // ============================================================================
-// Git Operations
-// ============================================================================
-
-/**
- * Execute a git command and return result
- * @param {Array} args - Git command arguments
- * @param {Object} options - Options for spawnSync
- * @returns {{success: boolean, stdout?: string, stderr?: string, error?: string}}
- */
-const execGit = (args, options = {}) => {
-  const result = spawnSync('git', args, {
-    cwd: options.cwd || PROJECT_ROOT,
-    encoding: 'utf8',
-    windowsHide: true,
-    ...options
-  });
-
-  if (result.status !== 0) {
-    return {
-      success: false,
-      error: result.stderr?.trim() || result.error?.message || 'Git command failed',
-      stderr: result.stderr
-    };
-  }
-
-  return { success: true, stdout: result.stdout?.trim() };
-};
-
-// ============================================================================
 // Plugin Installation
 // ============================================================================
 
