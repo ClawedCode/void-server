@@ -193,6 +193,7 @@ Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyn
 | `ctx.services.render` | `{ htmlToPng(html, options) }`, only with the `render` capability |
 | `ctx.services.broadcast` | `broadcast(event, payload)`, only with the `broadcast` capability |
 | `ctx.services.secrets` | `{ get(name), set(name, value, { description }), delete(name), list() }`, only with the `secrets` capability |
+| `ctx.services.schedule` | `{ register, unregister, list, get, runNow }` for recurring jobs, only with the `schedule` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
 | `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `updateJson` |
 | `ctx.log` | `info`, `warn`, `error` loggers prefixed with the plugin's short name |
@@ -210,7 +211,7 @@ Ids that arrive in a request must pass `ctx.lib.assertSafeId` (`^[A-Za-z0-9_-]{1
 Plugins declare what they need in `manifest.json`; unknown names are ignored with a warning.
 
 ```json
-{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets"] }
+{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule"] }
 ```
 
 | Capability | Effect |
@@ -220,6 +221,48 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 | `broadcast` | `ctx.services.broadcast(event, payload)` emits `<plugin-short-name>:<event>` (for example `mud:game:progress`) over Socket.IO to the owner only, meaning sockets that authenticated with the owner key. Send small payloads such as ids and names, never whole documents. |
 | `walkthrough` | The plugin's `walkthroughs/*.json` scenarios are listed read-only by the core walkthrough service. See [WALKTHROUGHS.md](WALKTHROUGHS.md). |
 | `secrets` | `ctx.services.secrets` stores encrypted named values (AES-256-GCM, see [SECURITY.md](SECURITY.md#named-secrets)), all async: `get(name)` resolves to the value or `null`, `set(name, value, { description })` resolves to metadata, `delete(name)` to `true`/`false`, `list()` to metadata (`name`, `description`, `createdAt`, `updatedAt`; never values). Names match `^[A-Za-z0-9_.-]{1,80}$` and are stored as `<plugin-name>/<name>`, so a plugin only ever sees its own secrets; any other name throws `HttpError(400)`. Values (up to 64 KiB) are registered with the log scrubber when set or read, and set/delete are audited by name. The owner can set a plugin's secret in Settings → Secrets as `void-plugin-name/NAME`, which is the usual way to hand a plugin an API key. Never log, return or broadcast a value you read. |
+| `schedule` | `ctx.services.schedule` registers recurring jobs with the core scheduler; see [Scheduled jobs](#scheduled-jobs-schedule-capability) below. |
+
+### Scheduled jobs (`schedule` capability)
+
+Use the scheduler instead of your own `setInterval`: jobs survive restarts, show up under **Settings → Jobs** (where the owner can pause them, run them now or change their schedule), never overlap themselves, and are drained on shutdown.
+
+```javascript
+module.exports = (app, ctx) => {
+  const { schedule } = ctx.services;
+
+  schedule.register({
+    id: 'digest',                       // becomes "void-plugin-example:digest"
+    name: 'Nightly digest',
+    schedule: { trigger: 'daily 02:00-04:00', days: [1, 2, 3, 4, 5] },
+    run: async ({ signal, reason, log }) => {
+      // reason: 'schedule' or 'manual'; signal aborts when the server shuts down
+      log('building digest');
+      await buildDigest({ signal });
+    }
+  });
+};
+```
+
+| Method | Description |
+|--------|-------------|
+| `register({ id, name, schedule, run, enabled, maxRuntimeMs, conflictsWith })` | Adds or replaces a job and returns its status. `id` must match `^[A-Za-z0-9_-]{1,80}$`; the stored id is `<plugin-name>:<id>` and the owner is always the plugin. `name` defaults to `id`, `enabled` to `true`, `maxRuntimeMs` to one hour. `conflictsWith` lists the plugin's own job ids that must not be running when this one starts (the run waits until they finish). Invalid input throws `HttpError(400)`. |
+| `unregister(id)` | Removes the job (a running run is signalled to stop and still recorded). Returns `true` if it existed. |
+| `list()` / `get(id)` | Status of the plugin's own jobs: `enabled`, `schedule`, `trigger`, `running`, `lastRun`, `lastDurationMs`, `lastResult` (`ok`, `error` or `interrupted`), `lastError`, `nextRun`, `deferred`. |
+| `runNow(id)` | Starts the job now and resolves with its status; rejects with 409 while it (or a job it conflicts with) is running, 404 for an unknown id. |
+
+A plugin can only reach jobs in its own namespace. Its jobs are removed when its init fails, when it is disabled or uninstalled, and when plugins are reloaded; register them again from the server entry on the next load. The owner's toggles and schedule edits are stored in `data/scheduler/state.json` and win over the `enabled` and `schedule` the plugin registers, so re-registering on every boot is safe.
+
+**Schedules** are a trigger, optionally with filters. Times are the server's local time.
+
+| Trigger | Example | Runs |
+|---------|---------|------|
+| Cron (5 fields: minute hour day-of-month month day-of-week) | `'0 2 * * *'`, `'*/15 9-17 * * mon-fri'`, `'@daily'` | at matching minutes; `*`, ranges, lists, `*/n` steps and `jan`/`mon` names work, and when both day fields are set either may match |
+| Interval | `'every 30s'`, `'every 5m'`, `'every 2h'`, `'every 1d'`, or `{ type: 'interval', everyMs }` | every period (10 s to 366 days) after the previous run started, or after it ended if it overran |
+| Daily window | `'daily 02:00-04:00'` (may cross midnight) | once a day at a random time inside the window |
+| Manual | `'manual'` | only through Run now |
+
+Pass a trigger string, or `{ trigger, days, quietHours }`: `days` is a list of weekdays (`0` = Sunday) the job may run on, and a run that falls inside `quietHours: { start: 'HH:MM', end: 'HH:MM' }` waits until they end. A run missed while the server was down happens once, shortly after the next boot (runs are staggered). Each run holds a lock file in `data/scheduler/locks/`, so a restart mid-run never starts a second copy; a lock whose process is gone, or that is older than `maxRuntimeMs`, is taken over, and the next boot records the interrupted run. A failing run records its error and keeps its schedule.
 
 ## Navigation
 
