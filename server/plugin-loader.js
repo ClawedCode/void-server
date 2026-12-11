@@ -18,8 +18,9 @@ const { requireOwner } = require('./middleware/require-owner');
 const { broadcastToOwner } = require('./utils/broadcast');
 const { createPluginAi } = require('./services/plugin-ai');
 const { createPluginSchedule } = require('./services/plugin-schedule');
+const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-registry');
 
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule'];
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools'];
 const PLUGIN_PREFIX = 'void-plugin-';
 
 // Manifest "bodyLimit" (e.g. "4mb"): JSON body cap for requests under the plugin's apiPath
@@ -74,6 +75,9 @@ const schedulerFor = (core) => core.scheduler || require('./services/scheduler')
 // Returns how many jobs were removed.
 const unloadPluginJobs = (pluginName, core = {}) => schedulerFor(core).unregisterOwner(pluginName);
 
+// MCP tools registered by plugins; core.toolRegistry overrides the shared registry (tests)
+const toolRegistryOf = (core = {}) => core.toolRegistry || defaultToolRegistry;
+
 function buildPluginContext({ manifest, pluginName, mountPath, core }) {
   const short = shortName(pluginName);
   const capabilities = normalizeCapabilities(manifest?.capabilities);
@@ -97,7 +101,8 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
         ? (event, payload) => broadcastToOwner(`${short}:${event}`, payload)
         : undefined,
       secrets: has('secrets') ? pluginSecrets(core, pluginName) : undefined,
-      schedule: has('schedule') ? createPluginSchedule(schedulerFor(core), pluginName) : undefined
+      schedule: has('schedule') ? createPluginSchedule(schedulerFor(core), pluginName) : undefined,
+      tools: has('tools') ? toolRegistryOf(core).forPlugin(pluginName) : undefined
     },
     guards: { requireOwner },
     lib: { assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, rateLimit, readJson, writeJsonAtomic, updateJson },
@@ -233,11 +238,13 @@ async function loadPlugin(app, core, pluginPath) {
     enabled: routeOverrides[route.path]?.enabled !== false
   }));
 
-  // Sync throws and async rejections both skip the plugin; async init is awaited
+  // Sync throws and async rejections both skip the plugin (and drop any MCP tools it registered first)
+  toolRegistryOf(core).unregisterPlugin(pluginName);
   const initError = await Promise.resolve()
     .then(() => plugin(app, buildPluginContext({ manifest, pluginName, mountPath, app, core })))
     .then(() => null, err => err);
   if (initError) {
+    toolRegistryOf(core).unregisterPlugin(pluginName);
     console.log(`❌ Failed to initialize ${pluginName}: ${initError?.message || initError}`);
     recordFailure(pluginPath, pluginName, `Failed to initialize: ${initError?.message || initError}`);
     if (capabilities.includes('schedule')) unloadPluginJobs(pluginName, core);
@@ -285,6 +292,7 @@ async function loadPlugins(app, core) {
   loadedPlugins.filter(p => p.capabilities.includes('schedule')).forEach(p => unloadPluginJobs(p.name, core));
   loadedPlugins.length = 0;
   loadFailures.length = 0;
+  toolRegistryOf(core).clear();
 
   for (const pluginPath of findPluginPaths(core.pluginDirs)) {
     // Anything unexpected (e.g. a malformed manifest.json) skips this plugin, not the rest
@@ -296,6 +304,11 @@ async function loadPlugins(app, core) {
     if (entry) loadedPlugins.push(entry);
   }
   return loadedPlugins;
+}
+
+// A disabled or uninstalled plugin's MCP tools go away at once; its routes stay until the restart.
+function unloadPlugin(pluginName, core = {}) {
+  toolRegistryOf(core).unregisterPlugin(pluginName);
 }
 
 const getLoadedPlugins = () => loadedPlugins;
@@ -333,6 +346,7 @@ module.exports = {
   findMigratablePlugins,
   loadPlugins,
   unloadPluginJobs,
+  unloadPlugin,
   getLoadedPlugins,
   getLoadFailures,
   toPublicPlugin
