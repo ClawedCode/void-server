@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useSessionState } from '../hooks/useSessionState';
+import { useSearchShortcut } from '../shortcuts/useShortcut';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Brain,
@@ -87,11 +89,14 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
   // Each search embeds the query, so wait for typing to pause
   const debouncedQuery = useDebouncedValue(searchQuery, 300);
   const latestRequest = useRef(0);
-  const [filterCategory, setFilterCategory] = useState('');
+  const searchRef = useRef(null);
+  useSearchShortcut(searchRef, 'Search memories');
+  // Filters and sort survive leaving the page and coming back (this tab only)
+  const [filterCategory, setFilterCategory] = useSessionState('memories:category', '');
   // '' shows every scope; otherwise 'shared', 'space:<id>' or 'person:<id>'
-  const [filterScope, setFilterScope] = useState('');
+  const [filterScope, setFilterScope] = useSessionState('memories:scope', '');
   const [scopesInUse, setScopesInUse] = useState([]);
-  const [sortBy, setSortBy] = useState('timestamp-desc'); // Default: newest first
+  const [sortBy, setSortBy] = useSessionState('memories:sort', 'timestamp-desc'); // Default: newest first
   const [expandedMemory, setExpandedMemory] = useState(null);
   const [showModal, setShowModal] = useState(false);
   const [editingMemory, setEditingMemory] = useState(null);
@@ -327,8 +332,10 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
       <div className="flex gap-3 items-center">
         <div className="relative flex-grow" style={{ minWidth: '200px' }}>
           <input
+            ref={searchRef}
             type="text"
             data-testid="search"
+            aria-label="Search memories"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && fetchMemories()}

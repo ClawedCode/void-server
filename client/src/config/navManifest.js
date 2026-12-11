@@ -13,11 +13,13 @@
 //   feature   optional feature id (server/services/feature-registry.js): hidden while it is off
 //   badge     optional static badge; live counts come from setNavBadge(id, value) in lib/navBadges.js
 //   testId    optional data-testid override (otherwise derived from the label or path)
-//   children  optional [{ id, label, path, icon?, keywords?, feature? }]
+//   shortcut  optional letter: `g` then this letter opens the page (lib/nav.js navShortcuts; unique)
+//   children  optional [{ id, label, path, icon?, keywords?, feature?, shortcut? }]
 
 export const NAV_ITEMS = [
   {
     id: 'dashboard',
+    shortcut: 'h',
     label: 'Dashboard',
     path: '/',
     icon: 'home',
@@ -26,6 +28,7 @@ export const NAV_ITEMS = [
   },
   {
     id: 'chat',
+    shortcut: 'c',
     label: 'Chat',
     path: '/chat',
     icon: 'message-square',
@@ -34,6 +37,7 @@ export const NAV_ITEMS = [
   },
   {
     id: 'logs',
+    shortcut: 'l',
     label: 'Logs',
     path: '/logs',
     icon: 'file-text',
@@ -62,6 +66,7 @@ export const NAV_ITEMS = [
   },
   {
     id: 'memories',
+    shortcut: 'm',
     label: 'Memories',
     path: '/memories',
     icon: 'brain',
@@ -102,6 +107,7 @@ export const NAV_ITEMS = [
   },
   {
     id: 'audio',
+    shortcut: 'a',
     label: 'Audio',
     path: '/audio',
     icon: 'music',
@@ -126,6 +132,7 @@ export const NAV_ITEMS = [
   },
   {
     id: 'images',
+    shortcut: 'i',
     label: 'Images',
     path: '/images',
     icon: 'image',
@@ -143,6 +150,7 @@ export const NAV_ITEMS = [
   },
   {
     id: 'browsers',
+    shortcut: 'b',
     label: 'Browsers',
     path: '/browsers',
     icon: 'globe',
@@ -152,6 +160,7 @@ export const NAV_ITEMS = [
   },
   {
     id: 'federation',
+    shortcut: 'f',
     label: 'Federation',
     path: '/federation',
     icon: 'network',
@@ -161,6 +170,7 @@ export const NAV_ITEMS = [
   },
   {
     id: 'wallet',
+    shortcut: 'w',
     label: 'Wallet',
     path: '/wallet',
     icon: 'wallet',
@@ -179,6 +189,7 @@ export const NAV_ITEMS = [
   },
   {
     id: 'renders',
+    shortcut: 'r',
     label: 'Renders',
     path: '/renders',
     icon: 'film',
@@ -207,6 +218,7 @@ export const NAV_ITEMS = [
   },
   {
     id: 'plugins',
+    shortcut: 'p',
     label: 'Plugins',
     path: '/plugins',
     icon: 'box',
@@ -222,6 +234,7 @@ export const NAV_ITEMS = [
     children: [
       {
         id: 'prompts-templates',
+        shortcut: 't',
         label: 'Templates',
         path: '/prompts/templates',
         icon: 'file-code',
@@ -229,6 +242,7 @@ export const NAV_ITEMS = [
       },
       {
         id: 'prompts-variables',
+        shortcut: 'v',
         label: 'Variables',
         path: '/prompts/variables',
         icon: 'braces',
@@ -238,6 +252,7 @@ export const NAV_ITEMS = [
   },
   {
     id: 'settings',
+    shortcut: 's',
     label: 'Settings',
     path: '/settings',
     icon: 'settings',

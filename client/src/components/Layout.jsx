@@ -16,6 +16,8 @@ import { featureForPath } from '../lib/nav';
 import { featureStore, isFeatureOn } from '../lib/featureStore';
 import { isPaletteShortcut } from '../lib/palette';
 import { useFeatures } from '../hooks/useFeatures';
+import { local } from '../utils/storage';
+import ShortcutsLayer from '../shortcuts/ShortcutsLayer';
 
 // Shown in place of a page whose optional feature is turned off (Settings › Features).
 const FeatureOff = ({ feature }) => (
@@ -72,10 +74,10 @@ const Layout = () => {
   const pageFeature = featureForPath(NAV_ITEMS, pathname);
   const pageFeatureOff = pageFeature && !isFeatureOn(features, pageFeature);
 
-  // Sidebar open state - persisted in localStorage
+  // Sidebar open state - persisted in localStorage (its key predates utils/storage, hence raw)
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     if (window.innerWidth < 768) return false; // Always collapsed on mobile
-    const savedState = localStorage.getItem('sidebarOpen');
+    const savedState = local.raw.get('sidebarOpen');
     return savedState === null ? true : savedState === 'true'; // Default to open on desktop
   });
 
@@ -99,10 +101,10 @@ const Layout = () => {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // Persist sidebar state to localStorage (desktop only)
+  // Persist sidebar state (desktop only)
   useEffect(() => {
     if (!isMobile) {
-      localStorage.setItem('sidebarOpen', sidebarOpen.toString());
+      local.raw.set('sidebarOpen', sidebarOpen.toString());
     }
   }, [sidebarOpen, isMobile]);
 
@@ -153,6 +155,7 @@ const Layout = () => {
         />
 
         <CommandPalette open={paletteOpen} onClose={closePalette} plugins={plugins} />
+        <ShortcutsLayer />
         <MemoryInboxNavBadge />
 
         {/* Main Content Area */}

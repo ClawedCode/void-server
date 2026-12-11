@@ -1,20 +1,18 @@
 // Recently used command palette entries: a short list of entry ids (never labels or paths) in
-// localStorage, newest first.
+// localStorage, newest first. Storage failures and foreign values are handled by utils/storage.js.
+import { createStorage, parseJson } from '../utils/storage.js';
+
 export const RECENTS_KEY = 'void-command-palette-recent';
 export const MAX_RECENTS = 8;
 const MAX_ID_LENGTH = 200;
 
 const isId = id => typeof id === 'string' && id.length > 0 && id.length <= MAX_ID_LENGTH;
 
+const areaOf = storage => createStorage(() => storage).raw;
+
 export const readRecents = storage => {
-  if (!storage) return [];
-  // Storage can throw (disabled, private mode) and the value may be anything another version wrote
-  let parsed;
-  try {
-    parsed = JSON.parse(storage.getItem(RECENTS_KEY) ?? '[]');
-  } catch {
-    return [];
-  }
+  // The value may be anything another version wrote
+  const parsed = parseJson(areaOf(storage).get(RECENTS_KEY), []);
   return Array.isArray(parsed) ? [...new Set(parsed.filter(isId))].slice(0, MAX_RECENTS) : [];
 };
 
@@ -24,11 +22,8 @@ export const pushRecent = (storage, id) => {
     0,
     MAX_RECENTS
   );
-  try {
-    storage?.setItem(RECENTS_KEY, JSON.stringify(next));
-  } catch {
-    // Not persisted (quota or disabled storage); the palette still works
-  }
+  // Not persisted when storage is full or disabled; the palette still works
+  areaOf(storage).set(RECENTS_KEY, JSON.stringify(next));
   return next;
 };
 

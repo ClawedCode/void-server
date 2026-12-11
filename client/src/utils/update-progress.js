@@ -1,5 +1,6 @@
 // Pure helpers for the update progress panel: reading the status that GET /api/version/update/status
 // returns (written by scripts/update.js) and deciding when the page should reload.
+import { createStorage } from './storage.js';
 
 const FINAL_STATES = ['succeeded', 'refused', 'failed'];
 
@@ -45,8 +46,9 @@ export const shouldReload = ({ status, serverVersion, reloadedId }) =>
 
 const RELOAD_KEY = 'void:update-reloaded';
 
-export const reloadedRun = (storage = globalThis.sessionStorage) =>
-  storage?.getItem(RELOAD_KEY) ?? null;
+// The id of the run this tab already reloaded for (sessionStorage; null when unknown or unavailable).
+const areaOf = storage => createStorage(() => storage ?? globalThis.sessionStorage).raw;
 
-export const markReloaded = (id, storage = globalThis.sessionStorage) =>
-  storage?.setItem(RELOAD_KEY, id);
+export const reloadedRun = storage => areaOf(storage).get(RELOAD_KEY);
+
+export const markReloaded = (id, storage) => areaOf(storage).set(RELOAD_KEY, id);
