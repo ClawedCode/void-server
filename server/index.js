@@ -48,7 +48,7 @@ const pm2Service = require('./services/pm2-service');
 const walkthroughRoutes = require('./routes/walkthroughs');
 const { setIO } = require('./utils/broadcast');
 const { createLogRelay } = require('./utils/log-relay');
-const { loadPlugins, unloadPlugin, stopWorkers, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
+const { loadPlugins, unloadPlugin, stopWorkers, getLoadedPlugins, toPublicPlugin, publicPlugins, createJsonBodyParser } = require('./plugin-loader');
 const { getScheduler, stop: stopScheduler } = require('./services/scheduler');
 const { createJobsRoutes } = require('./routes/jobs');
 const { createMcpRoutes } = require('./routes/mcp');
@@ -62,6 +62,7 @@ const { createClientErrorRoutes } = require('./routes/client-errors');
 const { createIncidentRoutes } = require('./routes/incidents');
 const { createNotificationRoutes } = require('./routes/notifications');
 const { createPolicyRoutes } = require('./routes/policy');
+const { createDashboardRoutes } = require('./routes/dashboard');
 const { coreNotice } = require('./services/core-notices');
 const { getFeatureRegistry } = require('./services/feature-registry');
 const { createFeatureRoutes } = require('./routes/features');
@@ -337,6 +338,9 @@ app.use('/api/notifications', createNotificationRoutes());
 // Output policy rules, test, stats and violations (owner only, all modes; rule changes audited)
 app.use('/api/policy', createPolicyRoutes());
 
+// Dashboard layout: widget order, sizes and hidden widgets (owner only, all modes)
+app.use('/api/dashboard', createDashboardRoutes());
+
 // Federation API (always mounted - core of bootstrap mode)
 app.use('/api/federation', federationRoutes);
 
@@ -494,7 +498,10 @@ app.get('/api/plugins', (req, res) => {
   res.json({
     installed: installedWithStatus,
     available,
-    loadedPlugins: loaded.map(toPublicPlugin)
+    // A plugin disabled since boot keeps its routes until the restart but serves no dashboard widgets
+    loadedPlugins: publicPlugins(loaded, {
+      isEnabled: name => installedWithStatus.find(p => p.name === name)?.enabled !== false
+    })
   });
 });
 

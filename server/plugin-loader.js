@@ -31,6 +31,7 @@ const { createPluginIpfs } = require('./services/plugin-ipfs');
 const { createWorkerSupervisor } = require('./services/plugin-worker');
 const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-registry');
 const { getIncidents } = require('./services/incident-service');
+const { SIZES: WIDGET_SIZES } = require('./services/dashboard-layout');
 
 const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs'];
 const PLUGIN_PREFIX = 'void-plugin-';
@@ -105,6 +106,63 @@ function normalizeActions(declared) {
     });
   }
   return { actions, rejected };
+}
+
+// Manifest "widgets": dashboard widgets. Each is { id, title, component, defaultSize, description? }; component
+// names an entry of the client entry's componentMap (or a direct export), found the way plugin pages are, so it
+// is a component name, never a file path. Malformed entries are dropped; the plugin still loads.
+const MAX_WIDGETS = 10;
+const WIDGET_FIELDS = new Set(['id', 'title', 'component', 'defaultSize', 'description']);
+const WIDGET_COMPONENT = /^[A-Z][A-Za-z0-9_]{0,63}$/;
+
+const checkWidget = (raw, seen) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'not an object';
+  const { id, title, component, defaultSize, description } = raw;
+  if (typeof id !== 'string' || !ACTION_ID.test(id)) return `invalid id ${JSON.stringify(id)}`;
+  if (seen.has(id)) return `duplicate id ${id}`;
+  const unknown = Object.keys(raw).filter(k => !WIDGET_FIELDS.has(k));
+  if (unknown.length) return `${id}: unknown fields ${unknown.join(', ')}`;
+  if (typeof title !== 'string' || !title.trim() || title.length > 80) return `${id}: title must be 1-80 characters`;
+  if (typeof component !== 'string' || !WIDGET_COMPONENT.test(component)) return `${id}: component must be a component name such as "SummaryWidget"`;
+  if (!WIDGET_SIZES.includes(defaultSize)) return `${id}: defaultSize must be one of ${WIDGET_SIZES.join(', ')}`;
+  if (description !== undefined && !(typeof description === 'string' && description.length <= 200)) return `${id}: description must be at most 200 characters`;
+  return null;
+};
+
+function normalizeWidgets(declared) {
+  if (declared === undefined) return { widgets: [], rejected: [] };
+  if (!Array.isArray(declared)) return { widgets: [], rejected: ['widgets must be an array'] };
+  const widgets = [];
+  const rejected = [];
+  const seen = new Set();
+  for (const raw of declared) {
+    const problem = checkWidget(raw, seen);
+    if (problem) { rejected.push(problem); continue; }
+    if (widgets.length === MAX_WIDGETS) { rejected.push(`${raw.id}: more than ${MAX_WIDGETS} widgets`); continue; }
+    seen.add(raw.id);
+    widgets.push({
+      id: raw.id,
+      title: raw.title.trim(),
+      component: raw.component,
+      defaultSize: raw.defaultSize,
+      ...(raw.description !== undefined && { description: raw.description })
+    });
+  }
+  return { widgets, rejected };
+}
+
+// Widgets resolve their component from the client entry, so a plugin without one serves none
+function pluginWidgets(pluginName, manifest) {
+  if (manifest?.widgets === undefined) return [];
+  if (!manifest.client?.entry) {
+    console.log(`⚠️ ${pluginName} declares widgets but no client entry (ignored)`);
+    return [];
+  }
+  const { widgets, rejected } = normalizeWidgets(manifest.widgets);
+  if (rejected.length) {
+    console.log(`⚠️ ${pluginName} declares invalid widgets (ignored): ${rejected.join('; ')}`);
+  }
+  return widgets;
 }
 
 // Load manifest.json from a plugin directory
@@ -346,6 +404,13 @@ function findMigratablePlugins({ pluginDirs, pluginConfig = {} }) {
 const toPublicPlugin = ({ walkthroughsDir, ...plugin }) =>
   (workers.has(plugin.name) ? { ...plugin, worker: workerStatus(plugin.name) } : plugin);
 
+// GET /api/plugins loadedPlugins: a plugin disabled since it loaded keeps its routes until the restart, but its
+// dashboard widgets go at once
+const publicPlugins = (loaded, { isEnabled }) => loaded.map(plugin => {
+  const entry = toPublicPlugin(plugin);
+  return isEnabled(plugin.name) ? entry : { ...entry, widgets: [] };
+});
+
 // Runs one plugin's server entry and returns its loaded-plugin entry, or null if it was skipped
 async function loadPlugin(app, core, pluginPath) {
   const manifest = loadPluginManifest(pluginPath);
@@ -389,6 +454,8 @@ async function loadPlugin(app, core, pluginPath) {
   if (rejectedActions.length) {
     console.log(`⚠️ ${pluginName} declares invalid actions (ignored): ${rejectedActions.join('; ')}`);
   }
+
+  const widgets = pluginWidgets(pluginName, manifest);
 
   const bodyLimit = normalizeBodyLimit(manifest?.bodyLimit);
   if (manifest?.bodyLimit !== undefined && !bodyLimit) {
@@ -473,6 +540,7 @@ async function loadPlugin(app, core, pluginPath) {
     navIcon: navConfig.navIcon,
     navItems: Array.isArray(manifest?.nav?.items) ? manifest.nav.items : [],
     actions,
+    widgets,
     capabilities,
     clientRoutes: resolvedRoutes,
     clientEntry: manifest?.client?.entry || null,
@@ -536,8 +604,10 @@ const getLoadFailures = () => loadFailures;
 // True when a lower-cased request path is the prefix itself or below it (express mounts match case-insensitively)
 const isUnderPrefix = (requestPath, prefix) => requestPath === prefix || requestPath.startsWith(`${prefix}/`);
 
-// Core routes that take larger JSON bodies than express's 100 kB default
+// Core routes whose JSON body cap differs from express's 100 kB default
 const CORE_BODY_LIMITS = [
+  // The owner's dashboard layout: at most 100 short entries (server/services/dashboard-layout.js)
+  { prefix: '/api/dashboard/layout', limit: '16kb' },
   // Render requests carry up to 200 kB of code (server/lib/media-render/validate.js), JSON-escaped
   { prefix: '/api/media/renders', limit: '1mb' },
   // Tone.js code checks carry up to 200 kB of code (server/lib/audio-render/validate.js)
@@ -571,6 +641,7 @@ module.exports = {
   normalizeCapabilities,
   normalizeBodyLimit,
   normalizeActions,
+  normalizeWidgets,
   createJsonBodyParser,
   loadPluginManifest,
   buildPluginContext,
@@ -582,5 +653,6 @@ module.exports = {
   stopWorkers,
   getLoadedPlugins,
   getLoadFailures,
-  toPublicPlugin
+  toPublicPlugin,
+  publicPlugins
 };
