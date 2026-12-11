@@ -21,7 +21,9 @@ data/
 ├── memories/           # Memory system JSON files
 ├── wallets/            # Wallet plugin data
 ├── health/             # dismissed.json: dismissed System Health warnings (id + message hash)
-├── backups/            # Neo4j database backups
+├── backups/            # Default backup location (see Snapshots below)
+│   ├── neo4j/          # Neo4j exports (backup_<timestamp>.json[.gz])
+│   └── snapshots/      # Full snapshots of data/ (0700 / 0600)
 ├── migrations/         # Migration ledger (applied.json) and lock (.lock)
 ├── audit/              # Append-only operator audit log, one YYYY-MM.jsonl per month (0600)
 ├── mcp/                # MCP server: config.json ({ enabled, allowWrite }, both off by default) and .key (HTTP bearer key, 0600); see MCP.md
@@ -91,6 +93,38 @@ Every AI call (chat, prompt templates, plugin AI, preset tests) appends one JSON
 ```
 
 Optional fields: `plugin` (plugin AI calls), `costUsd` (when the backend reports a cost), `errorKind` (failed calls), `fallbackFrom` (the preset that was called when a fallback answered; `preset` is the one that answered) and `truncated` (the reply hit the token limit). Prompt, reply and error text are never written. The file is only appended to; delete it to reset the totals. Settings > AI > Usage and `GET /api/ai/usage` read it (see [AI-PROVIDERS.md](AI-PROVIDERS.md#usage-ledger)).
+
+## Snapshots
+
+The scheduled backup job (Settings → Jobs, configured under Memories → Maintenance) takes a **full snapshot**: a copy of `data/` plus a Neo4j export, so wallets, `.owner-key`, `.secret-key`, `secrets.json`, chats, prompts, AI settings and plugin data are backed up together with the graph. **Take Snapshot** in the Maintenance tab (or `POST /api/backup/snapshots`) takes one now.
+
+```
+<snapshot root>/
+├── 2026-12-10T02-00-00-000Z/     # one snapshot; the id is its UTC start time
+│   ├── manifest.json             # files, Neo4j export, totals, verification, mirror result
+│   ├── data/...                  # copy of data/ minus the excludes
+│   └── neo4j/backup_<ts>.json    # the Neo4j export taken with it (absent when Neo4j was down)
+└── .partial-<id>/                # a snapshot being written; never listed, removed if left by a crash
+```
+
+- **Location:** `snapshots.path` in `backup.json` when set; otherwise beside the Neo4j exports (`data/backups/snapshots/` by default, or `<backupPath>/snapshots` when `backupPath` does not end in `neo4j`). A snapshot never includes its own directory, the Neo4j export directory or the mirror, even when they are inside `data/`.
+- **Manifest:** every file's relative path, size, mode, mtime and SHA-256; the app version, creation time and reason (`manual`, `scheduled`, `pre-restore`); the exclude list; the Neo4j export's file name and SHA-256 (or why it was skipped); totals (files, bytes, hard-linked, copied, skipped); and the last verification.
+- **Hard links:** a file whose size, mtime and SHA-256 match the previous verified snapshot is hard-linked to it instead of copied, so unchanged files take no extra space. When linking fails (another filesystem) the file is copied.
+- **Excludes:** logs (`logs/`, `*.log`), caches (`cache/`, `.cache/`), temp files (`tmp/`, `temp/`, `*.tmp`, `*.swp`, `.DS_Store`), `node_modules/`, previous backups (`/backups/`), run-time locks (`/scheduler/locks/`, `/migrations/.lock`), service stores (`/neo4j/`, `/ipfs/temp/`, `/ipfs/blocks/`, `/ipfs/datastore/`, `/models/models/`) and browser profile caches (`Cache/`, `Code Cache/`, `GPUCache/`, `ShaderCache/`, `GrShaderCache/`, `GraphiteDawnCache/`, `DawnCache/`, `CacheStorage/`, `component_crx_cache/`, `Singleton*`). Add your own in `snapshots.exclude`. A pattern containing a `/` before its end is anchored at the data root, otherwise it matches a name at any depth; a trailing `/` matches directories only; `*` and `?` stay within one path segment. Symlinks are never followed; they are listed as skipped in the manifest.
+- **Neo4j down:** the data snapshot is taken anyway and the manifest marks the Neo4j part `skipped` with the reason.
+- **Verification:** after every snapshot each file is re-hashed against the manifest (missing, changed and extra files are reported) before the snapshot becomes visible. **Verify** (`GET /api/backup/snapshots/:id/verify`) repeats the check on demand.
+- **Retention:** after each verified snapshot, snapshots outside `keepLast` (newest N), `keepDaily` (newest of each of the last N days) and `keepWeekly` (newest of each of the last N ISO weeks, UTC) are deleted. The newest snapshot and one being written are never deleted.
+- **Restore:** **Dry Run** lists the files a restore would add or update and those in `data/` the snapshot does not have. **Restore** (you type the snapshot id to confirm) verifies the snapshot, takes a `pre-restore` safety snapshot of the current `data/`, then copies files back with their recorded modes. Files not in the snapshot are kept unless you tick the delete option. The append-only audit log (`audit/`) is backed up but never rewritten or deleted by a restore. Neo4j is never restored from here: the response names the export taken with the snapshot, which you restore under Restore from Backup. Restart void-server afterwards so services reload the restored files.
+- **Mirror:** with `mirror.path` set (an absolute, existing, writable directory outside `data/` and the snapshot root), each verified snapshot is copied there too, hard-linking unchanged files to the mirror's previous snapshot, with its own retention. A failed mirror is reported in the status and the manifest; the snapshot itself still counts as successful.
+
+`backup.json` settings (defaults shown; older files pick them up automatically):
+
+```json
+{
+  "snapshots": { "path": null, "keepLast": 5, "keepDaily": 7, "keepWeekly": 4, "exclude": [] },
+  "mirror": { "path": null, "keepLast": 5, "keepDaily": 14, "keepWeekly": 8 }
+}
+```
 
 ## For Plugin Developers
 
