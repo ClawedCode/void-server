@@ -149,6 +149,7 @@ const PresetEditor = ({
   const [apiKey, setApiKey] = useState(preset?.apiKey || '');
   const [removeKey, setRemoveKey] = useState(false);
   const [fallbacks, setFallbacks] = useState(preset?.fallbacks || []);
+  const [vision, setVision] = useState(preset?.vision === true);
   const [fetched, setFetched] = useState([]);
   const [fetching, setFetching] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -156,6 +157,10 @@ const PresetEditor = ({
   const backendDef = catalog.backends.find(b => b.id === backend);
   const needsKey = backendDef?.family === 'api';
   const needsEndpoint = !!backendDef && backendDef.family !== 'subscription';
+  // Whether this preset can take images: fixed by the harness and backend, or (per-model backends) the user's say.
+  const harnessDef = catalog.harnesses.find(h => h.id === harness);
+  const takesImages = !!harnessDef?.imageInput;
+  const visionPerModel = takesImages && backendDef?.vision === 'per-model';
 
   let idError = null;
   if (isNew && !ID_RE.test(id)) {
@@ -214,6 +219,7 @@ const PresetEditor = ({
       settings,
       timeout: timeoutS === '' ? undefined : Number(timeoutS) * 1000,
       ...(needsEndpoint ? { endpoint: endpoint.trim() || null } : {}),
+      ...(visionPerModel ? { vision } : {}),
       ...(needsKey && removeKey ? { apiKey: null } : {}),
       ...(needsKey && !removeKey && apiKey && apiKey !== MASK ? { apiKey } : {}),
       // Sent only when changed: the server checks each fallback's models against its provider's list.
@@ -441,9 +447,37 @@ const PresetEditor = ({
                 )}
               </Field>
             )}
+            {visionPerModel && (
+              <label className="flex items-start gap-2 text-sm text-[var(--color-text-primary)]">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={vision}
+                  onChange={e => setVision(e.target.checked)}
+                  data-testid="preset-vision"
+                />
+                <span>
+                  These models accept images (vision)
+                  <span className="block text-xs text-[var(--color-text-secondary)]">
+                    {backendDef.label} serves both kinds of model. Calls with images skip this
+                    preset unless this is on.
+                  </span>
+                </span>
+              </label>
+            )}
+            {backendDef && !visionPerModel && (
+              <p
+                className="text-xs text-[var(--color-text-secondary)]"
+                data-testid="preset-vision-fixed"
+              >
+                {takesImages && backendDef.vision === true
+                  ? 'Vision: this preset accepts images.'
+                  : 'Vision: this preset is text only; calls with images skip it.'}
+              </p>
+            )}
             <Field
               label="Fallbacks"
-              hint="Tried in order after this preset still fails with a rate or usage limit, an overload, a timeout, a network error or out of memory. Never after auth, billing, refusal or truncation errors."
+              hint="Tried in order after this preset still fails with a rate or usage limit, an overload, a timeout, a network error or out of memory. Never after auth, billing, refusal or truncation errors. A call with images skips presets without vision."
             >
               <FallbackEditor
                 value={fallbacks}

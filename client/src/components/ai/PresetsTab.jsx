@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Plus, RefreshCw, Play, Pencil } from 'lucide-react';
+import { Plus, RefreshCw, Play, Pencil, Eye } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getJson, sendJson, errorMessage } from './api';
 import { Pill, ConfirmButton } from './ui';
@@ -136,6 +136,14 @@ const PresetsTab = () => {
                     : ''}
                 </div>
               </div>
+              {preset.capabilities?.vision && (
+                <Pill data-testid={`preset-vision-${id}`}>
+                  <span className="inline-flex items-center gap-1" title="Accepts images">
+                    <Eye className="w-3 h-3" />
+                    vision
+                  </span>
+                </Pill>
+              )}
               {cooldowns[id] && (
                 <Pill tone="warning" data-testid={`preset-cooldown-${id}`}>
                   {cooldowns[id].kind}: cooling down until {formatUntil(cooldowns[id].until)}
