@@ -40,7 +40,7 @@ const rule = (extra = {}) => ({
 // ---- validation ----
 
 test('surfaces are chat and plugins', () => {
-  assert.deepEqual(SURFACES, ['chat', 'plugins'])
+  assert.deepEqual(SURFACES, ['chat', 'plugins', 'discord'])
 })
 
 test('validateRules normalises a rule and fills defaults', () => {

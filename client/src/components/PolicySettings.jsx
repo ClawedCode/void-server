@@ -29,7 +29,11 @@ const ACTION_OPTIONS = [
   { value: 'block', label: 'Block', description: 'Replace the reply with a neutral refusal' },
 ];
 const ACTION_BADGES = { flag: 'badge-info', revise: 'badge-warning', block: 'badge-danger' };
-const SURFACE_LABELS = { chat: 'Chat replies', plugins: 'Plugin AI calls' };
+const SURFACE_LABELS = {
+  chat: 'Chat replies',
+  plugins: 'Plugin AI calls',
+  discord: 'Discord presence drafts',
+};
 const SEGMENT_CLASSES = {
   match: 'bg-error/20 text-error rounded-sm',
   excepted: 'bg-success/10 text-success rounded-sm line-through',

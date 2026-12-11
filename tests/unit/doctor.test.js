@@ -376,6 +376,25 @@ test('plugins: ok for valid manifests, warn on unknown capabilities, fail on bro
   assert.equal(results['plugin:void-plugin-noentry'].status, 'fail')
 })
 
+test('plugins: a worker plugin reports its last saved worker state; a crashed worker warns with its code', async (t) => {
+  const fx = fixture(t)
+  write(path.join(fx.root, 'plugins', 'void-plugin-bot', 'manifest.json'), JSON.stringify({ name: 'void-plugin-bot', capabilities: ['worker'] }))
+  write(path.join(fx.root, 'plugins', 'void-plugin-bot', 'index.js'), '')
+  const statusFile = path.join(fx.root, 'data', 'plugin-workers', 'status.json')
+  const check = async () => (await runCheck(fakeDeps(fx), 'plugins')).find(r => r.id === 'plugin:void-plugin-bot')
+
+  assert.match((await check()).detail, /worker has not run yet/)
+  write(statusFile, JSON.stringify({ version: 1, workers: { 'void-plugin-bot': { state: 'running', lastErrorCode: null, updatedAt: '2026-12-11T10:00:00.000Z' } } }))
+  const running = await check()
+  assert.equal(running.status, 'ok')
+  assert.match(running.detail, /worker running/)
+  write(statusFile, JSON.stringify({ version: 1, workers: { 'void-plugin-bot': { state: 'crashed', lastErrorCode: 'AUTH', gaveUp: true, updatedAt: '2026-12-11T10:00:00.000Z' } } }))
+  const crashed = await check()
+  assert.equal(crashed.status, 'warn')
+  assert.match(crashed.detail, /worker crashed \(AUTH\)/)
+  assert.match(crashed.detail, /gave up/)
+})
+
 test('scrubHome replaces the home directory everywhere in nested values', () => {
   const home = '/home/someone'
   const out = scrubHome({ a: '/home/someone/void-server/data', b: ['x /home/someone/y', 3], c: { d: '/home/someone' }, e: '/home/someoneelse/z' }, home)

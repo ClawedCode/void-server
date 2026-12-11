@@ -47,7 +47,7 @@ test('GET /rules starts empty and lists the surfaces and actions', async (t) => 
   const { call } = await startApp(t)
   const res = await call('GET', '/rules')
   assert.equal(res.status, 200)
-  assert.deepEqual(res.body, { success: true, rules: [], surfaces: ['chat', 'plugins'], actions: ['revise', 'block', 'flag'] })
+  assert.deepEqual(res.body, { success: true, rules: [], surfaces: ['chat', 'plugins', 'discord'], actions: ['revise', 'block', 'flag'] })
 })
 
 test('PUT /rules saves, audits which rules changed (never patterns), and refuses bad rules', async (t) => {

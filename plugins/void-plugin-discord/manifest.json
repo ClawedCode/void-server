@@ -1,0 +1,30 @@
+{
+  "name": "void-plugin-discord",
+  "version": "0.1.0",
+  "minServerVersion": "0.18.0",
+  "description": "Presence bot for your own Discord server: replies when addressed in allowlisted channels, guardian-checked, dry run by default",
+  "server": {
+    "entry": "server/index.js"
+  },
+  "client": {
+    "entry": "client/index.jsx",
+    "routes": [
+      {
+        "path": "",
+        "component": "DiscordPage",
+        "title": "Discord"
+      }
+    ]
+  },
+  "capabilities": ["ai", "secrets", "notify", "worker"],
+  "nav": {
+    "section": null,
+    "title": "Discord",
+    "icon": "bot"
+  },
+  "defaultMountPath": "/discord",
+  "dependencies": {
+    "runtime": ["react-hot-toast", "lucide-react"],
+    "devDependencies": []
+  }
+}

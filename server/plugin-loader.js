@@ -14,16 +14,20 @@ const { HttpError, asyncRoute } = require('./lib/http-error');
 const { isSafeId, assertSafeId, resolveInside } = require('./lib/safe-path');
 const { readJson, writeJsonAtomic, updateJson } = require('./lib/atomic-json');
 const { runMigrations } = require('./lib/migrations');
+const { wrapUntrusted, detectInjection } = require('./lib/input-sanitizer');
+const { parseJsonFromModel } = require('./lib/fenced-json');
+const agentSafety = require('./lib/agent-safety');
 const { requireOwner } = require('./middleware/require-owner');
 const { broadcastToOwner } = require('./utils/broadcast');
 const { createPluginAi } = require('./services/plugin-ai');
 const { createPluginSchedule } = require('./services/plugin-schedule');
 const { createPluginMemory } = require('./services/plugin-memory');
 const { createPluginNotify } = require('./services/plugin-notify');
+const { createWorkerSupervisor } = require('./services/plugin-worker');
 const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-registry');
 const { getIncidents } = require('./services/incident-service');
 
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify'];
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker'];
 const PLUGIN_PREFIX = 'void-plugin-';
 
 // Manifest "bodyLimit" (e.g. "4mb"): JSON body cap for requests under the plugin's apiPath
@@ -124,6 +128,105 @@ const unloadPluginJobs = (pluginName, core = {}) => schedulerFor(core).unregiste
 // MCP tools registered by plugins; core.toolRegistry overrides the shared registry (tests)
 const toolRegistryOf = (core = {}) => core.toolRegistry || defaultToolRegistry;
 
+// ---- workers (the "worker" capability) ----
+// A plugin registers { start, stop } from its server entry; the loader runs it under a supervisor once the
+// plugin has loaded, while the plugin-workers feature is on, and stops it on unload, reload and shutdown.
+const WORKER_FEATURE = 'plugin-workers';
+const workerDefs = new Map(); // plugin name -> { start, stop } registered during init
+const workers = new Map(); // plugin name -> { supervisor, core, saved } (saved: the latest status write)
+let unsubscribeFeatures = null;
+
+const STOPPED_STATUS = { state: 'stopped', lastErrorCode: null, lastErrorAt: null, restarts: 0, startedAt: null, nextRestartAt: null, gaveUp: false };
+const workerStatus = (pluginName) => workers.get(pluginName)?.supervisor.status() || { ...STOPPED_STATUS };
+const featuresOf = (core) => core.features || require('./services/feature-registry').getFeatureRegistry();
+
+const createPluginWorker = (pluginName) => ({
+  register: ({ start, stop } = {}) => {
+    if (typeof start !== 'function' || typeof stop !== 'function') throw new HttpError(400, 'worker.register needs start and stop functions');
+    workerDefs.set(pluginName, { start, stop });
+  },
+  status: () => workerStatus(pluginName)
+});
+
+// data/plugin-workers/status.json: last known status per worker, for `npm run doctor` (which only reads files)
+const saveWorkerStatus = (core, pluginName, status) => {
+  const file = resolveInside(core.dataRoot, 'plugin-workers', 'status.json');
+  return updateJson(file, { version: 1, workers: {} }, (current) => ({
+    version: 1,
+    workers: { ...(current?.workers || {}), [pluginName]: { ...status, updatedAt: new Date().toISOString() } }
+  })).catch(err => console.log(`⚠️ ${pluginName}: worker status not saved: ${err.message}`));
+};
+
+const crashNotice = (pluginName, { code, restarts, gaveUp, restartInMs }) => ({
+  title: `${shortName(pluginName)} worker crashed`,
+  body: gaveUp
+    ? `Error code ${code}. Gave up after ${restarts} restart${restarts === 1 ? '' : 's'}; disable and enable the plugin, or restart the server, to try again.`
+    : `Error code ${code}. Restarting in ${Math.ceil(restartInMs / 1000)}s.`,
+  priority: 'high',
+  dedupKey: 'worker-crash'
+});
+
+function createWorker(core, pluginName, mountPath) {
+  const notify = createPluginNotify(core.notifications, pluginName);
+  const entry = { core, saved: Promise.resolve() };
+  entry.supervisor = createWorkerSupervisor({
+    pluginName,
+    worker: workerDefs.get(pluginName),
+    backoff: core.workerBackoff,
+    onStatus: (status) => { entry.saved = saveWorkerStatus(core, pluginName, status); },
+    onCrash: (info) => notify({ ...crashNotice(pluginName, info), link: mountPath })
+  });
+  workers.set(pluginName, entry);
+}
+
+// Stops a worker and waits until its final status is on disk.
+const stopEntry = async (entry) => {
+  await entry.supervisor.stop();
+  await entry.saved;
+};
+
+// Starts or stops every worker to match the plugin-workers feature.
+const syncWorkers = () => Promise.all([...workers.values()].map(({ supervisor, core }) =>
+  (featuresOf(core).isEnabled(WORKER_FEATURE) ? supervisor.start() : supervisor.stop())));
+
+const stopWorker = async (pluginName) => {
+  const entry = workers.get(pluginName);
+  workers.delete(pluginName);
+  workerDefs.delete(pluginName);
+  if (entry) await stopEntry(entry);
+};
+
+/** Stops every plugin worker (shutdown); each stop is bounded by the supervisor's timeout. */
+const stopWorkers = () => Promise.all([...workers.values()].map(stopEntry));
+
+const watchWorkerFeature = (core) => {
+  unsubscribeFeatures?.();
+  unsubscribeFeatures = workers.size
+    ? featuresOf(core).subscribe(({ id }) => {
+      if (id === WORKER_FEATURE) syncWorkers().catch(err => console.log(`⚠️ Plugin workers: ${err.message}`));
+    })
+    : null;
+};
+
+// Agent-safety helpers for a plugin: a trust store's file always resolves inside the plugin's data directory.
+// The store's operator object (tier changes) is for the plugin's owner-only routes, never its message handling.
+const pluginAgentSafety = (dataDir) => ({
+  createTrustStore: (options = {}) => agentSafety.createTrustStore({ ...options, file: resolveInside(dataDir, options.file || 'trust.json') }),
+  createSender: agentSafety.createSender,
+  createSafetyLog: agentSafety.createSafetyLog,
+  fingerprint: agentSafety.fingerprint,
+  normalizeText: agentSafety.normalizeText,
+  isStableId: agentSafety.isStableId,
+  TIERS: agentSafety.TIERS
+});
+
+// ctx.audit(req, action, target, detail): the owner's actions in a plugin's routes, as plugin.<short>.<action>
+const AUDIT_ACTION = /^[a-z][a-z0-9_.-]{0,63}$/;
+const pluginAudit = (core, short) => (req, action, target = null, detail = {}) => {
+  if (typeof action !== 'string' || !AUDIT_ACTION.test(action)) throw new TypeError('audit action must be a short lower-case name such as "settings.update"');
+  return (core.audit || require('./services/audit-log')).record(req, `plugin.${short}.${action}`, target, detail);
+};
+
 function buildPluginContext({ manifest, pluginName, mountPath, core }) {
   const short = shortName(pluginName);
   const capabilities = normalizeCapabilities(manifest?.capabilities);
@@ -151,10 +254,15 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
       tools: has('tools') ? toolRegistryOf(core).forPlugin(pluginName) : undefined,
       // Read-only recall; core.memory overrides the memory facade (tests)
       memory: has('memory') ? createPluginMemory({ memory: core.memory }) : undefined,
-      notify: has('notify') ? createPluginNotify(core.notifications, pluginName) : undefined
+      notify: has('notify') ? createPluginNotify(core.notifications, pluginName) : undefined,
+      worker: has('worker') ? createPluginWorker(pluginName) : undefined
     },
     guards: { requireOwner },
-    lib: { assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, rateLimit, readJson, writeJsonAtomic, updateJson },
+    lib: {
+      assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, rateLimit, readJson, writeJsonAtomic, updateJson,
+      wrapUntrusted, detectInjection, parseJsonFromModel, agentSafety: pluginAgentSafety(dataDir)
+    },
+    audit: pluginAudit(core, short),
     log: {
       info: (...args) => console.log(prefix, ...args),
       warn: (...args) => console.warn(prefix, ...args),
@@ -201,8 +309,9 @@ function findMigratablePlugins({ pluginDirs, pluginConfig = {} }) {
     });
 }
 
-// Loaded-plugin entry as exposed over HTTP (no absolute filesystem paths)
-const toPublicPlugin = ({ walkthroughsDir, ...plugin }) => plugin;
+// Loaded-plugin entry as exposed over HTTP (no absolute filesystem paths), with its worker's live status
+const toPublicPlugin = ({ walkthroughsDir, ...plugin }) =>
+  (workers.has(plugin.name) ? { ...plugin, worker: workerStatus(plugin.name) } : plugin);
 
 // Runs one plugin's server entry and returns its loaded-plugin entry, or null if it was skipped
 async function loadPlugin(app, core, pluginPath) {
@@ -294,6 +403,7 @@ async function loadPlugin(app, core, pluginPath) {
 
   // Sync throws and async rejections both skip the plugin (and drop any MCP tools it registered first)
   toolRegistryOf(core).unregisterPlugin(pluginName);
+  workerDefs.delete(pluginName);
   const initError = await Promise.resolve()
     .then(() => plugin(app, buildPluginContext({ manifest, pluginName, mountPath, app, core })))
     .then(() => null, err => err);
@@ -302,8 +412,10 @@ async function loadPlugin(app, core, pluginPath) {
     console.log(`❌ Failed to initialize ${pluginName}: ${initError?.message || initError}`);
     recordFailure(pluginPath, pluginName, `Failed to initialize: ${initError?.message || initError}`);
     if (capabilities.includes('schedule')) unloadPluginJobs(pluginName, core);
+    workerDefs.delete(pluginName);
     return null;
   }
+  if (workerDefs.has(pluginName)) createWorker(core, pluginName, mountPath);
 
   // Serve static assets from plugin's assets folder if it exists
   const assetsPath = path.join(pluginPath, 'assets');
@@ -356,6 +468,7 @@ const noteIncidents = (core) => {
 async function loadPlugins(app, core) {
   console.log('🔌 Loading plugins...');
   loadedPlugins.filter(p => p.capabilities.includes('schedule')).forEach(p => unloadPluginJobs(p.name, core));
+  await Promise.all([...workers.keys()].map(stopWorker));
   loadedPlugins.length = 0;
   loadFailures.length = 0;
   toolRegistryOf(core).clear();
@@ -370,14 +483,18 @@ async function loadPlugins(app, core) {
     if (entry) loadedPlugins.push(entry);
   }
   noteIncidents(core);
+  // Workers start in the background: a slow start must not hold up the server
+  watchWorkerFeature(core);
+  syncWorkers().catch(err => console.log(`⚠️ Plugin workers failed to start: ${err.message}`));
   return loadedPlugins;
 }
 
-// A disabled or uninstalled plugin's MCP tools and scheduled jobs go away at once; its routes stay until
-// the restart.
+// A disabled or uninstalled plugin's MCP tools, scheduled jobs and worker go away at once; its routes stay
+// until the restart. Resolves once its worker has stopped.
 function unloadPlugin(pluginName, core = {}) {
   toolRegistryOf(core).unregisterPlugin(pluginName);
   unloadPluginJobs(pluginName, core);
+  return stopWorker(pluginName);
 }
 
 const getLoadedPlugins = () => loadedPlugins;
@@ -417,6 +534,7 @@ module.exports = {
   loadPlugins,
   unloadPluginJobs,
   unloadPlugin,
+  stopWorkers,
   getLoadedPlugins,
   getLoadFailures,
   toPublicPlugin

@@ -19,7 +19,7 @@ const jsFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e
 const isApiPath = (arg) => /^['"`]\/(api|wallet\/api)(\/|['"`])/.test(arg) || /apiPath\b/.test(arg)
 
 test('core and bundled-plugin routes register only under the gated API prefixes', () => {
-  const files = [...jsFiles(path.join(ROOT, 'server')), ...jsFiles(path.join(ROOT, 'plugins/void-plugin-mud/server'))]
+  const files = [...jsFiles(path.join(ROOT, 'server')), ...['mud', 'discord'].flatMap(p => jsFiles(path.join(ROOT, `plugins/void-plugin-${p}/server`)))]
   const offenders = []
   for (const file of files) {
     for (const m of fs.readFileSync(file, 'utf8').matchAll(REGISTRATION)) {

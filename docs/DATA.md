@@ -37,7 +37,9 @@ data/
 ├── video-downloads/    # Video download plugin data
 ├── ai/                 # usage.jsonl: append-only AI usage ledger, one line per call (no prompt or reply text)
 ├── policy/             # Output policy (Settings › Policy): rules.json and violations.jsonl (+ violations.1.jsonl), 0700 / 0600; see AI-SAFETY.md
-├── agent-safety/       # trust.json: default trust-store file of the agent-safety helpers (unused until a feature adopts them; 0600)
+├── agent-safety/       # trust.json: default trust-store file of the agent-safety helpers (features pass their own file; 0600)
+├── plugin-workers/     # status.json: last known state of each plugin worker, read by npm run doctor
+├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
 ├── ai-providers.json   # AI provider configuration
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
@@ -173,7 +175,22 @@ Memories waiting for review (see [MEMORIES.md](MEMORIES.md#memory-inbox)), writt
 
 ### Agent-safety trust store (`data/agent-safety/trust.json`)
 
-The default file of `createTrustStore` (`server/lib/agent-safety/`): trust tiers keyed by stable id with their interaction history, and block fingerprints (hashes only, never message text). Written atomically, 0600. Nothing in the server writes it yet; a feature that uses the helpers should pass its own file under its data directory. See [AI-SAFETY.md](AI-SAFETY.md#agent-safety-helpers).
+The default file of `createTrustStore` (`server/lib/agent-safety/`): trust tiers keyed by stable id with their interaction history, and block fingerprints (hashes only, never message text). Written atomically, 0600. Nothing in the server writes this default file; features pass their own (plugins always get one inside their data directory, such as `data/void-plugin-discord/trust.json`). See [AI-SAFETY.md](AI-SAFETY.md#agent-safety-helpers).
+
+### Plugin workers (`data/plugin-workers/status.json`)
+
+`{ "version": 1, "workers": { "<plugin-name>": { "state", "lastErrorCode", "lastErrorAt", "restarts", "startedAt", "nextRestartAt", "gaveUp", "updatedAt" } } }`, written atomically on every state change of a plugin worker (see [PLUGINS.md](PLUGINS.md#workers-worker-capability)). Error codes only, never messages. `npm run doctor` reads it; the server never reads it back, so deleting it is safe.
+
+### Discord presence bot (`data/void-plugin-discord/`)
+
+| File | Contents |
+|------|----------|
+| `settings.json` | The owner's settings from the plugin page: on/off (off by default), dry run (on by default), guild id, channel allowlist (empty by default), name, persona template id, whether to store message text (off), unprompted-message settings (off) and rate-limit sizes. Written atomically, 0600. Never holds the bot token, which is the named secret `void-plugin-discord/DISCORD_BOT_TOKEN` in `secrets.json`. An unreadable file is logged and the safe defaults are used until the next save. |
+| `state.json` | Rate-limit buckets (global and per channel) with their refill times, per-channel activity times (last human and bot message, recent bot message times) and per-person counters (first and last seen, message count, last reply; at most 1000 people). Written atomically, 0600, so a restart does not refill the buckets. A corrupt file starts fresh. |
+| `trust.json` | Trust tiers the owner set (by Discord user id), the guardian's good and bad counts behind each posture, and blocked message fingerprints (hashes only). Written atomically, 0600. |
+| `archive.jsonl` (+ `archive.1.jsonl`) | Append-only, one line per decision: time, code (`reply.sent`, `guard.in.deny`, ...), message, channel and user ids, tier, posture, reason or signal codes, lengths and 16-hex sha256 prefixes of the message and reply. Message and reply text are written only while **Store message text** is on. 0600; rotates to `archive.1.jsonl` at 5 MiB. Messages from channels outside the allowlist, direct messages, the bot's own and blocked people's messages are never written. |
+
+Deleting the directory resets the bot to its defaults (off, dry run, no channels) without touching the token.
 
 ### AI usage ledger (`data/ai/usage.jsonl`)
 

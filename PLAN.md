@@ -121,6 +121,7 @@ Enhance the plugin system for community contributions.
 - Memory access API for plugins
 - Chat context injection API
 - Cross-plugin communication
+- [ ] Trust-store block listing: the agent-safety trust store has no method that lists block fingerprints, so the Discord plugin reads `trust.json` itself to show them (plugins/void-plugin-discord/server/runtime.js:188 `blocks`); add an `operator.listBlocks()` to `server/lib/agent-safety/trust-store.js` and use it there
 
 ### 4.3 Community Plugin Ideas
 - `void-plugin-chat` - Federation-based chat (from Void-Chat patterns)

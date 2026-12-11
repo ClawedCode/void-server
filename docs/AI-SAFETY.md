@@ -4,7 +4,7 @@ Three layers around the text void-server sends to models and the text they send 
 
 1. **Untrusted-input sanitizer** (`server/lib/input-sanitizer.js`): marks text the owner did not write as data before it reaches a model, and flags text that looks like a prompt injection.
 2. **Output policy** (`server/services/policy-service.js`, Settings › Policy): owner-written rules checked against model replies, with revise, block and flag actions.
-3. **Agent-safety helpers** (`server/lib/agent-safety/`): building blocks for future features that act on their own (a bot in a chat room, say): trust tiers, message fingerprints, a dry-run sender and code-only logging.
+3. **Agent-safety helpers** (`server/lib/agent-safety/`): building blocks for features that act on their own (a bot in a chat room, say): trust tiers, message fingerprints, a dry-run sender and code-only logging. The Discord presence plugin is the first user; see [Discord presence bot](#discord-presence-bot).
 
 None of these makes a model safe on its own. Markers and instructions are hints a model usually follows, not a guarantee; the heuristics catch common shapes, not every attack. They narrow the blast radius alongside the rest of [SECURITY.md](SECURITY.md): the owner gate, the memory inbox, the secret scrubber and the audit log.
 
@@ -56,6 +56,7 @@ Every pattern is bounded, so a check stays linear on large or adversarial input 
 | Memory inbox (`memory-inbox.propose`) | Every held item (model, federation and marketplace) is checked; one that looks like an injection carries `signals: [codes]`, shown as a **Suspicious** badge in Memories › Inbox. The log line names the item id and codes only. |
 | Memory tools and the `memory` plugin capability | Results from a `federation` or `marketplace` memory carry `provenance.untrusted: true`, so an agent or plugin knows to treat the text as data. |
 | Plugin AI (`ctx.services.ai.generate(prompt, { untrusted })`) | `untrusted` is a string or a list of up to 10 `{ label, text }`. Each is wrapped and appended after the prompt, the instruction lines are added to the system prompt, and injection signals are logged as codes with the plugin name. See [PLUGINS.md](PLUGINS.md#capabilities). |
+| Plugin code (`ctx.lib.wrapUntrusted`, `ctx.lib.detectInjection`) | For prompts a plugin assembles itself, such as the Discord bot's guardian classifier. See [PLUGINS.md](PLUGINS.md#safety-helpers-ctxlib). |
 
 Text you type into chat is never wrapped: it is yours.
 
@@ -88,7 +89,7 @@ Rules live in `data/policy/rules.json` (written atomically, 0600; there are none
 | `pattern` | A JavaScript regular expression source, at most 500 characters |
 | `flags` | Any of `i`, `m`, `s`, `u` (each once). `g` is added internally |
 | `exceptions` | Up to 10 patterns with the same flags. A match lying inside a match of an exception is allowed (`password` inside `password manager`) |
-| `appliesTo` | `chat` (chat replies) and/or `plugins` (replies to plugin `ai` calls) |
+| `appliesTo` | `chat` (chat replies), `plugins` (replies to plugin `ai` calls) and/or `discord` (drafts the Discord presence bot is about to post; checked with `ctx.services.ai.enforce`) |
 | `action` | `revise`, `block` or `flag` |
 | `enabled` | Disabled rules are kept and still shown by the Test box |
 
@@ -151,7 +152,7 @@ Lists the rules with their action, surfaces and an enabled switch; **Add rule** 
 
 ## Agent-safety helpers
 
-`server/lib/agent-safety/` is a library for features that will act without the owner in the loop. Nothing in the server uses it yet, and it is not exposed to plugins: raising a trust tier must stay an owner action, and there is no owner UI for tiers yet. A feature that adopts it gives the owner that UI (an owner-only route, audited) and keeps message handling on the read side.
+`server/lib/agent-safety/` is a library for features that act without the owner in the loop. Plugins get it as `ctx.lib.agentSafety` (see [PLUGINS.md](PLUGINS.md#safety-helpers-ctxlib)), with the trust file always inside the plugin's own data directory. Raising a trust tier must stay an owner action: a feature that adopts it gives the owner a UI for tiers (an owner-only route, audited) and hands only the read side (`trust`) to the code that handles messages. The Discord presence plugin does exactly that.
 
 ```js
 const { createTrustStore, fingerprint, createSender, safetyLog } = require('./lib/agent-safety')
@@ -206,3 +207,25 @@ It returns two objects, so the split is structural:
 - `meta`: only allowlisted keys with numbers, booleans or one of a short enum survive: `count`, `attempts`, `durationMs`, `length` (numbers), `ok`, `dryRun` (booleans), `tier` (a tier), `kind` (`exact` or `shape`). `createSafetyLog({ meta, write })` takes another allowlist (`{ key: 'number' | 'boolean' | ['a', 'b'] }`) and writer.
 
 Free text (a message, a reason a user typed) has nowhere to go, so it cannot reach the logs.
+
+## Discord presence bot
+
+`plugins/void-plugin-discord` is a bot the owner runs on their own Discord server with their own bot token. It is the first feature built on all three layers. In order, for each message:
+
+1. **Allowlist.** A message from a server or channel the owner did not allowlist, or a direct message, is dropped before it is counted, archived or logged. The allowlist is empty and the bot is off by default, so a fresh install sees nothing. The gateway asks only for server messages (no direct-message intent).
+2. **Self, bots, blocked people.** Messages from the bot itself, other bots and people the owner set to `blocked` are dropped the same way.
+3. **Fingerprints.** Text matching a blocked fingerprint (`trust.isBlocked`) is ignored and archived as `drop.blocked-text`. When one person repeats the same message shape four times within ten minutes, its `shape` fingerprint is added to the block list (noted `auto: repeated spam`). This is the one automatic write to the trust file, and it only ever restricts.
+4. **Addressed?** The bot replies only when mentioned, replied to, or named at the start of a message. Anything else is archived as `seen`.
+5. **Posture.** `warm` for `known` and `trusted`, `neutral` for `unknown`, and `guarded` for anyone the guardian blocked until they have three good exchanges in a row. Posture comes only from the owner's tier and guardian outcomes, never from what a message says. A guarded person gets at most one reply per ten minutes.
+6. **Injection heuristics.** `detectInjection` on the message; any signal means silence (`guard.in.injection`, signal codes archived).
+7. **Rate limits.** A per-channel and a global token bucket, kept in `state.json` so a restart does not refill them.
+8. **Guardian, inbound.** A `light` AI call asks a safety classifier for strict JSON, `{ "allow": true|false, "reason_code": "..." }`, about the message, wrapped with `wrapUntrusted`. An answer that does not parse, lacks a boolean `allow`, or an AI error means **silence**: the guardian fails closed.
+9. **Draft.** The persona is the owner's chosen prompt template (default `discord-presence`, a neutral one), rendered with the template engine; the message goes in as `untrusted`.
+10. **Output policy.** The draft passes the owner's rules for the `discord` surface (`ctx.services.ai.enforce`). Withheld means silence.
+11. **Guardian, outbound.** The same classifier, on the draft (wrapped as `draft-reply`). Again, anything but a clear `allow: true` means silence.
+12. **Send.** Through `createSender`: in dry run (the default) the reply goes to the outbox on the plugin page. Leaving dry run needs a confirmation in the UI and `confirmLive: true` on the API, and is audited (`plugin.discord.live.enable`). Mentions in replies are disabled (`allowed_mentions: { parse: [] }`).
+
+Unprompted messages are off by default. When on, a channel can get a short message only after a cooldown since the bot last spoke there and a quiet period since anyone did, and then only with a small probability that shrinks with every recent bot message there; drafts go through steps 10-12.
+
+Five or more guardian or injection blocks within an hour notify the owner (one folded notification). Every decision is a code in the archive (`data/void-plugin-discord/archive.jsonl`) with ids, lengths and hashes; message text is stored only if the owner turns that on, with a warning. The safety log lines (`🛡️ safety code=… surface=discord`) carry codes and ids only.
+

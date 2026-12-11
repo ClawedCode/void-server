@@ -48,7 +48,7 @@ const pm2Service = require('./services/pm2-service');
 const walkthroughRoutes = require('./routes/walkthroughs');
 const { setIO } = require('./utils/broadcast');
 const { createLogRelay } = require('./utils/log-relay');
-const { loadPlugins, unloadPlugin, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
+const { loadPlugins, unloadPlugin, stopWorkers, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
 const { getScheduler, stop: stopScheduler } = require('./services/scheduler');
 const { createJobsRoutes } = require('./routes/jobs');
 const { createMcpRoutes } = require('./routes/mcp');
@@ -553,8 +553,8 @@ app.delete('/api/plugins/:name', requireOwner, (req, res) => {
     return res.status(404).json({ error: result.error });
   }
   audit.record(req, 'plugin.uninstall', name);
-  // Its routes stay mounted until restart, but its scheduled jobs and MCP tools go now
-  unloadPlugin(name, { scheduler });
+  // Its routes stay mounted until restart, but its scheduled jobs, MCP tools and worker go now
+  unloadPlugin(name, { scheduler }).catch(err => console.log(`⚠️ ${name} worker stop failed: ${err.message}`));
 
   res.json(result);
 });
@@ -574,8 +574,8 @@ app.put('/api/plugins/:name/enable', requireOwner, (req, res) => {
     return res.status(404).json({ error: result.error });
   }
   audit.record(req, enabled ? 'plugin.enable' : 'plugin.disable', name);
-  // A disabled plugin's scheduled jobs and MCP tools go now; enabling it registers them again on restart
-  if (!enabled) unloadPlugin(name, { scheduler });
+  // A disabled plugin's scheduled jobs, MCP tools and worker go now; enabling it registers them again on restart
+  if (!enabled) unloadPlugin(name, { scheduler }).catch(err => console.log(`⚠️ ${name} worker stop failed: ${err.message}`));
 
   // In Docker, auto-rebuild client to include/exclude plugin
   if (versionService.isDocker()) {
@@ -812,6 +812,10 @@ const gracefulShutdown = () => {
   const jobsDrained = stopScheduler({ timeoutMs: SHUTDOWN_DRAIN_MS })
     .catch(error => console.log(`⚠️ Scheduler drain failed: ${error.message}`));
 
+  // Plugin workers (bot connections and the like): each stop is bounded by its supervisor (exit waits for it)
+  const workersStopped = stopWorkers()
+    .catch(error => console.log(`⚠️ Plugin worker stop failed: ${error.message}`));
+
   // Remove the services' jobs and one-shot timers: backup schedule, federation bootstrap/relay,
   // peer health checks, DHT refresh
   backupRoutes?.stop();
@@ -836,7 +840,7 @@ const gracefulShutdown = () => {
     // Close WebSocket connections
     io.close(() => {
       console.log('✅ WebSocket server closed');
-      neo4jClosed.then(() => process.exit(0));
+      Promise.all([neo4jClosed, workersStopped]).then(() => process.exit(0));
     });
   });
 

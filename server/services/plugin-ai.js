@@ -9,15 +9,20 @@
  * between random data markers after the prompt, with a system line telling the model they are data, and
  * checked for injection signals (logged as codes). Replies pass through the output policy when a rule
  * applies to the "plugins" surface (policy-service.js).
+ *
+ * enforce(text, { surface, tier }) runs the policy for a plugin's own surface (any but "chat"), and
+ * templates.list() / templates.render(id, values) read and render the owner's prompt templates.
  */
 
 const { HttpError } = require('../lib/http-error');
 const { parseJsonFromModel } = require('../lib/fenced-json');
 const { wrapUntrusted, detectInjection } = require('../lib/input-sanitizer');
 const { normalizeImages } = require('./ai/images');
-const { getPolicyService, revisePrompt } = require('./policy-service');
+const { getPolicyService, revisePrompt, SURFACES } = require('./policy-service');
 
 const MAX_UNTRUSTED = 10;
+// Surfaces a plugin may enforce on its own text; chat replies belong to the chat executor
+const PLUGIN_SURFACES = SURFACES.filter(s => s !== 'chat');
 
 // kind is the AI error kind (rate-limit, auth, ...) when the call chain classified the failure.
 const unavailable = (reason, kind) => Object.assign(new HttpError(503, `AI provider unavailable: ${reason}`), kind ? { kind } : {});
@@ -38,7 +43,9 @@ function untrustedItems(untrusted) {
 }
 
 // pluginName tags each call in the usage ledger (data/ai/usage.jsonl).
-function createPluginAi(aiProvider, pluginName, { policy = getPolicyService() } = {}) {
+// prompts: the prompt service (getTemplates, buildPrompt), loaded on first use
+function createPluginAi(aiProvider, pluginName, { policy = getPolicyService(), prompts } = {}) {
+  const promptService = () => prompts || require('./prompt-service');
   const tag = pluginName ? { feature: 'plugin', plugin: pluginName } : {};
 
   const call = async (prompt, options) => {
@@ -80,7 +87,30 @@ function createPluginAi(aiProvider, pluginName, { policy = getPolicyService() } 
     }
     return json ? parseJson(content) : content;
   };
-  return { generate };
+
+  // { text, passed, outcome, attempts, ruleIds }: the text (or the refusal) after the surface's rules.
+  const enforce = async (text, { surface, tier = 'medium' } = {}) => {
+    if (!PLUGIN_SURFACES.includes(surface)) throw new HttpError(400, `surface must be one of ${PLUGIN_SURFACES.join(', ')}`);
+    if (!policy.appliesTo(surface)) return { text: String(text ?? ''), passed: true, outcome: 'clean', attempts: 0, ruleIds: [] };
+    const result = await policy.enforce(text, {
+      surface,
+      revise: (current, violations) => call(revisePrompt(current, violations), { modelType: tier, systemPrompt: undefined })
+    });
+    const ruleIds = [...new Set(result.violations.map(v => v.ruleId))];
+    return { text: result.text, passed: result.passed, outcome: result.outcome, attempts: result.attempts, ruleIds };
+  };
+
+  const templates = {
+    list: () => promptService().getTemplates().map(({ id, name, description }) => ({ id, name: name || id, description: description || '' })),
+    // The rendered template; 404 for an unknown id, 422 for a template that does not lint
+    render: (id, values = {}) => {
+      const result = promptService().buildPrompt(id, values);
+      if (result.success) return result.prompt;
+      throw new HttpError(result.lintErrors ? 422 : 404, result.error);
+    }
+  };
+
+  return { generate, enforce, templates };
 }
 
 module.exports = { createPluginAi };
