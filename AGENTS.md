@@ -55,6 +55,7 @@ void-server/
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) - `npm run doctor` and the System Health endpoint/card
 - [docs/AI-PROVIDERS.md](docs/AI-PROVIDERS.md) - AI harnesses, backends, presets, Splash/Ollama setup, access control
 - [docs/PLUGINS.md](docs/PLUGINS.md) - Plugin development guide
+- [docs/MCP.md](docs/MCP.md) - MCP server exposing the memory graph to coding agents (stdio and HTTP)
 - [docs/WALKTHROUGHS.md](docs/WALKTHROUGHS.md) - Walkthrough scenarios, sessions and the page bridge
 - [docs/THEME.md](docs/THEME.md) - Theme system, CSS variables, Tailwind classes
 - [docs/DATA.md](docs/DATA.md) - Data directory structure

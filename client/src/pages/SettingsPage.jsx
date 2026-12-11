@@ -7,6 +7,7 @@ import AiSettings from '../components/ai/AiSettings';
 import OwnerAccessCard from '../components/OwnerAccessCard';
 import SecretsCard from '../components/SecretsCard';
 import JobsSettings from '../components/JobsSettings';
+import McpCard from '../components/McpCard';
 
 const SettingsPage = () => {
   const { tab } = useParams();
@@ -81,6 +82,7 @@ const SettingsPage = () => {
         <div className="space-y-6">
           <OwnerAccessCard />
           <SecretsCard />
+          <McpCard />
 
           {/* Theme Selection */}
           <div className="card">

@@ -24,6 +24,7 @@ data/
 ├── backups/            # Neo4j database backups
 ├── migrations/         # Migration ledger (applied.json) and lock (.lock)
 ├── audit/              # Append-only operator audit log, one YYYY-MM.jsonl per month (0600)
+├── mcp/                # MCP server: config.json ({ enabled, allowWrite }, both off by default) and .key (HTTP bearer key, 0600); see MCP.md
 ├── video-downloads/    # Video download plugin data
 ├── ai-providers.json   # AI provider configuration
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget

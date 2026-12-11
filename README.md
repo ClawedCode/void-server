@@ -142,6 +142,7 @@ See [docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md) for detailed setup instructio
 | [Data Directory](docs/DATA.md) | User data storage, plugin data conventions |
 | [Chat System](docs/CHAT.md) | AI chat configuration and usage |
 | [Memories](docs/MEMORIES.md) | Neo4j memory system and knowledge graph |
+| [MCP Server](docs/MCP.md) | Memory tools for Claude Code and other MCP clients |
 | [Federation](docs/FEDERATION.md) | Peer discovery, memory sharing, trust levels |
 | [Security](docs/SECURITY.md) | Encryption, secret scanning, federation security |
 | [Testing](docs/TESTING.md) | E2E tests and coverage reporting |
