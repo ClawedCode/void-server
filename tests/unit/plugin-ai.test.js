@@ -193,3 +193,48 @@ test('plugin-ai: a blocked reply is the refusal text, or a 502 in json mode', as
   assert.equal(await ai.generate('p'), REFUSAL)
   await assert.rejects(ai.generate('p', { json: true }), e => e.status === 502 && /policy/.test(e.message))
 })
+
+// ---- enforce(text, { surface, tier }): a plugin's own policy surface ----
+
+test('plugin-ai enforce runs the policy for a plugin surface and revises with the given tier', async () => {
+  const provider = fakeProvider({ success: true, content: 'rewritten' })
+  const policy = fakePolicy(true, async (text, { revise }) => ({ text: await revise(text, [{ ruleId: 'r', name: 'R', action: 'revise' }]), passed: true, outcome: 'revised', attempts: 1, violations: [{ ruleId: 'r', name: 'R', action: 'revise', count: 1 }] }))
+  const ai = createPluginAi(provider, 'void-plugin-demo', { policy })
+  const result = await ai.enforce('draft', { surface: 'discord', tier: 'light' })
+  assert.deepEqual(result, { text: 'rewritten', passed: true, outcome: 'revised', attempts: 1, ruleIds: ['r'] })
+  assert.deepEqual(policy.calls, [['appliesTo', 'discord'], ['enforce', 'draft', 'discord']])
+  assert.equal(provider.calls[0].options.modelType, 'light')
+})
+
+test('plugin-ai enforce is clean without rules and refuses the chat surface or an unknown one', async () => {
+  const policy = fakePolicy(false, () => { throw new Error('not called') })
+  const ai = createPluginAi(fakeProvider({ success: true, content: 'x' }), 'void-plugin-demo', { policy })
+  assert.deepEqual(await ai.enforce('hello', { surface: 'discord' }), { text: 'hello', passed: true, outcome: 'clean', attempts: 0, ruleIds: [] })
+  await assert.rejects(ai.enforce('hello', { surface: 'chat' }), e => e.status === 400)
+  await assert.rejects(ai.enforce('hello', { surface: 'nope' }), e => e.status === 400)
+})
+
+// ---- templates: the owner's prompt templates, rendered by the core engine ----
+
+const fakePrompts = () => ({
+  getTemplates: () => [
+    { id: 'persona', name: 'Persona', description: 'A persona', template: 'You are {{botName}}.', variables: ['botName'] },
+    { id: 'broken', name: 'Broken', description: '', template: '{{#x}}', variables: [] }
+  ],
+  buildPrompt: (id, values) => {
+    if (id === 'persona') return { success: true, prompt: `You are ${values.botName}.` }
+    if (id === 'broken') return { success: false, error: 'Template "broken" has syntax errors: x', lintErrors: [{}] }
+    return { success: false, error: `Template "${id}" not found` }
+  }
+})
+
+test('plugin-ai templates lists ids, names and descriptions only, and renders by id', async () => {
+  const ai = createPluginAi(fakeProvider({ success: true, content: 'x' }), 'void-plugin-demo', { prompts: fakePrompts() })
+  assert.deepEqual(ai.templates.list(), [
+    { id: 'persona', name: 'Persona', description: 'A persona' },
+    { id: 'broken', name: 'Broken', description: '' }
+  ])
+  assert.equal(ai.templates.render('persona', { botName: 'Helper' }), 'You are Helper.')
+  assert.throws(() => ai.templates.render('missing', {}), e => e.status === 404)
+  assert.throws(() => ai.templates.render('broken', {}), e => e.status === 422)
+})

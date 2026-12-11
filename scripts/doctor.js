@@ -21,7 +21,7 @@ const DEFAULT_EMBEDDING_MODEL = 'nomic-embed-text'
 
 // Keep in step with server/plugin-loader.js (a unit test compares them).
 const PLUGIN_PREFIX = 'void-plugin-'
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify']
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker']
 const BODY_LIMIT_PATTERN = /^(\d{1,5})(kb|mb)$/
 const MAX_BODY_LIMIT_BYTES = 16 * 1024 * 1024
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/
@@ -241,6 +241,16 @@ const normalizeBodyLimit = (value) => {
   return bytes > 0 && bytes <= MAX_BODY_LIMIT_BYTES ? value : null
 }
 
+// The worker supervisor saves each worker's last state to data/plugin-workers/status.json (server/plugin-loader.js).
+const workerNote = (ctx, name) => {
+  const saved = readJsonFile(path.join(ctx.dataDir, 'plugin-workers', 'status.json'))?.value?.workers?.[name]
+  if (!saved || typeof saved.state !== 'string') return { text: 'worker has not run yet', crashed: false }
+  const since = typeof saved.updatedAt === 'string' ? ` as of ${saved.updatedAt}` : ''
+  if (saved.state !== 'crashed') return { text: `worker ${saved.state}${since}`, crashed: false }
+  const code = typeof saved.lastErrorCode === 'string' ? saved.lastErrorCode : 'error'
+  return { text: `worker crashed (${code})${saved.gaveUp ? ', gave up restarting' : ''}${since}`, crashed: true }
+}
+
 const checkPlugin = (ctx, dir, disabled) => {
   const dirName = path.basename(dir)
   const base = { id: `plugin:${dirName}`, title: `Plugin ${dirName}` }
@@ -269,10 +279,14 @@ const checkPlugin = (ctx, dir, disabled) => {
   }
   if (!manifest) notes.push('no manifest.json, loader defaults apply')
   const state = disabled ? ' (disabled)' : ''
+  const worker = !disabled && Array.isArray(manifest?.capabilities) && manifest.capabilities.includes('worker') ? workerNote(ctx, name) : null
+  if (worker?.crashed) {
+    return { ...base, ...warn(`${name}: ${[worker.text, ...notes].join('; ')}`, 'Read the server log (npm run logs) and the plugin page; disable and enable the plugin, or restart the server, to try again') }
+  }
   if (notes.length) {
     return { ...base, ...warn(`${name}${state}: ${notes.join('; ')}`, `Update ${where}/manifest.json (capabilities: ${CAPABILITIES.join(', ')}; bodyLimit like "4mb", at most 16mb)`) }
   }
-  return { ...base, ...ok(`${name}${state} manifest is valid`) }
+  return { ...base, ...ok(`${name}${state} manifest is valid${worker ? `; ${worker.text}` : ''}`) }
 }
 
 // ---------------------------------------------------------------------------

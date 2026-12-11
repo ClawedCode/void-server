@@ -24,7 +24,8 @@ const { dataPath } = require('../utils/data-dir')
 
 const fsp = fs.promises
 
-const SURFACES = ['chat', 'plugins']
+// chat: chat replies; plugins: every plugin ai.generate reply; discord: the Discord presence plugin's drafts
+const SURFACES = ['chat', 'plugins', 'discord']
 const ACTIONS = ['revise', 'block', 'flag']
 const FLAGS = 'imsu'
 const MAX_RULES = 100
