@@ -26,6 +26,7 @@ import {
 import toast from 'react-hot-toast';
 import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
 import { useSocketEvent } from '../hooks/useSocketEvent';
+import { copyText } from '../utils/clipboard';
 
 const StatusBadge = ({ status, label }) => {
   const config = {
@@ -271,10 +272,7 @@ const FederationPage = () => {
     fetchData();
   });
 
-  const copyToClipboard = text => {
-    navigator.clipboard.writeText(text);
-    toast.success('Copied to clipboard');
-  };
+  const copyToClipboard = text => copyText(text);
 
   const addPeer = async () => {
     if (!addPeerEndpoint) return;

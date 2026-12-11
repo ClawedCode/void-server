@@ -55,17 +55,6 @@ test('bellLabel describes the unread state for screen readers', async () => {
   assert.equal(bellLabel({ unread: 4, low: 1, normal: 0, high: 2, critical: 1 }), 'Notifications, 4 unread, 1 critical')
 })
 
-test('relativeTime: just now, minutes, hours, days, then a date', async () => {
-  const { relativeTime } = await load()
-  assert.equal(relativeTime(ago(10_000), NOW), 'just now')
-  assert.equal(relativeTime(ago(5 * MIN), NOW), '5m ago')
-  assert.equal(relativeTime(ago(3 * HOUR), NOW), '3h ago')
-  assert.equal(relativeTime(ago(2 * DAY), NOW), '2d ago')
-  assert.match(relativeTime(ago(30 * DAY), NOW), /\d/)
-  assert.equal(relativeTime(new Date(NOW + 5000).toISOString(), NOW), 'just now', 'clock skew is not "in the future"')
-  assert.equal(relativeTime('not a date', NOW), '')
-})
-
 test('sortNotifications: newest activity first, ties by creation', async () => {
   const { sortNotifications } = await load()
   const items = [

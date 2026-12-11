@@ -25,6 +25,8 @@ import {
   Globe,
 } from 'lucide-react';
 import { useSessionState } from '../hooks/useSessionState';
+import { formatBytes, formatDate } from '../utils/format';
+import { copyText } from '../utils/clipboard';
 
 const IPFSPage = () => {
   const [status, setStatus] = useState(null);
@@ -198,23 +200,7 @@ const IPFSPage = () => {
     setSavingConfig(false);
   };
 
-  const copyToClipboard = text => {
-    navigator.clipboard.writeText(text);
-    toast.success('Copied to clipboard');
-  };
-
-  const formatBytes = bytes => {
-    if (bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return (bytes / Math.pow(k, i)).toFixed(1) + ' ' + sizes[i];
-  };
-
-  const formatDate = dateString => {
-    if (!dateString) return 'N/A';
-    return new Date(dateString).toLocaleString();
-  };
+  const copyToClipboard = text => copyText(text);
 
   const getTypeIcon = type => {
     switch (type) {
@@ -703,8 +689,12 @@ const IPFSPage = () => {
                         </span>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-secondary text-xs">{formatBytes(pin.size)}</td>
-                    <td className="px-4 py-3 text-secondary text-xs">{formatDate(pin.pinnedAt)}</td>
+                    <td className="px-4 py-3 text-secondary text-xs">
+                      {formatBytes(pin.size, { units: ['B', 'KB', 'MB', 'GB'], fixed: 1 })}
+                    </td>
+                    <td className="px-4 py-3 text-secondary text-xs">
+                      {formatDate(pin.pinnedAt, { fallback: 'N/A' })}
+                    </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1">
                         {/* Local gateway link */}

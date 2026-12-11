@@ -68,6 +68,11 @@ test('writes without owner key are 401, with key succeed', async (t) => {
   assert.equal(events.at(-1)[0], 'walkthrough:session')
   const booted = await call('POST', `/sessions/${session.body.session.id}/boot`, { key })
   assert.equal(booted.body.session.status, 'booting')
+  const looped = await call('POST', '/sessions', { key, body: { scenarioId: 'mine', loop: true, loopPauseSec: 15 } })
+  assert.equal(looped.status, 201)
+  assert.deepEqual([looped.body.session.loop, looped.body.session.loopPauseSec], [true, 15])
+  const bad = await call('POST', '/sessions', { key, body: { scenarioId: 'mine', loop: true, loopPauseSec: 9999 } })
+  assert.equal(bad.status, 400)
 })
 
 test('PUT and DELETE on a plugin scenario are 409; duplicate makes an editable copy', async (t) => {

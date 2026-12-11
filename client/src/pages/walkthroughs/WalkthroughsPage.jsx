@@ -1,7 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { Clapperboard, Plus, Copy, Trash2, Play, Save, X, MonitorPlay, SlidersHorizontal } from 'lucide-react';
+import {
+  Clapperboard,
+  Plus,
+  Copy,
+  Trash2,
+  Play,
+  Save,
+  X,
+  MonitorPlay,
+  SlidersHorizontal,
+  Repeat,
+} from 'lucide-react';
 import { apiJson } from '../../utils/api';
 import { useWebSocket } from '../../contexts/WebSocketContext';
 
@@ -38,6 +49,8 @@ const WalkthroughsPage = () => {
   const [editor, setEditor] = useState(null); // { existingId, source, text }
   const [saveError, setSaveError] = useState(null);
   const [duplicating, setDuplicating] = useState(null); // { id, newId }
+  const [loop, setLoop] = useState(false);
+  const [loopPauseSec, setLoopPauseSec] = useState(10);
 
   const loadScenarios = useCallback(
     () =>
@@ -110,9 +123,9 @@ const WalkthroughsPage = () => {
   };
 
   const remove = async scenario => {
-    const result = await apiJson(`/api/walkthroughs/scenarios/${scenario.id}`, { method: 'DELETE' }).catch(
-      err => ({ error: err.message })
-    );
+    const result = await apiJson(`/api/walkthroughs/scenarios/${scenario.id}`, {
+      method: 'DELETE',
+    }).catch(err => ({ error: err.message }));
     if (result.error) return toast.error(result.error);
     toast.success('Scenario deleted');
     loadScenarios();
@@ -132,16 +145,16 @@ const WalkthroughsPage = () => {
   const startSession = async scenario => {
     const result = await apiJson('/api/walkthroughs/sessions', {
       method: 'POST',
-      body: { scenarioId: scenario.id },
+      body: { scenarioId: scenario.id, ...(loop ? { loop: true, loopPauseSec } : {}) },
     }).catch(err => ({ error: err.message }));
     if (result.error) return toast.error(result.error);
     navigate(`/walkthroughs/${result.session.id}/admin`);
   };
 
   const removeSession = async session => {
-    const result = await apiJson(`/api/walkthroughs/sessions/${session.id}`, { method: 'DELETE' }).catch(
-      err => ({ error: err.message })
-    );
+    const result = await apiJson(`/api/walkthroughs/sessions/${session.id}`, {
+      method: 'DELETE',
+    }).catch(err => ({ error: err.message }));
     if (result.error) toast.error(result.error);
   };
 
@@ -160,7 +173,39 @@ const WalkthroughsPage = () => {
       </div>
 
       <section>
-        <h2 className="text-lg font-semibold text-[var(--color-text-primary)] mb-3">Scenarios</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <h2 className="text-lg font-semibold text-[var(--color-text-primary)]">Scenarios</h2>
+          <div className="flex flex-wrap items-center gap-3 text-sm text-[var(--color-text-secondary)] whitespace-nowrap">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                data-testid="loop-toggle"
+                checked={loop}
+                onChange={e => setLoop(e.target.checked)}
+              />
+              <Repeat className="w-4 h-4" /> Loop until stopped
+            </label>
+            {loop && (
+              <label className="flex items-center gap-2">
+                Pause
+                <input
+                  type="number"
+                  data-testid="loop-pause"
+                  className="form-input w-20"
+                  min={0}
+                  max={600}
+                  value={loopPauseSec}
+                  onChange={e =>
+                    setLoopPauseSec(
+                      Math.max(0, Math.min(600, Math.round(Number(e.target.value) || 0)))
+                    )
+                  }
+                />
+                s between runs
+              </label>
+            )}
+          </div>
+        </div>
         {scenarios.length === 0 ? (
           <p className="text-[var(--color-text-secondary)]">No scenarios yet.</p>
         ) : (
@@ -169,7 +214,9 @@ const WalkthroughsPage = () => {
               <div key={scenario.id} className="card flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="font-semibold text-[var(--color-text-primary)]">{scenario.name}</span>
+                    <span className="font-semibold text-[var(--color-text-primary)]">
+                      {scenario.name}
+                    </span>
                     <span className="badge badge-secondary">
                       {scenario.source === 'user' ? 'user' : scenario.source}
                     </span>
@@ -186,7 +233,10 @@ const WalkthroughsPage = () => {
                   )}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <button className="btn btn-primary flex items-center gap-1" onClick={() => startSession(scenario)}>
+                  <button
+                    className="btn btn-primary flex items-center gap-1"
+                    onClick={() => startSession(scenario)}
+                  >
                     <Play className="w-4 h-4" /> Start
                   </button>
                   <button className="btn btn-secondary" onClick={() => openEditor(scenario)}>
@@ -195,12 +245,18 @@ const WalkthroughsPage = () => {
                   <button
                     className="btn btn-secondary"
                     title="Duplicate"
-                    onClick={() => setDuplicating({ id: scenario.id, newId: `${scenario.id}-copy` })}
+                    onClick={() =>
+                      setDuplicating({ id: scenario.id, newId: `${scenario.id}-copy` })
+                    }
                   >
                     <Copy className="w-4 h-4" />
                   </button>
                   {scenario.source === 'user' && (
-                    <button className="btn btn-danger" title="Delete" onClick={() => remove(scenario)}>
+                    <button
+                      className="btn btn-danger"
+                      title="Delete"
+                      onClick={() => remove(scenario)}
+                    >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   )}
@@ -221,18 +277,24 @@ const WalkthroughsPage = () => {
               <div key={session.id} className="card flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-sm text-[var(--color-text-primary)]">{session.id}</span>
+                    <span className="font-mono text-sm text-[var(--color-text-primary)]">
+                      {session.id}
+                    </span>
                     <span className={`badge ${STATUS_BADGE[session.status] || 'badge-secondary'}`}>
                       {session.status}
                     </span>
                   </div>
                   <div className="text-sm text-[var(--color-text-secondary)]">
                     {session.scenarioId} · {session.completedSteps} steps done
+                    {session.loop ? ` · loop, run ${session.run || 1}` : ''}
                     {session.error ? ` · ${session.error}` : ''}
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <Link className="btn btn-secondary flex items-center gap-1" to={`/walkthroughs/${session.id}/admin`}>
+                  <Link
+                    className="btn btn-secondary flex items-center gap-1"
+                    to={`/walkthroughs/${session.id}/admin`}
+                  >
                     <SlidersHorizontal className="w-4 h-4" /> Admin
                   </Link>
                   <a
@@ -243,7 +305,11 @@ const WalkthroughsPage = () => {
                   >
                     <MonitorPlay className="w-4 h-4" /> Stream
                   </a>
-                  <button className="btn btn-danger" title="Delete session" onClick={() => removeSession(session)}>
+                  <button
+                    className="btn btn-danger"
+                    title="Delete session"
+                    onClick={() => removeSession(session)}
+                  >
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
@@ -256,7 +322,9 @@ const WalkthroughsPage = () => {
       {duplicating && (
         <div className="fixed inset-0 bg-[var(--color-background-translucent)] z-50 flex items-center justify-center p-4">
           <div className="bg-[var(--color-surface-solid)] border border-[var(--color-border)] rounded-lg p-5 w-full max-w-md space-y-3">
-            <h3 className="font-semibold text-[var(--color-text-primary)]">Duplicate {duplicating.id}</h3>
+            <h3 className="font-semibold text-[var(--color-text-primary)]">
+              Duplicate {duplicating.id}
+            </h3>
             <input
               className="form-input w-full"
               value={duplicating.newId}
@@ -280,9 +348,14 @@ const WalkthroughsPage = () => {
           <div className="bg-[var(--color-surface-solid)] border border-[var(--color-border)] rounded-lg p-5 w-full max-w-3xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-[var(--color-text-primary)]">
-                {editor.existingId ? `${readOnly ? 'View' : 'Edit'} ${editor.existingId}` : 'New scenario'}
+                {editor.existingId
+                  ? `${readOnly ? 'View' : 'Edit'} ${editor.existingId}`
+                  : 'New scenario'}
               </h3>
-              <button className="text-[var(--color-text-secondary)]" onClick={() => setEditor(null)}>
+              <button
+                className="text-[var(--color-text-secondary)]"
+                onClick={() => setEditor(null)}
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -300,7 +373,10 @@ const WalkthroughsPage = () => {
               onChange={e => setEditor({ ...editor, text: e.target.value })}
             />
             {saveError && (
-              <div data-testid="scenario-error" className="text-sm text-[var(--color-error)] break-words">
+              <div
+                data-testid="scenario-error"
+                className="text-sm text-[var(--color-error)] break-words"
+              >
                 {saveError}
               </div>
             )}

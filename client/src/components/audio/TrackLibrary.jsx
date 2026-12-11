@@ -6,6 +6,8 @@ import AudioPreviewPlayer from './AudioPreviewPlayer';
 import AudioTimeline from './AudioTimeline';
 import SoundtrackAnalysis from './SoundtrackAnalysis';
 import TrackRender from './TrackRender';
+import { formatDate } from '../../utils/format';
+import { copyText } from '../../utils/clipboard';
 
 /**
  * TrackLibrary - Browse and manage saved audio tracks
@@ -171,9 +173,8 @@ export default function TrackLibrary() {
   const handleCopyCode = async track => {
     const code = trackAudioCode[track.id];
     if (code) {
-      await navigator.clipboard.writeText(code);
+      if (!(await copyText(code, { success: 'Code copied' }))) return;
       setCopiedTrackId(track.id);
-      toast.success('Code copied');
       setTimeout(() => setCopiedTrackId(null), 2000);
       return;
     }
@@ -181,18 +182,12 @@ export default function TrackLibrary() {
     const response = await fetch(`/api/audio/library/${track.id}`);
     const data = await response.json();
     if (data.audioCode) {
-      await navigator.clipboard.writeText(data.audioCode);
+      if (!(await copyText(data.audioCode, { success: 'Code copied' }))) return;
       setCopiedTrackId(track.id);
-      toast.success('Code copied');
       setTimeout(() => setCopiedTrackId(null), 2000);
     } else {
       toast.error('No code available');
     }
-  };
-
-  const formatDate = dateStr => {
-    if (!dateStr) return '-';
-    return new Date(dateStr).toLocaleDateString();
   };
 
   const hasActiveFilters = filters.search || filters.mood || filters.favoritesOnly;
@@ -228,7 +223,7 @@ export default function TrackLibrary() {
               <div className="text-sm text-[var(--color-text-secondary)]">
                 {availableMoods.find(m => m.value === selectedTrack.mood)?.label ||
                   selectedTrack.mood}{' '}
-                &bull; {formatDate(selectedTrack.generatedAt)}
+                &bull; {formatDate(selectedTrack.generatedAt, { style: 'date', fallback: '-' })}
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -305,10 +300,7 @@ export default function TrackLibrary() {
                 Tone.js Code
               </h4>
               <button
-                onClick={() => {
-                  navigator.clipboard.writeText(selectedTrack.audioCode);
-                  toast.success('Copied to clipboard');
-                }}
+                onClick={() => copyText(selectedTrack.audioCode)}
                 className="text-xs text-highlight hover:text-highlight flex items-center gap-1"
               >
                 <Copy className="w-3 h-3" />
