@@ -43,6 +43,8 @@ export const ThemeProvider = ({ children }) => {
     root.dataset.theme = themeName;
     // Kept for plugins/tests that read the theme off <body>
     document.body.dataset.theme = themeName;
+    // Browser and installed-app chrome follow the theme (index.html ships the default's colour)
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme.surfaceSolid);
   }, [themeName, theme]);
 
   const setTheme = name => {
