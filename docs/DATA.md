@@ -43,6 +43,7 @@ data/
 ├── agent-safety/       # trust.json: default trust-store file of the agent-safety helpers (features pass their own file; 0600)
 ├── plugin-workers/     # status.json: last known state of each plugin worker, read by npm run doctor
 ├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
+├── void-plugin-animation/ # Animation workspace: creations/<id>.json, one per creation (see below)
 ├── ai-providers.json   # AI provider configuration
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
@@ -194,6 +195,12 @@ The default file of `createTrustStore` (`server/lib/agent-safety/`): trust tiers
 | `archive.jsonl` (+ `archive.1.jsonl`) | Append-only, one line per decision: time, code (`reply.sent`, `guard.in.deny`, ...), message, channel and user ids, tier, posture, reason or signal codes, lengths and 16-hex sha256 prefixes of the message and reply. Message and reply text are written only while **Store message text** is on. 0600; rotates to `archive.1.jsonl` at 5 MiB. Messages from channels outside the allowlist, direct messages, the bot's own and blocked people's messages are never written. |
 
 Deleting the directory resets the bot to its defaults (off, dry run, no channels) without touching the token.
+
+### Animation workspace (`data/void-plugin-animation/`)
+
+`creations/<id>.json`, one per creation from the Animation page, written atomically: `id`, `title`, `source` (`skill` or `import`), `skillId`, `skillVersion`, `params`, `seed`, `profile`, `assets` (the `id@N` code assets it used), `kind`, `settings` (`width`, `height`, `fps`, `durationSec`, `format`), `codeSha256`, `renderId`, `status` (`rendering`, `rendered`, `failed`, `approved`, `rejected`, `exported`), `progress`, `quality` (`score`, `flashSafe`, `issues`), `error`, `cid` and `gatewayUrl` once exported, `history` (each status change with its time) and the timestamps. Skill code is not stored (the skill version, params and seed reproduce it); an imported HTML sketch keeps its converted `code` and the import `importNotes`.
+
+The video is never copied: it is the renderer's file in `data/media/renders/` (see [Renders](#renders)), named by `renderId`. Deleting a creation from the page deletes that render too; an IPFS pin made by Export stays pinned (see `data/ipfs/`). Deleting the directory forgets every creation but leaves their renders on the Renders page.
 
 ### Image generation (`data/imagegen/`)
 
