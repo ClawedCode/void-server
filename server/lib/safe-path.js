@@ -1,3 +1,4 @@
+const fsp = require('fs').promises
 const path = require('path')
 const { HttpError } = require('./http-error')
 
@@ -25,4 +26,15 @@ const resolveInside = (baseDir, ...segments) => {
   return target
 }
 
-module.exports = { isSafeId, assertSafeId, resolveInside, isInside }
+// A regular file inside baseDir, named relative to it (or absolute inside it). Symlinks must not lead
+// out of it. Resolves to the real path; 400 for a path outside or not a file, 404 when missing.
+const resolveDataFile = async (baseDir, requested, label = 'path') => {
+  if (typeof requested !== 'string' || !requested.trim()) throw new HttpError(400, `${label} must be a non-empty string`)
+  const candidate = resolveInside(baseDir, requested)
+  const real = await fsp.realpath(candidate).catch(() => { throw new HttpError(404, 'File not found') })
+  if (!isInside(await fsp.realpath(baseDir), real)) throw new HttpError(400, 'Path escapes data directory')
+  if (!(await fsp.stat(real)).isFile()) throw new HttpError(400, `${label} must name a file`)
+  return real
+}
+
+module.exports = { isSafeId, assertSafeId, resolveInside, isInside, resolveDataFile }

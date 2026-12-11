@@ -392,6 +392,9 @@ if (!BOOTSTRAP_MODE) {
   // Media quality checks: GLSL static checks and video flash/quality analysis (owner only)
   app.use('/api/media/quality', require('./routes/media-quality').createMediaQualityRoutes());
 
+  // Rendered media: GLSL, canvas and three.js code to MP4/WebM/GIF/PNG (owner only; jobs in the background)
+  app.use('/api/media/renders', require('./routes/media-renders').createMediaRenderRoutes());
+
   // Walkthroughs API (scenarios + sessions; writes require owner key)
   app.use('/api/walkthroughs', walkthroughRoutes);
 }
@@ -805,8 +808,9 @@ const gracefulShutdown = () => {
   // Only touch services that were actually loaded; requiring one here would start it.
   const loadedModule = (name) => require.cache[require.resolve(name)]?.exports;
 
-  // Close shared html-to-png renderer
+  // Close shared html-to-png renderer and the media renderer's browser
   loadedModule('./services/render-service')?.close().catch(() => {});
+  loadedModule('./services/media-render-service')?.close().catch(() => {});
 
   // Scheduled jobs: start nothing new and give running jobs a bounded drain (exit waits for it)
   const jobsDrained = stopScheduler({ timeoutMs: SHUTDOWN_DRAIN_MS })

@@ -1,0 +1,16 @@
+// render(ctx, { width, height, t, frame, fps, seed, random }) draws the frame at t seconds.
+// random() is seeded and restarts every frame, so the layout holds still while t moves it.
+function render(ctx, { width, height, t, random }) {
+  ctx.fillStyle = 'black';
+  ctx.fillRect(0, 0, width, height);
+  for (let i = 0; i < 60; i++) {
+    const x = random() * width;
+    const speed = 20 + random() * 60;
+    const y = (random() * height + t * speed) % height;
+    const r = 2 + random() * 8;
+    ctx.fillStyle = `hsl(${(i * 7 + t * 90) % 360}, 85%, 60%)`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}

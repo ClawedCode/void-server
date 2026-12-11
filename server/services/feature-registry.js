@@ -72,6 +72,14 @@ const FEATURES = [
     dataPaths: ['browsers']
   },
   {
+    id: 'renders',
+    label: 'Renders',
+    description: 'Render GLSL, canvas and three.js code to MP4, WebM, GIF or PNG in a sandboxed headless browser.',
+    defaultEnabled: true,
+    routes: ['/api/media/renders'],
+    dataPaths: ['media/renders']
+  },
+  {
     id: 'plugin-workers',
     label: 'Plugin workers',
     description: 'Long-running plugin workers (the worker capability), such as a chat bot connection. Off stops every worker; plugin pages and data stay.',
