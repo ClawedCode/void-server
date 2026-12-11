@@ -22,6 +22,7 @@ data/
 ├── health/             # dismissed.json: dismissed System Health warnings (id + message hash)
 ├── backups/            # Neo4j database backups
 ├── migrations/         # Migration ledger (applied.json) and lock (.lock)
+├── audit/              # Append-only operator audit log, one YYYY-MM.jsonl per month (0600)
 ├── video-downloads/    # Video download plugin data
 ├── ai-providers.json   # AI provider configuration
 ├── neo4j.json          # Neo4j connection settings

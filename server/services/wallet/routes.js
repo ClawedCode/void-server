@@ -7,6 +7,7 @@
 const express = require('express');
 const walletService = require('./wallet-service');
 const { parseRitualReceipt, formatWitnessPost } = require('./ritual-signer');
+const audit = require('../audit-log');
 
 const router = express.Router();
 
@@ -60,6 +61,7 @@ router.post('/api/wallet/settings', (req, res) => {
 
   if (result.success) {
     console.log(`✅ Settings saved`);
+    audit.record(req, 'config.wallet.settings', null, { heliusApiKey: Boolean(heliusApiKey), jupiterApiKey: Boolean(jupiterApiKey), rpcUrl: Boolean(rpcUrl) });
   } else {
     console.log(`❌ Failed to save settings: ${result.error}`);
   }
@@ -108,6 +110,7 @@ router.post('/api/wallet/create', (req, res) => {
   const result = walletService.createWallet(name, seedPhrase, accountIndices);
   if (result.success) {
     console.log(`✅ Created wallet "${name}" with ${result.addresses.length} addresses`);
+    audit.record(req, 'wallet.create', name, { addresses: result.addresses.length });
   } else {
     console.log(`❌ Failed to create wallet: ${result.error}`);
   }
@@ -133,6 +136,7 @@ router.get('/api/wallet/:id/seed', (req, res) => {
   const result = walletService.getSeedPhrase(req.params.id);
   if (result.success) {
     console.log(`✅ Seed phrase retrieved`);
+    audit.record(req, 'wallet.seed.export', req.params.id);
   } else {
     console.log(`❌ Failed to get seed: ${result.error}`);
   }
@@ -167,6 +171,7 @@ router.delete('/api/wallet/:id', (req, res) => {
   const result = walletService.deleteWallet(req.params.id);
   if (result.success) {
     console.log(`✅ Deleted: ${result.deleted}`);
+    audit.record(req, 'wallet.delete', req.params.id);
   } else {
     console.log(`❌ Failed to delete: ${result.error}`);
   }
@@ -211,6 +216,7 @@ router.post('/api/wallet/:id/send', async (req, res) => {
   } else {
     console.log(`❌ Transaction failed: ${result.error}`);
   }
+  audit.record(req, 'wallet.send', req.params.id, { recipient, token: tokenMint || 'SOL', success: result.success === true, signature: result.signature });
   res.json(result);
 });
 
@@ -226,6 +232,7 @@ router.post('/api/wallet/sign', (req, res) => {
   const result = walletService.signMessage(publicKey, message);
   if (result.success) {
     console.log(`✅ Message signed`);
+    audit.record(req, 'wallet.sign', publicKey, { messageLength: String(message).length });
   } else {
     console.log(`❌ Failed to sign: ${result.error}`);
   }
@@ -257,6 +264,7 @@ router.post('/api/wallet/sign-ritual', (req, res) => {
   });
 
   console.log(`◈ Signed Convergence Witness ritual for ${publicKey.slice(0, 8)}... (${formatted.charCount} chars)`);
+  audit.record(req, 'wallet.sign', publicKey, { kind: 'ritual' });
   res.json({
     success: true,
     payload: parsed.payload,
@@ -287,6 +295,7 @@ router.post('/api/wallet/:id/buy', async (req, res) => {
   } else {
     console.log(`❌ Buy failed: ${result.error}`);
   }
+  audit.record(req, 'wallet.buy', req.params.id, { token: tokenMint, success: result.success === true, signature: result.signature });
   res.json(result);
 });
 

@@ -51,6 +51,8 @@ const { createLogRelay } = require('./utils/log-relay');
 const { loadPlugins, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
 const { writeJsonAtomicSync } = require('./lib/atomic-json');
 const { errorHandler } = require('./middleware/error-handler');
+const audit = require('./services/audit-log');
+const auditRoutes = require('./routes/audit');
 
 // The following services are skipped in bootstrap mode
 let aiProvider, aiRoutes, promptExecutor, promptsRoutes, chatRoutes;
@@ -292,6 +294,9 @@ app.get('/health', (req, res) => {
 // Owner key API (always mounted - guards restart in every mode)
 app.use('/api/owner', ownerRoutes);
 
+// Operator audit log (owner only, all modes)
+app.use('/api/audit', auditRoutes);
+
 // Federation API (always mounted - core of bootstrap mode)
 app.use('/api/federation', federationRoutes);
 
@@ -448,6 +453,7 @@ app.post('/api/plugins/install', requireOwner, async (req, res) => {
   if (!result.success) {
     return res.status(400).json({ error: result.error });
   }
+  audit.record(req, 'plugin.install', result.plugin || name || source, { source, branch });
 
   // In Docker, auto-rebuild client to include new plugin
   if (versionService.isDocker()) {
@@ -489,6 +495,7 @@ app.delete('/api/plugins/:name', requireOwner, (req, res) => {
   if (!result.success) {
     return res.status(404).json({ error: result.error });
   }
+  audit.record(req, 'plugin.uninstall', name);
 
   res.json(result);
 });
@@ -507,6 +514,7 @@ app.put('/api/plugins/:name/enable', requireOwner, (req, res) => {
   if (!result.success) {
     return res.status(404).json({ error: result.error });
   }
+  audit.record(req, enabled ? 'plugin.enable' : 'plugin.disable', name);
 
   // In Docker, auto-rebuild client to include/exclude plugin
   if (versionService.isDocker()) {
@@ -558,6 +566,7 @@ app.put('/api/plugins/:name/config', requireOwner, (req, res) => {
 
   // Save config
   savePluginConfig(savedConfig);
+  audit.record(req, 'config.plugin', name, { mountPath: savedConfig[name].mountPath, ...savedConfig[name].navConfig });
 
   // Update in-memory plugin (note: mountPath changes require restart)
   plugin.navSection = savedConfig[name].navConfig.navSection;
@@ -595,6 +604,7 @@ app.get('/api/plugins/:name/check-update', async (req, res) => {
 app.post('/api/plugins/:name/update', requireOwner, async (req, res) => {
   const { name } = req.params;
   const result = await pluginManager.updatePlugin(name);
+  audit.record(req, 'plugin.update', name, { success: result?.success === true });
   res.json(result);
 });
 } // End of !BOOTSTRAP_MODE block for plugin routes

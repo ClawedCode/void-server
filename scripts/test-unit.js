@@ -1,6 +1,7 @@
 // Runs core and plugin unit tests with node --test; tolerates a missing plugin tests dir.
 const { spawnSync } = require('child_process')
 const fs = require('fs')
+const os = require('os')
 const path = require('path')
 
 const root = path.join(__dirname, '..')
@@ -21,15 +22,24 @@ if (!files.length) {
   process.exit(0)
 }
 
+// Tests never write to the real data/ directory (it holds the owner key, wallets and the audit log):
+// unless VOID_DATA_DIR is already set, every test process gets a throwaway <tmp>/data.
+const tmpRoot = process.env.VOID_DATA_DIR ? null : fs.mkdtempSync(path.join(os.tmpdir(), 'void-unit-'))
+const env = tmpRoot ? { ...process.env, VOID_DATA_DIR: path.join(tmpRoot, 'data') } : process.env
+const finish = (status) => {
+  if (tmpRoot) fs.rmSync(tmpRoot, { recursive: true, force: true })
+  process.exit(status)
+}
+
 // Before Node 22 the `--test` runner can fail with "Unable to deserialize cloned data" when a test
 // file logs to stdout, so older Nodes run each file in its own process instead.
 const major = Number(process.versions.node.split('.')[0])
 if (major >= 22) {
-  const result = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit', cwd: root })
-  process.exit(result.status === null ? 1 : result.status)
+  const result = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit', cwd: root, env })
+  finish(result.status === null ? 1 : result.status)
 }
 
-const failed = files.filter(file => spawnSync(process.execPath, [file], { stdio: 'inherit', cwd: root }).status !== 0)
+const failed = files.filter(file => spawnSync(process.execPath, [file], { stdio: 'inherit', cwd: root, env }).status !== 0)
 console.log(`\nUnit test files: ${files.length - failed.length} passed, ${failed.length} failed`)
 failed.forEach(file => console.log(`  failed: ${path.relative(root, file)}`))
-process.exit(failed.length ? 1 : 0)
+finish(failed.length ? 1 : 0)

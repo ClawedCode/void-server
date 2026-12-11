@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { FileText, Trash2, Pause, Play, RefreshCw, Settings } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { FileText, Trash2, Pause, Play, RefreshCw, Settings, ShieldCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiFetch } from '../utils/api';
 import { openEventStream } from '../utils/sse';
+import AuditLogViewer from '../components/AuditLogViewer';
 
 const INITIAL_LINES_OPTIONS = [
   { value: 50, label: '50 lines' },
@@ -19,7 +21,8 @@ const MAX_DOM_LINES_OPTIONS = [
   { value: 5000, label: '5000 lines' },
 ];
 
-function LogsPage() {
+// PM2 process logs (streamed); unmounting closes the stream.
+function Pm2Logs() {
   const [processes, setProcesses] = useState([]);
   const [selectedProcess, setSelectedProcess] = useState('void-server');
   const [logs, setLogs] = useState([]);
@@ -173,18 +176,7 @@ function LogsPage() {
     : logs;
 
   return (
-    <div className="h-full flex flex-col">
-      {/* Header */}
-      <div className="mb-4">
-        <div className="flex items-center gap-3 mb-2">
-          <FileText size={28} className="text-primary" />
-          <h1 className="text-2xl font-bold text-text-primary">PM2 Logs</h1>
-        </div>
-        <p className="text-sm text-text-secondary">
-          Stream and monitor PM2 process logs in real-time
-        </p>
-      </div>
-
+    <div className="flex-1 flex flex-col min-h-0">
       {/* Controls */}
       <div className="mb-4 flex flex-wrap items-center gap-3">
         {/* Process selector */}
@@ -347,6 +339,62 @@ function LogsPage() {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+const TABS = [
+  {
+    id: 'server',
+    label: 'Server logs',
+    icon: <FileText size={16} />,
+    description: 'Stream and monitor PM2 process logs in real-time',
+  },
+  {
+    id: 'audit',
+    label: 'Audit',
+    icon: <ShieldCheck size={16} />,
+    description: 'Who changed what: config, plugins, peers, owner access, wallets and secrets',
+  },
+];
+
+function LogsPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const active = TABS.find(t => t.id === searchParams.get('tab')) || TABS[0];
+
+  return (
+    <div className="h-full flex flex-col">
+      {/* Header */}
+      <div className="mb-4">
+        <div className="flex items-center gap-3 mb-2">
+          <FileText size={28} className="text-primary" />
+          <h1 className="text-2xl font-bold text-text-primary">Logs</h1>
+        </div>
+        <p className="text-sm text-text-secondary">{active.description}</p>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex border-b border-border mb-4" role="tablist">
+        {TABS.map(({ id, label, icon }) => (
+          <button
+            key={id}
+            role="tab"
+            aria-selected={active.id === id}
+            data-testid={`tab-${id}`}
+            onClick={() => setSearchParams(id === 'server' ? {} : { tab: id })}
+            className={`px-4 py-2 font-medium transition-colors flex items-center gap-2 ${
+              active.id === id
+                ? 'text-primary border-b-2 border-primary'
+                : 'text-text-secondary hover:text-text-primary'
+            }`}
+          >
+            {icon}
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {active.id === 'audit' ? <AuditLogViewer /> : <Pm2Logs />}
     </div>
   );
 }

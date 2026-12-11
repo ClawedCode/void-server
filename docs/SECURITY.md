@@ -38,6 +38,7 @@ The master encryption key is generated on first run and stored with restrictive 
 | `github-token` | `ghp_`, `gho_`, `ghs_`, `ghu_`, `ghr_` and `github_pat_` tokens |
 | `aws-access-key` | AWS access key ids |
 | `bearer` | The token after `Authorization: Bearer` (the header text is kept) |
+| `url-password` | The password in `scheme://user:password@host` (user and host are kept) |
 | `mnemonic` | 12 or more consecutive lowercase BIP39 words separated by whitespace |
 | `secret` | Any value registered with `registerSecret(value)` |
 
@@ -52,6 +53,20 @@ Where it runs:
 - **Audit log**: entry details pass through `scrubDeep`.
 
 `scrubDeep(value)` returns a scrubbed copy of a JSON value. Patterns are compiled once (the registered-value pattern is rebuilt only when a new value is registered), and scrubbing 1 MB of log text takes a few milliseconds.
+
+## Audit Log
+
+Owner actions are appended to `data/audit/YYYY-MM.jsonl` (UTC month; directory 0700, files 0600) by `server/services/audit-log.js`. Lines are only ever appended with `fs.appendFile`, one JSON object per line, queued per file so concurrent actions keep their order; nothing rewrites or prunes old lines. A torn last line (a crash mid-append) is skipped when reading.
+
+```json
+{"ts":"2026-12-10T20:41:07.512Z","actor":{"type":"session","id":"4f2a…","label":"iPhone · Safari"},"action":"plugin.enable","target":"void-plugin-mud","detail":{}}
+```
+
+- **Actor**: `owner-key`, `admin-token`, `session` (with the owner-password device label and session id), `federation-admin` or `local` (federation admin routes), `plugin` (named-secret calls from a plugin) or `system`. Routes that end the caller's own credential (key rotation, sign-out, password removal) capture the actor when the request arrives.
+- **Detail**: a small object passed through `scrubDeep`, with strings clipped to 300 characters and objects kept shallow. Call sites log which fields changed, never values: no seeds, API keys, passwords, secret values or send amounts.
+- **Actions**: `config.ai.preset.save|delete`, `config.ai.assignments`, `config.ai.recommendation.apply`, `config.backup`, `config.backup.toggle`, `config.wallet.settings`, `config.memories`, `config.ipfs`, `config.plugin`; `backup.run`, `backup.restore`; `plugin.install|uninstall|enable|disable|update`; `federation.peer.add|remove|trust|block|unblock|trust-relationship`; `owner.password.set|change|remove`, `owner.login`, `owner.session.signout|revoke|revoke-all`, `owner.key.rotate`; `wallet.create|delete|send|buy|sign|seed.export`; `secret.set|delete`.
+- **Reading**: `GET /api/audit?month=YYYY-MM&limit=&before=&action=` (owner only) returns `{ events, nextBefore, months }`, newest first. `limit` defaults to 100 (at most 500), `action` is a prefix such as `wallet.`, and `before` is the `nextBefore` cursor from the previous page (each event's `seq` is its line number in the month file). The Logs page shows it under the Audit tab.
+- **Writes never fail the action**: `record()` does not reject; a failed append is logged as a warning.
 
 ## Pre-commit Secret Scanning
 
@@ -243,6 +258,7 @@ Critical files use restrictive permissions:
 ```
 data/.secret-key          0600 (owner read/write only)
 data/.owner-key           0600 (owner read/write only)
+data/audit/               0700, each YYYY-MM.jsonl 0600
 data/models/id_ed25519    0600 (owner read/write only)
 ```
 

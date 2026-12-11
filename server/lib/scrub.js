@@ -22,6 +22,8 @@ const KEY_SHAPES = [
   ['api-key', /\bsk-(?=[A-Za-z0-9_-]{0,200}\d)[A-Za-z0-9_-]{20,}/g],
   ['github-token', /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{22,})\b/g],
   ['aws-access-key', /\b(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b/g],
+  // scheme://user:password@host: keep the user and host, redact the password.
+  ['url-password', /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)[^\s@/]+(?=@)/gi, (_, head) => `${head}${tag('url-password')}`],
   // Keep the header, redact the credential: "Authorization: Bearer <token>", JSON or key=value forms.
   ['bearer', /(\bauthorization["']?\s*[:=]\s*["']?\s*bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, (_, head) => `${head}${tag('bearer')}`]
 ]

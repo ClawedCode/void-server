@@ -69,6 +69,12 @@ test('bearer tokens in Authorization text are redacted, keeping the header', () 
   assert.equal(scrub(`authorization = bearer ${fixtures.bearerToken}`), 'authorization = bearer [redacted:bearer]')
 })
 
+test('passwords in URL credentials are redacted, keeping the user and host', () => {
+  const url = ['https://deploy', ':', 'Pw9', 'x'.repeat(12), '@git.example.com/repo.git'].join('')
+  assert.equal(scrub(`cloning ${url}`), 'cloning https://deploy:[redacted:url-password]@git.example.com/repo.git')
+  assert.equal(scrub('see https://example.com/a:b@c and mailto:someone@example.com'), 'see https://example.com/a:b@c and mailto:someone@example.com')
+})
+
 test('12 and 24 word BIP39 mnemonics are redacted', () => {
   assert.equal(scrub(`seed: ${mnemonic(12)}.`), 'seed: [redacted:mnemonic].')
   assert.equal(scrub(`${mnemonic(24)}`), '[redacted:mnemonic]')

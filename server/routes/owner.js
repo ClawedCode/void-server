@@ -6,8 +6,11 @@ const ownerPassword = require('../services/owner-password-service')
 const { requireOwner, isOwner, isKeyHolder, ownerSession, isLoopback, isLoopbackHost } = require('../middleware/require-owner')
 const { revokeOwnerSockets, revokeSessionSockets } = require('../utils/broadcast')
 const { asyncRoute } = require('../lib/async-route')
+const audit = require('../services/audit-log')
 
 const router = express.Router()
+// Audit entries name the caller as they were when the request arrived (rotation and sign-out end credentials).
+router.use(audit.captureActor)
 
 const verifyLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -43,6 +46,7 @@ router.post('/rotate', requireOwner, (req, res) => {
   }
   const key = ownerKey.rotateKey()
   revokeOwnerSockets(socket => !socket.data.sessionId)
+  audit.record(req, 'owner.key.rotate')
   console.log('🔑 Owner key rotated')
   res.json({ key })
 })
@@ -86,6 +90,7 @@ router.post('/login', loginLimiter, asyncRoute(async (req, res) => {
   }
   const { token, session } = ownerPassword.createSession(deviceLabel(req.headers['user-agent']))
   console.log(`🔑 Owner signed in with password: ${session.label} (${session.id})`)
+  audit.record({ auditActor: { type: 'session', id: session.id, label: session.label } }, 'owner.login', session.id)
   res.json({ success: true, token, expiresAt: session.expiresAt })
 }))
 
@@ -95,6 +100,7 @@ router.post('/logout', requireOwner, (req, res) => {
     ownerPassword.revokeSession(session.id)
     revokeSessionSockets([session.id])
     console.log(`🔑 Owner session signed out: ${session.label} (${session.id})`)
+    audit.record(req, 'owner.session.signout', session.id)
   }
   res.json({ success: true })
 })
@@ -113,6 +119,7 @@ router.put('/password', requireOwner, asyncRoute(async (req, res) => {
   const revoked = ownerPassword.revokeAllSessions({ exceptId: ownerSession(req)?.id })
   revokeSessionSockets(revoked)
   console.log(`🔑 Owner password ${hadPassword ? 'changed' : 'set'}${revoked.length ? `; signed out ${revoked.length} device(s)` : ''}`)
+  audit.record(req, hadPassword ? 'owner.password.change' : 'owner.password.set', null, { revokedSessions: revoked.length })
   res.json({ success: true, passwordSet: true, revoked: revoked.length })
 }))
 
@@ -125,6 +132,7 @@ router.delete('/password', requireOwner, asyncRoute(async (req, res) => {
   const revoked = ownerPassword.revokeAllSessions()
   revokeSessionSockets(revoked)
   console.log(`🔑 Owner password removed; signed out ${revoked.length} device(s)`)
+  audit.record(req, 'owner.password.remove', null, { revokedSessions: revoked.length })
   res.json({ success: true, passwordSet: false, revoked: revoked.length })
 }))
 
@@ -138,6 +146,7 @@ router.delete('/sessions', requireOwner, (req, res) => {
   const revoked = ownerPassword.revokeAllSessions({ exceptId: ownerSession(req)?.id })
   revokeSessionSockets(revoked)
   console.log(`🔑 Signed out ${revoked.length} owner device session(s)`)
+  audit.record(req, 'owner.session.revoke-all', null, { revokedSessions: revoked.length })
   res.json({ success: true, revoked: revoked.length })
 })
 
@@ -147,6 +156,7 @@ router.delete('/sessions/:id', requireOwner, (req, res) => {
   }
   revokeSessionSockets([req.params.id])
   console.log(`🔑 Owner device session revoked (${req.params.id})`)
+  audit.record(req, 'owner.session.revoke', req.params.id)
   res.json({ success: true })
 })
 
