@@ -1,0 +1,189 @@
+// Memory index lifecycle: creation statements, version gating and embedding-dimension changes.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const neo4jDriver = require('neo4j-driver')
+
+const {
+  VECTOR_INDEX_NAME,
+  FULLTEXT_INDEX_NAME,
+  vectorIndexStatement,
+  fulltextIndexStatement,
+  dropVectorIndexStatement,
+  parseVersion,
+  supportsVectorIndex,
+  createMemoryIndexes
+} = require('../../server/services/memory-indexes')
+
+test('index names are fixed constants', () => {
+  assert.equal(VECTOR_INDEX_NAME, 'memory_embedding_vector')
+  assert.equal(FULLTEXT_INDEX_NAME, 'memory_text_fulltext')
+})
+
+test('vector index statement is idempotent, cosine, and uses the given dimension', () => {
+  const cypher = vectorIndexStatement(1024)
+  assert.match(cypher, /^CREATE VECTOR INDEX memory_embedding_vector IF NOT EXISTS/)
+  assert.match(cypher, /FOR \(m:Memory\) ON \(m\.embedding\)/)
+  assert.match(cypher, /`vector\.dimensions`: 1024/)
+  assert.match(cypher, /`vector\.similarity_function`: 'cosine'/)
+})
+
+test('vector index statement refuses a dimension that is not a sane integer', () => {
+  for (const bad of [0, -3, 1.5, '768', null, 100000]) {
+    assert.throws(() => vectorIndexStatement(bad), /dimension/)
+  }
+})
+
+test('full-text index statement is idempotent and covers the memory text fields', () => {
+  assert.equal(
+    fulltextIndexStatement(),
+    'CREATE FULLTEXT INDEX memory_text_fulltext IF NOT EXISTS FOR (m:Memory) ON EACH [m.content, m.context, m.impact]'
+  )
+  assert.equal(dropVectorIndexStatement(), 'DROP INDEX memory_embedding_vector IF EXISTS')
+})
+
+test('vector indexes need Neo4j 5.11 or later', () => {
+  assert.deepEqual(parseVersion('5.26.0'), [5, 26, 0])
+  assert.deepEqual(parseVersion('2025.01.0'), [2025, 1, 0])
+  assert.equal(supportsVectorIndex('5.11.0'), true)
+  assert.equal(supportsVectorIndex('5.26.3'), true)
+  assert.equal(supportsVectorIndex('2025.06.0'), true)
+  assert.equal(supportsVectorIndex('5.10.0'), false)
+  assert.equal(supportsVectorIndex('4.4.30'), false)
+  assert.equal(supportsVectorIndex('garbage'), false)
+})
+
+// Fake db: answers dbms.components, SHOW INDEXES and the stored-dimension queries from `state`.
+const fakeDb = (state = {}) => {
+  const s = { version: '5.26.0', indexes: [], storedDimension: null, stale: 0, failCreateVector: false, ...state }
+  const writes = []
+  const reads = []
+  const db = {
+    writes,
+    reads,
+    read: async (cypher, params) => {
+      reads.push({ cypher, params })
+      if (cypher.includes('dbms.components')) return [{ versions: [s.version], edition: 'community' }]
+      if (cypher.startsWith('SHOW INDEXES')) return s.indexes
+      if (cypher.includes('size(m.embedding) AS dimension')) return s.storedDimension ? [{ dimension: neo4jDriver.int(s.storedDimension) }] : []
+      if (cypher.includes('size(m.embedding) <> $dimension')) return [{ stale: neo4jDriver.int(s.stale) }]
+      throw new Error(`unexpected read: ${cypher}`)
+    },
+    write: async (cypher, params) => {
+      writes.push(cypher)
+      if (cypher.startsWith('CREATE VECTOR INDEX') && s.failCreateVector) throw new Error('Invalid input VECTOR')
+      if (cypher.startsWith('CREATE VECTOR INDEX')) {
+        const dim = Number(cypher.match(/dimensions`: (\d+)/)[1])
+        s.indexes = s.indexes.filter(i => i.name !== VECTOR_INDEX_NAME)
+          .concat({ name: VECTOR_INDEX_NAME, type: 'VECTOR', state: 'ONLINE', options: { indexConfig: { 'vector.dimensions': neo4jDriver.int(dim) } } })
+      }
+      if (cypher.startsWith('DROP INDEX')) s.indexes = s.indexes.filter(i => i.name !== VECTOR_INDEX_NAME)
+      if (cypher.startsWith('CALL db.awaitIndex')) return []
+      return []
+    }
+  }
+  return db
+}
+
+const embeddingWith = (dimension) => ({ getDimension: async () => dimension })
+
+const make = (db, dimension, logs = []) =>
+  createMemoryIndexes({ db, embedding: embeddingWith(dimension), log: (m) => logs.push(m) })
+
+test('ensure creates the full-text and vector indexes with the model dimension', async () => {
+  const db = fakeDb()
+  const idx = make(db, 768)
+  await idx.ensure()
+  assert.ok(db.writes.includes(fulltextIndexStatement()))
+  assert.ok(db.writes.includes(vectorIndexStatement(768)))
+  const s = idx.status()
+  assert.equal(s.fulltext, true)
+  assert.equal(s.vectorSupported, true)
+  assert.equal(s.vectorDimension, 768)
+  assert.equal(s.reembedNeeded, null)
+})
+
+test('ensure is idempotent: concurrent callers share one run', async () => {
+  const db = fakeDb()
+  const idx = make(db, 768)
+  await Promise.all([idx.ensure(), idx.ensure(), idx.ready()])
+  assert.equal(db.writes.filter(w => w.startsWith('CREATE FULLTEXT')).length, 1)
+})
+
+test('with Ollama down the dimension comes from a stored embedding', async () => {
+  const db = fakeDb({ storedDimension: 384 })
+  const idx = make(db, null)
+  await idx.ensure()
+  assert.ok(db.writes.includes(vectorIndexStatement(384)))
+  assert.equal(idx.status().dimensionSource, 'stored-embedding')
+})
+
+test('with no dimension known the vector index is deferred, not guessed', async () => {
+  const logs = []
+  const db = fakeDb()
+  const idx = make(db, null, logs)
+  await idx.ensure()
+  assert.ok(!db.writes.some(w => w.startsWith('CREATE VECTOR')))
+  assert.equal(idx.status().vectorDimension, null)
+  assert.ok(logs.some(l => l.includes('deferred')))
+})
+
+test('an old Neo4j skips the vector index and warns that search uses the fallback', async () => {
+  const logs = []
+  const db = fakeDb({ version: '5.10.0' })
+  const idx = make(db, 768, logs)
+  await idx.ensure()
+  assert.ok(db.writes.includes(fulltextIndexStatement()))
+  assert.ok(!db.writes.some(w => w.startsWith('CREATE VECTOR')))
+  assert.equal(idx.status().vectorSupported, false)
+  assert.ok(logs.some(l => l.startsWith('⚠️') && l.includes('5.10.0') && l.includes('5.11')))
+})
+
+test('a failed vector index creation is treated as unsupported, loudly', async () => {
+  const logs = []
+  const idx = make(fakeDb({ failCreateVector: true }), 768, logs)
+  await idx.ensure()
+  assert.equal(idx.status().vectorSupported, false)
+  assert.ok(logs.some(l => l.startsWith('⚠️') && l.includes('Invalid input VECTOR')))
+})
+
+test('an existing index with the same dimension is left alone', async () => {
+  const existing = { name: VECTOR_INDEX_NAME, type: 'VECTOR', state: 'ONLINE', options: { indexConfig: { 'vector.dimensions': neo4jDriver.int(768) } } }
+  const db = fakeDb({ indexes: [existing] })
+  await make(db, 768).ensure()
+  assert.ok(!db.writes.some(w => w.startsWith('DROP INDEX')))
+})
+
+test('a dimension change drops and re-creates the index and reports re-embedding', async () => {
+  const logs = []
+  const existing = { name: VECTOR_INDEX_NAME, type: 'VECTOR', state: 'ONLINE', options: { indexConfig: { 'vector.dimensions': neo4jDriver.int(768) } } }
+  const db = fakeDb({ indexes: [existing], stale: 42 })
+  const idx = make(db, 1024, logs)
+  await idx.ensure()
+  const drop = db.writes.indexOf(dropVectorIndexStatement())
+  const create = db.writes.indexOf(vectorIndexStatement(1024))
+  assert.ok(drop >= 0 && create > drop, 'drop before create')
+  assert.deepEqual(idx.status().reembedNeeded, { count: 42, dimension: 1024, previousDimension: 768 })
+  assert.ok(logs.some(l => l.includes('768') && l.includes('1024')))
+  assert.ok(logs.some(l => l.includes('42') && l.includes('re-embed')))
+  const staleQuery = db.reads.find(r => r.cypher.includes('size(m.embedding) <> $dimension'))
+  assert.equal(staleQuery.params.dimension.toNumber(), 1024)
+})
+
+test('ensureVectorDimension at query time rebuilds for a new dimension once', async () => {
+  const existing = { name: VECTOR_INDEX_NAME, type: 'VECTOR', state: 'ONLINE', options: { indexConfig: { 'vector.dimensions': neo4jDriver.int(768) } } }
+  const db = fakeDb({ indexes: [existing] })
+  const idx = make(db, 768)
+  await idx.ensure()
+  await Promise.all([idx.ensureVectorDimension(3), idx.ensureVectorDimension(3)])
+  assert.equal(db.writes.filter(w => w === vectorIndexStatement(3)).length, 1)
+  assert.equal(idx.status().vectorDimension, 3)
+})
+
+test('reset forgets the state so the next ensure runs again (reconnect)', async () => {
+  const db = fakeDb()
+  const idx = make(db, 768)
+  await idx.ensure()
+  idx.reset()
+  await idx.ensure()
+  assert.equal(db.writes.filter(w => w.startsWith('CREATE FULLTEXT')).length, 2)
+})

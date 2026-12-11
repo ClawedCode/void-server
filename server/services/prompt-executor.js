@@ -236,21 +236,24 @@ async function executeChat(chatId, userMessage, options = {}) {
   // Query relevant memories if Neo4j is available and memory is enabled
   let memoryContext = '';
   let relevantMemories = [];
+  let memorySearch = null;
   const neo4j = getNeo4jService();
   const globalMemoryEnabled = neo4j.isMemoryEnabled();
   const useMemory = globalMemoryEnabled && options.useMemory !== false; // Check both global and per-request
 
   if (useMemory && await neo4j.isAvailable()) {
-    relevantMemories = await memoryQueryService.getRelevantMemories({
+    const retrieved = await memoryQueryService.retrieveRelevantMemories({
       message: userMessage,
       userHandle: options.userHandle,
       category: template.category || options.category,
       limit: 5
     });
+    relevantMemories = retrieved.memories;
+    memorySearch = retrieved.search;
 
     if (relevantMemories.length > 0) {
       memoryContext = memoryQueryService.formatMemoriesForPrompt(relevantMemories);
-      console.log(`🧠 Retrieved ${relevantMemories.length} relevant memories for chat`);
+      console.log(`🧠 Retrieved ${relevantMemories.length} relevant memories for chat (search: ${memorySearch?.mode || 'none'})`);
     }
   } else if (!useMemory) {
     console.log(`🧠 Memory disabled for this request`);
@@ -308,16 +311,14 @@ async function executeChat(chatId, userMessage, options = {}) {
     return result;
   }
 
+  // Recalled memories and why each matched (search mode, sources, ranks)
+  const memoryDebug = memoryQueryService.buildMemoryDebug(relevantMemories, memorySearch);
+
   // Build debug info if requested
   const debugInfo = options.debug ? {
     compiledPrompt: buildResult.prompt,
     memoryContext: memoryContext || null,
-    memoriesRetrieved: relevantMemories.map(m => ({
-      content: m.content,
-      category: m.category,
-      importance: m.importance,
-      score: m.score
-    })),
+    ...memoryDebug,
     chatHistoryUsed: chatHistory,
     fold,
     templateId: chat.templateId,
@@ -367,13 +368,8 @@ async function executeChat(chatId, userMessage, options = {}) {
   // Log turn memory info
   chatService.logTurnMemory(chatId, turnNumber, {
     timestamp: new Date().toISOString(),
-    retrieved: relevantMemories.map(m => ({
-      id: m.id,
-      content: m.content,
-      category: m.category,
-      importance: m.importance,
-      score: m.score
-    })),
+    retrieved: memoryDebug.memoriesRetrieved,
+    search: memoryDebug.memorySearch,
     created: memoriesExtracted,
     memoryContextUsed: memoryContext || null
   });

@@ -32,7 +32,8 @@ class EmbeddingService {
     this.readConfig = getConfig;
     this.fetch = fetchImpl;
     this.providerConfig = 'ollama';
-    this.dimensions = 768; // nomic-embed-text output dimension
+    this.dimensions = null; // learned from the model (getDimension), never assumed
+    this.dimensionProbe = null;
     this.available = null;
     this.activeProvider = null;
     this.apiUrl = null;
@@ -172,6 +173,23 @@ class EmbeddingService {
 
     const data = await response.json();
     return data.data[0].embedding;
+  }
+
+  /**
+   * The current model's embedding size, from one probe embedding cached per endpoint and model.
+   * Null when the model is unreachable.
+   */
+  async getDimension() {
+    const key = `${this.apiUrl}|${this.model}`;
+    if (this.dimensionProbe?.key === key) return this.dimensionProbe.dimension;
+
+    if (!await this.isAvailable()) return null;
+    const vector = await this.generateEmbedding('dimension probe');
+    if (!Array.isArray(vector) || vector.length === 0) return null;
+
+    this.dimensionProbe = { key, dimension: vector.length };
+    this.dimensions = vector.length;
+    return vector.length;
   }
 
   /**

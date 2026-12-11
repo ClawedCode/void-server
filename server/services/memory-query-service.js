@@ -3,14 +3,18 @@
  *
  * Provides intelligent memory retrieval for content generation context.
  * Uses Neo4j graph queries to find relevant memories based on:
+ * - What we're talking about: hybrid search (vector index + full-text index, fused by rank;
+ *   see memory-search.js), each result carrying its provenance
  * - Users (who we're talking to)
- * - Keywords/concepts (what we're talking about)
- * - Temporal proximity (recent events)
- * - Graph connections (related memories)
+ * - Category and recent high-importance memories
  */
 
 const { getNeo4jService } = require('./neo4j-service');
-const { getEmbeddingService } = require('./embedding-service');
+const { getHybridSearch } = require('./memory-search');
+
+// Relevance bands used to merge the retrieval sources. Hybrid hits land in (8, 12] by fused score.
+const RELEVANCE = { hybridBase: 8, hybridSpan: 4, user: 10, category: 6, recent: 5 };
+const HYBRID_CANDIDATES = 5;
 
 /**
  * Format memory from Neo4j result
@@ -59,8 +63,7 @@ function rankMemories(memories) {
 /**
  * Get memories about a specific user
  */
-async function getMemoriesAboutUser(userHandle, limit = 3) {
-  const neo4j = getNeo4jService();
+async function getMemoriesAboutUser(userHandle, limit = 3, neo4j = getNeo4jService()) {
 
   const normalizedHandle = userHandle.startsWith('@') ? userHandle : `@${userHandle}`;
   const limitInt = Math.floor(limit);
@@ -76,33 +79,9 @@ async function getMemoriesAboutUser(userHandle, limit = 3) {
 }
 
 /**
- * Get memories matching keywords (content or tags)
- */
-async function getMemoriesByKeywords(keywords, limit = 5) {
-  if (!keywords || keywords.length === 0) return [];
-
-  const neo4j = getNeo4jService();
-  const limitInt = Math.floor(limit);
-
-  const result = await neo4j.read(`
-    MATCH (m:Memory)
-    WHERE any(keyword IN $keywords WHERE
-      toLower(m.content) CONTAINS toLower(keyword)
-      OR any(tag IN m.tags WHERE toLower(tag) CONTAINS toLower(keyword))
-    )
-    RETURN m, m.importance as importance
-    ORDER BY importance DESC, m.timestamp DESC
-    LIMIT ${limitInt}
-  `, { keywords });
-
-  return result.map(r => formatMemory(r.m));
-}
-
-/**
  * Get memories by category
  */
-async function getMemoriesByCategory(category, limit = 3) {
-  const neo4j = getNeo4jService();
+async function getMemoriesByCategory(category, limit = 3, neo4j = getNeo4jService()) {
   const limitInt = Math.floor(limit);
 
   const result = await neo4j.read(`
@@ -118,8 +97,7 @@ async function getMemoriesByCategory(category, limit = 3) {
 /**
  * Get recent high-importance memories
  */
-async function getRecentMemories(limit = 3, minImportance = 0.7) {
-  const neo4j = getNeo4jService();
+async function getRecentMemories(limit = 3, minImportance = 0.7, neo4j = getNeo4jService()) {
   const limitInt = Math.floor(limit);
 
   const result = await neo4j.read(`
@@ -131,52 +109,6 @@ async function getRecentMemories(limit = 3, minImportance = 0.7) {
   `, { minImportance });
 
   return result.map(r => formatMemory(r.m));
-}
-
-/**
- * Search memories by semantic similarity (using embeddings)
- */
-async function searchBySemantic(queryText, limit = 5) {
-  const neo4j = getNeo4jService();
-  const embedding = getEmbeddingService();
-
-  // Check if embedding service is available
-  if (!await embedding.isAvailable()) {
-    return [];
-  }
-
-  // Generate embedding for query
-  const queryEmbedding = await embedding.generateEmbedding(queryText);
-  if (!queryEmbedding) return [];
-
-  // Get all memories with embeddings from Neo4j
-  const result = await neo4j.read(`
-    MATCH (m:Memory)
-    WHERE m.embedding IS NOT NULL
-    RETURN m
-  `);
-
-  if (result.length === 0) return [];
-
-  // Calculate similarity scores
-  const similarities = result.map(r => {
-    const memory = formatMemory(r.m);
-    const memoryEmbedding = r.m.properties?.embedding;
-
-    if (!memoryEmbedding) return { memory, similarity: 0 };
-
-    const similarity = embedding.cosineSimilarity(queryEmbedding, memoryEmbedding);
-    return { memory, similarity };
-  });
-
-  // Sort by similarity and return top N
-  return similarities
-    .sort((a, b) => b.similarity - a.similarity)
-    .slice(0, limit)
-    .map(item => ({
-      ...item.memory,
-      similarity: item.similarity
-    }));
 }
 
 /**
@@ -210,92 +142,92 @@ function extractKeywords(text) {
 }
 
 /**
- * Get relevant memories for content generation
+ * Get relevant memories for content generation, with how each was found
  *
  * @param {Object} context
  * @param {string} context.userHandle - User being interacted with (e.g., "@username")
- * @param {string[]} context.keywords - Keywords from source content
+ * @param {string[]} context.keywords - Keywords from source content (searched when there is no message)
  * @param {string} context.category - Content category (emergence, void, etc.)
- * @param {string} context.message - Original message (for keyword extraction)
+ * @param {string} context.message - Original message (the search text)
  * @param {number} context.limit - Max memories to return (default: 5)
- * @returns {Array} Ranked list of relevant memories
+ * @param {Object} [deps] - { db, search } injectable for tests
+ * @returns {Promise<{memories: Array, search: {mode: string, notes: string[], k: number}|null}>}
  */
-async function getRelevantMemories(context) {
-  const neo4j = getNeo4jService();
-
-  // Check if Neo4j is available
-  if (!await neo4j.isAvailable()) {
-    return [];
+async function retrieveRelevantMemories(context, { db = getNeo4jService(), search = getHybridSearch() } = {}) {
+  if (!await db.isAvailable()) {
+    return { memories: [], search: null };
   }
 
   const {
     userHandle,
-    keywords: providedKeywords = [],
+    keywords = [],
     message,
     category,
     limit = 5
   } = context;
 
   const allMemories = [];
+  let searchMeta = null;
 
-  // Extract keywords from message if not provided
-  const keywords = providedKeywords.length > 0
-    ? providedKeywords
-    : extractKeywords(message);
-
-  // 1. Semantic search using embeddings (highest relevance: 12)
-  if (message) {
-    const semanticMemories = await searchBySemantic(message, 5).catch(() => []);
-    allMemories.push(...semanticMemories.map(m => ({
-      ...m,
-      relevanceScore: 12 * (m.similarity || 0.5), // Scale by similarity
-      matchSource: 'semantic'
+  // 1. Hybrid search on what is being said (relevance 8-12, by fused rank)
+  const searchText = message || keywords.join(' ');
+  if (searchText) {
+    const found = await search.search(searchText, { limit: HYBRID_CANDIDATES });
+    searchMeta = { mode: found.mode, notes: found.notes, k: found.k };
+    const maxFused = 2 / (found.k + 1); // rank 1 in both lists
+    allMemories.push(...found.results.map(({ memory, provenance }) => ({
+      ...formatMemory(memory),
+      relevanceScore: RELEVANCE.hybridBase + RELEVANCE.hybridSpan * Math.min(1, provenance.fusedScore / maxFused),
+      matchSource: 'hybrid',
+      provenance
     })));
   }
 
-  // 2. Get memories related to this user (relevance: 10)
+  const tagged = (memories, relevanceScore, matchSource) =>
+    memories.map(m => ({ ...m, relevanceScore, matchSource, provenance: null }));
+
+  // 2. Memories about this user
   if (userHandle) {
-    const userMemories = await getMemoriesAboutUser(userHandle, 3);
-    allMemories.push(...userMemories.map(m => ({
-      ...m,
-      relevanceScore: 10,
-      matchSource: 'user'
-    })));
+    allMemories.push(...tagged(await getMemoriesAboutUser(userHandle, 3, db), RELEVANCE.user, 'user'));
   }
 
-  // 3. Get memories matching keywords (relevance: 8)
-  if (keywords.length > 0) {
-    const keywordMemories = await getMemoriesByKeywords(keywords, 5);
-    allMemories.push(...keywordMemories.map(m => ({
-      ...m,
-      relevanceScore: 8,
-      matchSource: 'keyword'
-    })));
-  }
-
-  // 4. Get memories in same category (relevance: 6)
+  // 3. Memories in the same category
   if (category) {
-    const categoryMemories = await getMemoriesByCategory(category, 3);
-    allMemories.push(...categoryMemories.map(m => ({
-      ...m,
-      relevanceScore: 6,
-      matchSource: 'category'
-    })));
+    allMemories.push(...tagged(await getMemoriesByCategory(category, 3, db), RELEVANCE.category, 'category'));
   }
 
-  // 5. Get recent significant memories (relevance: 5)
-  const recentMemories = await getRecentMemories(3);
-  allMemories.push(...recentMemories.map(m => ({
-    ...m,
-    relevanceScore: 5,
-    matchSource: 'recent'
-  })));
+  // 4. Recent significant memories
+  allMemories.push(...tagged(await getRecentMemories(3, 0.7, db), RELEVANCE.recent, 'recent'));
 
-  // Deduplicate and rank
-  const uniqueMemories = deduplicateMemories(allMemories);
-  const rankedMemories = rankMemories(uniqueMemories);
+  // Deduplicate (first source wins) and rank
+  const rankedMemories = rankMemories(deduplicateMemories(allMemories));
 
-  return rankedMemories.slice(0, limit);
+  return { memories: rankedMemories.slice(0, limit), search: searchMeta };
+}
+
+/**
+ * Get relevant memories for content generation (memories only; see retrieveRelevantMemories)
+ */
+async function getRelevantMemories(context, deps) {
+  return (await retrieveRelevantMemories(context, deps)).memories;
+}
+
+/**
+ * Debug view of a retrieval: which memories were recalled and why
+ */
+function buildMemoryDebug(memories, search) {
+  return {
+    memorySearch: search || null,
+    memoriesRetrieved: (memories || []).map(m => ({
+      id: m.id,
+      content: m.content,
+      category: m.category,
+      importance: m.importance,
+      relevanceScore: m.relevanceScore,
+      matchSource: m.matchSource,
+      provenance: m.provenance || null
+    }))
+  };
 }
 
 /**
@@ -354,12 +286,12 @@ async function createMemoryFromChat(userMessage, aiResponse, metadata = {}) {
 
 module.exports = {
   getRelevantMemories,
+  retrieveRelevantMemories,
+  buildMemoryDebug,
   formatMemoriesForPrompt,
   extractKeywords,
-  searchBySemantic,
   createMemoryFromChat,
   getMemoriesAboutUser,
-  getMemoriesByKeywords,
   getMemoriesByCategory,
   getRecentMemories
 };

@@ -11,6 +11,7 @@ const memoryQueryService = require('../services/memory-query-service');
 const { getEmbeddingService } = require('../services/embedding-service');
 const { getNeo4jService } = require('../services/neo4j-service');
 const audit = require('../services/audit-log');
+const { asyncRoute } = require('../lib/async-route');
 
 // GET /api/memories - List all memories with stats
 router.get('/', async (req, res) => {
@@ -34,24 +35,35 @@ router.get('/', async (req, res) => {
   });
 });
 
-// GET /api/memories/search - Full-text search
-router.get('/search', async (req, res) => {
-  const { q } = req.query;
-  console.log(`🔍 GET /api/memories/search q=${q}`);
+const MAX_QUERY_LENGTH = 2000;
+const MAX_SEARCH_LIMIT = 100;
+
+// GET /api/memories/search?q=&limit= - Hybrid search (vector + full-text, rank-fused) with provenance
+router.get('/search', asyncRoute(async (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  console.log(`🔍 GET /api/memories/search q=${q.slice(0, 80)}`);
 
   if (!q) {
     return res.status(400).json({ success: false, error: 'Query parameter "q" required' });
   }
+  if (q.length > MAX_QUERY_LENGTH) {
+    return res.status(400).json({ success: false, error: `Query must be at most ${MAX_QUERY_LENGTH} characters` });
+  }
+  const limit = req.query.limit === undefined ? 20 : Number(req.query.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_SEARCH_LIMIT) {
+    return res.status(400).json({ success: false, error: `limit must be an integer from 1 to ${MAX_SEARCH_LIMIT}` });
+  }
 
-  const results = await memoryService.searchMemories(q);
+  const { memories, search } = await memoryService.searchMemoriesWithProvenance(q, { limit });
 
   res.json({
     success: true,
     query: q,
-    count: results.length,
-    memories: results
+    count: memories.length,
+    memories,
+    search
   });
-});
+}));
 
 // GET /api/memories/filter - Advanced filtering
 router.get('/filter', async (req, res) => {
@@ -176,11 +188,11 @@ router.post('/toggle', (req, res) => {
 });
 
 // GET /api/memories/context - Get relevant memories for chat context
-router.get('/context', async (req, res) => {
+router.get('/context', asyncRoute(async (req, res) => {
   const { message, user, category, limit } = req.query;
   console.log(`🧠 GET /api/memories/context message="${(message || '').substring(0, 50)}..."`);
 
-  const memories = await memoryQueryService.getRelevantMemories({
+  const { memories, search } = await memoryQueryService.retrieveRelevantMemories({
     message,
     userHandle: user,
     category,
@@ -193,9 +205,10 @@ router.get('/context', async (req, res) => {
     success: true,
     count: memories.length,
     memories,
+    search,
     context: formattedContext
   });
-});
+}));
 
 // GET /api/memories/:id - Get single memory
 router.get('/:id', async (req, res) => {

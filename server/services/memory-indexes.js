@@ -1,0 +1,217 @@
+/**
+ * Memory indexes
+ *
+ * Owns the two Neo4j indexes memory search runs on:
+ * - a native vector index on Memory.embedding (cosine), sized to the embedding model's dimension
+ * - a full-text index on the memory text fields
+ *
+ * Both are created with IF NOT EXISTS when Neo4j connects, so running this again is harmless.
+ * The vector dimension comes from the embedding model (a probe embedding) or, when the model is
+ * unreachable, from the most common stored embedding size. It is never guessed. When the model's
+ * dimension differs from the index, the index is dropped and re-created for the new dimension and
+ * the number of memories that need re-embedding is logged and kept in status().
+ */
+
+const neo4j = require('neo4j-driver')
+const { getNeo4jService, onNeo4jConnect } = require('./neo4j-service')
+const { getEmbeddingService } = require('./embedding-service')
+
+const VECTOR_INDEX_NAME = 'memory_embedding_vector'
+const FULLTEXT_INDEX_NAME = 'memory_text_fulltext'
+const FULLTEXT_PROPERTIES = ['content', 'context', 'impact']
+// Native vector indexes arrived in Neo4j 5.11
+const VECTOR_MIN_VERSION = [5, 11]
+const MAX_DIMENSION = 8192
+const AWAIT_INDEX_SECONDS = 300
+
+// Neo4j integers (driver Integer objects) and plain numbers alike
+const toNumber = (v) => (v && typeof v.toNumber === 'function' ? v.toNumber() : v == null ? null : Number(v))
+
+const vectorIndexStatement = (dimension) => {
+  if (!Number.isInteger(dimension) || dimension < 1 || dimension > MAX_DIMENSION) {
+    throw new TypeError(`Invalid vector index dimension: ${dimension}`)
+  }
+  return `CREATE VECTOR INDEX ${VECTOR_INDEX_NAME} IF NOT EXISTS FOR (m:Memory) ON (m.embedding) ` +
+    `OPTIONS { indexConfig: { \`vector.dimensions\`: ${dimension}, \`vector.similarity_function\`: 'cosine' } }`
+}
+
+const fulltextIndexStatement = () =>
+  `CREATE FULLTEXT INDEX ${FULLTEXT_INDEX_NAME} IF NOT EXISTS FOR (m:Memory) ON EACH [${FULLTEXT_PROPERTIES.map(p => `m.${p}`).join(', ')}]`
+
+const dropVectorIndexStatement = () => `DROP INDEX ${VECTOR_INDEX_NAME} IF EXISTS`
+
+const parseVersion = (version) => {
+  const m = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(version || ''))
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3] || 0)] : null
+}
+
+const supportsVectorIndex = (version) => {
+  const v = parseVersion(version)
+  if (!v) return false
+  const [major, minor] = v
+  return major > VECTOR_MIN_VERSION[0] || (major === VECTOR_MIN_VERSION[0] && minor >= VECTOR_MIN_VERSION[1])
+}
+
+const VERSION_QUERY = 'CALL dbms.components() YIELD name, versions, edition RETURN name, versions, edition'
+const SHOW_VECTOR_INDEX = 'SHOW INDEXES YIELD name, type, state, options WHERE name = $name RETURN name, type, state, options'
+const STORED_DIMENSION = `
+  MATCH (m:Memory) WHERE m.embedding IS NOT NULL
+  RETURN size(m.embedding) AS dimension, count(*) AS n
+  ORDER BY n DESC LIMIT 1`
+const STALE_COUNT = `
+  MATCH (m:Memory) WHERE m.embedding IS NOT NULL AND size(m.embedding) <> $dimension
+  RETURN count(m) AS stale`
+
+const initialState = () => ({
+  checked: false,
+  neo4jVersion: null,
+  fulltext: false,
+  vectorSupported: null,
+  vectorDimension: null,
+  dimensionSource: null,
+  reembedNeeded: null
+})
+
+/**
+ * @param {object} deps
+ * @param {{read: Function, write: Function}} deps.db  Neo4j access (neo4j-service shape)
+ * @param {{getDimension: Function}} deps.embedding     returns the model's dimension or null
+ * @param {Function} [deps.log]
+ */
+function createMemoryIndexes({ db, embedding, log = console.log }) {
+  let state = initialState()
+  let running = null
+  const rebuilds = new Map()
+
+  const readVectorIndex = async () => {
+    const rows = await db.read(SHOW_VECTOR_INDEX, { name: VECTOR_INDEX_NAME })
+    const row = rows.find(r => r.name === VECTOR_INDEX_NAME)
+    if (!row) return null
+    return { dimension: toNumber(row.options?.indexConfig?.['vector.dimensions']), state: row.state }
+  }
+
+  const storedDimension = async () => {
+    const [row] = await db.read(STORED_DIMENSION)
+    return row ? toNumber(row.dimension) : null
+  }
+
+  const unsupported = (reason) => {
+    state.vectorSupported = false
+    state.vectorDimension = null
+    log(`⚠️ Memory vector index unavailable (${reason}): memory search falls back to in-process cosine similarity, which loads every embedding`)
+  }
+
+  // Make the vector index match `dimension`, re-creating it when the size changed.
+  const applyDimension = async (dimension, source) => {
+    const existing = await readVectorIndex()
+    if (existing && existing.dimension !== dimension) {
+      log(`⚠️ Memory embedding dimension changed from ${existing.dimension} to ${dimension}: re-creating the vector index`)
+      await db.write(dropVectorIndexStatement())
+    }
+    if (!existing || existing.dimension !== dimension) {
+      const created = await db.write(vectorIndexStatement(dimension))
+        .then(() => db.write('CALL db.awaitIndex($name, $seconds)', { name: VECTOR_INDEX_NAME, seconds: neo4j.int(AWAIT_INDEX_SECONDS) }))
+        .then(() => true, (err) => { unsupported(err.message); return false })
+      if (!created) return
+      console.log(`🧠 Memory vector index ${VECTOR_INDEX_NAME} ready (${dimension} dimensions, from ${source})`)
+    }
+    state.vectorDimension = dimension
+    state.dimensionSource = source
+
+    const [row] = await db.read(STALE_COUNT, { dimension: neo4j.int(dimension) })
+    const stale = toNumber(row?.stale) || 0
+    state.reembedNeeded = stale > 0 ? { count: stale, dimension, previousDimension: existing?.dimension ?? null } : null
+    if (stale > 0) {
+      log(`⚠️ ${stale} memories have embeddings that are not ${dimension}-dimensional: they are left out of vector search until you re-embed them`)
+    }
+  }
+
+  const run = async () => {
+    const rows = await db.read(VERSION_QUERY)
+    const version = (rows.find(r => r.name === 'Neo4j Kernel') || rows[0])?.versions?.[0] || 'unknown'
+    state.neo4jVersion = version
+
+    state.fulltext = await db.write(fulltextIndexStatement()).then(() => true, (err) => {
+      log(`⚠️ Memory full-text index unavailable (${err.message}): memory search skips text matching`)
+      return false
+    })
+
+    if (!supportsVectorIndex(version)) {
+      unsupported(`Neo4j ${version}; vector indexes need ${VECTOR_MIN_VERSION.join('.')}+`)
+      state.checked = true
+      return
+    }
+    state.vectorSupported = true
+
+    const modelDimension = await embedding.getDimension()
+    const dimension = modelDimension || await storedDimension()
+    if (!dimension) {
+      log('📊 Memory vector index deferred: no embedding model reachable and no stored embeddings to size it')
+    } else {
+      await applyDimension(dimension, modelDimension ? 'model' : 'stored-embedding')
+    }
+    state.checked = true
+  }
+
+  const ensure = () => {
+    if (!running) {
+      running = run().catch((err) => {
+        running = null
+        throw err
+      })
+    }
+    return running
+  }
+
+  // Called by search when a query embedding's size differs from the index (or no index exists yet).
+  const ensureVectorDimension = async (dimension) => {
+    await ensure()
+    if (state.vectorSupported === false || state.vectorDimension === dimension) return
+    if (!rebuilds.has(dimension)) {
+      rebuilds.set(dimension, applyDimension(dimension, 'query-embedding').finally(() => rebuilds.delete(dimension)))
+    }
+    return rebuilds.get(dimension)
+  }
+
+  return {
+    ensure,
+    ready: ensure,
+    ensureVectorDimension,
+    status: () => ({ ...state }),
+    reset: () => {
+      state = initialState()
+      running = null
+      rebuilds.clear()
+    }
+  }
+}
+
+let instance = null
+
+function getMemoryIndexes() {
+  if (!instance) {
+    instance = createMemoryIndexes({ db: getNeo4jService(), embedding: getEmbeddingService() })
+  }
+  return instance
+}
+
+// Index setup runs each time the shared Neo4j service (re)connects; every statement is idempotent.
+onNeo4jConnect((service) => {
+  if (service !== getNeo4jService()) return
+  const indexes = getMemoryIndexes()
+  indexes.reset()
+  return indexes.ensure()
+})
+
+module.exports = {
+  VECTOR_INDEX_NAME,
+  FULLTEXT_INDEX_NAME,
+  vectorIndexStatement,
+  fulltextIndexStatement,
+  dropVectorIndexStatement,
+  parseVersion,
+  supportsVectorIndex,
+  createMemoryIndexes,
+  getMemoryIndexes,
+  toNumber
+}

@@ -78,3 +78,26 @@ test('a corrupt ai-providers.json leaves embeddings unavailable instead of throw
   assert.strictEqual(await svc.checkProvider(), false);
   assert.strictEqual(await svc.isAvailable(), false);
 });
+
+test('getDimension probes the model once and caches the size per model', async () => {
+  let posts = 0;
+  const fetchImpl = async (url) => {
+    if (url.endsWith('/models')) return { ok: true, json: async () => ({ data: [{ id: 'nomic-embed-text' }] }) };
+    posts++;
+    return { ok: true, json: async () => ({ data: [{ embedding: [0.1, 0.2, 0.3] }] }) };
+  };
+  const svc = make({ fetchImpl });
+  assert.strictEqual(svc.getStatus().dimensions, null, 'unknown until probed, never assumed');
+  assert.strictEqual(await svc.getDimension(), 3);
+  assert.strictEqual(await svc.getDimension(), 3);
+  assert.strictEqual(posts, 1);
+  assert.strictEqual(svc.getStatus().dimensions, 3);
+  svc.setModel('other-embed');
+  assert.strictEqual(await svc.getDimension(), 3);
+  assert.strictEqual(posts, 2, 'a model change probes again');
+});
+
+test('getDimension is null when the embedding model is unreachable', async () => {
+  const svc = make({ fetchImpl: async () => { throw new Error('ECONNREFUSED'); } });
+  assert.strictEqual(await svc.getDimension(), null);
+});

@@ -16,8 +16,6 @@ import {
   Brain,
   Database,
   Info,
-  Bug,
-  Code,
   GitBranch,
   FoldVertical,
 } from 'lucide-react';
@@ -29,6 +27,7 @@ import BranchIndicator from '../components/chat/BranchIndicator';
 import BranchTreeSidebar from '../components/chat/BranchTreeSidebar';
 import FoldMarker from '../components/chat/FoldMarker';
 import FoldSettings from '../components/chat/FoldSettings';
+import DebugPanel from '../components/chat/DebugPanel';
 import { apiJson } from '../utils/api';
 
 /**
@@ -140,93 +139,6 @@ function MemoryBlock({ memories }) {
               <div className="text-text-secondary whitespace-pre-wrap">{memory.content}</div>
             </div>
           ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/**
- * Collapsible debug panel component
- */
-function DebugPanel({ debug }) {
-  const [isOpen, setIsOpen] = useState(false);
-
-  if (!debug) return null;
-
-  return (
-    <div className="mt-2 border-t border-border/30 pt-2">
-      <button
-        onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center gap-1 text-xs text-text-tertiary hover:text-text-secondary transition-colors"
-      >
-        <Bug size={12} />
-        <ChevronDown size={14} className={`transition-transform ${isOpen ? '' : '-rotate-90'}`} />
-        <span>Debug Info</span>
-      </button>
-      {isOpen && (
-        <div className="mt-2 space-y-3 text-xs">
-          {/* Compiled Prompt */}
-          <div>
-            <div className="flex items-center gap-1 text-text-secondary mb-1">
-              <Code size={12} />
-              <span className="font-medium">Compiled Prompt</span>
-            </div>
-            <pre className="p-2 bg-background/80 rounded border border-border/50 whitespace-pre-wrap text-text-tertiary max-h-64 overflow-y-auto">
-              {debug.compiledPrompt}
-            </pre>
-          </div>
-
-          {/* Memory Context */}
-          {debug.memoryContext && (
-            <div>
-              <div className="flex items-center gap-1 text-text-secondary mb-1">
-                <Brain size={12} />
-                <span className="font-medium">Memory Context</span>
-              </div>
-              <pre className="p-2 bg-background/80 rounded border border-border/50 whitespace-pre-wrap text-text-tertiary max-h-32 overflow-y-auto">
-                {debug.memoryContext}
-              </pre>
-            </div>
-          )}
-
-          {/* Memories Retrieved */}
-          {debug.memoriesRetrieved?.length > 0 && (
-            <div>
-              <div className="text-text-secondary mb-1 font-medium">
-                Memories Retrieved ({debug.memoriesRetrieved.length})
-              </div>
-              <div className="space-y-1">
-                {debug.memoriesRetrieved.map((m, i) => (
-                  <div
-                    key={i}
-                    className="p-2 bg-background/80 rounded border border-border/50 text-text-tertiary"
-                  >
-                    <div className="flex justify-between text-[10px] mb-1">
-                      <span className="text-text-secondary">{m.category}</span>
-                      <span>score: {m.score?.toFixed(2)}</span>
-                    </div>
-                    <div className="truncate">{m.content}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Variable Values */}
-          {debug.variableValues && (
-            <div>
-              <div className="text-text-secondary mb-1 font-medium">Variables Used</div>
-              <div className="p-2 bg-background/80 rounded border border-border/50 text-text-tertiary">
-                {Object.entries(debug.variableValues).map(([key, val]) => (
-                  <div key={key} className="flex gap-2">
-                    <span className="text-text-secondary">{key}:</span>
-                    <span className="truncate">{String(val)}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       )}
     </div>

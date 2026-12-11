@@ -16,6 +16,13 @@ const TEMPLATE_DIR = path.resolve(__dirname, '../../data_template');
 const NEO4J_CONFIG_PATH = path.join(CONFIG_DIR, 'neo4j.json');
 const TEMPLATE_NEO4J_CONFIG_PATH = path.join(TEMPLATE_DIR, 'neo4j.json');
 
+// Run on every (re)connect of a service, e.g. to create indexes. Hooks run async; a failure is logged.
+const connectHooks = new Set();
+const onNeo4jConnect = (hook) => {
+  connectHooks.add(hook);
+  return () => connectHooks.delete(hook);
+};
+
 const DEFAULT_CONFIG = {
   uri: 'bolt://localhost:7687',
   user: 'neo4j',
@@ -204,6 +211,20 @@ class Neo4jService {
   }
 
   /**
+   * Record a successful connection and run the connect hooks (without waiting for them)
+   */
+  markConnected() {
+    this.connected = true;
+    this.connectionError = null;
+    this.lastErrorCode = null;
+    for (const hook of connectHooks) {
+      Promise.resolve()
+        .then(() => hook(this))
+        .catch(err => console.log(`⚠️ Neo4j connect hook failed: ${err.message}`));
+    }
+  }
+
+  /**
    * Initialize connection to Neo4j
    */
   async connect() {
@@ -220,9 +241,7 @@ class Neo4jService {
 
     // Verify connectivity
     await this.driver.verifyConnectivity();
-    this.connected = true;
-    this.connectionError = null;
-    this.lastErrorCode = null;
+    this.markConnected();
     console.log(`🧠 Connected to Neo4j at ${this.uri}`);
     return true;
   }
@@ -243,9 +262,7 @@ class Neo4jService {
     );
 
     return this.driver.verifyConnectivity().then(() => {
-      this.connected = true;
-      this.connectionError = null;
-      this.lastErrorCode = null;
+      this.markConnected();
       return true;
     }).catch(() => false);
   }
@@ -266,9 +283,7 @@ class Neo4jService {
     );
 
     const result = await this.driver.verifyConnectivity().then(() => {
-      this.connected = true;
-      this.connectionError = null;
-      this.lastErrorCode = null;
+      this.markConnected();
       console.log('🧠 Connected to Neo4j');
       return { connected: true };
     }).catch(err => {
@@ -409,6 +424,21 @@ class Neo4jService {
   }
 
   /**
+   * Run `work` in one managed write transaction: it commits when work resolves and rolls back when
+   * it throws. work receives { run(cypher, params) } that resolves to plain record objects.
+   */
+  async executeWrite(work) {
+    await this.connect();
+
+    const session = this.driver.session({ database: this.database });
+    const toObjects = result => result.records.map(record => record.toObject());
+
+    return session
+      .executeWrite(tx => work({ run: (cypher, params = {}) => tx.run(cypher, params).then(toObjects) }))
+      .finally(() => session.close());
+  }
+
+  /**
    * Create or update a Memory node
    */
   async upsertMemory(memory) {
@@ -528,43 +558,6 @@ class Neo4jService {
     `;
 
     return await this.write(cypher, { fromId: fromMemoryId, toId: toMemoryId });
-  }
-
-  /**
-   * Search memories by text
-   */
-  async searchMemories(query, filters = {}) {
-    let cypher = `
-      MATCH (m:Memory)
-      WHERE toLower(m.content) CONTAINS toLower($query)
-        OR any(tag IN m.tags WHERE toLower(tag) CONTAINS toLower($query))
-    `;
-
-    const params = { query };
-
-    if (filters.category) {
-      cypher += ` AND m.category = $category`;
-      params.category = filters.category;
-    }
-
-    if (filters.stage) {
-      cypher += ` AND m.stage = $stage`;
-      params.stage = neo4j.int(filters.stage);
-    }
-
-    if (filters.minImportance) {
-      cypher += ` AND m.importance >= $minImportance`;
-      params.minImportance = filters.minImportance;
-    }
-
-    cypher += `
-      RETURN m
-      ORDER BY m.importance DESC, m.timestamp DESC
-      LIMIT $limit
-    `;
-    params.limit = neo4j.int(filters.limit || 10);
-
-    return await this.read(cypher, params);
   }
 
   /**
@@ -735,4 +728,4 @@ function getNeo4jService() {
 // Shutdown hook: closes the shared driver if one was ever created.
 const closeNeo4j = () => (instance ? instance.close() : Promise.resolve());
 
-module.exports = { Neo4jService, getNeo4jService, closeNeo4j };
+module.exports = { Neo4jService, getNeo4jService, closeNeo4j, onNeo4jConnect };

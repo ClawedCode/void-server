@@ -71,7 +71,7 @@ Improve memory retrieval, embedding quality, and model flexibility.
 
 ### 3.1 Enhanced RAG Pipeline
 - **File:** `server/services/rag-service.js` (new)
-- Hybrid search: combine vector similarity + keyword + graph traversal
+- Hybrid search: vector index + full-text index fused by rank is in place (`server/services/memory-search.js`); graph traversal not yet part of the fusion
 - Context window optimization (dynamic context sizing)
 - Memory relevance scoring with recency decay
 - Citation tracking in responses
@@ -83,6 +83,7 @@ Improve memory retrieval, embedding quality, and model flexibility.
 - Configurable embedding dimensions per model
 - Batch processing for large memory imports
 - Embedding versioning (re-embed on model change)
+- [ ] Re-embed action: a model with a new vector size re-creates the vector index and reports the count of memories to re-embed (`server/services/memory-indexes.js` applyDimension, Hygiene tab), but there is no button or route that re-embeds them yet
 
 ### 3.3 Multi-Model Orchestration
 - **File:** `server/services/ai-orchestrator.js` (new)
