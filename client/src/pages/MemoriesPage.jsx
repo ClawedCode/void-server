@@ -23,10 +23,12 @@ import {
   Eye,
   EyeOff,
   Play,
+  Sparkles,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ToggleSwitch from '../components/ui/ToggleSwitch';
 import SnapshotsPanel from '../components/backup/SnapshotsPanel';
+import MemoryHygienePanel from '../components/memories/MemoryHygienePanel';
 import { apiFetch, apiJson } from '../utils/api';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Text } from '@react-three/drei';
@@ -53,6 +55,7 @@ const CATEGORY_COLORS = {
 const TABS = [
   { id: 'memories', label: 'Memories', icon: List },
   { id: 'maintenance', label: 'Maintenance', icon: Wrench },
+  { id: 'hygiene', label: 'Hygiene', icon: Sparkles },
   { id: 'visualization', label: 'Visualization', icon: Share2 },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -2569,6 +2572,7 @@ function MemoriesPage() {
           {TABS.map(tab => (
             <button
               key={tab.id}
+              data-testid={`tab-${tab.id}`}
               onClick={() => setActiveTab(tab.id)}
               className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
                 activeTab === tab.id
@@ -2588,6 +2592,7 @@ function MemoriesPage() {
         <MemoriesTab neo4jStatus={neo4jStatus} fetchStatus={fetchStatus} />
       )}
       {activeTab === 'maintenance' && <MaintenanceTab />}
+      {activeTab === 'hygiene' && <MemoryHygienePanel />}
       {activeTab === 'visualization' && <VisualizationTab />}
       {activeTab === 'settings' && (
         <SettingsTab neo4jStatus={neo4jStatus} fetchStatus={fetchStatus} />

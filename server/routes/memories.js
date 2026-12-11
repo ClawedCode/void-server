@@ -12,6 +12,7 @@ const { getEmbeddingService } = require('../services/embedding-service');
 const { getNeo4jService } = require('../services/neo4j-service');
 const audit = require('../services/audit-log');
 const { asyncRoute } = require('../lib/async-route');
+const { createHygieneRouter } = require('./memory-hygiene');
 
 // GET /api/memories - List all memories with stats
 router.get('/', async (req, res) => {
@@ -209,6 +210,9 @@ router.get('/context', asyncRoute(async (req, res) => {
     context: formattedContext
   });
 }));
+
+// /api/memories/hygiene/* - Duplicates, merge, missing sources and backfill (see memory-hygiene.js)
+router.use('/hygiene', createHygieneRouter());
 
 // GET /api/memories/:id - Get single memory
 router.get('/:id', async (req, res) => {
