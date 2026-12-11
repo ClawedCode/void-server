@@ -4,6 +4,7 @@ const { scrubConsole, registerEnvSecrets } = require('./lib/scrub');
 registerEnvSecrets();
 scrubConsole(console);
 const express = require('express');
+require('./lib/async-routes'); // async handler rejections go to the error handler instead of stopping the server
 const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
