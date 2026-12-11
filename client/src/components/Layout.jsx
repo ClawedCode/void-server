@@ -8,6 +8,7 @@ import ServerLogsViewer from './ServerLogsViewer';
 import OwnerGate from './OwnerGate';
 import NotificationBell from './notifications/NotificationBell';
 import CommandPalette from './CommandPalette';
+import MemoryInboxNavBadge from './memories/MemoryInboxNavBadge';
 import { WebSocketProvider } from '../contexts/WebSocketContext';
 import { EmptyState, ErrorBoundary, Spinner } from './ui';
 import { NAV_ITEMS } from '../config/navManifest';
@@ -66,7 +67,7 @@ const Layout = () => {
 
   // Controls for the mobile top bar (MobileHeader `headerActions`), e.g. a notification bell; on
   // desktop the same control keeps its own place in the content area.
-  const mobileHeaderActions = null;
+  const mobileHeaderActions = isMobile ? <NotificationBell /> : null;
 
   const pageFeature = featureForPath(NAV_ITEMS, pathname);
   const pageFeatureOff = pageFeature && !isFeatureOn(features, pageFeature);
@@ -152,6 +153,7 @@ const Layout = () => {
         />
 
         <CommandPalette open={paletteOpen} onClose={closePalette} plugins={plugins} />
+        <MemoryInboxNavBadge />
 
         {/* Main Content Area */}
         <div
@@ -162,12 +164,12 @@ const Layout = () => {
             paddingBottom: '48px', // Space for ServerLogsViewer footer
           }}
         >
-          <header
-            className="flex items-center justify-end px-2 pt-1 md:px-6 md:pt-2"
-            data-testid="layout-header"
-          >
-            <NotificationBell />
-          </header>
+          {/* On mobile the bell sits in the top bar instead (mobileHeaderActions) */}
+          {!isMobile && (
+            <header className="flex items-center justify-end px-6 pt-2" data-testid="layout-header">
+              <NotificationBell />
+            </header>
+          )}
           <main className="flex-1 overflow-y-auto p-2 md:p-6">
             {/* A page that fails to render or download shows a fallback here; the sidebar keeps
                 working and navigating to another path clears the error. */}
