@@ -23,6 +23,7 @@ const RelayCard = ({ relayStatus, changeAuthWallet, reconnectRelay, reconnecting
           </div>
           {relayStatus.availableWallets.length > 1 ? (
             <select
+              aria-label="Auth wallet"
               value={relayStatus.authWallet?.publicKey || ''}
               onChange={e => changeAuthWallet(e.target.value)}
               className="w-full px-2 py-1.5 bg-void-bg-secondary border border-void-border rounded text-void-fg-primary text-xs font-mono mb-2 focus:outline-none focus:border-void-accent"

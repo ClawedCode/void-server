@@ -28,6 +28,7 @@ function ChatEmptyState({
           <p className="text-sm mb-4">Select a chat from the sidebar or create a new one</p>
           <div className="flex flex-col gap-2 items-center">
             <select
+              aria-label="Template"
               value={selectedTemplate}
               onChange={e => onTemplateChange(e.target.value)}
               className="form-input text-sm"

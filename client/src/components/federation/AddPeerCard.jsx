@@ -18,6 +18,7 @@ const AddPeerCard = ({ relayConnected, addPeerEndpoint, setAddPeerEndpoint, addP
       <div className="flex gap-2">
         <input
           type="text"
+          aria-label="Peer endpoint URL"
           value={addPeerEndpoint}
           onChange={e => setAddPeerEndpoint(e.target.value)}
           placeholder="https://peer.example.com:4420"

@@ -25,6 +25,7 @@ function ChatComposer({ inputRef, value, onChange, onSend, isLoading, notReady, 
           onChange={e => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder="Type a message..."
+          aria-label="Message"
           rows={1}
           className="form-input flex-1 resize-none"
           disabled={isLoading}

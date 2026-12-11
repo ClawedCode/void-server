@@ -55,6 +55,7 @@ const IdentityCard = ({
             <div className="flex gap-1">
               <input
                 type="text"
+                aria-label="Display name"
                 value={nameInput}
                 onChange={e => setNameInput(e.target.value)}
                 placeholder={manifest?.serverId}

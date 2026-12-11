@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { Download, FoldVertical, Settings, Trash2 } from 'lucide-react';
 import BranchIndicator from './BranchIndicator';
 import ChatSpaceControl from './ChatSpaceControl';
@@ -108,12 +109,17 @@ export function ChatHeader({
 
 // The same pickers as the header, stacked with labels for small screens.
 export function ChatSettingsPanel({ controls }) {
+  const id = useId();
+
   return (
     <div className="md:hidden p-3 border-b border-border bg-background/50">
       <div className="flex flex-wrap gap-4">
         <div>
-          <label className="block text-xs text-text-secondary mb-1">Template</label>
+          <label htmlFor={`${id}-template`} className="block text-xs text-text-secondary mb-1">
+            Template
+          </label>
           <select
+            id={`${id}-template`}
             value={controls.selectedTemplate}
             onChange={e => controls.setSelectedTemplate(e.target.value)}
             className="form-input text-sm"
@@ -126,8 +132,11 @@ export function ChatSettingsPanel({ controls }) {
           </select>
         </div>
         <div>
-          <label className="block text-xs text-text-secondary mb-1">Preset</label>
+          <label htmlFor={`${id}-preset`} className="block text-xs text-text-secondary mb-1">
+            Preset
+          </label>
           <select
+            id={`${id}-preset`}
             value={controls.providerOverride}
             onChange={e => controls.setProviderOverride(e.target.value)}
             className="form-input text-sm"
@@ -141,8 +150,11 @@ export function ChatSettingsPanel({ controls }) {
           </select>
         </div>
         <div>
-          <label className="block text-xs text-text-secondary mb-1">Model</label>
+          <label htmlFor={`${id}-model`} className="block text-xs text-text-secondary mb-1">
+            Model
+          </label>
           <select
+            id={`${id}-model`}
             value={controls.modelTypeOverride}
             onChange={e => controls.setModelTypeOverride(e.target.value)}
             className="form-input text-sm"
