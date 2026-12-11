@@ -312,6 +312,15 @@ Plugins that declare the `render` capability convert HTML to PNG through `server
 
 Generated HTML shown in the client must go in `<iframe sandbox="allow-scripts">` (never `allow-same-origin`) or be shown as the PNG. The MUD plugin also serves turn-card HTML with `Content-Security-Policy: default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'`, and HTML-escapes all user, library and model text before building a card.
 
+## Media Quality Checks
+
+`POST /api/media/quality/glsl` and `POST /api/media/quality/video` ([MEDIA.md](MEDIA.md)) are owner-only (deny-by-default gate plus `requireOwner` in the router) and change nothing, so they are not audited.
+
+- **Paths**: the video `path` is resolved inside `data/` with `resolveInside` (`server/lib/safe-path.js`), then its real path (symlinks followed) must still be inside the real data directory and name a regular file; anything else is a 400, a missing file a 404.
+- **ffmpeg**: run with argument arrays through `spawn`, never a shell. The input is passed as `file:<absolute path>` with `-protocol_whitelist file`, so a playlist or concat file inside `data/` cannot make ffmpeg fetch from the network. Error messages name the file without its directory.
+- **Load**: one video check runs at a time (a second answers 429). The route never triggers the ffmpeg download: without ffmpeg and ffprobe it answers 503.
+- **GLSL**: the source is only scanned as text (bounded by the 100 kB JSON body limit), never compiled or run.
+
 ## Follow-ups
 
 - With `FEDERATION_AUTH_MODE=off` (the default) the federation peer API accepts unauthenticated callers. Its admin actions (routes using `requireFederationRole('admin')`: peers, trust, DHT, relay settings) always need a local caller, the owner or `FEDERATION_ADMIN_TOKEN`; set a mode and tokens before exposing the peer API beyond networks you trust.
