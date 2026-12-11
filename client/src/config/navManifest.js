@@ -227,6 +227,12 @@ export const NAV_ITEMS = [
         path: '/settings/features',
         keywords: ['optional', 'turn off', 'disable', 'enable'],
       },
+      {
+        id: 'settings-policy',
+        label: 'Policy',
+        path: '/settings/policy',
+        keywords: ['output policy', 'rules', 'safety', 'filter', 'violations', 'block'],
+      },
     ],
   },
 ];

@@ -875,6 +875,12 @@ function ChatPage() {
                                 {msg.provider}
                                 {msg.model ? ` (${msg.model})` : ''} •{' '}
                                 {(msg.duration / 1000).toFixed(1)}s
+                                {msg.policy && (
+                                  <span data-testid="chat-policy-outcome">
+                                    {' '}
+                                    • policy: {msg.policy.outcome}
+                                  </span>
+                                )}
                               </p>
                             )}
                             {msg.debug && <DebugPanel debug={msg.debug} />}

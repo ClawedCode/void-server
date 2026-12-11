@@ -15,6 +15,9 @@
  * refused (and reported), so nothing pending is pushed out unseen.
  *
  * Every change notifies the owner with the pending count (Socket.IO `memory:inbox`, see getMemoryInbox).
+ *
+ * A held item whose text or context looks like a prompt injection (input-sanitizer.detectInjection) carries
+ * `signals`, the matched codes, so the review shows it; the log names the codes, never the text.
  */
 
 const crypto = require('crypto')
@@ -22,6 +25,7 @@ const { HttpError } = require('../lib/http-error')
 const { readJson, updateJson } = require('../lib/atomic-json')
 const { dataPath } = require('../utils/data-dir')
 const { SHARED, isScope, parseScope } = require('./memory-scope')
+const { detectInjection } = require('../lib/input-sanitizer')
 
 const MAX_ITEMS = 200
 const MAX_TOMBSTONES = 500
@@ -36,6 +40,10 @@ const MAX_SOURCE_VALUE = 200
 
 const KINDS = ['model', 'federation', 'marketplace']
 const SOURCE_LABEL = { model: 'llm-extracted', federation: 'federation', marketplace: 'marketplace' }
+// Memory sources written by someone other than the owner or the owner's own model: treated as untrusted data
+// when they reach a model (memory-query-service.formatMemoriesForPrompt, memory tool provenance).
+const UNTRUSTED_SOURCES = new Set([SOURCE_LABEL.federation, SOURCE_LABEL.marketplace])
+const isUntrustedSource = (source) => UNTRUSTED_SOURCES.has(source)
 const SOURCE_FIELDS = ['chatId', 'templateId', 'sourceServerId', 'originalId', 'contentHash', 'cid']
 const EDIT_FIELDS = ['content', 'category', 'scope']
 const INBOX_ID = /^inbox_[a-f0-9]{16}$/
@@ -213,6 +221,7 @@ function createMemoryInbox({
         if (pending.has(hash)) return skipped.push({ index, reason: 'duplicate-pending' })
         if (decided.has(hash)) return skipped.push({ index, reason: 'recently-decided' })
         if (state.items.length >= cap) return skipped.push({ index, reason: 'inbox-full' })
+        const signals = detectInjection(`${proposed.text}\n${proposed.context}`).signals.map(s => s.code)
         const item = {
           id: `inbox_${randomId()}`,
           kind: proposal.kind,
@@ -220,7 +229,8 @@ function createMemoryInbox({
           source: cleanSource(proposal.source),
           proposed,
           hash,
-          createdAt: now().toISOString()
+          createdAt: now().toISOString(),
+          ...(signals.length && { signals })
         }
         state.items.push(item)
         pending.add(hash)
@@ -229,6 +239,9 @@ function createMemoryInbox({
       return { held, skipped }
     })
     if (result.held.length) notify(count)
+    for (const item of result.held.filter(i => i.signals)) {
+      console.log(`⚠️ Memory inbox: ${item.kind} item ${item.id} held with injection signals ${item.signals.join(',')}`)
+    }
     if (result.skipped.some(s => s.reason === 'inbox-full')) {
       console.log(`⚠️ Memory inbox is full (${cap} pending): ${result.skipped.filter(s => s.reason === 'inbox-full').length} proposals not held`)
     }
@@ -356,6 +369,7 @@ module.exports = {
   MAX_ITEMS,
   MAX_BULK,
   KINDS,
+  isUntrustedSource,
   createMemoryInbox,
   getMemoryInbox,
   registerApprovalHook,

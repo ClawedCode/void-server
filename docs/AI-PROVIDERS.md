@@ -177,7 +177,7 @@ For Codex and OpenCode the images are written to a fresh directory per call unde
 
 Every call appends one line to `data/ai/usage.jsonl` (format in [DATA.md](DATA.md#ai-usage-ledger-dataaiusagejsonl)): time, preset that answered, backend, harness, model, feature, plugin, input and output tokens, cost when the backend reports one (`usage.cost`), duration, ok or error kind, attempts, `fallbackFrom` and, for calls with images, `images` (the count). Prompt, reply, image and error text are never recorded. Token counts are what the backend reported (Anthropic, OpenAI-compatible, Gemini and Ollama report them; CLI harnesses do not).
 
-Features: `chat`, `chat-fold` (summaries of long chats), `prompt` (template runs), `audio`, `plugin` (with the plugin name), `test` (preset Test) and `other`.
+Features: `chat`, `chat-fold` (summaries of long chats), `policy-revise` (chat replies rewritten for the output policy, see [AI-SAFETY.md](AI-SAFETY.md#output-policy)), `prompt` (template runs), `audio`, `plugin` (with the plugin name; their policy rewrites count here too), `test` (preset Test) and `other`.
 
 `GET /api/ai/usage?from=&to=&groupBy=` returns `{ from, to, groupBy, rows, totals, cooldowns }`. `from` and `to` are `YYYY-MM-DD` (UTC days; `to` includes the whole day) or ISO timestamps, defaulting to the last 30 days. `groupBy` is `preset` (default), `backend`, `feature`, `plugin` or `day`. Each row has `key`, `calls`, `ok`, `errors`, `errorKinds`, `inputTokens`, `outputTokens`, `costUsd`, `durationMs` (sum) and `fallbacks`.
 
@@ -229,4 +229,5 @@ Features: `chat`, `chat-fold` (summaries of long chats), `prompt` (template runs
 - [CHAT.md](CHAT.md) - chat and memory walkthrough
 - [MEMORIES.md](MEMORIES.md) - embeddings
 - [SECURITY.md](SECURITY.md) - security practices
+- [AI-SAFETY.md](AI-SAFETY.md) - untrusted-input markers, output policy rules and agent-safety helpers
 - [TESTING.md](TESTING.md) - unit and E2E tests

@@ -182,6 +182,8 @@ Reach for these in `server/lib/` (and `server/middleware/`) before writing the p
 | `safe-listener.js` | `safeListener(label, fn, { onError })` for an async EventEmitter or socket listener, so a rejection is logged instead of becoming an unhandled rejection |
 | `pagination.js` | `parseLimit(raw, { fallback, max })`, `parsePage(req.query, { defaultLimit, maxLimit })` (400 on bad values) and `pageResult({ items, total }, page)` adding `hasMore` |
 | `fenced-json.js` | `parseJsonFromModel(text)` returns `{ ok, value }` for a model reply that may wrap its JSON in a code fence or a sentence |
+| `input-sanitizer.js` | `wrapUntrusted(text, { label })` for text the owner did not write before it reaches a model, `detectInjection(text)` (log the codes, not the text), `neutralizeTemplateSyntax(text)`; see [AI-SAFETY.md](AI-SAFETY.md) |
+| `agent-safety/` | Trust tiers (`createTrustStore`), message `fingerprint`s, a dry-run `createSender` and the code-only `safetyLog`, for features that act on their own |
 | `middleware/request-id.js` | Sets `req.id` and `X-Request-Id`; error log lines include it |
 
 ## Available Icons

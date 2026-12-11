@@ -58,6 +58,15 @@ function InboxItem({ item, selected, onSelect, onDone }) {
           aria-label="Select"
         />
         <span className="badge badge-info">{inboxKindLabel(item.kind)}</span>
+        {item.signals?.length > 0 && (
+          <span
+            className="badge badge-warning"
+            title={`Looks like a prompt injection: ${item.signals.join(', ')}. Read it before approving.`}
+            data-testid={`inbox-signals-${item.id}`}
+          >
+            Suspicious: {item.signals.join(', ')}
+          </span>
+        )}
         <span className={`px-2 py-0.5 rounded border ${scopeBadgeClass(scope)}`}>
           {scopeLabel(scope)}
         </span>

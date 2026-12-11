@@ -128,7 +128,7 @@ test('results carry ids and provenance but never embeddings or metrics', async (
   assert.equal(m.id, 'mem_5')
   assert.deepEqual(m.provenance, {
     source: 'federation', type: 'observation', timestamp: '2026-12-01T00:00:00.000Z',
-    sourceServerId: 'void-abc', originalId: 'mem_9', importedAt: '2026-11-01T00:00:00.000Z'
+    sourceServerId: 'void-abc', originalId: 'mem_9', importedAt: '2026-11-01T00:00:00.000Z', untrusted: true
   })
   const text = JSON.stringify(result)
   assert.ok(!text.includes('embedding'))
