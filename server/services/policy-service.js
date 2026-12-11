@@ -79,14 +79,17 @@ const hasNestedQuantifier = (source) => {
 
 const PROBES = ['a', 'A', '0', ' ', '.', '-', '_', 'ab', 'a ', '\n'].map(unit => `${unit.repeat(PROBE_LENGTH / unit.length)}\u0001`)
 
-// Throws ERR_SCRIPT_EXECUTION_TIMEOUT when the probes take longer than PROBE_TIMEOUT_MS in total.
-const probeRuns = (regex) => vm.runInNewContext('probes.forEach(p => re.test(p))',
-  { re: regex, probes: PROBES }, { timeout: PROBE_TIMEOUT_MS })
+// Throws ERR_SCRIPT_EXECUTION_TIMEOUT when the probes take longer than timeoutMs in total.
+const probeRuns = (regex, timeoutMs) => vm.runInNewContext('probes.forEach(p => re.test(p))',
+  { re: regex, probes: PROBES }, { timeout: timeoutMs })
 
 const compile = (source, flags) => new RegExp(source, flags)
 
-/** { ok: true } or { ok: false, error } for a pattern source and its flags. */
-const checkPatternSafety = (source, flags = '') => {
+/**
+ * { ok: true } or { ok: false, error } for a pattern source and its flags. timeoutMs is the probe run's
+ * budget (tests pass a large one so a busy machine cannot turn an ordinary pattern into a rejection).
+ */
+const checkPatternSafety = (source, flags = '', { timeoutMs = PROBE_TIMEOUT_MS } = {}) => {
   if (typeof source !== 'string' || !source) return { ok: false, error: 'pattern must be a non-empty string' }
   if (source.length > MAX_PATTERN) return { ok: false, error: `pattern must be at most ${MAX_PATTERN} characters` }
   let regex
@@ -98,10 +101,10 @@ const checkPatternSafety = (source, flags = '') => {
   if (regex.test('')) return { ok: false, error: 'pattern matches empty text' }
   if (hasNestedQuantifier(source)) return { ok: false, error: 'a repeated group contains a repeating quantifier, which can backtrack catastrophically' }
   try {
-    probeRuns(regex)
+    probeRuns(regex, timeoutMs)
   } catch (err) {
     if (err.code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw err
-    return { ok: false, error: `pattern takes too long on repetitive text (over ${PROBE_TIMEOUT_MS} ms) and can backtrack catastrophically` }
+    return { ok: false, error: `pattern takes too long on repetitive text (over ${timeoutMs} ms) and can backtrack catastrophically` }
   }
   return { ok: true }
 }
