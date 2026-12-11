@@ -8,6 +8,7 @@ const express = require('express');
 const router = express.Router();
 const moodLoader = require('../services/mood-loader');
 const libraryService = require('../services/audio-library-service');
+const soundtrackAnalysis = require('../services/soundtrack-analysis-service');
 const { extractAudioFingerprint } = require('../utils/audio-fingerprint');
 
 // ============================================================================
@@ -129,6 +130,16 @@ router.get('/library/:trackId', async (req, res) => {
   }
 
   res.json(track);
+});
+
+/**
+ * GET /api/audio/library/:trackId/analysis - Per-frame level, waveform and band energy of the
+ * track's audio file, for audio-reactive visuals (format: docs/DATA.md, Soundtrack analysis)
+ */
+router.get('/library/:trackId/analysis', async (req, res) => {
+  const { cached, analysis } = await soundtrackAnalysis.analyzeTrack(req.params.trackId);
+  console.log(`🎵 GET /api/audio/library/${req.params.trackId}/analysis frames=${analysis.frameCount} cached=${cached}`);
+  res.json({ success: true, cached, analysis });
 });
 
 /**

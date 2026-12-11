@@ -3,6 +3,7 @@ const { spawnSync } = require('child_process')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { checkCleanTree } = require('./lib/clean-tree')
 
 const root = path.join(__dirname, '..')
 const dirs = ['tests/unit', 'server', 'plugins/void-plugin-mud/tests']
@@ -32,6 +33,21 @@ const findTestFiles = () => {
   return files
 }
 
+// Before Node 22 the `--test` runner can fail with "Unable to deserialize cloned data" when a test
+// file logs to stdout, so older Nodes run each file in its own process instead.
+const runTests = (files, env) => {
+  const major = Number(process.versions.node.split('.')[0])
+  if (major >= 22) {
+    const result = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit', cwd: root, env })
+    return result.status === null ? 1 : result.status
+  }
+
+  const failed = files.filter(file => spawnSync(process.execPath, [file], { stdio: 'inherit', cwd: root, env }).status !== 0)
+  console.log(`\nUnit test files: ${files.length - failed.length} passed, ${failed.length} failed`)
+  failed.forEach(file => console.log(`  failed: ${path.relative(root, file)}`))
+  return failed.length ? 1 : 0
+}
+
 const main = () => {
   const files = findTestFiles()
   if (!files.length) {
@@ -41,23 +57,10 @@ const main = () => {
 
   const tmpRoot = process.env.VOID_DATA_DIR ? null : fs.mkdtempSync(path.join(os.tmpdir(), 'void-unit-'))
   const env = unitTestEnv(process.env, tmpRoot)
-  const finish = (status) => {
-    if (tmpRoot) fs.rmSync(tmpRoot, { recursive: true, force: true })
-    process.exit(status)
-  }
-
-  // Before Node 22 the `--test` runner can fail with "Unable to deserialize cloned data" when a test
-  // file logs to stdout, so older Nodes run each file in its own process instead.
-  const major = Number(process.versions.node.split('.')[0])
-  if (major >= 22) {
-    const result = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit', cwd: root, env })
-    finish(result.status === null ? 1 : result.status)
-  }
-
-  const failed = files.filter(file => spawnSync(process.execPath, [file], { stdio: 'inherit', cwd: root, env }).status !== 0)
-  console.log(`\nUnit test files: ${files.length - failed.length} passed, ${failed.length} failed`)
-  failed.forEach(file => console.log(`  failed: ${path.relative(root, file)}`))
-  finish(failed.length ? 1 : 0)
+  // Fails the run if any test created, changed or deleted a file in the checkout (see scripts/lib/clean-tree.js).
+  const status = checkCleanTree(root, () => runTests(files, env), { label: 'unit test run' })
+  if (tmpRoot) fs.rmSync(tmpRoot, { recursive: true, force: true })
+  process.exit(status)
 }
 
 if (require.main === module) main()

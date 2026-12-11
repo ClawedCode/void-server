@@ -4,6 +4,7 @@ import { Library, Trash2, ChevronRight, Heart, Copy, Check, ArrowLeft, X } from 
 import toast from 'react-hot-toast';
 import AudioPreviewPlayer from './AudioPreviewPlayer';
 import AudioTimeline from './AudioTimeline';
+import SoundtrackAnalysis from './SoundtrackAnalysis';
 
 /**
  * TrackLibrary - Browse and manage saved audio tracks
@@ -286,6 +287,8 @@ export default function TrackLibrary() {
             </div>
           )}
         </div>
+
+        <SoundtrackAnalysis key={selectedTrack.id} trackId={selectedTrack.id} />
 
         {/* Code */}
         {selectedTrack.audioCode && (
