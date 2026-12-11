@@ -177,3 +177,25 @@ test('parseDuration and waitFromText', () => {
   assert.equal(waitFromText('retry after 1m30s', NOW), 90000);
   assert.equal(waitFromText('no hint here', NOW), undefined);
 });
+
+test('unsupported-input: a harness that cannot take images, by code; never retried, not a general fallback kind', () => {
+  const r = kindOf({ success: false, errorCode: 'unsupported-input', error: 'Antigravity cannot take images' });
+  assert.deepEqual(r, { kind: 'unsupported-input', retryable: false, message: 'Antigravity cannot take images' });
+  assert.equal(RETRYABLE_KINDS.has('unsupported-input'), false);
+  assert.equal(FALLBACK_KINDS.has('unsupported-input'), false);
+});
+
+test('unsupported-input: a provider saying the model cannot see images', () => {
+  for (const msg of [
+    'model llama3 does not support images',
+    "This model doesn't support image input",
+    'Image input is not supported for this model',
+    'image_url is only supported by certain models',
+    'Invalid content type. image_url is only supported by certain models.',
+  ]) {
+    assert.equal(kindOf(http(400, msg)).kind, 'unsupported-input', msg);
+  }
+  // Ordinary 400s and unrelated image mentions stay where they were.
+  assert.equal(kindOf(http(400, 'Invalid request: messages is required')).kind, 'unknown');
+  assert.equal(kindOf(http(429, 'Too many image requests')).kind, 'rate-limit');
+});

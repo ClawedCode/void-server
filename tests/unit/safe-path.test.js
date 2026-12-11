@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const path = require('path')
-const { isSafeId, assertSafeId, resolveInside } = require('../../server/lib/safe-path')
+const { isSafeId, assertSafeId, resolveInside, isInside } = require('../../server/lib/safe-path')
 
 test('isSafeId accepts slugs and rejects traversal', () => {
   assert.equal(isSafeId('mud_terminal_1763'), true)
@@ -19,4 +19,12 @@ test('resolveInside blocks escape', () => {
   assert.throws(() => resolveInside('/d', '..', 'etc'), e => e.status === 400)
   assert.throws(() => resolveInside('/d', '/etc/passwd'), e => e.status === 400)
   assert.throws(() => resolveInside('/data', '../data2/x'), e => e.status === 400)
+})
+
+test('isInside reports containment without throwing', () => {
+  assert.equal(isInside('/d', '/d'), true)
+  assert.equal(isInside('/d', '/d/a/b'), true)
+  assert.equal(isInside('/d', '/d/../etc'), false)
+  assert.equal(isInside('/data', '/data2/x'), false)
+  assert.equal(isInside('/d', '/etc/passwd'), false)
 })

@@ -27,6 +27,7 @@ const { asyncRoute } = require('../lib/async-route');
 const audit = require('../services/audit-log');
 
 const { validateFallbacks } = require('../services/ai/fallback-validate');
+const { presetSupportsVision } = require('../services/ai/vision');
 const { ledger, aggregateUsage, parseRange, GROUP_BY } = require('../services/ai/usage-ledger');
 
 const { EMBED_PRESET_ID, TIERS, PRESET_ID_RE } = require('../services/ai/constants');
@@ -137,7 +138,11 @@ router.get('/catalog', asyncRoute((req, res) => {
 router.get('/presets', asyncRoute(async (req, res) => {
   const { presets, assignments } = aiProvider.getProviders();
   const entries = await Promise.all(Object.entries(presets).map(
-    async ([id, preset]) => [id, { ...preset, readiness: await aiProvider.getReadiness(id) }]
+    async ([id, preset]) => [id, {
+      ...preset,
+      readiness: await aiProvider.getReadiness(id),
+      capabilities: { vision: presetSupportsVision(preset) },
+    }]
   ));
   const withReadiness = Object.fromEntries(entries);
   res.json({ presets: withReadiness, assignments });
@@ -162,6 +167,9 @@ const upsertHandler = async (req, res) => {
   if ('backend' in input && !backendById(input.backend)) return fail(res, 400, { code: 'UNKNOWN_BACKEND', error: `Unknown backend: ${input.backend}` });
   if ('timeout' in input && input.timeout !== undefined && !Number.isFinite(input.timeout)) {
     return fail(res, 400, { code: 'INVALID_TIMEOUT', error: 'Timeout must be a number of milliseconds' });
+  }
+  if ('vision' in input && typeof input.vision !== 'boolean') {
+    return fail(res, 400, { code: 'INVALID_VISION', error: 'vision must be true or false' });
   }
   if ('apiKey' in input && input.apiKey !== null && typeof input.apiKey !== 'string') {
     return fail(res, 400, { code: 'INVALID_API_KEY', error: 'API key must be a string or null' });

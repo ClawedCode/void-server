@@ -30,6 +30,7 @@ class HarnessProvider extends BaseProvider {
       timeoutMs: options.timeout || this.timeout,
       spawnImpl: this.deps.spawnImpl,
       runtimes: this.deps.runtimes,
+      images: options.images,
     });
   }
 

@@ -4,7 +4,9 @@
 const { SIGN_IN_PATTERN } = require('./readiness');
 
 // Kinds: rate-limit, usage-limit, overloaded, auth, billing, oom, refusal, truncated, timeout, network,
-// output-limit, unknown (table in docs/AI-PROVIDERS.md).
+// output-limit, unsupported-input, unknown (table in docs/AI-PROVIDERS.md).
+// unsupported-input (images sent to a preset that can't take them) is neither retried nor a general fallback kind:
+// the call chain only moves on from it to fallback presets that support vision (call-chain.js).
 
 // Transient: worth retrying the same preset after a pause.
 const RETRYABLE_KINDS = new Set(['rate-limit', 'usage-limit', 'overloaded', 'network', 'timeout']);
@@ -134,6 +136,7 @@ const P = {
   truncatedStop: TRUNCATED_STOP,
   truncated: /context_length_exceeded|maximum context length|context window|prompt is too long|too many tokens/i,
   timeout: /timed? ?out|deadline exceeded|DEADLINE_EXCEEDED/i,
+  unsupportedInput: /(does not|doesn't|do not|cannot|can't) (support|accept|take) (images?|image input|vision)|image (input|content)s? (is |are )?not supported|image_url is only supported|not a (vision|multimodal) model/i,
   network: /ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|socket hang up|fetch failed|network error/i,
 };
 
@@ -143,6 +146,7 @@ const kindFor = (f) => {
   const both = `${text} ${typed}`;
   if (f.errorCode === 'output-limit') return 'output-limit';
   if (f.errorCode === 'timeout') return 'timeout';
+  if (f.errorCode === 'unsupported-input') return 'unsupported-input';
   if (f.stopReason && P.truncatedStop.test(f.stopReason)) return 'truncated';
   if (f.stopReason && P.refusalStop.test(f.stopReason)) return 'refusal';
   if (f.status === 402 || P.billingType.test(typed) || P.billing.test(text)) return 'billing';
@@ -152,6 +156,7 @@ const kindFor = (f) => {
   if (P.usageWeak.test(text)) return 'usage-limit';
   if ([502, 503, 504, 529].includes(f.status) || P.overloadedType.test(typed) || P.overloaded.test(text)) return 'overloaded';
   if (f.status === 401 || f.status === 403 || P.authType.test(typed) || P.auth.test(text) || SIGN_IN_PATTERN.test(text)) return 'auth';
+  if (P.unsupportedInput.test(text)) return 'unsupported-input';
   if (P.refusal.test(text)) return 'refusal';
   if (P.truncated.test(both)) return 'truncated';
   if (f.status === 408 || f.name === 'AbortError' || f.name === 'TimeoutError' || TIMEOUT_CODES.has(f.code) || P.timeout.test(text)) return 'timeout';

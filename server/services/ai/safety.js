@@ -1,7 +1,8 @@
 // Permission-bypass guard for harness argv. Text-only harnesses must never get these.
 const { NEUTRAL_SYSTEM_PROMPT } = require('./harnesses');
 
-const FORBIDDEN_ARG = /^--?(dangerously|allow-dangerously|yolo)|bypass-approvals/i;
+// Also refused: flags that auto-approve a CLI's permission prompts (OpenCode --auto, Codex --approve-for-me).
+const FORBIDDEN_ARG = /^--?(dangerously|allow-dangerously|yolo)|bypass-approvals|^--(auto|approve-for-me)(=|$)/i;
 
 // Non-string entries and non-array input are themselves unsafe.
 const findUnsafeArgs = (args) => {

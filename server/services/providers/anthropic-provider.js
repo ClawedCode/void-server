@@ -27,9 +27,16 @@ class AnthropicProvider extends BaseProvider {
     const modelType = options.modelType || 'default';
     const model = this.getModel(modelType);
 
-    const messages = options.messages || [
+    // Images: base64 image source blocks, placed before the text.
+    const messages = this.withImages(options.messages || [
       { role: 'user', content: prompt }
-    ];
+    ], options.images, (m, images) => ({
+      ...m,
+      content: [
+        ...images.map((img) => ({ type: 'image', source: { type: 'base64', media_type: img.mimeType, data: img.base64 } })),
+        ...(typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content),
+      ],
+    }));
 
     const body = {
       model,

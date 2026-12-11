@@ -3,6 +3,7 @@
 //  - classifies failures ({ kind, retryable, waitMs }),
 //  - retries transient failures on the same preset with exponential backoff and jitter,
 //  - skips presets cooling down after a rate or usage limit, and walks the preset's explicit fallback chain,
+//  - validates image input once and, for a call with images, skips presets that can't see,
 //  - writes exactly one usage-ledger line per call.
 // Fallbacks only ever come from the preset's own `fallbacks` list, and every hop is logged and returned
 // to the caller (`servedBy`, `fallbackFrom`).
@@ -10,6 +11,8 @@ const { stripThinking } = require('./think-strip');
 const { classifyFailure, RETRYABLE_KINDS, FALLBACK_KINDS, TRUNCATED_STOP } = require('./errors');
 const { buildUsageLine } = require('./usage-ledger');
 const { DEFAULT_COOLDOWN_MS } = require('./cooldowns');
+const { normalizeImages } = require('./images');
+const { presetSupportsVision } = require('./vision');
 
 const DEFAULT_POLICY = Object.freeze({
   maxAttempts: 3, // per preset, first try included
@@ -41,6 +44,7 @@ const createCallChain = ({
   random = Math.random,
   log = console.log,
   policy = DEFAULT_POLICY,
+  canSee = (id) => presetSupportsVision(presetOf(id)),
 }) => {
   // The preset, then its fallbacks breadth-first (fallbacks of fallbacks after them), each once.
   const expandChain = (presetId) => {
@@ -109,9 +113,48 @@ const createCallChain = ({
     { kind: cd.kind, retryable: true, waitMs: cd.remainingMs, message: `Preset "${cd.presetId}" is cooling down after a ${cd.kind} until ${new Date(cd.until).toISOString()}` },
   );
 
+  const blindResult = (id) => failureOf({
+    kind: 'unsupported-input', retryable: false,
+    message: `Preset "${id}" can't take images; give it a fallback preset with vision, or send text only`,
+  });
+
+  // One ledger line per call, whatever happened.
+  const finish = async (presetId, servedBy, result, { start, feature, plugin, attempts, images }) => {
+    const preset = presetOf(servedBy);
+    const fallbackFrom = servedBy !== presetId ? presetId : undefined;
+    if (fallbackFrom && result.success) log(`↪️ AI call for "${presetId}" was served by fallback "${servedBy}"`);
+    await record(buildUsageLine({
+      ts: new Date(start).toISOString(),
+      preset: servedBy,
+      backend: preset?.backend,
+      harness: preset?.harness,
+      model: result.model,
+      feature,
+      plugin,
+      usage: result.usage,
+      durationMs: now() - start,
+      ok: result.success === true,
+      errorKind: result.success ? undefined : result.kind,
+      fallbackFrom,
+      attempts,
+      truncated: result.truncated,
+      images,
+    }));
+    return { ...result, servedBy, ...(fallbackFrom && { fallbackFrom }), attempts };
+  };
+
+  // ctx: { feature, fallback: false (only this preset), imageRoots (directories an image `path` may come from) }.
   const call = async (presetId, prompt, options = {}, ctx = {}) => {
-    const { feature = ctx.feature || 'other', plugin, ...providerOptions } = options || {};
+    const { feature = ctx.feature || 'other', plugin, images: rawImages, ...providerOptions } = options || {};
     const start = now();
+    const imageCount = Array.isArray(rawImages) ? rawImages.length : undefined;
+    const checked = normalizeImages(rawImages, ctx.imageRoots ? { roots: ctx.imageRoots } : undefined);
+    if (!checked.ok) {
+      const invalid = failureOf({ kind: 'unsupported-input', retryable: false, message: checked.error });
+      return finish(presetId, presetId, invalid, { start, feature, plugin, attempts: 0, images: imageCount });
+    }
+    const images = checked.images;
+    if (images.length) providerOptions.images = images;
     const chain = ctx.fallback === false ? [presetId] : expandChain(presetId);
     let attempts = 0;
     let last = null;
@@ -129,6 +172,11 @@ const createCallChain = ({
           log(`⚠️ AI fallback preset "${id}" is not ready (${readiness?.reason || 'unknown'}); skipped`);
           continue;
         }
+      }
+      if (images.length && !canSee(id)) {
+        log(`🖼️ AI preset "${id}" can't take images; skipped`);
+        if (!last) { last = blindResult(id); servedBy = id; }
+        continue;
       }
       const cd = cooldowns?.get(id);
       if (cd) {
@@ -150,30 +198,13 @@ const createCallChain = ({
       servedBy = id;
       if (last.success) break;
       cooldowns?.set(id, { kind: last.kind, waitMs: last.waitMs, message: last.error }); // only rate/usage limits stick
-      if (!FALLBACK_KINDS.has(last.kind)) break;
+      // A model that rejects the images may still have a fallback that sees (blind ones are skipped above).
+      const rejectedImages = images.length > 0 && last.kind === 'unsupported-input';
+      if (!FALLBACK_KINDS.has(last.kind) && !rejectedImages) break;
     }
 
     const result = last || failureOf({ kind: 'unknown', retryable: false, message: `Preset "${presetId}" is not available` });
-    const preset = presetOf(servedBy);
-    const fallbackFrom = servedBy !== presetId ? presetId : undefined;
-    if (fallbackFrom && result.success) log(`↪️ AI call for "${presetId}" was served by fallback "${servedBy}"`);
-    await record(buildUsageLine({
-      ts: new Date(start).toISOString(),
-      preset: servedBy,
-      backend: preset?.backend,
-      harness: preset?.harness,
-      model: result.model,
-      feature,
-      plugin,
-      usage: result.usage,
-      durationMs: now() - start,
-      ok: result.success === true,
-      errorKind: result.success ? undefined : result.kind,
-      fallbackFrom,
-      attempts,
-      truncated: result.truncated,
-    }));
-    return { ...result, servedBy, ...(fallbackFrom && { fallbackFrom }), attempts };
+    return finish(presetId, servedBy, result, { start, feature, plugin, attempts, images: imageCount });
   };
 
   return { call, expandChain };

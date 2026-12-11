@@ -1,5 +1,6 @@
 // Append-only usage ledger: data/ai/usage.jsonl, one JSON line per AI call. Lines hold metadata only
-// (preset, backend, model, feature, tokens, duration, outcome); prompt, response and error text are never written.
+// (preset, backend, model, feature, tokens, image count, duration, outcome); prompt, response, image and error
+// content are never written.
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
@@ -47,6 +48,7 @@ const buildUsageLine = (input = {}) => {
     fallbackFrom: str(input.fallbackFrom, ID_MAX),
     attempts: count(input.attempts) ?? 0,
     truncated: input.truncated === true ? true : undefined,
+    images: count(input.images) || undefined, // how many images the call carried; never their bytes
   };
   return Object.fromEntries(Object.entries(line).filter(([, v]) => v !== undefined));
 };

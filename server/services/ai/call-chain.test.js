@@ -246,3 +246,110 @@ test('provider internals (headers, raw error fields) are not passed back to call
   assert.equal(r.errorDetail, undefined);
   assert.equal(r.error, 'bad');
 });
+
+// --- Images ---------------------------------------------------------------------------------------------------
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+const BLIND = (extra = {}) => P({ backend: 'ollama', models: { medium: 'text-only' }, ...extra }); // per-model, not opted in
+const SEEING = (extra = {}) => P({ backend: 'ollama', models: { medium: 'llava' }, vision: true, ...extra });
+
+test('images are validated once and handed to the provider normalized; the ledger counts them', async () => {
+  const w = world({ presets: { a: P() }, replies: { a: [ok('a cat')] } });
+  const r = await w.chain.call('a', 'what is this?', { images: [{ data: PNG.toString('base64'), mimeType: 'image/gif' }], feature: 'chat' });
+  assert.equal(r.success, true);
+  const sent = w.calls[0].options.images;
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].mimeType, 'image/png'); // sniffed, not the claimed type
+  assert.equal(sent[0].base64, PNG.toString('base64'));
+  assert.equal(w.lines[0].images, 1);
+  assert.equal(JSON.stringify(w.lines[0]).includes(PNG.toString('base64')), false);
+});
+
+test('text-only calls are unchanged: no images option reaches the provider and the ledger has no image count', async () => {
+  const w = world({ presets: { a: P() }, replies: { a: [ok()] } });
+  await w.chain.call('a', 'p', { modelType: 'light', images: [] });
+  assert.deepEqual(w.calls[0].options, { modelType: 'light' });
+  assert.equal('images' in w.lines[0], false);
+});
+
+test('invalid images fail as unsupported-input before any provider is contacted', async () => {
+  const w = world({ presets: { a: P({ fallbacks: ['b'] }), b: P() }, replies: { a: [ok()], b: [ok()] } });
+  const r = await w.chain.call('a', 'p', { images: [{ data: Buffer.from('<svg/>') }] });
+  assert.equal(r.success, false);
+  assert.equal(r.kind, 'unsupported-input');
+  assert.equal(r.retryable, false);
+  assert.match(r.error, /png, jpeg, webp or gif/);
+  assert.equal(w.calls.length, 0);
+  assert.equal(w.lines.length, 1);
+  assert.equal(w.lines[0].errorKind, 'unsupported-input');
+  assert.equal(w.lines[0].images, 1);
+});
+
+test('image paths resolve only inside the roots the caller allows', async () => {
+  const w = world({ presets: { a: P() }, replies: { a: [ok()] } });
+  const r = await w.chain.call('a', 'p', { images: [{ path: '/etc/hosts' }] }, { imageRoots: ['/nonexistent-root'] });
+  assert.equal(r.kind, 'unsupported-input');
+  assert.match(r.error, /outside/);
+  assert.equal(w.calls.length, 0);
+});
+
+test('with images, presets that cannot see are skipped and a vision-capable fallback answers', async () => {
+  const w = world({
+    presets: { blind: BLIND({ fallbacks: ['blind2', 'eyes'] }), blind2: BLIND(), eyes: SEEING() },
+    replies: { blind: [ok('nope')], blind2: [ok('nope')], eyes: [ok('a cat')] },
+  });
+  const r = await w.chain.call('blind', 'p', { images: [{ data: PNG }] });
+  assert.equal(r.success, true);
+  assert.equal(r.content, 'a cat');
+  assert.equal(r.servedBy, 'eyes');
+  assert.equal(r.fallbackFrom, 'blind');
+  assert.deepEqual(w.calls.map((c) => c.id), ['eyes']);
+  assert.ok(w.logs.some((l) => /blind.*can't take images/.test(l)));
+  assert.equal(w.lines[0].fallbackFrom, 'blind');
+});
+
+test('the same blind preset still answers text-only calls', async () => {
+  const w = world({ presets: { blind: BLIND({ fallbacks: ['eyes'] }), eyes: SEEING() }, replies: { blind: [ok('text')], eyes: [ok()] } });
+  const r = await w.chain.call('blind', 'p', {});
+  assert.equal(r.servedBy, 'blind');
+});
+
+test('with images and no vision-capable preset in the chain: unsupported-input, nothing contacted', async () => {
+  const w = world({ presets: { blind: BLIND({ fallbacks: ['blind2'] }), blind2: BLIND() }, replies: { blind: [ok()], blind2: [ok()] } });
+  const r = await w.chain.call('blind', 'p', { images: [{ data: PNG }] });
+  assert.equal(r.success, false);
+  assert.equal(r.kind, 'unsupported-input');
+  assert.match(r.error, /Preset "blind" can't take images/);
+  assert.equal(r.servedBy, 'blind');
+  assert.equal(w.calls.length, 0);
+  assert.equal(w.lines[0].errorKind, 'unsupported-input');
+});
+
+test('a provider rejecting the images is not retried; the chain moves on only to presets that can see', async () => {
+  const w = world({
+    presets: { a: SEEING({ fallbacks: ['blind', 'b'] }), blind: BLIND(), b: SEEING() },
+    replies: { a: [{ success: false, httpStatus: 400, error: 'model does not support images' }], blind: [ok()], b: [ok('seen')] },
+  });
+  const r = await w.chain.call('a', 'p', { images: [{ data: PNG }] });
+  assert.equal(r.success, true);
+  assert.equal(r.servedBy, 'b');
+  assert.deepEqual(w.calls.map((c) => c.id), ['a', 'b']);
+  assert.deepEqual(w.sleeps, []);
+  assert.equal(w.lines[0].attempts, 2);
+});
+
+test('without images an unsupported-input failure stops the chain like any non-fallback kind', async () => {
+  const w = world({
+    presets: { a: P({ fallbacks: ['b'] }), b: P() },
+    replies: { a: [{ success: false, errorCode: 'unsupported-input', error: 'no' }], b: [ok()] },
+  });
+  const r = await w.chain.call('a', 'p', {});
+  assert.equal(r.kind, 'unsupported-input');
+  assert.deepEqual(w.calls.map((c) => c.id), ['a']);
+});
+
+test('fallback: false (preset Test) with images on a blind preset fails without contacting it', async () => {
+  const w = world({ presets: { blind: BLIND({ fallbacks: ['eyes'] }), eyes: SEEING() }, replies: { blind: [ok()], eyes: [ok()] } });
+  const r = await w.chain.call('blind', 'p', { images: [{ data: PNG }] }, { fallback: false });
+  assert.equal(r.kind, 'unsupported-input');
+  assert.equal(w.calls.length, 0);
+});

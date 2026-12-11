@@ -38,9 +38,13 @@ class GeminiProvider extends BaseProvider {
     
     // Convert messages to Gemini format
     // Gemini uses "user" and "model" roles
-    const contents = messages.map(msg => ({
+    // Images: inline_data parts after the text of the last user message.
+    const contents = this.withImages(messages.map(msg => ({
       role: msg.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: msg.content }]
+    })), options.images, (c, images) => ({
+      ...c,
+      parts: [...c.parts, ...images.map((img) => ({ inline_data: { mime_type: img.mimeType, data: img.base64 } }))],
     }));
 
     const body = {

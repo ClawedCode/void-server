@@ -17,9 +17,11 @@ class OllamaProvider extends OpenAIProvider {
 
   async generate(prompt, options = {}) {
     const model = this.getModel(options.modelType || 'default');
+    // Images: the native API takes bare base64 strings in the message's `images` field.
     const messages = [
       ...(options.systemPrompt ? [{ role: 'system', content: options.systemPrompt }] : []),
-      ...(options.messages || [{ role: 'user', content: prompt }]),
+      ...this.withImages(options.messages || [{ role: 'user', content: prompt }], options.images,
+        (m, images) => ({ ...m, images: images.map((img) => img.base64) })),
     ];
     const temperature = options.temperature ?? this.settings.temperature;
     const numPredict = options.max_tokens ?? this.settings.max_tokens;

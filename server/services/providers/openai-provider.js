@@ -24,9 +24,16 @@ class OpenAIProvider extends BaseProvider {
     const modelType = options.modelType || 'default';
     const model = this.getModel(modelType);
 
-    const messages = options.messages || [
+    // Images: OpenAI-style content parts, each a data URL (OpenAI, NVIDIA NIM and other compatible servers).
+    const messages = this.withImages(options.messages || [
       { role: 'user', content: prompt }
-    ];
+    ], options.images, (m, images) => ({
+      ...m,
+      content: [
+        ...(typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content),
+        ...images.map((img) => ({ type: 'image_url', image_url: { url: `data:${img.mimeType};base64,${img.base64}` } })),
+      ],
+    }));
 
     if (options.systemPrompt) {
       messages.unshift({ role: 'system', content: options.systemPrompt });
