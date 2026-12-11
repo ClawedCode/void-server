@@ -57,6 +57,8 @@ const { errorHandler } = require('./middleware/error-handler');
 const audit = require('./services/audit-log');
 const auditRoutes = require('./routes/audit');
 const secretsRoutes = require('./routes/secrets');
+const { createClientErrorRoutes } = require('./routes/client-errors');
+const { createIncidentRoutes } = require('./routes/incidents');
 
 // The following services are skipped in bootstrap mode
 let aiProvider, aiRoutes, promptExecutor, promptsRoutes, chatRoutes;
@@ -306,6 +308,10 @@ app.use('/api/owner', ownerRoutes);
 // Operator audit log and encrypted named secrets (owner only, all modes; secrets never leave in a response)
 app.use('/api/audit', auditRoutes);
 app.use('/api/secrets', secretsRoutes);
+
+// Browser error reports and recurring-failure incidents (owner only, all modes)
+app.use('/api/client-errors', createClientErrorRoutes());
+app.use('/api/incidents', createIncidentRoutes());
 
 // Federation API (always mounted - core of bootstrap mode)
 app.use('/api/federation', federationRoutes);
