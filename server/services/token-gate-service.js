@@ -50,15 +50,14 @@ let connection = null;
 /**
  * Get or create Solana connection
  */
+// An explicit RPC URL, else Helius when a key is set, else the public mainnet RPC
+const rpcUrlFromEnv = (env) => env.SOLANA_RPC_URL ||
+  (env.HELIUS_API_KEY ? `https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}` : 'https://api.mainnet-beta.solana.com');
+
 function getConnection() {
   if (connection) return connection;
 
-  // Try to get RPC URL from environment or use public mainnet
-  const rpcUrl = process.env.SOLANA_RPC_URL ||
-    process.env.HELIUS_API_KEY ? `https://mainnet.helius-rpc.com/?api-key=${process.env.HELIUS_API_KEY}` :
-    'https://api.mainnet-beta.solana.com';
-
-  connection = new Connection(rpcUrl, 'confirmed');
+  connection = new Connection(rpcUrlFromEnv(process.env), 'confirmed');
   return connection;
 }
 
@@ -236,5 +235,6 @@ module.exports = {
   requireTokens,
   clearCache,
   getConfig,
-  isValidWallet
+  isValidWallet,
+  rpcUrlFromEnv
 };

@@ -765,7 +765,7 @@ class DHTService {
    */
   getLocalEndpoint() {
     // This should be configured - for now return localhost
-    const port = process.env.PORT || 4420;
+    const port = process.env.PORT || 4401;
     return process.env.PUBLIC_URL || `http://localhost:${port}`;
   }
 
