@@ -2,7 +2,7 @@
 
 ASCII text generator plugin for void-server. Generates block letter ASCII art with optional terminal-style box framing.
 
-![ASCII Text Generator](screenshot.png)
+![ASCII Text Generator](screenshot.webp)
 
 ## Features
 
@@ -26,14 +26,6 @@ ASCII text generator plugin for void-server. Generates block letter ASCII art wi
 2. Find "void-plugin-ascii" in the available plugins list
 3. Click **Install**
 4. Restart the server when prompted
-
-### Via Command Line
-
-```bash
-cd void-server
-git submodule add https://github.com/anthropics/void-plugin-ascii.git plugins/void-plugin-ascii
-git submodule update --init --recursive
-```
 
 ## Configuration
 
