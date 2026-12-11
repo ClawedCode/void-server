@@ -20,7 +20,8 @@ const createJobsRoutes = ({ scheduler = getScheduler() } = {}) => {
   router.use(requireOwner);
 
   router.get('/', (req, res) => {
-    res.json({ success: true, jobs: scheduler.list() });
+    // Cron and window times are in the server's zone, which can differ from the browser's
+    res.json({ success: true, jobs: scheduler.list(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   });
 
   router.patch('/:id', asyncRoute(async (req, res) => {
