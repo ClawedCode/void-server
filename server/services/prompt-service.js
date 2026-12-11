@@ -8,6 +8,7 @@ const path = require('path');
 const { dataPath } = require('../utils/data-dir');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
 const { loadManifest, upgradeShippedDefaults } = require('../lib/prompt-defaults');
+const { lint, render, tagNames } = require('../lib/prompt-template');
 const history = require('./prompt-history');
 
 const CONFIG_DIR = dataPath('prompts');
@@ -212,6 +213,25 @@ function saveVariables() {
 // Template CRUD
 // ============================================================================
 
+/** "line 2, column 1: Section {{#a}} is never closed (and 1 more)" */
+function describeLintErrors(errors) {
+  const [first] = errors;
+  const more = errors.length > 1 ? ` (and ${errors.length - 1} more)` : '';
+  return `line ${first.line}, column ${first.column}: ${first.message}${more}`;
+}
+
+function lintFailure(templateStr) {
+  const lintErrors = lint(templateStr);
+  if (!lintErrors.length) return null;
+  return { success: false, error: `Template has syntax errors: ${describeLintErrors(lintErrors)}`, lintErrors };
+}
+
+// trimStandalone is stored only when on, so saving a template unchanged keeps its content hash.
+function normalizeTrimFlag(template) {
+  if (template.trimStandalone !== true) delete template.trimStandalone;
+  return template;
+}
+
 /**
  * Get all templates
  */
@@ -239,6 +259,8 @@ function createTemplate(data) {
   if (templatesData.templates[id]) {
     return { success: false, error: `Template with ID "${id}" already exists` };
   }
+  const invalid = lintFailure(data.template || '');
+  if (invalid) return invalid;
 
   const now = new Date().toISOString();
   const template = {
@@ -249,9 +271,11 @@ function createTemplate(data) {
     variables: data.variables || [],
     provider: data.provider || null,
     settings: data.settings || {},
+    trimStandalone: data.trimStandalone,
     createdAt: now,
     updatedAt: now
   };
+  normalizeTrimFlag(template);
 
   templatesData.templates[id] = template;
   saveTemplates();
@@ -271,14 +295,19 @@ function updateTemplate(id, updates) {
     return { success: false, error: `Template "${id}" not found` };
   }
 
+  if (updates.template !== undefined) {
+    const invalid = lintFailure(String(updates.template));
+    if (invalid) return invalid;
+  }
+
   const template = templatesData.templates[id];
 
-  templatesData.templates[id] = {
+  templatesData.templates[id] = normalizeTrimFlag({
     ...template,
     ...updates,
     id, // Prevent ID change
     updatedAt: new Date().toISOString()
-  };
+  });
 
   saveTemplates();
   history.recordVersion('templates', id, templatesData.templates[id], { reason: 'update', previous: template });
@@ -494,9 +523,10 @@ function revertVariable(id, version) {
 // ============================================================================
 
 /**
- * Build a prompt from a template with variable substitution
- * Supports Mustache-like syntax: {{variableName}}
- * Also supports sections: {{#varName}}content{{/varName}} (renders if var exists)
+ * Build a prompt from a template (syntax: server/lib/prompt-template.js, docs/PROMPTS.md).
+ * Values come from providedValues first, then the stored variable of the same name. They are
+ * inserted literally and never read as templates. Standalone tag lines are trimmed only for
+ * templates with trimStandalone: true, so existing templates render exactly as before.
  */
 function buildPrompt(templateId, providedValues = {}) {
   if (!templatesData) loadTemplates();
@@ -507,12 +537,10 @@ function buildPrompt(templateId, providedValues = {}) {
     return { success: false, error: `Template "${templateId}" not found` };
   }
 
-  let result = template.template;
-
   // Resolve variable values - merge stored variables with provided values
   const resolvedValues = {};
 
-  for (const varName of template.variables) {
+  for (const varName of template.variables || []) {
     // Check provided values first, then fall back to stored variable content
     if (providedValues[varName] !== undefined) {
       resolvedValues[varName] = providedValues[varName];
@@ -530,33 +558,15 @@ function buildPrompt(templateId, providedValues = {}) {
     }
   }
 
-  // Process sections first: {{#varName}}content{{/varName}}
-  const sectionRegex = /\{\{#(\w+)\}\}([\s\S]*?)\{\{\/\1\}\}/g;
-  result = result.replace(sectionRegex, (match, varName, content) => {
-    const value = resolvedValues[varName];
-    // If value is truthy (exists and not empty), render the content
-    if (value && (Array.isArray(value) ? value.length > 0 : true)) {
-      // An array renders the body once per item, {{.}} standing for the item (chat history);
-      // a body without {{.}} gets the items joined with newlines
-      if (Array.isArray(value)) {
-        if (!content.includes('{{.}}')) return value.join('\n');
-        return value.map(item => content.replace(/\{\{\.\}\}/g, () => String(item))).join('');
-      }
-      // Otherwise substitute the variable in the content (a function, so `$&` in values stays literal)
-      return content.replace(new RegExp(`\\{\\{${varName}\\}\\}`, 'g'), () => value);
-    }
-    return '';
-  });
-
-  // Then substitute simple variables: {{variableName}}
-  const varRegex = /\{\{(\w+)\}\}/g;
-  result = result.replace(varRegex, (match, varName) => {
-    const value = resolvedValues[varName];
-    if (Array.isArray(value)) {
-      return value.join('\n');
-    }
-    return value !== undefined ? value : match;
-  });
+  const lintErrors = lint(template.template);
+  if (lintErrors.length) {
+    return {
+      success: false,
+      error: `Template "${templateId}" has syntax errors: ${describeLintErrors(lintErrors)}`,
+      lintErrors
+    };
+  }
+  const result = render(template.template, resolvedValues, { trimStandalone: template.trimStandalone === true });
 
   return {
     success: true,
@@ -567,45 +577,15 @@ function buildPrompt(templateId, providedValues = {}) {
 }
 
 /**
- * Validate a template's syntax
+ * Validate a template's syntax: { valid, errors: ["line L, column C: message"], variables }
  */
 function validateTemplate(templateStr) {
-  const errors = [];
-
-  // Check for unmatched section tags
-  const openSections = [];
-  const sectionOpenRegex = /\{\{#(\w+)\}\}/g;
-  const sectionCloseRegex = /\{\{\/(\w+)\}\}/g;
-
-  let match;
-  while ((match = sectionOpenRegex.exec(templateStr)) !== null) {
-    openSections.push(match[1]);
-  }
-
-  while ((match = sectionCloseRegex.exec(templateStr)) !== null) {
-    const idx = openSections.indexOf(match[1]);
-    if (idx === -1) {
-      errors.push(`Unmatched closing tag: {{/${match[1]}}}`);
-    } else {
-      openSections.splice(idx, 1);
-    }
-  }
-
-  for (const unclosed of openSections) {
-    errors.push(`Unclosed section tag: {{#${unclosed}}}`);
-  }
-
-  // Extract all variable references
-  const varRegex = /\{\{#?(\w+)\}\}/g;
-  const variables = new Set();
-  while ((match = varRegex.exec(templateStr)) !== null) {
-    variables.add(match[1]);
-  }
-
+  const errors = lint(templateStr).map(e => `line ${e.line}, column ${e.column}: ${e.message}`);
+  const variables = [...new Set(tagNames(templateStr).filter(t => t.depth === 0).map(t => t.name.split('.')[0]))];
   return {
     valid: errors.length === 0,
     errors,
-    variables: [...variables]
+    variables
   };
 }
 
