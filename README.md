@@ -145,6 +145,7 @@ See [docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md) for detailed setup instructio
 | [Federation](docs/FEDERATION.md) | Peer discovery, memory sharing, trust levels |
 | [Security](docs/SECURITY.md) | Encryption, secret scanning, federation security |
 | [Testing](docs/TESTING.md) | E2E tests and coverage reporting |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | `npm run doctor` and the System Health card |
 | [Remote Access](docs/REMOTE-ACCESS.md) | Tailscale setup for mobile/remote access |
 
 ## Commands
@@ -157,7 +158,10 @@ npm run stop         # Stop services
 npm run restart      # Restart services
 npm run logs         # View logs (Ctrl+C to exit)
 npm run status       # Check status
+npm run doctor       # Read-only install diagnostics (add -- --json for JSON)
 ```
+
+When something is off, `npm run doctor` checks Node, dependencies, the client build, `data/`, Docker, Neo4j, IPFS, Ollama, the port, PM2 and plugin manifests; paste its output into an issue. The Dashboard's System Health card shows the running server's view. See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 PM2 watches for file changes in `server/` and `plugins/` directories, automatically restarting the server when you edit code. The client uses Vite's built-in HMR for instant updates.
 
