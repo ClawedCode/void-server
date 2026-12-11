@@ -48,6 +48,9 @@ test('plugin-ai json mode parses fenced JSON', async () => {
 
   const plain = createPluginAi(fakeProvider({ success: true, content: '  {"c": "d"} ' }))
   assert.deepEqual(await plain.generate('x', { json: true }), { c: 'd' })
+
+  const chatty = createPluginAi(fakeProvider({ success: true, content: 'Here you go:\n```json\n{"e": 1}\n```\nAnything else?' }))
+  assert.deepEqual(await chatty.generate('x', { json: true }), { e: 1 })
 })
 
 test('plugin-ai json mode invalid is 502', async () => {

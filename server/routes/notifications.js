@@ -1,5 +1,5 @@
 // Notification center API (owner only; owner-gate covers /api/* and the router checks again).
-//   GET    /api/notifications             { items, total, counts, limit, offset }
+//   GET    /api/notifications             { items, total, counts, limit, offset, hasMore }
 //          ?unread=true|false  ?priority=low|normal|high|critical  ?limit=1-200 (50)  ?offset=0..
 //   POST   /api/notifications/:id/read     mark one read
 //   POST   /api/notifications/read-all     mark every item read
@@ -8,10 +8,10 @@
 const express = require('express')
 const { requireOwner } = require('../middleware/require-owner')
 const { asyncRoute, HttpError } = require('../lib/http-error')
+const { parsePage, pageResult } = require('../lib/pagination')
 const { getNotifications, PRIORITIES, MAX_LIST_LIMIT } = require('../services/notifications')
 
 const BOOLEAN = { true: true, 1: true, false: false, 0: false }
-const INTEGER = /^\d{1,6}$/
 
 // Query value as a single string (a repeated parameter is refused), or undefined when absent.
 const single = (query, name) => {
@@ -24,19 +24,12 @@ const single = (query, name) => {
 const parseListQuery = (query) => {
   const unread = single(query, 'unread')
   const priority = single(query, 'priority')
-  const limit = single(query, 'limit')
-  const offset = single(query, 'offset')
   if (unread !== undefined && !Object.hasOwn(BOOLEAN, unread)) throw new HttpError(400, 'unread must be true or false')
   if (priority !== undefined && !PRIORITIES.includes(priority)) throw new HttpError(400, `priority must be one of ${PRIORITIES.join(', ')}`)
-  if (limit !== undefined && (!INTEGER.test(limit) || Number(limit) < 1 || Number(limit) > MAX_LIST_LIMIT)) {
-    throw new HttpError(400, `limit must be an integer from 1 to ${MAX_LIST_LIMIT}`)
-  }
-  if (offset !== undefined && !INTEGER.test(offset)) throw new HttpError(400, 'offset must be a non-negative integer')
   return {
     unread: unread === undefined ? undefined : BOOLEAN[unread],
     priority,
-    limit: limit === undefined ? 50 : Number(limit),
-    offset: offset === undefined ? 0 : Number(offset)
+    ...parsePage(query, { defaultLimit: 50, maxLimit: MAX_LIST_LIMIT })
   }
 }
 
@@ -46,8 +39,8 @@ const createNotificationRoutes = ({ notifications = getNotifications() } = {}) =
 
   router.get('/', asyncRoute(async (req, res) => {
     const query = parseListQuery(req.query)
-    const result = await notifications.list(query)
-    res.json({ success: true, ...result, limit: query.limit, offset: query.offset })
+    const { counts, ...page } = await notifications.list(query)
+    res.json({ success: true, ...pageResult(page, query), counts })
   }))
 
   router.post('/read-all', asyncRoute(async (req, res) => {

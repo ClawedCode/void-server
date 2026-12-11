@@ -143,3 +143,14 @@ test('a corrupt dismissed.json is surfaced in the report and blocks new dismissa
   await assert.rejects(health.dismiss('a'), /JSON/)
   assert.equal(fs.readFileSync(file, 'utf8'), '{ broken', 'file left for the owner to inspect')
 })
+
+test('concurrent checks share one probe run; the next check runs the probes again', async (t) => {
+  let runs = 0
+  const counted = { id: 'counted', label: 'Counted', run: () => new Promise(resolve => { runs++; setTimeout(() => resolve({ status: 'ok', message: `run ${runs}` }), 20) }) }
+  const health = make(t, [counted])
+  const [a, b] = await Promise.all([health.check(), health.check()])
+  assert.equal(runs, 1)
+  assert.deepEqual(a.subsystems, b.subsystems)
+  await health.check()
+  assert.equal(runs, 2)
+})

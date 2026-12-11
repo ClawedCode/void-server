@@ -92,7 +92,7 @@ Each stage:
 | `name` | Required. Its template is `<name>.md` in the same directory. |
 | `tier` | Required: `light`, `medium` or `deep` (the preset's model tiers). |
 | `preset` | Optional preset id. Without it the stage uses the chat assignment's preset. `provider` is accepted as another name for it; set one or the other. |
-| `output` | `text` (default) or `json`. A `json` reply is parsed (a fenced code block is accepted); if it does not parse, the stage is asked once more with a reminder to reply with valid JSON only, and fails if the second reply does not parse either. |
+| `output` | `text` (default) or `json`. A `json` reply is parsed (a code fence or a sentence before or after the JSON is tolerated); if it does not parse, the stage is asked once more with a reminder to reply with valid JSON only, and fails if the second reply does not parse either. |
 | `include` | The elements the template may use: an input name, a stored variable id (the Variables page), or an earlier stage's output as `stages.<name>.output`. Only these are visible to the template. For an input that is also a stored variable, the value passed to the run wins and the variable fills in when it is not passed. |
 | `maxTokens` | Optional, 1 to 200000. |
 | `temperature` | Optional, 0 to 2. |

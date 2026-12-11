@@ -14,7 +14,8 @@ const errorBody = (err) => ({
 });
 
 const sendError = (req, res, err) => {
-  console.log(`❌ ${req.method} ${req.originalUrl || req.url} failed: ${safeMessage(err)}`);
+  const id = req.id ? ` (request ${req.id})` : '';
+  console.log(`❌ ${req.method} ${req.originalUrl || req.url} failed${id}: ${safeMessage(err)}`);
   if (res.headersSent) {
     // A stream already started (SSE): just close it.
     if (!res.writableEnded) res.end();

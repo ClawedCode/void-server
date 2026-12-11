@@ -11,6 +11,7 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { getNeo4jService } = require('./neo4j-service');
+const { coalesce } = require('../lib/coalesce');
 
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const COMPOSE_FILE = path.join(ROOT_DIR, 'docker-compose.yml');
@@ -207,15 +208,10 @@ async function launch() {
 }
 
 // Share a single in-flight launch between concurrent callers (double-clicks, multiple tabs)
-let inFlight = null;
+const launchOnce = coalesce(() => 'launch', launch);
 
 async function startNeo4j() {
-  if (!inFlight) {
-    inFlight = launch().finally(() => {
-      inFlight = null;
-    });
-  }
-  const result = await inFlight;
+  const result = await launchOnce();
   return { ...result, status: getNeo4jService().getStatus() };
 }
 

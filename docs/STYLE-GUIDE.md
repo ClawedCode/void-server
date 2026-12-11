@@ -167,6 +167,23 @@ console.log(`❌ Error: ${error.message}`);
 | `🚀` | Startup/init |
 | `🔌` | Plugin/connection |
 
+## Shared server helpers
+
+Reach for these in `server/lib/` (and `server/middleware/`) before writing the pattern by hand:
+
+| Helper | Use it for |
+|--------|------------|
+| `http-error.js` | `throw new HttpError(status, message)` from a route; `asyncRoute(fn)` forwards rejections to the error handler |
+| `async-route.js` | `asyncRoute(fn)` variant that answers a 500 JSON itself (redacted, keeping a `CONFIG_CORRUPT` code) |
+| `atomic-json.js` | `readJson`, `writeJsonAtomic`, `updateJson` (serialized read-modify-write) for files under `data/` |
+| `safe-path.js` | `assertSafeId`, `resolveInside` for ids and paths taken from a request |
+| `coalesce.js` | `coalesce(keyFn, fn)`: concurrent calls with the same key share one in-flight promise (probe runs, one-click launches) |
+| `ttl-cache.js` | `createTtlCache({ maxSize })` with `getOrSet(key, ttlMs, load)`, `delete`, `clear`: cached value or one shared load; failed loads are not kept, and `ttlMs` may be a function of the value (0 stores nothing) |
+| `safe-listener.js` | `safeListener(label, fn, { onError })` for an async EventEmitter or socket listener, so a rejection is logged instead of becoming an unhandled rejection |
+| `pagination.js` | `parseLimit(raw, { fallback, max })`, `parsePage(req.query, { defaultLimit, maxLimit })` (400 on bad values) and `pageResult({ items, total }, page)` adding `hasMore` |
+| `fenced-json.js` | `parseJsonFromModel(text)` returns `{ ok, value }` for a model reply that may wrap its JSON in a code fence or a sentence |
+| `middleware/request-id.js` | Sets `req.id` and `X-Request-Id`; error log lines include it |
+
 ## Available Icons
 
 Icons from `lucide-react`. Import as needed:

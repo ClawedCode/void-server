@@ -6,6 +6,7 @@ const path = require('path');
 const { execFile: nodeExecFile } = require('child_process');
 const { PACKAGES, packageById } = require('./packages');
 const { runStreaming, installerEnv } = require('./jobs');
+const { createTtlCache } = require('../../lib/ttl-cache');
 
 const VERSION_TTL_MS = 60 * 1000;
 const LATEST_TTL_MS = 6 * 60 * 60 * 1000;
@@ -43,8 +44,8 @@ const deps = {
   npmPrefix: null, // resolved lazily via `npm prefix -g`
 };
 
-const versionCache = new Map();
-const latestCache = new Map();
+const versionCache = createTtlCache();
+const latestCache = createTtlCache();
 let npmPrefixCache;
 
 const resetSoftwareCache = () => {
@@ -98,15 +99,6 @@ function compareVersions(a, b) {
   }
   return 0;
 }
-
-// `keep(value)` decides whether a result is worth caching (failed lookups must not stick for hours).
-const cached = async (cache, key, ttl, load, keep = () => true) => {
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < ttl) return hit.value;
-  const value = await load();
-  if (keep(value)) cache.set(key, { at: Date.now(), value });
-  return value;
-};
 
 // ---------------------------------------------------------------------------
 // Detection
@@ -168,8 +160,9 @@ async function packageStatus(id, { latest = false } = {}) {
   const pkg = packageById(id);
   if (!pkg) return null;
   const platform = deps.platform();
-  const local = await cached(versionCache, id, VERSION_TTL_MS, () => detectLocal(pkg));
-  const latestVersion = latest ? await cached(latestCache, id, LATEST_TTL_MS, () => fetchLatest(pkg), (v) => v !== null) : null;
+  const local = await versionCache.getOrSet(id, VERSION_TTL_MS, () => detectLocal(pkg));
+  // A failed lookup (null) is not kept, so the next request retries it.
+  const latestVersion = latest ? await latestCache.getOrSet(id, (v) => (v === null ? 0 : LATEST_TTL_MS), () => fetchLatest(pkg)) : null;
 
   const installable = !local.installed && installCommand(pkg, 'install', platform) !== null;
   const updatable = local.installed && installCommand(pkg, 'update', platform) !== null;

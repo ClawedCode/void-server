@@ -91,7 +91,6 @@ Improve memory retrieval, embedding quality, and model flexibility.
 - Fallback chains (try Claude → OpenAI → local)
 - Cost tracking per provider
 - Response quality metrics
-- [ ] Share one "parse a model's JSON reply (fenced or bare)" helper between `server/services/plugin-ai.js:16` (throws HttpError) and `server/services/prompt-stages.js:52` (returns `{ ok, value }`); left duplicated while the AI provider code is being changed in parallel
 
 ### 3.4 Memory Graph Enhancements
 - Automatic relationship extraction from chat

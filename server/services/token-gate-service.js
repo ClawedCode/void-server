@@ -9,6 +9,7 @@
 
 const { Connection, PublicKey } = require('@solana/web3.js');
 const { getAssociatedTokenAddress, getAccount } = require('@solana/spl-token');
+const { createTtlCache } = require('../lib/ttl-cache');
 
 // $CLAWED token configuration
 const CLAWED_TOKEN = {
@@ -39,8 +40,8 @@ const FEATURE_GATES = {
   'federation:admin': 'ARCHITECT'           // Network administration
 };
 
-// Balance cache (public key -> { balance, timestamp })
-const balanceCache = new Map();
+// Balance cache (public key -> balance), bounded; concurrent lookups for one key share one RPC call
+const balanceCache = createTtlCache({ maxSize: 1000 });
 const CACHE_TTL_MS = 60000; // 1 minute cache
 
 // RPC connection (lazy initialized)
@@ -66,13 +67,11 @@ function getConnection() {
  * @param {string} publicKey - Solana wallet public key (base58)
  * @returns {Promise<number>} Balance in whole tokens
  */
-async function getClawedBalance(publicKey) {
-  // Check cache first
-  const cached = balanceCache.get(publicKey);
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-    return cached.balance;
-  }
+function getClawedBalance(publicKey) {
+  return balanceCache.getOrSet(publicKey, CACHE_TTL_MS, () => fetchClawedBalance(publicKey));
+}
 
+async function fetchClawedBalance(publicKey) {
   const conn = getConnection();
   const walletPubkey = new PublicKey(publicKey);
   const mintPubkey = new PublicKey(CLAWED_TOKEN.mint);
@@ -82,12 +81,7 @@ async function getClawedBalance(publicKey) {
   const accountInfo = await getAccount(conn, tokenAccount).catch(() => null);
 
   const rawBalance = accountInfo ? Number(accountInfo.amount) : 0;
-  const balance = rawBalance / Math.pow(10, CLAWED_TOKEN.decimals);
-
-  // Update cache
-  balanceCache.set(publicKey, { balance, timestamp: Date.now() });
-
-  return balance;
+  return rawBalance / Math.pow(10, CLAWED_TOKEN.decimals);
 }
 
 /**

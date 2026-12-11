@@ -9,7 +9,6 @@ const {
   parseThreshold,
   validateMerge,
   validateBackfill,
-  parseLimit,
   createMemoryHygiene,
   MERGE_STATEMENTS
 } = require('../../server/services/memory-hygiene')
@@ -47,12 +46,6 @@ test('parseThreshold defaults to 0.95 and rejects anything outside [0.5, 1]', ()
   assert.equal(parseThreshold('0.9'), 0.9)
   assert.equal(parseThreshold('1'), 1)
   for (const bad of ['', 'abc', '0.2', '1.5', '-1', 'NaN', ['0.9']]) status400(() => parseThreshold(bad))
-})
-
-test('parseLimit accepts integers in range only', () => {
-  assert.equal(parseLimit(undefined, 200, 1000), 200)
-  assert.equal(parseLimit('10', 200, 1000), 10)
-  for (const bad of ['0', '-1', '1.5', 'x', '1001']) status400(() => parseLimit(bad, 200, 1000))
 })
 
 test('validateMerge needs a survivor and distinct duplicates that exclude it', () => {

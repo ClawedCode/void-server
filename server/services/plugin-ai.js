@@ -7,21 +7,16 @@
  */
 
 const { HttpError } = require('../lib/http-error');
+const { parseJsonFromModel } = require('../lib/fenced-json');
 const { normalizeImages } = require('./ai/images');
-
-const FENCED = /^```[A-Za-z]*\s*([\s\S]*?)\s*```$/;
 
 // kind is the AI error kind (rate-limit, auth, ...) when the call chain classified the failure.
 const unavailable = (reason, kind) => Object.assign(new HttpError(503, `AI provider unavailable: ${reason}`), kind ? { kind } : {});
 
 function parseJson(content) {
-  const text = typeof content === 'string' ? content.trim() : '';
-  const body = text.match(FENCED)?.[1] ?? text;
-  try {
-    return JSON.parse(body);
-  } catch {
-    throw new HttpError(502, 'AI returned invalid JSON');
-  }
+  const parsed = parseJsonFromModel(content);
+  if (!parsed.ok) throw new HttpError(502, 'AI returned invalid JSON');
+  return parsed.value;
 }
 
 // pluginName tags each call in the usage ledger (data/ai/usage.jsonl).
