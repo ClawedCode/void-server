@@ -19,6 +19,7 @@ const { broadcastToOwner } = require('./utils/broadcast');
 const { createPluginAi } = require('./services/plugin-ai');
 const { createPluginSchedule } = require('./services/plugin-schedule');
 const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-registry');
+const { getIncidents } = require('./services/incident-service');
 
 const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools'];
 const PLUGIN_PREFIX = 'void-plugin-';
@@ -282,9 +283,20 @@ async function loadPlugin(app, core, pluginPath) {
   };
 }
 
+// Load failures open incidents (source plugin:<name>); a plugin that loaded resolves its own.
+// core.incidents overrides the shared store (tests). Bookkeeping only: it never blocks loading.
+const noteIncidents = (core) => {
+  const incidents = core.incidents || getIncidents();
+  const settle = (name, fn) => Promise.resolve().then(fn)
+    .catch(err => console.log(`⚠️ Plugin ${name}: incident update failed: ${err.message}`));
+  loadFailures.forEach(f => settle(f.name, () =>
+    incidents.report(`plugin:${f.name}`, { name: 'PluginLoadError', message: f.reason })));
+  loadedPlugins.forEach(p => settle(p.name, () => incidents.resolve(`plugin:${p.name}`)));
+};
+
 /**
  * Load every plugin found in core.pluginDirs, one at a time.
- * core: { dataRoot, pluginDirs, pluginConfig, appVersion, express, browserService, ffmpegService, aiProvider, scheduler }
+ * core: { dataRoot, pluginDirs, pluginConfig, appVersion, express, browserService, ffmpegService, aiProvider, scheduler, incidents? }
  * Resolves with the loaded-plugin list (also available via getLoadedPlugins()).
  */
 async function loadPlugins(app, core) {
@@ -303,6 +315,7 @@ async function loadPlugins(app, core) {
     });
     if (entry) loadedPlugins.push(entry);
   }
+  noteIncidents(core);
   return loadedPlugins;
 }
 
