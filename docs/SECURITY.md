@@ -15,6 +15,7 @@ All sensitive data is stored in the `data/` directory, which is excluded from ve
 | `data/mcp/.key` | MCP HTTP bearer key | gitignored, 0600 in a 0700 directory |
 | `data/logs/client-errors.jsonl` | Browser error reports | gitignored, scrubbed, 0700 / 0600 |
 | `data/incidents/incidents.json` | Recurring-failure incidents | gitignored, scrubbed, 0600 |
+| `data/backups/snapshots/` | Full snapshots of `data/`, including the keys and wallets above | gitignored, 0700 / 0600 |
 | `data/models/id_ed25519` | SSH private key for model downloads | gitignored |
 | `data/federation-session.json` | Federation auth token | gitignored |
 | `data/ai-providers.json` | API key configuration | gitignored |
@@ -70,7 +71,7 @@ Owner actions are appended to `data/audit/YYYY-MM.jsonl` (UTC month; directory 0
 
 - **Actor**: `owner-key`, `admin-token`, `session` (with the owner-password device label and session id), `federation-admin` or `local` (federation admin routes), `plugin` (named-secret calls from a plugin), `mcp` (MCP tool calls, labelled with the transport) or `system`. Routes that end the caller's own credential (key rotation, sign-out, password removal) capture the actor when the request arrives.
 - **Detail**: a small object passed through `scrubDeep`, with strings clipped to 300 characters and objects kept shallow. Call sites log which fields changed, never values: no seeds, API keys, passwords, secret values or send amounts.
-- **Actions**: `incident.dismiss`; `config.ai.preset.save|delete`, `config.ai.assignments`, `config.ai.recommendation.apply`, `config.backup`, `config.backup.toggle`, `config.wallet.settings`, `config.memories`, `config.ipfs`, `config.plugin`, `config.mcp`; `backup.run`, `backup.restore`; `plugin.install|uninstall|enable|disable|update`; `federation.peer.add|remove|trust|block|unblock|trust-relationship`; `owner.password.set|change|remove`, `owner.login`, `owner.session.signout|revoke|revoke-all`, `owner.key.rotate`; `wallet.create|delete|send|buy|sign|seed.export`; `secret.set|delete`; `mcp.key.rotate`, `mcp.tool.call` (tool name as target; detail is transport, outcome and result count, never the arguments).
+- **Actions**: `incident.dismiss`; `config.ai.preset.save|delete`, `config.ai.assignments`, `config.ai.recommendation.apply`, `config.backup`, `config.backup.toggle`, `config.wallet.settings`, `config.memories`, `config.ipfs`, `config.plugin`, `config.mcp`; `backup.run`, `backup.restore`, `backup.snapshot.create|restore|delete` (restore details hold the dry-run flag and file counts, never file contents); `plugin.install|uninstall|enable|disable|update`; `federation.peer.add|remove|trust|block|unblock|trust-relationship`; `owner.password.set|change|remove`, `owner.login`, `owner.session.signout|revoke|revoke-all`, `owner.key.rotate`; `wallet.create|delete|send|buy|sign|seed.export`; `secret.set|delete`; `mcp.key.rotate`, `mcp.tool.call` (tool name as target; detail is transport, outcome and result count, never the arguments).
 - **Reading**: `GET /api/audit?month=YYYY-MM&limit=&before=&action=` (owner only) returns `{ events, nextBefore, months }`, newest first. `limit` defaults to 100 (at most 500), `action` is a prefix such as `wallet.`, and `before` is the `nextBefore` cursor from the previous page (each event's `seq` is its line number in the month file). The Logs page shows it under the Audit tab.
 - **Writes never fail the action**: `record()` does not reject; a failed append is logged as a warning.
 
@@ -98,6 +99,16 @@ The client reports uncaught errors and unhandled rejections (`client/src/utils/e
 ## MCP Server
 
 The MCP server ([MCP.md](MCP.md)) is off until the owner enables it in Settings › General › MCP. Its HTTP endpoint `/api/mcp` is the one API path where the owner gate takes a different credential: `server/middleware/mcp-auth.js` rate limits it, then requires a loopback socket peer (`req.socket.remoteAddress`; forwarding headers can only deny), a loopback `Host` and `Origin`, MCP enabled, and the MCP key from `data/mcp/.key` (compared with `safeEqual`). The owner key does not open it and the MCP key opens nothing else. `memory_add` and other write tools need the separate `allowWrite` grant. The stdio entry (`scripts/mcp-stdio.js`) needs no key, since the local user who launches it can read `data/` anyway, but obeys the same config. Tool calls are audited without their arguments.
+
+## Snapshots
+
+Full snapshots (see [DATA.md](DATA.md#snapshots)) copy `data/`, so each one holds the owner key, `.secret-key`, `secrets.json` and the encrypted wallets: anyone who can read a snapshot can decrypt what `data/` can.
+
+- **Permissions:** snapshot directories are 0700 and files 0600, set with an explicit `chmod` after creation so a permissive umask cannot loosen them. The original modes are kept in the manifest and come back on restore.
+- **Owner only:** every `/api/backup/snapshots` route checks the owner (on top of the `/api` owner gate). Ids must be a snapshot timestamp (`YYYY-MM-DDTHH-MM-SS-mmmZ`), so no id can name a path; manifest paths are checked before any file is read or written.
+- **Restore:** refused while a backup, snapshot or restore runs and for a snapshot that fails verification. It takes a safety snapshot first, writes each file through a temp file and rename, never writes through a symlinked directory, never rewrites or deletes the append-only audit log, and deletes other files only when asked. Each request is audited with counts, not contents.
+- **Mirror:** the mirror directory gets the same 0700 / 0600 snapshots, but where it lives (an external drive, a network share) and who else can read it is the owner's responsibility. Use a disk or share only you can read, and encrypt it if it leaves the machine.
+- **Symlinks** in `data/` are never followed when taking a snapshot.
 
 ## Pre-commit Secret Scanning
 
@@ -293,6 +304,7 @@ data/secrets.json         0600 (owner read/write only)
 data/audit/               0700, each YYYY-MM.jsonl 0600
 data/logs/                0700, client-errors*.jsonl 0600
 data/incidents/incidents.json 0600
+data/backups/snapshots/   0700 directories, 0600 files (also in the mirror)
 data/models/id_ed25519    0600 (owner read/write only)
 ```
 

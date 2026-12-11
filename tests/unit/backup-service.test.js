@@ -194,12 +194,23 @@ test('toggling the backup job from the jobs API writes through to backup.json', 
 
 test('a failed scheduled backup is recorded as a job error', async (t) => {
   const { service, scheduler } = await makeScheduled(t)
-  service.runBackup = async () => ({ success: false, error: 'Neo4j is not available' })
+  service.runSnapshot = async () => ({ success: false, error: 'No space left on device' })
   await service.startSchedule()
   const { done } = await scheduler.runNow('backup')
   await done
   assert.equal(scheduler.get('backup').lastResult, 'error')
-  assert.equal(scheduler.get('backup').lastError, 'Neo4j is not available')
+  assert.equal(scheduler.get('backup').lastError, 'No space left on device')
+})
+
+test('the scheduled job passes its own run through the busy check', async (t) => {
+  const { service, scheduler } = await makeScheduled(t)
+  let options = null
+  service.runSnapshot = async (opts) => { options = opts; return { success: true } }
+  await service.startSchedule()
+  const { done } = await scheduler.runNow('backup')
+  await done
+  assert.deepEqual(options, { reason: 'scheduled', fromJob: true })
+  assert.equal(scheduler.get('backup').lastResult, 'ok')
 })
 
 test('stopSchedule removes the backup job', async (t) => {
