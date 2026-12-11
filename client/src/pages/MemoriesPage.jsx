@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ToggleSwitch from '../components/ui/ToggleSwitch';
+import SnapshotsPanel from '../components/backup/SnapshotsPanel';
 import { apiFetch, apiJson } from '../utils/api';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Text } from '@react-three/drei';
@@ -876,12 +877,15 @@ function MaintenanceTab() {
   };
 
   const updateConfig = async () => {
-    const data = await apiJson('/api/backup/config', { method: 'POST', body: config }).catch(
-      err => {
-        toast.error(`Configuration not saved: ${err.message}`);
-        return null;
-      }
-    );
+    // Only this form's fields: snapshot and mirror settings are saved by SnapshotsPanel
+    const { schedule, time, backupPath, retention, compression } = config;
+    const data = await apiJson('/api/backup/config', {
+      method: 'POST',
+      body: { schedule, time, backupPath, retention, compression },
+    }).catch(err => {
+      toast.error(`Configuration not saved: ${err.message}`);
+      return null;
+    });
     if (!data) return;
     toast.success('Configuration updated');
     loadStatus();
@@ -1038,6 +1042,8 @@ function MaintenanceTab() {
           </div>
         </div>
       </div>
+
+      <SnapshotsPanel />
 
       {/* Configuration */}
       <div className="card">
