@@ -35,18 +35,24 @@ const readJsonSync = (file, fallback) => {
   return JSON.parse(fs.readFileSync(file, 'utf8'))
 }
 
-const writeNow = async (file, data, { mode } = {}) => {
-  const text = serialize(data) // throws (e.g. circular data) before anything touches disk
+// Writes bytes or text through a temp file, fsync and rename.
+const writeRaw = async (file, contents, { mode } = {}) => {
   await fsp.mkdir(path.dirname(file), { recursive: true })
   const tmp = tempName(file)
-  await fsp.writeFile(tmp, text, { mode: mode ?? 0o644 })
+  await fsp.writeFile(tmp, contents, { mode: mode ?? 0o644 })
   const handle = await fsp.open(tmp, 'r+')
   await handle.sync().finally(() => handle.close())
   if (mode !== undefined) await fsp.chmod(tmp, mode) // writeFile's mode is masked by umask
   await fsp.rename(tmp, file)
 }
 
+// serialize throws (e.g. circular data) before anything touches disk
+const writeNow = (file, data, options) => writeRaw(file, serialize(data), options)
+
 const writeJsonAtomic = (file, data, options) => withLock(path.resolve(file), () => writeNow(file, data, options))
+
+// The same crash-safe write for a Buffer (an image, say).
+const writeFileAtomic = (file, contents, options) => withLock(path.resolve(file), () => writeRaw(file, contents, options))
 
 const writeJsonAtomicSync = (file, data, { mode } = {}) => {
   const text = serialize(data)
@@ -67,4 +73,4 @@ const updateJson = (file, fallback, fn, options) => withLock(`update:${path.reso
   return next
 })
 
-module.exports = { readJson, readJsonSync, writeJsonAtomic, writeJsonAtomicSync, updateJson, withLock }
+module.exports = { readJson, readJsonSync, writeJsonAtomic, writeJsonAtomicSync, writeFileAtomic, updateJson, withLock }

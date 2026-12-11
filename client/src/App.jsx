@@ -23,6 +23,8 @@ const IPFSPage = lazyWithReload(() => import('./pages/IPFSPage'));
 const FederationPage = lazyWithReload(() => import('./pages/FederationPage'));
 const WalletPage = lazyWithReload(() => import('./pages/WalletPage'));
 const AudioPage = lazyWithReload(() => import('./pages/AudioPage'));
+const ImagesPage = lazyWithReload(() => import('./pages/ImagesPage'));
+const RendersPage = lazyWithReload(() => import('./pages/RendersPage'));
 const WalkthroughsPage = lazyWithReload(() => import('./pages/walkthroughs/WalkthroughsPage'));
 const WalkthroughAdminPage = lazyWithReload(
   () => import('./pages/walkthroughs/WalkthroughAdminPage')
@@ -88,6 +90,8 @@ function App() {
         <Route path="federation" element={<FederationPage />} />
         <Route path="wallet" element={<WalletPage />} />
         <Route path="audio/*" element={<AudioPage />} />
+        <Route path="images" element={<ImagesPage />} />
+        <Route path="renders" element={<RendersPage />} />
         <Route path="walkthroughs" element={<WalkthroughsPage />} />
         <Route path="walkthroughs/:sessionId/admin" element={<WalkthroughAdminPage />} />
 

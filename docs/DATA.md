@@ -22,6 +22,8 @@ data/
 ├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review (see below)
 ├── wallets/            # Wallet plugin data
 ├── audio/              # library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav); analysis/: soundtrack analysis cache
+├── media/
+│   └── renders/        # Rendered media: <id>.<mp4|webm|gif|png> + <id>.json metadata; .tmp/ while a job runs (see Renders below)
 ├── health/             # dismissed.json: dismissed System Health warnings (id + message hash)
 ├── backups/            # Default backup location (see Snapshots below)
 │   ├── neo4j/          # Neo4j exports (backup_<timestamp>.json[.gz])
@@ -36,6 +38,7 @@ data/
 ├── notifications/      # notifications.json: the notification center behind the header bell (0600)
 ├── video-downloads/    # Video download plugin data
 ├── ai/                 # usage.jsonl: append-only AI usage ledger, one line per call (no prompt or reply text)
+├── imagegen/           # Image generation: config.json (Settings › Images) and images/ (<id>.<ext> + <id>.json sidecar); see below
 ├── policy/             # Output policy (Settings › Policy): rules.json and violations.jsonl (+ violations.1.jsonl), 0700 / 0600; see AI-SAFETY.md
 ├── agent-safety/       # trust.json: default trust-store file of the agent-safety helpers (features pass their own file; 0600)
 ├── plugin-workers/     # status.json: last known state of each plugin worker, read by npm run doctor
@@ -64,7 +67,7 @@ data/
 { "version": 1, "overrides": { "wallet": false, "audio": true } }
 ```
 
-Only features listed here are pinned; any other feature follows auto-detection or its default (every optional feature is on by default). `PUT /api/features/:id` with `{ "enabled": null }` removes an entry. Turning a feature off never touches its data (`data/wallets/`, `data/federation/`, `data/ipfs/`, `data/audio/`, `data/browsers/`, `data/walkthroughs/`): it only hides the pages, suspends the jobs and blocks the API routes, and turning it back on brings everything back. A file that is not valid JSON is logged and left alone: every feature uses its default and changes answer 500 until you fix or delete it. Deleting the file resets every feature to its default.
+Only features listed here are pinned; any other feature follows auto-detection or its default (every optional feature is on by default, except image generation, which is detected as on once a generator is enabled in `imagegen/config.json`). `PUT /api/features/:id` with `{ "enabled": null }` removes an entry. Turning a feature off never touches its data (`data/wallets/`, `data/federation/`, `data/ipfs/`, `data/audio/`, `data/browsers/`, `data/media/renders/`, `data/walkthroughs/`): it only hides the pages, suspends the jobs and blocks the API routes, and turning it back on brings everything back. A file that is not valid JSON is logged and left alone: every feature uses its default and changes answer 500 until you fix or delete it. Deleting the file resets every feature to its default.
 
 `scheduler/state.json` keeps entries for jobs that are not registered right now (a disabled plugin, say), so their history and the owner's settings come back with them. A lock file left behind by a process that died mid-run is reported as an interrupted run at the next boot and removed.
 
@@ -193,6 +196,16 @@ The default file of `createTrustStore` (`server/lib/agent-safety/`): trust tiers
 
 Deleting the directory resets the bot to its defaults (off, dry run, no channels) without touching the token.
 
+### Image generation (`data/imagegen/`)
+
+| File | Contents |
+|------|----------|
+| `config.json` | `{ "version": 1, "defaultAdapter", "adapters": { "http-sd" \| "comfy" \| "openai-images": { "enabled", "timeoutMs", "defaults", ... } } }` from Settings › Images, written atomically. Adapter settings are a base URL and model, an uploaded ComfyUI workflow, or the OpenAI model and the *name* of the secret holding the API key (the key itself stays encrypted in `secrets.json`). An adapter section that no longer validates is read as switched off, with a log line. |
+| `images/<id>.png\|jpg\|webp` | Generated images, byte for byte as the backend returned them (embedded metadata, provenance data and watermarks are kept). Written through a temp file and renamed. At most 25 MiB each. |
+| `images/<id>.json` | Our sidecar, written after the image: `id`, `file`, `mime`, `bytes`, `sha256`, `createdAt`, `adapter`, `model`, `prompt`, `negativePrompt`, `seed`, `params` (size, steps, guidance, count, strength), `initImage` (`mime` and `sha256` of a start image, never its bytes), `jobId` and `source` (`owner` or `plugin:<name>`). |
+
+Deleting an image from the gallery removes both files. Deleting `images/` empties the gallery; deleting `config.json` switches every generator off. See [IMAGEGEN.md](IMAGEGEN.md).
+
 ### Fine-tune plugin (`data/void-plugin-finetune/`)
 
 | Path | Contents |
@@ -242,6 +255,10 @@ Results are cached as `data/audio/analysis/<sha256 of the audio bytes>.json` (wr
 - **Bands** (`sub` 20-80 Hz, `bass` 80-250, `lowMid` 250-800, `mid` 800-2500, `presence` 2500-6000, `air` 6000-16000): the mean power of the band from a Hann-windowed FFT of `fftSize` samples (the smallest power of two of at least 256 and `sampleRate / 24`) centred on the frame, on the same dB scale as `level`, so a full-scale sine reads about the same in its band as in `level`. A band above the Nyquist frequency reads 0.
 
 Server code can use `server/lib/audio/soundtrack-analysis.js` directly: `analyzeSamples(samples, sampleRate, { frameRate, waveformPoints, maxSeconds })` and `analyzeWavFile(path)` return the planes as `Uint8Array`s, `serialize(analysis)` gives the JSON above and `decode(json)` turns it back. `server/lib/audio/wav.js` has `parseWav(buffer)` and `encodeWav({ sampleRate, samples })`. In the browser, decode a plane with `Uint8Array.from(atob(plane), c => c.charCodeAt(0))`.
+
+## Renders
+
+`data/media/renders/` holds the output of the media renderer ([MEDIA.md](MEDIA.md#renderer)): `<id>.mp4`, `<id>.webm`, `<id>.gif` or `<id>.png`, and `<id>.json` with the render's input (without the code), the code's sha256, size, duration and the quality-check results (`flashSafe`, `quality`). A render exists once its `.json` is written; the media file is renamed into place just before. Jobs build their files in `.tmp/<id>/`, which is removed when the job ends and cleared when the first job after a restart begins. Delete a render from the Renders page or with `DELETE /api/media/renders/:id`; deleting the files by hand works too. Queued, running and failed jobs live only in memory.
 
 ## Snapshots
 

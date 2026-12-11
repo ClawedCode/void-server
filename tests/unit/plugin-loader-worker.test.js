@@ -60,14 +60,17 @@ const makeCore = (overrides = {}) => {
 }
 
 // The status file is written in the background: poll until the plugin's entry has the expected state.
-const savedStatus = async (core, name, state) => {
+// Status writes are queued, so an earlier write in the same state (say, a first crash) can still be on disk:
+// wait for the entry that matches every expected field.
+const savedStatus = async (core, name, state, expected = {}) => {
   const file = path.join(core.dataRoot, 'plugin-workers', 'status.json')
+  const matches = (entry) => entry?.state === state && Object.entries(expected).every(([k, v]) => entry[k] === v)
   for (let i = 0; i < 100; i++) {
     const entry = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).workers[name] : null
-    if (entry?.state === state) return entry
+    if (matches(entry)) return entry
     await wait(10)
   }
-  assert.fail(`${name} never saved as ${state}`)
+  assert.fail(`${name} never saved as ${state} ${JSON.stringify(expected)}`)
 }
 
 test('worker is a capability; ctx.services.worker exists only when declared', () => {
@@ -149,7 +152,7 @@ test('a crash is restarted with backoff, reported to the owner, and bounded', as
   const after = toPublicPlugin(getLoadedPlugins()[0]).worker
   assert.equal(after.state, 'crashed')
   assert.equal(after.gaveUp, true)
-  assert.equal((await savedStatus(core, 'void-plugin-bot', 'crashed')).lastErrorCode, 'error')
+  assert.equal((await savedStatus(core, 'void-plugin-bot', 'crashed', { gaveUp: true })).lastErrorCode, 'error')
 
   assert.equal(core.notes.length, 2)
   assert.equal(core.notes[0].source, 'plugin:void-plugin-bot')

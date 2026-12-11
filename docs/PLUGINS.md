@@ -198,6 +198,7 @@ Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyn
 | `ctx.services.memory` | `{ search(query, { limit, scopes }), recall(context, { limit, scopes }) }`, read-only, only with the `memory` capability |
 | `ctx.services.notify` | `notify({ title, body, priority, dedupKey, link })` posts to the owner's notification center, only with the `notify` capability |
 | `ctx.services.worker` | `{ register({ start, stop }), status() }` for one long-running worker, only with the `worker` capability |
+| `ctx.services.imagegen` | `{ generate(input) }` runs an image generation with the owner's generators, only with the `imagegen` capability |
 | `ctx.services.datasets` | `{ listChats(), chatMessages(id), listMemories() }`, read-only bulk access to the owner's chats and memories, only with the `datasets` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
 | `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `updateJson`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)) |
@@ -217,7 +218,7 @@ Ids that arrive in a request must pass `ctx.lib.assertSafeId` (`^[A-Za-z0-9_-]{1
 Plugins declare what they need in `manifest.json`; unknown names are ignored with a warning.
 
 ```json
-{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "datasets"] }
+{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets"] }
 ```
 
 | Capability | Effect |
@@ -232,6 +233,7 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 | `memory` | Read-only recall from the memory graph. `ctx.services.memory.search(query, { limit, scopes })` runs the hybrid search and `recall(context, { limit, scopes })` the retrieval chat uses; both resolve to `{ count, truncated, memories }` shaped like the MCP memory tools (id, trimmed text, category, importance, tags, provenance; never embeddings). Results are `shared` memories plus the scopes you name, for example `{ scopes: ['person:' + userId] }` for memories about someone your plugin identifies (see [MEMORIES.md](MEMORIES.md#scopes)). Bad arguments or scopes throw. `limit` is 1-25 (default 10). Memories from a federation peer or the marketplace carry `provenance.untrusted: true`; pass their text to AI as `untrusted`. |
 | `notify` | `ctx.services.notify({ title, body, priority, dedupKey, link })` adds an item to the notification center under the header bell; see [Notifications](#notifications-notify-capability) below. |
 | `worker` | `ctx.services.worker.register({ start, stop })` hands the loader one long-running worker (a bot connection, a watcher) that it starts, stops and restarts for you; see [Workers](#workers-worker-capability) below. |
+| `imagegen` | `ctx.services.imagegen.generate({ prompt, ... })` generates images with the owner's configured generators; see [Image generation](#image-generation-imagegen-capability) below. |
 | `datasets` | Read-only bulk access to the owner's own chats and memories, for plugins that export them (the fine-tune plugin builds training data with it). `listChats()` resolves to chat metadata (`id`, `title`, `templateId`, `space`, `createdAt`, `updatedAt`, `messageCount`); `chatMessages(id)` to the active branch's user and assistant text turns (`role`, `content`, `timestamp`), or `null` for an unknown or unsafe id; `listMemories()` to every memory (up to 10000) as `id`, `text`, `context`, `category`, `scope`, `importance`, `tags`, `source`, `timestamp` and `untrusted` (true for federation and marketplace memories). Embeddings, wallets and secrets are never reachable. Leave untrusted memories out by default, and drop anything `ctx.lib.secretKinds` flags before it leaves the server. |
 
 ### Images in plugin AI
@@ -304,6 +306,22 @@ module.exports = (app, ctx) => {
 - **Crashes.** A `start` that throws, or a call to `fail(err)`, is a crash: the worker is stopped and started again after 1 s, then 2 s, 4 s and so on up to 60 s. After 5 restarts in a row it gives up and stays `crashed` until the plugin is reloaded; 10 minutes of running resets the count. Every crash notifies the owner (`high`, folded into one item per plugin) when the plugin also has the `notify` capability.
 - **Status.** `ctx.services.worker.status()` and the plugin list API (`GET /api/plugins`, `loadedPlugins[].worker`) report `{ state, lastErrorCode, lastErrorAt, restarts, startedAt, nextRestartAt, gaveUp }`, where `state` is `stopped`, `starting`, `running`, `stopping` or `crashed`. `lastErrorCode` is the error's `code` (or its class name), never its message. The status is also written to `data/plugin-workers/status.json`, which `npm run doctor` reads.
 - `register` takes one worker per plugin (a second call replaces the first before it starts); a call without `start` and `stop` functions throws a 400.
+
+### Image generation (`imagegen` capability)
+
+Generate images through the generators the owner set up in Settings › Images ([IMAGEGEN.md](IMAGEGEN.md)):
+
+```javascript
+const { images } = await ctx.services.imagegen.generate({ prompt: 'a lighthouse at dusk, watercolour', width: 768, height: 512 });
+// images[0]: { id, mime, sha256, seed, prompt, params, createdAt, source: 'plugin:void-plugin-x', path, ... }
+const caption = await ctx.services.ai.generate('Describe this image.', { images: [{ path: images[0].path }] });
+```
+
+- `input` is `{ adapter?, prompt, negativePrompt?, width?, height?, steps?, guidance?, seed?, count?, initImage?, strength? }`. Without `adapter` the owner's default generator is used. `initImage` is a Buffer or a base64 string (PNG, JPEG or WebP, at most 10 MiB).
+- The same validation as the Images page applies, with the owner's defaults filling in what you leave out: a parameter the generator does not support, a value out of range or a prompt over 4000 characters is an `HttpError(400)`, a generator that is not enabled a 409, and image generation turned off a 503.
+- The call waits for the job and resolves `{ jobId, images }`: each image's sidecar plus `path`, the absolute path of the stored file (inside the data directory, so it can go straight to `ctx.services.ai.generate`). The images also appear in the owner's gallery.
+- Generations share the owner's queue: one runs at a time and a full queue is an `HttpError(429)`. A failed generation is an `HttpError(502)` (504 for a timeout) with `kind` (`auth`, `rate-limit`, `upstream`, `timeout`, ...).
+- Each call is audited as `imagegen.generate` under your plugin's name, with the prompt's length and hash, never its text.
 
 ### Scheduled jobs (`schedule` capability)
 

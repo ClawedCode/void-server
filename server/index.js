@@ -284,7 +284,7 @@ const setupLogStreaming = () => {
 // req.id and the X-Request-Id header, named in error log lines
 app.use(requestId);
 app.use(cors({ origin: ALLOWED_ORIGINS }));
-// 100 kB JSON bodies for core routes; plugins may raise their own cap with manifest "bodyLimit"
+// 100 kB JSON bodies for core routes (a few listed exceptions); plugins may raise their own cap with manifest "bodyLimit"
 app.use(createJsonBodyParser(express));
 
 // Security headers
@@ -392,8 +392,14 @@ if (!BOOTSTRAP_MODE) {
   // Media quality checks: GLSL static checks and video flash/quality analysis (owner only)
   app.use('/api/media/quality', require('./routes/media-quality').createMediaQualityRoutes());
 
+  // Rendered media: GLSL, canvas and three.js code to MP4/WebM/GIF/PNG (owner only; jobs in the background)
+  app.use('/api/media/renders', require('./routes/media-renders').createMediaRenderRoutes());
+
   // Walkthroughs API (scenarios + sessions; writes require owner key)
   app.use('/api/walkthroughs', walkthroughRoutes);
+
+  // Image generation: settings, adapters, generation jobs and the gallery (owner only; docs/IMAGEGEN.md)
+  app.use('/api/imagegen', require('./routes/imagegen').createImagegenRoutes());
 }
 
 // Plugins API
@@ -805,8 +811,9 @@ const gracefulShutdown = () => {
   // Only touch services that were actually loaded; requiring one here would start it.
   const loadedModule = (name) => require.cache[require.resolve(name)]?.exports;
 
-  // Close shared html-to-png renderer
+  // Close shared html-to-png renderer and the media renderer's browser
   loadedModule('./services/render-service')?.close().catch(() => {});
+  loadedModule('./services/media-render-service')?.close().catch(() => {});
 
   // Scheduled jobs: start nothing new and give running jobs a bounded drain (exit waits for it)
   const jobsDrained = stopScheduler({ timeoutMs: SHUTDOWN_DRAIN_MS })
