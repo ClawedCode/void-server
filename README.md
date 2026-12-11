@@ -131,6 +131,20 @@ See [docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md) for detailed setup instructio
 - **IPFS Integration** - Decentralized content pinning with optional Pinata publishing
 - **Security Hardening** - Signed DHT announcements, trust gating, rate limiting
 
+## Keyboard shortcuts
+
+Press `?` anywhere for the full list of shortcuts on the current page.
+
+| Keys | Action |
+|------|--------|
+| `?` | Show keyboard shortcuts |
+| `Cmd/Ctrl+K` | Command palette (go to any page or plugin action) |
+| `g` then a letter | Go to a page: `g h` dashboard, `g c` chat, `g m` memories, `g l` logs, `g p` plugins, `g s` settings (more in the `?` list; only for features that are on) |
+| `/` | Focus the page's search box (Memories) |
+| `Esc` | Close the open dialog or panel |
+
+Shortcuts are off while you type in a text field.
+
 ## Documentation
 
 | Guide | Description |
