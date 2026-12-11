@@ -324,7 +324,20 @@ Details in [AI-SAFETY.md](AI-SAFETY.md).
 
 - **Untrusted input**: memories from federation peers and the marketplace reach chat between per-call random markers (`crypto.randomBytes`) with an instruction that the text is data; marker characters inside the text are replaced so it cannot close the block early. Plugins pass outside text the same way with `untrusted`. Prompt-injection heuristics flag inbox items (`signals`) and plugin inputs; logs carry signal codes only.
 - **Output policy**: `/api/policy/*` is owner-only (deny-by-default gate plus `requireOwner` in the router). Rule patterns are validated on save: compile check, 500-character cap, no empty match, a nested-quantifier check and a 100 ms probe against pathological strings run in a `vm` context with a timeout, so a catastrophic-backtracking pattern is refused rather than run on replies. `POST /api/policy/test` logs nothing. The violation log holds rule ids, surfaces, actions, a 16-hex sha256 prefix and the length of the checked text, never the text. Rule changes are audited (`policy.rules.update`).
-- **Agent-safety helpers**: tier changes live on a separate `operator` object that message-handling code is never given; a dry-run sender is built without the real send function; the safety log keeps only allowlisted numeric, boolean and enum fields.
+- **Agent-safety helpers**: tier changes live on a separate `operator` object that message-handling code is never given; a dry-run sender is built without the real send function; the safety log keeps only allowlisted numeric, boolean and enum fields. Plugins get them through `ctx.lib.agentSafety`, whose trust file is forced inside the plugin's data directory.
+
+## Discord Presence Plugin
+
+`plugins/void-plugin-discord` runs a bot on the owner's own Discord server ([AI-SAFETY.md](AI-SAFETY.md#discord-presence-bot) has the message pipeline).
+
+- **Off and blind by default**: disabled, dry run, empty guild and channel allowlist. It connects only when the owner turns it on and has set a token; messages outside the allowlist and direct messages are dropped before any processing, counting or logging. The gateway is opened with server-message intents only (no direct messages).
+- **Token**: write-only. `PUT /api/discord/token` checks its shape and stores it as the named secret `void-plugin-discord/DISCORD_BOT_TOKEN` (encrypted, registered with the scrubber); no route, log line, status or settings file returns it. Set and delete are audited without the value.
+- **Routes** (all owner-only via `ctx.guards.requireOwner`, under `/api/discord`): `GET /status`, `PUT /settings`, `PUT`/`DELETE /token`, `GET /templates`, `GET /people`, `PUT /people/:id`, `GET /blocks`, `DELETE /blocks/:hash`, `GET`/`DELETE /outbox`, `GET /archive`. Ids are validated (Discord ids are 17-20 digits, hashes 16 hex digits).
+- **Audit**: `plugin.discord.settings.update` (changed keys only), `plugin.discord.live.enable` (leaving dry run, which also needs `confirmLive: true`), `plugin.discord.token.set`, `plugin.discord.token.delete`, `plugin.discord.trust.set` (user id and tier) and `plugin.discord.block.remove` (hash).
+- **Trust**: only the owner sets tiers; message handling gets the read side only. The one automatic write is a spam fingerprint block, which only restricts.
+- **Fail closed**: the guardian classifier's answer must parse as `{ allow: boolean }`; anything else, or an AI error, is silence. Drafts also pass the `discord` output-policy surface.
+- **Outbound**: replies are sent with `allowed_mentions: { parse: [] }`, so the bot cannot ping `@everyone`, roles or users; rate limited per channel and globally (persisted). The plugin talks to Discord only (`gateway.discord.gg` and `discord.com/api/v10`).
+- **Records**: the archive holds codes, ids, lengths and hashes; message text only while the owner's **Store message text** switch is on (the UI warns).
 
 ## Media Quality Checks
 
@@ -353,6 +366,7 @@ data/logs/                0700, client-errors*.jsonl 0600
 data/incidents/incidents.json 0600
 data/notifications/notifications.json 0600
 data/policy/               0700, rules.json and violations*.jsonl 0600
+data/void-plugin-discord/ settings.json, state.json, trust.json, archive*.jsonl 0600
 data/backups/snapshots/   0700 directories, 0600 files (also in the mirror)
 data/models/id_ed25519    0600 (owner read/write only)
 ```
