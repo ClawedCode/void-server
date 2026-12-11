@@ -241,8 +241,9 @@ function createScheduler(options = {}) {
     const settings = effectiveSettings(job);
     job.schedule = settings.schedule;
     job.enabled = settings.enabled;
-    if (!ready || stopping || job.running) return;
+    if (!ready || stopping) return;
     if (!job.enabled) { job.deferred = null; setNext(job, null); return; }
+    if (job.running) return; // finish() arms the next run
 
     const entry = entryFor(job.id);
     const key = scheduleKey(job.schedule);

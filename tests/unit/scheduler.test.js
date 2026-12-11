@@ -491,3 +491,18 @@ test('a job unregistered mid-run records its result but is not rescheduled', asy
   await scheduler.flush()
   assert.equal(readState(dir).jobs.gone.lastResult, 'ok')
 })
+
+test('disabling a running job clears its next run at once; the run still finishes', async () => {
+  const { scheduler, clock } = await makeScheduler()
+  const gate = deferred()
+  scheduler.register({ id: 'busy', name: 'Busy', schedule: 'every 1m', run: () => gate.promise })
+  await clock.advance(MIN)
+  const job = await scheduler.update('busy', { enabled: false })
+  assert.equal(job.running, true)
+  assert.equal(job.nextRun, null)
+  gate.resolve()
+  await clock.advance(0)
+  assert.equal(scheduler.get('busy').lastResult, 'ok')
+  assert.equal(scheduler.get('busy').nextRun, null)
+  assert.equal(clock.pending(), 0)
+})
