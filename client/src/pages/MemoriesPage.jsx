@@ -531,7 +531,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                       <div className="space-y-1 text-sm">
                         <p>
                           <span className="text-text-tertiary">ID:</span>{' '}
-                          {memory.id?.startsWith('mem_') ? (
+                          {/^mem_\d+$/.test(memory.id ?? '') ? (
                             <a
                               href={`https://x.com/ClawedCode/status/${memory.id.split('_')[1]}`}
                               target="_blank"
