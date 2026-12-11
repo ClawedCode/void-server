@@ -1,0 +1,51 @@
+// Pure helpers for memory scopes (Memories page filter, Inbox tab, chat space control).
+// The rule matches server/services/memory-scope.js. Theme classes only: see docs/THEME.md.
+
+export const SHARED = 'shared';
+const ID = '[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}';
+const SPACE_ID = new RegExp(`^${ID}$`);
+const NAMED_SCOPE = new RegExp(`^(space|person):${ID}$`);
+
+export const isScope = value =>
+  value === SHARED || (typeof value === 'string' && NAMED_SCOPE.test(value));
+export const isSpaceId = value => typeof value === 'string' && SPACE_ID.test(value);
+
+export const scopeOf = memory => memory?.scope || SHARED;
+
+export const scopeLabel = scope => {
+  if (!scope || scope === SHARED) return 'Shared';
+  const [kind, id] = scope.split(/:(.*)/);
+  return `${kind === 'space' ? 'Space' : kind === 'person' ? 'Person' : kind}: ${id}`;
+};
+
+export const scopeBadgeClass = scope => {
+  if (!scope || scope === SHARED) return 'bg-surface text-text-secondary border-border';
+  return scope.startsWith('person:')
+    ? 'bg-info/15 text-info border-info/30'
+    : 'bg-highlight/15 text-highlight border-highlight/30';
+};
+
+// '' means every scope
+export const filterByScope = (memories, scope) =>
+  scope ? memories.filter(m => scopeOf(m) === scope) : memories;
+
+// A search may name at most this many scopes (server: MAX_ACTIVE_SCOPES)
+const MAX_SEARCH_SCOPES = 16;
+
+// The scopes param for /api/memories/search: the selected scope, or the named scopes in use when
+// the filter shows all. Shared memories are always searched.
+export const searchScopesParam = (selected, scopesInUse) => {
+  if (selected) return selected === SHARED ? '' : selected;
+  return scopesInUse
+    .map(s => s.scope)
+    .filter(s => s !== SHARED)
+    .slice(0, MAX_SEARCH_SCOPES)
+    .join(',');
+};
+
+const KIND_LABEL = {
+  model: 'Model proposal',
+  federation: 'Federation import',
+  marketplace: 'IPFS import',
+};
+export const inboxKindLabel = kind => KIND_LABEL[kind] || kind;

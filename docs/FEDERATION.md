@@ -333,6 +333,8 @@ curl -X POST http://localhost:4420/api/federation/peers/neo4j/void-b2c3d4e5/unbl
 
 ## Sharing Memories
 
+Only `shared` memories are exported, pinned or listed in the marketplace; memories scoped to a space or a person never leave the server (see [MEMORIES.md](MEMORIES.md#scopes)). Imported memories are held in the memory review inbox (Memories → Inbox) until you approve them; nothing from a peer is written to the graph or recalled before that.
+
 ### Export Memories
 
 ```bash
@@ -360,11 +362,13 @@ curl -X POST http://localhost:4420/api/federation/memories/import \
   -H "Content-Type: application/json" \
   -d '{"exportData": {...}, "dryRun": true}'
 
-# Import memories
+# Import memories (held in the memory inbox for review)
 curl -X POST http://localhost:4420/api/federation/memories/import \
   -H "Content-Type: application/json" \
   -d '{"exportData": {...}}'
 ```
+
+An import answers `held` (memories now waiting in the inbox) and `imported: 0`; `notHeld` lists memories the inbox did not take (`duplicate-pending`, `recently-decided` for text approved or dismissed in the last 30 days, or `inbox-full`). Approving a federated memory records its content hash and source peer, so later syncs skip it.
 
 ### Delta Sync with Peer
 
@@ -416,7 +420,7 @@ curl -X POST http://localhost:4420/api/federation/ipfs/auto-pin \
   -H "Content-Type: application/json" \
   -d '{"threshold": 10, "limit": 50}'
 
-# Import memory from IPFS by CID
+# Import memory from IPFS by CID (held in the memory inbox for review; answers held: true)
 curl -X POST http://localhost:4420/api/federation/ipfs/import/QmXYZ... \
   -H "Content-Type: application/json"
 

@@ -13,6 +13,7 @@ const path = require('path');
 const { dataPath } = require('../utils/data-dir');
 const crypto = require('crypto');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
+const { isSpaceId } = require('./memory-scope');
 
 const CHATS_DIR = dataPath('chats');
 
@@ -185,6 +186,7 @@ function migrateToTreeStructure(chat) {
     createdAt: chat.createdAt,
     updatedAt: chat.updatedAt,
     providerOverride: chat.providerOverride,
+    ...(chat.space && { space: chat.space }),
     messages: messagesObj,
     branches,
     activeBranchId: mainBranchId
@@ -511,6 +513,7 @@ function listChats() {
       updatedAt: data.updatedAt,
       messageCount,
       providerOverride: data.providerOverride,
+      space: data.space,
       branchCount: data.branches?.length || 1
     });
   }
@@ -553,7 +556,15 @@ function getChat(chatId) {
 /**
  * Create a new chat session (v2 schema with tree structure)
  */
-function createChat(templateId, title = null, providerOverride = null) {
+// A chat's space (memory-scope.js): unset, or an id of 1-64 letters, digits, _ . @ -
+const spaceError = (space) => (space === null || isSpaceId(space)
+  ? null
+  : 'space must be 1-64 letters, digits, _ . @ or - (or null for no space)');
+
+function createChat(templateId, title = null, providerOverride = null, space = null) {
+  if (space !== null && space !== undefined && spaceError(space)) {
+    return { success: false, status: 400, error: spaceError(space) };
+  }
   ensureChatsDir();
 
   const id = generateChatId();
@@ -568,6 +579,7 @@ function createChat(templateId, title = null, providerOverride = null) {
     createdAt: now,
     updatedAt: now,
     providerOverride,
+    ...(space && { space }),
     messages: {},
     branches: [{
       id: mainBranchId,
@@ -599,12 +611,19 @@ function updateChat(chatId, updates) {
     return { success: false, error: `Chat "${chatId}" not found` };
   }
 
+  const invalidSpace = updates.space !== undefined && spaceError(updates.space);
+  if (invalidSpace) return { success: false, status: 400, error: invalidSpace };
+
   // Only allow updating certain fields
   const allowedUpdates = ['title', 'templateId', 'providerOverride'];
   for (const key of allowedUpdates) {
     if (updates[key] !== undefined) {
       chat[key] = updates[key];
     }
+  }
+  if (updates.space !== undefined) {
+    if (updates.space === null) delete chat.space;
+    else chat.space = updates.space;
   }
 
   chat.updatedAt = new Date().toISOString();

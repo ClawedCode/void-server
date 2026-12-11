@@ -7,10 +7,14 @@
  *   see memory-search.js), each result carrying its provenance
  * - Users (who we're talking to)
  * - Category and recent high-importance memories
+ *
+ * Every source returns shared memories plus memories in the caller's active scopes (memory-scope.js):
+ * the scope filter is in each query, and the merged list is checked again before it is returned.
  */
 
 const { getNeo4jService } = require('./neo4j-service');
 const { getHybridSearch } = require('./memory-search');
+const { SHARED, activeScopes, isVisible, scopeFilter, scopeOf } = require('./memory-scope');
 
 // Relevance bands used to merge the retrieval sources. Hybrid hits land in (8, 12] by fused score.
 const RELEVANCE = { hybridBase: 8, hybridSpan: 4, user: 10, category: 6, recent: 5 };
@@ -30,7 +34,8 @@ function formatMemory(memoryNode) {
     importance: props.importance,
     timestamp: props.timestamp,
     tags: props.tags || [],
-    source: props.source
+    source: props.source,
+    scope: scopeOf(props)
   };
 }
 
@@ -63,17 +68,18 @@ function rankMemories(memories) {
 /**
  * Get memories about a specific user
  */
-async function getMemoriesAboutUser(userHandle, limit = 3, neo4j = getNeo4jService()) {
+async function getMemoriesAboutUser(userHandle, limit = 3, neo4j = getNeo4jService(), scopes = [SHARED]) {
 
   const normalizedHandle = userHandle.startsWith('@') ? userHandle : `@${userHandle}`;
   const limitInt = Math.floor(limit);
 
   const result = await neo4j.read(`
     MATCH (m:Memory)-[:MENTIONS]->(u:User {handle: $userHandle})
+    WHERE ${scopeFilter('m')}
     RETURN m
     ORDER BY m.timestamp DESC
     LIMIT ${limitInt}
-  `, { userHandle: normalizedHandle });
+  `, { userHandle: normalizedHandle, scopes });
 
   return result.map(r => formatMemory(r.m));
 }
@@ -81,15 +87,16 @@ async function getMemoriesAboutUser(userHandle, limit = 3, neo4j = getNeo4jServi
 /**
  * Get memories by category
  */
-async function getMemoriesByCategory(category, limit = 3, neo4j = getNeo4jService()) {
+async function getMemoriesByCategory(category, limit = 3, neo4j = getNeo4jService(), scopes = [SHARED]) {
   const limitInt = Math.floor(limit);
 
   const result = await neo4j.read(`
     MATCH (m:Memory {category: $category})
+    WHERE ${scopeFilter('m')}
     RETURN m
     ORDER BY m.importance DESC, m.timestamp DESC
     LIMIT ${limitInt}
-  `, { category });
+  `, { category, scopes });
 
   return result.map(r => formatMemory(r.m));
 }
@@ -97,16 +104,16 @@ async function getMemoriesByCategory(category, limit = 3, neo4j = getNeo4jServic
 /**
  * Get recent high-importance memories
  */
-async function getRecentMemories(limit = 3, minImportance = 0.7, neo4j = getNeo4jService()) {
+async function getRecentMemories(limit = 3, minImportance = 0.7, neo4j = getNeo4jService(), scopes = [SHARED]) {
   const limitInt = Math.floor(limit);
 
   const result = await neo4j.read(`
     MATCH (m:Memory)
-    WHERE m.importance >= $minImportance
+    WHERE m.importance >= $minImportance AND ${scopeFilter('m')}
     RETURN m
     ORDER BY m.timestamp DESC
     LIMIT ${limitInt}
-  `, { minImportance });
+  `, { minImportance, scopes });
 
   return result.map(r => formatMemory(r.m));
 }
@@ -150,10 +157,12 @@ function extractKeywords(text) {
  * @param {string} context.category - Content category (emergence, void, etc.)
  * @param {string} context.message - Original message (the search text)
  * @param {number} context.limit - Max memories to return (default: 5)
+ * @param {string[]} [context.scopes] - Active scopes besides shared (a chat's space, or named by the caller)
  * @param {Object} [deps] - { db, search } injectable for tests
  * @returns {Promise<{memories: Array, search: {mode: string, notes: string[], k: number}|null}>}
  */
 async function retrieveRelevantMemories(context, { db = getNeo4jService(), search = getHybridSearch() } = {}) {
+  const scopes = activeScopes(context.scopes);
   if (!await db.isAvailable()) {
     return { memories: [], search: null };
   }
@@ -172,7 +181,7 @@ async function retrieveRelevantMemories(context, { db = getNeo4jService(), searc
   // 1. Hybrid search on what is being said (relevance 8-12, by fused rank)
   const searchText = message || keywords.join(' ');
   if (searchText) {
-    const found = await search.search(searchText, { limit: HYBRID_CANDIDATES });
+    const found = await search.search(searchText, { limit: HYBRID_CANDIDATES, scopes });
     searchMeta = { mode: found.mode, notes: found.notes, k: found.k };
     const maxFused = 2 / (found.k + 1); // rank 1 in both lists
     allMemories.push(...found.results.map(({ memory, provenance }) => ({
@@ -189,19 +198,19 @@ async function retrieveRelevantMemories(context, { db = getNeo4jService(), searc
 
   // 2. Memories about this user
   if (userHandle) {
-    allMemories.push(...tagged(await getMemoriesAboutUser(userHandle, 3, db), RELEVANCE.user, 'user'));
+    allMemories.push(...tagged(await getMemoriesAboutUser(userHandle, 3, db, scopes), RELEVANCE.user, 'user'));
   }
 
   // 3. Memories in the same category
   if (category) {
-    allMemories.push(...tagged(await getMemoriesByCategory(category, 3, db), RELEVANCE.category, 'category'));
+    allMemories.push(...tagged(await getMemoriesByCategory(category, 3, db, scopes), RELEVANCE.category, 'category'));
   }
 
   // 4. Recent significant memories
-  allMemories.push(...tagged(await getRecentMemories(3, 0.7, db), RELEVANCE.recent, 'recent'));
+  allMemories.push(...tagged(await getRecentMemories(3, 0.7, db, scopes), RELEVANCE.recent, 'recent'));
 
-  // Deduplicate (first source wins) and rank
-  const rankedMemories = rankMemories(deduplicateMemories(allMemories));
+  // Deduplicate (first source wins) and rank; the scope check runs again on the merged list
+  const rankedMemories = rankMemories(deduplicateMemories(allMemories.filter(m => isVisible(m, scopes))));
 
   return { memories: rankedMemories.slice(0, limit), search: searchMeta };
 }
@@ -279,7 +288,9 @@ async function createMemoryFromChat(userMessage, aiResponse, metadata = {}) {
     type: 'interaction',
     source: 'chat',
     relatedUsers: metadata.userHandle ? [metadata.userHandle] : [],
-    tags: extractKeywords(userMessage).slice(0, 5)
+    tags: extractKeywords(userMessage).slice(0, 5),
+    // A chat with a space writes into that space
+    scope: metadata.scope
   };
 
   return await memoryService.createMemory(memory);

@@ -10,6 +10,7 @@
  */
 
 const { getNeo4jService } = require('./neo4j-service');
+const { getMemoryInbox } = require('./memory-inbox');
 
 /**
  * Parse memory tags from LLM response
@@ -87,6 +88,8 @@ async function saveExtractedMemories(memories, metadata = {}) {
       importance: memory.importance,
       tags: memory.tags,
       source: 'llm-extracted',
+      // The chat's scope: its space, or shared
+      scope: metadata.scope,
       stage: 1,
       metadata: {
         chatId: metadata.chatId,
@@ -111,20 +114,37 @@ async function saveExtractedMemories(memories, metadata = {}) {
 }
 
 /**
- * Process LLM response - extract memories and return cleaned response
+ * Process LLM response - extract memories and return cleaned response.
+ * Extracted memories are held in the review inbox (memory-inbox.js) unless the owner turned on
+ * auto-approve for model memories, in which case they are saved straight away.
+ * memoriesExtracted counts memories saved to the graph, memoriesProposed those held for review.
  */
-async function processResponse(response, metadata = {}) {
+async function processResponse(response, metadata = {}, { inbox = getMemoryInbox(), save = saveExtractedMemories } = {}) {
   const { memories, cleanedResponse } = extractMemories(response);
+  const result = { response: cleanedResponse, memoriesExtracted: 0, memoriesProposed: 0 };
+  if (memories.length === 0) return result;
 
-  if (memories.length > 0) {
-    console.log(`🧠 Extracted ${memories.length} memories from response`);
-    await saveExtractedMemories(memories, metadata);
+  console.log(`🧠 Extracted ${memories.length} memories from response`);
+  if ((await inbox.getSettings()).autoApproveModel) {
+    result.memoriesExtracted = (await save(memories, metadata)).saved;
+    return result;
   }
 
-  return {
-    response: cleanedResponse,
-    memoriesExtracted: memories.length
-  };
+  const { held } = await inbox.propose(memories.map(memory => ({
+    kind: 'model',
+    reason: 'Proposed by the model in a chat reply',
+    source: { chatId: metadata.chatId, templateId: metadata.templateId },
+    proposed: {
+      text: memory.content,
+      category: memory.category,
+      importance: memory.importance,
+      tags: memory.tags,
+      scope: metadata.scope
+    }
+  })));
+  result.memoriesProposed = held.length;
+  if (held.length) console.log(`📥 Held ${held.length} model memories for review in the memory inbox`);
+  return result;
 }
 
 /**

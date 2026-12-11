@@ -2,18 +2,23 @@
 // { count, truncated, memories } with every memory reduced to id, trimmed text, category, importance, tags,
 // provenance and (for recall) how it matched. Embeddings, metrics and related users never leave.
 // The facade is injectable; defaultMemory calls the memory services' public functions.
+//
+// Scoped recall: the read tools take optional `scopes` (e.g. ["space:work", "person:ana"]); results are shared
+// memories plus those scopes. The scopes go to the facade (filtered in the queries) and every result is checked
+// again here, so a memory outside the active scopes is never returned. memory_add takes an optional `scope`.
 const { LIMITS, clip, ToolError } = require('./limits')
+const { SHARED, MAX_ACTIVE_SCOPES, activeScopes, isScope, isVisible, scopeOf } = require('../memory-scope')
 
 // Lazy: the memory services pull in the Neo4j driver, which the tests and the settings routes don't need.
 const memoryService = () => require('../memory-service')
 
 const defaultMemory = {
-  search: async (query, limit) => (await memoryService().searchMemories(query)).slice(0, limit),
+  search: async (query, limit, scopes) => (await memoryService().searchMemories(query, { limit, scopes })).slice(0, limit),
   get: (id) => memoryService().getMemory(id),
   related: (id, limit) => memoryService().getRelatedMemories(id, limit),
   // The retrieval chat uses to build its memory context
-  recall: (context, limit) => require('../memory-query-service').getRelevantMemories({ message: context, limit }),
-  add: async ({ content, category, importance }) => {
+  recall: (context, limit, scopes) => require('../memory-query-service').getRelevantMemories({ message: context, limit, scopes }),
+  add: async ({ content, category, importance, scope }) => {
     const service = memoryService()
     // createMemory returns without saving when Neo4j is down; an agent must not be told it was stored
     if (!await service.isNeo4jAvailable()) throw new ToolError('Memory graph unavailable: Neo4j is not running')
@@ -21,6 +26,7 @@ const defaultMemory = {
       content: { text: content, context: 'mcp', impact: '', significance: 'normal' },
       category,
       importance,
+      scope,
       type: 'observation',
       source: 'mcp'
     })
@@ -35,6 +41,22 @@ const requireText = (args, field, max) => {
   if (typeof value !== 'string' || !value.trim()) throw new ToolError(`${field} must be a non-empty string`)
   if (value.length > max) throw new ToolError(`${field} is longer than ${max} characters`)
   return value.trim()
+}
+
+// Active scopes from the optional `scopes` argument: shared plus each named scope.
+const scopesOf = (args) => {
+  const scopes = args?.scopes === undefined ? [] : args.scopes
+  if (!Array.isArray(scopes) || !scopes.every(isScope)) {
+    throw new ToolError('scopes must be a list of scope names such as ["space:work", "person:ana"]')
+  }
+  if (new Set(scopes.filter(s => s !== SHARED)).size > MAX_ACTIVE_SCOPES) throw new ToolError(`scopes may name at most ${MAX_ACTIVE_SCOPES} scopes`)
+  return activeScopes(scopes)
+}
+
+const scopeOfArg = (args) => {
+  if (args?.scope === undefined) return undefined
+  if (!isScope(args.scope)) throw new ToolError('scope must be "shared", "space:<id>" or "person:<id>"')
+  return args.scope
 }
 
 const limitOf = (args) => {
@@ -77,9 +99,10 @@ const shapeMemory = (m) => {
   }
 }
 
-// At most `limit` shaped memories, dropping trailing ones until the serialized result fits the byte cap.
-const toResult = (list, limit = LIMITS.MAX_ITEMS) => {
-  const memories = (Array.isArray(list) ? list : []).filter(m => m && m.id !== undefined)
+// At most `limit` shaped memories (only those visible in `scopes`), dropping trailing ones until the
+// serialized result fits the byte cap.
+const toResult = (list, limit = LIMITS.MAX_ITEMS, scopes = [SHARED]) => {
+  const memories = (Array.isArray(list) ? list : []).filter(m => m && m.id !== undefined && isVisible(m, scopes))
     .slice(0, Math.min(limit, LIMITS.MAX_ITEMS)).map(shapeMemory)
   const result = (items, truncated) => ({ count: items.length, truncated, memories: items })
   let truncated = false
@@ -94,41 +117,56 @@ const toResult = (list, limit = LIMITS.MAX_ITEMS) => {
 
 const limitSchema = { type: 'integer', minimum: 1, maximum: LIMITS.MAX_ITEMS, description: `Maximum memories to return (default ${LIMITS.DEFAULT_ITEMS}, at most ${LIMITS.MAX_ITEMS})` }
 const idSchema = { type: 'string', description: 'Memory id, as returned by another memory tool (for example "mem_042")' }
+const scopesSchema = {
+  type: 'array',
+  items: { type: 'string' },
+  maxItems: MAX_ACTIVE_SCOPES,
+  description: 'Scopes to include besides shared memories, for example ["space:work"] or ["person:ana"]. Omit for shared memories only.'
+}
 
-const createMemoryTools = ({ memory = defaultMemory } = {}) => [
+const createMemoryTools = ({ memory = defaultMemory } = {}) => {
+  const visibleMemory = async (id, scopes) => {
+    const found = await memory.get(id, scopes)
+    if (!found || !isVisible(found, scopes)) throw new ToolError(`Memory not found: ${clip(id, 80)}`)
+    return found
+  }
+  return [
   {
     name: 'memory_search',
     description: 'Search the void-server memory graph for memories whose text or tags contain the query. Returns ids, text, category, importance, tags and provenance.',
     inputSchema: {
       type: 'object',
-      properties: { query: { type: 'string', description: 'Words to look for' }, limit: limitSchema },
+      properties: { query: { type: 'string', description: 'Words to look for' }, limit: limitSchema, scopes: scopesSchema },
       required: ['query']
     },
     handler: async (args) => {
       const query = requireText(args, 'query', LIMITS.MAX_QUERY_CHARS)
       const limit = limitOf(args)
-      return toResult(await memory.search(query, limit), limit)
+      const scopes = scopesOf(args)
+      return toResult(await memory.search(query, limit, scopes), limit, scopes)
     }
   },
   {
     name: 'memory_get',
     description: 'Fetch one memory from the void-server memory graph by id.',
-    inputSchema: { type: 'object', properties: { id: idSchema }, required: ['id'] },
+    inputSchema: { type: 'object', properties: { id: idSchema, scopes: scopesSchema }, required: ['id'] },
     handler: async (args) => {
       const id = requireText(args, 'id', LIMITS.MAX_QUERY_CHARS)
-      const found = await memory.get(id)
-      if (!found) throw new ToolError(`Memory not found: ${clip(id, 80)}`)
-      return toResult([found], 1)
+      const scopes = scopesOf(args)
+      return toResult([await visibleMemory(id, scopes)], 1, scopes)
     }
   },
   {
     name: 'memory_related',
     description: 'List memories linked to a memory in the void-server memory graph (up to two hops away), most important first.',
-    inputSchema: { type: 'object', properties: { id: idSchema, limit: limitSchema }, required: ['id'] },
+    inputSchema: { type: 'object', properties: { id: idSchema, limit: limitSchema, scopes: scopesSchema }, required: ['id'] },
     handler: async (args) => {
       const id = requireText(args, 'id', LIMITS.MAX_QUERY_CHARS)
       const limit = limitOf(args)
-      return toResult(await memory.related(id, limit), limit)
+      const scopes = scopesOf(args)
+      // A memory outside the active scopes reveals nothing, not even its neighbours
+      await visibleMemory(id, scopes)
+      return toResult(await memory.related(id, limit, scopes), limit, scopes)
     }
   },
   {
@@ -136,13 +174,14 @@ const createMemoryTools = ({ memory = defaultMemory } = {}) => [
     description: 'Recall the memories most relevant to a piece of conversation or a task description, ranked the same way void-server chat picks memory context (semantic match, keywords, recent important memories). Each result says how it matched.',
     inputSchema: {
       type: 'object',
-      properties: { context: { type: 'string', description: 'The text to recall memories for' }, limit: limitSchema },
+      properties: { context: { type: 'string', description: 'The text to recall memories for' }, limit: limitSchema, scopes: scopesSchema },
       required: ['context']
     },
     handler: async (args) => {
       const context = requireText(args, 'context', LIMITS.MAX_RECALL_CHARS)
       const limit = limitOf(args)
-      return toResult(await memory.recall(context, limit), limit)
+      const scopes = scopesOf(args)
+      return toResult(await memory.recall(context, limit, scopes), limit, scopes)
     }
   },
   {
@@ -154,22 +193,26 @@ const createMemoryTools = ({ memory = defaultMemory } = {}) => [
       properties: {
         content: { type: 'string', description: `The memory text (at most ${LIMITS.MAX_ADD_CHARS} characters)` },
         category: { type: 'string', description: 'One of the memory categories (emergence, liminal, quantum, glitch, void, economic, social); inferred from the text when omitted' },
-        importance: { type: 'number', minimum: 0, maximum: 1, description: 'How important the memory is, 0 to 1 (default 0.5)' }
+        importance: { type: 'number', minimum: 0, maximum: 1, description: 'How important the memory is, 0 to 1 (default 0.5)' },
+        scope: { type: 'string', description: 'Where the memory is recalled: "shared" (default, everywhere), "space:<id>" or "person:<id>"' }
       },
       required: ['content']
     },
     handler: async (args) => {
       const content = requireText(args, 'content', LIMITS.MAX_ADD_CHARS)
       const { category, importance } = args
+      const scope = scopeOfArg(args)
       if (category !== undefined && !memory.categories().includes(category)) {
         throw new ToolError(`category must be one of: ${memory.categories().join(', ')}`)
       }
       if (importance !== undefined && !(typeof importance === 'number' && importance >= 0 && importance <= 1)) {
         throw new ToolError('importance must be a number from 0 to 1')
       }
-      return toResult([await memory.add({ content, category, importance })], 1)
+      const added = await memory.add({ content, category, importance, ...(scope !== undefined && { scope }) })
+      return toResult([added], 1, activeScopes([scopeOf(added)]))
     }
   }
-]
+  ]
+}
 
 module.exports = { createMemoryTools, defaultMemory, LIMITS }

@@ -320,3 +320,16 @@ test('storeRecollectionMemory skips the store when memories are unavailable', as
   assert.equal(id, null)
   assert.equal(called, false)
 })
+
+test('a recollection stored as a memory takes the chat space as its scope', async () => {
+  const created = []
+  const memory = { isAvailable: async () => true, createMemory: async (data) => { created.push(data); return { id: `mem_${created.length}` } } }
+  const spaced = chatService.createChat('chat', 'Spaced fold', null, 'work').chat.id
+  const plain = newChat()
+  for (const chatId of [spaced, plain]) {
+    const opts = { budgetTokens: 1500, step: 6, minTail: 4, summarise: fakeSummariser().summarise, memory, ...quiet }
+    for (let n = 0; n < 12 && !created.some(c => c.tags.includes(`chat:${chatId}`)); n++) await turn(chatId, n, opts)
+  }
+  assert.equal(created.find(c => c.tags.includes(`chat:${spaced}`)).scope, 'space:work')
+  assert.equal(created.find(c => c.tags.includes(`chat:${plain}`)).scope, 'shared')
+})

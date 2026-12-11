@@ -19,6 +19,7 @@
  */
 
 const chatService = require('./chat-service');
+const { chatWriteScope } = require('./memory-scope');
 
 const CHARS_PER_TOKEN = 4;
 const DEFAULT_BUDGET_TOKENS = 8000;
@@ -144,7 +145,7 @@ const defaultMemory = {
  * tagged with the chat id and source "chat-fold". Returns the memory id, or null when memories are
  * unavailable or the store failed: folding never depends on it.
  */
-async function storeRecollectionMemory({ chatId, branchId, recollection }, memory = defaultMemory, log = console.log) {
+async function storeRecollectionMemory({ chatId, branchId, recollection, scope }, memory = defaultMemory, log = console.log) {
   const available = await Promise.resolve().then(() => memory.isAvailable()).catch(() => false);
   if (!available) return null;
   const created = await Promise.resolve()
@@ -159,6 +160,8 @@ async function storeRecollectionMemory({ chatId, branchId, recollection }, memor
       importance: 0.5,
       type: 'recollection',
       source: 'chat-fold',
+      // The chat's space when it has one (memory-scope.js), else shared
+      scope,
       tags: ['chat-fold', `chat:${chatId}`]
     }))
     .catch((err) => {
@@ -231,7 +234,7 @@ async function prepareHistory(chatId, options = {}) {
   const boundaryMessageId = toFold.at(-1).id;
   const foldedCount = plan.boundaryIndex + 1 + plan.foldCount;
   const next = { boundaryMessageId, recollection, foldedCount, updatedAt: new Date().toISOString() };
-  const memoryId = await storeRecollectionMemory({ chatId, branchId, recollection }, memory, log);
+  const memoryId = await storeRecollectionMemory({ chatId, branchId, recollection, scope: chatWriteScope(chat) }, memory, log);
   if (memoryId) next.memoryId = memoryId;
   chatService.setFoldState(chatId, branchId, next);
   log(`🗜️ Folded ${plan.foldCount} message(s) of chat ${chatId} into its recollection (${foldedCount} folded in all)`);

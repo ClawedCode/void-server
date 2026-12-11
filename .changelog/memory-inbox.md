@@ -1,0 +1,4 @@
+---
+section: Changed
+---
+- **Memory review inbox** - Memories the model proposes with `<memory>` tags are no longer written straight to the graph: they wait in a new Inbox tab on the Memories page (badge with the pending count) where you can edit the text, category and scope, then approve or dismiss them, one at a time or in bulk. Turn on "Save model memories without review" in the Inbox tab to keep the old behaviour. Memories from federation imports, delta syncs, the relay bootstrap and IPFS imports always wait for review. Nothing pending is embedded or recalled; dismissed and approved text is remembered by hash for 30 days so it is not proposed again; the inbox holds at most 200 items. Approvals and dismissals are audited. Routes: `GET /api/memories/inbox`, `POST /api/memories/inbox/:id/approve`, `POST /api/memories/inbox/:id/dismiss`, `POST /api/memories/inbox/bulk`, `GET|PUT /api/memories/inbox/settings`

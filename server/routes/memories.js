@@ -11,8 +11,11 @@ const memoryQueryService = require('../services/memory-query-service');
 const { getEmbeddingService } = require('../services/embedding-service');
 const { getNeo4jService } = require('../services/neo4j-service');
 const audit = require('../services/audit-log');
-const { asyncRoute } = require('../lib/async-route');
+// HttpErrors (bad scopes, validation) answer with their status through the error handler
+const { asyncRoute } = require('../lib/http-error');
 const { createHygieneRouter } = require('./memory-hygiene');
+const { createInboxRouter } = require('./memory-inbox');
+const { parseScopeList } = require('../services/memory-scope');
 
 // GET /api/memories - List all memories with stats
 router.get('/', async (req, res) => {
@@ -39,7 +42,8 @@ router.get('/', async (req, res) => {
 const MAX_QUERY_LENGTH = 2000;
 const MAX_SEARCH_LIMIT = 100;
 
-// GET /api/memories/search?q=&limit= - Hybrid search (vector + full-text, rank-fused) with provenance
+// GET /api/memories/search?q=&limit=&scopes= - Hybrid search (vector + full-text, rank-fused) with provenance.
+// Returns shared memories plus those in the comma-separated scopes (e.g. scopes=space:work,person:ana).
 router.get('/search', asyncRoute(async (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   console.log(`🔍 GET /api/memories/search q=${q.slice(0, 80)}`);
@@ -54,8 +58,9 @@ router.get('/search', asyncRoute(async (req, res) => {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_SEARCH_LIMIT) {
     return res.status(400).json({ success: false, error: `limit must be an integer from 1 to ${MAX_SEARCH_LIMIT}` });
   }
+  const scopes = parseScopeList(req.query.scopes);
 
-  const { memories, search } = await memoryService.searchMemoriesWithProvenance(q, { limit });
+  const { memories, search } = await memoryService.searchMemoriesWithProvenance(q, { limit, scopes });
 
   res.json({
     success: true,
@@ -188,16 +193,18 @@ router.post('/toggle', (req, res) => {
   });
 });
 
-// GET /api/memories/context - Get relevant memories for chat context
+// GET /api/memories/context - Get relevant memories for chat context (shared plus ?scopes=)
 router.get('/context', asyncRoute(async (req, res) => {
   const { message, user, category, limit } = req.query;
   console.log(`🧠 GET /api/memories/context message="${(message || '').substring(0, 50)}..."`);
+  const scopes = parseScopeList(req.query.scopes);
 
   const { memories, search } = await memoryQueryService.retrieveRelevantMemories({
     message,
     userHandle: user,
     category,
-    limit: parseInt(limit) || 5
+    limit: parseInt(limit) || 5,
+    scopes
   });
 
   const formattedContext = memoryQueryService.formatMemoriesForPrompt(memories);
@@ -211,8 +218,17 @@ router.get('/context', asyncRoute(async (req, res) => {
   });
 }));
 
+// GET /api/memories/scopes - Scopes in use, with how many memories each holds
+router.get('/scopes', asyncRoute(async (req, res) => {
+  console.log(`📋 GET /api/memories/scopes`);
+  res.json({ success: true, scopes: await memoryService.listScopes() });
+}));
+
 // /api/memories/hygiene/* - Duplicates, merge, missing sources and backfill (see memory-hygiene.js)
 router.use('/hygiene', createHygieneRouter());
+
+// /api/memories/inbox/* - Proposed memories waiting for review (see memory-inbox.js)
+router.use('/inbox', createInboxRouter());
 
 // GET /api/memories/:id - Get single memory
 router.get('/:id', async (req, res) => {
@@ -247,31 +263,31 @@ router.get('/:id/related', async (req, res) => {
   });
 });
 
-// POST /api/memories - Create memory
-router.post('/', async (req, res) => {
+// POST /api/memories - Create memory (scope: shared by default; a bad scope is 400)
+router.post('/', asyncRoute(async (req, res) => {
   console.log(`➕ POST /api/memories`);
 
-  const memory = await memoryService.createMemory(req.body);
+  const memory = await memoryService.createMemory(req.body || {});
 
   res.status(201).json({
     success: true,
     memory
   });
-});
+}));
 
-// PUT /api/memories/:id - Update memory
-router.put('/:id', async (req, res) => {
+// PUT /api/memories/:id - Update memory (including its scope; a bad scope is 400)
+router.put('/:id', asyncRoute(async (req, res) => {
   const { id } = req.params;
   console.log(`✏️ PUT /api/memories/${id}`);
 
-  const result = await memoryService.updateMemory(id, req.body);
+  const result = await memoryService.updateMemory(id, req.body || {});
 
   if (!result.success) {
     return res.status(404).json(result);
   }
 
   res.json(result);
-});
+}));
 
 // DELETE /api/memories/:id - Delete memory
 router.delete('/:id', async (req, res) => {

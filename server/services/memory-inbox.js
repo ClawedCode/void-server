@@ -1,0 +1,367 @@
+/**
+ * Memory review inbox (data/memories/inbox.json)
+ *
+ * Memories the server did not get from the owner are held here instead of going straight into the graph:
+ * - `model`: proposed by the model with <memory> tags in a chat reply (unless the owner turned on
+ *   auto-approve for model memories)
+ * - `federation`: received from a peer (sync, import, relay bootstrap); always held
+ * - `marketplace`: imported from an IPFS CID; always held
+ *
+ * Nothing is embedded or written to Neo4j while an item waits. Approve writes it through the normal create
+ * path (memory-service.createMemory) with the proposed scope, after any edits the owner made to its text,
+ * category or scope. Dismiss drops it and keeps a tombstone (a hash of the normalised text, never the text)
+ * so the same proposal is not held again for a while; approved text is remembered the same way, so a model
+ * repeating itself does not refill the inbox. The inbox is capped: while it is full new proposals are
+ * refused (and reported), so nothing pending is pushed out unseen.
+ *
+ * Every change notifies the owner with the pending count (Socket.IO `memory:inbox`, see getMemoryInbox).
+ */
+
+const crypto = require('crypto')
+const { HttpError } = require('../lib/http-error')
+const { readJson, updateJson } = require('../lib/atomic-json')
+const { dataPath } = require('../utils/data-dir')
+const { SHARED, isScope, parseScope } = require('./memory-scope')
+
+const MAX_ITEMS = 200
+const MAX_TOMBSTONES = 500
+const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000
+const MAX_BULK = 100
+const MAX_TEXT = 4000
+const MAX_CONTEXT = 1000
+const MAX_REASON = 300
+const MAX_TAGS = 20
+const MAX_TAG = 50
+const MAX_SOURCE_VALUE = 200
+
+const KINDS = ['model', 'federation', 'marketplace']
+const SOURCE_LABEL = { model: 'llm-extracted', federation: 'federation', marketplace: 'marketplace' }
+const SOURCE_FIELDS = ['chatId', 'templateId', 'sourceServerId', 'originalId', 'contentHash', 'cid']
+const EDIT_FIELDS = ['content', 'category', 'scope']
+const INBOX_ID = /^inbox_[a-f0-9]{16}$/
+const CATEGORY = /^[a-z][a-z0-9_-]{0,31}$/
+const MEMORY_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/
+const DEFAULT_CATEGORY = 'emergence'
+
+const bad = (message) => new HttpError(400, message)
+const isInboxId = (id) => typeof id === 'string' && INBOX_ID.test(id)
+const clip = (text, max) => (text.length > max ? text.slice(0, max) : text)
+const emptyState = () => ({ version: 1, settings: { autoApproveModel: false }, items: [], tombstones: [] })
+
+// Same text (ignoring case, punctuation spacing and repeated whitespace) gives the same hash.
+const hashText = (text) => crypto.createHash('sha256')
+  .update(String(text).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim())
+  .digest('hex')
+
+const normalizeState = (state) => ({
+  ...emptyState(),
+  ...(state && typeof state === 'object' ? state : {}),
+  settings: { autoApproveModel: state?.settings?.autoApproveModel === true },
+  items: Array.isArray(state?.items) ? state.items : [],
+  tombstones: Array.isArray(state?.tombstones) ? state.tombstones : []
+})
+
+const cleanSource = (source) => Object.fromEntries(SOURCE_FIELDS
+  .filter(k => typeof source?.[k] === 'string' && source[k])
+  .map(k => [k, clip(source[k], MAX_SOURCE_VALUE)]))
+
+const cleanImportance = (value) => {
+  const n = Number(value)
+  return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0.5
+}
+
+// A proposal -> { proposed } or { reason } when it cannot be held.
+const normalizeProposed = (p = {}) => {
+  const text = typeof p.text === 'string' ? clip(p.text.trim(), MAX_TEXT) : ''
+  if (!text) return { reason: 'empty' }
+  const scope = p.scope === undefined || p.scope === null ? SHARED : p.scope
+  if (!isScope(scope)) return { reason: 'invalid-scope' }
+  const category = typeof p.category === 'string' && CATEGORY.test(p.category) ? p.category : DEFAULT_CATEGORY
+  const tags = Array.isArray(p.tags)
+    ? [...new Set(p.tags.filter(t => typeof t === 'string' && t.trim()).map(t => clip(t.trim(), MAX_TAG)))].slice(0, MAX_TAGS)
+    : []
+  const stage = Number.isInteger(p.stage) && p.stage >= 1 && p.stage <= 5 ? p.stage : undefined
+  return {
+    proposed: {
+      ...(typeof p.id === 'string' && MEMORY_ID.test(p.id) && { id: p.id }),
+      text,
+      context: typeof p.context === 'string' ? clip(p.context, MAX_CONTEXT) : '',
+      category,
+      importance: cleanImportance(p.importance),
+      tags,
+      scope,
+      ...(stage && { stage }),
+      ...(typeof p.type === 'string' && /^[a-z_-]{1,32}$/.test(p.type) && { type: p.type }),
+      ...(typeof p.timestamp === 'string' && !Number.isNaN(Date.parse(p.timestamp)) && { timestamp: p.timestamp })
+    }
+  }
+}
+
+// Owner edits on approve: text, category and scope only.
+const validateEdits = (edits = {}) => {
+  if (!edits || typeof edits !== 'object' || Array.isArray(edits)) throw bad('edits must be an object')
+  const unknown = Object.keys(edits).filter(k => !EDIT_FIELDS.includes(k))
+  if (unknown.length) throw bad(`only ${EDIT_FIELDS.join(', ')} can be edited before approving (not ${unknown.join(', ')})`)
+  const out = {}
+  if (edits.content !== undefined) {
+    const text = typeof edits.content === 'string' ? edits.content.trim() : ''
+    if (!text || text.length > MAX_TEXT) throw bad(`content must be 1-${MAX_TEXT} characters`)
+    out.content = text
+  }
+  if (edits.category !== undefined) {
+    if (typeof edits.category !== 'string' || !CATEGORY.test(edits.category)) throw bad('category must be a lowercase label such as "social"')
+    out.category = edits.category
+  }
+  if (edits.scope !== undefined) out.scope = parseScope(edits.scope)
+  return out
+}
+
+const validateBulk = (body) => {
+  const { action, ids } = body || {}
+  if (action !== 'approve' && action !== 'dismiss') throw bad('action must be "approve" or "dismiss"')
+  if (!Array.isArray(ids) || ids.length === 0) throw bad('ids must be a non-empty array of inbox ids')
+  if (ids.length > MAX_BULK) throw bad(`ids may hold at most ${MAX_BULK} inbox ids`)
+  if (!ids.every(isInboxId)) throw bad('ids must hold inbox ids (inbox_ followed by 16 hex digits)')
+  if (new Set(ids).size !== ids.length) throw bad('ids must not repeat an id')
+  return { action, ids }
+}
+
+// The memory the create path receives for an approved item.
+const memoryDataOf = (item, edits) => {
+  const p = item.proposed
+  return {
+    ...(p.id && { id: p.id }),
+    content: { text: edits.content ?? p.text, context: p.context || '', impact: '', significance: 'normal' },
+    category: edits.category ?? p.category,
+    importance: p.importance,
+    tags: p.tags,
+    scope: edits.scope ?? p.scope,
+    stage: p.stage || 1,
+    type: p.type || 'observation',
+    source: SOURCE_LABEL[item.kind],
+    ...(p.timestamp && { timestamp: p.timestamp })
+  }
+}
+
+/**
+ * @param {object} deps
+ * @param {string} [deps.file] inbox JSON file
+ * @param {(data: object) => Promise<object>} deps.createMemory the normal create path
+ * @param {(id: string) => Promise<boolean>} deps.memoryExists
+ * @param {() => Promise<boolean>} deps.isAvailable whether the graph can take writes
+ * @param {Record<string, (item: object, memory: object) => Promise<void>>} [deps.afterCreate] per kind
+ * @param {(count: number) => void} [deps.notify]
+ */
+function createMemoryInbox({
+  file = dataPath('memories', 'inbox.json'),
+  now = () => new Date(),
+  randomId = () => crypto.randomBytes(8).toString('hex'),
+  createMemory,
+  memoryExists,
+  isAvailable,
+  afterCreate = {},
+  notify = () => {},
+  cap = MAX_ITEMS,
+  maxTombstones = MAX_TOMBSTONES,
+  tombstoneTtlMs = TOMBSTONE_TTL_MS
+}) {
+  const read = async () => normalizeState(await readJson(file, emptyState()))
+
+  // Serialized read-modify-write; fn mutates the state and returns the call's result.
+  const mutate = (fn) => {
+    let result
+    return updateJson(file, emptyState(), (raw) => {
+      const state = normalizeState(raw)
+      result = fn(state)
+      return state
+    }).then((state) => ({ result, count: state.items.length }))
+  }
+
+  const liveTombstones = (state) => {
+    const cutoff = now().getTime() - tombstoneTtlMs
+    return state.tombstones.filter(t => Date.parse(t.at) >= cutoff)
+  }
+
+  const addTombstone = (state, hash, outcome) => {
+    state.tombstones = [...liveTombstones(state).filter(t => t.hash !== hash), { hash, at: now().toISOString(), outcome }]
+      .slice(-maxTombstones)
+  }
+
+  const notFound = () => new HttpError(404, 'Inbox item not found')
+
+  const list = async () => {
+    const state = await read()
+    return { items: state.items, count: state.items.length, cap, settings: state.settings }
+  }
+
+  /**
+   * Hold proposals: [{ kind, reason, source, proposed: { text, context, category, importance, tags, scope, ... } }]
+   * @returns {Promise<{held: object[], skipped: Array<{index: number, reason: string}>}>}
+   */
+  const propose = async (proposals) => {
+    const { result, count } = await mutate((state) => {
+      state.tombstones = liveTombstones(state)
+      const held = []
+      const skipped = []
+      const pending = new Set(state.items.map(i => i.hash))
+      const decided = new Set(state.tombstones.map(t => t.hash))
+      proposals.forEach((proposal, index) => {
+        if (!KINDS.includes(proposal?.kind)) return skipped.push({ index, reason: 'invalid-kind' })
+        const { proposed, reason } = normalizeProposed(proposal.proposed)
+        if (!proposed) return skipped.push({ index, reason })
+        const hash = hashText(proposed.text)
+        if (pending.has(hash)) return skipped.push({ index, reason: 'duplicate-pending' })
+        if (decided.has(hash)) return skipped.push({ index, reason: 'recently-decided' })
+        if (state.items.length >= cap) return skipped.push({ index, reason: 'inbox-full' })
+        const item = {
+          id: `inbox_${randomId()}`,
+          kind: proposal.kind,
+          reason: clip(String(proposal.reason || ''), MAX_REASON),
+          source: cleanSource(proposal.source),
+          proposed,
+          hash,
+          createdAt: now().toISOString()
+        }
+        state.items.push(item)
+        pending.add(hash)
+        held.push(item)
+      })
+      return { held, skipped }
+    })
+    if (result.held.length) notify(count)
+    if (result.skipped.some(s => s.reason === 'inbox-full')) {
+      console.log(`⚠️ Memory inbox is full (${cap} pending): ${result.skipped.filter(s => s.reason === 'inbox-full').length} proposals not held`)
+    }
+    return result
+  }
+
+  const findItem = async (id) => {
+    const item = (await read()).items.find(i => i.id === id)
+    if (!item) throw notFound()
+    return item
+  }
+
+  const approveOne = async (id, rawEdits) => {
+    const edits = validateEdits(rawEdits)
+    if (!await isAvailable()) throw new HttpError(503, 'Neo4j is not connected: approving a memory needs the graph database')
+    const item = await findItem(id)
+    if (item.proposed.id && await memoryExists(item.proposed.id)) {
+      throw new HttpError(409, `A memory with id ${item.proposed.id} already exists`)
+    }
+
+    // Claim the item first so two approvals cannot both write it; a failed write puts it back.
+    const claimed = (await mutate((state) => {
+      const index = state.items.findIndex(i => i.id === id)
+      return index === -1 ? null : state.items.splice(index, 1)[0]
+    })).result
+    if (!claimed) throw notFound()
+
+    const memory = await createMemory(memoryDataOf(claimed, edits)).catch(async (err) => {
+      await mutate((state) => { state.items.unshift(claimed) })
+      throw err
+    })
+    await afterCreate[claimed.kind]?.(claimed, memory)
+    const { count } = await mutate((state) => addTombstone(state, claimed.hash, 'approved'))
+    return {
+      result: { id: claimed.id, kind: claimed.kind, memory: { id: memory.id, scope: memory.scope, category: memory.category }, edited: Object.keys(edits) },
+      count
+    }
+  }
+
+  const dismissOne = async (id) => {
+    const { result, count } = await mutate((state) => {
+      const index = state.items.findIndex(i => i.id === id)
+      if (index === -1) return null
+      const [item] = state.items.splice(index, 1)
+      addTombstone(state, item.hash, 'dismissed')
+      return { id: item.id, kind: item.kind }
+    })
+    if (!result) throw notFound()
+    return { result, count }
+  }
+
+  const approve = async (id, edits = {}) => {
+    const { result, count } = await approveOne(id, edits)
+    notify(count)
+    return result
+  }
+
+  const dismiss = async (id) => {
+    const { result, count } = await dismissOne(id)
+    notify(count)
+    return result
+  }
+
+  // Each id in turn; one failure does not stop the rest.
+  const bulk = async (body) => {
+    const { action, ids } = validateBulk(body)
+    const run = action === 'approve' ? (id) => approveOne(id, {}) : dismissOne
+    const done = []
+    const failed = []
+    for (const id of ids) {
+      const outcome = await run(id).then(({ result }) => ({ result }), (error) => ({ error }))
+      if (outcome.error) {
+        const status = outcome.error.status || 500
+        failed.push({ id, status, error: status === 500 ? 'Internal error' : outcome.error.message })
+        if (status === 500) console.log(`❌ Memory inbox ${action} ${id} failed: ${outcome.error.message}`)
+      } else {
+        done.push(outcome.result)
+      }
+    }
+    if (done.length) notify((await read()).items.length)
+    return { action, done, failed }
+  }
+
+  const getSettings = async () => (await read()).settings
+
+  const updateSettings = async (patch) => {
+    if (typeof patch?.autoApproveModel !== 'boolean') throw bad('autoApproveModel must be true or false')
+    const { result } = await mutate((state) => {
+      state.settings = { ...state.settings, autoApproveModel: patch.autoApproveModel }
+      return state.settings
+    })
+    return result
+  }
+
+  return { list, propose, approve, dismiss, bulk, getSettings, updateSettings }
+}
+
+// Work to do after an approved item of a kind is written, registered by the services that import that kind
+// (memory-sync-service: federation, memory-ipfs-service: marketplace). Registering from their side keeps this
+// module free of a require cycle with them.
+const approvalHooks = {}
+const registerApprovalHook = (kind, fn) => {
+  if (!KINDS.includes(kind) || typeof fn !== 'function') throw new Error(`Bad approval hook for ${kind}`)
+  approvalHooks[kind] = fn
+}
+
+let instance = null
+
+// The shared inbox, wired to the memory services (looked up lazily: they pull in the Neo4j driver).
+function getMemoryInbox() {
+  if (!instance) {
+    const memoryService = () => require('./memory-service')
+    instance = createMemoryInbox({
+      createMemory: (data) => memoryService().createMemory(data),
+      memoryExists: async (id) => Boolean(await memoryService().getMemory(id)),
+      isAvailable: () => require('./neo4j-service').getNeo4jService().isAvailable(),
+      afterCreate: approvalHooks,
+      notify: (count) => require('../utils/broadcast').broadcastToOwner('memory:inbox', { count })
+    })
+  }
+  return instance
+}
+
+module.exports = {
+  MAX_ITEMS,
+  MAX_BULK,
+  KINDS,
+  createMemoryInbox,
+  getMemoryInbox,
+  registerApprovalHook,
+  approvalHooks,
+  validateBulk,
+  validateEdits,
+  isInboxId,
+  hashText
+}

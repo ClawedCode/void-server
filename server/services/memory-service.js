@@ -13,6 +13,7 @@ const { getNeo4jService } = require('./neo4j-service');
 const { getEmbeddingService } = require('./embedding-service');
 const { writeJsonAtomic } = require('../lib/atomic-json');
 const { getHybridSearch } = require('./memory-search');
+const { SHARED, activeScopes, isVisible, parseScope, scopeOf } = require('./memory-scope');
 
 const CONFIG_DIR = dataPath('memories');
 const MEMORIES_FILE = path.join(CONFIG_DIR, 'memories.json');
@@ -84,6 +85,7 @@ function formatMemoryFromNeo4j(node) {
     tags: props.tags || [],
     type: props.type || 'observation',
     source: props.source || 'manual',
+    scope: scopeOf(props),
     relatedUsers: props.relatedUsers || [],
     embedding: props.embedding || null,
     metrics: {
@@ -259,6 +261,8 @@ async function getMemory(id) {
  * Create a new memory
  */
 async function createMemory(data) {
+  // Validate before any I/O: a bad scope is the caller's error (400)
+  const scope = parseScope(data.scope);
   const neo4j = getNeo4jService();
   const embedding = getEmbeddingService();
 
@@ -276,6 +280,7 @@ async function createMemory(data) {
     tags: data.tags?.length ? data.tags : autoTag(data),
     type: data.type || 'observation',
     source: data.source || 'manual',
+    scope,
     relatedUsers: data.relatedUsers || [],
     metrics: {
       relevance: 0.5,
@@ -305,6 +310,7 @@ async function createMemory(data) {
  * Update a memory
  */
 async function updateMemory(id, updates) {
+  if (updates.scope !== undefined) parseScope(updates.scope);
   const neo4j = getNeo4jService();
 
   const existing = await getMemory(id);
@@ -361,30 +367,31 @@ async function deleteMemory(id) {
 /**
  * Search memories in the JSON file backup (used when Neo4j is down)
  */
-async function searchMemoriesInFile(query) {
+async function searchMemoriesInFile(query, scopes = [SHARED]) {
   const data = await loadFromFile();
   const searchTerm = query.toLowerCase();
 
-  return data.memories.filter(mem =>
+  return data.memories.filter(mem => isVisible(mem, scopes) && (
     (mem.content?.text || mem.content || '').toLowerCase().includes(searchTerm) ||
     (mem.tags || []).some(tag => tag.toLowerCase().includes(searchTerm))
-  );
+  ));
 }
 
 /**
  * Hybrid search (vector + full-text, rank-fused). Each memory carries `provenance`; `search`
- * reports the mode and any fallback notes.
+ * reports the mode and any fallback notes. Returns shared memories plus those in `scopes`.
  */
-async function searchMemoriesWithProvenance(query, { limit = 20 } = {}, { db = getNeo4jService(), search = getHybridSearch() } = {}) {
+async function searchMemoriesWithProvenance(query, { limit = 20, scopes: requested } = {}, { db = getNeo4jService(), search = getHybridSearch() } = {}) {
+  const scopes = activeScopes(requested);
   if (!await db.isAvailable()) {
-    const memories = (await searchMemoriesInFile(query)).slice(0, limit);
+    const memories = (await searchMemoriesInFile(query, scopes)).slice(0, limit);
     return {
       memories: memories.map(m => ({ ...m, provenance: null })),
       search: { mode: 'file-backup', notes: ['neo4j-unavailable'], k: null }
     };
   }
 
-  const found = await search.search(query, { limit });
+  const found = await search.search(query, { limit, scopes });
   return {
     memories: found.results.map(({ memory, provenance }) => ({ ...formatMemoryFromNeo4j(memory), provenance })),
     search: { mode: found.mode, notes: found.notes, k: found.k }
@@ -394,8 +401,8 @@ async function searchMemoriesWithProvenance(query, { limit = 20 } = {}, { db = g
 /**
  * Hybrid search returning only the memories (each still carries `provenance`)
  */
-async function searchMemories(query, { limit = 10 } = {}, deps) {
-  return (await searchMemoriesWithProvenance(query, { limit }, deps)).memories;
+async function searchMemories(query, { limit = 10, scopes } = {}, deps) {
+  return (await searchMemoriesWithProvenance(query, { limit, scopes }, deps)).memories;
 }
 
 /**
@@ -542,6 +549,21 @@ async function getGraphData() {
   });
 
   return { nodes, edges };
+}
+
+/**
+ * Scopes in use and how many memories each holds (a memory without a scope counts as shared)
+ */
+async function listScopes() {
+  const neo4j = getNeo4jService();
+  if (!await neo4j.isAvailable()) return [];
+
+  const rows = await neo4j.read(`
+    MATCH (m:Memory)
+    RETURN coalesce(m.scope, '${SHARED}') AS scope, count(m) AS count
+    ORDER BY scope
+  `);
+  return rows.map(r => ({ scope: String(r.scope), count: typeof r.count === 'object' ? r.count.toNumber() : r.count }));
 }
 
 /**
@@ -774,6 +796,7 @@ async function smartConnect(ids) {
 }
 
 module.exports = {
+  formatMemoryFromNeo4j,
   getAllMemories,
   getMemory,
   createMemory,
@@ -788,6 +811,7 @@ module.exports = {
   recordAccess,
   getGraphData,
   getStatistics,
+  listScopes,
   syncToNeo4j,
   isNeo4jAvailable,
   getNeo4jStatus,

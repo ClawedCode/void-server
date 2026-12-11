@@ -69,13 +69,13 @@ router.get('/:id', (req, res) => {
  * Create a new chat session
  */
 router.post('/', (req, res) => {
-  const { templateId, title, providerOverride } = req.body;
+  const { templateId, title, providerOverride, space } = req.body;
 
   if (!templateId) {
     return res.status(400).json({ success: false, error: 'templateId required' });
   }
 
-  const result = chatService.createChat(templateId, title, providerOverride);
+  const result = chatService.createChat(templateId, title, providerOverride, space ?? null);
 
   if (!result.success) {
     return res.status(400).json(result);
@@ -89,10 +89,10 @@ router.post('/', (req, res) => {
  * Update chat metadata
  */
 router.put('/:id', (req, res) => {
-  const result = chatService.updateChat(req.params.id, req.body);
+  const result = chatService.updateChat(req.params.id, req.body || {});
 
   if (!result.success) {
-    return res.status(404).json(result);
+    return res.status(result.status || 404).json(result);
   }
 
   res.json(result);

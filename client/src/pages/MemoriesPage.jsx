@@ -25,11 +25,22 @@ import {
   EyeOff,
   Play,
   Sparkles,
+  Inbox,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ToggleSwitch from '../components/ui/ToggleSwitch';
 import SnapshotsPanel from '../components/backup/SnapshotsPanel';
 import MemoryHygienePanel from '../components/memories/MemoryHygienePanel';
+import MemoryInboxPanel from '../components/memories/MemoryInboxPanel';
+import {
+  filterByScope,
+  isScope,
+  scopeBadgeClass,
+  scopeLabel,
+  scopeOf,
+  searchScopesParam,
+} from '../components/memories/memoryScope';
+import { useWebSocket } from '../contexts/WebSocketContext';
 import { apiFetch, apiJson } from '../utils/api';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Text } from '@react-three/drei';
@@ -55,6 +66,7 @@ const CATEGORY_COLORS = {
 // Tabs configuration
 const TABS = [
   { id: 'memories', label: 'Memories', icon: List },
+  { id: 'inbox', label: 'Inbox', icon: Inbox },
   { id: 'maintenance', label: 'Maintenance', icon: Wrench },
   { id: 'hygiene', label: 'Hygiene', icon: Sparkles },
   { id: 'visualization', label: 'Visualization', icon: Share2 },
@@ -76,6 +88,9 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
   const debouncedQuery = useDebouncedValue(searchQuery, 300);
   const latestRequest = useRef(0);
   const [filterCategory, setFilterCategory] = useState('');
+  // '' shows every scope; otherwise 'shared', 'space:<id>' or 'person:<id>'
+  const [filterScope, setFilterScope] = useState('');
+  const [scopesInUse, setScopesInUse] = useState([]);
   const [sortBy, setSortBy] = useState('timestamp-desc'); // Default: newest first
   const [expandedMemory, setExpandedMemory] = useState(null);
   const [showModal, setShowModal] = useState(false);
@@ -90,8 +105,15 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
     importance: 0.5,
     tags: [],
     type: 'observation',
+    scope: 'shared',
   });
   const [tagInput, setTagInput] = useState('');
+
+  useEffect(() => {
+    apiJson('/api/memories/scopes')
+      .then(data => setScopesInUse(data.scopes || []))
+      .catch(() => setScopesInUse([]));
+  }, []);
 
   // Fetch memories - no limit, get all
   const fetchMemories = useCallback(async () => {
@@ -106,7 +128,9 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
     if (filterCategory) {
       url = `/api/memories/filter?category=${filterCategory}`;
     } else if (debouncedQuery) {
-      url = `/api/memories/search?q=${encodeURIComponent(debouncedQuery)}`;
+      // Search returns shared memories plus the scopes it names
+      const scopes = searchScopesParam(filterScope, scopesInUse);
+      url = `/api/memories/search?q=${encodeURIComponent(debouncedQuery)}${scopes ? `&scopes=${encodeURIComponent(scopes)}` : ''}`;
     } else {
       url = `/api/memories?limit=0&sort=${sort}&order=${order.toUpperCase()}`;
     }
@@ -122,7 +146,9 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
     }
 
     setLoading(false);
-  }, [filterCategory, debouncedQuery, sortBy]);
+  }, [filterCategory, debouncedQuery, sortBy, filterScope, scopesInUse]);
+
+  const visibleMemories = filterByScope(memories, filterScope);
 
   useEffect(() => {
     fetchMemories();
@@ -138,6 +164,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
       importance: 0.5,
       tags: [],
       type: 'observation',
+      scope: filterScope || 'shared',
     });
     setTagInput('');
     setShowModal(true);
@@ -153,6 +180,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
       importance: memory.importance || 0.5,
       tags: memory.tags || [],
       type: memory.type || 'observation',
+      scope: scopeOf(memory),
     });
     setTagInput('');
     setShowModal(true);
@@ -160,6 +188,10 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
 
   // Save memory
   const handleSave = async () => {
+    if (!isScope(formData.scope)) {
+      toast.error('Scope must be shared, space:<id> or person:<id>');
+      return;
+    }
     const isNew = !editingMemory;
     const url = isNew ? '/api/memories' : `/api/memories/${editingMemory.id}`;
     const method = isNew ? 'POST' : 'PUT';
@@ -322,6 +354,23 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
           ))}
         </select>
         <select
+          value={filterScope}
+          onChange={e => setFilterScope(e.target.value)}
+          className="form-input"
+          style={{ width: '160px', flexShrink: 0 }}
+          data-testid="memory-scope-filter"
+        >
+          <option value="">All scopes</option>
+          {(scopesInUse.some(s => s.scope === 'shared')
+            ? scopesInUse
+            : [{ scope: 'shared', count: 0 }, ...scopesInUse]
+          ).map(s => (
+            <option key={s.scope} value={s.scope}>
+              {scopeLabel(s.scope)} ({s.count})
+            </option>
+          ))}
+        </select>
+        <select
           value={sortBy}
           onChange={e => setSortBy(e.target.value)}
           className="form-input"
@@ -335,7 +384,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
       </div>
 
       {/* Memory Count */}
-      <div className="text-sm text-text-secondary">Showing {memories.length} memories</div>
+      <div className="text-sm text-text-secondary">Showing {visibleMemories.length} memories</div>
 
       {/* Memories List */}
       <div data-testid="memories" className="space-y-3">
@@ -344,7 +393,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
             <RefreshCw size={24} className="mx-auto mb-2 animate-spin text-primary" />
             <p className="text-text-secondary">Loading memories...</p>
           </div>
-        ) : memories.length === 0 ? (
+        ) : visibleMemories.length === 0 ? (
           <div className="card text-center py-8">
             <Brain size={48} className="mx-auto mb-4 text-text-tertiary opacity-50" />
             <p className="text-text-secondary">No memories found</p>
@@ -355,7 +404,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
             )}
           </div>
         ) : (
-          memories.map(memory => (
+          visibleMemories.map(memory => (
             <div key={memory.id} data-testid={`memory-${memory.id}`} className="card memory-item">
               <div
                 className="flex items-start justify-between cursor-pointer"
@@ -379,6 +428,14 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                         {memory.category}
                       </span>
                       <span className="text-xs text-text-tertiary">Stage {memory.stage}</span>
+                      {scopeOf(memory) !== 'shared' && (
+                        <span
+                          className={`text-xs px-1.5 rounded border ${scopeBadgeClass(scopeOf(memory))}`}
+                          data-testid={`memory-scope-${memory.id}`}
+                        >
+                          {scopeLabel(scopeOf(memory))}
+                        </span>
+                      )}
                       <span className="text-xs text-text-tertiary">
                         {formatDate(memory.timestamp)}
                       </span>
@@ -643,6 +700,22 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                     className="w-full"
                   />
                 </div>
+              </div>
+
+              {/* Scope */}
+              <div>
+                <label className="block text-sm font-medium text-text-secondary mb-1">Scope</label>
+                <input
+                  value={formData.scope}
+                  onChange={e => setFormData({ ...formData, scope: e.target.value.trim() })}
+                  className="form-input w-full"
+                  placeholder="shared, space:<id> or person:<id>"
+                  data-testid="memory-scope-input"
+                />
+                <p className="text-xs text-text-tertiary mt-1">
+                  Shared memories are recalled everywhere. A space or person memory is only recalled
+                  where that scope is active, and is never shared with other servers.
+                </p>
               </div>
 
               {/* Tags */}
@@ -2422,6 +2495,18 @@ function MemoriesPage() {
   const [neo4jStatus, setNeo4jStatus] = useState({ connected: null });
   const [neo4jAction, setNeo4jAction] = useState(null); // 'starting' | 'retrying' | null
   const [startFailure, setStartFailure] = useState(null);
+  const [inboxCount, setInboxCount] = useState(0);
+  const { on, off } = useWebSocket();
+
+  // Pending inbox count for the tab badge; the server pushes changes as memory:inbox
+  useEffect(() => {
+    apiJson('/api/memories/inbox')
+      .then(data => setInboxCount(data.count || 0))
+      .catch(() => setInboxCount(0));
+    const update = payload => setInboxCount(payload?.count || 0);
+    on('memory:inbox', update);
+    return () => off('memory:inbox', update);
+  }, [on, off]);
 
   // Handle tab change
   const setActiveTab = useCallback(
@@ -2589,6 +2674,14 @@ function MemoriesPage() {
             >
               <tab.icon size={18} />
               {tab.label}
+              {tab.id === 'inbox' && inboxCount > 0 && (
+                <span
+                  className="ml-1 px-1.5 min-w-5 text-center rounded-full text-xs bg-primary text-background"
+                  data-testid="inbox-count-badge"
+                >
+                  {inboxCount}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -2598,6 +2691,7 @@ function MemoriesPage() {
       {activeTab === 'memories' && (
         <MemoriesTab neo4jStatus={neo4jStatus} fetchStatus={fetchStatus} />
       )}
+      {activeTab === 'inbox' && <MemoryInboxPanel onCount={setInboxCount} />}
       {activeTab === 'maintenance' && <MaintenanceTab />}
       {activeTab === 'hygiene' && <MemoryHygienePanel />}
       {activeTab === 'visualization' && <VisualizationTab />}

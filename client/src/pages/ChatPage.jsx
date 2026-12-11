@@ -27,6 +27,7 @@ import BranchIndicator from '../components/chat/BranchIndicator';
 import BranchTreeSidebar from '../components/chat/BranchTreeSidebar';
 import FoldMarker from '../components/chat/FoldMarker';
 import FoldSettings from '../components/chat/FoldSettings';
+import ChatSpaceControl from '../components/chat/ChatSpaceControl';
 import DebugPanel from '../components/chat/DebugPanel';
 import { apiJson } from '../utils/api';
 
@@ -688,6 +689,11 @@ function ChatPage() {
                     branches={branches}
                     activeBranchId={activeBranchId}
                     chatId={activeChat.id}
+                  />
+                  <ChatSpaceControl
+                    key={activeChat.id}
+                    chat={activeChat}
+                    onChange={updated => setActiveChat(prev => ({ ...prev, space: updated.space }))}
                   />
                 </div>
 

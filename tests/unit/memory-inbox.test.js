@@ -1,0 +1,250 @@
+// Memory review inbox: proposals are held in data/memories/inbox.json (nothing written to the graph, nothing
+// embedded), then approved (optionally edited) through the normal create path or dismissed with a tombstone.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+
+const { createMemoryInbox, validateBulk, isInboxId, MAX_ITEMS } = require('../../server/services/memory-inbox')
+
+const DAY = 24 * 60 * 60 * 1000
+
+const setup = (t, overrides = {}) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mem-inbox-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'memories', 'inbox.json')
+  const clock = { at: Date.parse('2026-12-01T00:00:00Z') }
+  const created = []
+  const notified = []
+  const hooks = []
+  let n = 0
+  const inbox = createMemoryInbox({
+    file,
+    now: () => new Date(clock.at),
+    randomId: () => (n++).toString(16).padStart(16, '0'),
+    createMemory: async (data) => { created.push(data); return { id: data.id || `mem_${created.length}`, ...data } },
+    memoryExists: async () => false,
+    isAvailable: async () => true,
+    afterCreate: {
+      federation: async (item, memory) => { hooks.push({ kind: 'federation', source: item.source, memoryId: memory.id }) },
+      marketplace: async (item, memory) => { hooks.push({ kind: 'marketplace', source: item.source, memoryId: memory.id }) }
+    },
+    notify: (count) => notified.push(count),
+    ...overrides
+  })
+  return { inbox, file, clock, created, notified, hooks }
+}
+
+const modelProposal = (text, extra = {}) => ({
+  kind: 'model',
+  reason: 'Proposed by the model in a chat reply',
+  source: { chatId: 'chat-1', templateId: 'tpl' },
+  proposed: { text, category: 'social', importance: 0.7, tags: ['cats'], scope: 'space:work', ...extra }
+})
+
+test('a model proposal is held with its reason, source and proposed fields; nothing reaches the graph', async (t) => {
+  const { inbox, file, created, notified } = setup(t)
+  const out = await inbox.propose([modelProposal('Ana likes cats')])
+  assert.equal(out.held.length, 1)
+  assert.deepEqual(out.skipped, [])
+  const [item] = out.held
+  assert.ok(isInboxId(item.id), item.id)
+  assert.equal(item.kind, 'model')
+  assert.equal(item.reason, 'Proposed by the model in a chat reply')
+  assert.deepEqual(item.source, { chatId: 'chat-1', templateId: 'tpl' })
+  assert.deepEqual(item.proposed, { text: 'Ana likes cats', context: '', category: 'social', importance: 0.7, tags: ['cats'], scope: 'space:work' })
+  assert.match(item.hash, /^[a-f0-9]{64}$/)
+  assert.equal(item.createdAt, '2026-12-01T00:00:00.000Z')
+  assert.equal(created.length, 0, 'not written and not embedded until approved')
+  assert.deepEqual(notified, [1])
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.equal(stored.items.length, 1)
+  assert.equal(stored.settings.autoApproveModel, false)
+})
+
+test('proposals are normalised: text clipped, unknown fields dropped, a bad scope refused', async (t) => {
+  const { inbox } = setup(t)
+  const out = await inbox.propose([
+    { kind: 'model', reason: 'r', proposed: { text: 'x'.repeat(5000), importance: 7, tags: 'nope', category: 'Bad Category!', embedding: [1] } },
+    { kind: 'model', reason: 'r', proposed: { text: '   ' } },
+    { kind: 'model', reason: 'r', proposed: { text: 'scoped', scope: 'room:1' } },
+    { kind: 'unknown', reason: 'r', proposed: { text: 'y' } }
+  ])
+  assert.equal(out.held.length, 1)
+  const p = out.held[0].proposed
+  assert.equal(p.text.length, 4000)
+  assert.equal(p.importance, 1)
+  assert.deepEqual(p.tags, [])
+  assert.equal(p.category, 'emergence')
+  assert.equal(p.scope, 'shared')
+  assert.equal(p.embedding, undefined)
+  assert.deepEqual(out.skipped.map(s => s.reason), ['empty', 'invalid-scope', 'invalid-kind'])
+})
+
+test('the same text is not held twice while it is pending', async (t) => {
+  const { inbox } = setup(t)
+  await inbox.propose([modelProposal('Ana likes cats')])
+  const again = await inbox.propose([modelProposal('  ana LIKES   cats ')])
+  assert.equal(again.held.length, 0)
+  assert.deepEqual(again.skipped.map(s => s.reason), ['duplicate-pending'])
+  assert.equal((await inbox.list()).count, 1)
+})
+
+test('the inbox is capped: new proposals are refused while it is full, pending ones are kept', async (t) => {
+  const { inbox } = setup(t, { cap: 2 })
+  const out = await inbox.propose([modelProposal('one'), modelProposal('two'), modelProposal('three')])
+  assert.deepEqual(out.held.map(i => i.proposed.text), ['one', 'two'])
+  assert.deepEqual(out.skipped.map(s => s.reason), ['inbox-full'])
+  const list = await inbox.list()
+  assert.equal(list.count, 2)
+  assert.equal(list.cap, 2)
+  assert.ok(MAX_ITEMS >= 100)
+})
+
+test('approve writes through the create path with the owner edits, then forgets the item', async (t) => {
+  const { inbox, created, notified } = setup(t)
+  const { held: [item] } = await inbox.propose([modelProposal('Ana likes cats')])
+  const out = await inbox.approve(item.id, { content: 'Ana loves cats', category: 'void', scope: 'person:ana' })
+  assert.deepEqual(out.edited, ['content', 'category', 'scope'])
+  assert.equal(out.memory.id, 'mem_1')
+  assert.deepEqual(created, [{
+    content: { text: 'Ana loves cats', context: '', impact: '', significance: 'normal' },
+    category: 'void',
+    importance: 0.7,
+    tags: ['cats'],
+    scope: 'person:ana',
+    stage: 1,
+    type: 'observation',
+    source: 'llm-extracted'
+  }])
+  assert.equal((await inbox.list()).count, 0)
+  assert.deepEqual(notified, [1, 0])
+  // Approved text is remembered, so the model proposing it again does not refill the inbox
+  const again = await inbox.propose([modelProposal('Ana likes cats')])
+  assert.deepEqual(again.skipped.map(s => s.reason), ['recently-decided'])
+})
+
+test('approve without edits keeps the proposed scope', async (t) => {
+  const { inbox, created } = setup(t)
+  const { held: [item] } = await inbox.propose([modelProposal('Ana likes cats')])
+  await inbox.approve(item.id)
+  assert.equal(created[0].scope, 'space:work')
+})
+
+test('approve validates edits and refuses unknown items, a down graph and id conflicts', async (t) => {
+  const { inbox, created } = setup(t)
+  const { held: [item] } = await inbox.propose([modelProposal('Ana likes cats')])
+  await assert.rejects(inbox.approve(item.id, { scope: 'room:1' }), (err) => err.status === 400)
+  await assert.rejects(inbox.approve(item.id, { content: '  ' }), (err) => err.status === 400)
+  await assert.rejects(inbox.approve(item.id, { content: 'x'.repeat(4001) }), (err) => err.status === 400)
+  await assert.rejects(inbox.approve(item.id, { category: 'Not ok!' }), (err) => err.status === 400)
+  await assert.rejects(inbox.approve(item.id, { importance: 0.9 }), (err) => err.status === 400 && /importance/.test(err.message))
+  await assert.rejects(inbox.approve('inbox_ffffffffffffffff'), (err) => err.status === 404)
+  assert.equal(created.length, 0)
+  assert.equal((await inbox.list()).count, 1)
+
+  const down = setup(t, { isAvailable: async () => false })
+  const { held: [d] } = await down.inbox.propose([modelProposal('x')])
+  await assert.rejects(down.inbox.approve(d.id), (err) => err.status === 503)
+  assert.equal((await down.inbox.list()).count, 1, 'item stays while the graph is down')
+
+  const taken = setup(t, { memoryExists: async (id) => id === 'fed_peer_042' })
+  const { held: [f] } = await taken.inbox.propose([{ kind: 'federation', reason: 'r', source: { sourceServerId: 'void-peer', contentHash: 'h' }, proposed: { id: 'fed_peer_042', text: 'y' } }])
+  await assert.rejects(taken.inbox.approve(f.id), (err) => err.status === 409)
+  assert.equal((await taken.inbox.list()).count, 1)
+})
+
+test('a failed write puts the item back', async (t) => {
+  const { inbox } = setup(t, { createMemory: async () => { throw new Error('write failed') } })
+  const { held: [item] } = await inbox.propose([modelProposal('Ana likes cats')])
+  await assert.rejects(inbox.approve(item.id), /write failed/)
+  const list = await inbox.list()
+  assert.deepEqual(list.items.map(i => i.id), [item.id])
+})
+
+test('approving a federation or marketplace item records its origin after the write', async (t) => {
+  const { inbox, created, hooks } = setup(t)
+  const { held: [fed, market] } = await inbox.propose([
+    { kind: 'federation', reason: 'Imported from peer void-peer', source: { sourceServerId: 'void-peer', originalId: 'mem_042', contentHash: 'abc' }, proposed: { id: 'fed_peer_042', text: 'peer memory', timestamp: '2026-01-01T00:00:00.000Z' } },
+    { kind: 'marketplace', reason: 'Imported from IPFS', source: { cid: 'bafy1', sourceServerId: 'void-peer' }, proposed: { id: 'mem_9', text: 'ipfs memory' } }
+  ])
+  await inbox.approve(fed.id)
+  await inbox.approve(market.id)
+  assert.equal(created[0].id, 'fed_peer_042')
+  assert.equal(created[0].source, 'federation')
+  assert.equal(created[0].scope, 'shared')
+  assert.equal(created[0].timestamp, '2026-01-01T00:00:00.000Z')
+  assert.equal(created[1].source, 'marketplace')
+  assert.deepEqual(hooks, [
+    { kind: 'federation', source: { sourceServerId: 'void-peer', originalId: 'mem_042', contentHash: 'abc' }, memoryId: 'fed_peer_042' },
+    { kind: 'marketplace', source: { cid: 'bafy1', sourceServerId: 'void-peer' }, memoryId: 'mem_9' }
+  ])
+})
+
+test('dismiss drops the item and keeps a hash tombstone that expires', async (t) => {
+  const { inbox, file, clock, notified } = setup(t)
+  const { held: [item] } = await inbox.propose([modelProposal('Ana likes cats')])
+  const out = await inbox.dismiss(item.id)
+  assert.deepEqual(out, { id: item.id, kind: 'model' })
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.equal(stored.items.length, 0)
+  assert.deepEqual(stored.tombstones, [{ hash: item.hash, at: '2026-12-01T00:00:00.000Z', outcome: 'dismissed' }])
+  assert.ok(!JSON.stringify(stored.tombstones).includes('cats'), 'tombstones keep a hash, not the text')
+  assert.deepEqual(notified, [1, 0])
+
+  assert.deepEqual((await inbox.propose([modelProposal('Ana likes cats')])).skipped.map(s => s.reason), ['recently-decided'])
+  clock.at += 31 * DAY
+  assert.equal((await inbox.propose([modelProposal('Ana likes cats')])).held.length, 1, 'proposable again once the tombstone expires')
+  await assert.rejects(inbox.dismiss('inbox_ffffffffffffffff'), (err) => err.status === 404)
+})
+
+test('tombstones are capped, newest kept', async (t) => {
+  const { inbox, file } = setup(t, { maxTombstones: 3 })
+  const { held } = await inbox.propose(['a', 'b', 'c', 'd', 'e'].map(x => modelProposal(x)))
+  for (const item of held) await inbox.dismiss(item.id)
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.deepEqual(stored.tombstones.map(tb => tb.hash), held.slice(2).map(i => i.hash))
+})
+
+test('bulk approve and dismiss report each item and notify once', async (t) => {
+  const { inbox, created, notified } = setup(t)
+  const { held } = await inbox.propose([modelProposal('one'), modelProposal('two'), modelProposal('three')])
+  notified.length = 0
+  const approved = await inbox.bulk({ action: 'approve', ids: [held[0].id, 'inbox_ffffffffffffffff', held[1].id] })
+  assert.deepEqual(approved.done.map(d => d.id), [held[0].id, held[1].id])
+  assert.deepEqual(approved.failed, [{ id: 'inbox_ffffffffffffffff', status: 404, error: 'Inbox item not found' }])
+  assert.equal(created.length, 2)
+  const dismissed = await inbox.bulk({ action: 'dismiss', ids: [held[2].id] })
+  assert.deepEqual(dismissed.done.map(d => d.id), [held[2].id])
+  assert.equal((await inbox.list()).count, 0)
+  assert.deepEqual(notified, [1, 0])
+})
+
+test('validateBulk checks the action and ids strictly', () => {
+  const id = 'inbox_0123456789abcdef'
+  assert.deepEqual(validateBulk({ action: 'approve', ids: [id] }), { action: 'approve', ids: [id] })
+  for (const body of [
+    null,
+    { action: 'delete', ids: [id] },
+    { action: 'approve', ids: [] },
+    { action: 'approve', ids: 'x' },
+    { action: 'approve', ids: [id, id] },
+    { action: 'dismiss', ids: ['inbox_XYZ'] },
+    { action: 'dismiss', ids: ['../../etc'] },
+    { action: 'dismiss', ids: Array.from({ length: 101 }, (_, i) => `inbox_${i.toString(16).padStart(16, '0')}`) }
+  ]) {
+    assert.throws(() => validateBulk(body), (err) => err.status === 400, JSON.stringify(body)?.slice(0, 60))
+  }
+  assert.equal(isInboxId('inbox_0123456789abcdef'), true)
+  assert.equal(isInboxId('inbox_0123456789ABCDEF'), false)
+})
+
+test('auto-approve of model memories is off by default and only takes true or false', async (t) => {
+  const { inbox } = setup(t)
+  assert.deepEqual(await inbox.getSettings(), { autoApproveModel: false })
+  assert.deepEqual(await inbox.updateSettings({ autoApproveModel: true }), { autoApproveModel: true })
+  assert.deepEqual(await inbox.getSettings(), { autoApproveModel: true })
+  await assert.rejects(inbox.updateSettings({ autoApproveModel: 'yes' }), (err) => err.status === 400)
+  await assert.rejects(inbox.updateSettings({}), (err) => err.status === 400)
+})
