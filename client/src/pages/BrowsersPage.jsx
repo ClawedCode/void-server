@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useSocketEvent } from '../hooks/useSocketEvent';
+import { copyText } from '../utils/clipboard';
 
 export default function BrowsersPage() {
   const [browsers, setBrowsers] = useState([]);
@@ -183,8 +184,7 @@ export default function BrowsersPage() {
   const copyCommand = () => {
     const command = authModal?.commands?.[selectedPlatform];
     if (command) {
-      navigator.clipboard.writeText(command);
-      toast.success('Command copied to clipboard');
+      copyText(command, { success: 'Command copied to clipboard' });
     }
   };
 
