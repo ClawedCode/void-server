@@ -4,7 +4,7 @@
   "description": "Void Server",
   "main": "server/index.js",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "postinstall": "node -e \"require('fs').existsSync('scripts/fix-node-pty.js')&&require('./scripts/fix-node-pty.js')\"",

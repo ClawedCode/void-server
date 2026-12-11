@@ -28,7 +28,7 @@ npm run test:coverage:report    # Generate HTML report from V8 data
 
 ## Unit Tests
 
-`npm run test:unit` runs `node --test` over every `*.test.js` in `tests/unit/`, `server/`, `plugins/void-plugin-mud/tests/`, `plugins/void-plugin-discord/tests/`, `plugins/void-plugin-finetune/tests/` and `plugins/void-plugin-animation/tests/` (see `scripts/test-unit.js`). On Node 20/21 it runs each file in its own process, because the older `--test` runner can crash with "Unable to deserialize cloned data" when a test logs to stdout. The Docker image does not run unit tests; the PR Checks workflow does, on the Node major of the Dockerfile base image.
+`npm run test:unit` runs `node --test` over every `*.test.js` in `tests/unit/`, `server/`, `plugins/void-plugin-mud/tests/`, `plugins/void-plugin-discord/tests/`, `plugins/void-plugin-finetune/tests/` and `plugins/void-plugin-animation/tests/` (see `scripts/test-unit.js`) in a single parallel `node --test` run. On Node 22, and on Node 24 before 24.18 or 26 before 26.2, that runner has a bug (nodejs/node#62704) that can fail a random file with "Unable to deserialize cloned data". The script prints a note on those versions; rerun, or use Node 24.18+ for a reliable run. The Docker image does not run unit tests; the PR Checks workflow does, on the Node major of the Dockerfile base image.
 
 ### Clean-tree guard
 

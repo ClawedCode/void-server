@@ -1,34 +1,70 @@
-const { spawn, execFileSync } = require('child_process');
+const { spawn, execFile } = require('child_process');
+const { promisify } = require('util');
 const fs = require('fs').promises;
-const fsSync = require('fs');
 const path = require('path');
-const https = require('https');
-const http = require('http');
 const AdmZip = require('adm-zip');
 
 const { DATA_DIR } = require('../utils/data-dir');
-const BIN_DIR = path.join(DATA_DIR, 'bin');
+const { HttpError } = require('../lib/http-error');
+const { downloadVerified } = require('../utils/verified-download');
 
-// Static ffmpeg download URLs (auto-updated from GitHub releases)
-const FFMPEG_URLS = {
-  win32: {
-    url: 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip',
-    binary: 'ffmpeg.exe',
-    extractPath: 'ffmpeg-master-latest-win64-gpl/bin'
-  },
-  darwin: {
-    url: 'https://evermeet.cx/ffmpeg/getrelease/zip',
-    binary: 'ffmpeg',
-    extractPath: ''
-  },
-  linux: {
-    url: 'https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz',
-    binary: 'ffmpeg',
-    extractPath: 'ffmpeg-*-amd64-static'
-  }
+const FFMPEG_VERSION = '9.1';
+// A stalled download would hold every caller sharing it; give up after this long per archive.
+const DOWNLOAD_TIMEOUT_MS = 15 * 60 * 1000;
+
+// Pinned ffmpeg 9.1 builds per platform-arch. Every SHA-256 comes from the publisher's own checksum
+// file (BtbN's checksums.sha256 for the 2026-11-30 auto-build, martin-riedl.de's per-file .sha256).
+// `members` maps the exact archive entry to the file name installed in data/bin; nothing else is extracted.
+// A platform-arch not listed here never downloads: the caller gets the "install ffmpeg" 503.
+const BTBN = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45';
+const BTBN_BUILD = 'ffmpeg-n9.1-7-gb19b76de55';
+const RIEDL = 'https://ffmpeg.martin-riedl.de/download/macos';
+
+const btbn = (target, ext, exe, sha256) => {
+  const dir = `${BTBN_BUILD}-${target}-gpl-9.1`;
+  return [{
+    url: `${BTBN}/${dir}.${ext}`,
+    sha256,
+    members: { [`${dir}/bin/ffprobe${exe}`]: `ffprobe${exe}`, [`${dir}/bin/ffmpeg${exe}`]: `ffmpeg${exe}` }
+  }];
 };
 
+const riedl = (build, ffprobeSha256, ffmpegSha256) => [
+  { url: `${RIEDL}/${build}/ffprobe.zip`, sha256: ffprobeSha256, members: { ffprobe: 'ffprobe' } },
+  { url: `${RIEDL}/${build}/ffmpeg.zip`, sha256: ffmpegSha256, members: { ffmpeg: 'ffmpeg' } }
+];
+
+const FFMPEG_DOWNLOADS = {
+  'linux-x64': btbn('linux64', 'tar.xz', '', '1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173'),
+  'linux-arm64': btbn('linuxarm64', 'tar.xz', '', '4d1269102e02fc809d6564c8c914b955e8210c7cda4a0ae6abaa8601a6388c0f'),
+  'win32-x64': btbn('win64', 'zip', '.exe', '9eed0a1d7afe36f2ecb44c03104a545c62ef87cc017f7d862ea18bffe0204a14'),
+  'win32-arm64': btbn('winarm64', 'zip', '.exe', 'aacf1a4bb73a3da118361d0a7e02dc9a3ebbd805b9218994b1a1cfad2579b73f'),
+  'darwin-arm64': riedl('arm64/1795207104_9.1',
+    '6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd',
+    '1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1'),
+  'darwin-x64': riedl('amd64/1795212433_9.1',
+    '41ca7b7cba7992e33f1da3f1bf54db8ec103a4d387b1bfac3162062e8b1074ad',
+    '35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e')
+};
+
+const defaultDeps = () => ({
+  binDir: path.join(DATA_DIR, 'bin'),
+  platform: process.platform,
+  arch: process.arch,
+  fetch: (...a) => fetch(...a),
+  runTar: (args) => promisify(execFile)('tar', args, { windowsHide: true }),
+  downloads: FFMPEG_DOWNLOADS
+});
+let deps = defaultDeps();
+// Tests only: swap the network, tar, platform and install directory.
+const setFfmpegDeps = (patch) => { deps = { ...deps, ...patch }; cachedFfmpegPath = null; inflightDownload = null; };
+const resetFfmpegDeps = () => setFfmpegDeps(defaultDeps());
+
 let cachedFfmpegPath = null;
+let inflightDownload = null;
+
+const exeName = (name) => (deps.platform === 'win32' ? `${name}.exe` : name);
+const exists = (p) => fs.access(p).then(() => true, () => false);
 
 /**
  * Check if a binary exists in PATH
@@ -57,150 +93,73 @@ function checkBinaryInPath(binary) {
   });
 }
 
-/**
- * Download file to destination
- */
-function downloadFile(url, destPath) {
-  return new Promise((resolve, reject) => {
-    const protocol = url.startsWith('https') ? https : http;
+// Extracts only the named members of a verified archive into staging; returns [{ src, name }].
+async function extractMembers(archive, members, staging) {
+  const entries = Object.keys(members);
+  const zip = archive.endsWith('.zip') ? new AdmZip(archive) : null;
+  if (!zip) await deps.runTar(['-xf', archive, '-C', staging, ...entries]);
 
-    const makeRequest = (currentUrl, redirectCount = 0) => {
-      if (redirectCount > 5) {
-        reject(new Error('Too many redirects'));
-        return;
-      }
+  const staged = [];
+  for (const entry of entries) {
+    const name = members[entry];
+    if (zip) {
+      const found = zip.getEntry(entry);
+      if (!found || found.isDirectory) throw new Error(`${entry} not found in the ffmpeg archive`);
+      await fs.writeFile(path.join(staging, name), found.getData());
+      staged.push({ src: path.join(staging, name), name });
+      continue;
+    }
+    const src = path.join(staging, entry);
+    const stat = await fs.lstat(src).catch(() => null);
+    if (!stat || !stat.isFile()) throw new Error(`${entry} in the ffmpeg archive is not a regular file`);
+    staged.push({ src, name });
+  }
+  return staged;
+}
 
-      console.log(`📥 Downloading from ${currentUrl.substring(0, 60)}...`);
+async function installPinned(archives) {
+  const binDir = deps.binDir;
+  await fs.mkdir(binDir, { recursive: true });
+  const staging = await fs.mkdtemp(path.join(binDir, '.ffmpeg-download-'));
 
-      protocol.get(currentUrl, (response) => {
-        // Handle redirects
-        if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
-          makeRequest(response.headers.location, redirectCount + 1);
-          return;
-        }
+  const install = async () => {
+    const staged = [];
+    for (const [i, { url, sha256, members }] of archives.entries()) {
+      const archive = path.join(staging, `archive-${i}${url.endsWith('.tar.xz') ? '.tar.xz' : '.zip'}`);
+      console.log(`📥 Downloading ffmpeg ${FFMPEG_VERSION} from ${new URL(url).host}`);
+      await downloadVerified(url, archive, { sha256, fetch: deps.fetch, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+      staged.push(...await extractMembers(archive, members, staging));
+    }
+    // ffmpeg goes last: its presence in data/bin is what marks the install complete.
+    const ffmpegName = exeName('ffmpeg');
+    staged.sort((a, b) => (a.name === ffmpegName) - (b.name === ffmpegName));
+    for (const { src, name } of staged) {
+      await fs.chmod(src, 0o755);
+      await fs.rename(src, path.join(binDir, name));
+    }
+    return path.join(binDir, ffmpegName);
+  };
 
-        if (response.statusCode !== 200) {
-          reject(new Error(`Download failed: ${response.statusCode}`));
-          return;
-        }
-
-        const file = fsSync.createWriteStream(destPath);
-        response.pipe(file);
-
-        file.on('finish', () => {
-          file.close();
-          resolve(destPath);
-        });
-
-        file.on('error', (err) => {
-          fsSync.unlinkSync(destPath);
-          reject(err);
-        });
-      }).on('error', reject);
-    };
-
-    makeRequest(url);
-  });
+  return install().finally(() => fs.rm(staging, { recursive: true, force: true }));
 }
 
 /**
- * Extract archive (zip or tar.xz)
+ * Download, verify and install the pinned ffmpeg (and ffprobe) for this platform.
+ * Concurrent callers share one download. Unsupported platforms get a 503 asking to install ffmpeg.
  */
-async function extractArchive(archivePath, destDir, extractPath) {
-  const isZip = archivePath.endsWith('.zip');
-
-  if (isZip) {
-    console.log('📦 Extracting zip archive...');
-    const zip = new AdmZip(archivePath);
-
-    // Find the binary in the zip
-    const entries = zip.getEntries();
-    for (const entry of entries) {
-      if (entry.entryName.endsWith('ffmpeg.exe') || entry.entryName.endsWith('/ffmpeg')) {
-        const content = entry.getData();
-        const destFile = path.join(destDir, path.basename(entry.entryName));
-        await fs.writeFile(destFile, content);
-        await fs.chmod(destFile, 0o755);
-        console.log(`✅ Extracted ${path.basename(entry.entryName)}`);
-
-        // Also extract ffprobe if available
-        const ffprobeName = entry.entryName.replace('ffmpeg', 'ffprobe');
-        const ffprobeEntry = entries.find(e => e.entryName === ffprobeName);
-        if (ffprobeEntry) {
-          const ffprobeContent = ffprobeEntry.getData();
-          const ffprobeDestFile = path.join(destDir, path.basename(ffprobeEntry.entryName));
-          await fs.writeFile(ffprobeDestFile, ffprobeContent);
-          await fs.chmod(ffprobeDestFile, 0o755);
-          console.log(`✅ Extracted ${path.basename(ffprobeEntry.entryName)}`);
-        }
-
-        return destFile;
-      }
-    }
-    throw new Error('ffmpeg binary not found in archive');
-  } else {
-    // tar.xz extraction (Linux)
-    console.log('📦 Extracting tar.xz archive...');
-    execFileSync('tar', ['-xf', archivePath, '-C', destDir], { stdio: 'inherit', windowsHide: true });
-
-    // Find extracted binary
-    const files = await fs.readdir(destDir);
-    for (const dir of files) {
-      const ffmpegPath = path.join(destDir, dir, 'ffmpeg');
-      const exists = await fs.access(ffmpegPath).then(() => true).catch(() => false);
-      if (exists) {
-        // Move to bin dir root
-        const destFile = path.join(destDir, 'ffmpeg');
-        await fs.rename(ffmpegPath, destFile);
-        await fs.chmod(destFile, 0o755);
-
-        // Also move ffprobe
-        const ffprobePath = path.join(destDir, dir, 'ffprobe');
-        const ffprobeExists = await fs.access(ffprobePath).then(() => true).catch(() => false);
-        if (ffprobeExists) {
-          const ffprobeDestFile = path.join(destDir, 'ffprobe');
-          await fs.rename(ffprobePath, ffprobeDestFile);
-          await fs.chmod(ffprobeDestFile, 0o755);
-        }
-
-        return destFile;
-      }
-    }
-    throw new Error('ffmpeg binary not found after extraction');
+function downloadFfmpeg() {
+  const key = `${deps.platform}-${deps.arch}`;
+  const archives = deps.downloads[key];
+  if (!archives) {
+    return Promise.reject(new HttpError(503, `ffmpeg was not found and there is no verified download for ${key}. Install ffmpeg (it includes ffprobe) and try again.`));
   }
-}
-
-/**
- * Download and install ffmpeg
- */
-async function downloadFfmpeg() {
-  const platform = process.platform;
-  const config = FFMPEG_URLS[platform];
-
-  if (!config) {
-    throw new Error(`Unsupported platform: ${platform}. Please install ffmpeg manually.`);
+  if (!inflightDownload) {
+    console.log(`🔧 FFmpeg not found. Downloading pinned ffmpeg ${FFMPEG_VERSION} for ${key}...`);
+    inflightDownload = installPinned(archives)
+      .then((ffmpegPath) => { console.log(`✅ FFmpeg installed to ${ffmpegPath}`); return ffmpegPath; })
+      .finally(() => { inflightDownload = null; });
   }
-
-  console.log(`🔧 FFmpeg not found. Downloading for ${platform}...`);
-
-  // Create bin directory
-  await fs.mkdir(BIN_DIR, { recursive: true });
-
-  // Download archive
-  const archiveExt = config.url.includes('.tar.xz') ? '.tar.xz' : '.zip';
-  const archivePath = path.join(BIN_DIR, `ffmpeg-download${archiveExt}`);
-
-  await downloadFile(config.url, archivePath);
-
-  // Extract
-  const ffmpegPath = await extractArchive(archivePath, BIN_DIR, config.extractPath);
-
-  // Cleanup archive
-  await fs.unlink(archivePath).catch(() => {});
-
-  console.log(`✅ FFmpeg installed to ${ffmpegPath}`);
-
-  return ffmpegPath;
+  return inflightDownload;
 }
 
 /**
@@ -208,18 +167,11 @@ async function downloadFfmpeg() {
  */
 async function getFfmpegPath() {
   // Return cached path if valid
-  if (cachedFfmpegPath) {
-    const exists = await fs.access(cachedFfmpegPath).then(() => true).catch(() => false);
-    if (exists) return cachedFfmpegPath;
-  }
-
-  const isWindows = process.platform === 'win32';
-  const binaryName = isWindows ? 'ffmpeg.exe' : 'ffmpeg';
+  if (cachedFfmpegPath && await exists(cachedFfmpegPath)) return cachedFfmpegPath;
 
   // Check local bin directory first
-  const localPath = path.join(BIN_DIR, binaryName);
-  const localExists = await fs.access(localPath).then(() => true).catch(() => false);
-  if (localExists) {
+  const localPath = path.join(deps.binDir, exeName('ffmpeg'));
+  if (await exists(localPath)) {
     cachedFfmpegPath = localPath;
     return localPath;
   }
@@ -231,7 +183,6 @@ async function getFfmpegPath() {
     return pathBinary;
   }
 
-  // Download ffmpeg
   cachedFfmpegPath = await downloadFfmpeg();
   return cachedFfmpegPath;
 }
@@ -242,13 +193,9 @@ async function getFfmpegPath() {
 async function getFfprobePath() {
   const ffmpegPath = await getFfmpegPath();
   const dir = path.dirname(ffmpegPath);
-  const isWindows = process.platform === 'win32';
-  const ffprobeName = isWindows ? 'ffprobe.exe' : 'ffprobe';
-
   // Check same directory as ffmpeg
-  const localPath = path.join(dir, ffprobeName);
-  const localExists = await fs.access(localPath).then(() => true).catch(() => false);
-  if (localExists) return localPath;
+  const localPath = path.join(dir, exeName('ffprobe'));
+  if (await exists(localPath)) return localPath;
 
   // Check PATH
   const pathBinary = await checkBinaryInPath('ffprobe');
@@ -261,13 +208,8 @@ async function getFfprobePath() {
  * Check if ffmpeg is available (without downloading)
  */
 async function isFfmpegAvailable() {
-  const isWindows = process.platform === 'win32';
-  const binaryName = isWindows ? 'ffmpeg.exe' : 'ffmpeg';
-
   // Check local
-  const localPath = path.join(BIN_DIR, binaryName);
-  const localExists = await fs.access(localPath).then(() => true).catch(() => false);
-  if (localExists) return true;
+  if (await exists(path.join(deps.binDir, exeName('ffmpeg')))) return true;
 
   // Check PATH
   const pathBinary = await checkBinaryInPath('ffmpeg');
@@ -324,5 +266,8 @@ module.exports = {
   isFfmpegAvailable,
   runFfmpeg,
   runFfprobe,
-  downloadFfmpeg
+  downloadFfmpeg,
+  FFMPEG_DOWNLOADS,
+  setFfmpegDeps,
+  resetFfmpegDeps
 };
