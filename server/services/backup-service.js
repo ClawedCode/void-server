@@ -17,8 +17,9 @@ const { execFile } = require('child_process');
 const { DATA_DIR } = require('../utils/data-dir');
 const EventEmitter = require('events');
 const { broadcast } = require('../utils/broadcast');
-const { Neo4jService } = require('./neo4j-service');
-const { writeJsonAtomic } = require('../lib/atomic-json');
+const { getNeo4jService } = require('./neo4j-service');
+const { exportGraph, restoreGraph, countSections } = require('./neo4j-export');
+const { writeJsonAtomic, writeFileAtomic } = require('../lib/atomic-json');
 const { getScheduler } = require('./scheduler');
 const { parseCron } = require('../lib/cron');
 const { HttpError } = require('../lib/http-error');
@@ -112,9 +113,11 @@ function sanitizeConfigUpdate(input) {
 }
 
 class BackupService extends EventEmitter {
-  constructor({ scheduler, dataDir } = {}) {
+  // neo4j: the graph service to use (tests pass a fake); defaults to the shared one.
+  constructor({ scheduler, dataDir, neo4j } = {}) {
     super();
     this.scheduler = scheduler || getScheduler();
+    this.neo4j = neo4j || null;
 
     this.dataDir = dataDir || DATA_DIR;
     this.configDir = this.dataDir;
@@ -177,6 +180,11 @@ class BackupService extends EventEmitter {
     await writeJsonAtomic(this.configFile, config);
     this.config = config;
     this.emit('config:updated', config);
+  }
+
+  // The shared Neo4j service, looked up on first use. Never closed here: other services use it too.
+  graph() {
+    return this.neo4j || getNeo4jService();
   }
 
   async getStatus() {
@@ -271,283 +279,89 @@ class BackupService extends EventEmitter {
     };
   }
 
-  // inSnapshot: part of a full snapshot, where Neo4j being down is a skip rather than a failure.
+  // inSnapshot: part of a full snapshot (which already holds the lock), where Neo4j being down is
+  // a skip rather than a failure. Refused with { success: false, busy: true } while a backup,
+  // snapshot or restore runs. Any failure resolves { success: false, error } and skips pruning.
   async runBackup({ inSnapshot = false } = {}) {
     await this.initialize();
+    if (!inSnapshot) {
+      const busy = this.busyReason();
+      if (busy) return { success: false, busy: true, error: busy };
+    }
 
     this.isRunning = true;
+    return this.backupSteps({ inSnapshot }).finally(() => { this.isRunning = false; });
+  }
+
+  async backupSteps({ inSnapshot }) {
     this.lastRun = new Date().toISOString();
     broadcast('backup:started', { timestamp: this.lastRun });
-
     this.log('Starting database backup...');
 
     const startTime = Date.now();
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, -5);
     const backupFileName = `backup_${timestamp}.json`;
     const backupPath = path.join(this.config.backupPath, backupFileName);
+    const base = { timestamp: this.lastRun, fileName: backupFileName, path: backupPath };
 
-    let result = {
-      success: false,
-      timestamp: this.lastRun,
-      fileName: backupFileName,
-      path: backupPath,
-      duration: 0,
-      size: 0,
-      error: null,
-      stats: {}
-    };
+    const result = await this.writeExport(backupPath).then(
+      ({ size, stats }) => ({ ...base, success: true, size, error: null, stats }),
+      err => ({ ...base, success: false, size: 0, error: err.message, stats: {} })
+    );
+    result.duration = Date.now() - startTime;
 
-    const neo4j = new Neo4jService();
-
-    const isAvailable = await neo4j.isAvailable().catch(() => false);
-    if (!isAvailable) {
-      result.error = 'Neo4j is not available';
-      result.duration = Date.now() - startTime;
+    if (result.success) {
+      this.log(`Backup complete: ${backupFileName} (${this.formatBytes(result.size)})`);
+      this.log(`   ${Object.entries(result.stats).filter(([, n]) => n).map(([key, n]) => `${key}: ${n}`).join(', ') || 'empty graph'}`);
+      await this.runMaintenance();
+    } else {
       this.log(`Backup failed: ${result.error}`, 'error');
       if (!inSnapshot) coreNotice('backup-failed', { error: result.error });
-      await this.addToHistory(result);
-      this.isRunning = false;
-      broadcast('backup:completed', result);
-      return result;
     }
 
-    await fs.mkdir(this.config.backupPath, { recursive: true });
-
-    const data = {
-      metadata: {
-        exportedAt: new Date().toISOString(),
-        version: '1.1'
-      },
-      users: [],
-      memories: [],
-      interactions: [],
-      conversations: [],
-      mentions: [],
-      relations: []
-    };
-
-    const userResults = await neo4j.read('MATCH (u:User) RETURN u ORDER BY u.handle').catch(() => []);
-    data.users = userResults.map(r => this.normalizeProperties(r.u.properties));
-
-    const memoryResults = await neo4j.read('MATCH (m:Memory) RETURN m ORDER BY m.timestamp DESC').catch(() => []);
-    data.memories = memoryResults.map(r => this.normalizeProperties(r.m.properties));
-
-    const interactionResults = await neo4j.read(`
-      MATCH (u:User)-[r:INTERACTED_WITH]->(s:User)
-      RETURN u.handle as user, s.handle as system, properties(r) as relationship
-    `).catch(() => []);
-    data.interactions = interactionResults.map(r => ({
-      from: r.user,
-      to: r.system,
-      ...this.normalizeProperties(r.relationship)
-    }));
-
-    const conversationResults = await neo4j.read('MATCH (c:Conversation) RETURN c').catch(() => []);
-    data.conversations = conversationResults.map(r => this.normalizeProperties(r.c.properties));
-
-    // Export MENTIONS relationships (Memory -> User)
-    const mentionResults = await neo4j.read(`
-      MATCH (m:Memory)-[r:MENTIONS]->(u:User)
-      RETURN m.id as memoryId, u.handle as userHandle, properties(r) as props
-    `).catch(() => []);
-    data.mentions = mentionResults.map(r => ({
-      memoryId: r.memoryId,
-      userHandle: r.userHandle,
-      ...this.normalizeProperties(r.props || {})
-    }));
-
-    // Export RELATES_TO relationships (Memory -> Memory)
-    const relationResults = await neo4j.read(`
-      MATCH (m1:Memory)-[r:RELATES_TO]->(m2:Memory)
-      RETURN m1.id as fromId, m2.id as toId, properties(r) as props
-    `).catch(() => []);
-    data.relations = relationResults.map(r => ({
-      fromId: r.fromId,
-      toId: r.toId,
-      ...this.normalizeProperties(r.props || {})
-    }));
-
-    await neo4j.close();
-
-    const jsonContent = JSON.stringify(data, null, 2);
-    await fs.writeFile(backupPath, jsonContent);
-
-    const stats = await fs.stat(backupPath);
-    const duration = Date.now() - startTime;
-
-    result = {
-      success: true,
-      timestamp: this.lastRun,
-      fileName: backupFileName,
-      path: backupPath,
-      duration,
-      size: stats.size,
-      error: null,
-      stats: {
-        users: data.users.length,
-        memories: data.memories.length,
-        interactions: data.interactions.length,
-        conversations: data.conversations.length,
-        mentions: data.mentions.length,
-        relations: data.relations.length
-      }
-    };
-
-    this.log(`Backup complete: ${backupFileName} (${this.formatBytes(stats.size)})`);
-    this.log(`   Users: ${data.users.length}, Memories: ${data.memories.length}, Mentions: ${data.mentions.length}, Relations: ${data.relations.length}`);
-
-    await this.runMaintenance();
-
     await this.addToHistory(result);
-
-    this.isRunning = false;
     broadcast('backup:completed', result);
-
     return result;
   }
 
+  // Exports the graph to backupPath (written whole or not at all). Rejects when Neo4j is down or a
+  // query fails.
+  async writeExport(backupPath) {
+    const neo4j = this.graph();
+    if (!await neo4j.isAvailable().catch(() => false)) throw new Error('Neo4j is not available');
+
+    const data = await exportGraph(neo4j);
+    await writeFileAtomic(backupPath, JSON.stringify(data, null, 2));
+    const { size } = await fs.stat(backupPath);
+    return { size, stats: countSections(data) };
+  }
+
+  // Restores a Neo4j export (any version). Refused with { success: false, busy: true } while a
+  // backup, snapshot or restore runs.
   async restoreBackup(backupData, options = {}) {
     await this.initialize();
+    const busy = this.busyReason();
+    if (busy) return { success: false, busy: true, error: busy, errors: [busy] };
 
-    const { clearExisting = false } = options;
+    this.restoring = true;
+    return this.restoreGraphSteps(backupData, options).finally(() => { this.restoring = false; });
+  }
+
+  async restoreGraphSteps(backupData, { clearExisting = false } = {}) {
     this.log('Starting database restore...');
     broadcast('restore:started', { timestamp: new Date().toISOString() });
-
     const startTime = Date.now();
-    const result = {
-      success: false,
-      duration: 0,
-      stats: {
-        users: 0,
-        memories: 0,
-        interactions: 0,
-        conversations: 0,
-        mentions: 0,
-        relations: 0
-      },
-      errors: []
-    };
 
-    const neo4j = new Neo4jService();
-    const isAvailable = await neo4j.isAvailable().catch(() => false);
-    if (!isAvailable) {
-      result.errors.push('Neo4j is not available');
-      result.duration = Date.now() - startTime;
-      this.log(`Restore failed: Neo4j not available`, 'error');
-      broadcast('restore:completed', result);
-      return result;
-    }
-
-    // Optionally clear existing data
-    if (clearExisting) {
-      this.log('Clearing existing data...');
-      await neo4j.write('MATCH (n) DETACH DELETE n').catch(err => {
-        result.errors.push(`Failed to clear data: ${err.message}`);
-      });
-    }
-
-    // Restore Users
-    if (backupData.users?.length > 0) {
-      this.log(`Restoring ${backupData.users.length} users...`);
-      for (const user of backupData.users) {
-        await neo4j.write(`
-          MERGE (u:User {handle: $handle})
-          SET u += $props
-        `, { handle: user.handle, props: user }).catch(err => {
-          result.errors.push(`User ${user.handle}: ${err.message}`);
-        });
-        result.stats.users++;
-      }
-    }
-
-    // Restore Memories
-    if (backupData.memories?.length > 0) {
-      this.log(`Restoring ${backupData.memories.length} memories...`);
-      for (const memory of backupData.memories) {
-        await neo4j.write(`
-          MERGE (m:Memory {id: $id})
-          SET m += $props
-        `, { id: memory.id, props: memory }).catch(err => {
-          result.errors.push(`Memory ${memory.id}: ${err.message}`);
-        });
-        result.stats.memories++;
-      }
-    }
-
-    // Restore Conversations
-    if (backupData.conversations?.length > 0) {
-      this.log(`Restoring ${backupData.conversations.length} conversations...`);
-      for (const conv of backupData.conversations) {
-        await neo4j.write(`
-          MERGE (c:Conversation {id: $id})
-          SET c += $props
-        `, { id: conv.id, props: conv }).catch(err => {
-          result.errors.push(`Conversation ${conv.id}: ${err.message}`);
-        });
-        result.stats.conversations++;
-      }
-    }
-
-    // Restore INTERACTED_WITH relationships
-    if (backupData.interactions?.length > 0) {
-      this.log(`Restoring ${backupData.interactions.length} interactions...`);
-      for (const interaction of backupData.interactions) {
-        const { from, to, ...props } = interaction;
-        await neo4j.write(`
-          MATCH (u1:User {handle: $from})
-          MATCH (u2:User {handle: $to})
-          MERGE (u1)-[r:INTERACTED_WITH]->(u2)
-          SET r += $props
-        `, { from, to, props }).catch(err => {
-          result.errors.push(`Interaction ${from}->${to}: ${err.message}`);
-        });
-        result.stats.interactions++;
-      }
-    }
-
-    // Restore MENTIONS relationships
-    if (backupData.mentions?.length > 0) {
-      this.log(`Restoring ${backupData.mentions.length} mentions...`);
-      for (const mention of backupData.mentions) {
-        const { memoryId, userHandle, ...props } = mention;
-        await neo4j.write(`
-          MATCH (m:Memory {id: $memoryId})
-          MATCH (u:User {handle: $userHandle})
-          MERGE (m)-[r:MENTIONS]->(u)
-          SET r += $props
-        `, { memoryId, userHandle, props }).catch(err => {
-          result.errors.push(`Mention ${memoryId}->${userHandle}: ${err.message}`);
-        });
-        result.stats.mentions++;
-      }
-    }
-
-    // Restore RELATES_TO relationships
-    if (backupData.relations?.length > 0) {
-      this.log(`Restoring ${backupData.relations.length} relations...`);
-      for (const relation of backupData.relations) {
-        const { fromId, toId, ...props } = relation;
-        await neo4j.write(`
-          MATCH (m1:Memory {id: $fromId})
-          MATCH (m2:Memory {id: $toId})
-          MERGE (m1)-[r:RELATES_TO]->(m2)
-          SET r += $props
-        `, { fromId, toId, props }).catch(err => {
-          result.errors.push(`Relation ${fromId}->${toId}: ${err.message}`);
-        });
-        result.stats.relations++;
-      }
-    }
-
-    await neo4j.close();
-
+    const neo4j = this.graph();
+    const result = await neo4j.isAvailable().catch(() => false)
+      ? await restoreGraph(neo4j, backupData, { clearExisting, log: (message) => this.log(message) })
+      : { stats: countSections({}), errors: ['Neo4j is not available'] };
     result.success = result.errors.length === 0;
     result.duration = Date.now() - startTime;
 
-    this.log(`Restore complete: ${result.stats.users} users, ${result.stats.memories} memories, ${result.stats.mentions} mentions, ${result.stats.relations} relations`);
-    if (result.errors.length > 0) {
-      this.log(`   ${result.errors.length} errors occurred`, 'warning');
-    }
+    const { stats, errors } = result;
+    this.log(`Restore complete: ${stats.users} users, ${stats.memories} memories, ${stats.mentions} mentions, ${stats.relations} relations, ${stats.federationPeers} peers`);
+    if (errors.length > 0) this.log(`   ${errors.length} errors occurred`, 'warning');
 
     broadcast('restore:completed', result);
     return result;
@@ -559,21 +373,13 @@ class BackupService extends EventEmitter {
     // Prevent path traversal - only allow basenames
     const sanitizedFileName = path.basename(fileName);
     const backupPath = path.join(this.config.backupPath, sanitizedFileName);
-    const exists = await fs.access(backupPath).then(() => true).catch(() => false);
-    if (!exists) {
+    const raw = await fs.readFile(backupPath).catch(() => null);
+    if (!raw) {
       return { success: false, error: `Backup file not found: ${fileName}` };
     }
 
-    let content = await fs.readFile(backupPath, 'utf8');
-
-    // Handle gzipped files
-    if (sanitizedFileName.endsWith('.gz')) {
-      const buffer = await fs.readFile(backupPath);
-      content = zlib.gunzipSync(buffer).toString('utf8');
-    }
-
-    const backupData = JSON.parse(content);
-    return this.restoreBackup(backupData, { clearExisting: false });
+    const content = sanitizedFileName.endsWith('.gz') ? zlib.gunzipSync(raw) : raw;
+    return this.restoreBackup(JSON.parse(content.toString('utf8')), { clearExisting: false });
   }
 
   async listBackups() {
@@ -808,10 +614,7 @@ class BackupService extends EventEmitter {
   }
 
   async snapshotSteps(reason) {
-    const exported = await this.runBackup({ inSnapshot: true }).catch(err => {
-      this.isRunning = false;
-      return { success: false, error: err.message };
-    });
+    const exported = await this.runBackup({ inSnapshot: true }).catch(err => ({ success: false, error: err.message }));
     const neo4j = exported.success
       ? { status: 'ok', path: exported.path, fileName: exported.fileName }
       : { status: 'skipped', reason: exported.error || 'Neo4j export failed' };
@@ -1012,56 +815,6 @@ class BackupService extends EventEmitter {
     return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i];
   }
 
-  // Convert Neo4j Integer and DateTime types to plain JS values
-  normalizeProperties(obj) {
-    if (obj === null || obj === undefined) return obj;
-
-    // Handle BigInt
-    if (typeof obj === 'bigint') {
-      return Number(obj);
-    }
-
-    if (typeof obj !== 'object') return obj;
-
-    // Neo4j Integer (has low/high properties) - handle BigInt in low/high
-    if ('low' in obj && 'high' in obj && Object.keys(obj).length === 2) {
-      const low = typeof obj.low === 'bigint' ? Number(obj.low) : obj.low;
-      return low;
-    }
-
-    // Neo4j DateTime (has year, month, day, etc.)
-    if ('year' in obj && 'month' in obj && 'day' in obj) {
-      const toNum = (val) => {
-        if (val === null || val === undefined) return 0;
-        if (typeof val === 'bigint') return Number(val);
-        if (typeof val === 'object' && 'low' in val) {
-          return typeof val.low === 'bigint' ? Number(val.low) : val.low;
-        }
-        return Number(val) || 0;
-      };
-
-      const year = toNum(obj.year);
-      const month = toNum(obj.month);
-      const day = toNum(obj.day);
-      const hour = toNum(obj.hour);
-      const minute = toNum(obj.minute);
-      const second = toNum(obj.second);
-      return new Date(Date.UTC(year, month - 1, day, hour, minute, second)).toISOString();
-    }
-
-    // Array
-    if (Array.isArray(obj)) {
-      return obj.map(item => this.normalizeProperties(item));
-    }
-
-    // Object - recursively normalize
-    const normalized = {};
-    for (const [key, value] of Object.entries(obj)) {
-      normalized[key] = this.normalizeProperties(value);
-    }
-    return normalized;
-  }
-
   log(message, level = 'info') {
     const emoji = {
       info: '📦',
@@ -1075,7 +828,7 @@ class BackupService extends EventEmitter {
   }
 
   async runHealthCheck() {
-    const neo4j = new Neo4jService();
+    const neo4j = this.graph();
 
     const isAvailable = await neo4j.isAvailable().catch(() => false);
     if (!isAvailable) {
@@ -1097,8 +850,6 @@ class BackupService extends EventEmitter {
     const memoryCount = await neo4j.read('MATCH (m:Memory) RETURN count(m) as count').catch(() => [{ count: 0 }]);
     const userCount = await neo4j.read('MATCH (u:User) RETURN count(u) as count').catch(() => [{ count: 0 }]);
     const relationshipCount = await neo4j.read('MATCH ()-[r]-() RETURN count(r) as count').catch(() => [{ count: 0 }]);
-
-    await neo4j.close();
 
     return {
       success: true,
