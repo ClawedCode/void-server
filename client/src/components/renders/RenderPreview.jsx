@@ -113,6 +113,7 @@ const RenderPreview = ({ render }) => {
         ) : (
           <img
             src={url}
+            loading="lazy"
             alt={`Render ${render.id}`}
             className="max-w-full max-h-[60vh] rounded border border-border bg-background"
             data-testid="render-image"

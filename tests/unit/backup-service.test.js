@@ -228,3 +228,118 @@ test('scheduleFromConfig maps named schedules and honours a stored cron expressi
   assert.deepEqual(scheduleFromConfig({ schedule: 'manual', time: '02:00' }), { type: 'manual' })
   assert.deepEqual(scheduleFromConfig({ schedule: 'not a schedule', time: '02:00' }), { type: 'manual' })
 })
+
+// ---- Neo4j export runs ----------------------------------------------------
+
+const { fakeNeo4j } = require('./helpers/fake-neo4j')
+const { getNeo4jService } = require('../../server/services/neo4j-service')
+
+const GRAPH = {
+  nodes: { User: [{ handle: 'alice' }], Memory: [{ id: 'm1' }], FederationPeer: [{ serverId: 'p1' }, { serverId: 'p2' }] },
+  rels: { TRUSTS: [['p1', 'p2', {}]] }
+}
+
+// A service on a fake graph, with its exports in a temp dir that holds one archive past retention.
+const makeExporter = async (t, graph = GRAPH) => {
+  t.mock.method(console, 'log', () => {})
+  const { service } = makeService()
+  service.neo4j = fakeNeo4j(graph)
+  await service.initialize()
+  const backupPath = tempDir('backup-exports-')
+  const oldArchive = path.join(backupPath, 'backup_old.json.gz')
+  fs.writeFileSync(oldArchive, zlib.gzipSync('{}'))
+  const old = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000)
+  fs.utimesSync(oldArchive, old, old)
+  service.config.backupPath = backupPath
+  return { service, backupPath, oldArchive }
+}
+
+const exportsIn = (dir) => fs.readdirSync(dir).filter(f => f.endsWith('.json'))
+
+test('runBackup exports every section through the shared service and leaves it open', async (t) => {
+  const { service, backupPath, oldArchive } = await makeExporter(t)
+  const result = await service.runBackup()
+  assert.equal(result.success, true)
+  assert.equal(service.isRunning, false)
+  assert.equal(service.neo4j.closed, 0, 'the shared driver stays open')
+  assert.deepEqual(exportsIn(backupPath), [result.fileName])
+  const data = JSON.parse(fs.readFileSync(result.path, 'utf8'))
+  assert.deepEqual(data.trusts, [{ fromServerId: 'p1', toServerId: 'p2' }])
+  assert.equal(result.stats.federationPeers, 2)
+  assert.equal(fs.existsSync(oldArchive), false, 'maintenance ran after a good export')
+  assert.equal((await service.getBackupHistory()).backups[0].success, true)
+
+  assert.equal(new BackupService().graph(), getNeo4jService(), 'defaults to the shared Neo4j service')
+})
+
+test('a failed export query fails the backup, writes nothing and prunes nothing', async (t) => {
+  const { service, backupPath, oldArchive } = await makeExporter(t, { ...GRAPH, failRead: 'n:Memory' })
+  const result = await service.runBackup()
+  assert.equal(result.success, false)
+  assert.match(result.error, /read failed/)
+  assert.equal(service.isRunning, false)
+  assert.deepEqual(exportsIn(backupPath), [])
+  assert.deepEqual(fs.readdirSync(backupPath).filter(f => f.endsWith('.tmp')), [])
+  assert.equal(fs.existsSync(oldArchive), true, 'older archives kept')
+  const [entry] = (await service.getBackupHistory()).backups
+  assert.equal(entry.success, false)
+})
+
+test('Neo4j being down fails the backup without touching older archives', async (t) => {
+  const { service, oldArchive } = await makeExporter(t, { available: false })
+  const result = await service.runBackup()
+  assert.equal(result.success, false)
+  assert.equal(result.error, 'Neo4j is not available')
+  assert.equal(fs.existsSync(oldArchive), true)
+})
+
+test('runBackup releases the lock when a step throws', async (t) => {
+  const { service } = await makeExporter(t)
+  service.runMaintenance = async () => { throw new Error('disk gone') }
+  await assert.rejects(service.runBackup(), /disk gone/)
+  assert.equal(service.isRunning, false)
+  assert.equal(service.isBusy(), false)
+})
+
+test('a second manual backup is refused while one runs', async (t) => {
+  const { service, backupPath } = await makeExporter(t, { ...GRAPH, readDelay: 20 })
+  const first = service.runBackup()
+  const second = await service.runBackup()
+  assert.deepEqual(second, { success: false, busy: true, error: 'A Neo4j backup is in progress' })
+  assert.equal((await first).success, true)
+  assert.equal(exportsIn(backupPath).length, 1)
+
+  service.snapshotRunning = true
+  assert.equal((await service.runBackup()).busy, true, 'refused during a snapshot')
+  assert.equal((await service.runBackup({ inSnapshot: true })).success, true, 'the snapshot\'s own export runs')
+})
+
+test('restoreBackup restores an older export and is refused while busy', async (t) => {
+  const { service } = await makeExporter(t)
+  const legacy = { metadata: { version: '1.1' }, users: [{ handle: 'alice' }], memories: [{ id: 'm1' }], mentions: [{ memoryId: 'm1', userHandle: 'alice' }] }
+  const result = await service.restoreBackup(legacy)
+  assert.equal(result.success, true)
+  assert.equal(result.stats.users, 1)
+  assert.equal(result.stats.mentions, 1)
+  assert.equal(result.stats.federationPeers, 0)
+  assert.equal(service.restoring, false)
+
+  service.isRunning = true
+  const busy = await service.restoreBackup(legacy)
+  assert.equal(busy.busy, true)
+  assert.equal(busy.success, false)
+  service.isRunning = false
+
+  service.graph = () => { throw new Error('no graph') }
+  await assert.rejects(service.restoreBackup(legacy), /no graph/)
+  assert.equal(service.restoring, false, 'the lock is released after a throw')
+})
+
+test('restoreFromFile reads gzipped exports', async (t) => {
+  const { service, backupPath } = await makeExporter(t)
+  fs.writeFileSync(path.join(backupPath, 'backup_x.json.gz'), zlib.gzipSync(JSON.stringify({ metadata: {}, users: [{ handle: 'bob' }] })))
+  const result = await service.restoreFromFile('backup_x.json.gz')
+  assert.equal(result.success, true)
+  assert.equal(result.stats.users, 1)
+  assert.equal((await service.restoreFromFile('backup_missing.json')).success, false)
+})

@@ -2,7 +2,7 @@
 
 Client-side Ed25519 signature verification plugin for void-server.
 
-![Signature Verification](screenshot.png)
+![Signature Verification](screenshot.webp)
 
 ## Features
 
@@ -20,14 +20,6 @@ Client-side Ed25519 signature verification plugin for void-server.
 2. Find "void-plugin-verify" in the available plugins list
 3. Click **Install**
 4. Restart the server when prompted
-
-### Via Command Line
-
-```bash
-cd void-server
-git submodule add https://github.com/anthropics/void-plugin-verify.git plugins/void-plugin-verify
-git submodule update --init --recursive
-```
 
 ## Usage
 

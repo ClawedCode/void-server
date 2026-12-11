@@ -59,6 +59,7 @@ export default function TurnCard({ gameId, turn, version, onRerender, onStatus, 
       {card.url && (
         <img
           src={card.url}
+          loading="lazy"
           alt={`Turn ${turn} card`}
           data-testid="turn-card-image"
           className={`w-full rounded border border-[var(--color-border)] object-contain ${large ? 'max-h-[75vh]' : ''}`}

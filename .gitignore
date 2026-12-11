@@ -32,7 +32,6 @@ Thumbs.db
 # Plugins - track core plugins, ignore third-party
 plugins/*
 !plugins/README.md
-!plugins/.gitkeep
 !plugins/manifest.json
 !plugins/void-plugin-ascii/
 !plugins/void-plugin-verify/
