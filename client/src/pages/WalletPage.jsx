@@ -620,6 +620,7 @@ const OverviewTab = ({ wallet, onBuyToken }) => (
                     <>
                       <img
                         src={token.logoURI}
+                        loading="lazy"
                         alt={token.symbol}
                         className="w-full h-full object-cover rounded-full"
                         style={{ width: '40px', height: '40px' }}
