@@ -49,8 +49,9 @@ test('with Neo4j down the data snapshot is still taken and the Neo4j part is mar
 
 test('a Neo4j export that throws is a skip too, and frees the running flag', async (t) => {
   const { service } = await makeService(t)
-  service.runBackup = async () => {
-    service.isRunning = true
+  delete service.runBackup // the real one, so its own lock handling is what frees the flag
+  service.backupSteps = async () => {
+    assert.equal(service.isRunning, true)
     throw new Error('driver exploded')
   }
   const result = await service.runSnapshot()
