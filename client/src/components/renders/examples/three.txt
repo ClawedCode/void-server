@@ -1,0 +1,21 @@
+// setup({ THREE, renderer, canvas, width, height, fps, seed, random }) runs once and returns
+// { scene, camera, update(t, frame) }; update is called before each frame is drawn.
+function setup({ THREE, width, height }) {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x101018);
+  const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
+  camera.position.set(0, 0, 4);
+  const knot = new THREE.Mesh(
+    new THREE.TorusKnotGeometry(0.8, 0.28, 160, 24),
+    new THREE.MeshNormalMaterial()
+  );
+  scene.add(knot);
+  return {
+    scene,
+    camera,
+    update(t) {
+      knot.rotation.x = t * 0.8;
+      knot.rotation.y = t * 1.2;
+    },
+  };
+}
