@@ -28,11 +28,12 @@ const { createPluginNotify } = require('./services/plugin-notify');
 const { createPluginImagegen } = require('./services/plugin-imagegen');
 const { createPluginMedia } = require('./services/plugin-media');
 const { createPluginIpfs } = require('./services/plugin-ipfs');
+const { createPluginQueue } = require('./services/plugin-queue');
 const { createWorkerSupervisor } = require('./services/plugin-worker');
 const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-registry');
 const { getIncidents } = require('./services/incident-service');
 
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs'];
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs', 'queue'];
 const PLUGIN_PREFIX = 'void-plugin-';
 
 // Manifest "bodyLimit" (e.g. "4mb"): JSON body cap for requests under the plugin's apiPath
@@ -287,7 +288,9 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
           dataRoot: core.dataRoot,
           pluginName
         })
-        : undefined
+        : undefined,
+      // Time-slotted queues in data/queues/<plugin-name>/; core.queues overrides the store (tests)
+      queue: has('queue') ? createPluginQueue(core.queues, pluginName) : undefined
     },
     guards: { requireOwner },
     lib: {

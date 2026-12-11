@@ -16,6 +16,7 @@ import AiSettings from '../components/ai/AiSettings';
 import OwnerAccessCard from '../components/OwnerAccessCard';
 import SecretsCard from '../components/SecretsCard';
 import JobsSettings from '../components/JobsSettings';
+import QueuesSettings from '../components/QueuesSettings';
 import McpCard from '../components/McpCard';
 import FeaturesSettings from '../components/FeaturesSettings';
 import PolicySettings from '../components/PolicySettings';
@@ -140,7 +141,12 @@ const SettingsPage = () => {
 
       {activeTab === 'ai' && <AiSettings />}
 
-      {activeTab === 'jobs' && <JobsSettings />}
+      {activeTab === 'jobs' && (
+        <>
+          <JobsSettings />
+          <QueuesSettings />
+        </>
+      )}
 
       {activeTab === 'features' && <FeaturesSettings />}
 
