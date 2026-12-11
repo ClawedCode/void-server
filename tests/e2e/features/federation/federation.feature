@@ -211,10 +211,10 @@ Feature: Federation System
     Then the response status should be 401
     And the response should contain "Wallet address required"
 
-  Scenario: Gated endpoint rejects insufficient balance
+  Scenario: Gated endpoint rejects a wallet address without proof of ownership
     When I POST to "/api/federation/gated/memories/export" with wallet header "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
-    Then the response status should be 403
-    And the response should contain "Insufficient $CLAWED balance"
+    Then the response status should be 401
+    And the response should contain "Wallet ownership proof required"
 
   # Memory Marketplace Tests
 
@@ -338,7 +338,7 @@ Feature: Federation System
     Then the response status should be 400
     And the response should contain "endpoint not allowed"
 
-  # Announcement signature checks (DHT mode only) are covered by tests/unit/federation-bootstrap-nodes.test.js
+  # Announcement and peer-push signature checks (DHT mode only) are covered by tests/unit/federation-bootstrap-nodes.test.js
   @hardening
   Scenario: DHT announce is refused in relay mode even when unsigned
     When I POST to "/api/federation/dht/announce" with unsigned announcement
@@ -346,10 +346,10 @@ Feature: Federation System
     And the response should contain "DHT is disabled"
 
   @hardening
-  Scenario: DHT peer-push rejects missing signature when required
+  Scenario: DHT peer-push is refused in relay mode even when unsigned
     When I POST to "/api/federation/dht/peer-push" with unsigned announcement
-    Then the response status should be 400
-    And the response should contain "Signed announcement required"
+    Then the response status should be 409
+    And the response should contain "DHT is disabled"
 
   @hardening @pending
   Scenario: Memory export requires requesterId for trust gating
