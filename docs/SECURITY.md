@@ -114,7 +114,7 @@ The MCP server ([MCP.md](MCP.md)) is off until the owner enables it in Settings 
 
 ## Optional Features
 
-Settings › Features (`GET /api/features`, `PUT /api/features/:id`, both owner-only) switches the wallet, federation, IPFS, audio, browser profiles, renders and walkthroughs on and off. `server/middleware/feature-gate.js` runs right after the owner gate and answers every API route of a feature that is off with `404 { success: false, error: 'Feature disabled' }`, so callers that are not the owner still get 401 and learn nothing about which features exist. A route under two features (IPFS or audio routes inside the federation API) needs both on. Turning a feature off never reads, moves or deletes its data: the wallet keeps its encrypted seeds in `data/wallets/` and they are usable again the moment it is back on. Switching federation off also drops the relay connection and suspends peer discovery, peer health checks and DHT refresh, so the node stops answering peers. On a bootstrap or lite node federation and the wallet are locked on (`PUT` answers 409). Every change is audited (`feature.enable`, `feature.disable`, `feature.reset`).
+Settings › Features (`GET /api/features`, `PUT /api/features/:id`, both owner-only) switches the wallet, federation, IPFS, audio, browser profiles, renders, walkthroughs and image generation on and off. `server/middleware/feature-gate.js` runs right after the owner gate and answers every API route of a feature that is off with `404 { success: false, error: 'Feature disabled' }`, so callers that are not the owner still get 401 and learn nothing about which features exist. A route under two features (IPFS or audio routes inside the federation API) needs both on. Turning a feature off never reads, moves or deletes its data: the wallet keeps its encrypted seeds in `data/wallets/` and they are usable again the moment it is back on. Switching federation off also drops the relay connection and suspends peer discovery, peer health checks and DHT refresh, so the node stops answering peers. On a bootstrap or lite node federation and the wallet are locked on (`PUT` answers 409). Every change is audited (`feature.enable`, `feature.disable`, `feature.reset`).
 
 ## Soundtrack Analysis
 
@@ -338,6 +338,19 @@ Details in [AI-SAFETY.md](AI-SAFETY.md).
 - **Fail closed**: the guardian classifier's answer must parse as `{ allow: boolean }`; anything else, or an AI error, is silence. Drafts also pass the `discord` output-policy surface.
 - **Outbound**: replies are sent with `allowed_mentions: { parse: [] }`, so the bot cannot ping `@everyone`, roles or users; rate limited per channel and globally (persisted). The plugin talks to Discord only (`gateway.discord.gg` and `discord.com/api/v10`).
 - **Records**: the archive holds codes, ids, lengths and hashes; message text only while the owner's **Store message text** switch is on (the UI warns).
+
+## Image Generation
+
+Image generation ([IMAGEGEN.md](IMAGEGEN.md)) calls a backend the owner configured: a Stable-Diffusion-WebUI-style API or ComfyUI-style server, or the OpenAI Images API.
+
+- **Routes** (owner only: deny-by-default gate plus `requireOwner` in the router, under `/api/imagegen`): `GET`/`PUT /config`, `GET /adapters`, `POST /generate`, `GET /jobs/:id`, `GET /images`, `GET /images/:id`, `GET /images/:id/file`, `DELETE /images/:id`. Image and job ids pass `assertSafeId`; files are resolved inside `data/imagegen/images/` with `resolveInside`. Image files are served with their sniffed type and `X-Content-Type-Options: nosniff`.
+- **Off until set up**: the `imagegen` feature is detected as on only once a generator is enabled; while off, generation, jobs and the gallery answer 404 (settings and adapter health stay reachable to the owner).
+- **Base URLs**: `http://` or `https://` only, no user name, password, query or fragment, so `file:` and other schemes are refused. Localhost and LAN hosts are allowed on purpose (the owner's own machines). The OpenAI adapter always calls `https://api.openai.com/v1`; there is no setting to send the key elsewhere.
+- **API key**: read from the encrypted secrets store by the name in the settings (the settings file holds only the name), registered with the scrubber, sent only in the `Authorization` header to the OpenAI API, never logged, returned or put in an error. Auth failures (401/403) never repeat the backend's reply; other backend messages are clipped to 200 characters and scrubbed.
+- **Input limits**: prompt and negative prompt at most 4000 characters; parameters checked against the adapter's declared bounds, unknown ones refused; at most 4 images per request; a start image is a PNG, JPEG or WebP by magic bytes, at most 10 MiB (the generate route takes JSON bodies up to 16 MB, the config route up to 1 MB). An uploaded ComfyUI workflow is parsed JSON of at most 256 KiB, filled in structurally: prompt text replaces whole string values and is never spliced into JSON text.
+- **Output limits**: every response is read with a byte cap; only PNG, JPEG and WebP (by magic bytes) up to 25 MiB are stored. Bytes are stored as returned: nothing strips provenance data, EXIF or watermarks.
+- **Load**: one generation at a time, up to 3 queued, then 429; every backend call has a timeout (default 5 minutes, health 4 s).
+- **Audit**: `imagegen.config.update` (default adapter, enabled and changed adapter ids; no settings values), `imagegen.generate` (adapter, count, size, whether a start image was used, prompt length and a 16-hex sha256 prefix of the prompt; never the prompt text), `imagegen.image.delete` (image id). Plugin generations are recorded with the plugin as actor. Socket events (`imagegen:job`) carry no prompt text.
 
 ## Media Quality Checks
 

@@ -284,7 +284,7 @@ const setupLogStreaming = () => {
 // req.id and the X-Request-Id header, named in error log lines
 app.use(requestId);
 app.use(cors({ origin: ALLOWED_ORIGINS }));
-// 100 kB JSON bodies for core routes; plugins may raise their own cap with manifest "bodyLimit"
+// 100 kB JSON bodies for core routes (a few listed exceptions); plugins may raise their own cap with manifest "bodyLimit"
 app.use(createJsonBodyParser(express));
 
 // Security headers
@@ -397,6 +397,9 @@ if (!BOOTSTRAP_MODE) {
 
   // Walkthroughs API (scenarios + sessions; writes require owner key)
   app.use('/api/walkthroughs', walkthroughRoutes);
+
+  // Image generation: settings, adapters, generation jobs and the gallery (owner only; docs/IMAGEGEN.md)
+  app.use('/api/imagegen', require('./routes/imagegen').createImagegenRoutes());
 }
 
 // Plugins API

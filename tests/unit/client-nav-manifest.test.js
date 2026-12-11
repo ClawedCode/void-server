@@ -73,7 +73,7 @@ test('the sidebar matches the hand-built one: order, groups, test ids, accents',
   const { entries, footer } = buildSidebar({ items: NAV_ITEMS, plugins: PLUGINS })
   assert.deepEqual(ids(entries), [
     'nav-link-dashboard', '<divider>', 'nav-link-ascii', 'nav-link-audio', 'nav-link-browsers', 'nav-link-chat',
-    'nav-link-federation', 'nav-link-ipfs', 'nav-link-logs', 'nav-link-memories', 'nav-section-mud', 'nav-link-plugins',
+    'nav-link-federation', 'nav-link-images', 'nav-link-ipfs', 'nav-link-logs', 'nav-link-memories', 'nav-section-mud', 'nav-link-plugins',
     'nav-section-prompts', 'nav-link-renders', 'nav-link-verify', 'nav-link-walkthroughs', 'nav-link-wallet'
   ])
   assert.deepEqual(entries.map(e => e.accent), entries.map((_, i) => i), 'accent follows the position, divider included')
@@ -91,7 +91,7 @@ test('the sidebar matches the hand-built one: order, groups, test ids, accents',
     ['nav-link-prompts-variables', 'Variables', 'braces']
   ])
   assert.deepEqual(entries.filter(e => e.kind === 'link').map(e => e.icon), [
-    'home', 'terminal', 'music', 'globe', 'message-square', 'network', 'hard-drive', 'file-text', 'brain', 'box', 'film', 'shield', 'clapperboard', 'wallet'
+    'home', 'terminal', 'music', 'globe', 'message-square', 'network', 'image', 'hard-drive', 'file-text', 'brain', 'box', 'film', 'shield', 'clapperboard', 'wallet'
   ])
   assert.deepEqual(footer.map(e => [e.testId, e.label, e.path, e.icon]), [['nav-settings-button', 'Settings', '/settings', 'settings']])
 })
@@ -118,7 +118,7 @@ test('plugins grouped by navSection share a section with a name-based icon', asy
 test('items of a turned-off feature disappear from the sidebar; plugins are never feature-filtered', async () => {
   const { NAV_ITEMS } = await loadManifest()
   const { buildSidebar } = await loadNav()
-  const off = new Set(['wallet', 'ipfs', 'audio', 'browsers', 'federation', 'walkthroughs', 'renders'])
+  const off = new Set(['wallet', 'ipfs', 'audio', 'browsers', 'federation', 'walkthroughs', 'renders', 'imagegen'])
   const { entries } = buildSidebar({ items: NAV_ITEMS, plugins: PLUGINS, isEnabled: id => !off.has(id) })
   assert.deepEqual(ids(entries), [
     'nav-link-dashboard', '<divider>', 'nav-link-ascii', 'nav-link-chat', 'nav-link-logs', 'nav-link-memories',

@@ -175,7 +175,7 @@ Reach for these in `server/lib/` (and `server/middleware/`) before writing the p
 |--------|------------|
 | `http-error.js` | `throw new HttpError(status, message)` from a route; `asyncRoute(fn)` forwards rejections to the error handler |
 | `async-route.js` | `asyncRoute(fn)` variant that answers a 500 JSON itself (redacted, keeping a `CONFIG_CORRUPT` code) |
-| `atomic-json.js` | `readJson`, `writeJsonAtomic`, `updateJson` (serialized read-modify-write) for files under `data/` |
+| `atomic-json.js` | `readJson`, `writeJsonAtomic`, `updateJson` (serialized read-modify-write) for files under `data/`; `writeFileAtomic` for bytes (an image) |
 | `safe-path.js` | `assertSafeId`, `resolveInside` for ids and paths taken from a request |
 | `coalesce.js` | `coalesce(keyFn, fn)`: concurrent calls with the same key share one in-flight promise (probe runs, one-click launches) |
 | `ttl-cache.js` | `createTtlCache({ maxSize })` with `getOrSet(key, ttlMs, load)`, `delete`, `clear`: cached value or one shared load; failed loads are not kept, and `ttlMs` may be a function of the value (0 stores nothing) |
