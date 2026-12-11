@@ -114,6 +114,10 @@ The MCP server ([MCP.md](MCP.md)) is off until the owner enables it in Settings 
 
 Settings › Features (`GET /api/features`, `PUT /api/features/:id`, both owner-only) switches the wallet, federation, IPFS, audio, browser profiles and walkthroughs on and off. `server/middleware/feature-gate.js` runs right after the owner gate and answers every API route of a feature that is off with `404 { success: false, error: 'Feature disabled' }`, so callers that are not the owner still get 401 and learn nothing about which features exist. A route under two features (IPFS or audio routes inside the federation API) needs both on. Turning a feature off never reads, moves or deletes its data: the wallet keeps its encrypted seeds in `data/wallets/` and they are usable again the moment it is back on. Switching federation off also drops the relay connection and suspends peer discovery, peer health checks and DHT refresh, so the node stops answering peers. On a bootstrap or lite node federation and the wallet are locked on (`PUT` answers 409). Every change is audited (`feature.enable`, `feature.disable`, `feature.reset`).
 
+## Soundtrack Analysis
+
+`GET /api/audio/library/:trackId/analysis` is owner-only (owner gate) and part of the audio feature. The track id must be a plain id (`[A-Za-z0-9_-]`, `server/lib/safe-path.js`) before it touches the file system, and only `data/audio/library/<id>.<known audio extension>` is read. Files over 256 MiB are refused and at most 330 seconds are analysed. Non-WAV audio is converted by ffmpeg run with an argument array into a private temporary directory that is removed afterwards; the analysis never downloads ffmpeg. The cache under `data/audio/analysis/` is keyed by the sha256 of the audio bytes and holds only derived numbers.
+
 ## Snapshots
 
 Full snapshots (see [DATA.md](DATA.md#snapshots)) copy `data/`, so each one holds the owner key, `.secret-key`, `secrets.json` and the encrypted wallets: anyone who can read a snapshot can decrypt what `data/` can.
