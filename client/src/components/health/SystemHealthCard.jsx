@@ -1,6 +1,17 @@
 import { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { Activity, Check, AlertTriangle, X, Loader, RefreshCw, EyeOff, Eye } from 'lucide-react';
+import {
+  Activity,
+  Check,
+  AlertTriangle,
+  X,
+  Loader,
+  RefreshCw,
+  EyeOff,
+  Eye,
+  Siren,
+} from 'lucide-react';
 import { apiJson } from '../../utils/api';
 import { statusView, summaryText, versionLabel, dismissPath, methodsLabel } from './healthView';
 
@@ -82,9 +93,15 @@ const SystemHealthCard = () => {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
+  const [openIncidents, setOpenIncidents] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
+    // Open incident count (Logs → Incidents); hidden when it cannot be read
+    apiJson('/api/incidents').then(
+      data => setOpenIncidents(data.open.length),
+      () => setOpenIncidents(null)
+    );
     const data = await apiJson('/api/system/health').catch(err => {
       setError(err.message);
       toast.error(`Health check failed: ${err.message}`);
@@ -200,6 +217,18 @@ const SystemHealthCard = () => {
 
       {report && (
         <div className="mt-4 pt-3 border-t border-border text-xs text-text-tertiary space-y-2">
+          {openIncidents !== null && (
+            <Link
+              to="/logs?tab=incidents"
+              className={`inline-flex items-center gap-1.5 hover:underline ${openIncidents ? 'text-error' : ''}`}
+              data-testid="system-health-incidents"
+            >
+              <Siren className="w-3.5 h-3.5" />
+              {openIncidents
+                ? `${openIncidents} open incident${openIncidents === 1 ? '' : 's'}`
+                : 'No open incidents'}
+            </Link>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-mono" data-testid="system-health-version">
               {versionLabel(report.version)}

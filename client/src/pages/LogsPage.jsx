@@ -1,10 +1,22 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { FileText, Trash2, Pause, Play, RefreshCw, Settings, ShieldCheck } from 'lucide-react';
+import {
+  FileText,
+  Trash2,
+  Pause,
+  Play,
+  RefreshCw,
+  Settings,
+  ShieldCheck,
+  Globe,
+  Siren,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiFetch } from '../utils/api';
 import { openEventStream } from '../utils/sse';
 import AuditLogViewer from '../components/AuditLogViewer';
+import ClientErrorsViewer from '../components/ClientErrorsViewer';
+import IncidentsViewer from '../components/IncidentsViewer';
 
 const INITIAL_LINES_OPTIONS = [
   { value: 50, label: '50 lines' },
@@ -356,11 +368,31 @@ const TABS = [
     icon: <ShieldCheck size={16} />,
     description: 'Who changed what: config, plugins, peers, owner access, wallets and secrets',
   },
+  {
+    id: 'browser',
+    label: 'Browser',
+    icon: <Globe size={16} />,
+    description: 'Errors thrown in the browser, including plugin pages, grouped by fingerprint',
+  },
+  {
+    id: 'incidents',
+    label: 'Incidents',
+    icon: <Siren size={16} />,
+    description:
+      'Recurring failures from jobs, plugins and browsers; a later success resolves them',
+  },
 ];
+
+const TAB_VIEWS = {
+  audit: AuditLogViewer,
+  browser: ClientErrorsViewer,
+  incidents: IncidentsViewer,
+};
 
 function LogsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const active = TABS.find(t => t.id === searchParams.get('tab')) || TABS[0];
+  const View = TAB_VIEWS[active.id] || Pm2Logs;
 
   return (
     <div className="h-full flex flex-col">
@@ -394,7 +426,7 @@ function LogsPage() {
         ))}
       </div>
 
-      {active.id === 'audit' ? <AuditLogViewer /> : <Pm2Logs />}
+      <View />
     </div>
   );
 }
