@@ -19,10 +19,11 @@ const { broadcastToOwner } = require('./utils/broadcast');
 const { createPluginAi } = require('./services/plugin-ai');
 const { createPluginSchedule } = require('./services/plugin-schedule');
 const { createPluginMemory } = require('./services/plugin-memory');
+const { createPluginNotify } = require('./services/plugin-notify');
 const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-registry');
 const { getIncidents } = require('./services/incident-service');
 
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory'];
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify'];
 const PLUGIN_PREFIX = 'void-plugin-';
 
 // Manifest "bodyLimit" (e.g. "4mb"): JSON body cap for requests under the plugin's apiPath
@@ -106,7 +107,8 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
       schedule: has('schedule') ? createPluginSchedule(schedulerFor(core), pluginName) : undefined,
       tools: has('tools') ? toolRegistryOf(core).forPlugin(pluginName) : undefined,
       // Read-only recall; core.memory overrides the memory facade (tests)
-      memory: has('memory') ? createPluginMemory({ memory: core.memory }) : undefined
+      memory: has('memory') ? createPluginMemory({ memory: core.memory }) : undefined,
+      notify: has('notify') ? createPluginNotify(core.notifications, pluginName) : undefined
     },
     guards: { requireOwner },
     lib: { assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, rateLimit, readJson, writeJsonAtomic, updateJson },
