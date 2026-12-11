@@ -56,3 +56,28 @@ test('plugin-ai json mode invalid is 502', async () => {
     await assert.rejects(ai.generate('x', { json: true }), e => e.status === 502 && e.message === 'AI returned invalid JSON')
   }
 })
+
+test('plugin-ai tags calls with the plugin name for the usage ledger', async () => {
+  const provider = fakeProvider({ success: true, content: 'ok' })
+  await createPluginAi(provider, 'void-plugin-demo').generate('p', { tier: 'light' })
+  assert.deepEqual(provider.calls[0].options, { modelType: 'light', systemPrompt: undefined, feature: 'plugin', plugin: 'void-plugin-demo' })
+})
+
+test('plugin-ai failures carry the error kind', async () => {
+  const ai = createPluginAi(fakeProvider({ success: false, error: 'Too many requests', kind: 'rate-limit' }), 'void-plugin-demo')
+  await assert.rejects(ai.generate('x'), e => e.status === 503 && e.kind === 'rate-limit')
+})
+
+test('the error handler includes an error kind when one is set', () => {
+  const { errorHandler } = require('../../server/middleware/error-handler')
+  const { HttpError } = require('../../server/lib/http-error')
+  const err = Object.assign(new HttpError(503, 'AI provider unavailable: slow down'), { kind: 'rate-limit' })
+  let sent
+  const res = { headersSent: false, status (s) { this.code = s; return this }, json (b) { sent = b } }
+  const log = console.error
+  console.error = () => {}
+  errorHandler(err, { method: 'GET', path: '/x' }, res)
+  console.error = log
+  assert.equal(res.code, 503)
+  assert.deepEqual(sent, { success: false, error: 'AI provider unavailable: slow down', kind: 'rate-limit' })
+})

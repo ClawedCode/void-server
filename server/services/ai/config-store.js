@@ -10,7 +10,7 @@ const { registerSecret } = require('../../lib/scrub');
 const TEMPLATE_FILE = path.resolve(__dirname, '../../../data_template/ai-providers.json');
 const MASK = '••••••••';
 // The only fields a user owns on a preset; everything else (extraArgs, resolved, ...) is dropped.
-const USER_FIELDS = ['name', 'harness', 'backend', 'enabled', 'models', 'settings', 'timeout', 'endpoint', 'apiKey'];
+const USER_FIELDS = ['name', 'harness', 'backend', 'enabled', 'models', 'settings', 'timeout', 'endpoint', 'apiKey', 'fallbacks'];
 
 const dirOf = (opts) => opts?.dataDir || DEFAULT_DATA_DIR;
 const configPath = (opts) => path.join(dirOf(opts), 'ai-providers.json');
@@ -138,6 +138,9 @@ const deletePreset = (id, opts) => {
   delete cfg.presets[id];
   for (const [slot, a] of Object.entries(cfg.assignments)) {
     if (a?.preset === id) delete cfg.assignments[slot];
+  }
+  for (const preset of Object.values(cfg.presets)) {
+    if (Array.isArray(preset.fallbacks)) preset.fallbacks = preset.fallbacks.filter((f) => f !== id);
   }
   saveAiConfig(cfg, opts);
   return { ok: true };

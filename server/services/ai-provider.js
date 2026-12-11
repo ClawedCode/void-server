@@ -10,6 +10,11 @@ const HarnessProvider = require('./providers/harness-provider');
 const OpenAIProvider = require('./providers/openai-provider');
 const AnthropicProvider = require('./providers/anthropic-provider');
 const GeminiProvider = require('./providers/gemini-provider');
+const OllamaProvider = require('./providers/ollama-provider');
+const { createCallChain } = require('./ai/call-chain');
+const { cooldowns } = require('./ai/cooldowns');
+const { ledger } = require('./ai/usage-ledger');
+const { classifyFailure } = require('./ai/errors');
 
 const WIRE_CLASSES = { openai: OpenAIProvider, anthropic: AnthropicProvider, gemini: GeminiProvider };
 
@@ -32,7 +37,9 @@ function buildProvider(id, preset, runtimes) {
   if (preset.harness !== 'direct') {
     return new HarnessProvider({ ...preset, id }, { runtimes });
   }
-  const ProviderClass = WIRE_CLASSES[preset.resolved?.wire];
+  // Ollama generates through its native API (think: false); other wires map by protocol.
+  const ollamaNative = preset.backend === 'ollama' && preset.resolved?.wire === 'openai';
+  const ProviderClass = ollamaNative ? OllamaProvider : WIRE_CLASSES[preset.resolved?.wire];
   if (!ProviderClass) return null;
   return new ProviderClass({
     name: preset.name || id,
@@ -48,11 +55,35 @@ function buildProvider(id, preset, runtimes) {
 
 // Providers are built on demand from the current stored preset, so edits apply immediately.
 // Every provider leaves here with its prompts scrubbed of secrets (ai/outbound-scrub.js).
-function providerFor(presetId) {
+// Only the call chain calls these raw providers' generate().
+function rawProviderFor(presetId) {
   const cfg = getConfig();
   const preset = Object.hasOwn(cfg.presets, presetId) ? cfg.presets[presetId] : undefined;
   if (!preset || !preset.enabled || !preset.resolved) return undefined;
   return guardOutbound(buildProvider(presetId, preset, cfg.runtimes)) || undefined;
+}
+
+// The single choke point for generation (ai/call-chain.js): reasoning stripping, error kinds, retries,
+// cooldowns, explicit fallbacks and the usage ledger all happen there, once per call.
+const chain = createCallChain({
+  providerFor: rawProviderFor,
+  presetOf: (id) => getPreset(id),
+  isReady: (id) => getReadiness(id),
+  record: (line) => ledger.record(line),
+  cooldowns,
+});
+
+// What callers get: the provider with generate() routed through the call chain. ctx sets defaults for
+// calls made through this provider ({ feature, fallback }); a caller's options.feature/plugin win.
+// lastResult keeps the latest chain result so a connection test can report its error kind.
+function providerFor(presetId, ctx = {}) {
+  const provider = rawProviderFor(presetId);
+  if (!provider) return undefined;
+  provider.generate = async (prompt, options) => {
+    provider.lastResult = await chain.call(presetId, prompt, options, ctx);
+    return provider.lastResult;
+  };
+  return provider;
 }
 
 function maskedPreset(preset) {
@@ -90,16 +121,28 @@ async function getReadiness(presetId) {
   return presetReadiness(preset, { ...getStatusSources(), runtimes: cfg.runtimes });
 }
 
+// A test exercises this preset only: no fallback, recorded under the "test" feature.
 async function testProvider(presetId) {
-  const provider = providerFor(presetId);
+  const provider = providerFor(presetId, { feature: 'test', fallback: false });
   if (!provider) {
     return { success: false, error: `Preset "${presetId}" not registered (may be disabled)` };
   }
-  return provider.testConnection();
+  const result = await provider.testConnection();
+  if (result.success) return result;
+  return { ...result, kind: provider.lastResult?.kind ?? classifyFailure(result).kind };
+}
+
+function getCooldowns() {
+  return cooldowns.list();
+}
+
+function clearCooldown(presetId) {
+  return cooldowns.clear(presetId);
 }
 
 // Generates with the chat assignment, for plugins (services/plugin-ai.js). Like chat, a missing or not-ready
-// preset is a failure: never another preset. The caller's modelType (tier) wins over the assignment's tier.
+// preset is a failure; only the preset's own configured fallbacks are ever tried, after a retryable failure.
+// The caller's modelType (tier) wins over the assignment's tier.
 async function generate(prompt, options = {}) {
   const presetId = getAssignment('chat')?.preset;
   if (!presetId) return { success: false, error: 'No AI preset is assigned to chat. Choose one in Settings ▸ AI' };
@@ -107,7 +150,11 @@ async function generate(prompt, options = {}) {
   if (!readiness.ready) return { success: false, error: `Preset "${presetId}" is not ready: ${readiness.reason}` };
   const provider = providerFor(presetId);
   if (!provider) return { success: false, error: `Preset "${presetId}" is not available` };
-  return provider.generate(prompt, { ...options, modelType: options.modelType || getAssignment('chat').tier || 'medium' });
+  return provider.generate(prompt, {
+    ...options,
+    feature: options.feature || 'plugin',
+    modelType: options.modelType || getAssignment('chat').tier || 'medium',
+  });
 }
 
 function initialize() {
@@ -133,5 +180,7 @@ module.exports = {
   getAssignment,
   getReadiness,
   testProvider,
-  generate
+  generate,
+  getCooldowns,
+  clearCooldown
 };

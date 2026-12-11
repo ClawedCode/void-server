@@ -115,14 +115,28 @@ async function executePrompt(templateId, variableValues = {}, options = {}) {
     modelType: finalModelType,
     temperature: settings.temperature,
     max_tokens: settings.max_tokens,
-    ...options.generationOptions
+    ...options.generationOptions,
+    feature: options.feature || 'prompt'
   });
+
+  // Which preset answered (a configured fallback may have), and why a call failed, for the UI.
+  const routing = {
+    ...(result.servedBy && { servedBy: result.servedBy }),
+    ...(result.fallbackFrom && { fallbackFrom: result.fallbackFrom })
+  };
+  const failure = {
+    ...(result.kind && { kind: result.kind }),
+    ...(result.retryable !== undefined && { retryable: result.retryable }),
+    ...(result.waitMs !== undefined && { waitMs: result.waitMs })
+  };
 
   const duration = Date.now() - startTime;
 
   if (!result.success) {
     console.log(`❌ Prompt execution failed: ${result.error}`);
-    const preset = aiProvider.getPreset(key);
+    // The fix names the preset that failed, which is a fallback when one was tried.
+    const failedKey = result.servedBy || key;
+    const preset = aiProvider.getPreset(failedKey);
     if (SIGN_IN_PATTERN.test(result.error || '')) {
       // Only a subscription CLI can be fixed by signing in; an API-key backend needs its key checked in Settings.
       const harness = harnessById(preset?.harness);
@@ -132,16 +146,20 @@ async function executePrompt(templateId, variableValues = {}, options = {}) {
         code: 'PRESET_NOT_READY',
         error: subscription ? result.error : `Check the API key (${result.error})`,
         fix: subscription ? { kind: 'signIn', package: harness.packageId } : { kind: 'openSettings' },
-        presetId: key,
+        presetId: failedKey,
         provider: key,
-        duration
+        duration,
+        ...failure,
+        ...routing
       };
     }
     return {
       success: false,
       error: result.error,
       provider: key,
-      duration
+      duration,
+      ...failure,
+      ...routing
     };
   }
 
@@ -154,6 +172,7 @@ async function executePrompt(templateId, variableValues = {}, options = {}) {
     model: result.model,
     duration: result.duration || duration,
     usage: result.usage,
+    ...routing,
     template: {
       id: template.id,
       name: template.name
@@ -273,7 +292,8 @@ async function executeChat(chatId, userMessage, options = {}) {
   const result = await executePrompt(chat.templateId, variableValues, {
     ...options,
     providerOverride,
-    resolved: resolvedForLog
+    resolved: resolvedForLog,
+    feature: 'chat'
   });
 
   if (!result.success) {
@@ -368,6 +388,8 @@ async function executeChat(chatId, userMessage, options = {}) {
       duration: result.duration,
       memoriesUsed: relevantMemories.length,
       memoriesCreated: memoriesExtracted,
+      ...(result.servedBy && { servedBy: result.servedBy }),
+      ...(result.fallbackFrom && { fallbackFrom: result.fallbackFrom }),
       ...(debugInfo && { debug: debugInfo })
     }
   });
@@ -380,6 +402,8 @@ async function executeChat(chatId, userMessage, options = {}) {
     duration: result.duration,
     memoriesUsed: relevantMemories.length,
     memoriesCreated: memoriesExtracted,
+    ...(result.servedBy && { servedBy: result.servedBy }),
+    ...(result.fallbackFrom && { fallbackFrom: result.fallbackFrom }),
     chat: messageResult.chat,
     ...(debugInfo && { debug: debugInfo })
   };

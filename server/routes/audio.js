@@ -256,7 +256,7 @@ router.post('/training/generate-track', async (req, res) => {
     plan: `Generate a training sample for the ${moodDisplayName} mood. Focus on exploring the characteristic elements and vibe of this style.`,
     moodContent: moodContent,
     videoDuration: 60
-  });
+  }, { feature: 'audio' });
 
   if (!result.success) {
     return res.status(500).json({ error: result.error || 'Failed to generate audio' });
