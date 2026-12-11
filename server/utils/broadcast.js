@@ -13,9 +13,11 @@ function setIO(socketIO) {
   io = socketIO;
 }
 
+// Every API needs the owner, so app events go to owner-authenticated sockets only; guests connect
+// (they must, to unlock) but receive nothing.
 function broadcast(event, data) {
   if (io) {
-    io.emit(event, data);
+    io.to(OWNER_ROOM).emit(event, data);
   }
 }
 

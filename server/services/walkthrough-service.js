@@ -129,7 +129,7 @@ const createWalkthroughService = ({ dataRoot, getPlugins = () => [], broadcast =
       : []
     const plugin = pluginScenarios()
     return [...plugin.values(), ...users.filter(s => !plugin.has(s.id))]
-      .map(s => ({ id: s.id, name: s.name, description: s.description, source: s.source, readOnly: s.source !== 'user' }))
+      .map(s => ({ id: s.id, name: s.name, description: s.description, target: s.target, phases: s.phases, source: s.source, readOnly: s.source !== 'user' }))
       .sort((a, b) => a.name.localeCompare(b.name))
   }
 

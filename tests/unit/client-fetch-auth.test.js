@@ -1,0 +1,82 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+
+const load = () => import('../../client/src/utils/fetch-auth.js')
+
+// Installs the interceptor over a recording fetch; restores globals afterwards.
+const setup = (t, { stored, status = 200 } = {}) => {
+  const store = new Map(stored ? [['void-owner-key', stored]] : [])
+  const calls = []
+  const events = []
+  const saved = { fetch: globalThis.fetch, localStorage: globalThis.localStorage, window: globalThis.window, location: globalThis.location }
+  globalThis.localStorage = { getItem: k => (store.has(k) ? store.get(k) : null), setItem () {}, removeItem () {} }
+  const target = new EventTarget()
+  target.addEventListener('void:owner-required', () => events.push('owner-required'))
+  globalThis.window = target
+  globalThis.location = new URL('http://localhost:4420/settings')
+  globalThis.fetch = async (input, init) => { calls.push({ input, init }); return new Response('{}', { status }) }
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete globalThis[k]
+      else globalThis[k] = v
+    }
+  })
+  return { calls, events }
+}
+
+const authOf = (call) => {
+  const headers = new Headers(call.init?.headers ?? (call.input instanceof Request ? call.input.headers : undefined))
+  return headers.get('Authorization')
+}
+
+test('adds the stored credential to same-origin API and wallet requests', async (t) => {
+  const { calls } = setup(t, { stored: 'k1' })
+  const { installFetchAuth } = await load()
+  const f = installFetchAuth()
+  await f('/api/memories')
+  await f('/wallet/api/wallet/groups', { method: 'POST', headers: { 'X-Test': '1' } })
+  await f('http://localhost:4420/api/chat')
+  assert.equal(authOf(calls[0]), 'Bearer k1')
+  assert.equal(authOf(calls[1]), 'Bearer k1')
+  assert.equal(new Headers(calls[1].init.headers).get('X-Test'), '1')
+  assert.equal(authOf(calls[2]), 'Bearer k1')
+})
+
+test('leaves other origins, non-API paths and explicit Authorization headers alone', async (t) => {
+  const { calls } = setup(t, { stored: 'k1' })
+  const { installFetchAuth } = await load()
+  const f = installFetchAuth()
+  await f('https://api.github.com/repos/x')
+  await f('/assets/logo.png')
+  await f('/api/x', { headers: { Authorization: 'Bearer other' } })
+  assert.equal(authOf(calls[0]), null)
+  assert.equal(authOf(calls[1]), null)
+  assert.equal(authOf(calls[2]), 'Bearer other')
+})
+
+test('sends nothing extra when no credential is stored', async (t) => {
+  const { calls } = setup(t)
+  const { installFetchAuth } = await load()
+  await installFetchAuth()('/api/memories')
+  assert.equal(authOf(calls[0]), null)
+})
+
+test('a 401 from an API call asks for owner sign-in; sign-in endpoints do not', async (t) => {
+  const { events } = setup(t, { status: 401 })
+  const { installFetchAuth } = await load()
+  const f = installFetchAuth()
+  await f('/api/memories')
+  assert.deepEqual(events, ['owner-required'])
+  await f('/api/owner/login', { method: 'POST' })
+  await f('/api/owner/status')
+  assert.deepEqual(events, ['owner-required'])
+})
+
+test('installing twice does not wrap twice', async (t) => {
+  const { calls } = setup(t, { stored: 'k1' })
+  const { installFetchAuth } = await load()
+  installFetchAuth()
+  const f = installFetchAuth()
+  await f('/api/x')
+  assert.equal(calls.length, 1)
+})
