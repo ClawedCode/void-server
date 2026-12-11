@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Brain,
@@ -71,6 +72,9 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
   void categories; // Set by API for future filtering
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  // Each search embeds the query, so wait for typing to pause
+  const debouncedQuery = useDebouncedValue(searchQuery, 300);
+  const latestRequest = useRef(0);
   const [filterCategory, setFilterCategory] = useState('');
   const [sortBy, setSortBy] = useState('timestamp-desc'); // Default: newest first
   const [expandedMemory, setExpandedMemory] = useState(null);
@@ -91,6 +95,8 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
 
   // Fetch memories - no limit, get all
   const fetchMemories = useCallback(async () => {
+    // Only the newest request may update the list (an older, slower search must not overwrite it)
+    const requestId = ++latestRequest.current;
     setLoading(true);
 
     // Parse sort params from sortBy state
@@ -99,14 +105,15 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
     let url;
     if (filterCategory) {
       url = `/api/memories/filter?category=${filterCategory}`;
-    } else if (searchQuery) {
-      url = `/api/memories/search?q=${encodeURIComponent(searchQuery)}`;
+    } else if (debouncedQuery) {
+      url = `/api/memories/search?q=${encodeURIComponent(debouncedQuery)}`;
     } else {
       url = `/api/memories?limit=0&sort=${sort}&order=${order.toUpperCase()}`;
     }
 
     const response = await fetch(url);
     const data = await response.json();
+    if (requestId !== latestRequest.current) return;
 
     if (data.success) {
       setMemories(data.memories || []);
@@ -115,7 +122,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
     }
 
     setLoading(false);
-  }, [filterCategory, searchQuery, sortBy]);
+  }, [filterCategory, debouncedQuery, sortBy]);
 
   useEffect(() => {
     fetchMemories();
