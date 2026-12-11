@@ -49,22 +49,6 @@ EOF
   echo -e "${GREEN}Created: scripts/lib/secret-patterns.txt${NC}"
 fi
 
-# Create allowlist if missing
-ALLOWLIST_FILE="$PROJECT_ROOT/config/secrets-allowlist.json"
-if [[ ! -f "$ALLOWLIST_FILE" ]]; then
-  mkdir -p "$(dirname "$ALLOWLIST_FILE")"
-  cat > "$ALLOWLIST_FILE" << 'EOF'
-{
-  "description": "Allowlist for secret scanning false positives",
-  "version": "1.0.0",
-  "patterns": [],
-  "files": [],
-  "hashes": []
-}
-EOF
-  echo -e "${GREEN}Created: config/secrets-allowlist.json${NC}"
-fi
-
 echo ""
 echo -e "${GREEN}Git hooks installed successfully!${NC}"
 echo ""
@@ -76,5 +60,5 @@ echo "The commit-msg hook leak-checks the commit message."
 echo "The pre-push hook leak-checks the pushed commits, identity and remote URL,"
 echo "and runs e2e tests when pushing a version tag."
 echo ""
-echo "Configure secrets allowlist: config/secrets-allowlist.json"
+echo "Configure secrets allowlist: .githooks/secrets-allowlist.json (shared), or config/secrets-allowlist.json (local override, untracked)"
 echo "Configure private literals, identity and remote: .leakcheck.local (see .leakcheck.local.example)"
