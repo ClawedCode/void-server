@@ -122,3 +122,11 @@ test('POST /api/jobs/:id/run starts the job; 409 while it runs; 404 unknown', as
   assert.equal((await call('POST', '/nope/run', {})).status, 404)
   assert.equal((await call('POST', '/bad%20id/run', {})).status, 400)
 })
+
+// Cron and window times are server-local; a browser in another zone needs to know which zone.
+test('GET /api/jobs reports the server time zone the schedules run in', async (t) => {
+  const { call } = await startApp(t)
+  const res = await call('GET', '/')
+  assert.equal(res.status, 200)
+  assert.equal(res.body.timeZone, Intl.DateTimeFormat().resolvedOptions().timeZone)
+})

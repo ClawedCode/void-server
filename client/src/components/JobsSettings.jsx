@@ -185,8 +185,11 @@ const NextRun = ({ job, now }) => {
 
 // Settings → Jobs: every scheduled job (core and plugin) with its schedule, last and next run,
 // an enable toggle, Run now and a schedule editor.
+const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 const JobsSettings = () => {
   const [jobs, setJobs] = useState(null);
+  const [serverZone, setServerZone] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState({});
   const [editing, setEditing] = useState(null);
@@ -197,6 +200,7 @@ const JobsSettings = () => {
       apiJson('/api/jobs').then(
         data => {
           setJobs(data.jobs);
+          setServerZone(data.timeZone || null);
           setLoadError(null);
           setNow(Date.now());
         },
@@ -268,9 +272,16 @@ const JobsSettings = () => {
         Scheduled jobs
       </h3>
       <p className="text-sm text-text-secondary mb-4">
-        Recurring work run by the server and by plugins. Times are in the server&apos;s local time;
-        a run missed while the server was down happens shortly after it starts again.
+        Recurring work run by the server and by plugins. Schedules use the server&apos;s time zone
+        {serverZone ? ` (${serverZone})` : ''}; a run missed while the server was down happens
+        shortly after it starts again.
       </p>
+      {serverZone && serverZone !== browserZone && (
+        <p className="text-sm text-warning mb-4">
+          The server runs in {serverZone} but this browser is in {browserZone}: a job set for 02:00
+          runs at 02:00 {serverZone}. Next-run times below are shown in your local time.
+        </p>
+      )}
 
       {loadError && (
         <p className="text-sm text-error flex items-center gap-2 mb-3">
