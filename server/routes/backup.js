@@ -39,12 +39,15 @@ router.post('/config', requireOwner, async (req, res) => {
   res.status(result.success ? 200 : 400).json(result);
 });
 
-// POST /api/backup/run - Manually trigger a backup
+// A refused (busy) backup or restore answers 409 with the reason
+const statusOf = (result) => (result?.busy ? 409 : 200);
+
+// POST /api/backup/run - Manually trigger a backup (409 while a backup, snapshot or restore runs)
 router.post('/run', requireOwner, async (req, res) => {
   console.log('📦 POST /api/backup/run');
   const result = await backupService.runBackup();
   audit.record(req, 'backup.run', null, { success: result?.success === true });
-  res.json(result);
+  res.status(statusOf(result)).json(result);
 });
 
 // GET /api/backup/history - Get backup history
@@ -85,7 +88,7 @@ router.post('/restore', requireOwner, async (req, res) => {
 
   const result = await backupService.restoreFromFile(fileName);
   audit.record(req, 'backup.restore', fileName, { success: result?.success === true });
-  res.json(result);
+  res.status(statusOf(result)).json(result);
 });
 
 // POST /api/backup/restore/upload - Restore from uploaded JSON
@@ -99,7 +102,7 @@ router.post('/restore/upload', requireOwner, async (req, res) => {
 
   const result = await backupService.restoreBackup(backupData, { clearExisting: false });
   audit.record(req, 'backup.restore', 'upload', { success: result?.success === true });
-  res.json(result);
+  res.status(statusOf(result)).json(result);
 });
 
 // ---- full snapshots ---------------------------------------------------------
