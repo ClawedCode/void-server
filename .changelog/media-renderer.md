@@ -1,0 +1,4 @@
+---
+section: Added
+---
+- **Media renderer** - Render GLSL fragment shaders (Shadertoy-style `mainImage` or a plain `main`), canvas 2D code and three.js scenes to MP4 (H.264), WebM (VP9), GIF (palette pass) or a PNG still. Frames are drawn on virtual time (`performance.now`, `Date`, `requestAnimationFrame` and timers are stepped per frame, `Math.random` is seeded), so the same input always gives the same frames. Code runs in a locked-down headless Chromium with software WebGL, frames are piped to ffmpeg, and every video is checked by the media quality gates: a render that fails the flash check is kept but flagged `flashSafe: false`. Owner-only routes under `/api/media/renders` (one job at a time, a small queue, progress over the socket, code errors as 422 with the line), output in `data/media/renders/`, a new Renders page and a Renders switch in Settings › Features. See `docs/MEDIA.md`
