@@ -85,6 +85,16 @@ The client reports uncaught errors and unhandled rejections (`client/src/utils/e
 - **Abuse limits**: 60 reports a minute per client address (429); the client sends at most 10 a minute and each distinct error once per 10 minutes. On the server, repeats of one fingerprint within a minute are counted instead of written, and the log rotates at 1 MiB.
 - **Storage**: `data/logs/client-errors.jsonl` (directory 0700, file 0600, appended) and `data/incidents/incidents.json` (0600, written atomically). See [DATA.md](DATA.md).
 
+## Notifications
+
+The notification center (`server/services/notifications.js`, `data/notifications/notifications.json`) holds short messages for the owner from core services and plugins.
+
+- **Gating**: every `/api/notifications` route is owner-only (deny-by-default gate plus `requireOwner` in the router). Ids must match `^ntf_[0-9a-f]{12}$` (400 otherwise, 404 when unknown) and list filters are validated strictly (a repeated or malformed parameter is a 400).
+- **Owner-only socket event**: each change emits `notifications:changed` (unread counts by priority, and the new or updated item) through `broadcastToOwner`, so only sockets that authenticated with the owner credential receive it; guests that connect to unlock get nothing.
+- **Content**: `title`, `body`, `dedupKey` and `link` pass through `scrub()` before they are stored or sent; text is stored as plain text (control characters removed, never rendered as HTML) and clipped. A `link` must be an in-app path: one leading `/`, not `//` or `/\` (both would leave the site), no whitespace, backslashes or control characters. The client checks the same rule again before it navigates.
+- **Plugins**: only plugins that declare the `notify` capability get `ctx.services.notify`. Their `source` is forced to `plugin:<name>` and their `dedupKey` is stored as `<name>:<key>`, so a plugin cannot pose as the core or fold another plugin's (or the core's) notifications. Each plugin may send 30 a minute (sliding window, kept across plugin reloads); calls past the limit are dropped and resolve to `null` rather than rejecting, so a noisy plugin cannot crash the server with an unawaited rejection.
+- **Storage**: 0600, written atomically, at most 500 items (read items are evicted first).
+
 ## Named Secrets
 
 `server/services/secrets-service.js` keeps named secrets (API tokens for plugins and integrations) in `data/secrets.json`, written atomically with mode 0600. Each record holds `name`, `description`, `createdAt`, `updatedAt` and `ciphertext`.
@@ -314,6 +324,7 @@ data/secrets.json         0600 (owner read/write only)
 data/audit/               0700, each YYYY-MM.jsonl 0600
 data/logs/                0700, client-errors*.jsonl 0600
 data/incidents/incidents.json 0600
+data/notifications/notifications.json 0600
 data/backups/snapshots/   0700 directories, 0600 files (also in the mirror)
 data/models/id_ed25519    0600 (owner read/write only)
 ```
