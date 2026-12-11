@@ -1,0 +1,18 @@
+{
+  "id": "hand-drawn",
+  "name": "Hand-drawn",
+  "kind": "canvas",
+  "version": "1.0.0",
+  "description": "Simple geometric shapes drawn with wobbly, doubled pencil lines and loose hatching that re-draws itself a few times a second.",
+  "tags": ["line", "sketch", "geometric", "boil"],
+  "params": [
+    { "name": "speed", "type": "float", "min": 0.05, "max": 0.6, "default": 0.2, "role": "speed", "label": "Drift speed", "step": 0.01 },
+    { "name": "shapes", "type": "int", "min": 3, "max": 16, "default": 8, "role": "density", "label": "Shapes" },
+    { "name": "size", "type": "float", "min": 0.08, "max": 0.3, "default": 0.2, "role": "size", "label": "Shape size", "step": 0.01 },
+    { "name": "wobble", "type": "float", "min": 0.2, "max": 4, "default": 1.6, "label": "Line wobble (px)", "step": 0.1 },
+    { "name": "boil", "type": "int", "min": 2, "max": 12, "default": 6, "label": "Redraws per second" },
+    { "name": "hatch", "type": "float", "min": 0, "max": 1, "default": 0.6, "label": "Hatching", "step": 0.05 }
+  ],
+  "assets": ["prng@1", "easing@1"],
+  "example": "example.js"
+}

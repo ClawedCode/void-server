@@ -6,7 +6,7 @@ const fs = require('fs')
 const path = require('path')
 
 const ROOT = path.join(__dirname, '../../..')
-const SOURCE_DIRS = ['client/src', 'plugins/void-plugin-mud/client', 'plugins/void-plugin-discord/client'].map(d => path.join(ROOT, d))
+const SOURCE_DIRS = ['client/src', 'plugins/void-plugin-mud/client', 'plugins/void-plugin-discord/client', 'plugins/void-plugin-animation/client'].map(d => path.join(ROOT, d))
 
 const sourceFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
   const full = path.join(dir, entry.name)
