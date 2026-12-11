@@ -5,12 +5,15 @@
  * "plugin:<name>", dedupe keys are stored as "<name>:<key>" so a plugin can only fold repeats of its
  * own notifications, and each plugin may send RATE_LIMIT.max per minute. Calls past the limit resolve
  * to null (dropped, logged once per window) rather than rejecting, so a chatty plugin cannot crash the
- * server through an unawaited promise. Invalid input rejects with HttpError(400).
+ * server through an unawaited promise. Invalid input rejects with HttpError(400). A plugin asking for
+ * 'critical' gets 'high'.
  */
 const { HttpError } = require('../lib/http-error');
 const { getNotifications } = require('./notifications');
 
 const RATE_LIMIT = { max: 30, windowMs: 60 * 1000 };
+// 'critical' is kept for the core (failed backups, incidents): a plugin's most urgent notice is 'high'.
+const PLUGIN_MAX_PRIORITY = 'high';
 const MAX_DEDUP_KEY = 100;
 
 // Send times per plugin name, shared across reloads so reloading does not reset a plugin's budget.
@@ -48,7 +51,7 @@ function createPluginNotify(store = getNotifications(), pluginName, options = {}
     return store.notify({
       title,
       body,
-      priority,
+      priority: priority === 'critical' ? PLUGIN_MAX_PRIORITY : priority,
       link,
       source: `plugin:${pluginName}`,
       dedupKey: dedupKey ? `${pluginName}:${dedupKey}` : null

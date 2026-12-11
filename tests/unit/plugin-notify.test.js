@@ -90,3 +90,11 @@ test(`each plugin may send ${RATE_LIMIT.max} per minute; extra calls are dropped
   for (let i = 1; i < RATE_LIMIT.max; i++) await reloaded({ title: `r${i}` })
   assert.equal(await reloaded({ title: 'over' }), null)
 })
+
+// 'critical' is for the core (failed backups, incidents); a plugin's most urgent notice is 'high'.
+test('a plugin notification asking for critical priority is stored as high', async () => {
+  const store = makeStore()
+  const notify = createPluginNotify(store, 'void-plugin-demo', { windows: new Map() })
+  assert.equal((await notify({ title: 'Alarm', priority: 'critical' })).priority, 'high')
+  assert.equal((await notify({ title: 'Info', priority: 'low' })).priority, 'low')
+})

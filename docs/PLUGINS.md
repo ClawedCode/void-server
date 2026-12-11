@@ -304,7 +304,7 @@ module.exports = (app, ctx) => {
       await notify({
         title: 'Sync failed',                 // required, one line, at most 200 characters
         body: 'The remote answered 503.',      // optional plain text, at most 2000 characters
-        priority: 'high',                      // low | normal (default) | high | critical
+        priority: 'high',                      // low | normal (default) | high
         dedupKey: 'sync-failed',               // optional: repeats fold into one item while it is unread
         link: `${ctx.mountPath}/settings`      // optional in-app path; opened from the item
       });
@@ -317,7 +317,7 @@ module.exports = (app, ctx) => {
 |-------|-------|
 | `title` | Required non-empty string. Newlines collapse to spaces; longer titles are cut. |
 | `body` | Optional plain string (never rendered as HTML); control characters are removed. |
-| `priority` | `low`, `normal`, `high` or `critical`; anything else is a 400. |
+| `priority` | `low`, `normal` or `high` (`critical` is kept for the core and is stored as `high`); anything else is a 400. |
 | `dedupKey` | Optional string of 1-100 characters, stored as `<plugin-name>:<key>`, so it only ever folds your own notifications. While an item with the key is unread, a repeat raises its count (shown as ×N), moves it to the top and takes the newer text instead of adding another. Once read, the next one starts a new item. |
 | `link` | Optional in-app path starting with `/` (not `//`, no backslashes, whitespace or control characters). External URLs are refused with a 400. |
 
