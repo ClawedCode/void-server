@@ -1,287 +1,306 @@
-import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { fixLabel } from '../components/ai/presetFilters';
-import { splashStateView } from '../components/ai/splashState';
-import SystemHealthCard from '../components/health/SystemHealthCard';
+import { useMemo, useState } from 'react';
+import { useOutletContext } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import {
-  Terminal,
-  Database,
-  Cpu,
-  HardDrive,
-  MessageCircle,
-  Settings,
-  Check,
+  ArrowDown,
+  ArrowUp,
+  Eye,
+  EyeOff,
+  GripVertical,
+  LayoutGrid,
+  RotateCcw,
+  Save,
   X,
-  Loader,
 } from 'lucide-react';
+import { CORE_WIDGETS } from '../config/dashboardWidgets';
+import {
+  WIDGET_SIZES,
+  buildRegistry,
+  mergeLayout,
+  moveItem,
+  toSavedLayout,
+  updateItem,
+  visibleItems,
+} from '../lib/dashboardLayout';
+import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
+import { apiJson } from '../utils/api';
+import { Spinner, confirm } from '../components/ui';
+import WidgetBody from '../components/dashboard/WidgetBody';
 
-const ASCII_CAT = `
-    /\\_____/\\
-   /  o   o  \\
-  ( ==  ^  == )
-   )         (
-  (           )
- ( (  )   (  ) )
-(__(__)___(__)__)
-`;
+// The dashboard: core and plugin widgets from one registry, laid out by the owner's saved layout
+// (GET/PUT/DELETE /api/dashboard/layout). "Edit layout" shows every widget, hidden ones included, to
+// reorder (drag and drop, or the arrow buttons), resize and hide; Save stores it on the server.
 
-const ASCII_VOID = `
-██╗   ██╗ ██████╗ ██╗██████╗
-██║   ██║██╔═══██╗██║██╔══██╗
-██║   ██║██║   ██║██║██║  ██║
-╚██╗ ██╔╝██║   ██║██║██║  ██║
- ╚████╔╝ ╚██████╔╝██║██████╔╝
-  ╚═══╝   ╚═════╝ ╚═╝╚═════╝
-`;
+const LAYOUT_URL = '/api/dashboard/layout';
 
-const StatusBadge = ({ status, label }) => {
-  const config = {
-    connected: { icon: Check, color: 'text-success', bg: 'bg-success/10' },
-    disconnected: { icon: X, color: 'text-error', bg: 'bg-error/10' },
-    loading: { icon: Loader, color: 'text-warning', bg: 'bg-warning/10' },
-  };
-  const { icon: Icon, color, bg } = config[status] || config.loading;
+// Literal classes so Tailwind keeps them; one column below lg
+const SIZE_CLASS = { sm: 'lg:col-span-1', md: 'lg:col-span-2', lg: 'lg:col-span-3' };
+const SIZE_LABEL = { sm: 'Small', md: 'Medium', lg: 'Large' };
 
+const EditBar = ({ item, index, count, onMove, onUpdate }) => {
+  const { key, size, hidden, widget } = item;
   return (
-    <div className={`flex items-center gap-2 px-3 py-1.5 rounded-lg ${bg}`}>
-      <Icon className={`w-4 h-4 ${color} ${status === 'loading' ? 'animate-spin' : ''}`} />
-      <span className={`text-sm font-medium ${color}`}>{label}</span>
+    <div
+      className="flex flex-wrap items-center gap-2 mb-2 p-2 rounded-lg border border-border bg-surface-secondary"
+      data-testid={`dashboard-edit-bar-${key}`}
+    >
+      <GripVertical className="w-4 h-4 text-text-tertiary cursor-grab" aria-hidden="true" />
+      <span className="text-sm font-medium text-text-primary flex-1 min-w-0 truncate">
+        {widget.title}
+        {widget.source === 'plugin' && (
+          <span className="ml-2 text-xs text-text-tertiary">
+            {widget.plugin.navTitle || widget.plugin.name}
+          </span>
+        )}
+      </span>
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
+        onClick={() => onMove(index, index - 1)}
+        disabled={index === 0}
+        aria-label={`Move ${widget.title} up`}
+        data-testid={`dashboard-move-up-${key}`}
+      >
+        <ArrowUp className="w-3 h-3" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
+        onClick={() => onMove(index, index + 1)}
+        disabled={index === count - 1}
+        aria-label={`Move ${widget.title} down`}
+        data-testid={`dashboard-move-down-${key}`}
+      >
+        <ArrowDown className="w-3 h-3" aria-hidden="true" />
+      </button>
+      <div role="group" aria-label={`${widget.title} size`} className="flex gap-1">
+        {WIDGET_SIZES.map(s => (
+          <button
+            key={s}
+            type="button"
+            className={`btn btn-sm ${s === size ? 'btn-primary' : 'btn-secondary'}`}
+            aria-pressed={s === size}
+            aria-label={`${SIZE_LABEL[s]} ${widget.title}`}
+            onClick={() => onUpdate(key, { size: s })}
+            data-testid={`dashboard-size-${s}-${key}`}
+          >
+            {s.toUpperCase()}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm inline-flex items-center gap-1"
+        aria-pressed={hidden}
+        onClick={() => onUpdate(key, { hidden: !hidden })}
+        data-testid={`dashboard-toggle-hidden-${key}`}
+      >
+        {hidden ? (
+          <Eye className="w-3 h-3" aria-hidden="true" />
+        ) : (
+          <EyeOff className="w-3 h-3" aria-hidden="true" />
+        )}
+        {hidden ? 'Show' : 'Hide'}
+      </button>
     </div>
   );
 };
 
 const Dashboard = () => {
-  const [neo4jStatus, setNeo4jStatus] = useState({ status: 'loading', label: 'Checking...' });
-  // Local AI: Splash (chat) and Ollama (embeddings), both from the runtimes status.
-  const [splashStatus, setSplashStatus] = useState({ status: 'loading', label: 'Checking...' });
-  const [ollamaStatus, setOllamaStatus] = useState({ status: 'loading', label: 'Checking...' });
-  // Chat readiness follows the chat assignment, not which local runtimes are up.
-  const [chatAi, setChatAi] = useState({ status: 'loading' });
-  const [ipfsStatus, setIpfsStatus] = useState({ status: 'loading', label: 'Checking...' });
+  const { plugins = [] } = useOutletContext() || {};
+  const saved = useVisibleRefetch(signal => apiJson(LAYOUT_URL, { signal }));
+  // Set after a save or reset, so the page shows it without fetching again
+  const [layoutOverride, setLayoutOverride] = useState();
+  const layout = layoutOverride !== undefined ? layoutOverride : saved.data?.layout;
+  const [draft, setDraft] = useState(null); // the items being edited, or null
+  const [dragKey, setDragKey] = useState(null);
+  const [overKey, setOverKey] = useState(null);
+  const [announcement, setAnnouncement] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    const checkNeo4j = async () => {
-      const res = await fetch('/api/memories/status');
-      const data = await res.json();
-      if (data.neo4j?.connected) {
-        setNeo4jStatus({ status: 'connected', label: 'Connected' });
-      } else {
-        setNeo4jStatus({
-          status: 'disconnected',
-          label: data.neo4j?.error?.code || 'Disconnected',
-        });
-      }
-    };
+  const registry = useMemo(() => buildRegistry(CORE_WIDGETS, plugins), [plugins]);
+  const items = useMemo(() => mergeLayout(layout, registry), [layout, registry]);
+  const editing = draft !== null;
+  const shown = editing ? draft : visibleItems(items);
 
-    const checkLocalAi = async () => {
-      const res = await fetch('/api/ai/runtimes');
-      const data = await res.json();
-      const unavailable = { status: 'disconnected', label: 'Not available here' };
-      // In Docker the runtimes are not managed here, but Ollama status is still reported.
-      if (data.available === false || !data.splash?.state) {
-        setSplashStatus(unavailable);
-      } else {
-        const view = splashStateView(data.splash.state);
-        setSplashStatus({ status: view.badge, label: view.label });
-      }
-      if (!data.ollama) {
-        setOllamaStatus(unavailable);
-        return;
-      }
-      setOllamaStatus(
-        data.ollama?.state === 'running'
-          ? { status: 'connected', label: 'Running' }
-          : { status: 'disconnected', label: 'Not running' }
-      );
-    };
+  const move = (from, to) => {
+    const next = moveItem(draft, from, to);
+    if (next === draft) return;
+    setDraft(next);
+    setAnnouncement(`${draft[from].widget.title} moved to position ${to + 1} of ${draft.length}`);
+  };
+  const update = (key, patch) => setDraft(current => updateItem(current, key, patch));
 
-    const checkChatAi = async () => {
-      const res = await fetch('/api/ai/presets');
-      const data = await res.json();
-      const presetId = data.assignments?.chat?.preset;
-      if (!presetId) {
-        setChatAi({
-          status: 'blocked',
-          reason: 'No AI preset is assigned to chat.',
-          fix: { kind: 'openSettings' },
-        });
-        return;
-      }
-      const readiness = data.presets?.[presetId]?.readiness;
-      if (readiness?.ready) {
-        setChatAi({ status: 'ready' });
-      } else {
-        setChatAi({
-          status: 'blocked',
-          reason: readiness?.reason || `Preset "${presetId}" is not ready.`,
-          fix: readiness?.fix || { kind: 'openSettings' },
-        });
-      }
-    };
+  const finish = (nextLayout, message) => {
+    setLayoutOverride(nextLayout);
+    setDraft(null);
+    toast.success(message);
+  };
 
-    const checkIpfs = async () => {
-      const res = await fetch('/api/ipfs/daemon/check');
-      const data = await res.json();
-      if (data.online) {
-        const peerCount = data.peers || 0;
-        setIpfsStatus({
-          status: 'connected',
-          label: peerCount > 0 ? `${peerCount} peers` : 'Online',
-        });
-      } else {
-        setIpfsStatus({ status: 'disconnected', label: 'Offline' });
-      }
-    };
+  const save = async () => {
+    setBusy(true);
+    const result = await apiJson(LAYOUT_URL, {
+      method: 'PUT',
+      body: toSavedLayout(draft, layout),
+    }).catch(err => {
+      toast.error(`Layout not saved: ${err.message}`);
+      return null;
+    });
+    setBusy(false);
+    if (result) finish(result.layout, 'Dashboard layout saved');
+  };
 
-    checkNeo4j();
-    checkLocalAi();
-    checkChatAi();
-    checkIpfs();
-  }, []);
+  const reset = async () => {
+    const ok = await confirm({
+      title: 'Reset the dashboard layout?',
+      body: 'Every widget shows again, in the default order and sizes.',
+      confirmLabel: 'Reset',
+    });
+    if (!ok) return;
+    setBusy(true);
+    const result = await apiJson(LAYOUT_URL, { method: 'DELETE' }).catch(err => {
+      toast.error(`Layout not reset: ${err.message}`);
+      return null;
+    });
+    setBusy(false);
+    if (result) finish(null, 'Dashboard layout reset');
+  };
 
-  const aiReady = chatAi.status === 'ready';
+  // Native drag and drop: the dragged widget lands where the one it is dropped on was
+  const dragProps = (item, index) =>
+    editing
+      ? {
+          draggable: true,
+          onDragStart: event => {
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', item.key);
+            setDragKey(item.key);
+          },
+          onDragOver: event => {
+            if (!dragKey) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+            if (overKey !== item.key) setOverKey(item.key);
+          },
+          onDrop: event => {
+            event.preventDefault();
+            const from = draft.findIndex(i => i.key === dragKey);
+            if (from >= 0) move(from, index);
+            setDragKey(null);
+            setOverKey(null);
+          },
+          onDragEnd: () => {
+            setDragKey(null);
+            setOverKey(null);
+          },
+        }
+      : {};
+
+  const ready = saved.data !== undefined || saved.error || layoutOverride !== undefined;
+  if (!ready) return <Spinner center label="Loading dashboard" />;
 
   return (
-    <div className="space-y-6">
-      {/* Hero Section */}
-      <div className="card text-center py-8">
-        <pre className="text-neon-gradient font-mono text-xs sm:text-sm leading-tight inline-block">
-          {ASCII_VOID}
-        </pre>
-        <h1 className="text-2xl sm:text-3xl font-bold text-text-primary mt-4">
-          Welcome to the Void
-        </h1>
-        <p className="text-text-secondary mt-2 max-w-md mx-auto">
-          Your sovereign void server in the Clawed Code egregore
+    <div className="space-y-4" data-testid="dashboard-page">
+      <div className="flex flex-wrap justify-end gap-2">
+        {editing ? (
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary inline-flex items-center gap-2"
+              onClick={reset}
+              disabled={busy}
+              data-testid="dashboard-reset-layout"
+            >
+              <RotateCcw className="w-4 h-4" aria-hidden="true" />
+              Reset to default
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary inline-flex items-center gap-2"
+              onClick={() => setDraft(null)}
+              disabled={busy}
+              data-testid="dashboard-cancel-layout"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary inline-flex items-center gap-2"
+              onClick={save}
+              disabled={busy}
+              data-testid="dashboard-save-layout"
+            >
+              <Save className="w-4 h-4" aria-hidden="true" />
+              Save layout
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm inline-flex items-center gap-2"
+            onClick={() => setDraft(items)}
+            data-testid="dashboard-edit-layout"
+          >
+            <LayoutGrid className="w-4 h-4" aria-hidden="true" />
+            Edit layout
+          </button>
+        )}
+      </div>
+
+      {editing && (
+        <p className="text-sm text-text-secondary">
+          Drag widgets to reorder them, or use the arrow buttons. Hidden widgets stay listed here
+          while editing.
         </p>
+      )}
+      <div role="status" aria-live="polite" className="sr-only">
+        {announcement}
       </div>
 
-      {/* Service Status */}
-      <div className="card">
-        <h3 className="text-sm font-semibold text-text-primary mb-4 flex items-center gap-2">
-          <Terminal className="w-4 h-4 text-accent" />
-          Service Status
-        </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="flex items-center justify-between p-3 rounded-lg bg-surface-secondary">
-            <div className="flex items-center gap-3">
-              <Database className="w-5 h-5 text-primary" />
-              <div>
-                <p className="text-sm font-medium text-text-primary">Neo4j Memory</p>
-                <p className="text-xs text-text-secondary">Graph database</p>
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6" data-testid="dashboard-widgets">
+        {shown.map((item, index) => (
+          <div
+            key={item.key}
+            className={`${SIZE_CLASS[item.size]} min-w-0 ${
+              editing && overKey === item.key && dragKey !== item.key
+                ? 'outline-2 outline-dashed outline-primary rounded-lg'
+                : ''
+            } ${editing && dragKey === item.key ? 'opacity-50' : ''}`}
+            data-testid={`dashboard-widget-${item.key}`}
+            data-size={item.size}
+            data-hidden={item.hidden ? 'true' : undefined}
+            {...dragProps(item, index)}
+          >
+            {editing && (
+              <EditBar
+                item={item}
+                index={index}
+                count={shown.length}
+                onMove={move}
+                onUpdate={update}
+              />
+            )}
+            {editing && item.hidden ? (
+              <div className="card text-sm text-text-tertiary">
+                Hidden: {item.widget.description || item.widget.title}
               </div>
-            </div>
-            <StatusBadge status={neo4jStatus.status} label={neo4jStatus.label} />
-          </div>
-          <div className="p-3 rounded-lg bg-surface-secondary space-y-2" data-testid="local-ai">
-            <div className="flex items-center gap-3">
-              <Cpu className="w-5 h-5 text-highlight" />
-              <div>
-                <p className="text-sm font-medium text-text-primary">Local AI</p>
-                <p className="text-xs text-text-secondary">Splash and Ollama</p>
+            ) : (
+              <div
+                className={editing ? 'pointer-events-none select-none' : undefined}
+                inert={editing || undefined}
+              >
+                <WidgetBody widget={item.widget} />
               </div>
-            </div>
-            <div className="flex items-center justify-between" data-testid="local-ai-splash">
-              <span className="text-xs text-text-secondary">Splash (chat)</span>
-              <StatusBadge status={splashStatus.status} label={splashStatus.label} />
-            </div>
-            <div className="flex items-center justify-between" data-testid="local-ai-ollama">
-              <span className="text-xs text-text-secondary">Ollama (embeddings)</span>
-              <StatusBadge status={ollamaStatus.status} label={ollamaStatus.label} />
-            </div>
+            )}
           </div>
-          <div className="flex items-center justify-between p-3 rounded-lg bg-surface-secondary">
-            <div className="flex items-center gap-3">
-              <HardDrive className="w-5 h-5 text-info" />
-              <div>
-                <p className="text-sm font-medium text-text-primary">IPFS</p>
-                <p className="text-xs text-text-secondary">Distributed storage</p>
-              </div>
-            </div>
-            <StatusBadge status={ipfsStatus.status} label={ipfsStatus.label} />
-          </div>
-        </div>
+        ))}
       </div>
-
-      {/* Aggregate health: every subsystem, dismissible warnings, version */}
-      <SystemHealthCard />
-
-      {/* ASCII Cat Section */}
-      <div className="card">
-        <div className="flex flex-col sm:flex-row items-center gap-6">
-          <pre className="text-accent/70 font-mono text-xs leading-tight">{ASCII_CAT}</pre>
-          <div className="text-center sm:text-left">
-            <h2 className="text-lg font-semibold text-text-primary">Ready to explore?</h2>
-            <div className="mt-3 space-y-3">
-              {neo4jStatus.status === 'disconnected' && (
-                <p className="text-text-secondary text-sm" data-testid="neo4j-down-message">
-                  Neo4j is not connected. Check your Docker services or native installation.
-                </p>
-              )}
-              {aiReady && (
-                <>
-                  <p className="text-text-secondary text-sm">
-                    Your chat preset is ready. Start a conversation with your egregore.
-                  </p>
-                  <Link to="/chat" className="btn btn-primary inline-flex items-center gap-2">
-                    <MessageCircle className="w-4 h-4" />
-                    Open Chat
-                  </Link>
-                </>
-              )}
-              {chatAi.status === 'blocked' && (
-                <div data-testid="ai-not-ready">
-                  <p className="text-text-secondary text-sm mb-3">{chatAi.reason}</p>
-                  <Link
-                    to="/settings/ai?view=setup"
-                    className="btn btn-secondary inline-flex items-center gap-2"
-                  >
-                    <Settings className="w-4 h-4" />
-                    {fixLabel(chatAi.fix)}
-                  </Link>
-                </div>
-              )}
-              {chatAi.status === 'loading' && (
-                <p className="text-text-secondary text-sm">Checking service status...</p>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Quick Tips */}
-      <div className="card">
-        <h3 className="text-sm font-semibold text-text-primary mb-3 flex items-center gap-2">
-          <Terminal className="w-4 h-4 text-accent" />
-          Getting Started
-        </h3>
-        <ul className="space-y-2 text-sm text-text-secondary">
-          <li className="flex items-start gap-2">
-            <span className="text-accent">→</span>
-            <span>
-              <strong>Chat</strong> — Talk with your configured AI persona
-            </span>
-          </li>
-          <li className="flex items-start gap-2">
-            <span className="text-accent">→</span>
-            <span>
-              <strong>Memories</strong> — Store and visualize knowledge in the graph
-            </span>
-          </li>
-          <li className="flex items-start gap-2">
-            <span className="text-accent">→</span>
-            <span>
-              <strong>Templates</strong> — Create reusable prompts with variables
-            </span>
-          </li>
-          <li className="flex items-start gap-2">
-            <span className="text-accent">→</span>
-            <span>
-              <strong>Settings</strong> — Configure Neo4j, themes, and more
-            </span>
-          </li>
-        </ul>
-      </div>
+      {!shown.length && (
+        <p className="text-sm text-text-secondary text-center" data-testid="dashboard-empty">
+          Every widget is hidden. Choose Edit layout to show some again.
+        </p>
+      )}
     </div>
   );
 };

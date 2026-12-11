@@ -4,6 +4,7 @@ import { Box, AlertTriangle, Terminal, Copy, Check } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { pluginModules } from 'virtual:plugins';
 import { Spinner } from '../components/ui';
+import { findPluginComponent } from '../lib/pluginComponent';
 
 const lazyApps = new Map();
 
@@ -95,19 +96,13 @@ const PluginViewer = ({ plugin: propPlugin }) => {
       }) || routes[0];
 
     if (matchingRoute && pluginModule.componentMap) {
-      const componentName = matchingRoute.component;
-      const loadComponent = pluginModule.componentMap[componentName];
-
-      if (loadComponent) {
-        // Create a lazy component
-        const LazyComponent = lazy(loadComponent);
+      // A componentMap loader (lazy), else a direct export; dashboard widgets resolve the same way
+      const found = findPluginComponent(pluginModule, matchingRoute.component);
+      if (found?.load) {
+        const LazyComponent = lazy(found.load);
         setPluginComponent(() => LazyComponent);
-      } else {
-        // Try direct export
-        const DirectComponent = pluginModule[componentName];
-        if (DirectComponent) {
-          setPluginComponent(() => DirectComponent);
-        }
+      } else if (found?.component) {
+        setPluginComponent(() => found.component);
       }
     } else {
       // If no routes defined, check for default export or first named export
