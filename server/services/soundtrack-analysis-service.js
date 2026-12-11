@@ -16,12 +16,11 @@ const libraryService = require('./audio-library-service')
 const ffmpegService = require('./ffmpeg-service')
 
 const CACHE_DIR = dataPath('audio', 'analysis')
-const AUDIO_EXTENSIONS = ['wav', 'flac', 'mp3', 'ogg', 'opus', 'm4a', 'aac']
 const MAX_AUDIO_BYTES = 256 * 1024 * 1024
 const MAX_SECONDS = 330
 
 const findTrackAudio = async (trackId) => {
-  for (const ext of AUDIO_EXTENSIONS) {
+  for (const ext of libraryService.AUDIO_EXTENSIONS) {
     const file = path.join(libraryService.LIBRARY_DIR, `${trackId}.${ext}`)
     const stat = await fs.stat(file).catch(() => null)
     if (stat?.isFile()) return { file, size: stat.size }

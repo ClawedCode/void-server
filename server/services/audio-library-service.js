@@ -11,6 +11,8 @@ const { writeJsonAtomic } = require('../lib/atomic-json');
 
 const LIBRARY_DIR = dataPath('audio', 'library');
 const INDEX_PATH = path.join(LIBRARY_DIR, 'index.json');
+// Rendered audio for a track sits next to its metadata as <trackId>.<ext>
+const AUDIO_EXTENSIONS = ['wav', 'flac', 'mp3', 'ogg', 'opus', 'm4a', 'aac'];
 const TEMPLATE_DIR = path.join(__dirname, '../../data_template/audio/library');
 
 let bootstrapComplete = false;
@@ -323,14 +325,8 @@ async function deleteTrack(trackId) {
   await saveIndex(index);
 
   // Delete files
-  const metaPath = path.join(LIBRARY_DIR, `${trackId}.json`);
-  const audioPath = path.join(LIBRARY_DIR, `${trackId}.js`);
-
-  const metaExists = await fs.access(metaPath).then(() => true).catch(() => false);
-  const audioExists = await fs.access(audioPath).then(() => true).catch(() => false);
-
-  if (metaExists) await fs.unlink(metaPath);
-  if (audioExists) await fs.unlink(audioPath);
+  const files = ['json', 'js', ...AUDIO_EXTENSIONS].map(ext => path.join(LIBRARY_DIR, `${trackId}.${ext}`));
+  await Promise.all(files.map(file => fs.rm(file, { force: true })));
 
   console.log(`🗑️ Deleted track ${trackId}`);
 }
@@ -442,4 +438,5 @@ module.exports = {
   generateSessionId,
   LIBRARY_DIR,
   INDEX_PATH,
+  AUDIO_EXTENSIONS,
 };
