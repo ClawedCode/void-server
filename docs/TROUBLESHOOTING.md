@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Two tools tell you what is wrong with an install: `npm run doctor` on the command line, and the **System Health** card on the Dashboard (backed by `GET /api/system/health`).
+Two tools tell you what is wrong with an install: `npm run doctor` on the command line, and the **System Health** card on the Dashboard (backed by `GET /api/system/health`). For a refused or failed update, see [Update failures](#update-failures).
 
 ## `npm run doctor`
 
@@ -63,3 +63,74 @@ curl -s -X DELETE -H "Authorization: Bearer $KEY" http://localhost:4420/api/syst
 ```
 
 Both dismissal routes answer `{ success, report }` with the latest report; an unknown id or a row that is not a warning answers 404.
+
+## Update failures
+
+Updates run through one updater, `scripts/update.js`, whether you click **Update** in the sidebar, run `./update.sh` / `.\update.ps1`, or run `npm run update`. It writes its progress to `data/update/status.json` (what the in-app panel shows) and everything it runs, with the command output, to `data/update/update.log` (the run before is kept as `update.prev.log`).
+
+```bash
+cat data/update/status.json        # steps, current step, from/to version and commit, result
+tail -100 data/update/update.log   # the full log of the last run
+KEY=$(cat data/.owner-key)
+curl -s -H "Authorization: Bearer $KEY" http://localhost:4420/api/version/update/status
+```
+
+### Steps
+
+| Step | What it does | When it stops the update |
+|------|--------------|--------------------------|
+| Preflight | Checks the working tree, branch and remote, fetches (`git fetch --tags`), compares versions | Refuses (nothing changed): see below |
+| Fast-forward | `git merge --ff-only <remote>/<branch>` | Refuses when the branch has commits the remote does not |
+| Install | `npm ci` (root) and `npm ci --prefix client`, each only when its lockfile changed or `node_modules` is missing | `npm` fails |
+| Migrations | `node scripts/migrate.js` (core and plugin data migrations) | A migration fails |
+| Build client | `npm run build --prefix client` | The build fails |
+| Restart | `docker compose up -d` only if `docker-compose.yml` changed (a failure here is a warning), then `pm2 startOrRestart ecosystem.config.js` | - |
+| Health | Polls `/health` until it answers `ok` with the new version; with the owner key also `/api/system/health`, which must show the new commit and no subsystem failing that was fine before the update. Waits up to 120 s (`--health-timeout`), then restarts void-server once more and waits again | Still unhealthy after the recovery restart |
+
+The updater runs as its own detached process, so it keeps going while it restarts the server; closing the browser tab does not stop it. Only one update runs at a time: `data/update/update.lock` holds the updater's pid, and a lock whose process has died (or that is older than an hour) is taken over. A status that still says "running" while its process is gone is shown as failed with the code `interrupted`.
+
+### Refusals: nothing was changed
+
+| Code | Meaning | What to do |
+|------|---------|------------|
+| `dirty-tree` | Tracked changes or untracked files (outside ignored paths such as `data/`) | Commit, move or discard them (`git status` lists them). The updater never stashes |
+| `detached-head`, `wrong-branch` | HEAD is not on the update branch (default `main`) | `git checkout main`, or follow another branch with `VOID_UPDATE_BRANCH` / `--branch` |
+| `remote-unreachable`, `branch-not-on-remote`, `fetch-failed` | `git ls-remote` / `git fetch` failed | Check the network and `git remote -v` |
+| `not-fast-forward` | The branch has local commits | Move them to another branch, or rebase them yourself |
+| `major-version` | The new version's major number is higher | Manual update required: read the release notes, then update by hand |
+| `breaking-change` | The new release lists entries under **Breaking Changes** in `CHANGELOG.md` or in a `.changelog/` fragment that your checkout does not have, or an annotated release tag between your version and the new one has a line starting with `BREAKING:` or `MANUAL UPDATE:` | Manual update required: read those entries, then update by hand |
+
+A manual update of a git checkout is the same sequence the updater runs, done by hand after reading the notes:
+
+```bash
+git fetch --tags origin && git merge --ff-only origin/main
+npm ci && npm ci --prefix client
+npm run migrations
+npm run build --prefix client
+pm2 restart void-server
+```
+
+### Failures after the code moved: rolling back
+
+When install, migrations, the build or the health check fail, the code is already on the new commit. The updater does **not** roll git back by itself; the status (and the in-app panel, and the end of the log) shows the previous commit and the exact command to go back, for example:
+
+```bash
+git reset --hard 3f2c1a9e5d... && npm ci && npm run build --prefix client && pm2 restart void-server
+```
+
+The `npm ci` parts appear only when that lockfile changed. The tree was clean before the update, so `git reset --hard` discards nothing of yours. Data migrations that already ran are not undone: if the previous version cannot read the migrated data, restore a snapshot from before the update (Memories → Maintenance → Snapshots; the updater does not take one, so take a snapshot before updating when a release lists migrations). Alternatively fix the cause and continue forward: `npm run migrations`, `npm run build --prefix client`, `pm2 restart void-server`.
+
+A failed migration stops the update before the build and the restart; its message names the migration and the cause (see [DATA.md](DATA.md#when-a-migration-fails)). In development mode PM2 restarts the server as soon as the new files land (it watches `server/` and `plugins/`), so the server may already run the new code and start its own migrations; the updater waits for that run's migration lock instead of failing.
+
+### Archive installs
+
+Without a `.git` directory, `update.sh` / `update.ps1` download the latest release archive, run the same major/breaking checks on it (`node scripts/update.js --check-archive <dir>`), copy it over the install (keeping `data/` and `.env`), then run the install, migration, build, restart and health steps (`--from-archive`). There is no git rollback for these: keep the previous archive.
+
+### Changes from the old update scripts
+
+- Local changes are no longer stashed and restored: a dirty tree is refused.
+- `git pull --rebase` became `git merge --ff-only`: local commits are refused instead of rebased.
+- Major and breaking releases are refused instead of installed.
+- Docker is no longer taken down at the start (`docker compose down`, and stopping a leftover `void-server` container from the Docker-only days): containers are only updated, with `docker compose up -d`, when `docker-compose.yml` changed. If you still run an old Docker-only `void-server` container, stop it once by hand: `docker stop void-server && docker rm void-server`.
+- `npx pm2 update` and `pm2 delete` + `pm2 start` were replaced by `pm2 startOrRestart ecosystem.config.js`.
+- The scripts had no options before; they now pass any options to `scripts/update.js` (`./update.sh --help`).
