@@ -169,7 +169,6 @@ tests/e2e/
 │   ├── plugins/        # Plugin management
 │   └── wallet/         # Wallet operations
 ├── steps/              # Step definitions
-├── pages/              # Page Object Models
 ├── mocks/              # Mock services (OpenAI-compatible mock LLM, IPFS, Neo4j)
 ├── fixtures/           # Test data
 └── support/            # Test utilities
