@@ -228,7 +228,7 @@ Enhance the client experience.
 | Neo4j Layer | `server/services/neo4j-service.js` |
 | AI Providers | `server/services/ai-provider.js`, `prompt-executor.js` |
 | Embeddings | `server/services/embedding-service.js` |
-| Wallet Plugin | `plugins/void-plugin-wallet/` |
+| Wallet | `server/services/wallet/` |
 | Plugin System | `server/plugins.js` |
 | IPFS | `server/services/ipfs-service.js` |
 | Client App | `client/src/App.jsx` |
