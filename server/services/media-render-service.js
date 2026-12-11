@@ -107,12 +107,13 @@ const createMediaRenderService = ({
   const start = async (input) => {
     const params = validateRenderInput(input)
     assertRoom()
+    // Mistakes in the request (audio path, code errors) are reported before a missing ffmpeg
+    const audioPath = params.audio ? await resolveDataFile(dataDir, params.audio, 'audio') : null
+    await preflight(params)
     if (params.format !== 'png' && !(await toolsAvailable())) {
       throw new HttpError(503, 'Video output needs ffmpeg and ffprobe, which were not found. Install ffmpeg (it includes ffprobe) and try again.')
     }
-    const audioPath = params.audio ? await resolveDataFile(dataDir, params.audio, 'audio') : null
     if (audioPath) await checkAudio(audioPath)
-    await preflight(params)
     assertRoom()
 
     const { code, ...rest } = params
