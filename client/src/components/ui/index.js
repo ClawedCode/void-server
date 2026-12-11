@@ -9,6 +9,7 @@ export { default as MobileDrawer } from './MobileDrawer.jsx';
 export { default as Modal } from './Modal.jsx';
 export { default as MultiSelect } from './MultiSelect.jsx';
 export { default as PageHeader } from './PageHeader.jsx';
+export { default as ProgressBar } from './ProgressBar.jsx';
 export { default as Spinner } from './Spinner.jsx';
 export { default as StatsCard } from './StatsCard.jsx';
 export { default as Tabs } from './Tabs.jsx';
