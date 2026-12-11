@@ -96,7 +96,7 @@ EXPOSE 4401
 
 # Health check (using node since wget/curl not in slim image)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-  CMD node -e "fetch('http://localhost:4401/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"
+  CMD node -e "fetch('http://localhost:' + (process.env.PORT || 4401) + '/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"
 
 # Start server with PM2 for process management and log streaming
 # pm2-runtime is designed for Docker: keeps foreground, handles signals, streams logs

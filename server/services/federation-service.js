@@ -531,9 +531,8 @@ class FederationService {
       this.capabilities.push('ipfs');
     }
 
-    // Check for wallet plugin
-    const walletPluginPath = path.resolve(__dirname, '../../plugins/void-plugin-wallet');
-    if (fs.existsSync(walletPluginPath)) {
+    // The wallet is a core feature the owner can switch off in Settings › Features
+    if (require('./feature-registry').getFeatureRegistry().isEnabled('wallet')) {
       this.capabilities.push('wallet');
     }
 

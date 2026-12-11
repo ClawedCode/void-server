@@ -1,0 +1,61 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('fs')
+const https = require('https')
+const os = require('os')
+const path = require('path')
+
+// User plugins live in a throwaway data directory, never the real one
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-core-'))
+process.env.VOID_DATA_DIR = dataDir
+test.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
+
+const plugins = require('../../server/plugins')
+
+const corePluginNames = () => fs.readdirSync(plugins.CORE_PLUGINS_DIR, { withFileTypes: true })
+  .filter(entry => entry.name.startsWith('void-plugin-'))
+  .map(entry => entry.name)
+
+// Any delete or network call fails the test instead of touching the checkout
+const forbidSideEffects = (t) => {
+  for (const name of ['rmSync', 'unlinkSync', 'renameSync']) {
+    t.mock.method(fs, name, () => { throw new Error(`fs.${name} must not run for a core plugin`) })
+  }
+  t.mock.method(https, 'get', () => { throw new Error('no network for a core plugin') })
+}
+
+test('every plugin under plugins/ is core and listed as built-in; a data/plugins/ plugin is not', (t) => {
+  const userPlugin = path.join(plugins.USER_PLUGINS_DIR, 'void-plugin-zz-user-test')
+  fs.mkdirSync(userPlugin, { recursive: true })
+  t.after(() => fs.rmSync(userPlugin, { recursive: true, force: true }))
+
+  const core = corePluginNames()
+  assert.ok(core.length > 0)
+  const listed = plugins.listInstalledPlugins()
+  for (const name of core) {
+    assert.equal(plugins.isCorePlugin(name), true, name)
+    assert.equal(listed.find(p => p.name === name)?.builtIn, true, name)
+  }
+  assert.equal(plugins.isCorePlugin('void-plugin-zz-user-test'), false)
+  assert.equal(listed.find(p => p.name === 'void-plugin-zz-user-test')?.builtIn, false)
+  assert.equal(plugins.isCorePlugin('void-plugin-wallet'), false)
+})
+
+test('uninstall and update refuse core plugins before touching anything', async (t) => {
+  forbidSideEffects(t)
+  for (const name of corePluginNames()) {
+    const removed = plugins.uninstallPlugin(name)
+    assert.equal(removed.success, false, name)
+    assert.match(removed.error, /built-in/)
+    const updated = await plugins.updatePlugin(name)
+    assert.equal(updated.success, false, name)
+    assert.match(updated.error, /update with void-server/)
+  }
+})
+
+test('a catalog install uses the latest release, falling back to the pin', async () => {
+  const entry = { repository: 'https://github.com/example/void-plugin-x', version: '1.0.0' }
+  assert.equal(await plugins.resolveCatalogVersion(entry, async () => ({ success: true, version: '1.4.2' })), '1.4.2')
+  assert.equal(await plugins.resolveCatalogVersion(entry, async () => ({ success: false, error: 'rate limited' })), '1.0.0')
+  assert.equal(await plugins.resolveCatalogVersion({ version: '2.0.0' }, async () => { throw new Error('not called') }), '2.0.0')
+})
