@@ -97,7 +97,7 @@ test('brew latest via brew info; script installs have null latest', async () => 
 test('listSoftware states', async () => {
   setSoftwareDeps({ which: (c) => (c === 'codex' || !paths[c] ? null : { path: paths[c], real: paths[c] }), platform: () => 'darwin' });
   const rows = Object.fromEntries((await listSoftware()).map((r) => [r.id, r.state]));
-  assert.deepEqual(rows, { claude: 'update', antigravity: 'unknown', codex: 'missing', ollama: 'update' });
+  assert.deepEqual(rows, { claude: 'update', antigravity: 'unknown', codex: 'missing', opencode: 'missing', ollama: 'update' });
 
   resetSoftwareCache();
   setSoftwareDeps({ which: () => null, platform: () => 'linux' });

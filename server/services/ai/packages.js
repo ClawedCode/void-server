@@ -18,6 +18,10 @@ const PACKAGES = deepFreeze([
     install: { kind: 'npm', package: '@openai/codex' }, signIn: { args: ['login'] },
   },
   {
+    id: 'opencode', label: 'OpenCode CLI', command: 'opencode', versionArgs: ['--version'],
+    install: { kind: 'npm', package: '@opencode/cli' }, signIn: { args: ['auth', 'login'] },
+  },
+  {
     id: 'ollama', label: 'Ollama', command: 'ollama', versionArgs: ['--version'],
     install: { kind: 'brew', formula: 'ollama', platforms: ['darwin'] },
     note: 'Also available via docker compose',

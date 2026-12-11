@@ -75,6 +75,31 @@ test('findUnsafeArgs flags non-strings and non-arrays', () => {
   assert.equal(findUnsafeArgs(undefined).length, 1);
 });
 
+test('findUnsafeArgs refuses auto-approval flags as whole tokens only', () => {
+  assert.deepEqual(findUnsafeArgs(['run', '--auto']), ['--auto']);
+  assert.deepEqual(findUnsafeArgs(['--auto=true']), ['--auto=true']);
+  assert.deepEqual(findUnsafeArgs(['exec', '--approve-for-me']), ['--approve-for-me']);
+  // Not the same flag: a value that merely contains the word, or a longer flag name.
+  assert.deepEqual(findUnsafeArgs(['--print=--auto please', '--autosave', '--format', 'auto']), []);
+});
+
+test('materialize opencode x opencode-account: catalog argv, isolated cwd, no endpoint', () => {
+  const r = run(preset('opencode', 'opencode-account'));
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.resolved.args, ['run', '--standalone', '--agent', 'plan', '--archived', '--format', 'default']);
+  assert.equal(r.resolved.command, 'opencode');
+  assert.ok(r.resolved.cwd);
+  assert.equal(r.resolved.endpoint, null);
+});
+
+test('materialize direct x nvidia-nim: OpenAI wire at the NIM endpoint, key required', () => {
+  assert.equal(run(preset('direct', 'nvidia-nim')).code, 'CREDENTIAL_REQUIRED');
+  const r = run(preset('direct', 'nvidia-nim', { apiKey: 'nvapi-test' }));
+  assert.equal(r.ok, true);
+  assert.equal(r.resolved.wire, 'openai');
+  assert.equal(r.resolved.endpoint, 'https://integrate.api.nvidia.com/v1');
+});
+
 test('preset extraArgs are ignored', () => {
   const { resolved } = run(preset('claude', 'splash', { extraArgs: ['--permission-mode', 'bypassPermissions'] }));
   assert.ok(!resolved.args.includes('--permission-mode'));
