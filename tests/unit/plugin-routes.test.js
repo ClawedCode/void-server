@@ -8,6 +8,7 @@ const express = require('express')
 const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-service')
 const { ownerGate } = require('../../server/middleware/owner-gate')
 const { createPluginRoutes } = require('../../server/routes/plugins')
+const { setIO, OWNER_ROOM } = require('../../server/utils/broadcast')
 
 loadOrCreateKey(fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-routes-')))
 
@@ -128,4 +129,46 @@ test('config saves nav settings through the plugin manager and updates the loade
   assert.equal(res.body.message, 'Configuration saved.')
   assert.deepEqual(pluginManager.savedConfig(), { 'void-plugin-a': { mountPath: '/a', navConfig: { navSection: null, navTitle: 'Renamed', navIcon: 'star' } } })
   assert.equal(plugins[0].navTitle, 'Renamed')
+})
+
+// Records io.to(room).emit(event, data) calls
+const fakeIO = (t) => {
+  const events = []
+  setIO({ to: room => ({ emit: (event, data) => events.push([room, event, data]) }) })
+  t.after(() => setIO(null))
+  return events
+}
+
+const rebuildOutcome = (outcome) => {
+  let settle
+  const done = new Promise(resolve => { settle = resolve })
+  return {
+    done,
+    versionService: {
+      isDocker: () => true,
+      rebuildClient: () => {
+        const run = outcome === 'ok' ? Promise.resolve() : Promise.reject(new Error('vite failed'))
+        run.then(() => setImmediate(settle), () => setImmediate(settle))
+        return run
+      }
+    }
+  }
+}
+
+test('installing in Docker rebuilds the client and tells owner sockets only', async (t) => {
+  const events = fakeIO(t)
+  t.mock.method(console, 'error', () => {})
+  const ok = rebuildOutcome('ok')
+  const { call } = await startApp(t, { versionService: ok.versionService })
+  const res = await call('POST', '/install', { plugin: 'void-plugin-c' })
+  assert.equal(res.body.rebuilding, true)
+  await ok.done
+  assert.deepEqual(events, [[OWNER_ROOM, 'plugin:rebuild:complete', { plugin: 'void-plugin-c' }]])
+
+  events.length = 0
+  const failed = rebuildOutcome('fail')
+  const second = await startApp(t, { versionService: failed.versionService })
+  await second.call('POST', '/install', { plugin: 'void-plugin-c' })
+  await failed.done
+  assert.deepEqual(events, [[OWNER_ROOM, 'plugin:rebuild:failed', { plugin: 'void-plugin-c', error: 'vite failed' }]])
 })

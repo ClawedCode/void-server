@@ -52,7 +52,7 @@ const { loadPlugins, stopWorkers, createJsonBodyParser } = require('./plugin-loa
 const { getScheduler, stop: stopScheduler } = require('./services/scheduler');
 const { createJobsRoutes } = require('./routes/jobs');
 const { createMcpRoutes } = require('./routes/mcp');
-const { createPluginRoutes } = require('./routes/plugins');
+const { createPluginRoutes, rebuildClientInBackground } = require('./routes/plugins');
 const { errorHandler } = require('./middleware/error-handler');
 const { requestId } = require('./middleware/request-id');
 const auditRoutes = require('./routes/audit');
@@ -429,7 +429,7 @@ const pluginsLoaded = BOOTSTRAP_MODE || !bootMigrations.ok
     });
 
 // Plugin management API (bootstrap mode serves an empty list)
-app.use('/api/plugins', createPluginRoutes({ pluginManager, versionService, scheduler, io }));
+app.use('/api/plugins', createPluginRoutes({ pluginManager, versionService, scheduler }));
 
 // API to restart the server
 app.post('/api/server/restart', requireOwner, (req, res) => {
@@ -524,15 +524,7 @@ const startHttp = () => {
         console.log(`🔧 User plugins not in client bundle: ${pluginsNeedingRebuild.join(', ')}`);
         console.log(`🔨 Auto-rebuilding client to include user plugins...`);
 
-        versionService.rebuildClient()
-          .then(() => {
-            console.log('✅ Client rebuild complete - user plugins now available');
-            io.emit('plugin:rebuild:complete', { plugins: pluginsNeedingRebuild });
-          })
-          .catch(err => {
-            console.error('❌ Client rebuild failed:', err.message);
-            io.emit('plugin:rebuild:failed', { plugins: pluginsNeedingRebuild, error: err.message });
-          });
+        rebuildClientInBackground(versionService, { plugins: pluginsNeedingRebuild }, 'user plugins now available');
       }
     }
 

@@ -13,16 +13,39 @@
  * POST   /api/plugins/:name/update       update a user plugin
  *
  * deps: pluginManager (server/plugins.js; null in bootstrap mode, where only an empty list is served),
- * versionService, scheduler, io (socket.io server for rebuild events), getPlugins (loaded plugins; tests).
+ * versionService, scheduler, getPlugins (loaded plugins; tests).
  */
 const express = require('express');
 const { requireOwner } = require('../middleware/require-owner');
 const { unloadPlugin, getLoadedPlugins, toPublicPlugin } = require('../plugin-loader');
 const audit = require('../services/audit-log');
 const { coreNotice } = require('../services/core-notices');
+const { broadcastToOwner } = require('../utils/broadcast');
 
-const createPluginRoutes = ({ pluginManager, versionService, scheduler, io, getPlugins = getLoadedPlugins }) => {
+// Rebuilds the client bundle in the background and tells owner sockets how it went
+// (plugin:rebuild:complete / plugin:rebuild:failed carry `payload`).
+const rebuildClientInBackground = (versionService, payload, readyMessage) =>
+  versionService.rebuildClient()
+    .then(() => {
+      console.log(`✅ Client rebuild complete - ${readyMessage}`);
+      broadcastToOwner('plugin:rebuild:complete', payload);
+    })
+    .catch(err => {
+      console.error('❌ Client rebuild failed:', err.message);
+      broadcastToOwner('plugin:rebuild:failed', { ...payload, error: err.message });
+    });
+
+const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugins = getLoadedPlugins }) => {
   const router = express.Router();
+
+  // In Docker the bundle is rebuilt in the background so a plugin's pages appear without a manual
+  // rebuild; the response says so with `rebuilding: true`.
+  const rebuildClientIfDocker = (result, logMessage) => {
+    if (!versionService.isDocker()) return;
+    console.log(`🐳 Docker detected - ${logMessage}`);
+    result.rebuilding = true;
+    rebuildClientInBackground(versionService, { plugin: result.plugin }, 'plugin ready to use');
+  };
 
   if (!pluginManager) {
     // Bootstrap mode: no plugin functionality
@@ -73,28 +96,7 @@ const createPluginRoutes = ({ pluginManager, versionService, scheduler, io, getP
     }
     audit.record(req, 'plugin.install', result.plugin || name || source, { source, branch });
 
-    // In Docker, auto-rebuild client to include new plugin
-    if (versionService.isDocker()) {
-      console.log('🐳 Docker detected - auto-rebuilding client bundle...');
-      result.rebuilding = true;
-
-      // Send response first, then rebuild in background
-      res.json(result);
-
-      // Rebuild client asynchronously
-      versionService.rebuildClient()
-        .then(() => {
-          console.log('✅ Client rebuild complete - plugin ready to use');
-          // Notify connected clients via WebSocket
-          io.emit('plugin:rebuild:complete', { plugin: result.plugin });
-        })
-        .catch(err => {
-          console.error('❌ Client rebuild failed:', err.message);
-          io.emit('plugin:rebuild:failed', { plugin: result.plugin, error: err.message });
-        });
-      return;
-    }
-
+    rebuildClientIfDocker(result, 'auto-rebuilding client bundle...');
     res.json(result);
   });
 
@@ -136,27 +138,7 @@ const createPluginRoutes = ({ pluginManager, versionService, scheduler, io, getP
     // A disabled plugin's scheduled jobs, MCP tools and worker go now; enabling it registers them again on restart
     if (!enabled) unloadPlugin(name, { scheduler }).catch(err => console.log(`⚠️ ${name} worker stop failed: ${err.message}`));
 
-    // In Docker, auto-rebuild client to include/exclude plugin
-    if (versionService.isDocker()) {
-      console.log(`🐳 Docker detected - auto-rebuilding client after ${enabled ? 'enabling' : 'disabling'} plugin...`);
-      result.rebuilding = true;
-
-      // Send response first, then rebuild in background
-      res.json(result);
-
-      // Rebuild client asynchronously
-      versionService.rebuildClient()
-        .then(() => {
-          console.log('✅ Client rebuild complete - plugin change ready');
-          io.emit('plugin:rebuild:complete', { plugin: name });
-        })
-        .catch(err => {
-          console.error('❌ Client rebuild failed:', err.message);
-          io.emit('plugin:rebuild:failed', { plugin: name, error: err.message });
-        });
-      return;
-    }
-
+    rebuildClientIfDocker(result, `auto-rebuilding client after ${enabled ? 'enabling' : 'disabling'} plugin...`);
     res.json(result);
   });
 
@@ -225,4 +207,4 @@ const createPluginRoutes = ({ pluginManager, versionService, scheduler, io, getP
   return router;
 };
 
-module.exports = { createPluginRoutes };
+module.exports = { createPluginRoutes, rebuildClientInBackground };
