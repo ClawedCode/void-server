@@ -7,11 +7,9 @@ const path = require('path')
 
 const ROOT = path.join(__dirname, '../..')
 
-// Known remaining usages, matched by file and the exact snippet at the finding.
-const ALLOWLIST = [
-  // gzip via a shell string; removed by the backup fix (separate branch).
-  { file: 'server/services/backup-service.js', snippet: 'execAsync(`gzip' }
-]
+// Known remaining usages, matched by file and the exact snippet at the finding. Keep this empty:
+// add an entry only with a comment explaining why the call cannot use an argument array.
+const ALLOWLIST = []
 
 // exec / execSync / execAsync as a bare call or on a child_process object. RegExp#exec
 // (`re.exec(str)`) is not matched: only the Sync/Async variants are matched after any dot.
