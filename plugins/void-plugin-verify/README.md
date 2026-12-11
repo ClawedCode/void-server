@@ -2,7 +2,7 @@
 
 Client-side Ed25519 signature verification plugin for void-server.
 
-![Signature Verification](screenshot.png)
+![Signature Verification](screenshot.webp)
 
 ## Features
 
