@@ -26,6 +26,7 @@ data/
 ├── audit/              # Append-only operator audit log, one YYYY-MM.jsonl per month (0600)
 ├── mcp/                # MCP server: config.json ({ enabled, allowWrite }, both off by default) and .key (HTTP bearer key, 0600); see MCP.md
 ├── video-downloads/    # Video download plugin data
+├── ai/                 # usage.jsonl: append-only AI usage ledger, one line per call (no prompt or reply text)
 ├── ai-providers.json   # AI provider configuration
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
@@ -74,6 +75,16 @@ The fold state is stored per branch in the chat's `chat.json`:
 - When the memory system is available, each new recollection is also stored as a memory with `source: "chat-fold"` and the tags `chat-fold` and `chat:<chat id>` (`memoryId` above).
 - If summarising fails, that turn sends the newest history that fits the budget and the fold is tried again on the next turn.
 - With folding off, prompts carry the last 20 messages (or `maxHistory`) as before.
+
+### AI usage ledger (`data/ai/usage.jsonl`)
+
+Every AI call (chat, prompt templates, plugin AI, preset tests) appends one JSON line with `fs.appendFile`:
+
+```json
+{"ts":"2026-12-10T12:00:00.000Z","preset":"cloud","backend":"openai-api","harness":"direct","model":"gpt-x","feature":"chat","inputTokens":812,"outputTokens":95,"durationMs":1840,"ok":true,"attempts":1}
+```
+
+Optional fields: `plugin` (plugin AI calls), `costUsd` (when the backend reports a cost), `errorKind` (failed calls), `fallbackFrom` (the preset that was called when a fallback answered; `preset` is the one that answered) and `truncated` (the reply hit the token limit). Prompt, reply and error text are never written. The file is only appended to; delete it to reset the totals. Settings > AI > Usage and `GET /api/ai/usage` read it (see [AI-PROVIDERS.md](AI-PROVIDERS.md#usage-ledger)).
 
 ## For Plugin Developers
 

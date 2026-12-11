@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { getJson, sendJson, errorMessage } from './api';
 import { Pill, ConfirmButton } from './ui';
 import PresetEditor from './PresetEditor';
+import { formatUntil } from './usageFormat';
 
 const readinessPill = (id, preset) => {
   const r = preset.readiness;
@@ -26,6 +27,7 @@ const PresetsTab = () => {
   const [catalog, setCatalog] = useState(null);
   const [editing, setEditing] = useState(null); // { id, preset } | { id: null } for new
   const [testing, setTesting] = useState(null);
+  const [cooldowns, setCooldowns] = useState({});
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -36,10 +38,15 @@ const PresetsTab = () => {
   }, []);
 
   const refresh = useCallback(async () => {
-    const [pre, cat] = await Promise.all([getJson('/api/ai/presets'), getJson('/api/ai/catalog')]);
+    const [pre, cat, cool] = await Promise.all([
+      getJson('/api/ai/presets'),
+      getJson('/api/ai/catalog'),
+      getJson('/api/ai/cooldowns'),
+    ]);
     if (!mountedRef.current) return;
     setPresets(pre.presets || {});
     setCatalog(cat.harnesses ? cat : null);
+    setCooldowns(Object.fromEntries((cool.cooldowns || []).map(c => [c.presetId, c])));
   }, []);
 
   useEffect(() => {
@@ -50,8 +57,13 @@ const PresetsTab = () => {
     setTesting(id);
     const data = await sendJson(`/api/ai/presets/${id}/test`, 'POST');
     if (mountedRef.current) setTesting(null);
+    refresh(); // a rate or usage limit during the test starts a cooldown
     if (data.success) toast.success(`${id}: ${data.message || 'OK'}`);
-    else toast.error(errorMessage(data, `${id}: test failed`));
+    else {
+      // kind is the classified failure (auth, rate-limit, network, ...), see docs/AI-PROVIDERS.md.
+      const message = errorMessage(data, `${id}: test failed`);
+      toast.error(data.kind ? `${id} (${data.kind}): ${message}` : message);
+    }
   };
 
   const remove = async id => {
@@ -119,8 +131,16 @@ const PresetsTab = () => {
                 <div className="text-xs text-[var(--color-text-secondary)] truncate">
                   {id} · {backendLabel(preset.backend)}
                   {preset.models?.medium ? ` · ${preset.models.medium}` : ''}
+                  {preset.fallbacks?.length
+                    ? ` · falls back to ${preset.fallbacks.join(', ')}`
+                    : ''}
                 </div>
               </div>
+              {cooldowns[id] && (
+                <Pill tone="warning" data-testid={`preset-cooldown-${id}`}>
+                  {cooldowns[id].kind}: cooling down until {formatUntil(cooldowns[id].until)}
+                </Pill>
+              )}
               {readinessPill(id, preset)}
               <div className="flex items-center gap-2">
                 <button
@@ -158,6 +178,7 @@ const PresetsTab = () => {
         <PresetEditor
           catalog={catalog}
           existingIds={Object.keys(presets)}
+          presets={presets}
           id={editing.id}
           preset={editing.preset}
           onClose={() => setEditing(null)}

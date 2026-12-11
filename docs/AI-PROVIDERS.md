@@ -8,10 +8,10 @@ How void-server talks to language models: harnesses, backends, presets and assig
 |------|---------|
 | **Harness** | What drives the model. `direct` (built-in HTTP client), or a text-only CLI: Claude Code (`claude`), Antigravity (`agy`), Codex (`codex`). Read-only, shipped with the code (`server/services/ai/harnesses.js`). |
 | **Backend** | Where the model runs: Splash, Ollama, Anthropic / OpenAI / Gemini API, an OpenAI-compatible server, or a CLI subscription (Claude, Antigravity, Codex). See `server/services/ai/backends.js`. |
-| **Preset** | A saved Harness + Backend + models + settings (endpoint, API key, timeout). Incompatible harness/backend pairs are greyed out in the editor with the reason. |
+| **Preset** | A saved Harness + Backend + models + settings (endpoint, API key, timeout) and an optional ordered list of fallback presets. Incompatible harness/backend pairs are greyed out in the editor with the reason. |
 | **Assignment** | Which preset does a job. `chat` (preset and tier light/medium/deep) and `embeddings` (Ollama preset and model). Prompt templates may pin a preset; otherwise they use the chat assignment. |
 
-Software (Claude Code, Antigravity, Codex, Ollama) and runtimes (Splash, Ollama) are managed on the **Software** and **Runtimes** views of Settings > AI.
+Software (Claude Code, Antigravity, Codex, Ollama) and runtimes (Splash, Ollama) are managed on the **Software** and **Runtimes** views of Settings > AI. Token usage and cooldowns are on the **Usage** view.
 
 ## Recommended local setup
 
@@ -56,6 +56,7 @@ Chat now uses `claude-splash`. If any step is missing, chat returns a 409 with a
 - **Other platforms:** `docker compose --profile ollama up -d` (the compose service is opt-in).
 - `OLLAMA_URL` overrides the endpoint (otherwise the saved endpoint, then `http://127.0.0.1:11434`).
 - Models are pulled on an explicit click. Ollama is the only embeddings backend (`OLLAMA_EMBEDDING_MODEL`, default `nomic-embed-text`).
+- A built-in-client preset on Ollama generates through Ollama's native `POST /api/chat` with `stream: false` and `think: false`, so reasoning models answer directly instead of spending the token budget on hidden reasoning. Model listing and the preset Test use the OpenAI-compatible `/v1` API, and embeddings keep using `/v1/embeddings`. A CLI harness on Ollama (Claude Code over the Anthropic wire) is unchanged.
 
 ## Text-only harnesses
 
@@ -67,6 +68,7 @@ Harnesses generate text. They are never run as coding agents.
   - The whole prompt is one argument (`--print=<prompt>`). On Linux a single argument is limited to 128 KiB, so a very long chat can fail to start with `E2BIG`.
 - Codex runs `exec --sandbox read-only --skip-git-repo-check --ephemeral --ignore-user-config --ignore-rules --color never -` with the prompt on stdin. `--ignore-user-config` skips `$CODEX_HOME/config.toml` (so no user MCP servers, profiles or model overrides; sign-in still works) and `--ignore-rules` skips execpolicy `.rules` files.
 - Each harness runs in an empty directory (`data/cache/harness-cwd/`) with an allowlisted environment, so no provider credentials from void-server's own environment leak in.
+- Combined stdout and stderr are capped at 50 MiB. Past that the process group is killed and the call fails with kind `output-limit`, instead of buffering without limit.
 - Void-server never reads, copies or forwards a CLI's subscription credentials. You sign in with the CLI itself.
 
 ### Why permission-skipping flags are refused
@@ -84,9 +86,56 @@ Subscription CLIs need a one-time sign-in. The Software tab opens an in-app term
 
 ## Failing clearly
 
-If the chat preset is not ready, chat returns HTTP 409 with `code` (`PRESET_NOT_READY` or `NO_PRESET_ASSIGNED`), `error` and `fix`. The UI turns these into one-click fixes (start Splash, install, sign in, open settings). There is no silent fallback to another preset. A saved chat that names a preset that no longer exists falls back to the chat assignment, with a warning in the log.
+If the chat preset is not ready, chat returns HTTP 409 with `code` (`PRESET_NOT_READY` or `NO_PRESET_ASSIGNED`), `error` and `fix`. The UI turns these into one-click fixes (start Splash, install, sign in, open settings). A not-ready preset never falls back to another preset, and there is no silent fallback: only fallbacks you list on the preset are tried, only after a retryable failure, and every hop is reported (see [Retries, cooldowns and fallbacks](#retries-cooldowns-and-fallbacks)). A saved chat that names a preset that no longer exists falls back to the chat assignment, with a warning in the log.
 
-Plugins with the `ai` capability (`ctx.services.ai.generate`) also generate with the chat assignment, choosing their own tier per call. A missing or not-ready chat preset is a 503 `AI provider unavailable: <reason>` for the plugin, again with no fallback.
+A failed generation also carries `kind` (see [Error kinds](#error-kinds)), plus `retryable` and, when the provider said how long to wait, `waitMs`. Chat and `/api/prompts/execute` include them in the error body, and Test in Settings > AI shows the kind in its message.
+
+Plugins with the `ai` capability (`ctx.services.ai.generate`) also generate with the chat assignment, choosing their own tier per call. A missing or not-ready chat preset is a 503 `AI provider unavailable: <reason>` for the plugin. A failed call is the same 503; the thrown error carries `kind`, and the HTTP error body includes it.
+
+## Reliability
+
+Every generation (chat, prompt templates, plugin AI, preset tests) goes through one function, `call()` in `server/services/ai/call-chain.js`. `ai-provider.js` routes every provider's `generate()` through it, so each of the steps below happens exactly once per call.
+
+### Reasoning blocks
+
+`<think>…</think>` and `<thinking>…</thinking>` blocks are removed from replies (`server/services/ai/think-strip.js`). Only whole blocks are removed; text outside them is never changed. An opening tag that never closes counts as reasoning only when it starts the reply (the model ran out of tokens while thinking); anywhere else it is ordinary text. A reply that is nothing but reasoning fails with kind `truncated`.
+
+### Error kinds
+
+`classifyFailure()` in `server/services/ai/errors.js` maps a provider result, a thrown error or a CLI's stderr to `{ kind, retryable, waitMs?, message }`. The first matching rule wins:
+
+| Kind | Detected from | Retried | Falls back |
+|------|---------------|---------|------------|
+| `output-limit` | harness output passed 50 MiB | no | no |
+| `truncated` | stop reason `max_tokens`, `length` or `MAX_TOKENS`; `context_length_exceeded` or "maximum context length"; a reply that is only reasoning | no | no |
+| `refusal` | stop reason `refusal`, `content_filter`, Gemini `SAFETY`/`PROHIBITED_CONTENT`/...; "blocked by safety" text | no | no |
+| `billing` | HTTP 402; `insufficient_quota`; "credit balance is too low", "insufficient credits" | no | no |
+| `usage-limit` | "usage limit", per-day/daily/weekly quotas, "limit reached" (subscription CLIs) | yes | yes |
+| `oom` | "out of memory", "requires more system memory", `ENOMEM` | no | yes |
+| `rate-limit` | HTTP 429; `rate_limit_error`, `rate_limit_exceeded`, `RESOURCE_EXHAUSTED`; "rate limit", "too many requests" | yes | yes |
+| `overloaded` | HTTP 502, 503, 504, 529; `overloaded_error`, `UNAVAILABLE`; "overloaded" | yes | yes |
+| `auth` | HTTP 401, 403; `authentication_error`, `invalid_api_key`, `API_KEY_INVALID`; "invalid API key", "not logged in", "run ... login" | no | no |
+| `timeout` | HTTP 408; aborted requests; a harness that timed out; "timed out" | yes | yes |
+| `network` | `ECONNREFUSED`, `ENOTFOUND`, `ECONNRESET` and similar; "fetch failed", "socket hang up" | yes | yes |
+| `unknown` | anything else | no | no |
+
+For `rate-limit`, `usage-limit` and `overloaded`, `waitMs` comes from (in order) `retry-after-ms`, `Retry-After` (seconds or an HTTP date), OpenAI's `x-ratelimit-reset-*` for an exhausted limit, Gemini's `retryDelay`, "try again in 6.5s" / "retry in 2 days 3 hours" text, or a `limit reached|<epoch>` reset time.
+
+### Retries, cooldowns and fallbacks
+
+- **Retries.** A retryable failure is retried on the same preset up to 3 attempts in all. Attempt *n* waits `1 s × 2^(n-1)` (at most 10 s) with jitter (between half and all of it), and never less than the provider's `waitMs`. No retry starts if it would take the whole call past 60 seconds. A usage limit without a stated reset is not retried on the same preset.
+- **Cooldowns.** When a preset gives up on a rate or usage limit it cools down for `waitMs`, or 60 seconds (rate limit) / 15 minutes (usage limit) when the provider gave no wait, capped at a day. Calls skip a cooling preset without contacting it; with nothing else to try they fail at once with the remaining `waitMs`. Cooldowns are kept in memory (a restart clears them). Settings > AI > Usage and the Presets list show "cooling down until …"; the Usage view can clear one.
+- **Fallbacks.** A preset may list up to 5 fallback presets (`fallbacks`, edited on the preset form's Settings step). After the preset still fails with a kind marked "falls back" above, the fallbacks are tried in order; fallbacks of fallbacks follow, breadth-first, each preset once, at most 6 presets per call. A fallback that is missing, disabled, not ready or cooling down is skipped with a log line. Auth, billing, refusal and truncation errors stop at once. Preset tests never fall back.
+- **Never silent.** Each hop is logged (`↪️ AI fallback: ...`), the ledger line records `fallbackFrom`, and the result carries `servedBy` (the preset that answered) and `fallbackFrom`. Chat stores both in the reply's metadata.
+- **Saving a preset** with `fallbacks` checks the list: preset ids, no duplicates, no self-reference (`FALLBACK_SELF`), every id exists (`FALLBACK_UNKNOWN`), no loop through other presets' fallbacks (`FALLBACK_CYCLE`), and each fallback's models are in the list its provider offers (the same list as "Fetch models"; `FALLBACK_MODEL_UNAVAILABLE`). If a list can't be fetched the preset is saved and the response has a `warnings` array. Deleting a preset removes it from every fallback list.
+
+## Usage ledger
+
+Every call appends one line to `data/ai/usage.jsonl` (format in [DATA.md](DATA.md#ai-usage-ledger-dataaiusagejsonl)): time, preset that answered, backend, harness, model, feature, plugin, input and output tokens, cost when the backend reports one (`usage.cost`), duration, ok or error kind, attempts and `fallbackFrom`. Prompt, reply and error text are never recorded. Token counts are what the backend reported (Anthropic, OpenAI-compatible, Gemini and Ollama report them; CLI harnesses do not).
+
+Features: `chat`, `prompt` (template runs), `audio`, `plugin` (with the plugin name), `test` (preset Test) and `other`.
+
+`GET /api/ai/usage?from=&to=&groupBy=` returns `{ from, to, groupBy, rows, totals, cooldowns }`. `from` and `to` are `YYYY-MM-DD` (UTC days; `to` includes the whole day) or ISO timestamps, defaulting to the last 30 days. `groupBy` is `preset` (default), `backend`, `feature`, `plugin` or `day`. Each row has `key`, `calls`, `ok`, `errors`, `errorKinds`, `inputTokens`, `outputTokens`, `costUsd`, `durationMs` (sum) and `fallbacks`.
 
 ## Access control
 
@@ -107,8 +156,8 @@ Plugins with the `ai` capability (`ctx.services.ai.generate`) also generate with
 | Route | Purpose |
 |-------|---------|
 | `GET /catalog` | Harnesses, backends, packages, compatibility matrix |
-| `GET /presets`, `PUT/POST /presets/:id`, `DELETE /presets/:id` | List (with readiness), save, delete presets |
-| `POST /presets/:id/test` | Test generation on an explicit click |
+| `GET /presets`, `PUT/POST /presets/:id`, `DELETE /presets/:id` | List (with readiness), save (validates `fallbacks`; may answer with `warnings`), delete presets |
+| `POST /presets/:id/test` | Test generation on an explicit click (no fallback; a failure carries `kind`) |
 | `GET /presets/:id/models` | List a preset's models as `[{ model, label? }]` (local or admin token) |
 | `GET /assignments`, `PUT /assignments` | Chat and embeddings assignments |
 | `GET /system` | Machine capabilities and recommended steps |
@@ -117,6 +166,8 @@ Plugins with the `ai` capability (`ctx.services.ai.generate`) also generate with
 | `GET /runtimes` | Splash and Ollama status (in Docker: unavailable, plus Ollama status) |
 | `POST /runtimes/splash/:action` | install, start, stop, uninstall (loopback-only) |
 | `POST /runtimes/ollama/pull` | Pull an Ollama model (loopback-only, SSE) |
+| `GET /usage` | Usage totals from the ledger (`from`, `to`, `groupBy`) plus current cooldowns |
+| `GET /cooldowns`, `DELETE /cooldowns/:id` | List cooldowns; clear one (local or admin token) |
 
 `/api/memories/embedding/provider` accepts only `ollama`.
 
