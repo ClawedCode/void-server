@@ -1,8 +1,8 @@
 // Access to the MCP endpoint (/api/mcp) over HTTP. MCP clients do not hold the owner key; they present the
 // MCP key from data/mcp/.key. A request passes only when all of these hold:
 //  - the strict locality check (isLocalHttp in ./locality): the socket peer is loopback (req.socket.remoteAddress,
-//    never req.ip or X-Forwarded-For), every proxy-reported client is loopback, Host names this machine and an
-//    Origin, if sent, does too;
+//    never req.ip or X-Forwarded-For), every proxy-reported client is loopback, Host names this machine, an
+//    Origin, if sent, does too, and a Sec-Fetch-Site, if sent, is same-origin or none;
 //  - MCP is enabled in data/mcp/config.json;
 //  - Authorization is "Bearer <MCP key>" (constant-time compare).
 // owner-gate.js sends /api/mcp here instead of to requireOwner, and routes/mcp.js checks again.

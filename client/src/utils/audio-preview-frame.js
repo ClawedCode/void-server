@@ -230,12 +230,17 @@ const frameScript = parentOrigin => `
     })();
 `;
 
-// The frame's document (its srcdoc). parentOrigin is the app's own origin (window.location.origin).
-export const buildPreviewDocument = parentOrigin => `
+const escapeAttribute = value =>
+  String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+
+// The frame's document (its srcdoc). parentOrigin is the app's own origin (window.location.origin);
+// toneUrl is the absolute URL of the Tone.js build the app serves (the installed package, copied at build
+// time), loaded by a plain <script>, which an opaque-origin frame may do.
+export const buildPreviewDocument = (parentOrigin, toneUrl) => `
 <!DOCTYPE html>
 <html>
 <head>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js">${'<'}/script>
+  <script src="${escapeAttribute(toneUrl)}">${'<'}/script>
   <style>
     html, body { margin: 0; padding: 0; height: 100%; background: transparent; cursor: pointer; }
   </style>

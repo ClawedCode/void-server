@@ -28,7 +28,7 @@ const verifyLimiter = rateLimit({
 })
 
 // Auto-unlock for a browser on this machine: loopback client (no non-loopback proxied client), a loopback
-// Host header (DNS rebinding) and, when sent, a loopback Origin.
+// Host header (DNS rebinding) and, when sent, a loopback Origin and a same-origin (or none) Sec-Fetch-Site.
 router.get('/key', (req, res) => {
   if (!isLocalClient(req)) {
     return res.status(403).json({ success: false, error: 'Owner key is only available from this machine' })

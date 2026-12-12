@@ -231,3 +231,20 @@ test('the app origin is written into the frame as inert data', async () => {
   assert.equal(html.match(/<\/script>/g).length, 2, 'only the two script elements end')
   assert.match(html, /\\u003c\/script>\\u003cscript>window\.x = 1/)
 })
+
+test('the frame loads the Tone.js build the app serves, never a third-party script', async () => {
+  const { buildPreviewDocument } = await load()
+  const html = buildPreviewDocument(APP, `${APP}/assets/Tone-abc123.js`)
+  const sources = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]*)"/g)].map(m => m[1])
+  assert.deepEqual(sources, [`${APP}/assets/Tone-abc123.js`])
+  // The URL is an attribute value: it cannot end the attribute or the element
+  const hostile = buildPreviewDocument(APP, `${APP}/x.js"><script>window.x = 1</script>`)
+  assert.equal(hostile.match(/<script\b/g).length, 2)
+  assert.match(hostile, /x\.js&quot;>&lt;script>window\.x = 1&lt;\/script>"/)
+
+  // The player passes the installed package's build, the one the server-side renderer runs
+  const player = fs.readFileSync(path.join(AUDIO_COMPONENTS, 'AudioPreviewPlayer.jsx'), 'utf8')
+  assert.equal(player.includes("from 'tone/build/Tone.js?url'"), true)
+  const frameSource = fs.readFileSync(path.join(__dirname, '../../client/src/utils/audio-preview-frame.js'), 'utf8')
+  assert.equal(/https?:\/\//.test(frameSource), false, 'the frame names no network origin')
+})

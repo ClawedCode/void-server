@@ -56,7 +56,20 @@ const SCENARIOS = [
   ['loopback peer, DNS-rebinding Host', { socket: '127.0.0.1', host: 'rebind.example:4420' }, true, false, false],
   ['loopback peer, foreign Origin', { socket: '127.0.0.1', headers: { origin: 'https://evil.example' } }, true, false, false],
   ['loopback peer, Origin null', { socket: '127.0.0.1', headers: { origin: 'null' } }, true, false, false],
-  ['loopback peer, loopback Origin', { socket: '127.0.0.1', headers: { origin: 'http://localhost:4480' } }, true, true, true]
+  ['loopback peer, loopback Origin', { socket: '127.0.0.1', headers: { origin: 'http://localhost:4480' } }, true, true, true],
+  // Sec-Fetch-Site: what a browser says about who asked. Absent (curl, the CLI) is judged as before.
+  ['built app, same-origin fetch', { socket: '127.0.0.1', headers: { 'sec-fetch-site': 'same-origin' } }, true, true, true],
+  ['built app, same-origin POST with Origin', { socket: '127.0.0.1', headers: { origin: 'http://localhost:4420', 'sec-fetch-site': 'same-origin' } }, true, true, true],
+  ['Vite dev proxy (changeOrigin, xfwd), same-origin fetch', { socket: '127.0.0.1', xff: '127.0.0.1', host: '127.0.0.1:4420', headers: { 'sec-fetch-site': 'same-origin' } }, true, true, true],
+  ['address typed into the browser', { socket: '127.0.0.1', headers: { 'sec-fetch-site': 'none' } }, true, true, true],
+  ['GET without Origin from another site', { socket: '127.0.0.1', headers: { 'sec-fetch-site': 'cross-site' } }, true, false, false],
+  ['GET without Origin from another port on localhost', { socket: '127.0.0.1', headers: { 'sec-fetch-site': 'same-site' } }, true, false, false],
+  ['POST from another port on localhost with a loopback Origin', { socket: '127.0.0.1', headers: { origin: 'http://localhost:3000', 'sec-fetch-site': 'same-site' } }, true, false, false],
+  ['GET from an opaque-origin (sandboxed) frame', { socket: '127.0.0.1', headers: { 'sec-fetch-site': 'cross-site' } }, true, false, false],
+  ['Sec-Fetch-Site in another case', { socket: '127.0.0.1', headers: { 'sec-fetch-site': 'Same-Origin' } }, true, false, false],
+  ['Sec-Fetch-Site sent twice', { socket: '127.0.0.1', headers: { 'sec-fetch-site': 'same-origin, cross-site' } }, true, false, false],
+  ['Sec-Fetch-Site empty', { socket: '127.0.0.1', headers: { 'sec-fetch-site': '' } }, true, false, false],
+  ['same-origin does not excuse a remote client', { socket: LAN, headers: { 'sec-fetch-site': 'same-origin' } }, false, false, false]
 ]
 
 for (const [name, options, client, localClient, strict] of SCENARIOS) {

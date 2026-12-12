@@ -255,6 +255,13 @@ test('R32: a real socket.io connection with a foreign Origin gets terminal:error
   const [kind2, message2] = await openWith({ origin: 'http://localhost:4480', host: 'evil.example' });
   assert.equal(kind2, 'error');
   assert.match(message2, /only available from the local machine/);
+
+  // A browser handshake from another site or another localhost port (no Origin needed)
+  for (const site of ['cross-site', 'same-site']) {
+    const [kindSite, messageSite] = await openWith({ 'sec-fetch-site': site });
+    assert.equal(kindSite, 'error', site);
+    assert.match(messageSite, /only available from the local machine/, site);
+  }
   assert.equal(spawned, 0);
 
   // Control: a local Origin passes the guard and reaches the (throwing) spawn.
@@ -262,4 +269,10 @@ test('R32: a real socket.io connection with a foreign Origin gets terminal:error
   assert.equal(kind3, 'error');
   assert.doesNotMatch(message3, /only available from the local machine/);
   assert.equal(spawned, 1);
+
+  // The app's own handshake (same-origin) passes too
+  const [kind4, message4] = await openWith({ origin: 'http://localhost:4480', 'sec-fetch-site': 'same-origin' });
+  assert.equal(kind4, 'error');
+  assert.doesNotMatch(message4, /only available from the local machine/);
+  assert.equal(spawned, 2);
 });
