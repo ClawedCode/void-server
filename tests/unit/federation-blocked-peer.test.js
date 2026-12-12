@@ -359,7 +359,7 @@ test('a blocked peer joining the relay stays blocked, and its relayed messages a
   relay.socket = new EventEmitter()
   relay.setupEventHandlers()
   let handled = 0
-  relay.onMessage('audio_query', () => { handled++; return { success: true } })
+  relay.onMessage('status_query', () => { handled++; return { success: true } })
   relay.onMessage('broadcast:announce', () => { handled++ })
 
   relay.socket.emit('relay:peer-joined', { serverId: 'void-blocked1', manifest: { publicKey: 'pk', capabilities: ['memory'] } })
@@ -368,7 +368,7 @@ test('a blocked peer joining the relay stays blocked, and its relayed messages a
   assert.deepEqual(trustInBothStores('void-blocked1'), ['blocked', 'blocked'])
   assert.deepEqual(trustInBothStores('void-joined01'), ['seen', 'seen'])
 
-  const ack = (from) => new Promise(resolve => relay.socket.emit('relay:message', { from, type: 'audio_query', payload: {} }, resolve))
+  const ack = (from) => new Promise(resolve => relay.socket.emit('relay:message', { from, type: 'status_query', payload: {} }, resolve))
   assert.deepEqual(await ack('void-blocked1'), { success: false, error: 'Peer is blocked' })
   relay.socket.emit('relay:broadcast', { from: 'void-blocked1', type: 'announce' })
   assert.equal(handled, 0)
