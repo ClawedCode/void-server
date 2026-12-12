@@ -404,8 +404,14 @@ function TemplatesPage() {
             {/* ID and Name */}
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">ID</label>
+                <label
+                  htmlFor="template-id"
+                  className="block text-sm font-medium text-text-secondary mb-1"
+                >
+                  ID
+                </label>
                 <input
+                  id="template-id"
                   type="text"
                   value={formData.id}
                   onChange={e => setFormData({ ...formData, id: e.target.value })}
@@ -415,8 +421,14 @@ function TemplatesPage() {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">Name</label>
+                <label
+                  htmlFor="template-name"
+                  className="block text-sm font-medium text-text-secondary mb-1"
+                >
+                  Name
+                </label>
                 <input
+                  id="template-name"
                   type="text"
                   name="name"
                   data-testid="template-name"
@@ -430,10 +442,14 @@ function TemplatesPage() {
 
             {/* Description */}
             <div>
-              <label className="block text-sm font-medium text-text-secondary mb-1">
+              <label
+                htmlFor="template-description"
+                className="block text-sm font-medium text-text-secondary mb-1"
+              >
                 Description
               </label>
               <input
+                id="template-description"
                 type="text"
                 value={formData.description}
                 onChange={e => setFormData({ ...formData, description: e.target.value })}
@@ -444,10 +460,14 @@ function TemplatesPage() {
 
             {/* Template content */}
             <div>
-              <label className="block text-sm font-medium text-text-secondary mb-1">
+              <label
+                htmlFor="template-content"
+                className="block text-sm font-medium text-text-secondary mb-1"
+              >
                 Template Content
               </label>
               <textarea
+                id="template-content"
                 name="content"
                 data-testid="template-content"
                 value={formData.template}
@@ -485,8 +505,14 @@ function TemplatesPage() {
             {/* Provider settings */}
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">Preset</label>
+                <label
+                  htmlFor="template-preset"
+                  className="block text-sm font-medium text-text-secondary mb-1"
+                >
+                  Preset
+                </label>
                 <select
+                  id="template-preset"
                   value={formData.provider?.preset || ''}
                   onChange={e =>
                     setFormData({
@@ -511,10 +537,14 @@ function TemplatesPage() {
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">
+                <label
+                  htmlFor="template-model-type"
+                  className="block text-sm font-medium text-text-secondary mb-1"
+                >
                   Model Type
                 </label>
                 <select
+                  id="template-model-type"
                   value={formData.provider?.modelType || 'medium'}
                   onChange={e =>
                     setFormData({
@@ -536,10 +566,14 @@ function TemplatesPage() {
             {/* Generation settings */}
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">
+                <label
+                  htmlFor="template-temperature"
+                  className="block text-sm font-medium text-text-secondary mb-1"
+                >
                   Temperature
                 </label>
                 <input
+                  id="template-temperature"
                   type="number"
                   min="0"
                   max="2"
@@ -555,10 +589,14 @@ function TemplatesPage() {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">
+                <label
+                  htmlFor="template-max-tokens"
+                  className="block text-sm font-medium text-text-secondary mb-1"
+                >
                   Max Tokens
                 </label>
                 <input
+                  id="template-max-tokens"
                   type="number"
                   min="100"
                   max="32000"
