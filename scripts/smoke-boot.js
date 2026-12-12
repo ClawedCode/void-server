@@ -171,4 +171,6 @@ const main = async () => {
   console.log('smoke: PASS')
 }
 
-main()
+if (require.main === module) main()
+
+module.exports = { ROOT, freePort, getStatus, buildEnv, exitOf, withTimeout, sleep }
