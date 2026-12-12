@@ -17,8 +17,6 @@ permissions:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
-  # Keep in step with the Dockerfile base image and pr-checks.yml
-  NODE_VERSION: '24'
 
 jobs:
   # Same unit + boot smoke gate as pull requests, so a tag never publishes an image from a red tree
@@ -30,7 +28,7 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version-file: '.nvmrc'
           cache: 'npm'
           cache-dependency-path: |
             package-lock.json

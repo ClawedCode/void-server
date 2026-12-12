@@ -8,15 +8,22 @@ Guide for developing void-server plugins.
 void-plugin-example/
 ├── client/
 │   ├── index.jsx              # Client entry + exports
-│   └── pages/
-│       └── ExamplePage.jsx    # Page components
+│   ├── pages/
+│   │   └── ExamplePage.jsx    # Page components
+│   ├── components/            # Optional: components the pages share
+│   └── lib/                   # Optional: plain logic without React, importable by unit tests under Node
 ├── server/
 │   └── index.js               # Express routes (manifest server.entry; omit for a client-only plugin)
 ├── migrations/                # Optional numbered data migrations
 │   └── 001-short-name.js
+├── tests/                     # Optional: *.test.js, run by npm run test:unit (in-tree plugins)
+├── support/                   # Optional: fakes behind test seams (a fake AI or trainer)
 ├── manifest.json              # Plugin metadata, including both entries
-└── README.md
+├── package.json               # Name, version, "private": true; peerDependencies for server code
+└── README.md                  # Routes, data files, capabilities
 ```
+
+The in-tree plugins in `plugins/` follow this layout; [void-plugin-cards](../plugins/void-plugin-cards/README.md) is a small complete example.
 
 ## How Plugins Are Found and Loaded
 
@@ -213,7 +220,7 @@ Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error ha
 | `ctx.dataDir` | `data/<plugin-name>/`, created for you |
 | `ctx.services.express` | The `express` module (`express.Router()`, `express.json()`), so a plugin needs no copy of its own |
 | `ctx.services.browserService`, `ctx.services.ffmpegService` | Existing core services (always present) |
-| `ctx.services.ai` | `{ generate(prompt, { tier, system, json, images, untrusted }), enforce(text, { surface, tier }), templates: { list(), render(id, values) } }`, only with the `ai` capability |
+| `ctx.services.ai` | `{ generate(prompt, { tier, system, json, images, untrusted, preset }), presets(), enforce(text, { surface, tier }), templates: { list(), render(id, values) } }`, only with the `ai` capability |
 | `ctx.services.render` | `{ htmlToPng(html, options) }`, only with the `render` capability |
 | `ctx.services.broadcast` | `broadcast(event, payload)`, only with the `broadcast` capability |
 | `ctx.services.secrets` | `{ get(name), set(name, value, { description }), delete(name), list() }`, only with the `secrets` capability |
