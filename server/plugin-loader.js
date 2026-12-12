@@ -25,6 +25,7 @@ const { parseLimit, parsePage, pageResult } = require('./lib/pagination');
 // handler to the error handler), but a plugin may build its router from its own copy of express, which is not patched.
 const asyncRoute = (fn) => (req, res, next) => Promise.resolve().then(() => fn(req, res, next)).catch(next);
 const { requireOwner } = require('./middleware/require-owner');
+const { createErrorHandler } = require('./middleware/error-handler');
 const { broadcastToOwner } = require('./utils/broadcast');
 const { createPluginAi } = require('./services/plugin-api/plugin-ai');
 const { createPluginSchedule } = require('./services/plugin-api/plugin-schedule');
@@ -362,7 +363,7 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
     },
     guards: { requireOwner },
     lib: {
-      assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, rateLimit,
+      assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, createErrorHandler, rateLimit,
       readJson, writeJsonAtomic, writeFileAtomic, updateJson, withLock,
       wrapUntrusted, detectInjection, parseJsonFromModel, agentSafety: pluginAgentSafety(dataDir),
       scrubSecrets: scrub, secretKinds,
