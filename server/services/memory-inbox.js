@@ -365,8 +365,11 @@ function getMemoryInbox() {
   return instance
 }
 
+const LIMITS = { MAX_TEXT, MAX_CONTEXT, MAX_TAGS, MAX_TAG, CATEGORY }
+
 module.exports = {
   MAX_ITEMS,
+  LIMITS,
   isUntrustedSource,
   createMemoryInbox,
   getMemoryInbox,
