@@ -24,7 +24,6 @@ const MAX_PENDING = 3
 const PROGRESS_EVENT = 'audio-render:progress'
 const PROGRESS_INTERVAL_MS = 250
 const MAX_FAILED_KEPT = 20
-const CONTENT_TYPES = { wav: 'audio/wav', flac: 'audio/flac', mp3: 'audio/mpeg', ogg: 'audio/ogg', opus: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac' }
 
 const createAudioRenderService = ({
   library = defaultLibrary,
@@ -141,7 +140,7 @@ const createAudioRenderService = ({
   const audioFile = async (trackId) => {
     assertSafeId(trackId, 'track id')
     const found = await library.findTrackAudio(trackId)
-    return found ? { path: found.file, contentType: CONTENT_TYPES[found.ext], name: path.basename(found.file) } : null
+    return found ? { path: found.file, contentType: defaultLibrary.AUDIO_CONTENT_TYPES[found.ext], name: path.basename(found.file) } : null
   }
 
   const close = () => (pageRunner ? pageRunner.close() : Promise.resolve())

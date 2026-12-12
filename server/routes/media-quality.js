@@ -4,6 +4,7 @@
 const express = require('express')
 const path = require('path')
 const { requireOwner } = require('../middleware/require-owner')
+const { createErrorHandler } = require('../middleware/error-handler')
 const { HttpError } = require('../lib/http-error')
 const { resolveDataFile } = require('../lib/safe-path')
 const { DATA_DIR } = require('../utils/data-dir')
@@ -36,11 +37,7 @@ const createMediaQualityRoutes = ({ dataDir = DATA_DIR, ffmpeg = defaultFfmpeg, 
   })
 
   // HttpError status passes through; a file ffmpeg cannot use is a 422; anything else a bare 500
-  router.use((err, req, res, _next) => {
-    const status = err.status || (err.code === 'MEDIA_DECODE_FAILED' ? 422 : 500)
-    if (status === 500) console.log(`❌ ${req.method} /api/media/quality${req.path} failed: ${err.message}`)
-    res.status(status).json({ success: false, error: status === 500 ? 'Media quality check failed' : err.message })
-  })
+  router.use(createErrorHandler({ fallback: 'Media quality check failed', statusByCode: { MEDIA_DECODE_FAILED: 422 } }))
 
   return router
 }

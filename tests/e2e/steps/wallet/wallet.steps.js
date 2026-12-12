@@ -29,15 +29,6 @@ async function cleanupTestWallets() {
   }
 }
 
-Given('the wallet plugin is enabled', async function () {
-  const response = await this.request.get(`${this.config.appUrl}/api/plugins`);
-  const data = await response.json();
-  const walletPlugin = data.installed?.find((p) => p.name === 'void-plugin-wallet');
-  if (!walletPlugin || !walletPlugin.enabled) {
-    return 'skipped';
-  }
-});
-
 Then('I should see the wallet interface', async function () {
   await expect(this.page.locator('.wallet, [data-testid="wallet"], main')).toBeVisible();
 });

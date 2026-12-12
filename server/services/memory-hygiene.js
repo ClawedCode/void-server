@@ -13,7 +13,8 @@ const neo4j = require('neo4j-driver')
 const { HttpError } = require('../lib/http-error')
 const { getNeo4jService } = require('./neo4j-service')
 const { getEmbeddingService } = require('./embedding-service')
-const { getMemoryIndexes, VECTOR_INDEX_NAME, toNumber } = require('./memory-indexes')
+const { getMemoryIndexes, VECTOR_INDEX_NAME } = require('./memory-indexes')
+const { toNumber } = require('../lib/neo4j-number')
 const { scoreToCosine } = require('./memory-search')
 
 const DEFAULT_THRESHOLD = 0.95

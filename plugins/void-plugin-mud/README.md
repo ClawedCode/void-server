@@ -74,7 +74,7 @@ Reachability follows the engine: only north, south, east and west exits are walk
 
 ### Test seam
 
-`VOID_MUD_FAKE_AI=1` makes batch generation answer with a fixed test dressing (`tests/support/fake-world-ai.js`) instead of calling the AI provider. It is off unless the variable is set, and the server logs a warning and the Staging tab shows a **Test AI** banner while it is on. It is for browser checks on a throwaway server; never set it on a real install.
+`VOID_MUD_FAKE_AI=1` makes batch generation answer with a fixed test dressing (`support/fake-world-ai.js`) instead of calling the AI provider. It is off unless the variable is set, and the server logs a warning and the Staging tab shows a **Test AI** banner while it is on. It is for browser checks on a throwaway server; never set it on a real install.
 
 ## Walkthrough
 

@@ -54,7 +54,7 @@ function MaintenanceTab() {
     );
 
   const loadAvailableBackups = () =>
-    apiJson('/api/backup/list', { requireSuccess: true }).then(
+    apiJson('/api/backup/list').then(
       data => {
         setAvailableBackups(data.backups || []);
         if (data.backups?.length > 0) {

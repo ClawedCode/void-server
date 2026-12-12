@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { X, Search, ChevronRight, Info, Users } from 'lucide-react';
+import { X, Search, ChevronRight, Info, Users, AlertTriangle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { categoryColor, categoryTint, resolvedCategoryColor } from './categoryColors';
 import { useThemeColors } from '../../hooks/useThemeColors';
@@ -243,6 +243,8 @@ function GraphScene({ nodes, edges, positions, selectedNode, setSelectedNode, co
 
 function VisualizationTab() {
   const [graphData, setGraphData] = useState({ nodes: [], edges: [] });
+  // Set when the server capped the graph at its newest `limit` memories
+  const [truncatedAt, setTruncatedAt] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [selectedNode, setSelectedNode] = useState(null);
@@ -265,6 +267,7 @@ function VisualizationTab() {
     if (data) {
       setLoadError(null);
       setGraphData({ nodes: data.nodes || [], edges: data.edges || [] });
+      setTruncatedAt(data.truncated ? data.limit : null);
       setSimulationEnabled(true);
 
       const categories = {};
@@ -453,6 +456,19 @@ function VisualizationTab() {
                 <X size={18} />
               </button>
             </div>
+          </div>
+        )}
+
+        {truncatedAt && (
+          <div
+            className="card flex items-start gap-2 text-sm text-warning"
+            data-testid="graph-truncated"
+          >
+            <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+            <span>
+              Showing the {truncatedAt.toLocaleString()} most recent memories. Older memories are
+              not in the graph; use the Memories tab to browse them.
+            </span>
           </div>
         )}
 

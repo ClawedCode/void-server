@@ -21,7 +21,6 @@ const SignTab = ({ wallet }) => {
     const data = await apiJson(`${API_BASE}/sign`, {
       method: 'POST',
       body: { publicKey: wallet.publicKey, message },
-      requireSuccess: true,
     }).catch(err => {
       toast.error(err.message);
       return null;

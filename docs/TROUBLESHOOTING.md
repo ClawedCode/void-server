@@ -2,6 +2,18 @@
 
 Two tools tell you what is wrong with an install: `npm run doctor` on the command line, and the **System Health** card on the Dashboard (backed by `GET /api/system/health`). For a refused or failed update, see [Update failures](#update-failures).
 
+## Common symptoms
+
+| Symptom | Cause | What to do |
+|---------|-------|------------|
+| Another device keeps showing the sign-in dialog, or owner actions answer 401 | That browser has no owner credential (only the server machine unlocks automatically) | Set an owner password in **Settings → Owner access** and sign in with it, or paste the contents of `data/.owner-key` ([REMOTE-ACCESS.md](REMOTE-ACCESS.md#owner-key-unlocking-owner-only-actions)) |
+| Every page's data answers 503 with "degraded mode", and `/health` says `"status": "degraded"` | Startup data migrations failed, so data APIs are off until they succeed | Read the server log, fix the cause, run `npm run migrations`, then `pm2 restart void-server` ([DATA.md](DATA.md#when-a-migration-fails)) |
+| Memories show "Neo4j is not connected" | The Neo4j container is not running or not reachable | `docker compose up -d`, then check the Neo4j row of `npm run doctor` and the System Health card |
+| A plugin page shows "Client Rebuild Required", or a dashboard widget says to rebuild the client | The plugin was added after the client was built | `npm run build --prefix client && pm2 restart void-server` (the page shows the right command for Docker and the dev server) |
+| A plugin is missing entirely | It failed to load (bad manifest, missing entry, `minServerVersion` too new) | The **Plugins** row of System Health names the reason; `npm run doctor` checks each manifest |
+| "This page could not be loaded" after an update | The browser still runs the previous build and asked for a file that no longer exists | **Reload page** in the message |
+| A page or API answers `404 Feature disabled` | The feature is switched off | See [Disabled features](#system-health-card) |
+
 ## `npm run doctor`
 
 A read-only report on this checkout, meant to be pasted into an issue. It needs only Node.js, so it works before `npm install` and while the server is down.

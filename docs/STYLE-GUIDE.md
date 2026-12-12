@@ -251,7 +251,7 @@ Reach for these in `server/lib/` (and `server/middleware/`) before writing the p
 | Helper | Use it for |
 |--------|------------|
 | `http-error.js` | `throw new HttpError(status, message)` from a route or service; the error handler answers with that status. Async handlers need no wrapper: `async-routes.js` forwards a rejection to the error handler |
-| `middleware/error-handler.js` | `errorHandler` (500s say "Internal server error") and `verboseErrorHandler`, mounted at the end of a router whose page shows an unexpected error's scrubbed message; both keep a `CONFIG_CORRUPT` code and end a stream that already started |
+| `middleware/error-handler.js` | `errorHandler` (500s say "Internal server error") and `verboseErrorHandler`, mounted at the end of a router whose page shows an unexpected error's scrubbed message; both keep a `CONFIG_CORRUPT` code and end a stream that already started. A router that needs a different 500 message, a status for an error code or extra body fields mounts `createErrorHandler({ fallback, statusByCode, expose, fields })` instead of writing its own handler |
 | `atomic-json.js` | `readJson`, `writeJsonAtomic`, `updateJson` (serialized read-modify-write) for files under `data/`; `writeFileAtomic` for bytes (an image) |
 | `safe-path.js` | `assertSafeId`, `resolveInside` for ids and paths taken from a request |
 | `slot-queue.js` | Pure time-slotted queue state (`enqueue`, `reorder`, `due`, `start`, `complete`, `fail` with exponential retry); plugins use it through the `queue` capability, which stores it with `services/slot-queue-store.js` |
@@ -260,6 +260,7 @@ Reach for these in `server/lib/` (and `server/middleware/`) before writing the p
 | `safe-listener.js` | `safeListener(label, fn, { onError })` for an async EventEmitter or socket listener, so a rejection is logged instead of becoming an unhandled rejection |
 | `pagination.js` | `parseLimit(raw, { fallback, max })`, `parsePage(req.query, { defaultLimit, maxLimit })` (400 on bad values) and `pageResult({ items, total }, page)` adding `hasMore` |
 | `fenced-json.js` | `parseJsonFromModel(text)` returns `{ ok, value }` for a model reply that may wrap its JSON in a code fence or a sentence |
+| `http-client.js` | Logged outbound HTTP for server code: `get`, `post`, `put`, `patch`, `delete` (`url, { body, headers, timeout, json, silent }`; an object `body` is sent as JSON, `timeout` defaults to 30000 ms, `json: false` returns text, `silent: true` skips the log line) and `getJson` (just the parsed body). They resolve to `{ ok, status, statusText, headers, data }`, so check `ok`; network errors and timeouts throw. Plugins do not require core files (see [PLUGINS.md](PLUGINS.md)) |
 | `input-sanitizer.js` | `wrapUntrusted(text, { label })` for text the owner did not write before it reaches a model, `detectInjection(text)` (log the codes, not the text), `neutralizeTemplateSyntax(text)`; see [AI-SAFETY.md](AI-SAFETY.md) |
 | `agent-safety/` | Trust tiers (`createTrustStore`), message `fingerprint`s, a dry-run `createSender` and the code-only `safetyLog`, for features that act on their own |
 | `middleware/request-id.js` | Sets `req.id` and `X-Request-Id`; error log lines include it |

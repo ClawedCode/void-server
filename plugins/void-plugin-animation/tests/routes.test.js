@@ -99,7 +99,10 @@ test.before(async () => {
   }
   ctx.services.broadcast = (event, payload) => broadcasts.push({ event, ...payload })
   ctx.services.ipfs = {
-    status: async () => ({ available: ipfsState.available, reason: ipfsState.reason }),
+    status: async () => {
+      if (ipfsState.statusError) throw ipfsState.statusError
+      return { available: ipfsState.available, reason: ipfsState.reason }
+    },
     add: async (input, { name }) => {
       if (!ipfsState.available) throw Object.assign(new Error(`IPFS unavailable: ${ipfsState.reason}`), { status: 503 })
       ipfsState.pinned.push({ path: input.path, name })
@@ -151,6 +154,15 @@ test('GET /status lists the skills, assets, profiles and IPFS availability', asy
   assert.equal(body.assets[0].source, undefined)
   assert.deepEqual(body.profiles, ['balanced', 'calm', 'lively', 'dense', 'sparse'])
   assert.deepEqual(body.ipfs, { available: true, reason: null })
+})
+
+test('an unexpected error is a 500 that says only "Animation request failed"', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  ipfsState.statusError = new Error('secret internal detail')
+  t.after(() => { ipfsState.statusError = null })
+  const { status, body } = await call('GET', '/status')
+  assert.equal(status, 500)
+  assert.deepEqual(body, { success: false, error: 'Animation request failed' })
 })
 
 test('skills list without code; one skill has its guide and example; unknown is 404', async () => {

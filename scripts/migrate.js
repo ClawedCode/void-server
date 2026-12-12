@@ -40,11 +40,11 @@ const defaultOptions = () => {
 }
 
 // One runMigrations/getMigrationStatus option set per namespace: core first, then plugins.
-const migrationSets = ({ dataDir, appDir, coreDir, pluginDirs, pluginConfig }, coreOnly) => {
+const migrationSets = ({ dataDir, appDir, coreDir, pluginDirs, pluginConfig, appVersion, log }, coreOnly) => {
   const core = { dir: coreDir, dataDir, namespace: 'core', context: { appDir } }
   if (coreOnly) return [core]
   const { findMigratablePlugins, pluginMigrationOptions } = require('../server/plugin-loader')
-  const plugins = findMigratablePlugins({ pluginDirs, pluginConfig })
+  const plugins = findMigratablePlugins({ pluginDirs, pluginConfig, appVersion, log })
     .map(plugin => pluginMigrationOptions({ ...plugin, dataRoot: dataDir }))
   return [core, ...plugins]
 }

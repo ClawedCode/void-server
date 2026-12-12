@@ -1,0 +1,9 @@
+{
+  "name": "void-plugin-vocals",
+  "version": "0.1.0",
+  "description": "Vocals for void-server: local text-to-speech, a channel vocoder and Save to library",
+  "main": "server/index.js",
+  "private": true,
+  "keywords": ["void-plugin", "tts", "vocoder", "audio"],
+  "license": "ISC"
+}

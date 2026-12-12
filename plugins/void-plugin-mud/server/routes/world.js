@@ -32,7 +32,7 @@ const createWorldRouter = ({ express, staging, queue, worlds, balance, content, 
   // ---- staging ----
 
   router.get('/staging', asyncRoute(async (req, res) => {
-    res.json({ entries: (await staging.list()).reverse(), queue: queue.status(), worker: workerStatus(), fakeAi })
+    res.json({ entries: (await staging.list()).reverse(), queue: await queue.status(), worker: workerStatus(), fakeAi })
   }))
 
   router.post('/staging/batch', aiLimit, asyncRoute(async (req, res) => {

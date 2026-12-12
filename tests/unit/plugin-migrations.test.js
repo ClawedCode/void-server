@@ -154,3 +154,19 @@ test('findMigratablePlugins lists enabled, validly named plugins that ship migra
   assert.deepEqual(found.map(p => p.pluginName), ['void-plugin-yes'])
   assert.equal(found[0].pluginPath, path.join(pluginsDir, 'void-plugin-yes'))
 })
+
+test('findMigratablePlugins skips a plugin that needs a newer server, and says so', () => {
+  const pluginsDir = tmpDir('plugin-mig-plugins-')
+  writePlugin(pluginsDir, 'void-plugin-old', { manifest: { minServerVersion: '1.0.0' }, migrations: { '001-seed': SEED } })
+  writePlugin(pluginsDir, 'void-plugin-new', { manifest: { minServerVersion: '9.0.0' }, migrations: { '001-seed': SEED } })
+  const lines = []
+  const log = { info: (line) => lines.push(line) }
+
+  const found = findMigratablePlugins({ pluginDirs: [pluginsDir], appVersion: '2.0.0', log })
+
+  assert.deepEqual(found.map(p => p.pluginName), ['void-plugin-old'])
+  assert.equal(lines.length, 1)
+  assert.match(lines[0], /void-plugin-new.*Requires void-server 9\.0\.0 or later/)
+  // an unknown app version never blocks
+  assert.equal(findMigratablePlugins({ pluginDirs: [pluginsDir], log }).length, 2)
+})

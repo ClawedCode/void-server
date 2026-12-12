@@ -9,6 +9,7 @@
  */
 const express = require('express')
 const { requireOwner } = require('../middleware/require-owner')
+const { createErrorHandler } = require('../middleware/error-handler')
 const { HttpError } = require('../lib/http-error')
 const { getFeatureRegistry } = require('../services/feature-registry')
 
@@ -35,12 +36,7 @@ const createFeatureRoutes = ({ registry = getFeatureRegistry(), audit = require(
   })
 
   // HttpErrors (400/404/409, and 500 for an unreadable features.json) answer with their message
-  router.use((err, req, res, _next) => {
-    const status = err.status || 500
-    const known = err instanceof HttpError
-    if (!known) console.log(`❌ ${req.method} /api/features${req.path}: ${err.message}`)
-    res.status(status).json({ success: false, error: known ? err.message : 'Internal server error' })
-  })
+  router.use(createErrorHandler({ expose: (err) => err instanceof HttpError }))
 
   return router
 }

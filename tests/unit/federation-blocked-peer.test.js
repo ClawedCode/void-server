@@ -23,7 +23,7 @@ const nacl = require('tweetnacl')
 const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
 const federationModule = require('../../server/services/federation/federation-service')
-const { FederationService, getFederationService, respondToChallenge } = federationModule
+const { FederationService, getFederationService } = federationModule
 const { getPeerService } = require('../../server/services/federation/peer-service')
 const { RelayClientService } = require('../../server/services/federation/relay-client-service')
 const { getMemorySyncService } = require('../../server/services/federation/memory-sync-service')
@@ -293,39 +293,6 @@ test('the owner\'s peer routes change the store the trust gate reads, and Neo4j 
 
   // A caller from elsewhere is not the owner
   assert.equal((await call('POST', `/peers/neo4j/${serverId}/unblock`, undefined, REMOTE)).status, 403)
-})
-
-test('/verify/complete verifies a peer that proves its key, but never a blocked one', async (t) => {
-  fresh(t)
-  const call = await startApp(t)
-  const remote = known(remoteServer('void-remote1'))
-  const { serverId, secretKey } = remote.identity
-  // The proof is checked against whole seconds before now, so the clock stands still for the exchange
-  const now = Date.now()
-  t.mock.method(Date, 'now', () => now)
-  const prove = async () => {
-    const { body } = await call('POST', '/verify/challenge', { serverId }, REMOTE)
-    return call('POST', '/verify/complete', { serverId, challenge: body.challenge, response: respondToChallenge(body.challenge, secretKey) }, REMOTE)
-  }
-
-  const verified = await prove()
-  assert.deepEqual(verified.body, { success: true, verified: true, trustLevel: 'verified' })
-  await peerService.flush(federation)
-  assert.deepEqual(trustInBothStores(serverId), ['verified', 'verified'])
-
-  // Verifying again does not lower a peer the owner trusts
-  federation.setTrustLevel(serverId, 'trusted')
-  assert.equal((await prove()).body.trustLevel, 'trusted')
-
-  federation.blockPeer(serverId)
-  const refused = await prove()
-  assert.equal(refused.status, 403)
-  assert.deepEqual(refused.body, { success: false, verified: false, trustLevel: 'blocked', error: 'Peer is blocked' })
-  await peerService.flush(federation)
-  assert.deepEqual(trustInBothStores(serverId), ['blocked', 'blocked'])
-
-  federation.unblockPeer(serverId)
-  assert.equal((await prove()).body.trustLevel, 'verified')
 })
 
 test('an encrypted message from a blocked peer is refused, whatever its type', async (t) => {

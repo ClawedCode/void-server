@@ -22,7 +22,6 @@ const SendTab = ({ wallet, onSuccess }) => {
     const data = await apiJson(`${API_BASE}/${wallet.id}/send`, {
       method: 'POST',
       body: { recipient, amount: parseFloat(amount), tokenMint: tokenMint || null },
-      requireSuccess: true,
     }).catch(err => {
       toast.error(err.message);
       return null;

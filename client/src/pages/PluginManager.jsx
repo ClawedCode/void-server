@@ -3,7 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import { PackagePlus, Settings } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useWebSocket } from '../contexts/WebSocketContext';
-import { apiFetch } from '../utils/api';
+import { apiJson } from '../utils/api';
 import { useSessionState } from '../hooks/useSessionState';
 import { SECTION_PRESETS } from '../components/plugins/sectionPresets';
 import PluginStatusBanners from '../components/plugins/PluginStatusBanners';
@@ -23,6 +23,11 @@ const showScanWarnings = result => {
     result.warnings.length > 5 ? `\n…and ${result.warnings.length - 5} more (see server log)` : '';
   toast(`Plugin scan warnings:\n${shown}${more}`, { icon: '⚠️', duration: 12000 });
 };
+
+// A plugin action's reply; a failed request resolves to its error body (scan warnings included) with
+// success false and the server's message, so the handlers below treat both the same way.
+const pluginAction = (path, opts) =>
+  apiJson(path, opts).catch(err => ({ ...err.data, success: false, error: err.message }));
 
 const PluginManager = () => {
   const { plugins: _plugins, setPlugins } = useOutletContext() || {
@@ -89,15 +94,19 @@ const PluginManager = () => {
     setRestarting(true);
     toast.loading('Restarting server...', { id: 'restart' });
 
-    await apiFetch('/api/server/restart', { method: 'POST' });
+    // The server may go down before it answers; the polling below tells whether it came back.
+    await apiJson('/api/server/restart', { method: 'POST' }).catch(() => null);
 
     // Wait for server to come back up
     let attempts = 0;
     const maxAttempts = 30;
     const checkServer = async () => {
       attempts++;
-      const response = await apiFetch('/api/plugins').catch(() => null);
-      if (response?.ok) {
+      const up = await apiJson('/api/plugins').then(
+        () => true,
+        () => false
+      );
+      if (up) {
         toast.success('Server restarted. Reloading...', { id: 'restart' });
         // Full page reload to reinitialize plugins and navigation
         setTimeout(() => window.location.reload(), 500);
@@ -116,9 +125,8 @@ const PluginManager = () => {
   // Fetch plugins data
   const fetchPlugins = useCallback(async () => {
     setLoading(true);
-    const response = await apiFetch('/api/plugins');
-    if (response.ok) {
-      const data = await response.json();
+    const data = await apiJson('/api/plugins').catch(() => null);
+    if (data) {
       setInstalledPlugins(data.installed || []);
       setAvailablePlugins(data.available || []);
     }
@@ -127,9 +135,8 @@ const PluginManager = () => {
 
   // Fetch plugin updates
   const fetchPluginUpdates = useCallback(async () => {
-    const response = await apiFetch('/api/plugins/updates');
-    if (response.ok) {
-      const data = await response.json();
+    const data = await apiJson('/api/plugins/updates').catch(() => null);
+    if (data) {
       const updates = {};
       (data.plugins || []).forEach(p => {
         if (p.hasUpdate) {
@@ -145,11 +152,7 @@ const PluginManager = () => {
     setUpdatingPlugin(plugin.name);
     toast.loading(`Updating ${plugin.name}...`, { id: `update-${plugin.name}` });
 
-    const response = await apiFetch(`/api/plugins/${plugin.name}/update`, {
-      method: 'POST',
-    });
-
-    const result = await response.json();
+    const result = await pluginAction(`/api/plugins/${plugin.name}/update`, { method: 'POST' });
     showScanWarnings(result);
     setUpdatingPlugin(null);
 
@@ -175,13 +178,10 @@ const PluginManager = () => {
     setTogglingPlugin(plugin.name);
     const newEnabled = !plugin.enabled;
 
-    const response = await apiFetch(`/api/plugins/${plugin.name}/enable`, {
+    const result = await pluginAction(`/api/plugins/${plugin.name}/enable`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: newEnabled }),
+      body: { enabled: newEnabled },
     });
-
-    const result = await response.json();
     setTogglingPlugin(null);
 
     if (result.success) {
@@ -211,13 +211,10 @@ const PluginManager = () => {
   const handleInstall = async plugin => {
     setInstalling(plugin.name);
 
-    const response = await apiFetch('/api/plugins/install', {
+    const result = await pluginAction('/api/plugins/install', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ plugin: plugin.name }),
+      body: { plugin: plugin.name },
     });
-
-    const result = await response.json();
     showScanWarnings(result);
     setInstalling(null);
 
@@ -242,13 +239,10 @@ const PluginManager = () => {
 
     setInstalling('url');
 
-    const response = await apiFetch('/api/plugins/install', {
+    const result = await pluginAction('/api/plugins/install', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ gitUrl: installUrl.trim() }),
+      body: { gitUrl: installUrl.trim() },
     });
-
-    const result = await response.json();
     showScanWarnings(result);
     setInstalling(null);
 
@@ -279,11 +273,7 @@ const PluginManager = () => {
     });
     if (!ok) return;
 
-    const response = await apiFetch(`/api/plugins/${plugin.name}`, {
-      method: 'DELETE',
-    });
-
-    const result = await response.json();
+    const result = await pluginAction(`/api/plugins/${plugin.name}`, { method: 'DELETE' });
 
     if (result.success) {
       setInstalledPlugins(prev => prev.filter(p => p.name !== plugin.name));
@@ -318,18 +308,15 @@ const PluginManager = () => {
     setSaving(true);
     const navSection = customSection || formData.navSection;
 
-    const response = await apiFetch(`/api/plugins/${editingPlugin.name}/config`, {
+    const result = await pluginAction(`/api/plugins/${editingPlugin.name}/config`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      body: {
         mountPath: formData.mountPath,
         navSection: navSection === '' ? null : navSection,
         navTitle: formData.navTitle,
         navIcon: formData.navIcon,
-      }),
+      },
     });
-
-    const result = await response.json();
     setSaving(false);
 
     if (result.success) {

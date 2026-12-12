@@ -202,7 +202,7 @@ module.exports = async function plugin(app, ctx) {
 };
 ```
 
-Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error handler answers `{ success: false, error }` with that status (an unexpected error is a 500 `Internal server error`). A rejected async handler reaches it without a wrapper when the router comes from `ctx.services.express`; `ctx.lib.asyncRoute(fn)` is kept for plugins that wrap their handlers or build routers from their own copy of express.
+Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error handler answers `{ success: false, error }` with that status (an unexpected error is a 500 `Internal server error`). A rejected async handler reaches it without a wrapper when the router comes from `ctx.services.express`; `ctx.lib.asyncRoute(fn)` is kept for plugins that wrap their handlers or build routers from their own copy of express. A router that needs more than `{ success: false, error }` (its own message for a 500, extra fields such as a line number) mounts `ctx.lib.createErrorHandler({ fallback, statusByCode, expose, fields })` last instead of a handwritten error handler; the options are described in `server/middleware/error-handler.js`.
 
 ### ctx reference
 
@@ -227,9 +227,10 @@ Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error ha
 | `ctx.services.media` | `{ render, still, get, file, remove, checkGlsl }` for the code-to-video renderer and its quality gates, only with the `media` capability |
 | `ctx.services.ipfs` | `{ status(), add(input, { name }) }` pins content on the owner's IPFS node, only with the `ipfs` capability |
 | `ctx.services.queue` | `{ open(name, options), list(), delete(name) }` for the plugin's own time-slotted queues, only with the `queue` capability |
+| `ctx.services.audio` | `{ list, file, add, wav: { parse, encode } }` for the owner's audio library and the WAV codec, only with the `audio` capability |
 | `ctx.services.checkout` | `{ root, isTestCheckout, agents(), runAgent(options) }`: the directory void-server runs from and the owner's CLI harness presets run in it, only with the `checkout` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
-| `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `writeFileAtomic`, `updateJson`, `withLock`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)) |
+| `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `createErrorHandler` (the core error handler with options, see above), `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `writeFileAtomic`, `updateJson`, `withLock`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)), and the paging helpers `parseLimit(raw, { fallback, max, clamp })`, `parsePage(query, { defaultLimit, maxLimit, clamp })` and `pageResult({ items, total }, { limit, offset })` for `?limit=` / `?offset=` (anything invalid throws a 400 `HttpError`) |
 | `ctx.audit(req, action, target, detail)` | Records an owner action in the audit log as `plugin.<short-name>.<action>`; `action` matches `^[a-z][a-z0-9_.-]{0,63}$`. Put ids and changed keys in `detail`, never secrets or message text |
 | `ctx.log` | `info`, `warn`, `error` loggers prefixed with the plugin's short name |
 
@@ -246,7 +247,7 @@ Ids that arrive in a request must pass `ctx.lib.assertSafeId` (`^[A-Za-z0-9_-]{1
 Plugins declare what they need in `manifest.json`; unknown names are ignored with a warning.
 
 ```json
-{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets", "media", "ipfs", "queue", "checkout"] }
+{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets", "media", "ipfs", "queue", "audio", "checkout"] }
 ```
 
 | Capability | Effect |
@@ -266,6 +267,7 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 | `media` | `ctx.services.media` renders GLSL, canvas or three.js code to video or a still with the shared renderer and runs its quality gates; see [Rendering media](#rendering-media-media-capability) below. |
 | `ipfs` | `ctx.services.ipfs` pins files or buffers on the owner's IPFS node; see [Pinning to IPFS](#pinning-to-ipfs-ipfs-capability) below. |
 | `queue` | `ctx.services.queue` keeps the plugin's own time-slotted queues of sequenced work (renders, imports), with retries and an owner view on the Jobs page; see [Time-slotted queues](#time-slotted-queues-queue-capability) below. |
+| `audio` | `ctx.services.audio` reads tracks with audio from the owner's audio library and adds WAVs to it, plus the WAV codec (the vocals plugin saves its takes with it); see [Audio library](#audio-library-audio-capability) below. |
 | `checkout` | `ctx.services.checkout` is for owner tools that work on the void-server checkout itself; see [The checkout](#the-checkout-checkout-capability) below. It hands the plugin the checkout path and a way to run the owner's CLI agents there, so declare it only for a plugin meant to have that much reach (the [devtools plugin](../plugins/void-plugin-devtools/README.md) is the one that ships). |
 
 ### Images in plugin AI
@@ -406,6 +408,28 @@ const pin = await ctx.services.ipfs.add({ path: file.path }, { name: 'clip.mp4' 
 - `status()` checks the **IPFS** feature, the IPFS settings and the daemon (3 s timeout).
 - `add(input, { name })` takes a Buffer or `{ path }`. A path must resolve inside the data directory (symlinks included) and be a regular file; anything else is a 400, a missing file a 404, empty content a 400. When IPFS is unavailable it answers 503 with the reason. Pins are recorded in the IPFS pin registry with `source: "plugin:<name>"` and audited as `ipfs.add` (cid and size) under the plugin.
 - Publishing is permanent once a pin spreads: call `add` only from an owner-only route the owner triggered, never from a schedule or a worker.
+
+### Audio library (`audio` capability)
+
+Read and add to the owner's audio library (Audio › Library, [DATA.md](DATA.md#rendered-audio)), and decode or encode WAVs without a dependency:
+
+```javascript
+const { audio } = ctx.services;
+const tracks = await audio.list();                          // [{ id, mood, source, generatedAt, format, size }]
+const file = await audio.file(tracks[0].id);                // { path, contentType, name, format, size } or null
+const { sampleRate, samples } = audio.wav.parse(await fs.promises.readFile(file.path)); // mono Float32 in [-1, 1]
+const wav = audio.wav.encode({ sampleRate, samples });      // 16-bit PCM Buffer
+const track = await audio.add(wav);                         // a new audio-only library track
+```
+
+| Method | Description |
+|--------|-------------|
+| `list()` | The library tracks that have an audio file (`<id>.wav`, `.flac`, `.mp3`, ...), with its `format` (the extension) and `size`. |
+| `file(trackId)` | The track's audio file, or `null` when it has none. `trackId` must pass `assertSafeId` (400 otherwise). Read the file yourself; WAV is what `wav.parse` decodes. |
+| `add(wav)` | Stores a WAV Buffer (at most 100 MiB; 400 for anything else, 415 when it is not a WAV) as a new audio-only track `<short-name>-<yyyymmdd>-<hex>` with `source: "plugin:<name>"`. Its metadata gets a `render` entry with the same audio checks as a rendered track (silence, clipping, DC offset, levels). Audio-only tracks have no Tone.js code, so federation never exports them. Audited as `audio.library.add` (track id, size, duration) under the plugin. Call it only from an owner-only route the owner triggered. |
+| `wav.parse(buffer)` / `wav.encode({ sampleRate, samples })` | The core WAV codec (`server/lib/audio/wav.js`): parse decodes 8/16/24/32-bit PCM, float 32 and extensible WAVs to mono `samples`; encode writes 16-bit PCM (`channelData` for several channels). A parse error has status 415. |
+
+`list`, `file` and `add` answer 503 while the **Audio** feature is off (Settings › Features).
 
 ### Scheduled jobs (`schedule` capability)
 
@@ -722,6 +746,7 @@ import { useWalkthroughBridge } from '@void/walkthrough/useWalkthroughBridge';
 | [void-plugin-discord](../plugins/void-plugin-discord/README.md) | Presence bot for the owner's own Discord server |
 | [void-plugin-finetune](../plugins/void-plugin-finetune/README.md) | Fine-tuning datasets from the owner's chats and memories, and training jobs |
 | [void-plugin-mud](../plugins/void-plugin-mud/README.md) | Game-master studio for AI-narrated MUD games |
+| [void-plugin-vocals](../plugins/void-plugin-vocals/README.md) | Spoken and sung vocals from local text-to-speech, optionally vocoded, saved to the audio library |
 | [void-plugin-verify](../plugins/void-plugin-verify/README.md) | Client-side Ed25519 signature verification |
 
 Every core plugin is enabled until the owner turns it off on the Plugins page; the plugin system has no default-off flag.

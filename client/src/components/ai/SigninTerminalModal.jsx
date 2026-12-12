@@ -82,7 +82,7 @@ const SigninTerminalModal = ({ packageId, label, onClose, onExit }) => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/75 backdrop-blur-sm"
       data-testid="signin-terminal"
     >
       <div className="card w-full max-w-3xl space-y-3">
