@@ -158,6 +158,9 @@ function cidMultihash(token) {
 
 const isCid = (token) => cidMultihash(token) !== null
 
+// The canonical record CID form only: CID v1, raw codec, sha2-256, base32
+const isRecordCid = (token) => typeof token === 'string' && CID_PATTERN.test(token) && cidDigest(token) !== null
+
 // The lower-case hex SHA-256 digest a CID token refers to, or null when it is not a CID with a sha2-256 multihash.
 // Every spelling of the same block (multibase, CID version, codec) gives the same digest.
 const cidDigest = (token) => {
@@ -342,6 +345,7 @@ module.exports = {
   cidOf,
   cidDigest,
   isCid,
+  isRecordCid,
   signingMessage,
   snapshotOf,
   snapshotHash,

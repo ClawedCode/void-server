@@ -314,6 +314,85 @@ async function pinBuffer(fileContent, metadata = {}, { cidV1Raw = false } = {}) 
 }
 
 /**
+ * Collect a readable stream into a Buffer, giving up (and destroying the stream) as soon as more than maxBytes
+ * have arrived. Rejects with code 'TOO_LARGE' then.
+ */
+function readCapped(stream, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
+    stream.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        settle(reject, Object.assign(new Error(`Response is larger than ${maxBytes} bytes`), { code: 'TOO_LARGE' }));
+        stream.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    stream.on('end', () => settle(resolve, Buffer.concat(chunks)));
+    stream.on('error', (err) => settle(reject, err));
+    stream.on('close', () => settle(reject, new Error('Stream closed before the end')));
+  });
+}
+
+/**
+ * Fetch one raw block from the IPFS node, never reading more than maxBytes of it
+ */
+async function getBlock(cid, { maxBytes = 65536, timeout = 30000 } = {}) {
+  const config = await loadConfig();
+  const apiUrl = new URL(config.apiUrl);
+  const isHttps = apiUrl.protocol === 'https:';
+  const client = isHttps ? https : http;
+
+  return new Promise((resolve, reject) => {
+    const req = client.request({
+      hostname: apiUrl.hostname,
+      port: apiUrl.port || (isHttps ? 443 : 5001),
+      path: `/api/v0/block/get?arg=${encodeURIComponent(cid)}`,
+      method: 'POST',
+      timeout
+    }, (res) => {
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        res.destroy();
+        return reject(new Error(`IPFS API error: ${res.statusCode}`));
+      }
+      readCapped(res, maxBytes).then(resolve, reject);
+    });
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy();
+      reject(new Error('IPFS API timeout'));
+    });
+    req.end();
+  });
+}
+
+/**
+ * Pin a block the node already holds and note it in the registry
+ */
+async function pinCid(cid, metadata = {}) {
+  const config = await loadConfig();
+  await ipfsRequest(`pin/add?arg=${encodeURIComponent(cid)}`);
+  await addPinToRegistry({
+    cid,
+    name: metadata.name || cid,
+    type: 'record',
+    size: metadata.size || 0,
+    pinnedAt: new Date().toISOString(),
+    gatewayUrl: `${config.gateway}/${cid}`,
+    source: 'void-record-import'
+  });
+  console.log(`📌 Pinned record: ${cid}`);
+}
+
+/**
  * Pin content from a URL
  */
 async function pinUrl(url, metadata = {}) {
@@ -776,6 +855,9 @@ module.exports = {
   checkDaemon,
   pinFile,
   pinBuffer,
+  readCapped,
+  getBlock,
+  pinCid,
   pinUrl,
   pinDirectory,
   assertUnpinnable,
