@@ -44,7 +44,8 @@ test('edited compares the memory with the content hash of its record', () => {
     withdrawnAt: null,
     edited: false,
     imported: false,
-    kept: false
+    kept: false,
+    keptAt: null
   })
   assert.equal(recordOf({ recordContentHash, content: 'The loom holds, mended.' }).edited, true)
   assert.equal(recordOf({ recordContentHash, tags: ['a', 'b', 'c'] }).edited, true)
@@ -77,7 +78,9 @@ test('an imported memory says so, is never reported as edited, and carries its k
   assert.equal(imported.edited, false)
   assert.equal(imported.kept, false)
   assert.equal(recordOf({ recordContentHash, content: 'Owner-edited wording.' }).imported, false)
-  assert.equal(recordOf({ source: 'record', recordWithdrawnAt: '2026-12-11T00:00:05.000Z', recordKeptAt: '2026-12-12T00:00:00.000Z' }).kept, true)
+  const kept = recordOf({ source: 'record', recordWithdrawnAt: '2026-12-11T00:00:05.000Z', recordKeptAt: '2026-12-12T00:00:00.000Z' })
+  assert.equal(kept.kept, true)
+  assert.equal(kept.keptAt, '2026-12-12T00:00:00.000Z')
 })
 
 test('isWithdrawnImport: an imported memory with a withdrawn mark and no kept mark, mapped or raw', () => {

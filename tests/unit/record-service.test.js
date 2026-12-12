@@ -708,6 +708,37 @@ test('keepImported marks a withdrawn imported memory kept and refuses anything e
   assert.deepEqual(keptCalls, [['m1', kept.keptAt]])
 })
 
+test('keepImported on a memory already kept returns its kept time and writes nothing', async () => {
+  const { service, memories, keptCalls } = setup()
+  const keptAt = '2026-12-11T14:00:00.000Z'
+  memories.get('m1').record = { root: 'bafkreiroot', head: 'bafkreiroot', author: otherAuthor, withdrawnAt: '2026-12-11T13:00:00.000Z', imported: true, kept: true, keptAt }
+  assert.deepEqual(await service.keepImported('m1'), { id: 'm1', keptAt })
+  assert.deepEqual(keptCalls, [])
+})
+
+const IMPORTED_REFUSAL = "This memory was imported from another author's record and cannot be published as your own"
+
+test('a memory imported from another author\'s record cannot be published or patched, with or without its pointers', async () => {
+  const ctx = setup()
+  const { service, store, memories } = ctx
+  const snap = snapshotOf(fakeMemory('x', 'The loom holds.'))
+  const theirs = await heldRecord(store, otherAuthor, { kind: 'publish', memory: snap, createdAt: '2026-12-11T10:00:00.000Z' }, 'cid-import')
+  const imported = memories.get('m1')
+  imported.source = 'record'
+  imported.record = { root: theirs.cid, head: theirs.cid, author: otherAuthor, withdrawnAt: null, imported: true, kept: false }
+  // The pointer write failed after approval: the source is all that marks it imported
+  memories.get('m2').source = 'record'
+  for (const id of ['m1', 'm2']) {
+    await refusesWithoutWriting(ctx, () => service.publishMemory(id), 409, new RegExp(`^${IMPORTED_REFUSAL}$`))
+    await refusesWithoutWriting(ctx, () => service.patchMemory(id), 409, new RegExp(`^${IMPORTED_REFUSAL}$`))
+  }
+  assert.deepEqual(imported.record, { root: theirs.cid, head: theirs.cid, author: otherAuthor, withdrawnAt: null, imported: true, kept: false })
+  assert.equal((await store.list({ origin: 'own' })).length, 0)
+  // A memory that is not imported keeps the old answer
+  memories.set('m3', fakeMemory('m3', 'Never published.'))
+  await refusesWithoutWriting(ctx, () => service.patchMemory('m3'), 409, /^This memory has no published record$/)
+})
+
 test('lineageOf reads a held root, or null', async () => {
   const { service } = setup()
   const first = await service.publishMemory('m1')

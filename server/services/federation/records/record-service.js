@@ -14,6 +14,12 @@ const { RECORD_SOURCE } = require('../../memory-record-state')
 const RECORD_UNPIN_REFUSAL = 'This CID is a published record and cannot be unpinned. Published records are permanent.'
 const OTHER_WALLET = 'This record was published by another wallet'
 const ROOT_UNAVAILABLE = 'The root record is not available on this server'
+const IMPORTED = "This memory was imported from another author's record and cannot be published as your own"
+
+// A memory with the record source came from someone else's record, whether or not its pointers were written
+const refuseImported = (memory) => {
+  if (memory.source === RECORD_SOURCE) throw new HttpError(409, IMPORTED)
+}
 
 // The record pointers a memory carries for the version of its record whose snapshot is `snapshot`, and when that
 // record was withdrawn (null when it is not)
@@ -162,6 +168,7 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     const author = requireAvailable()
     const memory = await graph.getMemory(id)
     if (!memory) throw new HttpError(404, 'Memory not found')
+    refuseImported(memory)
     if (!isShared(memory)) throw new HttpError(400, 'Only shared memories can be published')
     const snapshot = snapshotOf(memory)
     const problem = snapshotProblem(snapshot)
@@ -182,6 +189,7 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     const author = requireAvailable()
     const memory = await graph.getMemory(id)
     if (!memory) throw new HttpError(404, 'Memory not found')
+    refuseImported(memory)
     const root = await ownRoot(memory.record?.root)
     if (!root) throw new HttpError(409, 'This memory has no published record')
     if (root.author !== author) throw new HttpError(409, OTHER_WALLET)
@@ -281,12 +289,14 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
   }
 
   // Keep anyway: an imported memory whose record was withdrawn goes back into recall. The withdrawn mark stays.
+  // Keeping a memory already kept answers its kept time and writes nothing.
   async function keepImported(id) {
     const memory = await graph.getMemory(id)
     if (!memory) throw new HttpError(404, 'Memory not found')
     if (!memory.record?.imported || !memory.record.withdrawnAt) {
       throw new HttpError(409, 'Only an imported memory whose record was withdrawn can be kept')
     }
+    if (memory.record.keptAt) return { id, keptAt: memory.record.keptAt }
     const keptAt = now().toISOString()
     await graph.setKept(id, keptAt)
     return { id, keptAt }
@@ -322,13 +332,24 @@ const neo4jGraph = () => {
       const [row] = await getNeo4jService().read('MATCH (m:Memory {recordRoot: $root}) WHERE m.id <> $id RETURN count(m) AS n', { root, id: exceptId })
       return toNumber(row?.n, 0) > 0
     },
-    // The memories imported from the record with this root
+    // The memories imported from the record with this root: what a correction shows as their current fields, and
+    // their withdrawn and kept marks
     memoriesByRoot: async (root) => {
       const rows = await getNeo4jService().read(
-        'MATCH (m:Memory {recordRoot: $root}) WHERE m.source = $source RETURN m.id AS id, m.recordHead AS head, m.content AS text ORDER BY m.id',
+        'MATCH (m:Memory {recordRoot: $root}) WHERE m.source = $source RETURN m.id AS id, m.recordHead AS head, m.content AS text, m.context AS context, m.category AS category, m.tags AS tags, m.importance AS importance, m.recordWithdrawnAt AS withdrawnAt, m.recordKeptAt AS keptAt ORDER BY m.id',
         { root, source: RECORD_SOURCE }
       )
-      return rows.map((r) => ({ id: r.id, head: r.head || root, text: r.text || '' }))
+      return rows.map((r) => ({
+        id: r.id,
+        head: r.head || root,
+        text: r.text || '',
+        context: r.context || '',
+        category: r.category || null,
+        tags: Array.isArray(r.tags) ? r.tags : [],
+        importance: toNumber(r.importance),
+        withdrawnAt: r.withdrawnAt || null,
+        keptAt: r.keptAt || null
+      }))
     },
     setKept: async (id, at) => {
       await getNeo4jService().write('MATCH (m:Memory {id: $id}) SET m.recordKeptAt = $at', { id, at })

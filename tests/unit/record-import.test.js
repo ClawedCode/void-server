@@ -204,19 +204,24 @@ function setupImport(t, records = []) {
     updateMemory: async (id, data) => { written.updated.push([id, data]); return { id, ...data } },
     memoryExists: async (id) => imported.some((m) => m.id === id),
     isAvailable: async () => true,
-    beforeApprove: { record: checkApprovable(records_) },
+    beforeApprove: { record: (item) => checkApprovable(records_, graph)(item) },
     afterCreate: { record: pointApproved(records_) }
   })
   const recording = { ...inbox, propose: async (list) => { proposals.push(...list); return inbox.propose(list) } }
-  const imported = [] // { id, root, head, text }
+  const imported = [] // { id, root, head, text, context, category, tags, importance, withdrawnAt, keptAt }
   const calls = { withdrawn: [], notified: [] }
   const graph = {
-    memoriesByRoot: async (root) => imported.filter((m) => m.root === root).map(({ id, head, text }) => ({ id, head, text })),
-    markWithdrawn: async (root, at) => { calls.withdrawn.push([root, at]) }
+    isAvailable: async () => true,
+    memoriesByRoot: async (root) => imported.filter((m) => m.root === root).map(({ root: _root, ...m }) => ({ withdrawnAt: null, keptAt: null, ...m })),
+    markWithdrawn: async (root, at) => {
+      calls.withdrawn.push([root, at])
+      for (const m of imported) if (m.root === root) m.withdrawnAt = at
+    }
   }
   const notify = async (n) => { calls.notified.push(n) }
-  const importer = createRecordImporter({ store: ctx.store, ipfs: ctx.ipfs, records: records_, inbox: recording, graph, notify, features })
-  return { ...ctx, importer, inbox, proposals, imported, written, pointers, calls: { ...ctx.calls, ...calls }, features }
+  const clock = { now: new Date('2026-12-12T00:00:00.000Z') }
+  const importer = createRecordImporter({ store: ctx.store, ipfs: ctx.ipfs, records: records_, inbox: recording, graph, notify, features, now: () => clock.now })
+  return { ...ctx, importer, inbox, recording, proposals, imported, written, pointers, graph, clock, records: records_, calls: { ...ctx.calls, ...calls }, features }
 }
 
 const short = (who) => `${who.slice(0, 8)}…`
@@ -240,7 +245,7 @@ test('a publish is held for review as a record item, once', async (t) => {
   assert.equal(items.length, 1)
   assert.equal(items[0].source.author, author)
 
-  await rejectsWith(ctx.importer.importByCid(p.cid), 409, 'Not held for review: duplicate-pending')
+  await rejectsWith(ctx.importer.importByCid(p.cid), 409, 'This record is already waiting in the memory inbox')
   assert.equal((await ctx.inbox.list()).items.length, 1)
 })
 
@@ -274,7 +279,7 @@ test('a patch of an imported memory is held as an edit; one already current is o
   const p = publish('First wording')
   const a = patch(p.cid, p.cid, 'Second wording')
   const ctx = setupImport(t, [p, a])
-  ctx.imported.push({ id: 'mem_imp', root: p.cid, head: p.cid, text: 'First wording, owner-edited' })
+  ctx.imported.push({ id: 'mem_imp', root: p.cid, head: p.cid, text: 'First wording, owner-edited', context: 'owner context', category: 'social', tags: ['mine'], importance: 0.9 })
   const out = await ctx.importer.importByCid(a.cid)
   assert.equal(out.outcome, 'edit-held')
   assert.equal(out.memoryId, 'mem_imp')
@@ -283,10 +288,11 @@ test('a patch of an imported memory is held as an edit; one already current is o
   assert.equal(proposal.kind, 'record')
   assert.equal(proposal.reason, `Correction by ${short(author)}`)
   assert.deepEqual(proposal.source, { cid: a.cid, root: p.cid, author, memoryId: 'mem_imp' })
-  assert.deepEqual(proposal.previous, { text: 'First wording, owner-edited' })
+  const previous = { text: 'First wording, owner-edited', context: 'owner context', category: 'social', tags: ['mine'], importance: 0.9 }
+  assert.deepEqual(proposal.previous, previous)
   assert.equal(proposal.proposed.text, 'Second wording')
   const [item] = (await ctx.inbox.list()).items
-  assert.deepEqual(item.previous, { text: 'First wording, owner-edited' })
+  assert.deepEqual(item.previous, previous)
   assert.equal(item.source.memoryId, 'mem_imp')
 
   const current = setupImport(t, [p, a])
@@ -446,7 +452,7 @@ test('a correction that keeps the text (only the tags change) is held as an edit
   const out = await ctx.importer.importByCid(a.cid)
   assert.equal(out.outcome, 'edit-held')
   assert.equal(out.memoryId, approved.memory.id)
-  await rejectsWith(ctx.importer.importByCid(a.cid), 409, 'Not held for review: duplicate-pending')
+  await rejectsWith(ctx.importer.importByCid(a.cid), 409, 'This record is already waiting in the memory inbox')
   assert.equal((await ctx.inbox.list()).items.length, 1)
 
   const done = await ctx.inbox.approve(out.inboxId)
@@ -497,11 +503,121 @@ test('the approval check refuses a version that is not readable or that the line
   const ctx = setupImport(t, [p, foreign])
   await ctx.importer.importByCid(p.cid)
   await ctx.store.add({ cid: foreign.cid, bytes: foreign.bytes, origin: ORIGIN.CID_IMPORT })
-  const check = checkApprovable(createRecordService({ store: ctx.store, wallet: { author: () => null }, ipfs: {}, graph: {}, features: ctx.features }))
+  const check = checkApprovable(createRecordService({ store: ctx.store, wallet: { author: () => null }, ipfs: {}, graph: {}, features: ctx.features }), ctx.graph)
   const item = (cid, root = p.cid) => ({ kind: 'record', source: { cid, root, author } })
   await check(item(p.cid))
   await assert.rejects(check(item(foreign.cid)), (e) => e.status === 409 && /not accepted/.test(e.message))
   const unheld = cidOf(Buffer.from('a version this server does not hold'))
   await assert.rejects(check(item(unheld)), (e) => e.status === 409)
   await assert.rejects(check(item(unheld, unheld)), (e) => e.status === 409)
+})
+
+test('a proposed timestamp later than its version or than now is clamped to the earlier of the two', async (t) => {
+  const future = make({ kind: 'publish', memory: { ...snapshot('From the future'), timestamp: '9999-12-31T00:00:00.000Z' } })
+  const ctx = setupImport(t, [future])
+  await ctx.importer.importByCid(future.cid)
+  assert.equal(ctx.proposals[0].proposed.timestamp, future.record.createdAt)
+
+  const ahead = make({ kind: 'publish', memory: { ...snapshot('Signed ahead of time'), timestamp: '2027-06-01T00:00:00.000Z' }, createdAt: '2027-01-01T00:00:00.000Z' })
+  const later = setupImport(t, [ahead])
+  await later.importer.importByCid(ahead.cid)
+  assert.equal(later.proposals[0].proposed.timestamp, later.clock.now.toISOString())
+
+  const p = publish('On time')
+  const fine = setupImport(t, [p])
+  await fine.importer.importByCid(p.cid)
+  assert.equal(fine.proposals[0].proposed.timestamp, '2026-12-10T00:00:00.000Z')
+})
+
+test('a held reason the inbox gives is a sentence, and an unknown one keeps its code', async (t) => {
+  const p = publish('Decided')
+  const ctx = setupImport(t, [p])
+  const { inboxId } = await ctx.importer.importByCid(p.cid)
+  await ctx.inbox.dismiss(inboxId)
+  await rejectsWith(ctx.importer.importByCid(p.cid), 409, 'This record was approved or dismissed in the last 30 days')
+
+  const q = publish('Full')
+  const full = setupImport(t, [q])
+  full.importer = createRecordImporter({ store: full.store, ipfs: full.ipfs, records: full.records, inbox: { list: async () => ({ items: [] }), propose: async () => ({ held: [], skipped: [{ index: 0, reason: 'inbox-full' }] }) }, graph: full.graph, notify: async () => {}, features: full.features })
+  await rejectsWith(full.importer.importByCid(q.cid), 409, 'The memory inbox is full; approve or dismiss items first')
+  full.importer = createRecordImporter({ store: full.store, ipfs: full.ipfs, records: full.records, inbox: { list: async () => ({ items: [] }), propose: async () => ({ held: [], skipped: [{ index: 0, reason: 'empty' }] }) }, graph: full.graph, notify: async () => {}, features: full.features })
+  await rejectsWith(full.importer.importByCid(q.cid), 409, 'Not held for review: empty')
+})
+
+test('with Neo4j down an import is 503 before any fetch', async (t) => {
+  const p = publish()
+  const ctx = setupImport(t, [p])
+  ctx.graph.isAvailable = async () => false
+  await rejectsWith(ctx.importer.importByCid(p.cid), 503, 'Neo4j is not connected: importing a record needs the graph database')
+  assert.deepEqual(ctx.calls.get, [])
+  assert.equal(await ctx.store.has(p.cid), false)
+})
+
+test('imports run one at a time: two versions of one record imported at once hold one item', async (t) => {
+  const p = publish('First wording')
+  const a = patch(p.cid, p.cid, 'Second wording')
+  const ctx = setupImport(t, [p, a])
+  // The first hold is slow, so a second import running beside it would find nothing pending yet
+  const propose = ctx.recording.propose
+  ctx.recording.propose = async (list) => {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    return propose(list)
+  }
+  const outcomes = await Promise.allSettled([ctx.importer.importByCid(p.cid), ctx.importer.importByCid(a.cid)])
+  assert.deepEqual(outcomes.map((o) => o.status), ['fulfilled', 'rejected'])
+  assert.equal(outcomes[1].reason.status, 409)
+  assert.equal((await ctx.inbox.list()).items.length, 1)
+})
+
+test('a new record item is not approved for a record already imported into a memory; a correction is', async (t) => {
+  const p = publish('Imported once')
+  const ctx = setupImport(t, [p])
+  await ctx.importer.fetchWithDependencies(p.cid)
+  const check = checkApprovable(ctx.records, ctx.graph)
+  await check({ kind: 'record', source: { cid: p.cid, root: p.cid, author } })
+  ctx.imported.push({ id: 'mem_once', root: p.cid, head: p.cid, text: 'Imported once' })
+  await rejectsWith(check({ kind: 'record', source: { cid: p.cid, root: p.cid, author } }), 409, 'This record is already imported')
+  await check({ kind: 'record', source: { cid: p.cid, root: p.cid, author, memoryId: 'mem_once' } })
+})
+
+test('a withdrawal imported again does not notify again; a kept memory is said to stay in recall', async (t) => {
+  const p = publish('Withdrawn twice')
+  const w = invalidate(p.cid, 'Wrong.')
+  const ctx = setupImport(t, [p, w])
+  ctx.imported.push({ id: 'mem_w', root: p.cid, head: p.cid, text: 'Withdrawn twice' })
+  await ctx.importer.importByCid(w.cid)
+  const again = await ctx.importer.importByCid(w.cid)
+  assert.equal(again.outcome, 'withdrawn')
+  assert.equal(ctx.calls.notified.length, 1)
+
+  const q = publish('Kept anyway')
+  const wq = invalidate(q.cid)
+  const kept = setupImport(t, [q, wq])
+  kept.imported.push({ id: 'mem_k', root: q.cid, head: q.cid, text: 'Kept anyway', withdrawnAt: '2026-12-11T00:00:00.000Z', keptAt: '2026-12-11T01:00:00.000Z' })
+  const out = await kept.importer.importByCid(wq.cid)
+  assert.equal(out.outcome, 'withdrawn')
+  assert.match(out.message, /kept/)
+  assert.match(out.message, /still in recall/)
+  assert.deepEqual(kept.calls.notified, [])
+})
+
+test('a held record whose object file is missing or unreadable is fetched again and its file put back', async (t) => {
+  const p = publish('Lost file')
+  const ctx = setupImport(t, [p])
+  await ctx.importer.importByCid(p.cid)
+  const file = path.join(ctx.dir, 'objects', `${p.cid}.json`)
+  fs.rmSync(file)
+  ctx.calls.get.length = 0
+  await rejectsWith(ctx.importer.importByCid(p.cid), 409, 'This record is already waiting in the memory inbox')
+  assert.deepEqual(ctx.calls.get, [p.cid])
+  assert.equal(fs.readFileSync(file).equals(p.bytes), true)
+  assert.equal((await ctx.store.list()).length, 1)
+
+  const q = publish('Damaged file')
+  const damaged = setupImport(t, [q])
+  await damaged.store.add({ cid: q.cid, bytes: q.bytes, origin: ORIGIN.CID_IMPORT })
+  fs.writeFileSync(path.join(damaged.dir, 'objects', `${q.cid}.json`), '{not json')
+  await assert.rejects(damaged.importer.importByCid(q.cid), (e) => e.status === 409 && e.message.includes(q.cid))
+  assert.equal(fs.readFileSync(path.join(damaged.dir, 'objects', `${q.cid}.json`), 'utf8'), '{not json')
+  assert.equal(damaged.proposals.length, 0)
 })

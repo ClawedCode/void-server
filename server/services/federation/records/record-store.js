@@ -91,18 +91,23 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     if (!ownRootByHash.has(hash)) ownRootByHash.set(hash, cid)
   }
 
+  // An object file is written only where there is none: for a new record, or to put back the missing file of a
+  // logged one (its bytes verify to its CID, so they are the same record; the log entry and its origin stay as
+  // they are). A file with other bytes is never overwritten.
   const addNow = async ({ cid, bytes, origin }) => {
     if (!validOrigin(origin)) throw new Error('Record origin is not valid')
     const verified = verifyRecord(bytes, cid)
     if (!verified.ok) throw new Error(`Record ${cid} does not verify: ${verified.error}`)
-    if (entries.has(cid)) return { added: false }
     const { record } = verified
     const existing = await fs.promises.readFile(objectFile(cid)).catch((err) => {
       if (err.code === 'ENOENT') return null
       throw err
     })
-    if (existing && !existing.equals(bytes)) throw new Error(`Record object ${cid} already exists with different content`)
+    if (existing && !existing.equals(bytes)) {
+      throw Object.assign(new Error(`Record object ${cid} already exists with different content`), { code: 'RECORD_OBJECT_CONFLICT' })
+    }
     if (!existing) await writeFileAtomic(objectFile(cid), bytes, { mode: 0o600 })
+    if (entries.has(cid)) return existing ? { added: false } : { added: false, restored: true }
     await appendLog({ cid, kind: record.kind, author: record.author, root: record.root ?? null, target: record.target ?? null, origin, at: now().toISOString() })
     if (rootsScanned && origin === OWN && record.kind === 'publish') rememberOwnRoot(cid, record.memory)
     return { added: true }

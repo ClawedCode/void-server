@@ -9,7 +9,7 @@
  * - `record`: imported from someone else's published record by its CID; always held. An item whose
  *   `source.memoryId` is set is a correction of a memory imported earlier: approving it updates that memory
  *   (its text, context, category, tags, importance and stage) instead of creating one, and it carries the
- *   memory's text as `previous` so the review can show what changes
+ *   memory's text, context, category, tags and importance as `previous` so the review can show what changes
  *
  * Nothing is embedded or written to Neo4j while an item waits. Approve writes it through the normal create
  * path (memory-service.createMemory) with the proposed scope, after any edits the owner made to its text,
@@ -41,6 +41,7 @@ const MAX_CONTEXT = 1000
 const MAX_REASON = 300
 const MAX_TAGS = 20
 const MAX_TAG = 50
+const MAX_CATEGORY = 32
 const MAX_SOURCE_VALUE = 200
 
 const KINDS = ['model', 'federation', 'marketplace', 'record']
@@ -66,6 +67,10 @@ const hashText = (text) => crypto.createHash('sha256')
   .update(String(text).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim())
   .digest('hex')
 
+// A change to an existing memory is one per version of its record. Hashed from a string with a newline, which
+// normalised text never holds, so no memory text can collide with it.
+const hashCorrection = (cid) => crypto.createHash('sha256').update(`record-edit\n${cid}`).digest('hex')
+
 const normalizeState = (state) => ({
   ...emptyState(),
   ...(state && typeof state === 'object' ? state : {}),
@@ -79,12 +84,26 @@ const cleanSource = (kind, source) => Object.fromEntries(SOURCE_FIELDS
   .filter(k => typeof source?.[k] === 'string' && source[k] && (k !== 'memoryId' || kind === 'record'))
   .map(k => [k, clip(source[k], MAX_SOURCE_VALUE)]))
 
-// The text a change to an existing memory replaces, kept so the review can show both; clipped like text
-const cleanPrevious = (previous) => (typeof previous?.text === 'string' ? { text: clip(previous.text, MAX_TEXT) } : null)
-
 const cleanImportance = (value) => {
   const n = Number(value)
   return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0.5
+}
+
+const cleanTags = (tags) => (Array.isArray(tags)
+  ? [...new Set(tags.filter(t => typeof t === 'string' && t.trim()).map(t => clip(t.trim(), MAX_TAG)))].slice(0, MAX_TAGS)
+  : [])
+
+// What an existing memory has now, kept with a change to it so the review can show both: its text, context,
+// category, tags and importance, each clipped like the proposed field (a field it lacks is left out)
+const cleanPrevious = (previous) => {
+  if (typeof previous?.text !== 'string') return null
+  return {
+    text: clip(previous.text, MAX_TEXT),
+    ...(typeof previous.context === 'string' && { context: clip(previous.context, MAX_CONTEXT) }),
+    ...(typeof previous.category === 'string' && { category: clip(previous.category, MAX_CATEGORY) }),
+    ...(Array.isArray(previous.tags) && { tags: cleanTags(previous.tags) }),
+    ...(previous.importance !== undefined && previous.importance !== null && { importance: cleanImportance(previous.importance) })
+  }
 }
 
 // A proposal -> { proposed } or { reason } when it cannot be held.
@@ -94,9 +113,7 @@ const normalizeProposed = (p = {}) => {
   const scope = p.scope === undefined || p.scope === null ? SHARED : p.scope
   if (!isScope(scope)) return { reason: 'invalid-scope' }
   const category = typeof p.category === 'string' && CATEGORY.test(p.category) ? p.category : DEFAULT_CATEGORY
-  const tags = Array.isArray(p.tags)
-    ? [...new Set(p.tags.filter(t => typeof t === 'string' && t.trim()).map(t => clip(t.trim(), MAX_TAG)))].slice(0, MAX_TAGS)
-    : []
+  const tags = cleanTags(p.tags)
   const stage = Number.isInteger(p.stage) && p.stage >= 1 && p.stage <= 5 ? p.stage : undefined
   return {
     proposed: {
@@ -248,7 +265,7 @@ function createMemoryInbox({
         const source = cleanSource(proposal.kind, proposal.source)
         // A change to an existing memory is one per version of its record: it may keep the text (only its tags or
         // category change, or it goes back to earlier wording), so its text is not what makes it a repeat
-        const hash = source.memoryId ? hashText(`record-edit:${source.cid ?? ''}`) : hashText(proposed.text)
+        const hash = source.memoryId ? hashCorrection(source.cid ?? '') : hashText(proposed.text)
         if (pending.has(hash)) return skipped.push({ index, reason: 'duplicate-pending' })
         if (decided.has(hash)) return skipped.push({ index, reason: 'recently-decided' })
         if (state.items.length >= cap) return skipped.push({ index, reason: 'inbox-full' })

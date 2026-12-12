@@ -117,7 +117,8 @@ function formatMemoryFromNeo4j(node) {
       withdrawnAt: props.recordWithdrawnAt || null,
       edited: imported ? false : editedSinceRecord(memory, props),
       imported,
-      kept: Boolean(props.recordKeptAt)
+      kept: Boolean(props.recordKeptAt),
+      keptAt: props.recordKeptAt || null
     };
   }
   return memory;

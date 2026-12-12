@@ -152,6 +152,35 @@ test('identical object bytes with no log line are logged without a rewrite', asy
   assert.equal(await store.isOwn(cid), true)
 })
 
+test('a logged record whose object file is missing gets its verified bytes back; the log is not touched', async () => {
+  const dir = tmp()
+  const { record, bytes, cid } = buildRecord(sample(), sign)
+  const store = createRecordStore({ dir })
+  await store.add({ cid, bytes, record, origin: 'own' })
+  const log = fs.readFileSync(path.join(dir, 'log.jsonl'), 'utf8')
+  fs.rmSync(path.join(dir, 'objects', `${cid}.json`))
+  for (const s of [store, createRecordStore({ dir })]) {
+    fs.rmSync(path.join(dir, 'objects', `${cid}.json`), { force: true })
+    assert.deepEqual(await s.add({ cid, bytes, record, origin: ORIGIN.CID_IMPORT }), { added: false, restored: true })
+    assert.equal(fs.readFileSync(path.join(dir, 'objects', `${cid}.json`)).equals(bytes), true)
+    assert.equal(fs.readFileSync(path.join(dir, 'log.jsonl'), 'utf8'), log)
+    assert.equal(await s.isOwn(cid), true, 'the origin stays own')
+    assert.deepEqual(await s.add({ cid, bytes, record, origin: 'own' }), { added: false })
+  }
+})
+
+test('a logged record whose object file holds other bytes is never overwritten', async () => {
+  const dir = tmp()
+  const { record, bytes, cid } = buildRecord(sample(), sign)
+  const store = createRecordStore({ dir })
+  await store.add({ cid, bytes, record, origin: 'own' })
+  const log = fs.readFileSync(path.join(dir, 'log.jsonl'), 'utf8')
+  fs.writeFileSync(path.join(dir, 'objects', `${cid}.json`), 'damaged')
+  await assert.rejects(store.add({ cid, bytes, record, origin: ORIGIN.CID_IMPORT }), (e) => /already exists with different content/.test(e.message) && e.code === 'RECORD_OBJECT_CONFLICT')
+  assert.equal(fs.readFileSync(path.join(dir, 'objects', `${cid}.json`), 'utf8'), 'damaged')
+  assert.equal(fs.readFileSync(path.join(dir, 'log.jsonl'), 'utf8'), log)
+})
+
 test('add refuses bytes that do not verify to the given cid', async () => {
   const dir = tmp()
   const { record, cid } = buildRecord(sample(), sign)

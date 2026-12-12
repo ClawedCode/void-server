@@ -266,6 +266,30 @@ test('a correction is deduped by the version it proposes, not by its text', asyn
   assert.equal((await inbox.propose([edit('bafkreipatch2')])).held.length, 1)
 })
 
+test('a correction keeps what the memory has now, each field clipped like the proposed one', async (t) => {
+  const { inbox } = setup(t)
+  const previous = { text: 'old', context: 'c'.repeat(1500), category: 'void', tags: ['  x ', 'x', ...Array.from({ length: 30 }, (_, i) => `t${i}`), 'y'.repeat(80)], importance: 7, extra: 'dropped' }
+  const { held: [item] } = await inbox.propose([recordProposal('The corrected thought', { memoryId: 'mem_imported', cid: 'bafkreipatch' }, { previous })])
+  assert.deepEqual(Object.keys(item.previous).sort(), ['category', 'context', 'importance', 'tags', 'text'])
+  assert.equal(item.previous.text, 'old')
+  assert.equal(item.previous.context.length, 1000)
+  assert.equal(item.previous.category, 'void')
+  assert.equal(item.previous.tags.length, 20)
+  assert.equal(item.previous.tags[0], 'x')
+  assert.equal(item.previous.importance, 1)
+  const { held: [bare] } = await inbox.propose([recordProposal('Another correction', { memoryId: 'mem_imported', cid: 'bafkreipatch2' }, { previous: { text: 'old' } })])
+  assert.deepEqual(bare.previous, { text: 'old' })
+})
+
+test('a correction never collides with a memory whose text spells its dedupe key', async (t) => {
+  const { inbox } = setup(t, { memoryExists: async () => true, updateMemory: async (id, data) => ({ id, ...data }) })
+  const { held } = await inbox.propose([modelProposal('record-edit:bafkreipatch1')])
+  assert.equal(held.length, 1)
+  const correction = await inbox.propose([recordProposal('Same words', { memoryId: 'mem_1', cid: 'bafkreipatch1' }, { previous: { text: 'Same words' } })])
+  assert.deepEqual(correction.skipped, [])
+  assert.equal(correction.held.length, 1)
+})
+
 test('a kind\'s check before approving can refuse: the item stays and bulk reports it', async (t) => {
   const { HttpError } = require('../../server/lib/http-error')
   const checked = []
