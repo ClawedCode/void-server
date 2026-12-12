@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Suggest an idea</title>
+  <link rel="stylesheet" href="{{mountPath}}/assets/pages.css">
+</head>
+<body class="join" data-api="{{apiPath}}">
+  <main>
+    <h1 id="title">Suggest an idea</h1>
+    <p id="status" role="status">Checking for a live session…</p>
+    <form id="form" hidden>
+      <label for="text">Your suggestion</label>
+      <textarea id="text" name="text" rows="3" maxlength="280" required></textarea>
+      <label for="name">Display name <span class="hint">(optional)</span></label>
+      <input id="name" name="name" maxlength="32" autocomplete="nickname">
+      <button type="submit" id="send">Send</button>
+      <p class="hint">The streamer reads every suggestion before anything happens with it.</p>
+    </form>
+  </main>
+  <script src="{{mountPath}}/assets/join.js"></script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+{
+  "name": "void-plugin-livecode",
+  "version": "0.1.0",
+  "minServerVersion": "0.18.0",
+  "description": "Live-coding studio for streams. First part: audience suggestions that wait for the operator's approval, an operator queue and a read-only OBS overlay",
+  "server": {
+    "entry": "server/index.js"
+  },
+  "client": {
+    "entry": "client/index.jsx"
+  },
+  "capabilities": ["queue", "broadcast"],
+  "bodyLimit": "8kb",
+  "nav": {
+    "section": null,
+    "title": "Live Code",
+    "icon": "radio"
+  },
+  "defaultMountPath": "/livecode"
+}
