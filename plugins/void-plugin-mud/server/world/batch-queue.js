@@ -46,7 +46,6 @@ const createBatchQueue = ({ store, generate, validate, checkRequest = async () =
   let started = false
   let draining = null
   let current = null
-  let pending = 0
 
   const pendingCount = async () => (await store.list()).filter(e => e.status === 'queued' || e.status === 'running').length
 
@@ -75,7 +74,6 @@ const createBatchQueue = ({ store, generate, validate, checkRequest = async () =
       if (!next) return
       // An entry discarded meanwhile, or a write that fails, must not stop the queue
       await runEntry(next).catch(err => log.error(`❌ Staged world ${next.id}: ${err.message}`))
-      pending = await pendingCount()
     }
   }
 
@@ -102,7 +100,6 @@ const createBatchQueue = ({ store, generate, validate, checkRequest = async () =
     for (const entry of await store.list()) {
       if (entry.status === 'running') await store.update(entry.id, { status: 'queued', startedAt: null })
     }
-    pending = await pendingCount()
     started = true
     kick()
   }
@@ -122,12 +119,13 @@ const createBatchQueue = ({ store, generate, validate, checkRequest = async () =
     }
     const entries = []
     for (const request of normalized) entries.push(await store.create(request))
-    pending = waiting + entries.length
     kick()
     return entries
   }
 
-  const status = () => ({ running: current?.id || null, pending, max: maxPending })
+  // The pending count is read from the entries, so it can never disagree with them: a finished, failed,
+  // discarded or recovered entry changes the count in the same write that changes its status
+  const status = async () => ({ running: current?.id || null, pending: await pendingCount(), max: maxPending })
 
   return { start, stop, enqueue, status }
 }

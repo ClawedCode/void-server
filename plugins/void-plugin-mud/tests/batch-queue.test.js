@@ -70,7 +70,7 @@ test('batch queue: entries run one at a time in order and land validated in stag
   const [first, second] = await queue.enqueue([{ theme: 'terminal', seed: 1 }, { theme: 'terminal', seed: 2 }])
   await until(async () => (await store.get(first.id)).status === 'running', 'first running')
   assert.equal((await store.get(second.id)).status, 'queued')
-  assert.deepEqual(queue.status(), { running: first.id, pending: 2, max: 20 })
+  assert.deepEqual(await queue.status(), { running: first.id, pending: 2, max: 20 })
 
   gates[0].resolve()
   await until(async () => (await store.get(second.id)).status === 'running', 'second running')
@@ -113,12 +113,13 @@ test('batch queue: after a restart, interrupted and queued entries resume in ord
   const interrupted = await store.create({ theme: 'terminal', size: 'small', seed: 1, roomCount: 5, replaceMapId: null })
   await store.update(interrupted.id, { status: 'running', startedAt: new Date().toISOString() })
   const waiting = await store.create({ theme: 'terminal', size: 'small', seed: 2, roomCount: 5, replaceMapId: null })
-  assert.equal(queue.status().pending, 0, 'nothing runs before start()')
+  assert.equal((await queue.status()).pending, 2, 'entries on disk count before start(), though nothing runs yet')
 
   await queue.start()
   await until(async () => (await store.get(waiting.id)).status === 'ready', 'waiting ready')
   assert.equal((await store.get(interrupted.id)).status, 'ready')
   assert.deepEqual(calls, [interrupted.id, waiting.id])
+  assert.equal((await queue.status()).pending, 0)
 })
 
 test('batch queue: stop() abandons the running generation, which resumes on the next start', async (t) => {
@@ -142,4 +143,45 @@ test('batch queue: stop() abandons the running generation, which resumes on the 
   await queue.start()
   await until(async () => (await store.get(entry.id)).status === 'ready', 'ready after restart')
   assert.equal(calls, 2)
+})
+
+// The count must be right at the instant each store write lands, not just once the queue is quiet: a
+// store whose writes are followed by an immediate status() read catches any ordering gap deterministically
+test('batch queue: the pending count agrees with the entries after every write (ready, failed, discarded, recovered)', async (t) => {
+  const dirs = await seededDirs(t, 'mud-batch-count-')
+  const inner = createStagingStore({ dirs, lib })
+  let queue
+  const seen = []
+  const check = async (label) => {
+    const expected = (await inner.list()).filter(e => e.status === 'queued' || e.status === 'running').length
+    seen.push(`${label}:${expected}`)
+    assert.equal((await queue.status()).pending, expected, `pending after ${label}`)
+  }
+  const store = {
+    ...inner,
+    update: async (id, patch) => { const r = await inner.update(id, patch); await check(`update ${patch.status || 'meta'}`); return r },
+    saveResult: async (...args) => { const r = await inner.saveResult(...args); await check('ready'); return r }
+  }
+  let n = 0
+  const generate = async () => {
+    if (n++ === 0) throw new Error('boom')
+    return makeWorld(corridor(2))
+  }
+  queue = createBatchQueue({ store, generate, validate: async () => REPORT, log: { info() {}, warn() {}, error() {} }, now: () => 1000 })
+  t.after(() => queue.stop())
+
+  const stale = await inner.create({ theme: 'terminal', size: 'small', seed: 9, roomCount: 5, replaceMapId: null })
+  await inner.update(stale.id, { status: 'running' })
+  const dropped = await inner.create({ theme: 'terminal', size: 'small', seed: 8, roomCount: 5, replaceMapId: null })
+  await inner.discard(dropped.id)
+  assert.equal((await queue.status()).pending, 1, 'a discarded queued entry no longer counts')
+
+  await queue.start()
+  const [second, good] = await queue.enqueue([{ theme: 'terminal' }, { theme: 'terminal' }])
+  await until(async () => (await inner.get(good.id)).status === 'ready', 'good ready')
+  await until(async () => (await queue.status()).running === null, 'idle')
+  assert.equal((await inner.get(stale.id)).status, 'failed', 'the recovered entry ran first, and failed')
+  assert.equal((await inner.get(second.id)).status, 'ready')
+  assert.equal((await queue.status()).pending, 0)
+  assert.ok(seen.includes('ready:0'), 'the last ready write left nothing pending')
 })
