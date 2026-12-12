@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { AudioWaveform, CheckCircle, AlertTriangle } from 'lucide-react';
-import { Spinner } from '../ui';
+import { ProgressBar, Spinner } from '../ui';
 import { useSocketEvent } from '../../hooks/useSocketEvent';
 // eslint-disable-next-line no-restricted-imports -- loads the rendered audio as a blob
 import { apiFetch, apiJson } from '../../utils/api';
@@ -182,17 +182,11 @@ export default function TrackRender({ track, onRendered }) {
         )}
       </div>
       {active && (
-        <div
-          className="h-1.5 rounded bg-surface-raised overflow-hidden"
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent}
-          aria-label={`Render ${job.status}`}
-          data-testid="track-render-progress"
-        >
-          <div className="h-full bg-primary transition-all" style={{ width: `${percent}%` }} />
-        </div>
+        <ProgressBar
+          value={percent}
+          label={`Render ${job.status}`}
+          testId="track-render-progress"
+        />
       )}
       {job?.status === 'failed' && (
         <p className="text-xs text-error font-mono whitespace-pre-wrap break-words">{job.error}</p>

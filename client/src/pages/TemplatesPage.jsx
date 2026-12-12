@@ -14,7 +14,7 @@ import {
   History,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { LoadError, Modal } from '../components/ui';
+import { LoadError, Modal, PageHeader } from '../components/ui';
 import HistoryDrawer from '../components/prompts/HistoryDrawer';
 import StagedPromptsPanel from '../components/prompts/StagedPromptsPanel';
 import { apiJson } from '../utils/api';
@@ -197,22 +197,17 @@ function TemplatesPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <FileCode size={28} className="text-primary" />
-          <div>
-            <h1 className="text-2xl font-bold text-text-primary">Templates</h1>
-            <p className="text-sm text-text-secondary">
-              Manage prompt templates for provider executions
-            </p>
-          </div>
-        </div>
-        <button onClick={handleNew} className="btn btn-primary flex items-center gap-2">
-          <Plus size={18} />
-          New Template
-        </button>
-      </div>
+      <PageHeader
+        icon={FileCode}
+        title="Templates"
+        description="Manage prompt templates for provider executions"
+        actions={
+          <button onClick={handleNew} className="btn btn-primary flex items-center gap-2">
+            <Plus size={18} />
+            New Template
+          </button>
+        }
+      />
 
       {/* Templates list */}
       <div data-testid="templates" className="space-y-3">

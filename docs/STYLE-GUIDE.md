@@ -20,7 +20,7 @@ Lint enforces the color, alert/confirm, bare `fetch`, polling and shell rules (`
 
 ## UI Kit
 
-`client/src/components/ui/` holds the shared, accessible, theme-based components: Modal, ConfirmDialog (`confirm()`), Tabs, CustomSelect, MultiSelect, PageHeader, StatsCard, EmptyState, Spinner, DiffViewer, ErrorBoundary, ConnectionStatus, MobileDrawer, ProgressBar, ToggleSwitch and SlotQueueList. The catalog with every component's props is [client/src/components/ui/README.md](../client/src/components/ui/README.md).
+`client/src/components/ui/` holds the shared, accessible, theme-based components: Modal, ConfirmDialog (`confirm()`), Tabs, CustomSelect, MultiSelect, PageHeader, StatsCard, EmptyState, LoadError, Spinner, DiffViewer, ErrorBoundary, ConnectionStatus, CopyButton, MobileDrawer, ProgressBar, ToggleSwitch and SlotQueueList. The catalog with every component's props is [client/src/components/ui/README.md](../client/src/components/ui/README.md).
 
 **Use the kit before writing a new one.** Import from the barrel (`import { Modal, confirm } from '../components/ui'`; plugins use `@void/components/ui`). If a page needs something the kit lacks and another page could use it too, add it to the kit with a README section; a unit test fails when a component in that folder is missing from `index.js` or the README.
 
@@ -287,14 +287,16 @@ import { Home, Box, Settings, Check, X } from 'lucide-react';
 ## Component Patterns
 
 ### Page Header
+Use the kit's `PageHeader` (icon, `<h1>` title, description, right-aligned actions that wrap below on small screens):
 ```jsx
-<div className="flex items-center gap-3">
-  <Icon className="w-8 h-8 text-primary" />
-  <div>
-    <h1 className="text-2xl font-bold text-text-primary">Page Title</h1>
-    <p className="text-secondary text-sm">Page description</p>
-  </div>
-</div>
+import { PageHeader } from '../components/ui';
+
+<PageHeader
+  icon={Icon}
+  title="Page Title"
+  description="Page description"
+  actions={<button className="btn btn-primary">Action</button>}
+/>
 ```
 
 ### Card

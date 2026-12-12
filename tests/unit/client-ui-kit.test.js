@@ -36,27 +36,44 @@ test('confirm() is exported and documented', () => {
   assert.match(readme, /confirm\(/)
 })
 
+const src = path.join(__dirname, '../../client/src')
+const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(entry => {
+  const full = path.join(d, entry.name)
+  return entry.isDirectory() ? walk(full) : /\.jsx$/.test(entry.name) ? [full] : []
+})
+
 // Dialogs are built on the kit Modal (role="dialog", focus trap, Escape, focus restore) or confirm().
-// These full-screen layers are not dialogs, or cannot give up Escape and Tab, so they keep their own.
+// These full-screen layers are not dialogs or have their own layout, so they keep their own markup.
 const OWN_OVERLAYS = new Set([
   'components/ui/Modal.jsx',
   'components/ui/MobileDrawer.jsx',
   'components/Navigation.jsx', // backdrop behind the mobile sidebar
   'components/chat/BranchTreeOverlay.jsx', // full-screen tree view
-  'components/prompts/HistoryDrawer.jsx', // side drawer
-  'components/ai/SigninTerminalModal.jsx', // the terminal needs Escape and Tab
+  'components/prompts/HistoryDrawer.jsx', // side drawer (dialog behaviour from useOverlay)
   'pages/walkthroughs/WalkthroughStreamPage.jsx', // full-screen stream page
 ])
 
 test('no hand-rolled overlay dialogs outside the kit', () => {
-  const src = path.join(__dirname, '../../client/src')
-  const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
-    const full = path.join(dir, entry.name)
-    return entry.isDirectory() ? walk(full) : /\.jsx$/.test(entry.name) ? [full] : []
-  })
   const offenders = walk(src)
     .map(file => path.relative(src, file).split(path.sep).join('/'))
     .filter(rel => !OWN_OVERLAYS.has(rel))
     .filter(rel => /\bfixed inset-0\b/.test(fs.readFileSync(path.join(src, rel), 'utf8')))
   assert.deepEqual(offenders, [], 'use Modal or confirm() from client/src/components/ui')
+})
+
+test('every role="dialog" gets its focus trap, Escape and focus restore from useOverlay', () => {
+  const missing = walk(src)
+    .map(file => ({ rel: path.relative(src, file).split(path.sep).join('/'), text: fs.readFileSync(file, 'utf8') }))
+    .filter(({ text }) => /role="dialog"/.test(text) && !/\buseOverlay\(/.test(text))
+    .map(({ rel }) => rel)
+  assert.deepEqual(missing, [], 'use Modal, or call useOverlay')
+})
+
+test('Modal can leave Escape to its content (sign-in terminal)', () => {
+  const modal = fs.readFileSync(path.join(dir, 'Modal.jsx'), 'utf8')
+  const overlay = fs.readFileSync(path.join(dir, 'useOverlay.js'), 'utf8')
+  const terminal = fs.readFileSync(path.join(src, 'components/ai/SigninTerminalModal.jsx'), 'utf8')
+  assert.match(modal, /closeOnEscape/)
+  assert.match(overlay, /if \(!closeOnEscape\) return/)
+  assert.match(terminal, /<Modal\b[^>]*closeOnEscape=\{false\}/)
 })
