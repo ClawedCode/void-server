@@ -15,7 +15,7 @@ Code conventions and standards for void-server development.
 - **No direct `localStorage` / `sessionStorage`** - use `local` / `session` from `client/src/utils/storage.js` (see [Browser storage](#browser-storage))
 - **No shell commands** - run processes with `execFile`/`spawn` and an argument array, never `exec` with a built string or `shell: true`
 
-Lint enforces the color, alert/confirm, polling and shell rules (`client/eslint.config.js`, `eslint.config.js`). Files that predate the color rule are listed in `LEGACY_COLOR_FILES` and report warnings until they move to theme variables; don't add to that list.
+Lint enforces the color, alert/confirm, polling and shell rules (`client/eslint.config.js`, `eslint.config.js`). The color rule is an error in every client file; canvas and three.js code reads theme colors through `useThemeColors()` (see [THEME.md](THEME.md#canvas-svg-and-threejs)).
 
 ## UI Kit
 

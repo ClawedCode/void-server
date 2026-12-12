@@ -77,7 +77,7 @@ const RelayCard = ({ relayStatus, changeAuthWallet, reconnectRelay, reconnecting
             <button
               onClick={reconnectRelay}
               disabled={reconnecting}
-              className="w-full mt-3 flex items-center justify-center gap-2 px-3 py-2 text-sm rounded-lg transition-colors disabled:opacity-50 bg-void-accent hover:bg-void-accent/80 text-white"
+              className="w-full mt-3 flex items-center justify-center gap-2 px-3 py-2 text-sm rounded-lg transition-colors disabled:opacity-50 bg-void-accent hover:bg-void-accent/80 text-on-primary"
             >
               {reconnecting ? <Spinner size={16} inline /> : <Zap className="w-4 h-4" />}
               {reconnecting ? 'Connecting...' : 'Connect'}

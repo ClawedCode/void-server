@@ -224,7 +224,7 @@ export default function AudioSharing() {
               <button
                 onClick={handlePublish}
                 disabled={publishing}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded bg-highlight text-white hover:opacity-90 disabled:opacity-50"
+                className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded bg-highlight text-on-primary hover:opacity-90 disabled:opacity-50"
               >
                 {publishing ? <Spinner size={14} inline /> : <Radio className="w-3.5 h-3.5" />}
                 Publish to Relay

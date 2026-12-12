@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { X, Search, ChevronRight, Info, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { CATEGORY_COLORS } from './categoryColors';
+import { categoryColor, categoryTint, resolvedCategoryColor } from './categoryColors';
+import { useThemeColors } from '../../hooks/useThemeColors';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Text } from '@react-three/drei';
 import * as THREE from 'three';
@@ -126,11 +127,12 @@ function useForceSimulation(nodes, edges, enabled) {
 }
 
 // 3D Node component
-function GraphNode({ node, position, onSelect, isSelected }) {
+function GraphNode({ node, position, onSelect, isSelected, colors }) {
   const meshRef = useRef();
   const [hovered, setHovered] = useState(false);
 
-  const color = node.type === 'user' ? '#ffffff' : CATEGORY_COLORS[node.category] || '#6366f1';
+  const color =
+    node.type === 'user' ? colors.textPrimary : resolvedCategoryColor(colors, node.category);
 
   const size = node.type === 'user' ? 1.5 : 1;
 
@@ -158,7 +160,7 @@ function GraphNode({ node, position, onSelect, isSelected }) {
         <Text
           position={[0, size + 1, 0]}
           fontSize={0.8}
-          color="white"
+          color={colors.textPrimary}
           anchorX="center"
           anchorY="middle"
         >
@@ -170,12 +172,12 @@ function GraphNode({ node, position, onSelect, isSelected }) {
 }
 
 // 3D Edge component
-function GraphEdge({ start, end, type }) {
+function GraphEdge({ start, end, type, colors }) {
   const points = useMemo(() => {
     return [new THREE.Vector3(start.x, start.y, start.z), new THREE.Vector3(end.x, end.y, end.z)];
   }, [start, end]);
 
-  const color = type === 'mentions' ? '#00db38' : '#666666';
+  const color = type === 'mentions' ? colors.primary : colors.textTertiary;
   const opacity = type === 'mentions' ? 0.6 : 0.3;
 
   return (
@@ -194,7 +196,7 @@ function GraphEdge({ start, end, type }) {
 }
 
 // Graph scene
-function GraphScene({ nodes, edges, positions, selectedNode, setSelectedNode }) {
+function GraphScene({ nodes, edges, positions, selectedNode, setSelectedNode, colors }) {
   return (
     <>
       <ambientLight intensity={0.5} />
@@ -207,7 +209,13 @@ function GraphScene({ nodes, edges, positions, selectedNode, setSelectedNode }) 
         if (!sourcePos || !targetPos) return null;
 
         return (
-          <GraphEdge key={`edge-${index}`} start={sourcePos} end={targetPos} type={edge.type} />
+          <GraphEdge
+            key={`edge-${index}`}
+            start={sourcePos}
+            end={targetPos}
+            type={edge.type}
+            colors={colors}
+          />
         );
       })}
 
@@ -222,6 +230,7 @@ function GraphScene({ nodes, edges, positions, selectedNode, setSelectedNode }) 
             position={pos}
             onSelect={setSelectedNode}
             isSelected={selectedNode?.id === node.id}
+            colors={colors}
           />
         );
       })}
@@ -242,6 +251,7 @@ function VisualizationTab() {
   const [searchTerm, setSearchTerm] = useState('');
   const [showUserSidebar, setShowUserSidebar] = useState(false);
   const [selectedUser, setSelectedUser] = useState(null);
+  const colors = useThemeColors();
 
   const fetchGraphData = async () => {
     setLoading(true);
@@ -413,9 +423,9 @@ function VisualizationTab() {
                   <p className="font-medium text-text-primary mb-1">Memory Graph Visualization</p>
                   <p className="text-sm text-text-secondary">
                     Interactive 3D view of the memory network. Spheres represent memories (colored
-                    by category), cubes represent users. Green lines show user mentions, gray lines
-                    show semantic relationships. Click and drag to rotate, scroll to zoom, click
-                    nodes for details.
+                    by category), cubes represent users. Bright lines in the theme's primary color
+                    show user mentions, muted lines show semantic relationships. Click and drag to
+                    rotate, scroll to zoom, click nodes for details.
                   </p>
                 </div>
               </div>
@@ -481,9 +491,7 @@ function VisualizationTab() {
           </div>
           <div className="card">
             <p className="text-xs text-text-tertiary mb-1">Mentions</p>
-            <p className="text-xl font-bold" style={{ color: '#00db38' }}>
-              {stats.mentions}
-            </p>
+            <p className="text-xl font-bold text-primary">{stats.mentions}</p>
           </div>
           <div className="card">
             <p className="text-xs text-text-tertiary mb-1">Relationships</p>
@@ -520,20 +528,16 @@ function VisualizationTab() {
                   onClick={() => toggleCategory(category)}
                   className="flex items-center gap-2 px-3 py-2 rounded text-xs transition-all cursor-pointer"
                   style={{
-                    backgroundColor: isEnabled
-                      ? (CATEGORY_COLORS[category] || '#6366f1') + '20'
-                      : 'transparent',
-                    color: isEnabled
-                      ? CATEGORY_COLORS[category] || '#6366f1'
-                      : 'var(--color-text-secondary)',
-                    border: `1px solid ${isEnabled ? CATEGORY_COLORS[category] || '#6366f1' : 'var(--color-border)'}`,
+                    backgroundColor: isEnabled ? categoryTint(category) : 'transparent',
+                    color: isEnabled ? categoryColor(category) : 'var(--color-text-secondary)',
+                    border: `1px solid ${isEnabled ? categoryColor(category) : 'var(--color-border)'}`,
                     opacity: isEnabled ? 1 : 0.5,
                   }}
                 >
                   <div
                     className="w-3 h-3 rounded-full transition-opacity"
                     style={{
-                      backgroundColor: CATEGORY_COLORS[category] || '#6366f1',
+                      backgroundColor: categoryColor(category),
                       opacity: isEnabled ? 1 : 0.3,
                     }}
                   />
@@ -548,14 +552,16 @@ function VisualizationTab() {
               onClick={() => setShowUsers(!showUsers)}
               className="flex items-center gap-2 px-3 py-2 rounded text-xs transition-all cursor-pointer"
               style={{
-                backgroundColor: showUsers ? 'rgba(255, 255, 255, 0.1)' : 'transparent',
-                border: `1px solid ${showUsers ? '#ffffff' : 'var(--color-border)'}`,
+                backgroundColor: showUsers
+                  ? 'color-mix(in srgb, var(--color-text-primary) 10%, transparent)'
+                  : 'transparent',
+                border: `1px solid ${showUsers ? 'var(--color-text-primary)' : 'var(--color-border)'}`,
                 opacity: showUsers ? 1 : 0.5,
                 color: 'var(--color-text-primary)',
               }}
             >
               <div
-                className="w-3 h-3 bg-white transition-opacity"
+                className="w-3 h-3 bg-text-primary transition-opacity"
                 style={{ opacity: showUsers ? 1 : 0.3 }}
               />
               <span className="font-medium">users</span>
@@ -581,13 +587,14 @@ function VisualizationTab() {
             </div>
           ) : (
             <Canvas camera={{ position: [0, 0, 100], fov: 60 }}>
-              <color attach="background" args={['#0a0a0a']} />
+              <color attach="background" args={[colors.background]} />
               <GraphScene
                 nodes={filteredData.nodes}
                 edges={filteredData.edges}
                 positions={positions}
                 selectedNode={selectedNode}
                 setSelectedNode={setSelectedNode}
+                colors={colors}
               />
             </Canvas>
           )}
@@ -615,8 +622,8 @@ function VisualizationTab() {
                   <span
                     className="px-2 py-1 rounded text-xs"
                     style={{
-                      backgroundColor: CATEGORY_COLORS[selectedNode.category] + '20',
-                      color: CATEGORY_COLORS[selectedNode.category],
+                      backgroundColor: categoryTint(selectedNode.category),
+                      color: categoryColor(selectedNode.category),
                     }}
                   >
                     {selectedNode.category}
@@ -706,7 +713,9 @@ function VisualizationTab() {
                   className="p-3 border-b border-border cursor-pointer hover:bg-border/30 transition-colors"
                   style={{
                     backgroundColor:
-                      selectedUser?.id === user.id ? 'rgba(0, 219, 56, 0.1)' : 'transparent',
+                      selectedUser?.id === user.id
+                        ? 'color-mix(in srgb, var(--color-primary) 10%, transparent)'
+                        : 'transparent',
                     opacity: user.isVisible ? 1 : 0.5,
                   }}
                 >
@@ -734,8 +743,8 @@ function VisualizationTab() {
                             key={category}
                             className="text-xs px-1.5 py-0.5 rounded"
                             style={{
-                              backgroundColor: CATEGORY_COLORS[category] + '20',
-                              color: CATEGORY_COLORS[category],
+                              backgroundColor: categoryTint(category),
+                              color: categoryColor(category),
                             }}
                           >
                             {category} ({count})
@@ -797,8 +806,8 @@ function VisualizationTab() {
                           <span
                             className="text-xs px-2 py-1 rounded"
                             style={{
-                              backgroundColor: CATEGORY_COLORS[category] + '20',
-                              color: CATEGORY_COLORS[category],
+                              backgroundColor: categoryTint(category),
+                              color: categoryColor(category),
                             }}
                           >
                             {category}
