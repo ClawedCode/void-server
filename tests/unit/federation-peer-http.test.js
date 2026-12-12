@@ -14,6 +14,7 @@ const assert = require('node:assert/strict')
 const { startFakeServer, sendJson } = require('./helpers/fake-http')
 const { peerRequest, peerBaseUrl, signedIdentityHeaders, parseJson } = require('../../server/services/federation/peer-http')
 const federationModule = require('../../server/services/federation/federation-service')
+const { VERIFY_PROTOCOL, verificationProof } = federationModule
 const { getPeerService } = require('../../server/services/federation/peer-service')
 const { getMemorySyncService } = require('../../server/services/federation/memory-sync-service')
 const audioSyncService = require('../../server/services/federation/audio-sync-service')
@@ -168,29 +169,29 @@ test('sync reports a peer that cannot be reached or answers with something else'
 
 test('secure messages, verification and pings keep their requests', async (t) => {
   quiet(t)
-  const peer = await fakePeer(t, (request) => (request.path.endsWith('/verify/challenge')
-    ? { success: true, challenge: 'c1', publicKey: federation.identity.publicKey }
-    : { success: true, serverId: 'void-fakepeer', publicKey: federation.identity.publicKey }))
+  // The fake peer holds this server's key, so it can sign the proof a verification asks for
+  const identity = { success: true, serverId: 'void-fakepeer', publicKey: federation.identity.publicKey }
+  const peer = await fakePeer(t, ({ path, body }) => (path.endsWith('/verify/respond')
+    ? { ...identity, protocol: VERIFY_PROTOCOL, response: federation.sign(verificationProof(body.challenge, body.serverId, 'void-fakepeer')) }
+    : identity))
 
-  assert.deepEqual(await federation.sendSecureMessage('void-fakepeer', { type: 'capability_check' }), { success: true, serverId: 'void-fakepeer', publicKey: federation.identity.publicKey })
-  assert.deepEqual(await federation.verifyPeer('void-fakepeer'), { success: true, verified: true, serverId: 'void-fakepeer' })
+  assert.deepEqual(await federation.sendSecureMessage('void-fakepeer', { type: 'capability_check' }), identity)
+  assert.deepEqual(await federation.verifyPeer('void-fakepeer'), { success: true, verified: true, serverId: 'void-fakepeer', trustLevel: 'verified' })
   assert.equal(await getPeerService().pingPeer(peer.base), true)
   const dht = Object.assign(new DHTService(), { federationService: federation, routingTable: { getNode: () => null } })
   assert.equal((await dht.pingNode(peer.base)).serverId, 'void-fakepeer')
 
-  const [message, challenge, respond, ping, dhtPing] = peer.requests
+  const [message, respond, ping, dhtPing] = peer.requests
   assert.deepEqual(peer.requests.map(r => [r.method, r.url, r.headers['content-type']]), [
     ['POST', '/api/federation/message', JSON_TYPE],
-    ['POST', '/api/federation/verify/challenge', JSON_TYPE],
     ['POST', '/api/federation/verify/respond', JSON_TYPE],
     ['POST', '/api/federation/ping', JSON_TYPE],
     ['POST', '/api/federation/ping', JSON_TYPE]
   ])
   assert.deepEqual(Object.keys(message.body), ['fromServerId', 'encrypted', 'signature'])
   assert.equal(federation.verify(message.body.encrypted, message.body.signature, federation.identity.publicKey), true)
-  assert.deepEqual(challenge.body, {})
-  assert.deepEqual(Object.keys(respond.body), ['challenge', 'response', 'serverId', 'publicKey'])
-  assert.deepEqual([respond.body.challenge, respond.body.serverId], ['c1', ME])
+  assert.deepEqual(Object.keys(respond.body), ['challenge', 'serverId'])
+  assert.equal(respond.body.serverId, ME)
   assert.deepEqual([ping.body, dhtPing.body], [{ fromServerId: ME }, { fromServerId: ME }])
 
   await assert.rejects(dht.pingNode('http://127.0.0.1:9'), /^Error: Ping failed: /)

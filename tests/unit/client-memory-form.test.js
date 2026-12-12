@@ -51,3 +51,35 @@ test('addTag appends a new, non-empty tag and returns the same array otherwise',
   assert.equal(addTag(tags, 'a'), tags)
   assert.equal(addTag(tags, ''), tags)
 })
+
+test('formContent reads both content shapes: an object with text, or a plain string', async () => {
+  const { formContent, memoryForm } = await load()
+  const empty = { text: '', context: '', impact: '', significance: 'normal' }
+  assert.deepEqual(formContent('remember this'), { ...empty, text: 'remember this' })
+  assert.deepEqual(formContent({ text: 'hi', context: 'c' }), { ...empty, text: 'hi', context: 'c' })
+  assert.deepEqual(formContent(undefined), empty)
+  assert.deepEqual(formContent(null), empty)
+  // The editor opens a string-content memory with its text in the content box
+  assert.equal(memoryForm({ id: 'old', content: 'from an older server' }).content.text, 'from an older server')
+})
+
+test('memoryBody sends content for a new memory or an edited one, and leaves it out when unchanged', async () => {
+  const { memoryBody, memoryForm } = await load()
+  const fresh = memoryForm(null)
+  assert.equal(memoryBody(fresh, null), fresh)
+
+  for (const content of ['plain text', { text: 'object text', context: 'c', impact: '', significance: 'high' }, { text: 'partial' }]) {
+    const memory = { id: 'm1', content, tags: ['a'] }
+    const form = memoryForm(memory)
+
+    // Untouched content (in either shape) is left out, so the stored content is not rewritten
+    const untouched = memoryBody({ ...form, tags: ['a', 'b'] }, memory)
+    assert.equal('content' in untouched, false, JSON.stringify(content))
+    assert.deepEqual(untouched.tags, ['a', 'b'])
+
+    // An edit to the text or context sends the whole content object
+    const edited = memoryBody({ ...form, content: { ...form.content, text: 'changed' } }, memory)
+    assert.deepEqual(edited.content, { ...form.content, text: 'changed' })
+    assert.equal(memoryBody({ ...form, content: { ...form.content, context: 'new' } }, memory).content.context, 'new')
+  }
+})

@@ -274,7 +274,6 @@ POST   /api/memories              # Create memory
 PUT    /api/memories/:id          # Update memory
 DELETE /api/memories/:id          # Delete memory
 POST   /api/memories/:id/access   # Track memory access
-POST   /api/memories/sync         # Import a leftover memories.json from an older install into Neo4j
 
 GET    /api/memories/hygiene/duplicates?threshold=   # Duplicate groups (threshold 0.5-1, default 0.95)
 POST   /api/memories/hygiene/merge                   # { survivorId, duplicateIds }

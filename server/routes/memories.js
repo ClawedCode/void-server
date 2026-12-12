@@ -295,14 +295,6 @@ router.post('/:id/access', async (req, res) => {
   res.json({ success: true });
 });
 
-// POST /api/memories/sync - Sync file backup to Neo4j
-router.post('/sync', async (req, res) => {
-
-  const result = await memoryService.syncToNeo4j();
-
-  res.json(result);
-});
-
 // ============ Maintenance Routes ============
 
 // GET /api/memories/maintenance/all - Get maintenance data

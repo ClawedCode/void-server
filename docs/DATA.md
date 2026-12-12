@@ -587,21 +587,4 @@ Rules:
 
 ## Migration from v0.7.x
 
-Earlier versions kept data in `config/`, `backups/` and the old wallet plugin directory. Core migrations `001` to `008` move it into the data directory at startup (backup config and history, `backups/`, browser profiles, chats, memories, prompt templates and variables, wallets, `neo4j.json`, and `plugins.json`, which goes to `data/config/`). Each one moves only what is missing in the data directory and leaves the old copy otherwise. You can also preview and run the older all-in-one script by hand:
-
-```bash
-# Preview what will be migrated
-node scripts/migrate-data.js --dry-run
-
-# Execute migration
-node scripts/migrate-data.js
-```
-
-The script migrates:
-- `config/prompts/chats/` → `data/chats/`
-- `config/browsers/` → `data/browsers/`
-- `config/memories/` → `data/memories/`
-- `config/prompts/*.json` → `data/prompts/`
-- `config/*.json` → `data/`
-- `backups/` → `data/backups/`
-- Plugin data directories → `data/<plugin-name>/`
+Earlier versions kept data in `config/`, `backups/` and the old wallet plugin directory. Core migrations move it into the data directory at startup: `001` to `008` (backup config and history, `backups/`, browser profiles, chats, memories, prompt templates and variables, wallets, `neo4j.json`, and `plugins.json`, which goes to `data/config/`) and `010` (`ai-providers.json`). Each one moves only what is missing in the data directory and leaves the old copy otherwise; `008` and `010` keep the old file as `config/<name>.migrated.json`. Run `npm run migrations` to apply them without starting the server.

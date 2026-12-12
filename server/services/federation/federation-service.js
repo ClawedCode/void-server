@@ -125,12 +125,22 @@ function signMessage(message, secretKeyBase58) {
   return bs58.encode(signature);
 }
 
+// A base58 value of exactly `length` bytes, or null. Signatures and keys arrive from other servers.
+const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{1,128}$/;
+function decodeBase58(value, length) {
+  if (typeof value !== 'string' || !BASE58.test(value)) return null;
+  const bytes = bs58.decode(value);
+  return bytes.length === length ? bytes : null;
+}
+
 /**
- * Verify a signed message from another server
+ * Verify a signed message from another server. False, never a throw, for a signature or key that
+ * is not base58 of the right size.
  */
 function verifySignature(message, signatureBase58, publicKeyBase58) {
-  const signature = bs58.decode(signatureBase58);
-  const publicKey = bs58.decode(publicKeyBase58);
+  const signature = decodeBase58(signatureBase58, nacl.sign.signatureLength);
+  const publicKey = decodeBase58(publicKeyBase58, nacl.sign.publicKeyLength);
+  if (!signature || !publicKey) return false;
   const messageBytes = Buffer.from(JSON.stringify(message));
   return nacl.sign.detached.verify(messageBytes, signature, publicKey);
 }
@@ -189,36 +199,21 @@ function decryptFromPeer(encryptedData, peerPublicKeyBase58, ourSecretKeyBase58)
   return JSON.parse(Buffer.from(decrypted).toString());
 }
 
-/**
- * Generate a challenge for peer verification
- */
-function generateChallenge() {
-  return bs58.encode(nacl.randomBytes(32));
-}
+// Peer verification: the owner's server sends a peer a challenge and the peer signs it with its
+// server key. The challenge is random, made for one request and never stored: it is gone when that
+// request is answered, fails or times out. What the peer signs names the challenge and both servers,
+// so the signature answers this verifier's challenge to this peer and nothing else.
+const VERIFY_PROTOCOL = 2; // 1 (0.17.5 and older) signed {challenge, timestamp} and kept the timestamp to itself
+const VERIFY_PURPOSE = 'void-federation-peer-verification';
+const MAX_CHALLENGE_FIELD = 128;
 
-/**
- * Create a challenge response
- */
-function respondToChallenge(challenge, secretKeyBase58) {
-  return signMessage({ challenge, timestamp: Date.now() }, secretKeyBase58);
-}
+const generateChallenge = () => bs58.encode(nacl.randomBytes(32));
 
-/**
- * Verify a challenge response
- */
-function verifyChallengeResponse(challenge, response, publicKeyBase58, maxAgeMs = 60000) {
-  const message = { challenge, timestamp: Date.now() };
+const verificationProof = (challenge, verifierId, responderId) =>
+  ({ purpose: VERIFY_PURPOSE, challenge, verifier: verifierId, responder: responderId });
 
-  // Try to verify with various recent timestamps (within maxAgeMs)
-  const now = Date.now();
-  for (let offset = 0; offset <= maxAgeMs; offset += 1000) {
-    message.timestamp = now - offset;
-    if (verifySignature(message, response, publicKeyBase58)) {
-      return true;
-    }
-  }
-  return false;
-}
+/** True for a challenge or server ID this server will sign as part of a verification proof */
+const isChallengeField = (value) => typeof value === 'string' && value.length > 0 && value.length <= MAX_CHALLENGE_FIELD;
 
 class FederationService {
   constructor() {
@@ -236,16 +231,6 @@ class FederationService {
     this.capabilities = [];
     this.dht = null;
     this.relayClient = null;
-    this.challengeStore = new Map();
-  }
-
-  cleanupChallenges() {
-    const now = Date.now();
-    for (const [challenge, record] of this.challengeStore.entries()) {
-      if (record.used || record.expiresAt <= now) {
-        this.challengeStore.delete(challenge);
-      }
-    }
   }
 
   /**
@@ -908,60 +893,11 @@ class FederationService {
   }
 
   /**
-   * Generate a verification challenge
+   * This server's answer to another server's verification challenge: its signature over the
+   * challenge and both server IDs (see verificationProof)
    */
-  createChallenge(requesterId = null) {
-    this.cleanupChallenges();
-    const challenge = generateChallenge();
-    const ttlMs = parseInt(process.env.FEDERATION_CHALLENGE_TTL_MS || '60000', 10);
-    const issuedAt = Date.now();
-    const expiresAt = issuedAt + (Number.isNaN(ttlMs) ? 60000 : ttlMs);
-
-    this.challengeStore.set(challenge, {
-      requesterId: requesterId || null,
-      issuedAt,
-      expiresAt,
-      used: false
-    });
-
-    return challenge;
-  }
-
-  /**
-   * Respond to a verification challenge
-   */
-  answerChallenge(challenge) {
-    return respondToChallenge(challenge, this.identity.secretKey);
-  }
-
-  /**
-   * Verify a challenge response from a peer
-   */
-  verifyChallenge(challenge, response, peerPublicKey, requesterId = null) {
-    const record = this.challengeStore.get(challenge);
-    if (!record) {
-      return false;
-    }
-
-    if (record.used || record.expiresAt <= Date.now()) {
-      this.challengeStore.delete(challenge);
-      return false;
-    }
-
-    if (record.requesterId && requesterId && record.requesterId !== requesterId) {
-      return false;
-    }
-
-    const ttlMs = parseInt(process.env.FEDERATION_CHALLENGE_TTL_MS || '60000', 10);
-    const maxAge = Number.isNaN(ttlMs) ? 60000 : ttlMs;
-    const isValid = verifyChallengeResponse(challenge, response, peerPublicKey, maxAge);
-
-    if (isValid) {
-      record.used = true;
-      this.challengeStore.set(challenge, record);
-    }
-
-    return isValid;
+  answerChallenge(challenge, verifierId) {
+    return this.sign(verificationProof(challenge, verifierId, this.identity.serverId));
   }
 
   /**
@@ -1011,9 +947,11 @@ class FederationService {
   }
 
   /**
-   * Perform mutual verification with a peer using challenge-response
-   * @param {string} serverId - The target peer's server ID
-   * @returns {Promise<object>} - Verification result
+   * Verify a peer (owner action): send it a fresh challenge and check the signature it returns
+   * against the public key already held for it. Only a valid signature raises trust to at least
+   * 'verified'; nothing the peer says about itself is taken on trust.
+   * @param {string} serverId - The peer to verify
+   * @returns {Promise<{success: boolean, verified?: boolean, serverId?: string, trustLevel?: string, error?: string}>}
    */
   async verifyPeer(serverId) {
     const peer = this.peers.get(serverId);
@@ -1026,44 +964,53 @@ class FederationService {
     if (isRelayOnly(peer.endpoint)) {
       return { success: false, error: relayOnlyError('verification') };
     }
-
-    // Step 1: Request a challenge from the peer
-    const challengeResponse = await peerRequest(peer.endpoint, '/api/federation/verify/challenge', { body: {} });
-
-    if (!challengeResponse.ok) {
-      return { success: false, error: 'Failed to get challenge from peer' };
+    if (!peer.publicKey) {
+      return { success: false, error: 'No public key is held for this peer: remove it and add it again' };
     }
 
-    const { challenge, publicKey } = challengeResponse.data || {};
-
-    // Verify the public key matches what we have
-    if (publicKey !== peer.publicKey) {
-      return { success: false, error: 'Public key mismatch' };
-    }
-
-    // Step 2: Create our response to their challenge
-    const ourResponse = this.answerChallenge(challenge);
-
-    // Step 3: Send our response back for verification
-    const verifyResponse = await peerRequest(peer.endpoint, '/api/federation/verify/respond', {
-      body: {
-        challenge,
-        response: ourResponse,
-        serverId: this.identity.serverId,
-        publicKey: this.identity.publicKey
-      },
-      json: false
+    const challenge = generateChallenge();
+    const answer = await peerRequest(peer.endpoint, '/api/federation/verify/respond', {
+      body: { challenge, serverId: this.identity.serverId }
     });
 
-    if (!verifyResponse.ok) {
-      return { success: false, error: 'Verification failed' };
+    const error = this.verificationFailure(peer, challenge, answer);
+    if (error) {
+      if (!answer.ok) this.updatePeerHealth(serverId, false);
+      console.log(`❌ Peer ${serverId} not verified: ${error}`);
+      return { success: false, verified: false, error };
     }
 
-    // Verification raises trust to at least 'verified'
-    this.raiseTrust(serverId, 'verified');
+    const { trustLevel } = this.raiseTrust(serverId, 'verified');
     this.updatePeerHealth(serverId, true);
+    console.log(`✅ Peer ${serverId} verified`);
 
-    return { success: true, verified: true, serverId };
+    return { success: true, verified: true, serverId, trustLevel };
+  }
+
+  /**
+   * Why `answer` (the peer's reply to `challenge`) does not verify `peer`, the record the challenge
+   * was sent for, or null when it does.
+   */
+  verificationFailure(peer, challenge, answer) {
+    if (!answer.ok) return `The peer did not answer the verification challenge: ${answer.error}`;
+
+    // The owner may have blocked, removed or re-keyed the peer while it was answering
+    const held = this.peers.get(peer.serverId);
+    if (!held || held.trustLevel === BLOCKED || held.publicKey !== peer.publicKey) {
+      return 'The peer changed while it was being verified: try again';
+    }
+
+    const { serverId, publicKey, protocol, response } = answer.data || {};
+    if (serverId !== peer.serverId || publicKey !== peer.publicKey) {
+      return 'A different server answered at this peer\'s address: its server ID or public key is not the one on record';
+    }
+    if (protocol !== VERIFY_PROTOCOL) {
+      return 'The peer runs an older release whose answer cannot be checked. Verify it again once it is updated';
+    }
+    if (!this.verify(verificationProof(challenge, this.identity.serverId, peer.serverId), response, peer.publicKey)) {
+      return 'The peer did not prove it holds the key on record: the signature on its answer does not match';
+    }
+    return null;
   }
 }
 
@@ -1092,5 +1039,7 @@ module.exports = {
   TRUST_LEVELS,
   mergeTrust,
   signMessage,
-  respondToChallenge
+  VERIFY_PROTOCOL,
+  verificationProof,
+  isChallengeField
 };
