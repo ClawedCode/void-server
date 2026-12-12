@@ -22,6 +22,8 @@ const MAX_FAILED_CHECKS = 5;
 class PeerService {
   constructor() {
     this.healthCheckJob = null;
+    // Set by start(): resolves once the Neo4j copy has been prepared (or found unreachable)
+    this.started = null;
     this.federationService = null;
     this.relayClient = null;
     // Copies to Neo4j run one at a time, in the order the changes were made
@@ -31,15 +33,25 @@ class PeerService {
   }
 
   /**
-   * Initialize with federation service reference
+   * Start once with the federation service: health checks begin at once, then the Neo4j copy is
+   * prepared. Later calls return the first call's promise, which never rejects: a Neo4j that fails
+   * here leaves the copy to the next reconcile and the health checks running.
    */
-  async initialize(federationService) {
-    this.federationService = federationService;
+  start(federationService) {
+    if (!this.started) {
+      this.federationService = federationService;
+      this.startHealthChecks();
+      this.started = this.prepareCopy(federationService)
+        .catch(err => console.log(`⚠️ Peer copy to Neo4j not prepared: ${err.message}`));
+    }
+    return this.started;
+  }
+
+  async prepareCopy(federationService) {
     // Clean up duplicates FIRST, then add constraint
     await this.cleanupDuplicateServerIds();
     await this.ensureConstraints();
     await this.flush(federationService);
-    this.startHealthChecks();
     console.log('🌐 Peer service initialized with Neo4j backend');
   }
 

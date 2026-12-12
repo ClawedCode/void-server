@@ -273,8 +273,11 @@ test('only the owner or a configured bootstrap node at its own endpoint replaces
 
   // A bootstrap node of this server's configuration: the key of whoever answers at its endpoint
   // counts, with the trust the configuration gives; the same answer from another endpoint does not
-  const { DEFAULT_RELAY_URL } = require('../../server/services/federation/bootstrap-nodes')
-  const node = known(remoteServer('void-bootnode'), DEFAULT_RELAY_URL, 'verified')
+  // (the built-in one, at the relay hub's address; fetch answers for it)
+  const hub = 'https://hub.example'
+  process.env.RELAY_URL = hub
+  t.after(() => { process.env.RELAY_URL = 'http://127.0.0.1:9' })
+  const node = known(remoteServer('void-bootnode'), hub, 'verified')
   const redeployed = newKey('void-bootnode')
   t.mock.method(global, 'fetch', async (url) => new Response(JSON.stringify(String(url).endsWith('/manifest')
     ? { success: true, manifest: { serverId: 'void-bootnode', publicKey: redeployed } }

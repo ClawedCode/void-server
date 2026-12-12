@@ -8,16 +8,11 @@ const { parseLimit } = require('../../lib/pagination');
 const listLimit = (raw, fallback) => parseLimit(raw, { fallback, max: 1000, clamp: true });
 
 /**
- * Ensure peer service is initialized
+ * The peer service, started (health checks, Neo4j copy) if the server has not started it yet
  */
 function ensurePeerServiceInitialized() {
-  const federation = getFederationService();
   const peerService = getPeerService();
-
-  if (!peerService.federationService) {
-    peerService.initialize(federation);
-  }
-
+  peerService.start(getFederationService());
   return peerService;
 }
 

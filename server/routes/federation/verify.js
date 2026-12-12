@@ -88,6 +88,9 @@ router.post('/ping', (req, res) => {
   res.json({
     success: true,
     serverId: federation.identity.serverId,
+    // A DHT node's ID is the hash of this key: bootstrapping from this server needs it
+    publicKey: federation.identity.publicKey,
+    capabilities: federation.capabilities,
     timestamp: new Date().toISOString(),
     uptime: process.uptime()
   });

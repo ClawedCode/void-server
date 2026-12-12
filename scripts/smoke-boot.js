@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Boot smoke test: starts `node server/index.js` in lite mode (no Neo4j/IPFS/Ollama) with a
- * throwaway data dir, a minimal allowlisted env and a random free port, then checks that
- * GET /health answers 200, the process stays up, and SIGTERM shuts it down cleanly.
+ * Boot smoke test: starts `node server/index.js` in lite mode (no Neo4j/IPFS/Ollama, no relay hub,
+ * federation not started) with a throwaway data dir, a minimal allowlisted env and a random free
+ * port, then checks that GET /health answers 200, the process stays up, and SIGTERM shuts it down
+ * cleanly.
  *
  * Usage: npm run smoke   (exits non-zero on failure)
  */
@@ -54,6 +55,9 @@ const buildEnv = (tmp, port) => {
     VOID_DATA_DIR: path.join(tmp, 'data'),
     // Legacy-layout migrations look here instead of the checkout, so the boot never moves its files
     VOID_MIGRATIONS_APP_DIR: path.join(tmp, 'app'),
+    // Offline: federation does not start at boot and no relay hub is contacted
+    FEDERATION_AUTOSTART: 'false',
+    RELAY_URL: 'http://127.0.0.1:9',
     PORT: String(port)
   }
 }

@@ -233,8 +233,16 @@ if (!bootMigrations.ok) {
 // or on also drops or restores the relay connection; the scheduler suspends feature jobs by itself.
 const features = getFeatureRegistry();
 app.use(createFeatureGate(features));
+const federationService = require('./services/federation/federation-service');
+// Federation starts after listen() (and when switched on later), in the background: never in degraded
+// mode, while the feature is off or with FEDERATION_AUTOSTART=false (unit tests, the boot smoke test)
+const startFederation = () => {
+  if (bootMigrations.ok && features.isEnabled('federation') && federationService.autostartEnabled()) federationService.start();
+};
 features.subscribe(({ id, enabled }) => {
-  if (id === 'federation') require('./services/federation/federation-service').setActive(enabled);
+  if (id !== 'federation') return;
+  federationService.setActive(enabled);
+  startFederation();
 });
 const featuresOff = features.list().filter(f => !f.enabled).map(f => f.id);
 if (featuresOff.length) console.log(`🔌 Features turned off: ${featuresOff.join(', ')} (Settings › Features)`);
@@ -476,6 +484,9 @@ const startHttp = () => {
         rebuildClientInBackground(versionService, { plugins: pluginsNeedingRebuild }, 'user plugins now available');
       }
     }
+
+    // Relay connection, peer discovery and health checks (DHT in DHT mode); never holds up the boot
+    startFederation();
 
     // Send ready signal to PM2
     if (process.send) {

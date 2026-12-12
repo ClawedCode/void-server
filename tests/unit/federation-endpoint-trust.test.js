@@ -14,7 +14,9 @@ const path = require('path')
 const { tmpDir } = require('./helpers/tmp-dir')
 const { listen } = require('./helpers/http-server')
 process.env.NEO4J_URI = 'bolt://127.0.0.1:9'
-process.env.RELAY_URL = 'http://127.0.0.1:9'
+// The relay hub, and so the built-in bootstrap node (a reserved name: it never resolves)
+const HUB = 'https://hub.example'
+process.env.RELAY_URL = HUB
 process.env.FEDERATION_RATE_LIMIT_MAX = '1000'
 process.env.FEDERATION_MODE = 'dht'
 const DATA = tmpDir('endpoint-trust-')
@@ -32,7 +34,6 @@ const { FederationService } = federationModule
 const { getPeerService } = require('../../server/services/federation/peer-service')
 const { getMemorySyncService } = require('../../server/services/federation/memory-sync-service')
 const { getDHTService, generateNodeId, K } = require('../../server/services/federation/dht-service')
-const { DEFAULT_RELAY_URL } = require('../../server/services/federation/bootstrap-nodes')
 const { peerRequest } = require('../../server/services/federation/peer-http')
 const { setNoticeStore } = require('../../server/services/core-notices')
 const federationRoutes = require('../../server/routes/federation')
@@ -465,7 +466,7 @@ test('a bootstrap node\'s peer list adds new peers and changes nothing about kno
 
   await federation.bootstrapFromKnownNodes()
 
-  assert.deepEqual(requests, [`${DEFAULT_RELAY_URL}/api/federation/manifest`, `${DEFAULT_RELAY_URL}/api/federation/peers`])
+  assert.deepEqual(requests, [`${HUB}/api/federation/manifest`, `${HUB}/api/federation/peers`])
   const after = [victim.identity.serverId, keyless, 'void-natpeer1'].map(id => federation.getPeer(id))
   assert.deepEqual(after.map(p => [p.serverId, p.endpoint, p.publicKey, p.trustLevel, p.healthScore, p.lastSeen]), before.map(p => [p.serverId, p.endpoint, p.publicKey, p.trustLevel, p.healthScore, p.lastSeen]))
 
@@ -474,7 +475,7 @@ test('a bootstrap node\'s peer list adds new peers and changes nothing about kno
     [victim.identity.serverId]: HOME,
     [keyless]: 'https://keyless.example',
     'void-natpeer1': 'relay://void-natpeer1',
-    'void-hub00001': DEFAULT_RELAY_URL,
+    'void-hub00001': HUB,
     'void-public01': 'https://public01.example',
     'void-metadata': 'relay://void-metadata',
     'void-loopback': 'relay://void-loopback',
@@ -511,14 +512,61 @@ test('a configured bootstrap node vouches only for the server at its own endpoin
   manifest = { serverId: 'void-hub00001', publicKey: 'pk-hub' }
   await federation.bootstrapFromKnownNodes()
   const hub = federation.getPeer('void-hub00001')
-  assert.deepEqual([hub.endpoint, hub.trustLevel, hub.isProtected], [DEFAULT_RELAY_URL, 'trusted', true])
+  assert.deepEqual([hub.endpoint, hub.trustLevel, hub.isProtected], [HUB, 'trusted', true])
 
   // Redeployed under a new identity: the configuration names the endpoint, so the old record goes
   manifest = { serverId: 'void-hub00002', publicKey: 'pk-hub2' }
   await federation.bootstrapFromKnownNodes()
   assert.equal(federation.getPeer('void-hub00001'), undefined)
-  assert.deepEqual([federation.getPeer('void-hub00002').endpoint, federation.getPeer('void-hub00002').trustLevel], [DEFAULT_RELAY_URL, 'trusted'])
+  assert.deepEqual([federation.getPeer('void-hub00002').endpoint, federation.getPeer('void-hub00002').trustLevel], [HUB, 'trusted'])
   assert.ok(federation.getPeer('void-victim01'))
+})
+
+test('a discovery cycle keeps known health and saves once; a cycle that changes nothing writes nothing', async (t) => {
+  const list = [
+    { serverId: 'void-listed01', publicKey: 'pk-1', endpoint: 'https://listed01.example' },
+    { serverId: 'void-listed02', publicKey: 'pk-2', endpoint: 'https://listed02.example' },
+    { serverId: 'void-listed03', publicKey: 'pk-3' }
+  ]
+  let hubManifest = { serverId: 'void-hub00001', publicKey: 'pk-hub' }
+  fresh(t, (url) => (url.endsWith('/manifest') ? { success: true, manifest: hubManifest } : { success: true, peers: list }))
+  const saves = t.mock.method(federation, 'savePeers')
+  const copies = t.mock.method(federation, 'mirrorPeer', async () => true)
+  const updates = []
+  const { setIO } = require('../../server/utils/broadcast')
+  const emit = (event, data) => { if (event === 'federation:peer-update') updates.push([data.type, data.peer.serverId]) }
+  setIO({ to: () => ({ emit }) })
+  t.after(() => setIO(null))
+
+  const first = await federation.bootstrapFromKnownNodes()
+  assert.equal(first.discovered, 4)
+  assert.equal(saves.mock.callCount(), 1)
+  assert.equal(copies.mock.callCount(), 4)
+  assert.deepEqual(updates.map(([type]) => type), ['added', 'added', 'added', 'added'])
+
+  // This server's own checks lowered a listed peer's health; the next cycle lists it again
+  federation.updatePeerHealth('void-listed01', false)
+  const lowered = structuredClone(federation.getPeer('void-listed01'))
+  federation.getPeer('void-hub00001').lastSeen = '2026-01-01T00:00:00.000Z'
+  saves.mock.resetCalls()
+  copies.mock.resetCalls()
+  updates.length = 0
+
+  const second = await federation.bootstrapFromKnownNodes()
+  assert.equal(second.discovered, 0)
+  assert.deepEqual(federation.getPeer('void-listed01'), lowered)
+  // Only the hub, which this server just reached, changed (its last seen): one save, one copy
+  assert.equal(saves.mock.callCount(), 1)
+  assert.deepEqual(copies.mock.calls.map(c => c.arguments[0]), ['void-hub00001'])
+  assert.deepEqual(updates, [['updated', 'void-hub00001']])
+
+  // A list that brings nothing new, from a node whose manifest names nobody: no write at all
+  hubManifest = {}
+  saves.mock.resetCalls()
+  copies.mock.resetCalls()
+  await federation.bootstrapFromKnownNodes()
+  assert.equal(saves.mock.callCount(), 0)
+  assert.equal(copies.mock.callCount(), 0)
 })
 
 test('the owner adding a peer by URL stores its origin, moves a known peer and refuses a private address', async (t) => {
