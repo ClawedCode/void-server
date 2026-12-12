@@ -12,7 +12,7 @@ import {
   Siren,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { apiFetch } from '../utils/api';
+import { apiJson } from '../utils/api';
 import { openEventStream } from '../utils/sse';
 import AuditLogViewer from '../components/AuditLogViewer';
 import ClientErrorsViewer from '../components/ClientErrorsViewer';
@@ -55,12 +55,11 @@ function Pm2Logs() {
 
   // Fetch PM2 processes
   const fetchProcesses = useCallback(async () => {
-    const response = await apiFetch('/api/pm2/processes');
-    const data = await response.json();
-
-    if (data.success) {
-      setProcesses(data.processes);
-    }
+    const data = await apiJson('/api/pm2/processes').catch(err => {
+      toast.error(`Could not load processes: ${err.message}`);
+      return null;
+    });
+    if (data?.success) setProcesses(data.processes);
   }, []);
 
   useEffect(() => {
@@ -76,7 +75,7 @@ function Pm2Logs() {
     closeStreamRef.current = null;
   }, []);
 
-  // Connect to log stream (owner-only: read through apiFetch so the owner key is sent)
+  // Connect to log stream (owner-only: read through openEventStream so the owner key is sent)
   const connect = useCallback(() => {
     disconnect();
 

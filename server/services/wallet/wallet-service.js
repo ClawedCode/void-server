@@ -11,6 +11,7 @@ const bs58 = bs58Pkg.default || bs58Pkg; // v6+ exposes .default in CJS
 const { encrypt, decrypt } = require('./encryption');
 const http = require('../../lib/http-client');
 const { writeJsonAtomicSync } = require('../../lib/atomic-json');
+const { HttpError } = require('../../lib/http-error');
 
 // Main app data directory - centralized for Docker volume mounting
 const DATA_DIR = dataPath('wallets');
@@ -322,14 +323,14 @@ function getWallet(walletId) {
 }
 
 /**
- * Get seed phrase for a wallet group
+ * Get seed phrase for a wallet group (404 HttpError when there is none)
  */
 function getSeedPhrase(groupId) {
   const data = loadWallets();
   const group = data.wallets.find(g => g.id === groupId);
 
   if (!group || !group.encryptedSeed) {
-    return { success: false, error: 'Wallet group not found or has no seed' };
+    throw new HttpError(404, 'Wallet group not found or has no seed');
   }
 
   const seedPhrase = decrypt(group.encryptedSeed);
@@ -406,7 +407,8 @@ function deriveAddresses(seedPhrase, count = 10) {
 }
 
 /**
- * Create/import wallet from seed phrase
+ * Create/import wallet from seed phrase. An invalid phrase is a 400 HttpError and addresses that
+ * all exist already a 409.
  */
 function createWallet(name, seedPhrase, accountIndices = [0]) {
   const data = loadWallets();
@@ -415,7 +417,7 @@ function createWallet(name, seedPhrase, accountIndices = [0]) {
   // Validate seed phrase by trying to derive first address
   const testKeypair = deriveKeypair(seedPhrase, "m/44'/501'/0'/0'");
   if (!testKeypair) {
-    return { success: false, error: 'Invalid seed phrase format. Expected 12/24 word mnemonic or base58 private key' };
+    throw new HttpError(400, 'Invalid seed phrase format. Expected 12/24 word mnemonic or base58 private key');
   }
 
   // Encrypt seed phrase
@@ -483,7 +485,7 @@ function createWallet(name, seedPhrase, accountIndices = [0]) {
   }
 
   if (createdAddresses.length === 0) {
-    return { success: false, error: 'All selected addresses already exist' };
+    throw new HttpError(409, 'All selected addresses already exist');
   }
 
   saveWallets(data);
@@ -491,7 +493,7 @@ function createWallet(name, seedPhrase, accountIndices = [0]) {
 }
 
 /**
- * Derive more addresses from existing wallet
+ * Derive more addresses from existing wallet (404 HttpError when it has no seed)
  */
 function deriveMoreAddresses(walletId, count = 20) {
   const data = loadWallets();
@@ -506,7 +508,7 @@ function deriveMoreAddresses(walletId, count = 20) {
   }
 
   if (!walletGroup || !walletGroup.encryptedSeed) {
-    return { success: false, error: 'Wallet not found or has no seed phrase' };
+    throw new HttpError(404, 'Wallet not found or has no seed phrase');
   }
 
   const seedPhrase = decrypt(walletGroup.encryptedSeed);
@@ -531,7 +533,7 @@ function deriveMoreAddresses(walletId, count = 20) {
 }
 
 /**
- * Import additional addresses
+ * Import additional addresses (404 HttpError when the wallet has no seed, 409 when all exist)
  */
 function importAdditionalAddresses(walletId, accountIndices, baseName) {
   const data = loadWallets();
@@ -545,7 +547,7 @@ function importAdditionalAddresses(walletId, accountIndices, baseName) {
   }
 
   if (!walletGroup || !walletGroup.encryptedSeed) {
-    return { success: false, error: 'Wallet not found or has no seed phrase' };
+    throw new HttpError(404, 'Wallet not found or has no seed phrase');
   }
 
   const seedPhrase = decrypt(walletGroup.encryptedSeed);
@@ -579,7 +581,7 @@ function importAdditionalAddresses(walletId, accountIndices, baseName) {
   }
 
   if (createdAddresses.length === 0) {
-    return { success: false, error: 'All selected addresses already exist' };
+    throw new HttpError(409, 'All selected addresses already exist');
   }
 
   // Sort addresses by account index
@@ -590,7 +592,7 @@ function importAdditionalAddresses(walletId, accountIndices, baseName) {
 }
 
 /**
- * Delete wallet address or entire wallet group
+ * Delete wallet address or entire wallet group (404 HttpError when neither exists)
  */
 function deleteWallet(walletId) {
   const data = loadWallets();
@@ -621,11 +623,11 @@ function deleteWallet(walletId) {
     }
   }
 
-  return { success: false, error: 'Wallet not found' };
+  throw new HttpError(404, 'Wallet not found');
 }
 
 /**
- * Update address label
+ * Update address label (404 HttpError when the address does not exist)
  */
 function updateLabel(addressId, newLabel) {
   const data = loadWallets();
@@ -639,7 +641,7 @@ function updateLabel(addressId, newLabel) {
     }
   }
 
-  return { success: false, error: 'Address not found' };
+  throw new HttpError(404, 'Address not found');
 }
 
 /**
@@ -660,7 +662,7 @@ function getKeypairByPublicKey(publicKey) {
 }
 
 /**
- * Send SOL or tokens
+ * Send SOL or tokens (404 HttpError when the address has no seed)
  */
 async function sendTransaction({ walletId, recipient, amount, tokenMint = null }) {
   const data = loadWallets();
@@ -679,7 +681,7 @@ async function sendTransaction({ walletId, recipient, amount, tokenMint = null }
   }
 
   if (!foundAddress || !foundGroup.encryptedSeed) {
-    return { success: false, error: 'Wallet not found or has no seed phrase' };
+    throw new HttpError(404, 'Wallet not found or has no seed phrase');
   }
 
   const seedPhrase = decrypt(foundGroup.encryptedSeed);
@@ -765,12 +767,14 @@ async function sendTokenTransfer(fromKeypair, toPublicKey, amount, tokenMint) {
 }
 
 /**
- * Buy token with SOL using Jupiter swap
+ * Buy token with SOL using Jupiter swap. Failures before the transaction is sent throw an HttpError:
+ * 503 without a Jupiter API key, 404 for an unknown address, 502 when Jupiter or the RPC refuses.
+ * A sent transaction that failed or was not confirmed resolves { success: false, error, signature, explorerUrl }.
  */
 async function buyToken({ walletId, tokenMint, solAmount }) {
   // Check if Jupiter API is configured
   if (!jupiterApiKey) {
-    return { success: false, error: 'Jupiter API key not configured. Set jupiterApiKey in plugin config or JUPITER_API_KEY environment variable.' };
+    throw new HttpError(503, 'Jupiter API key not configured. Set jupiterApiKey in plugin config or JUPITER_API_KEY environment variable.');
   }
 
   const data = loadWallets();
@@ -789,7 +793,7 @@ async function buyToken({ walletId, tokenMint, solAmount }) {
   }
 
   if (!foundAddress || !foundGroup.encryptedSeed) {
-    return { success: false, error: 'Wallet not found or has no seed phrase' };
+    throw new HttpError(404, 'Wallet not found or has no seed phrase');
   }
 
   const seedPhrase = decrypt(foundGroup.encryptedSeed);
@@ -827,7 +831,7 @@ async function buyToken({ walletId, tokenMint, solAmount }) {
     const quoteResult = await http.get(quoteUrl, { headers: jupiterHeaders });
 
     if (!quoteResult.ok || quoteResult.data?.error) {
-      return { success: false, error: quoteResult.data?.error || `Quote failed: ${quoteResult.status}` };
+      throw new HttpError(502, quoteResult.data?.error || `Quote failed: ${quoteResult.status}`);
     }
 
     // Get swap transaction
@@ -843,7 +847,7 @@ async function buyToken({ walletId, tokenMint, solAmount }) {
     });
 
     if (!swapResult.ok || swapResult.data?.error) {
-      return { success: false, error: swapResult.data?.error || `Swap failed: ${swapResult.status}` };
+      throw new HttpError(502, swapResult.data?.error || `Swap failed: ${swapResult.status}`);
     }
 
     orderData = {
@@ -854,7 +858,7 @@ async function buyToken({ walletId, tokenMint, solAmount }) {
   }
 
   if (!orderData?.transaction) {
-    return { success: false, error: 'No transaction returned from Jupiter - check if wallet has SOL' };
+    throw new HttpError(502, 'No transaction returned from Jupiter - check if wallet has SOL');
   }
 
   // Step 2: Deserialize and sign the transaction
@@ -881,7 +885,7 @@ async function buyToken({ walletId, tokenMint, solAmount }) {
     const executeData = executeResult.data;
 
     if (!executeResult.ok) {
-      return { success: false, error: executeData?.error || `Execute failed: ${executeResult.status}` };
+      throw new HttpError(502, executeData?.error || `Execute failed: ${executeResult.status}`);
     }
 
     signature = executeData.signature;
@@ -926,7 +930,7 @@ async function buyToken({ walletId, tokenMint, solAmount }) {
     });
 
     if (!signature) {
-      return { success: false, error: 'Failed to send transaction - simulation may have failed' };
+      throw new HttpError(502, 'Failed to send transaction - simulation may have failed');
     }
 
     console.log(`   📤 Transaction sent: ${signature.slice(0, 16)}...`);

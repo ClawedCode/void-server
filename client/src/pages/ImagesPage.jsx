@@ -14,6 +14,7 @@ import {
 import { PageHeader, EmptyState, Spinner, CustomSelect, confirm } from '../components/ui';
 import ParamFields from '../components/imagegen/ParamFields';
 import HealthBadge from '../components/imagegen/HealthBadge';
+// eslint-disable-next-line no-restricted-imports -- loads image files as blobs
 import { apiJson, apiFetch } from '../utils/api';
 import { useSocketEvent } from '../hooks/useSocketEvent';
 import { buildRequest, imageParams, paramsToValues, supports } from '../lib/imagegen';

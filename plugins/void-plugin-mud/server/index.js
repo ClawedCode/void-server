@@ -26,7 +26,7 @@ const { validateWorld } = require('./world/world-validator')
 const { createWorldRouter } = require('./routes/world')
 
 const STARTER_DIR = path.join(__dirname, '..', 'starter')
-const FAKE_WORLD_AI = path.join(__dirname, '..', 'tests', 'support', 'fake-world-ai.js')
+const FAKE_WORLD_AI = path.join(__dirname, '..', 'support', 'fake-world-ai.js')
 
 module.exports = async function mudPlugin(app, ctx) {
   useCore(ctx.lib)

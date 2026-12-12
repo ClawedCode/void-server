@@ -1,19 +1,16 @@
-@ui
-Feature: Wallet Plugin
+Feature: Wallet
   As a user
   I want to manage Solana wallets
   So that I can interact with the blockchain
 
-  Background:
-    Given the wallet plugin is enabled
-    And I am on the wallet page
-
-  @smoke
+  @ui @smoke
   Scenario: Wallet page loads
+    Given I am on the wallet page
     Then I should see the wallet interface
 
-  @wallet-crud
+  @ui @wallet-crud
   Scenario: Create wallet from seed phrase
+    Given I am on the wallet page
     When I click the create wallet button
     And I enter a valid seed phrase
     And I enter wallet name "Test Wallet"

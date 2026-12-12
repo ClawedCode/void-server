@@ -129,7 +129,6 @@ const WalletPage = () => {
   const deleteEntry = async (type, id) => {
     const deleted = await apiJson(`${API_BASE}/${id}`, {
       method: 'DELETE',
-      requireSuccess: true,
     }).catch(err => {
       toast.error(err.message);
       return null;

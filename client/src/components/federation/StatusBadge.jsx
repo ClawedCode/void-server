@@ -6,7 +6,7 @@ const StatusBadge = ({ status, label }) => {
     seen: { color: 'text-warning', bg: 'bg-warning/10' },
     verified: { color: 'text-info', bg: 'bg-info/10' },
     trusted: { color: 'text-highlight', bg: 'bg-highlight/10' },
-    unknown: { color: 'text-text-secondary', bg: 'bg-gray-400/10' },
+    unknown: { color: 'text-text-secondary', bg: 'bg-text-secondary/10' },
     blocked: { color: 'text-error', bg: 'bg-error/10' },
     offline: { color: 'text-error', bg: 'bg-error/10' },
   };

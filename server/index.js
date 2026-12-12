@@ -43,7 +43,7 @@ const { parseTrustProxy } = require('./middleware/locality');
 const ownerRoutes = require('./routes/owner');
 const { createPm2Routes } = require('./routes/pm2');
 const { createSystemRoutes, createDefaultHealthService, createDefaultNetworkServices } = require('./routes/system');
-const { ownerGate } = require('./middleware/owner-gate');
+const { ownerGate, isApiPath } = require('./middleware/owner-gate');
 const { createDegradedGate } = require('./middleware/degraded-gate');
 const pm2Service = require('./services/pm2-service');
 const walkthroughRoutes = require('./routes/walkthroughs');
@@ -409,7 +409,7 @@ app.use('/api/system', createSystemRoutes({
 
 const isDev = process.env.NODE_ENV !== 'production';
 const VITE_DEV_PORT = 4480;
-const isApiPath = (pathname) => pathname.startsWith('/api') || pathname.startsWith('/health');
+const isServerPath = (pathname) => isApiPath(pathname) || pathname.startsWith('/health');
 const clientDistPath = path.join(__dirname, '../client/dist');
 
 // Client routes, error handler and listen() run only after every plugin finished loading,
@@ -424,7 +424,7 @@ const startHttp = () => {
 
     // Handle SPA routing - return index.html for any unknown route that isn't an API
     app.get('*', (req, res, next) => {
-      if (isApiPath(req.path)) return next();
+      if (isServerPath(req.path)) return next();
       res.sendFile(path.join(clientDistPath, 'index.html'));
     });
   } else {
@@ -436,8 +436,8 @@ const startHttp = () => {
 
   // Unknown API and health paths answer JSON in every mode
   app.use((req, res, next) => {
-    if (!isApiPath(req.path)) return next();
-    res.status(404).json({ error: 'Not found' });
+    if (!isServerPath(req.path)) return next();
+    res.status(404).json({ success: false, error: 'Not found' });
   });
 
   // Global async error handler - catches unhandled errors in async route handlers (messages scrubbed)

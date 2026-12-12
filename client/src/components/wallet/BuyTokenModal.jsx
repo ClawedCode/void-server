@@ -25,7 +25,6 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
     const { data, error } = await apiJson(`${API_BASE}/${wallet.id}/buy`, {
       method: 'POST',
       body: { tokenMint: token.mint, solAmount: parseFloat(solAmount) },
-      requireSuccess: true,
     }).then(
       data => ({ data }),
       error => ({ error })

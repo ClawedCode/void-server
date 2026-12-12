@@ -7,7 +7,7 @@
 
 const express = require('express');
 const router = express.Router();
-const { getBackupService } = require('../services/backup-service');
+const { getBackupService, NEO4J_UNAVAILABLE } = require('../services/backup-service');
 const { assertSnapshotId } = require('../services/backup-snapshots');
 const { requireOwner } = require('../middleware/require-owner');
 const { verboseErrorHandler } = require('../middleware/error-handler');
@@ -37,14 +37,16 @@ router.post('/config', requireOwner, async (req, res) => {
   res.status(result.success ? 200 : 400).json(result);
 });
 
-// A refused (busy) backup or restore answers 409 with the reason
-const statusOf = (result) => (result?.busy ? 409 : 200);
+// A backup or restore refused while another runs answers 409, one that found Neo4j down 503, each with its
+// reason as `error`; null for any other result
+const refusedStatus = (result) => (result.busy ? 409 : result.error === NEO4J_UNAVAILABLE ? 503 : null);
 
-// POST /api/backup/run - Manually trigger a backup (409 while a backup, snapshot or restore runs)
+// POST /api/backup/run - Manually trigger a backup (409 while a backup, snapshot or restore runs, 503 when Neo4j
+// is down, 500 when the export fails; the result body either way)
 router.post('/run', requireOwner, async (req, res) => {
   const result = await backupService.runBackup();
-  audit.record(req, 'backup.run', null, { success: result?.success === true });
-  res.status(statusOf(result)).json(result);
+  audit.record(req, 'backup.run', null, { success: result.success === true });
+  res.status(refusedStatus(result) ?? (result.success ? 200 : 500)).json(result);
 });
 
 // GET /api/backup/history?limit= - Get backup history (newest first; a limit above the cap means the cap)
@@ -67,7 +69,10 @@ router.get('/list', async (req, res) => {
   res.json(result);
 });
 
-// POST /api/backup/restore - Restore from a backup file
+// A restore that ran is answered 200 even when some items failed: success is false and `errors` lists them
+const restoreStatus = (result) => refusedStatus(result) ?? 200;
+
+// POST /api/backup/restore - Restore from a backup file (404 when it does not exist)
 router.post('/restore', requireOwner, async (req, res) => {
   const { fileName } = req.body;
 
@@ -80,9 +85,12 @@ router.post('/restore', requireOwner, async (req, res) => {
     return res.status(400).json({ success: false, error: 'Invalid fileName' });
   }
 
-  const result = await backupService.restoreFromFile(fileName);
-  audit.record(req, 'backup.restore', fileName, { success: result?.success === true });
-  res.status(statusOf(result)).json(result);
+  const result = await backupService.restoreFromFile(fileName).catch((err) => {
+    audit.record(req, 'backup.restore', fileName, { success: false, error: err.message });
+    throw err;
+  });
+  audit.record(req, 'backup.restore', fileName, { success: result.success === true });
+  res.status(restoreStatus(result)).json(result);
 });
 
 // A Neo4j export (memories with their embeddings) of tens of thousands of nodes. Parsed here, after
@@ -98,8 +106,8 @@ router.post('/restore/upload', requireOwner, express.json({ limit: RESTORE_UPLOA
   }
 
   const result = await backupService.restoreBackup(backupData, { clearExisting: false });
-  audit.record(req, 'backup.restore', 'upload', { success: result?.success === true });
-  res.status(statusOf(result)).json(result);
+  audit.record(req, 'backup.restore', 'upload', { success: result.success === true });
+  res.status(restoreStatus(result)).json(result);
 });
 
 // ---- full snapshots ---------------------------------------------------------

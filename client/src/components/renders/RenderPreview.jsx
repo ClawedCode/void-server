@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Download } from 'lucide-react';
 import { Spinner } from '../ui';
+// eslint-disable-next-line no-restricted-imports -- loads the render file as a blob
 import { apiFetch } from '../../utils/api';
 import { RENDER_SIZE_FORMAT, qualitySummary } from '../../lib/renders';
 import { formatBytes } from '../../utils/format';

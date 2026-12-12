@@ -1,15 +1,10 @@
-import { getOwnerKey } from './owner.js';
+import { installFetchAuth } from './fetch-auth.js';
 
-// fetch wrapper that attaches the owner key and asks for an unlock on 401.
-export const apiFetch = async (path, opts = {}) => {
-  const headers = new Headers(opts.headers);
-  const key = getOwnerKey();
-  if (key) headers.set('Authorization', `Bearer ${key}`);
-
-  const res = await fetch(path, { ...opts, headers });
-  if (res.status === 401) window.dispatchEvent(new Event('void:owner-required'));
-  return res;
-};
+// Plain fetch for calls that need the Response itself (streams, uploads, binary downloads).
+// Auth lives in one place, the fetch interceptor (fetch-auth.js): it adds the owner key to every API
+// request and asks for an unlock on a 401 (sign-in routes excepted). main.jsx installs it at startup;
+// installing again here is a no-op that keeps this helper correct wherever it is loaded.
+export const apiFetch = (path, opts) => installFetchAuth()(path, opts);
 
 // JSON helper: object bodies are stringified; non-2xx throws an Error with the server's error message,
 // the reply's `status` and its parsed body as `data` (null when it was not JSON).
