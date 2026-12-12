@@ -20,7 +20,7 @@ test('a forged, altered or foreign value reads as null', () => {
   assert.equal(ids.read(`${id}.${(Number.parseInt(at, 36) - 1000).toString(36)}.${sig}`), null, 'backdated')
   assert.equal(ids.read(`${id}.${at}.${sig.slice(0, -1)}x`), null)
   assert.equal(createSubmitterIds({ secret: 'b'.repeat(64) }).read(value), null, 'another install')
-  for (const bad of [undefined, null, '', 'x', 'a.b', `${value}.extra`, 'é'.repeat(80)]) assert.equal(ids.read(bad), null, String(bad))
+  for (const bad of [undefined, null, '', 'x', 'a.b', `${value}.extra`, '\u00E9'.repeat(80)]) assert.equal(ids.read(bad), null, String(bad))
 })
 
 test('address hashes are stable per install and never the address itself', () => {

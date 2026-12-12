@@ -10,7 +10,7 @@ const SUGGESTION_FIELDS = new Set(['text', 'name'])
 // C0/C1 controls (whitespace is collapsed separately) and format characters (bidi overrides, zero-width
 // characters, BOM, tag characters); a zero-width joiner stays so emoji sequences survive.
 const CONTROL = /[\u0000-\u0008\u000E-\u001F\u007F-\u009F]/g
-const FORMAT = /(?!‍)\p{Cf}/gu
+const FORMAT = /(?!\u200D)\p{Cf}/gu
 
 const cleanText = (value) => value.normalize('NFC').replace(CONTROL, '').replace(FORMAT, '').replace(/\s+/g, ' ').trim()
 
