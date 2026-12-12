@@ -274,7 +274,7 @@ The record store for memories published as immutable signed records ([MEMORIES.m
 | File | Contents |
 |------|----------|
 | `objects/<cid>.json` | The canonical bytes of one record, named by its CID (`bafkrei...`). Written once (atomically, 0600) and never rewritten |
-| `log.jsonl` | One JSON line per event, appended only (0600): `{ at, event, cid, kind, author, root, target, origin }`. `event` is `created` and `origin` is `own` for a record this server published |
+| `log.jsonl` | One JSON line per event, appended only (0600): `{ at, event, cid, kind, author, root, target, origin }`. `event` is `created` and `origin` is `own` for a record this server published; `received` for a record imported by CID, with `origin` `cid-import` (a record received from a peer will carry `peer:<server id>`; an origin is `own`, `cid-import` or `peer:` and a server id of letters, digits and `_.:-`, anything else is refused) |
 
 The in-memory index is rebuilt from the log at startup, in the order of the lines' `at` times (lines with the same time keep their file order), so a merged log that has older lines after newer ones loads the same. Nothing deletes or rewrites a file here, a snapshot restore included: a restore adds the record files the disk lacks (a new machine gets its records back), never overwrites or deletes a record file that is on disk, with or without the delete option, and appends to `log.jsonl` the snapshot's lines it does not have (exact line match, in the snapshot's order, each once). Deleting the directory by hand drops the local copies, but a published record stays on IPFS wherever it was pinned or copied.
 

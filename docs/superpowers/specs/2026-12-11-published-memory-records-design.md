@@ -100,7 +100,7 @@ A CID field (`prev`, `root`, `target`) is a CID version 1, raw codec, sha2-256, 
 - `patch` and `invalidate` count only when their `author` equals the author of their `root`. Anyone else's are rejected at verification.
 - `annotate` may be written by anyone about any record. It is always displayed with its own author.
 - A `patch` targets the record it replaces: the root or an earlier patch of the same root.
-- An `invalidate` targets the root and withdraws the whole lineage. It is final: later patches of that root are rejected. To say something new, publish a new record.
+- An `invalidate` targets the root and withdraws the whole lineage. It is final: later patches of that root are rejected. A patch is "after" the withdrawal when its `createdAt` is later than the withdrawal's, or when it reaches the withdrawal through `prev` links; the lineage resolver rejects it. To say something new, publish a new record.
 
 **Current version of a lineage.** Start at the root and follow author patches. If two or more accepted patches target the current record (the author published from two machines), first drop every one of them that another of them reaches by following `prev` links (a bounded walk through the records held), because it was signed earlier in the author's chain; of those left, the latest `createdAt` wins, then the larger CID as text. The order in which the records arrive never changes the result. The losing patches stay in history. A lineage with an author `invalidate` is shown as withdrawn, with its history intact.
 
@@ -118,7 +118,7 @@ The memory node in Neo4j gains pointers only: `recordRoot`, `recordHead` (the cu
 
 "Edited since publishing" compares `recordContentHash` with the memory's current content and ignores the timestamp, because a graph export and restore keeps whole seconds only and would mark every restored memory as edited. A memory published before `recordContentHash` existed is compared by `recordHash`, timestamp included. The pointers are set on publish and patch and name the version the memory last matched; withdraw sets only `recordWithdrawnAt`.
 
-A memory is **own** when `recordAuthor` is one of this server's wallets, and **imported** otherwise. Own memories get the publishing actions. Imported memories show "From a record by <author>", with History and Annotate only: no drift badge, no patch, no withdraw, and no "publish as my own" in this version (an owner who disagrees annotates). The inbox still lets the owner edit text, category and scope when approving an import; the pointers are kept either way, and scope does not matter for an imported memory because it is never published from here.
+A memory is **own** when it has a record and is not imported, and **imported** when its source is `record`. Own memories get the publishing actions. An imported memory is recognised by its `record` source label, not by comparing wallets. Imported memories show "From a record by <author>", with History and Annotate only: no drift badge, no patch, no withdraw, and no "publish as my own" in this version (an owner who disagrees annotates). The inbox still lets the owner edit text, category and scope when approving an import; the pointers are kept either way, and scope does not matter for an imported memory because it is never published from here.
 
 ## Local behaviour
 
@@ -145,7 +145,7 @@ A memory is **own** when `recordAuthor` is one of this server's wallets, and **i
 **Import by CID** (`POST /api/federation/records/import/:cid`, owner). Fetch the bytes through the local IPFS node, verify, then fetch and verify what the record depends on (its root and target, to a depth limit of 50 records). Then, by kind:
 
 - `publish`: propose to the memory inbox with `source: { cid, author }` and a reason naming the author. On approval the new memory gets the record pointers.
-- `patch`: if this server holds a memory imported from that root, propose the change to the inbox as an edit of that memory, showing old and new text; otherwise treat the lineage's current version as a `publish`.
+- `patch`: if this server holds a memory imported from that root, propose the change to the inbox as an edit of that memory, showing old and new text; otherwise treat the lineage's current version as a `publish`. A correction is refused while another version of the same record is waiting in the inbox, and approving an item is refused when its record has since been withdrawn or its version is no longer accepted.
 - `invalidate`: never deletes anything. If this server holds a memory from that root, mark it withdrawn and raise a notification with the author's reason.
 - `annotate`: stored and shown in the record's history.
 
@@ -161,7 +161,7 @@ The old `POST /api/federation/ipfs/import/:cid` keeps accepting the old pin form
 - A scheduler job, `federation-record-mirror`, every 6 hours by default. For each peer the owner has chosen to mirror, it asks for the head, then walks `prev` links until it reaches a record it already holds, verifying and storing each record. Bytes come from IPFS first, then from the peer route.
 - Which peers: `trusted` peers by default; a setting widens it to `verified`, or turns mirroring off. `blocked` peers and blocked authors are never mirrored.
 - Limits, all settings with these defaults: 256 MiB total for mirrored records, 500 records per peer per run, 30 seconds per fetch. When the budget is full the job stops and raises one notification.
-- **Mirrored records that concern a memory this server already imported do act**, because otherwise a withdrawn or corrected memory would keep being used as current until the owner happened to look. For a root this server holds an imported memory of: a mirrored author `invalidate` marks the memory withdrawn and raises a notification; a mirrored author `patch` is proposed to the inbox as an edit. Nothing is deleted and no text changes without the owner's approval. A withdrawn imported memory is left out of recall (chat context and the MCP memory tools) and shown as withdrawn on the Memories page, where **Keep anyway** clears the mark locally. Decided by the owner on 2026-12-11, over the alternative of notifying only.
+- **Mirrored records that concern a memory this server already imported do act**, because otherwise a withdrawn or corrected memory would keep being used as current until the owner happened to look. For a root this server holds an imported memory of: a mirrored author `invalidate` marks the memory withdrawn and raises a notification; a mirrored author `patch` is proposed to the inbox as an edit. Nothing is deleted and no text changes without the owner's approval. A withdrawn imported memory is left out of recall (chat context and the MCP memory tools) and shown as withdrawn on the Memories page, where **Keep anyway** records a kept mark (`recordKeptAt`) locally and leaves the withdrawn mark; the row then reads "Withdrawn by its author · kept". Decided by the owner on 2026-12-11, over the alternative of notifying only.
 - A mirrored `publish` is not proposed to the inbox automatically. The Records view offers **Review** on a mirrored record, which runs the import path above. A setting can propose records from `trusted` peers automatically; it is off by default.
 - **Drop**: the owner can drop one mirrored record or everything from one author, and block an author so their records are refused from then on.
 
@@ -192,7 +192,7 @@ Four pull requests, each shippable alone:
 
 1. **Record core.** Canonical form, sign and verify, the file store and log, publish, the unpin refusals, the record pointers on memories, the Published and Legacy pin badges. Unit tests with fixture records and expected CIDs.
 2. **Patch, annotate, withdraw.** The three other kinds, authority rules, lineage resolution, drift detection, the History drawer and its actions.
-3. **Receiving.** Import by CID with the `record` inbox kind, the two peer routes, the mirror job and its settings, drop and block, the Records tab.
+3. **Receiving**, delivered in two parts. 3a: import by CID with the `record` inbox kind. 3b (not built yet): the two peer routes, the mirror job and its settings, drop and block, the Records tab and Restore to graph.
 4. **Docs.** The ADR, the doc updates and the `PLAN.md` reorganisation, plus a two-server test under `tests/unit/`: two record services with separate throwaway data roots, a shared in-memory block store standing in for IPFS and fake graphs, covering publish, patch, mirror, import on the second, and withdraw. The nightly API E2E job runs a lite-mode server with no Neo4j or IPFS, so it is not extended.
 
 ## Left to the builder

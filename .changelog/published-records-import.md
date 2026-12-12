@@ -1,0 +1,4 @@
+---
+section: Added
+---
+- **Import a published record by its CID** - In the Memory Inbox, **Import a record** (or `POST /api/federation/records/import/:cid`) fetches another author's record from your IPFS node, verifies it and the records it depends on (at most 64 KiB each, 50 fetched per import), stores and pins them, and holds the memory in the inbox as a **Published record** item. A new version of a record you already imported arrives as a correction that shows the text changes and updates that memory when approved. A withdrawal marks the imported memory withdrawn, leaves it out of recall and notifies you; **Keep anyway** (`POST /api/federation/records/keep/:memoryId`) puts it back on this server only. Approving an item is refused when its record was withdrawn in the meantime. A patch signed after a withdrawal is now rejected by the lineage rules. Mirroring records from peers is not built yet.

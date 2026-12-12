@@ -760,9 +760,19 @@ curl -X POST http://localhost:4420/api/federation/ipfs/auto-pin \
 curl -X POST http://localhost:4420/api/federation/ipfs/import/QmXYZ... \
   -H "Content-Type: application/json"
 
+# Import another author's published record by its CID (held in the inbox for review;
+# 201 with outcome held or edit-held, 200 for a withdrawal or a note; see docs/MEMORIES.md)
+curl -X POST http://localhost:4420/api/federation/records/import/bafkrei... \
+  -H "Content-Type: application/json"
+
+# Keep an imported memory whose record its author withdrew
+curl -X POST http://localhost:4420/api/federation/records/keep/MEMORY_ID
+
 # Publish to Pinata for wider distribution
 curl -X POST http://localhost:4420/api/federation/ipfs/publish-pinata/MEMORY_ID
 ```
+
+Importing a record is owner-only and stays on this server: the record's block is fetched from your own IPFS node (so the node must be able to reach the network that has it), verified, stored in `data/federation/records/` and pinned, and the memory waits in the inbox. It does not use peers or trust levels. How it works, its limits and what each kind of record does: [MEMORIES.md](MEMORIES.md#importing-a-record).
 
 ## Memory Marketplace
 

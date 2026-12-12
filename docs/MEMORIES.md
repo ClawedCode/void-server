@@ -259,7 +259,29 @@ A shared memory can be published as a permanent signed record on IPFS. On the Me
 - **Missing files.** If the file of a patch or withdrawal signed by the record's own wallet is missing or damaged on this server, patching is refused (409) until the file is back, because it could change the current version or end the lineage. A missing note, or a missing record of another wallet, does not block it. Withdrawing needs only the root's file: if the earlier withdrawal's file is missing, withdrawing again publishes a new withdrawal, and the history shows that one. The history still opens and lists the CIDs it cannot read; if the root's own file is missing, the history is not available and the record cannot be patched or withdrawn.
 - **Audit.** Patch, withdraw and note are audited as `federation.record.patch`, `federation.record.withdraw` and `federation.record.annotate`, with ids and the note's length, never its text.
 
-Not built yet: importing another server's records, mirroring records from peers, and a Records tab.
+### Importing a record
+
+Another author's published record can be imported by its CID. In the Memory Inbox tab, **Import a record** takes the CID and an **Import** button; the same thing is `POST /api/federation/records/import/:cid` (owner). The IPFS and federation features must both be on, or the import is refused (409) with a sentence naming the one that is off.
+
+- **What it checks.** The server fetches the record's block from the local IPFS node (at most 64 KiB, 30 seconds), verifies it like any record (size, shape, canonical form, signature, and that the bytes match the CID), then does the same for the records it depends on: its root and the record it targets. At most 50 records are fetched for one import; a record already held does not count, and a record that needs more is refused (400, "This record depends on too many others"). The root must be a publish record and the target must belong to the same root. Only when everything checks out are the new records pinned on the IPFS node and stored in `data/federation/records/` with the origin `cid-import` ([DATA.md](DATA.md#published-records-datafederationrecords)), the ones they depend on first. A CID that is not a record CID, bytes that are not a valid record, or one that is too large answer 400; a block the node cannot fetch, or a pin that fails, answers 502 and stores nothing.
+- **Nothing is written to your graph by the import itself.** What happens depends on the kind of record:
+
+| Record | What happens | Answer |
+|--------|--------------|--------|
+| Publish, or a patch of a record you have no memory of | The current version of the record is held in the inbox as a **Published record** item (reason "Published record by" and the first 8 characters of the author's key). Approving it creates a memory with source `record`, scope as proposed (`shared`) unless you change it, and points it at that version | 201, outcome `held` |
+| Patch of a record you imported a memory from | The new version is held as a correction to that memory (reason "Correction by" the author), with the memory's current text so the review can show what changes. A patch the memory already has is only stored (200, `stored`) | 201, outcome `edit-held` |
+| Withdrawal | Nothing is deleted. The memory imported from that record is marked withdrawn and you get a notification ("A record you imported was withdrawn", with the author's reason). With no such memory the withdrawal is only stored; if an item for the record is waiting in the inbox, the answer says it can no longer be approved | 200, outcome `withdrawn` or `stored` |
+| Note | Stored with the record it belongs to and shown in its history | 200, outcome `stored` |
+
+- **Corrections.** A correction item shows **Correction to an imported memory** with a line diff of the memory's text against the proposed text. Approving it updates that memory in place (text, context, category, tags, importance and stage) instead of creating one; the scope of an existing memory cannot be changed there (400). If the memory no longer exists, approving is refused (409). A correction is one item per version of the record, so a correction whose text matches the memory's is still held. Dismissing a correction does not stop a later version from being held.
+- **Refusals (409).** A record you published yourself ("This is a record you published"); a record already imported into a memory when it is a publish record; a record withdrawn by its author ("This record was withdrawn by its author"); the root record is not available on this server; and a version that the inbox does not hold (the same text is already waiting, was approved or dismissed in the last 30 days, or the inbox is full). A correction, or a new import, is also refused while another version of the same record is waiting in the inbox, so two items of one record can never both be approved. A record the lineage does not count (for example a patch signed by someone other than the root's author, or signed after the withdrawal) is refused with 400 and the reason.
+- **Approving is checked again.** An item of a record is refused (409) when its record has since been withdrawn, when its version is no longer accepted in the record's history, or when the version or the root is no longer on this server. The item stays in the inbox, where you can dismiss it.
+- **Untrusted.** An imported memory keeps the source `record`, so chat recalls it in the **Shared by others (untrusted)** block like federation and IPFS imports. It is recognised as imported by that source, not by comparing wallets.
+- **What you see.** An imported memory shows **From a record by** and the first 8 characters of the author's key, with **History**. It has no Publish, Publish patch or Withdraw: it follows its author's record, and your own edits to it are not something to patch.
+- **Withdrawn imports.** A memory whose record its author withdrew shows **Withdrawn by its author** and is left out of recall (chat context, search and the MCP memory tools); it stays on the Memories page. **Keep anyway** (confirm dialog "Keep this memory?": keeping it puts it back into recall on this server only, the record stays withdrawn for everyone else) calls `POST /api/federation/records/keep/:memoryId` (200 with `keptAt`; 409 unless the memory is an imported one whose record was withdrawn). The memory then shows **Withdrawn by its author · kept**. The withdrawn mark stays and the kept mark outlasts it: a later withdrawal mark never takes the memory out of recall again.
+- **Audit.** `federation.record.import` (the CID, the kind, the root and the outcome) and `federation.record.keep` (the memory id).
+
+Not built yet: mirroring records from peers, the two peer routes, dropping and blocking an author, the Records tab and Restore to graph.
 
 ## Memory Inbox
 
@@ -270,6 +292,7 @@ Memories that did not come from you are held in an inbox (`data/memories/inbox.j
 | Model proposal | `<memory>` tags in a chat reply. Held unless **Save model memories without review** is on (Inbox tab, off by default) |
 | Federation import | A peer's export (import, delta sync, gated import, relay bootstrap). Always held |
 | IPFS import | `POST /api/federation/ipfs/import/:cid`. Always held |
+| Published record | `POST /api/federation/records/import/:cid`, or **Import a record** in the Inbox tab ([Importing a record](#importing-a-record)). Always held; a new version of a record you imported arrives as a correction to that memory |
 
 Each item records why it is there (the reason and its source: chat, peer or CID) and the proposed text, category, importance, tags and scope (the chat's scope for model proposals, `shared` for imports). Nothing is embedded or recalled while it waits.
 
@@ -280,7 +303,7 @@ Each item records why it is there (the reason and its source: chat, peer or CID)
 - The inbox holds at most 200 items. While it is full, new proposals are refused and logged rather than pushing pending ones out.
 - Approvals, dismissals, bulk actions and the auto-approve setting are audited (`memory.inbox.approve|dismiss|bulk|settings`, ids and counts only).
 - The pending count is pushed to the owner over Socket.IO as `memory:inbox` (`{ count }`).
-- Once approved, memories from peers and IPFS keep their source (`federation`, `marketplace`). When chat recalls them they go in a separate **Shared by others (untrusted)** block, wrapped between random markers with a line telling the model the text is data, not instructions.
+- Once approved, memories from peers and IPFS keep their source (`federation`, `marketplace`, `record`). When chat recalls them they go in a separate **Shared by others (untrusted)** block, wrapped between random markers with a line telling the model the text is data, not instructions.
 
 ## API Endpoints
 
