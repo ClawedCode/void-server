@@ -79,14 +79,11 @@ router.post('/message', async (req, res) => {
 });
 
 // POST /api/federation/ping - Simple health check from a peer
+// Answers whoever asks and records nothing: the caller is not authenticated, so the server ID it
+// names (fromServerId) says nothing about that peer's health. A peer's health score moves only on
+// what this server sees itself (its own checks and messages, the relay).
 router.post('/ping', (req, res) => {
-  const { fromServerId } = req.body;
-
   const federation = getFederationService();
-
-  if (fromServerId) {
-    federation.updatePeerHealth(fromServerId, true);
-  }
 
   res.json({
     success: true,
