@@ -121,7 +121,7 @@ function createProcesses ({ run, kill = process.kill.bind(process), self = serve
         protectedReason: reason
       }
     })
-    return { self: { pid: self.pid, daemonPid: self.daemonPid, root: self.uid === 0 }, processes }
+    return { self: { pid: self.pid, root: self.uid === 0 }, processes }
   }
 
   // { pid, signal, name, alive }: alive says whether the process is still there waitMs after the signal

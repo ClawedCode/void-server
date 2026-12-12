@@ -14,15 +14,18 @@ export const fileState = file => {
 export const stageablePaths = files => files.filter(f => f.unstaged).map(f => f.path);
 export const unstageablePaths = files => files.filter(f => f.staged).map(f => f.path);
 
+// The processes matching the query (name, pid or command), the server and its relatives first, then by CPU
 export const filterProcesses = (processes, query) => {
   const q = query.trim().toLowerCase();
-  if (!q) return processes;
-  return processes.filter(
-    p =>
-      String(p.pid) === q ||
-      p.name.toLowerCase().includes(q) ||
-      p.command.toLowerCase().includes(q)
-  );
+  const matching = q
+    ? processes.filter(
+        p =>
+          String(p.pid) === q ||
+          p.name.toLowerCase().includes(q) ||
+          p.command.toLowerCase().includes(q)
+      )
+    : processes;
+  return [...matching].sort((a, b) => Number(Boolean(b.role)) - Number(Boolean(a.role)) || b.cpu - a.cpu);
 };
 
 export const ROLE_LABELS = {

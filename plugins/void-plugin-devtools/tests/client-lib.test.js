@@ -29,10 +29,14 @@ test('bulk actions send only the paths they apply to', async () => {
   assert.deepEqual(unstageablePaths(files), ['a', 'b'])
 })
 
-test('the process filter matches name, pid and command, case-insensitively', async () => {
+test('the process filter matches name, pid and command, case-insensitively, and sorts', async () => {
   const { filterProcesses } = await load()
-  const list = [{ pid: 10, name: 'node', command: 'node server/index.js' }, { pid: 22, name: 'ffmpeg', command: 'ffmpeg -i IN.mp4' }]
-  assert.deepEqual(filterProcesses(list, '').map(p => p.pid), [10, 22])
+  const list = [
+    { pid: 10, name: 'node', command: 'node server/index.js', role: 'server', cpu: 1 },
+    { pid: 22, name: 'ffmpeg', command: 'ffmpeg -i IN.mp4', role: null, cpu: 90 },
+    { pid: 30, name: 'idle', command: 'idle', role: null, cpu: 0 }
+  ]
+  assert.deepEqual(filterProcesses(list, '').map(p => p.pid), [10, 22, 30], 'server relatives first, then by cpu')
   assert.deepEqual(filterProcesses(list, 'FFM').map(p => p.pid), [22])
   assert.deepEqual(filterProcesses(list, 'in.mp4').map(p => p.pid), [22])
   assert.deepEqual(filterProcesses(list, '10').map(p => p.pid), [10])

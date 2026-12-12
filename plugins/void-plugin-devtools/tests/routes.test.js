@@ -197,13 +197,13 @@ test('the agent console lists presets, runs one session at a time, streams, canc
   assert.equal(runs.at(-1).opts.timeoutMs, 120000)
 
   const streamed = readStream(`/agent/sessions/${id}/stream`)
-  await new Promise(resolve => setTimeout(resolve, 50))
   runs.at(-1).opts.onOutput('hello ', 'stdout')
   runs.at(-1).opts.onOutput('world', 'stdout')
   runs.at(-1).finish({ success: true, exitCode: 0 })
   const events = await streamed
   assert.equal(events[0].type, 'snapshot')
-  assert.equal(events.filter(e => e.type === 'output').map(e => e.text).join(''), 'hello world')
+  // however the stream and the run interleave, the snapshot plus the live chunks are the whole output
+  assert.equal(events[0].session.output + events.filter(e => e.type === 'output').map(e => e.text).join(''), 'hello world')
   assert.equal(events.at(-1).type, 'end')
   assert.equal(events.at(-1).session.exitCode, 0)
 
@@ -214,7 +214,8 @@ test('the agent console lists presets, runs one session at a time, streams, canc
   const second = await call('POST', '/agent/sessions', { preset: 'codex-sub', prompt: 'to cancel' })
   const cancel = await call('POST', `/agent/sessions/${second.body.session.id}/cancel`)
   assert.equal(cancel.status, 200)
-  await new Promise(resolve => setTimeout(resolve, 50))
+  const ended = await readStream(`/agent/sessions/${second.body.session.id}/stream`)
+  assert.equal(ended.at(-1).session.status, 'cancelled')
   const got = await call('GET', `/agent/sessions/${second.body.session.id}`)
   assert.equal(got.body.session.status, 'cancelled')
 

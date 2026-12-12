@@ -7,6 +7,7 @@ import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import { ROLE_LABELS, filterProcesses } from '../lib/devtools.js';
 
 const REFRESH_MS = 10_000;
+const MAX_SHOWN = 200;
 
 const CommandLine = ({ text }) => (
   <pre className="mt-2 max-h-40 overflow-auto rounded border border-border bg-background p-2 text-xs font-mono whitespace-pre-wrap break-all text-text-primary">
@@ -110,7 +111,8 @@ export default function ProcessesTab() {
   if (error && !data) return <LoadError title="Could not list processes" error={error} onRetry={refetch} />;
   if (loading && !data) return <Spinner center label="Loading processes" />;
 
-  const shown = filterProcesses(data.processes, query);
+  const matching = filterProcesses(data.processes, query);
+  const shown = matching.slice(0, MAX_SHOWN);
   return (
     <div className="space-y-3">
       {data.self.root && (
@@ -135,8 +137,9 @@ export default function ProcessesTab() {
         </button>
       </div>
       <p className="text-xs text-text-tertiary">
-        {shown.length} of {data.processes.length} processes owned by the server&apos;s user. The server, its
-        PM2 daemon and the process that started it are protected.
+        {matching.length} of {data.processes.length} processes owned by the server&apos;s user
+        {matching.length > shown.length && ` (showing ${shown.length}; filter to narrow)`}. The server, its PM2 daemon
+        and the process that started it are protected.
       </p>
       {shown.length ? (
         <ul className="space-y-2">

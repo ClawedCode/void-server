@@ -51,6 +51,8 @@ function createAgentSessions ({ dir, checkout, lib, now = () => new Date(), keep
     emit({ type: 'output', text: kept })
   }
 
+  // The session keeps answering from memory until its final state is stored, so a reader never sees the
+  // stored 'running' of a run that has ended; subscribers hear 'end' after that.
   const finish = async (result) => {
     const { session, listeners } = running
     Object.assign(session, {
@@ -61,9 +63,11 @@ function createAgentSessions ({ dir, checkout, lib, now = () => new Date(), keep
       // chunks were scrubbed one by one; the whole text catches a secret split across two of them
       output: scrubSecrets(session.output)
     })
-    running = null
-    await save(session)
-    listeners.forEach(listener => listener({ type: 'end', session: summary(session) }))
+    // a failed write must not leave the console blocked or a stream open
+    await save(session).finally(() => {
+      running = null
+      listeners.forEach(listener => listener({ type: 'end', session: summary(session) }))
+    })
     await prune()
   }
 
@@ -81,6 +85,7 @@ function createAgentSessions ({ dir, checkout, lib, now = () => new Date(), keep
     const agent = checkout.agents().find(a => a.id === preset)
     if (!agent) throw httpError(404, `Preset "${preset}" not found`)
     if (!agent.offered) throw httpError(409, agent.reason)
+    if (running && running.session.status !== 'running') await settled // ended, its final state still being written
     if (running) throw httpError(409, 'A session is already running; cancel it or wait for it to end')
 
     const startedAt = now()
@@ -108,7 +113,7 @@ function createAgentSessions ({ dir, checkout, lib, now = () => new Date(), keep
       prompt,
       signal: controller.signal,
       timeoutMs: timeoutMinutes * 60 * 1000,
-      onOutput: (text) => { if (running?.session === session) append(text) }
+      onOutput: (text) => { if (running?.session === session && session.status === 'running') append(text) }
     }).then(finish, err => finish({ success: false, error: err.message }))
       .catch(err => console.log(`❌ [devtools] could not store session ${session.id}: ${err.message}`))
     return summary(session)
@@ -130,15 +135,16 @@ function createAgentSessions ({ dir, checkout, lib, now = () => new Date(), keep
 
   const list = async () => (await readAll()).map(summary)
 
-  // listener({ type: 'output', text } | { type: 'end', session }) while the session runs; returns unsubscribe
+  // listener({ type: 'output', text } | { type: 'end', session }) until the session ends; returns unsubscribe,
+  // or null when the session is not running (any more)
   const subscribe = (id, listener) => {
-    if (running?.session.id !== id) return () => {}
+    if (running?.session.id !== id) return null
     const { listeners } = running
     listeners.add(listener)
     return () => listeners.delete(listener)
   }
 
-  const current = () => (running ? summary(running.session) : null)
+  const current = () => (running?.session.status === 'running' ? summary(running.session) : null)
 
   // Resolves once the latest run has ended and its session is stored
   const idle = () => settled

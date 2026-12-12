@@ -13,8 +13,7 @@ function createRouter ({ express, processes, git, sessions, checkout, audit, req
 
   router.get('/status', (req, res) => res.json({
     success: true,
-    checkout: { root: checkout.root, isTestCheckout: checkout.isTestCheckout },
-    platform: process.platform
+    checkout: { root: checkout.root, isTestCheckout: checkout.isTestCheckout }
   }))
 
   // ---- processes ----

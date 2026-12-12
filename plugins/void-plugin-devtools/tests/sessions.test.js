@@ -166,3 +166,26 @@ test('a session left running by a restart is marked interrupted', async (t) => {
   assert.equal(old.status, 'interrupted')
   assert.ok(old.endedAt)
 })
+
+test('a session that has ended never reads as running, even while its final state is being written', async (t) => {
+  const dir = path.join(tmpDir('devtools-sessions-slow-', t), 'sessions')
+  const checkout = fakeCheckout()
+  let releaseWrite = null
+  const slowWrite = (file, data, options) => (data.status !== 'running' && !releaseWrite
+    ? new Promise(resolve => { releaseWrite = () => resolve(writeJsonAtomic(file, data, options)) })
+    : writeJsonAtomic(file, data, options))
+  const sessions = createAgentSessions({ dir, checkout, lib: { readJson, writeJsonAtomic: slowWrite, scrubSecrets: scrub, isSafeId, resolveInside } })
+  await sessions.init()
+  const s = await sessions.start({ preset: 'codex-sub', prompt: 'x' })
+  const events = []
+  assert.equal(typeof sessions.subscribe(s.id, e => events.push(e)), 'function')
+  checkout.runs[0].finish({ success: true, exitCode: 0 })
+  while (!releaseWrite) await new Promise(resolve => setImmediate(resolve))
+  assert.equal((await sessions.get(s.id)).status, 'done')
+  assert.deepEqual(events, [], 'end is announced only once stored')
+  releaseWrite()
+  await sessions.idle()
+  assert.equal(events.at(-1).type, 'end')
+  assert.equal(sessions.subscribe(s.id, () => {}), null)
+  assert.equal((await sessions.get(s.id)).status, 'done')
+})

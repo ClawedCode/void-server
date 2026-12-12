@@ -238,18 +238,15 @@ const runHarness = (preset, prompt, opts = {}) => {
     } catch (e) {
       return finish({ success: false, error: `Failed to start ${inv.command}: ${e.message}` });
     }
-    timer = setTimeout(() => {
+    // Kills the process group and resolves with `result`; the close that follows the kill is not a result
+    const stop = (result) => {
       timedOut = true;
       child.stdin?.end();
       killTree(child, killGroup);
-      finish({ success: false, errorCode: 'timeout', error: `Harness timed out after ${limit}ms` });
-    }, limit);
-    onAbort = () => {
-      timedOut = true; // the close that follows the kill is not a result
-      child.stdin?.end();
-      killTree(child, killGroup);
-      finish(cancelled);
+      finish(result);
     };
+    timer = setTimeout(() => stop({ success: false, errorCode: 'timeout', error: `Harness timed out after ${limit}ms` }), limit);
+    onAbort = () => stop(cancelled);
     signal?.addEventListener('abort', onAbort, { once: true });
 
     // Chunks are kept as Buffers and decoded once, so a multibyte character split across chunks survives
@@ -261,11 +258,8 @@ const runHarness = (preset, prompt, opts = {}) => {
         const chunk = Buffer.isBuffer(d) ? d : Buffer.from(String(d));
         outputBytes += chunk.length;
         if (outputBytes > maxOutputBytes) {
-          timedOut = true; // the close that follows the kill is not a result
-          child.stdin?.end();
-          killTree(child, killGroup);
           const mib = Math.round(maxOutputBytes / (1024 * 1024));
-          return finish({
+          return stop({
             success: false,
             errorCode: 'output-limit',
             error: `Harness output exceeded ${mib >= 1 ? `${mib} MiB` : `${maxOutputBytes} bytes`}; the process was stopped (output-limit)`,
