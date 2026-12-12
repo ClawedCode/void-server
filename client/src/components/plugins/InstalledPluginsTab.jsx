@@ -80,8 +80,11 @@ const InstalledPluginsTab = ({
                       </span>
                     ))}
                   </div>
-                  <p className="text-sm text-[var(--color-text-secondary)] mt-1 break-all">
-                    Mount: <code className="text-[var(--color-primary)]">{plugin.mountPath}</code>
+                  <p className="text-sm text-[var(--color-text-secondary)] mt-1">
+                    Mount:{' '}
+                    <code className="text-[var(--color-primary)] break-all">
+                      {plugin.mountPath}
+                    </code>
                   </p>
                   {plugin.description && (
                     <p className="text-sm text-[var(--color-text-secondary)] mt-1 max-w-md">
