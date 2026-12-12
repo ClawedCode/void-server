@@ -6,7 +6,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { createScheduler } = require('../../server/services/scheduler')
-const { createPluginSchedule } = require('../../server/services/plugin-schedule')
+const { createPluginSchedule } = require('../../server/services/plugin-api/plugin-schedule')
 
 const makeScheduler = async () => {
   const scheduler = createScheduler({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-schedule-')), log: () => {} })

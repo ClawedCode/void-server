@@ -1,7 +1,7 @@
 // This server's identity and the peer list: manifest, identity, display name, add and remove peers
 
 const express = require('express');
-const { getFederationService } = require('../../services/federation-service');
+const { getFederationService } = require('../../services/federation/federation-service');
 const { requireFederationRole } = require('../../middleware/federation-auth');
 const { validateFederationEndpoint } = require('../../utils/endpoint-validation');
 const { peerRequest } = require('../../services/federation/peer-http');

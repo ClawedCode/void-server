@@ -5,7 +5,7 @@
  * namespaced as "<plugin-name>:<id>", the owner is always the plugin, and a plugin can only
  * list, run or unregister its own jobs. Settings ownership (ownsSettings/onUpdate) is core-only.
  */
-const { assertSafeId } = require('../lib/safe-path');
+const { assertSafeId } = require('../../lib/safe-path');
 
 function createPluginSchedule(scheduler, pluginName) {
   const qualify = (id) => `${pluginName}:${assertSafeId(id, 'job id')}`;

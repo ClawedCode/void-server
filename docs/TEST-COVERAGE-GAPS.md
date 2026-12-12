@@ -35,7 +35,7 @@ These need immediate attention:
 | `audio.js` (routes) | 27.25% | P1 | Audio API endpoints |
 | `memory-ipfs-service.js` | 26.78% | P2 | Memory IPFS operations |
 | `wallet-service.js` | 28.66% | P2 | Wallet operations |
-| `wallet/routes.js` | 29.29% | P2 | Wallet API endpoints |
+| `routes/wallet.js` | 29.29% | P2 | Wallet API endpoints |
 | `ollama-service.js` | 30.52% | P2 | Ollama AI provider |
 | `memory-service.js` | 34.44% | P2 | Core memory operations |
 

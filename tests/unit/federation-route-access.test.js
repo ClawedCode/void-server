@@ -17,7 +17,7 @@ const nacl = require('tweetnacl')
 const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
 const federationRoutes = require('../../server/routes/federation')
-const { getMemorySyncService } = require('../../server/services/memory-sync-service')
+const { getMemorySyncService } = require('../../server/services/federation/memory-sync-service')
 
 // A throwaway address: a wallet address is a base58 Ed25519 public key.
 const WALLET = bs58.encode(nacl.sign.keyPair().publicKey)

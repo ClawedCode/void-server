@@ -12,8 +12,8 @@ const ed2curve = require('ed2curve');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { broadcast } = require('../utils/broadcast');
-const { coreNotice } = require('./core-notices');
+const { broadcast } = require('../../utils/broadcast');
+const { coreNotice } = require('../core-notices');
 
 // Lazy load peer-service to avoid circular dependencies
 let peerServiceInstance = null;
@@ -25,11 +25,11 @@ function getPeerServiceLazy() {
   return peerServiceInstance;
 }
 
-const { DATA_DIR } = require('../utils/data-dir');
-const { writeJsonAtomicSync } = require('../lib/atomic-json');
-const { getScheduler } = require('./scheduler');
-const { getBootstrapNodes, getFederationMode } = require('./federation/bootstrap-nodes');
-const { peerRequest, isRelayOnly, relayOnlyError } = require('./federation/peer-http');
+const { DATA_DIR } = require('../../utils/data-dir');
+const { writeJsonAtomicSync } = require('../../lib/atomic-json');
+const { getScheduler } = require('../scheduler');
+const { getBootstrapNodes, getFederationMode } = require('./bootstrap-nodes');
+const { peerRequest, isRelayOnly, relayOnlyError } = require('./peer-http');
 
 const ACCEPT_JSON = { 'Accept': 'application/json' };
 const BOOTSTRAP_JOB = 'federation-bootstrap';
@@ -482,7 +482,7 @@ class FederationService {
    * Get current version from package.json
    */
   getVersion() {
-    const packagePath = path.resolve(__dirname, '../../package.json');
+    const packagePath = path.resolve(__dirname, '../../../package.json');
     const pkg = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
     return pkg.version;
   }
@@ -509,7 +509,7 @@ class FederationService {
    * Get list of installed plugins
    */
   getPluginList() {
-    const pluginsDir = path.resolve(__dirname, '../../plugins');
+    const pluginsDir = path.resolve(__dirname, '../../../plugins');
     const userPluginsDir = path.join(DATA_DIR, 'plugins');
 
     const plugins = [];
@@ -550,7 +550,7 @@ class FederationService {
     }
 
     // The wallet is a core feature the owner can switch off in Settings › Features
-    if (require('./feature-registry').getFeatureRegistry().isEnabled('wallet')) {
+    if (require('../feature-registry').getFeatureRegistry().isEnabled('wallet')) {
       this.capabilities.push('wallet');
     }
 

@@ -17,9 +17,9 @@ const errorWith = (message, frames, name = 'Error') => {
 }
 
 const peerFrames = (line) => [
-  `PeerService.checkPeer (${REPO}/server/services/peer-service.js:${line}:17)`,
+  `PeerService.checkPeer (${REPO}/server/services/federation/peer-service.js:${line}:17)`,
   `async Promise.all (index 0)`,
-  `PeerService.runHealthChecks (${REPO}/server/services/peer-service.js:${line + 40}:5)`,
+  `PeerService.runHealthChecks (${REPO}/server/services/federation/peer-service.js:${line + 40}:5)`,
   `Object.<anonymous> (${REPO}/node_modules/express/lib/router/index.js:12:3)`
 ]
 
@@ -57,7 +57,7 @@ test('different errors give different fingerprints', () => {
   const variants = [
     errorWith('Peer 1 refused the connection', peerFrames(10)),
     errorWith('Peer 1 timed out', peerFrames(10), 'TypeError'),
-    errorWith('Peer 1 timed out', [`DhtService.refresh (${REPO}/server/services/dht-service.js:10:1)`])
+    errorWith('Peer 1 timed out', [`DhtService.refresh (${REPO}/server/services/federation/dht-service.js:10:1)`])
   ]
   const prints = new Set([base, ...variants].map(fp))
   assert.equal(prints.size, 4)
@@ -82,8 +82,8 @@ test('normalizeMessage keeps the words and replaces the variable parts', () => {
 test('stackFrames keeps the top in-repo frames, relative and without line numbers', () => {
   const frames = stackFrames(errorWith('x', peerFrames(5)).stack, opts)
   assert.deepEqual(frames, [
-    'PeerService.checkPeer server/services/peer-service.js',
-    'PeerService.runHealthChecks server/services/peer-service.js'
+    'PeerService.checkPeer server/services/federation/peer-service.js',
+    'PeerService.runHealthChecks server/services/federation/peer-service.js'
   ])
   const browser = stackFrames([
     'TypeError: a is undefined',

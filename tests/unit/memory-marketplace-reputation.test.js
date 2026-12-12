@@ -7,7 +7,7 @@ const assert = require('node:assert/strict')
 const neo4jDriver = require('neo4j-driver')
 
 const { getNeo4jService } = require('../../server/services/neo4j-service')
-const { MemoryMarketplaceService } = require('../../server/services/memory-marketplace-service')
+const { MemoryMarketplaceService } = require('../../server/services/federation/memory-marketplace-service')
 
 const int = neo4jDriver.int
 

@@ -5,7 +5,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { setIO } = require('../../server/utils/broadcast')
-const { RelayClientService } = require('../../server/services/relay-client-service')
+const { RelayClientService } = require('../../server/services/federation/relay-client-service')
 
 test('a failing authentication on connect is logged and broadcast, not left unhandled', async (t) => {
   const lines = []

@@ -9,8 +9,8 @@
  * plugin's renders or a file in its own data directory, tagged with the plugin in the usage ledger and
  * with the answer through the "plugins" output-policy surface.
  */
-const { HttpError } = require('../lib/http-error')
-const { resolveDataFile } = require('../lib/safe-path')
+const { HttpError } = require('../../lib/http-error')
+const { resolveDataFile } = require('../../lib/safe-path')
 
 const FEATURE = 'renders'
 

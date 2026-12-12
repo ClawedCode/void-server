@@ -9,16 +9,16 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { broadcast } = require('../utils/broadcast');
+const { broadcast } = require('../../utils/broadcast');
 
 // DHT announcement signature validity window (5 minutes)
 const ANNOUNCEMENT_TTL_MS = 5 * 60 * 1000;
 
-const { DATA_DIR } = require('../utils/data-dir');
-const { writeJsonAtomicSync } = require('../lib/atomic-json');
-const { getScheduler } = require('./scheduler');
-const bootstrapConfig = require('./federation/bootstrap-nodes');
-const { peerRequest } = require('./federation/peer-http');
+const { DATA_DIR } = require('../../utils/data-dir');
+const { writeJsonAtomicSync } = require('../../lib/atomic-json');
+const { getScheduler } = require('../scheduler');
+const bootstrapConfig = require('./bootstrap-nodes');
+const { peerRequest } = require('./peer-http');
 const DHT_DIR = path.join(DATA_DIR, 'federation');
 const DHT_STATE_PATH = path.join(DHT_DIR, 'dht-state.json');
 

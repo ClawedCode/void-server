@@ -25,7 +25,7 @@ childProcess.spawn = (command, args) => {
 }
 
 // The federation service copies peers to Neo4j through peer-service; a fake stands in for it.
-const peerServicePath = require.resolve('../../server/services/peer-service')
+const peerServicePath = require.resolve('../../server/services/federation/peer-service')
 const mirrored = []
 require.cache[peerServicePath] = {
   id: peerServicePath,
@@ -38,7 +38,7 @@ const { coreNotice, setNoticeStore, NOTICES } = require('../../server/services/c
 const { createNotificationStore, isInAppLink } = require('../../server/services/notifications')
 const BackupService = require('../../server/services/backup-service')
 const { Neo4jService } = require('../../server/services/neo4j-service')
-const { FederationService } = require('../../server/services/federation-service')
+const { FederationService } = require('../../server/services/federation/federation-service')
 const versionService = require('../../server/services/version-service')
 const { createIncidentStore } = require('../../server/services/incident-service')
 const { makeDataDir } = require('./helpers/snapshot-fixture')

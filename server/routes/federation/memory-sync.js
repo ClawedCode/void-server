@@ -1,10 +1,10 @@
 // Memory sync between peers: export, import, delta sync, bootstrap memories, signed publishing and the token-gated routes
 
 const express = require('express');
-const { getFederationService } = require('../../services/federation-service');
+const { getFederationService } = require('../../services/federation/federation-service');
 const { requireFederationRole, requirePeerTrustLevel } = require('../../middleware/federation-auth');
-const { getMemorySyncService } = require('../../services/memory-sync-service');
-const tokenGate = require('../../services/token-gate-service');
+const { getMemorySyncService } = require('../../services/federation/memory-sync-service');
+const tokenGate = require('../../services/federation/token-gate-service');
 const { memoryOperationRateLimiter } = require('./rate-limits');
 const { connectedRelayClient } = require('./shared');
 

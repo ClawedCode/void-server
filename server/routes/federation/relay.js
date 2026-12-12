@@ -1,10 +1,10 @@
 // Relay connection status, reconnect and auth wallet, and the overall federation status
 
 const express = require('express');
-const { getFederationService } = require('../../services/federation-service');
-const { getPeerService } = require('../../services/peer-service');
+const { getFederationService } = require('../../services/federation/federation-service');
+const { getPeerService } = require('../../services/federation/peer-service');
 const { requireFederationRole } = require('../../middleware/federation-auth');
-const tokenGate = require('../../services/token-gate-service');
+const tokenGate = require('../../services/federation/token-gate-service');
 
 const router = express.Router();
 

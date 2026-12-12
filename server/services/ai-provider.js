@@ -140,7 +140,7 @@ function clearCooldown(presetId) {
   return cooldowns.clear(presetId);
 }
 
-// Generates with the chat assignment (or options.preset when given), for plugins (services/plugin-ai.js) and media
+// Generates with the chat assignment (or options.preset when given), for plugins (services/plugin-api/plugin-ai.js) and media
 // analysis. Like chat, a missing or not-ready preset is a failure; only the preset's own configured fallbacks are
 // ever tried, after a retryable failure. The caller's modelType (tier) wins over the assignment's tier.
 async function generate(prompt, options = {}) {

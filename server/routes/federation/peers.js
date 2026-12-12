@@ -4,7 +4,7 @@
 // route here reads and writes that one store and waits for the copy.
 
 const express = require('express');
-const { getFederationService, TRUST_LEVELS } = require('../../services/federation-service');
+const { getFederationService, TRUST_LEVELS } = require('../../services/federation/federation-service');
 const { requireFederationRole } = require('../../middleware/federation-auth');
 const { validateFederationEndpoint } = require('../../utils/endpoint-validation');
 const audit = require('../../services/audit-log');

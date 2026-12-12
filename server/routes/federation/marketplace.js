@@ -2,7 +2,7 @@
 
 const express = require('express');
 const { requireFederationRole } = require('../../middleware/federation-auth');
-const { getMemoryMarketplaceService } = require('../../services/memory-marketplace-service');
+const { getMemoryMarketplaceService } = require('../../services/federation/memory-marketplace-service');
 const { listLimit } = require('./shared');
 
 const router = express.Router();

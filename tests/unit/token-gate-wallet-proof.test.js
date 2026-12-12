@@ -6,7 +6,7 @@ const assert = require('node:assert/strict')
 const nacl = require('tweetnacl')
 const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
-const tokenGate = require('../../server/services/token-gate-service')
+const tokenGate = require('../../server/services/federation/token-gate-service')
 
 const newWallet = () => {
   const keypair = nacl.sign.keyPair()

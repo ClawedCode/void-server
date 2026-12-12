@@ -158,7 +158,7 @@ test('isLoopback ignores X-Forwarded-For unless TRUST_PROXY', ...)
 
 **Files:**
 - Create: `server/plugin-loader.js` (move `loadPluginManifest`/`loadPlugins` out of `server/index.js:379-507`)
-- Create: `server/services/plugin-ai.js`
+- Create: `server/services/plugin-api/plugin-ai.js`
 - Modify: `server/index.js` (call `loadPlugins(app, core)`; `/api/plugins` response includes `capabilities` and `navItems`), `client/src/pages/PluginManager.jsx` (show capabilities as badges)
 - Test: `tests/unit/plugin-loader.test.js`, `tests/unit/plugin-ai.test.js`
 

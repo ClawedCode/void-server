@@ -8,8 +8,8 @@
  * server through an unawaited promise. Invalid input rejects with HttpError(400). A plugin asking for
  * 'critical' gets 'high'.
  */
-const { HttpError } = require('../lib/http-error');
-const { getNotifications } = require('./notifications');
+const { HttpError } = require('../../lib/http-error');
+const { getNotifications } = require('../notifications');
 
 const RATE_LIMIT = { max: 30, windowMs: 60 * 1000 };
 // 'critical' is kept for the core (failed backups, incidents): a plugin's most urgent notice is 'high'.

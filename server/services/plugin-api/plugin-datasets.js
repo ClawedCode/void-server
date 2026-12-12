@@ -8,22 +8,22 @@
 //
 // Nothing here writes, and wallets, secrets and keys are out of reach. The chat store and memory service are
 // injectable (tests); the defaults load lazily so the Neo4j driver is only pulled in when a plugin reads memories.
-const { isSafeId } = require('../lib/safe-path')
-const { isUntrustedSource } = require('./memory-inbox')
-const { scopeOf } = require('./memory-scope')
+const { isSafeId } = require('../../lib/safe-path')
+const { isUntrustedSource } = require('../memory-inbox')
+const { scopeOf } = require('../memory-scope')
 
 const MAX_MEMORIES = 10000
 
 const defaultChats = {
-  list: () => require('./chat-service').listChats(),
+  list: () => require('../chat-service').listChats(),
   messages: async (id) => {
-    const result = await require('./chat-service').getMessages(id)
+    const result = await require('../chat-service').getMessages(id)
     return result.success ? result.messages : null
   }
 }
 
 const defaultMemory = {
-  all: async () => (await require('./memory-service').getAllMemories(MAX_MEMORIES)).memories
+  all: async () => (await require('../memory-service').getAllMemories(MAX_MEMORIES)).memories
 }
 
 const str = (value) => (value === null || value === undefined ? null : String(value))
