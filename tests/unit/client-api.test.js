@@ -3,18 +3,21 @@ const assert = require('node:assert/strict')
 
 const loadApi = () => import('../../client/src/utils/api.js')
 const loadOwner = () => import('../../client/src/utils/owner.js')
+const loadFetchAuth = () => import('../../client/src/utils/fetch-auth.js')
+const loadPluginApi = () => import('../../client/src/utils/pluginApi.js')
 
 const setup = (t, { stored, fetchImpl }) => {
   const store = new Map(stored ? [['void-owner-key', stored]] : [])
   const events = new EventTarget()
   const calls = []
-  const saved = { fetch: globalThis.fetch, localStorage: globalThis.localStorage, window: globalThis.window }
+  const saved = { fetch: globalThis.fetch, localStorage: globalThis.localStorage, window: globalThis.window, location: globalThis.location }
   globalThis.localStorage = {
     getItem: k => (store.has(k) ? store.get(k) : null),
     setItem: (k, v) => store.set(k, String(v)),
     removeItem: k => store.delete(k)
   }
   globalThis.window = events
+  globalThis.location = new URL('http://localhost:4420/settings')
   globalThis.fetch = async (path, opts) => { calls.push({ path, opts }); return fetchImpl(path, opts) }
   t.after(() => {
     for (const [k, v] of Object.entries(saved)) {
@@ -43,14 +46,48 @@ test('apiFetch sends no Authorization header without a key', async (t) => {
   assert.equal(new Headers(calls[0].opts.headers).has('Authorization'), false)
 })
 
-test('apiFetch emits void:owner-required on 401', async (t) => {
-  const { events } = setup(t, { stored: 'stale', fetchImpl: () => json(401, { error: 'Owner key required' }) })
-  const { apiFetch } = await loadApi()
+const authOf = call => new Headers(call.opts.headers).get('Authorization')
+
+test('apiJson and plugin API requests carry the owner key', async (t) => {
+  const { calls } = setup(t, { stored: 'abc123', fetchImpl: () => json(200, {}) })
+  const { apiJson } = await loadApi()
+  const { createPluginApi, pluginApiPath } = await loadPluginApi()
+  const plugin = createPluginApi(pluginApiPath('/mud'), { notify () {} })
+  await apiJson('/api/x', { method: 'POST', body: { a: 1 } })
+  await plugin.json('/rooms')
+  await plugin.fetch('/map.png')
+  assert.deepEqual(calls.map(c => c.path), ['/api/x', '/api/mud/rooms', '/api/mud/map.png'])
+  for (const call of calls) assert.equal(authOf(call), 'Bearer abc123', call.path)
+})
+
+// main.jsx installs the interceptor at startup; apiFetch must not add a second header or prompt.
+for (const installed of [false, true]) {
+  test(`a 401 opens the unlock prompt exactly once (interceptor ${installed ? 'already installed' : 'not yet installed'})`, async (t) => {
+    const { events, calls } = setup(t, { stored: 'stale', fetchImpl: () => json(401, { error: 'Owner key required' }) })
+    if (installed) (await loadFetchAuth()).installFetchAuth()
+    const { apiFetch, apiJson } = await loadApi()
+    let fired = 0
+    events.addEventListener('void:owner-required', () => { fired++ })
+
+    const res = await apiFetch('/api/x')
+    assert.equal(res.status, 401)
+    assert.equal(fired, 1)
+
+    await assert.rejects(() => apiJson('/api/x'), { status: 401 })
+    assert.equal(fired, 2)
+    assert.equal(calls.length, 2)
+    assert.equal(authOf(calls[0]), 'Bearer stale')
+  })
+}
+
+test('a 401 from a sign-in route does not open the unlock prompt', async (t) => {
+  const { events } = setup(t, { fetchImpl: () => json(401, { error: 'Wrong password' }) })
+  const { apiFetch, apiJson } = await loadApi()
   let fired = 0
   events.addEventListener('void:owner-required', () => { fired++ })
-  const res = await apiFetch('/api/x')
-  assert.equal(res.status, 401)
-  assert.equal(fired, 1)
+  await apiFetch('/api/owner/status')
+  await assert.rejects(() => apiJson('/api/owner/login', { method: 'POST', body: { password: 'x' } }), { status: 401 })
+  assert.equal(fired, 0)
 })
 
 test('apiJson throws server error message', async (t) => {

@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { Braces, Download, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
+// eslint-disable-next-line no-restricted-imports -- downloads the OpenAPI document as a file
 import { apiFetch, apiJson } from '../utils/api';
 import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
 import { useSessionState } from '../hooks/useSessionState';
