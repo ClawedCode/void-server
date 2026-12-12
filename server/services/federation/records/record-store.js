@@ -1,0 +1,140 @@
+// Append-only store for published records: one immutable object file per CID plus a JSON-lines log.
+// Nothing here removes or rewrites a record; the log is the index rebuilt on load.
+const fs = require('fs')
+const path = require('path')
+const { writeFileAtomic } = require('../../../lib/atomic-json')
+const { dataPath } = require('../../../utils/data-dir')
+const { verifyRecord, snapshotHash } = require('./record-format')
+
+const OWN = 'own'
+
+const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () => new Date() } = {}) => {
+  const objectsDir = path.join(dir, 'objects')
+  const logFile = path.join(dir, 'log.jsonl')
+  const objectFile = (cid) => path.join(objectsDir, `${cid}.json`)
+
+  const entries = new Map() // cid -> { cid, kind, author, root, target, origin, at }, in add order
+  const headByAuthor = new Map()
+  let loading = null
+  let needsNewline = false // the log ended in a half-written line
+  let queue = Promise.resolve()
+
+  const index = (entry) => {
+    entries.set(entry.cid, entry)
+    headByAuthor.set(entry.author, entry.cid)
+  }
+
+  const readLog = async () => {
+    const text = await fs.promises.readFile(logFile, 'utf8').catch((err) => {
+      if (err.code === 'ENOENT') return ''
+      throw err
+    })
+    needsNewline = text !== '' && !text.endsWith('\n')
+    for (const line of text.split('\n')) {
+      const entry = line ? safeParse(line) : null
+      if (entry && typeof entry.cid === 'string' && typeof entry.author === 'string' && !entries.has(entry.cid)) {
+        index({ cid: entry.cid, kind: entry.kind, author: entry.author, root: entry.root ?? null, target: entry.target ?? null, origin: entry.origin, at: entry.at })
+      }
+    }
+  }
+
+  const load = () => {
+    loading ||= (async () => {
+      await fs.promises.mkdir(objectsDir, { recursive: true, mode: 0o700 })
+      await readLog()
+    })()
+    return loading
+  }
+
+  const appendLog = async (entry) => {
+    await fs.promises.appendFile(logFile, `${needsNewline ? '\n' : ''}${JSON.stringify({
+      at: entry.at,
+      event: entry.origin === OWN ? 'created' : 'received',
+      cid: entry.cid,
+      kind: entry.kind,
+      author: entry.author,
+      root: entry.root,
+      target: entry.target,
+      origin: entry.origin
+    })}\n`, { mode: 0o600 })
+    needsNewline = false
+    index(entry)
+  }
+
+  const addNow = async ({ cid, bytes, origin }) => {
+    const verified = verifyRecord(bytes, cid)
+    if (!verified.ok) throw new Error(`Record ${cid} does not verify: ${verified.error}`)
+    if (entries.has(cid)) return { added: false }
+    const { record } = verified
+    const existing = await fs.promises.readFile(objectFile(cid)).catch((err) => {
+      if (err.code === 'ENOENT') return null
+      throw err
+    })
+    if (existing && !existing.equals(bytes)) throw new Error(`Record object ${cid} already exists with different content`)
+    if (!existing) await writeFileAtomic(objectFile(cid), bytes, { mode: 0o600 })
+    await appendLog({ cid, kind: record.kind, author: record.author, root: record.root ?? null, target: record.target ?? null, origin, at: now().toISOString() })
+    return { added: true }
+  }
+
+  const add = async (input) => {
+    await load()
+    const run = queue.then(() => addNow(input))
+    queue = run.catch(() => {})
+    return run
+  }
+
+  const get = async (cid) => {
+    await load()
+    const entry = entries.get(cid)
+    if (!entry) return null
+    const bytes = await fs.promises.readFile(objectFile(cid))
+    return { record: JSON.parse(bytes.toString('utf8')), bytes, origin: entry.origin }
+  }
+
+  const has = async (cid) => {
+    await load()
+    return entries.has(cid)
+  }
+
+  const isOwn = async (cid) => {
+    await load()
+    return entries.get(cid)?.origin === OWN
+  }
+
+  const list = async ({ origin, author, root } = {}) => {
+    await load()
+    return [...entries.values()]
+      .filter((e) => (origin === undefined || e.origin === origin) && (author === undefined || e.author === author) && (root === undefined || e.root === root || e.cid === root))
+      .map((e) => ({ ...e }))
+  }
+
+  const headOf = async (author) => {
+    await load()
+    return headByAuthor.get(author) ?? null
+  }
+
+  const findOwnRootBySnapshot = async (hash) => {
+    await load()
+    for (const entry of entries.values()) {
+      if (entry.origin !== OWN || entry.kind !== 'publish') continue
+      const stored = await get(entry.cid)
+      if (snapshotHash(stored.record.memory) === hash) return entry.cid
+    }
+    return null
+  }
+
+  return { load, add, get, has, isOwn, list, headOf, findOwnRootBySnapshot }
+}
+
+const safeParse = (line) => {
+  try {
+    return JSON.parse(line)
+  } catch {
+    return null
+  }
+}
+
+let shared = null
+const getRecordStore = () => (shared ||= createRecordStore())
+
+module.exports = { createRecordStore, getRecordStore }

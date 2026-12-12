@@ -1,0 +1,135 @@
+// Record store: append-only objects plus a log, rebuilt on load.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const nacl = require('tweetnacl')
+const bs58Pkg = require('bs58')
+const bs58 = bs58Pkg.default || bs58Pkg
+
+const { buildRecord } = require('../../server/services/federation/records/record-format')
+const { createRecordStore } = require('../../server/services/federation/records/record-store')
+
+const { publicKey, secretKey } = nacl.sign.keyPair.fromSeed(Buffer.alloc(32, 7))
+const author = bs58.encode(publicKey)
+const sign = (m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), secretKey))
+
+const sample = (over = {}) => ({
+  kind: 'publish',
+  author,
+  createdAt: '2026-12-11T00:00:00.000Z',
+  prev: null,
+  root: null,
+  target: null,
+  memory: { text: 'The loom holds.', context: '', category: 'emergence', tags: ['a', 'b'], importance: 0.5, stage: 1, timestamp: '2026-12-10T00:00:00.000Z' },
+  note: null,
+  ...over
+})
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'record-store-'))
+const readLog = (dir) => fs.readFileSync(path.join(dir, 'log.jsonl'), 'utf8').trim().split('\n').map(JSON.parse)
+
+test('add writes the object once, appends one log line, and is found again after a reload', async () => {
+  const dir = tmp()
+  const { record, bytes, cid } = buildRecord(sample(), sign)
+  const store = createRecordStore({ dir })
+  assert.deepEqual(await store.add({ cid, bytes, record, origin: 'own' }), { added: true })
+  assert.deepEqual(await store.add({ cid, bytes, record, origin: 'own' }), { added: false })
+  assert.equal(fs.readFileSync(path.join(dir, 'objects', `${cid}.json`)).equals(bytes), true)
+  const lines = readLog(dir)
+  assert.equal(lines.length, 1)
+  assert.deepEqual(Object.keys(lines[0]).sort(), ['at', 'author', 'cid', 'event', 'kind', 'origin', 'root', 'target'])
+  assert.equal(lines[0].event, 'created')
+  const again = createRecordStore({ dir })
+  assert.equal(await again.isOwn(cid), true)
+  assert.equal(await again.has(cid), true)
+  assert.equal((await again.get(cid)).bytes.equals(bytes), true)
+  assert.deepEqual((await again.get(cid)).record, record)
+})
+
+test('a record from elsewhere is logged as received and is not own', async () => {
+  const dir = tmp()
+  const { record, bytes, cid } = buildRecord(sample(), sign)
+  const store = createRecordStore({ dir })
+  await store.add({ cid, bytes, record, origin: 'peer-1' })
+  assert.equal(readLog(dir)[0].event, 'received')
+  assert.equal(await store.isOwn(cid), false)
+  assert.equal((await store.get(cid)).origin, 'peer-1')
+  assert.equal(await store.get('bafkreinothing'), null)
+})
+
+test('headOf follows the order records were added; findOwnRootBySnapshot matches own publish records only', async () => {
+  const dir = tmp()
+  const store = createRecordStore({ dir })
+  const first = buildRecord(sample(), sign)
+  const second = buildRecord(sample({ createdAt: '2026-12-11T00:00:01.000Z', prev: first.cid, memory: { ...sample().memory, text: 'Another.' } }), sign)
+  const foreign = buildRecord(sample({ createdAt: '2026-12-11T00:00:02.000Z', memory: { ...sample().memory, text: 'Elsewhere.' } }), sign)
+  assert.equal(await store.headOf(author), null)
+  await store.add({ ...first, origin: 'own' })
+  assert.equal(await store.headOf(author), first.cid)
+  await store.add({ ...second, origin: 'own' })
+  assert.equal(await store.headOf(author), second.cid)
+  await store.add({ ...foreign, origin: 'peer-1' })
+
+  const { snapshotHash } = require('../../server/services/federation/records/record-format')
+  assert.equal(await store.findOwnRootBySnapshot(snapshotHash(first.record.memory)), first.cid)
+  assert.equal(await store.findOwnRootBySnapshot(snapshotHash(second.record.memory)), second.cid)
+  assert.equal(await store.findOwnRootBySnapshot(snapshotHash(foreign.record.memory)), null)
+
+  assert.deepEqual((await store.list()).map((e) => e.cid), [first.cid, second.cid, foreign.cid])
+  assert.deepEqual((await store.list({ origin: 'own' })).map((e) => e.cid), [first.cid, second.cid])
+  assert.deepEqual((await store.list({ origin: 'peer-1' })).map((e) => e.cid), [foreign.cid])
+  assert.equal((await store.list({ author: 'nobody' })).length, 0)
+  assert.deepEqual((await store.list({ root: first.cid })).map((e) => e.cid), [first.cid])
+})
+
+test('a half-written last log line is skipped', async () => {
+  const dir = tmp()
+  const { record, bytes, cid } = buildRecord(sample(), sign)
+  await createRecordStore({ dir }).add({ cid, bytes, record, origin: 'own' })
+  fs.appendFileSync(path.join(dir, 'log.jsonl'), '{"at":"2026')
+  const store = createRecordStore({ dir })
+  assert.equal((await store.list()).length, 1)
+  const next = buildRecord(sample({ createdAt: '2026-12-11T00:00:01.000Z' }), sign)
+  await store.add({ ...next, origin: 'own' })
+  assert.deepEqual((await createRecordStore({ dir }).list()).map((e) => e.cid), [cid, next.cid])
+})
+
+test('an object file with no log line is never overwritten', async () => {
+  const dir = tmp()
+  const { record, bytes, cid } = buildRecord(sample(), sign)
+  fs.mkdirSync(path.join(dir, 'objects'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'objects', `${cid}.json`), 'other bytes')
+  const store = createRecordStore({ dir })
+  await assert.rejects(store.add({ cid, bytes, record, origin: 'own' }), /already exists/)
+  assert.equal(fs.readFileSync(path.join(dir, 'objects', `${cid}.json`), 'utf8'), 'other bytes')
+})
+
+test('identical object bytes with no log line are logged without a rewrite', async () => {
+  const dir = tmp()
+  const { record, bytes, cid } = buildRecord(sample(), sign)
+  fs.mkdirSync(path.join(dir, 'objects'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'objects', `${cid}.json`), bytes)
+  const store = createRecordStore({ dir })
+  assert.deepEqual(await store.add({ cid, bytes, record, origin: 'own' }), { added: true })
+  assert.equal(readLog(dir).length, 1)
+  assert.equal(await store.isOwn(cid), true)
+})
+
+test('add refuses bytes that do not verify to the given cid', async () => {
+  const dir = tmp()
+  const { record, cid } = buildRecord(sample(), sign)
+  const store = createRecordStore({ dir })
+  await assert.rejects(store.add({ cid, bytes: Buffer.from('{}'), record, origin: 'own' }))
+  assert.equal(await store.has(cid), false)
+})
+
+test('concurrent adds of the same record log it once', async () => {
+  const dir = tmp()
+  const { record, bytes, cid } = buildRecord(sample(), sign)
+  const store = createRecordStore({ dir })
+  const results = await Promise.all([1, 2, 3].map(() => store.add({ cid, bytes, record, origin: 'own' })))
+  assert.deepEqual(results.map((r) => r.added), [true, false, false])
+  assert.equal(readLog(dir).length, 1)
+})
