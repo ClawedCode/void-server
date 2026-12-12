@@ -32,13 +32,13 @@ test('updateJson serializes read-modify-write', async () => {
 })
 
 test('updateJson writes the next data and resolves with the result', async () => {
-  const file = path.join(tmpDir(), 'list.json')
+  const file = path.join(tmp(), 'list.json')
   assert.equal(await updateJson(file, [], (list) => [[...list, 'a'], list.length + 1]), 1)
   assert.equal(fs.readFileSync(file, 'utf8'), '[\n  "a"\n]\n')
 })
 
 test('updateJson shares the core update lock for the same file', async () => {
-  const file = path.join(tmpDir(), 'shared.json')
+  const file = path.join(tmp(), 'shared.json')
   const order = []
   const held = core.withLock(`update:${path.resolve(file)}`, async () => { await new Promise(r => setTimeout(r, 20)); order.push('held') })
   const updated = updateJson(file, {}, () => { order.push('update'); return [{}, null] })
@@ -47,7 +47,7 @@ test('updateJson shares the core update lock for the same file', async () => {
 })
 
 test('writeFileAtomic writes bytes', async () => {
-  const file = path.join(tmpDir(), 'card.png')
+  const file = path.join(tmp(), 'card.png')
   await writeFileAtomic(file, Buffer.from([1, 2, 3]))
   assert.deepEqual(fs.readFileSync(file), Buffer.from([1, 2, 3]))
 })
