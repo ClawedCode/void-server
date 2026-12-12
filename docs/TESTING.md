@@ -37,6 +37,8 @@ npm run test:coverage:report    # Generate HTML report from V8 data
 
 `npm run test:unit` runs `node --test` over every `*.test.js` in `tests/unit/`, `server/` and every in-tree plugin's `plugins/void-plugin-*/tests/` (see `scripts/test-unit.js`) in a single parallel `node --test` run. The run cannot hang: each test has a 2-minute limit (`--test-timeout`; on Node 22 the limit is per file), and each file's process exits once its tests are done, even with a server or timer left open (`--test-force-exit`). On Node 22, and on Node 24 before 24.18 or 26 before 26.2, that runner has a bug (nodejs/node#62704) that can fail a random file with "Unable to deserialize cloned data". The script prints a note on those versions; rerun, or use Node 24.18+ for a reliable run. The Docker image does not run unit tests; the PR Checks workflow does, on the Node major of the Dockerfile base image. `npm test` is an alias for `npm run test:unit`.
 
+Tests that need a tool CI does not have skip themselves when it is missing, with the reason in the output: Chrome for the renderer end-to-end tests, ffmpeg for video, and a speech engine (`say` or `espeak-ng`) for `plugins/void-plugin-vocals/tests/engines-real.test.js`. Everything else in the vocals plugin runs against a fake engine runner and synthetic signals.
+
 ### Unit coverage
 
 `npm run test:unit:coverage` runs the same suite with `--experimental-test-coverage`: a line/branch/function table per file at the end of the spec output, and an LCOV file at `coverage/unit/lcov.info` (git-ignored) for editors and coverage tools. Test files, `tests/` helpers and `node_modules` are left out of the numbers.
