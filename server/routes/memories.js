@@ -18,6 +18,15 @@ const { createHygieneRouter } = require('./memory-hygiene');
 const { createInboxRouter } = require('./memory-inbox');
 const { parseScopeList } = require('../services/memory-scope');
 
+// Responses never carry a memory's embedding (thousands of numbers each, of no use to a client). It is
+// dropped here only: the services keep it, since updateMemory writes back the vector it read.
+const withoutEmbedding = (memory) => {
+  if (!memory || typeof memory !== 'object') return memory;
+  const { embedding: _embedding, ...rest } = memory;
+  return rest;
+};
+const withoutEmbeddings = (memories) => (memories || []).map(withoutEmbedding);
+
 const DEFAULT_LIST_LIMIT = 100;
 const MAX_LIST_LIMIT = 10000;
 
@@ -39,7 +48,7 @@ router.get('/', async (req, res) => {
 
   res.json({
     success: true,
-    memories: items,
+    memories: withoutEmbeddings(items),
     statistics,
     categories: memoryService.CATEGORIES,
     stages: memoryService.STAGES,
@@ -73,7 +82,7 @@ router.get('/search', async (req, res) => {
     success: true,
     query: q,
     count: memories.length,
-    memories,
+    memories: withoutEmbeddings(memories),
     search
   });
 });
@@ -92,7 +101,7 @@ router.get('/filter', async (req, res) => {
     success: true,
     filters,
     count: items.length,
-    memories: items,
+    memories: withoutEmbeddings(items),
     ...paging
   });
 });
@@ -108,12 +117,13 @@ router.get('/stats', async (req, res) => {
   });
 });
 
-// GET /api/memories/graph - Graph data for visualization
+// GET /api/memories/graph - Graph data for visualization: the newest memories (up to `limit`; `truncated`
+// when there are more), with only the fields the graph shows
 router.get('/graph', async (req, res) => {
 
   const graphData = await memoryService.getGraphData();
 
-  console.log(`✅ Graph data: ${graphData.nodes.length} nodes, ${graphData.edges.length} edges`);
+  console.log(`✅ Graph data: ${graphData.nodes.length} nodes, ${graphData.edges.length} edges${graphData.truncated ? ` (newest ${graphData.limit} memories)` : ''}`);
 
   res.json({
     success: true,
@@ -220,7 +230,7 @@ router.get('/:id', async (req, res) => {
 
   res.json({
     success: true,
-    memory
+    memory: withoutEmbedding(memory)
   });
 });
 
@@ -235,7 +245,7 @@ router.get('/:id/related', async (req, res) => {
     success: true,
     memoryId: id,
     count: related.length,
-    related
+    related: withoutEmbeddings(related)
   });
 });
 
@@ -246,7 +256,7 @@ router.post('/', async (req, res) => {
 
   res.status(201).json({
     success: true,
-    memory
+    memory: withoutEmbedding(memory)
   });
 });
 
@@ -260,7 +270,7 @@ router.put('/:id', async (req, res) => {
     return res.status(404).json(result);
   }
 
-  res.json(result);
+  res.json({ ...result, memory: withoutEmbedding(result.memory) });
 });
 
 // DELETE /api/memories/:id - Delete memory
@@ -298,11 +308,13 @@ router.post('/sync', async (req, res) => {
 // GET /api/memories/maintenance/all - Get maintenance data
 router.get('/maintenance/all', async (req, res) => {
 
-  const data = await memoryService.getMaintenanceData();
+  const { untagged, noSource, ...data } = await memoryService.getMaintenanceData();
 
   res.json({
     success: true,
-    ...data
+    ...data,
+    untagged: withoutEmbeddings(untagged),
+    noSource: withoutEmbeddings(noSource)
   });
 });
 

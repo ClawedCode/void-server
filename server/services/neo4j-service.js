@@ -108,6 +108,9 @@ const memoryParams = (memory) => ({
   relatedUsers: memory.relatedUsers || []
 });
 
+// How much of a memory's text the graph view gets
+const GRAPH_PREVIEW_LENGTH = 200;
+
 const DRIVER_CONFIG = { maxConnectionPoolSize: 50, connectionAcquisitionTimeout: 5000 };
 
 // While Neo4j is down, isAvailable()/connect() reuse the last failure for this long instead of probing again
@@ -553,22 +556,25 @@ class Neo4jService {
   }
 
   /**
-   * Get graph data for visualization
+   * Graph data for visualization: the newest `limit` memories, each with only the fields the graph shows
+   * (never the embedding or the full text), and their outgoing RELATES_TO and MENTIONS relationships
    */
-  async getGraphData() {
+  async getGraphData(limit) {
     const cypher = `
       MATCH (m:Memory)
+      WITH m ORDER BY m.timestamp DESC LIMIT $limit
       OPTIONAL MATCH (m)-[r:RELATES_TO|MENTIONS]->(target)
-      RETURN m,
-             collect({
-               type: type(r),
-               target: CASE WHEN target:Memory THEN target.id WHEN target:User THEN target.handle ELSE null END,
-               label: CASE WHEN target:User THEN 'User' ELSE null END
-             }) as relationships
-      ORDER BY m.timestamp DESC
+      WITH m, collect(CASE WHEN target:Memory OR target:User THEN {
+               type: toLower(type(r)),
+               target: CASE WHEN target:Memory THEN target.id ELSE target.handle END,
+               user: target:User
+             } END) AS relationships
+      RETURN m.id AS id, m.category AS category, m.stage AS stage, m.timestamp AS timestamp, m.tags AS tags,
+             left(coalesce(m.content, ''), $previewLength) AS contentPreview, relationships
+      ORDER BY timestamp DESC
     `;
 
-    return await this.read(cypher);
+    return await this.read(cypher, { limit: neo4j.int(limit), previewLength: neo4j.int(GRAPH_PREVIEW_LENGTH) });
   }
 }
 

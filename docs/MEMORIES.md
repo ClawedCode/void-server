@@ -44,7 +44,7 @@ Each memory contains:
 | `importance` | Priority weight (0.0-1.0) |
 | `tags` | Keywords for search |
 | `timestamp` | When the memory was created |
-| `embedding` | Vector from the embedding model (its size depends on the model, e.g. 768 for `nomic-embed-text`) |
+| `embedding` | Vector from the embedding model (its size depends on the model, e.g. 768 for `nomic-embed-text`). Kept in the graph and the backups; API responses leave it out |
 | `source` | Where the memory came from (`manual`, `chat`, `llm-extracted`, `federation`, `marketplace`, ...) |
 | `scope` | Where it is recalled: `shared` (default) or `space:<id>` / `person:<id>`; see [Scopes](#scopes). A memory without the property counts as `shared` |
 | `mergedFrom` | Ids of duplicates merged into this memory (set by Hygiene → Merge) |
@@ -119,8 +119,8 @@ Memories the server did not get from you wait here for review; see [Memory Inbox
 
 Keeps the graph clean. Merges and backfills are recorded in the audit log.
 
-- **Search indexes** - Whether the full-text and vector indexes are ready, the vector dimension, and how many memories need re-embedding after an embedding model change
-- **Re-embed** - Shown when memories need re-embedding: embeds them again with the current model, 32 at a time, with a progress bar (live over the socket) and a Cancel button. A batch is saved only when the model answered for all of it, so stopping, a failure or a restart never leaves a memory half-done; the next run carries on with the memories still to do. If the embedding model is not reachable it says so and changes nothing. Only one run at a time
+- **Search indexes** - Whether the full-text and vector indexes are ready, the vector dimension, and how many memories need re-embedding: those embedded by a model with another vector size, and those saved with no embedding while the model was down
+- **Re-embed** - Shown when memories need re-embedding: embeds them with the current model, 32 at a time, with a progress bar (live over the socket) and a Cancel button. A batch is saved only when the model answered for all of it, so stopping, a failure or a restart never leaves a memory half-done; the next run carries on with the memories still to do. If the embedding model is not reachable it says so and changes nothing. Only one run at a time
 - **Duplicates** - Groups memories with identical text (after folding case, punctuation and whitespace) or near-identical embeddings (cosine similarity at or above the threshold, 0.95 by default). Pick the memory to keep and merge: the others' relationships and the highest importance move onto it, their ids are added to its `mergedFrom` list, and they are deleted, all in one transaction
 - **Memories without a source** - Memories with no `source` property (federated memories record their origin and are not listed). Select some, choose a label such as `manual` or `imported`, and backfill; memories that already have a source are never overwritten
 
@@ -130,7 +130,7 @@ Keeps the graph clean. Merges and backfills are recorded in the audit log.
 
 Interactive 3D graph visualization of your memory network.
 
-- **Nodes** - Each memory is a node, colored by category
+- **Nodes** - Each memory is a node, colored by category. The graph holds the 2,000 most recent memories; with more than that, a notice says older ones are left out
 - **Edges** - Relationships between memories
 - **Controls** - Rotate, zoom, and pan the graph
 - **Click** - Select a node to view memory details
@@ -266,7 +266,7 @@ GET    /api/memories/search?q=&limit=&scopes=   # Hybrid search (shared + scopes
 GET    /api/memories/scopes       # Scopes in use with memory counts
 GET    /api/memories/filter?category=&stage=&tags=&minImportance=&scope=&limit=&offset=   # Filtered page (default 50, at most 500; most important first), with total/hasMore
 GET    /api/memories/stats        # Counts over every memory by category/stage/type
-GET    /api/memories/graph        # Graph data for visualization
+GET    /api/memories/graph        # Graph data for visualization: the newest 2000 memories (`truncated` when there are more), only the fields the graph shows
 GET    /api/memories/context      # Get relevant memories for chat (shared + ?scopes=)
 GET    /api/memories/:id          # Get single memory
 GET    /api/memories/:id/related  # Find related memories
