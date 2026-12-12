@@ -348,9 +348,6 @@ async function getStats() {
 }
 
 module.exports = {
-  generateAudioContentHash,
-  normalizeTrackForExport,
-  prepareTrackForImport,
   exportTracks,
   importTracks,
   deltaSync,

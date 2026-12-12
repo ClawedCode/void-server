@@ -1,12 +1,12 @@
 // Scopes in the memory service and chat recall: formatted memories carry their scope, writes validate it,
 // the graph write never drops an existing scope, and every recall source (hybrid search, memories about a
-// user, same category, recent important, file backup) returns shared plus the active scopes only.
+// user, same category, recent important) returns shared plus the active scopes only.
 process.env.NEO4J_URI = 'bolt://127.0.0.1:9'
 process.env.OLLAMA_URL = 'http://127.0.0.1:9'
 const os = require('os')
 const fs = require('fs')
 const path = require('path')
-// Own data dir: this file writes a memories.json backup that other test files must not see
+// Own data dir, so nothing written here is seen by other test files
 process.env.VOID_DATA_DIR = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mem-scope-')), 'data')
 
 const test = require('node:test')
@@ -16,7 +16,6 @@ const memoryService = require('../../server/services/memory-service')
 const queryService = require('../../server/services/memory-query-service')
 const { Neo4jService, getNeo4jService } = require('../../server/services/neo4j-service')
 const { getEmbeddingService } = require('../../server/services/embedding-service')
-const { dataPath } = require('../../server/utils/data-dir')
 const { fakeEmbed, fakeOllamaFetch } = require('./helpers/fake-embedder')
 
 // Replace methods on a shared service for one test; anything not replaced must not be reached.
@@ -94,19 +93,12 @@ test('hybrid search through the service passes the active scopes, shared only by
   assert.deepEqual(seen, [{ limit: 3, scopes: ['shared'] }, { limit: 3, scopes: ['shared', 'person:ana'] }])
 })
 
-test('file-backup search (Neo4j down) filters by scope too', async () => {
-  const file = dataPath('memories', 'memories.json')
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, JSON.stringify({ memories: [
-    { id: 'a', content: { text: 'void cats' } },
-    { id: 'b', content: { text: 'void cats at work' }, scope: 'space:work' },
-    { id: 'c', content: { text: 'void cats at home' }, scope: 'space:home' }
-  ] }))
+test('search with Neo4j down answers 503 instead of an empty result', async () => {
   const db = { isAvailable: async () => false }
-  const shared = await memoryService.searchMemoriesWithProvenance('void', {}, { db, search: null })
-  assert.deepEqual(shared.memories.map(m => m.id), ['a'])
-  const work = await memoryService.searchMemoriesWithProvenance('void', { scopes: ['shared', 'space:work'] }, { db, search: null })
-  assert.deepEqual(work.memories.map(m => m.id), ['a', 'b'])
+  await assert.rejects(
+    memoryService.searchMemoriesWithProvenance('void', {}, { db, search: null }),
+    err => err.status === 503
+  )
 })
 
 // ---------- chat recall (memory-query-service) ----------

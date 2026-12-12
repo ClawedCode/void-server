@@ -251,18 +251,6 @@ function requireTokens(feature, options = {}) {
 }
 
 /**
- * Clear balance cache for a wallet
- * @param {string} publicKey - Wallet to clear
- */
-function clearCache(publicKey) {
-  if (publicKey) {
-    balanceCache.delete(publicKey);
-  } else {
-    balanceCache.clear();
-  }
-}
-
-/**
  * Get token gate configuration for client
  */
 function getConfig() {
@@ -288,7 +276,6 @@ function isValidWallet(address) {
 
 module.exports = {
   CLAWED_TOKEN,
-  ACCESS_TIERS,
   FEATURE_GATES,
   getClawedBalance,
   getTierForBalance,
@@ -296,7 +283,6 @@ module.exports = {
   createWalletChallenge,
   verifyWalletProof,
   requireTokens,
-  clearCache,
   getConfig,
   isValidWallet,
   rpcUrlFromEnv

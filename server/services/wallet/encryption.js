@@ -133,6 +133,5 @@ function decrypt(encryptedData) {
 module.exports = {
   encrypt,
   decrypt,
-  generateKey,
   loadOrCreateKey
 };

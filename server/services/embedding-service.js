@@ -272,27 +272,6 @@ class EmbeddingService {
   }
 
   /**
-   * Find most similar embeddings to a query embedding
-   */
-  findMostSimilar(queryEmbedding, embeddings, limit = 5) {
-    if (!queryEmbedding || !embeddings || embeddings.length === 0) {
-      return [];
-    }
-
-    const similarities = embeddings
-      .filter(e => e.vector)
-      .map((embedding, index) => ({
-        index,
-        similarity: this.cosineSimilarity(queryEmbedding, embedding.vector),
-        data: embedding.data
-      }));
-
-    return similarities
-      .sort((a, b) => b.similarity - a.similarity)
-      .slice(0, limit);
-  }
-
-  /**
    * Get service status
    */
   getStatus() {

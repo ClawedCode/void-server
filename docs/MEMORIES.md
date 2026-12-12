@@ -204,7 +204,7 @@ The indexes are created when Neo4j connects (`CREATE ... INDEX ... IF NOT EXISTS
 | Ollama unreachable | Full-text only | `fulltext-only`, note `embedding-unavailable` |
 | Embedding model changed size | The vector index is dropped and re-created for the new size; memories embedded with the old model are left out of vector search until re-embedded (count shown on the Hygiene tab and logged) | note `vector-dimension-mismatch` while rebuilding, then `reembed-needed` |
 | Neo4j older than 5.11 (no vector indexes) | Cosine similarity computed in the server over every stored embedding (slow on large graphs; logged as a warning) | `hybrid-in-process-vector`, note `vector-index-unsupported` |
-| Neo4j offline | Substring search of the JSON file backup | `file-backup` |
+| Neo4j offline | Nothing is searched; the call answers 503 (as does listing, reading or creating a memory) | none |
 
 ## Scopes
 
@@ -227,7 +227,7 @@ Ids are 1-64 letters, digits, `_ . @ -`, starting with a letter or digit.
 | Plugins (`memory` capability) | `shared`, plus the `scopes` option (see [PLUGINS.md](PLUGINS.md#capabilities)) |
 | `GET /api/memories/search`, `GET /api/memories/context` | `shared`, plus `?scopes=space:a,person:b` |
 
-The filter is part of every recall query: the vector index query, the full-text index query, the in-process cosine fallback, the memories-about-the-user, same-category and recent-important queries, and the file-backup search used while Neo4j is down. Results are checked again in the server before they are returned. The vector index picks its nearest neighbours before the filter runs, so it is asked for twice the usual candidates.
+The filter is part of every recall query: the vector index query, the full-text index query, the in-process cosine fallback, the memories-about-the-user, same-category and recent-important queries. Results are checked again in the server before they are returned. The vector index picks its nearest neighbours before the filter runs, so it is asked for twice the usual candidates.
 
 **Writes.** A memory written in a chat with a space (a model proposal, a folded-history recollection) gets that space as its scope. `POST /api/memories`, `PUT /api/memories/:id` and MCP `memory_add` take a `scope`; a malformed scope answers 400. Updating a memory without a scope never changes its scope.
 
@@ -274,7 +274,7 @@ POST   /api/memories              # Create memory
 PUT    /api/memories/:id          # Update memory
 DELETE /api/memories/:id          # Delete memory
 POST   /api/memories/:id/access   # Track memory access
-POST   /api/memories/sync         # Sync file backup to Neo4j
+POST   /api/memories/sync         # Import a leftover memories.json from an older install into Neo4j
 
 GET    /api/memories/hygiene/duplicates?threshold=   # Duplicate groups (threshold 0.5-1, default 0.95)
 POST   /api/memories/hygiene/merge                   # { survivorId, duplicateIds }

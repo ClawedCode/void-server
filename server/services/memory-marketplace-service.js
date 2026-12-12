@@ -509,7 +509,5 @@ function getMemoryMarketplaceService() {
 
 module.exports = {
   MemoryMarketplaceService,
-  getMemoryMarketplaceService,
-  QUALITY_WEIGHTS,
-  REPUTATION_TIERS
+  getMemoryMarketplaceService
 };
