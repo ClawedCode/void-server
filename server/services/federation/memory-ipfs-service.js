@@ -19,12 +19,15 @@ const fs = require('fs').promises;
 const path = require('path');
 const { dataPath } = require('../../utils/data-dir');
 const { SHARED, SHARED_ONLY, isShared } = require('../memory-scope');
+const { getRecordService } = require('./records/record-service');
 const { getMemoryInbox, registerApprovalHook } = require('../memory-inbox');
 
 const notShared = (ids) => ({
   success: false,
   error: `Only shared memories can be pinned or published; scoped: ${ids.slice(0, 10).join(', ')}`
 });
+
+const RECORD_UNPIN_REFUSAL = 'This CID is a published record and cannot be unpinned. Published records are permanent.';
 
 // Quality threshold for auto-pinning
 const AUTO_PIN_QUALITY_THRESHOLD = 10.0;
@@ -90,6 +93,7 @@ function serializeMemory(memory) {
  */
 async function pinMemory(memory, options = {}) {
   if (!isShared(memory)) return notShared([memory.id]);
+  if (memory.recordRoot) return { success: false, error: 'This memory is already published as a record.' };
   await initialize();
 
   const serialized = serializeMemory(memory);
@@ -315,6 +319,10 @@ async function unpinMemory(memoryId) {
   const cid = result[0]?.cid;
   if (!cid) {
     return { success: false, error: 'Memory not pinned to IPFS' };
+  }
+
+  if (await getRecordService().isOwnRecord(cid)) {
+    return { success: false, error: RECORD_UNPIN_REFUSAL };
   }
 
   // Unpin from IPFS
