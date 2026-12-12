@@ -33,6 +33,7 @@ Immutable, signed, content-addressed records of shared memories, addressed by CI
 - [ ] Dedupe the lineage input by CID, so a record listed twice is counted once (record-lineage.js `resolveLineage`)
 - [ ] Re-fetch a missing own record file from the local IPFS node instead of only listing it as unavailable (record-service.js `readLineage`)
 - [ ] A withdrawn memory cannot yet be published again as a new record from the Memories page (its row only offers History)
+- [ ] Re-publishing (through the API) a withdrawn memory whose withdrawal record file is missing clears its Withdrawn mark; keep the mark when the author's withdrawal is listed but unreadable
 
 ### Receiving and mirroring
 - [ ] Import by CID through the memory inbox, the two peer routes, the mirror job with its limits, drop and block, the Records tab
