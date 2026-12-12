@@ -9,8 +9,13 @@ import {
   postToPreview,
   readPreviewMessage,
 } from '../../utils/audio-preview-frame.js';
+// The installed Tone.js build (the one the server-side renderer uses), emitted as a static asset
+import toneScriptUrl from 'tone/build/Tone.js?url';
 
-const PREVIEW_DOCUMENT = buildPreviewDocument(window.location.origin);
+const PREVIEW_DOCUMENT = buildPreviewDocument(
+  window.location.origin,
+  new URL(toneScriptUrl, window.location.href).href
+);
 
 const CLICK_AGAIN = 'Click play again to start audio';
 
