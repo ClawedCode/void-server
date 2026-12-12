@@ -46,6 +46,30 @@ test('setActive(false) drops the relay and the pending discovery; setActive(true
   service.stop()
 })
 
+test('setActive(false) cancels the DHT\'s pending first bootstrap; setActive(true) schedules it again', () => {
+  const dht = require('../../server/services/federation/dht-service')
+  const { FederationService } = require('../../server/services/federation/federation-service')
+  dht.stop()
+  const dhtService = dht.getDHTService()
+  let bootstraps = 0
+  dhtService.bootstrap = async () => { bootstraps++ }
+  dhtService.startRefreshLoop()
+  const service = new FederationService()
+
+  service.setActive(false)
+  assert.equal(dhtService.bootstrapTimer, null)
+  service.setActive(false)
+  service.setActive(true)
+  const rescheduled = dhtService.bootstrapTimer
+  assert.notEqual(rescheduled, null)
+  // Switching on again schedules nothing more
+  service.setActive(true)
+  assert.equal(dhtService.bootstrapTimer, rescheduled)
+  assert.equal(bootstraps, 0)
+  dht.stop()
+  service.stop()
+})
+
 test('setActive(true) leaves a DHT-only node without a relay alone', () => {
   const { FederationService } = require('../../server/services/federation/federation-service')
   const service = new FederationService()

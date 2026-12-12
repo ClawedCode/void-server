@@ -2,6 +2,21 @@
 
 Scope: federation peer discovery, messaging, memory export/import/sync, relay controls, and wallet routes used in federation flows.
 
+## Status (December 2026)
+
+Every finding below has been resolved; the text after this section is the audit as written in January and describes the code of that time. The current federation security model, with what is still not covered, is in [FEDERATION.md](FEDERATION.md#security-model) and [SECURITY.md](SECURITY.md#federation-security).
+
+| Finding | Status |
+|---------|--------|
+| Federation endpoints lack authN/authZ | Resolved: admin routes need the owner, a local caller or the admin token in every auth mode; memory and audio transfer needs a `verified` or `trusted` peer with a signed, single-use request proof ([access table](FEDERATION.md#access-control)) |
+| Token gate bypass (feature-name mismatch) | Resolved: every gated feature is mapped, an unknown feature is refused, and the gated routes need a signed wallet challenge |
+| SSRF via peer add and DHT traffic | Resolved: one endpoint check on every outbound request, redirects not followed; DNS rebinding remains a documented residual risk ([SSRF Protection](FEDERATION.md#ssrf-protection)) |
+| DHT routing table poisoning / nodeId spoofing | Resolved: `nodeId` must be `sha256(publicKey)`, announcements are signed, and an unsigned description cannot change a known node |
+| Challenge-response as a signing oracle | Resolved: `/verify/challenge` and `/verify/complete` are gone; `/verify/respond` signs only a purpose-tagged object naming both servers, and only the verifying server's own check raises trust |
+| Secure-message memory sharing ignores trust; signatures optional | Resolved: data message types need `verified` or `trusted`; signatures are required by default and bound to every stored field |
+| Resource exhaustion on memory import | Resolved: body size caps, rate limits, and imports held in a capped review inbox instead of being embedded |
+| Token-gate middleware does not validate wallet format | Resolved: an invalid address gets `400` |
+
 ## High-Level Summary
 The federation surface is currently exposed without authentication or authorization. Several routes allow untrusted callers to modify trust state, add peers, or export/import memories. Token gating is also bypassed due to feature-name mismatches. DHT endpoints accept unauthenticated announcements, enabling routing table poisoning and SSRF.
 

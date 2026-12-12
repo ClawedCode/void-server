@@ -1,13 +1,22 @@
 // What another void-server puts on the wire, built with the functions the exporting side uses: the
-// identity proof of a relayed message and signed memory and audio exports. Require it after the test
+// identity proof of a relayed message and signed memory and audio exports, and the server itself. Require it after the test
 // has set VOID_DATA_DIR (it loads the sync services).
 const nacl = require('tweetnacl')
 const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
+const { FederationService } = require('../../../server/services/federation/federation-service')
 const { signRequest, RELAY_METHOD } = require('../../../server/services/federation/peer-trust')
 const { isHash } = require('../../../server/services/federation/export-integrity')
 const { generateContentHash, memoryDigest } = require('../../../server/services/federation/memory-sync-service')
 const { contentHashOfCode, trackDigest } = require('../../../server/services/federation/audio-sync-service')
+
+// Another server: its own keypair, signing and encrypting as a real peer does
+const remoteServer = (serverId) => {
+  const keys = nacl.sign.keyPair()
+  const remote = new FederationService()
+  remote.identity = { serverId, publicKey: bs58.encode(keys.publicKey), secretKey: bs58.encode(keys.secretKey) }
+  return remote
+}
 
 // A wallet a server signs its exported items with
 const newWallet = () => {
@@ -18,7 +27,7 @@ const newWallet = () => {
   }
 }
 
-// The proof `remote` puts in the payload of a relayed message of `type` for the server `audience`
+// The proof `remote` (a remoteServer) puts in the payload of a relayed message of `type` for the server `audience`
 const relayProof = (remote, audience, type) => {
   const { proof, nonce, timestamp } = signRequest(remote, { audience, method: RELAY_METHOD, path: type })
   return { requesterProof: proof, requesterNonce: nonce, requesterTimestamp: timestamp }
@@ -60,4 +69,4 @@ const signedExport = (kind, remote, items, { wallet, manifest: overrides } = {})
   return { manifest, signature: remote.sign(manifest), [list]: items }
 }
 
-module.exports = { newWallet, relayProof, signItem, signedExport, generateContentHash, memoryDigest, contentHashOfCode, trackDigest }
+module.exports = { remoteServer, newWallet, relayProof, signItem, signedExport, generateContentHash, memoryDigest, contentHashOfCode, trackDigest }

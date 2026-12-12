@@ -5,6 +5,7 @@ const { getFederationService } = require('../../services/federation/federation-s
 const { getPeerService } = require('../../services/federation/peer-service');
 const { requireFederationRole, isFederationAdmin } = require('../../middleware/federation-auth');
 const tokenGate = require('../../services/federation/token-gate-service');
+const { relayClientOr400 } = require('./shared');
 
 const router = express.Router();
 
@@ -42,13 +43,8 @@ router.get('/relay/status', async (req, res) => {
 
 // POST /api/federation/relay/reconnect - Force re-authentication with relay
 router.post('/relay/reconnect', requireFederationRole('admin'), (req, res) => {
-
-  const federation = getFederationService();
-  const relayClient = federation.relayClient;
-
-  if (!relayClient) {
-    return res.status(400).json({ success: false, error: 'Relay client not initialized' });
-  }
+  const relayClient = relayClientOr400(res);
+  if (!relayClient) return;
 
   // Disconnect and reconnect (connect is async, status updates via WebSocket)
   relayClient.disconnect();
@@ -69,23 +65,12 @@ router.put('/relay/auth-wallet', requireFederationRole('admin'), async (req, res
     return res.status(400).json({ success: false, error: 'publicKey required' });
   }
 
-  const federation = getFederationService();
-  const relayClient = federation.relayClient;
+  const relayClient = relayClientOr400(res);
+  if (!relayClient) return;
 
-  if (!relayClient) {
-    return res.status(400).json({ success: false, error: 'Relay client not initialized' });
-  }
-
-  // Update the auth wallet setting
+  // Update the auth wallet setting, and drop the persisted session so the next connect signs in with it
   relayClient.setAuthWallet(publicKey);
-
-  // Clear the persisted session so next reconnect uses new wallet
-  const fs = require('fs');
-  const sessionFile = require('../../utils/data-dir').dataPath('federation-session.json');
-  if (fs.existsSync(sessionFile)) {
-    fs.unlinkSync(sessionFile);
-    console.log('🌐 Relay: Cleared persisted session for new wallet');
-  }
+  relayClient.clearPersistedSession();
 
   // Disconnect from relay - user must reconnect with new wallet
   relayClient.disconnect();

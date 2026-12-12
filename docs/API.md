@@ -21,7 +21,7 @@
 | `mcp-key` | The MCP key (`data/mcp/.key`), see [MCP.md](MCP.md) |
 | `federation` | The federation router's own auth: a peer or admin token when `FEDERATION_AUTH_MODE` is set, open when it is off; the owner always passes |
 | `federation-peer` | As `federation`, and the caller must hold the peer role (or be admin or local) |
-| `federation-admin` | The owner, a local caller, or the federation admin token, in every mode |
+| `federation-admin` | The owner or a local caller, in every mode; also the federation admin token once `FEDERATION_AUTH_MODE` is set |
 
 The values come from the gates themselves: the owner gate's public list and MCP endpoint (`server/middleware/owner-gate.js`), `requireOwner`, and `requireFederationAuth` / `requireFederationRole` (`server/middleware/federation-auth.js`), which carry their allowed paths and role for the explorer to read. A check made inside a handler (the owner key fetch is loopback-only, for instance) is not visible to it.
 

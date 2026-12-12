@@ -27,7 +27,6 @@ function getAuthToken(req) {
 
 function requireFederationAuth(options = {}) {
   const allowPaths = options.allowPaths || DEFAULT_ALLOW_PATHS;
-  const requiredRole = options.role || null;
 
   const gate = (req, res, next) => {
     const mode = process.env.FEDERATION_AUTH_MODE || 'off';
@@ -76,10 +75,6 @@ function requireFederationAuth(options = {}) {
       return res.status(403).json({ success: false, error: 'Invalid federation auth token' });
     }
 
-    if (requiredRole === 'admin' && role !== 'admin') {
-      return res.status(403).json({ success: false, error: 'Admin role required' });
-    }
-
     req.federationAuth = { mode, role, isLocal: false };
     return next();
   };
@@ -116,7 +111,7 @@ function requireFederationRole(role) {
 
     return next();
   };
-  gate.federationRole = role; // read by the API explorer, like federationAllowPaths above
+  gate.federationRole = role; // read by the API explorer and scripts/federation-access-table.js
   return gate;
 }
 
@@ -142,7 +137,7 @@ function requirePeerTrustLevel(requiredLevels, options = {}) {
   const allowLocal = options.allowLocal !== false;
   const levels = Array.isArray(requiredLevels) ? requiredLevels : [requiredLevels];
 
-  return (req, res, next) => {
+  const gate = (req, res, next) => {
     // Allow admin to bypass if configured
     if (allowAdmin && req.federationAuth?.role === 'admin') {
       return next();
@@ -171,6 +166,8 @@ function requirePeerTrustLevel(requiredLevels, options = {}) {
     if (peer) req.federationPeer = peer;
     return next();
   };
+  gate.federationTrustLevels = levels; // read by scripts/federation-access-table.js
+  return gate;
 }
 
 module.exports = {

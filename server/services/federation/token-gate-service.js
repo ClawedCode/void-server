@@ -179,7 +179,7 @@ async function verifyWalletProof(wallet, challenge, signature) {
  * @param {boolean} options.bypass - Bypass check if no wallet provided
  */
 function requireTokens(feature, options = {}) {
-  return async (req, res, next) => {
+  const gate = async (req, res, next) => {
     // Get wallet from header, query, or body
     const walletAddress = req.headers['x-wallet-address'] ||
       req.query.wallet ||
@@ -248,6 +248,8 @@ function requireTokens(feature, options = {}) {
 
     next();
   };
+  gate.tokenFeature = feature; // read by scripts/federation-access-table.js
+  return gate;
 }
 
 /**

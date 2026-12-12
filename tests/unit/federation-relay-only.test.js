@@ -18,11 +18,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('events')
 const express = require('express')
-const nacl = require('tweetnacl')
-const bs58Pkg = require('bs58')
-const bs58 = bs58Pkg.default || bs58Pkg
 const federationModule = require('../../server/services/federation/federation-service')
-const { FederationService } = federationModule
 const { getPeerService } = require('../../server/services/federation/peer-service')
 const { RelayClientService } = require('../../server/services/federation/relay-client-service')
 const { getMemorySyncService } = require('../../server/services/federation/memory-sync-service')
@@ -31,7 +27,7 @@ const { peerRequest, isRelayOnly } = require('../../server/services/federation/p
 const { setNoticeStore } = require('../../server/services/core-notices')
 const { FEDERATION_MAX_BODY_SIZE } = require('../../server/middleware/body-parser')
 const federationRoutes = require('../../server/routes/federation')
-const { relayProof, signedExport } = require('./helpers/federation-peer')
+const { remoteServer, relayProof, signedExport } = require('./helpers/federation-peer')
 
 // The shared federation service, without its relay connection and discovery timers
 const federation = federationModule.getFederationService()
@@ -57,13 +53,6 @@ const fresh = (t) => {
   return notices
 }
 
-// Another server: its own keypair, signing as a real peer does.
-const remoteServer = (serverId) => {
-  const keys = nacl.sign.keyPair()
-  const remote = new FederationService()
-  remote.identity = { serverId, publicKey: bs58.encode(keys.publicKey), secretKey: bs58.encode(keys.secretKey) }
-  return remote
-}
 
 // Adds `remote` to this server's peers at an endpoint and trust level.
 const known = (remote, endpoint, trustLevel) => {
@@ -224,7 +213,6 @@ test('a malformed relayed message is refused instead of throwing', async (t) => 
   // Nothing to answer to, nothing to read: no throw out of the socket listener
   relay.socket.emit('relay:message', undefined)
   relay.socket.emit('relay:message', { from: 'void-anypeer1', type: 'audio_query', chunked: true, payload: 'not json' })
-  relay.socket.emit('relay:broadcast', undefined)
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(escaped, null)
 

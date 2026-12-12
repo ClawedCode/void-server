@@ -20,11 +20,10 @@ const assert = require('node:assert/strict')
 const http = require('http')
 const { EventEmitter } = require('events')
 const express = require('express')
-const nacl = require('tweetnacl')
 const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
 const federationModule = require('../../server/services/federation/federation-service')
-const { FederationService, getFederationService } = federationModule
+const { getFederationService } = federationModule
 const { getPeerService } = require('../../server/services/federation/peer-service')
 const { RelayClientService } = require('../../server/services/federation/relay-client-service')
 const { getMemorySyncService } = require('../../server/services/federation/memory-sync-service')
@@ -32,7 +31,7 @@ const audioSyncService = require('../../server/services/federation/audio-sync-se
 const { requirePeerTrustLevel, peerHasTrust } = require('../../server/middleware/federation-auth')
 const { signedIdentityHeaders } = require('../../server/services/federation/peer-http')
 const federationRoutes = require('../../server/routes/federation')
-const { signedExport } = require('./helpers/federation-peer')
+const { remoteServer, signedExport } = require('./helpers/federation-peer')
 
 // New peers raise an owner notification; nothing is stored here
 require('../../server/services/core-notices').setNoticeStore({ notify: async () => {} })
@@ -52,13 +51,6 @@ const peerService = Object.assign(getPeerService(), {
   deleteNode: async (serverId) => { nodes.delete(serverId) }
 })
 
-// Another server: its own keypair, signing and encrypting as a real peer does.
-const remoteServer = (serverId) => {
-  const keys = nacl.sign.keyPair()
-  const remote = new FederationService()
-  remote.identity = { serverId, publicKey: bs58.encode(keys.publicKey), secretKey: bs58.encode(keys.secretKey) }
-  return remote
-}
 
 // Starts each test from an empty peer list, with logging muted and the env it changes restored.
 const ENV = ['FEDERATION_AUTH_MODE', 'FEDERATION_TRUST_GATING', 'FEDERATION_ALLOW_UNSIGNED_PEERS', 'FEDERATION_ALLOW_LEGACY_PEERS']
@@ -454,7 +446,6 @@ test('a blocked peer joining the relay stays blocked, and its relayed messages a
   relay.setupEventHandlers()
   let handled = 0
   relay.onMessage('status_query', () => { handled++; return { success: true } })
-  relay.onMessage('broadcast:announce', () => { handled++ })
 
   relay.socket.emit('relay:peer-joined', { serverId: 'void-blocked1', manifest: { publicKey: 'pk', capabilities: ['memory'] } })
   relay.socket.emit('relay:peer-joined', { serverId: 'void-joined01', manifest: { publicKey: 'pk2', capabilities: ['memory'] } })
@@ -464,7 +455,6 @@ test('a blocked peer joining the relay stays blocked, and its relayed messages a
 
   const ack = (from) => new Promise(resolve => relay.socket.emit('relay:message', { from, type: 'status_query', payload: {} }, resolve))
   assert.deepEqual(await ack('void-blocked1'), { success: false, error: 'Peer is blocked' })
-  relay.socket.emit('relay:broadcast', { from: 'void-blocked1', type: 'announce' })
   assert.equal(handled, 0)
   assert.deepEqual(await ack('void-joined01'), { success: true })
   assert.equal(handled, 1)

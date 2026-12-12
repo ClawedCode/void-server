@@ -318,10 +318,11 @@ class FederationService {
 
   /**
    * Federation switched off or on in Settings › Features. Off drops the relay connection and any
-   * pending first discovery (the scheduler suspends the periodic jobs itself); on reconnects the
-   * relay. Identity, peers and settings are kept either way.
+   * pending first discovery or DHT bootstrap (the scheduler suspends the periodic jobs itself); on
+   * reconnects the relay. Identity, peers and settings are kept either way.
    */
   setActive(active) {
+    require('./dht-service').setActive(active);
     if (!active) {
       clearTimeout(this._bootstrapTimer);
       this._bootstrapTimer = null;

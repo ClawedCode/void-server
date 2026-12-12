@@ -15,13 +15,9 @@ process.env.VOID_DATA_DIR = tmpDir('export-integrity-')
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const nacl = require('tweetnacl')
-const bs58Pkg = require('bs58')
-const bs58 = bs58Pkg.default || bs58Pkg
-const { FederationService } = require('../../server/services/federation/federation-service')
 const { MemorySyncService } = require('../../server/services/federation/memory-sync-service')
 const walletService = require('../../server/services/wallet/wallet-service')
-const { newWallet, signItem, signedExport, generateContentHash, memoryDigest } = require('./helpers/federation-peer')
+const { remoteServer, newWallet, signItem, signedExport, generateContentHash, memoryDigest } = require('./helpers/federation-peer')
 
 const ENV = ['FEDERATION_REQUIRE_SIGNATURES', 'FEDERATION_ALLOW_LEGACY_PEERS']
 const fresh = (t) => {
@@ -33,9 +29,7 @@ const fresh = (t) => {
 
 // A server: its own keypair and the peers it knows
 const server = (serverId, peers = []) => {
-  const keys = nacl.sign.keyPair()
-  const federation = new FederationService()
-  federation.identity = { serverId, publicKey: bs58.encode(keys.publicKey), secretKey: bs58.encode(keys.secretKey) }
+  const federation = remoteServer(serverId)
   for (const peer of peers) federation.peers.set(peer.identity.serverId, { serverId: peer.identity.serverId, publicKey: peer.identity.publicKey, trustLevel: 'verified' })
   return federation
 }

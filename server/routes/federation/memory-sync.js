@@ -10,13 +10,6 @@ const { connectedRelayClient } = require('./shared');
 
 const router = express.Router();
 
-/**
- * Ensure memory sync service is initialized
- */
-function ensureMemorySyncServiceInitialized() {
-  return getMemorySyncService();
-}
-
 // POST /api/federation/memories/export - Export memories with filters
 // Requires verified or trusted peer for trust-gated operations
 router.post('/memories/export',
@@ -25,7 +18,7 @@ router.post('/memories/export',
   async (req, res) => {
     const { category, stage, tags, minImportance, since, limit } = req.body;
 
-    const syncService = ensureMemorySyncServiceInitialized();
+    const syncService = getMemorySyncService();
     const exportData = await syncService.exportMemories({
       category,
       stage,
@@ -56,7 +49,7 @@ router.post('/memories/import',
     }
 
     // A peer hands over its own export (req.federationPeer); the owner may import any known peer's
-    const syncService = ensureMemorySyncServiceInitialized();
+    const syncService = getMemorySyncService();
     const result = await syncService.importMemories(exportData, {
       skipDuplicates: skipDuplicates !== false,
       dryRun: dryRun || false,
@@ -69,7 +62,7 @@ router.post('/memories/import',
 // GET /api/federation/memories/sync/stats - Get memory sync statistics
 router.get('/memories/sync/stats', requireFederationRole('peer'), async (req, res) => {
 
-  const syncService = ensureMemorySyncServiceInitialized();
+  const syncService = getMemorySyncService();
   const stats = await syncService.getStats();
 
   res.json({
@@ -81,7 +74,7 @@ router.get('/memories/sync/stats', requireFederationRole('peer'), async (req, re
 // GET /api/federation/memories/sync/states - Get all sync states
 router.get('/memories/sync/states', requireFederationRole('peer'), async (req, res) => {
 
-  const syncService = ensureMemorySyncServiceInitialized();
+  const syncService = getMemorySyncService();
   const states = await syncService.getAllSyncStates();
 
   res.json({
@@ -94,7 +87,7 @@ router.get('/memories/sync/states', requireFederationRole('peer'), async (req, r
 router.get('/memories/sync/:peerId', requireFederationRole('peer'), async (req, res) => {
   const { peerId } = req.params;
 
-  const syncService = ensureMemorySyncServiceInitialized();
+  const syncService = getMemorySyncService();
   const state = await syncService.getSyncState(peerId);
 
   res.json({
@@ -111,7 +104,7 @@ router.post('/memories/sync/:peerId',
   async (req, res) => {
     const { peerId } = req.params;
 
-    const syncService = ensureMemorySyncServiceInitialized();
+    const syncService = getMemorySyncService();
     const federation = getFederationService();
     const peer = federation.getPeer(peerId);
 
@@ -131,7 +124,7 @@ router.post('/memories/sync/:peerId/preview',
     const { peerId } = req.params;
     const { category, stage, tags, minImportance } = req.body;
 
-    const syncService = ensureMemorySyncServiceInitialized();
+    const syncService = getMemorySyncService();
     const result = await syncService.previewImport(peerId, {
       category,
       stage,
@@ -147,7 +140,7 @@ router.post('/memories/sync/:peerId/preview',
 // GET /api/federation/memories/bootstrap/status - Check bootstrap availability
 router.get('/memories/bootstrap/status', async (req, res) => {
 
-  const syncService = ensureMemorySyncServiceInitialized();
+  const syncService = getMemorySyncService();
   const status = await syncService.checkBootstrapStatus();
 
   res.json(status);
@@ -157,7 +150,7 @@ router.get('/memories/bootstrap/status', async (req, res) => {
 router.post('/memories/bootstrap/push', requireFederationRole('admin'), async (req, res) => {
   const { category, stage, tags, minImportance, limit } = req.body;
 
-  const syncService = ensureMemorySyncServiceInitialized();
+  const syncService = getMemorySyncService();
   const result = await syncService.pushBootstrapMemories({
     category,
     stage,
@@ -177,7 +170,7 @@ router.post('/memories/bootstrap/push', requireFederationRole('admin'), async (r
 router.post('/memories/bootstrap/fetch', requireFederationRole('admin'), async (req, res) => {
   const { dryRun } = req.body;
 
-  const syncService = ensureMemorySyncServiceInitialized();
+  const syncService = getMemorySyncService();
   const result = await syncService.fetchBootstrapMemories({
     dryRun: dryRun || false
   });
@@ -217,7 +210,7 @@ router.post('/gated/memories/export',
   async (req, res) => {
     const { category, stage, tags, minImportance, since, limit } = req.body;
 
-    const syncService = ensureMemorySyncServiceInitialized();
+    const syncService = getMemorySyncService();
     const exportData = await syncService.exportMemories({
       category,
       stage,
@@ -246,7 +239,7 @@ router.post('/gated/memories/import',
       return res.status(400).json({ success: false, error: 'exportData with manifest and memories required' });
     }
 
-    const syncService = ensureMemorySyncServiceInitialized();
+    const syncService = getMemorySyncService();
     const result = await syncService.importMemories(exportData, {
       skipDuplicates: skipDuplicates !== false,
       dryRun: dryRun || false
@@ -266,7 +259,7 @@ router.post('/gated/memories/sync/:peerId',
   async (req, res) => {
     const { peerId } = req.params;
 
-    const syncService = ensureMemorySyncServiceInitialized();
+    const syncService = getMemorySyncService();
     const federation = getFederationService();
     const peer = federation.getPeer(peerId);
 

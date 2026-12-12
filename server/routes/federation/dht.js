@@ -28,6 +28,7 @@ function requireDHTMode(req, res, next) {
     error: 'DHT is disabled (federation mode is not dht)'
   });
 }
+requireDHTMode.dhtModeOnly = true; // read by scripts/federation-access-table.js
 
 // GET /api/federation/dht/status - Get DHT status (a disabled status outside DHT mode)
 router.get('/dht/status', (req, res) => {
@@ -81,6 +82,7 @@ router.post('/dht/bootstrap', requireFederationRole('admin'), requireDHTMode, as
 // Without a body it announces this node (owner action); with one it is a peer's signed announcement.
 const adminUnlessPeerAnnouncement = (req, res, next) =>
   (req.body?.nodeId ? next() : requireFederationRole('admin')(req, res, next));
+adminUnlessPeerAnnouncement.adminUnlessBodyField = 'nodeId'; // read by scripts/federation-access-table.js
 
 router.post('/dht/announce', adminUnlessPeerAnnouncement, requireDHTMode, async (req, res) => {
   const { nodeId, endpoint, publicKey, signature } = req.body;
