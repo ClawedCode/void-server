@@ -15,6 +15,7 @@ const { getEmbeddingService } = require('./embedding-service');
 const { getHybridSearch } = require('./memory-search');
 const { SHARED, activeScopes, parseScope, scopeOf } = require('./memory-scope');
 const { buildMemoryListQuery } = require('./memory-list-query');
+const { toNumber } = require('../lib/neo4j-number');
 
 const CONFIG_DIR = dataPath('memories');
 const MEMORIES_FILE = path.join(CONFIG_DIR, 'memories.json');
@@ -175,8 +176,6 @@ async function loadFromFile() {
 /** The most memories one list call returns (also what limit 0, "everything", means) */
 const MAX_LIST = 10000;
 
-const toNumber = value => (typeof value === 'object' && value !== null ? value.toNumber() : value);
-
 /**
  * One page of the memories matching `filters` (see memory-list-query.js) and how many match in all
  * @param {object} filters - category, stage, tags, minImportance, scope
@@ -274,9 +273,11 @@ async function createMemory(data) {
 }
 
 /**
- * Update a memory
+ * Update a memory. The write sets every property, so the stored embedding is carried over from the read
+ * (and re-generated when the text changes): an `embedding` in `updates` is ignored, so a caller that
+ * sends back a memory as the API returned it (without its embedding) can never clear or replace the vector.
  */
-async function updateMemory(id, updates) {
+async function updateMemory(id, { embedding: _ignored, ...updates }) {
   if (updates.scope !== undefined) parseScope(updates.scope);
   const neo4j = getNeo4jService();
 
@@ -376,58 +377,50 @@ async function recordAccess(memoryId) {
   }
 }
 
+/** The most memories the graph view gets (the newest); `truncated` says when there are more */
+const MAX_GRAPH_MEMORIES = 2000;
+
 /**
- * Get graph data for visualization
+ * Graph data for visualization: { nodes, edges, truncated, limit }. Memory nodes carry id, category, stage,
+ * timestamp, tags and a contentPreview; user nodes id and username; edges source, target and type
+ * (relates_to or mentions). An edge to a memory beyond the cap is left out.
  */
-async function getGraphData() {
+async function getGraphData({ limit = MAX_GRAPH_MEMORIES } = {}) {
   const neo4j = getNeo4jService();
 
   if (!await neo4j.isAvailable()) {
-    return { nodes: [], edges: [] };
+    return { nodes: [], edges: [], truncated: false, limit };
   }
 
-  const result = await neo4j.getGraphData();
+  // One more than the cap tells whether there are more
+  const rows = await neo4j.getGraphData(limit + 1);
+  const records = rows.slice(0, limit);
 
-  const nodes = [];
+  const nodes = records.map(r => ({
+    id: r.id,
+    type: 'memory',
+    category: r.category,
+    stage: toNumber(r.stage),
+    timestamp: neo4jDateToISO(r.timestamp),
+    tags: r.tags || [],
+    contentPreview: r.contentPreview || ''
+  }));
+  const memoryIds = new Set(nodes.map(n => n.id));
+  const users = new Set();
   const edges = [];
-  const nodeIds = new Set();
 
-  result.forEach(record => {
-    const mem = formatMemoryFromNeo4j(record.m);
-    if (mem && !nodeIds.has(mem.id)) {
-      nodes.push({
-        id: mem.id,
-        label: (mem.content?.text || '').substring(0, 50) + '...',
-        type: 'memory',
-        category: mem.category,
-        importance: mem.importance
-      });
-      nodeIds.add(mem.id);
-    }
-
-    // Add relationships
-    (record.relationships || []).forEach(rel => {
-      if (rel.target) {
-        edges.push({
-          source: mem.id,
-          target: rel.target,
-          type: rel.type
-        });
-
-        // Add user nodes if not already present
-        if (rel.label === 'User' && !nodeIds.has(rel.target)) {
-          nodes.push({
-            id: rel.target,
-            label: rel.target,
-            type: 'user'
-          });
-          nodeIds.add(rel.target);
-        }
+  for (const record of records) {
+    for (const rel of record.relationships || []) {
+      if (!rel.target || (!rel.user && !memoryIds.has(rel.target))) continue;
+      edges.push({ source: record.id, target: rel.target, type: rel.type });
+      if (rel.user && !users.has(rel.target)) {
+        users.add(rel.target);
+        nodes.push({ id: rel.target, type: 'user', username: String(rel.target).replace(/^@/, '') });
       }
-    });
-  });
+    }
+  }
 
-  return { nodes, edges };
+  return { nodes, edges, truncated: rows.length > limit, limit };
 }
 
 /**
@@ -560,24 +553,41 @@ async function getNeo4jStatus() {
   return await neo4j.getFullStatus();
 }
 
+// Maintenance: a memory with no tags, and one with no source (formatMemoryFromNeo4j reads a missing source as manual)
+const UNTAGGED = 'coalesce(size(m.tags), 0) = 0';
+const NO_SOURCE = "coalesce(m.source, '') IN ['', 'manual']";
+const MAINTENANCE_SAMPLE = 50;
+const MAINTENANCE_QUERIES = {
+  counts: `
+    MATCH (m:Memory)
+    RETURN count(m) AS total,
+           count(CASE WHEN ${UNTAGGED} THEN 1 END) AS untagged,
+           count(CASE WHEN ${NO_SOURCE} THEN 1 END) AS noSource`,
+  untagged: `MATCH (m:Memory) WHERE ${UNTAGGED} RETURN m ORDER BY m.timestamp DESC LIMIT ${MAINTENANCE_SAMPLE}`,
+  noSource: `MATCH (m:Memory) WHERE ${NO_SOURCE} RETURN m ORDER BY m.timestamp DESC LIMIT ${MAINTENANCE_SAMPLE}`
+};
+
 /**
- * Get memories with issues for maintenance
+ * Memories with issues for maintenance: counts over every memory (counted in the graph) and the newest
+ * MAINTENANCE_SAMPLE of each kind
  */
 async function getMaintenanceData() {
-  const data = await getAllMemories(0);
-  const memories = data.memories || [];
+  const neo4j = await requireNeo4j('checking memories for maintenance');
 
-  const untagged = memories.filter(m => !m.tags || m.tags.length === 0);
-  const noSource = memories.filter(m => !m.source || m.source === 'manual');
+  const [[counts], untagged, noSource] = await Promise.all([
+    neo4j.read(MAINTENANCE_QUERIES.counts),
+    neo4j.read(MAINTENANCE_QUERIES.untagged),
+    neo4j.read(MAINTENANCE_QUERIES.noSource)
+  ]);
 
   return {
     summary: {
-      totalCount: memories.length,
-      untaggedCount: untagged.length,
-      noSourceCount: noSource.length
+      totalCount: toNumber(counts?.total ?? 0),
+      untaggedCount: toNumber(counts?.untagged ?? 0),
+      noSourceCount: toNumber(counts?.noSource ?? 0)
     },
-    untagged: untagged.slice(0, 50),
-    noSource: noSource.slice(0, 50)
+    untagged: untagged.map(r => formatMemoryFromNeo4j(r.m)),
+    noSource: noSource.map(r => formatMemoryFromNeo4j(r.m))
   };
 }
 

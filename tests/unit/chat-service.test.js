@@ -366,6 +366,24 @@ test('a turn log is read back in parts, and a new request for the same turn star
   assert.deepEqual(Object.keys(await chatService.getTurnLogs(chatId, 1)), ['request', 'response'])
 })
 
+test('clearing a chat removes its turn logs, and only that chat\'s', async () => {
+  keepTurnLogs(50)
+  const chatId = await newChat()
+  const otherId = await newChat('Other')
+  await chatService.logTurn(chatId, 1, { request: { compiledPrompt: 'recalled memory' } })
+  await chatService.logTurn(otherId, 1, { request: { compiledPrompt: 'other' } })
+
+  assert.equal((await chatService.clearMessages(chatId)).success, true)
+  assert.deepEqual(await chatService.listTurns(chatId), [])
+  assert.equal(await chatService.getTurnLogs(chatId, 1), null)
+  assert.deepEqual(await loggedTurns(otherId), [1])
+
+  // a failed clear (missing chat) leaves nothing to remove and does not throw; logging works again after a clear
+  assert.equal((await chatService.clearMessages('chat-missing')).success, false)
+  await chatService.logTurn(chatId, 1, { request: { compiledPrompt: 'fresh' } })
+  assert.deepEqual(await chatService.getTurnLogs(chatId, 1), { request: { compiledPrompt: 'fresh' } })
+})
+
 test('only the most recent turn logs of a chat are kept', async () => {
   keepTurnLogs(3)
   const chatId = await newChat()

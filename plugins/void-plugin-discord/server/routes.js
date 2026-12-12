@@ -96,10 +96,10 @@ function createRouter ({ express, runtime, ai, lib, audit, requireOwner, workerS
   })
 
   router.get('/archive', asyncRoute(async (req, res) => {
-    const { limit = '100', code } = req.query
-    if (typeof limit !== 'string' || !/^\d{1,3}$/.test(limit)) throw new HttpError(400, 'limit must be a number from 1 to 500')
+    const { limit: rawLimit, code } = req.query
+    const limit = lib.parseLimit(rawLimit, { fallback: 100, max: 500 })
     if (code !== undefined && (typeof code !== 'string' || !/^[a-z][a-z0-9_.-]{0,40}$/.test(code))) throw new HttpError(400, 'code must be a code prefix such as guard.')
-    res.json({ success: true, events: await runtime.archive.recent({ limit: Number(limit), code }) })
+    res.json({ success: true, events: await runtime.archive.recent({ limit, code }) })
   }))
 
   return router

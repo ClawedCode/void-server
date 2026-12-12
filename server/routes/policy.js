@@ -6,6 +6,7 @@
 //   GET  /api/policy/violations   ?limit= recent violations, newest first (codes, hashes and lengths only)
 const express = require('express')
 const { requireOwner } = require('../middleware/require-owner')
+const { createErrorHandler } = require('../middleware/error-handler')
 const { HttpError } = require('../lib/http-error')
 const { parseLimit } = require('../lib/pagination')
 const { getPolicyService, SURFACES, ACTIONS, MAX_RECENT } = require('../services/policy-service')
@@ -59,11 +60,7 @@ const createPolicyRoutes = ({ policy = getPolicyService(), audit = defaultAudit 
   })
 
   // HttpError status (400) passes through; anything else is a 500 without internals.
-  router.use((err, req, res, _next) => {
-    const status = err.status || 500
-    if (status === 500) console.log(`❌ ${req.method} /api/policy${req.path} failed: ${err.message}`)
-    res.status(status).json({ success: false, error: status === 500 ? 'Policy request failed' : err.message })
-  })
+  router.use(createErrorHandler({ fallback: 'Policy request failed' }))
 
   return router
 }

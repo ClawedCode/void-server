@@ -11,6 +11,7 @@
 const express = require('express')
 const path = require('path')
 const { requireOwner } = require('../middleware/require-owner')
+const { createErrorHandler } = require('../middleware/error-handler')
 const { publicRoutes } = require('../middleware/owner-gate')
 const { createHealthService } = require('../services/health-service')
 const { createHealthProbes } = require('../services/health-probes')
@@ -109,11 +110,7 @@ const createSystemRoutes = ({ health = createDefaultHealthService(), catalog = c
   }
 
   // HttpError status (400/404/409/502/504) passes through; anything else is a 500 without internals.
-  router.use((err, req, res, _next) => {
-    const status = err.status || 500
-    if (status === 500) console.log(`❌ ${req.method} /api/system${req.path} failed: ${err.message}`)
-    res.status(status).json({ success: false, error: status === 500 ? 'System request failed' : err.message })
-  })
+  router.use(createErrorHandler({ fallback: 'System request failed' }))
 
   return router
 }

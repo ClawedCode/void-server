@@ -1,11 +1,14 @@
 /**
  * Wallet Routes
  *
- * Express routes for wallet management, token operations, and message signing.
+ * Express routes for wallet management, token operations, and message signing. Failures answer a real
+ * status through the error handler (400 bad input, 404 unknown wallet or address, 409 addresses that
+ * already exist, 502/503 when Jupiter or the RPC fails or is not configured) with { success: false, error }.
  */
 
 const express = require('express');
 const walletService = require('../services/wallet/wallet-service');
+const { HttpError } = require('../lib/http-error');
 const { parseRitualReceipt, formatWitnessPost } = require('../services/wallet/ritual-signer');
 const audit = require('../services/audit-log');
 
@@ -55,12 +58,8 @@ router.post('/api/wallet/settings', (req, res) => {
     rpcUrl: rpcUrl || null
   });
 
-  if (result.success) {
-    console.log(`✅ Settings saved`);
-    audit.record(req, 'config.wallet.settings', null, { heliusApiKey: Boolean(heliusApiKey), jupiterApiKey: Boolean(jupiterApiKey), rpcUrl: Boolean(rpcUrl) });
-  } else {
-    console.log(`❌ Failed to save settings: ${result.error}`);
-  }
+  console.log(`✅ Settings saved`);
+  audit.record(req, 'config.wallet.settings', null, { heliusApiKey: Boolean(heliusApiKey), jupiterApiKey: Boolean(jupiterApiKey), rpcUrl: Boolean(rpcUrl) });
   res.json(result);
 });
 
@@ -101,12 +100,8 @@ router.post('/api/wallet/create', (req, res) => {
   }
 
   const result = walletService.createWallet(name, seedPhrase, accountIndices);
-  if (result.success) {
-    console.log(`✅ Created wallet "${name}" with ${result.addresses.length} addresses`);
-    audit.record(req, 'wallet.create', name, { addresses: result.addresses.length });
-  } else {
-    console.log(`❌ Failed to create wallet: ${result.error}`);
-  }
+  console.log(`✅ Created wallet "${name}" with ${result.addresses.length} addresses`);
+  audit.record(req, 'wallet.create', name, { addresses: result.addresses.length });
   res.json(result);
 });
 
@@ -114,23 +109,15 @@ router.post('/api/wallet/create', (req, res) => {
 router.post('/api/wallet/:id/derive-more', (req, res) => {
   const { count = 20 } = req.body;
   const result = walletService.deriveMoreAddresses(req.params.id, count);
-  if (result.success) {
-    console.log(`✅ Derived ${result.wallets.length} addresses`);
-  } else {
-    console.log(`❌ Failed to derive: ${result.error}`);
-  }
+  console.log(`✅ Derived ${result.wallets.length} addresses`);
   res.json(result);
 });
 
 // Get seed phrase for wallet group
 router.get('/api/wallet/:id/seed', (req, res) => {
   const result = walletService.getSeedPhrase(req.params.id);
-  if (result.success) {
-    console.log(`✅ Seed phrase retrieved`);
-    audit.record(req, 'wallet.seed.export', req.params.id);
-  } else {
-    console.log(`❌ Failed to get seed: ${result.error}`);
-  }
+  console.log(`✅ Seed phrase retrieved`);
+  audit.record(req, 'wallet.seed.export', req.params.id);
   res.json(result);
 });
 
@@ -147,23 +134,15 @@ router.post('/api/wallet/:id/import-addresses', (req, res) => {
     accountIndices,
     baseName || 'Wallet'
   );
-  if (result.success) {
-    console.log(`✅ Imported ${result.addresses.length} addresses`);
-  } else {
-    console.log(`❌ Failed to import: ${result.error}`);
-  }
+  console.log(`✅ Imported ${result.addresses.length} addresses`);
   res.json(result);
 });
 
 // Delete wallet
 router.delete('/api/wallet/:id', (req, res) => {
   const result = walletService.deleteWallet(req.params.id);
-  if (result.success) {
-    console.log(`✅ Deleted: ${result.deleted}`);
-    audit.record(req, 'wallet.delete', req.params.id);
-  } else {
-    console.log(`❌ Failed to delete: ${result.error}`);
-  }
+  console.log(`✅ Deleted: ${result.deleted}`);
+  audit.record(req, 'wallet.delete', req.params.id);
   res.json(result);
 });
 
@@ -176,11 +155,7 @@ router.patch('/api/wallet/:id/label', (req, res) => {
   }
 
   const result = walletService.updateLabel(req.params.id, label);
-  if (result.success) {
-    console.log(`✅ Updated label to "${label}"`);
-  } else {
-    console.log(`❌ Failed to update label: ${result.error}`);
-  }
+  console.log(`✅ Updated label to "${label}"`);
   res.json(result);
 });
 
@@ -192,18 +167,18 @@ router.post('/api/wallet/:id/send', async (req, res) => {
     return res.status(400).json({ success: false, error: 'Recipient and amount required' });
   }
 
+  const details = { recipient, token: tokenMint || 'SOL' };
   const result = await walletService.sendTransaction({
     walletId: req.params.id,
     recipient,
     amount: parseFloat(amount),
     tokenMint
+  }).catch((err) => {
+    audit.record(req, 'wallet.send', req.params.id, { ...details, success: false });
+    throw err;
   });
-  if (result.success) {
-    console.log(`✅ Transaction sent: ${result.signature?.slice(0, 16)}...`);
-  } else {
-    console.log(`❌ Transaction failed: ${result.error}`);
-  }
-  audit.record(req, 'wallet.send', req.params.id, { recipient, token: tokenMint || 'SOL', success: result.success === true, signature: result.signature });
+  console.log(`✅ Transaction sent: ${result.signature?.slice(0, 16)}...`);
+  audit.record(req, 'wallet.send', req.params.id, { ...details, success: true, signature: result.signature });
   res.json(result);
 });
 
@@ -216,12 +191,9 @@ router.post('/api/wallet/sign', (req, res) => {
   }
 
   const result = walletService.signMessage(publicKey, message);
-  if (result.success) {
-    console.log(`✅ Message signed`);
-    audit.record(req, 'wallet.sign', publicKey, { messageLength: String(message).length });
-  } else {
-    console.log(`❌ Failed to sign: ${result.error}`);
-  }
+  if (!result.success) throw new HttpError(404, result.error);
+  console.log(`✅ Message signed`);
+  audit.record(req, 'wallet.sign', publicKey, { messageLength: String(message).length });
   res.json(result);
 });
 
@@ -274,6 +246,9 @@ router.post('/api/wallet/:id/buy', async (req, res) => {
     walletId: req.params.id,
     tokenMint,
     solAmount: parseFloat(solAmount)
+  }).catch((err) => {
+    audit.record(req, 'wallet.buy', req.params.id, { token: tokenMint, success: false });
+    throw err;
   });
   if (result.success) {
     console.log(`✅ Bought ${result.outputAmount} ${result.tokenSymbol}: ${result.signature?.slice(0, 16)}...`);
@@ -281,7 +256,8 @@ router.post('/api/wallet/:id/buy', async (req, res) => {
     console.log(`❌ Buy failed: ${result.error}`);
   }
   audit.record(req, 'wallet.buy', req.params.id, { token: tokenMint, success: result.success === true, signature: result.signature });
-  res.json(result);
+  // A transaction that was sent but failed or went unconfirmed keeps its signature, so the page can link it
+  res.status(result.success ? 200 : 502).json(result);
 });
 
 module.exports = router;

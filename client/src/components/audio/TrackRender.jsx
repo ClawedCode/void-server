@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import { AudioWaveform, CheckCircle, AlertTriangle } from 'lucide-react';
 import { Spinner } from '../ui';
 import { useSocketEvent } from '../../hooks/useSocketEvent';
+// eslint-disable-next-line no-restricted-imports -- loads the rendered audio as a blob
 import { apiFetch, apiJson } from '../../utils/api';
 
 const ACTIVE = ['queued', 'rendering', 'encoding'];
@@ -65,8 +66,11 @@ const CheckResult = ({ render }) => {
         <span className="text-xs text-text-tertiary">
           {stats.durationSec}s &bull; {stats.sampleRate} Hz &bull;{' '}
           {stats.channels === 1 ? 'mono' : 'stereo'} &bull; peak {formatDb(stats.peakDbfs)} &bull;
-          loudness {formatDb(stats.loudnessDb)} &bull; rendered in{' '}
-          {(render.renderMs / 1000).toFixed(1)}s
+          loudness {formatDb(stats.loudnessDb)}
+          {/* Audio-only tracks (saved by a plugin) were never rendered here */}
+          {typeof render.renderMs === 'number' && (
+            <> &bull; rendered in {(render.renderMs / 1000).toFixed(1)}s</>
+          )}
         </span>
       </div>
       {check.issues.length > 0 && (
@@ -165,15 +169,17 @@ export default function TrackRender({ track, onRendered }) {
           <AudioWaveform className="w-4 h-4" aria-hidden="true" />
           Rendered audio
         </h4>
-        <button
-          type="button"
-          onClick={start}
-          disabled={starting || active || !track.audioCode}
-          className="btn btn-secondary btn-sm"
-          data-testid="track-render-button"
-        >
-          {active ? `Rendering ${percent}%` : render ? 'Render again' : 'Render to WAV'}
-        </button>
+        {track.audioCode && (
+          <button
+            type="button"
+            onClick={start}
+            disabled={starting || active}
+            className="btn btn-secondary btn-sm"
+            data-testid="track-render-button"
+          >
+            {active ? `Rendering ${percent}%` : render ? 'Render again' : 'Render to WAV'}
+          </button>
+        )}
       </div>
       {active && (
         <div

@@ -6,9 +6,11 @@ const loadSse = () => import('../../client/src/utils/sse.js')
 const setup = (t, { stored, fetchImpl }) => {
   const store = new Map(stored ? [['void-owner-key', stored]] : [])
   const calls = []
-  const saved = { fetch: globalThis.fetch, localStorage: globalThis.localStorage, window: globalThis.window }
+  const saved = { fetch: globalThis.fetch, localStorage: globalThis.localStorage, window: globalThis.window, location: globalThis.location }
   globalThis.localStorage = { getItem: k => (store.has(k) ? store.get(k) : null), setItem () {}, removeItem () {} }
   globalThis.window = new EventTarget()
+  // apiFetch goes through the fetch interceptor, which resolves request paths against the page origin
+  globalThis.location = new URL('http://localhost:4420/')
   globalThis.fetch = async (path, opts) => { calls.push({ path, opts }); return fetchImpl(path, opts) }
   t.after(() => {
     for (const [k, v] of Object.entries(saved)) {

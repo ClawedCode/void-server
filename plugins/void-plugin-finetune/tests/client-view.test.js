@@ -36,11 +36,8 @@ test('droppedSummary lists non-zero drop reasons with labels', async () => {
   assert.deepEqual(droppedSummary(null), [])
 })
 
-test('formatBytes and displayCommand', async () => {
-  const { formatBytes, displayCommand } = await load()
-  assert.equal(formatBytes(512), '512 B')
-  assert.equal(formatBytes(2048), '2.0 KB')
-  assert.equal(formatBytes(5 * 1024 * 1024), '5.0 MB')
+test('displayCommand', async () => {
+  const { displayCommand } = await load()
   assert.equal(displayCommand(['ollama', 'create', 'fern:v1', '-f', '/data/jobs/j 1/Modelfile']), "ollama create fern:v1 -f '/data/jobs/j 1/Modelfile'")
   assert.equal(displayCommand(['echo', "it's"]), "echo 'it'\\''s'")
 })

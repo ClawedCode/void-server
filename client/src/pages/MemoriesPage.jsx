@@ -20,7 +20,7 @@ import SettingsTab from '../components/memories/SettingsTab';
 import MemoryHygienePanel from '../components/memories/MemoryHygienePanel';
 import MemoryInboxPanel from '../components/memories/MemoryInboxPanel';
 import { useWebSocket } from '../contexts/WebSocketContext';
-import { apiFetch, apiJson } from '../utils/api';
+import { apiJson } from '../utils/api';
 import { lazyWithReload } from '../lib/lazyWithReload';
 
 // The graph tab pulls in three/fiber/drei, so it loads on demand as its own chunk
@@ -93,9 +93,12 @@ function MemoriesPage() {
     setNeo4jAction('starting');
     setStartFailure(null);
     const toastId = toast.loading('Starting Neo4j... this can take up to a minute');
-    const data = await apiFetch('/api/memories/neo4j/start', { method: 'POST' })
-      .then(res => res.json())
-      .catch(err => ({ success: false, error: err.message }));
+    // A failed start answers with its status and hint alongside the error.
+    const data = await apiJson('/api/memories/neo4j/start', { method: 'POST' }).catch(err => ({
+      ...err.data,
+      success: false,
+      error: err.message,
+    }));
     setNeo4jAction(null);
 
     if (data.status) setNeo4jStatus(data.status);

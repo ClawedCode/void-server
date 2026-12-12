@@ -78,3 +78,49 @@ test('every icon lucide-react exports still resolves by its name', async () => {
     assert.equal((await loadIcon(name)).render.displayName, icon, name)
   }
 })
+
+const loadLucideNames = async () =>
+  Object.keys((await import('../../client/node_modules/lucide-react/dynamicIconImports.mjs')).default)
+
+test('every icon picker value is a lucide icon, listed once and imported statically', async () => {
+  const { getIcon, registerIcons } = await loadIcons()
+  const { ICON_DEFINITIONS, ICON_COMPONENTS, DEFAULT_ICON } = await import('../../client/src/config/icons.js')
+  const lucideNames = new Set(await loadLucideNames())
+  const values = ICON_DEFINITIONS.map(icon => icon.value)
+  assert.deepEqual(values.filter(value => !lucideNames.has(value)), [])
+  assert.deepEqual(values.filter((value, i) => values.indexOf(value) !== i), [])
+  assert.ok(lucideNames.has(DEFAULT_ICON))
+  registerIcons(ICON_COMPONENTS)
+  assert.deepEqual(values.filter(value => !getIcon(value)), [], 'the picker never falls back to the icon map')
+})
+
+test('virtual:plugin-icons exports the lucide icons plugin nav entries name and skips unknown names', async () => {
+  const { pluginIconsModule } = await import('../../client/vite-plugin-discover-plugins.js')
+  const lucideNames = await loadLucideNames()
+  const { code, unknown } = pluginIconsModule([
+    { nav: { icon: 'palette', items: [{ icon: 'flask-conical' }, { icon: 'Palette' }, { title: 'no icon' }] } },
+    { nav: { icon: 'LucideHome' } },
+    { nav: { icon: 'not-a-lucide-icon' } },
+    { name: 'no nav' }
+  ], lucideNames)
+  assert.equal(code, "export { FlaskConicalIcon, HomeIcon, PaletteIcon } from 'lucide-react';\n")
+  assert.deepEqual(unknown, ['not-a-lucide-icon'])
+  assert.equal(pluginIconsModule([{ nav: { icon: 'nope' } }], lucideNames).code, 'export {};\n')
+
+  // Every name it emits is a lucide-react export.
+  const lucide = await loadLucide()
+  const all = pluginIconsModule([{ nav: { items: lucideNames.map(icon => ({ icon })) } }], lucideNames)
+  const exported = all.code.match(/\{ (.*) \}/)[1].split(', ')
+  assert.deepEqual(exported.filter(name => !lucide[name]), [])
+})
+
+test('every in-tree plugin nav icon is a lucide icon, so none of them needs the icon map', async () => {
+  const fs = require('node:fs')
+  const { pluginIconsModule } = await import('../../client/vite-plugin-discover-plugins.js')
+  const pluginsDir = path.join(__dirname, '../../plugins')
+  const manifests = fs.readdirSync(pluginsDir)
+    .filter(name => fs.existsSync(path.join(pluginsDir, name, 'manifest.json')))
+    .map(name => JSON.parse(fs.readFileSync(path.join(pluginsDir, name, 'manifest.json'), 'utf8')))
+  const { unknown } = pluginIconsModule(manifests, await loadLucideNames())
+  assert.deepEqual(unknown, [])
+})

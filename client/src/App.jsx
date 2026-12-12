@@ -5,6 +5,7 @@ import { lazyWithReload } from './lib/lazyWithReload';
 import { ErrorBoundary, Spinner } from './components/ui';
 import { REDIRECTS } from './config/navManifest';
 import { resolveRedirect } from './lib/nav';
+import { apiJson } from './utils/api';
 
 // Routed pages load on demand (each is its own chunk). lazyWithReload retries a failed download
 // and, when the failure comes from a newer deploy, reloads the page once to pick up the new build.
@@ -44,8 +45,7 @@ function App() {
   const [pluginsLoaded, setPluginsLoaded] = useState(false);
 
   useEffect(() => {
-    fetch('/api/plugins')
-      .then(res => res.json())
+    apiJson('/api/plugins')
       .then(data => {
         // API returns { installed, available, loadedPlugins }
         // Use loadedPlugins (runtime state with mountPath) rather than installed (catalog)

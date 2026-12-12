@@ -47,7 +47,7 @@ export const verifyOwnerKey = async key => {
   return { result: res.status === 429 ? 'rate-limited' : 'error', status: res.status };
 };
 
-// Plain fetch with the stored credential (api.js imports this module, so it is not used here).
+// Plain fetch with the stored credential (the fetch interceptor and api.js import this module, so neither is used here).
 const withCredential = (opts = {}) => {
   const key = getOwnerKey();
   return {

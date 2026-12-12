@@ -15,6 +15,7 @@
 const neo4j = require('neo4j-driver')
 const { getNeo4jService, onNeo4jConnect } = require('./neo4j-service')
 const { getEmbeddingService } = require('./embedding-service')
+const { toNumber } = require('../lib/neo4j-number')
 
 const VECTOR_INDEX_NAME = 'memory_embedding_vector'
 const FULLTEXT_INDEX_NAME = 'memory_text_fulltext'
@@ -23,9 +24,6 @@ const FULLTEXT_PROPERTIES = ['content', 'context', 'impact']
 const VECTOR_MIN_VERSION = [5, 11]
 const MAX_DIMENSION = 8192
 const AWAIT_INDEX_SECONDS = 300
-
-// Neo4j integers (driver Integer objects) and plain numbers alike
-const toNumber = (v) => (v && typeof v.toNumber === 'function' ? v.toNumber() : v == null ? null : Number(v))
 
 const vectorIndexStatement = (dimension) => {
   if (!Number.isInteger(dimension) || dimension < 1 || dimension > MAX_DIMENSION) {
@@ -58,11 +56,15 @@ const STORED_DIMENSION = `
   MATCH (m:Memory) WHERE m.embedding IS NOT NULL
   RETURN size(m.embedding) AS dimension, count(*) AS n
   ORDER BY n DESC LIMIT 1`
+// A memory vector search leaves out until it is (re-)embedded: one with no embedding (written while the
+// model was down) or with an embedding of another size than $dimension. A memory with no text and no
+// embedding is not counted: there is nothing to embed, so it would never stop being counted.
+const NEEDS_EMBEDDING = `((m.embedding IS NULL AND trim(coalesce(m.content, '')) <> '') OR size(m.embedding) <> $dimension)`
 const STALE_COUNT = `
-  MATCH (m:Memory) WHERE m.embedding IS NOT NULL AND size(m.embedding) <> $dimension
+  MATCH (m:Memory) WHERE ${NEEDS_EMBEDDING}
   RETURN count(m) AS stale`
 
-// Memories with an embedding of another size than `dimension` (left out of vector search until re-embedded)
+// Memories with no embedding or one of another size than `dimension` (left out of vector search until embedded)
 const countStale = async (db, dimension) => {
   const [row] = await db.read(STALE_COUNT, { dimension: neo4j.int(dimension) })
   return toNumber(row?.stale) || 0
@@ -127,7 +129,7 @@ function createMemoryIndexes({ db, embedding, log = console.log }) {
     const stale = await countStale(db, dimension)
     state.reembedNeeded = stale > 0 ? { count: stale, dimension, previousDimension: existing?.dimension ?? null } : null
     if (stale > 0) {
-      log(`⚠️ ${stale} memories have embeddings that are not ${dimension}-dimensional: they are left out of vector search until you re-embed them`)
+      log(`⚠️ ${stale} memories have no embedding or one that is not ${dimension}-dimensional: they are left out of vector search until you re-embed them`)
     }
   }
 
@@ -229,8 +231,9 @@ module.exports = {
   dropVectorIndexStatement,
   parseVersion,
   supportsVectorIndex,
+  NEEDS_EMBEDDING,
+  STALE_COUNT,
   countStale,
   createMemoryIndexes,
-  getMemoryIndexes,
-  toNumber
+  getMemoryIndexes
 }

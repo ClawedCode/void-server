@@ -15,7 +15,6 @@ const DeriveMoreModal = ({ group, onClose, onSuccess }) => {
     const data = await apiJson(`${API_BASE}/${group.id}/derive-more`, {
       method: 'POST',
       body: { count: 20 },
-      requireSuccess: true,
     }).catch(err => {
       setLoadError(err);
       return null;
@@ -38,7 +37,6 @@ const DeriveMoreModal = ({ group, onClose, onSuccess }) => {
     const data = await apiJson(`${API_BASE}/${group.id}/import-addresses`, {
       method: 'POST',
       body: { accountIndices: selectedIndices, baseName: group.name },
-      requireSuccess: true,
     }).catch(err => {
       toast.error(err.message);
       return null;
