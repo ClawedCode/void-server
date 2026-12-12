@@ -21,14 +21,16 @@ let root = null
 let media = null
 let ipfsState = null
 const audits = []
+const broadcasts = []
 const savedAdmin = process.env.ADMIN_TOKEN
 
-// Renders live in memory; finish(id, extra) marks one done with a quality result
-const fakeMedia = () => {
+// Renders live in memory; finish(id, extra) marks one done with a quality result. With autoFinish, a
+// rendering render is finished the first time it is read.
+const fakeMediaFor = () => {
   const renders = new Map()
   let n = 0
   let stillError = null
-  return {
+  const self = {
     renders,
     failNextStill: (err) => { stillError = err },
     render: async (input) => {
@@ -42,10 +44,21 @@ const fakeMedia = () => {
         stillError = null
         throw err
       }
-      media.lastStill = input
+      self.lastStill = input
       return { png: PNG, check: { passed: true, issues: [], metrics: { meanLuminance: 128 } } }
     },
-    get: async (id) => renders.get(id) || null,
+    get: async (id) => {
+      const render = renders.get(id)
+      if (render && render.status === 'rendering' && self.autoFinish) self.finish(id)
+      return render || null
+    },
+    analyzed: [],
+    answers: [],
+    visionPresets: () => [{ id: 'eyes', name: 'Eyes', chat: false }],
+    analyze: async (request) => {
+      self.analyzed.push(request)
+      return { frames: [{ t: 0.1 }], audio: { present: false, summary: '' }, answer: self.answers.shift() || '{"pass": true, "summary": "Fine."}', preset: 'eyes' }
+    },
     file: async (id) => {
       const render = renders.get(id)
       if (!render || render.status !== 'done') return null
@@ -64,6 +77,7 @@ const fakeMedia = () => {
       ...extra
     })
   }
+  return self
 }
 
 test.before(async () => {
@@ -76,9 +90,14 @@ test.before(async () => {
     mountPath: '/animation',
     core: { dataRoot: path.join(root, 'data'), express, audit: { record: (req, action, target, detail) => audits.push({ action, target, detail }) } }
   })
-  media = fakeMedia()
+  media = fakeMediaFor()
   ipfsState = { available: true, reason: null, pinned: [] }
   ctx.services.media = media
+  ctx.services.ai = {
+    presets: () => [{ id: 'coder', name: 'Coder', vision: false, chat: true }],
+    generate: async () => '```js\n// revised\nfunction render (ctx) {}\n```'
+  }
+  ctx.services.broadcast = (event, payload) => broadcasts.push({ event, ...payload })
   ctx.services.ipfs = {
     status: async () => ({ available: ipfsState.available, reason: ipfsState.reason }),
     add: async (input, { name }) => {
@@ -116,7 +135,8 @@ test.after(async () => {
 })
 
 test('every route needs the owner credential', async () => {
-  for (const [method, route] of [['GET', '/status'], ['GET', '/skills'], ['POST', '/preview'], ['GET', '/creations'], ['POST', '/creations'], ['DELETE', '/creations/c-1']]) {
+  for (const [method, route] of [['GET', '/status'], ['GET', '/skills'], ['POST', '/preview'], ['GET', '/creations'], ['POST', '/creations'], ['DELETE', '/creations/c-1'],
+    ['GET', '/review/presets'], ['POST', '/creations/c-1/review'], ['POST', '/creations/c-1/review/cancel']]) {
     const res = await call(method, route, method === 'GET' || method === 'DELETE' ? undefined : {}, { auth: false })
     assert.equal(res.status, 401, `${method} ${route}`)
   }
@@ -274,4 +294,123 @@ test('bad requests: ids, formats, titles and unknown fields', async () => {
   assert.equal((await call('POST', '/creations', {})).status, 400)
   assert.equal((await call('POST', '/creations/c-missing/approve')).status, 404)
   assert.equal((await call('DELETE', '/creations/c-missing')).status, 404)
+})
+
+// Polls the creation until its review is no longer running
+const reviewed = async (id) => {
+  for (;;) {
+    const { creation } = (await call('GET', `/creations/${id}`)).body
+    if (creation.review?.status !== 'running') return creation
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+}
+
+test('GET /review/presets lists the vision presets and the coder presets', async () => {
+  const res = await call('GET', '/review/presets')
+  assert.equal(res.status, 200)
+  assert.deepEqual(res.body.vision, [{ id: 'eyes', name: 'Eyes', chat: false }])
+  assert.deepEqual(res.body.coder.map(p => p.id), ['coder'])
+  assert.equal((await call('GET', '/status')).body.fakeReview, false)
+})
+
+test('an AI review: started by the owner, revised once, every version kept, approval left to the owner', async () => {
+  audits.length = 0
+  broadcasts.length = 0
+  const { creation } = (await call('POST', '/creations', { skillId: 'watercolour', seed: 2, durationSec: 1 })).body
+  assert.equal((await call('POST', `/creations/${creation.id}/review`, {})).status, 409)
+  media.finish(creation.renderId)
+  media.answers.push('```json\n{"pass": false, "summary": "Too red.", "issues": ["Red"], "fixes": ["Blue"]}\n```', '{"pass": true, "summary": "Blue now."}')
+  media.autoFinish = true
+
+  const started = await call('POST', `/creations/${creation.id}/review`, { rounds: 2, brief: 'Blue washes', reviewPreset: 'eyes', coderPreset: 'coder' })
+  assert.equal(started.status, 202)
+  assert.equal(started.body.creation.review.status, 'running')
+  const done = await reviewed(creation.id)
+  media.autoFinish = false
+  assert.equal(done.review.status, 'passed')
+  assert.equal(done.status, 'rendered')
+  assert.deepEqual(done.versions.map(v => [v.n, v.verdict.pass]), [[1, false], [2, true]])
+  assert.equal(done.version, 2)
+  assert.equal(done.versions[1].renderId, done.renderId)
+  assert.equal(media.analyzed.at(-1).renderId, done.renderId)
+  assert.match(media.analyzed[0].question, /Blue washes/)
+  assert.ok(broadcasts.some(b => b.event === 'review:progress' && b.creationId === creation.id && b.stage === 'revising'))
+
+  // Earlier rounds stay playable
+  const v1 = await call('GET', `/creations/${creation.id}/file?version=1`)
+  assert.equal(v1.status, 200)
+  assert.equal((await call('GET', `/creations/${creation.id}/file?version=x`)).status, 400)
+  assert.equal((await call('GET', `/creations/${creation.id}/file?version=9`)).status, 404)
+
+  assert.equal((await call('POST', `/creations/${creation.id}/review/cancel`)).status, 409)
+  assert.equal((await call('POST', `/creations/${creation.id}/approve`)).body.creation.status, 'approved')
+  assert.deepEqual(audits.map(a => a.action), ['plugin.animation.creation.create', 'plugin.animation.creation.review.start', 'plugin.animation.creation.approve'])
+  assert.deepEqual(audits[1].detail, { rounds: 2, reviewPreset: 'eyes', coderPreset: 'coder' })
+
+  const renderIds = done.versions.map(v => v.renderId)
+  assert.equal((await call('DELETE', `/creations/${creation.id}`)).status, 200)
+  assert.ok(renderIds.every(id => !media.renders.has(id)))
+})
+
+test('approve waits while a review runs; cancel frees it; delete cancels a running review', async () => {
+  const { creation } = (await call('POST', '/creations', { skillId: 'risograph', durationSec: 1 })).body
+  media.finish(creation.renderId)
+  media.answers.push('{"pass": false, "summary": "Not yet.", "issues": [], "fixes": []}', '{"pass": false, "summary": "Not yet.", "issues": [], "fixes": []}')
+  assert.equal((await call('POST', `/creations/${creation.id}/review`, { rounds: 1 })).status, 202)
+  const blocked = await call('POST', `/creations/${creation.id}/approve`)
+  assert.equal(blocked.status, 409)
+  assert.match(blocked.body.error, /review is running/)
+  // The revision's render never finishes on its own here, so the review waits until cancelled
+  let rendering = null
+  while (!rendering) {
+    rendering = (await call('GET', `/creations/${creation.id}`)).body.creation.versions?.find(v => v.status === 'rendering')
+    if (!rendering) await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  const cancelled = await call('POST', `/creations/${creation.id}/review/cancel`)
+  assert.equal(cancelled.status, 200)
+  assert.equal(cancelled.body.creation.review.status, 'cancelled')
+  assert.equal(media.renders.has(rendering.renderId), false)
+  assert.equal(audits.at(-1).action, 'plugin.animation.creation.review.cancel')
+  assert.equal((await call('POST', `/creations/${creation.id}/approve`)).status, 200)
+
+  const second = (await call('POST', '/creations', { skillId: 'risograph', durationSec: 1 })).body.creation
+  media.finish(second.renderId)
+  media.answers.push('{"pass": false, "summary": "Not yet.", "issues": [], "fixes": []}')
+  await call('POST', `/creations/${second.id}/review`, { rounds: 1 })
+  assert.equal((await call('DELETE', `/creations/${second.id}`)).status, 200)
+  assert.equal((await call('GET', `/creations/${second.id}`)).status, 404)
+})
+
+test('VOID_ANIMATION_FAKE_REVIEW=1 reviews with the test reviewer and coder, and says so', async (t) => {
+  process.env.VOID_ANIMATION_FAKE_REVIEW = '1'
+  t.after(() => { delete process.env.VOID_ANIMATION_FAKE_REVIEW })
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8'))
+  const ctx = buildPluginContext({ manifest, pluginName: 'void-plugin-animation', mountPath: '/animation', core: { dataRoot: path.join(root, 'fake-data'), express, audit: { record: () => {} } } })
+  const fakeMedia2 = fakeMediaFor()
+  ctx.services.media = fakeMedia2
+  ctx.services.ipfs = { status: async () => ({ available: false, reason: 'off' }) }
+  ctx.services.ai = { presets: () => { throw new Error('the real AI must not be used') }, generate: async () => { throw new Error('the real AI must not be used') } }
+  ctx.log = { info: () => {}, warn: () => {}, error: () => {} }
+  const app = express()
+  app.use(express.json({ limit: '1mb' }))
+  await plugin(app, ctx)
+  const fakeServer = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
+  t.after(() => new Promise(resolve => fakeServer.close(resolve)))
+  const base = `http://127.0.0.1:${fakeServer.address().port}/api/animation`
+  const get = async (route, init = {}) => (await fetch(`${base}${route}`, { ...init, headers: { 'content-type': 'application/json', authorization: `Bearer ${ADMIN}` } })).json()
+
+  assert.equal((await get('/status')).fakeReview, true)
+  const presets = await get('/review/presets')
+  assert.deepEqual([presets.vision[0].id, presets.coder[0].id], ['test-reviewer', 'test-coder'])
+  const { creation } = await get('/creations', { method: 'POST', body: JSON.stringify({ skillId: 'hand-drawn', durationSec: 1 }) })
+  fakeMedia2.autoFinish = true
+  await get(`/creations/${creation.id}/review`, { method: 'POST', body: '{}' })
+  let current = null
+  do {
+    await new Promise(resolve => setTimeout(resolve, 5))
+    current = (await get(`/creations/${creation.id}`)).creation
+  } while (current.review.status === 'running')
+  assert.equal(current.review.status, 'passed')
+  assert.equal(current.versions.length, 2)
+  assert.match(fakeMedia2.renders.get(current.renderId).input.code, /Revised by the test coder/)
 })
