@@ -1,14 +1,13 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const express = require('express')
 const { setIO, OWNER_ROOM } = require('../../server/utils/broadcast')
 const { buildPluginContext, loadPlugins, getLoadedPlugins, getLoadFailures, toPublicPlugin, createJsonBodyParser, normalizeBodyLimit, unloadPluginJobs } = require('../../server/plugin-loader')
 const { createScheduler } = require('../../server/services/scheduler')
+const { tmpDir } = require('./helpers/tmp-dir')
 
-const tmpDir = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 
 const makeCore = (overrides = {}) => ({
   dataRoot: tmpDir('plugin-data-'),
@@ -64,6 +63,15 @@ test('dataDir is data/<name> and exists', () => {
   const ctx = contextFor({}, core)
   assert.equal(ctx.dataDir, path.join(core.dataRoot, 'void-plugin-demo'))
   assert.equal(fs.statSync(ctx.dataDir).isDirectory(), true)
+})
+
+test('lib.asyncRoute forwards a rejection or a synchronous throw to next', async () => {
+  const { asyncRoute } = contextFor({}).lib
+  for (const handler of [async () => { throw new Error('async') }, () => { throw new Error('sync') }]) {
+    let got
+    await asyncRoute(handler)({}, {}, e => { got = e })
+    assert.ok(got instanceof Error)
+  }
 })
 
 test('lib.rateLimit returns middleware', () => {

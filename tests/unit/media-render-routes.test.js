@@ -10,6 +10,7 @@ const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mr-routes-key-'))
 process.env.VOID_DATA_DIR = path.join(keyDir, 'data')
 
 const express = require('express')
+const { errorHandler } = require('../../server/middleware/error-handler')
 const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-service')
 const { ownerGate } = require('../../server/middleware/owner-gate')
 const { createJsonBodyParser } = require('../../server/middleware/body-parser')
@@ -51,6 +52,7 @@ const startApp = async (t) => {
   app.use(createJsonBodyParser(express, { getPlugins: () => [] }))
   app.use(ownerGate)
   app.use('/api/media/renders', createMediaRenderRoutes({ service }))
+  app.use(errorHandler)
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) }))
   const base = `http://127.0.0.1:${server.address().port}/api/media/renders`

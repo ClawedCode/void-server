@@ -7,13 +7,14 @@ const os = require('os')
 const path = require('path')
 const { spawn } = require('child_process')
 const { createMcpStore } = require('../../server/services/mcp/store')
+const { tmpDir } = require('./helpers/tmp-dir')
 
 const ROOT = path.join(__dirname, '../..')
 const SCRIPT = path.join(ROOT, 'scripts/mcp-stdio.js')
 const PRELOAD = path.join(__dirname, 'fixtures/mcp-fake-memory.js')
 const SECRET_QUERY = 'where the spare keys are hidden'
 
-const newDataDir = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-stdio-')), 'data')
+const newDataDir = () => path.join(tmpDir('mcp-stdio-'), 'data')
 
 // Spawns the entry; request() sends one message and resolves with the reply carrying its id.
 const startClient = (dataDir) => {

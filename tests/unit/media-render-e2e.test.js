@@ -189,7 +189,9 @@ test('canvas syntax and runtime errors are 422s naming the line', needs({ video:
 
 test('code that never returns is stopped', needs({ video: false })(async () => {
   const started = Date.now()
-  await assert.rejects(service.start(input({ code: 'function render() { for (;;) {} }' })), (err) => {
+  // A short frame timeout keeps the wait small; code that never returns exceeds any timeout
+  const quick = createMediaRenderService({ dataDir, runner: createHarnessRunner({ browser, frameTimeoutMs: 1000, readyTimeoutMs: 15000 }), broadcast: () => {} })
+  await assert.rejects(quick.start(input({ code: 'function render() { for (;;) {} }' })), (err) => {
     assert.equal(err.status, 422)
     assert.match(err.message, /took longer/)
     return true

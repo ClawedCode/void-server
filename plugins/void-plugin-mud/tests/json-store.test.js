@@ -1,15 +1,15 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { HttpError, assertSafeId, readJson, writeJsonAtomic, writeFileAtomic, withLock, isLocked, updateJson } = require('../server/lib/json-store')
 const core = require('./support/core-lib')
+const { tmpDir } = require('../../../tests/unit/helpers/tmp-dir')
 
-const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mud-json-store-'))
+const tmp = () => tmpDir('mud-json-store-')
 
 test('writeJsonAtomic survives concurrent writes', async () => {
-  const file = path.join(tmpDir(), 'data.json')
+  const file = path.join(tmp(), 'data.json')
   const writes = Array.from({ length: 25 }, (_, n) => writeJsonAtomic(file, { n, pad: 'x'.repeat(5000) }))
   await Promise.all(writes)
   const data = await readJson(file)
@@ -18,27 +18,27 @@ test('writeJsonAtomic survives concurrent writes', async () => {
 })
 
 test('readJson returns the fallback only when the file is missing', async () => {
-  const dir = tmpDir()
+  const dir = tmp()
   assert.deepEqual(await readJson(path.join(dir, 'nope.json'), { a: 1 }), { a: 1 })
   fs.writeFileSync(path.join(dir, 'bad.json'), '{')
   await assert.rejects(readJson(path.join(dir, 'bad.json'), {}), SyntaxError)
 })
 
 test('updateJson serializes read-modify-write', async () => {
-  const file = path.join(tmpDir(), 'counter.json')
+  const file = path.join(tmp(), 'counter.json')
   await Promise.all(Array.from({ length: 20 }, () =>
     updateJson(file, { count: 0 }, (data) => [{ count: data.count + 1 }, null])))
   assert.equal((await readJson(file)).count, 20)
 })
 
 test('updateJson writes the next data and resolves with the result', async () => {
-  const file = path.join(tmpDir(), 'list.json')
+  const file = path.join(tmp(), 'list.json')
   assert.equal(await updateJson(file, [], (list) => [[...list, 'a'], list.length + 1]), 1)
   assert.equal(fs.readFileSync(file, 'utf8'), '[\n  "a"\n]\n')
 })
 
 test('updateJson shares the core update lock for the same file', async () => {
-  const file = path.join(tmpDir(), 'shared.json')
+  const file = path.join(tmp(), 'shared.json')
   const order = []
   const held = core.withLock(`update:${path.resolve(file)}`, async () => { await new Promise(r => setTimeout(r, 20)); order.push('held') })
   const updated = updateJson(file, {}, () => { order.push('update'); return [{}, null] })
@@ -47,7 +47,7 @@ test('updateJson shares the core update lock for the same file', async () => {
 })
 
 test('writeFileAtomic writes bytes', async () => {
-  const file = path.join(tmpDir(), 'card.png')
+  const file = path.join(tmp(), 'card.png')
   await writeFileAtomic(file, Buffer.from([1, 2, 3]))
   assert.deepEqual(fs.readFileSync(file), Buffer.from([1, 2, 3]))
 })

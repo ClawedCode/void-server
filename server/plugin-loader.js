@@ -10,7 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const { rateLimit } = require('express-rate-limit');
-const { HttpError, asyncRoute } = require('./lib/http-error');
+const { HttpError } = require('./lib/http-error');
 const { isSafeId, assertSafeId, resolveInside } = require('./lib/safe-path');
 const { readJson, writeJsonAtomic, writeFileAtomic, updateJson, withLock } = require('./lib/atomic-json');
 const { runMigrations } = require('./lib/migrations');
@@ -19,6 +19,10 @@ const { scrub, secretKinds } = require('./lib/scrub');
 const { parseJsonFromModel } = require('./lib/fenced-json');
 const { loadPluginManifest } = require('./lib/plugin-manifest');
 const agentSafety = require('./lib/agent-safety');
+
+// ctx.lib.asyncRoute, kept for existing plugins. Core routes need no wrapper (lib/async-routes.js forwards a rejected
+// handler to the error handler), but a plugin may build its router from its own copy of express, which is not patched.
+const asyncRoute = (fn) => (req, res, next) => Promise.resolve().then(() => fn(req, res, next)).catch(next);
 const { requireOwner } = require('./middleware/require-owner');
 const { broadcastToOwner } = require('./utils/broadcast');
 const { createPluginAi } = require('./services/plugin-ai');

@@ -6,7 +6,6 @@
 const express = require('express')
 const rateLimit = require('express-rate-limit')
 const { requireOwner } = require('../middleware/require-owner')
-const { asyncRoute } = require('../lib/http-error')
 const { createClientErrorLog } = require('../services/client-errors')
 
 const MAX_BODY_BYTES = 16 * 1024
@@ -40,18 +39,18 @@ const createClientErrorRoutes = ({
     next()
   }
 
-  router.post('/', limiter, sizeCap, asyncRoute(async (req, res) => {
+  router.post('/', limiter, sizeCap, async (req, res) => {
     const result = await clientErrors.record(req.body)
     res.status(202).json({ success: true, ...result })
-  }))
+  })
 
-  router.get('/', asyncRoute(async (req, res) => {
+  router.get('/', async (req, res) => {
     const { limit } = req.query
     if (limit !== undefined && (!INTEGER.test(String(limit)) || Number(limit) < 1)) {
       return res.status(400).json({ success: false, error: 'limit must be a positive integer' })
     }
     res.json({ success: true, ...(await clientErrors.list(limit === undefined ? {} : { limit: Number(limit) })) })
-  }))
+  })
 
   // HttpError status (400) passes through; anything else is a 500 without internals.
   router.use((err, req, res, _next) => {
