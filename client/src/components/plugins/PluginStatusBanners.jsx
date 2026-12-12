@@ -20,7 +20,7 @@ const PluginStatusBanners = ({ rebuilding, pendingChanges, restarting, handleRes
 
     {/* Restart Required Banner */}
     {pendingChanges.length > 0 && !rebuilding && (
-      <div className="mb-4 p-4 bg-warning/10 border border-warning rounded-lg flex items-center justify-between">
+      <div className="mb-4 p-4 bg-warning/10 border border-warning rounded-lg flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <AlertTriangle className="w-5 h-5 text-warning" />
           <div>

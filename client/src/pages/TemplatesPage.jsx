@@ -240,24 +240,24 @@ function TemplatesPage() {
               className="card template-item"
             >
               <div
-                className="flex items-center justify-between cursor-pointer"
+                className="flex flex-wrap items-center justify-between gap-2 cursor-pointer"
                 onClick={() =>
                   setExpandedTemplate(expandedTemplate === template.id ? null : template.id)
                 }
               >
-                <div className="flex items-center gap-3">
+                <div className="flex flex-1 min-w-48 items-center gap-3">
                   {expandedTemplate === template.id ? (
-                    <ChevronDown size={18} className="text-text-secondary" />
+                    <ChevronDown size={18} className="shrink-0 text-text-secondary" />
                   ) : (
-                    <ChevronRight size={18} className="text-text-secondary" />
+                    <ChevronRight size={18} className="shrink-0 text-text-secondary" />
                   )}
-                  <div>
+                  <div className="min-w-0">
                     <h3 className="font-medium text-text-primary">{template.name}</h3>
                     <p className="text-sm text-text-secondary">{template.description}</p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs px-2 py-1 rounded bg-primary/10 text-primary">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs px-2 py-1 rounded break-all bg-primary/10 text-primary">
                     {template.id}
                   </span>
                   {template.isCore && (
@@ -271,60 +271,62 @@ function TemplatesPage() {
                       {template.provider.preset}
                     </span>
                   )}
-                  <button
-                    onClick={e => {
-                      e.stopPropagation();
-                      handleDuplicate(template);
-                    }}
-                    className="p-2 rounded hover:bg-border/50 text-text-secondary"
-                    title="Duplicate"
-                  >
-                    <Copy size={16} />
-                  </button>
-                  <button
-                    onClick={e => {
-                      e.stopPropagation();
-                      setHistoryFor(template);
-                    }}
-                    className="p-2 rounded hover:bg-border/50 text-text-secondary"
-                    title="History"
-                    data-testid={`template-history-${template.id}`}
-                  >
-                    <History size={16} />
-                  </button>
-                  <button
-                    onClick={e => {
-                      e.stopPropagation();
-                      handleEdit(template);
-                    }}
-                    className="p-2 rounded hover:bg-border/50 text-text-secondary"
-                    title="Edit"
-                  >
-                    <Edit size={16} />
-                  </button>
-                  {template.isCore ? (
+                  <div className="flex items-center">
                     <button
                       onClick={e => {
                         e.stopPropagation();
-                        handleReset(template.id);
+                        handleDuplicate(template);
                       }}
-                      className="p-2 rounded hover:bg-warning/20 text-warning"
-                      title="Reset to default"
+                      className="touch-target p-2 rounded hover:bg-border/50 text-text-secondary"
+                      title="Duplicate"
                     >
-                      <RotateCcw size={16} />
+                      <Copy size={16} />
                     </button>
-                  ) : (
                     <button
                       onClick={e => {
                         e.stopPropagation();
-                        handleDelete(template.id);
+                        setHistoryFor(template);
                       }}
-                      className="p-2 rounded hover:bg-error/20 text-error"
-                      title="Delete"
+                      className="touch-target p-2 rounded hover:bg-border/50 text-text-secondary"
+                      title="History"
+                      data-testid={`template-history-${template.id}`}
                     >
-                      <Trash2 size={16} />
+                      <History size={16} />
                     </button>
-                  )}
+                    <button
+                      onClick={e => {
+                        e.stopPropagation();
+                        handleEdit(template);
+                      }}
+                      className="touch-target p-2 rounded hover:bg-border/50 text-text-secondary"
+                      title="Edit"
+                    >
+                      <Edit size={16} />
+                    </button>
+                    {template.isCore ? (
+                      <button
+                        onClick={e => {
+                          e.stopPropagation();
+                          handleReset(template.id);
+                        }}
+                        className="touch-target p-2 rounded hover:bg-warning/20 text-warning"
+                        title="Reset to default"
+                      >
+                        <RotateCcw size={16} />
+                      </button>
+                    ) : (
+                      <button
+                        onClick={e => {
+                          e.stopPropagation();
+                          handleDelete(template.id);
+                        }}
+                        className="touch-target p-2 rounded hover:bg-error/20 text-error"
+                        title="Delete"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 

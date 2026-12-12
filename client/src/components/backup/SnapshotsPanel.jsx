@@ -409,15 +409,16 @@ export default function SnapshotsPanel() {
 
   return (
     <div className="card space-y-4" data-testid="snapshots-panel">
-      <div className="flex items-start justify-between gap-4">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex-1 min-w-64">
           <h3 className="font-semibold text-text-primary flex items-center gap-2">
             <Archive size={18} className="text-primary" /> Full Snapshots
           </h3>
           <p className="text-sm text-text-secondary">
             A copy of data/ (wallets, owner and secret keys, chats, prompts, settings, plugin data)
             plus the Neo4j export, verified after every run. Scheduled backups take one
-            automatically. Stored in <span className="font-mono text-xs">{data.root}</span>
+            automatically. Stored in{' '}
+            <span className="font-mono text-xs break-all">{data.root}</span>
           </p>
         </div>
         <div className="flex gap-2 shrink-0">

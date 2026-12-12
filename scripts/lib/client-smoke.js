@@ -50,9 +50,9 @@ const failedStatus = (code, text) => new RegExp(`^Failed to load resource: the s
 const ALLOWLIST = [
   {
     id: 'memory-graph-down',
-    reason: 'Neo4j is unreachable, so the memory API answers 503 (Memories › Hygiene asks for missing sources)',
+    reason: 'Neo4j is unreachable, so the memory API answers 503 (the Memories list, and Memories › Hygiene asking for missing sources)',
     text: failedStatus(503, 'Service Unavailable'),
-    url: /\/api\/memories\//
+    url: /\/api\/memories([/?]|$)/
   },
   {
     id: 'pm2-unavailable',

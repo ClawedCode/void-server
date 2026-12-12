@@ -232,7 +232,7 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
             />
           </div>
 
-          <div className="flex items-center justify-between pt-4 border-t border-border">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-border">
             <div className="flex items-center gap-2">
               <div
                 className={`w-2 h-2 rounded-full ${neo4jStatus.connected ? 'bg-success' : 'bg-error'}`}
@@ -241,7 +241,7 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
                 {neo4jStatus.connected ? 'Connected' : 'Disconnected'}
               </span>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 onClick={handleTest}
                 disabled={testing || saving}

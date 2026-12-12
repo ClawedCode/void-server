@@ -24,6 +24,14 @@ Lint enforces the color, alert/confirm, bare `fetch`, polling and shell rules (`
 
 **Use the kit before writing a new one.** Import from the barrel (`import { Modal, confirm } from '../components/ui'`; plugins use `@void/components/ui`). If a page needs something the kit lacks and another page could use it too, add it to the kit with a README section; a unit test fails when a component in that folder is missing from `index.js` or the README.
 
+**Narrow screens.** `npm run smoke:client` flags any page that is wider than the screen at 1280 px or 390 px (see [TESTING.md](TESTING.md)). Here is how to keep rows inside the screen:
+
+- **Text next to buttons:** put `flex flex-wrap justify-between gap-*` on the row. Give the text block `flex-1 min-w-48` (or `min-w-64`), so it shrinks down to that width and the buttons then move to the next line. Give a button group `flex flex-wrap`, not `shrink-0`.
+- **Grids:** use `grid grid-cols-1`, not a bare `grid`. A bare grid column grows to fit its widest content, so one long `truncate` line pushes the column past the screen.
+- **Long ids, paths and badges:** use `break-all` (or `truncate` inside an element that has a set width).
+- **Tab bars:** use the kit's `Tabs`. Its tab bar scrolls inside itself.
+- **Touch targets:** buttons need a hit area of at least 44 px on phones. Add the `touch-target` utility (`client/src/index.css`) to a small icon-only button. Below the `sm` breakpoint it gives the button a 44 px minimum size and centers the icon.
+
 Routed pages are lazy-loaded through `client/src/lib/lazyWithReload.js` and rendered inside an ErrorBoundary and a Suspense spinner (see `App.jsx` and `Layout.jsx`); add new pages the same way.
 
 ## Navigation and the command palette
