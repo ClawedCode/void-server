@@ -68,5 +68,5 @@ const ollamaProbeForReadiness = async () => {
 
 module.exports = {
   ollamaEndpoint, ollamaStatus, ollamaProbeForReadiness, startHintFor,
-  invalidateOllamaStatus, setOllamaDeps, resetOllamaDeps, DEFAULT_ENDPOINT,
+  invalidateOllamaStatus, setOllamaDeps, resetOllamaDeps,
 };

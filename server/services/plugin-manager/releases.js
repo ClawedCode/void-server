@@ -1,11 +1,12 @@
 /**
- * Plugin manager: GitHub releases (latest-release lookup, release zip URLs, version comparison) and
+ * Plugin manager: GitHub releases (latest-release lookup, release zip URLs) and
  * file downloads.
  */
 
 const fs = require('fs');
 const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
+const { readCapped, parseJson } = require('../../lib/http-client');
 
 // Rate limit backoff tracking
 let rateLimitedUntil = 0;
@@ -31,27 +32,6 @@ const capBytes = (maxBytes) => {
       callback(seen > maxBytes ? new Error(`larger than ${maxBytes} bytes`) : null, chunk);
     }
   });
-};
-
-// A response body as text, refusing more than maxBytes
-const readCapped = async (body, maxBytes) => {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of nodeStream(body)) {
-    size += chunk.length;
-    if (size > maxBytes) throw new Error(`larger than ${maxBytes} bytes`);
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString('utf8');
-};
-
-// JSON.parse that answers null instead of throwing
-const parseJson = (text) => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
 };
 
 // fetch that resolves with { error } instead of rejecting (network failure, timeout)
@@ -178,11 +158,11 @@ const fetchLatestVersion = async (repoUrl) => {
     return { success: false, error: `GitHub API returned ${response.status}` };
   }
 
-  const body = await readCapped(response.body, MAX_LOOKUP_BYTES).catch(error => ({ error }));
+  const body = await readCapped(response, MAX_LOOKUP_BYTES).catch(error => ({ error }));
   if (body.error) {
     return { success: false, error: `GitHub API response unreadable: ${body.error.message}` };
   }
-  const release = parseJson(body);
+  const release = parseJson(body.toString('utf8'))?.value;
   if (!release || typeof release !== 'object') {
     return { success: false, error: 'GitHub API returned invalid JSON' };
   }
@@ -195,25 +175,4 @@ const fetchLatestVersion = async (repoUrl) => {
   };
 };
 
-/**
- * Compare semantic versions
- * @param {string} v1 - First version
- * @param {string} v2 - Second version
- * @returns {number} -1 if v1 < v2, 0 if equal, 1 if v1 > v2
- */
-const compareVersions = (v1, v2) => {
-  if (!v1 || !v2) return 0;
-
-  const parts1 = v1.replace(/^v/, '').split('.').map(Number);
-  const parts2 = v2.replace(/^v/, '').split('.').map(Number);
-
-  for (let i = 0; i < Math.max(parts1.length, parts2.length); i++) {
-    const p1 = parts1[i] || 0;
-    const p2 = parts2[i] || 0;
-    if (p1 > p2) return 1;
-    if (p1 < p2) return -1;
-  }
-  return 0;
-};
-
-module.exports = { buildReleaseUrl, downloadFile, fetchLatestVersion, compareVersions };
+module.exports = { buildReleaseUrl, downloadFile, fetchLatestVersion };

@@ -8,10 +8,21 @@ Then('the response should contain backup status', async function () {
   expect(response).toHaveProperty('backupPath');
 });
 
+// The route answers 200 either way: healthy with stats when Neo4j answers, otherwise success and
+// healthy false with the reason as `message`
 Then('the response should contain health check results', async function () {
   const response = this.testData.lastResponse;
-  expect(response.success).toBe(true);
-  expect(response).toHaveProperty('healthy');
+  expect(typeof response.healthy).toBe('boolean');
+  expect(response.success).toBe(response.healthy);
+  if (response.healthy) {
+    expect(response.stats).toEqual(expect.objectContaining({
+      memories: expect.any(Number),
+      users: expect.any(Number),
+      relationships: expect.any(Number)
+    }));
+  } else {
+    expect(typeof response.message).toBe('string');
+  }
 });
 
 When('I POST to {string} with backup settings', async function (endpoint) {

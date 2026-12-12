@@ -158,6 +158,5 @@ function generateStructuralHash(fingerprint) {
 }
 
 module.exports = {
-  extractAudioFingerprint,
-  getSynthCategory
+  extractAudioFingerprint
 };

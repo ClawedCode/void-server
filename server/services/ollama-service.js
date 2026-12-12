@@ -78,26 +78,6 @@ async function hasModel(modelName) {
 }
 
 /**
- * Get Ollama service status
- */
-async function getStatus() {
-  const response = await fetch(`${apiUrl()}/api/tags`, {
-    signal: AbortSignal.timeout(3000)
-  }).catch(() => null);
-
-  if (!response?.ok) {
-    return { available: false };
-  }
-
-  const data = await response.json();
-  return {
-    available: true,
-    models: data.models || [],
-    url: apiUrl()
-  };
-}
-
-/**
  * Pull models specified in OLLAMA_MODELS environment variable
  * Called on server startup
  */
@@ -123,7 +103,6 @@ module.exports = {
   listModels,
   pullModel,
   hasModel,
-  getStatus,
   pullConfiguredModels,
   apiUrl
 };

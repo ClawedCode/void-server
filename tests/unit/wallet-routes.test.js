@@ -72,6 +72,12 @@ test('an unknown wallet, group or address answers 404', async () => {
   failure(await call('POST', '/addr_missing/send', { recipient: '11111111111111111111111111111111', amount: 1 }), 404,
     'Wallet not found or has no seed phrase')
   failure(await call('POST', '/sign', { publicKey: 'unknown', message: 'hi' }), 404, 'Wallet not found')
+  // A well-formed ritual receipt for a wallet this server does not hold: 404 like /sign, not 400
+  const ritual = {
+    payload: `CW2:1:abcdef12:1:1700000000:${'1'.repeat(32)}:void`,
+    serverProof: '2'.repeat(88)
+  }
+  failure(await call('POST', '/sign-ritual', { publicKey: 'unknown', ...ritual }), 404, 'Wallet not found')
 })
 
 test('buying without a Jupiter API key answers 503', async () => {

@@ -64,15 +64,6 @@ Then('the response should contain federation status', async function () {
   expect(typeof response.status.uptime).toBe('number');
 });
 
-Then('the response should contain a challenge', async function () {
-  const response = this.testData.lastResponse;
-  expect(response.success).toBe(true);
-  expect(response.challenge).toBeDefined();
-  expect(typeof response.challenge).toBe('string');
-  expect(response.serverId).toBeDefined();
-  expect(response.publicKey).toBeDefined();
-});
-
 Then('the response should contain server ID', async function () {
   const response = this.testData.lastResponse;
   expect(response.success).toBe(true);
@@ -572,43 +563,4 @@ When('I POST to {string} with oversized body', async function (endpoint) {
   });
   this.testData.lastResponse = await response.json().catch(() => ({}));
   this.testData.lastStatus = response.status();
-});
-
-When('I request a federation challenge', async function () {
-  const response = await this.request.post(`${this.config.appUrl}/api/federation/verify/challenge`, {
-    data: {}
-  });
-  this.testData.lastResponse = await response.json();
-  this.testData.lastStatus = response.status();
-});
-
-When('I store the challenge', async function () {
-  this.testData.storedChallenge = this.testData.lastResponse.challenge;
-  this.testData.storedChallengeServerId = this.testData.lastResponse.serverId;
-});
-
-When('I verify the challenge successfully', async function () {
-  // Note: In a real scenario, we'd need to sign the challenge with the correct private key
-  // For this test, we're testing the replay rejection, so we just store the challenge
-  // The actual verification would require the server's private key
-  this.testData.challengeVerified = true;
-});
-
-When('I attempt to reuse the same challenge', async function () {
-  // Attempt to verify with the same challenge again (/verify/complete checks and consumes challenges;
-  // /verify/respond only signs one)
-  const response = await this.request.post(`${this.config.appUrl}/api/federation/verify/complete`, {
-    data: {
-      serverId: this.testData.storedChallengeServerId,
-      challenge: this.testData.storedChallenge,
-      response: 'fake-signature' // Signature doesn't matter, challenge should be rejected
-    }
-  });
-  this.testData.lastResponse = await response.json().catch(() => ({}));
-  this.testData.lastStatus = response.status();
-});
-
-Then('the verification should fail', async function () {
-  // Challenge should be rejected (either expired/used or invalid signature)
-  expect(this.testData.lastStatus).not.toBe(200);
 });

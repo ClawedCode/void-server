@@ -26,10 +26,13 @@ Feature: Federation System
     Then the response should be successful
     And the response should have "peers" array
 
-  Scenario: Federation challenge generation
+  Scenario: Verification challenges are not issued to callers
     When I POST to "/api/federation/verify/challenge" with empty body
-    Then the response should be successful
-    And the response should contain a challenge
+    Then the response status should be 404
+
+  Scenario: Verification proof requires a challenge and the verifying server
+    When I POST to "/api/federation/verify/respond" with empty body
+    Then the response status should be 400
 
   Scenario: Add peer with invalid endpoint
     When I POST to "/api/federation/peers" with invalid endpoint
@@ -383,11 +386,3 @@ Feature: Federation System
   Scenario: Request body size limit is enforced
     When I POST to "/api/federation/memories/import" with oversized body
     Then the response status should be 413
-
-  @hardening @pending
-  Scenario: Challenge replay is rejected
-    When I request a federation challenge
-    And I store the challenge
-    And I verify the challenge successfully
-    And I attempt to reuse the same challenge
-    Then the verification should fail

@@ -1,58 +1,50 @@
 # AGENTS.md
 
-Project context for void-server, a modular plugin-based creative platform.
+Project context for void-server, a modular plugin-based creative platform. `client/`, `server/`, `plugins/` and `scripts/` each have an `AGENTS.md` with what is specific to them; longer procedures are repo skills that load on demand.
 
 ## Quick Start
 
 ```bash
-# Infrastructure (Neo4j, IPFS in Docker)
-# Ollama: native on macOS (brew services start ollama); elsewhere: docker compose --profile ollama up -d
-docker compose up -d
-
-# Application (native Node.js with PM2)
+docker compose up -d                       # Neo4j and IPFS (Ollama: native on macOS, else --profile ollama)
 npm install && npm install --prefix client
 npm run build --prefix client
-pm2 start ecosystem.config.js
-pm2 logs                          # View logs
+pm2 start ecosystem.config.js              # the server runs natively under PM2
+pm2 restart void-server                    # apply server changes (PM2 also watches server/ and plugins/)
+pm2 logs
 ```
 
-### Why Native + Docker?
+All pm2 entry points (CLI, `npm start`, setup/update scripts) share PM2's default home (`~/.pm2` or `$PM2_HOME`); server code runs pm2 only through `server/services/pm2-service.js`. Why native plus Docker: [ADR 0001](docs/decisions/0001-native-server-docker-infrastructure.md).
 
-- **void-server runs native**: Enables direct browser launching for authentication (Docker can't open desktop windows)
-- **Neo4j/IPFS run in Docker**: Simplifies database and storage setup
-- **Ollama is native on macOS** (Metal GPU); on other platforms it is opt-in via `docker compose --profile ollama up -d`
+## Layout
 
-### Commands
+| Path | What | Notes |
+|------|------|-------|
+| `client/` | React frontend (Vite + Tailwind) | [client/AGENTS.md](client/AGENTS.md) |
+| `server/` | Express backend | [server/AGENTS.md](server/AGENTS.md) |
+| `plugins/` | Core plugins (tracked directories) | [plugins/AGENTS.md](plugins/AGENTS.md) |
+| `scripts/` | Tests, smoke runs, doctor, updater, changelog, leak check | [scripts/AGENTS.md](scripts/AGENTS.md) |
+| `data/` | All user data, including user-installed plugins in `data/plugins/` | [docs/DATA.md](docs/DATA.md) |
+| `docs/` | Documentation | Index below |
 
-```bash
-pm2 restart void-server           # Restart server (applies code changes)
-pm2 logs                          # View all logs
-docker compose down               # Stop infrastructure
-```
+## Skills
 
-`pm2 ...`, `npm start`/`npm run logs` and the setup/update/run scripts all use PM2's default home (`~/.pm2`, or `$PM2_HOME` if set), so they manage the same daemon. Server code runs pm2 only through `server/services/pm2-service.js` (argument arrays, no shell).
-
-## Architecture
-
-```
-void-server/
-├── client/           # React frontend (Vite + Tailwind)
-├── server/           # Express backend
-├── plugins/          # Core plugins (tracked directories)
-├── data/             # User data directory (v0.8.0+)
-│   └── plugins/      # User-installed plugins
-└── docs/             # Documentation
-```
+| Skill | Use it when |
+|-------|-------------|
+| [add-page](.claude/skills/add-page/SKILL.md) | Adding or moving a core client page |
+| [add-plugin](.claude/skills/add-plugin/SKILL.md) | Adding an in-tree plugin, a plugin capability, plugin routes or widgets |
+| [ship](.claude/skills/ship/SKILL.md) | Before committing and before a PR: every local check, changelog fragment, commit and PR conventions, releases |
 
 ## Documentation
 
 - [PLAN.md](PLAN.md) - Active roadmap and in-flight work
 - [docs/ROADMAP-COMPLETED.md](docs/ROADMAP-COMPLETED.md) - Completed roadmap milestones
+- [docs/PRD.md](docs/PRD.md) - What the product is, who it is for, core capabilities and what it must never do
+- [docs/decisions/](docs/decisions/README.md) - Architecture decision records (ADRs): decisions already made and why
 - [docs/SECURITY.md](docs/SECURITY.md) - Security practices and controls
 - [docs/SECURITY-AUDIT-FEDERATION-2026-01-28.md](docs/SECURITY-AUDIT-FEDERATION-2026-01-28.md) - Federation/memory sharing audit findings
 - [docs/STYLE-GUIDE.md](docs/STYLE-GUIDE.md) - Code conventions, logging format, icons
 - [docs/TESTING.md](docs/TESTING.md) - E2E workflows and coverage reporting
-- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) - `npm run doctor`, the System Health endpoint/card, update failures and rollback
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) - Common symptoms, `npm run doctor`, the System Health endpoint/card, update failures and rollback
 - [docs/AI-PROVIDERS.md](docs/AI-PROVIDERS.md) - AI harnesses, backends, presets, Splash/Ollama setup, access control
 - [docs/AI-SAFETY.md](docs/AI-SAFETY.md) - Untrusted-input sanitizer, output policy (Settings › Policy) and agent-safety helpers
 - [docs/PROMPTS.md](docs/PROMPTS.md) - Prompt template syntax, lint, and staged prompts
@@ -63,6 +55,7 @@ void-server/
 - [docs/MEDIA.md](docs/MEDIA.md) - Media quality gates (flash safety, frame checks, quality score, contact sheets, GLSL checks) and the code-to-video renderer
 - [docs/WALKTHROUGHS.md](docs/WALKTHROUGHS.md) - Walkthrough scenarios, sessions and the page bridge
 - [docs/THEME.md](docs/THEME.md) - Theme system, CSS variables, Tailwind classes
+- [docs/UX.md](docs/UX.md) - Loading, empty, unavailable, stale and error states; toasts, confirm dialogs, touch targets, narrow screens
 - [docs/DATA.md](docs/DATA.md) - Data directory structure
 - [docs/FEDERATION.md](docs/FEDERATION.md) - Federation network and peer connections
 - [docs/DISCIPLES.md](docs/DISCIPLES.md) - Disciple verification guide
@@ -74,40 +67,11 @@ void-server/
 - **No try/catch** where avoidable
 - **Functional components** - prefer functions over classes
 - **All user data in `./data/`** - single source of truth for persistence
+- **No shell strings** - `execFile`/`spawn` with argument arrays
 
 ## Git Workflow
 
-### Development
-- App runs natively with PM2 - use `pm2 restart void-server` to apply server changes
-- PM2 watches server/ and plugins/ directories for auto-reload
-- Don't push automatically - only commit, let user review
-- Log each change as a fragment in `.changelog/` (see [.changelog/README.md](.changelog/README.md)), not by editing CHANGELOG.md; fragments are folded in at release time
-
-### Pre-commit Hook
-Runs automatically on commit:
-1. Secret scanning
-2. ESLint on client files
-
-Install: `bash .githooks/install-hooks.sh`
-
-### Commits
-```bash
-git add -A && git commit -m "Description"
-# Don't push - let user review
-```
-
-### Releases (User-initiated)
-```bash
-# User tags after local testing
-node scripts/changelog.js --release 0.x.x   # fold .changelog/ fragments into CHANGELOG.md
-git commit -am "Release v0.x.x" && git tag v0.x.x && git push origin main --tags
-```
-
-### CI/CD
-| Trigger | Action |
-|---------|--------|
-| PR to main | Lint + build check |
-| Version tag (v*) | Unit + boot smoke tests → Docker build and image smoke test → push → GitHub release |
-| Manual dispatch of `docker.yml` | Same build and image smoke test, no push (`dry_run`, default on) |
-
-No CI on direct main pushes - testing done locally.
+- Don't push automatically: commit, then let the user review.
+- Log each change as a fragment in `.changelog/` ([.changelog/README.md](.changelog/README.md)), never by editing `CHANGELOG.md`.
+- Install the hooks once with `bash .githooks/install-hooks.sh`: secret scan, leak check, client format and lint on commit; leak check on commit messages and pushes.
+- CI runs on PRs to `main` (lint, build, unit tests, boot smoke) and on version tags (release); there is none on direct pushes to `main`, so test locally. The full check list, commit and PR conventions and the release steps are in the [ship](.claude/skills/ship/SKILL.md) skill.

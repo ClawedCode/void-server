@@ -143,8 +143,8 @@ function IndexStatus({ status, onReembedFinished }) {
         >
           <AlertTriangle size={16} className="mt-0.5 shrink-0" />
           <span>
-            {reembedNeeded.count} memories have embeddings that are not {reembedNeeded.dimension}
-            -dimensional
+            {reembedNeeded.count} memories have no embedding or one that is not{' '}
+            {reembedNeeded.dimension}-dimensional
             {reembedNeeded.previousDimension
               ? ` (the previous model used ${reembedNeeded.previousDimension})`
               : ''}

@@ -54,7 +54,7 @@ module.exports = async function animationPlugin (app, ctx) {
   const reviewPresets = () => ({ vision: reviewMedia.visionPresets(), coder: reviewAi.presets() })
 
   app.use(ctx.apiPath, createRouter({
-    express, workspace, reviewer, reviewPresets, fakeReview, ipfs, lib: ctx.lib, audit: ctx.audit, requireOwner: ctx.guards.requireOwner, log: ctx.log
+    express, workspace, reviewer, reviewPresets, fakeReview, ipfs, lib: ctx.lib, audit: ctx.audit, requireOwner: ctx.guards.requireOwner
   }))
   ctx.log.info(`🎨 Animation API mounted at ${ctx.apiPath}: ${skills.size} skill(s), ${library.assets.size} asset(s)`)
 }

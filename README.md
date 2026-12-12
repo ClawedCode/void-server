@@ -10,7 +10,7 @@ A modular, plugin-based creative platform for building and running your own sove
 
 | Tool | Purpose | Install |
 |------|---------|---------|
-| [Node.js 20+](https://nodejs.org/) | Run void-server | Required |
+| [Node.js 22+](https://nodejs.org/) | Run void-server | Required |
 | [Docker Desktop](https://www.docker.com/products/docker-desktop/) | Run Neo4j + IPFS | Required |
 | [Ollama](https://ollama.com/) (native on macOS) | Local AI and embeddings | Optional* |
 | [Tailscale](https://tailscale.com/download) | Access from phone/anywhere | Optional |

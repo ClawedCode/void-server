@@ -5,8 +5,8 @@ const { importHtml } = require('./html-import')
 
 const PREVIEWS_PER_MINUTE = 30
 
-function createRouter ({ express, workspace, reviewer, reviewPresets, fakeReview = false, ipfs, lib, audit, requireOwner, log }) {
-  const { asyncRoute, assertSafeId, rateLimit } = lib
+function createRouter ({ express, workspace, reviewer, reviewPresets, fakeReview = false, ipfs, lib, audit, requireOwner }) {
+  const { asyncRoute, assertSafeId, rateLimit, createErrorHandler } = lib
   const router = express.Router()
   router.use(requireOwner)
 
@@ -116,18 +116,16 @@ function createRouter ({ express, workspace, reviewer, reviewPresets, fakeReview
     res.json({ success: true })
   }))
 
-  // Status from err.status (422 render errors keep line, origin and the reasons); anything else is a bare 500
-  router.use((err, req, res, _next) => {
-    const status = err.status || err.statusCode || 500
-    if (status === 500) log.error(`❌ ${req.method} ${req.path} failed: ${err.message}`)
-    res.status(status).json({
-      success: false,
-      error: status === 500 ? 'Animation request failed' : err.message,
+  // The core error path (status from the error, scrubbed messages); a 500 says 'Animation request failed', and a
+  // 422 render error keeps its line, origin and reasons
+  router.use(createErrorHandler({
+    fallback: 'Animation request failed',
+    fields: (err) => ({
       ...(err.line !== undefined ? { line: err.line, origin: err.origin ?? null } : {}),
       ...(err.reasons ? { reasons: err.reasons } : {}),
       ...(err.errors ? { errors: err.errors } : {})
     })
-  })
+  }))
 
   return router
 }
