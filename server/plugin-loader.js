@@ -33,6 +33,7 @@ const { createPluginNotify } = require('./services/plugin-api/plugin-notify');
 const { createPluginImagegen } = require('./services/plugin-api/plugin-imagegen');
 const { createPluginMedia } = require('./services/plugin-api/plugin-media');
 const { createPluginIpfs } = require('./services/plugin-api/plugin-ipfs');
+const { createPluginAudio } = require('./services/plugin-api/plugin-audio');
 const { createPluginQueue } = require('./services/plugin-api/plugin-queue');
 const { createWorkerSupervisor } = require('./services/plugin-api/plugin-worker');
 const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-registry');
@@ -40,7 +41,7 @@ const { getIncidents } = require('./services/incident-service');
 const { SIZES: WIDGET_SIZES } = require('./services/dashboard-layout');
 const { createJsonBodyParser: createCoreJsonBodyParser } = require('./middleware/body-parser');
 
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs', 'queue'];
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs', 'queue', 'audio'];
 const PLUGIN_PREFIX = 'void-plugin-';
 
 // Manifest "bodyLimit" (e.g. "4mb"): JSON body cap for requests under the plugin's apiPath
@@ -347,7 +348,16 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
         })
         : undefined,
       // Time-slotted queues in data/queues/<plugin-name>/; core.queues overrides the store (tests)
-      queue: has('queue') ? createPluginQueue(core.queues, pluginName) : undefined
+      queue: has('queue') ? createPluginQueue(core.queues, pluginName) : undefined,
+      // The audio library and WAV codec; core.audioLibrary overrides the library service (tests)
+      audio: has('audio')
+        ? createPluginAudio({
+          library: core.audioLibrary || require('./services/audio-library-service'),
+          isEnabled: (id) => featuresOf(core).isEnabled(id),
+          audit: auditOf(core),
+          pluginName
+        })
+        : undefined
     },
     guards: { requireOwner },
     lib: {
