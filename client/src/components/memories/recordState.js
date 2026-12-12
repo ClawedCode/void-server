@@ -1,12 +1,25 @@
 // Pure helper: which published-record control a memory row shows.
-// Order: withdrawn record, published record (edited, no longer shared, patchable), legacy pin (Publish as record only when shared, as the server requires), shared and
+// Order: imported (someone else's record, withdrawn or not), withdrawn record, published record (edited, no longer shared, patchable), legacy pin (Publish as record only when shared, as the server requires), shared and
 // publishable, shared but not available, nothing.
 import { SHARED, scopeOf } from './memoryScope.js';
+
+// First 8 characters of an author key, for badges
+export const shortAuthor = author => `${String(author ?? '').slice(0, 8)}…`;
 
 export const recordState = (memory, status) => {
   const available = Boolean(status?.available);
   const shared = scopeOf(memory) === SHARED;
   const record = memory?.record;
+  // Someone else's record: never patched, withdrawn or published from here
+  if (record?.imported && record.withdrawnAt) {
+    return {
+      kind: 'imported-withdrawn',
+      cid: record.head,
+      at: record.withdrawnAt,
+      kept: Boolean(record.kept),
+    };
+  }
+  if (record?.imported) return { kind: 'imported', cid: record.head, author: record.author };
   if (record?.withdrawnAt) return { kind: 'withdrawn', cid: record.head, at: record.withdrawnAt };
   if (record) {
     const edited = Boolean(record.edited);

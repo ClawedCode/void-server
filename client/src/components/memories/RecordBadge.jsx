@@ -4,7 +4,7 @@ import { confirm, CopyButton } from '../ui';
 import { apiJson } from '../../utils/api';
 import { formatDate } from '../../utils/format';
 import RecordHistory from './RecordHistory';
-import { recordState } from './recordState.js';
+import { recordState, shortAuthor } from './recordState.js';
 
 const PUBLISH_BODY =
   'A published record is permanent. It is signed with your wallet and stored on IPFS, and this app will never delete or change it. Later corrections are published as new records. Other nodes may keep copies.';
@@ -12,6 +12,9 @@ const PUBLISH_BODY =
 const badgeClass = 'text-xs px-2 py-1 rounded border bg-success/10 text-success border-success/30';
 const PATCH_BODY =
   'This publishes the memory as it is now as a new permanent record that replaces the previous version. The previous version stays in the history.';
+
+const KEEP_BODY =
+  'The author withdrew this record. Keeping this memory puts it back into recall on this server only; the record stays withdrawn for everyone else.';
 
 const buttonClass =
   'text-xs px-2 py-1 rounded border border-border text-text-secondary hover:bg-border/50 disabled:opacity-50 disabled:cursor-not-allowed touch-target min-h-11 sm:min-h-0';
@@ -69,6 +72,14 @@ const RecordBadge = ({ memory, status, onPublished, className = '' }) => {
       failure: 'Could not publish the patch',
     });
 
+  const keep = () =>
+    run({
+      dialog: { title: 'Keep this memory?', body: KEEP_BODY, confirmLabel: 'Keep anyway' },
+      path: 'keep',
+      success: 'Memory kept',
+      failure: 'Could not keep the memory',
+    });
+
   const stop = e => e.stopPropagation();
 
   const historyButton = (
@@ -90,6 +101,49 @@ const RecordBadge = ({ memory, status, onPublished, className = '' }) => {
       status={status}
     />
   );
+
+  if (state.kind === 'imported') {
+    return (
+      <span
+        className={`flex flex-wrap items-center gap-1 ${className}`}
+        onClick={stop}
+        data-testid={`record-imported-${memory.id}`}
+      >
+        <span className="text-xs px-2 py-1 rounded border bg-info/10 text-info border-info/30">
+          From a record by {shortAuthor(state.author)}
+        </span>
+        {historyButton}
+        {history}
+      </span>
+    );
+  }
+
+  if (state.kind === 'imported-withdrawn') {
+    return (
+      <span
+        className={`flex flex-wrap items-center gap-1 ${className}`}
+        onClick={stop}
+        data-testid={`record-imported-withdrawn-${memory.id}`}
+      >
+        <span className="text-xs px-2 py-1 rounded border bg-warning/10 text-warning border-warning/30">
+          {state.kept ? 'Withdrawn by its author · kept' : 'Withdrawn by its author'}
+        </span>
+        {!state.kept && (
+          <button
+            type="button"
+            onClick={keep}
+            disabled={busy}
+            className={buttonClass}
+            data-testid={`keep-memory-${memory.id}`}
+          >
+            Keep anyway
+          </button>
+        )}
+        {historyButton}
+        {history}
+      </span>
+    );
+  }
 
   if (state.kind === 'withdrawn') {
     return (

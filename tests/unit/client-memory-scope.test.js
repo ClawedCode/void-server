@@ -46,3 +46,8 @@ test('scopeBadgeClass and inbox labels use theme classes', async () => {
   assert.equal(inboxKindLabel('marketplace'), 'IPFS import')
   assert.equal(inboxKindLabel('x'), 'x')
 })
+
+test('a published record has its own inbox kind label', async () => {
+  const { inboxKindLabel } = await load()
+  assert.equal(inboxKindLabel('record'), 'Published record')
+})

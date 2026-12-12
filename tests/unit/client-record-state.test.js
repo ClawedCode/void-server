@@ -59,3 +59,31 @@ test('a failed status check is not available, with the server message as the rea
   assert.deepEqual(statusAfterError(new Error('')), { available: false, reason: 'Could not check publishing' })
   assert.deepEqual(statusAfterError(undefined), { available: false, reason: 'Could not check publishing' })
 })
+
+const AUTHOR = 'abcdef0123456789abcdef0123456789'
+
+test('an imported memory shows its author and never offers a patch, even when edited', async () => {
+  const { recordState } = await load()
+  const record = { root: 'r', head: 'h', author: AUTHOR, imported: true, edited: true }
+  assert.deepEqual(recordState({ record }, ON), { kind: 'imported', cid: 'h', author: AUTHOR })
+  assert.deepEqual(recordState({ record: { ...record, edited: false } }, null), { kind: 'imported', cid: 'h', author: AUTHOR })
+})
+
+test('an imported memory whose record was withdrawn offers Keep anyway until it is kept', async () => {
+  const { recordState } = await load()
+  const record = { root: 'r', head: 'h', author: AUTHOR, imported: true, withdrawnAt: '2026-12-01T10:00:00.000Z' }
+  assert.deepEqual(recordState({ record }, ON), { kind: 'imported-withdrawn', cid: 'h', at: '2026-12-01T10:00:00.000Z', kept: false })
+  assert.deepEqual(recordState({ record: { ...record, kept: true } }, ON), { kind: 'imported-withdrawn', cid: 'h', at: '2026-12-01T10:00:00.000Z', kept: true })
+})
+
+test('a record that is not imported keeps the own states', async () => {
+  const { recordState } = await load()
+  assert.equal(recordState({ record: { root: 'r', head: 'h', imported: false, withdrawnAt: 'x' } }, ON).kind, 'withdrawn')
+})
+
+test('the short author is the first 8 characters and an ellipsis', async () => {
+  const { shortAuthor } = await load()
+  assert.equal(shortAuthor(AUTHOR), 'abcdef01…')
+  assert.equal(shortAuthor('abc'), 'abc…')
+  assert.equal(shortAuthor(undefined), '…')
+})

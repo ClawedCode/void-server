@@ -47,5 +47,6 @@ const KIND_LABEL = {
   model: 'Model proposal',
   federation: 'Federation import',
   marketplace: 'IPFS import',
+  record: 'Published record',
 };
 export const inboxKindLabel = kind => KIND_LABEL[kind] || kind;
