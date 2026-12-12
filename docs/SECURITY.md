@@ -435,7 +435,6 @@ Image generation ([IMAGEGEN.md](IMAGEGEN.md)) calls a backend the owner configur
 ## Follow-ups
 
 - With `FEDERATION_AUTH_MODE=off` (the default) the federation peer API accepts unauthenticated callers. Its owner actions (routes using `requireFederationRole('admin')`, see Federation Security above) always need a local caller or the owner (`FEDERATION_ADMIN_TOKEN` counts once a mode is set), but the public reads and the peer protocol stay open, and in this mode the peer trust gate takes the caller's `requesterId` without a signature; set a mode and tokens before exposing the peer API beyond networks you trust.
-- `server/index.js` still defaults `CONTENT_DIR` to a path outside `data/`; point it at a directory under `data/` explicitly if you use it.
 
 ## File Permissions
 
