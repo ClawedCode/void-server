@@ -125,24 +125,32 @@ test('batch queue: after a restart, interrupted and queued entries resume in ord
 test('batch queue: stop() abandons the running generation, which resumes on the next start', async (t) => {
   const gate = deferred()
   let calls = 0
+  // The abandoned run builds 2 rooms and the resumed one 3, so the saved world says which run was written
   const generate = async () => {
     calls++
-    if (calls === 1) await gate.promise
-    return makeWorld(corridor(2))
+    if (calls === 1) {
+      await gate.promise
+      return makeWorld(corridor(2))
+    }
+    return makeWorld(corridor(3))
   }
   const { store, queue } = await setup(t, { generate })
+  const saves = []
+  const saveResult = store.saveResult
+  store.saveResult = async (id, world, report) => { saves.push(Object.keys(world.map.level.areas).length); return saveResult(id, world, report) }
   await queue.start()
   const [entry] = await queue.enqueue([{ theme: 'terminal' }])
   await until(async () => (await store.get(entry.id)).status === 'running', 'running')
 
   await queue.stop()
   gate.resolve()
-  await new Promise(resolve => setTimeout(resolve, 20))
-  assert.equal((await store.get(entry.id)).status, 'running', 'an abandoned result is never written')
-
+  // The next start() runs the entry again only after the abandoned run has returned, so once it is ready
+  // the abandoned result has had every chance to be written: no fixed wait is needed to prove it was not
   await queue.start()
   await until(async () => (await store.get(entry.id)).status === 'ready', 'ready after restart')
   assert.equal(calls, 2)
+  assert.deepEqual(saves, [3], 'an abandoned result is never written')
+  assert.equal(Object.keys((await store.readWorld(entry.id)).map.level.areas).length, 3)
 })
 
 // The count must be right at the instant each store write lands, not just once the queue is quiet: a
