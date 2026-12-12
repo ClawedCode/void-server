@@ -33,3 +33,13 @@ test('pageResult reports whether more items follow', () => {
   assert.equal(pageResult({ items: ['e'], total: 5 }, { limit: 2, offset: 4 }).hasMore, false)
   assert.equal(pageResult({ items: [], total: 0 }, { limit: 2, offset: 0 }).hasMore, false)
 })
+
+test('parseLimit with clamp turns a limit above max into max and still refuses bad values', () => {
+  assert.equal(parseLimit('5000', { fallback: 20, max: 100, clamp: true }), 100)
+  assert.equal(parseLimit('7', { fallback: 20, max: 100, clamp: true }), 7)
+  assert.equal(parseLimit(undefined, { fallback: undefined, max: 100, clamp: true }), undefined)
+  for (const bad of ['0', '-1', 'x', '1e9']) {
+    status400(() => parseLimit(bad, { fallback: 20, max: 100, clamp: true }), /^limit must be an integer from 1 to 100$/)
+  }
+  assert.deepEqual(parsePage({ limit: '999' }, { defaultLimit: 10, maxLimit: 50, clamp: true }), { limit: 50, offset: 0 })
+})
