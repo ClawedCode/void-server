@@ -25,6 +25,7 @@ const { parseCron } = require('../lib/cron');
 const { HttpError } = require('../lib/http-error');
 const snaps = require('./backup-snapshots');
 const { coreNotice } = require('./core-notices');
+const { toNumber } = require('../lib/neo4j-number');
 
 const BACKUP_JOB = 'backup';
 // The `error` of a backup, restore or health check that found Neo4j down (the routes answer 503 for it)
@@ -842,15 +843,7 @@ class BackupService extends EventEmitter {
       };
     }
 
-    // Helper to convert Neo4j integers to plain numbers
-    const toNumber = (val) => {
-      if (val === null || val === undefined) return 0;
-      if (typeof val === 'object' && typeof val.toNumber === 'function') return val.toNumber();
-      if (typeof val === 'object' && 'low' in val) return val.low;
-      return Number(val) || 0;
-    };
-
-    const count = async (cypher) => toNumber((await neo4j.read(cypher))[0]?.count);
+    const count = async (cypher) => toNumber((await neo4j.read(cypher))[0]?.count, 0);
     // A directed match counts each relationship once (an undirected one counts it from both ends)
     return Promise.all([
       count('MATCH (m:Memory) RETURN count(m) as count'),
