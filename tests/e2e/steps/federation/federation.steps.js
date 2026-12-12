@@ -478,26 +478,6 @@ When('I POST to {string} with unsigned announcement', async function (endpoint) 
   this.testData.lastStatus = response.status();
 });
 
-When('I POST to {string} with expired signature', async function (endpoint) {
-  // Create announcement with timestamp 10 minutes in the past
-  const oldTimestamp = Date.now() - (10 * 60 * 1000);
-  const publicKey = 'test-public-key-for-expired';
-  const nodeId = generateNodeId(publicKey);
-  const response = await this.request.post(`${this.config.appUrl}${endpoint}`, {
-    data: {
-      nodeId,
-      endpoint: 'https://example.com',
-      publicKey,
-      serverId: 'void-e2e-test',
-      capabilities: ['memory'],
-      timestamp: oldTimestamp,
-      signature: 'fake-signature-that-would-fail-anyway'
-    }
-  });
-  this.testData.lastResponse = await response.json().catch(() => ({}));
-  this.testData.lastStatus = response.status();
-});
-
 When('I POST to {string} without requesterId', async function (endpoint) {
   const response = await this.request.post(`${this.config.appUrl}${endpoint}`, {
     data: { limit: 5 }

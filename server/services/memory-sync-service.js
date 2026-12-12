@@ -21,8 +21,7 @@ const memorySigningService = require('./memory-signing-service');
 const { isShared, SHARED } = require('./memory-scope');
 const { getMemoryInbox, registerApprovalHook } = require('./memory-inbox');
 
-// Default void-mud relay URL
-const DEFAULT_RELAY_URL = 'https://void-mud.onrender.com';
+const { getRelayUrl } = require('./federation/bootstrap-nodes');
 
 /**
  * Generate signed identity headers for outbound trust-gated requests.
@@ -633,7 +632,7 @@ class MemorySyncService {
    */
   async getBootstrapAuthToken() {
     const federation = getFederationService();
-    const relayUrl = process.env.RELAY_URL || DEFAULT_RELAY_URL;
+    const relayUrl = getRelayUrl();
 
     // Get primary wallet
     const groups = walletService.getWalletGroups();
@@ -695,7 +694,7 @@ class MemorySyncService {
    * @param {Object} options - Export options (passed to exportMemories)
    */
   async pushBootstrapMemories(options = {}) {
-    const relayUrl = process.env.RELAY_URL || DEFAULT_RELAY_URL;
+    const relayUrl = getRelayUrl();
 
     // Get auth token
     const authResult = await this.getBootstrapAuthToken();
@@ -745,7 +744,7 @@ class MemorySyncService {
    * @param {boolean} options.dryRun - Don't actually import, just preview
    */
   async fetchBootstrapMemories(options = {}) {
-    const relayUrl = process.env.RELAY_URL || DEFAULT_RELAY_URL;
+    const relayUrl = getRelayUrl();
 
     // Get auth token
     const authResult = await this.getBootstrapAuthToken();
@@ -803,7 +802,7 @@ class MemorySyncService {
    * Check bootstrap memory availability (no auth required)
    */
   async checkBootstrapStatus() {
-    const relayUrl = process.env.RELAY_URL || DEFAULT_RELAY_URL;
+    const relayUrl = getRelayUrl();
 
     const statusUrl = `${relayUrl}/api/federation/memories/bootstrap/status`;
     const response = await fetch(statusUrl, {

@@ -17,9 +17,9 @@ const ANNOUNCEMENT_TTL_MS = 5 * 60 * 1000;
 const { DATA_DIR } = require('../utils/data-dir');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
 const { getScheduler } = require('./scheduler');
+const bootstrapConfig = require('./federation/bootstrap-nodes');
 const DHT_DIR = path.join(DATA_DIR, 'federation');
 const DHT_STATE_PATH = path.join(DHT_DIR, 'dht-state.json');
-const BOOTSTRAP_PATH = path.join(DHT_DIR, 'bootstrap-nodes.json');
 
 // DHT Constants
 const K = 20; // K-bucket size (max peers per bucket)
@@ -399,42 +399,19 @@ class DHTService {
   }
 
   /**
-   * Load bootstrap nodes from config
+   * Load bootstrap nodes (built-in plus custom) from the shared bootstrap-nodes module
    */
   loadBootstrapNodes() {
-    // Default bootstrap nodes (can be overridden by local config)
-    // These are official ClawedCode bootstrap nodes for initial network entry
-    const defaultBootstrap = [
-      // Primary bootstrap node hosted on void-mud (Render.com)
-      // This is a trusted network anchor - cannot be blocked or deleted
-      { endpoint: 'https://void-mud.onrender.com', name: 'ClawedCode Primary', trusted: true, protected: true }
-    ];
-
-    if (fs.existsSync(BOOTSTRAP_PATH)) {
-      const custom = JSON.parse(fs.readFileSync(BOOTSTRAP_PATH, 'utf8'));
-      this.bootstrapNodes = [...defaultBootstrap, ...custom];
-    } else {
-      this.bootstrapNodes = defaultBootstrap;
-
-      // Create default config
-      if (!fs.existsSync(DHT_DIR)) {
-        fs.mkdirSync(DHT_DIR, { recursive: true });
-      }
-      writeJsonAtomicSync(BOOTSTRAP_PATH, []);
-    }
-
+    this.bootstrapNodes = bootstrapConfig.getBootstrapNodes();
     console.log(`🌐 Loaded ${this.bootstrapNodes.length} bootstrap nodes`);
   }
 
   /**
-   * Add a bootstrap node
+   * Add a custom bootstrap node (persisted without the built-in ones)
    */
   addBootstrapNode(endpoint, name = null) {
-    const existing = this.bootstrapNodes.find(n => n.endpoint === endpoint);
-    if (!existing) {
-      this.bootstrapNodes.push({ endpoint, name });
-      writeJsonAtomicSync(BOOTSTRAP_PATH, this.bootstrapNodes);
-    }
+    bootstrapConfig.addBootstrapNode(endpoint, name);
+    this.loadBootstrapNodes();
   }
 
   /**

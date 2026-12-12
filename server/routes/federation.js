@@ -13,6 +13,7 @@ const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const { getFederationService } = require('../services/federation-service');
 const { getDHTService, generateNodeId } = require('../services/dht-service');
+const { getBootstrapNodes, addBootstrapNode, getFederationMode } = require('../services/federation/bootstrap-nodes');
 const { getPeerService } = require('../services/peer-service');
 const { getNeo4jService } = require('../services/neo4j-service');
 const { requireFederationAuth, requireFederationRole, requirePeerTrustLevel } = require('../middleware/federation-auth');
@@ -428,29 +429,54 @@ router.post('/test-crypto', requireFederationRole('admin'), (req, res) => {
 
 // ============ DHT Routes ============
 
+const isDHTMode = () => getFederationMode() === 'dht';
+
 /**
- * Ensure DHT is initialized before use
+ * The DHT service, started on first use. Only call this in DHT mode: in relay mode the DHT stays
+ * off (no bootstrap, no refresh job, no routing table on disk).
  */
 function ensureDHTInitialized() {
-  const federation = getFederationService();
   const dht = getDHTService();
-
   if (!dht.nodeId) {
-    dht.initialize(federation);
+    dht.initialize(getFederationService());
   }
-
   return dht;
 }
 
-// GET /api/federation/dht/status - Get DHT status
+// Refuses DHT routes that act on the network or the routing table unless the mode is dht.
+function requireDHTMode(req, res, next) {
+  if (isDHTMode()) return next();
+  res.status(409).json({
+    success: false,
+    enabled: false,
+    mode: getFederationMode(),
+    error: 'DHT is disabled (federation mode is not dht)'
+  });
+}
+
+// GET /api/federation/dht/status - Get DHT status (a disabled status outside DHT mode)
 router.get('/dht/status', (req, res) => {
   console.log(`🌐 GET /api/federation/dht/status`);
 
-  const dht = ensureDHTInitialized();
-  const status = dht.getStatus();
+  if (!isDHTMode()) {
+    return res.json({
+      success: true,
+      enabled: false,
+      mode: getFederationMode(),
+      nodeId: null,
+      nodeCount: 0,
+      bootstrapNodes: getBootstrapNodes().length,
+      isBootstrapped: false,
+      bucketStats: []
+    });
+  }
+
+  const status = ensureDHTInitialized().getStatus();
 
   res.json({
     success: true,
+    enabled: true,
+    mode: 'dht',
     ...status
   });
 });
@@ -459,18 +485,18 @@ router.get('/dht/status', (req, res) => {
 router.get('/dht/nodes', (req, res) => {
   console.log(`🌐 GET /api/federation/dht/nodes`);
 
-  const dht = ensureDHTInitialized();
-  const nodes = dht.getNodes();
+  const nodes = isDHTMode() ? ensureDHTInitialized().getNodes() : [];
 
   res.json({
     success: true,
+    enabled: isDHTMode(),
     count: nodes.length,
     nodes
   });
 });
 
 // POST /api/federation/dht/bootstrap - Bootstrap the DHT
-router.post('/dht/bootstrap', requireFederationRole('admin'), async (req, res) => {
+router.post('/dht/bootstrap', requireFederationRole('admin'), requireDHTMode, async (req, res) => {
   console.log(`🌐 POST /api/federation/dht/bootstrap`);
 
   const dht = ensureDHTInitialized();
@@ -484,7 +510,7 @@ router.post('/dht/bootstrap', requireFederationRole('admin'), async (req, res) =
 const adminUnlessPeerAnnouncement = (req, res, next) =>
   (req.body?.nodeId ? next() : requireFederationRole('admin')(req, res, next));
 
-router.post('/dht/announce', adminUnlessPeerAnnouncement, async (req, res) => {
+router.post('/dht/announce', adminUnlessPeerAnnouncement, requireDHTMode, async (req, res) => {
   const { nodeId, endpoint, publicKey, serverId, signature } = req.body;
 
   // If called without body, announce ourselves
@@ -536,7 +562,7 @@ router.post('/dht/announce', adminUnlessPeerAnnouncement, async (req, res) => {
 });
 
 // POST /api/federation/dht/peer-push - Receive push notification of new peer
-router.post('/dht/peer-push', (req, res) => {
+router.post('/dht/peer-push', requireDHTMode, (req, res) => {
   const { nodeId, endpoint, publicKey, serverId, signature } = req.body;
   console.log(`🌐 POST /api/federation/dht/peer-push from=${serverId}`);
 
@@ -577,7 +603,7 @@ router.post('/dht/peer-push', (req, res) => {
 });
 
 // POST /api/federation/dht/find-node - Find nodes close to a target ID
-router.post('/dht/find-node', (req, res) => {
+router.post('/dht/find-node', requireDHTMode, (req, res) => {
   const { targetId, fromNodeId, fromEndpoint, fromPublicKey, fromServerId } = req.body;
   console.log(`🌐 POST /api/federation/dht/find-node target=${targetId?.slice(0, 16)}...`);
 
@@ -619,12 +645,13 @@ router.post('/dht/bootstrap-nodes', requireFederationRole('admin'), (req, res) =
     return res.status(400).json({ success: false, error: endpointCheck.reason });
   }
 
-  const dht = ensureDHTInitialized();
-  dht.addBootstrapNode(endpoint, name);
+  addBootstrapNode(endpoint, name);
+  // A running DHT picks the new node up; in relay mode peer discovery reads the list each cycle
+  if (isDHTMode()) ensureDHTInitialized().loadBootstrapNodes();
 
   res.json({
     success: true,
-    bootstrapNodes: dht.bootstrapNodes
+    bootstrapNodes: getBootstrapNodes()
   });
 });
 
@@ -632,16 +659,14 @@ router.post('/dht/bootstrap-nodes', requireFederationRole('admin'), (req, res) =
 router.get('/dht/bootstrap-nodes', (req, res) => {
   console.log(`🌐 GET /api/federation/dht/bootstrap-nodes`);
 
-  const dht = ensureDHTInitialized();
-
   res.json({
     success: true,
-    bootstrapNodes: dht.bootstrapNodes
+    bootstrapNodes: getBootstrapNodes()
   });
 });
 
 // GET /api/federation/dht/lookup/:nodeId - Look up a node by ID
-router.get('/dht/lookup/:nodeId', requireFederationRole('admin'), async (req, res) => {
+router.get('/dht/lookup/:nodeId', requireFederationRole('admin'), requireDHTMode, async (req, res) => {
   const { nodeId } = req.params;
   const allowPartial = req.query.partial !== 'false';
   console.log(`🌐 GET /api/federation/dht/lookup/${nodeId.slice(0, 16)}... partial=${allowPartial}`);
@@ -656,7 +681,7 @@ router.get('/dht/lookup/:nodeId', requireFederationRole('admin'), async (req, re
 });
 
 // POST /api/federation/peers/connect-by-id - Connect to a peer by node ID
-router.post('/peers/connect-by-id', requireFederationRole('admin'), async (req, res) => {
+router.post('/peers/connect-by-id', requireFederationRole('admin'), requireDHTMode, async (req, res) => {
   const { nodeId } = req.body;
   console.log(`🌐 POST /api/federation/peers/connect-by-id nodeId=${nodeId?.slice(0, 16)}...`);
 
