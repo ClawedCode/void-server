@@ -51,6 +51,7 @@ const { createLogRelay, followLogFile } = require('./utils/log-relay');
 const { loadPlugins, stopWorkers, createJsonBodyParser } = require('./plugin-loader');
 const { getScheduler, stop: stopScheduler } = require('./services/scheduler');
 const { createJobsRoutes } = require('./routes/jobs');
+const { createQueuesRoutes } = require('./routes/queues');
 const { createMcpRoutes } = require('./routes/mcp');
 const { createPluginRoutes, rebuildClientInBackground } = require('./routes/plugins');
 const { errorHandler } = require('./middleware/error-handler');
@@ -258,6 +259,9 @@ app.use('/api/federation', federationRoutes);
 
 // Scheduled jobs API (always mounted; owner-only)
 app.use('/api/jobs', createJobsRoutes({ scheduler }));
+
+// Plugin queues API (always mounted; owner-only, changes audited)
+app.use('/api/queues', createQueuesRoutes());
 
 // Optional features (always mounted; owner-only, audited)
 app.use('/api/features', createFeatureRoutes({ registry: features }));

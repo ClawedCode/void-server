@@ -99,6 +99,15 @@ The notification center (`server/services/notifications.js`, `data/notifications
 - **Plugins**: only plugins that declare the `notify` capability get `ctx.services.notify`. Their `source` is forced to `plugin:<name>` and their `dedupKey` is stored as `<name>:<key>`, so a plugin cannot pose as the core or fold another plugin's (or the core's) notifications. Each plugin may send 30 a minute (sliding window, kept across plugin reloads); calls past the limit are dropped and resolve to `null` rather than rejecting, so a noisy plugin cannot crash the server with an unawaited rejection.
 - **Storage**: 0600, written atomically, at most 500 items (read items are evicted first).
 
+## Plugin Queues
+
+Time-slotted queues (`server/lib/slot-queue.js`, stored by `server/services/slot-queue-store.js` in `data/queues/<owner>/<name>.json`) line up sequenced plugin work.
+
+- **Plugins**: only plugins that declare the `queue` capability get `ctx.services.queue` (`server/services/plugin-queue.js`). The owner of every queue it opens is the plugin itself, so a plugin cannot read, change or delete another plugin's queues. Errors passed to `fail()` go through `scrub()` before they are stored.
+- **Paths**: owner and queue names must match `^[A-Za-z0-9_-]{1,80}$` (`assertSafeId`) and the file path is built with `resolveInside`, so no name can leave `data/queues/`. Item ids follow the same rule.
+- **Limits**: payloads are JSON of at most 16 KiB, a queue holds at most 1000 items and keeps 50 done items; files are 0600 and written atomically, one read-modify-write at a time per file.
+- **Routes** (owner only: deny-by-default gate plus `requireOwner` in the router, under `/api/queues`; always mounted, not an optional feature): `GET /`, `GET /:owner/:name`, `POST /:owner/:name/reorder` (`{ ids }`), `POST /:owner/:name/items/:id/retry`, `DELETE /:owner/:name/items/:id`. Every name and id is checked with `assertSafeId` (400). Bodies use the core 100 kB JSON limit (a full reorder of 1000 ids fits). Reorder, retry and remove are audited as `queue.reorder` (item count), `queue.retry` and `queue.remove` (item id), with `<owner>/<name>` as the target; payloads are never logged or audited.
+
 ## Named Secrets
 
 `server/services/secrets-service.js` keeps named secrets (API tokens for plugins and integrations) in `data/secrets.json`, written atomically with mode 0600. Each record holds `name`, `description`, `createdAt`, `updatedAt` and `ciphertext`.
@@ -448,6 +457,7 @@ data/audit/               0700, each YYYY-MM.jsonl 0600
 data/logs/                0700, client-errors*.jsonl 0600
 data/incidents/incidents.json 0600
 data/notifications/notifications.json 0600
+data/queues/<owner>/<name>.json 0600
 data/policy/               0700, rules.json and violations*.jsonl 0600
 data/void-plugin-discord/ settings.json, state.json, trust.json, archive*.jsonl 0600
 data/void-plugin-finetune/ datasets/<id>/ and jobs/<id>/ 0700, dataset files, job.json, config.yml, train.log, settings.json 0600
