@@ -66,6 +66,15 @@ test('dataDir is data/<name> and exists', () => {
   assert.equal(fs.statSync(ctx.dataDir).isDirectory(), true)
 })
 
+test('lib.asyncRoute forwards a rejection or a synchronous throw to next', async () => {
+  const { asyncRoute } = contextFor({}).lib
+  for (const handler of [async () => { throw new Error('async') }, () => { throw new Error('sync') }]) {
+    let got
+    await asyncRoute(handler)({}, {}, e => { got = e })
+    assert.ok(got instanceof Error)
+  }
+})
+
 test('lib.rateLimit returns middleware', () => {
   const ctx = contextFor({})
   const limiter = ctx.lib.rateLimit({ windowMs: 60_000, limit: 30 })

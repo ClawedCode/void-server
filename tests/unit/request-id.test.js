@@ -4,7 +4,6 @@ const http = require('node:http')
 const express = require('express')
 const { requestId } = require('../../server/middleware/request-id')
 const { errorHandler } = require('../../server/middleware/error-handler')
-const { asyncRoute } = require('../../server/lib/async-route')
 
 const quiet = (t) => {
   const lines = []
@@ -47,11 +46,11 @@ test('a safe incoming X-Request-Id is kept; an unsafe one is replaced', async (t
   }
 })
 
-test('the error handler and asyncRoute log lines name the request id', async (t) => {
+test('error handler log lines name the request id, for sync and async handlers', async (t) => {
   const lines = quiet(t)
   const call = await serve(t, appWith((app) => {
     app.get('/crash', () => { throw new Error('kaput') })
-    app.get('/async', asyncRoute(async () => { throw new Error('async kaput') }))
+    app.get('/async', async () => { throw new Error('async kaput') })
   }))
   await call('/crash', { 'X-Request-Id': 'req-one' })
   await call('/async', { 'X-Request-Id': 'req-two' })

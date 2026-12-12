@@ -238,8 +238,8 @@ Reach for these in `server/lib/` (and `server/middleware/`) before writing the p
 
 | Helper | Use it for |
 |--------|------------|
-| `http-error.js` | `throw new HttpError(status, message)` from a route; `asyncRoute(fn)` forwards rejections to the error handler |
-| `async-route.js` | `asyncRoute(fn)` variant that answers a 500 JSON itself (redacted, keeping a `CONFIG_CORRUPT` code) |
+| `http-error.js` | `throw new HttpError(status, message)` from a route or service; the error handler answers with that status. Async handlers need no wrapper: `async-routes.js` forwards a rejection to the error handler |
+| `middleware/error-handler.js` | `errorHandler` (500s say "Internal server error") and `verboseErrorHandler`, mounted at the end of a router whose page shows an unexpected error's scrubbed message; both keep a `CONFIG_CORRUPT` code and end a stream that already started |
 | `atomic-json.js` | `readJson`, `writeJsonAtomic`, `updateJson` (serialized read-modify-write) for files under `data/`; `writeFileAtomic` for bytes (an image) |
 | `safe-path.js` | `assertSafeId`, `resolveInside` for ids and paths taken from a request |
 | `coalesce.js` | `coalesce(keyFn, fn)`: concurrent calls with the same key share one in-flight promise (probe runs, one-click launches) |
