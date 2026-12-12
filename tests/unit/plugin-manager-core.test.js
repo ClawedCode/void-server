@@ -58,3 +58,27 @@ test('a catalog install uses the latest release, falling back to the pin', async
   assert.equal(await plugins.resolveCatalogVersion(entry, async () => ({ success: false, error: 'rate limited' })), '1.0.0')
   assert.equal(await plugins.resolveCatalogVersion({ version: '2.0.0' }, async () => { throw new Error('not called') }), '2.0.0')
 })
+
+test('listing marks symlinked plugins, skips broken links and stray files', (t) => {
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-link-'))
+  const linked = path.join(plugins.USER_PLUGINS_DIR, 'void-plugin-zz-linked')
+  const broken = path.join(plugins.USER_PLUGINS_DIR, 'void-plugin-zz-broken')
+  const stray = path.join(plugins.USER_PLUGINS_DIR, 'void-plugin-zz-file')
+  fs.mkdirSync(plugins.USER_PLUGINS_DIR, { recursive: true })
+  fs.symlinkSync(target, linked)
+  fs.symlinkSync(path.join(target, 'gone'), broken)
+  fs.writeFileSync(stray, '')
+  t.after(() => [linked, broken, stray, target].forEach(p => fs.rmSync(p, { recursive: true, force: true })))
+
+  const listed = plugins.listInstalledPlugins()
+  assert.equal(listed.find(p => p.name === 'void-plugin-zz-linked')?.installationType, 'symlink')
+  assert.equal(listed.some(p => p.name === 'void-plugin-zz-broken' || p.name === 'void-plugin-zz-file'), false)
+  assert.ok(listed.filter(p => p.builtIn).every(p => p.installationType === 'directory' || p.installationType === 'symlink'))
+})
+
+test('listAvailablePlugins reuses an installed list instead of scanning again', (t) => {
+  const catalog = Object.keys(plugins.loadManifest().plugins || {})
+  t.mock.method(fs, 'readdirSync', () => { throw new Error('no second scan') })
+  assert.deepEqual(plugins.listAvailablePlugins([]).map(p => p.name), catalog)
+  assert.deepEqual(plugins.listAvailablePlugins(catalog.map(name => ({ name }))), [])
+})

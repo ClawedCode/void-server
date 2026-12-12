@@ -96,7 +96,7 @@ const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugi
   // Installed and available plugins, merged with the in-memory loaded plugins for runtime status
   router.get('/', (req, res) => {
     const installed = pluginManager.listInstalledPlugins();
-    const available = pluginManager.listAvailablePlugins();
+    const available = pluginManager.listAvailablePlugins(installed);
 
     const loaded = getPlugins();
 

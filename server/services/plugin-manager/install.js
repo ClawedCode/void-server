@@ -15,8 +15,8 @@ const {
   saveConfig,
   loadManifest,
   getPluginPath,
+  isSymlink,
   isCorePlugin,
-  getInstallationType,
   validatePluginName,
   validateGitUrl,
   extractPluginName
@@ -132,6 +132,8 @@ const checkPluginContent = (dir) => {
 
 /**
  * Swap a freshly installed copy in place of the live plugin, keeping the live copy's data/ directory.
+ * Legacy migration only: plugin state belongs in data/<plugin>/ (ctx.dataDir, outside the plugin), and
+ * an in-plugin data/ is carried across so plugins written before that rule keep their state on update.
  * @param {string} stagingPath - New plugin copy
  * @param {string} pluginPath - Live plugin directory
  */
@@ -389,9 +391,7 @@ const uninstallPlugin = (pluginName) => {
     return { success: false, error: `Plugin "${pluginName}" is not installed` };
   }
 
-  const installationType = getInstallationType(pluginName);
-
-  if (installationType === 'symlink') {
+  if (isSymlink(pluginPath)) {
     // Just remove the symlink
     fs.unlinkSync(pluginPath);
   } else {

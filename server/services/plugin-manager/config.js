@@ -7,14 +7,12 @@ const fs = require('fs');
 const path = require('path');
 const { dataPath } = require('../../utils/data-dir');
 const { writeJsonAtomicSync } = require('../../lib/atomic-json');
-const { loadPluginManifest } = require('../../lib/plugin-manifest');
 
 // Paths
 const PROJECT_ROOT = path.resolve(__dirname, '../../..');
 const CONFIG_DIR = path.join(PROJECT_ROOT, 'config');
 const CORE_PLUGINS_DIR = path.join(PROJECT_ROOT, 'plugins');
 const USER_PLUGINS_DIR = dataPath('plugins');
-const PLUGINS_DIR = CORE_PLUGINS_DIR; // Backward compatibility alias
 const PLUGINS_CONFIG_PATH = path.join(CONFIG_DIR, 'plugins.json');
 const PLUGINS_MANIFEST_PATH = path.join(CORE_PLUGINS_DIR, 'manifest.json');
 
@@ -76,18 +74,6 @@ const isSymlink = (pluginPath) => {
 };
 
 /**
- * Check if a plugin is a git submodule
- * @param {string} pluginName - Plugin name
- * @returns {boolean}
- */
-const isSubmodule = (pluginName) => {
-  const gitmodulesPath = path.join(PROJECT_ROOT, '.gitmodules');
-  if (!fs.existsSync(gitmodulesPath)) return false;
-  const gitmodules = fs.readFileSync(gitmodulesPath, 'utf8');
-  return gitmodules.includes(`plugins/${pluginName}`);
-};
-
-/**
  * Get the directory where a plugin is installed
  * @param {string} pluginName - Plugin name
  * @returns {string|null} Full path to plugin directory, or null if not found
@@ -105,56 +91,12 @@ const getPluginPath = (pluginName) => {
 };
 
 /**
- * Check if a plugin is a user-installed plugin (in data/plugins)
- * @param {string} pluginName - Plugin name
- * @returns {boolean}
- */
-const isUserPlugin = (pluginName) => {
-  const userPath = path.join(USER_PLUGINS_DIR, pluginName);
-  return fs.existsSync(userPath);
-};
-
-/**
  * Whether a plugin ships with void-server: anything under plugins/ is core and updates with the
  * server; only data/plugins/ holds plugins the owner can uninstall or update.
  * @param {string} pluginName - Plugin name
  * @returns {boolean}
  */
 const isCorePlugin = (pluginName) => fs.existsSync(path.join(CORE_PLUGINS_DIR, pluginName));
-
-/**
- * Get the installation type of a plugin
- * @param {string} pluginName - Plugin name
- * @returns {'symlink'|'submodule'|'directory'|null}
- */
-const getInstallationType = (pluginName) => {
-  const pluginPath = getPluginPath(pluginName);
-  if (!pluginPath) return null;
-  if (isSymlink(pluginPath)) return 'symlink';
-  if (isSubmodule(pluginName)) return 'submodule';
-  return 'directory';
-};
-
-/**
- * Check if plugins directory has any symlinks (dev mode indicator)
- * @returns {boolean}
- */
-const isDevMode = () => {
-  try {
-    if (!fs.existsSync(PLUGINS_DIR)) return false;
-    const entries = fs.readdirSync(PLUGINS_DIR, { withFileTypes: true });
-    return entries.some(entry => {
-      if (!entry.name.startsWith('void-plugin-')) return false;
-      try {
-        return fs.lstatSync(path.join(PLUGINS_DIR, entry.name)).isSymbolicLink();
-      } catch {
-        return false;
-      }
-    });
-  } catch {
-    return false;
-  }
-};
 
 // ============================================================================
 // Validation
@@ -248,24 +190,14 @@ const setPluginEnabled = (pluginName, enabled) => {
 };
 
 module.exports = {
-  PROJECT_ROOT,
-  CONFIG_DIR,
-  PLUGINS_DIR,
   CORE_PLUGINS_DIR,
   USER_PLUGINS_DIR,
-  PLUGINS_CONFIG_PATH,
-  PLUGINS_MANIFEST_PATH,
   loadConfig,
   saveConfig,
   loadManifest,
-  loadPluginManifest,
-  isSymlink,
-  isSubmodule,
   getPluginPath,
-  isUserPlugin,
+  isSymlink,
   isCorePlugin,
-  getInstallationType,
-  isDevMode,
   validatePluginName,
   validateGitUrl,
   extractPluginName,

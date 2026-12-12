@@ -9,8 +9,7 @@ const {
   CORE_PLUGINS_DIR,
   USER_PLUGINS_DIR,
   loadConfig,
-  loadManifest,
-  getInstallationType
+  loadManifest
 } = require('./config');
 const { loadPluginManifest } = require('../../lib/plugin-manifest');
 
@@ -31,25 +30,9 @@ const scanPluginsDir = (dir, config, manifest, isUserDir = false) => {
       const name = entry.name;
       const pluginPath = path.join(dir, name);
 
-      // Skip if not a real directory (broken symlink, etc.)
-      try {
-        const lstat = fs.lstatSync(pluginPath);
-        if (lstat.isSymbolicLink()) {
-          // Try to resolve symlink - may fail on Windows
-          try {
-            const realPath = fs.realpathSync(pluginPath);
-            if (!fs.existsSync(realPath)) return null;
-          } catch {
-            // Symlink resolution failed, skip this entry
-            return null;
-          }
-        } else if (!lstat.isDirectory()) {
-          return null;
-        }
-      } catch {
-        // lstat failed, skip this entry
-        return null;
-      }
+      // A plugin is a directory or a symlink that resolves; broken links and stray files are skipped
+      const isLink = entry.isSymbolicLink();
+      if (isLink ? !fs.existsSync(pluginPath) : !entry.isDirectory()) return null;
 
       try {
         const pluginManifest = loadPluginManifest(pluginPath);
@@ -62,7 +45,7 @@ const scanPluginsDir = (dir, config, manifest, isUserDir = false) => {
           enabled: pluginConfig.enabled !== false, // default true
           builtIn: !isUserDir,
           userInstalled: isUserDir,
-          installationType: getInstallationType(name),
+          installationType: isLink ? 'symlink' : 'directory',
           version: pluginManifest?.version || 'unknown',
           description: pluginManifest?.description || catalogEntry?.description || '',
           installedAt: pluginConfig.installedAt,
@@ -104,11 +87,12 @@ const listInstalledPlugins = () => {
 
 /**
  * List available plugins from manifest that are not installed
+ * @param {Array} [installed] - listInstalledPlugins() result, when the caller already has it
  * @returns {Array} Array of available plugin objects
  */
-const listAvailablePlugins = () => {
+const listAvailablePlugins = (installed = listInstalledPlugins()) => {
   const manifest = loadManifest();
-  const installedNames = new Set(listInstalledPlugins().map(p => p.name));
+  const installedNames = new Set(installed.map(p => p.name));
 
   return Object.entries(manifest.plugins || {})
     .filter(([name]) => !installedNames.has(name))
