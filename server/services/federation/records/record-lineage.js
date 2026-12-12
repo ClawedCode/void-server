@@ -19,12 +19,12 @@ function reaches(from, targetCid, lookup) {
   return false
 }
 
-// Of two patches of the same target, the one signed later in the author's chain; else the later createdAt; else the larger CID
-function laterOf(a, b, lookup) {
-  if (reaches(a, b.cid, lookup)) return a
-  if (reaches(b, a.cid, lookup)) return b
-  if (a.record.createdAt !== b.record.createdAt) return a.record.createdAt > b.record.createdAt ? a : b
-  return a.cid > b.cid ? a : b
+// The current one of the patches of one target: a patch that another of them reaches through prev was signed before
+// it and drops out; of those left, the latest createdAt, then the larger CID. When every patch is reached (only a
+// lookup with cyclic data can do that) all of them are compared by time. Any order of the patches gives the same one.
+function currentOf(siblings, lookup) {
+  const left = siblings.filter((s) => !siblings.some((other) => other !== s && reaches(other, s.cid, lookup)))
+  return (left.length ? left : siblings).reduce((a, b) => (byTimeThenCid(a, b) < 0 ? b : a))
 }
 
 // Accepts patches in rounds until none more can be taken, so the order of the items never matters
@@ -92,7 +92,7 @@ function resolveLineage(rootCid, items, lookup) {
     children.set(patch.record.target, siblings)
   }
   let head = rootItem
-  while (children.has(head.cid)) head = children.get(head.cid).reduce((a, b) => laterOf(a, b, find))
+  while (children.has(head.cid)) head = currentOf(children.get(head.cid), find)
 
   const versions = [rootItem, ...patches].sort((a, b) => (a === rootItem ? -1 : b === rootItem ? 1 : byTimeThenCid(a, b)))
     .map(({ cid, record }) => ({ cid, record, status: cid === head.cid ? 'current' : 'superseded' }))

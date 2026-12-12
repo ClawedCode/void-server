@@ -57,13 +57,14 @@ function neo4jDateToISO(date) {
 }
 
 // Whether the memory now says something other than the record version its pointers name: by content hash, or for
-// a memory published before content hashes by the whole snapshot hash. A memory whose snapshot is out of bounds
-// is not reported as edited. Required here, not at the top: record-format -> memory-inbox -> memory-service.
+// a memory published before content hashes by the whole snapshot hash. A memory whose snapshot no longer fits the
+// record limits says something its record cannot, so it is reported as edited (patching it names the field).
+// Required here, not at the top: record-format -> memory-inbox -> memory-service.
 function editedSinceRecord(memory, props) {
   const { snapshotOf, snapshotHash, contentHash, snapshotProblem } = require('./federation/records/record-format');
   if (!props.recordContentHash && !props.recordHash) return false;
   const snapshot = snapshotOf(memory);
-  if (snapshotProblem(snapshot)) return false;
+  if (snapshotProblem(snapshot)) return true;
   return props.recordContentHash
     ? contentHash(snapshot) !== props.recordContentHash
     : snapshotHash(snapshot) !== props.recordHash;

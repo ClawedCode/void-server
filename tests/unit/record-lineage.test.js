@@ -5,7 +5,7 @@ const nacl = require('tweetnacl')
 const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
 
-const { buildRecord } = require('../../server/services/federation/records/record-format')
+const { buildRecord, cidOf } = require('../../server/services/federation/records/record-format')
 const { resolveLineage } = require('../../server/services/federation/records/record-lineage')
 
 const keys = (n) => {
@@ -88,6 +88,34 @@ test('without a prev link the later createdAt wins, and on equal createdAt the l
   const larger = q1.cid > q2.cid ? q1 : q2
   assert.equal(resolve(root, [root, q1, q2]).head, larger.cid)
   assert.equal(resolve(root, [q2, q1, root]).head, larger.cid)
+})
+
+test('a patch another sibling reaches through prev drops out before the times are compared, in any order', () => {
+  const root = publish()
+  const s1 = patch(root, root, 'one', 5)
+  const s2 = patch(root, root, 'two', 3, { prev: s1.cid })
+  const s3 = patch(root, root, 'three', 4)
+  // s2 is later than s1 in the author's chain, so s1 drops out; of s2 and s3 the later createdAt (s3) is current
+  for (const items of permutations([root, s1, s2, s3])) {
+    const l = resolve(root, items)
+    assert.equal(l.head, s3.cid)
+    assert.deepEqual(l.versions.map((v) => [v.cid, v.status]), [[root.cid, 'superseded'], [s2.cid, 'superseded'], [s3.cid, 'current'], [s1.cid, 'superseded']])
+  }
+})
+
+test('a lookup that returns cyclic prev data still resolves', () => {
+  const root = publish()
+  const x = cidOf(Buffer.from('x'))
+  const y = cidOf(Buffer.from('y'))
+  // Each sibling's prev leads into a loop: through x and y, and through the other sibling
+  const s1 = patch(root, root, 'one', 1, { prev: x })
+  const s2 = patch(root, root, 'two', 2, { prev: y })
+  const loop = { [x]: { prev: y }, [y]: { prev: x } }
+  assert.equal(resolveLineage(root.cid, [root, s1, s2], (cid) => loop[cid] ?? null).head, s2.cid)
+  const both = { [x]: { prev: s2.cid }, [y]: { prev: s1.cid }, [s1.cid]: { prev: x }, [s2.cid]: { prev: y } }
+  for (const items of permutations([root, s1, s2])) {
+    assert.equal(resolveLineage(root.cid, items, (cid) => both[cid] ?? null).head, s2.cid)
+  }
 })
 
 test('a patch of the losing sibling stays accepted and superseded; the head does not move to it', () => {

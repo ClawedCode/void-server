@@ -55,11 +55,12 @@ test('a memory published before content hashes compares the whole snapshot hash'
   assert.equal(recordOf({ recordHash: undefined }).edited, false)
 })
 
-test('a memory whose snapshot is out of bounds is not reported as edited, and formatting never throws', () => {
+test('a published memory that no longer fits the record limits is reported as edited, and formatting never throws', () => {
   const recordContentHash = contentHash(published)
-  assert.equal(recordOf({ recordContentHash, content: 'x'.repeat(4001) }).edited, false)
-  assert.equal(recordOf({ recordContentHash, category: undefined, importance: undefined }).edited, false)
-  assert.equal(recordOf({ category: undefined, importance: Number.NaN }).edited, false)
+  assert.equal(recordOf({ recordContentHash, content: 'x'.repeat(4001) }).edited, true)
+  assert.equal(recordOf({ recordContentHash, category: undefined, importance: undefined }).edited, true)
+  assert.equal(recordOf({ category: undefined, importance: Number.NaN }).edited, true)
+  assert.equal(recordOf({ recordHash: undefined, content: 'x'.repeat(4001) }).edited, false)
 })
 
 test('withdrawnAt passes through', () => {
