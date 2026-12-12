@@ -114,6 +114,9 @@ if (!BOOTSTRAP_MODE) {
   audioRoutes = require('./routes/audio');
 }
 
+// Ports: 4420 under PM2 (npm start, the setup and run scripts: ecosystem.config.js sets PORT). 4401 in the
+// Docker image (env_production) and, as this fallback, when the server runs without PM2 and PORT is unset
+// (npm run start:lite, node server/index.js). Changing the fallback would move those installs.
 const PORT = process.env.PORT || 4401;
 // Every interface: other devices on the LAN or tailnet can connect (GET /api/system/exposure reports what that reaches)
 const BIND_HOST = '0.0.0.0';

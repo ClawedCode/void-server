@@ -824,7 +824,7 @@ Every setting that changes how federation behaves. Booleans are on only for the 
 | `FEDERATION_MAX_BODY_SIZE` | `5242880` | JSON body cap for messages and audio imports, and for answers read from peers |
 | `FEDERATION_MAX_MEMORY_IMPORT_SIZE` | `10485760` | JSON body cap for memory imports, and for memory exports read from peers |
 | `PUBLIC_URL` | `http://localhost:<PORT>` | The endpoint this server announces in DHT mode. Other servers refuse a loopback address, so set it there |
-| `PORT` | `4420` under PM2, `4401` otherwise | The server port |
+| `PORT` | `4420` under PM2 (`npm start`), `4401` in the Docker image and without PM2 (`npm run start:lite`) | The server port |
 | `BOOTSTRAP_MODE` | `false` | `true` runs a lightweight bootstrap node ([Bootstrap Nodes](#bootstrap-nodes-dht-mode)); `VOID_LITE_MODE=true` implies it |
 | `TRUST_PROXY` | (unset) | Express's trusted proxy setting: decides the client address used for local callers and rate limits |
 
