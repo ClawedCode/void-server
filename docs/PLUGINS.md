@@ -25,7 +25,7 @@ void-plugin-example/
 - **Server entry.** The loader calls `require()` on the plugin directory itself, so Node resolves the entry from `package.json` `"main"` (for example `server/index.js`) or, without one, `index.js` at the plugin root. There is no `server.entry` manifest field. The module must export a function `(app, ctx)`; the second argument is the `ctx` object, not a config object. A non-function export is recorded as a load failure (see System Health) and the rest of the server starts normally.
 - **Dependencies.** Installing a plugin never runs `npm install`. A plugin's server code can use what void-server already depends on (declare it under `peerDependencies`), and its client code can use the runtime dependencies listed at the end of this page. Do not rely on a per-plugin `node_modules`.
 - **Client rebuild.** Plugin pages are compiled into the client bundle, so a new, removed, enabled or disabled plugin needs a client rebuild. Installing or toggling a plugin from the Plugins page starts the rebuild in the background and the server also rebuilds at boot when it finds a user plugin missing from the bundle. A plugin you place in `data/plugins/` by hand needs `npm run build --prefix client`.
-- **Restart.** Server routes load at startup, so restart the server (`pm2 restart void-server`) after adding, removing or changing a plugin's server code. Settings (enabled, mount path, navigation) live in `config/plugins.json` and are edited on the Plugins page at `/plugins`.
+- **Restart.** Server routes load at startup, so restart the server (`pm2 restart void-server`) after adding, removing or changing a plugin's server code. Settings (enabled, mount path, navigation) live in `config/plugins.json` and are edited on the Plugins page at `/plugins`. A new mount path must be one segment (`/` then letters, digits, `-` or `_`) that no core page or API and no other plugin uses.
 
 ## manifest.json
 
@@ -597,7 +597,7 @@ import { useWalkthroughBridge } from '@void/walkthrough/useWalkthroughBridge';
 
 ## Linting Plugin Client Code
 
-`npm run lint` in `client/` lints the core client and the in-tree plugin clients (`plugins/void-plugin-mud/client`, `plugins/void-plugin-discord/client`, `plugins/void-plugin-finetune/client`, `plugins/void-plugin-animation/client`) with the same React and react-hooks rules. The pre-commit hook runs it whenever staged files touch any of them.
+`npm run lint` in `client/` lints the core client and every in-tree plugin client (`plugins/void-plugin-*/client/`) with the same React and react-hooks rules. The pre-commit hook runs it whenever staged files touch any of them. `npm run lint:server` lints each in-tree plugin's `server/` and `tests/` with the server rules. In-tree plugins are the `void-plugin-*` directories that `.gitignore` allow-lists under `plugins/`; user-installed plugins live in `data/plugins/` and are not linted or tested.
 
 ## Plugin Locations
 

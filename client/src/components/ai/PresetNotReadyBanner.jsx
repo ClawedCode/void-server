@@ -1,11 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, Copy, Download, KeyRound, Play, RefreshCw, Settings } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getJson, sendJson, errorMessage } from './api';
-import SigninTerminalModal from './SigninTerminalModal';
 import { fixLabel } from './presetFilters';
 import { copyText } from '../../utils/clipboard';
+import { lazyWithReload } from '../../lib/lazyWithReload';
+
+// The terminal pulls in xterm (~330 KB), so it loads only when a sign-in is started.
+const SigninTerminalModal = lazyWithReload(() => import('./SigninTerminalModal'));
 
 const SETTINGS = '/settings/ai';
 
@@ -153,14 +156,16 @@ const PresetNotReadyBanner = ({ code, error, fix, presetId, onFixed, onRetry }) 
         </div>
       </div>
       {terminal && (
-        <SigninTerminalModal
-          packageId={fix.package}
-          label={fix.package}
-          onClose={() => {
-            setTerminal(false);
-            onFixed?.();
-          }}
-        />
+        <Suspense fallback={null}>
+          <SigninTerminalModal
+            packageId={fix.package}
+            label={fix.package}
+            onClose={() => {
+              setTerminal(false);
+              onFixed?.();
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

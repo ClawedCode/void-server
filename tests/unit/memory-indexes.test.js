@@ -187,3 +187,28 @@ test('reset forgets the state so the next ensure runs again (reconnect)', async 
   await idx.ensure()
   assert.equal(db.writes.filter(w => w.startsWith('CREATE FULLTEXT')).length, 2)
 })
+
+test('recount refreshes the re-embed count for the current dimension and keeps the previous one', async () => {
+  const existing = { name: VECTOR_INDEX_NAME, type: 'VECTOR', state: 'ONLINE', options: { indexConfig: { 'vector.dimensions': neo4jDriver.int(768) } } }
+  let stale = 42
+  const db = fakeDb({ indexes: [existing] })
+  const read = db.read
+  db.read = async (cypher, params) =>
+    cypher.includes('size(m.embedding) <> $dimension') ? [{ stale: neo4jDriver.int(stale) }] : read(cypher, params)
+  const idx = make(db, 1024)
+  await idx.ensure()
+  assert.equal(idx.status().reembedNeeded.count, 42)
+  stale = 5
+  assert.deepEqual((await idx.recount()).reembedNeeded, { count: 5, dimension: 1024, previousDimension: 768 })
+  stale = 0
+  assert.equal((await idx.recount()).reembedNeeded, null)
+})
+
+test('recount does nothing before the vector dimension is known', async () => {
+  const db = fakeDb()
+  const idx = make(db, null)
+  await idx.ensure()
+  const reads = db.reads.length
+  assert.equal((await idx.recount()).reembedNeeded, null)
+  assert.equal(db.reads.length, reads)
+})

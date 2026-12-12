@@ -252,7 +252,10 @@ Federation implements defense-in-depth with multiple security layers.
 - **Token Gating**: 500K+ CLAWED balance required for network participation
 - **Session Tokens**: Stateless HMAC-signed tokens (7-day expiry)
 - **Replay Prevention**: Auth messages expire after 5 minutes
-- **Trust Gating**: Memory operations require `verified` or `trusted` peer trust level
+- **Trust Gating**: Memory and audio transfers between peers require `verified` or `trusted` peer trust level, over REST (`/memories/export`, `/memories/import`, `/audio/export`) and over encrypted `/message` types alike
+- **Owner actions**: `/api/federation/*` is outside the owner gate, so every route that is not peer protocol carries `requireFederationRole('admin')`: peers and trust, DHT and relay settings, sending and verifying, sync, publish, bootstrap push and fetch, audio import, IPFS pin, unpin, import and publish, and the marketplace writes. The role is required in every `FEDERATION_AUTH_MODE`, `off` included. [FEDERATION.md](./FEDERATION.md#access-control) lists each route's group
+- **Local callers**: a local caller has the admin role, so "local" means all of: a loopback connection, no forwarding header (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) naming a client elsewhere (or, with `TRUST_PROXY`, a loopback address from the trusted chain), a `Host` that names this machine, and a loopback `Origin` when one is sent. A same-host reverse proxy, a DNS-rebinding page and a cross-site post do not qualify
+- **Token-gated routes**: `/gated/memories/*` and `/gated/audio/*` require a signed, single-use challenge from the wallet (`POST /token-gate/challenge`) before the balance is checked; an `X-Wallet-Address` on its own is refused
 
 ### DHT Security (v0.17.0+)
 
@@ -267,8 +270,11 @@ Federation implements defense-in-depth with multiple security layers.
 |----------|-------|---------------|
 | General federation | 60 req/min | `FEDERATION_RATE_LIMIT_MAX` |
 | Memory operations | 10 ops/min | `FEDERATION_RATE_LIMIT_MEMORY_MAX` |
-| Body size | 5MB | `FEDERATION_MAX_BODY_SIZE` |
+| Messages and audio imports | 5MB | `FEDERATION_MAX_BODY_SIZE` |
 | Memory imports | 10MB | `FEDERATION_MAX_MEMORY_IMPORT_SIZE` |
+| Other federation routes | 100 kB | Core JSON default |
+
+Core JSON bodies are capped at 100 kB unless `server/middleware/body-parser.js` lists the route (the federation limits above, media/audio code checks, image generation). `POST /api/backup/restore/upload` (an uploaded Neo4j export, up to 64 MB) and `POST /api/ipfs/pin/file` (raw bytes, up to 100 MB) read their own bodies after the owner check. `POST /api/ipfs/pin/directory` only pins an existing directory inside `data/`, resolved through symlinks.
 
 ### Scoped Memories Stay Local
 
@@ -433,8 +439,7 @@ Image generation ([IMAGEGEN.md](IMAGEGEN.md)) calls a backend the owner configur
 
 ## Follow-ups
 
-- With `FEDERATION_AUTH_MODE=off` (the default) the federation peer API accepts unauthenticated callers. Its admin actions (routes using `requireFederationRole('admin')`: peers, trust, DHT, relay settings) always need a local caller, the owner or `FEDERATION_ADMIN_TOKEN`; set a mode and tokens before exposing the peer API beyond networks you trust.
-- `server/index.js` still defaults `CONTENT_DIR` to a path outside `data/`; point it at a directory under `data/` explicitly if you use it.
+- With `FEDERATION_AUTH_MODE=off` (the default) the federation peer API accepts unauthenticated callers. Its owner actions (routes using `requireFederationRole('admin')`, see Federation Security above) always need a local caller or the owner (`FEDERATION_ADMIN_TOKEN` counts once a mode is set), but the public reads and the peer protocol stay open, and in this mode the peer trust gate takes the caller's `requesterId` without a signature; set a mode and tokens before exposing the peer API beyond networks you trust.
 
 ## File Permissions
 

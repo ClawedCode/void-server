@@ -3,7 +3,7 @@
  * Combines structural grid (BSP) with organic distribution (Poisson)
  */
 
-const { randomInt, randomChoice } = require('../core/rng');
+const { randomInt } = require('../core/rng');
 const {
   overlapsAny,
   rectInBounds,

@@ -170,6 +170,16 @@ A labelled figure in a `card`. With `onClick` it renders as a button.
 | `showLabel` | bool                   | `false`     | Show the label beside the icon                     |
 | `center`    | bool                   | `false`     | Centre in a block (page loads, Suspense fallbacks) |
 
+### ProgressBar
+
+Thin bar with `role="progressbar"` and `aria-valuenow` in percent. A `null` value (total not known yet) shows a full, pulsing bar and leaves `aria-valuenow` out.
+
+| Prop    | Type          | Default      | Notes                           |
+| ------- | ------------- | ------------ | ------------------------------- |
+| `value` | number / null |              | Done so far, clamped to 0-`max` |
+| `max`   | number        | `100`        |                                 |
+| `label` | string        | `'Progress'` | Accessible name                 |
+
 ### DiffViewer
 
 Renders a line diff in the shape `server/lib/line-diff.js` returns. Added lines use the success colour, removed lines the error colour; screen readers hear "added" / "removed".
