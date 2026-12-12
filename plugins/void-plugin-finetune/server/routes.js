@@ -35,7 +35,7 @@ function createRouter ({ express, lib, audit, requireOwner, datasets, ai, secret
   const router = express.Router()
   router.use(requireOwner)
 
-  const unavailable = () => Object.assign(new Error('Memories could not be read'), { status: 503 })
+  const unavailable = () => new lib.HttpError(503, 'Memories could not be read')
 
   // The chats (with their turns) and memories a spec asks for
   const loadSources = async (spec) => {

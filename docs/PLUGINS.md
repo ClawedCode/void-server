@@ -209,7 +209,7 @@ Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyn
 | `ctx.services.ipfs` | `{ status(), add(input, { name }) }` pins content on the owner's IPFS node, only with the `ipfs` capability |
 | `ctx.services.queue` | `{ open(name, options), list(), delete(name) }` for the plugin's own time-slotted queues, only with the `queue` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
-| `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `updateJson`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)) |
+| `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `writeFileAtomic`, `updateJson`, `withLock`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)) |
 | `ctx.audit(req, action, target, detail)` | Records an owner action in the audit log as `plugin.<short-name>.<action>`; `action` matches `^[a-z][a-z0-9_.-]{0,63}$`. Put ids and changed keys in `detail`, never secrets or message text |
 | `ctx.log` | `info`, `warn`, `error` loggers prefixed with the plugin's short name |
 
@@ -217,7 +217,7 @@ Plugin code must not `require` anything under `server/`; everything it may use a
 
 ### Safe paths and ids
 
-Persist JSON with `ctx.lib.writeJsonAtomic(file, data, { mode })`: it writes a temp file, fsyncs it and renames it over the target, and queues writes to the same file, so a crash or a concurrent request never leaves a half-written file. `ctx.lib.readJson(file, fallback)` returns `fallback` only when the file is missing (a corrupt file throws), and `ctx.lib.updateJson(file, fallback, current => next)` runs read-modify-write cycles one at a time.
+Persist JSON with `ctx.lib.writeJsonAtomic(file, data, { mode })`: it writes a temp file, fsyncs it and renames it over the target, and queues writes to the same file, so a crash or a concurrent request never leaves a half-written file. `ctx.lib.readJson(file, fallback)` returns `fallback` only when the file is missing (a corrupt file throws), and `ctx.lib.updateJson(file, fallback, current => next)` runs read-modify-write cycles one at a time. `ctx.lib.writeFileAtomic(file, contents, { mode })` is the same crash-safe write for text or a Buffer (an image, a JSONL file), and `ctx.lib.withLock(key, fn)` runs `fn` after earlier holders of `key` finish (first in, first out), for a read-modify-write that `updateJson` does not cover; lock keys are shared with core and other plugins, so prefix your own with the plugin's name. Modules that never see `ctx` get these helpers from the plugin entry, as arguments or bound once at startup, never by requiring core files.
 
 Ids that arrive in a request must pass `ctx.lib.assertSafeId` (`^[A-Za-z0-9_-]{1,80}$`), and every path under the data directory must be built with `ctx.lib.resolveInside(base, ...parts)`, which throws if the result would leave `base`. Ids such as `constructor` or `__proto__` are valid ids, so when looking up a record in a plain object by request id, use `Object.hasOwn(obj, id)`.
 

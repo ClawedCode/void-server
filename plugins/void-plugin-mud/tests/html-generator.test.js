@@ -5,6 +5,7 @@ const path = require('path')
 const { HttpError } = require('../server/lib/json-store')
 const { createHtmlGenerator } = require('../server/services/html-generator')
 const { createFixture, TINY_PNG } = require('./support/render-fixture')
+require('./support/core-lib')
 
 const IMG = '<img src=x onerror=alert(1)>'
 const BREAKOUT = '"><script>alert(2)</script>'

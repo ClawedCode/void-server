@@ -4,6 +4,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { composeCode } = require('../server/compose')
 const { loadAssetLibrary } = require('../server/assets')
+require('./support/core-lib')
 
 const library = loadAssetLibrary()
 

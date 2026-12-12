@@ -3,9 +3,9 @@ const assert = require('node:assert/strict')
 const fs = require('fs')
 const path = require('path')
 const express = require('express')
-const lib = require('../../../server/lib/safe-path')
-// Core HttpError: what ctx.services.render really throws (not the plugin's own class)
-const { HttpError } = require('../../../server/lib/http-error')
+const lib = require('./support/core-lib')
+// Core HttpError: what ctx.services.render really throws
+const { HttpError } = lib
 const { createHtmlGenerator } = require('../server/services/html-generator')
 const { createRendersRouter } = require('../server/routes/renders')
 const { createFixture } = require('./support/render-fixture')
