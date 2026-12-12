@@ -82,6 +82,16 @@ function formatMemoryFromNeo4j(node) {
     scope: scopeOf(props),
     relatedUsers: props.relatedUsers || [],
     embedding: props.embedding || null,
+    record: props.recordRoot
+      ? {
+          root: props.recordRoot,
+          head: props.recordHead || props.recordRoot,
+          author: props.recordAuthor || null,
+          hash: props.recordHash || null,
+          withdrawnAt: props.recordWithdrawnAt || null
+        }
+      : null,
+    legacyPin: props.recordRoot ? null : props.ipfsCid || null,
     metrics: {
       relevance: props.relevance || 0.5,
       interactions: typeof props.interactions === 'object' ? props.interactions.toNumber() : (props.interactions || 0),

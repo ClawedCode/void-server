@@ -269,9 +269,10 @@ async function pinFile(filePath, metadata = {}) {
 }
 
 /**
- * Pin in-memory content via HTTP API; metadata.name names it (default "file")
+ * Pin in-memory content via HTTP API; metadata.name names it (default "file").
+ * cidV1Raw adds it as a CID v1 raw-leaves block (what a record's id is).
  */
-async function pinBuffer(fileContent, metadata = {}) {
+async function pinBuffer(fileContent, metadata = {}, { cidV1Raw = false } = {}) {
   const config = await loadConfig();
   const filename = (metadata.name || 'file').replace(/["\r\n]/g, '_');
 
@@ -286,7 +287,7 @@ async function pinBuffer(fileContent, metadata = {}) {
     `--${boundary}--`
   ].join('\r\n');
 
-  const result = await ipfsRequest('add?pin=true', {
+  const result = await ipfsRequest(cidV1Raw ? 'add?pin=true&cid-version=1&raw-leaves=true' : 'add?pin=true', {
     headers: {
       'Content-Type': `multipart/form-data; boundary=${boundary}`,
       'Content-Length': Buffer.byteLength(formData, 'binary')
