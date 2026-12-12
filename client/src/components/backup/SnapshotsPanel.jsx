@@ -14,6 +14,7 @@ import {
 import toast from 'react-hot-toast';
 import { apiJson } from '../../utils/api';
 import { formatBytes, formatDate } from '../../utils/format';
+import { Spinner } from '../ui';
 
 const MAX_PATHS_SHOWN = 50;
 
@@ -221,7 +222,7 @@ export default function SnapshotsPanel() {
   if (!data || !form) {
     return (
       <div className="card text-center py-8" data-testid="snapshots-panel">
-        <RefreshCw size={24} className="mx-auto mb-2 animate-spin text-primary" />
+        <Spinner size={24} className="mb-2" />
         <p className="text-text-secondary">Loading snapshots...</p>
       </div>
     );
@@ -434,11 +435,7 @@ export default function SnapshotsPanel() {
             className="btn btn-primary flex items-center gap-2"
             data-testid="snapshot-take-button"
           >
-            {busy === 'take' || data.running ? (
-              <RefreshCw size={16} className="animate-spin" />
-            ) : (
-              <Archive size={16} />
-            )}
+            {busy === 'take' || data.running ? <Spinner size={16} inline /> : <Archive size={16} />}
             Take Snapshot
           </button>
         </div>
@@ -501,7 +498,7 @@ export default function SnapshotsPanel() {
                     data-testid={`snapshot-verify-${snapshot.id}`}
                   >
                     {busy === `verify:${snapshot.id}` ? (
-                      <RefreshCw size={14} className="animate-spin" />
+                      <Spinner size={14} inline />
                     ) : (
                       <Check size={14} />
                     )}

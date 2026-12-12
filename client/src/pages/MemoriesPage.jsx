@@ -13,7 +13,7 @@ import {
   Inbox,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { Spinner } from '../components/ui';
+import { Spinner, Tabs } from '../components/ui';
 import MemoriesTab from '../components/memories/MemoriesTab';
 import MaintenanceTab from '../components/memories/MaintenanceTab';
 import SettingsTab from '../components/memories/SettingsTab';
@@ -140,7 +140,7 @@ function MemoriesPage() {
 
         {neo4jStatus.connected === null && (
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-border/50">
-            <RefreshCw size={12} className="animate-spin text-text-tertiary" />
+            <Spinner size={12} inline className="text-text-tertiary" />
             <span className="text-sm text-text-tertiary">Connecting...</span>
           </div>
         )}
@@ -184,11 +184,7 @@ function MemoriesPage() {
                     disabled={neo4jAction !== null}
                     className="btn btn-primary flex items-center gap-2 text-sm"
                   >
-                    {neo4jAction === 'starting' ? (
-                      <RefreshCw size={14} className="animate-spin" />
-                    ) : (
-                      <Play size={14} />
-                    )}
+                    {neo4jAction === 'starting' ? <Spinner size={14} inline /> : <Play size={14} />}
                     {neo4jAction === 'starting' ? 'Starting Neo4j...' : 'Start Neo4j'}
                   </button>
                 )}
@@ -210,33 +206,29 @@ function MemoriesPage() {
       )}
 
       {/* Tabs */}
-      <div className="border-b border-border">
-        <div className="flex gap-1">
-          {TABS.map(tab => (
-            <button
-              key={tab.id}
-              data-testid={`tab-${tab.id}`}
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
-                activeTab === tab.id
-                  ? 'border-primary text-primary'
-                  : 'border-transparent text-text-secondary hover:text-text-primary hover:border-border'
-              }`}
-            >
-              <tab.icon size={18} />
-              {tab.label}
-              {tab.id === 'inbox' && inboxCount > 0 && (
-                <span
-                  className="ml-1 px-1.5 min-w-5 text-center rounded-full text-xs bg-primary text-background"
-                  data-testid="inbox-count-badge"
-                >
-                  {inboxCount}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-      </div>
+      <Tabs
+        tabs={TABS.map(t =>
+          t.id === 'inbox' && inboxCount > 0
+            ? {
+                ...t,
+                label: (
+                  <>
+                    {t.label}
+                    <span
+                      className="ml-1 px-1.5 min-w-5 text-center rounded-full text-xs bg-primary text-background"
+                      data-testid="inbox-count-badge"
+                    >
+                      {inboxCount}
+                    </span>
+                  </>
+                ),
+              }
+            : t
+        )}
+        value={activeTab}
+        onChange={setActiveTab}
+        label="Memory sections"
+      />
 
       {/* Tab Content */}
       {activeTab === 'memories' && (

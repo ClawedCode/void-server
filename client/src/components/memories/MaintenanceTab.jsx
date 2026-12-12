@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
-import { Save, X, RefreshCw, AlertTriangle, Database, Check } from 'lucide-react';
+import { Save, X, AlertTriangle, Database, Check } from 'lucide-react';
 import toast from 'react-hot-toast';
 import SnapshotsPanel from '../backup/SnapshotsPanel';
 import { apiJson } from '../../utils/api';
 import { formatBytes, formatDate, formatDuration } from '../../utils/format';
+import { Spinner } from '../ui';
 
 // ============================================
 // MAINTENANCE TAB COMPONENT (Database Backup)
@@ -148,7 +149,7 @@ function MaintenanceTab() {
   if (loading) {
     return (
       <div className="card text-center py-8">
-        <RefreshCw size={24} className="mx-auto mb-2 animate-spin text-primary" />
+        <Spinner size={24} className="mb-2" />
         <p className="text-text-secondary">Loading backup status...</p>
       </div>
     );
@@ -176,7 +177,7 @@ function MaintenanceTab() {
           >
             {running ? (
               <>
-                <RefreshCw size={16} className="animate-spin" />
+                <Spinner size={16} inline />
                 Running...
               </>
             ) : (
@@ -487,7 +488,7 @@ function MaintenanceTab() {
               >
                 {restoring ? (
                   <>
-                    <RefreshCw size={16} className="animate-spin" />
+                    <Spinner size={16} inline />
                     Restoring...
                   </>
                 ) : (

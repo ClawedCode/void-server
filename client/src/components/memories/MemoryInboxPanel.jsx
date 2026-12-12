@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Inbox, Loader2, RefreshCw, X } from 'lucide-react';
+import { Check, Inbox, RefreshCw, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ToggleSwitch from '../ui/ToggleSwitch';
 import { apiJson } from '../../utils/api';
 import { useWebSocket } from '../../contexts/WebSocketContext';
 import { inboxKindLabel, isScope, scopeBadgeClass, scopeLabel } from './memoryScope';
+import { Spinner } from '../ui';
 
 const CATEGORY = /^[a-z][a-z0-9_-]{0,31}$/;
 
@@ -118,7 +119,7 @@ function InboxItem({ item, selected, onSelect, onDone }) {
             title={invalid ? 'Text, a lowercase category and a valid scope are required' : ''}
             data-testid={`inbox-approve-${item.id}`}
           >
-            {busy ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
+            {busy ? <Spinner size={16} inline /> : <Check size={16} />}
             {Object.keys(edits).length ? 'Approve edited' : 'Approve'}
           </button>
         </div>
@@ -196,7 +197,7 @@ export default function MemoryInboxPanel({ onCount }) {
   if (!inbox) {
     return (
       <div className="card flex items-center gap-2 text-text-secondary">
-        <Loader2 size={16} className="animate-spin" /> Loading inbox…
+        <Spinner size={16} inline /> Loading inbox…
       </div>
     );
   }
@@ -286,7 +287,7 @@ export default function MemoryInboxPanel({ onCount }) {
                   disabled={working}
                   data-testid="inbox-bulk-confirm-button"
                 >
-                  {working ? <Loader2 size={14} className="animate-spin" /> : 'Confirm'}
+                  {working ? <Spinner size={14} inline /> : 'Confirm'}
                 </button>
                 <button
                   className="btn btn-secondary btn-sm"

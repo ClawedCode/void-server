@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Layers, CheckCircle, AlertTriangle, Eye, Loader2 } from 'lucide-react';
+import { Layers, CheckCircle, AlertTriangle, Eye } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../../utils/api';
+import { Spinner } from '../ui';
 
 const errorLocation = e => (e.line ? `${e.file}:${e.line}:${e.column}` : e.file);
 
@@ -79,11 +80,7 @@ const StagedPromptCard = ({ staged }) => {
             className="btn btn-secondary flex items-center gap-2"
             data-testid={`staged-lint-${staged.name}`}
           >
-            {busy === 'lint' ? (
-              <Loader2 size={16} className="animate-spin" />
-            ) : (
-              <CheckCircle size={16} />
-            )}
+            {busy === 'lint' ? <Spinner size={16} inline /> : <CheckCircle size={16} />}
             Lint
           </button>
           <button
@@ -92,7 +89,7 @@ const StagedPromptCard = ({ staged }) => {
             className="btn btn-secondary flex items-center gap-2"
             data-testid={`staged-dry-render-${staged.name}`}
           >
-            {busy === 'render' ? <Loader2 size={16} className="animate-spin" /> : <Eye size={16} />}
+            {busy === 'render' ? <Spinner size={16} inline /> : <Eye size={16} />}
             Dry render
           </button>
         </div>
@@ -172,7 +169,7 @@ const StagedPromptsPanel = () => {
         </div>
       </div>
       {stages === null ? (
-        <Loader2 size={18} className="animate-spin text-text-secondary" />
+        <Spinner size={18} inline className="text-text-secondary" />
       ) : stages.length === 0 ? (
         <p className="text-sm text-text-secondary">No staged prompts.</p>
       ) : (

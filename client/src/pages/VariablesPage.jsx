@@ -5,7 +5,6 @@ import {
   Edit,
   Trash2,
   Save,
-  X,
   ChevronDown,
   ChevronRight,
   FileText,
@@ -14,6 +13,7 @@ import {
   History,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { Modal } from '../components/ui';
 import HistoryDrawer from '../components/prompts/HistoryDrawer';
 
 const CATEGORIES = [
@@ -389,112 +389,14 @@ function VariablesPage() {
 
       {/* Edit Modal */}
       {showModal && (
-        <div
-          className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"
-          onClick={() => setShowModal(false)}
-        >
-          <div
-            className="bg-surface border border-border rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto"
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="p-4 border-b border-border flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-text-primary">
-                {editingVariable ? 'Edit Variable' : 'New Variable'}
-              </h2>
-              <button
-                onClick={() => setShowModal(false)}
-                className="p-2 rounded hover:bg-border/50 text-text-secondary"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="p-4 space-y-4">
-              {/* ID and Name */}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-text-secondary mb-1">ID</label>
-                  <input
-                    type="text"
-                    name="id"
-                    data-testid="variable-id"
-                    value={formData.id}
-                    onChange={e => setFormData({ ...formData, id: e.target.value })}
-                    className="form-input w-full font-mono"
-                    placeholder="variableId"
-                    disabled={!!editingVariable}
-                  />
-                  <p className="text-xs text-text-tertiary mt-1">
-                    Use in templates as {`{{${formData.id || 'variableId'}}}`}
-                  </p>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-text-secondary mb-1">Name</label>
-                  <input
-                    type="text"
-                    name="name"
-                    data-testid="variable-name"
-                    value={formData.name}
-                    onChange={e => setFormData({ ...formData, name: e.target.value })}
-                    className="form-input w-full"
-                    placeholder="Variable Name"
-                  />
-                </div>
-              </div>
-
-              {/* Category */}
-              <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">
-                  Category
-                </label>
-                <select
-                  value={formData.category}
-                  onChange={e => setFormData({ ...formData, category: e.target.value })}
-                  className="form-input w-full"
-                >
-                  {CATEGORIES.map(cat => (
-                    <option key={cat.value} value={cat.value}>
-                      {cat.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Description */}
-              <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">
-                  Description
-                </label>
-                <input
-                  type="text"
-                  value={formData.description}
-                  onChange={e => setFormData({ ...formData, description: e.target.value })}
-                  className="form-input w-full"
-                  placeholder="What this variable contains..."
-                />
-              </div>
-
-              {/* Content */}
-              <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">
-                  Content
-                </label>
-                <textarea
-                  name="value"
-                  value={formData.content}
-                  onChange={e => setFormData({ ...formData, content: e.target.value })}
-                  className="form-input w-full font-mono text-sm"
-                  rows={12}
-                  placeholder="The variable content that will be substituted into templates..."
-                />
-                <p className="text-xs text-text-tertiary mt-1">
-                  {formData.content.length} characters
-                </p>
-              </div>
-            </div>
-
-            {/* Modal footer */}
-            <div className="p-4 border-t border-border flex justify-end gap-2">
+        <Modal
+          open
+          onClose={() => setShowModal(false)}
+          title={editingVariable ? 'Edit Variable' : 'New Variable'}
+          size="lg"
+          testId="variable-edit-modal"
+          footer={
+            <>
               <button onClick={() => setShowModal(false)} className="btn btn-secondary">
                 Cancel
               </button>
@@ -502,9 +404,89 @@ function VariablesPage() {
                 <Save size={16} />
                 Save
               </button>
+            </>
+          }
+        >
+          <div className="space-y-4">
+            {/* ID and Name */}
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-text-secondary mb-1">ID</label>
+                <input
+                  type="text"
+                  name="id"
+                  data-testid="variable-id"
+                  value={formData.id}
+                  onChange={e => setFormData({ ...formData, id: e.target.value })}
+                  className="form-input w-full font-mono"
+                  placeholder="variableId"
+                  disabled={!!editingVariable}
+                />
+                <p className="text-xs text-text-tertiary mt-1">
+                  Use in templates as {`{{${formData.id || 'variableId'}}}`}
+                </p>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-text-secondary mb-1">Name</label>
+                <input
+                  type="text"
+                  name="name"
+                  data-testid="variable-name"
+                  value={formData.name}
+                  onChange={e => setFormData({ ...formData, name: e.target.value })}
+                  className="form-input w-full"
+                  placeholder="Variable Name"
+                />
+              </div>
+            </div>
+
+            {/* Category */}
+            <div>
+              <label className="block text-sm font-medium text-text-secondary mb-1">Category</label>
+              <select
+                value={formData.category}
+                onChange={e => setFormData({ ...formData, category: e.target.value })}
+                className="form-input w-full"
+              >
+                {CATEGORIES.map(cat => (
+                  <option key={cat.value} value={cat.value}>
+                    {cat.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Description */}
+            <div>
+              <label className="block text-sm font-medium text-text-secondary mb-1">
+                Description
+              </label>
+              <input
+                type="text"
+                value={formData.description}
+                onChange={e => setFormData({ ...formData, description: e.target.value })}
+                className="form-input w-full"
+                placeholder="What this variable contains..."
+              />
+            </div>
+
+            {/* Content */}
+            <div>
+              <label className="block text-sm font-medium text-text-secondary mb-1">Content</label>
+              <textarea
+                name="value"
+                value={formData.content}
+                onChange={e => setFormData({ ...formData, content: e.target.value })}
+                className="form-input w-full font-mono text-sm"
+                rows={12}
+                placeholder="The variable content that will be substituted into templates..."
+              />
+              <p className="text-xs text-text-tertiary mt-1">
+                {formData.content.length} characters
+              </p>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {historyFor && (

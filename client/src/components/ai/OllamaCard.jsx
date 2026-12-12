@@ -1,8 +1,9 @@
 import React, { useRef, useState } from 'react';
-import { Box, Download, RefreshCw, X } from 'lucide-react';
+import { Box, Download, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import useSseAction from './useSseAction';
 import { Pill, StreamLog, inputClass } from './ui';
+import { Spinner } from '../ui';
 
 const OllamaCard = ({ status, onChanged, docker = false }) => {
   const [model, setModel] = useState('');
@@ -81,11 +82,7 @@ const OllamaCard = ({ status, onChanged, docker = false }) => {
             data-testid="ollama-pull"
             className="btn btn-primary flex items-center gap-2 shrink-0"
           >
-            {pull.running ? (
-              <RefreshCw className="w-4 h-4 animate-spin" />
-            ) : (
-              <Download className="w-4 h-4" />
-            )}
+            {pull.running ? <Spinner size={16} inline /> : <Download className="w-4 h-4" />}
             Pull
           </button>
           {pull.running && (
