@@ -334,6 +334,9 @@ if (!BOOTSTRAP_MODE && bootMigrations.ok) {
   // Initialize Prompt Executor (which initializes prompt and chat services)
   promptExecutor.initialize();
 
+  // Copy shipped moods missing from data/audio/moods (never overwrites edited ones)
+  require('./services/mood-loader').ensureMoods().catch(err => console.log(`❌ Mood seeding failed: ${err.message}`));
+
   // Register the automated-backup job from data/backup.json
   backupRoutes.start().catch(err => console.log(`❌ Backup schedule failed to start: ${err.message}`));
 }

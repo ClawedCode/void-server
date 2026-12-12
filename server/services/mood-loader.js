@@ -3,6 +3,10 @@
  *
  * Loads mood files with frontmatter metadata for categorization and display.
  * Uses actual filenames as the source of truth (slugs).
+ *
+ * The shipped moods live in data_template/audio/moods/ and are copied into data/audio/moods/ on
+ * startup and first access: only moods missing from the data directory are copied, so edits are
+ * never overwritten.
  */
 
 const fs = require('fs').promises;
@@ -11,6 +15,7 @@ const { dataPath } = require('../utils/data-dir');
 const matter = require('gray-matter');
 
 const MOODS_DIR = dataPath('audio', 'moods');
+const TEMPLATE_DIR = path.join(__dirname, '../../data_template/audio/moods');
 
 const VALID_SLUG = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -27,10 +32,48 @@ const CATEGORY_NAMES = {
 };
 
 /**
+ * Copy every template mood missing from moodsDir; existing files are left untouched.
+ * @returns {Promise<string[]>} - File names that were copied
+ */
+async function seedMoods(templateDir = TEMPLATE_DIR, moodsDir = MOODS_DIR) {
+  const templates = await fs.readdir(templateDir).catch(() => []);
+  const moodFiles = templates.filter(f => f.endsWith('.md'));
+  if (moodFiles.length === 0) return [];
+
+  await fs.mkdir(moodsDir, { recursive: true });
+  const copied = [];
+  for (const file of moodFiles) {
+    // COPYFILE_EXCL fails with EEXIST instead of replacing a file that is already there
+    const done = await fs.copyFile(path.join(templateDir, file), path.join(moodsDir, file), fs.constants.COPYFILE_EXCL)
+      .then(() => true, err => {
+        if (err.code === 'EEXIST') return false;
+        throw err;
+      });
+    if (done) copied.push(file);
+  }
+  if (copied.length) console.log(`🎵 Seeded ${copied.length} mood(s) from data_template`);
+  return copied;
+}
+
+let seeding = null;
+
+/** Seed the shipped moods once per process (startup, or the first mood read). */
+function ensureMoods() {
+  if (!seeding) {
+    seeding = seedMoods().catch(err => {
+      seeding = null; // retry on the next call
+      throw err;
+    });
+  }
+  return seeding;
+}
+
+/**
  * Load all moods with their display names and metadata
  * @returns {Promise<Array<{slug: string, name: string, category: string, tags: string[], energy: string}>>}
  */
 async function loadMoods() {
+  await ensureMoods();
   const exists = await fs.access(MOODS_DIR).then(() => true).catch(() => false);
   if (!exists) {
     console.log('⚠️ Moods directory not found:', MOODS_DIR);
@@ -102,6 +145,7 @@ async function loadCategories() {
  */
 async function getMoodContent(slug) {
   if (!slug || !VALID_SLUG.test(slug)) return null;
+  await ensureMoods();
   const moodPath = path.join(MOODS_DIR, `${slug}.md`);
   const exists = await fs.access(moodPath).then(() => true).catch(() => false);
   if (!exists) {
@@ -118,6 +162,7 @@ async function getMoodContent(slug) {
  */
 async function updateMoodContent(slug, content) {
   if (!slug || !VALID_SLUG.test(slug)) return false;
+  await ensureMoods();
   const moodPath = path.join(MOODS_DIR, `${slug}.md`);
   const exists = await fs.access(moodPath).then(() => true).catch(() => false);
   if (!exists) {
@@ -150,10 +195,13 @@ function getMoodElementPath(slug) {
 }
 
 module.exports = {
+  seedMoods,
+  ensureMoods,
   loadMoods,
   loadCategories,
   getMoodContent,
   updateMoodContent,
   getMoodElementPath,
-  MOODS_DIR
+  MOODS_DIR,
+  TEMPLATE_DIR
 };
