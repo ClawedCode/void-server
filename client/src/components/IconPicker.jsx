@@ -9,7 +9,7 @@ registerIcons(ICON_COMPONENTS);
 /**
  * IconPicker - Searchable autocomplete icon picker with preview
  */
-export default function IconPicker({ value, onChange, className = '' }) {
+export default function IconPicker({ id, value, onChange, className = '' }) {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [highlightedIndex, setHighlightedIndex] = useState(0);
@@ -127,6 +127,7 @@ export default function IconPicker({ value, onChange, className = '' }) {
     <div ref={containerRef} className={`relative ${className}`}>
       {/* Selected Icon Display / Trigger */}
       <button
+        id={id}
         type="button"
         onClick={handleOpen}
         className="w-full flex items-center gap-3 px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)] hover:border-[var(--color-primary)] transition-colors"
