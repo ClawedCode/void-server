@@ -5,6 +5,16 @@ const { FEDERATION_MAX_BODY_SIZE } = require('../../middleware/body-parser');
 
 const DEFAULT_TIMEOUT_MS = 10000;
 
+/**
+ * True for a peer known only through the relay hub (endpoint `relay://<serverId>`). Such a peer has
+ * no address this server can open a connection to, and nothing is requested from it through the hub:
+ * see "Relay-only peers" in docs/FEDERATION.md.
+ */
+const isRelayOnly = (endpoint) => /^relay:\/\//i.test(String(endpoint || '').trim());
+
+/** What the owner is told when `action` ('direct sync', 'verification'...) is tried on a relay-only peer. */
+const relayOnlyError = (action) => `This peer is reachable only through the relay; ${action} needs a reachable address`;
+
 /** A peer endpoint without surrounding spaces or trailing slashes, ready to have a path appended. */
 const peerBaseUrl = (endpoint) => String(endpoint || '').trim().replace(/\/+$/, '');
 
@@ -77,7 +87,7 @@ async function send(endpoint, path, { body, headers, signedBy, timeout, maxBytes
 }
 
 /**
- * One request to `path` on the server at `endpoint`. Never rejects.
+ * One request to `path` on the server at `endpoint`. Never rejects, and never contacts a relay-only peer.
  * Resolves { ok: true, status, data } for a 2xx answer that is JSON within the size cap, otherwise
  * { ok: false, status, error } (status 0 when the server was not reached or timed out), with the
  * answer's `text` when it was an HTTP error.
@@ -92,6 +102,8 @@ async function send(endpoint, path, { body, headers, signedBy, timeout, maxBytes
  * @param {boolean} [options.json] - false when only reachability matters: any 2xx is ok, the body is not read
  */
 function peerRequest(endpoint, path, options = {}) {
+  if (isRelayOnly(endpoint)) return Promise.resolve({ ok: false, status: 0, error: relayOnlyError('a direct request') });
+
   const { timeout = DEFAULT_TIMEOUT_MS, maxBytes = FEDERATION_MAX_BODY_SIZE, json = true } = options;
   return send(endpoint, path, { ...options, timeout, maxBytes, json })
     .catch(err => ({ ok: false, status: 0, error: err.message }));
@@ -100,6 +112,8 @@ function peerRequest(endpoint, path, options = {}) {
 module.exports = {
   peerRequest,
   peerBaseUrl,
+  isRelayOnly,
+  relayOnlyError,
   signedIdentityHeaders,
   parseJson
 };

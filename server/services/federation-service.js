@@ -29,7 +29,7 @@ const { DATA_DIR } = require('../utils/data-dir');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
 const { getScheduler } = require('./scheduler');
 const { getBootstrapNodes, getFederationMode } = require('./federation/bootstrap-nodes');
-const { peerRequest } = require('./federation/peer-http');
+const { peerRequest, isRelayOnly, relayOnlyError } = require('./federation/peer-http');
 
 const ACCEPT_JSON = { 'Accept': 'application/json' };
 const BOOTSTRAP_JOB = 'federation-bootstrap';
@@ -56,6 +56,14 @@ function mergeTrust(current, incoming) {
   if (current === BLOCKED || incoming === BLOCKED) return BLOCKED;
   const known = TRUST_LEVELS.includes(current) ? current : 'unknown';
   return TRUST_LEVELS.indexOf(incoming) > TRUST_LEVELS.indexOf(known) ? incoming : known;
+}
+
+/**
+ * A peer record whose public key is being replaced: trust and verification were given to the old
+ * key, so they go. A block is the owner's decision about the peer and stays.
+ */
+function withoutEarnedTrust({ trustLevel, verifiedAt, ...peer }) {
+  return trustLevel === BLOCKED ? { ...peer, trustLevel } : peer;
 }
 
 /**
@@ -368,10 +376,12 @@ class FederationService {
       const manifest = response.data?.manifest || response.data || {};
 
       if (manifest.serverId && manifest.serverId !== this.identity.serverId) {
-        // Trust and protection come from this server's own bootstrap config, never from the manifest
+        // Trust and protection come from this server's own bootstrap config, never from the manifest.
+        // The configuration names the endpoint, so a node still at the endpoint held for it may bring a new key.
         this.addPeer(manifest, node.endpoint, {
           ...(node.trusted && { trustLevel: 'trusted' }),
-          ...(node.protected && { isProtected: true })
+          ...(node.protected && { isProtected: true }),
+          acceptKey: this.peers.get(manifest.serverId)?.endpoint === node.endpoint
         });
         discovered++;
         console.log(`🌐 Relay bootstrap: Discovered ${manifest.serverId} at ${node.endpoint}`);
@@ -630,11 +640,26 @@ class FederationService {
    * protection. Those come only from `local` (this server's own bootstrap configuration, or the fact
    * that it saw the peer on the relay) or from what the owner already decided for this peer.
    * `local.trustLevel` can raise trust, never lower it, and a blocked peer stays blocked.
+   *
+   * A manifest with a different public key for a known peer is not that peer as far as this server
+   * can tell (trust was given to the key it holds), so it is ignored and the owner is told. Only
+   * `local.acceptKey` takes the new key: the owner entered it, or the peer is a bootstrap node of
+   * this server's configuration still answering at the endpoint held for it. Trust then starts again
+   * from what `local` grants; a block stays.
    * @param {object} manifest
    * @param {string} endpoint
-   * @param {{trustLevel?: string, isProtected?: boolean}} [local]
+   * @param {{trustLevel?: string, isProtected?: boolean, acceptKey?: boolean}} [local]
    */
   addPeer(manifest, endpoint, local = {}) {
+    const current = this.peers.get(manifest.serverId);
+    const keyChanged = this.hasKeyConflict(manifest);
+    if (keyChanged) {
+      const accepted = Boolean(local.acceptKey);
+      console.log(`⚠️ Peer ${manifest.serverId} was reported with a different public key (${endpoint}): ${accepted ? 'key replaced, trust reset' : 'ignored'}`);
+      coreNotice('peer-key-change', { serverId: manifest.serverId, endpoint, accepted });
+      if (!accepted) return current;
+    }
+
     // Clean up any stale peers with same endpoint but different serverId
     // This handles cases where a server's identity changed (e.g., after redeploy)
     for (const [existingId, existingPeer] of this.peers.entries()) {
@@ -644,13 +669,14 @@ class FederationService {
       }
     }
 
-    const known = this.peers.get(manifest.serverId) || this.takeRemovedBlock(manifest.serverId);
-    const isNew = !this.peers.has(manifest.serverId);
+    const known = keyChanged ? withoutEarnedTrust(current) : current || this.takeRemovedBlock(manifest.serverId);
+    const isNew = !current;
     const peer = {
       ...known,
       serverId: manifest.serverId,
-      publicKey: manifest.publicKey,
-      endpoint,
+      publicKey: manifest.publicKey || known?.publicKey,
+      // Seeing a peer on the relay does not take away the address it can be reached at directly
+      endpoint: isRelayOnly(endpoint) && known?.endpoint && !isRelayOnly(known.endpoint) ? known.endpoint : endpoint,
       version: manifest.version || known?.version,
       capabilities: manifest.capabilities?.length ? manifest.capabilities : known?.capabilities || [],
       plugins: manifest.plugins?.length ? manifest.plugins : known?.plugins || [],
@@ -687,10 +713,30 @@ class FederationService {
   }
 
   /**
+   * True when `manifest` names a known peer but carries a different public key than the one held for it
+   */
+  hasKeyConflict(manifest) {
+    const held = this.peers.get(manifest?.serverId)?.publicKey;
+    return Boolean(held && manifest.publicKey && manifest.publicKey !== held);
+  }
+
+  /**
    * Get a peer by server ID
    */
   getPeer(serverId) {
     return this.peers.get(serverId);
+  }
+
+  /**
+   * The peer to pull a memory or audio export from: { peer }, or { error } when it is unknown,
+   * blocked or known only through the relay (nothing is requested through the hub).
+   */
+  syncSource(serverId) {
+    const peer = this.peers.get(serverId);
+    if (!peer) return { error: 'Peer not found' };
+    if (peer.trustLevel === BLOCKED) return { error: 'Peer is blocked' };
+    if (isRelayOnly(peer.endpoint)) return { error: relayOnlyError('direct sync') };
+    return { peer };
   }
 
   /**
@@ -936,6 +982,9 @@ class FederationService {
     if (!peer) {
       return { success: false, error: 'Peer not found' };
     }
+    if (isRelayOnly(peer.endpoint)) {
+      return { success: false, error: relayOnlyError('a secure message') };
+    }
 
     // Add metadata to message
     const fullMessage = {
@@ -980,6 +1029,9 @@ class FederationService {
     }
     if (peer.trustLevel === BLOCKED) {
       return { success: false, error: 'Peer is blocked: unblock it first' };
+    }
+    if (isRelayOnly(peer.endpoint)) {
+      return { success: false, error: relayOnlyError('verification') };
     }
 
     // Step 1: Request a challenge from the peer

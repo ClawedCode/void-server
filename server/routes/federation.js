@@ -176,6 +176,13 @@ router.post('/peers', requireFederationRole('admin'), async (req, res) => {
   }
 
   const federation = getFederationService();
+  if (federation.hasKeyConflict(data.manifest)) {
+    console.log(`❌ ${endpoint} answers as ${data.manifest.serverId} with a different public key than the one held`);
+    return res.status(409).json({
+      success: false,
+      error: `Peer ${data.manifest.serverId} is already known with a different public key. Remove it first if you want to accept the key this endpoint reports.`
+    });
+  }
   const peer = federation.addPeer(data.manifest, endpoint);
 
   console.log(`✅ Added peer: ${peer.serverId}`);
@@ -756,7 +763,8 @@ router.post('/peers/neo4j', requireFederationRole('admin'), async (req, res) => 
   }
 
   const federation = getFederationService();
-  federation.addPeer({ serverId, publicKey, version, capabilities, plugins }, endpoint, { trustLevel });
+  // The owner entered this key: it replaces the one held for a known peer, whose trust starts again at trustLevel
+  federation.addPeer({ serverId, publicKey, version, capabilities, plugins }, endpoint, { trustLevel, acceptKey: true });
   const peer = trustLevel === 'blocked' ? federation.blockPeer(serverId) : federation.getPeer(serverId);
   await reconciledPeerService();
   audit.record(req, 'federation.peer.add', serverId, { endpoint, trustLevel });
@@ -2037,12 +2045,7 @@ router.get('/status', async (req, res) => {
   });
 });
 
-const { peerHasTrust } = require('../middleware/federation-auth');
-
-// Message types that read or write memories and audio: the sender needs the trust level the REST
-// routes require (/memories/export, /memories/import), not just a place in the peer list.
-const DATA_MESSAGE_TYPES = new Set(['memory_query', 'memory_share', 'audio_query', 'audio_share']);
-const DATA_TRUST_LEVELS = ['verified', 'trusted'];
+const { peerHasTrust, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('../services/federation/peer-trust');
 
 /**
  * Handle incoming federation messages

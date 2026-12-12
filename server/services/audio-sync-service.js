@@ -299,14 +299,8 @@ async function importTracks(exportData, options = {}) {
  */
 async function deltaSync(peerId) {
   const federation = getFederationService();
-  const peer = federation.getPeer(peerId);
-
-  if (!peer) {
-    return { success: false, error: 'Peer not found' };
-  }
-  if (peer.trustLevel === 'blocked') {
-    return { success: false, error: 'Peer is blocked' };
-  }
+  const { peer, error } = federation.syncSource(peerId);
+  if (error) return { success: false, error };
 
   const syncState = await getSyncState(peerId);
   const since = syncState?.lastSync || null;

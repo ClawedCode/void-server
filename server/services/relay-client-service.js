@@ -1,9 +1,14 @@
 /**
  * Relay Client Service
  *
- * WebSocket client that connects to void-mud relay hub.
- * Enables communication with other void-server peers without PUBLIC_URL.
+ * WebSocket client that connects to void-mud relay hub: presence (which peers are online), update
+ * notices and publishing signed memories and audio to the hub, without a PUBLIC_URL.
  * Requires CLAWED token authentication (500K+ threshold).
+ *
+ * This server sends no peer-to-peer requests through the hub: a peer known only by `relay://<id>`
+ * cannot be synced with (see "Relay-only peers" in docs/FEDERATION.md). Messages other peers relay
+ * to it are answered by the handlers registered with onMessage(), behind the checks in
+ * handleIncomingMessage().
  */
 
 const { io } = require('socket.io-client');
@@ -15,6 +20,9 @@ const walletService = require('./wallet/wallet-service');
 const { getMemorySyncService } = require('./memory-sync-service');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
 const { safeListener } = require('../lib/safe-listener');
+const { parseJson } = require('./federation/peer-http');
+const { checkPeerTrust, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('./federation/peer-trust');
+const { FEDERATION_MAX_BODY_SIZE } = require('../middleware/body-parser');
 
 // Default relay URL
 const { getRelayUrl } = require('./federation/bootstrap-nodes');
@@ -46,16 +54,12 @@ function saveFederationSettings(settings) {
   writeJsonAtomicSync(SETTINGS_FILE, settings);
 }
 
-// Chunk size for large payloads (64KB)
-const CHUNK_SIZE = 64 * 1024;
-
 class RelayClientService {
   constructor() {
     this.socket = null;
     this.relayUrl = null;
     this.federationService = null;
     this.connectedPeers = new Map(); // serverId -> manifest
-    this.pendingMessages = new Map(); // messageId -> { resolve, reject, timeout }
     this.messageHandlers = new Map(); // type -> handler function
     this.isConnected = false;
     this.isAuthenticated = false;
@@ -258,7 +262,7 @@ class RelayClientService {
       });
     });
 
-    // Register audio message handlers
+    // Register audio message handlers (data messages: handleIncomingMessage checks the sender first)
     this.onMessage('audio_query', (from, payload) => {
       const audioSyncService = require('./audio-sync-service');
       return audioSyncService.exportTracks(payload.filters || {}).then(data => ({
@@ -432,101 +436,6 @@ class RelayClientService {
   }
 
   /**
-   * Send message to specific peer
-   */
-  async sendToPeer(targetServerId, type, payload, options = {}) {
-    if (!this.isConnected) {
-      throw new Error('Not connected to relay');
-    }
-
-    const messageId = this.generateMessageId();
-    const envelope = {
-      to: targetServerId,
-      type,
-      payload,
-      messageId,
-      timestamp: Date.now()
-    };
-
-    return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        this.pendingMessages.delete(messageId);
-        reject(new Error('Message timeout'));
-      }, options.timeout || 30000);
-
-      this.pendingMessages.set(messageId, { resolve, reject, timeout });
-
-      this.socket.emit('relay:message', envelope, (response) => {
-        clearTimeout(timeout);
-        this.pendingMessages.delete(messageId);
-
-        if (response.success) {
-          resolve(response.ack);
-        } else {
-          reject(new Error(response.error || 'Message failed'));
-        }
-      });
-    });
-  }
-
-  /**
-   * Send large payload in chunks
-   */
-  async sendChunkedToPeer(targetServerId, type, payload) {
-    if (!this.isConnected) {
-      throw new Error('Not connected to relay');
-    }
-
-    const data = JSON.stringify(payload);
-    const transferId = this.generateTransferId();
-    const chunks = [];
-
-    // Split into chunks
-    for (let i = 0; i < data.length; i += CHUNK_SIZE) {
-      chunks.push(data.slice(i, i + CHUNK_SIZE));
-    }
-
-    console.log(`🌐 Relay: Sending chunked transfer ${transferId}: ${chunks.length} chunks, ${data.length} bytes`);
-
-    // Start transfer
-    this.socket.emit('relay:chunk-start', {
-      transferId,
-      to: targetServerId,
-      type,
-      totalChunks: chunks.length,
-      totalSize: data.length
-    });
-
-    // Send chunks
-    for (let i = 0; i < chunks.length; i++) {
-      this.socket.emit('relay:chunk-data', {
-        transferId,
-        chunkIndex: i,
-        chunk: chunks[i]
-      });
-
-      // Small delay to prevent flooding
-      if (i < chunks.length - 1) {
-        await new Promise(r => setTimeout(r, 10));
-      }
-    }
-
-    // End transfer
-    this.socket.emit('relay:chunk-end', { transferId });
-
-    console.log(`🌐 Relay: Chunked transfer ${transferId} complete`);
-  }
-
-  /**
-   * Broadcast to all connected peers
-   */
-  broadcastToAll(type, payload) {
-    if (!this.isConnected) return;
-
-    this.socket.emit('relay:broadcast', { type, payload });
-  }
-
-  /**
    * True when the owner blocked the peer a relayed message or broadcast comes from
    */
   isBlocked(serverId) {
@@ -534,59 +443,69 @@ class RelayClientService {
   }
 
   /**
-   * Handle incoming relayed message
+   * Handle a message another peer sent through the relay hub. The sender is the one the hub names.
+   * A blocked peer is refused. A message type that moves data passes the gate of the HTTP export and
+   * import routes first (checkPeerTrust): a known peer at trust level verified or trusted that signed
+   * {serverId, timestamp} as `requesterSignature` and `requesterTimestamp` in the payload.
    */
   handleIncomingMessage(envelope, ackCallback) {
-    const { from, type, payload, chunked } = envelope;
+    const { from, type, payload, chunked } = envelope || {};
+    const ack = typeof ackCallback === 'function' ? ackCallback : () => {};
 
     console.log(`🌐 Relay: Received ${type} from ${from}${chunked ? ' (chunked)' : ''}`);
 
     if (this.isBlocked(from)) {
       console.log(`❌ Relay: ${type} refused: peer ${from} is blocked`);
-      if (typeof ackCallback === 'function') {
-        ackCallback({ success: false, error: 'Peer is blocked' });
-      }
-      return;
+      return ack({ success: false, error: 'Peer is blocked' });
     }
 
-    // Parse chunked payload
+    // A chunked transfer arrives reassembled by the hub, as one JSON string
     let parsedPayload = payload;
     if (chunked && typeof payload === 'string') {
-      parsedPayload = JSON.parse(payload);
+      const parsed = payload.length <= FEDERATION_MAX_BODY_SIZE ? parseJson(payload) : null;
+      if (!parsed) {
+        console.log(`❌ Relay: ${type} from ${from} refused: chunked payload is too large or not JSON`);
+        return ack({ success: false, error: 'Invalid chunked payload' });
+      }
+      parsedPayload = parsed.value;
     }
 
-    // Check for registered handler
-    const handler = this.messageHandlers.get(type);
-    if (handler) {
-      Promise.resolve(handler(from, parsedPayload)).then(response => {
-        if (typeof ackCallback === 'function') {
-          ackCallback(response);
-        }
-      }).catch(err => {
-        console.error(`🌐 Relay: Handler error for ${type}:`, err.message);
-        if (typeof ackCallback === 'function') {
-          ackCallback({ success: false, error: err.message });
-        }
-      });
-    } else {
-      console.log(`🌐 Relay: No handler for message type: ${type}`);
-      if (typeof ackCallback === 'function') {
-        ackCallback({ received: true, unhandled: true });
+    if (DATA_MESSAGE_TYPES.has(type)) {
+      const federation = this.federationService;
+      const { error } = federation ? checkPeerTrust(DATA_TRUST_LEVELS, {
+        requesterId: from,
+        signature: parsedPayload?.requesterSignature,
+        timestamp: parsedPayload?.requesterTimestamp
+      }, () => federation) : { error: 'Federation is not ready' };
+      if (error) {
+        console.log(`❌ Relay: ${type} from ${from} refused: ${error}`);
+        return ack({ type: `${type}_response`, success: false, error });
       }
     }
+
+    const handler = this.messageHandlers.get(type);
+    if (!handler) {
+      console.log(`🌐 Relay: No handler for message type: ${type}`);
+      return ack({ received: true, unhandled: true });
+    }
+
+    Promise.resolve().then(() => handler(from, parsedPayload ?? {})).then(ack).catch(err => {
+      console.error(`🌐 Relay: Handler error for ${type}:`, err.message);
+      ack({ success: false, error: err.message });
+    });
   }
 
   /**
    * Handle incoming broadcast
    */
   handleIncomingBroadcast(payload) {
-    const { from, type } = payload;
+    const { from, type } = payload || {};
     console.log(`🌐 Relay: Received broadcast ${type} from ${from}`);
     if (this.isBlocked(from)) return;
 
     const handler = this.messageHandlers.get(`broadcast:${type}`);
     if (handler) {
-      Promise.resolve(handler(from, payload)).catch(err => {
+      Promise.resolve().then(() => handler(from, payload)).catch(err => {
         console.error(`🌐 Relay: Broadcast handler error for ${type}:`, err.message);
       });
     }
@@ -767,20 +686,6 @@ class RelayClientService {
     }
     this.isConnected = false;
     this.connectedPeers.clear();
-  }
-
-  /**
-   * Generate unique message ID
-   */
-  generateMessageId() {
-    return `msg_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-  }
-
-  /**
-   * Generate unique transfer ID
-   */
-  generateTransferId() {
-    return `xfer_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   }
 }
 

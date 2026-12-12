@@ -467,7 +467,9 @@ class DHTService {
           }, bootstrap.endpoint, {
             // From this server's bootstrap config, not from the remote's answer
             ...(bootstrap.trusted && { trustLevel: 'trusted' }),
-            ...(bootstrap.protected && { isProtected: true })
+            ...(bootstrap.protected && { isProtected: true }),
+            // A configured node still at the endpoint held for it may bring a new key
+            acceptKey: this.federationService.getPeer(result.serverId)?.endpoint === bootstrap.endpoint
           });
 
           broadcast('federation:bootstrap', {

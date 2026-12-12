@@ -527,15 +527,8 @@ class MemorySyncService {
    * Only fetches memories modified since last sync
    */
   async deltaSync(peerId) {
-    const federation = getFederationService();
-    const peer = federation.getPeer(peerId);
-
-    if (!peer) {
-      return { success: false, error: 'Peer not found' };
-    }
-    if (peer.trustLevel === 'blocked') {
-      return { success: false, error: 'Peer is blocked' };
-    }
+    const { peer, error } = getFederationService().syncSource(peerId);
+    if (error) return { success: false, error };
 
     // Get last sync timestamp
     const syncState = await this.getSyncState(peerId);
@@ -586,15 +579,8 @@ class MemorySyncService {
    * Check what would be imported from a peer (dry run)
    */
   async previewImport(peerId, options = {}) {
-    const federation = getFederationService();
-    const peer = federation.getPeer(peerId);
-
-    if (!peer) {
-      return { success: false, error: 'Peer not found' };
-    }
-    if (peer.trustLevel === 'blocked') {
-      return { success: false, error: 'Peer is blocked' };
-    }
+    const { peer, error } = getFederationService().syncSource(peerId);
+    if (error) return { success: false, error };
 
     const exported = await this.requestExport(peer, options);
     if (!exported.success) return exported;

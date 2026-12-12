@@ -41,14 +41,27 @@ The relay mode is **NAT-friendly** - peers connect through a central relay hub w
 
 1. When void-server starts, it connects outbound to the relay hub (void-mud.onrender.com)
 2. The relay hub notifies all connected peers when someone joins/leaves
-3. Messages between peers are routed through the relay hub
-4. Large payloads (memory exports) use chunked transfer protocol
+3. Signed memories and audio you publish go to the hub, which tells connected peers that new ones are available
+4. Syncing with one particular peer is a direct HTTPS request to that peer: see [Relay-only peers](#relay-only-peers)
 
 ### Automatic Peer Discovery
 
 With relay mode, **peers are discovered automatically**. When another void-server connects to the same relay hub, both instances immediately see each other in the Federation UI.
 
 No manual peer configuration needed!
+
+### Relay-only peers
+
+A peer discovered through the relay that has no public address is listed with the endpoint `relay://<serverId>`. The hub tells you that it exists and whether it is online; it does not carry requests to it. For such a peer:
+
+- Syncing memories or audio with it, verifying it and sending it a secure message answer at once with `This peer is reachable only through the relay; direct sync needs a reachable address` (or `verification`, `a secure message`). Nothing is sent.
+- Health comes from its presence on the relay, not from pings.
+
+To sync with it directly, the peer needs an address you can reach (`PUBLIC_URL`, port forwarding or a reverse proxy); add it by that URL ([Method 1](#method-1-endpoint-url)). A peer added by URL keeps that address when it is also seen on the relay.
+
+Why requests are not relayed: the hub names the sender of every relayed message and hands out each relay-only peer's public key, and such a peer cannot complete challenge-response verification (that is an HTTP exchange). Sync through the hub would therefore rest on the hub's word for who is asking and whose key is whose, which is weaker than what the HTTP path enforces (signed identity, trust level, blocks, size limits). The unused client code for it (request, chunked transfer and broadcast senders) was removed rather than left half-working.
+
+Messages other peers relay to this server are still answered, behind the same gate as the HTTP routes: a blocked peer is refused, and the data messages (`audio_query`, `audio_share`) need a peer at `verified` or `trusted` that put its signed identity in the payload (`requesterSignature`, `requesterTimestamp`, see [Trust Gating](#trust-gating)). A chunked payload that is not JSON or is larger than `FEDERATION_MAX_BODY_SIZE` is refused.
 
 ### Check Relay Status
 
@@ -127,7 +140,7 @@ When enabled, all DHT announcements must include:
 | `FEDERATION_TRUST_GATING` | `true` | Require trusted peers for memory operations |
 | `FEDERATION_ALLOW_UNSIGNED_PEERS` | `false` | Accept a `requesterId` without a signature while `FEDERATION_AUTH_MODE` is off (for peers older than 0.17.0) |
 
-When enabled, memory and audio export and memory import require the requesting peer to have `verified` or `trusted` trust level. The same holds for the encrypted `/message` types that move data (`memory_query`, `memory_share`, `audio_query`, `audio_share`): being in the peer list is not enough. Local and admin requests bypass this check.
+When enabled, memory and audio export and memory import require the requesting peer to have `verified` or `trusted` trust level. The same holds for the encrypted `/message` types that move data (`memory_query`, `memory_share`, `audio_query`, `audio_share`) and for data messages that arrive through the relay: being in the peer list is not enough. Local and admin requests bypass this check.
 
 The peer names itself (`requesterId` in the body, or the `X-Federation-Server-Id` header) and must prove it in every auth mode: it signs `{serverId, timestamp}` with its server key and sends `X-Federation-Signature` and `X-Federation-Timestamp` (or `requesterSignature` and `requesterTimestamp` in the body). The signature is checked against the public key on record for that peer and is good for 5 minutes. Peers send it since 0.17.0. A peer on an older version gets `401 Peer identity signature required`; `FEDERATION_ALLOW_UNSIGNED_PEERS=true` lets it through while `FEDERATION_AUTH_MODE` is off, at the cost that anyone can then name a verified peer.
 
@@ -157,6 +170,8 @@ When enabled, imported memories must have valid Ed25519 signatures. Unsigned or 
 | `FEDERATION_MAX_MEMORY_IMPORT_SIZE` | `10485760` | Max JSON body (10MB) for `/memories/import` and `/gated/memories/import` |
 
 Both accept 1 KB to 100 MB. Other federation routes keep the 100 kB core default. The limits are applied by the app-wide JSON parser (`server/middleware/body-parser.js`); a larger body gets `413`.
+
+The same limits cap what this server reads back from another server (`server/services/federation/peer-http.js`): `FEDERATION_MAX_MEMORY_IMPORT_SIZE` for a memory export it pulls from a peer or the relay hub, `FEDERATION_MAX_BODY_SIZE` for every other answer. A larger answer, or one that is not JSON, counts as a failed request.
 
 ### SSRF Protection
 
@@ -345,6 +360,10 @@ Peers progress through trust levels based on interactions:
 Trust and the protected flag are always local decisions: they come from your own actions (verify, trust, block) and the built-in bootstrap configuration, never from a manifest or peer list another node sends. A remote node can't make itself, or anyone it lists, `trusted`.
 
 Automatic paths only ever raise trust: a peer seen on the relay or reached by node ID becomes `seen`, one that completes verification becomes `verified`, and a bootstrap node your configuration marks trusted becomes `trusted`. None of them lowers a level you set.
+
+### Key changes
+
+Trust belongs to the public key a peer was added with. When the relay, a bootstrap node's peer list, the DHT or an endpoint you add reports a known server ID with a different public key, the report is ignored, the peer keeps its key, address and trust, and you get a notification (adding by endpoint answers `409` instead). If the peer really has a new key, remove it and add it again, or enter the key yourself with `POST /api/federation/peers/neo4j`. Two cases take a new key: that owner call, and a bootstrap node from your configuration that still answers at the endpoint on record. Either way the peer's trust starts again (from the level you pass, or the one the bootstrap configuration gives) and a block stays.
 
 ### Blocking
 
@@ -543,6 +562,10 @@ Contributors earn reputation based on their shared memories (quality + 5 per cit
 2. Check if the peer's server is running
 3. Ensure no firewall is blocking port 4420
 4. Try pinging: `curl https://peer.example.com:4420/api/federation/ping`
+
+### Sync says the peer is reachable only through the relay
+
+The peer has no public address (its endpoint is `relay://...`). See [Relay-only peers](#relay-only-peers): ask its owner for a reachable URL and add the peer by that URL.
 
 ### Memory import fails
 
