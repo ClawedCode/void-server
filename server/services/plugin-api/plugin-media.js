@@ -7,14 +7,20 @@
  * answer 503 while the Renders feature is off. Starting and deleting renders is audited under the
  * plugin's name. analyze asks the shared media analysis (docs/MEDIA.md, Analysis) about one of the
  * plugin's renders or a file in its own data directory, tagged with the plugin in the usage ledger and
- * with the answer through the "plugins" output-policy surface.
+ * with the answer through the "plugins" output-policy surface. check runs the quality gates on a file the
+ * plugin made itself (inside its own data directory): the frame checks for a PNG, flash safety, the score and
+ * the sequence checks for a video. It never downloads ffmpeg.
  */
+const fsp = require('fs').promises
+const path = require('path')
 const { HttpError } = require('../../lib/http-error')
 const { resolveDataFile } = require('../../lib/safe-path')
+const { ffmpegToolsAvailable } = require('../ffmpeg-service')
 
 const FEATURE = 'renders'
+const VIDEO_EXTENSIONS = ['.mp4', '.webm', '.mov', '.mkv', '.gif']
 
-function createPluginMedia({ service, quality, analysis, isEnabled, audit, pluginName, dataDir }) {
+function createPluginMedia({ service, quality, ffmpeg, analysis, isEnabled, audit, pluginName, dataDir }) {
   const source = `plugin:${pluginName}`
   const req = { auditActor: { type: 'plugin', label: pluginName } }
 
@@ -36,15 +42,41 @@ function createPluginMedia({ service, quality, analysis, isEnabled, audit, plugi
     return job
   }
 
-  // One png frame in memory: { png, check } where check is the black/blank/contrast check of that
-  // frame ({ passed, issues, metrics }), or null when the frame could not be decoded
+  // The black/blank/contrast check of one decoded frame: { passed, issues, metrics }
+  const frameCheck = (frame) => {
+    const { passed, issues } = quality.assessFrameSequence([frame], { requireMotion: false })
+    return { passed, issues, metrics: quality.analyzeFrame(frame) }
+  }
+
+  // One png frame in memory: { png, check } where check is the frame check, or null when the frame could
+  // not be decoded
   const still = async (input) => {
     assertEnabled()
     const png = await service.still(input)
     const frame = await Promise.resolve().then(() => quality.decodePng(png)).catch(() => null)
-    if (!frame) return { png, check: null }
-    const { passed, issues } = quality.assessFrameSequence([frame], { requireMotion: false })
-    return { png, check: { passed, issues, metrics: quality.analyzeFrame(frame) } }
+    return { png, check: frame ? frameCheck(frame) : null }
+  }
+
+  // A PNG or video inside the plugin's data directory through the quality gates.
+  // PNG -> { kind: 'image', passed, issues, metrics }; video -> { kind: 'video', flashSafe, flash, score, sequence }.
+  // 400/404 for a path outside or missing, 415 for another type, 422 when it cannot be decoded, 503 without ffmpeg.
+  const check = async ({ path: requested } = {}) => {
+    const file = await resolveDataFile(dataDir, requested)
+    const ext = path.extname(file).toLowerCase()
+    if (ext === '.png') {
+      const frame = await fsp.readFile(file).then(quality.decodePng).catch(() => {
+        throw new HttpError(422, `${path.basename(file)} is not a PNG the frame checks can decode`)
+      })
+      return { kind: 'image', ...frameCheck(frame) }
+    }
+    if (!VIDEO_EXTENSIONS.includes(ext)) throw new HttpError(415, 'Only PNG images and videos can be checked')
+    if (!(await ffmpegToolsAvailable(ffmpeg))) {
+      throw new HttpError(503, 'Video checks need ffmpeg and ffprobe, which were not found. Install ffmpeg (it includes ffprobe) and try again.')
+    }
+    const result = await quality.analyzeVideo(file).catch((err) => {
+      throw err.code === 'MEDIA_DECODE_FAILED' ? new HttpError(422, err.message) : err
+    })
+    return { kind: 'video', flashSafe: result.flash.passed, ...result }
   }
 
   const file = async (id) => ((await get(id)) ? service.file(id) : null)
@@ -79,7 +111,8 @@ function createPluginMedia({ service, quality, analysis, isEnabled, audit, plugi
     remove,
     analyze,
     visionPresets: () => analysis().visionPresets(),
-    checkGlsl: (code) => quality.checkGlslSource(code)
+    checkGlsl: (code) => quality.checkGlslSource(code),
+    check
   }
 }
 

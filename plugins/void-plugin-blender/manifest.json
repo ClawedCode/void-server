@@ -1,0 +1,19 @@
+{
+  "name": "void-plugin-blender",
+  "version": "0.1.0",
+  "minServerVersion": "0.18.0",
+  "description": "Headless Blender studio: bundled procedural scenes (a rigged toon character, a bouncing shape, an extruded title) rendered with your own Blender to a PNG still or an MP4, checked by the media quality gates",
+  "server": {
+    "entry": "server/index.js"
+  },
+  "client": {
+    "entry": "client/index.jsx"
+  },
+  "capabilities": ["media", "broadcast"],
+  "nav": {
+    "section": null,
+    "title": "Blender",
+    "icon": "box"
+  },
+  "defaultMountPath": "/blender"
+}

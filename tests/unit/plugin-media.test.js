@@ -33,7 +33,7 @@ const fakeAnalysis = () => {
   }
 }
 
-const setup = (t, { png = quality.encodePng(rainbow(16, 16)), enabled = true } = {}) => {
+const setup = (t, { png = quality.encodePng(rainbow(16, 16)), enabled = true, ffmpegService } = {}) => {
   t.mock.method(console, 'log', () => {})
   const dataRoot = tmpDir(t, 'plugin-media-')
   const service = createMediaRenderService({ dataDir: dataRoot, runner: runnerFor(png), broadcast: () => {} })
@@ -44,6 +44,7 @@ const setup = (t, { png = quality.encodePng(rainbow(16, 16)), enabled = true } =
     express,
     mediaRender: service,
     mediaAnalysis: analysis,
+    ffmpegService,
     features: { isEnabled: (id) => id !== 'renders' || enabled, subscribe: () => () => {} },
     audit: { record: (req, action, target, detail) => audited.push({ actor: req?.auditActor, action, target, detail }) }
   }
@@ -61,7 +62,7 @@ test('media is undefined unless declared', (t) => {
   const { ctxFor } = setup(t)
   assert.equal(ctxFor([]).services.media, undefined)
   const { media } = ctxFor(['media']).services
-  for (const fn of ['render', 'still', 'get', 'file', 'remove', 'checkGlsl', 'analyze', 'visionPresets']) assert.equal(typeof media[fn], 'function', fn)
+  for (const fn of ['render', 'still', 'get', 'file', 'remove', 'checkGlsl', 'check', 'analyze', 'visionPresets']) assert.equal(typeof media[fn], 'function', fn)
 })
 
 test('render queues a job tagged with the plugin, audited under the plugin', async (t) => {
@@ -162,4 +163,59 @@ test('analyze takes a path inside the plugin\'s own data directory only, and exa
   await assert.rejects(media.analyze({}), (err) => err.status === 400)
   await assert.rejects(media.analyze({ path: 'clip.png', renderId: 'r1' }), (err) => err.status === 400)
   assert.equal(analysis.calls.length, 1)
+})
+
+test('check runs the frame checks on a PNG inside the plugin\'s own data directory, without ffmpeg', async (t) => {
+  const noFfmpeg = { isFfmpegAvailable: async () => false, getFfprobePath: async () => { throw new Error('none') } }
+  const { ctxFor, dataRoot } = setup(t, { ffmpegService: noFfmpeg })
+  const ctx = ctxFor(['media'])
+  fs.writeFileSync(path.join(ctx.dataDir, 'good.png'), quality.encodePng(rainbow(16, 16)))
+  fs.writeFileSync(path.join(ctx.dataDir, 'black.png'), quality.encodePng(solid(16, 16, [0, 0, 0])))
+  fs.writeFileSync(path.join(ctx.dataDir, 'junk.png'), 'not a png')
+  fs.writeFileSync(path.join(ctx.dataDir, 'notes.txt'), 'hello')
+  fs.writeFileSync(path.join(dataRoot, 'elsewhere.png'), quality.encodePng(rainbow(4, 4)))
+  const { media } = ctx.services
+
+  const good = await media.check({ path: 'good.png' })
+  assert.equal(good.kind, 'image')
+  assert.equal(good.passed, true)
+  assert.equal(typeof good.metrics.meanLuminance, 'number')
+  const black = await media.check({ path: path.join(ctx.dataDir, 'black.png') })
+  assert.equal(black.passed, false)
+  assert.ok(black.issues.some(i => i.code === 'black_screen'))
+
+  await assert.rejects(media.check({ path: 'junk.png' }), (err) => err.status === 422)
+  await assert.rejects(media.check({ path: 'notes.txt' }), (err) => err.status === 415)
+  await assert.rejects(media.check({ path: '../elsewhere.png' }), (err) => err.status === 400)
+  await assert.rejects(media.check({ path: 'missing.png' }), (err) => err.status === 404)
+  await assert.rejects(media.check({}), (err) => err.status === 400)
+})
+
+test('check answers 503 for a video when ffmpeg is not installed, and never downloads it', async (t) => {
+  let downloads = 0
+  const noFfmpeg = { isFfmpegAvailable: async () => false, getFfprobePath: async () => { throw new Error('none') }, getFfmpegPath: async () => { downloads++ } }
+  const { ctxFor } = setup(t, { ffmpegService: noFfmpeg })
+  const ctx = ctxFor(['media'])
+  fs.writeFileSync(path.join(ctx.dataDir, 'clip.mp4'), 'not really a video')
+  await assert.rejects(ctx.services.media.check({ path: 'clip.mp4' }), (err) => err.status === 503 && /ffmpeg/.test(err.message))
+  assert.equal(downloads, 0)
+})
+
+test('check runs flash safety, the score and the sequence checks on a real video', async (t) => {
+  const ffmpeg = require('../../server/services/ffmpeg-service')
+  if (!(await ffmpeg.ffmpegToolsAvailable())) return t.skip('ffmpeg is not installed')
+  const { ctxFor } = setup(t, { ffmpegService: ffmpeg })
+  const ctx = ctxFor(['media'])
+  const clip = path.join(ctx.dataDir, 'clip.mp4')
+  // A smoothly moving test pattern: flash-safe
+  await ffmpeg.runFfmpeg(['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=96x64:rate=12:duration=1', '-pix_fmt', 'yuv420p', clip])
+  const result = await ctx.services.media.check({ path: 'clip.mp4' })
+  assert.equal(result.kind, 'video')
+  assert.equal(result.flashSafe, true)
+  assert.equal(result.flash.passed, true)
+  assert.equal(typeof result.score.score, 'number')
+  assert.equal(typeof result.sequence.passed, 'boolean')
+
+  fs.writeFileSync(path.join(ctx.dataDir, 'broken.mp4'), 'not a video')
+  await assert.rejects(ctx.services.media.check({ path: 'broken.mp4' }), (err) => err.status === 422)
 })

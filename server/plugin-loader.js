@@ -340,6 +340,7 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
         ? createPluginMedia({
           service: core.mediaRender || require('./services/media-render-service').getMediaRenderService(),
           quality: require('./lib/media-quality'),
+          ffmpeg: core.ffmpegService || require('./services/ffmpeg-service'),
           analysis: () => core.mediaAnalysis || require('./services/media-analysis-service').getMediaAnalysis(),
           dataDir,
           isEnabled: (id) => featuresOf(core).isEnabled(id),

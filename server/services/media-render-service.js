@@ -143,10 +143,10 @@ const createMediaRenderService = ({
   }
 
   const renderVideo = async (job, dir, output) => {
-    const { format, fps } = job.params
+    const { format, fps, frames } = job.params
     const bin = await ffmpeg.getFfmpegPath()
     const encoded = format === 'gif' ? path.join(dir, 'frames.mkv') : output
-    const encoder = startEncoder(bin, encodeArgs({ format, fps, output: encoded, audio: job.audioPath }))
+    const encoder = startEncoder(bin, encodeArgs({ format, fps, frames, output: encoded, audio: job.audioPath }))
     job.encoder = encoder
     await renderFrames(job, (png) => encoder.write(png)).catch((err) => {
       encoder.kill()
