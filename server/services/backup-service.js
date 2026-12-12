@@ -27,6 +27,8 @@ const snaps = require('./backup-snapshots');
 const { coreNotice } = require('./core-notices');
 
 const BACKUP_JOB = 'backup';
+// The `error` of a backup, restore or health check that found Neo4j down (the routes answer 503 for it)
+const NEO4J_UNAVAILABLE = 'Neo4j is not available';
 const BACKUP_MAX_RUNTIME_MS = 2 * 60 * 60 * 1000;
 
 // backup.json schedule + time -> scheduler schedule (local time; weekly runs on Sunday)
@@ -328,7 +330,7 @@ class BackupService extends EventEmitter {
   // query fails.
   async writeExport(backupPath) {
     const neo4j = this.graph();
-    if (!await neo4j.isAvailable().catch(() => false)) throw new Error('Neo4j is not available');
+    if (!await neo4j.isAvailable().catch(() => false)) throw new Error(NEO4J_UNAVAILABLE);
 
     const data = await exportGraph(neo4j);
     await writeFileAtomic(backupPath, JSON.stringify(data, null, 2));
@@ -355,7 +357,7 @@ class BackupService extends EventEmitter {
     const neo4j = this.graph();
     const result = await neo4j.isAvailable().catch(() => false)
       ? await restoreGraph(neo4j, backupData, { clearExisting, log: (message) => this.log(message) })
-      : { stats: countSections({}), errors: ['Neo4j is not available'] };
+      : { stats: countSections({}), error: NEO4J_UNAVAILABLE, errors: [NEO4J_UNAVAILABLE] };
     result.success = result.errors.length === 0;
     result.duration = Date.now() - startTime;
 
@@ -367,6 +369,7 @@ class BackupService extends EventEmitter {
     return result;
   }
 
+  // A missing file is a 404 HttpError
   async restoreFromFile(fileName) {
     await this.initialize();
 
@@ -374,9 +377,7 @@ class BackupService extends EventEmitter {
     const sanitizedFileName = path.basename(fileName);
     const backupPath = path.join(this.config.backupPath, sanitizedFileName);
     const raw = await fs.readFile(backupPath).catch(() => null);
-    if (!raw) {
-      return { success: false, error: `Backup file not found: ${fileName}` };
-    }
+    if (!raw) throw new HttpError(404, `Backup file not found: ${fileName}`);
 
     const content = sanitizedFileName.endsWith('.gz') ? zlib.gunzipSync(raw) : raw;
     return this.restoreBackup(JSON.parse(content.toString('utf8')), { clearExisting: false });
@@ -827,6 +828,8 @@ class BackupService extends EventEmitter {
     broadcast('backup:log', { message, level, timestamp: new Date().toISOString() });
   }
 
+  // Counts memories, users and relationships. Neo4j being down or a count query failing reports
+  // healthy: false with the reason as message (and the query's error as error).
   async runHealthCheck() {
     const neo4j = this.graph();
 
@@ -835,7 +838,7 @@ class BackupService extends EventEmitter {
       return {
         success: false,
         healthy: false,
-        message: 'Neo4j is not available'
+        message: NEO4J_UNAVAILABLE
       };
     }
 
@@ -847,19 +850,16 @@ class BackupService extends EventEmitter {
       return Number(val) || 0;
     };
 
-    const memoryCount = await neo4j.read('MATCH (m:Memory) RETURN count(m) as count').catch(() => [{ count: 0 }]);
-    const userCount = await neo4j.read('MATCH (u:User) RETURN count(u) as count').catch(() => [{ count: 0 }]);
-    const relationshipCount = await neo4j.read('MATCH ()-[r]-() RETURN count(r) as count').catch(() => [{ count: 0 }]);
-
-    return {
-      success: true,
-      healthy: true,
-      stats: {
-        memories: toNumber(memoryCount[0]?.count),
-        users: toNumber(userCount[0]?.count),
-        relationships: toNumber(relationshipCount[0]?.count)
-      }
-    };
+    const count = async (cypher) => toNumber((await neo4j.read(cypher))[0]?.count);
+    // A directed match counts each relationship once (an undirected one counts it from both ends)
+    return Promise.all([
+      count('MATCH (m:Memory) RETURN count(m) as count'),
+      count('MATCH (u:User) RETURN count(u) as count'),
+      count('MATCH ()-[r]->() RETURN count(r) as count')
+    ]).then(
+      ([memories, users, relationships]) => ({ success: true, healthy: true, stats: { memories, users, relationships } }),
+      err => ({ success: false, healthy: false, message: `Health check query failed: ${err.message}`, error: err.message })
+    );
   }
 }
 
@@ -870,6 +870,7 @@ const getBackupService = () => (shared ??= new BackupService());
 module.exports = BackupService;
 module.exports.scheduleFromConfig = scheduleFromConfig;
 module.exports.BACKUP_JOB = BACKUP_JOB;
+module.exports.NEO4J_UNAVAILABLE = NEO4J_UNAVAILABLE;
 module.exports.getBackupService = getBackupService;
 // Boot hook: registers the backup job from backup.json with the scheduler
 module.exports.start = () => getBackupService().startSchedule();

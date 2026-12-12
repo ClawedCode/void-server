@@ -14,13 +14,11 @@ const SeedModal = ({ group, onClose }) => {
 
   useEffect(() => {
     const fetchSeed = async () => {
-      const data = await apiJson(`${API_BASE}/${group.id}/seed`, { requireSuccess: true }).catch(
-        err => {
-          toast.error(err.message);
-          onClose();
-          return null;
-        }
-      );
+      const data = await apiJson(`${API_BASE}/${group.id}/seed`).catch(err => {
+        toast.error(err.message);
+        onClose();
+        return null;
+      });
       if (data) setSeedPhrase(data.seedPhrase);
       setLoading(false);
     };
