@@ -15,13 +15,13 @@ childProcess.exec = (cmd, ...rest) => {
   if (cb) cb(null, '', '')
 }
 const BackupService = require('../../server/services/backup-service')
+const { tmpDir } = require('./helpers/tmp-dir')
 childProcess.exec = realExec
 
-const tempDir = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 
 // A service whose config/history live in a temp dir instead of ./data.
 const makeService = () => {
-  const dir = tempDir('backup-service-')
+  const dir = tmpDir('backup-service-')
   const service = new BackupService()
   service.configDir = dir
   service.configFile = path.join(dir, 'backup.json')
@@ -31,7 +31,7 @@ const makeService = () => {
 
 test('runMaintenance compresses old backups with zlib, never a shell', async () => {
   const { service } = makeService()
-  const backupDir = tempDir('backup-files-')
+  const backupDir = tmpDir('backup-files-')
   const name = 'backup_$(touch pwned)".json'
   const filePath = path.join(backupDir, name)
   const content = JSON.stringify({ metadata: { version: '1.1' }, memories: [1, 2, 3] })
@@ -56,7 +56,7 @@ test('runMaintenance compresses old backups with zlib, never a shell', async () 
 
 test('runMaintenance leaves recent backups uncompressed', async () => {
   const { service } = makeService()
-  const backupDir = tempDir('backup-files-')
+  const backupDir = tmpDir('backup-files-')
   const filePath = path.join(backupDir, 'backup_recent.json')
   fs.writeFileSync(filePath, '{}')
   service.config = {
@@ -85,7 +85,7 @@ test('updateConfig rejects relative, non-string and NUL-containing backup paths'
 test('updateConfig accepts an absolute backup path and creates it', async () => {
   const { service } = makeService()
   await service.initialize()
-  const backupPath = path.join(tempDir('backup-target-'), 'nested', 'neo4j')
+  const backupPath = path.join(tmpDir('backup-target-'), 'nested', 'neo4j')
   const result = await service.updateConfig({ backupPath })
   assert.equal(result.success, true)
   assert.equal(result.config.backupPath, backupPath)
@@ -142,7 +142,7 @@ const { createScheduler } = require('../../server/services/scheduler')
 
 // A backup service wired to its own started scheduler in a temp dir.
 const makeScheduled = async (t) => {
-  const scheduler = createScheduler({ dir: tempDir('backup-scheduler-'), log: () => {} })
+  const scheduler = createScheduler({ dir: tmpDir('backup-scheduler-'), log: () => {} })
   await scheduler.start()
   t.after(() => scheduler.stop({ timeoutMs: 100 }))
   t.mock.method(console, 'log', () => {})
@@ -245,7 +245,7 @@ const makeExporter = async (t, graph = GRAPH) => {
   const { service } = makeService()
   service.neo4j = fakeNeo4j(graph)
   await service.initialize()
-  const backupPath = tempDir('backup-exports-')
+  const backupPath = tmpDir('backup-exports-')
   const oldArchive = path.join(backupPath, 'backup_old.json.gz')
   fs.writeFileSync(oldArchive, zlib.gzipSync('{}'))
   const old = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000)

@@ -4,15 +4,15 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const lib = require('./support/core-lib')
 const { scrub } = require('../../../server/lib/scrub')
 const { createDatasetStore } = require('../server/dataset-store')
 const { createJobManager, canTransition, STATES } = require('../server/jobs')
+const { tmpDir } = require('../../../tests/unit/helpers/tmp-dir')
 
 const FAKE = path.join(__dirname, '..', 'support', 'fake-axolotl.js')
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'finetune-jobs-'))
+const tmp = () => tmpDir('finetune-jobs-')
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
 
 const spawned = new Set()

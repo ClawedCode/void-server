@@ -6,6 +6,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const express = require('express')
+const { errorHandler } = require('../../server/middleware/error-handler')
 const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-service')
 const { createFeatureRegistry } = require('../../server/services/feature-registry')
 const { createAuditLog } = require('../../server/services/audit-log')
@@ -36,6 +37,7 @@ const startApp = async (t, { bootstrap = false } = {}) => {
   app.get('/api/net/peers', (req, res) => res.json({ success: true, peers: [] }))
   app.get('/api/net/pins/list', (req, res) => res.json({ success: true, pins: [] }))
   app.get('/api/chat', (req, res) => res.json({ success: true }))
+  app.use(errorHandler)
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
   // One hook, in this order. A PUT's audit write is still in flight when a test ends, and removing the
   // directory under it fails (ENOTEMPTY); a throwing after hook skips the hooks registered after it, so

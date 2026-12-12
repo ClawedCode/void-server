@@ -7,7 +7,7 @@
  */
 const express = require('express');
 const { requireOwner } = require('../middleware/require-owner');
-const { HttpError, asyncRoute } = require('../lib/http-error');
+const { HttpError } = require('../lib/http-error');
 const { getScheduler, isJobId } = require('../services/scheduler');
 
 const jobIdOf = (req) => {
@@ -24,19 +24,19 @@ const createJobsRoutes = ({ scheduler = getScheduler() } = {}) => {
     res.json({ success: true, jobs: scheduler.list(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   });
 
-  router.patch('/:id', asyncRoute(async (req, res) => {
+  router.patch('/:id', async (req, res) => {
     const id = jobIdOf(req);
     console.log(`✏️ PATCH /api/jobs/${id} ${Object.keys(req.body || {}).join(',')}`);
     const job = await scheduler.update(id, req.body);
     res.json({ success: true, job });
-  }));
+  });
 
-  router.post('/:id/run', asyncRoute(async (req, res) => {
+  router.post('/:id/run', async (req, res) => {
     const id = jobIdOf(req);
     console.log(`🔄 POST /api/jobs/${id}/run`);
     const { job } = await scheduler.runNow(id);
     res.status(202).json({ success: true, job });
-  }));
+  });
 
   // HttpErrors (400/404/409/503) answer with their message; anything else is a logged 500
   router.use((err, req, res, _next) => {

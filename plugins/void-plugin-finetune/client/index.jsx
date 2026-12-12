@@ -4,8 +4,6 @@
 
 export const routes = [{ path: '', component: 'FinetunePage', title: 'Fine-tune' }];
 
-export const defaultNav = { section: null, title: 'Fine-tune', icon: 'graduation-cap' };
-
 export const componentMap = {
   FinetunePage: () => import('./pages/FinetunePage'),
 };

@@ -10,6 +10,7 @@ const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-ser
 const { authenticateOwnerSocket } = require('../../server/middleware/require-owner')
 const { setIO } = require('../../server/utils/broadcast')
 const { createLogRelay, followLogFile } = require('../../server/utils/log-relay')
+const { listen } = require('./helpers/http-server')
 
 loadOrCreateKey(fs.mkdtempSync(path.join(os.tmpdir(), 'log-relay-')))
 
@@ -22,8 +23,7 @@ const startServer = async (t, relay) => {
     socket.on('ping-test', ack => ack())
   })
   setIO(io)
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  const url = `http://127.0.0.1:${server.address().port}`
+  const { url } = await listen(server)
   const clients = []
   t.after(async () => {
     clients.forEach(c => c.close())

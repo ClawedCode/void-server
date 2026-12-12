@@ -4,8 +4,6 @@
 
 export const routes = [{ path: '', component: 'DiscordPage', title: 'Discord' }];
 
-export const defaultNav = { section: null, title: 'Discord', icon: 'bot' };
-
 export const componentMap = {
   DiscordPage: () => import('./pages/DiscordPage'),
 };

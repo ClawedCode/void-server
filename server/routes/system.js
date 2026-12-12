@@ -5,7 +5,6 @@
 const express = require('express')
 const path = require('path')
 const { requireOwner } = require('../middleware/require-owner')
-const { asyncRoute } = require('../lib/http-error')
 const { PUBLIC_ROUTES } = require('../middleware/owner-gate')
 const { createHealthService } = require('../services/health-service')
 const { createHealthProbes } = require('../services/health-probes')
@@ -42,17 +41,17 @@ const createSystemRoutes = ({ health = createDefaultHealthService() } = {}) => {
   const router = express.Router()
   router.use(requireOwner)
 
-  router.get('/health', asyncRoute(async (req, res) => {
+  router.get('/health', async (req, res) => {
     res.json({ success: true, ...(await health.check()) })
-  }))
+  })
 
-  router.post('/health/dismiss/:id', asyncRoute(async (req, res) => {
+  router.post('/health/dismiss/:id', async (req, res) => {
     res.json({ success: true, report: await health.dismiss(req.params.id) })
-  }))
+  })
 
-  router.delete('/health/dismiss/:id', asyncRoute(async (req, res) => {
+  router.delete('/health/dismiss/:id', async (req, res) => {
     res.json({ success: true, report: await health.restore(req.params.id) })
-  }))
+  })
 
   // HttpError status (400/404) passes through; anything else is a 500 without internals.
   router.use((err, req, res, _next) => {

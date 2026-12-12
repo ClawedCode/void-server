@@ -4,11 +4,11 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { createPromptStages } = require('../../server/services/prompt-stages')
+const { tmpDir } = require('./helpers/tmp-dir')
 
-const tmp = (label) => fs.mkdtempSync(path.join(os.tmpdir(), `prompt-stages-${label}-`))
+const tmp = (label) => tmpDir(`prompt-stages-${label}-`)
 
 // Writes a staged prompt directory: files is { 'stage-config.json': object, 'a.md': text }.
 const writeStaged = (root, name, files) => {
