@@ -7,18 +7,21 @@ const { getRecordStore } = require('./record-store')
 
 function createRecordService({ store, wallet, ipfs, graph, features, now = () => new Date() }) {
   const availability = () => {
-    const author = wallet.author()
+    const walletOn = features.isEnabled('wallet')
+    const author = walletOn ? wallet.author() : null
     const missing = []
-    if (!features.isEnabled('wallet')) missing.push('The wallet feature is off, so records cannot be signed.')
+    if (!walletOn) missing.push('The wallet feature is off, so records cannot be signed.')
     else if (!author) missing.push('No wallet is set up, so records cannot be signed.')
     if (!features.isEnabled('ipfs')) missing.push('The IPFS feature is off, so records cannot be stored.')
     if (!features.isEnabled('federation')) missing.push('The federation feature is off.')
     return missing.length ? { available: false, reason: missing.join(' '), author: author || null } : { available: true, reason: null, author }
   }
 
-  const reuse = async (id, cid, author, hash) => {
-    await graph.setRecordPointers(id, { root: cid, head: cid, author, hash })
-    return { cid, record: (await store.get(cid)).record, reused: true }
+  // Point the memory at a stored record, with the author that signed it
+  const reuse = async (id, cid, hash) => {
+    const { record } = await store.get(cid)
+    await graph.setRecordPointers(id, { root: cid, head: cid, author: record.author, hash })
+    return { cid, record, reused: true }
   }
 
   async function publish(id) {
@@ -34,11 +37,10 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     const hash = snapshotHash(snapshot)
 
     const existing = memory.record?.root
-    if (existing && (await store.isOwn(existing))) {
-      return { cid: existing, record: (await store.get(existing)).record, reused: true }
-    }
+    if (existing && (await store.isOwn(existing))) return reuse(id, existing, hash)
+    // A stored record signed by another wallet is not this author's: publish a new one instead
     const found = await store.findOwnRootBySnapshot(hash)
-    if (found) return reuse(id, found, author, hash)
+    if (found && (await store.get(found)).record.author === author) return reuse(id, found, hash)
 
     const { record, bytes, cid } = buildRecord(
       { kind: 'publish', author, createdAt: now().toISOString(), prev: await store.headOf(author), root: null, target: null, memory: snapshot, note: null },

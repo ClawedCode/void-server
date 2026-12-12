@@ -14,6 +14,8 @@ const { createRecordService } = require('../../server/services/federation/record
 
 const { publicKey, secretKey } = nacl.sign.keyPair.fromSeed(Buffer.alloc(32, 7))
 const author = bs58.encode(publicKey)
+const other = nacl.sign.keyPair.fromSeed(Buffer.alloc(32, 9))
+const otherAuthor = bs58.encode(other.publicKey)
 
 const fakeMemory = (id, text) => ({
   id,
@@ -31,7 +33,8 @@ function setup() {
   const store = createRecordStore({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'record-service-')) })
   const memories = new Map([['m1', fakeMemory('m1', 'The loom holds.')], ['m2', fakeMemory('m2', 'A second thought.')]])
   const pointers = new Map()
-  const wallet = { author: () => author, sign: (_a, m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), secretKey)) }
+  const keys = { [author]: secretKey, [otherAuthor]: other.secretKey }
+  const wallet = { author: () => author, sign: (a, m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), keys[a])) }
   const addCalls = []
   const ipfs = { addRecord: async (bytes, cid) => (addCalls.push(cid), cid) }
   const graph = {
@@ -77,7 +80,7 @@ test('publishing a memory that already has a record returns it and writes nothin
 })
 
 test('a retry after the graph write failed reuses the stored record', async () => {
-  const { service, store, graph, pointers } = setup()
+  const { service, store, graph, pointers, addCalls } = setup()
   graph.setRecordPointers = async () => { throw new Error('neo4j down') }
   await assert.rejects(service.publishMemory('m1'))
   graph.setRecordPointers = async (id, p) => { pointers.set(id, p) }
@@ -85,13 +88,30 @@ test('a retry after the graph write failed reuses the stored record', async () =
   assert.equal(retry.reused, true)
   assert.equal((await store.list()).length, 1)
   assert.equal(pointers.get('m1').root, retry.cid)
+  assert.equal(pointers.get('m1').author, author)
+  assert.equal(addCalls.length, 1)
+})
+
+test('a retry with another wallet publishes a new record signed by it', async () => {
+  const { service, store, graph, pointers, wallet, addCalls } = setup()
+  graph.setRecordPointers = async () => { throw new Error('neo4j down') }
+  await assert.rejects(service.publishMemory('m1'))
+  graph.setRecordPointers = async (id, p) => { pointers.set(id, p) }
+  wallet.author = () => otherAuthor
+  const retry = await service.publishMemory('m1')
+  assert.equal(retry.reused, false)
+  assert.equal(retry.record.author, otherAuthor)
+  assert.deepEqual(pointers.get('m1'), { root: retry.cid, head: retry.cid, author: otherAuthor, hash: pointers.get('m1').hash })
+  assert.equal((await store.list()).length, 2)
+  assert.equal(addCalls.length, 2)
 })
 
 test('two publishes of one memory at once produce one record', async () => {
-  const { service, store } = setup()
+  const { service, store, addCalls } = setup()
   const [a, b] = await Promise.all([service.publishMemory('m1'), service.publishMemory('m1')])
   assert.equal(a.cid, b.cid)
   assert.equal((await store.list()).length, 1)
+  assert.equal(addCalls.length, 1)
 })
 
 test('refusals write nothing', async () => {
@@ -127,4 +147,7 @@ test('availability names what is missing', () => {
   wallet.author = () => author
   features.isEnabled = (id) => id !== 'federation'
   assert.match(service.availability().reason, /federation/i)
+  features.isEnabled = (id) => id !== 'wallet'
+  wallet.author = () => { throw new Error('the wallet must not be asked while the feature is off') }
+  assert.deepEqual(service.availability(), { available: false, reason: 'The wallet feature is off, so records cannot be signed.', author: null })
 })
