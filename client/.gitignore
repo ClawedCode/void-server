@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# A global gitignore that ignores `logs/` must not hide the log viewer components
+!/src/components/logs/
