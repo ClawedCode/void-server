@@ -148,8 +148,10 @@ When enabled, imported memories must have valid Ed25519 signatures. Unsigned or 
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `FEDERATION_MAX_BODY_SIZE` | `5242880` | Max body size (5MB) |
-| `FEDERATION_MAX_MEMORY_IMPORT_SIZE` | `10485760` | Max import size (10MB) |
+| `FEDERATION_MAX_BODY_SIZE` | `5242880` | Max JSON body (5MB) for `/message`, `/secure-message`, `/audio/import` and `/gated/audio/import` |
+| `FEDERATION_MAX_MEMORY_IMPORT_SIZE` | `10485760` | Max JSON body (10MB) for `/memories/import` and `/gated/memories/import` |
+
+Both accept 1 KB to 100 MB. Other federation routes keep the 100 kB core default. The limits are applied by the app-wide JSON parser (`server/middleware/body-parser.js`); a larger body gets `413`.
 
 ### SSRF Protection
 
