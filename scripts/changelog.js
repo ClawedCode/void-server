@@ -13,6 +13,8 @@
 //   node scripts/changelog.js --write    fold fragments into CHANGELOG.md's Unreleased section, delete them
 //   node scripts/changelog.js --release 0.19.0
 //                                        --write, then rename Unreleased to that version with today's date
+//   node scripts/changelog.js --notes 0.19.0 [changelog url]
+//                                        print that version's section for the GitHub release, shortened to fit
 const fs = require('fs')
 const path = require('path')
 
@@ -97,7 +99,36 @@ const release = (changelog, version, date) => {
   return changelog.replace(UNRELEASED, `${UNRELEASED}\n\n## [${version}] - ${date}`)
 }
 
+// GitHub refuses a release body over 125000 characters; stay under it with room for the closing line.
+const NOTES_LIMIT = 120000
+
+// The body of a version's section (text between its heading and the next release heading), for a GitHub
+// release. A section too long for a release body keeps its first whole lines and ends with where the rest is.
+const releaseNotes = (changelog, version, { limit = NOTES_LIMIT, url = 'CHANGELOG.md' } = {}) => {
+  const lines = changelog.split('\n')
+  const start = lines.findIndex(line => line.startsWith(`## [${version}]`))
+  if (start === -1) return `See ${url} for details.`
+  const rest = lines.slice(start + 1)
+  const next = rest.findIndex(line => line.startsWith('## ['))
+  const notes = trimBlank(next === -1 ? rest : rest.slice(0, next))
+  if (!notes.length) return `See ${url} for details.`
+  const kept = []
+  let length = 0
+  for (const line of notes) {
+    if (length + line.length + 1 > limit) break
+    kept.push(line)
+    length += line.length + 1
+  }
+  if (kept.length === notes.length) return notes.join('\n')
+  return `${trimBlank(kept).join('\n')}\n\n_These notes are shortened to fit a GitHub release. The full list is in ${url}._`
+}
+
 const main = (args) => {
+  if (args[0] === '--notes') {
+    if (!args[1]) throw new Error('usage: changelog.js --notes <version> [changelog url]')
+    console.log(releaseNotes(fs.readFileSync(CHANGELOG_PATH, 'utf8'), args[1], args[2] ? { url: args[2] } : {}))
+    return
+  }
   const fragments = checkDir(FRAGMENT_DIR)
   if (args[0] === '--check') {
     console.log(`changelog: ${fragments.length} fragment(s) valid`)
@@ -110,7 +141,7 @@ const main = (args) => {
     return
   }
   const releaseVersion = args[0] === '--release' ? args[1] : null
-  if (args[0] !== '--write' && !releaseVersion) throw new Error('usage: changelog.js [--check | --write | --release <version>]')
+  if (args[0] !== '--write' && !releaseVersion) throw new Error('usage: changelog.js [--check | --write | --release <version> | --notes <version> [url]]')
   const today = new Date().toISOString().slice(0, 10)
   fs.writeFileSync(CHANGELOG_PATH, releaseVersion ? release(folded, releaseVersion, today) : folded)
   for (const { file } of fragments) fs.rmSync(path.join(FRAGMENT_DIR, file))
@@ -123,4 +154,4 @@ if (require.main === module) {
   main(process.argv.slice(2))
 }
 
-module.exports = { parseFragment, foldFragments, release, checkDir, SECTIONS }
+module.exports = { parseFragment, foldFragments, release, releaseNotes, checkDir, SECTIONS }
