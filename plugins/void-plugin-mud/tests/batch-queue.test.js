@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const lib = require('../../../server/lib/safe-path')
+const lib = require('./support/core-lib')
 const { createStagingStore } = require('../server/world/staging-store')
 const { createBatchQueue, normalizeRequests } = require('../server/world/batch-queue')
 const { seededDirs, makeWorld, corridor } = require('./support/world-fixture')

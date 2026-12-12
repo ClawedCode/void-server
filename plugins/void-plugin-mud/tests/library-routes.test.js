@@ -8,6 +8,7 @@ const { createContentService } = require('../server/services/content-service')
 const { createLibraryRouter } = require('../server/routes/library')
 const { HttpError } = require('../server/lib/json-store')
 const { seedIfEmpty } = require('../server/seed')
+require('./support/core-lib')
 
 const OWNER = 'test-owner'
 

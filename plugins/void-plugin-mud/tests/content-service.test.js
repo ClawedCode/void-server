@@ -5,6 +5,7 @@ const os = require('os')
 const path = require('path')
 const { createContentService } = require('../server/services/content-service')
 const { seedIfEmpty } = require('../server/seed')
+require('./support/core-lib')
 
 const STARTER = path.join(__dirname, '..', 'starter')
 
