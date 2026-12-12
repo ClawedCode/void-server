@@ -1,9 +1,9 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const os = require('node:os')
 const express = require('express')
-const { errorHandler } = require('../../server/middleware/error-handler')
-const { asyncRoute } = require('../../server/lib/async-route')
-const { HttpError, asyncRoute: forwardingRoute } = require('../../server/lib/http-error')
+const { errorHandler, verboseErrorHandler } = require('../../server/middleware/error-handler')
+const { HttpError } = require('../../server/lib/http-error')
 const { registerSecret } = require('../../server/lib/scrub')
 const { listen } = require('./helpers/http-server')
 
@@ -23,29 +23,75 @@ const serve = async (t, app) => {
     .then(async res => ({ status: res.status, body: await res.json() }))
 }
 
-test('the global error handler scrubs client-facing messages', async (t) => {
+const corrupt = () => Object.assign(new Error('ai-providers.json is not valid JSON; fix or remove it'), { code: 'CONFIG_CORRUPT' })
+
+// One route per kind of error, all async so the rejection takes the lib/async-routes.js path.
+const failing = () => {
+  const router = express.Router()
+  router.get('/plain', async () => { throw new Error(`disk full at ${os.homedir()}/data, key ${apiKey}`) })
+  router.get('/http', async () => { throw new HttpError(404, `no chat under ${os.homedir()}/data`) })
+  router.get('/http-500', async () => { throw new HttpError(500, 'Safety snapshot failed verification') })
+  router.get('/status-code', (req, res, next) => next(Object.assign(new Error(`leaked ${secret}`), { statusCode: 409 })))
+  router.get('/kind', async () => { throw Object.assign(new HttpError(503, 'AI provider unavailable'), { kind: 'rate-limit' }) })
+  router.get('/bad-status', async () => { throw Object.assign(new Error('odd'), { status: 'ENOENT' }) })
+  router.get('/corrupt', async () => { throw corrupt() })
+  return router
+}
+
+test('the default handler keeps statuses, hides 500 messages and scrubs what it shows', async (t) => {
   const lines = quiet(t)
   const app = express()
-  app.get('/http', forwardingRoute(async () => { throw new HttpError(400, `bad key ${apiKey}`) }))
-  app.get('/secret', (req, res, next) => next(Object.assign(new Error(`leaked ${secret}`), { status: 409 })))
-  app.get('/crash', () => { throw new Error(`internal ${secret}`) })
+  app.use(failing())
   app.use(errorHandler)
   const call = await serve(t, app)
 
-  assert.deepEqual(await call('/http'), { status: 400, body: { success: false, error: 'bad key [redacted:api-key]' } })
-  assert.deepEqual(await call('/secret'), { status: 409, body: { success: false, error: 'leaked [redacted:secret]' } })
-  assert.deepEqual(await call('/crash'), { status: 500, body: { success: false, error: 'Internal server error' } })
-  assert.ok(lines.every(line => !line.includes(secret) && !line.includes(apiKey)), lines.join('\n'))
+  assert.deepEqual(await call('/plain'), { status: 500, body: { success: false, error: 'Internal server error' } })
+  assert.deepEqual(await call('/http'), { status: 404, body: { success: false, error: 'no chat under ~/data' } })
+  assert.deepEqual(await call('/http-500'), { status: 500, body: { success: false, error: 'Internal server error' } })
+  assert.deepEqual(await call('/status-code'), { status: 409, body: { success: false, error: 'leaked [redacted:secret]' } })
+  assert.deepEqual(await call('/kind'), { status: 503, body: { success: false, error: 'AI provider unavailable', kind: 'rate-limit' } })
+  assert.deepEqual(await call('/bad-status'), { status: 500, body: { success: false, error: 'Internal server error' } })
+  assert.deepEqual(await call('/corrupt'), {
+    status: 500,
+    body: { success: false, code: 'CONFIG_CORRUPT', error: 'ai-providers.json is not valid JSON; fix or remove it' }
+  })
+  assert.ok(lines.every(line => !line.includes(secret) && !line.includes(apiKey) && !line.includes(os.homedir())), lines.join('\n'))
 })
 
-test('asyncRoute error bodies are scrubbed', async (t) => {
+test('the verbose handler also shows unexpected messages, scrubbed and with the home directory redacted', async (t) => {
   const lines = quiet(t)
   const app = express()
-  app.get('/boom', asyncRoute(async () => { throw new Error(`provider said ${apiKey} / ${secret}`) }))
+  const router = failing()
+  router.use(verboseErrorHandler)
+  app.use('/api', router)
+  app.get('/outside', async () => { throw new Error('outside the verbose router') })
+  app.use(errorHandler)
   const call = await serve(t, app)
 
-  const res = await call('/boom')
-  assert.equal(res.status, 500)
-  assert.equal(res.body.error, 'provider said [redacted:api-key] / [redacted:secret]')
-  assert.ok(lines.every(line => !line.includes(secret) && !line.includes(apiKey)), lines.join('\n'))
+  assert.deepEqual(await call('/api/plain'), { status: 500, body: { success: false, error: 'disk full at ~/data, key [redacted:api-key]' } })
+  assert.deepEqual(await call('/api/http'), { status: 404, body: { success: false, error: 'no chat under ~/data' } })
+  assert.deepEqual(await call('/api/http-500'), { status: 500, body: { success: false, error: 'Safety snapshot failed verification' } })
+  assert.deepEqual(await call('/api/kind'), { status: 503, body: { success: false, error: 'AI provider unavailable', kind: 'rate-limit' } })
+  assert.equal((await call('/api/corrupt')).body.code, 'CONFIG_CORRUPT')
+  // Mounted on a router, it only answers for that router's routes.
+  assert.deepEqual(await call('/outside'), { status: 500, body: { success: false, error: 'Internal server error' } })
+  assert.ok(lines.some(line => line.includes('/api/plain')), lines.join('\n'))
+  assert.ok(lines.every(line => !line.includes(apiKey) && !line.includes(os.homedir())), lines.join('\n'))
+})
+
+test('a stream that fails after its headers were sent is ended, not left hanging', async (t) => {
+  quiet(t)
+  const app = express()
+  app.get('/stream', async (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream')
+    res.flushHeaders()
+    res.write('data: {"type":"line"}\n\n')
+    throw new Error('stream broke')
+  })
+  app.use(errorHandler)
+  const { url } = await listen(app, t)
+
+  const res = await fetch(`${url}/stream`, { signal: AbortSignal.timeout(5000) })
+  assert.equal(res.status, 200)
+  assert.equal(await res.text(), 'data: {"type":"line"}\n\n')
 })

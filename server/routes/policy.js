@@ -6,7 +6,7 @@
 //   GET  /api/policy/violations   ?limit= recent violations, newest first (codes, hashes and lengths only)
 const express = require('express')
 const { requireOwner } = require('../middleware/require-owner')
-const { asyncRoute, HttpError } = require('../lib/http-error')
+const { HttpError } = require('../lib/http-error')
 const { parseLimit } = require('../lib/pagination')
 const { getPolicyService, SURFACES, ACTIONS, MAX_RECENT } = require('../services/policy-service')
 const defaultAudit = require('../services/audit-log')
@@ -34,13 +34,13 @@ const createPolicyRoutes = ({ policy = getPolicyService(), audit = defaultAudit 
     res.json({ success: true, rules: policy.listRules(), surfaces: SURFACES, actions: ACTIONS })
   })
 
-  router.put('/rules', asyncRoute(async (req, res) => {
+  router.put('/rules', async (req, res) => {
     const before = policy.listRules()
     const rules = await policy.saveRules(req.body?.rules)
     audit.record(req, 'policy.rules.update', null, ruleChanges(before, rules))
     console.log(`✏️ Output policy rules saved: ${rules.length} (${rules.filter(r => r.enabled).length} enabled)`)
     res.json({ success: true, rules })
-  }))
+  })
 
   router.post('/test', (req, res) => {
     const { text, surface } = req.body || {}
@@ -49,14 +49,14 @@ const createPolicyRoutes = ({ policy = getPolicyService(), audit = defaultAudit 
     res.json({ success: true, ...policy.testText(text, { surface }) })
   })
 
-  router.get('/stats', asyncRoute(async (req, res) => {
+  router.get('/stats', async (req, res) => {
     res.json({ success: true, ...(await policy.stats()) })
-  }))
+  })
 
-  router.get('/violations', asyncRoute(async (req, res) => {
+  router.get('/violations', async (req, res) => {
     const limit = parseLimit(req.query.limit, { fallback: 50, max: MAX_RECENT })
     res.json({ success: true, violations: await policy.recent({ limit }) })
-  }))
+  })
 
   // HttpError status (400) passes through; anything else is a 500 without internals.
   router.use((err, req, res, _next) => {
