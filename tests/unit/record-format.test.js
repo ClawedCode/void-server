@@ -6,7 +6,7 @@ const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
 
 const {
-  MAX_RECORD_BYTES, canonicalBytes, cidOf, buildRecord, verifyRecord, snapshotOf, snapshotHash, snapshotProblem
+  MAX_RECORD_BYTES, canonicalBytes, cidOf, signingMessage, buildRecord, verifyRecord, snapshotOf, snapshotHash, snapshotProblem
 } = require('../../server/services/federation/records/record-format')
 
 const { publicKey, secretKey } = nacl.sign.keyPair.fromSeed(Buffer.alloc(32, 7))
@@ -88,4 +88,75 @@ test('snapshotOf reads the memory-service shape and snapshotHash ignores tag ord
   const memory = { id: 'm1', content: { text: 'T', context: 'C', impact: 'i' }, category: 'emergence', tags: ['b', 'a'], importance: 0.5, stage: 1, timestamp: '2026-12-10T00:00:00.000Z', embedding: [1] }
   assert.deepEqual(snapshotOf(memory), { text: 'T', context: 'C', category: 'emergence', tags: ['a', 'b'], importance: 0.5, stage: 1, timestamp: '2026-12-10T00:00:00.000Z' })
   assert.equal(snapshotHash(snapshotOf(memory)), snapshotHash(snapshotOf({ ...memory, tags: ['a', 'b'] })))
+})
+
+// These literals are format v1 (Ed25519 signing is deterministic under the fixed seed). A change that makes
+// this test fail is a format break, not a test to update.
+test('format v1 fixture: canonical bytes, signing message and CID are pinned', () => {
+  const { record, bytes, cid } = buildRecord(sample(), sign)
+  const { sig, ...unsigned } = record
+  assert.equal(
+    bytes.toString(),
+    '{"author":"GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB","createdAt":"2026-12-11T00:00:00.000Z","kind":"publish","memory":{"category":"emergence","context":"","importance":0.5,"stage":1,"tags":["a","b"],"text":"The loom holds.","timestamp":"2026-12-10T00:00:00.000Z"},"note":null,"prev":null,"root":null,"sig":"5Dbv2xZ54rrcnJwwQUBLqeAwkgySdMaQD8w2xvkDbL7fmr95tDzstWk6RZw6KqXywwRvq35rv711tnzoHjVA3SfD","target":null,"type":"void-record","v":1}'
+  )
+  assert.equal(signingMessage(unsigned), 'void-record:v1:d03a9ce9ad0cc452be464a2fe866eda54f95268725293f912c4b02786f2d8463')
+  assert.equal(cid, 'bafkreih2mbnajd47ewj3oislavoxewnaotyjder6slyo77ikg3wbzckf6e')
+})
+
+test('snapshotOf normalises the Neo4j driver timestamp forms and leaves an unparseable one for snapshotProblem', () => {
+  const memory = { content: { text: 'T' }, category: 'emergence', tags: [], importance: 0.5, stage: null }
+  assert.equal(snapshotOf({ ...memory, timestamp: '2026-12-10T00:00:00.123000000Z' }).timestamp, '2026-12-10T00:00:00.123Z')
+  assert.equal(snapshotOf({ ...memory, timestamp: '2026-12-10T00:00:00Z' }).timestamp, '2026-12-10T00:00:00.000Z')
+  assert.equal(snapshotProblem(snapshotOf({ ...memory, timestamp: '2026-12-10T00:00:00Z' })), null)
+  assert.match(snapshotProblem(snapshotOf({ ...memory, timestamp: 'yesterday' })), /timestamp/)
+})
+
+test('snapshotOf sorts and de-duplicates tags; snapshotProblem rejects unsorted or duplicate tags', () => {
+  const memory = { content: { text: 'T' }, category: 'emergence', tags: ['b', 'a', 'b'], importance: 0.5, stage: 1, timestamp: '2026-12-10T00:00:00.000Z' }
+  assert.deepEqual(snapshotOf(memory).tags, ['a', 'b'])
+  const s = sample().memory
+  assert.match(snapshotProblem({ ...s, tags: ['b', 'a'] }), /tags/)
+  assert.match(snapshotProblem({ ...s, tags: ['a', 'a'] }), /tags/)
+})
+
+test('verification rejects a record whose canonical bytes carry unsorted or duplicate tags', () => {
+  const { record } = buildRecord(sample(), sign)
+  for (const tags of [['b', 'a'], ['a', 'a']]) {
+    const result = verifyRecord(canonicalBytes({ ...record, memory: { ...record.memory, tags } }))
+    assert.equal(result.ok, false)
+    assert.match(result.error, /tags/)
+  }
+})
+
+test('a signature with S + L (malleable encoding) is rejected', () => {
+  const { record } = buildRecord(sample(), sign)
+  const L = (1n << 252n) + 27742317777372353535851937790883648493n
+  const sigBytes = Buffer.from(bs58.decode(record.sig))
+  const s = BigInt(`0x${Buffer.from(sigBytes.subarray(32)).reverse().toString('hex')}`) + L
+  const sPlusL = Buffer.from(s.toString(16).padStart(64, '0'), 'hex').reverse()
+  const forged = bs58.encode(Buffer.concat([sigBytes.subarray(0, 32), sPlusL]))
+  const result = verifyRecord(canonicalBytes({ ...record, sig: forged }))
+  assert.equal(result.ok, false)
+  assert.match(result.error, /signature/i)
+  assert.equal(verifyRecord(canonicalBytes({ ...record, sig: bs58.encode(sigBytes.subarray(0, 63)) })).ok, false)
+})
+
+test('verifyRecord accepts a Uint8Array', () => {
+  const { bytes, cid } = buildRecord(sample(), sign)
+  assert.equal(verifyRecord(new Uint8Array(bytes), cid).ok, true)
+})
+
+test('patch, annotate and invalidate records build and verify', () => {
+  const root = buildRecord(sample(), sign)
+  const base = { ...sample(), prev: root.cid, root: root.cid, target: root.cid }
+  const patch = buildRecord({ ...base, kind: 'patch', memory: { ...sample().memory, text: 'Edited.' }, note: 'typo' }, sign)
+  const annotate = buildRecord({ ...base, kind: 'annotate', memory: null, note: 'I agree.' }, sign)
+  const invalidate = buildRecord({ ...base, kind: 'invalidate', memory: null, note: null }, sign)
+  for (const built of [patch, annotate, invalidate]) {
+    assert.deepEqual(verifyRecord(built.bytes, built.cid), { ok: true, record: built.record, cid: built.cid })
+  }
+})
+
+test('KINDS is frozen', () => {
+  assert.equal(Object.isFrozen(require('../../server/services/federation/records/record-format').KINDS), true)
 })

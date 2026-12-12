@@ -8,10 +8,12 @@ const { LIMITS } = require('../../memory-inbox')
 
 const MAX_RECORD_BYTES = 65536
 const MAX_NOTE = 2000
-const KINDS = ['publish', 'patch', 'annotate', 'invalidate']
+const KINDS = Object.freeze(['publish', 'patch', 'annotate', 'invalidate'])
 const FIELDS = ['type', 'v', 'kind', 'author', 'createdAt', 'prev', 'root', 'target', 'memory', 'note', 'sig']
 const SNAPSHOT_FIELDS = ['text', 'context', 'category', 'tags', 'importance', 'stage', 'timestamp']
 const CID_PATTERN = /^bafkrei[a-z2-7]{52}$/
+// Order of the Ed25519 group; a signature whose S is not below it has a second valid encoding
+const GROUP_ORDER = (1n << 252n) + 27742317777372353535851937790883648493n
 const SIGNING_PREFIX = 'void-record:v1:'
 
 const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest()
@@ -72,15 +74,19 @@ const signingMessage = (unsigned) => `${SIGNING_PREFIX}${sha256(canonicalBytes(u
 
 const sortedTags = (tags) => (Array.isArray(tags) ? [...tags].sort() : tags)
 
+// The memory-service timestamp is the Neo4j driver's string (nine fractional digits, or none); the record
+// carries it as toISOString. One that does not parse stays as given so snapshotProblem names it.
+const isoTimestamp = (t) => (Number.isNaN(Date.parse(t)) ? t : new Date(t).toISOString())
+
 function snapshotOf(memory) {
   return {
     text: memory.content?.text,
     context: memory.content?.context ?? '',
     category: memory.category,
-    tags: sortedTags(memory.tags ?? []),
+    tags: sortedTags([...new Set(memory.tags ?? [])]),
     importance: memory.importance,
     stage: memory.stage ?? null,
-    timestamp: memory.timestamp
+    timestamp: isoTimestamp(memory.timestamp)
   }
 }
 
@@ -96,6 +102,7 @@ function snapshotProblem(s) {
   if (typeof s.category !== 'string' || !LIMITS.CATEGORY.test(s.category)) return 'category must be a lowercase label such as "social"'
   if (!Array.isArray(s.tags) || s.tags.length > LIMITS.MAX_TAGS) return `tags must be a list of at most ${LIMITS.MAX_TAGS}`
   if (s.tags.some(t => typeof t !== 'string' || t.length < 1 || t.length > LIMITS.MAX_TAG)) return `tags must each be 1-${LIMITS.MAX_TAG} characters`
+  if (s.tags.some((t, i) => i > 0 && !(s.tags[i - 1] < t))) return 'tags must be sorted and have no duplicates'
   if (typeof s.importance !== 'number' || !(s.importance >= 0 && s.importance <= 1)) return 'importance must be a number from 0 to 1'
   if (s.stage !== null && !(Number.isInteger(s.stage) && s.stage >= 1 && s.stage <= 5)) return 'stage must be 1 to 5 or null'
   if (!isIsoUtc(s.timestamp)) return 'timestamp must be an ISO 8601 UTC string'
@@ -142,7 +149,10 @@ function shapeProblem(r) {
 
 function signedBy(author, message, sig) {
   try {
-    return nacl.sign.detached.verify(Buffer.from(message, 'utf-8'), bs58.decode(sig), bs58.decode(author))
+    const signature = bs58.decode(sig)
+    if (signature.length !== 64) return false
+    if (BigInt(`0x${Buffer.from(signature.subarray(32)).reverse().toString('hex')}`) >= GROUP_ORDER) return false
+    return nacl.sign.detached.verify(Buffer.from(message, 'utf-8'), signature, bs58.decode(author))
   } catch {
     return false
   }
@@ -151,7 +161,8 @@ function signedBy(author, message, sig) {
 const fail = (error) => ({ ok: false, error })
 
 // The checks every record passes wherever it came from, in order; returns the first failure.
-function verifyRecord(bytes, expectedCid) {
+function verifyRecord(input, expectedCid) {
+  const bytes = Buffer.from(input)
   if (bytes.length > MAX_RECORD_BYTES) return fail('Record is larger than 64 KiB')
 
   let record
