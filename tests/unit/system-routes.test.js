@@ -1,4 +1,5 @@
-// GET /api/system/health and the dismiss/restore routes: owner-only, JSON in and out.
+// GET /api/system/health and the dismiss/restore routes, plus the route graph and OpenAPI document:
+// owner-only, JSON in and out.
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
@@ -10,10 +11,13 @@ const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-ser
 const { isPublicRoute } = require('../../server/middleware/owner-gate')
 const { createSystemRoutes } = require('../../server/routes/system')
 const { createHealthService } = require('../../server/services/health-service')
+const { createApiCatalog } = require('../../server/services/api-catalog')
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'system-routes-'))
 loadOrCreateKey(dir)
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+
+const catalog = createApiCatalog({ getPlugins: () => [], docs: [], info: { title: 'test', version: '1.0.0' } })
 
 const startApp = async (t, probes) => {
   const health = createHealthService({
@@ -25,7 +29,7 @@ const startApp = async (t, probes) => {
   })
   const app = express()
   app.use(express.json())
-  app.use('/api/system', createSystemRoutes({ health }))
+  app.use('/api/system', createSystemRoutes({ health, catalog }))
   app.use(errorHandler)
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
   t.after(() => new Promise(resolve => server.close(resolve)))
@@ -47,6 +51,8 @@ const probes = [
 test('/api/system/* is not on the public route list', () => {
   assert.equal(isPublicRoute('GET', '/api/system/health'), false)
   assert.equal(isPublicRoute('POST', '/api/system/health/dismiss/ollama'), false)
+  assert.equal(isPublicRoute('GET', '/api/system/routes'), false)
+  assert.equal(isPublicRoute('GET', '/api/system/openapi.json'), false)
 })
 
 test('every route needs the owner', async (t) => {
@@ -54,6 +60,8 @@ test('every route needs the owner', async (t) => {
   assert.equal((await call('GET', '/health', { owner: false })).status, 401)
   assert.equal((await call('POST', '/health/dismiss/ollama', { owner: false })).status, 401)
   assert.equal((await call('DELETE', '/health/dismiss/ollama', { owner: false })).status, 401)
+  assert.equal((await call('GET', '/routes', { owner: false })).status, 401)
+  assert.equal((await call('GET', '/openapi.json', { owner: false })).status, 401)
 })
 
 test('GET /health returns the aggregate report', async (t) => {
@@ -86,4 +94,22 @@ test('dismiss answers 404 for unknown ids and 400 for malformed ones', async (t)
   assert.equal(unknown.body.success, false)
   assert.equal((await call('POST', '/health/dismiss/ok')).status, 404)
   assert.equal((await call('POST', `/health/dismiss/${'x'.repeat(100)}`)).status, 400)
+})
+
+test('GET /routes returns the graph of the app the router is mounted in', async (t) => {
+  const call = await startApp(t, probes)
+  const res = await call('GET', '/routes')
+  assert.equal(res.status, 200)
+  assert.equal(res.body.success, true)
+  const health = res.body.routes.find(r => r.method === 'GET' && r.path === '/api/system/health')
+  assert.deepEqual(health, { method: 'GET', path: '/api/system/health', source: 'core', auth: 'owner', bodyLimit: '100kb', summary: null })
+  assert.ok(res.body.routes.some(r => r.method === 'GET' && r.path === '/api/system/openapi.json'))
+})
+
+test('GET /openapi.json returns an OpenAPI 3.1 document of the same graph', async (t) => {
+  const call = await startApp(t, probes)
+  const res = await call('GET', '/openapi.json')
+  assert.equal(res.status, 200)
+  assert.equal(res.body.openapi, '3.1.0')
+  assert.deepEqual(res.body.paths['/api/system/health/dismiss/{id}'].post.security, [{ ownerKey: [] }])
 })

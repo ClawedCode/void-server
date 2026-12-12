@@ -35,7 +35,7 @@ function requireFederationAuth(options = {}) {
   const allowPaths = options.allowPaths || DEFAULT_ALLOW_PATHS;
   const requiredRole = options.role || null;
 
-  return (req, res, next) => {
+  const gate = (req, res, next) => {
     const mode = process.env.FEDERATION_AUTH_MODE || 'off';
     const allowLocal = process.env.FEDERATION_AUTH_ALLOW_LOCAL !== 'false';
     const isLocal = allowLocal && isLocalCaller(req);
@@ -87,10 +87,13 @@ function requireFederationAuth(options = {}) {
     req.federationAuth = { mode, role, isLocal: false };
     return next();
   };
+  // Read by the API explorer (services/api-catalog.js) to label the routes behind this gate
+  gate.federationAllowPaths = allowPaths;
+  return gate;
 }
 
 function requireFederationRole(role) {
-  return (req, res, next) => {
+  const gate = (req, res, next) => {
     const mode = process.env.FEDERATION_AUTH_MODE || 'off';
     const currentRole = req.federationAuth?.role;
 
@@ -111,6 +114,8 @@ function requireFederationRole(role) {
 
     return next();
   };
+  gate.federationRole = role; // read by the API explorer, like federationAllowPaths above
+  return gate;
 }
 
 /**
