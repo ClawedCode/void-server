@@ -48,17 +48,6 @@ const viewRules = {
   ],
 };
 
-// Files that predate the color rule; it reports them as warnings until they move to theme variables.
-const LEGACY_COLOR_FILES = [
-  'src/components/chat/BranchTreeOverlay.jsx',
-  'src/components/audio/MoodAudioTimeline.jsx',
-  'src/pages/FederationPage.jsx',
-  'src/components/memories/categoryColors.js',
-  'src/components/memories/MemoriesTab.jsx',
-  'src/components/memories/VisualizationTab.jsx',
-  'src/pages/LogsPage.jsx',
-];
-
 export default defineConfig([
   globalIgnores(['dist']),
   // Node.js config files (vite.config.js, etc.)
@@ -151,8 +140,4 @@ export default defineConfig([
     rules: houseRules,
   },
   { files: VIEW_FILES, rules: viewRules },
-  {
-    files: LEGACY_COLOR_FILES,
-    rules: { 'no-restricted-syntax': ['warn', ...houseRules['no-restricted-syntax'].slice(1)] },
-  },
 ])
