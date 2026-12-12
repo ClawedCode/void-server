@@ -272,8 +272,8 @@ import {
   VolumeIcon,
   Wallet2Icon,
   WalletIcon,
-  Wand2Icon,
   WandIcon,
+  WandSparklesIcon,
   WaypointsIcon,
   WifiIcon,
   WorkflowIcon,
@@ -287,7 +287,6 @@ import {
 export const ICON_DEFINITIONS = [
   // General
   { value: 'box', label: 'Box', category: 'general' },
-  { value: 'cube', label: 'Cube', category: 'general' },
   { value: 'package', label: 'Package', category: 'general' },
   { value: 'archive', label: 'Archive', category: 'general' },
   { value: 'folder', label: 'Folder', category: 'general' },
@@ -297,7 +296,6 @@ export const ICON_DEFINITIONS = [
   { value: 'settings-2', label: 'Settings 2', category: 'general' },
   { value: 'sliders', label: 'Sliders', category: 'general' },
   { value: 'wrench', label: 'Wrench', category: 'general' },
-  { value: 'tool', label: 'Tool', category: 'general' },
   { value: 'hammer', label: 'Hammer', category: 'general' },
 
   // Media & Audio
@@ -412,8 +410,7 @@ export const ICON_DEFINITIONS = [
   { value: 'microchip', label: 'Microchip', category: 'ai' },
   { value: 'sparkles', label: 'Sparkles', category: 'ai' },
   { value: 'wand', label: 'Wand', category: 'ai' },
-  { value: 'wand-2', label: 'Wand 2', category: 'ai' },
-  { value: 'magic', label: 'Magic', category: 'ai' },
+  { value: 'wand-sparkles', label: 'Wand Sparkles', category: 'ai' },
   { value: 'lightbulb', label: 'Lightbulb', category: 'ai' },
   { value: 'zap', label: 'Zap', category: 'ai' },
   { value: 'zap-off', label: 'Zap Off', category: 'ai' },
@@ -445,7 +442,6 @@ export const ICON_DEFINITIONS = [
   { value: 'dog', label: 'Dog', category: 'animals' },
   { value: 'bird', label: 'Bird', category: 'animals' },
   { value: 'fish', label: 'Fish', category: 'animals' },
-  { value: 'bug', label: 'Bug', category: 'animals' },
   { value: 'rabbit', label: 'Rabbit', category: 'animals' },
   { value: 'squirrel', label: 'Squirrel', category: 'animals' },
   { value: 'turtle', label: 'Turtle', category: 'animals' },
@@ -457,8 +453,6 @@ export const ICON_DEFINITIONS = [
   { value: 'flower-2', label: 'Flower 2', category: 'animals' },
   { value: 'sun', label: 'Sun', category: 'animals' },
   { value: 'moon', label: 'Moon', category: 'animals' },
-  { value: 'star', label: 'Star', category: 'animals' },
-  { value: 'cloud', label: 'Cloud', category: 'animals' },
   { value: 'snowflake', label: 'Snowflake', category: 'animals' },
   { value: 'flame', label: 'Flame', category: 'animals' },
   { value: 'droplet', label: 'Droplet', category: 'animals' },
@@ -510,7 +504,6 @@ export const ICON_DEFINITIONS = [
   { value: 'crown', label: 'Crown', category: 'objects' },
   { value: 'gem', label: 'Gem', category: 'objects' },
   { value: 'diamond', label: 'Diamond', category: 'objects' },
-  { value: 'heart', label: 'Heart', category: 'objects' },
   { value: 'rocket', label: 'Rocket', category: 'objects' },
   { value: 'plane', label: 'Plane', category: 'objects' },
   { value: 'car', label: 'Car', category: 'objects' },
@@ -604,7 +597,7 @@ export const ICON_DEFINITIONS = [
 ];
 
 // The picker's icons, imported statically so the picker renders them without a chunk per icon
-// (registered with src/lib/icons.js by IconPicker; names lucide lacks show Box)
+// (registered with src/lib/icons.js by IconPicker)
 export const ICON_COMPONENTS = {
   ActivityIcon,
   AlertCircleIcon,
@@ -875,8 +868,8 @@ export const ICON_COMPONENTS = {
   VolumeIcon,
   Wallet2Icon,
   WalletIcon,
-  Wand2Icon,
   WandIcon,
+  WandSparklesIcon,
   WaypointsIcon,
   WifiIcon,
   WorkflowIcon,
@@ -905,9 +898,6 @@ export const ICON_CATEGORIES = {
   arrows: 'Arrows',
   status: 'Status',
 };
-
-// Get all unique icon values
-export const ICON_VALUES = ICON_DEFINITIONS.map(i => i.value);
 
 // Default icon
 export const DEFAULT_ICON = 'box';
