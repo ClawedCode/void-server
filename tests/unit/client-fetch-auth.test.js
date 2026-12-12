@@ -4,17 +4,22 @@ const assert = require('node:assert/strict')
 const load = () => import('../../client/src/utils/fetch-auth.js')
 
 // Installs the interceptor over a recording fetch; restores globals afterwards.
-const setup = (t, { stored, status = 200 } = {}) => {
+// `autoKey` is what GET /api/owner/key hands out (a loopback browser); without it that route refuses.
+const setup = (t, { stored, status = 200, autoKey } = {}) => {
   const store = new Map(stored ? [['void-owner-key', stored]] : [])
   const calls = []
   const events = []
   const saved = { fetch: globalThis.fetch, localStorage: globalThis.localStorage, window: globalThis.window, location: globalThis.location }
-  globalThis.localStorage = { getItem: k => (store.has(k) ? store.get(k) : null), setItem () {}, removeItem () {} }
+  globalThis.localStorage = { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) }
   const target = new EventTarget()
   target.addEventListener('void:owner-required', () => events.push('owner-required'))
   globalThis.window = target
   globalThis.location = new URL('http://localhost:4420/settings')
-  globalThis.fetch = async (input, init) => { calls.push({ input, init }); return new Response('{}', { status }) }
+  globalThis.fetch = async (input, init) => {
+    calls.push({ input, init })
+    if (input === '/api/owner/key') return autoKey ? Response.json({ key: autoKey }) : new Response('{}', { status: 403 })
+    return new Response('{}', { status })
+  }
   t.after(() => {
     for (const [k, v] of Object.entries(saved)) {
       if (v === undefined) delete globalThis[k]
@@ -54,15 +59,29 @@ test('leaves other origins, non-API paths and explicit Authorization headers alo
   assert.equal(authOf(calls[2]), 'Bearer other')
 })
 
-test('sends nothing extra when no credential is stored', async (t) => {
-  const { calls } = setup(t)
+test('without a credential, the first API calls wait for one auto-unlock and then carry the key', async (t) => {
+  const { calls, events } = setup(t, { autoKey: 'auto1' })
   const { installFetchAuth } = await load()
-  await installFetchAuth()('/api/memories')
-  assert.equal(authOf(calls[0]), null)
+  const f = installFetchAuth()
+  await Promise.all([f('/api/plugins'), f('/api/features'), f('/api/memories')])
+  assert.deepEqual(calls.map(c => c.input), ['/api/owner/key', '/api/plugins', '/api/features', '/api/memories'])
+  assert.deepEqual(calls.slice(1).map(authOf), ['Bearer auto1', 'Bearer auto1', 'Bearer auto1'])
+  assert.deepEqual(events, [])
+})
+
+test('a browser the server will not auto-unlock asks once, then sends nothing extra', async (t) => {
+  const { calls, events } = setup(t, { status: 401 })
+  const { installFetchAuth } = await load()
+  const f = installFetchAuth()
+  await f('/api/memories')
+  await f('/api/chat')
+  assert.deepEqual(calls.map(c => c.input), ['/api/owner/key', '/api/memories', '/api/chat'])
+  assert.equal(authOf(calls[1]), null)
+  assert.deepEqual(events, ['owner-required', 'owner-required'])
 })
 
 test('a 401 from an API call asks for owner sign-in; sign-in endpoints do not', async (t) => {
-  const { events } = setup(t, { status: 401 })
+  const { events } = setup(t, { stored: 'old', status: 401 })
   const { installFetchAuth } = await load()
   const f = installFetchAuth()
   await f('/api/memories')

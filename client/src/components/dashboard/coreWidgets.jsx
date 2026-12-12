@@ -7,6 +7,7 @@ import {
   MessageCircle,
   Settings,
   Check,
+  Circle,
   X,
   Loader,
 } from 'lucide-react';
@@ -14,6 +15,7 @@ import { fixLabel } from '../ai/presetFilters';
 import { splashStateView } from '../ai/splashState';
 import { useVisibleRefetch } from '../../hooks/useVisibleRefetch';
 import { apiJson } from '../../utils/api';
+import { buildFirstSteps, chatAiView, firstStepsProgress } from '../../lib/firstSteps';
 
 // The core dashboard widgets (ids listed in config/dashboardWidgets.js; mapped to these in WidgetBody.jsx). Each fetches what it shows, so any of
 // them can be hidden or moved on its own.
@@ -72,25 +74,6 @@ const ipfsView = data =>
   data.online
     ? { status: 'connected', label: data.peers > 0 ? `${data.peers} peers` : 'Online' }
     : { status: 'disconnected', label: 'Offline' };
-
-// Chat readiness follows the chat assignment, not which local runtimes are up
-const chatAiView = data => {
-  const presetId = data.assignments?.chat?.preset;
-  if (!presetId) {
-    return {
-      status: 'blocked',
-      reason: 'No AI preset is assigned to chat.',
-      fix: { kind: 'openSettings' },
-    };
-  }
-  const readiness = data.presets?.[presetId]?.readiness;
-  if (readiness?.ready) return { status: 'ready' };
-  return {
-    status: 'blocked',
-    reason: readiness?.reason || `Preset "${presetId}" is not ready.`,
-    fix: readiness?.fix || { kind: 'openSettings' },
-  };
-};
 
 const StatusBadge = ({ status, label }) => {
   const config = {
@@ -232,28 +215,72 @@ export const ReadyWidget = () => {
   );
 };
 
-const TIPS = [
-  ['Chat', 'Talk with your configured AI persona'],
-  ['Memories', 'Store and visualize knowledge in the graph'],
-  ['Templates', 'Create reusable prompts with variables'],
-  ['Settings', 'Configure Neo4j, themes, and more'],
-];
+// The path from a fresh install to a first chat and a first memory (lib/firstSteps.js). Each route is read
+// when the card mounts and again when the browser tab is shown again, so coming back updates the list.
+const STEP_VIEW = {
+  done: { icon: Check, className: 'text-success', label: 'done' },
+  todo: { icon: Circle, className: 'text-text-tertiary', label: 'to do' },
+  checking: { icon: Loader, className: 'text-warning animate-spin', label: 'checking' },
+};
 
-export const TipsWidget = () => (
-  <div className="card">
-    <h3 className="text-sm font-semibold text-text-primary mb-3 flex items-center gap-2">
-      <Terminal className="w-4 h-4 text-accent" />
-      Getting Started
-    </h3>
-    <ul className="space-y-2 text-sm text-text-secondary">
-      {TIPS.map(([name, text]) => (
-        <li key={name} className="flex items-start gap-2">
-          <span className="text-accent">→</span>
-          <span>
-            <strong>{name}</strong> — {text}
+const useRoute = url => {
+  const { data, error } = useVisibleRefetch(signal => apiJson(url, { signal }));
+  return { data, error };
+};
+
+export const FirstStepsWidget = () => {
+  const steps = buildFirstSteps({
+    neo4j: useRoute('/api/memories/status'),
+    presets: useRoute('/api/ai/presets'),
+    embedding: useRoute('/api/memories/embedding/status'),
+    chats: useRoute('/api/chat'),
+    memories: useRoute('/api/memories/stats'),
+  });
+  const { done, total, checking } = firstStepsProgress(steps);
+
+  return (
+    <div className="card" data-testid="first-steps">
+      <h3 className="text-sm font-semibold text-text-primary mb-3 flex flex-wrap items-center gap-2">
+        <Terminal className="w-4 h-4 text-accent" />
+        Getting Started
+        {!checking && (
+          <span className="ml-auto text-xs font-normal text-text-secondary">
+            {done} of {total} done
           </span>
-        </li>
-      ))}
-    </ul>
-  </div>
-);
+        )}
+      </h3>
+      <ol className="space-y-3">
+        {steps.map(({ id, title, state, detail, link }) => {
+          const { icon: Icon, className, label } = STEP_VIEW[state];
+          return (
+            <li
+              key={id}
+              className="flex items-start gap-2"
+              data-testid={`first-step-${id}`}
+              data-state={state}
+            >
+              <Icon className={`w-4 h-4 mt-0.5 flex-shrink-0 ${className}`} aria-hidden="true" />
+              <div className="min-w-0 text-sm">
+                <p className={state === 'done' ? 'text-text-secondary' : 'text-text-primary'}>
+                  {title}
+                  <span className="sr-only"> ({label})</span>
+                </p>
+                <p className="text-xs text-text-secondary break-words">{detail}</p>
+                {link && (
+                  <Link to={link.to} className="text-xs text-accent underline">
+                    {link.label}
+                  </Link>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      {!checking && done === total && (
+        <p className="mt-3 text-xs text-text-secondary">
+          All set. You can hide this card with Edit layout.
+        </p>
+      )}
+    </div>
+  );
+};

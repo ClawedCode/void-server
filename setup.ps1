@@ -99,13 +99,19 @@ docker compose up -d
 
 # Wait for Neo4j
 Write-Step "Waiting for Neo4j to be ready..."
-do {
+# Up to 3 minutes; the app starts without Neo4j and says so, so a slow or failed container never hangs setup
+$health = ""
+for ($i = 0; $i -lt 90 -and $health -ne "healthy"; $i++) {
     Start-Sleep -Seconds 2
     Write-Host "." -NoNewline
     $health = docker inspect --format='{{.State.Health.Status}}' void-neo4j 2>$null
-} while ($health -ne "healthy")
+}
 Write-Host ""
-Write-Success "Neo4j is ready"
+if ($health -eq "healthy") {
+    Write-Success "Neo4j is ready"
+} else {
+    Write-Warning "Neo4j is not healthy yet; continuing. Memories stay off until it is (check: docker compose ps, npm run doctor)"
+}
 
 Write-Header "Setting up Application (Native)"
 
@@ -142,7 +148,11 @@ Write-Host ""
 Write-Host "  App:     http://localhost:4420"
 Write-Host "  Neo4j:   http://localhost:7474"
 Write-Host "  IPFS:    http://localhost:5001"
-Write-Host "  Ollama:  http://localhost:11434"
+Write-Host ""
+Write-Host "Next: " -ForegroundColor Cyan -NoNewline
+Write-Host "follow the Getting Started card on the Dashboard."
+Write-Host "  Settings > AI > Setup recommends a chat model for this machine;"
+Write-Host "  nothing is downloaded until you click."
 Write-Host ""
 Write-Host "Commands:" -ForegroundColor Cyan
 Write-Host "  pm2 logs              View server logs"

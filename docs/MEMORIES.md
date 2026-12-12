@@ -23,11 +23,9 @@ Memories are stored as nodes in a Neo4j graph database, enabling:
 | [Neo4j](https://neo4j.com/download/) | Graph database for memory storage |
 | [Ollama](https://ollama.com/) (optional) | Embedding model for semantic search (the only embeddings backend) |
 
-**Neo4j Browser Access:**
-- Docker: [http://localhost:4421](http://localhost:4421)
-- Native: [http://localhost:7474](http://localhost:7474)
+**Neo4j Browser Access:** [http://localhost:7474](http://localhost:7474)
 
-See [CHAT.md](CHAT.md) for Neo4j installation instructions.
+`docker compose up -d` (run by the setup script) starts Neo4j; see [CHAT.md](CHAT.md#step-2-start-neo4j-optional-but-recommended).
 
 ---
 
@@ -354,10 +352,6 @@ NEO4J_DATABASE=neo4j
 
 3. Test connection manually:
    ```bash
-   # Docker installation
-   curl http://localhost:4421
-
-   # Native installation
    curl http://localhost:7474
    ```
 
