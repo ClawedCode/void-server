@@ -15,6 +15,7 @@ const { getNeo4jService } = require('./neo4j-service');
 const { getEmbeddingService } = require('./embedding-service');
 const { getHybridSearch } = require('./memory-search');
 const { SHARED, activeScopes, isVisible, parseScope, scopeOf } = require('./memory-scope');
+const { buildMemoryListQuery, matchesMemoryFilters, compareMemories } = require('./memory-list-query');
 
 const CONFIG_DIR = dataPath('memories');
 const MEMORIES_FILE = path.join(CONFIG_DIR, 'memories.json');
@@ -160,45 +161,48 @@ async function loadFromFile() {
 
 // ============ Public API ============
 
+/** The most memories one list call returns (also what limit 0, "everything", means) */
+const MAX_LIST = 10000;
+
+const toNumber = value => (typeof value === 'object' && value !== null ? value.toNumber() : value);
+
+/**
+ * One page of the memories matching `filters` (see memory-list-query.js) and how many match in all
+ * @param {object} filters - category, stage, tags, minImportance, scope
+ * @param {{sort?: string, order?: string, limit?: number, offset?: number}} page - limit 0 means up to MAX_LIST
+ * @returns {Promise<{memories: object[], total: number}>}
+ */
+async function listMemories(filters = {}, { sort = 'timestamp', order = 'DESC', limit = 100, offset = 0 } = {}) {
+  const neo4j = getNeo4jService();
+  const size = limit === 0 ? MAX_LIST : Math.min(limit, MAX_LIST);
+
+  if (!await neo4j.isAvailable()) {
+    const data = await loadFromFile();
+    const matching = data.memories
+      .filter(m => matchesMemoryFilters(m, filters))
+      .sort(compareMemories(sort, order));
+    return { memories: matching.slice(offset, offset + size), total: matching.length };
+  }
+
+  const query = buildMemoryListQuery(filters, { sort, order, limit: size, offset });
+  const [rows, counted] = await Promise.all([
+    neo4j.read(query.cypher, query.params),
+    neo4j.read(query.countCypher, query.countParams)
+  ]);
+  return {
+    memories: rows.map(r => formatMemoryFromNeo4j(r.m)),
+    total: toNumber(counted[0]?.total ?? 0)
+  };
+}
+
 /**
  * Get all memories with sorting
- * @param {number} limit - Max memories to return (0 = no limit)
- * @param {string} sort - Sort field: timestamp, importance, relevance, interactions
+ * @param {number} limit - Max memories to return (0 = no limit, up to MAX_LIST)
+ * @param {string} sort - Sort field: timestamp, importance, relevance, interactions, category
  * @param {string} order - Sort order: DESC or ASC
  */
 async function getAllMemories(limit = 100, sort = 'timestamp', order = 'DESC') {
-  const neo4j = getNeo4jService();
-  const effectiveLimit = limit === 0 ? 10000 : limit;
-
-  if (!await neo4j.isAvailable()) {
-    // Fallback to file with client-side sorting
-    const data = await loadFromFile();
-    let memories = [...data.memories];
-
-    // Sort by field
-    const sortKey = sort === 'timestamp' ? 'timestamp' :
-                    sort === 'importance' ? 'importance' :
-                    sort === 'relevance' ? 'metrics.relevance' :
-                    sort === 'interactions' ? 'metrics.interactions' : 'timestamp';
-
-    memories.sort((a, b) => {
-      const aVal = sortKey.includes('.') ? a.metrics?.[sortKey.split('.')[1]] : a[sortKey];
-      const bVal = sortKey.includes('.') ? b.metrics?.[sortKey.split('.')[1]] : b[sortKey];
-      if (order === 'ASC') return aVal > bVal ? 1 : -1;
-      return bVal > aVal ? 1 : -1;
-    });
-
-    const memoriesToReturn = limit === 0 ? memories : memories.slice(0, limit);
-    return {
-      memories: memoriesToReturn,
-      statistics: calculateStatistics(data.memories),
-      categories: CATEGORIES,
-      stages: STAGES
-    };
-  }
-
-  const result = await neo4j.getAllMemories(effectiveLimit, sort, order);
-  const memories = result.map(r => formatMemoryFromNeo4j(r.m));
+  const { memories } = await listMemories({}, { sort, order, limit });
 
   return {
     memories,
@@ -373,60 +377,6 @@ async function searchMemoriesWithProvenance(query, { limit = 20, scopes: request
  */
 async function searchMemories(query, { limit = 10, scopes } = {}, deps) {
   return (await searchMemoriesWithProvenance(query, { limit, scopes }, deps)).memories;
-}
-
-/**
- * Get memories by keywords
- */
-async function getMemoriesByKeywords(keywords, limit = 5) {
-  const neo4j = getNeo4jService();
-
-  if (!await neo4j.isAvailable()) {
-    const data = await loadFromFile();
-    return data.memories.filter(mem =>
-      keywords.some(kw => {
-        const content = (mem.content?.text || mem.content || '').toLowerCase();
-        const tags = (mem.tags || []).map(t => t.toLowerCase());
-        return content.includes(kw.toLowerCase()) || tags.includes(kw.toLowerCase());
-      })
-    ).slice(0, limit);
-  }
-
-  const result = await neo4j.getMemoriesByKeywords(keywords, limit);
-  return result.map(r => formatMemoryFromNeo4j(r.m));
-}
-
-/**
- * Get memories by category
- */
-async function getMemoriesByCategory(category, limit = 10) {
-  const neo4j = getNeo4jService();
-
-  if (!await neo4j.isAvailable()) {
-    const data = await loadFromFile();
-    return data.memories.filter(m => m.category === category).slice(0, limit);
-  }
-
-  const result = await neo4j.getMemoriesByCategory(category, limit);
-  return result.map(r => formatMemoryFromNeo4j(r.m));
-}
-
-/**
- * Get recent high-importance memories
- */
-async function getRecentMemories(limit = 5, minImportance = 0.7) {
-  const neo4j = getNeo4jService();
-
-  if (!await neo4j.isAvailable()) {
-    const data = await loadFromFile();
-    return data.memories
-      .filter(m => m.importance >= minImportance)
-      .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
-      .slice(0, limit);
-  }
-
-  const result = await neo4j.getRecentMemories(limit, minImportance);
-  return result.map(r => formatMemoryFromNeo4j(r.m));
 }
 
 /**
@@ -766,6 +716,7 @@ async function smartConnect(ids) {
 
 module.exports = {
   formatMemoryFromNeo4j,
+  listMemories,
   getAllMemories,
   getMemory,
   createMemory,
@@ -773,9 +724,6 @@ module.exports = {
   deleteMemory,
   searchMemories,
   searchMemoriesWithProvenance,
-  getMemoriesByKeywords,
-  getMemoriesByCategory,
-  getRecentMemories,
   getRelatedMemories,
   recordAccess,
   getGraphData,

@@ -12,7 +12,8 @@ const { getEmbeddingService } = require('../services/embedding-service');
 const { getNeo4jService } = require('../services/neo4j-service');
 const audit = require('../services/audit-log');
 // HttpErrors (bad scopes, validation) answer with their status through the error handler
-const { parseLimit } = require('../lib/pagination');
+const { parseLimit, parsePage, pageResult } = require('../lib/pagination');
+const { parseMemoryFilters, parseMemorySort } = require('../services/memory-list-query');
 const { createHygieneRouter } = require('./memory-hygiene');
 const { createInboxRouter } = require('./memory-inbox');
 const { parseScopeList } = require('../services/memory-scope');
@@ -40,6 +41,8 @@ router.get('/', async (req, res) => {
 
 const MAX_QUERY_LENGTH = 2000;
 const MAX_SEARCH_LIMIT = 100;
+const DEFAULT_FILTER_LIMIT = 50;
+const MAX_FILTER_LIMIT = 500;
 
 // GET /api/memories/search?q=&limit=&scopes= - Hybrid search (vector + full-text, rank-fused) with provenance.
 // Returns shared memories plus those in the comma-separated scopes (e.g. scopes=space:work,person:ana).
@@ -66,43 +69,22 @@ router.get('/search', async (req, res) => {
   });
 });
 
-// GET /api/memories/filter - Advanced filtering
+// GET /api/memories/filter?category=&stage=&tags=&minImportance=&scope=&sort=&order=&limit=&offset=
+// Every filter runs in the query, so `total` counts all matches; most important first by default.
 router.get('/filter', async (req, res) => {
+  const filters = parseMemoryFilters(req.query);
+  const { sort, order } = parseMemorySort(req.query, 'importance');
+  const page = parsePage(req.query, { defaultLimit: DEFAULT_FILTER_LIMIT, maxLimit: MAX_FILTER_LIMIT });
 
-  const filters = {
-    category: req.query.category,
-    stage: req.query.stage ? parseInt(req.query.stage) : undefined,
-    tags: req.query.tags ? req.query.tags.split(',') : undefined,
-    minImportance: req.query.minImportance ? parseFloat(req.query.minImportance) : undefined
-  };
-
-  // Remove undefined values
-  Object.keys(filters).forEach(key => filters[key] === undefined && delete filters[key]);
-
-  let results;
-
-  if (filters.category) {
-    results = await memoryService.getMemoriesByCategory(filters.category, 50);
-  } else if (filters.tags) {
-    results = await memoryService.getMemoriesByKeywords(filters.tags, 50);
-  } else {
-    const data = await memoryService.getAllMemories(100);
-    results = data.memories;
-  }
-
-  // Apply additional filters
-  if (filters.stage) {
-    results = results.filter(m => m.stage === filters.stage);
-  }
-  if (filters.minImportance) {
-    results = results.filter(m => m.importance >= filters.minImportance);
-  }
+  const { memories, total } = await memoryService.listMemories(filters, { sort, order, ...page });
+  const { items, ...paging } = pageResult({ items: memories, total }, page);
 
   res.json({
     success: true,
     filters,
-    count: results.length,
-    memories: results
+    count: items.length,
+    memories: items,
+    ...paging
   });
 });
 
