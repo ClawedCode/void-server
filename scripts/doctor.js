@@ -9,6 +9,8 @@ const os = require('os')
 const path = require('path')
 const net = require('net')
 const childProcess = require('child_process')
+// Built-ins only, like this script
+const { exposedSecretFiles } = require('../server/lib/secret-files')
 
 const PROBE_TIMEOUT_MS = 3000
 const COMMAND_TIMEOUT_MS = 8000
@@ -376,13 +378,15 @@ const checks = {
     return ok(`${ctx.show(file)} has mode ${octal(stat.mode)}`)
   },
 
-  wallets: (ctx) => {
-    const file = path.join(ctx.dataDir, 'wallets', 'wallets.json')
-    const stat = statOf(file)
-    if (!stat) return ok('No wallets file')
-    if (ctx.platform === 'win32') return ok(`${ctx.show(file)} exists (file modes are not checked on Windows)`)
-    if (stat.mode & 0o077) return fail(`${ctx.show(file)} has mode ${octal(stat.mode)}; others can read wallet data`, `chmod 600 ${ctx.show(file)}`)
-    return ok(`${ctx.show(file)} has mode ${octal(stat.mode)}`)
+  // Every credential file and secrets-only directory (server/lib/secret-files.js) but the owner key,
+  // which the check above covers. The server repairs these modes when it starts.
+  'secret-files': (ctx) => {
+    if (ctx.platform === 'win32') return ok('File modes are not checked on Windows')
+    const exposed = exposedSecretFiles(ctx.dataDir, { platform: ctx.platform }).filter(e => e.path !== '.owner-key')
+    if (!exposed.length) return ok('Credential files are readable by their owner only')
+    const shown = exposed.map(e => `${e.path} (${e.what}) ${octal(e.mode)}`).join(', ')
+    const fix = exposed.map(e => `chmod ${e.wanted.toString(8)} ${ctx.show(path.join(ctx.dataDir, e.path))}`).join(' && ')
+    return fail(`Group or others can read ${plural(exposed.length, 'secret')}: ${shown}`, `Restart void-server (it fixes them on start) or run: ${fix}`)
   },
 
   docker: async (ctx) => {
@@ -522,7 +526,7 @@ const CHECKS = [
   ['client-build', 'Client build'],
   ['data', 'Data directory'],
   ['owner-key', 'Owner key file'],
-  ['wallets', 'Wallet file'],
+  ['secret-files', 'Secret files'],
   ['docker', 'Docker'],
   ['compose', 'Compose services'],
   ['neo4j', 'Neo4j'],

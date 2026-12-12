@@ -196,7 +196,7 @@ async function createBrowser(id, options = {}) {
   }
 
   const profileDir = path.join(DATA_DIR, id);
-  await fs.mkdir(profileDir, { recursive: true });
+  await fs.mkdir(profileDir, { recursive: true, mode: 0o700 }); // cookies and sign-ins: owner-only
 
   config.browsers[id] = {
     name: name || id,
@@ -355,7 +355,7 @@ async function launchBrowser(id, options = {}) {
   const cdpPort = browser.port;
 
   // Ensure profile directory exists
-  await fs.mkdir(profileDir, { recursive: true });
+  await fs.mkdir(profileDir, { recursive: true, mode: 0o700 }); // cookies and sign-ins: owner-only
 
   // Chrome launch arguments
   const args = [

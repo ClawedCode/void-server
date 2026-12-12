@@ -50,7 +50,7 @@ const fixture = (t) => {
   setTime(path.join(root, 'client', 'dist', 'index.html'), 2000)
   write(path.join(root, 'data_template', 'neo4j.json'), '{}')
   write(path.join(root, 'data_template', 'prompts', 'templates.json'), '{}')
-  write(path.join(root, 'data', 'neo4j.json'), JSON.stringify({ uri: 'bolt://localhost:7687' }))
+  write(path.join(root, 'data', 'neo4j.json'), JSON.stringify({ uri: 'bolt://localhost:7687' }), 0o600)
   write(path.join(root, 'data', 'prompts', 'templates.json'), '{}')
   write(path.join(root, 'data', '.owner-key'), 'secret-owner-key-value', 0o600)
   write(path.join(root, 'docker-compose.yml'), COMPOSE)
@@ -183,16 +183,30 @@ test('owner-key: ok at 0600, fail when group/other can read, warn when missing; 
   assert.equal((await runCheck(fakeDeps(fx), 'owner-key')).status, 'warn')
 })
 
-test('wallets: ok when absent or 0600, fail when readable by others', async (t) => {
+test('secret-files: ok when absent or owner-only, fail naming each exposed file; never prints a secret', async (t) => {
   const fx = fixture(t)
-  assert.equal((await runCheck(fakeDeps(fx), 'wallets')).status, 'ok')
-  const file = path.join(fx.root, 'data', 'wallets', 'wallets.json')
-  write(file, '{"seed":"do-not-print"}', 0o600)
-  assert.equal((await runCheck(fakeDeps(fx), 'wallets')).status, 'ok')
-  fs.chmodSync(file, 0o640)
-  const open = await runCheck(fakeDeps(fx), 'wallets')
+  assert.equal((await runCheck(fakeDeps(fx), 'secret-files')).status, 'ok')
+  const data = path.join(fx.root, 'data')
+  write(path.join(data, 'wallets', 'wallets.json'), '{"seed":"do-not-print"}', 0o600)
+  write(path.join(data, 'federation', 'identity.json'), '{"secretKey":"do-not-print"}', 0o600)
+  assert.equal((await runCheck(fakeDeps(fx), 'secret-files')).status, 'ok')
+  fs.chmodSync(path.join(data, 'wallets', 'wallets.json'), 0o640)
+  fs.chmodSync(path.join(data, 'federation', 'identity.json'), 0o644)
+  fs.mkdirSync(path.join(data, 'browsers', 'main'), { recursive: true, mode: 0o755 })
+  fs.chmodSync(path.join(data, 'browsers', 'main'), 0o755)
+  const open = await runCheck(fakeDeps(fx), 'secret-files')
   assert.equal(open.status, 'fail')
+  assert.match(open.detail, /3 secrets/)
+  assert.match(open.detail, /wallets\/wallets\.json \(wallet seeds\) 0640/)
+  assert.match(open.detail, /federation\/identity\.json \(federation signing key\) 0644/)
+  assert.match(open.detail, /browsers\/main \(secrets directory\) 0755/)
+  assert.match(open.hint, /chmod 600 .*identity\.json/)
+  assert.match(open.hint, /chmod 700 .*main/)
   assert.doesNotMatch(JSON.stringify(open), /do-not-print/)
+  // The owner key has its own check
+  fs.chmodSync(path.join(data, '.owner-key'), 0o644)
+  assert.doesNotMatch((await runCheck(fakeDeps(fx), 'secret-files')).detail, /owner-key/)
+  assert.equal((await runCheck(fakeDeps(fx, { platform: 'win32' }), 'secret-files')).status, 'ok')
 })
 
 test('docker: ok when the daemon answers, fail when missing or stopped, warn on timeout', async (t) => {
@@ -429,7 +443,7 @@ test('runDoctor: report has every check, paths scrubbed, and fails when any chec
   const fx = fixture(t)
   const report = await runDoctor(fakeDeps(fx))
   const ids = report.checks.map(c => c.id)
-  for (const id of ['node', 'dependencies', 'client-build', 'data', 'owner-key', 'wallets', 'docker', 'compose', 'neo4j', 'ipfs', 'ollama', 'embedding-model', 'port', 'pm2', 'plugin:void-plugin-good']) {
+  for (const id of ['node', 'dependencies', 'client-build', 'data', 'owner-key', 'secret-files', 'docker', 'compose', 'neo4j', 'ipfs', 'ollama', 'embedding-model', 'port', 'pm2', 'plugin:void-plugin-good']) {
     assert.ok(ids.includes(id), `missing check ${id}`)
   }
   for (const c of report.checks) {
@@ -479,13 +493,20 @@ test('main: --json prints the machine-readable report; exit code follows the wor
   assert.equal(warnCode, 0)
 })
 
-test('doctor.js requires only Node built-ins', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../../scripts/doctor.js'), 'utf8')
-  const required = [...source.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map(m => m[1])
+test('doctor.js requires only Node built-ins (directly or through checkout files that do)', () => {
+  const doctorFile = path.join(__dirname, '../../scripts/doctor.js')
+  const source = fs.readFileSync(doctorFile, 'utf8')
   const builtins = new Set(require('module').builtinModules)
-  for (const name of required) {
-    assert.ok(builtins.has(name.replace(/^node:/, '')), `doctor.js requires non-built-in ${name}`)
+  const visit = (file, seen = new Set()) => {
+    if (seen.has(file)) return
+    seen.add(file)
+    const text = fs.readFileSync(file, 'utf8')
+    for (const [, name] of text.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+      if (name.startsWith('.')) visit(require.resolve(path.resolve(path.dirname(file), name)), seen)
+      else assert.ok(builtins.has(name.replace(/^node:/, '')), `${path.relative(path.dirname(doctorFile), file)} requires non-built-in ${name}`)
+    }
   }
+  visit(doctorFile)
   assert.doesNotMatch(source, /shell\s*:\s*true/)
   // child_process exec/execSync (RegExp#exec is fine)
   assert.doesNotMatch(source, /(?<![\w$.])exec(Sync)?\s*\(|\.execSync\s*\(|childProcess\.exec\s*\(/)

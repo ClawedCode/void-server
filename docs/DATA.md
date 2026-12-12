@@ -15,7 +15,7 @@ The server resolves the directory through `server/utils/data-dir.js` (`DATA_DIR`
 ```
 data/
 ├── chats/              # Chat history and conversations (<id>/chat.json, <id>/turns/; see Chats below)
-├── browsers/           # Browser profile configurations
+├── browsers/           # Browser profiles: browsers.json and one <id>/ profile directory each (0700)
 ├── prompts/            # Prompt templates and variables (templates.json, variables.json)
 │   ├── history/        # Saved versions: <templates|variables>/<id>/<timestamp>.json
 │   └── stages/         # Your staged prompts: <name>/stage-config.json + <stage>.md (see PROMPTS.md)
@@ -49,11 +49,11 @@ data/
 ├── void-plugin-devtools/ # Devtools plugin: sessions/<id>.json per agent console session (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── void-plugin-vocals/ # Vocals plugin: takes/<id>.json and <id>.wav, the Piper model setting (see below)
-├── ai-providers.json   # AI provider configuration
+├── ai-providers.json   # AI provider configuration, including API keys (0600)
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget, turn logs kept per chat
 ├── chat-index.json     # Cache of the chat list (title, dates, counts per chat); rebuilt from data/chats/ (see below)
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
-├── neo4j.json          # Neo4j connection settings
+├── neo4j.json          # Neo4j connection settings, including the password (0600)
 ├── backup.json         # Backup configuration
 ├── backup-history.json # Backup history log
 └── scheduler/          # Scheduled jobs (Settings → Jobs)

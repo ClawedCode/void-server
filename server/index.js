@@ -38,6 +38,7 @@ const { registerSigninTerminal } = require('./sockets/signin-terminal');
 // Owner key: guards plugin management, server restart and plugin APIs (all modes)
 const ownerKeyService = require('./services/owner-key-service');
 const ownerPasswordService = require('./services/owner-password-service');
+const { secureSecretFiles } = require('./lib/secret-files');
 const { requireOwner, authenticateOwnerSocket } = require('./middleware/require-owner');
 const { parseTrustProxy } = require('./middleware/locality');
 const ownerRoutes = require('./routes/owner');
@@ -155,6 +156,10 @@ console.log('🔑 Owner key ready: open void-server on this machine to unlock au
 // Optional owner password (data/.owner-password.json) lets other devices sign in as the owner
 ownerPasswordService.init(DATA_DIR);
 console.log(`🔑 Owner password ${ownerPasswordService.isPasswordSet() ? 'set: other devices can sign in with it' : 'not set (Settings → Owner access)'}`);
+// Credential files an older release (or a copy or restore) left readable by others become owner-only
+for (const fixed of secureSecretFiles(DATA_DIR)) {
+  console.log(`🔒 Made data/${fixed.path} owner-only (${fixed.what}): mode ${fixed.mode.toString(8).padStart(3, '0')} → ${fixed.wanted.toString(8)}`);
+}
 
 // Sockets that present the owner key join the owner room; others still connect as guests
 io.use(authenticateOwnerSocket);

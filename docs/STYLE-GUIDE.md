@@ -254,6 +254,7 @@ Reach for these in `server/lib/` (and `server/middleware/`) before writing the p
 | `middleware/error-handler.js` | `errorHandler` (500s say "Internal server error") and `verboseErrorHandler`, mounted at the end of a router whose page shows an unexpected error's scrubbed message; both keep a `CONFIG_CORRUPT` code and end a stream that already started. A router that needs a different 500 message, a status for an error code or extra body fields mounts `createErrorHandler({ fallback, statusByCode, expose, fields })` instead of writing its own handler |
 | `atomic-json.js` | `readJson`, `writeJsonAtomic`, `updateJson` (serialized read-modify-write) for files under `data/`; `writeFileAtomic` for bytes (an image) |
 | `safe-path.js` | `assertSafeId`, `resolveInside` for ids and paths taken from a request |
+| `secret-files.js` | The list of credential files under `data/` (and secrets-only directories). A new file that holds a key, token or password is written with `{ mode: 0o600 }` and added to `SECRET_FILES`, so startup repairs its mode and `npm run doctor` checks it |
 | `slot-queue.js` | Pure time-slotted queue state (`enqueue`, `reorder`, `due`, `start`, `complete`, `fail` with exponential retry); plugins use it through the `queue` capability, which stores it with `services/slot-queue-store.js` |
 | `escape-regex.js` | `escapeRegex(s)`: a string as a literal inside a `RegExp` source |
 | `coalesce.js` | `coalesce(keyFn, fn)`: concurrent calls with the same key share one in-flight promise (probe runs, one-click launches) |

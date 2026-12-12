@@ -15,6 +15,8 @@ const CONFIG_DIR = DATA_DIR;
 const TEMPLATE_DIR = path.resolve(__dirname, '../../data_template');
 const NEO4J_CONFIG_PATH = path.join(CONFIG_DIR, 'neo4j.json');
 const TEMPLATE_NEO4J_CONFIG_PATH = path.join(TEMPLATE_DIR, 'neo4j.json');
+// neo4j.json holds the database password: owner-only
+const SECRET = { mode: 0o600 };
 
 // Run on every (re)connect of a service, e.g. to create indexes. Hooks run async; a failure is logged.
 const connectHooks = new Set();
@@ -43,9 +45,10 @@ function loadConfig() {
     // Copy from data_template if available, otherwise use defaults
     if (fs.existsSync(TEMPLATE_NEO4J_CONFIG_PATH)) {
       fs.copyFileSync(TEMPLATE_NEO4J_CONFIG_PATH, NEO4J_CONFIG_PATH);
+      fs.chmodSync(NEO4J_CONFIG_PATH, SECRET.mode);
       console.log('🔧 Initialized neo4j.json from data_template');
     } else {
-      writeJsonAtomicSync(NEO4J_CONFIG_PATH, DEFAULT_CONFIG);
+      writeJsonAtomicSync(NEO4J_CONFIG_PATH, DEFAULT_CONFIG, SECRET);
     }
   }
 
@@ -60,7 +63,7 @@ function saveConfig(config) {
   if (!fs.existsSync(CONFIG_DIR)) {
     fs.mkdirSync(CONFIG_DIR, { recursive: true });
   }
-  writeJsonAtomicSync(NEO4J_CONFIG_PATH, config);
+  writeJsonAtomicSync(NEO4J_CONFIG_PATH, config, SECRET);
 }
 
 // The properties every Memory write sets on node m
