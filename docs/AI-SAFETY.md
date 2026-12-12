@@ -100,7 +100,7 @@ A rule is refused on save (400, naming the rule and the problem) when any of its
 1. does not compile, or is longer than 500 characters;
 2. matches empty text (it would match everywhere);
 3. has a repeated group that itself holds a repeating quantifier, such as `(a+)+`, `(\w+\s?)*`, `((ab)+c)*` or `(x+){2,}`: the classic catastrophic-backtracking shape. This heuristic rejects a few safe patterns too; rewrite them without the nested repeat (`(?:\w+\s?)+` becomes `[\w\s]+`);
-4. takes more than 100 ms in total on ten 2500-character repetitive strings (`aaaa…`, `0000…`, `abab…`, spaces, newlines and so on, each ending in a character that forces a failed match). The probe runs in a `vm` context with a timeout, so a slow pattern is interrupted rather than hanging the server. This catches exponential alternations such as `^(a|a)+$` that the heuristic misses.
+4. takes more than 100 ms in total, on each of three attempts, on ten 2500-character repetitive strings (`aaaa…`, `0000…`, `abab…`, spaces, newlines and so on, each ending in a character that forces a failed match). The probe runs in a `vm` context with a timeout, so a slow pattern is interrupted rather than hanging the server. This catches exponential alternations such as `^(a|a)+$` that the heuristic misses. A pattern is rejected only if every attempt times out, so a busy machine does not reject a safe pattern.
 
 Patterns that pass run directly on replies; replies are bounded by the model's token limit.
 

@@ -450,15 +450,6 @@ function savePluginConfig(config) {
   writeJsonAtomicSync(PLUGINS_CONFIG_PATH, config);
 }
 
-// Get default nav config for a plugin
-function getDefaultNavConfig(pluginName) {
-  return {
-    navSection: 'Plugins',  // Default section
-    navTitle: pluginName.replace('void-plugin-', '').replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
-    navIcon: 'box'  // Default icon
-  };
-}
-
 // Load plugins BEFORE defining the catch-all route (skip in bootstrap mode).
 // Async plugin init is awaited: the client catch-all and listen() wait on this.
 const pluginsLoaded = BOOTSTRAP_MODE || !bootMigrations.ok

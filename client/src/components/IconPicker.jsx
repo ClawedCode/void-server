@@ -1,26 +1,15 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Search, ChevronDown, X } from 'lucide-react';
-import * as LucideIcons from 'lucide-react';
-import { ICON_DEFINITIONS, ICON_CATEGORIES, DEFAULT_ICON } from '../config/icons';
+import NavIcon from './NavIcon';
+import { registerIcons } from '../lib/icons';
+import { ICON_DEFINITIONS, ICON_CATEGORIES, DEFAULT_ICON, ICON_COMPONENTS } from '../config/icons';
 
-// Convert kebab-case to PascalCase for lucide-react imports
-const kebabToPascal = str => {
-  return str
-    .split('-')
-    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-    .join('');
-};
-
-// Get icon component from lucide-react
-const getIconComponent = iconName => {
-  const pascalName = kebabToPascal(iconName);
-  return LucideIcons[pascalName] || LucideIcons.Box;
-};
+registerIcons(ICON_COMPONENTS);
 
 /**
  * IconPicker - Searchable autocomplete icon picker with preview
  */
-export default function IconPicker({ value, onChange, className = '' }) {
+export default function IconPicker({ id, value, onChange, className = '' }) {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [highlightedIndex, setHighlightedIndex] = useState(0);
@@ -60,8 +49,6 @@ export default function IconPicker({ value, onChange, className = '' }) {
     label: value || DEFAULT_ICON,
     category: 'general',
   };
-
-  const CurrentIconComponent = getIconComponent(currentIcon.value);
 
   // Close on outside click
   useEffect(() => {
@@ -140,12 +127,13 @@ export default function IconPicker({ value, onChange, className = '' }) {
     <div ref={containerRef} className={`relative ${className}`}>
       {/* Selected Icon Display / Trigger */}
       <button
+        id={id}
         type="button"
         onClick={handleOpen}
         className="w-full flex items-center gap-3 px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)] hover:border-[var(--color-primary)] transition-colors"
       >
         <div className="w-8 h-8 rounded bg-[var(--color-surface)] flex items-center justify-center">
-          <CurrentIconComponent className="w-5 h-5 text-[var(--color-primary)]" />
+          <NavIcon name={currentIcon.value} className="w-5 h-5 text-[var(--color-primary)]" />
         </div>
         <div className="flex-1 text-left">
           <div className="font-medium">{currentIcon.label}</div>
@@ -201,7 +189,6 @@ export default function IconPicker({ value, onChange, className = '' }) {
                   {/* Icons Grid */}
                   <div className="grid grid-cols-4 gap-1 p-2">
                     {icons.map(icon => {
-                      const IconComponent = getIconComponent(icon.value);
                       const itemIndex = flatIndex++;
                       const isHighlighted = itemIndex === highlightedIndex;
                       const isSelected = icon.value === value;
@@ -221,7 +208,7 @@ export default function IconPicker({ value, onChange, className = '' }) {
                           }`}
                           title={icon.label}
                         >
-                          <IconComponent className="w-5 h-5" />
+                          <NavIcon name={icon.value} className="w-5 h-5" />
                           <span className="text-[10px] truncate w-full text-center">
                             {icon.label}
                           </span>

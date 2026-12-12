@@ -30,12 +30,24 @@ const neo4jMock = {
       uri: 'bolt://mock:7687',
       database: 'neo4j',
       error: null,
+      errorCode: null,
     };
   },
+
+  async getFullStatus() {
+    return this.getStatus();
+  },
+
+  async close() {},
 
   async upsertMemory(memory) {
     memories.set(memory.id, { ...memory, _type: 'Memory' });
     return memory;
+  },
+
+  async createMemory(memory) {
+    if (memories.has(memory.id)) return null;
+    return this.upsertMemory(memory);
   },
 
   async deleteMemory(memoryId) {

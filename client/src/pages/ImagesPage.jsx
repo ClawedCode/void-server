@@ -17,6 +17,7 @@ import HealthBadge from '../components/imagegen/HealthBadge';
 import { apiJson, apiFetch } from '../utils/api';
 import { useSocketEvent } from '../hooks/useSocketEvent';
 import { buildRequest, imageParams, paramsToValues, supports } from '../lib/imagegen';
+import { copyText } from '../utils/clipboard';
 
 const MAX_PROMPT = 4000;
 const isActive = job => job && (job.status === 'queued' || job.status === 'running');
@@ -56,10 +57,10 @@ const ImageCard = ({ image, onDelete, onReuse }) => {
   const { width, height } = image.params || {};
 
   const copyParams = () =>
-    navigator.clipboard
-      .writeText(JSON.stringify(imageParams(image), null, 2))
-      .then(() => toast.success('Parameters copied'))
-      .catch(() => toast.error('Could not copy to the clipboard'));
+    copyText(JSON.stringify(imageParams(image), null, 2), {
+      success: 'Parameters copied',
+      failure: 'Could not copy to the clipboard',
+    });
 
   return (
     <li

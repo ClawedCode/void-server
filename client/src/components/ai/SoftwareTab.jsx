@@ -1,10 +1,13 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Download, ArrowUpCircle, LogIn, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getJson } from './api';
 import useSseAction from './useSseAction';
 import { Pill, StreamLog, UnavailableNotice } from './ui';
-import SigninTerminalModal from './SigninTerminalModal';
+import { lazyWithReload } from '../../lib/lazyWithReload';
+
+// Loaded on demand: the terminal pulls in xterm
+const SigninTerminalModal = lazyWithReload(() => import('./SigninTerminalModal'));
 
 const STATE_PILLS = {
   current: ['success', 'Up to date'],
@@ -184,11 +187,13 @@ const SoftwareTab = () => {
         ))}
       </ul>
       {terminal && (
-        <SigninTerminalModal
-          packageId={terminal.id}
-          label={terminal.label}
-          onClose={() => setTerminal(null)}
-        />
+        <Suspense fallback={null}>
+          <SigninTerminalModal
+            packageId={terminal.id}
+            label={terminal.label}
+            onClose={() => setTerminal(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

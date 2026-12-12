@@ -12,12 +12,8 @@ import toast from 'react-hot-toast';
 import { apiJson } from '../utils/api';
 import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
 import { useSocketEvent } from '../hooks/useSocketEvent';
-import {
-  describeSchedule,
-  formatDuration,
-  relativeTime,
-  WEEKDAY_LABELS,
-} from '../utils/schedule-text';
+import { describeSchedule, WEEKDAY_LABELS } from '../utils/schedule-text';
+import { formatDuration, relativeTime } from '../utils/format';
 
 const REFRESH_MS = 15000;
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
