@@ -402,7 +402,7 @@ def build_bounce(scene, params, palette, frames):
         shape.keyframe_insert("location", frame=frame)
         shape.keyframe_insert("scale", frame=frame)
         shape.keyframe_insert("rotation_euler", frame=frame)
-    add_camera(scene, params, (0, 0, 1.0), (1.8, 2.1))
+    add_camera(scene, params, (0, 0, 0.95), (1.8, 2.5))
     add_sun(scene)
 
 
