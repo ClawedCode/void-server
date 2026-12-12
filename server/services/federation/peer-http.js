@@ -2,6 +2,7 @@
 // request goes through peerRequest(), the one place for the base URL, the signed identity headers,
 // the timeout, the status and JSON check and the cap on how much of an answer is read.
 const { FEDERATION_MAX_BODY_SIZE } = require('../../middleware/body-parser');
+const { readCappedText: readCapped, parseJson } = require('../../lib/http-client');
 
 const DEFAULT_TIMEOUT_MS = 10000;
 
@@ -30,31 +31,6 @@ function signedIdentityHeaders(federation) {
     'x-federation-signature': signature,
     'x-federation-timestamp': String(timestamp)
   };
-}
-
-/** JSON from another server: { value } when it parses, null when it does not. */
-const parseJson = (text) => {
-  try {
-    return { value: JSON.parse(text) };
-  } catch {
-    return null;
-  }
-};
-
-// The response body as text, or null once it passes maxBytes (the rest is left unread)
-async function readCapped(response, maxBytes) {
-  if (Number(response.headers.get('content-length')) > maxBytes) {
-    await response.body?.cancel();
-    return null;
-  }
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of response.body || []) {
-    size += chunk.length;
-    if (size > maxBytes) return null; // leaving the loop cancels the stream
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString('utf8');
 }
 
 async function send(endpoint, path, { body, headers, signedBy, timeout, maxBytes, json }) {

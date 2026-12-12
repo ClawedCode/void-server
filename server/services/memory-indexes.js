@@ -15,6 +15,7 @@
 const neo4j = require('neo4j-driver')
 const { getNeo4jService, onNeo4jConnect } = require('./neo4j-service')
 const { getEmbeddingService } = require('./embedding-service')
+const { toNumber } = require('../lib/neo4j-number')
 
 const VECTOR_INDEX_NAME = 'memory_embedding_vector'
 const FULLTEXT_INDEX_NAME = 'memory_text_fulltext'
@@ -23,9 +24,6 @@ const FULLTEXT_PROPERTIES = ['content', 'context', 'impact']
 const VECTOR_MIN_VERSION = [5, 11]
 const MAX_DIMENSION = 8192
 const AWAIT_INDEX_SECONDS = 300
-
-// Neo4j integers (driver Integer objects) and plain numbers alike
-const toNumber = (v) => (v && typeof v.toNumber === 'function' ? v.toNumber() : v == null ? null : Number(v))
 
 const vectorIndexStatement = (dimension) => {
   if (!Number.isInteger(dimension) || dimension < 1 || dimension > MAX_DIMENSION) {
@@ -237,6 +235,5 @@ module.exports = {
   STALE_COUNT,
   countStale,
   createMemoryIndexes,
-  getMemoryIndexes,
-  toNumber
+  getMemoryIndexes
 }
