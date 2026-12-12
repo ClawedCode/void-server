@@ -67,6 +67,7 @@ const useSseAction = url => {
         }
       };
 
+      // eslint-disable-next-line no-restricted-globals -- reads a server-sent event stream
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
