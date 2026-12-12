@@ -123,24 +123,51 @@ test('memory and audio transfers between peers keep the peer trust gate', async 
   }
 })
 
+// Holding tokens buys the read only: the gated routes that write or make this server sync are owner actions
+const GATED_READS = ['/gated/memories/export', '/gated/audio/export']
+const GATED_OWNER_ACTIONS = ['/gated/memories/import', '/gated/memories/sync/void-peer', '/gated/audio/import', '/gated/audio/sync/void-peer']
+
 test('token-gated routes never accept a bare wallet address', async (t) => {
   delete process.env.FEDERATION_AUTH_MODE
   const call = await startApp(t)
-  const gated = [
-    '/gated/memories/export', '/gated/memories/import', '/gated/memories/sync/void-peer',
-    '/gated/audio/export', '/gated/audio/import', '/gated/audio/sync/void-peer'
-  ]
-  for (const route of gated) {
-    const viaHeader = await call('POST', route, { ...REMOTE, 'x-wallet-address': WALLET }, {})
+  // The exports as anyone elsewhere calls them; the owner actions as this machine does (a local caller
+  // has the admin role and still has to prove the wallet)
+  const gated = [...GATED_READS.map(route => [route, REMOTE]), ...GATED_OWNER_ACTIONS.map(route => [route, {}])]
+  for (const [route, from] of gated) {
+    const viaHeader = await call('POST', route, { ...from, 'x-wallet-address': WALLET }, {})
     assert.equal(viaHeader.status, 401, route)
     assert.equal(viaHeader.body.error, 'Wallet ownership proof required', route)
 
-    const viaBody = await call('POST', route, REMOTE, { walletAddress: WALLET })
+    const viaBody = await call('POST', route, from, { walletAddress: WALLET })
     assert.equal(viaBody.status, 401, route)
 
-    const madeUp = await call('POST', route, { ...REMOTE, 'x-wallet-address': WALLET, 'x-wallet-challenge': WALLET, 'x-wallet-signature': WALLET }, {})
+    const madeUp = await call('POST', route, { ...from, 'x-wallet-address': WALLET, 'x-wallet-challenge': WALLET, 'x-wallet-signature': WALLET }, {})
     assert.equal(madeUp.status, 401, route)
     assert.equal(madeUp.body.error, 'Invalid wallet ownership proof', route)
+  }
+})
+
+test('the token-gated import and sync routes are owner actions: a wallet elsewhere is refused before its proof is read', async (t) => {
+  const call = await startApp(t)
+  const exportData = { manifest: { sourceServerId: 'void-peer' }, signature: 'x', memories: [], tracks: [] }
+  process.env.FEDERATION_AUTH_TOKEN = 'peer-token'
+  t.after(() => { delete process.env.FEDERATION_AUTH_MODE; delete process.env.FEDERATION_AUTH_TOKEN })
+  for (const mode of [undefined, 'token']) {
+    if (mode) process.env.FEDERATION_AUTH_MODE = mode
+    else delete process.env.FEDERATION_AUTH_MODE
+    // A peer token is not the admin role either
+    const from = { ...REMOTE, authorization: 'Bearer peer-token', 'x-wallet-address': WALLET, 'x-wallet-challenge': WALLET, 'x-wallet-signature': WALLET }
+    for (const route of GATED_OWNER_ACTIONS) {
+      const res = await call('POST', route, from, { exportData })
+      assert.equal(res.status, 403, `${route} (${mode})`)
+      assert.equal(res.body.error, 'Admin role required', `${route} (${mode})`)
+    }
+    // The reads stay open to a wallet that proves itself
+    for (const route of GATED_READS) {
+      const res = await call('POST', route, from, {})
+      assert.equal(res.status, 401, `${route} (${mode})`)
+      assert.equal(res.body.error, 'Invalid wallet ownership proof', `${route} (${mode})`)
+    }
   }
 })
 

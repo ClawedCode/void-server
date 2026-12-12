@@ -59,6 +59,7 @@ const createAudioRenderService = ({
     assertSafeId(trackId, 'track id')
     const track = await library.getTrackById(trackId)
     if (!track) throw new HttpError(404, 'Track not found')
+    if (defaultLibrary.needsReview(track)) throw new HttpError(409, 'This track came from a peer and is waiting for review: approve it in the library first')
     if (typeof track.audioCode !== 'string') throw new HttpError(404, `Track has no code (expected data/audio/library/${trackId}.js)`)
     return track.audioCode
   }

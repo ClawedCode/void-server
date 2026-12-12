@@ -397,6 +397,18 @@ The mood library (Audio › Moods) is `data/audio/moods/<slug>.md`: markdown wit
 
 `codeSha256` tells whether the WAV is stale: compare it with the hash of the current `.js`.
 
+A track's id is its file name, so the library accepts only plain ids (`[A-Za-z0-9_-]`, at most 80 characters) and answers `400 Invalid track id` for anything else. An index entry with another id (left by an import from before ids were checked) can still be deleted; only the entry is removed.
+
+A **track received from a peer** has the id `fed_<24 hex>` (a hash of the sending server's id and the track's id there; older imports are `fed_<server>_<remote id>`), `source: "federation"`, and two more fields:
+
+```json
+"provenance": { "sourceServerId": "void-b2c3d4e5", "originalId": "training-2026-02-02-abc123-000", "contentHash": "<sha256>",
+                "importedAt": "2026-12-11T10:00:00.000Z", "importedBy": "<this server's id>", "signer": "<wallet that signed it>" },
+"review": { "status": "pending" }
+```
+
+`review` becomes `{ "status": "approved", "approvedAt": "..." }` when you approve the track; until then (and for a `federation` track with no `review` at all) it is not played, rendered or exported. See [FEDERATION.md](FEDERATION.md#sharing-audio).
+
 A plugin with the `audio` capability can add **audio-only tracks** ([PLUGINS.md](PLUGINS.md#audio-library-audio-capability)): `<trackId>.wav` (written atomically) and `<trackId>.json`, with no `.js`. The id is `<plugin short name>-<yyyymmdd>-<6 hex>`, `source` is `plugin:<plugin name>`, and `render` has `file`, `format`, `size`, `sampleRate`, `channels`, `renderedAt` and `check` but no `codeSha256` or `renderMs`. They play and analyse like any rendered track; there is nothing to re-render, and federation export skips them (it only exports tracks with code). The issue codes and statistics are listed in [MEDIA.md](MEDIA.md#checks-of-the-result). Queued, running and failed renders live only in memory.
 
 ## Soundtrack analysis

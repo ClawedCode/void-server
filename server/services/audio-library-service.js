@@ -8,6 +8,9 @@ const fs = require('fs').promises;
 const path = require('path');
 const { dataPath } = require('../utils/data-dir');
 const { writeJsonAtomic, writeFileAtomic } = require('../lib/atomic-json');
+const { assertSafeId, isSafeId, resolveInside } = require('../lib/safe-path');
+const { HttpError } = require('../lib/http-error');
+const { extractAudioFingerprint } = require('../utils/audio-fingerprint');
 
 const LIBRARY_DIR = dataPath('audio', 'library');
 const INDEX_PATH = path.join(LIBRARY_DIR, 'index.json');
@@ -15,6 +18,42 @@ const INDEX_PATH = path.join(LIBRARY_DIR, 'index.json');
 const AUDIO_EXTENSIONS = ['wav', 'flac', 'mp3', 'ogg', 'opus', 'm4a', 'aac'];
 const AUDIO_CONTENT_TYPES = { wav: 'audio/wav', flac: 'audio/flac', mp3: 'audio/mpeg', ogg: 'audio/ogg', opus: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac' };
 const TEMPLATE_DIR = path.join(__dirname, '../../data_template/audio/library');
+
+// Every file of a track is LIBRARY_DIR/<trackId>.<ext>, and ids arrive in request paths, request bodies and
+// (for imported tracks) from other servers. So each function below that takes an id builds its paths here:
+// an id that is not one plain path segment ([A-Za-z0-9_-], lib/safe-path.js) answers 400, whatever the
+// caller checked.
+const trackFile = (trackId, ext) => resolveInside(LIBRARY_DIR, `${assertSafeId(trackId, 'track id')}.${ext}`);
+
+// A mood is a label (a mood slug, or free text on older tracks) and a key of index.moods, never a path
+const MOOD_LABEL = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,79}$/;
+const isMood = (mood) => typeof mood === 'string' && MOOD_LABEL.test(mood);
+const assertMood = (mood) => {
+  if (!isMood(mood)) throw new HttpError(400, 'Invalid mood');
+  return mood;
+};
+
+// index.moods[slug] when the index really has that entry (a slug such as "constructor" must not find
+// Object.prototype's)
+const moodStats = (index, slug) => (Object.hasOwn(index.moods, slug) ? index.moods[slug] : undefined);
+
+// Counts one more track in a mood, creating its entry when it is new
+function countInMood(index, slug) {
+  if (!moodStats(index, slug)) {
+    index.moods[slug] = {
+      slug,
+      trackCount: 0,
+      averageRating: 0,
+      lastUpdated: new Date().toISOString(),
+    };
+  }
+  index.moods[slug].trackCount++;
+}
+
+// A track received from a peer is code nobody here wrote. It is stored, listed and readable, but it is not
+// played, rendered or exported again until the owner approves it (approveTrack). Tracks imported before
+// reviews existed have no `review` and wait like the rest.
+const needsReview = (track) => track?.source === 'federation' && track.review?.status !== 'approved';
 
 let bootstrapComplete = false;
 
@@ -137,7 +176,7 @@ async function getAllTracks(filters = {}) {
  */
 async function getTrackById(trackId) {
   // Try to load full metadata from individual .json file
-  const metaPath = path.join(LIBRARY_DIR, `${trackId}.json`);
+  const metaPath = trackFile(trackId, 'json');
   const metaExists = await fs.access(metaPath).then(() => true).catch(() => false);
 
   let track = null;
@@ -156,7 +195,7 @@ async function getTrackById(trackId) {
   }
 
   // Load audio code
-  const audioPath = path.join(LIBRARY_DIR, `${trackId}.js`);
+  const audioPath = trackFile(trackId, 'js');
   const audioExists = await fs.access(audioPath).then(() => true).catch(() => false);
 
   if (audioExists) {
@@ -172,12 +211,12 @@ async function getTrackById(trackId) {
 
 /**
  * Find a track's rendered audio: the first <trackId>.<ext> in AUDIO_EXTENSIONS order that is a file
- * @param {string} trackId - Track ID (already checked to be a safe id)
+ * @param {string} trackId - Track ID
  * @returns {Promise<{ file: string, ext: string, size: number }|null>}
  */
 async function findTrackAudio(trackId) {
   for (const ext of AUDIO_EXTENSIONS) {
-    const file = path.join(LIBRARY_DIR, `${trackId}.${ext}`);
+    const file = trackFile(trackId, ext);
     const stat = await fs.stat(file).catch(() => null);
     if (stat?.isFile()) return { file, ext, size: stat.size };
   }
@@ -191,6 +230,8 @@ async function findTrackAudio(trackId) {
  * @returns {Promise<object>} - Updated track
  */
 async function updateTrackMood(trackId, newMood) {
+  const metaPath = trackFile(trackId, 'json');
+  assertMood(newMood);
   const index = await loadIndex();
   const trackIndex = index.tracks.findIndex(t => t.id === trackId);
 
@@ -202,24 +243,13 @@ async function updateTrackMood(trackId, newMood) {
   index.tracks[trackIndex].mood = newMood;
 
   // Update mood stats
-  if (index.moods[oldMood]) {
-    index.moods[oldMood].trackCount--;
-  }
-
-  if (!index.moods[newMood]) {
-    index.moods[newMood] = {
-      slug: newMood,
-      trackCount: 0,
-      averageRating: 0,
-      lastUpdated: new Date().toISOString(),
-    };
-  }
-  index.moods[newMood].trackCount++;
+  const oldStats = moodStats(index, oldMood);
+  if (oldStats) oldStats.trackCount--;
+  countInMood(index, newMood);
 
   await saveIndex(index);
 
   // Update individual metadata file
-  const metaPath = path.join(LIBRARY_DIR, `${trackId}.json`);
   await writeJsonAtomic(metaPath, index.tracks[trackIndex]);
 
   console.log(`✅ Reclassified track ${trackId} from ${oldMood} to ${newMood}`);
@@ -234,6 +264,7 @@ async function updateTrackMood(trackId, newMood) {
  * @returns {Promise<object>} - Updated track
  */
 async function updateTrackMetadata(trackId, updates) {
+  const metaPath = trackFile(trackId, 'json');
   const index = await loadIndex();
   const trackIndex = index.tracks.findIndex(t => t.id === trackId);
 
@@ -268,8 +299,13 @@ async function updateTrackMetadata(trackId, updates) {
     track.render = updates.render;
   }
 
+  // The owner's decision on a track received from a peer (approveTrack)
+  if (updates.review) {
+    track.review = updates.review;
+  }
+
   // Recalculate mood average rating if rating changed
-  if (updates.rating !== undefined && index.moods[track.mood]) {
+  if (updates.rating !== undefined && moodStats(index, track.mood)) {
     const moodTracks = index.tracks.filter(t => t.mood === track.mood);
     const ratedTracks = moodTracks.filter(t => t.rating !== null);
     if (ratedTracks.length > 0) {
@@ -281,10 +317,28 @@ async function updateTrackMetadata(trackId, updates) {
   await saveIndex(index);
 
   // Update individual metadata file
-  const metaPath = path.join(LIBRARY_DIR, `${trackId}.json`);
   await writeJsonAtomic(metaPath, track);
 
   return track;
+}
+
+/**
+ * Approve a track received from a peer, so it can be played, rendered and exported like the owner's own.
+ * Its fingerprint is taken from its code here, as for a track saved locally, never from the sender.
+ * @param {string} trackId - Track ID
+ * @returns {Promise<object>} - Updated track
+ */
+async function approveTrack(trackId) {
+  const track = await getTrackById(trackId);
+  if (!track) throw new HttpError(404, 'Track not found');
+  if (!needsReview(track)) throw new HttpError(409, 'This track is not waiting for review');
+
+  const approved = await updateTrackMetadata(trackId, {
+    review: { status: 'approved', approvedAt: new Date().toISOString() },
+    fingerprint: extractAudioFingerprint(track.audioCode),
+  });
+  console.log(`✅ Approved track ${trackId} from ${track.provenance?.sourceServerId || 'a peer'}`);
+  return approved;
 }
 
 /**
@@ -296,15 +350,19 @@ async function deleteTrack(trackId) {
   const trackIndex = index.tracks.findIndex(t => t.id === trackId);
 
   if (trackIndex === -1) {
+    assertSafeId(trackId, 'track id');
     throw new Error(`Track ${trackId} not found`);
   }
+
+  // An index entry whose id is not a safe file name (left by an import from before ids were checked) can
+  // still be removed: only the entry goes, no path is built from its id
+  const files = isSafeId(trackId) ? ['json', 'js', ...AUDIO_EXTENSIONS].map(ext => trackFile(trackId, ext)) : [];
 
   const track = index.tracks[trackIndex];
 
   // Update mood stats
-  if (index.moods[track.mood]) {
-    index.moods[track.mood].trackCount--;
-  }
+  const stats = moodStats(index, track.mood);
+  if (stats) stats.trackCount--;
 
   // Remove from index
   index.tracks.splice(trackIndex, 1);
@@ -312,7 +370,6 @@ async function deleteTrack(trackId) {
   await saveIndex(index);
 
   // Delete files
-  const files = ['json', 'js', ...AUDIO_EXTENSIONS].map(ext => path.join(LIBRARY_DIR, `${trackId}.${ext}`));
   await Promise.all(files.map(file => fs.rm(file, { force: true })));
 
   console.log(`🗑️ Deleted track ${trackId}`);
@@ -321,8 +378,8 @@ async function deleteTrack(trackId) {
 // A new track's metadata, with the defaults for anything metadata leaves out
 function newTrack(trackId, metadata) {
   return {
-    id: trackId,
-    mood: metadata.mood || 'content-aware',
+    id: assertSafeId(trackId, 'track id'),
+    mood: assertMood(metadata.mood || 'content-aware'),
     fingerprint: metadata.fingerprint || null,
     rating: metadata.rating || null,
     feedback: metadata.feedback || {
@@ -340,6 +397,9 @@ function newTrack(trackId, metadata) {
     source: metadata.source || 'manual',
     favorite: metadata.favorite || false,
     ...(metadata.render ? { render: metadata.render } : {}),
+    // Where a track from another server came from, and whether the owner has approved it
+    ...(metadata.provenance ? { provenance: metadata.provenance } : {}),
+    ...(metadata.review ? { review: metadata.review } : {}),
   };
 }
 
@@ -355,18 +415,10 @@ async function insertTrack(track, writeFiles) {
   await writeFiles();
 
   index.tracks.push(track);
-  if (!index.moods[track.mood]) {
-    index.moods[track.mood] = {
-      slug: track.mood,
-      trackCount: 0,
-      averageRating: 0,
-      lastUpdated: new Date().toISOString(),
-    };
-  }
-  index.moods[track.mood].trackCount++;
+  countInMood(index, track.mood);
 
   await saveIndex(index);
-  await writeJsonAtomic(path.join(LIBRARY_DIR, `${track.id}.json`), track);
+  await writeJsonAtomic(trackFile(track.id, 'json'), track);
   return track;
 }
 
@@ -379,7 +431,7 @@ async function insertTrack(track, writeFiles) {
  */
 async function addTrack(trackId, audioCode, metadata) {
   const track = await insertTrack(newTrack(trackId, metadata), () =>
-    fs.writeFile(path.join(LIBRARY_DIR, `${trackId}.js`), audioCode, 'utf-8')
+    fs.writeFile(trackFile(trackId, 'js'), audioCode, 'utf-8')
   );
   console.log(`✅ Added track ${trackId} to library`);
   return track;
@@ -387,14 +439,14 @@ async function addTrack(trackId, audioCode, metadata) {
 
 /**
  * Add an audio-only track (no Tone.js code): the WAV is written atomically as <trackId>.wav
- * @param {string} trackId - Track ID (already checked to be a safe id)
+ * @param {string} trackId - Track ID
  * @param {Buffer} wav - WAV bytes
  * @param {object} metadata - Track metadata (source, render, ...)
  * @returns {Promise<object>} - Created track
  */
 async function addAudioTrack(trackId, wav, metadata) {
   const track = await insertTrack(newTrack(trackId, metadata), () =>
-    writeFileAtomic(path.join(LIBRARY_DIR, `${trackId}.wav`), wav)
+    writeFileAtomic(trackFile(trackId, 'wav'), wav)
   );
   console.log(`✅ Added audio track ${trackId} to library (${wav.length} bytes)`);
   return track;
@@ -425,6 +477,9 @@ module.exports = {
   findTrackAudio,
   updateTrackMood,
   updateTrackMetadata,
+  approveTrack,
+  needsReview,
+  isMood,
   deleteTrack,
   addTrack,
   addAudioTrack,
