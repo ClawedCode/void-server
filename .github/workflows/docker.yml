@@ -5,14 +5,57 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build and smoke-test the image without pushing it (pushing also needs a v* tag ref)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
 
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
+  # Keep in step with the Dockerfile base image and pr-checks.yml
+  NODE_VERSION: '24'
 
 jobs:
-  build-and-push:
+  # Same unit + boot smoke gate as pull requests, so a tag never publishes an image from a red tree
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci && cd client && npm ci
+
+      - name: Unit tests
+        run: npm run test:unit
+        env:
+          # Runner VMs restrict unprivileged user namespaces, so Chromium's sandbox cannot start there
+          VOID_IN_CONTAINER: '1'
+
+      - name: Boot smoke test
+        run: npm run smoke
+
+  build-and-push:
+    needs: [test]
+    runs-on: ubuntu-latest
+    # Two platforms, arm64 under QEMU
+    timeout-minutes: 90
+    env:
+      # Push only for a v* tag ref, and never on a dispatched dry run (inputs is empty on tag pushes)
+      PUSH: ${{ startsWith(github.ref, 'refs/tags/v') && !inputs.dry_run }}
     permissions:
       contents: read
       packages: write
@@ -29,7 +72,41 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
+      # Build the amd64 image into the local daemon and check it before anything is pushed
+      - name: Build image for the smoke test
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
+        with:
+          context: .
+          load: true
+          tags: void-server:ci
+          cache-from: type=gha
+          platforms: linux/amd64
+
+      - name: Smoke-test the image (boot, core migrations, plugin rebuild)
+        run: |
+          docker run -d --name void-smoke -e VOID_LITE_MODE=true void-server:ci
+          for i in $(seq 1 60); do
+            if docker exec void-smoke node -e "fetch('http://127.0.0.1:4401/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"; then break; fi
+            [ "$i" = 60 ] && { echo "::error::/health never answered 200"; exit 1; }
+            sleep 2
+          done
+          # Degraded mode (for example, boot migrations that cannot run) answers 503 here
+          docker exec void-smoke node -e "
+            const key = require('fs').readFileSync('/app/data/.owner-key', 'utf8').trim()
+            fetch('http://127.0.0.1:4401/api/system/health', { headers: { authorization: 'Bearer ' + key } })
+              .then(async r => { console.log('/api/system/health', r.status, await r.text()); process.exit(r.status === 200 ? 0 : 1) })
+              .catch(err => { console.error(err); process.exit(1) })"
+          # What installing a user plugin does in the container: a client rebuild that discovers data/plugins
+          docker exec void-smoke sh -c 'mkdir -p /app/data/plugins && mv /app/plugins/void-plugin-ascii /app/data/plugins/ && cd /app/client && npm run build'
+          docker exec void-smoke sh -c 'ls /app/client/dist/assets | grep -q "^AsciiGeneratorPage-"' || { echo "::error::rebuilt client is missing the user plugin"; exit 1; }
+          echo "Image size: $(docker image inspect void-server:ci --format '{{.Size}}') bytes"
+
+      - name: Container logs
+        if: failure()
+        run: docker logs void-smoke || true
+
       - name: Log in to Container Registry
+        if: env.PUSH == 'true'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -49,12 +126,12 @@ jobs:
             # Tag with major.minor for release tags (v1.0.0 -> 1.0)
             type=semver,pattern={{major}}.{{minor}}
 
-      - name: Build and push Docker image
+      - name: Build (and on release, push) Docker image
         id: build-and-push
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
-          push: true
+          push: ${{ env.PUSH == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
@@ -63,6 +140,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
 
       - name: Generate artifact attestation
+        if: env.PUSH == 'true'
         uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1.4.4
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
@@ -72,8 +150,9 @@ jobs:
   # Create GitHub Release when a tag is pushed
   create-release:
     needs: [build-and-push]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && !inputs.dry_run
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -82,7 +161,7 @@ jobs:
 
       - name: Extract version from tag
         id: version
-        run: echo "version=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+        run: echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
 
       - name: Extract changelog for version
         id: changelog

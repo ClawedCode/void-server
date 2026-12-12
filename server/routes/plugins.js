@@ -17,7 +17,7 @@
  */
 const express = require('express');
 const { requireOwner } = require('../middleware/require-owner');
-const { unloadPlugin, getLoadedPlugins, toPublicPlugin } = require('../plugin-loader');
+const { unloadPlugin, getLoadedPlugins, toPublicPlugin, publicPlugins } = require('../plugin-loader');
 const audit = require('../services/audit-log');
 const { coreNotice } = require('../services/core-notices');
 const { broadcastToOwner } = require('../utils/broadcast');
@@ -49,8 +49,8 @@ const RESERVED_MOUNT_SEGMENTS = new Set([
   'logs', 'plugins', 'settings', 'chat', 'prompts', 'memories', 'browsers', 'ipfs', 'federation',
   'audio', 'images', 'renders', 'walkthroughs',
   // Core API prefixes (/api/<segment>)
-  'ai', 'audit', 'backup', 'client-errors', 'features', 'imagegen', 'incidents', 'jobs', 'mcp',
-  'media', 'notifications', 'owner', 'pm2', 'policy', 'secrets', 'server', 'system', 'version'
+  'ai', 'audit', 'backup', 'client-errors', 'dashboard', 'features', 'imagegen', 'incidents', 'jobs', 'mcp',
+  'media', 'notifications', 'owner', 'pm2', 'policy', 'queues', 'secrets', 'server', 'system', 'version'
 ]);
 
 // Why a requested mount path is refused, or null when it is usable
@@ -109,7 +109,10 @@ const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugi
     res.json({
       installed: installedWithStatus,
       available,
-      loadedPlugins: loaded.map(toPublicPlugin)
+      // A plugin disabled since boot keeps its routes until the restart but serves no dashboard widgets
+      loadedPlugins: publicPlugins(loaded, {
+        isEnabled: name => installedWithStatus.find(p => p.name === name)?.enabled !== false
+      })
     });
   });
 

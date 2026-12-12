@@ -165,7 +165,7 @@ test('disabling refuses the endpoint again', async () => {
 })
 
 test('tool calls and settings changes are audited without query text or keys', async () => {
-  await new Promise(resolve => setTimeout(resolve, 50))
+  await audit.flush()
   const { events } = await audit.list({ limit: 50 })
   const actions = events.map(e => e.action)
   assert.ok(actions.includes('mcp.tool.call'))

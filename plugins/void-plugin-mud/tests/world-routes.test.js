@@ -45,8 +45,10 @@ const startPlugin = async (t, { capabilities = ['ai'], reply = fakeDress, worker
   return { call, audits, prompts, dataDir: ctx.dataDir }
 }
 
+// Polls for the outcome; the deadline only turns a stuck entry into a failure, so it is generous enough
+// for a heavily loaded machine (a healthy run reaches the status in well under a second)
 const waitFor = async (call, id, statuses) => {
-  const deadline = Date.now() + 15_000
+  const deadline = Date.now() + 60_000
   while (Date.now() < deadline) {
     const res = await call('GET', `/staging/${id}`)
     if (statuses.includes(res.body.entry?.status)) return res

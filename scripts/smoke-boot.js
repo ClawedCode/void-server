@@ -115,7 +115,7 @@ const run = async (log, tmp) => {
     console.log(`smoke: still running after ${STAY_UP_MS}ms`)
 
     // The owner gate: API routes refuse callers without the owner key; sign-in status stays public.
-    for (const [urlPath, expected] of [['/api/memories', 401], ['/api/system/health', 401], ['/api/jobs', 401], ['/api/plugins', 401], ['/wallet/api/wallet/groups', 401], ['/api/owner/status', 200]]) {
+    for (const [urlPath, expected] of [['/api/memories', 401], ['/api/system/health', 401], ['/api/jobs', 401], ['/api/plugins', 401], ['/api/queues', 401], ['/wallet/api/wallet/groups', 401], ['/api/owner/status', 200]]) {
       const got = await getStatus(port, urlPath)
       if (got !== expected) throw new Error(`GET ${urlPath} returned ${got}, expected ${expected}`)
     }

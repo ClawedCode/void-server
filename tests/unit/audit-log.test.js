@@ -57,6 +57,15 @@ test('concurrent records keep call order', async () => {
   assert.deepEqual(targets, Array.from({ length: 40 }, (_, i) => String(i)))
 })
 
+test('flush waits for records nobody awaited', async () => {
+  const dir = tmpDir()
+  const audit = createAuditLog({ dir, now: clockAt('2026-03-01T00:00:00.000Z') })
+  for (let i = 0; i < 5; i++) audit.record(null, 'flush.test', String(i))
+  await audit.flush()
+  assert.equal(readLines(path.join(dir, '2026-03.jsonl')).length, 5)
+  await audit.flush() // nothing pending
+})
+
 test('events roll over into a new file each month', async () => {
   const dir = tmpDir()
   let now = new Date('2026-01-31T23:59:59.000Z')

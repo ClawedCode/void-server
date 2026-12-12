@@ -37,9 +37,9 @@ test.before(async () => {
 })
 test.after(() => new Promise(resolve => server.close(resolve)))
 
-// record() is fire-and-forget at call sites; give the append queue a moment.
+// record() is fire-and-forget at call sites; wait for the queued writes.
 const latest = async (n) => {
-  await new Promise(resolve => setTimeout(resolve, 50))
+  await audit.flush()
   return (await audit.list({ limit: n })).events
 }
 

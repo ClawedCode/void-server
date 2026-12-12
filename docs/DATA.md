@@ -32,7 +32,7 @@ data/
 ├── update/             # Self-update: status.json, update.log (+ update.prev.log) and update.lock while a run is active
 ├── audit/              # Append-only operator audit log, one YYYY-MM.jsonl per month (0600)
 ├── mcp/                # MCP server: config.json ({ enabled, allowWrite }, both off by default) and .key (HTTP bearer key, 0600); see MCP.md
-├── config/             # features.json: owner overrides for optional features (Settings › Features)
+├── config/             # features.json: owner overrides for optional features (Settings › Features); dashboard-layout.json: the dashboard layout (see below)
 ├── logs/               # client-errors.jsonl (+ client-errors.1.jsonl): browser error reports (0700 / 0600)
 ├── incidents/          # incidents.json: recurring failures grouped by fingerprint (0600)
 ├── notifications/      # notifications.json: the notification center behind the header bell (0600)
@@ -42,6 +42,7 @@ data/
 ├── policy/             # Output policy (Settings › Policy): rules.json and violations.jsonl (+ violations.1.jsonl), 0700 / 0600; see AI-SAFETY.md
 ├── agent-safety/       # trust.json: default trust-store file of the agent-safety helpers (features pass their own file; 0600)
 ├── plugin-workers/     # status.json: last known state of each plugin worker, read by npm run doctor
+├── queues/             # <plugin-name>/<name>.json: time-slotted plugin queues (0600; see Queues below)
 ├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
 ├── void-plugin-animation/ # Animation workspace: creations/<id>.json, one per creation (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
@@ -72,6 +73,57 @@ data/
 Only features listed here are pinned; any other feature follows auto-detection or its default (every optional feature is on by default, except image generation, which is detected as on once a generator is enabled in `imagegen/config.json`). `PUT /api/features/:id` with `{ "enabled": null }` removes an entry. Turning a feature off never touches its data (`data/wallets/`, `data/federation/`, `data/ipfs/`, `data/audio/`, `data/browsers/`, `data/media/renders/`, `data/walkthroughs/`): it only hides the pages, suspends the jobs and blocks the API routes, and turning it back on brings everything back. A file that is not valid JSON is logged and left alone: every feature uses its default and changes answer 500 until you fix or delete it. Deleting the file resets every feature to its default.
 
 `scheduler/state.json` keeps entries for jobs that are not registered right now (a disabled plugin, say), so their history and the owner's settings come back with them. A lock file left behind by a process that died mid-run is reported as an interrupted run at the next boot and removed.
+
+## Dashboard layout
+
+`config/dashboard-layout.json` holds the owner's dashboard arrangement from **Edit layout**, written atomically, so it is the same on every device:
+
+```json
+{
+  "version": 1,
+  "widgets": [
+    { "key": "core:services", "size": "lg", "hidden": false },
+    { "key": "void-plugin-mud:summary", "size": "sm", "hidden": false },
+    { "key": "core:tips", "size": "sm", "hidden": true }
+  ],
+  "updatedAt": "2026-12-11T10:00:00.000Z"
+}
+```
+
+- `key` is `core:<id>` for a core card (`hero`, `services`, `health`, `ready`, `tips`) or `<plugin name>:<id>` for a plugin widget ([PLUGINS.md](PLUGINS.md#dashboard-widgets)); `size` is `sm`, `md` or `lg`. Order is the dashboard order.
+- Widgets not listed (new core cards, a newly installed plugin) appear after the listed ones at their default size. Entries for widgets that are not loaded (a disabled plugin) are skipped on the dashboard and kept in the file, so the widget returns where it was.
+- API (owner only): `GET /api/dashboard/layout` answers `{ layout }` (`null` without a saved layout), `PUT /api/dashboard/layout` with `{ widgets }` replaces it (at most 100 entries, unknown fields, bad keys or sizes and duplicate keys answer 400; the body is capped at 16 KB), and `DELETE /api/dashboard/layout` (**Reset to default**) removes the file.
+- A file that does not parse or validate reads as the default layout and is replaced by the next save. Deleting it resets the dashboard.
+
+## Queues
+
+`queues/<plugin-name>/<name>.json` is one time-slotted queue of a plugin with the `queue` capability ([PLUGINS.md](PLUGINS.md#time-slotted-queues-queue-capability)), written atomically (0600) with each change serialised per file:
+
+```json
+{
+  "version": 1,
+  "slotMs": 900000,
+  "retry": { "baseMs": 60000, "factor": 2, "capMs": 3600000, "maxAttempts": 5 },
+  "items": [
+    {
+      "id": "scene-12",
+      "payload": { "scene": 12 },
+      "scheduledFor": null,
+      "slotAt": "2026-12-11T10:15:00.000Z",
+      "status": "queued",
+      "attempts": 1,
+      "nextAttemptAt": "2026-12-11T10:17:00.000Z",
+      "lastError": "renderer unavailable",
+      "finishedAt": null
+    }
+  ]
+}
+```
+
+- `scheduledFor` is the time the plugin asked for, or `null`; `slotAt` is when the item runs (its `scheduledFor`, or the slot it was given). Items are kept in `slotAt` order.
+- `status` is `queued`, `running`, `done` or `failed`. `nextAttemptAt` is set while a failed attempt waits for its retry; `lastError` is scrubbed of secrets.
+- At most 1000 items; only the 50 most recent `done` items are kept. Payloads are at most 16 KiB of JSON.
+- The owner reorders, retries and removes items under **Settings → Jobs → Queues**. Disabling or uninstalling the plugin leaves its queues in place; deleting a file deletes that queue. A file that cannot be read is logged and left out of the list.
 
 ## Notifications
 
