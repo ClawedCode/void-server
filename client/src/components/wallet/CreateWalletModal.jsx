@@ -82,8 +82,11 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
       <div className="space-y-4">
         {/* Name */}
         <div>
-          <label className="block text-sm text-text-secondary mb-1">Wallet Name</label>
+          <label htmlFor="wallet-create-name" className="block text-sm text-text-secondary mb-1">
+            Wallet Name
+          </label>
           <input
+            id="wallet-create-name"
             type="text"
             name="name"
             data-testid="wallet-name"
@@ -96,11 +99,12 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
 
         {/* Seed Phrase */}
         <div>
-          <label className="block text-sm text-text-secondary mb-1">
+          <label htmlFor="wallet-import-secret" className="block text-sm text-text-secondary mb-1">
             Seed Phrase or Private Key
           </label>
           <div className="relative">
             <textarea
+              id="wallet-import-secret"
               value={seedPhrase}
               onChange={e => setSeedPhrase(e.target.value)}
               placeholder="Enter 12/24 word seed phrase or base58 private key..."
@@ -132,7 +136,9 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
         {previewAddresses.length > 0 && (
           <div>
             <div className="flex items-center justify-between mb-2">
-              <label className="text-sm text-text-secondary">Select Addresses to Import</label>
+              <span id="wallet-import-addresses" className="text-sm text-text-secondary">
+                Select Addresses to Import
+              </span>
               <div className="space-x-2 text-xs">
                 <button
                   onClick={() => setSelectedIndices(previewAddresses.map(a => a.accountIndex))}
@@ -148,7 +154,11 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
                 </button>
               </div>
             </div>
-            <div className="max-h-48 overflow-y-auto space-y-1 border border-border rounded-lg">
+            <div
+              role="group"
+              aria-labelledby="wallet-import-addresses"
+              className="max-h-48 overflow-y-auto space-y-1 border border-border rounded-lg"
+            >
               {previewAddresses.map(addr => (
                 <label
                   key={addr.accountIndex}

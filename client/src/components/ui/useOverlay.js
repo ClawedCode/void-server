@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
 
 // Shared behaviour for Modal and MobileDrawer while they are open: focus moves into the panel and
-// is trapped there (Tab / Shift+Tab cycle), Escape closes the topmost overlay only, page scroll is
-// locked, and focus returns to the element that had it when the overlay closes.
+// is trapped there (Tab / Shift+Tab cycle), Escape closes the topmost overlay only (unless
+// closeOnEscape is false), page scroll is locked, and focus returns to the element that had it when
+// the overlay closes.
 
 const FOCUSABLE = [
   'a[href]',
@@ -24,7 +25,10 @@ export const getFocusable = container =>
 const layers = [];
 let savedOverflow = '';
 
-export const useOverlay = (open, { containerRef, onClose, initialFocusRef }) => {
+export const useOverlay = (
+  open,
+  { containerRef, onClose, initialFocusRef, closeOnEscape = true }
+) => {
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -48,6 +52,7 @@ export const useOverlay = (open, { containerRef, onClose, initialFocusRef }) => 
     const onKeyDown = event => {
       if (layers[layers.length - 1] !== layer) return;
       if (event.key === 'Escape') {
+        if (!closeOnEscape) return;
         event.stopPropagation();
         onCloseRef.current?.();
         return;
@@ -78,5 +83,5 @@ export const useOverlay = (open, { containerRef, onClose, initialFocusRef }) => 
       if (!layers.length) document.body.style.overflow = savedOverflow;
       if (previous?.focus && document.contains(previous)) previous.focus({ preventScroll: true });
     };
-  }, [open, containerRef, initialFocusRef]);
+  }, [open, containerRef, initialFocusRef, closeOnEscape]);
 };

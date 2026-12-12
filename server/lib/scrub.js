@@ -4,6 +4,7 @@
 // Patterns are compiled once; the registered-value pattern is rebuilt only when the set grows.
 const util = require('util')
 const { wordlists } = require('bip39')
+const { escapeRegex } = require('./escape-regex')
 
 const MIN_SECRET_LENGTH = 8
 const MNEMONIC_MIN_WORDS = 12
@@ -62,7 +63,6 @@ const registered = new Set()
 let registeredPattern = null
 let registeredDirty = false
 
-const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 const registerSecret = (value) => {
   if (typeof value !== 'string') return

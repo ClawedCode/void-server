@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, ShieldCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { apiJson } from '../utils/api';
+import { apiJson } from '../../utils/api';
 
 const PAGE_SIZE = 100;
 

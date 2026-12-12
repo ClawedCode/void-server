@@ -47,21 +47,23 @@ function signMemory(memory, publicKey) {
  * @returns {Object} { valid: boolean, error?: string, signer?: string }
  */
 function verifyMemorySignature(memory) {
-  if (!memory.federation?.signature || !memory.federation?.signer || !memory.federation?.contentHash) {
+  const { signature, signer, contentHash } = memory.federation || {};
+  if (!signature || !signer || !contentHash) {
     return { valid: false, error: 'Missing signature fields' };
   }
+  if (![signature, signer, contentHash].every(value => typeof value === 'string')) {
+    return { valid: false, error: 'Malformed signature fields' };
+  }
 
-  const signature = bs58.decode(memory.federation.signature);
-  const publicKey = bs58.decode(memory.federation.signer);
-  const messageBytes = Buffer.from(memory.federation.contentHash, 'utf-8');
+  // The fields come from another server: bs58 and nacl throw on text that is not base58 or has the wrong size
+  let valid = false;
+  try {
+    valid = nacl.sign.detached.verify(Buffer.from(contentHash, 'utf-8'), bs58.decode(signature), bs58.decode(signer));
+  } catch {
+    return { valid: false, error: 'Malformed signature' };
+  }
 
-  const valid = nacl.sign.detached.verify(messageBytes, signature, publicKey);
-
-  return {
-    valid,
-    signer: memory.federation.signer,
-    contentHash: memory.federation.contentHash
-  };
+  return { valid, signer, contentHash };
 }
 
 /**

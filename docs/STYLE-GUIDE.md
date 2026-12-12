@@ -20,7 +20,7 @@ Lint enforces the color, alert/confirm, bare `fetch`, polling and shell rules (`
 
 ## UI Kit
 
-`client/src/components/ui/` holds the shared, accessible, theme-based components: Modal, ConfirmDialog (`confirm()`), Tabs, CustomSelect, MultiSelect, PageHeader, StatsCard, EmptyState, Spinner, DiffViewer, ErrorBoundary, ConnectionStatus, MobileDrawer, ProgressBar, ToggleSwitch and SlotQueueList. The catalog with every component's props is [client/src/components/ui/README.md](../client/src/components/ui/README.md).
+`client/src/components/ui/` holds the shared, accessible, theme-based components: Modal, ConfirmDialog (`confirm()`), Tabs, CustomSelect, MultiSelect, PageHeader, StatsCard, EmptyState, LoadError, Spinner, DiffViewer, ErrorBoundary, ConnectionStatus, CopyButton, MobileDrawer, ProgressBar, ToggleSwitch and SlotQueueList. The catalog with every component's props is [client/src/components/ui/README.md](../client/src/components/ui/README.md).
 
 **Use the kit before writing a new one.** Import from the barrel (`import { Modal, confirm } from '../components/ui'`; plugins use `@void/components/ui`). If a page needs something the kit lacks and another page could use it too, add it to the kit with a README section; a unit test fails when a component in that folder is missing from `index.js` or the README.
 
@@ -255,6 +255,7 @@ Reach for these in `server/lib/` (and `server/middleware/`) before writing the p
 | `atomic-json.js` | `readJson`, `writeJsonAtomic`, `updateJson` (serialized read-modify-write) for files under `data/`; `writeFileAtomic` for bytes (an image) |
 | `safe-path.js` | `assertSafeId`, `resolveInside` for ids and paths taken from a request |
 | `slot-queue.js` | Pure time-slotted queue state (`enqueue`, `reorder`, `due`, `start`, `complete`, `fail` with exponential retry); plugins use it through the `queue` capability, which stores it with `services/slot-queue-store.js` |
+| `escape-regex.js` | `escapeRegex(s)`: a string as a literal inside a `RegExp` source |
 | `coalesce.js` | `coalesce(keyFn, fn)`: concurrent calls with the same key share one in-flight promise (probe runs, one-click launches) |
 | `ttl-cache.js` | `createTtlCache({ maxSize })` with `getOrSet(key, ttlMs, load)`, `delete`, `clear`: cached value or one shared load; failed loads are not kept, and `ttlMs` may be a function of the value (0 stores nothing) |
 | `safe-listener.js` | `safeListener(label, fn, { onError })` for an async EventEmitter or socket listener, so a rejection is logged instead of becoming an unhandled rejection |
@@ -286,14 +287,16 @@ import { Home, Box, Settings, Check, X } from 'lucide-react';
 ## Component Patterns
 
 ### Page Header
+Use the kit's `PageHeader` (icon, `<h1>` title, description, right-aligned actions that wrap below on small screens):
 ```jsx
-<div className="flex items-center gap-3">
-  <Icon className="w-8 h-8 text-primary" />
-  <div>
-    <h1 className="text-2xl font-bold text-text-primary">Page Title</h1>
-    <p className="text-secondary text-sm">Page description</p>
-  </div>
-</div>
+import { PageHeader } from '../components/ui';
+
+<PageHeader
+  icon={Icon}
+  title="Page Title"
+  description="Page description"
+  actions={<button className="btn btn-primary">Action</button>}
+/>
 ```
 
 ### Card

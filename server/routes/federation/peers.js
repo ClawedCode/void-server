@@ -5,12 +5,17 @@
 
 const express = require('express');
 const { getFederationService, TRUST_LEVELS } = require('../../services/federation/federation-service');
-const { requireFederationRole } = require('../../middleware/federation-auth');
+const { requireFederationRole, isFederationAdmin } = require('../../middleware/federation-auth');
 const { validateFederationEndpoint } = require('../../utils/endpoint-validation');
 const audit = require('../../services/audit-log');
 const { ensurePeerServiceInitialized, reconciledPeerService } = require('./shared');
 
 const router = express.Router();
+
+// A peer as `req`'s caller may see it. The reason for a block is the owner's own note, so the public
+// peer reads leave it out for everyone but admin callers.
+const withoutBlockReason = ({ blockReason: _ownerNote, ...peer }) => peer;
+const peerFor = (req) => (isFederationAdmin(req) ? (peer) => peer : withoutBlockReason);
 
 // POST /api/federation/peers/neo4j - Add/update a peer
 // trustLevel can raise an existing peer's trust or block it; PUT .../trust lowers it, .../unblock unblocks
@@ -67,7 +72,7 @@ router.get('/peers/neo4j', async (req, res) => {
   await reconciledPeerService();
   const peers = getFederationService().listPeers({
     includeBlocked: req.query.includeBlocked === 'true'
-  });
+  }).map(peerFor(req));
 
   res.json({
     success: true,
@@ -81,7 +86,7 @@ router.get('/peers/neo4j/healthy', async (req, res) => {
 
   const minHealth = Math.max(0, Math.min(1, parseFloat(req.query.minHealth) || 0.5));
   await reconciledPeerService();
-  const peers = getFederationService().listPeers({ minHealthScore: minHealth });
+  const peers = getFederationService().listPeers({ minHealthScore: minHealth }).map(peerFor(req));
 
   res.json({
     success: true,
@@ -94,7 +99,7 @@ router.get('/peers/neo4j/healthy', async (req, res) => {
 router.get('/peers/neo4j/trusted', async (req, res) => {
 
   await reconciledPeerService();
-  const peers = getFederationService().listPeers({ trustLevel: 'trusted' });
+  const peers = getFederationService().listPeers({ trustLevel: 'trusted' }).map(peerFor(req));
 
   res.json({
     success: true,
@@ -140,7 +145,7 @@ router.get('/peers/neo4j/:serverId', async (req, res) => {
 
   res.json({
     success: true,
-    peer
+    peer: peerFor(req)(peer)
   });
 });
 

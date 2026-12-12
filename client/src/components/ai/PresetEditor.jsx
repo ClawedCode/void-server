@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { X, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, RefreshCw, Save } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getJson, sendJson, errorMessage } from './api';
@@ -18,13 +18,32 @@ const slugify = name =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 64);
 
-const Field = ({ label, hint, children }) => (
-  <label className="block space-y-1">
-    <span className="text-sm text-[var(--color-text-secondary)]">{label}</span>
-    {children}
-    {hint && <span className="block text-xs text-[var(--color-text-secondary)]">{hint}</span>}
-  </label>
-);
+// Wraps one control in its label. `group` is for several controls (a list with buttons): a label
+// would forward clicks to the first of them, so the caption names a group instead.
+const Field = ({ label, hint, group = false, children }) => {
+  const captionId = useId();
+  const caption = (
+    <span id={group ? captionId : undefined} className="text-sm text-[var(--color-text-secondary)]">
+      {label}
+    </span>
+  );
+  const note = hint && (
+    <span className="block text-xs text-[var(--color-text-secondary)]">{hint}</span>
+  );
+  return group ? (
+    <div role="group" aria-labelledby={captionId} className="block space-y-1">
+      {caption}
+      {children}
+      {note}
+    </div>
+  ) : (
+    <label className="block space-y-1">
+      {caption}
+      {children}
+      {note}
+    </label>
+  );
+};
 
 const OptionCard = ({ active, disabled, onClick, title, sub, testId }) => (
   <button
@@ -468,6 +487,7 @@ const PresetEditor = ({
               </p>
             )}
             <Field
+              group
               label="Fallbacks"
               hint="Tried in order after this preset still fails with a rate or usage limit, an overload, a timeout, a network error or out of memory. Never after auth, billing, refusal or truncation errors. A call with images skips presets without vision."
             >

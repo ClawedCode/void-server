@@ -46,8 +46,11 @@ ${signature.signature}
       <div className="space-y-4">
         {/* Message Input */}
         <div>
-          <label className="block text-sm text-text-secondary mb-1">Message to Sign</label>
+          <label htmlFor="wallet-sign-message" className="block text-sm text-text-secondary mb-1">
+            Message to Sign
+          </label>
           <textarea
+            id="wallet-sign-message"
             value={message}
             onChange={e => setMessage(e.target.value)}
             placeholder="Enter message..."
@@ -70,7 +73,7 @@ ${signature.signature}
       {/* Signature Output */}
       <div>
         <div className="flex items-center justify-between mb-2">
-          <label className="text-sm text-text-secondary">Signed Message</label>
+          <span className="text-sm text-text-secondary">Signed Message</span>
           {signature && (
             <button
               onClick={() =>

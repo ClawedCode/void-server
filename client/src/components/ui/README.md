@@ -27,6 +27,7 @@ Dialog with `aria-modal`, a focus trap (Tab / Shift+Tab cycle inside), Escape to
 | `size`            | `'sm' \| 'narrow' \| 'md' \| 'lg' \| 'wide' \| 'xl'` | `'md'`           | Max width: `sm` 24rem, `narrow` 28rem, `md` 32rem, `lg` 42rem, `wide` 48rem, `xl` 56rem |
 | `initialFocusRef` | ref                                                  | first focusable  | Element focused on open                                                                 |
 | `closeOnBackdrop` | bool                                                 | `true`           |                                                                                         |
+| `closeOnEscape`   | bool                                                 | `true`           | `false` leaves Escape to the content (the sign-in terminal)                             |
 | `ariaLabel`       | string                                               |                  | Label when there is no `title`                                                          |
 | `closeLabel`      | string                                               | `'Close'`        | Close button tooltip and accessible name                                                |
 | `closeTestId`     | string                                               | `<testId>-close` | `data-testid` of the close button                                                       |
@@ -275,5 +276,5 @@ Catches render errors below it and shows a fallback with "Try again" and "Reload
 - `keyNav.js` - `nextTabIndex`, `nextOptionIndex`, `typeaheadIndex`: the roving-index key logic, unit-tested.
 - `../../utils/clipboard.js` - `copyText(text, { success, failure })`, the one place that calls `navigator.clipboard`.
 - `confirmStore.js` - the queue behind `confirm()`.
-- `useOverlay.js` - focus trap, Escape, scroll lock and focus restore for Modal and MobileDrawer.
+- `useOverlay.js` - focus trap, Escape, scroll lock and focus restore for Modal and MobileDrawer; call it directly for a dialog with its own layout (the prompt HistoryDrawer). A unit test fails when a `role="dialog"` does not use it.
 - `useListbox.js` - open state and keyboard handling for CustomSelect and MultiSelect.

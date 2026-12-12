@@ -42,6 +42,7 @@ plugins/*
 !plugins/void-plugin-vocals/
 !plugins/void-plugin-animation/
 !plugins/void-plugin-cards/
+!plugins/void-plugin-livecode/
 !plugins/void-plugin-devtools/
 
 # Legacy config directory (v0.7.x and earlier)

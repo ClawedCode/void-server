@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { KeyRound, Smartphone, LogOut, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { apiJson } from '../utils/api';
-import { fetchOwnerStatus, signOut } from '../utils/owner';
-import { formatDate } from '../utils/format';
+import { apiJson } from '../../utils/api';
+import { fetchOwnerStatus, signOut } from '../../utils/owner';
+import { formatDate } from '../../utils/format';
 
 const MIN_LENGTH = 8;
 

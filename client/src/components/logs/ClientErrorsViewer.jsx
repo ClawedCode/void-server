@@ -1,9 +1,9 @@
 import React, { useEffect } from 'react';
 import { Globe, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { apiJson } from '../utils/api';
-import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
-import { useSocketEvent } from '../hooks/useSocketEvent';
+import { apiJson } from '../../utils/api';
+import { useVisibleRefetch } from '../../hooks/useVisibleRefetch';
+import { useSocketEvent } from '../../hooks/useSocketEvent';
 
 const when = iso => (iso ? new Date(iso).toLocaleString() : '—');
 

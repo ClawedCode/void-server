@@ -6,7 +6,7 @@ const path = require('path')
 const express = require('express')
 const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-service')
 const ownerPassword = require('../../server/services/owner-password-service')
-const { ownerGate, isPublicRoute } = require('../../server/middleware/owner-gate')
+const { ownerGate, isPublicRoute, openPluginRoutes, closePluginRoutes, publicRoutes } = require('../../server/middleware/owner-gate')
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-gate-'))
 loadOrCreateKey(dir)
@@ -85,4 +85,42 @@ test('owner routes other than sign-in are not public', async () => {
   }
   assert.equal(isPublicRoute('POST', '/api/version'), false)
   assert.equal(isPublicRoute('GET', '/api/version/check'), false)
+})
+
+test('an in-tree plugin public route opens only at its exact path and method under the mount path', async (t) => {
+  t.after(() => closePluginRoutes('void-plugin-livecode'))
+  assert.equal(await call('POST', '/api/livecode/audience/suggestions'), 401, 'closed until the loader opens it')
+
+  const opened = openPluginRoutes('void-plugin-livecode', '/api/stream')
+  assert.deepEqual(opened, ['GET /api/stream/audience/status', 'POST /api/stream/audience/suggestions', 'GET /api/stream/obs/state'])
+  for (const [method, route] of [
+    ['GET', '/api/stream/audience/status'],
+    ['POST', '/api/stream/audience/suggestions'],
+    ['POST', '/api/STREAM/audience/suggestions/'],
+    ['GET', '/api/stream/obs/state']
+  ]) {
+    assert.equal(await call(method, route), 200, `${method} ${route}`)
+  }
+  for (const [method, route] of [
+    ['GET', '/api/stream/audience/suggestions'],
+    ['DELETE', '/api/stream/audience/suggestions'],
+    ['POST', '/api/stream/audience/status'],
+    ['GET', '/api/stream/audience/suggestions/x'],
+    ['GET', '/api/stream/obs/state/x'],
+    ['GET', '/api/stream/state'],
+    ['GET', '/api/stream/approved'],
+    ['POST', '/api/stream/session'],
+    ['POST', '/api/livecode/audience/suggestions']
+  ]) {
+    assert.equal(await call(method, route), 401, `${method} ${route}`)
+  }
+  assert.ok(publicRoutes().some(([methods, pattern]) => methods.includes('POST') && pattern.test('/api/stream/audience/suggestions')))
+
+  closePluginRoutes('void-plugin-livecode')
+  assert.equal(await call('POST', '/api/stream/audience/suggestions'), 401, 'closed again')
+})
+
+test('plugins without listed public routes open nothing', () => {
+  assert.deepEqual(openPluginRoutes('void-plugin-cards', '/api/cards'), [])
+  assert.equal(isPublicRoute('GET', '/api/cards/templates'), false)
 })

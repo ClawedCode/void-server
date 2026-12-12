@@ -19,7 +19,7 @@ const jsFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e
 const isApiPath = (arg) => /^['"`]\/(api|wallet\/api)(\/|['"`])/.test(arg) || /apiPath\b/.test(arg)
 
 test('core and bundled-plugin routes register only under the gated API prefixes', () => {
-  const files = [...jsFiles(path.join(ROOT, 'server')), ...['mud', 'discord'].flatMap(p => jsFiles(path.join(ROOT, `plugins/void-plugin-${p}/server`)))]
+  const files = [...jsFiles(path.join(ROOT, 'server')), ...['mud', 'discord', 'livecode'].flatMap(p => jsFiles(path.join(ROOT, `plugins/void-plugin-${p}/server`)))]
   const offenders = []
   for (const file of files) {
     for (const m of fs.readFileSync(file, 'utf8').matchAll(REGISTRATION)) {
@@ -28,6 +28,8 @@ test('core and bundled-plugin routes register only under the gated API prefixes'
       if (m[1] === 'use' && !/^['"`]/.test(arg) && !/apiPath\b/.test(arg)) continue
       // Plugin client bundles are static files, public like the core client
       if (m[1] === 'use' && arg === '`${mountPath}/assets`') continue
+      // The livecode audience page and OBS overlay: static HTML shells that hold no data
+      if (m[1] === 'get' && arg === '`${mountPath}/${page}`' && file.endsWith(path.join('void-plugin-livecode', 'server', 'pages.js'))) continue
       if (isApiPath(arg) || NON_API.has(arg)) continue
       offenders.push(`${path.relative(ROOT, file)}: app.${m[1]}(${arg}`)
     }
