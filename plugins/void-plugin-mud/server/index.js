@@ -1,6 +1,7 @@
 // MUD game-master plugin: server entry. Touches void-server only through ctx.
 const fs = require('fs')
 const path = require('path')
+const { useCore } = require('./lib/json-store')
 const { dataDirs } = require('./data-dirs')
 const { seedIfEmpty } = require('./seed')
 const { createContentService } = require('./services/content-service')
@@ -28,6 +29,7 @@ const STARTER_DIR = path.join(__dirname, '..', 'starter')
 const FAKE_WORLD_AI = path.join(__dirname, '..', 'tests', 'support', 'fake-world-ai.js')
 
 module.exports = async function mudPlugin(app, ctx) {
+  useCore(ctx.lib)
   const { express } = ctx.services
   const dirs = dataDirs(ctx)
 

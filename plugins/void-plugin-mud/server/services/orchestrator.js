@@ -85,7 +85,8 @@ const createOrchestrator = ({
   const progress = (gameId, stage, turn = null) => broadcast('game:progress', { gameId, stage, turn })
 
   // Runs fn while holding the game's lock; a held lock rejects with 409 instead of queueing
-  const exclusive = (gameId, fn) => withLock(assertSafeId(gameId, 'game id'), fn, { exclusive: true })
+  const gameLock = (gameId) => `mud:game:${gameId}`
+  const exclusive = (gameId, fn) => withLock(gameLock(assertSafeId(gameId, 'game id')), fn, { exclusive: true })
 
   // Generation that fails is announced (payload stays small: the caller gets the error itself)
   const tracked = (gameId, fn) => exclusive(gameId, () => fn().catch(err => {
@@ -433,7 +434,7 @@ const createOrchestrator = ({
   // Background resume: answers at once (404 / 409 first), progress arrives as events
   const startResume = async (gameId, options = {}) => {
     await repo.readMetadata(gameId)
-    if (isLocked(gameId)) throw busy()
+    if (isLocked(gameLock(gameId))) throw busy()
     resume(gameId, options).catch(err => log.error(`Generation for ${gameId} stopped: ${err.message}`))
     return { gameId, status: 'generating' }
   }
@@ -619,7 +620,7 @@ const createOrchestrator = ({
 
   return {
     // True while a generation or edit holds the game (a background resume holds it for the whole run)
-    isBusy: (gameId) => isLocked(gameId),
+    isBusy: (gameId) => isLocked(gameLock(gameId)),
     nextTurn,
     resume,
     startResume,

@@ -3,8 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-// Core safe-path helpers: the same assertSafeId/resolveInside the plugin receives as ctx.lib
-const lib = require('../../../server/lib/safe-path')
+const lib = require('./support/core-lib')
 const { createGameRepository, messageName, mapAtTurn, resolveStartArea } = require('../server/services/game-repository')
 
 const GAME = 'mud_void_1'

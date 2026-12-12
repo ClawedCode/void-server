@@ -6,6 +6,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { createOllama, ollamaHost } = require('../server/ollama')
+require('./support/core-lib')
 
 const setup = () => {
   const jobDir = fs.mkdtempSync(path.join(os.tmpdir(), 'finetune-ollama-'))

@@ -4,6 +4,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { importHtml, MAX_HTML_BYTES } = require('../server/html-import')
+require('./support/core-lib')
 
 const page = (script, { canvas = '<canvas id="art" width="320" height="180"></canvas>', head = '' } = {}) =>
   `<!doctype html><html><head><title>Sketch</title>${head}</head><body>${canvas}<script>${script}</script></body></html>`

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict')
 const { parseJsonFromModel } = require('../../../server/lib/fenced-json')
 const { parseDressing, applyDressing, LIMITS } = require('../server/world/world-dresser')
 const { makeWorld, corridor, ITEMS, ENCOUNTERS } = require('./support/world-fixture')
+require('./support/core-lib')
 
 const ROOMS = ['R1', 'R2', 'R3']
 const reply = (body) => '```json\n' + JSON.stringify(body) + '\n```'

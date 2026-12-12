@@ -8,7 +8,7 @@ const fs = require('fs')
 const path = require('path')
 const actionProcessor = require('../engine/action-processor')
 const { renderProgressiveMapSVG } = require('../engine/map-svg-renderer')
-const { HttpError, assertSafeId } = require('../lib/json-store')
+const { HttpError, assertSafeId, writeFileAtomic } = require('../lib/json-store')
 const { escapeHtml: esc, formatNarration, inlineSafe } = require('../lib/escape-html')
 const { mapAtTurn } = require('./game-repository')
 
@@ -39,20 +39,13 @@ const readOptional = (file, encoding) => fsp.readFile(file, encoding).catch(err 
 })
 const readText = (file) => readOptional(file, 'utf8')
 
-// Write-then-rename so a card is never served half-written
-const writeAtomic = async (file, data) => {
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
-  await fsp.writeFile(tmp, data)
-  await fsp.rename(tmp, file)
-}
-
 const turnNumber = (value) => {
   const n = typeof value === 'string' ? Number(value) : value
   if (!Number.isInteger(n) || n < 1) throw new HttpError(400, 'turn must be an integer >= 1')
   return n
 }
 
-// Duck-typed: the core render service throws core HttpErrors, not this plugin's class
+// Duck-typed: any error with an HTTP status (the core render service throws HttpErrors) passes through
 const renderErrorOf = (err) => (Number.isInteger(err?.status)
   ? err
   : new HttpError(503, `Renderer unavailable: ${String(err?.message).split('\n')[0]}`))
@@ -653,14 +646,14 @@ const createHtmlGenerator = ({ repo, content, players, dirs, render, log = conso
     const { html, theme } = await buildCard(gameId, n)
     await fsp.mkdir(rendersDir(gameId), { recursive: true })
     await fsp.rm(pngPath, { force: true })
-    await writeAtomic(htmlPath, html)
+    await writeFileAtomic(htmlPath, html)
     if (skipPng) return { htmlPath, pngPath: null, renderError: skipPng }
     const { png, err } = await toPng(html, screenshotDelay(theme)).then(buf => ({ png: buf }), failure => ({ err: failure }))
     if (err) {
       log.warn(`Turn card PNG for ${gameId} turn ${n} not rendered: ${err.message}`)
       return { htmlPath, pngPath: null, renderError: String(err.message), renderStatus: err.status }
     }
-    await writeAtomic(pngPath, png)
+    await writeFileAtomic(pngPath, png)
     return { htmlPath, pngPath }
   }
 
@@ -709,7 +702,7 @@ const createHtmlGenerator = ({ repo, content, players, dirs, render, log = conso
     const html = await readText(cardFile(gameId, n, 'html'))
     if (html === null) throw notRendered(n)
     const png = await toPng(html, await delayFor(gameId))
-    await writeAtomic(cardFile(gameId, n, 'png'), png)
+    await writeFileAtomic(cardFile(gameId, n, 'png'), png)
     return png
   }
 
