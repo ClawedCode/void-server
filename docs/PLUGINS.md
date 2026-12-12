@@ -543,7 +543,7 @@ import { useWalkthroughBridge } from '@void/walkthrough/useWalkthroughBridge';
 
 ## Linting Plugin Client Code
 
-`npm run lint` in `client/` lints the core client and the in-tree plugin clients (`plugins/void-plugin-mud/client`, `plugins/void-plugin-discord/client`, `plugins/void-plugin-finetune/client`, `plugins/void-plugin-animation/client`) with the same React and react-hooks rules. The pre-commit hook runs it whenever staged files touch any of them.
+`npm run lint` in `client/` lints the core client and every in-tree plugin client (`plugins/void-plugin-*/client/`) with the same React and react-hooks rules. The pre-commit hook runs it whenever staged files touch any of them. `npm run lint:server` lints each in-tree plugin's `server/` and `tests/` with the server rules. In-tree plugins are the `void-plugin-*` directories that `.gitignore` allow-lists under `plugins/`; user-installed plugins live in `data/plugins/` and are not linted or tested.
 
 ## Plugin Locations
 

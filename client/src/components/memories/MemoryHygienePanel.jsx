@@ -1,13 +1,123 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Copy, GitMerge, Loader2, RefreshCw, Search, Tag } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Copy,
+  GitMerge,
+  Loader2,
+  RefreshCw,
+  Search,
+  Tag,
+  XCircle,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../../utils/api';
-import { formatSimilarity, previewText, reasonLabel } from './memoryView';
+import { useSocketEvent } from '../../hooks/useSocketEvent';
+import { ProgressBar } from '../ui';
+import { formatSimilarity, previewText, reasonLabel, reembedSummary } from './memoryView';
 
 const SOURCE_SUGGESTIONS = ['manual', 'imported', 'legacy', 'chat'];
+const REEMBED_URL = '/api/memories/hygiene/reembed';
+
+// Re-embeds the memories a model change left out of vector search. The job runs on the server in
+// batches; progress arrives as `memory:reembed` socket events, and the state is read again on
+// reconnect. onFinished runs when a run ends, to refresh the index status.
+function Reembed({ needed, onFinished }) {
+  const [job, setJob] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const current = useRef(null);
+
+  const apply = useCallback(
+    next => {
+      const prev = current.current;
+      const sameRun = prev?.startedAt === next.startedAt;
+      // The start response can arrive after the run's own last event (a run with nothing to do)
+      if (sameRun && next.status === 'running' && prev.status !== 'running') return;
+      const ended = !['running', 'idle'].includes(next.status);
+      // A run that ended since we last looked (not the state found when the panel opened)
+      if (ended && prev && (prev.status === 'running' || !sameRun)) {
+        if (next.status === 'done') toast.success(reembedSummary(next));
+        else if (next.status === 'failed') toast.error(reembedSummary(next));
+        onFinished();
+      }
+      current.current = next;
+      setJob(next);
+    },
+    [onFinished]
+  );
+
+  const load = useCallback(
+    () =>
+      apiJson(REEMBED_URL).then(
+        data => apply(data.job),
+        error => toast.error(`Re-embed status: ${error.message}`)
+      ),
+    [apply]
+  );
+
+  useEffect(() => {
+    load();
+  }, [load]);
+  useSocketEvent('memory:reembed', apply);
+  useSocketEvent('connect', load);
+
+  const post = async (url, failure) => {
+    setBusy(true);
+    const result = await apiJson(url, { method: 'POST', body: {} }).catch(error => ({ error }));
+    setBusy(false);
+    if (result.error) toast.error(`${failure}: ${result.error.message}`);
+    else apply(result.job);
+  };
+
+  const running = job?.status === 'running';
+  if (!needed && !running && (!job || job.status === 'idle')) return null;
+
+  return (
+    <div className="space-y-2" data-testid="hygiene-reembed">
+      <div className="flex flex-wrap items-center gap-2">
+        {running ? (
+          <button
+            className="btn btn-secondary flex items-center gap-2"
+            onClick={() => post(`${REEMBED_URL}/cancel`, 'Could not cancel')}
+            disabled={busy}
+            data-testid="hygiene-reembed-cancel"
+          >
+            <XCircle size={14} />
+            Cancel
+          </button>
+        ) : (
+          needed && (
+            <button
+              className="btn btn-primary flex items-center gap-2"
+              onClick={() => post(REEMBED_URL, 'Could not re-embed')}
+              disabled={busy}
+              data-testid="hygiene-reembed-button"
+            >
+              {busy ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+              Re-embed {needed.count} memories
+            </button>
+          )
+        )}
+        <span
+          className={`text-sm ${job?.status === 'failed' ? 'text-error' : 'text-text-secondary'}`}
+          data-testid="hygiene-reembed-summary"
+        >
+          {reembedSummary(job)}
+        </span>
+      </div>
+      {running && (
+        <ProgressBar
+          value={job.total == null ? null : job.processed}
+          max={job.total || 1}
+          label="Re-embedding memories"
+          testId="hygiene-reembed-progress"
+        />
+      )}
+    </div>
+  );
+}
 
 // Index health: vector dimension and any memories that need re-embedding after a model change.
-function IndexStatus({ status }) {
+function IndexStatus({ status, onReembedFinished }) {
   if (!status) return null;
   if (!status.checked) {
     return (
@@ -51,6 +161,7 @@ function IndexStatus({ status }) {
           </span>
         </div>
       )}
+      <Reembed needed={reembedNeeded} onFinished={onReembedFinished} />
     </div>
   );
 }
@@ -402,15 +513,21 @@ export default function MemoryHygienePanel() {
   const [status, setStatus] = useState(null);
   const [merges, setMerges] = useState(0);
 
+  const loadStatus = useCallback(
+    () =>
+      apiJson('/api/memories/hygiene/index-status')
+        .then(data => setStatus(data.indexes))
+        .catch(error => toast.error(`Index status: ${error.message}`)),
+    []
+  );
+
   useEffect(() => {
-    apiJson('/api/memories/hygiene/index-status')
-      .then(data => setStatus(data.indexes))
-      .catch(error => toast.error(`Index status: ${error.message}`));
-  }, []);
+    loadStatus();
+  }, [loadStatus]);
 
   return (
     <div className="space-y-4" data-testid="hygiene-panel">
-      <IndexStatus status={status} />
+      <IndexStatus status={status} onReembedFinished={loadStatus} />
       <Duplicates onMerged={() => setMerges(n => n + 1)} />
       <MissingSource refreshKey={merges} />
     </div>

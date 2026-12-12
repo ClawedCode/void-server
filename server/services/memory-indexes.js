@@ -62,6 +62,12 @@ const STALE_COUNT = `
   MATCH (m:Memory) WHERE m.embedding IS NOT NULL AND size(m.embedding) <> $dimension
   RETURN count(m) AS stale`
 
+// Memories with an embedding of another size than `dimension` (left out of vector search until re-embedded)
+const countStale = async (db, dimension) => {
+  const [row] = await db.read(STALE_COUNT, { dimension: neo4j.int(dimension) })
+  return toNumber(row?.stale) || 0
+}
+
 const initialState = () => ({
   checked: false,
   neo4jVersion: null,
@@ -118,13 +124,24 @@ function createMemoryIndexes({ db, embedding, log = console.log }) {
     state.vectorDimension = dimension
     state.dimensionSource = source
 
-    const [row] = await db.read(STALE_COUNT, { dimension: neo4j.int(dimension) })
-    const stale = toNumber(row?.stale) || 0
+    const stale = await countStale(db, dimension)
     state.reembedNeeded = stale > 0 ? { count: stale, dimension, previousDimension: existing?.dimension ?? null } : null
     if (stale > 0) {
       log(`⚠️ ${stale} memories have embeddings that are not ${dimension}-dimensional: they are left out of vector search until you re-embed them`)
     }
   }
+
+  // Count the memories left to re-embed again after a re-embed run; the previous dimension is kept.
+  const recount = async () => {
+    if (!state.vectorDimension) return status()
+    const stale = await countStale(db, state.vectorDimension)
+    state.reembedNeeded = stale > 0
+      ? { count: stale, dimension: state.vectorDimension, previousDimension: state.reembedNeeded?.previousDimension ?? null }
+      : null
+    return status()
+  }
+
+  const status = () => ({ ...state })
 
   const run = async () => {
     const rows = await db.read(VERSION_QUERY)
@@ -177,7 +194,8 @@ function createMemoryIndexes({ db, embedding, log = console.log }) {
     ensure,
     ready: ensure,
     ensureVectorDimension,
-    status: () => ({ ...state }),
+    recount,
+    status,
     reset: () => {
       state = initialState()
       running = null
@@ -211,6 +229,7 @@ module.exports = {
   dropVectorIndexStatement,
   parseVersion,
   supportsVectorIndex,
+  countStale,
   createMemoryIndexes,
   getMemoryIndexes,
   toNumber
