@@ -179,9 +179,11 @@ test('batch queue: the pending count agrees with the entries after every write (
   await inner.discard(dropped.id)
   assert.equal((await queue.status()).pending, 1, 'a discarded queued entry no longer counts')
 
-  await queue.start()
-  const added = await queue.enqueue([{ theme: 'terminal' }, { theme: 'terminal' }])
+  // Created before start() so no entry appears between a write and the two reads that compare the count
+  const added = [await inner.create({ theme: 'terminal', size: 'small', seed: 1, roomCount: 5, replaceMapId: null }),
+    await inner.create({ theme: 'terminal', size: 'small', seed: 2, roomCount: 5, replaceMapId: null })]
   const ids = [stale.id, ...added.map(e => e.id)]
+  await queue.start()
   const statuses = async () => Promise.all(ids.map(async id => (await inner.get(id)).status))
   await until(async () => (await statuses()).every(status => status === 'ready' || status === 'failed'), 'all three finished')
   // Which entry runs first depends on ids made in the same millisecond; exactly the first call fails
