@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { getJson, sendJson, errorMessage } from './api';
 import { inputClass } from './ui';
 import { TIERS } from './presetFilters';
+import { Modal } from '../ui';
 
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const STEPS = ['Harness', 'Backend', 'Models', 'Settings'];
@@ -240,24 +241,15 @@ const PresetEditor = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60"
-      data-testid="preset-editor"
+    <Modal
+      open
+      onClose={onClose}
+      title={isNew ? 'New preset' : `Edit ${initialId}`}
+      size="lg"
+      closeOnBackdrop={false}
+      testId="preset-editor"
     >
-      <div className="card w-full max-w-2xl max-h-[90vh] overflow-auto space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-lg font-medium text-[var(--color-text-primary)]">
-            {isNew ? 'New preset' : `Edit ${initialId}`}
-          </h3>
-          <button
-            onClick={onClose}
-            aria-label="Close"
-            className="text-[var(--color-text-secondary)]"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
+      <div className="space-y-4">
         <div className="flex gap-2 text-xs flex-wrap">
           {STEPS.map((s, i) => (
             <button
@@ -533,7 +525,7 @@ const PresetEditor = ({
           )}
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };
 

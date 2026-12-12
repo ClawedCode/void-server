@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import AudioPreviewPlayer from './AudioPreviewPlayer';
+import { Modal } from '../ui';
 import { extractAudioFingerprint } from '../../utils/audioFingerprintExtractor';
 
 /**
@@ -394,59 +395,51 @@ export default function MoodTraining() {
 
       {/* Suggestions modal/panel */}
       {showSuggestions && suggestions.length > 0 && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg w-full max-w-2xl max-h-[80vh] overflow-y-auto">
-            <div className="p-4 border-b border-[var(--color-border)] flex items-center justify-between">
-              <h3 className="font-bold text-[var(--color-text-primary)] flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-highlight" />
-                Refinement Suggestions
-              </h3>
-              <button
-                onClick={() => setShowSuggestions(false)}
-                className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
-              >
-                &times;
-              </button>
-            </div>
-
-            <div className="p-4 space-y-4">
-              {suggestions.map((suggestion, idx) => (
-                <div key={idx} className="p-4 border border-[var(--color-border)] rounded-lg">
-                  <div className="flex items-start gap-3">
-                    {getSuggestionIcon(suggestion.type)}
-                    <div className="flex-1">
-                      <h4 className="font-medium text-[var(--color-text-primary)] mb-1">
-                        {suggestion.title}
-                      </h4>
-                      {suggestion.reasoning && (
-                        <p className="text-sm text-[var(--color-text-secondary)] mb-2 italic">
-                          {suggestion.reasoning}
-                        </p>
-                      )}
-                      <pre className="p-2 rounded bg-[var(--color-background)] text-xs text-[var(--color-text-secondary)] whitespace-pre-wrap">
-                        {suggestion.content}
-                      </pre>
-                      <div className="mt-3 flex gap-2">
-                        <button
-                          onClick={() => handleApplySuggestion(suggestion)}
-                          className="btn btn-primary text-sm"
-                        >
-                          Apply to Mood
-                        </button>
-                        <button
-                          onClick={() => setSuggestions(prev => prev.filter(s => s !== suggestion))}
-                          className="btn btn-secondary text-sm"
-                        >
-                          Dismiss
-                        </button>
-                      </div>
+        <Modal
+          open
+          onClose={() => setShowSuggestions(false)}
+          title="Refinement Suggestions"
+          icon={<Sparkles className="w-5 h-5 text-highlight" />}
+          size="lg"
+          testId="mood-suggestions-modal"
+        >
+          <div className="space-y-4">
+            {suggestions.map((suggestion, idx) => (
+              <div key={idx} className="p-4 border border-[var(--color-border)] rounded-lg">
+                <div className="flex items-start gap-3">
+                  {getSuggestionIcon(suggestion.type)}
+                  <div className="flex-1">
+                    <h4 className="font-medium text-[var(--color-text-primary)] mb-1">
+                      {suggestion.title}
+                    </h4>
+                    {suggestion.reasoning && (
+                      <p className="text-sm text-[var(--color-text-secondary)] mb-2 italic">
+                        {suggestion.reasoning}
+                      </p>
+                    )}
+                    <pre className="p-2 rounded bg-[var(--color-background)] text-xs text-[var(--color-text-secondary)] whitespace-pre-wrap">
+                      {suggestion.content}
+                    </pre>
+                    <div className="mt-3 flex gap-2">
+                      <button
+                        onClick={() => handleApplySuggestion(suggestion)}
+                        className="btn btn-primary text-sm"
+                      >
+                        Apply to Mood
+                      </button>
+                      <button
+                        onClick={() => setSuggestions(prev => prev.filter(s => s !== suggestion))}
+                        className="btn btn-secondary text-sm"
+                      >
+                        Dismiss
+                      </button>
                     </div>
                   </div>
                 </div>
-              ))}
-            </div>
+              </div>
+            ))}
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Empty state */}

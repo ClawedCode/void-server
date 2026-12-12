@@ -9,7 +9,7 @@ import IdentityCard from '../components/federation/IdentityCard';
 import RelayCard from '../components/federation/RelayCard';
 import AddPeerCard from '../components/federation/AddPeerCard';
 import PeersCard from '../components/federation/PeersCard';
-import ConfirmPeerActionModal from '../components/federation/ConfirmPeerActionModal';
+import { confirm } from '../components/ui';
 
 const FederationPage = () => {
   const [manifest, setManifest] = useState(null);
@@ -19,7 +19,6 @@ const FederationPage = () => {
   const [trustGraph, setTrustGraph] = useState({ nodes: [], edges: [] });
   const [loading, setLoading] = useState(true);
   const [addPeerEndpoint, setAddPeerEndpoint] = useState('');
-  const [confirmAction, setConfirmAction] = useState(null); // { type: 'block'|'delete', peer }
   const [cryptoTest, setCryptoTest] = useState(null); // { loading, results }
   const [reconnecting, setReconnecting] = useState(false);
   const [editingName, setEditingName] = useState(false);
@@ -174,9 +173,19 @@ const FederationPage = () => {
     }
   };
 
-  const confirmBlockPeer = async () => {
-    if (!confirmAction || confirmAction.type !== 'block') return;
-    const { serverId } = confirmAction.peer;
+  const blockPeer = async ({ serverId }) => {
+    const ok = await confirm({
+      title: 'Block Peer',
+      body: (
+        <>
+          Are you sure you want to block <strong>{serverId}</strong>? This will prevent
+          communication with this peer.
+        </>
+      ),
+      confirmLabel: 'Block',
+      danger: true,
+    });
+    if (!ok) return;
 
     const res = await fetch(`/api/federation/peers/neo4j/${serverId}/block`, {
       method: 'POST',
@@ -187,7 +196,6 @@ const FederationPage = () => {
       toast.success(`Blocked ${serverId}`);
       fetchData();
     }
-    setConfirmAction(null);
   };
 
   const unblockPeer = async serverId => {
@@ -200,9 +208,19 @@ const FederationPage = () => {
     }
   };
 
-  const confirmDeletePeer = async () => {
-    if (!confirmAction || confirmAction.type !== 'delete') return;
-    const { serverId } = confirmAction.peer;
+  const deletePeer = async ({ serverId }) => {
+    const ok = await confirm({
+      title: 'Delete Peer',
+      body: (
+        <>
+          Are you sure you want to delete <strong>{serverId}</strong>? This will remove this peer
+          from your federation network.
+        </>
+      ),
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
 
     const res = await fetch(`/api/federation/peers/neo4j/${serverId}`, {
       method: 'DELETE',
@@ -211,7 +229,6 @@ const FederationPage = () => {
       toast.success(`Deleted ${serverId}`);
       fetchData();
     }
-    setConfirmAction(null);
   };
 
   if (loading && !manifest) {
@@ -277,14 +294,8 @@ const FederationPage = () => {
         relayStatus={relayStatus}
         changeTrustLevel={changeTrustLevel}
         unblockPeer={unblockPeer}
-        setConfirmAction={setConfirmAction}
-      />
-
-      <ConfirmPeerActionModal
-        confirmAction={confirmAction}
-        setConfirmAction={setConfirmAction}
-        confirmBlockPeer={confirmBlockPeer}
-        confirmDeletePeer={confirmDeletePeer}
+        blockPeer={blockPeer}
+        deletePeer={deletePeer}
       />
     </div>
   );
