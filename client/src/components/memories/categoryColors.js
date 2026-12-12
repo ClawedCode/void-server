@@ -1,16 +1,17 @@
-// Category colors for display
-export const CATEGORY_COLORS = {
-  emergence: '#9333ea',
-  liminal: '#06b6d4',
-  quantum: '#10b981',
-  glitch: '#ef4444',
-  void: '#6366f1',
-  economic: '#f59e0b',
-  social: '#ec4899',
-  linguistic: '#8b5cf6',
-  technical: '#14b8a6',
-  philosophy: '#a855f7',
-  creativity: '#f472b6',
-  discovery: '#22d3ee',
-  creative: '#fb923c',
-};
+import { CSS_VARS, MEMORY_CATEGORIES, categoryKey } from '../../theme/themes.js';
+
+export { MEMORY_CATEGORIES };
+
+// Theme key of a category's color; unknown categories use categoryOther
+const keyOf = category =>
+  MEMORY_CATEGORIES.includes(category) ? categoryKey(category) : 'categoryOther';
+
+// CSS color of a memory category, for style props
+export const categoryColor = category => `var(${CSS_VARS[keyOf(category)]})`;
+
+// Translucent wash of a category color (chip backgrounds)
+export const categoryTint = (category, percent = 12.5) =>
+  `color-mix(in srgb, ${categoryColor(category)} ${percent}%, transparent)`;
+
+// Resolved category color from useThemeColors(), for three.js materials
+export const resolvedCategoryColor = (colors, category) => colors[keyOf(category)];

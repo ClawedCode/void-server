@@ -20,13 +20,14 @@ const TrustGraph = ({ nodes, edges }) => {
     };
   });
 
+  // Same colors as StatusBadge's trust pills
   const getNodeColor = trustLevel => {
     const colors = {
-      trusted: '#a855f7',
-      verified: '#3b82f6',
-      seen: '#eab308',
-      unknown: '#6b7280',
-      blocked: '#ef4444',
+      trusted: 'var(--color-highlight)',
+      verified: 'var(--color-info)',
+      seen: 'var(--color-warning)',
+      unknown: 'var(--color-text-tertiary)',
+      blocked: 'var(--color-error)',
     };
     return colors[trustLevel] || colors.unknown;
   };
@@ -45,7 +46,7 @@ const TrustGraph = ({ nodes, edges }) => {
             y1={from.y}
             x2={to.x}
             y2={to.y}
-            stroke="#4b5563"
+            style={{ stroke: 'var(--color-text-disabled)' }}
             strokeWidth="1"
             markerEnd="url(#arrowhead)"
           />
@@ -55,7 +56,7 @@ const TrustGraph = ({ nodes, edges }) => {
       {/* Arrow marker */}
       <defs>
         <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
-          <polygon points="0 0, 10 3.5, 0 7" fill="#4b5563" />
+          <polygon points="0 0, 10 3.5, 0 7" style={{ fill: 'var(--color-text-disabled)' }} />
         </marker>
       </defs>
 
@@ -66,10 +67,16 @@ const TrustGraph = ({ nodes, edges }) => {
             cx={node.x}
             cy={node.y}
             r="20"
-            fill={getNodeColor(node.trustLevel)}
+            style={{ fill: getNodeColor(node.trustLevel) }}
             opacity="0.8"
           />
-          <text x={node.x} y={node.y + 35} textAnchor="middle" fill="#9ca3af" fontSize="10">
+          <text
+            x={node.x}
+            y={node.y + 35}
+            textAnchor="middle"
+            fontSize="10"
+            style={{ fill: 'var(--color-text-secondary)' }}
+          >
             {node.label?.replace('void-', '')}
           </text>
         </g>

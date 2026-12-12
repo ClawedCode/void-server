@@ -320,9 +320,8 @@ function Pm2Logs() {
       <div
         ref={logsContainerRef}
         onScroll={handleScroll}
-        className="flex-1 rounded-lg border p-4 overflow-auto font-mono text-sm border-border"
+        className="flex-1 rounded-lg border p-4 overflow-auto font-mono text-sm border-border bg-background"
         style={{
-          backgroundColor: '#0a0a0a',
           minHeight: '400px',
         }}
       >
@@ -333,8 +332,8 @@ function Pm2Logs() {
         ) : (
           <div className="space-y-0.5">
             {filteredLogs.map((log, index) => (
-              <div key={index} className="flex gap-2 hover:bg-white/5 px-1 -mx-1 rounded">
-                <span className="flex-shrink-0 text-xs font-mono" style={{ color: '#666' }}>
+              <div key={index} className="flex gap-2 hover:bg-text-primary/5 px-1 -mx-1 rounded">
+                <span className="flex-shrink-0 text-xs font-mono text-text-tertiary">
                   {new Date(log.timestamp).toLocaleTimeString()}
                 </span>
                 <span
