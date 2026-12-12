@@ -175,22 +175,6 @@ router.post('/library/:trackId/update', async (req, res) => {
 });
 
 /**
- * POST /api/audio/library/:trackId/mark-used - Mark track as used in post
- */
-router.post('/library/:trackId/mark-used', async (req, res) => {
-  const { trackId } = req.params;
-  const { postId } = req.body;
-
-  if (!postId) {
-    return res.status(400).json({ error: 'postId is required' });
-  }
-
-  const track = await libraryService.markTrackAsUsed(trackId, postId);
-
-  res.json({ success: true, track });
-});
-
-/**
  * DELETE /api/audio/library/:trackId - Delete track
  */
 router.delete('/library/:trackId', async (req, res) => {
