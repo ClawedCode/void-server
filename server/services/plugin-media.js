@@ -5,13 +5,16 @@
  * renderer (docs/MEDIA.md) and its quality gates. Renders a plugin starts are tagged with
  * source "plugin:<name>", and get/file/remove only see the plugin's own renders. render and still
  * answer 503 while the Renders feature is off. Starting and deleting renders is audited under the
- * plugin's name.
+ * plugin's name. analyze asks the shared media analysis (docs/MEDIA.md, Analysis) about one of the
+ * plugin's renders or a file in its own data directory, tagged with the plugin in the usage ledger and
+ * with the answer through the "plugins" output-policy surface.
  */
 const { HttpError } = require('../lib/http-error')
+const { resolveDataFile } = require('../lib/safe-path')
 
 const FEATURE = 'renders'
 
-function createPluginMedia({ service, quality, isEnabled, audit, pluginName }) {
+function createPluginMedia({ service, quality, analysis, isEnabled, audit, pluginName, dataDir }) {
   const source = `plugin:${pluginName}`
   const req = { auditActor: { type: 'plugin', label: pluginName } }
 
@@ -53,7 +56,31 @@ function createPluginMedia({ service, quality, isEnabled, audit, pluginName }) {
     return removed
   }
 
-  return { render, still, get, file, remove, checkGlsl: (code) => quality.checkGlslSource(code) }
+  // target: { renderId } (a finished render of this plugin) or { path } (inside the plugin's data directory),
+  // plus the analysis options { question, frames, preset }. -> { frames, audio, answer, preset }
+  const analyze = async ({ renderId, path, ...options } = {}) => {
+    if ((renderId === undefined) === (path === undefined)) throw new HttpError(400, 'Send either renderId or path')
+    let target = null
+    if (renderId !== undefined) {
+      const found = await file(renderId)
+      if (!found) throw new HttpError(404, 'The render is not finished, or not one of this plugin\'s')
+      target = found.path
+    } else {
+      target = await resolveDataFile(dataDir, path)
+    }
+    return analysis().analyze(target, options, { tag: { feature: 'plugin', plugin: pluginName }, surface: 'plugins' })
+  }
+
+  return {
+    render,
+    still,
+    get,
+    file,
+    remove,
+    analyze,
+    visionPresets: () => analysis().visionPresets(),
+    checkGlsl: (code) => quality.checkGlslSource(code)
+  }
 }
 
 module.exports = { createPluginMedia }

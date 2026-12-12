@@ -325,11 +325,13 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
         : undefined,
       // Read-only bulk export of the owner's chats and memories; core.datasets overrides the stores (tests)
       datasets: has('datasets') ? createPluginDatasets(core.datasets) : undefined,
-      // core.mediaRender / core.ipfs override the shared services (tests)
+      // core.mediaRender / core.mediaAnalysis / core.ipfs override the shared services (tests)
       media: has('media')
         ? createPluginMedia({
           service: core.mediaRender || require('./services/media-render-service').getMediaRenderService(),
           quality: require('./lib/media-quality'),
+          analysis: () => core.mediaAnalysis || require('./services/media-analysis-service').getMediaAnalysis(),
+          dataDir,
           isEnabled: (id) => featuresOf(core).isEnabled(id),
           audit: auditOf(core),
           pluginName

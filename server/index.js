@@ -319,6 +319,9 @@ if (!BOOTSTRAP_MODE) {
   // Media quality checks: GLSL static checks and video flash/quality analysis (owner only)
   app.use('/api/media/quality', require('./routes/media-quality').createMediaQualityRoutes());
 
+  // Media analysis: sampled frames and a soundtrack summary, one question to a vision-capable AI preset (owner only)
+  app.use('/api/media/analysis', require('./routes/media-analysis').createMediaAnalysisRoutes());
+
   // Rendered media: GLSL, canvas and three.js code to MP4/WebM/GIF/PNG (owner only; jobs in the background)
   app.use('/api/media/renders', require('./routes/media-renders').createMediaRenderRoutes());
 
