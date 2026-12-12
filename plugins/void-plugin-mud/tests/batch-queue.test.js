@@ -152,10 +152,13 @@ test('batch queue: the pending count agrees with the entries after every write (
   const inner = createStagingStore({ dirs, lib })
   let queue
   const seen = []
+  const mismatches = []
   const check = async (label) => {
     const expected = (await inner.list()).filter(e => e.status === 'queued' || e.status === 'running').length
     seen.push(`${label}:${expected}`)
-    assert.equal((await queue.status()).pending, expected, `pending after ${label}`)
+    const { pending } = await queue.status()
+    // Recorded, not asserted here: the queue's own error handling would swallow a throw from a store write
+    if (pending !== expected) mismatches.push(`${label}: reported ${pending}, entries say ${expected}`)
   }
   const store = {
     ...inner,
@@ -177,11 +180,13 @@ test('batch queue: the pending count agrees with the entries after every write (
   assert.equal((await queue.status()).pending, 1, 'a discarded queued entry no longer counts')
 
   await queue.start()
-  const [second, good] = await queue.enqueue([{ theme: 'terminal' }, { theme: 'terminal' }])
-  await until(async () => (await inner.get(good.id)).status === 'ready', 'good ready')
-  await until(async () => (await queue.status()).running === null, 'idle')
-  assert.equal((await inner.get(stale.id)).status, 'failed', 'the recovered entry ran first, and failed')
-  assert.equal((await inner.get(second.id)).status, 'ready')
+  const added = await queue.enqueue([{ theme: 'terminal' }, { theme: 'terminal' }])
+  const ids = [stale.id, ...added.map(e => e.id)]
+  const statuses = async () => Promise.all(ids.map(async id => (await inner.get(id)).status))
+  await until(async () => (await statuses()).every(status => status === 'ready' || status === 'failed'), 'all three finished')
+  // Which entry runs first depends on ids made in the same millisecond; exactly the first call fails
+  assert.deepEqual((await statuses()).sort(), ['failed', 'ready', 'ready'])
+  assert.deepEqual(mismatches, [])
   assert.equal((await queue.status()).pending, 0)
   assert.ok(seen.includes('ready:0'), 'the last ready write left nothing pending')
 })
