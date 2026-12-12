@@ -146,11 +146,6 @@ Feature: Memories System
     Then the response status should be 404
 
   @api @requires-neo4j
-  Scenario: API - Sync memories to Neo4j
-    When I POST to "/api/memories/sync"
-    Then the response should be successful
-
-  @api @requires-neo4j
   Scenario: API - Get maintenance data
     When I GET "/api/memories/maintenance/all"
     Then the response should be successful

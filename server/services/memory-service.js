@@ -4,21 +4,14 @@
  * Manages memory CRUD operations; Neo4j is the only store. Without it the calls answer 503.
  */
 
-const fs = require('fs').promises;
-const fsSync = require('fs');
-const path = require('path');
 const { randomUUID } = require('crypto');
 const { HttpError } = require('../lib/http-error');
-const { dataPath } = require('../utils/data-dir');
 const { getNeo4jService } = require('./neo4j-service');
 const { getEmbeddingService } = require('./embedding-service');
 const { getHybridSearch } = require('./memory-search');
 const { SHARED, activeScopes, parseScope, scopeOf } = require('./memory-scope');
 const { buildMemoryListQuery } = require('./memory-list-query');
 const { toNumber } = require('../lib/neo4j-number');
-
-const CONFIG_DIR = dataPath('memories');
-const MEMORIES_FILE = path.join(CONFIG_DIR, 'memories.json');
 
 // Category and stage configurations
 const CATEGORIES = {
@@ -158,17 +151,6 @@ async function requireNeo4j(action) {
     throw new HttpError(503, `Neo4j is not connected: ${action} needs the graph database`);
   }
   return neo4j;
-}
-
-/**
- * Load the memories.json file left by older installs (only syncToNeo4j reads it; nothing writes it)
- */
-async function loadFromFile() {
-  if (!fsSync.existsSync(MEMORIES_FILE)) {
-    return { version: '2.0', memories: [] };
-  }
-  const data = await fs.readFile(MEMORIES_FILE, 'utf8');
-  return JSON.parse(data);
 }
 
 // ============ Public API ============
@@ -521,28 +503,6 @@ function calculateSimilarity(mem1, mem2) {
 }
 
 /**
- * Sync file backup to Neo4j
- */
-async function syncToNeo4j() {
-  const neo4j = getNeo4jService();
-
-  if (!await neo4j.isAvailable()) {
-    return { success: false, error: 'Neo4j not available' };
-  }
-
-  const data = await loadFromFile();
-  let synced = 0;
-
-  for (const memory of data.memories) {
-    await neo4j.upsertMemory(memory);
-    synced++;
-  }
-
-  console.log(`🔄 Synced ${synced} memories to Neo4j`);
-  return { success: true, synced };
-}
-
-/**
  * Check Neo4j availability (catches errors)
  */
 async function isNeo4jAvailable() {
@@ -725,7 +685,6 @@ module.exports = {
   countMemories,
   getStatistics,
   listScopes,
-  syncToNeo4j,
   isNeo4jAvailable,
   getNeo4jStatus,
   getMaintenanceData,
