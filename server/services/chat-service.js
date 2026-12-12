@@ -93,19 +93,6 @@ function ensureChatDir(chatId) {
 }
 
 /**
- * Check if chat exists (supports both old and new formats)
- */
-function chatExists(chatId) {
-  // New format: folder with chat.json
-  if (fs.existsSync(getChatPath(chatId))) {
-    return true;
-  }
-  // Old format: single JSON file
-  const legacyPath = path.join(CHATS_DIR, `${chatId}.json`);
-  return fs.existsSync(legacyPath);
-}
-
-/**
  * Migrate a single chat from old format to new format
  */
 function migrateChatToFolder(chatId) {

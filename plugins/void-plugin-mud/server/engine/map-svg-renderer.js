@@ -17,10 +17,8 @@ function renderProgressiveMapSVG(level, turnNumber, playerAreaId, options = {}) 
     cellSize = 8,
     showDoors = true,
     hideLegend = false,
-    compact = true,
     encounterIcon = '💀',
     visitedAreaIds = null,  // Optional: Set of all visited area IDs from game history
-    exploredAreas = null,  // Optional: Set of area IDs that have been searched (to show icons)
     hidePlayer = false,  // Optional: Hide player marker (for adventure complete summary)
     // Opt-in options for alternate map views; defaults reproduce the standard output exactly.
     floor = null,  // Only render areas on this floor
@@ -140,8 +138,6 @@ function renderProgressiveMapSVG(level, turnNumber, playerAreaId, options = {}) 
   // Render corridors first (only if both areas are discovered)
   if (level.corridors) {
     Object.values(level.corridors).forEach(corridor => {
-      const fromArea = level.areas[corridor.fromArea];
-      const toArea = level.areas[corridor.toArea];
       const fromDiscovered = discoveredAreaIds.has(corridor.fromArea);
       const toDiscovered = discoveredAreaIds.has(corridor.toArea);
 
@@ -466,6 +462,7 @@ if (typeof module !== 'undefined' && module.exports) {
 }
 
 // Export for browser
+/* global window -- this renderer is also loaded in the browser */
 if (typeof window !== 'undefined') {
   window.renderProgressiveMapSVG = renderProgressiveMapSVG;
 }

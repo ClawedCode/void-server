@@ -4,9 +4,7 @@
  */
 
 const { delaunayTriangulation, triangulationToEdges } = require('./delaunay');
-const { primMST, isConnected } = require('./mst');
 const { rectCenter } = require('../core/geometry');
-const { randomChoice } = require('../core/rng');
 
 /**
  * Prim's MST with pre-existing forced edges
@@ -37,7 +35,6 @@ function primMSTWithForcedEdges(edges, nodeCount, forcedEdges) {
   // Start by marking all nodes connected by forced edges as visited
   // and build connected components from forced edges
   const components = new Map();
-  let componentId = 0;
 
   // Initialize: each node in its own component
   for (let i = 0; i < nodeCount; i++) {
