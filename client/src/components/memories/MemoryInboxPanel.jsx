@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Inbox, RefreshCw, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ToggleSwitch from '../ui/ToggleSwitch';
@@ -7,6 +7,7 @@ import { useWebSocket } from '../../contexts/WebSocketContext';
 import { inboxKindLabel, isScope, scopeBadgeClass, scopeLabel } from './memoryScope';
 import { DiffViewer, Spinner } from '../ui';
 import { lineDiff } from './lineDiff.js';
+import { correctionChanges, fieldText } from './recordState.js';
 
 const CATEGORY = /^[a-z][a-z0-9_-]{0,31}$/;
 
@@ -23,11 +24,14 @@ const sourceText = source => {
 function ImportRecordForm({ onImported }) {
   const [cid, setCid] = useState('');
   const [busy, setBusy] = useState(false);
+  // Set synchronously so a fast double click cannot send two requests
+  const inFlight = useRef(false);
 
   const submit = async e => {
     e.preventDefault();
     const value = cid.trim();
-    if (!value || busy) return;
+    if (!value || inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     const answer = await apiJson(`/api/federation/records/import/${encodeURIComponent(value)}`, {
       method: 'POST',
@@ -35,9 +39,10 @@ function ImportRecordForm({ onImported }) {
       toast.error(err.message || 'Could not import the record');
       return null;
     });
+    inFlight.current = false;
     setBusy(false);
     if (!answer) return;
-    toast.success(answer.message);
+    toast.success(answer.message || 'Record imported');
     setCid('');
     onImported();
   };
@@ -89,6 +94,17 @@ function InboxItem({ item, selected, onSelect, onDone }) {
   };
   const invalid = !text.trim() || !CATEGORY.test(category) || (!isCorrection && !isScope(scope));
   const from = sourceText(item.source);
+  const isRecord = item.kind === 'record';
+  // What a correction changes besides the text, against what the memory has now
+  const changes = isCorrection
+    ? correctionChanges(item.previous, {
+        context: item.proposed.context,
+        category,
+        tags: item.proposed.tags,
+        importance: item.proposed.importance,
+      })
+    : [];
+  const textUnchanged = (item.previous?.text ?? '') === text.trim();
 
   const act = async action => {
     setBusy(true);
@@ -131,9 +147,11 @@ function InboxItem({ item, selected, onSelect, onDone }) {
             Suspicious: {item.signals.join(', ')}
           </span>
         )}
-        <span className={`px-2 py-0.5 rounded border ${scopeBadgeClass(scope)}`}>
-          {scopeLabel(scope)}
-        </span>
+        {!isCorrection && (
+          <span className={`px-2 py-0.5 rounded border ${scopeBadgeClass(scope)}`}>
+            {scopeLabel(scope)}
+          </span>
+        )}
         <span className="text-text-tertiary break-words min-w-0">
           {item.reason}
           {from && ` · ${from}`} · {new Date(item.createdAt).toLocaleString()}
@@ -145,12 +163,25 @@ function InboxItem({ item, selected, onSelect, onDone }) {
             Correction to an imported memory
           </h3>
           <DiffViewer
-            lines={lineDiff(item.previous?.text, text.trim())}
+            lines={textUnchanged ? [] : lineDiff(item.previous?.text, text.trim())}
             label="Changes to the imported memory"
             emptyLabel="No changes to the text."
             className="rounded border border-border bg-surface-raised py-1 max-w-full overflow-x-auto"
             testId={`inbox-diff-${item.id}`}
           />
+          {changes.length > 0 && (
+            <ul
+              className="text-xs text-text-secondary space-y-1"
+              data-testid={`inbox-field-changes-${item.id}`}
+            >
+              {changes.map(change => (
+                <li key={change.field} className="break-words whitespace-pre-wrap">
+                  <span className="font-semibold text-text-primary">{change.field}:</span> was{' '}
+                  {change.was} → now {change.now}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
       <textarea
@@ -160,6 +191,27 @@ function InboxItem({ item, selected, onSelect, onDone }) {
         onChange={e => setText(e.target.value)}
         data-testid={`inbox-text-${item.id}`}
       />
+      {isRecord && (
+        <div
+          className="text-xs text-text-secondary space-y-1"
+          data-testid={`inbox-fields-${item.id}`}
+        >
+          {item.proposed.context && (
+            <p className="break-words whitespace-pre-wrap">
+              <span className="font-semibold text-text-primary">Context:</span>{' '}
+              {item.proposed.context}
+            </p>
+          )}
+          <p className="break-words">
+            <span className="font-semibold text-text-primary">Tags:</span>{' '}
+            {fieldText(item.proposed.tags)}
+          </p>
+          <p>
+            <span className="font-semibold text-text-primary">Importance:</span>{' '}
+            {fieldText(item.proposed.importance)}
+          </p>
+        </div>
+      )}
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-xs text-text-secondary">
           Category
@@ -184,7 +236,7 @@ function InboxItem({ item, selected, onSelect, onDone }) {
         )}
         <div className="flex flex-wrap gap-2 ml-auto">
           <button
-            className="btn btn-secondary flex items-center gap-1"
+            className="btn btn-secondary flex items-center gap-1 touch-target min-h-11 sm:min-h-0"
             onClick={() => act('dismiss')}
             disabled={busy}
             data-testid={`inbox-dismiss-${item.id}`}
@@ -192,7 +244,7 @@ function InboxItem({ item, selected, onSelect, onDone }) {
             <X size={16} /> Dismiss
           </button>
           <button
-            className="btn btn-primary flex items-center gap-1"
+            className="btn btn-primary flex items-center gap-1 touch-target min-h-11 sm:min-h-0"
             onClick={() => act('approve')}
             disabled={busy || invalid}
             title={invalid ? 'Text, a lowercase category and a valid scope are required' : ''}
