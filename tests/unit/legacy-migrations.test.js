@@ -58,7 +58,8 @@ test('the core migrations directory is valid and numbered in order', () => {
     '007-neo4j-config-to-data-dir',
     '008-plugin-config-to-data-dir',
     '009-known-token-logo-paths',
-    '010-ai-providers-to-data-dir'
+    '010-ai-providers-to-data-dir',
+    '011-reset-legacy-verified-peers'
   ])
 })
 
@@ -494,4 +495,56 @@ test('010 still succeeds when config/ cannot be written (a read-only mount)', { 
   assert.equal(read(path.join(dataDir, 'ai-providers.json')), AI_PROVIDERS)
   assert.equal(read(path.join(appDir, 'config/ai-providers.json')), AI_PROVIDERS)
   assert.match(lines.at(-1), /Could not rename config\/ai-providers\.json/)
+})
+
+// --- 011 peers an older release marked verified ---------------------------------------------------
+
+const M011 = '011-reset-legacy-verified-peers'
+const PEERS = 'federation/peers.json'
+const peer = (serverId, trustLevel, extra = {}) => ({ serverId, publicKey: `pk-${serverId}`, endpoint: `https://${serverId}.example`, trustLevel, healthScore: 1, ...extra })
+
+test('011 puts verified peers back to seen with a re-verify mark and leaves every other peer and field alone', async () => {
+  const { appDir, dataDir, ctx, lines } = setup()
+  const others = [
+    peer('void-trusted', 'trusted', { verifiedAt: '2026-01-02T00:00:00.000Z', isProtected: true }),
+    peer('void-blocked', 'blocked', { blockedAt: '2026-01-03T00:00:00.000Z', blockReason: 'spam', verifiedAt: '2026-01-02T00:00:00.000Z' }),
+    peer('void-seen', 'seen'),
+    peer('void-unknown', 'unknown'),
+    { serverId: 'void-nolevel', endpoint: 'relay://void-nolevel' }
+  ]
+  const verified = [peer('void-a', 'verified', { verifiedAt: '2026-01-01T00:00:00.000Z', customName: 'Ana', capabilities: ['memory'] }), peer('void-b', 'verified')]
+  write(path.join(dataDir, PEERS), JSON.stringify([verified[0], ...others, verified[1]]), 0o600)
+  write(path.join(dataDir, 'federation/identity.json'), '{"serverId":"void-me"}')
+  write(path.join(dataDir, 'federation/removed-blocks.json'), '{"void-gone":{"blockReason":"x"}}')
+  const beforeElsewhere = { app: snapshot(appDir), identity: read(path.join(dataDir, 'federation/identity.json')), blocks: read(path.join(dataDir, 'federation/removed-blocks.json')) }
+
+  await run(M011, ctx)
+
+  const after = JSON.parse(read(path.join(dataDir, PEERS)))
+  const [a, ...rest] = after
+  const b = rest.pop()
+  assert.deepEqual(rest, others)
+  const { reverify, ...aRest } = a
+  const { verifiedAt, ...aBefore } = verified[0]
+  assert.deepEqual(aRest, { ...aBefore, trustLevel: 'seen' })
+  assert.deepEqual([reverify.reason, reverify.verifiedAt], ['legacy-verification', verifiedAt])
+  assert.ok(Date.parse(reverify.at))
+  assert.deepEqual(b, { ...verified[1], trustLevel: 'seen', reverify: { reason: 'legacy-verification', at: reverify.at } })
+  assert.equal(fs.statSync(path.join(dataDir, PEERS)).mode & 0o777, 0o600)
+  assert.deepEqual(Object.keys(snapshot(dataDir)).sort(), ['federation/identity.json', PEERS, 'federation/removed-blocks.json'].sort(), 'no temp file left behind')
+  assert.deepEqual({ app: snapshot(appDir), identity: read(path.join(dataDir, 'federation/identity.json')), blocks: read(path.join(dataDir, 'federation/removed-blocks.json')) }, beforeElsewhere)
+  assert.equal(lines.length, 1)
+  assert.match(lines[0], /Reset 2 federation peer\(s\) from verified to seen: void-a, void-b/)
+
+  // Running it again changes nothing, not even the file's timestamp-bearing mark
+  const once = read(path.join(dataDir, PEERS))
+  await run(M011, ctx)
+  assert.equal(read(path.join(dataDir, PEERS)), once)
+  assert.equal(lines.length, 1)
+})
+
+test('011 does nothing without a peers file, without verified peers, or with a file that is not a peer list', async () => {
+  await assertNoOpOnCurrentLayout(M011, () => {})
+  await assertNoOpOnCurrentLayout(M011, (dataDir) => write(path.join(dataDir, PEERS), JSON.stringify([peer('void-trusted', 'trusted'), peer('void-seen', 'seen'), null])))
+  await assertNoOpOnCurrentLayout(M011, (dataDir) => write(path.join(dataDir, PEERS), '{"peers":[]}'))
 })

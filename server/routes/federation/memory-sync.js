@@ -55,10 +55,12 @@ router.post('/memories/import',
       return res.status(400).json({ success: false, error: 'exportData with manifest and memories required' });
     }
 
+    // A peer hands over its own export (req.federationPeer); the owner may import any known peer's
     const syncService = ensureMemorySyncServiceInitialized();
     const result = await syncService.importMemories(exportData, {
       skipDuplicates: skipDuplicates !== false,
-      dryRun: dryRun || false
+      dryRun: dryRun || false,
+      expectedSource: req.federationPeer?.serverId
     });
 
     res.json(result);

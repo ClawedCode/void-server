@@ -19,8 +19,9 @@ const path = require('path');
 const { dataPath } = require('../../utils/data-dir');
 const { getFederationService } = require('./federation-service');
 const libraryService = require('../audio-library-service');
-const walletService = require('../wallet/wallet-service');
 const memorySigningService = require('./memory-signing-service');
+const { isHash: isContentHash, itemDigest, sinceFilter, limitFilter, definedFilters, manifestBinding, itemMismatch } = require('./export-integrity');
+const { extractAudioFingerprint } = require('../../utils/audio-fingerprint');
 const { writeJsonAtomic } = require('../../lib/atomic-json');
 const { peerRequest } = require('./peer-http');
 const { isSafeId } = require('../../lib/safe-path');
@@ -29,10 +30,7 @@ const { LIMITS } = require('../../lib/audio-render/validate');
 const SYNC_STATE_PATH = dataPath('audio', 'sync-state.json');
 // Tracks from peers that may wait for review at once; further ones are refused, never pushed out unseen
 const MAX_PENDING_REVIEW = 200;
-const CONTENT_HASH = /^[a-f0-9]{64}$/;
 
-const isContentHash = (value) => typeof value === 'string' && CONTENT_HASH.test(value);
-const list = (value) => (Array.isArray(value) ? value : []);
 // An ISO timestamp for a date another server sent, or now when it is not a date
 const isoDate = (value) => {
   const time = typeof value === 'string' ? Date.parse(value) : NaN;
@@ -40,26 +38,42 @@ const isoDate = (value) => {
 };
 
 /**
- * Generate content hash for deduplication
- * Uses SHA-256 of fingerprint data (musical structure, not raw code)
+ * The content hash of a track, for deduplication: SHA-256 of its mood and the musical structure of its
+ * code (tempo, instruments, effects), not of the code text. Always taken from the code, on the exporting
+ * and the importing server alike, never from a fingerprint that was stored or sent along.
  */
-function generateAudioContentHash(track) {
-  const fp = track.fingerprint;
+function contentHashOfCode(mood, audioCode) {
+  const fp = extractAudioFingerprint(audioCode);
   const content = {
-    mood: track.mood,
-    structuralHash: fp?.structuralHash || '',
-    codeLength: fp?.codeLength || 0,
-    bpm: fp?.bpm || 0,
-    synthTypes: list(fp?.synthTypes).map(s => s?.type || s).sort(),
-    effectTypes: list(fp?.effectTypes).map(e => e?.type || e).sort()
+    mood,
+    structuralHash: fp.structuralHash,
+    codeLength: 0, // not part of a fingerprint taken from code; kept so the hash is the one 0.17.5 gave such a track
+    bpm: fp.bpm,
+    synthTypes: fp.synthTypes.map(s => s.type).sort(),
+    effectTypes: fp.effectTypes.map(e => e.type).sort()
   };
   return crypto.createHash('sha256').update(JSON.stringify(content)).digest('hex');
 }
 
-// The hash peers know a track by: the one it arrived with, or the hash of its own fingerprint. A track
-// that goes out again keeps its hash, so the server it came from recognises it.
-const contentHashOf = (track) =>
-  (isContentHash(track.provenance?.contentHash) ? track.provenance.contentHash : generateAudioContentHash(track));
+/**
+ * Digest of every field of an exported track that an importer keeps (see export-integrity.js), the
+ * code included: listed in the signed manifest and signed by the wallet, recomputed by the importer.
+ */
+const trackDigest = (track, sourceServerId) =>
+  itemDigest('audio', [sourceServerId, track.id, track.mood, track.audioCode, track.generatedAt, track.federation?.contentHash]);
+
+/**
+ * The filters of an audio export, from a request body or a peer's message: the documented fields and
+ * nothing else. Whether and with which wallet an export is signed is never among them.
+ */
+function audioExportFilters(input) {
+  const { mood, since, limit } = input && typeof input === 'object' ? input : {};
+  return definedFilters({
+    mood: typeof mood === 'string' && mood ? mood : undefined,
+    since: sinceFilter(since),
+    limit: limitFilter(limit)
+  });
+}
 
 /**
  * Normalize track for federation export
@@ -75,7 +89,7 @@ function normalizeTrackForExport(track, audioCode, sourceServerId) {
     source: track.source,
     federation: {
       sourceServerId,
-      contentHash: contentHashOf(track),
+      contentHash: contentHashOfCode(track.mood, audioCode),
       exportedAt: new Date().toISOString(),
       version: '1.0'
     }
@@ -163,16 +177,36 @@ async function updateSyncState(peerId, data) {
 // ---- Core Service ----
 
 /**
+ * The content hashes of the library's tracks, for deduplication: the hash a track was imported under
+ * and the hash of its code (what an export of it carries). A track without code has no code hash, and
+ * one waiting for review is known by the hash it arrived under alone (it is not exported).
+ */
+async function libraryContentHashes(library) {
+  const hashes = new Set();
+  for (const track of library) {
+    if (isContentHash(track.provenance?.contentHash)) hashes.add(track.provenance.contentHash);
+    // An index entry with an unsafe id (left by an older import, see deleteTrack) has no files to read
+    if (libraryService.needsReview(track) || !isSafeId(track.id)) continue;
+    const full = await libraryService.getTrackById(track.id);
+    if (full?.audioCode) hashes.add(contentHashOfCode(full.mood, full.audioCode));
+  }
+  return hashes;
+}
+
+/**
  * Get content hashes of all local tracks for deduplication
  */
 async function getExistingContentHashes() {
-  return new Set((await libraryService.getAllTracks()).map(contentHashOf));
+  return libraryContentHashes(await libraryService.getAllTracks());
 }
 
 /**
  * Export tracks for federation sharing
+ * @param {object} filters - { mood, since, limit }; may come straight from a peer (see audioExportFilters).
+ *   Tracks are always signed with the default wallet when there is one: no filter changes that.
  */
-async function exportTracks(options = {}) {
+async function exportTracks(filters = {}) {
+  const options = audioExportFilters(filters);
   const federation = getFederationService();
   const sourceServerId = federation.identity.serverId;
 
@@ -204,26 +238,17 @@ async function exportTracks(options = {}) {
     exportedTracks.push(normalizeTrackForExport(full, full.audioCode, sourceServerId));
   }
 
-  // Sign if requested
-  const shouldSign = options.sign !== false;
-  let signingWallet = options.signingWallet;
+  // Sign with the default wallet, if there is one
+  const signingWallet = memorySigningService.defaultSigningWallet();
+  const digestOf = (track) => trackDigest(track, sourceServerId);
   let signingErrors = [];
 
-  if (shouldSign) {
-    if (!signingWallet) {
-      const groups = walletService.getWalletGroups();
-      if (groups?.length && groups[0].addresses?.length) {
-        signingWallet = groups[0].addresses[0].publicKey;
-      }
-    }
-
-    if (signingWallet) {
-      const signResult = memorySigningService.signMemoriesForExport(exportedTracks, signingWallet);
-      // Replace tracks with signed versions
-      exportedTracks.length = 0;
-      exportedTracks.push(...signResult.signed);
-      signingErrors = signResult.errors;
-    }
+  if (signingWallet) {
+    const signResult = memorySigningService.signMemoriesForExport(exportedTracks, signingWallet, digestOf);
+    // Replace tracks with signed versions
+    exportedTracks.length = 0;
+    exportedTracks.push(...signResult.signed);
+    signingErrors = signResult.errors;
   }
 
   // Create manifest
@@ -232,12 +257,13 @@ async function exportTracks(options = {}) {
     type: 'audio',
     sourceServerId,
     sourcePublicKey: federation.identity.publicKey,
-    signingWallet: signingWallet || null,
-    signed: shouldSign && !!signingWallet,
+    signingWallet,
+    signed: !!signingWallet,
     exportedAt: new Date().toISOString(),
     filters: options,
     count: exportedTracks.length,
-    contentHashes: exportedTracks.map(t => t.federation.contentHash)
+    contentHashes: exportedTracks.map(t => t.federation.contentHash),
+    itemHashes: exportedTracks.map(digestOf)
   };
 
   const signature = federation.sign(manifest);
@@ -252,8 +278,11 @@ async function exportTracks(options = {}) {
 
 /**
  * Import tracks from another server. The manifest must be signed by a known peer that is not blocked (or
- * by this server); each track must be well formed and, unless FEDERATION_REQUIRE_SIGNATURES=false, carry a
- * valid signature of its content hash, as imported memories must. Imported tracks wait for the owner's review.
+ * by this server), and by `options.expectedSource` when the export was asked from or arrived from a peer.
+ * Each track must be well formed and be one the manifest lists: its content hash (from its code) and its
+ * digest are recomputed here and looked up in the manifest. Unless FEDERATION_REQUIRE_SIGNATURES=false it
+ * must carry a valid wallet signature of that digest, as imported memories must. Imported tracks wait for
+ * the owner's review.
  */
 async function importTracks(exportData, options = {}) {
   const federation = getFederationService();
@@ -262,6 +291,9 @@ async function importTracks(exportData, options = {}) {
     return { success: false, error: 'exportData needs a manifest and a list of tracks' };
   }
   const sourceServerId = manifest.sourceServerId;
+  if (options.expectedSource && sourceServerId !== options.expectedSource) {
+    return { success: false, error: `This export was made by ${sourceServerId}, not by ${options.expectedSource}, the peer it came from` };
+  }
   const requireSignatures = options.requireSignatures ?? (process.env.FEDERATION_REQUIRE_SIGNATURES !== 'false');
 
   // Verify manifest signature
@@ -286,8 +318,11 @@ async function importTracks(exportData, options = {}) {
     return { success: false, error: 'Invalid signature on self-import' };
   }
 
+  const binding = manifestBinding(manifest);
+  if (binding.error) return { success: false, error: binding.error };
+
   const library = await libraryService.getAllTracks();
-  const existingHashes = new Set(library.map(contentHashOf));
+  const existingHashes = await libraryContentHashes(library);
   const existingIds = new Set(library.map(t => t.id));
   let pending = library.filter(libraryService.needsReview).length;
   const results = { imported: 0, skipped: 0, duplicates: [], errors: [], signatureErrors: [] };
@@ -300,7 +335,15 @@ async function importTracks(exportData, options = {}) {
       continue;
     }
 
-    const contentHash = track.federation.contentHash;
+    // Worked out here from the code; the track's own claims only have to agree
+    const contentHash = contentHashOfCode(track.mood, track.audioCode);
+    const digest = trackDigest(track, sourceServerId);
+    const mismatch = itemMismatch(binding, track, { sourceServerId, contentHash, digest });
+    if (mismatch) {
+      results.errors.push({ id: track.id, error: mismatch });
+      continue;
+    }
+
     const localId = localTrackId(sourceServerId, track.id);
 
     if (existingHashes.has(contentHash) || existingIds.has(localId)) {
@@ -311,7 +354,11 @@ async function importTracks(exportData, options = {}) {
 
     // An unsigned track is only an error while signatures are required
     const verdict = memorySigningService.isSigned(track)
-      ? memorySigningService.verifyMemorySignature(track)
+      ? memorySigningService.verifyMemorySignature(track, {
+        contentHash,
+        digest: binding.itemHashes && digest,
+        signingWallet: manifest.signingWallet
+      })
       : { valid: !requireSignatures, error: 'Track not signed' };
     if (!verdict.valid) {
       results.signatureErrors.push({ id: track.id, error: verdict.error || 'Invalid signature' });
@@ -375,6 +422,7 @@ async function deltaSync(peerId) {
   const response = await peerRequest(peer.endpoint, '/api/federation/audio/export', {
     body: { since, requesterId: federation.identity.serverId },
     signedBy: federation,
+    audience: peer.serverId,
     timeout: 60000
   });
 
@@ -387,7 +435,8 @@ async function deltaSync(peerId) {
     return { success: false, error: data?.error };
   }
 
-  return importTracks(data.data, { skipDuplicates: true });
+  // The export must be the one this peer made
+  return importTracks(data.data, { skipDuplicates: true, expectedSource: peerId });
 }
 
 /**
@@ -420,5 +469,7 @@ module.exports = {
   getStats,
   getSyncState,
   updateSyncState,
-  getExistingContentHashes
+  getExistingContentHashes,
+  contentHashOfCode,
+  trackDigest
 };

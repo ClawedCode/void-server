@@ -6,6 +6,7 @@ const { FEDERATION_MAX_BODY_SIZE } = require('../../middleware/body-parser');
 const { readCappedText: readCapped, parseJson } = require('../../lib/http-client');
 const { validateFederationEndpoint } = require('../../utils/endpoint-validation');
 const { getRelayUrl } = require('./bootstrap-nodes');
+const { signRequest, legacyPeersAllowed } = require('./peer-trust');
 
 const DEFAULT_TIMEOUT_MS = 10000;
 
@@ -20,26 +21,31 @@ const isRelayOnly = (endpoint) => /^relay:\/\//i.test(String(endpoint || '').tri
 const relayOnlyError = (action) => `This peer is reachable only through the relay; ${action} needs a reachable address`;
 
 /**
- * Identity headers for a trust-gated request: {serverId, timestamp} signed with this server's
- * Ed25519 key, which the receiving peer checks against the public key it holds for us.
+ * Identity headers for a trust-gated request to the peer `audience` (its server ID): this server's
+ * signature over the request itself (recipient, method, path, time and a nonce, see signRequest in
+ * peer-trust.js), which the receiving peer checks against the public key it holds for us. With
+ * FEDERATION_ALLOW_LEGACY_PEERS=true the {serverId, timestamp} signature of older releases goes along.
  */
-function signedIdentityHeaders(federation) {
-  const timestamp = Date.now();
-  const signature = federation.sign({ serverId: federation.identity.serverId, timestamp });
+function signedIdentityHeaders(federation, { audience, method, path }) {
+  const { serverId } = federation.identity;
+  const { proof, nonce, timestamp } = signRequest(federation, { audience, method, path: path.split('?')[0] });
   return {
-    'x-federation-server-id': federation.identity.serverId,
-    'x-federation-signature': signature,
-    'x-federation-timestamp': String(timestamp)
+    'x-federation-server-id': serverId,
+    'x-federation-timestamp': String(timestamp),
+    'x-federation-nonce': nonce,
+    'x-federation-proof': proof,
+    ...(legacyPeersAllowed() && { 'x-federation-signature': federation.sign({ serverId, timestamp }) })
   };
 }
 
-async function send(origin, path, { body, headers, signedBy, timeout, maxBytes, json }) {
+async function send(origin, path, { body, headers, signedBy, audience, timeout, maxBytes, json }) {
   const hasBody = body !== undefined;
+  const method = hasBody ? 'POST' : 'GET';
   const response = await fetch(`${origin}${path}`, {
-    method: hasBody ? 'POST' : 'GET',
+    method,
     headers: {
       ...(hasBody && { 'Content-Type': 'application/json' }),
-      ...(signedBy && signedIdentityHeaders(signedBy)),
+      ...(signedBy && signedIdentityHeaders(signedBy, { audience, method, path })),
       ...headers
     },
     ...(hasBody && { body: JSON.stringify(body) }),
@@ -81,13 +87,15 @@ async function send(origin, path, { body, headers, signedBy, timeout, maxBytes, 
  * @param {object} [options]
  * @param {*} [options.body] - Sent as JSON in a POST; without it the request is a GET
  * @param {object} [options.headers] - Extra headers
- * @param {object} [options.signedBy] - The federation service whose signed identity headers to send
+ * @param {object} [options.signedBy] - The federation service whose signed identity headers to send; needs `audience`
+ * @param {string} [options.audience] - Server ID of the peer the signed request is for
  * @param {number} [options.timeout] - Milliseconds for the whole exchange (default 10 s)
  * @param {number} [options.maxBytes] - Largest answer to read (default FEDERATION_MAX_BODY_SIZE)
  * @param {boolean} [options.json] - false when only reachability matters: any 2xx is ok, the body is not read
  */
 function peerRequest(endpoint, path, options = {}) {
   if (isRelayOnly(endpoint)) return Promise.resolve({ ok: false, status: 0, error: relayOnlyError('a direct request') });
+  if (options.signedBy && !options.audience) return Promise.resolve({ ok: false, status: 0, error: 'A signed request needs the server ID of the peer it is for' });
   return checkedRequest(validateFederationEndpoint(endpoint), path, options);
 }
 

@@ -3,7 +3,7 @@
 //  - sync, verification and secure messages to a relay-only peer fail at once with a clear error, and
 //    nothing is requested;
 //  - a relayed message that moves data passes the same gate as the HTTP export routes (known peer,
-//    signed identity, trust level), and a malformed one is refused instead of throwing;
+//    its signature over this very message, trust level), and a malformed one is refused instead of throwing;
 //  - a different public key reported for a known peer never replaces the key on record by itself.
 // Runs on the shared services with a fake relay socket; no relay, peer or database is contacted, also
 // when this file is run on its own.
@@ -31,6 +31,7 @@ const { peerRequest, isRelayOnly } = require('../../server/services/federation/p
 const { setNoticeStore } = require('../../server/services/core-notices')
 const { FEDERATION_MAX_BODY_SIZE } = require('../../server/middleware/body-parser')
 const federationRoutes = require('../../server/routes/federation')
+const { relayProof, signedExport } = require('./helpers/federation-peer')
 
 // The shared federation service, without its relay connection and discovery timers
 const federation = federationModule.getFederationService()
@@ -39,7 +40,7 @@ federationModule.stop()
 Object.assign(getPeerService(), { federationService: federation, isNeo4jAvailable: async () => false })
 
 const RELAY_ONLY = /^This peer is reachable only through the relay; .+ needs a reachable address$/
-const ENV = ['FEDERATION_AUTH_MODE', 'FEDERATION_TRUST_GATING', 'FEDERATION_ALLOW_UNSIGNED_PEERS']
+const ENV = ['FEDERATION_AUTH_MODE', 'FEDERATION_TRUST_GATING', 'FEDERATION_ALLOW_UNSIGNED_PEERS', 'FEDERATION_ALLOW_LEGACY_PEERS']
 
 // Starts each test from an empty peer list, with logging muted, the env it changes restored and the
 // key-change notices it raises for the owner collected.
@@ -72,10 +73,14 @@ const known = (remote, endpoint, trustLevel) => {
   return remote
 }
 
-// The identity proof a peer puts in a relayed data message
-const signed = (remote, serverId = remote.identity.serverId) => {
+// The identity proof a peer puts in a relayed data message: its signature over this server as audience
+// and the message type
+const signed = (remote, type = 'audio_query', audience = federation.identity.serverId) => relayProof(remote, audience, type)
+
+// What releases up to 0.17.5 sent instead: a signature that names neither this server nor the message
+const legacySigned = (remote) => {
   const requesterTimestamp = Date.now()
-  return { requesterSignature: remote.sign({ serverId, timestamp: requesterTimestamp }), requesterTimestamp }
+  return { requesterSignature: remote.sign({ serverId: remote.identity.serverId, timestamp: requesterTimestamp }), requesterTimestamp }
 }
 
 // A relay client on a fake socket: what the hub would deliver is emitted on it
@@ -160,15 +165,31 @@ test('a relayed audio message needs a verified or trusted peer that signed it', 
   assert.match(await refusal('void-seen0001', signed(seen)), /Insufficient trust level.*Current: seen/)
   assert.match(await refusal('void-stranger', signed(stranger)), /Unknown peer/)
   // The hub names the sender; without the peer's signature that is only the hub's word
-  assert.match(await refusal('void-verify01', {}), /signature required/)
-  assert.match(await refusal('void-verify01', undefined), /signature required/)
-  assert.match(await refusal('void-verify01', signed(stranger, 'void-verify01')), /Invalid peer identity signature/)
-  const share = await deliver({ from: 'void-seen0001', type: 'audio_share', payload: { ...signed(seen), exportData: {} } })
+  assert.match(await refusal('void-verify01', {}), /proof required/)
+  assert.match(await refusal('void-verify01', undefined), /proof required/)
+  // Another key signing in the peer's name
+  assert.match(await refusal('void-verify01', signed(remoteServer('void-verify01'))), /Invalid peer identity proof/)
+  // The peer's own proof, made for another server or for another message
+  assert.match(await refusal('void-verify01', signed(verified, 'audio_query', 'void-elsewhere')), /Invalid peer identity proof/)
+  assert.match(await refusal('void-verify01', signed(verified, 'audio_share')), /Invalid peer identity proof/)
+  const share = await deliver({ from: 'void-seen0001', type: 'audio_share', payload: { ...signed(seen, 'audio_share'), exportData: {} } })
   assert.deepEqual([share.type, share.success], ['audio_share_response', false])
 
-  const answered = await query('void-verify01', signed(verified))
+  const proof = signed(verified)
+  const answered = await query('void-verify01', proof)
   assert.deepEqual([answered.type, answered.success], ['audio_query_response', true])
   assert.equal(answered.data.manifest.sourceServerId, federation.identity.serverId)
+  // The hub (or anyone who saw the message) cannot deliver it a second time
+  assert.match(await refusal('void-verify01', proof), /already received/)
+
+  // The signature of older releases is taken only on the owner's say-so, and then once
+  const legacy = legacySigned(verified)
+  assert.match(await refusal('void-verify01', legacy), /proof required.*FEDERATION_ALLOW_LEGACY_PEERS=true/)
+  process.env.FEDERATION_ALLOW_LEGACY_PEERS = 'true'
+  assert.equal((await query('void-verify01', legacy)).success, true)
+  assert.match(await refusal('void-verify01', legacy), /already received/)
+  assert.match(await refusal('void-verify01', legacySigned(remoteServer('void-verify01'))), /Invalid peer identity signature/)
+  delete process.env.FEDERATION_ALLOW_LEGACY_PEERS
 
   // The owner's switches act here as on the HTTP routes
   process.env.FEDERATION_ALLOW_UNSIGNED_PEERS = 'true'
@@ -230,10 +251,10 @@ test('a different public key reported for a known peer is ignored and the owner 
   assert.match(notices[0].body, /ignored/)
 
   // So an export the impostor signs is still checked against the real peer's key
-  const manifest = { sourceServerId: 'void-victim01', exportedAt: new Date().toISOString(), count: 0 }
+  const { manifest, signature } = signedExport('audio', remote, [])
   const forged = await audioSyncService.importTracks({ manifest, signature: impostor.sign(manifest), tracks: [] })
   assert.match(forged.error, /Invalid signature/)
-  assert.equal((await audioSyncService.importTracks({ manifest, signature: remote.sign(manifest), tracks: [] })).success, true)
+  assert.equal((await audioSyncService.importTracks({ manifest, signature, tracks: [] })).success, true)
 
   // The same key again, or a report without a key, is the peer it always was. Seeing it on the relay
   // does not make it relay-only: the address it was added with stays.

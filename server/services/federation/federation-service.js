@@ -68,6 +68,15 @@ function withoutEarnedTrust({ trustLevel, verifiedAt, ...peer }) {
   return trustLevel === BLOCKED ? { ...peer, trustLevel } : peer;
 }
 
+// Releases up to 0.17.5 marked a peer 'verified' without checking any signature. Such a level is put
+// back to 'seen' and the record says so (`reverify`), until the owner verifies or trusts the peer
+// again: by core migration 011 for peers.json, and here for what the Neo4j copy still holds.
+const LEGACY_VERIFICATION = 'legacy-verification';
+
+function withoutLegacyVerification({ verifiedAt, ...peer }) {
+  return { ...peer, trustLevel: 'seen', reverify: { reason: LEGACY_VERIFICATION, at: new Date().toISOString(), ...(verifiedAt && { verifiedAt }) } };
+}
+
 /**
  * Ensure federation directory exists
  */
@@ -839,7 +848,10 @@ class FederationService {
     if (peer.trustLevel === trustLevel) return peer;
 
     peer.trustLevel = trustLevel;
-    if (['verified', 'trusted'].includes(trustLevel)) peer.verifiedAt = new Date().toISOString();
+    if (['verified', 'trusted'].includes(trustLevel)) {
+      peer.verifiedAt = new Date().toISOString();
+      delete peer.reverify;
+    }
     this.savePeers();
     this.mirrorPeer(peer.serverId);
     console.log(`🌐 Set trust level for ${peer.serverId}: ${trustLevel}`);
@@ -919,7 +931,9 @@ class FederationService {
   /**
    * Reconcile with the FederationPeer nodes Neo4j holds. This store wins for every node the mirror
    * wrote. A node it did not write predates the mirror: a peer only Neo4j knows is taken in, and a
-   * block or higher trust recorded only there is kept (blocks used to be written to Neo4j alone).
+   * block or higher trust recorded only there is kept (blocks used to be written to Neo4j alone),
+   * except 'verified': before the mirror that level was given without checking a signature, so it
+   * comes in as 'seen' with the re-verify mark (withoutLegacyVerification).
    * The same goes for every node when peers.json was missing at startup.
    * Returns the serverIds of nodes to delete: peers removed here while Neo4j was unreachable, and
    * peers removed while blocked (their block is kept here, see forgetPeer).
@@ -937,11 +951,13 @@ class FederationService {
         continue;
       }
 
-      const trustLevel = mergeTrust(peer?.trustLevel, node.trustLevel);
+      const held = !mirrored && node.trustLevel === 'verified' ? withoutLegacyVerification(node) : node;
+      const trustLevel = mergeTrust(peer?.trustLevel, held.trustLevel);
       if (peer && peer.trustLevel === trustLevel) continue;
 
       const blocked = trustLevel === BLOCKED && { blockedAt: node.blockedAt, blockReason: node.blockReason };
-      this.peers.set(node.serverId, { ...(peer || node), ...blocked, trustLevel });
+      const reverify = held.reverify && trustLevel === held.trustLevel && { reverify: held.reverify };
+      this.peers.set(node.serverId, { ...(peer || held), ...blocked, ...reverify, trustLevel });
       changed = true;
       console.log(`🌐 Took ${node.serverId} (${trustLevel}) from the Neo4j peer copy`);
     }

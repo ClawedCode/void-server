@@ -17,6 +17,7 @@ const memoryIpfs = require('../../server/services/federation/memory-ipfs-service
 const ipfsService = require('../../server/services/ipfs-service')
 const { MemoryMarketplaceService } = require('../../server/services/federation/memory-marketplace-service')
 const { getNeo4jService } = require('../../server/services/neo4j-service')
+const { signedExport } = require('./helpers/federation-peer')
 
 const SHARED_ONLY = /coalesce\(m\.scope, 'shared'\) = 'shared'/
 
@@ -64,7 +65,7 @@ test('federation export includes shared memories only', async () => {
     federation,
     memories: { getAllMemories: async () => ({ memories: [memory('mem_1'), memory('mem_2', 'space:work'), memory('mem_3', 'person:ana'), memory('mem_4', 'shared')] }) }
   })
-  const out = await sync.exportMemories({ sign: false })
+  const out = await sync.exportMemories({}, { sign: false })
   assert.deepEqual(out.memories.map(m => m.id), ['mem_1', 'mem_4'])
   assert.equal(out.manifest.count, 2)
   assert.ok(!JSON.stringify(out).includes('space:work'))
@@ -72,17 +73,15 @@ test('federation export includes shared memories only', async () => {
 
 test('a relay publish and a bootstrap push use the same export, so they share memories only', async () => {
   const sync = new MemorySyncService({ federation, memories: { getAllMemories: async () => ({ memories: [memory('mem_2', 'space:work')] }) } })
-  const out = await sync.exportMemories({ sign: false, limit: 5 })
+  const out = await sync.exportMemories({ limit: 5 }, { sign: false })
   assert.deepEqual(out.memories, [])
 })
 
 // ---------- import ----------
 
-const exportFrom = (memories) => ({
-  manifest: { sourceServerId: 'void-peer', count: memories.length },
-  signature: 'sig',
-  memories: memories.map(m => ({ ...m, federation: { sourceServerId: 'void-peer', contentHash: generateContentHash(m), version: '1.0' } }))
-})
+// An unsigned export of `memories` from the peer (the fake federation service accepts any manifest signature)
+const exportFrom = (memories) => signedExport('memory', { identity: { serverId: 'void-peer' }, sign: () => 'sig' },
+  memories.map(m => ({ ...m, federation: { sourceServerId: 'void-peer', contentHash: generateContentHash(m), version: '1.0' } })))
 
 const fakeInbox = () => {
   const proposals = []

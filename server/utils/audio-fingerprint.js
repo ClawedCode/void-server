@@ -10,6 +10,40 @@
  * @param {string} toneJsCode - JavaScript code containing Tone.js composition
  * @returns {object} Fingerprint object with synthTypes, effectTypes, bpm, etc.
  */
+// Instruments whose .connect() chains are mapped: each costs a pass over the code, and the code may
+// come from a peer. A track declares a handful.
+const MAX_MAPPED_INSTRUMENTS = 100;
+
+/**
+ * The note lengths of the loops in the code: `new Tone.Loop(<callback>, "4n")`, where the callback
+ * has no comma. Finds what /new\s+Tone\.Loop\([^,]+,\s*["'](\d+n)["']\)/g finds, in one pass: that
+ * pattern reads on to the next comma from every `new Tone.Loop(`, which takes seconds on code written
+ * to make it do so.
+ * @param {string} code
+ * @returns {string[]} Each note length once, in order of first appearance
+ */
+function loopPatterns(code) {
+  const opening = /new\s+Tone\.Loop\(/g;
+  const closing = /,\s*["'](\d+n)["']\)/y;
+  const patterns = new Set();
+  let comma = -1;
+
+  while (opening.exec(code) !== null) {
+    const start = opening.lastIndex;
+    if (comma < start) comma = code.indexOf(',', start);
+    if (comma === -1) break;
+    if (comma === start) continue; // the callback is empty
+
+    closing.lastIndex = comma;
+    const closed = closing.exec(code);
+    if (closed) patterns.add(closed[1]);
+    // On to the end of this loop, or past every opening that runs into the same comma
+    opening.lastIndex = closed ? closing.lastIndex : comma;
+  }
+
+  return Array.from(patterns);
+}
+
 function extractAudioFingerprint(toneJsCode) {
   if (!toneJsCode) {
     return null;
@@ -80,7 +114,7 @@ function extractAudioFingerprint(toneJsCode) {
   fingerprint.effectChainDepth = fingerprint.effectTypes.length;
 
   // Map effects to instruments by parsing .connect() chains
-  instrumentVars.forEach(({ varName, synthType }) => {
+  instrumentVars.slice(0, MAX_MAPPED_INSTRUMENTS).forEach(({ varName, synthType }) => {
     const effects = [];
 
     // Find .connect() calls for this instrument
@@ -101,15 +135,7 @@ function extractAudioFingerprint(toneJsCode) {
   });
 
   // Extract loop patterns
-  const loopRegex = /new\s+Tone\.Loop\([^,]+,\s*["'](\d+n)["']\)/g;
-  let loopMatch;
-  const patterns = new Set();
-
-  while ((loopMatch = loopRegex.exec(toneJsCode)) !== null) {
-    patterns.add(loopMatch[1]);
-  }
-
-  fingerprint.loopPatterns = Array.from(patterns);
+  fingerprint.loopPatterns = loopPatterns(toneJsCode);
 
   // Count scheduled events
   const scheduleMatches = toneJsCode.match(/Tone\.Transport\.schedule\(/g);

@@ -1,7 +1,8 @@
 // "Blocked means blocked". Once the owner blocks a peer, every place that checks trust refuses it
 // (the trust gate on export/import, encrypted messages, relayed messages, memory and audio sync), no
 // automatic path raises it again (bootstrap, relay join, verification), and the owner's routes act on
-// the one store those checks read. The trust gate also wants proof of who is asking, in every auth mode.
+// the one store those checks read. The trust gate also wants proof of who is asking, in every auth mode:
+// the peer's signature over the request itself (this server, the method and path), accepted once.
 // Runs on the shared services with a fake in place of Neo4j; no relay, peer or database is contacted,
 // also when this file is run on its own.
 const fs = require('fs')
@@ -29,7 +30,9 @@ const { RelayClientService } = require('../../server/services/federation/relay-c
 const { getMemorySyncService } = require('../../server/services/federation/memory-sync-service')
 const audioSyncService = require('../../server/services/federation/audio-sync-service')
 const { requirePeerTrustLevel, peerHasTrust } = require('../../server/middleware/federation-auth')
+const { signedIdentityHeaders } = require('../../server/services/federation/peer-http')
 const federationRoutes = require('../../server/routes/federation')
+const { signedExport } = require('./helpers/federation-peer')
 
 // New peers raise an owner notification; nothing is stored here
 require('../../server/services/core-notices').setNoticeStore({ notify: async () => {} })
@@ -58,7 +61,7 @@ const remoteServer = (serverId) => {
 }
 
 // Starts each test from an empty peer list, with logging muted and the env it changes restored.
-const ENV = ['FEDERATION_AUTH_MODE', 'FEDERATION_TRUST_GATING', 'FEDERATION_ALLOW_UNSIGNED_PEERS']
+const ENV = ['FEDERATION_AUTH_MODE', 'FEDERATION_TRUST_GATING', 'FEDERATION_ALLOW_UNSIGNED_PEERS', 'FEDERATION_ALLOW_LEGACY_PEERS']
 const fresh = (t) => {
   for (const method of ['log', 'error']) t.mock.method(console, method, () => {})
   const saved = Object.fromEntries(ENV.map(name => [name, process.env[name]]))
@@ -77,8 +80,14 @@ const known = (remote, trustLevel) => {
   return remote
 }
 
-// The identity headers a peer's sync services send with every export request.
-const signedHeaders = (remote, serverId = remote.identity.serverId) => {
+// The identity headers a peer's sync services send with every export request: its proof for a POST to
+// EXPORT_PATH on this server, unless the test signs for another `request`.
+const EXPORT_PATH = '/api/federation/memories/export'
+const signedHeaders = (remote, request = {}) =>
+  signedIdentityHeaders(remote, { audience: federation.identity.serverId, method: 'POST', path: EXPORT_PATH, ...request })
+
+// What releases up to 0.17.5 send instead: a signature over {serverId, timestamp} only.
+const legacyHeaders = (remote, serverId = remote.identity.serverId) => {
   const timestamp = Date.now()
   return {
     'x-federation-server-id': serverId,
@@ -88,8 +97,8 @@ const signedHeaders = (remote, serverId = remote.identity.serverId) => {
 }
 
 // The trust gate of /memories/export, /memories/import and /audio/export for a caller from elsewhere.
-const gate = ({ headers = {}, body = {} }) => {
-  const req = { headers, body, federationAuth: { mode: process.env.FEDERATION_AUTH_MODE || 'off', role: 'peer', isLocal: false } }
+const gate = ({ headers = {}, body = {}, method = 'POST', url = EXPORT_PATH }) => {
+  const req = { method, originalUrl: url, headers, body, federationAuth: { mode: process.env.FEDERATION_AUTH_MODE || 'off', role: 'peer', isLocal: false } }
   const res = { statusCode: 200 }
   res.status = (code) => { res.statusCode = code; return res }
   res.json = (payload) => { res.body = payload; return res }
@@ -159,34 +168,38 @@ test('the trust gate lets a verified peer through and refuses it once blocked, u
   assert.equal(asPeer(remote).passed, true)
 })
 
-test('the trust gate wants a signature from the peer it names, with federation auth off too', (t) => {
+test('the trust gate wants a proof from the peer it names, with federation auth off too', (t) => {
   fresh(t)
   const trusted = known(remoteServer('void-trusted1'), 'trusted')
   const blocked = known(remoteServer('void-blocked1'), 'verified')
   federation.blockPeer('void-blocked1')
 
-  // A blocked peer (or anyone) naming a trusted peer, without a signature
+  // A blocked peer (or anyone) naming a trusted peer, without a proof
   const unsigned = gate({ body: { requesterId: 'void-trusted1' } })
   assert.equal(unsigned.passed, false)
   assert.equal(unsigned.status, 401)
-  assert.match(unsigned.error, /signature required/)
+  assert.match(unsigned.error, /proof required/)
   assert.equal(gate({ headers: { 'x-federation-server-id': 'void-trusted1' } }).status, 401)
 
   // ...or signing the trusted peer's id with its own key
-  const forged = gate({ headers: signedHeaders(blocked, 'void-trusted1'), body: { requesterId: 'void-trusted1' } })
+  const forged = gate({ headers: { ...signedHeaders(blocked), 'x-federation-server-id': 'void-trusted1' }, body: { requesterId: 'void-trusted1' } })
   assert.equal(forged.passed, false)
   assert.equal(forged.status, 403)
-  assert.match(forged.error, /Invalid peer identity signature/)
+  assert.match(forged.error, /Invalid peer identity proof/)
 
-  // A signature that is too old is no proof either
+  // A proof that is too old is no proof either, and neither is one whose time or nonce was changed
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() - 10 * 60 * 1000 })
   const stale = signedHeaders(trusted)
-  const old = Date.now() - 10 * 60 * 1000
-  const replayed = gate({ headers: { ...stale, 'x-federation-signature': trusted.sign({ serverId: 'void-trusted1', timestamp: old }), 'x-federation-timestamp': String(old) } })
-  assert.equal(replayed.status, 403)
+  t.mock.timers.reset()
+  assert.match(gate({ headers: stale }).error, /more than 5 minutes old/)
+  assert.match(gate({ headers: { ...signedHeaders(trusted), 'x-federation-timestamp': String(Date.now() + 1) } }).error, /Invalid peer identity proof/)
+  assert.match(gate({ headers: { ...signedHeaders(trusted), 'x-federation-timestamp': 'yesterday' } }).error, /more than 5 minutes old/)
+  assert.match(gate({ headers: { ...signedHeaders(trusted), 'x-federation-nonce': 'another' } }).error, /Invalid peer identity proof/)
+  assert.match(gate({ headers: { ...signedHeaders(trusted), 'x-federation-nonce': undefined } }).error, /Invalid peer identity proof/)
 
-  // The signature can travel in the body, as documented
-  const timestamp = Date.now()
-  const inBody = gate({ body: { requesterId: 'void-trusted1', requesterSignature: trusted.sign({ serverId: 'void-trusted1', timestamp }), requesterTimestamp: timestamp } })
+  // The proof can travel in the body, as documented
+  const { 'x-federation-proof': requesterProof, 'x-federation-nonce': requesterNonce, 'x-federation-timestamp': timestamp } = signedHeaders(trusted)
+  const inBody = gate({ body: { requesterId: 'void-trusted1', requesterProof, requesterNonce, requesterTimestamp: Number(timestamp) } })
   assert.equal(inBody.passed, true)
   assert.equal(asPeer(trusted).passed, true)
 
@@ -194,6 +207,74 @@ test('the trust gate wants a signature from the peer it names, with federation a
   federation.addPeer({ serverId: 'void-nokey001' }, 'https://void-nokey001.example')
   federation.setTrustLevel('void-nokey001', 'trusted')
   assert.match(gate({ body: { requesterId: 'void-nokey001' } }).error, /no public key on record/)
+})
+
+// The order L of the Ed25519 group, little-endian
+const ED25519_ORDER = [0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10]
+
+test('a proof is good for one request to one server: not elsewhere, not on another route, not twice', (t) => {
+  fresh(t)
+  const trusted = known(remoteServer('void-trusted1'), 'trusted')
+  const refused = (result) => {
+    assert.equal(result.passed, false)
+    assert.equal(result.status, 403)
+    return result.error
+  }
+
+  // What this peer sent to another server (which could present it here), or for another route or method
+  assert.match(refused(gate({ headers: signedHeaders(trusted, { audience: 'void-elsewhere' }) })), /Invalid peer identity proof/)
+  assert.match(refused(gate({ headers: signedHeaders(trusted, { path: '/api/federation/audio/export' }) })), /Invalid peer identity proof/)
+  assert.match(refused(gate({ headers: signedHeaders(trusted, { method: 'GET' }) })), /Invalid peer identity proof/)
+  assert.equal(gate({ headers: signedHeaders(trusted, { path: '/api/federation/audio/export' }), url: '/api/federation/audio/export?since=0' }).passed, true)
+
+  // The same request a second time
+  const headers = signedHeaders(trusted)
+  assert.equal(gate({ headers }).passed, true)
+  assert.match(refused(gate({ headers })), /already received/)
+  // ...also with the signature rewritten into its second valid form (S + L, which tweetnacl accepts):
+  // the nonce is what is remembered, not the signature
+  const twin = bs58.decode(headers['x-federation-proof'])
+  let carry = 0
+  ED25519_ORDER.forEach((byte, i) => {
+    const sum = twin[32 + i] + byte + carry
+    twin[32 + i] = sum & 0xff
+    carry = sum >> 8
+  })
+  assert.match(refused(gate({ headers: { ...headers, 'x-federation-proof': bs58.encode(twin) } })), /already received/)
+
+  // A request that was refused does not use the proof up
+  federation.setTrustLevel('void-trusted1', 'seen')
+  const early = signedHeaders(trusted)
+  assert.match(refused(gate({ headers: early })), /Insufficient trust level/)
+  federation.setTrustLevel('void-trusted1', 'verified')
+  assert.equal(gate({ headers: early }).passed, true)
+})
+
+test('the signature of older releases is refused unless FEDERATION_ALLOW_LEGACY_PEERS=true', (t) => {
+  fresh(t)
+  const older = known(remoteServer('void-older001'), 'verified')
+  const blocked = known(remoteServer('void-blocked1'), 'verified')
+
+  const strict = gate({ headers: legacyHeaders(older) })
+  assert.equal(strict.status, 401)
+  assert.match(strict.error, /proof required.*older release.*FEDERATION_ALLOW_LEGACY_PEERS=true/)
+  // Sending no proof at all with the unsigned switch is not a way around it either
+  process.env.FEDERATION_ALLOW_UNSIGNED_PEERS = 'true'
+  assert.equal(gate({ headers: legacyHeaders(older) }).status, 401)
+  delete process.env.FEDERATION_ALLOW_UNSIGNED_PEERS
+
+  process.env.FEDERATION_ALLOW_LEGACY_PEERS = 'true'
+  const headers = legacyHeaders(older)
+  assert.equal(gate({ headers }).passed, true)
+  assert.match(gate({ headers }).error, /already received/)
+  assert.match(gate({ headers: legacyHeaders(blocked, 'void-older001') }).error, /Invalid peer identity signature/)
+  const old = Date.now() - 10 * 60 * 1000
+  assert.match(gate({ headers: { ...headers, 'x-federation-signature': older.sign({ serverId: 'void-older001', timestamp: old }), 'x-federation-timestamp': String(old) } }).error, /more than 5 minutes old/)
+  // A server with the switch on sends both, and the bound proof is the one that is checked
+  const both = signedHeaders(older)
+  assert.deepEqual(Object.keys(both), ['x-federation-server-id', 'x-federation-timestamp', 'x-federation-nonce', 'x-federation-proof', 'x-federation-signature'])
+  assert.match(gate({ headers: both, url: '/api/federation/audio/export' }).error, /Invalid peer identity proof/)
+  assert.equal(gate({ headers: both }).passed, true)
 })
 
 test('FEDERATION_ALLOW_UNSIGNED_PEERS admits older peers without a signature, never a blocked one, and only with auth off', (t) => {
@@ -206,8 +287,8 @@ test('FEDERATION_ALLOW_UNSIGNED_PEERS admits older peers without a signature, ne
   assert.equal(gate({ body: { requesterId: 'void-older001' } }).passed, true)
   assert.equal(gate({ body: { requesterId: 'void-blocked1' } }).status, 403)
   assert.equal(asPeer(blocked).status, 403)
-  // A signature that is sent is still checked
-  assert.equal(gate({ headers: signedHeaders(blocked, 'void-older001'), body: { requesterId: 'void-older001' } }).status, 403)
+  // A proof that is sent is still checked
+  assert.equal(gate({ headers: signedHeaders(blocked), body: { requesterId: 'void-older001' } }).status, 403)
   assert.equal(asPeer(verified).passed, true)
 
   process.env.FEDERATION_AUTH_MODE = 'token'
@@ -316,6 +397,52 @@ test('an encrypted message from a blocked peer is refused, whatever its type', a
   }
 })
 
+test('an encrypted message is accepted once, and only while the time it was made is fresh', async (t) => {
+  fresh(t)
+  const call = await startApp(t)
+  const remote = known(remoteServer('void-remote1'), 'trusted')
+  const sealed = (message) => {
+    const encrypted = remote.encrypt({ type: 'capability_check', from: 'void-remote1', ...message }, federation.identity.publicKey)
+    return { fromServerId: 'void-remote1', encrypted, signature: remote.sign(encrypted) }
+  }
+  const post = (body) => call('POST', '/message', body, REMOTE)
+
+  // What someone who saw the message on the wire can do with it: send it again
+  const captured = sealed({ timestamp: Date.now() })
+  assert.equal((await post(captured)).status, 200)
+  const replayed = await post(captured)
+  assert.equal(replayed.status, 403)
+  assert.match(replayed.body.error, /already received/)
+
+  for (const timestamp of [Date.now() - 10 * 60 * 1000, Date.now() + 10 * 60 * 1000, undefined, 'now']) {
+    const stale = await post(sealed({ timestamp }))
+    assert.equal(stale.status, 403, String(timestamp))
+    assert.match(stale.body.error, /more than 5 minutes old/, String(timestamp))
+  }
+  assert.equal((await post(sealed({ timestamp: Date.now() }))).status, 200)
+})
+
+test('a peer that pushes to /memories/import hands over its own export, not another server\'s or this one\'s', async (t) => {
+  fresh(t)
+  const call = await startApp(t)
+  const remote = known(remoteServer('void-remote1'), 'verified')
+  const other = known(remoteServer('void-other001'), 'verified')
+  t.mock.method(getMemorySyncService(), 'getExistingContentHashes', async () => new Set())
+  const path = '/api/federation/memories/import'
+  const push = async (exportData) => (await call('POST', '/memories/import', { requesterId: 'void-remote1', exportData }, { ...REMOTE, ...signedHeaders(remote, { path }) })).body
+
+  assert.deepEqual(await push(signedExport('memory', other, [])), { success: false, error: 'This export was made by void-other001, not by void-remote1, the peer it came from' })
+  // This server's own signed manifest is in every export a peer pulled from it
+  assert.match((await push(signedExport('memory', federation, []))).error, /not by void-remote1, the peer it came from/)
+  const own = await push(signedExport('memory', remote, []))
+  assert.deepEqual([own.success, own.source], [true, 'void-remote1'])
+
+  // A proof made for the export route does not open the import route
+  const wrongRoute = await call('POST', '/memories/import', { requesterId: 'void-remote1', exportData: signedExport('memory', remote, []) }, { ...REMOTE, ...signedHeaders(remote) })
+  assert.equal(wrongRoute.status, 403)
+  assert.match(wrongRoute.body.error, /Invalid peer identity proof/)
+})
+
 test('a blocked peer joining the relay stays blocked, and its relayed messages are refused', async (t) => {
   fresh(t)
   known(remoteServer('void-blocked1'), 'verified')
@@ -382,8 +509,7 @@ test('memory and audio sync neither pull from a blocked peer nor import what it 
   assert.deepEqual(await audioSyncService.deltaSync('void-remote1'), { success: false, error: 'Peer is blocked' })
 
   // A correctly signed export from the blocked peer, however it arrives
-  const exportManifest = { sourceServerId: 'void-remote1', exportedAt: new Date().toISOString(), count: 0 }
-  const signature = remote.sign(exportManifest)
+  const { manifest: exportManifest, signature } = signedExport('memory', remote, [])
   assert.deepEqual(await memorySync.importMemories({ manifest: exportManifest, signature, memories: [] }), { success: false, error: 'Peer void-remote1 is blocked' })
   assert.deepEqual(await audioSyncService.importTracks({ manifest: exportManifest, signature, tracks: [] }), { success: false, error: 'Peer void-remote1 is blocked' })
 })

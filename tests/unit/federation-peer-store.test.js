@@ -17,6 +17,7 @@ const assert = require('node:assert/strict')
 const { FederationService, mergeTrust } = require('../../server/services/federation/federation-service')
 const { PeerService } = require('../../server/services/federation/peer-service')
 const { getNeo4jService } = require('../../server/services/neo4j-service')
+const migration = require('../../scripts/migrations/011-reset-legacy-verified-peers')
 
 // New peers raise an owner notification; nothing is stored here
 require('../../server/services/core-notices').setNoticeStore({ notify: async () => {} })
@@ -344,6 +345,41 @@ test('blocks and peers that only Neo4j had before this store became authoritativ
   restarted.federation.unblockPeer('void-only')
   await restarted.peerService.reconcile(restarted.federation)
   await assertStoresAgree(restarted, graph, { 'void-blocked': 'blocked', 'void-seen': 'seen', 'void-same': 'trusted', 'void-only': 'unknown' })
+})
+
+test('a verified level from releases that checked no signature is reset, and Neo4j does not bring it back', async (t) => {
+  const graph = fresh(t)
+  // peers.json as 0.17.5 left it, with the same levels in Neo4j nodes the mirror did not write
+  const old = (serverId, trustLevel) => ({ ...manifest(serverId), endpoint: endpoint(serverId), trustLevel, ...(trustLevel !== 'unknown' && { verifiedAt: '2026-01-01T00:00:00.000Z' }) })
+  fs.mkdirSync(path.join(DATA, 'federation'), { recursive: true })
+  fs.writeFileSync(path.join(DATA, 'federation', 'peers.json'), JSON.stringify([old('void-verified', 'verified'), old('void-trusted', 'trusted'), old('void-lower', 'unknown')]))
+  // void-lower was verified in Neo4j only, void-graphonly is a peer the store never had
+  for (const node of [old('void-verified', 'verified'), old('void-trusted', 'trusted'), old('void-lower', 'verified'), old('void-graphonly', 'verified')]) graph.nodes.set(node.serverId, node)
+  migration.up({ dataDir: DATA, appDir: DATA, log: { info: () => {}, warn: () => {}, error: () => {} } })
+
+  const run = boot(graph)
+  await assertStoresAgree(run, graph, { 'void-verified': 'seen', 'void-trusted': 'trusted', 'void-lower': 'seen', 'void-graphonly': 'seen' })
+  for (const serverId of ['void-verified', 'void-lower', 'void-graphonly']) {
+    const { reverify, verifiedAt } = run.federation.getPeer(serverId)
+    assert.equal(reverify.reason, 'legacy-verification', serverId)
+    assert.ok(Date.parse(reverify.at), serverId)
+    assert.equal(verifiedAt, undefined, serverId)
+  }
+  assert.equal(run.federation.getPeer('void-trusted').reverify, undefined)
+
+  // Verifying or trusting the peer again clears the mark; a later restart and reconcile keep the new level
+  run.federation.raiseTrust('void-verified', 'verified')
+  run.federation.setTrustLevel('void-lower', 'trusted')
+  run.federation.blockPeer('void-graphonly')
+  const restarted = boot(graph)
+  await restarted.peerService.reconcile(restarted.federation)
+  await assertStoresAgree(restarted, graph, { 'void-verified': 'verified', 'void-trusted': 'trusted', 'void-lower': 'trusted', 'void-graphonly': 'blocked' })
+  assert.deepEqual(['void-verified', 'void-lower'].map(serverId => restarted.federation.getPeer(serverId).reverify), [undefined, undefined])
+  assert.ok(Date.parse(restarted.federation.getPeer('void-verified').verifiedAt))
+
+  // A lost peers.json is restored from nodes the mirror wrote, which hold the level as it was earned
+  fs.rmSync(path.join(DATA, 'federation', 'peers.json'))
+  await assertStoresAgree(boot(graph), graph, { 'void-verified': 'verified', 'void-trusted': 'trusted', 'void-lower': 'trusted', 'void-graphonly': 'blocked' })
 })
 
 test('a peer removed while Neo4j was down is not brought back by its node, blocked or not', async (t) => {
