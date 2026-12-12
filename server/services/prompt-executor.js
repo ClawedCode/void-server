@@ -5,6 +5,7 @@
 
 const promptService = require('./prompt-service');
 const chatService = require('./chat-service');
+const { countTurns } = require('./chat-tree');
 const chatFold = require('./chat-fold');
 const chatSettings = require('./chat-settings');
 const aiProvider = require('./ai-provider');
@@ -190,7 +191,7 @@ async function executePrompt(templateId, variableValues = {}, options = {}) {
 async function buildChatHistory(chatId, userMessageId, resolved, options) {
   const { folding } = chatSettings.getChatSettings();
   if (!folding.enabled || resolved.error) {
-    return { lines: chatService.getChatHistory(chatId, options.maxHistory || 20).slice(0, -1), fold: null };
+    return { lines: (await chatService.getChatHistory(chatId, options.maxHistory || 20)).slice(0, -1), fold: null };
   }
   const modelType = options.modelType || resolved.modelType || 'medium';
   const summarise = (prompt) => resolved.provider.generate(prompt, { modelType, temperature: 0.2, max_tokens: 1024, feature: 'chat-fold' });
@@ -223,7 +224,7 @@ async function enforceChatPolicy(content, resolved, requestedModelType) {
  */
 async function executeChat(chatId, userMessage, options = {}) {
   // Get chat session
-  const chat = chatService.getChat(chatId);
+  const chat = await chatService.getChat(chatId);
   if (!chat) {
     return { success: false, error: `Chat "${chatId}" not found` };
   }
@@ -234,14 +235,18 @@ async function executeChat(chatId, userMessage, options = {}) {
     return { success: false, error: `Template "${chat.templateId}" not found` };
   }
 
-  // Get turn number BEFORE adding the message (will be +1 after addMessage)
-  const turnNumber = chatService.getCurrentTurnNumber(chatId) + 1;
-
   // Add user message to chat
-  const added = chatService.addMessage(chatId, {
+  const added = await chatService.addMessage(chatId, {
     role: 'user',
     content: userMessage
   });
+  if (!added.success) {
+    return added;
+  }
+
+  // This turn's number, counted on the chat as saved with the message, so turns sent to one chat at
+  // the same time get different numbers
+  const turnNumber = countTurns(added.chat);
 
   // Determine provider - chat provider override takes precedence. Resolved once: it answers the
   // message and, when the history is folded, writes the recollection.
@@ -250,7 +255,7 @@ async function executeChat(chatId, userMessage, options = {}) {
   const resolvedProviderKey = resolvedForLog.key || resolvedForLog.error?.presetId || null;
 
   // Chat history for context (without the message just added)
-  const { lines: chatHistory, fold } = await buildChatHistory(chatId, added.message?.id, resolvedForLog, options);
+  const { lines: chatHistory, fold } = await buildChatHistory(chatId, added.message.id, resolvedForLog, options);
 
   // Query relevant memories if Neo4j is available and memory is enabled
   let memoryContext = '';
@@ -299,7 +304,7 @@ async function executeChat(chatId, userMessage, options = {}) {
   }
 
   // Log turn request
-  chatService.logTurnRequest(chatId, turnNumber, {
+  await chatService.logTurnRequest(chatId, turnNumber, {
     timestamp: new Date().toISOString(),
     userMessage,
     compiledPrompt: buildResult.prompt,
@@ -322,7 +327,7 @@ async function executeChat(chatId, userMessage, options = {}) {
 
   if (!result.success) {
     // Log failed response
-    chatService.logTurnResponse(chatId, turnNumber, {
+    await chatService.logTurnResponse(chatId, turnNumber, {
       timestamp: new Date().toISOString(),
       success: false,
       error: result.error,
@@ -388,7 +393,7 @@ async function executeChat(chatId, userMessage, options = {}) {
   }
 
   // Log turn response
-  chatService.logTurnResponse(chatId, turnNumber, {
+  await chatService.logTurnResponse(chatId, turnNumber, {
     timestamp: new Date().toISOString(),
     success: true,
     rawContent: result.content,
@@ -400,7 +405,7 @@ async function executeChat(chatId, userMessage, options = {}) {
   });
 
   // Log turn memory info
-  chatService.logTurnMemory(chatId, turnNumber, {
+  await chatService.logTurnMemory(chatId, turnNumber, {
     timestamp: new Date().toISOString(),
     retrieved: memoryDebug.memoriesRetrieved,
     search: memoryDebug.memorySearch,
@@ -409,7 +414,7 @@ async function executeChat(chatId, userMessage, options = {}) {
   });
 
   // Add assistant response to chat (with cleaned content)
-  const messageResult = chatService.addMessage(chatId, {
+  const messageResult = await chatService.addMessage(chatId, {
     role: 'assistant',
     content: cleanedContent,
     metadata: {
@@ -493,7 +498,7 @@ function getAvailableProviders() {
 }
 
 /**
- * Initialize prompt executor
+ * Initialize prompt executor. The chat service finishes in the background (it never rejects).
  */
 function initialize() {
   promptService.initialize();
