@@ -197,3 +197,50 @@ test('GET /filter answers 400 for a malformed filter or page', async (t) => {
     assert.equal((await get(`/filter?${query}`)).status, 400, query)
   }
 })
+
+test('countMemories counts every memory in the graph, by category, stage and type', async (t) => {
+  const int = (n) => ({ toNumber: () => n })
+  patch(t, getNeo4jService(), {
+    isAvailable: async () => true,
+    read: async (cypher) => {
+      assert.doesNotMatch(cypher, /LIMIT/)
+      return [
+        { category: 'void', stage: int(1), type: 'observation', count: int(3000) },
+        { category: 'void', stage: int(0), type: 'event', count: int(2) },
+        { category: 'glitch', stage: int(1), type: 'observation', count: int(5) }
+      ]
+    }
+  })
+  assert.deepEqual(await memoryService.countMemories(), {
+    total: 3007,
+    byCategory: { void: 3002, glitch: 5 },
+    byStage: { 1: 3005, 0: 2 },
+    byType: { observation: 3005, event: 2 }
+  })
+})
+
+test('GET / pages the list with filters, keeps limit=0 as everything, and counts every memory', async (t) => {
+  const calls = []
+  const statistics = { total: 900, byCategory: { void: 900 }, byStage: {}, byType: {} }
+  const get = await startApp(t, {
+    listMemories: async (filters, page) => { calls.push({ filters, page }); return { memories: [{ id: 'mem_1' }, { id: 'mem_2' }], total: 300 } },
+    countMemories: async () => statistics
+  })
+
+  const first = await get('/?limit=2&offset=4&category=void&scope=shared&sort=importance&order=ASC')
+  assert.equal(first.status, 200)
+  assert.deepEqual(calls[0], { filters: { category: 'void', scope: 'shared' }, page: { sort: 'importance', order: 'ASC', limit: 2, offset: 4 } })
+  assert.equal(first.body.total, 300)
+  assert.equal(first.body.hasMore, true)
+  assert.deepEqual(first.body.statistics, statistics, 'statistics cover every memory, not the page')
+  assert.ok(first.body.categories && first.body.stages)
+
+  await get('/')
+  assert.deepEqual(calls[1].page, { sort: 'timestamp', order: 'DESC', limit: 100, offset: 0 })
+  await get('/?limit=0')
+  assert.equal(calls[2].page.limit, 0, 'limit=0 still means every memory')
+
+  for (const query of ['limit=abc', 'limit=10001', 'offset=x', 'stage=-2']) {
+    assert.equal((await get(`/?${query}`)).status, 400, query)
+  }
+})

@@ -487,13 +487,38 @@ async function listScopes() {
 }
 
 /**
- * Get statistics
+ * Counts over every memory: { total, byCategory, byStage, byType }. Counted in the graph, so they never
+ * depend on how many memories a page holds.
+ */
+async function countMemories() {
+  const neo4j = getNeo4jService();
+
+  if (!await neo4j.isAvailable()) {
+    return calculateStatistics((await loadFromFile()).memories);
+  }
+
+  const rows = await neo4j.read(`
+    MATCH (m:Memory)
+    RETURN m.category AS category, m.stage AS stage, coalesce(m.type, 'observation') AS type, count(m) AS count
+  `);
+  const stats = { total: 0, byCategory: {}, byStage: {}, byType: {} };
+  const add = (bucket, key, count) => { bucket[key] = (bucket[key] || 0) + count; };
+  for (const row of rows) {
+    const count = toNumber(row.count);
+    stats.total += count;
+    add(stats.byCategory, row.category, count);
+    add(stats.byStage, toNumber(row.stage), count);
+    add(stats.byType, row.type, count);
+  }
+  return stats;
+}
+
+/**
+ * Get statistics (counts over every memory, plus the category and stage definitions)
  */
 async function getStatistics() {
-  const data = await getAllMemories(1000);
-
   return {
-    ...data.statistics,
+    ...await countMemories(),
     categories: CATEGORIES,
     stages: STAGES
   };
@@ -727,6 +752,7 @@ module.exports = {
   getRelatedMemories,
   recordAccess,
   getGraphData,
+  countMemories,
   getStatistics,
   listScopes,
   syncToNeo4j,

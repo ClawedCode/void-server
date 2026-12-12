@@ -18,30 +18,39 @@ const { createHygieneRouter } = require('./memory-hygiene');
 const { createInboxRouter } = require('./memory-inbox');
 const { parseScopeList } = require('../services/memory-scope');
 
-// GET /api/memories - List all memories with stats
+const DEFAULT_LIST_LIMIT = 100;
+const MAX_LIST_LIMIT = 10000;
+
+// GET /api/memories?limit=&offset=&sort=&order= plus the /filter filters - One page of memories, newest
+// first. limit defaults to 100; limit=0 means every match (up to 10000), for callers that want the whole
+// set. `total` counts the matches; `statistics` counts every memory, whatever the filters and page.
 router.get('/', async (req, res) => {
-  // limit=0 means no limit (fetch all), undefined defaults to 100
-  const limitParam = req.query.limit;
-  const parsedLimit = limitParam !== undefined ? parseInt(limitParam, 10) : 100;
-  const limit = isNaN(parsedLimit) ? 100 : Math.max(0, Math.min(parsedLimit, 10000));
+  const all = req.query.limit === '0';
+  const page = parsePage(all ? { ...req.query, limit: undefined } : req.query, { defaultLimit: DEFAULT_LIST_LIMIT, maxLimit: MAX_LIST_LIMIT });
+  if (all) page.limit = 0;
+  const filters = parseMemoryFilters(req.query);
+  const { sort, order } = parseMemorySort(req.query);
 
-  // Sort parameters: sort=timestamp|importance|relevance|interactions, order=DESC|ASC
-  const allowedSorts = ['timestamp', 'importance', 'relevance', 'interactions'];
-  const sort = allowedSorts.includes(req.query.sort) ? req.query.sort : 'timestamp';
-  const order = req.query.order === 'ASC' ? 'ASC' : 'DESC';
-
-
-  const data = await memoryService.getAllMemories(limit, sort, order);
+  const [{ memories, total }, statistics] = await Promise.all([
+    memoryService.listMemories(filters, { sort, order, ...page }),
+    memoryService.countMemories()
+  ]);
+  const { items, ...paging } = pageResult({ items: memories, total }, page);
 
   res.json({
     success: true,
-    ...data
+    memories: items,
+    statistics,
+    categories: memoryService.CATEGORIES,
+    stages: memoryService.STAGES,
+    ...paging
   });
 });
 
 const MAX_QUERY_LENGTH = 2000;
 const MAX_SEARCH_LIMIT = 100;
 const DEFAULT_FILTER_LIMIT = 50;
+const MAX_RECALL_LIMIT = 100; // /context and /:id/related: a larger limit means this many
 const MAX_FILTER_LIMIT = 500;
 
 // GET /api/memories/search?q=&limit=&scopes= - Hybrid search (vector + full-text, rank-fused) with provenance.
@@ -165,14 +174,15 @@ router.post('/toggle', (req, res) => {
 
 // GET /api/memories/context - Get relevant memories for chat context (shared plus ?scopes=)
 router.get('/context', async (req, res) => {
-  const { message, user, category, limit } = req.query;
+  const { message, user, category } = req.query;
   const scopes = parseScopeList(req.query.scopes);
+  const limit = parseLimit(req.query.limit, { fallback: 5, max: MAX_RECALL_LIMIT, clamp: true });
 
   const { memories, search } = await memoryQueryService.retrieveRelevantMemories({
     message,
     userHandle: user,
     category,
-    limit: parseInt(limit) || 5,
+    limit,
     scopes
   });
 
@@ -217,7 +227,7 @@ router.get('/:id', async (req, res) => {
 // GET /api/memories/:id/related - Find related memories
 router.get('/:id/related', async (req, res) => {
   const { id } = req.params;
-  const limit = parseInt(req.query.limit) || 5;
+  const limit = parseLimit(req.query.limit, { fallback: 5, max: MAX_RECALL_LIMIT, clamp: true });
 
   const related = await memoryService.getRelatedMemories(id, limit);
 
