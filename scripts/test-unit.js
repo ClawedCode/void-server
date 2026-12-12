@@ -1,4 +1,4 @@
-// Runs core and plugin unit tests with node --test; tolerates a missing plugin tests dir.
+// Runs core and plugin unit tests with node --test; tolerates a missing plugin tests dir. --coverage adds coverage.
 const { spawnSync } = require('child_process')
 const fs = require('fs')
 const os = require('os')
@@ -42,11 +42,25 @@ const findTestFiles = () => {
 // deserialize cloned data" (nodejs/node#62704). CI and the Docker image get the latest Node 24, which has the fix.
 const runnerHasFrameFix = ([major, minor]) => major === 24 ? minor >= 18 : major === 26 ? minor >= 2 : major > 26
 
-const runTests = (files, env) => {
+// --coverage: Node's built-in coverage, a text table in the terminal plus coverage/unit/lcov.info.
+// Test files, test helpers and dependencies are left out of the numbers.
+const COVERAGE_ARGS = [
+  '--experimental-test-coverage',
+  '--test-coverage-exclude=**/*.test.js',
+  '--test-coverage-exclude=tests/**',
+  '--test-coverage-exclude=plugins/*/tests/**',
+  '--test-coverage-exclude=**/node_modules/**',
+  '--test-reporter=spec', '--test-reporter-destination=stdout',
+  '--test-reporter=lcov', '--test-reporter-destination=coverage/unit/lcov.info'
+]
+
+const runTests = (files, env, { coverage = false } = {}) => {
   if (!runnerHasFrameFix(process.versions.node.split('.').map(Number))) {
     console.log(`Note: Node ${process.versions.node}'s test runner can fail a random file with "Unable to deserialize cloned data"; use Node 24.18+ or 26.2+ for reliable runs.\n`)
   }
-  const result = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit', cwd: root, env })
+  if (coverage) fs.mkdirSync(path.join(root, 'coverage', 'unit'), { recursive: true })
+  const args = ['--test', ...(coverage ? COVERAGE_ARGS : []), ...files]
+  const result = spawnSync(process.execPath, args, { stdio: 'inherit', cwd: root, env })
   return result.status === null ? 1 : result.status
 }
 
@@ -60,7 +74,8 @@ const main = () => {
   const tmpRoot = process.env.VOID_DATA_DIR ? null : fs.mkdtempSync(path.join(os.tmpdir(), 'void-unit-'))
   const env = unitTestEnv(process.env, tmpRoot)
   // Fails the run if any test created, changed or deleted a file in the checkout (see scripts/lib/clean-tree.js).
-  const status = checkCleanTree(root, () => runTests(files, env), { label: 'unit test run' })
+  const coverage = process.argv.includes('--coverage')
+  const status = checkCleanTree(root, () => runTests(files, env, { coverage }), { label: 'unit test run' })
   if (tmpRoot) fs.rmSync(tmpRoot, { recursive: true, force: true })
   process.exit(status)
 }

@@ -80,12 +80,16 @@ test('checkPatternSafety rejects nested quantifiers and patterns that time out o
     assert.equal(res.ok, false, p)
     assert.match(res.error, /backtrack/, p)
   }
-  // No nested quantifier, but exponential alternation: caught by the timed probe
+  // No nested quantifier, but exponential alternation: the default probe budget cuts it off (it would
+  // never finish on the probe strings, so this holds however busy the machine is)
   const timed = checkPatternSafety('^(a|a)+$', '')
   assert.equal(timed.ok, false)
-  assert.match(timed.error, /too long|backtrack/)
+  assert.match(timed.error, /too long on repetitive text \(over 100 ms\)/)
+  assert.match(checkPatternSafety('^(a|a)+$', '', { timeoutMs: 20 }).error, /over 20 ms/)
+  // Ordinary patterns pass the probe; a generous budget keeps a busy machine from turning slow-but-finite
+  // probe runs (some of these are quadratic on the probe strings) into rejections
   for (const p of ['\\bpassword\\b', '(foo|bar)baz', '[a-z]+@[a-z]+\\.com', '(ab)?c+', '\\d{3}-\\d{4}', '(?:https?://)\\S+', '(a){3}']) {
-    assert.deepEqual(checkPatternSafety(p, 'i'), { ok: true }, p)
+    assert.deepEqual(checkPatternSafety(p, 'i', { timeoutMs: 30_000 }), { ok: true }, p)
   }
 })
 

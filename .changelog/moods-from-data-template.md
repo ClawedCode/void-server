@@ -1,0 +1,4 @@
+---
+section: Changed
+---
+- **Moods ship from `data_template`** - The mood library moved from git-tracked `data/audio/moods/` to `data_template/audio/moods/`. At startup the server copies every shipped mood missing from `data/audio/moods/` and never overwrites one that is there, so Docker images, archive installs and a relocated `VOID_DATA_DIR` now get the moods (and new ones in later releases), and editing a mood no longer leaves the git checkout dirty. Git installs with unedited moods need nothing: `git pull` removes the old tracked copies and the next start puts identical ones back. If you edited moods, the update refuses (the working tree has local changes) and nothing is lost; copy them aside, discard the edits (`cp -R data/audio/moods ../moods-backup && git checkout -- data/audio/moods`), update and restart, then copy them back (`cp ../moods-backup/*.md data/audio/moods/`).

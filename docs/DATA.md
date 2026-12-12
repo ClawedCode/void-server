@@ -21,7 +21,7 @@ data/
 │   └── stages/         # Your staged prompts: <name>/stage-config.json + <stage>.md (see PROMPTS.md)
 ├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review (see below)
 ├── wallets/            # Wallet plugin data
-├── audio/              # library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav from the audio renderer); analysis/: soundtrack analysis cache
+├── audio/              # moods/: mood files (<slug>.md, see Moods below); library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav from the audio renderer); analysis/: soundtrack analysis cache
 ├── media/
 │   └── renders/        # Rendered media: <id>.<mp4|webm|gif|png> + <id>.json metadata; .tmp/ while a job runs (see Renders below)
 ├── health/             # dismissed.json: dismissed System Health warnings (id + message hash)
@@ -42,6 +42,7 @@ data/
 ├── policy/             # Output policy (Settings › Policy): rules.json and violations.jsonl (+ violations.1.jsonl), 0700 / 0600; see AI-SAFETY.md
 ├── agent-safety/       # trust.json: default trust-store file of the agent-safety helpers (features pass their own file; 0600)
 ├── plugin-workers/     # status.json: last known state of each plugin worker, read by npm run doctor
+├── queues/             # <plugin-name>/<name>.json: time-slotted plugin queues (0600; see Queues below)
 ├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
 ├── void-plugin-animation/ # Animation workspace: creations/<id>.json, one per creation (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
@@ -72,6 +73,36 @@ data/
 Only features listed here are pinned; any other feature follows auto-detection or its default (every optional feature is on by default, except image generation, which is detected as on once a generator is enabled in `imagegen/config.json`). `PUT /api/features/:id` with `{ "enabled": null }` removes an entry. Turning a feature off never touches its data (`data/wallets/`, `data/federation/`, `data/ipfs/`, `data/audio/`, `data/browsers/`, `data/media/renders/`, `data/walkthroughs/`): it only hides the pages, suspends the jobs and blocks the API routes, and turning it back on brings everything back. A file that is not valid JSON is logged and left alone: every feature uses its default and changes answer 500 until you fix or delete it. Deleting the file resets every feature to its default.
 
 `scheduler/state.json` keeps entries for jobs that are not registered right now (a disabled plugin, say), so their history and the owner's settings come back with them. A lock file left behind by a process that died mid-run is reported as an interrupted run at the next boot and removed.
+
+## Queues
+
+`queues/<plugin-name>/<name>.json` is one time-slotted queue of a plugin with the `queue` capability ([PLUGINS.md](PLUGINS.md#time-slotted-queues-queue-capability)), written atomically (0600) with each change serialised per file:
+
+```json
+{
+  "version": 1,
+  "slotMs": 900000,
+  "retry": { "baseMs": 60000, "factor": 2, "capMs": 3600000, "maxAttempts": 5 },
+  "items": [
+    {
+      "id": "scene-12",
+      "payload": { "scene": 12 },
+      "scheduledFor": null,
+      "slotAt": "2026-12-11T10:15:00.000Z",
+      "status": "queued",
+      "attempts": 1,
+      "nextAttemptAt": "2026-12-11T10:17:00.000Z",
+      "lastError": "renderer unavailable",
+      "finishedAt": null
+    }
+  ]
+}
+```
+
+- `scheduledFor` is the time the plugin asked for, or `null`; `slotAt` is when the item runs (its `scheduledFor`, or the slot it was given). Items are kept in `slotAt` order.
+- `status` is `queued`, `running`, `done` or `failed`. `nextAttemptAt` is set while a failed attempt waits for its retry; `lastError` is scrubbed of secrets.
+- At most 1000 items; only the 50 most recent `done` items are kept. Payloads are at most 16 KiB of JSON.
+- The owner reorders, retries and removes items under **Settings → Jobs → Queues**. Disabling or uninstalling the plugin leaves its queues in place; deleting a file deletes that queue. A file that cannot be read is logged and left out of the list.
 
 ## Notifications
 
@@ -263,6 +294,10 @@ Every AI call (chat, prompt templates, plugin AI, preset tests) appends one JSON
 ```
 
 Optional fields: `plugin` (plugin AI calls), `costUsd` (when the backend reports a cost), `errorKind` (failed calls), `fallbackFrom` (the preset that was called when a fallback answered; `preset` is the one that answered), `truncated` (the reply hit the token limit) and `images` (how many images the call carried). Prompt, reply, image and error content are never written. The file is only appended to; delete it to reset the totals. Settings > AI > Usage and `GET /api/ai/usage` read it (see [AI-PROVIDERS.md](AI-PROVIDERS.md#usage-ledger)).
+
+## Moods
+
+The mood library (Audio › Moods) is `data/audio/moods/<slug>.md`: markdown with `category`, `tags` and `energy` frontmatter, edited in place by `POST /api/audio/moods/update`. The shipped moods live in `data_template/audio/moods/`. At startup (and on the first mood read) every shipped mood missing from `data/audio/moods/` is copied in; a file that is already there is never overwritten, so your edits and your own moods stay as they are and new shipped moods arrive with updates. A shipped mood you delete comes back at the next start; to undo your edits to one, delete the file and restart. Up to v0.18 the moods were tracked in git under `data/audio/moods/`; they are now ignored like the rest of `data/` (the changelog entry for the move says what to do if you had edited any).
 
 ## Rendered audio
 

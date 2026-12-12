@@ -77,6 +77,8 @@ const createAuditLog = ({ dir = dataPath('audit'), now = () => new Date() } = {}
     })
   }
 
+  const pending = new Set()
+
   // Never rejects: a failed audit write is logged, the action it describes has already happened.
   const record = (req, action, target = null, detail = {}) => {
     const at = now()
@@ -87,11 +89,17 @@ const createAuditLog = ({ dir = dataPath('audit'), now = () => new Date() } = {}
       target: target === null || target === undefined ? null : clip(scrub(String(target))),
       detail: shrink(scrubDeep(detail ?? {}))
     }
-    return append(entry, monthOf(at)).catch(err => {
+    const written = append(entry, monthOf(at)).catch(err => {
       console.log(`⚠️ Audit write failed (${entry.action}): ${err.message}`)
       return null
     })
+    pending.add(written)
+    written.then(() => pending.delete(written))
+    return written
   }
+
+  // Resolves once every record() made so far has been written (call sites do not await record()).
+  const flush = () => Promise.all(pending).then(() => {})
 
   const months = async () => {
     const names = await fsp.readdir(dir).catch(err => { if (err.code === 'ENOENT') return []; throw err })
@@ -117,7 +125,7 @@ const createAuditLog = ({ dir = dataPath('audit'), now = () => new Date() } = {}
     return { month, events, nextBefore }
   }
 
-  return { record, list, months }
+  return { record, list, months, flush }
 }
 
 const defaultLog = createAuditLog()
@@ -129,6 +137,7 @@ module.exports = {
   record: defaultLog.record,
   list: defaultLog.list,
   months: defaultLog.months,
+  flush: defaultLog.flush,
   DEFAULT_LIMIT,
   MAX_LIMIT
 }

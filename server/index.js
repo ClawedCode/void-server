@@ -51,6 +51,7 @@ const { createLogRelay, followLogFile } = require('./utils/log-relay');
 const { loadPlugins, stopWorkers, createJsonBodyParser } = require('./plugin-loader');
 const { getScheduler, stop: stopScheduler } = require('./services/scheduler');
 const { createJobsRoutes } = require('./routes/jobs');
+const { createQueuesRoutes } = require('./routes/queues');
 const { createMcpRoutes } = require('./routes/mcp');
 const { createPluginRoutes, rebuildClientInBackground } = require('./routes/plugins');
 const { errorHandler } = require('./middleware/error-handler');
@@ -259,6 +260,9 @@ app.use('/api/federation', federationRoutes);
 // Scheduled jobs API (always mounted; owner-only)
 app.use('/api/jobs', createJobsRoutes({ scheduler }));
 
+// Plugin queues API (always mounted; owner-only, changes audited)
+app.use('/api/queues', createQueuesRoutes());
+
 // Optional features (always mounted; owner-only, audited)
 app.use('/api/features', createFeatureRoutes({ registry: features }));
 
@@ -333,6 +337,9 @@ if (!BOOTSTRAP_MODE && bootMigrations.ok) {
 
   // Initialize Prompt Executor (which initializes prompt and chat services)
   promptExecutor.initialize();
+
+  // Copy shipped moods missing from data/audio/moods (never overwrites edited ones)
+  require('./services/mood-loader').ensureMoods().catch(err => console.log(`❌ Mood seeding failed: ${err.message}`));
 
   // Register the automated-backup job from data/backup.json
   backupRoutes.start().catch(err => console.log(`❌ Backup schedule failed to start: ${err.message}`));
