@@ -1,0 +1,223 @@
+// /api/plugins (server/routes/plugins.js): owner gating, response shapes, bootstrap stub and config saves.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const express = require('express')
+const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-service')
+const { ownerGate } = require('../../server/middleware/owner-gate')
+const { createPluginRoutes, RESERVED_MOUNT_SEGMENTS } = require('../../server/routes/plugins')
+const { setIO, OWNER_ROOM } = require('../../server/utils/broadcast')
+
+loadOrCreateKey(fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-routes-')))
+
+const fakeManager = (overrides = {}) => {
+  let config = {}
+  return {
+    listInstalledPlugins: () => [{ name: 'void-plugin-a', mountPath: '/a' }, { name: 'void-plugin-b', mountPath: '/b' }],
+    listAvailablePlugins: () => [{ name: 'void-plugin-c' }],
+    loadManifest: () => ({ version: 1, plugins: {} }),
+    installPlugin: async (source) => ({ success: true, plugin: 'void-plugin-c', message: `installed ${source}` }),
+    validatePluginName: () => ({ valid: true }),
+    uninstallPlugin: (name) => ({ success: true, message: `removed ${name}` }),
+    setPluginEnabled: (name, enabled) => ({ success: true, plugin: name, enabled, requiresRestart: true, message: 'Restart required.' }),
+    checkAllPluginUpdates: async () => [{ name: 'void-plugin-a', hasUpdate: false }],
+    checkPluginUpdate: async (name) => ({ name, hasUpdate: false }),
+    updatePlugin: async (name) => ({ success: true, plugin: name }),
+    loadConfig: () => structuredClone(config),
+    saveConfig: (next) => { config = structuredClone(next) },
+    savedConfig: () => config,
+    ...overrides
+  }
+}
+
+const loadedPlugin = () => ({ name: 'void-plugin-a', mountPath: '/a', status: 'active', navSection: 'Plugins', navTitle: 'A', navIcon: 'box', walkthroughsDir: '/x' })
+
+const startApp = async (t, deps = {}) => {
+  const pluginManager = 'pluginManager' in deps ? deps.pluginManager : fakeManager()
+  const plugins = [loadedPlugin()]
+  const app = express()
+  app.use(express.json())
+  app.use(ownerGate)
+  app.use('/api/plugins', createPluginRoutes({
+    pluginManager,
+    versionService: { isDocker: () => false, rebuildClient: async () => {} },
+    scheduler: null,
+    getPlugins: () => plugins,
+    ...deps
+  }))
+  const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
+  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) }))
+  t.mock.method(console, 'log', () => {})
+  const { port } = server.address()
+  const call = async (method, route, body, { owner = true } = {}) => {
+    const res = await fetch(`http://127.0.0.1:${port}/api/plugins${route}`, {
+      method,
+      headers: {
+        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(owner ? { authorization: `Bearer ${getKey()}` } : {})
+      },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    })
+    return { status: res.status, body: await res.json() }
+  }
+  return { call, pluginManager, plugins }
+}
+
+const ROUTES = [
+  ['GET', ''], ['GET', '/manifest'], ['POST', '/install', { plugin: 'void-plugin-c' }], ['DELETE', '/void-plugin-a'],
+  ['PUT', '/void-plugin-a/enable', { enabled: false }], ['PUT', '/void-plugin-a/config', { navTitle: 'X' }],
+  ['GET', '/updates'], ['GET', '/void-plugin-a/check-update'], ['POST', '/void-plugin-a/update', {}]
+]
+
+test('every plugin route needs the owner', async (t) => {
+  const { call } = await startApp(t)
+  for (const [method, route, body] of ROUTES) {
+    const res = await call(method, route, body, { owner: false })
+    assert.equal(res.status, 401, `${method} ${route}`)
+  }
+})
+
+test('changes name requireOwner themselves, not only the app-wide gate', () => {
+  const router = createPluginRoutes({ pluginManager: fakeManager(), versionService: {}, scheduler: null })
+  const guarded = router.stack
+    .filter(layer => layer.route)
+    .filter(layer => layer.route.stack.some(s => s.name === 'requireOwner'))
+    .map(layer => `${Object.keys(layer.route.methods)[0].toUpperCase()} ${layer.route.path}`)
+  assert.deepEqual(guarded.sort(), ['DELETE /:name', 'POST /:name/update', 'POST /install', 'PUT /:name/config', 'PUT /:name/enable'])
+})
+
+test('GET /api/plugins merges runtime status and hides loader internals', async (t) => {
+  const { call } = await startApp(t)
+  const res = await call('GET', '')
+  assert.equal(res.status, 200)
+  assert.deepEqual(res.body.installed.map(p => [p.name, p.loaded, p.status]), [['void-plugin-a', true, 'active'], ['void-plugin-b', false, 'stopped']])
+  assert.deepEqual(res.body.available, [{ name: 'void-plugin-c' }])
+  assert.equal(res.body.loadedPlugins[0].name, 'void-plugin-a')
+  assert.equal('walkthroughsDir' in res.body.loadedPlugins[0], false)
+})
+
+test('bootstrap mode serves an empty plugin list', async (t) => {
+  const { call } = await startApp(t, { pluginManager: null })
+  const res = await call('GET', '')
+  assert.deepEqual(res.body, { installed: [], available: [], loadedPlugins: [], bootstrapMode: true })
+})
+
+test('install, enable and uninstall validate input and answer as before', async (t) => {
+  const { call } = await startApp(t)
+  assert.deepEqual((await call('POST', '/install', {})).body, { error: 'Plugin name or gitUrl required' })
+  const installed = await call('POST', '/install', { plugin: 'void-plugin-c' })
+  assert.equal(installed.status, 200)
+  assert.equal(installed.body.plugin, 'void-plugin-c')
+  assert.equal(installed.body.rebuilding, undefined)
+
+  assert.equal((await call('PUT', '/void-plugin-a/enable', { enabled: 'yes' })).status, 400)
+  const enabled = await call('PUT', '/void-plugin-a/enable', { enabled: true })
+  assert.deepEqual(enabled.body, { success: true, plugin: 'void-plugin-a', enabled: true, requiresRestart: true, message: 'Restart required.' })
+
+  assert.deepEqual((await call('DELETE', '/void-plugin-a')).body, { success: true, message: 'removed void-plugin-a' })
+})
+
+test('config saves nav settings through the plugin manager and updates the loaded plugin', async (t) => {
+  const { call, pluginManager, plugins } = await startApp(t)
+  assert.equal((await call('PUT', '/void-plugin-x/config', { navTitle: 'X' })).status, 404)
+
+  const res = await call('PUT', '/void-plugin-a/config', { navSection: null, navTitle: 'Renamed', navIcon: 'star' })
+  assert.equal(res.status, 200)
+  assert.equal(res.body.requiresRestart, undefined)
+  assert.equal(res.body.message, 'Configuration saved.')
+  assert.deepEqual(pluginManager.savedConfig(), { 'void-plugin-a': { mountPath: '/a', navConfig: { navSection: null, navTitle: 'Renamed', navIcon: 'star' } } })
+  assert.equal(plugins[0].navTitle, 'Renamed')
+})
+
+// Records io.to(room).emit(event, data) calls
+const fakeIO = (t) => {
+  const events = []
+  setIO({ to: room => ({ emit: (event, data) => events.push([room, event, data]) }) })
+  t.after(() => setIO(null))
+  return events
+}
+
+const rebuildOutcome = (outcome) => {
+  let settle
+  const done = new Promise(resolve => { settle = resolve })
+  return {
+    done,
+    versionService: {
+      isDocker: () => true,
+      rebuildClient: () => {
+        const run = outcome === 'ok' ? Promise.resolve() : Promise.reject(new Error('vite failed'))
+        run.then(() => setImmediate(settle), () => setImmediate(settle))
+        return run
+      }
+    }
+  }
+}
+
+test('installing in Docker rebuilds the client and tells owner sockets only', async (t) => {
+  const events = fakeIO(t)
+  t.mock.method(console, 'error', () => {})
+  const ok = rebuildOutcome('ok')
+  const { call } = await startApp(t, { versionService: ok.versionService })
+  const res = await call('POST', '/install', { plugin: 'void-plugin-c' })
+  assert.equal(res.body.rebuilding, true)
+  await ok.done
+  assert.deepEqual(events, [[OWNER_ROOM, 'plugin:rebuild:complete', { plugin: 'void-plugin-c' }]])
+
+  events.length = 0
+  const failed = rebuildOutcome('fail')
+  const second = await startApp(t, { versionService: failed.versionService })
+  await second.call('POST', '/install', { plugin: 'void-plugin-c' })
+  await failed.done
+  assert.deepEqual(events, [[OWNER_ROOM, 'plugin:rebuild:failed', { plugin: 'void-plugin-c', error: 'vite failed' }]])
+})
+
+test('enabling or disabling never rebuilds the client, even in Docker', async (t) => {
+  const events = fakeIO(t)
+  let rebuilds = 0
+  const { call } = await startApp(t, { versionService: { isDocker: () => true, rebuildClient: async () => { rebuilds++ } } })
+  for (const enabled of [false, true]) {
+    const res = await call('PUT', '/void-plugin-a/enable', { enabled })
+    assert.equal(res.body.rebuilding, undefined)
+    assert.equal(res.body.requiresRestart, true)
+  }
+  assert.equal(rebuilds, 0)
+  assert.deepEqual(events, [])
+})
+
+test('a changed mountPath must be one free segment outside the core routes', async (t) => {
+  const { call, pluginManager } = await startApp(t)
+  const refused = [
+    ['a/b', /one segment/], ['/a/b', /one segment/], ['/', /one segment/], ['/../x', /one segment/], ['/a b', /one segment/],
+    [`/${'x'.repeat(65)}`, /one segment/], [42, /one segment/], [{ path: '/x' }, /one segment/],
+    ['/api', /void-server itself/], ['/Settings', /void-server itself/], ['/owner', /void-server itself/], ['/assets', /void-server itself/],
+    ['/B', /already used by void-plugin-b/]
+  ]
+  for (const [mountPath, message] of refused) {
+    const res = await call('PUT', '/void-plugin-a/config', { mountPath })
+    assert.equal(res.status, 400, JSON.stringify(mountPath))
+    assert.match(res.body.error, message, JSON.stringify(mountPath))
+  }
+  assert.deepEqual(pluginManager.savedConfig(), {})
+
+  const unchanged = await call('PUT', '/void-plugin-a/config', { mountPath: '/a' })
+  assert.equal(unchanged.status, 200)
+  assert.equal(unchanged.body.requiresRestart, false)
+
+  const moved = await call('PUT', '/void-plugin-a/config', { mountPath: '/my_plugin-2' })
+  assert.equal(moved.status, 200)
+  assert.equal(moved.body.requiresRestart, true)
+  assert.equal(pluginManager.savedConfig()['void-plugin-a'].mountPath, '/my_plugin-2')
+})
+
+test('reserved mount segments cover every core API prefix, client page and public path', () => {
+  const root = path.join(__dirname, '../..')
+  const read = (file) => fs.readFileSync(path.join(root, file), 'utf8')
+  const apiPrefixes = [...read('server/index.js').matchAll(/app\.(?:use|get|post|put|patch|delete)\(\s*'\/api\/([^/']+)/g)].map(m => m[1])
+  const pages = [...read('client/src/App.jsx').matchAll(/path="\/?([^/":*]+)/g)].map(m => m[1])
+  const publicPaths = fs.readdirSync(path.join(root, 'client/public')).filter(name => !name.includes('.'))
+  assert.ok(apiPrefixes.length > 10 && pages.length > 10)
+  const missing = [...new Set([...apiPrefixes, ...pages, ...publicPaths])].filter(s => !RESERVED_MOUNT_SEGMENTS.has(s.toLowerCase()))
+  assert.deepEqual(missing, [])
+})
