@@ -193,3 +193,18 @@ test('verdict: errors and blank renders fail; overflow and byte growth warn unle
   assert.equal(bad.ok, false)
   assert.deepEqual(bad.failures, ['/ desktop: page error: x', '/a mobile: blank render (empty)'])
 })
+
+test('storeOwnerKey sets the key in the top frame only (a sandboxed iframe has no localStorage)', (t) => {
+  const { storeOwnerKey } = require('../../scripts/lib/client-smoke')
+  const saved = { window: globalThis.window, localStorage: globalThis.localStorage }
+  t.after(() => Object.assign(globalThis, saved))
+  const stored = []
+  globalThis.localStorage = { setItem: (k, v) => stored.push([k, v]) }
+  const top = {}
+  top.top = top
+  globalThis.window = top
+  storeOwnerKey('key-1')
+  globalThis.window = { top }
+  storeOwnerKey('key-2')
+  assert.deepEqual(stored, [['void-owner-key', 'key-1']])
+})
