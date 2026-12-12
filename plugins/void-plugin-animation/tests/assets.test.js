@@ -7,6 +7,7 @@ const os = require('os')
 const path = require('path')
 const crypto = require('crypto')
 const { loadAssetLibrary, expandUses, missingLockEntries, ASSETS_DIR, LOCK_FILE } = require('../server/assets')
+require('./support/core-lib')
 
 const tmpDir = (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'animation-assets-'))

@@ -5,6 +5,7 @@ const os = require('os')
 const path = require('path')
 const { seedIfEmpty, MARKER_FILE } = require('../server/seed')
 const { dataDirs } = require('../server/data-dirs')
+require('./support/core-lib')
 
 const STARTER_DIR = path.join(__dirname, '..', 'starter')
 

@@ -1,28 +1,32 @@
 /**
  * Peer Service
  *
- * Manages federation peers using Neo4j for persistent storage and trust graph relationships.
- * Provides health checking, trust level management, and peer scoring.
+ * Keeps the Neo4j copy of the federation peers and runs their health checks.
+ *
+ * Peers, their trust and their health live in FederationService (data/federation/peers.json). That
+ * store is authoritative: every trust check reads it and every change is made there first. The
+ * FederationPeer nodes are a copy for graph queries (trust graph, stats, TRUSTS relationships),
+ * written only by mirror() and reconcile() below. While Neo4j is unreachable the copy is marked
+ * stale, and the next write, read or health-check run that finds Neo4j back reconciles it whole.
  */
 
 const { getNeo4jService } = require('./neo4j-service');
 const { getScheduler } = require('./scheduler');
 
-// Trust levels in order of increasing trust
-const TRUST_LEVELS = ['unknown', 'seen', 'verified', 'trusted', 'blocked'];
-
 // Health check constants
 const HEALTH_CHECK_INTERVAL = 5 * 60 * 1000; // 5 minutes
 const HEALTH_CHECK_JOB = 'peer-health';
 const MAX_FAILED_CHECKS = 5;
-const HEALTH_DECAY_RATE = 0.1;
-const HEALTH_RECOVERY_RATE = 0.05;
 
 class PeerService {
   constructor() {
     this.healthCheckJob = null;
     this.federationService = null;
     this.relayClient = null;
+    // Copies to Neo4j run one at a time, in the order the changes were made
+    this.mirrorQueue = Promise.resolve();
+    // True until the copy has been reconciled with the authoritative store, and again after a failed write
+    this.mirrorStale = true;
   }
 
   /**
@@ -33,6 +37,7 @@ class PeerService {
     // Clean up duplicates FIRST, then add constraint
     await this.cleanupDuplicateServerIds();
     await this.ensureConstraints();
+    await this.flush(federationService);
     this.startHealthChecks();
     console.log('🌐 Peer service initialized with Neo4j backend');
   }
@@ -58,7 +63,7 @@ class PeerService {
   }
 
   /**
-   * Clean up duplicate peers with same serverId (keep highest trust level)
+   * Clean up duplicate peers with same serverId (keep a blocked one, else the highest trust level)
    */
   async cleanupDuplicateServerIds() {
     if (!await this.isNeo4jAvailable()) return;
@@ -71,12 +76,14 @@ class PeerService {
       WITH p.serverId AS sid, collect(p) AS peers
       WHERE size(peers) > 1
       WITH sid, peers,
+           [x IN peers WHERE x.trustLevel = 'blocked'] AS blocked,
            [x IN peers WHERE x.trustLevel = 'trusted'] AS trusted,
            [x IN peers WHERE x.trustLevel = 'verified'] AS verified,
            [x IN peers WHERE x.trustLevel = 'seen'] AS seen,
            [x IN peers WHERE x.trustLevel = 'unknown'] AS unknown
       WITH sid,
            CASE
+             WHEN size(blocked) > 0 THEN head(blocked)
              WHEN size(trusted) > 0 THEN head(trusted)
              WHEN size(verified) > 0 THEN head(verified)
              WHEN size(seen) > 0 THEN head(seen)
@@ -119,26 +126,89 @@ class PeerService {
   }
 
   /**
-   * Create or update a peer in Neo4j
-   * Also cleans up stale peers with same endpoint but different serverId
+   * True when `federation` is the loaded peer store and Neo4j can be reached
    */
-  async upsertPeer(peer) {
-    if (!await this.isNeo4jAvailable()) {
-      console.log('⚠️ Neo4j not available, peer not persisted');
-      return null;
-    }
+  async canCopy(federation) {
+    return Boolean(federation.peersLoaded) && await this.isNeo4jAvailable();
+  }
 
-    const neo4j = getNeo4jService();
+  /**
+   * Queue a job on the Neo4j copy. A failed job marks the copy stale; the returned promise never rejects.
+   */
+  enqueue(job) {
+    this.mirrorQueue = this.mirrorQueue.then(job).catch(err => {
+      this.mirrorStale = true;
+      console.error(`🌐 Peer copy to Neo4j failed: ${err.message}`);
+      return false;
+    });
+    return this.mirrorQueue;
+  }
 
-    // Clean up any peers with same endpoint but different serverId (identity changed)
-    await this.cleanupDuplicateEndpoints(peer.endpoint, peer.serverId);
+  /**
+   * Copy one peer's current record from the authoritative store to Neo4j, or delete its node when
+   * the store no longer has it. The record is read when the job runs, so the node ends up matching
+   * the store whatever order changes were queued in. A stale copy is reconciled whole instead.
+   */
+  mirror(federation, serverId) {
+    return this.enqueue(async () => {
+      if (this.mirrorStale || !await this.canCopy(federation)) return this.reconcileNow(federation);
 
-    // Use MERGE with ON CREATE/ON MATCH to preserve trust level progression
+      const peer = federation.getPeer(serverId);
+      await (peer ? this.writeNode(peer) : this.deleteNode(serverId));
+      return true;
+    });
+  }
+
+  /**
+   * Reconcile the Neo4j copy if it is stale, after everything already queued. Resolves whether the
+   * copy is up to date.
+   */
+  flush(federation) {
+    return this.enqueue(async () => !this.mirrorStale || this.reconcileNow(federation));
+  }
+
+  /**
+   * Reconcile the Neo4j copy, stale or not. Resolves false when Neo4j is unreachable.
+   */
+  reconcile(federation) {
+    return this.enqueue(() => this.reconcileNow(federation));
+  }
+
+  /**
+   * Make the FederationPeer nodes match the authoritative store: it first takes in what only Neo4j
+   * holds from before the mirror (see FederationService.absorbMirror), then deletes the nodes of
+   * removed peers and rewrites every peer's node. Without Neo4j the copy is left stale.
+   */
+  async reconcileNow(federation) {
+    this.mirrorStale = true;
+    if (!await this.canCopy(federation)) return false;
+
+    const removed = federation.absorbMirror(await this.readNodes());
+    for (const serverId of removed) await this.deleteNode(serverId);
+
+    const peers = federation.getAllPeers();
+    for (const peer of peers) await this.writeNode(peer);
+
+    this.mirrorStale = false;
+    console.log(`🌐 Reconciled ${peers.length} peers to Neo4j`);
+    return true;
+  }
+
+  /**
+   * Every FederationPeer node, with whether the mirror wrote it
+   */
+  async readNodes() {
+    const result = await getNeo4jService().read('MATCH (p:FederationPeer) RETURN p');
+    return result.map(r => ({ ...this.formatPeer(r.p), mirrored: (r.p.properties || r.p).mirrored === true }));
+  }
+
+  /**
+   * Write a peer's node exactly as the authoritative store has it
+   */
+  async writeNode(peer) {
     const cypher = `
       MERGE (p:FederationPeer {serverId: $serverId})
-      ON CREATE SET
-          p.publicKey = $publicKey,
-          p.nodeId = $nodeId,
+      SET p.publicKey = $publicKey,
           p.endpoint = $endpoint,
           p.version = $version,
           p.capabilities = $capabilities,
@@ -148,36 +218,20 @@ class PeerService {
           p.customName = $customName,
           p.healthScore = $healthScore,
           p.failedChecks = $failedChecks,
+          p.lastResponseTime = $lastResponseTime,
           p.lastSeen = datetime($lastSeen),
           p.addedAt = datetime($addedAt),
+          p.verifiedAt = CASE WHEN $verifiedAt IS NULL THEN null ELSE datetime($verifiedAt) END,
+          p.blockedAt = CASE WHEN $blockedAt IS NULL THEN null ELSE datetime($blockedAt) END,
+          p.blockReason = $blockReason,
+          p.mirrored = true,
           p.updatedAt = datetime()
-      ON MATCH SET
-          p.publicKey = $publicKey,
-          p.nodeId = COALESCE($nodeId, p.nodeId),
-          p.endpoint = $endpoint,
-          p.version = COALESCE($version, p.version),
-          p.capabilities = CASE WHEN size($capabilities) > 0 THEN $capabilities ELSE p.capabilities END,
-          p.plugins = CASE WHEN $plugins <> '[]' THEN $plugins ELSE p.plugins END,
-          p.trustLevel = CASE
-            WHEN p.trustLevel IN ['trusted', 'verified'] AND $trustLevel IN ['unknown', 'seen'] THEN p.trustLevel
-            WHEN p.trustLevel = 'verified' AND $trustLevel = 'seen' THEN p.trustLevel
-            ELSE $trustLevel
-          END,
-          p.isProtected = COALESCE(p.isProtected, $isProtected),
-          p.customName = COALESCE($customName, p.customName),
-          p.healthScore = $healthScore,
-          p.failedChecks = $failedChecks,
-          p.lastSeen = datetime($lastSeen),
-          p.verifiedAt = CASE WHEN $verifiedAt IS NOT NULL THEN datetime($verifiedAt) ELSE p.verifiedAt END,
-          p.updatedAt = datetime()
-      RETURN p
     `;
 
-    const params = {
+    await getNeo4jService().write(cypher, {
       serverId: peer.serverId,
-      publicKey: peer.publicKey,
-      nodeId: peer.nodeId || null,
-      endpoint: peer.endpoint,
+      publicKey: peer.publicKey || '',
+      endpoint: peer.endpoint || null,
       version: peer.version || null,
       capabilities: peer.capabilities || [],
       plugins: JSON.stringify(peer.plugins || []),
@@ -186,281 +240,20 @@ class PeerService {
       customName: peer.customName || null,
       healthScore: peer.healthScore ?? 1.0,
       failedChecks: peer.failedChecks || 0,
+      lastResponseTime: peer.lastResponseTime ?? null,
       lastSeen: peer.lastSeen || new Date().toISOString(),
       addedAt: peer.addedAt || new Date().toISOString(),
-      verifiedAt: peer.verifiedAt || null
-    };
-
-    const result = await neo4j.write(cypher, params);
-    return result[0]?.p;
-  }
-
-  /**
-   * Get a peer by server ID
-   */
-  async getPeer(serverId) {
-    if (!await this.isNeo4jAvailable()) {
-      return null;
-    }
-
-    const neo4j = getNeo4jService();
-
-    const cypher = `
-      MATCH (p:FederationPeer {serverId: $serverId})
-      RETURN p
-    `;
-
-    const result = await neo4j.read(cypher, { serverId });
-    return result[0]?.p ? this.formatPeer(result[0].p) : null;
-  }
-
-  /**
-   * Get all peers with optional filters
-   */
-  async getAllPeers(filters = {}) {
-    if (!await this.isNeo4jAvailable()) {
-      return [];
-    }
-
-    const neo4j = getNeo4jService();
-
-    let cypher = 'MATCH (p:FederationPeer)';
-    const conditions = [];
-    const params = {};
-
-    if (filters.trustLevel) {
-      conditions.push('p.trustLevel = $trustLevel');
-      params.trustLevel = filters.trustLevel;
-    }
-
-    if (filters.minHealthScore !== undefined) {
-      conditions.push('p.healthScore >= $minHealthScore');
-      params.minHealthScore = filters.minHealthScore;
-    }
-
-    if (filters.hasCapability) {
-      conditions.push('$capability IN p.capabilities');
-      params.capability = filters.hasCapability;
-    }
-
-    if (filters.excludeBlocked) {
-      conditions.push("p.trustLevel <> 'blocked'");
-    }
-
-    if (conditions.length > 0) {
-      cypher += ' WHERE ' + conditions.join(' AND ');
-    }
-
-    cypher += ' RETURN p ORDER BY p.healthScore DESC, p.lastSeen DESC';
-
-    if (filters.limit) {
-      cypher += ' LIMIT $limit';
-      params.limit = neo4j.driver ? require('neo4j-driver').int(filters.limit) : filters.limit;
-    }
-
-    const result = await neo4j.read(cypher, params);
-    return result.map(r => this.formatPeer(r.p));
-  }
-
-  /**
-   * Get healthy peers (for memory sharing)
-   */
-  async getHealthyPeers(minHealthScore = 0.5) {
-    return this.getAllPeers({
-      minHealthScore,
-      excludeBlocked: true
+      verifiedAt: peer.verifiedAt || null,
+      blockedAt: peer.blockedAt || null,
+      blockReason: peer.blockReason || null
     });
   }
 
   /**
-   * Get trusted peers
+   * Delete a peer's node
    */
-  async getTrustedPeers() {
-    return this.getAllPeers({
-      trustLevel: 'trusted',
-      excludeBlocked: true
-    });
-  }
-
-  /**
-   * Get verified peers (verified or trusted)
-   */
-  async getVerifiedPeers() {
-    if (!await this.isNeo4jAvailable()) {
-      return [];
-    }
-
-    const neo4j = getNeo4jService();
-
-    const cypher = `
-      MATCH (p:FederationPeer)
-      WHERE p.trustLevel IN ['verified', 'trusted']
-      RETURN p
-      ORDER BY p.healthScore DESC
-    `;
-
-    const result = await neo4j.read(cypher);
-    return result.map(r => this.formatPeer(r.p));
-  }
-
-  /**
-   * Clean up peers with same endpoint but different serverId
-   * This handles the case where a server's identity changes (e.g., after redeploy)
-   */
-  async cleanupDuplicateEndpoints(endpoint, currentServerId) {
-    if (!endpoint || !currentServerId) return;
-
-    const neo4j = getNeo4jService();
-
-    // Find and delete peers with same endpoint but different serverId
-    const cypher = `
-      MATCH (p:FederationPeer)
-      WHERE p.endpoint = $endpoint AND p.serverId <> $currentServerId
-      WITH p, p.serverId as oldServerId
-      DETACH DELETE p
-      RETURN oldServerId
-    `;
-
-    const result = await neo4j.write(cypher, { endpoint, currentServerId });
-
-    if (result.length > 0) {
-      const deletedIds = result.map(r => r.oldServerId).join(', ');
-      console.log(`🌐 Cleaned up stale peer(s) for endpoint ${endpoint}: ${deletedIds}`);
-    }
-  }
-
-  /**
-   * Delete a peer
-   */
-  async deletePeer(serverId) {
-    if (!await this.isNeo4jAvailable()) {
-      return false;
-    }
-
-    const neo4j = getNeo4jService();
-
-    const cypher = `
-      MATCH (p:FederationPeer {serverId: $serverId})
-      DETACH DELETE p
-      RETURN count(p) as deleted
-    `;
-
-    const result = await neo4j.write(cypher, { serverId });
-    return result[0]?.deleted > 0;
-  }
-
-  /**
-   * Update peer trust level
-   */
-  async setTrustLevel(serverId, trustLevel) {
-    if (!TRUST_LEVELS.includes(trustLevel)) {
-      console.log(`❌ Invalid trust level: ${trustLevel}`);
-      return null;
-    }
-
-    if (!await this.isNeo4jAvailable()) {
-      return null;
-    }
-
-    const neo4j = getNeo4jService();
-
-    const cypher = `
-      MATCH (p:FederationPeer {serverId: $serverId})
-      SET p.trustLevel = $trustLevel,
-          p.verifiedAt = CASE WHEN $trustLevel IN ['verified', 'trusted'] THEN datetime() ELSE p.verifiedAt END,
-          p.updatedAt = datetime()
-      RETURN p
-    `;
-
-    const result = await neo4j.write(cypher, { serverId, trustLevel });
-
-    if (result[0]?.p) {
-      console.log(`🌐 Set trust level for ${serverId}: ${trustLevel}`);
-      return this.formatPeer(result[0].p);
-    }
-    return null;
-  }
-
-  /**
-   * Block a peer
-   */
-  async blockPeer(serverId, reason = null) {
-    if (!await this.isNeo4jAvailable()) {
-      return null;
-    }
-
-    const neo4j = getNeo4jService();
-
-    const cypher = `
-      MATCH (p:FederationPeer {serverId: $serverId})
-      SET p.trustLevel = 'blocked',
-          p.blockedAt = datetime(),
-          p.blockReason = $reason,
-          p.updatedAt = datetime()
-      RETURN p
-    `;
-
-    const result = await neo4j.write(cypher, { serverId, reason });
-
-    if (result[0]?.p) {
-      console.log(`🚫 Blocked peer ${serverId}: ${reason || 'no reason given'}`);
-      return this.formatPeer(result[0].p);
-    }
-    return null;
-  }
-
-  /**
-   * Unblock a peer
-   */
-  async unblockPeer(serverId) {
-    return this.setTrustLevel(serverId, 'unknown');
-  }
-
-  /**
-   * Update peer health after check
-   */
-  async updateHealth(serverId, isHealthy, responseTimeMs = null) {
-    if (!await this.isNeo4jAvailable()) {
-      return null;
-    }
-
-    const neo4j = getNeo4jService();
-
-    // Get current peer state
-    const peer = await this.getPeer(serverId);
-    if (!peer) return null;
-
-    let newHealthScore = peer.healthScore;
-    let newFailedChecks = peer.failedChecks;
-
-    if (isHealthy) {
-      newFailedChecks = 0;
-      newHealthScore = Math.min(1.0, newHealthScore + HEALTH_RECOVERY_RATE);
-    } else {
-      newFailedChecks = (peer.failedChecks || 0) + 1;
-      newHealthScore = Math.max(0, newHealthScore - HEALTH_DECAY_RATE);
-    }
-
-    const cypher = `
-      MATCH (p:FederationPeer {serverId: $serverId})
-      SET p.healthScore = $healthScore,
-          p.failedChecks = $failedChecks,
-          p.lastSeen = CASE WHEN $isHealthy THEN datetime() ELSE p.lastSeen END,
-          p.lastResponseTime = $responseTime,
-          p.lastChecked = datetime(),
-          p.updatedAt = datetime()
-      RETURN p
-    `;
-
-    const result = await neo4j.write(cypher, {
-      serverId,
-      healthScore: newHealthScore,
-      failedChecks: newFailedChecks,
-      isHealthy,
-      responseTime: responseTimeMs
-    });
-
-    return result[0]?.p ? this.formatPeer(result[0].p) : null;
+  async deleteNode(serverId) {
+    await getNeo4jService().write('MATCH (p:FederationPeer {serverId: $serverId}) DETACH DELETE p', { serverId });
   }
 
   /**
@@ -676,6 +469,8 @@ class PeerService {
       lastSeen: props.lastSeen?.toString() || null,
       addedAt: props.addedAt?.toString() || null,
       verifiedAt: props.verifiedAt?.toString() || null,
+      blockedAt: props.blockedAt?.toString() || null,
+      blockReason: props.blockReason || null,
       lastResponseTime: props.lastResponseTime || null
     };
   }
@@ -709,10 +504,17 @@ class PeerService {
   }
 
   /**
-   * Run health checks on all peers
+   * Run health checks on all peers that are not blocked. The scores go to the authoritative store
+   * (FederationService.updatePeerHealth), which copies them here.
    */
   async runHealthChecks() {
-    const peers = await this.getAllPeers({ excludeBlocked: true });
+    const federation = this.federationService;
+    if (!federation) return;
+
+    // Catches the Neo4j copy up after an outage even when no peer changes
+    await this.flush(federation);
+
+    const peers = federation.listPeers();
 
     if (peers.length === 0) return;
 
@@ -734,7 +536,7 @@ class PeerService {
       }
 
       const responseTime = Date.now() - startTime;
-      await this.updateHealth(peer.serverId, isHealthy, isHealthy ? responseTime : null);
+      federation.updatePeerHealth(peer.serverId, isHealthy, isHealthy ? responseTime : null);
 
       if (isHealthy) {
         healthy++;
@@ -748,6 +550,7 @@ class PeerService {
       }
     }
 
+    await this.mirrorQueue;
     console.log(`🌐 Health checks complete: ${healthy} healthy, ${unhealthy} unhealthy`);
   }
 
@@ -772,49 +575,6 @@ class PeerService {
 
     return response.ok;
   }
-
-  /**
-   * Handle relay peer presence update (called by relay client)
-   */
-  async handleRelayPeerJoined(serverId, manifest) {
-    const peer = {
-      serverId,
-      publicKey: manifest.publicKey,
-      endpoint: `relay://${serverId}`,
-      version: manifest.version,
-      capabilities: manifest.capabilities || [],
-      trustLevel: 'seen',
-      healthScore: 1.0,
-      failedChecks: 0,
-      lastSeen: new Date().toISOString()
-    };
-
-    await this.upsertPeer(peer);
-    console.log(`🌐 Relay peer joined: ${serverId}`);
-  }
-
-  /**
-   * Handle relay peer disconnect
-   */
-  async handleRelayPeerLeft(serverId) {
-    await this.updateHealth(serverId, false);
-    console.log(`🌐 Relay peer left: ${serverId}`);
-  }
-
-  /**
-   * Sync peers from federation service to Neo4j
-   */
-  async syncFromFederationService() {
-    if (!this.federationService) return;
-
-    const memoryPeers = this.federationService.getAllPeers();
-
-    for (const peer of memoryPeers) {
-      await this.upsertPeer(peer);
-    }
-
-    console.log(`🌐 Synced ${memoryPeers.length} peers to Neo4j`);
-  }
 }
 
 // Singleton instance
@@ -833,6 +593,5 @@ const stop = () => instance?.stopHealthChecks();
 module.exports = {
   PeerService,
   getPeerService,
-  stop,
-  TRUST_LEVELS
+  stop
 };

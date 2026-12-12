@@ -125,8 +125,13 @@ When enabled, all DHT announcements must include:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `FEDERATION_TRUST_GATING` | `true` | Require trusted peers for memory operations |
+| `FEDERATION_ALLOW_UNSIGNED_PEERS` | `false` | Accept a `requesterId` without a signature while `FEDERATION_AUTH_MODE` is off (for peers older than 0.17.0) |
 
 When enabled, memory and audio export and memory import require the requesting peer to have `verified` or `trusted` trust level. The same holds for the encrypted `/message` types that move data (`memory_query`, `memory_share`, `audio_query`, `audio_share`): being in the peer list is not enough. Local and admin requests bypass this check.
+
+The peer names itself (`requesterId` in the body, or the `X-Federation-Server-Id` header) and must prove it in every auth mode: it signs `{serverId, timestamp}` with its server key and sends `X-Federation-Signature` and `X-Federation-Timestamp` (or `requesterSignature` and `requesterTimestamp` in the body). The signature is checked against the public key on record for that peer and is good for 5 minutes. Peers send it since 0.17.0. A peer on an older version gets `401 Peer identity signature required`; `FEDERATION_ALLOW_UNSIGNED_PEERS=true` lets it through while `FEDERATION_AUTH_MODE` is off, at the cost that anyone can then name a verified peer.
+
+A blocked peer is refused by all of these, also with `FEDERATION_TRUST_GATING=false` (see [Blocking](#blocking)).
 
 ### Memory Signing
 
@@ -172,6 +177,8 @@ FEDERATION_MODE=dht
 PUBLIC_URL=https://your-server.com:4420
 ```
 
+Outside DHT mode the DHT never starts: `GET /dht/status` reports `enabled: false`, `GET /dht/nodes` is empty, and the routes that act on the DHT (`/dht/bootstrap`, `/dht/announce`, `/dht/peer-push`, `/dht/find-node`, `/dht/lookup/:nodeId`, `/peers/connect-by-id`) answer `409` with `DHT is disabled`.
+
 ## Bootstrap Nodes (DHT Mode)
 
 Bootstrap nodes are the entry points to the DHT network. They help new nodes discover existing peers via DHT routing.
@@ -211,6 +218,8 @@ curl -X POST http://localhost:4420/api/federation/dht/bootstrap-nodes \
   { "endpoint": "https://void-bootstrap-1.onrender.com", "name": "Primary" }
 ]
 ```
+
+The file holds only your custom nodes; the built-in ClawedCode node is always added in code (see `server/services/federation/bootstrap-nodes.js`). Relay-mode peer discovery uses the same list, so `/dht/bootstrap-nodes` works in either mode.
 
 ### Environment Variables
 
@@ -334,6 +343,29 @@ Peers progress through trust levels based on interactions:
 | `blocked` | Blocked from federation |
 
 Trust and the protected flag are always local decisions: they come from your own actions (verify, trust, block) and the built-in bootstrap configuration, never from a manifest or peer list another node sends. A remote node can't make itself, or anyone it lists, `trusted`.
+
+Automatic paths only ever raise trust: a peer seen on the relay or reached by node ID becomes `seen`, one that completes verification becomes `verified`, and a bootstrap node your configuration marks trusted becomes `trusted`. None of them lowers a level you set.
+
+### Blocking
+
+Blocking is the owner's decision and only the owner undoes it:
+
+- A blocked peer is refused wherever trust is checked: memory and audio export and import, every encrypted `/message` and relayed message, and memory and audio sync (this server neither pulls from it nor imports what it signed).
+- Nothing automatic changes a blocked peer: not bootstrap discovery (even for a node the configuration marks trusted), a relay join, a DHT announcement, challenge-response verification (`/verify/complete` and `/verify-peer` answer that the peer is blocked) or health checks.
+- Setting a trust level on a blocked peer answers `409`: unblock it first. Unblocking puts the peer back at `unknown`.
+- Deleting a blocked peer keeps the block (in `data/federation/removed-blocks.json`), so the peer is blocked again when discovery brings it back. Unblock it, before or after deleting, to forget the block.
+
+A block applies to a server ID. A server that generates a new identity is a new, `unknown` peer.
+
+### Where peers are stored
+
+Peers, with their trust level and health score, live in `data/federation/peers.json`. That file is authoritative: every trust check reads it, and adding, removing, trusting, blocking and health scoring all write it first, whether or not Neo4j is running. The `/peers/neo4j` routes keep their name but read and write this same store.
+
+Neo4j holds a copy (`FederationPeer` nodes) for the trust graph, peer statistics and trust relationships. Each change is copied to it at once. While Neo4j is unreachable the copy falls behind; it is reconciled in full the next time Neo4j answers a peer change, a Federation page load or the 5-minute health check, and `POST /api/federation/peers/neo4j/sync` does it on request. Reconciling makes the nodes match `peers.json`, including removals.
+
+Two cases go the other way, once: a block, a `seen` level or a peer that an earlier version wrote to Neo4j only is taken into `peers.json` the first time the copy is reconciled, and if `peers.json` is missing at startup the peers, blocks included, are restored from Neo4j.
+
+The health score moves by one rule everywhere: up 0.05 for a successful check, ping or message, down 0.1 for a failed one or when the peer leaves the relay. It never changes trust.
 
 ### Managing Trust
 
@@ -533,10 +565,14 @@ See the full API at `/api/federation/`:
 | `/manifest` | GET | Get server identity |
 | `/status` | GET | Get federation status |
 | `/peers` | GET/POST | List or add peers |
-| `/peers/connect-by-id` | POST | Connect to peer by Node ID |
-| `/peers/neo4j` | GET | List Neo4j peers |
-| `/dht/status` | GET | Get DHT network status |
-| `/dht/lookup/:nodeId` | GET | Look up node by ID |
+| `/peers/connect-by-id` | POST | Connect to peer by Node ID (DHT mode) |
+| `/peers/neo4j` | GET/POST | List peers with trust and health (`?includeBlocked=true` for blocked ones), or add one |
+| `/peers/neo4j/:serverId` | GET/DELETE | Get or delete a peer |
+| `/peers/neo4j/:serverId/trust` | PUT | Set a peer's trust level |
+| `/peers/neo4j/:serverId/block`, `/unblock` | POST | Block or unblock a peer |
+| `/peers/neo4j/sync` | POST | Reconcile the Neo4j copy of the peers |
+| `/dht/status` | GET | Get DHT network status (`enabled: false` outside DHT mode) |
+| `/dht/lookup/:nodeId` | GET | Look up node by ID (DHT mode) |
 | `/memories/export` | POST | Export memories |
 | `/memories/import` | POST | Import memories |
 | `/ipfs/stats` | GET | Get IPFS stats |

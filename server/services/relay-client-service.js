@@ -11,14 +11,13 @@ const fs = require('fs');
 const path = require('path');
 const { dataPath } = require('../utils/data-dir');
 const { broadcast } = require('../utils/broadcast');
-const { getPeerService } = require('./peer-service');
 const walletService = require('./wallet/wallet-service');
 const { getMemorySyncService } = require('./memory-sync-service');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
 const { safeListener } = require('../lib/safe-listener');
 
 // Default relay URL
-const DEFAULT_RELAY_URL = 'https://void-mud.onrender.com';
+const { getRelayUrl } = require('./federation/bootstrap-nodes');
 
 // Session token persistence file
 const SESSION_FILE = dataPath('federation-session.json');
@@ -111,7 +110,7 @@ class RelayClientService {
    */
   initialize(federationService) {
     this.federationService = federationService;
-    this.relayUrl = process.env.RELAY_URL || DEFAULT_RELAY_URL;
+    this.relayUrl = getRelayUrl();
 
     // Don't connect if in DHT-only mode
     if (process.env.FEDERATION_MODE === 'dht') {
@@ -207,14 +206,8 @@ class RelayClientService {
       // Ensure serverId is in the manifest (it lives at peer top-level, not inside manifest)
       const fullManifest = { ...manifest, serverId };
 
-      // Notify federation service
-      if (this.federationService) {
-        this.federationService.addPeer(fullManifest, `relay://${serverId}`);
-      }
-
-      // Persist to Neo4j via peer service
-      const peerService = getPeerService();
-      peerService.handleRelayPeerJoined(serverId, fullManifest);
+      // Record the peer as seen on the relay (the federation service copies it to Neo4j)
+      this.federationService?.addPeer(fullManifest, `relay://${serverId}`, { trustLevel: 'seen' });
 
       broadcast('federation:peer-update', {
         type: 'joined',
@@ -227,9 +220,7 @@ class RelayClientService {
       this.connectedPeers.delete(serverId);
       console.log(`🌐 Relay: Peer left: ${serverId}`);
 
-      // Update peer health in Neo4j
-      const peerService = getPeerService();
-      peerService.handleRelayPeerLeft(serverId);
+      this.federationService?.updatePeerHealth(serverId, false);
 
       broadcast('federation:peer-update', {
         type: 'left',
@@ -405,20 +396,14 @@ class RelayClientService {
 
         // Update connected peers
         this.connectedPeers.clear();
-        const peerService = getPeerService();
         for (const peer of response.peers) {
           this.connectedPeers.set(peer.serverId, peer.manifest);
 
           // Ensure serverId is in the manifest (it lives at peer top-level, not inside manifest)
           const fullManifest = { ...peer.manifest, serverId: peer.serverId };
 
-          // Add to federation service
-          if (this.federationService) {
-            this.federationService.addPeer(fullManifest, `relay://${peer.serverId}`);
-          }
-
-          // Persist to Neo4j (matches relay:peer-joined behavior)
-          peerService.handleRelayPeerJoined(peer.serverId, fullManifest);
+          // Record the peer as seen on the relay (matches relay:peer-joined behavior)
+          this.federationService?.addPeer(fullManifest, `relay://${peer.serverId}`, { trustLevel: 'seen' });
         }
 
         broadcast('federation:relay-registered', {
@@ -542,12 +527,27 @@ class RelayClientService {
   }
 
   /**
+   * True when the owner blocked the peer a relayed message or broadcast comes from
+   */
+  isBlocked(serverId) {
+    return this.federationService?.getPeer(serverId)?.trustLevel === 'blocked';
+  }
+
+  /**
    * Handle incoming relayed message
    */
   handleIncomingMessage(envelope, ackCallback) {
     const { from, type, payload, chunked } = envelope;
 
     console.log(`🌐 Relay: Received ${type} from ${from}${chunked ? ' (chunked)' : ''}`);
+
+    if (this.isBlocked(from)) {
+      console.log(`❌ Relay: ${type} refused: peer ${from} is blocked`);
+      if (typeof ackCallback === 'function') {
+        ackCallback({ success: false, error: 'Peer is blocked' });
+      }
+      return;
+    }
 
     // Parse chunked payload
     let parsedPayload = payload;
@@ -582,6 +582,7 @@ class RelayClientService {
   handleIncomingBroadcast(payload) {
     const { from, type } = payload;
     console.log(`🌐 Relay: Received broadcast ${type} from ${from}`);
+    if (this.isBlocked(from)) return;
 
     const handler = this.messageHandlers.get(`broadcast:${type}`);
     if (handler) {

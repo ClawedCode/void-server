@@ -6,6 +6,7 @@ const bip39 = require('bip39')
 const { scrub, secretKinds } = require('../../../server/lib/scrub')
 const { createSafety } = require('../server/safety')
 const { parseSpec, buildDataset, formatRecord, splitIds, normalizedHash, estimateTokens, AXOLOTL_TYPES } = require('../server/dataset')
+require('./support/core-lib')
 
 const safety = createSafety({ scrubSecrets: scrub, secretKinds })
 const alnum = (n) => Array.from({ length: n }, (_, i) => 'aB3dE5gH7jK9mN2pQ4sT6vW8xY'[(i * 7) % 26]).join('')

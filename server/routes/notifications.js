@@ -7,7 +7,7 @@
 //   DELETE /api/notifications             remove every read item
 const express = require('express')
 const { requireOwner } = require('../middleware/require-owner')
-const { asyncRoute, HttpError } = require('../lib/http-error')
+const { HttpError } = require('../lib/http-error')
 const { parsePage, pageResult } = require('../lib/pagination')
 const { getNotifications, PRIORITIES, MAX_LIST_LIMIT } = require('../services/notifications')
 
@@ -37,31 +37,31 @@ const createNotificationRoutes = ({ notifications = getNotifications() } = {}) =
   const router = express.Router()
   router.use(requireOwner)
 
-  router.get('/', asyncRoute(async (req, res) => {
+  router.get('/', async (req, res) => {
     const query = parseListQuery(req.query)
     const { counts, ...page } = await notifications.list(query)
     res.json({ success: true, ...pageResult(page, query), counts })
-  }))
+  })
 
-  router.post('/read-all', asyncRoute(async (req, res) => {
+  router.post('/read-all', async (req, res) => {
     const updated = await notifications.markAllRead()
     res.json({ success: true, updated, counts: await notifications.counts() })
-  }))
+  })
 
-  router.post('/:id/read', asyncRoute(async (req, res) => {
+  router.post('/:id/read', async (req, res) => {
     const item = await notifications.markRead(req.params.id)
     res.json({ success: true, item, counts: await notifications.counts() })
-  }))
+  })
 
-  router.post('/:id/dismiss', asyncRoute(async (req, res) => {
+  router.post('/:id/dismiss', async (req, res) => {
     const item = await notifications.dismiss(req.params.id)
     res.json({ success: true, item, counts: await notifications.counts() })
-  }))
+  })
 
-  router.delete('/', asyncRoute(async (req, res) => {
+  router.delete('/', async (req, res) => {
     const removed = await notifications.clearRead()
     res.json({ success: true, removed, counts: await notifications.counts() })
-  }))
+  })
 
   // HttpError status (400/404) passes through; anything else is a 500 without internals.
   router.use((err, req, res, _next) => {

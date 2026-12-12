@@ -4,17 +4,15 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
-const { readJson, writeJsonAtomic, updateJson } = require('../../../server/lib/atomic-json')
-const { resolveInside } = require('../../../server/lib/safe-path')
+const lib = require('./support/core-lib')
 const { scrub } = require('../../../server/lib/scrub')
 const { createDatasetStore } = require('../server/dataset-store')
 const { createJobManager, canTransition, STATES } = require('../server/jobs')
+const { tmpDir } = require('../../../tests/unit/helpers/tmp-dir')
 
-const lib = { readJson, writeJsonAtomic, updateJson, resolveInside }
 const FAKE = path.join(__dirname, '..', 'support', 'fake-axolotl.js')
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'finetune-jobs-'))
+const tmp = () => tmpDir('finetune-jobs-')
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
 
 const spawned = new Set()
@@ -161,7 +159,7 @@ test('restart: a live process that is ours is reattached; a dead one or a strang
   // a third with a pid that is gone.
   const stranger = await first.manager.create({ datasetId: first.manifest.id, target: 'local', form: { baseModel: 'fake/ok' } })
   const gone = await first.manager.create({ datasetId: first.manifest.id, target: 'local', form: { baseModel: 'fake/ok' } })
-  const patch = (id, fields) => updateJson(path.join(root, 'jobs', id, 'job.json'), null, j => ({ ...j, ...fields }))
+  const patch = (id, fields) => lib.updateJson(path.join(root, 'jobs', id, 'job.json'), null, j => ({ ...j, ...fields }))
   await patch(stranger.id, { state: 'running', pid: process.pid })
   await patch(gone.id, { state: 'running', pid: 2147483646 })
 

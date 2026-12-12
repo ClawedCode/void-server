@@ -11,21 +11,21 @@ void-plugin-example/
 │   └── pages/
 │       └── ExamplePage.jsx    # Page components
 ├── server/
-│   └── index.js               # Express routes (the server entry, see below)
+│   └── index.js               # Express routes (manifest server.entry; omit for a client-only plugin)
 ├── migrations/                # Optional numbered data migrations
 │   └── 001-short-name.js
-├── manifest.json              # Plugin metadata
-├── package.json               # "main" names the server entry
+├── manifest.json              # Plugin metadata, including both entries
 └── README.md
 ```
 
 ## How Plugins Are Found and Loaded
 
 - **Discovery.** The server scans `plugins/` (core) and `data/plugins/` (user-installed) for directories whose name starts with `void-plugin-`. The client build (`client/vite-plugin-discover-plugins.js`) scans the same two directories, follows symlinks, and bundles every plugin whose `manifest.json` has a `client.entry` that exists. When both directories hold the same name, the one in `plugins/` wins in the client bundle.
-- **Server entry.** The loader calls `require()` on the plugin directory itself, so Node resolves the entry from `package.json` `"main"` (for example `server/index.js`) or, without one, `index.js` at the plugin root. There is no `server.entry` manifest field. The module must export a function `(app, ctx)`; the second argument is the `ctx` object, not a config object. A non-function export is recorded as a load failure (see System Health) and the rest of the server starts normally.
+- **Server entry.** The loader requires the file `manifest.json` `server.entry` names (a path inside the plugin directory, for example `server/index.js`). A plugin without `server.entry` that has a `package.json` `"main"` or an `index.js` at its root loads that instead, as plugins written before `server.entry` was read do; with none of the three it is a client-only plugin, which gets its pages, navigation and widgets but runs nothing on the server. The module must export a function `(app, ctx)`; the second argument is the `ctx` object, not a config object. A non-function export, a `server.entry` or `"main"` naming a missing file, or a `minServerVersion` newer than the running server is recorded as a load failure (see System Health) and the rest of the server starts normally.
 - **Dependencies.** Installing a plugin never runs `npm install`. A plugin's server code can use what void-server already depends on (declare it under `peerDependencies`), and its client code can use the runtime dependencies listed at the end of this page. Do not rely on a per-plugin `node_modules`.
+- **Installing.** The Plugins page installs a catalog plugin from its latest GitHub release (the catalog's pinned version when the release cannot be looked up), or a plugin from a git URL (`https://host/path` or `git@host:path.git`; the branch may use letters, digits, `.`, `_`, `-` and `/`) or a release zip URL. Downloads stop after 5 minutes or 200 MB, and every install passes the hidden-content scan ([SECURITY.md](SECURITY.md)) before it reaches `data/plugins/`. Keep plugin state in `data/<plugin-name>/`: a `data/` directory inside a user plugin is carried across updates only so that older plugins keep their state.
 - **Client rebuild.** Plugin pages are compiled into the client bundle, so a new, removed, enabled or disabled plugin needs a client rebuild. Installing or toggling a plugin from the Plugins page starts the rebuild in the background and the server also rebuilds at boot when it finds a user plugin missing from the bundle. A plugin you place in `data/plugins/` by hand needs `npm run build --prefix client`.
-- **Restart.** Server routes load at startup, so restart the server (`pm2 restart void-server`) after adding, removing or changing a plugin's server code. Settings (enabled, mount path, navigation) live in `config/plugins.json` and are edited on the Plugins page at `/plugins`. A new mount path must be one segment (`/` then letters, digits, `-` or `_`) that no core page or API and no other plugin uses.
+- **Restart.** Server routes load at startup, so restart the server (`pm2 restart void-server`) after adding, removing or changing a plugin's server code. Settings (enabled, mount path, navigation) live in `data/config/plugins.json` (see [DATA.md](DATA.md#plugin-config)) and are edited on the Plugins page at `/plugins`. A new mount path must be one segment (`/` then letters, digits, `-` or `_`) that no core page or API and no other plugin uses; a saved mount path that breaks these rules is ignored at load with a warning and the plugin mounts at its default.
 
 ## manifest.json
 
@@ -33,51 +33,40 @@ void-plugin-example/
 {
   "name": "void-plugin-example",
   "version": "1.0.0",
+  "minServerVersion": "0.18.0",
   "description": "Example plugin description",
-  "client": {
-    "entry": "client/index.jsx",
-    "routes": [
-      {
-        "path": "",
-        "component": "ExamplePage",
-        "title": "Example"
-      }
-    ]
-  },
+  "server": { "entry": "server/index.js" },
+  "client": { "entry": "client/index.jsx" },
   "nav": {
     "section": null,
     "title": "Example",
     "icon": "box"
   },
-  "defaultMountPath": "/example",
-  "dependencies": {
-    "runtime": ["react-hot-toast", "lucide-react"]
-  }
+  "defaultMountPath": "/example"
 }
 ```
 
 - `name` must start with `void-plugin-` and match `^[A-Za-z0-9_-]{1,80}$`; it names the plugin's data directory (`data/<name>/`). Plugins with any other name, or with a `manifest.json` that does not parse, are skipped with a log line (other plugins still load).
+- `server.entry` (optional) is the server entry, relative to the plugin directory; leave it out for a client-only plugin (see [How Plugins Are Found and Loaded](#how-plugins-are-found-and-loaded)). `client.entry` (optional) is the client entry the client build bundles.
+- `minServerVersion` (optional) is the oldest void-server version the plugin works with. On an older server the plugin is skipped and listed as a load failure that names both versions; without it the plugin always loads.
+- Fields the server does not read are ignored, so manifests written for older versions (with `client.routes` or `dependencies`, for example) still load.
 - `bodyLimit` (optional, for example `"4mb"` or `"512kb"`, at most `16mb`) raises the JSON body size cap for requests under the plugin's `ctx.apiPath`. Without it plugin routes share the core 100 kB cap. Core parses request bodies before any plugin router runs, so a plugin's own `express.json({ limit })` cannot raise the cap on its own.
 
 ## Client Entry (index.jsx)
 
-```jsx
-export { default as ExamplePage } from './pages/ExamplePage';
+Export `routes` (the pages under the mount path, `""` being the mount path itself) and a `componentMap` of loaders, so each page is only downloaded when it is opened:
 
+```jsx
 export const routes = [
   { path: '', component: 'ExamplePage', title: 'Example' }
 ];
-
-export const defaultNav = {
-  section: null,
-  title: 'Example',
-  icon: 'box'
-};
 
 export const componentMap = {
   ExamplePage: () => import('./pages/ExamplePage')
 };
 ```
+
+A plugin with its own sub-routing exports an `App` loader instead of `routes` (see [Nested Client Apps](#nested-client-apps-app-export)). Older entries keep working: a `routes` component may also be a direct export, an entry without `routes` shows its first exported component, and a `defaultNav` export is ignored (navigation comes from `manifest.json` `nav`).
 
 ## Example Page Component
 
@@ -164,7 +153,7 @@ The server entry exports a function (sync or async) that receives the Express `a
 // server/index.js
 module.exports = async function plugin(app, ctx) {
   const { express } = ctx.services;
-  const { asyncRoute, assertSafeId, resolveInside } = ctx.lib;
+  const { assertSafeId, resolveInside } = ctx.lib;
 
   const router = express.Router();
   router.use(ctx.guards.requireOwner);   // owner key required for every route
@@ -172,18 +161,18 @@ module.exports = async function plugin(app, ctx) {
 
   router.get('/status', (req, res) => res.json({ success: true, status: 'ok' }));
 
-  router.post('/things/:id', asyncRoute(async (req, res) => {
+  router.post('/things/:id', async (req, res) => {
     const id = assertSafeId(req.params.id);            // throws HttpError(400) when unsafe
     const file = resolveInside(ctx.dataDir, 'things', `${id}.json`);
     // ... read or write `file` ...
     res.json({ success: true });
-  }));
+  });
 
   app.use(ctx.apiPath, router);
 };
 ```
 
-Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyncRoute()` and throw `new ctx.lib.HttpError(status, message)`; the core error handler answers `{ success: false, error }` with that status.
+Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error handler answers `{ success: false, error }` with that status (an unexpected error is a 500 `Internal server error`). A rejected async handler reaches it without a wrapper when the router comes from `ctx.services.express`; `ctx.lib.asyncRoute(fn)` is kept for plugins that wrap their handlers or build routers from their own copy of express.
 
 ### ctx reference
 
@@ -209,7 +198,7 @@ Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyn
 | `ctx.services.ipfs` | `{ status(), add(input, { name }) }` pins content on the owner's IPFS node, only with the `ipfs` capability |
 | `ctx.services.queue` | `{ open(name, options), list(), delete(name) }` for the plugin's own time-slotted queues, only with the `queue` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
-| `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `updateJson`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)) |
+| `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `writeFileAtomic`, `updateJson`, `withLock`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)) |
 | `ctx.audit(req, action, target, detail)` | Records an owner action in the audit log as `plugin.<short-name>.<action>`; `action` matches `^[a-z][a-z0-9_.-]{0,63}$`. Put ids and changed keys in `detail`, never secrets or message text |
 | `ctx.log` | `info`, `warn`, `error` loggers prefixed with the plugin's short name |
 
@@ -217,7 +206,7 @@ Plugin code must not `require` anything under `server/`; everything it may use a
 
 ### Safe paths and ids
 
-Persist JSON with `ctx.lib.writeJsonAtomic(file, data, { mode })`: it writes a temp file, fsyncs it and renames it over the target, and queues writes to the same file, so a crash or a concurrent request never leaves a half-written file. `ctx.lib.readJson(file, fallback)` returns `fallback` only when the file is missing (a corrupt file throws), and `ctx.lib.updateJson(file, fallback, current => next)` runs read-modify-write cycles one at a time.
+Persist JSON with `ctx.lib.writeJsonAtomic(file, data, { mode })`: it writes a temp file, fsyncs it and renames it over the target, and queues writes to the same file, so a crash or a concurrent request never leaves a half-written file. `ctx.lib.readJson(file, fallback)` returns `fallback` only when the file is missing (a corrupt file throws), and `ctx.lib.updateJson(file, fallback, current => next)` runs read-modify-write cycles one at a time. `ctx.lib.writeFileAtomic(file, contents, { mode })` is the same crash-safe write for text or a Buffer (an image, a JSONL file), and `ctx.lib.withLock(key, fn)` runs `fn` after earlier holders of `key` finish (first in, first out), for a read-modify-write that `updateJson` does not cover; lock keys are shared with core and other plugins, so prefix your own with the plugin's name. Modules that never see `ctx` get these helpers from the plugin entry, as arguments or bound once at startup, never by requiring core files.
 
 Ids that arrive in a request must pass `ctx.lib.assertSafeId` (`^[A-Za-z0-9_-]{1,80}$`), and every path under the data directory must be built with `ctx.lib.resolveInside(base, ...parts)`, which throws if the result would leave `base`. Ids such as `constructor` or `__proto__` are valid ids, so when looking up a record in a plain object by request id, use `Object.hasOwn(obj, id)`.
 
@@ -608,7 +597,7 @@ export default function ExampleWidget({ plugin }) {
 
 ## Nested Client Apps (`App` export)
 
-Instead of listing every page in `client.routes`, a plugin with its own sub-routing exports an `App` loader from its client entry. The core client mounts it at `<mountPath>/*` and the plugin renders its own `<Routes>` relative to that mount:
+Instead of listing every page in `routes`, a plugin with its own sub-routing exports an `App` loader from its client entry. The core client mounts it at `<mountPath>/*` and the plugin renders its own `<Routes>` relative to that mount:
 
 ```jsx
 // client/index.jsx
@@ -661,12 +650,3 @@ Plugins can use these without bundling:
 - `react-router-dom`
 - `react-hot-toast`
 - `lucide-react`
-
-Declare in manifest.json:
-```json
-{
-  "dependencies": {
-    "runtime": ["react-hot-toast", "lucide-react"]
-  }
-}
-```

@@ -2,15 +2,13 @@
 // namespaced per plugin, and a per-plugin rate limit.
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const express = require('express')
 const { buildPluginContext, CAPABILITIES } = require('../../server/plugin-loader')
 const { createPluginNotify, RATE_LIMIT } = require('../../server/services/plugin-notify')
 const { createNotificationStore } = require('../../server/services/notifications')
+const { tmpDir } = require('./helpers/tmp-dir')
 
-const tmpDir = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 const makeStore = () => createNotificationStore({ file: path.join(tmpDir('plugin-notify-'), 'n.json'), emit: () => {}, log: () => {} })
 
 const contextFor = (manifest, notifications, pluginName = 'void-plugin-demo') => buildPluginContext({

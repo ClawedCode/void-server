@@ -3,27 +3,13 @@
   "version": "1.0.0",
   "minServerVersion": "0.14.0",
   "description": "ASCII text generator with block letters and terminal box styling",
-  "server": {
-    "entry": "server/index.js"
-  },
   "client": {
-    "entry": "client/index.jsx",
-    "routes": [
-      {
-        "path": "",
-        "component": "AsciiGeneratorPage",
-        "title": "ASCII Generator"
-      }
-    ]
+    "entry": "client/index.jsx"
   },
   "nav": {
     "section": null,
     "title": "ASCII",
     "icon": "terminal"
   },
-  "defaultMountPath": "/ascii",
-  "dependencies": {
-    "runtime": ["react-hot-toast", "lucide-react"],
-    "devDependencies": []
-  }
+  "defaultMountPath": "/ascii"
 }

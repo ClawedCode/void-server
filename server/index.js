@@ -26,7 +26,7 @@ if (LITE_MODE) {
 const bootMigrations = require('./lib/boot-migrations').runBootMigrations();
 
 // Plugin management module (skip in bootstrap mode)
-const pluginManager = BOOTSTRAP_MODE ? null : require('./plugins');
+const pluginManager = BOOTSTRAP_MODE ? null : require('./services/plugin-manager');
 
 // Federation management (always loaded - core of bootstrap mode)
 const federationRoutes = require('./routes/federation');

@@ -12,7 +12,7 @@
 // gated by the "imagegen" feature (services/feature-registry.js).
 const express = require('express')
 const { requireOwner } = require('../middleware/require-owner')
-const { asyncRoute, HttpError } = require('../lib/http-error')
+const { HttpError } = require('../lib/http-error')
 const { assertSafeId } = require('../lib/safe-path')
 const { parseLimit } = require('../lib/pagination')
 const { errorHandler } = require('../middleware/error-handler')
@@ -25,25 +25,25 @@ const createImagegenRoutes = ({ service = getImagegenService(), audit = require(
   const router = express.Router()
   router.use(requireOwner)
 
-  router.get('/config', asyncRoute(async (req, res) => {
+  router.get('/config', async (req, res) => {
     res.json({ success: true, config: await service.getConfig() })
-  }))
+  })
 
-  router.put('/config', asyncRoute(async (req, res) => {
+  router.put('/config', async (req, res) => {
     const { config, changed } = await service.saveConfig(req.body)
     const enabled = Object.keys(config.adapters).filter(id => config.adapters[id].enabled)
     await audit.record(req, 'imagegen.config.update', null, { defaultAdapter: config.defaultAdapter, enabled, changed })
     console.log(`✏️ Image generation settings saved (enabled: ${enabled.join(', ') || 'none'})`)
     res.json({ success: true, config })
-  }))
+  })
 
-  router.get('/adapters', asyncRoute(async (req, res) => {
+  router.get('/adapters', async (req, res) => {
     res.json({ success: true, ...(await service.listAdapters()) })
-  }))
+  })
 
-  router.post('/generate', asyncRoute(async (req, res) => {
+  router.post('/generate', async (req, res) => {
     res.status(202).json({ success: true, job: await service.submit(req.body, { req }) })
-  }))
+  })
 
   router.get('/jobs/:id', (req, res) => {
     const job = service.getJob(assertSafeId(req.params.id, 'job id'))
@@ -51,18 +51,18 @@ const createImagegenRoutes = ({ service = getImagegenService(), audit = require(
     res.json({ success: true, job })
   })
 
-  router.get('/images', asyncRoute(async (req, res) => {
+  router.get('/images', async (req, res) => {
     const limit = parseLimit(req.query.limit, { fallback: DEFAULT_LIST, max: MAX_LIST })
     res.json({ success: true, images: await service.images.list({ limit }) })
-  }))
+  })
 
-  router.get('/images/:id', asyncRoute(async (req, res) => {
+  router.get('/images/:id', async (req, res) => {
     const image = await service.images.get(req.params.id)
     if (!image) throw new HttpError(404, 'Image not found')
     res.json({ success: true, image })
-  }))
+  })
 
-  router.get('/images/:id/file', asyncRoute(async (req, res) => {
+  router.get('/images/:id/file', async (req, res) => {
     const file = await service.images.read(req.params.id)
     if (!file) throw new HttpError(404, 'Image not found')
     res.set({
@@ -72,14 +72,14 @@ const createImagegenRoutes = ({ service = getImagegenService(), audit = require(
       'Content-Disposition': 'inline'
     })
     res.send(file.buffer)
-  }))
+  })
 
-  router.delete('/images/:id', asyncRoute(async (req, res) => {
+  router.delete('/images/:id', async (req, res) => {
     if (!await service.images.remove(req.params.id)) throw new HttpError(404, 'Image not found')
     await audit.record(req, 'imagegen.image.delete', req.params.id, {})
     console.log(`🗑️ Generated image deleted: ${req.params.id}`)
     res.json({ success: true })
-  }))
+  })
 
   router.use(errorHandler)
   return router

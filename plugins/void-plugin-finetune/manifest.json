@@ -7,14 +7,7 @@
     "entry": "server/index.js"
   },
   "client": {
-    "entry": "client/index.jsx",
-    "routes": [
-      {
-        "path": "",
-        "component": "FinetunePage",
-        "title": "Fine-tune"
-      }
-    ]
+    "entry": "client/index.jsx"
   },
   "capabilities": ["datasets", "ai", "secrets", "notify", "worker"],
   "bodyLimit": "1mb",
@@ -23,9 +16,5 @@
     "title": "Fine-tune",
     "icon": "graduation-cap"
   },
-  "defaultMountPath": "/finetune",
-  "dependencies": {
-    "runtime": ["react-hot-toast", "lucide-react"],
-    "devDependencies": []
-  }
+  "defaultMountPath": "/finetune"
 }

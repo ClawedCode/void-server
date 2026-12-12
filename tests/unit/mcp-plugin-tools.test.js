@@ -2,13 +2,12 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const express = require('express')
 const { createToolRegistry } = require('../../server/services/mcp/tool-registry')
 const { buildPluginContext, loadPlugins, unloadPlugin, CAPABILITIES } = require('../../server/plugin-loader')
+const { tmpDir } = require('./helpers/tmp-dir')
 
-const tmpDir = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 const echo = { description: 'Echo the arguments back', handler: async (args) => args }
 
 const makeCore = (overrides = {}) => ({

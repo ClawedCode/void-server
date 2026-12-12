@@ -29,7 +29,7 @@ Each check prints `OK`, `WARN` or `FAIL` with a one-line detail, and a hint for 
 | Embedding model | The configured model (embeddings assignment, `OLLAMA_EMBEDDING_MODEL` or `nomic-embed-text`) is pulled |
 | Server port | `PORT` (default 4420) is free, or held by void-server (warns when the running version differs from this checkout) |
 | PM2 | The PM2 home (`$PM2_HOME` or `~/.pm2`), whether its daemon runs and whether a `void-server` app is registered and online |
-| Plugin `<name>` | Each plugin in `plugins/` and `data/plugins/`: `manifest.json` parses, the name starts with `void-plugin-`, a server entry exists, capabilities and `bodyLimit` are valid |
+| Plugin `<name>` | Each plugin in `plugins/` and `data/plugins/`: `manifest.json` parses, the name starts with `void-plugin-`, the server entry it names exists (none: a client-only plugin), `minServerVersion` is met, capabilities and `bodyLimit` are valid |
 
 Settings come from the same places the server reads them: the process environment, then `.env`, then the files in `data/`, then the defaults.
 

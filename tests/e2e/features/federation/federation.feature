@@ -62,15 +62,16 @@ Feature: Federation System
     Then the response should be successful
     And the response should have "bootstrapNodes" array
 
-  Scenario: DHT find-node requires targetId
+  # The e2e server runs in the default relay mode, where the DHT stays off
+  Scenario: DHT find-node is refused in relay mode
     When I POST to "/api/federation/dht/find-node" with empty body
-    Then the response status should be 400
-    And the response should contain "targetId required"
+    Then the response status should be 409
+    And the response should contain "DHT is disabled"
 
-  Scenario: DHT announce rejects mismatched nodeId
+  Scenario: DHT announce is refused in relay mode
     When I POST to "/api/federation/dht/announce" with invalid nodeId
-    Then the response status should be 400
-    And the response should contain "nodeId does not match publicKey"
+    Then the response status should be 409
+    And the response should contain "DHT is disabled"
 
   # Neo4j Peer Management Tests
 
@@ -311,24 +312,15 @@ Feature: Federation System
   # DHT Lookup Tests
 
   @smoke
-  Scenario: DHT node lookup with partial ID
+  Scenario: DHT node lookup is refused in relay mode
     When I GET "/api/federation/dht/lookup/abc123"
-    Then the response should be successful
-    And the response should contain "source"
+    Then the response status should be 409
+    And the response should contain "DHT is disabled"
 
-  Scenario: DHT node lookup with full nonexistent ID
-    When I GET "/api/federation/dht/lookup/0000000000000000000000000000000000000000000000000000000000000000"
-    Then the response should be successful
-    And the response should contain "source"
-
-  Scenario: Connect by node ID requires nodeId
-    When I POST to "/api/federation/peers/connect-by-id" with empty body
-    Then the response status should be 400
-    And the response should contain "nodeId required"
-
-  Scenario: Connect by node ID with nonexistent ID
+  Scenario: Connect by node ID is refused in relay mode
     When I POST to "/api/federation/peers/connect-by-id" with nodeId "nonexistent123"
-    Then the response status should be 404
+    Then the response status should be 409
+    And the response should contain "DHT is disabled"
 
   # ============================================
   # Security Hardening Tests
@@ -346,23 +338,18 @@ Feature: Federation System
     Then the response status should be 400
     And the response should contain "endpoint not allowed"
 
+  # Announcement and peer-push signature checks (DHT mode only) are covered by tests/unit/federation-bootstrap-nodes.test.js
   @hardening
-  Scenario: DHT announce rejects missing signature when required
+  Scenario: DHT announce is refused in relay mode even when unsigned
     When I POST to "/api/federation/dht/announce" with unsigned announcement
-    Then the response status should be 400
-    And the response should contain "Signed announcement required"
+    Then the response status should be 409
+    And the response should contain "DHT is disabled"
 
   @hardening
-  Scenario: DHT announce rejects expired signature
-    When I POST to "/api/federation/dht/announce" with expired signature
-    Then the response status should be 400
-    And the response should contain "expired"
-
-  @hardening
-  Scenario: DHT peer-push rejects missing signature when required
+  Scenario: DHT peer-push is refused in relay mode even when unsigned
     When I POST to "/api/federation/dht/peer-push" with unsigned announcement
-    Then the response status should be 400
-    And the response should contain "Signed announcement required"
+    Then the response status should be 409
+    And the response should contain "DHT is disabled"
 
   @hardening @pending
   Scenario: Memory export requires requesterId for trust gating
