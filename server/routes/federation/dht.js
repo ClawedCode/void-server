@@ -128,7 +128,7 @@ router.post('/dht/announce', adminUnlessPeerAnnouncement, requireDHTMode, async 
     }
   }
 
-  const added = dht.handleAnnounce(req.body);
+  const added = dht.handleAnnounce(req.body, { signed: Boolean(signature) });
 
   res.json({
     success: true,
@@ -169,7 +169,7 @@ router.post('/dht/peer-push', requireDHTMode, (req, res) => {
     }
   }
 
-  const added = dht.handlePeerPush(req.body);
+  const added = dht.handlePeerPush(req.body, { signed: Boolean(signature) });
 
   res.json({
     success: true,
@@ -218,7 +218,7 @@ router.post('/dht/bootstrap-nodes', requireFederationRole('admin'), (req, res) =
     return res.status(400).json({ success: false, error: endpointCheck.reason });
   }
 
-  addBootstrapNode(endpoint, name);
+  addBootstrapNode(endpointCheck.origin, name);
   // A running DHT picks the new node up; in relay mode peer discovery reads the list each cycle
   if (isDHTMode()) ensureDHTInitialized().loadBootstrapNodes();
 

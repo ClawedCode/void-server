@@ -30,6 +30,7 @@ const { writeJsonAtomicSync } = require('../../lib/atomic-json');
 const { getScheduler } = require('../scheduler');
 const { getBootstrapNodes, getFederationMode } = require('./bootstrap-nodes');
 const { peerRequest, isRelayOnly, relayOnlyError } = require('./peer-http');
+const { validateFederationEndpoint, sameEndpoint } = require('../../utils/endpoint-validation');
 
 const ACCEPT_JSON = { 'Accept': 'application/json' };
 const BOOTSTRAP_JOB = 'federation-bootstrap';
@@ -43,7 +44,7 @@ const REMOVED_BLOCKS_PATH = path.join(FEDERATION_DIR, 'removed-blocks.json');
 const TRUST_LEVELS = ['unknown', 'seen', 'verified', 'trusted', 'blocked'];
 const BLOCKED = 'blocked';
 
-// Health score steps: one per check, ping, relay departure or message sent.
+// Health score steps: one per check, ping, relay departure or message this server makes or sees itself.
 const HEALTH_RECOVERY_RATE = 0.05;
 const HEALTH_DECAY_RATE = 0.1;
 
@@ -360,14 +361,7 @@ class FederationService {
 
       const manifest = response.data?.manifest || response.data || {};
 
-      if (manifest.serverId && manifest.serverId !== this.identity.serverId) {
-        // Trust and protection come from this server's own bootstrap config, never from the manifest.
-        // The configuration names the endpoint, so a node still at the endpoint held for it may bring a new key.
-        this.addPeer(manifest, node.endpoint, {
-          ...(node.trusted && { trustLevel: 'trusted' }),
-          ...(node.protected && { isProtected: true }),
-          acceptKey: this.peers.get(manifest.serverId)?.endpoint === node.endpoint
-        });
+      if (manifest.serverId !== this.identity.serverId && this.addBootstrapPeer(manifest, node)) {
         discovered++;
         console.log(`🌐 Relay bootstrap: Discovered ${manifest.serverId} at ${node.endpoint}`);
       }
@@ -385,10 +379,10 @@ class FederationService {
         if (!peer?.serverId || peer.serverId === this.identity.serverId) continue;
 
         const isNew = !this.peers.has(peer.serverId);
-        // Use the peer's reported endpoint, or fall back to relay://
-        const peerEndpoint = peer.endpoint || `relay://${peer.serverId}`;
-        this.addPeer(peer, peerEndpoint);
-        if (isNew) {
+        // The node's word for where another server is. It gives a peer that is new here its address,
+        // if that is one this server may contact (relay:// otherwise), and never moves a known peer.
+        const reported = validateFederationEndpoint(peer.endpoint).ok ? peer.endpoint : `relay://${peer.serverId}`;
+        if (this.addPeer(peer, reported) && isNew) {
           discovered++;
           console.log(`🌐 Relay bootstrap: Discovered peer ${peer.serverId} via ${label}`);
         }
@@ -613,6 +607,27 @@ class FederationService {
   }
 
   /**
+   * Record the server that answered at `node.endpoint`, a bootstrap node of this server's own
+   * configuration. Trust and protection come from that configuration, never from the answer. The
+   * configuration names the endpoint, so the server there may bring a new key, or a new identity
+   * that replaces the one recorded at that endpoint. An answer that names a peer held at another
+   * address is that peer only on the answering server's word: it is taken like any other server's
+   * report, which grants nothing and moves nothing.
+   * Returns what addPeer() returns.
+   */
+  addBootstrapPeer(manifest, node) {
+    const held = this.peers.get(manifest?.serverId);
+    const vouchedFor = !held || sameEndpoint(held.endpoint, node.endpoint);
+    return this.addPeer(manifest, node.endpoint, vouchedFor ? {
+      ...(node.trusted && { trustLevel: 'trusted' }),
+      ...(node.protected && { isProtected: true }),
+      acceptKey: true,
+      byOwner: true,
+      reached: true
+    } : {});
+  }
+
+  /**
    * Add or update a peer.
    * `manifest` is what the peer (or another node) reports about it, so it is remote data: it never sets trust or
    * protection. Those come only from `local` (this server's own bootstrap configuration, or the fact
@@ -623,51 +638,83 @@ class FederationService {
    * can tell (trust was given to the key it holds), so it is ignored and the owner is told. Only
    * `local.acceptKey` takes the new key: the owner entered it, or the peer is a bootstrap node of
    * this server's configuration still answering at the endpoint held for it. Trust then starts again
-   * from what `local` grants; a block stays.
+   * from what `local` grants; a block stays. A known peer held without a key takes its first one the
+   * same way only: whoever reports a key first would otherwise become that peer.
+   *
+   * `endpoint` is remote data too unless the owner entered it. It is stored as `relay://<serverId>`
+   * or as the origin of an address the endpoint check allows; with any other endpoint nothing is
+   * recorded. A peer that is new here takes it. A known peer keeps the address it has, unless
+   * `local.byOwner` (the owner named this endpoint: entered it, or it is a bootstrap node of the
+   * configuration) or `local.signedEndpoint` (the peer signed this endpoint with the key already on
+   * record, as in a DHT announcement). Only `local.byOwner` also drops a peer recorded at the same
+   * endpoint under another server ID.
+   *
+   * Health and "last seen" are this server's own observations: they start fresh for a new peer and
+   * with `local.reached` (this server just reached the peer or saw it on the relay), and are
+   * otherwise left alone.
+   *
+   * Returns the peer as recorded, the unchanged record when the report was ignored, or undefined.
    * @param {object} manifest
    * @param {string} endpoint
-   * @param {{trustLevel?: string, isProtected?: boolean, acceptKey?: boolean}} [local]
+   * @param {{trustLevel?: string, isProtected?: boolean, acceptKey?: boolean, byOwner?: boolean, signedEndpoint?: boolean, reached?: boolean}} [local]
    */
   addPeer(manifest, endpoint, local = {}) {
-    const current = this.peers.get(manifest.serverId);
+    const serverId = manifest?.serverId;
+    if (typeof serverId !== 'string' || !serverId) return undefined;
+
+    const current = this.peers.get(serverId);
+    const relayOnly = isRelayOnly(endpoint);
+    const checked = relayOnly ? null : validateFederationEndpoint(endpoint);
+    if (checked && !checked.ok) {
+      console.log(`⚠️ Peer ${serverId} not recorded: ${checked.reason}`);
+      return current;
+    }
+    const address = relayOnly ? `relay://${serverId}` : checked.origin;
+
     const keyChanged = this.hasKeyConflict(manifest);
     if (keyChanged) {
       const accepted = Boolean(local.acceptKey);
-      console.log(`⚠️ Peer ${manifest.serverId} was reported with a different public key (${endpoint}): ${accepted ? 'key replaced, trust reset' : 'ignored'}`);
-      coreNotice('peer-key-change', { serverId: manifest.serverId, endpoint, accepted });
+      console.log(`⚠️ Peer ${serverId} was reported with a different public key (${address}): ${accepted ? 'key replaced, trust reset' : 'ignored'}`);
+      coreNotice('peer-key-change', { serverId, endpoint: address, accepted });
       if (!accepted) return current;
     }
 
-    // Clean up any stale peers with same endpoint but different serverId
-    // This handles cases where a server's identity changed (e.g., after redeploy)
-    for (const [existingId, existingPeer] of this.peers.entries()) {
-      if (existingPeer.endpoint === endpoint && existingId !== manifest.serverId) {
-        console.log(`🌐 Removing stale peer ${existingId} (endpoint ${endpoint} now has serverId ${manifest.serverId})`);
-        this.forgetPeer(existingId);
+    // The owner named this endpoint: a peer recorded there under another ID is that server's old
+    // identity (after a redeploy, say) and is replaced. Nothing another server says about an
+    // endpoint does this.
+    if (local.byOwner && !relayOnly) {
+      for (const [existingId, existingPeer] of this.peers.entries()) {
+        if (existingId !== serverId && sameEndpoint(existingPeer.endpoint, address)) {
+          console.log(`🌐 Removing stale peer ${existingId} (endpoint ${address} now has serverId ${serverId})`);
+          this.forgetPeer(existingId);
+        }
       }
     }
 
-    const known = keyChanged ? withoutEarnedTrust(current) : current || this.takeRemovedBlock(manifest.serverId);
+    const known = keyChanged ? withoutEarnedTrust(current) : current || this.takeRemovedBlock(serverId);
     const isNew = !current;
+    const signedByHeldKey = Boolean(local.signedEndpoint && current?.publicKey && manifest.publicKey === current.publicKey);
+    const takesAddress = !current?.endpoint || sameEndpoint(current.endpoint, address) || (!relayOnly && (local.byOwner || signedByHeldKey));
+    const fresh = isNew || Boolean(local.reached);
+    const now = new Date().toISOString();
     const peer = {
       ...known,
-      serverId: manifest.serverId,
-      publicKey: manifest.publicKey || known?.publicKey,
-      // Seeing a peer on the relay does not take away the address it can be reached at directly
-      endpoint: isRelayOnly(endpoint) && known?.endpoint && !isRelayOnly(known.endpoint) ? known.endpoint : endpoint,
+      serverId,
+      publicKey: (isNew || local.acceptKey) && manifest.publicKey ? manifest.publicKey : known?.publicKey,
+      endpoint: takesAddress ? address : current.endpoint,
       version: manifest.version || known?.version,
       capabilities: manifest.capabilities?.length ? manifest.capabilities : known?.capabilities || [],
       plugins: manifest.plugins?.length ? manifest.plugins : known?.plugins || [],
       trustLevel: mergeTrust(known?.trustLevel, local.trustLevel),
       isProtected: local.isProtected || known?.isProtected || false,
       customName: manifest.customName || known?.customName || null, // the peer's own advertised name
-      lastSeen: new Date().toISOString(),
-      addedAt: known?.addedAt || new Date().toISOString(),
-      healthScore: 1.0,
-      failedChecks: 0
+      lastSeen: fresh ? now : known.lastSeen,
+      addedAt: known?.addedAt || now,
+      healthScore: fresh ? 1.0 : known.healthScore ?? 1.0,
+      failedChecks: fresh ? 0 : known.failedChecks || 0
     };
 
-    this.peers.set(manifest.serverId, peer);
+    this.peers.set(serverId, peer);
     this.savePeers();
     console.log(`🌐 Added/updated peer: ${peer.serverId}${peer.isProtected ? ' (protected)' : ''}`);
     if (isNew && !peer.isProtected && ['unknown', 'seen'].includes(peer.trustLevel)) coreNotice('peer-trust', peer);
@@ -814,7 +861,8 @@ class FederationService {
   }
 
   /**
-   * Update peer health after a check, a ping or a message. Health never changes trust.
+   * Update peer health after this server's own check, ping or message, or a change in the peer's
+   * presence on the relay. Nothing a caller says about a peer moves it. Health never changes trust.
    */
   updatePeerHealth(serverId, isHealthy, responseTimeMs = null) {
     const peer = this.peers.get(serverId);
