@@ -34,6 +34,26 @@ const BOOTSTRAP_INTERVAL = 5 * 60 * 1000; // 5 minutes
 const FEDERATION_DIR = path.join(DATA_DIR, 'federation');
 const IDENTITY_PATH = path.join(FEDERATION_DIR, 'identity.json');
 const PEERS_PATH = path.join(FEDERATION_DIR, 'peers.json');
+const REMOVED_BLOCKS_PATH = path.join(FEDERATION_DIR, 'removed-blocks.json');
+
+// Trust levels, lowest to highest. 'blocked' is outside the order: only the owner sets or clears it.
+const TRUST_LEVELS = ['unknown', 'seen', 'verified', 'trusted', 'blocked'];
+const BLOCKED = 'blocked';
+
+// Health score steps: one per check, ping, relay departure or message sent.
+const HEALTH_RECOVERY_RATE = 0.05;
+const HEALTH_DECAY_RATE = 0.1;
+
+/**
+ * Trust for a peer that an automatic path (bootstrap, relay join, DHT, verification, the Neo4j copy)
+ * reports again: a block stays, otherwise the higher of the two levels wins. Such a path can raise
+ * trust but never lowers it and never unblocks.
+ */
+function mergeTrust(current, incoming) {
+  if (current === BLOCKED || incoming === BLOCKED) return BLOCKED;
+  const known = TRUST_LEVELS.includes(current) ? current : 'unknown';
+  return TRUST_LEVELS.indexOf(incoming) > TRUST_LEVELS.indexOf(known) ? incoming : known;
+}
 
 /**
  * Ensure federation directory exists
@@ -192,7 +212,16 @@ function verifyChallengeResponse(challenge, response, publicKeyBase58, maxAgeMs 
 class FederationService {
   constructor() {
     this.identity = null;
+    // The authoritative peer store (data/federation/peers.json): every trust check reads it. Neo4j
+    // holds a copy for graph queries, kept in step by mirrorPeer() (see peer-service.js).
     this.peers = new Map();
+    // Blocks of peers that were removed while blocked, by serverId: the block comes back with the peer
+    this.removedBlocks = new Map();
+    // Set by loadPeers(). Only a store loaded from disk is copied to Neo4j: a service built by hand
+    // (a unit test) must never reconcile a real database against its own few peers.
+    this.peersLoaded = false;
+    // No peers.json at startup: peers (and their blocks) are restored from the Neo4j copy if it has any
+    this.peersFileMissing = false;
     this.capabilities = [];
     this.dht = null;
     this.relayClient = null;
@@ -559,13 +588,20 @@ class FederationService {
   loadPeers() {
     ensureFederationDir();
 
-    if (fs.existsSync(PEERS_PATH)) {
+    this.peersFileMissing = !fs.existsSync(PEERS_PATH);
+    if (!this.peersFileMissing) {
       const peersData = JSON.parse(fs.readFileSync(PEERS_PATH, 'utf8'));
       for (const peer of peersData) {
         this.peers.set(peer.serverId, peer);
       }
       console.log(`🌐 Loaded ${this.peers.size} known peers`);
     }
+
+    if (fs.existsSync(REMOVED_BLOCKS_PATH)) {
+      const blocks = JSON.parse(fs.readFileSync(REMOVED_BLOCKS_PATH, 'utf8'));
+      this.removedBlocks = new Map(Object.entries(blocks));
+    }
+    this.peersLoaded = true;
   }
 
   /**
@@ -576,11 +612,52 @@ class FederationService {
     writeJsonAtomicSync(PEERS_PATH, peersArray);
   }
 
+  saveRemovedBlocks() {
+    writeJsonAtomicSync(REMOVED_BLOCKS_PATH, Object.fromEntries(this.removedBlocks));
+  }
+
+  /**
+   * Copy a peer's current record (or its absence) to Neo4j. Resolves once the copy is done or has
+   * been left for the next reconcile because Neo4j is unreachable; never rejects.
+   */
+  mirrorPeer(serverId) {
+    return getPeerServiceLazy().mirror(this, serverId);
+  }
+
+  /**
+   * The block a returning peer was removed with, if any. The peer's record carries it from here on.
+   */
+  takeRemovedBlock(serverId) {
+    const block = this.removedBlocks.get(serverId);
+    if (!block) return null;
+    this.removedBlocks.delete(serverId);
+    this.saveRemovedBlocks();
+    return { ...block, trustLevel: BLOCKED };
+  }
+
+  /**
+   * Drop a peer's record. A blocked peer leaves its block behind, so that it is still blocked when
+   * bootstrap, the relay or the DHT bring it back.
+   */
+  forgetPeer(serverId) {
+    const peer = this.peers.get(serverId);
+    if (!peer) return false;
+
+    if (peer.trustLevel === BLOCKED) {
+      this.removedBlocks.set(serverId, { blockedAt: peer.blockedAt || null, blockReason: peer.blockReason || null });
+      this.saveRemovedBlocks();
+    }
+    this.peers.delete(serverId);
+    this.mirrorPeer(serverId);
+    return true;
+  }
+
   /**
    * Add or update a peer.
    * `manifest` is what the peer (or another node) reports about it, so it is remote data: it never sets trust or
-   * protection. Those come only from `local` (this server's own bootstrap configuration)
-   * or from what the owner already decided for this peer.
+   * protection. Those come only from `local` (this server's own bootstrap configuration, or the fact
+   * that it saw the peer on the relay) or from what the owner already decided for this peer.
+   * `local.trustLevel` can raise trust, never lower it, and a blocked peer stays blocked.
    * @param {object} manifest
    * @param {string} endpoint
    * @param {{trustLevel?: string, isProtected?: boolean}} [local]
@@ -591,24 +668,25 @@ class FederationService {
     for (const [existingId, existingPeer] of this.peers.entries()) {
       if (existingPeer.endpoint === endpoint && existingId !== manifest.serverId) {
         console.log(`🌐 Removing stale peer ${existingId} (endpoint ${endpoint} now has serverId ${manifest.serverId})`);
-        this.peers.delete(existingId);
+        this.forgetPeer(existingId);
       }
     }
 
+    const known = this.peers.get(manifest.serverId) || this.takeRemovedBlock(manifest.serverId);
     const isNew = !this.peers.has(manifest.serverId);
-    const existingPeer = this.peers.get(manifest.serverId);
     const peer = {
+      ...known,
       serverId: manifest.serverId,
       publicKey: manifest.publicKey,
       endpoint,
-      version: manifest.version,
-      capabilities: manifest.capabilities,
-      plugins: manifest.plugins,
-      trustLevel: local.trustLevel || existingPeer?.trustLevel || 'unknown',
-      isProtected: local.isProtected || existingPeer?.isProtected || false,
-      customName: manifest.customName || existingPeer?.customName || null, // the peer's own advertised name
+      version: manifest.version || known?.version,
+      capabilities: manifest.capabilities?.length ? manifest.capabilities : known?.capabilities || [],
+      plugins: manifest.plugins?.length ? manifest.plugins : known?.plugins || [],
+      trustLevel: mergeTrust(known?.trustLevel, local.trustLevel),
+      isProtected: local.isProtected || known?.isProtected || false,
+      customName: manifest.customName || known?.customName || null, // the peer's own advertised name
       lastSeen: new Date().toISOString(),
-      addedAt: existingPeer?.addedAt || new Date().toISOString(),
+      addedAt: known?.addedAt || new Date().toISOString(),
       healthScore: 1.0,
       failedChecks: 0
     };
@@ -618,11 +696,7 @@ class FederationService {
     console.log(`🌐 Added/updated peer: ${peer.serverId}${peer.isProtected ? ' (protected)' : ''}`);
     if (isNew && !peer.isProtected && ['unknown', 'seen'].includes(peer.trustLevel)) coreNotice('peer-trust', peer);
 
-    // Save to Neo4j for persistent storage
-    const peerService = getPeerServiceLazy();
-    peerService.upsertPeer(peer).catch(err => {
-      console.error(`🌐 Failed to save peer to Neo4j: ${err.message}`);
-    });
+    this.mirrorPeer(peer.serverId);
 
     // Broadcast to connected clients
     broadcast('federation:peer-update', {
@@ -655,10 +729,21 @@ class FederationService {
   }
 
   /**
-   * Remove a peer
+   * Peers for display: healthiest first, then most recently seen. Blocked peers are left out unless asked for.
+   */
+  listPeers({ trustLevel, minHealthScore = 0, includeBlocked = false } = {}) {
+    return this.getAllPeers()
+      .filter(peer => includeBlocked || peer.trustLevel !== BLOCKED)
+      .filter(peer => !trustLevel || peer.trustLevel === trustLevel)
+      .filter(peer => (peer.healthScore ?? 1) >= minHealthScore)
+      .sort((a, b) => (b.healthScore ?? 1) - (a.healthScore ?? 1) || String(b.lastSeen || '').localeCompare(String(a.lastSeen || '')));
+  }
+
+  /**
+   * Remove a peer (owner action)
    */
   removePeer(serverId) {
-    const removed = this.peers.delete(serverId);
+    const removed = this.forgetPeer(serverId);
     if (removed) {
       this.savePeers();
       console.log(`🌐 Removed peer: ${serverId}`);
@@ -667,36 +752,120 @@ class FederationService {
   }
 
   /**
-   * Update peer trust level after verification
+   * Write a trust level the callers below have settled on
+   */
+  applyTrust(peer, trustLevel) {
+    if (peer.trustLevel === trustLevel) return peer;
+
+    peer.trustLevel = trustLevel;
+    if (['verified', 'trusted'].includes(trustLevel)) peer.verifiedAt = new Date().toISOString();
+    this.savePeers();
+    this.mirrorPeer(peer.serverId);
+    console.log(`🌐 Set trust level for ${peer.serverId}: ${trustLevel}`);
+    return peer;
+  }
+
+  /**
+   * The owner's choice of trust level. Returns null for an unknown peer or level, and for a blocked
+   * peer: only unblockPeer() lifts a block.
    */
   setTrustLevel(serverId, trustLevel) {
+    if (trustLevel === BLOCKED) return this.blockPeer(serverId);
+
+    const peer = this.peers.get(serverId);
+    if (!peer || peer.trustLevel === BLOCKED || !TRUST_LEVELS.includes(trustLevel)) return null;
+    return this.applyTrust(peer, trustLevel);
+  }
+
+  /**
+   * Trust a peer earned on an automatic path (verification, being reached): raises it to at least
+   * `trustLevel`, never lowers it and leaves a blocked peer blocked.
+   */
+  raiseTrust(serverId, trustLevel) {
+    const peer = this.peers.get(serverId);
+    return peer ? this.applyTrust(peer, mergeTrust(peer.trustLevel, trustLevel)) : null;
+  }
+
+  /**
+   * Block a peer (owner action): every trust check refuses it until unblockPeer()
+   */
+  blockPeer(serverId, reason = null) {
+    const peer = this.peers.get(serverId);
+    if (!peer) return null;
+
+    peer.trustLevel = BLOCKED;
+    peer.blockedAt = new Date().toISOString();
+    peer.blockReason = reason || null;
+    this.savePeers();
+    this.mirrorPeer(serverId);
+    console.log(`🚫 Blocked peer ${serverId}: ${reason || 'no reason given'}`);
+    return peer;
+  }
+
+  /**
+   * Unblock a peer (owner action), the only way out of 'blocked': it starts again at 'unknown'.
+   * Also lifts the block of a peer that was removed while blocked.
+   */
+  unblockPeer(serverId) {
+    const peer = this.peers.get(serverId);
+    if (!peer) return this.takeRemovedBlock(serverId) ? { serverId, trustLevel: 'unknown' } : null;
+    if (peer.trustLevel !== BLOCKED) return peer;
+
+    delete peer.blockedAt;
+    delete peer.blockReason;
+    console.log(`🌐 Unblocked peer ${serverId}`);
+    return this.applyTrust(peer, 'unknown');
+  }
+
+  /**
+   * Update peer health after a check, a ping or a message. Health never changes trust.
+   */
+  updatePeerHealth(serverId, isHealthy, responseTimeMs = null) {
     const peer = this.peers.get(serverId);
     if (peer) {
-      peer.trustLevel = trustLevel;
-      peer.verifiedAt = new Date().toISOString();
+      const score = (peer.healthScore ?? 1.0) + (isHealthy ? HEALTH_RECOVERY_RATE : -HEALTH_DECAY_RATE);
+      peer.healthScore = Math.round(Math.min(1.0, Math.max(0, score)) * 100) / 100;
+      peer.failedChecks = isHealthy ? 0 : (peer.failedChecks || 0) + 1;
+      if (isHealthy) peer.lastSeen = new Date().toISOString();
+      if (responseTimeMs !== null) peer.lastResponseTime = responseTimeMs;
       this.savePeers();
-      console.log(`🌐 Set trust level for ${serverId}: ${trustLevel}`);
+      this.mirrorPeer(serverId);
     }
     return peer;
   }
 
   /**
-   * Update peer health after check
+   * Reconcile with the FederationPeer nodes Neo4j holds. This store wins for every node the mirror
+   * wrote. A node it did not write predates the mirror: a peer only Neo4j knows is taken in, and a
+   * block or higher trust recorded only there is kept (blocks used to be written to Neo4j alone).
+   * The same goes for every node when peers.json was missing at startup.
+   * Returns the serverIds of nodes to delete: peers removed here while Neo4j was unreachable, and
+   * peers removed while blocked (their block is kept here, see forgetPeer).
    */
-  updatePeerHealth(serverId, isHealthy) {
-    const peer = this.peers.get(serverId);
-    if (peer) {
-      if (isHealthy) {
-        peer.lastSeen = new Date().toISOString();
-        peer.failedChecks = 0;
-        peer.healthScore = Math.min(1.0, peer.healthScore + 0.1);
-      } else {
-        peer.failedChecks = (peer.failedChecks || 0) + 1;
-        peer.healthScore = Math.max(0, peer.healthScore - 0.2);
+  absorbMirror(nodes) {
+    const restoring = this.peersFileMissing;
+    this.peersFileMissing = false;
+    const removed = [];
+    let changed = false;
+
+    for (const { mirrored, ...node } of nodes) {
+      const peer = this.peers.get(node.serverId);
+      if ((mirrored && !restoring) || this.removedBlocks.has(node.serverId)) {
+        if (!peer) removed.push(node.serverId);
+        continue;
       }
-      this.savePeers();
+
+      const trustLevel = mergeTrust(peer?.trustLevel, node.trustLevel);
+      if (peer && peer.trustLevel === trustLevel) continue;
+
+      const blocked = trustLevel === BLOCKED && { blockedAt: node.blockedAt, blockReason: node.blockReason };
+      this.peers.set(node.serverId, { ...(peer || node), ...blocked, trustLevel });
+      changed = true;
+      console.log(`🌐 Took ${node.serverId} (${trustLevel}) from the Neo4j peer copy`);
     }
-    return peer;
+
+    if (changed) this.savePeers();
+    return removed;
   }
 
   /**
@@ -844,6 +1013,9 @@ class FederationService {
     if (!peer) {
       return { success: false, error: 'Peer not found' };
     }
+    if (peer.trustLevel === BLOCKED) {
+      return { success: false, error: 'Peer is blocked: unblock it first' };
+    }
 
     // Step 1: Request a challenge from the peer
     const challengeUrl = `${peer.endpoint.replace(/\/$/, '')}/api/federation/verify/challenge`;
@@ -886,8 +1058,8 @@ class FederationService {
       return { success: false, error: 'Verification failed' };
     }
 
-    // Update trust level
-    this.setTrustLevel(serverId, 'verified');
+    // Verification raises trust to at least 'verified'
+    this.raiseTrust(serverId, 'verified');
     this.updatePeerHealth(serverId, true);
 
     return { success: true, verified: true, serverId };
@@ -916,6 +1088,8 @@ module.exports = {
   getFederationService,
   stop,
   setActive,
+  TRUST_LEVELS,
+  mergeTrust,
   signMessage,
   verifySignature,
   generateChallenge,

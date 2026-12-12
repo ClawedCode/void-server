@@ -270,6 +270,10 @@ class MemorySyncService {
         };
       }
 
+      if (peer.trustLevel === 'blocked') {
+        return { success: false, error: `Peer ${manifest.sourceServerId} is blocked` };
+      }
+
       if (requireVerifiedPeers && !['verified', 'trusted'].includes(peer.trustLevel)) {
         return {
           success: false,
@@ -521,6 +525,9 @@ class MemorySyncService {
     if (!peer) {
       return { success: false, error: 'Peer not found' };
     }
+    if (peer.trustLevel === 'blocked') {
+      return { success: false, error: 'Peer is blocked' };
+    }
 
     // Get last sync timestamp
     const syncState = await this.getSyncState(peerId);
@@ -595,6 +602,9 @@ class MemorySyncService {
 
     if (!peer) {
       return { success: false, error: 'Peer not found' };
+    }
+    if (peer.trustLevel === 'blocked') {
+      return { success: false, error: 'Peer is blocked' };
     }
 
     // Request export from peer with signed identity proof
