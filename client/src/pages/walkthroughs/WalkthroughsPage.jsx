@@ -209,11 +209,14 @@ const WalkthroughsPage = () => {
         {scenarios.length === 0 ? (
           <p className="text-[var(--color-text-secondary)]">No scenarios yet.</p>
         ) : (
-          <div className="grid gap-3">
+          <div className="grid grid-cols-1 gap-3">
             {scenarios.map(scenario => (
-              <div key={scenario.id} className="card flex items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+              <div
+                key={scenario.id}
+                className="card flex flex-wrap items-center justify-between gap-4"
+              >
+                <div className="flex-1 min-w-48">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold text-[var(--color-text-primary)]">
                       {scenario.name}
                     </span>
@@ -232,7 +235,7 @@ const WalkthroughsPage = () => {
                     </div>
                   )}
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     className="btn btn-primary flex items-center gap-1"
                     onClick={() => startSession(scenario)}
@@ -272,25 +275,28 @@ const WalkthroughsPage = () => {
         {sessions.length === 0 ? (
           <p className="text-[var(--color-text-secondary)]">No sessions yet.</p>
         ) : (
-          <div className="grid gap-2">
+          <div className="grid grid-cols-1 gap-2">
             {sessions.map(session => (
-              <div key={session.id} className="card flex items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-sm text-[var(--color-text-primary)]">
+              <div
+                key={session.id}
+                className="card flex flex-wrap items-center justify-between gap-4"
+              >
+                <div className="flex-1 min-w-48">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-sm text-[var(--color-text-primary)] break-all">
                       {session.id}
                     </span>
                     <span className={`badge ${STATUS_BADGE[session.status] || 'badge-secondary'}`}>
                       {session.status}
                     </span>
                   </div>
-                  <div className="text-sm text-[var(--color-text-secondary)]">
+                  <div className="text-sm text-[var(--color-text-secondary)] break-words">
                     {session.scenarioId} · {session.completedSteps} steps done
                     {session.loop ? ` · loop, run ${session.run || 1}` : ''}
                     {session.error ? ` · ${session.error}` : ''}
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2">
                   <Link
                     className="btn btn-secondary flex items-center gap-1"
                     to={`/walkthroughs/${session.id}/admin`}

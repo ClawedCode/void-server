@@ -17,6 +17,7 @@ import { openEventStream } from '../utils/sse';
 import AuditLogViewer from '../components/AuditLogViewer';
 import ClientErrorsViewer from '../components/ClientErrorsViewer';
 import IncidentsViewer from '../components/IncidentsViewer';
+import { Tabs } from '../components/ui';
 
 const INITIAL_LINES_OPTIONS = [
   { value: 50, label: '50 lines' },
@@ -358,25 +359,25 @@ const TABS = [
   {
     id: 'server',
     label: 'Server logs',
-    icon: <FileText size={16} />,
+    icon: FileText,
     description: 'Stream and monitor PM2 process logs in real-time',
   },
   {
     id: 'audit',
     label: 'Audit',
-    icon: <ShieldCheck size={16} />,
+    icon: ShieldCheck,
     description: 'Who changed what: config, plugins, peers, owner access, wallets and secrets',
   },
   {
     id: 'browser',
     label: 'Browser',
-    icon: <Globe size={16} />,
+    icon: Globe,
     description: 'Errors thrown in the browser, including plugin pages, grouped by fingerprint',
   },
   {
     id: 'incidents',
     label: 'Incidents',
-    icon: <Siren size={16} />,
+    icon: Siren,
     description:
       'Recurring failures from jobs, plugins and browsers; a later success resolves them',
   },
@@ -404,26 +405,13 @@ function LogsPage() {
         <p className="text-sm text-text-secondary">{active.description}</p>
       </div>
 
-      {/* Tabs */}
-      <div className="flex border-b border-border mb-4" role="tablist">
-        {TABS.map(({ id, label, icon }) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={active.id === id}
-            data-testid={`tab-${id}`}
-            onClick={() => setSearchParams(id === 'server' ? {} : { tab: id })}
-            className={`px-4 py-2 font-medium transition-colors flex items-center gap-2 ${
-              active.id === id
-                ? 'text-primary border-b-2 border-primary'
-                : 'text-text-secondary hover:text-text-primary'
-            }`}
-          >
-            {icon}
-            {label}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        tabs={TABS}
+        value={active.id}
+        onChange={id => setSearchParams(id === 'server' ? {} : { tab: id })}
+        label="Log views"
+        className="mb-4"
+      />
 
       <View />
     </div>

@@ -338,6 +338,17 @@
   cursor: pointer;
 }
 
+/* Small icon-only buttons: a 44px hit area, icon centered, below the sm breakpoint */
+@utility touch-target {
+  @media (width < 40rem) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 /* Universal interactive element cursor rules */
 button:not(:disabled) {
   cursor: pointer;

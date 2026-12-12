@@ -33,10 +33,10 @@ const InstalledPluginsTab = ({
             data-testid={`plugin-${plugin.name}`}
             className={`card ${isDisabled ? 'opacity-60' : ''}`}
           >
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex flex-1 min-w-64 items-center gap-4">
                 <div
-                  className={`w-12 h-12 rounded-lg flex items-center justify-center ${
+                  className={`w-12 h-12 shrink-0 rounded-lg flex items-center justify-center ${
                     isDisabled ? 'bg-[var(--color-border)]' : 'bg-[var(--color-background)]'
                   }`}
                 >
@@ -49,7 +49,7 @@ const InstalledPluginsTab = ({
                     }`}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <h3 className="font-semibold text-[var(--color-text-primary)]">
                       {plugin.navConfig?.navTitle || plugin.name.replace('void-plugin-', '')}
@@ -80,7 +80,7 @@ const InstalledPluginsTab = ({
                       </span>
                     ))}
                   </div>
-                  <p className="text-sm text-[var(--color-text-secondary)] mt-1">
+                  <p className="text-sm text-[var(--color-text-secondary)] mt-1 break-all">
                     Mount: <code className="text-[var(--color-primary)]">{plugin.mountPath}</code>
                   </p>
                   {plugin.description && (
@@ -91,7 +91,7 @@ const InstalledPluginsTab = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {/* Enable/Disable Toggle */}
                 <button
                   data-testid={`plugin-toggle-${plugin.name}`}
@@ -99,7 +99,7 @@ const InstalledPluginsTab = ({
                   aria-checked={!isDisabled}
                   onClick={() => handleToggle(plugin)}
                   disabled={togglingPlugin === plugin.name}
-                  className={`p-2 rounded-lg transition-colors ${
+                  className={`touch-target p-2 rounded-lg transition-colors ${
                     isDisabled
                       ? 'text-[var(--color-text-secondary)] hover:text-success'
                       : 'text-success hover:text-[var(--color-text-secondary)]'
@@ -149,7 +149,7 @@ const InstalledPluginsTab = ({
                 {!plugin.builtIn && (
                   <button
                     onClick={() => handleUninstall(plugin)}
-                    className="p-2 text-[var(--color-text-secondary)] hover:text-error transition-colors"
+                    className="touch-target p-2 text-[var(--color-text-secondary)] hover:text-error transition-colors"
                     title="Uninstall"
                   >
                     <Trash2 className="w-4 h-4" />
