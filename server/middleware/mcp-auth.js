@@ -1,12 +1,13 @@
 // Access to the MCP endpoint (/api/mcp) over HTTP. MCP clients do not hold the owner key; they present the
 // MCP key from data/mcp/.key. A request passes only when all of these hold:
-//  - the socket peer is loopback (req.socket.remoteAddress, never req.ip or X-Forwarded-For), every
-//    X-Forwarded-For hop is loopback, Host names this machine and an Origin, if sent, does too;
+//  - the strict locality check (isLocalHttp in ./locality): the socket peer is loopback (req.socket.remoteAddress,
+//    never req.ip or X-Forwarded-For), every proxy-reported client is loopback, Host names this machine and an
+//    Origin, if sent, does too;
 //  - MCP is enabled in data/mcp/config.json;
 //  - Authorization is "Bearer <MCP key>" (constant-time compare).
 // owner-gate.js sends /api/mcp here instead of to requireOwner, and routes/mcp.js checks again.
 const { rateLimit } = require('express-rate-limit')
-const { isLocalRequest } = require('./access')
+const { isLocalHttp } = require('./locality')
 const { extractToken } = require('./require-owner')
 const defaultStore = require('../services/mcp/store')
 const { sendRpcError: rpcError } = require('../services/mcp/server')
@@ -16,13 +17,7 @@ const RATE_LIMIT = 300
 
 // null when the request may use MCP, else { status, error }.
 const checkMcpAccess = (req, store = defaultStore) => {
-  const local = isLocalRequest({
-    address: req.socket?.remoteAddress,
-    forwardedFor: req.headers?.['x-forwarded-for'],
-    host: req.headers?.host,
-    origin: req.headers?.origin
-  })
-  if (!local) return { status: 403, error: 'MCP over HTTP is only available from this machine' }
+  if (!isLocalHttp(req)) return { status: 403, error: 'MCP over HTTP is only available from this machine' }
   if (!store.readConfigSync().enabled) return { status: 403, error: 'MCP is disabled; enable it in Settings › General › MCP' }
   if (!store.verifyKey(extractToken(req))) return { status: 401, error: 'MCP key required (Authorization: Bearer <key>)' }
   return null

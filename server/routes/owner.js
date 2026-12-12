@@ -3,7 +3,8 @@ const express = require('express')
 const rateLimit = require('express-rate-limit')
 const ownerKey = require('../services/owner-key-service')
 const ownerPassword = require('../services/owner-password-service')
-const { requireOwner, isOwner, isKeyHolder, ownerSession, isLoopback, isLoopbackHost } = require('../middleware/require-owner')
+const { requireOwner, isOwner, isKeyHolder, ownerSession } = require('../middleware/require-owner')
+const { isLocalClient } = require('../middleware/locality')
 const { revokeOwnerSockets, revokeSessionSockets } = require('../utils/broadcast')
 const { verboseErrorHandler } = require('../middleware/error-handler')
 const audit = require('../services/audit-log')
@@ -26,10 +27,10 @@ const verifyLimiter = rateLimit({
   }
 })
 
-// Auto-unlock for a browser on this machine: loopback peer (no non-loopback proxied client)
-// and a loopback Host header (DNS rebinding).
+// Auto-unlock for a browser on this machine: loopback client (no non-loopback proxied client), a loopback
+// Host header (DNS rebinding) and, when sent, a loopback Origin.
 router.get('/key', (req, res) => {
-  if (!isLoopback(req) || !isLoopbackHost(req)) {
+  if (!isLocalClient(req)) {
     return res.status(403).json({ success: false, error: 'Owner key is only available from this machine' })
   }
   res.json({ key: ownerKey.getKey() })
