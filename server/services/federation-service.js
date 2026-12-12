@@ -29,7 +29,9 @@ const { DATA_DIR } = require('../utils/data-dir');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
 const { getScheduler } = require('./scheduler');
 const { getBootstrapNodes, getFederationMode } = require('./federation/bootstrap-nodes');
+const { peerRequest, isRelayOnly, relayOnlyError } = require('./federation/peer-http');
 
+const ACCEPT_JSON = { 'Accept': 'application/json' };
 const BOOTSTRAP_JOB = 'federation-bootstrap';
 const BOOTSTRAP_INTERVAL = 5 * 60 * 1000; // 5 minutes
 const FEDERATION_DIR = path.join(DATA_DIR, 'federation');
@@ -54,6 +56,14 @@ function mergeTrust(current, incoming) {
   if (current === BLOCKED || incoming === BLOCKED) return BLOCKED;
   const known = TRUST_LEVELS.includes(current) ? current : 'unknown';
   return TRUST_LEVELS.indexOf(incoming) > TRUST_LEVELS.indexOf(known) ? incoming : known;
+}
+
+/**
+ * A peer record whose public key is being replaced: trust and verification were given to the old
+ * key, so they go. A block is the owner's decision about the peer and stays.
+ */
+function withoutEarnedTrust({ trustLevel, verifiedAt, ...peer }) {
+  return trustLevel === BLOCKED ? { ...peer, trustLevel } : peer;
 }
 
 /**
@@ -354,63 +364,49 @@ class FederationService {
     let discovered = 0;
 
     for (const node of bootstrapNodes) {
-      try {
-        // Fetch the bootstrap node's own manifest
-        const baseUrl = node.endpoint.replace(/\/$/, '');
-        const manifestUrl = `${baseUrl}/api/federation/manifest`;
-        const response = await fetch(manifestUrl, {
-          headers: { 'Accept': 'application/json' },
-          signal: AbortSignal.timeout(10000)
+      const label = node.name || node.endpoint;
+
+      // Fetch the bootstrap node's own manifest
+      const response = await peerRequest(node.endpoint, '/api/federation/manifest', { headers: ACCEPT_JSON });
+      if (!response.ok) {
+        console.log(`🌐 Relay bootstrap: Failed to reach ${label}: ${response.error}`);
+        continue;
+      }
+
+      const manifest = response.data?.manifest || response.data || {};
+
+      if (manifest.serverId && manifest.serverId !== this.identity.serverId) {
+        // Trust and protection come from this server's own bootstrap config, never from the manifest.
+        // The configuration names the endpoint, so a node still at the endpoint held for it may bring a new key.
+        this.addPeer(manifest, node.endpoint, {
+          ...(node.trusted && { trustLevel: 'trusted' }),
+          ...(node.protected && { isProtected: true }),
+          acceptKey: this.peers.get(manifest.serverId)?.endpoint === node.endpoint
         });
+        discovered++;
+        console.log(`🌐 Relay bootstrap: Discovered ${manifest.serverId} at ${node.endpoint}`);
+      }
 
-        const contentType = response.headers.get('content-type') || '';
-        if (!response.ok || !contentType.includes('application/json')) continue;
+      // Also fetch this node's known peers to discover relay-connected peers.
+      // Best-effort: the list may require auth on some servers
+      const peersResponse = await peerRequest(node.endpoint, '/api/federation/peers', { headers: ACCEPT_JSON });
+      if (!peersResponse.ok) {
+        console.log(`🌐 Relay bootstrap: Could not fetch peer list from ${label}: ${peersResponse.error}`);
+        continue;
+      }
 
-        const data = await response.json();
-        const manifest = data.manifest || data;
+      const peers = Array.isArray(peersResponse.data?.peers) ? peersResponse.data.peers : [];
+      for (const peer of peers) {
+        if (!peer?.serverId || peer.serverId === this.identity.serverId) continue;
 
-        if (manifest.serverId && manifest.serverId !== this.identity.serverId) {
-          // Trust and protection come from this server's own bootstrap config, never from the manifest
-          this.addPeer(manifest, node.endpoint, {
-            ...(node.trusted && { trustLevel: 'trusted' }),
-            ...(node.protected && { isProtected: true })
-          });
+        const isNew = !this.peers.has(peer.serverId);
+        // Use the peer's reported endpoint, or fall back to relay://
+        const peerEndpoint = peer.endpoint || `relay://${peer.serverId}`;
+        this.addPeer(peer, peerEndpoint);
+        if (isNew) {
           discovered++;
-          console.log(`🌐 Relay bootstrap: Discovered ${manifest.serverId} at ${node.endpoint}`);
+          console.log(`🌐 Relay bootstrap: Discovered peer ${peer.serverId} via ${label}`);
         }
-
-        // Also fetch this node's known peers to discover relay-connected peers
-        try {
-          const peersUrl = `${baseUrl}/api/federation/peers`;
-          const peersResponse = await fetch(peersUrl, {
-            headers: { 'Accept': 'application/json' },
-            signal: AbortSignal.timeout(10000)
-          });
-
-          const peersContentType = peersResponse.headers.get('content-type') || '';
-          if (peersResponse.ok && peersContentType.includes('application/json')) {
-            const peersData = await peersResponse.json();
-            const peers = peersData.peers || [];
-
-            for (const peer of peers) {
-              if (!peer.serverId || peer.serverId === this.identity.serverId) continue;
-
-              const isNew = !this.peers.has(peer.serverId);
-              // Use the peer's reported endpoint, or fall back to relay://
-              const peerEndpoint = peer.endpoint || `relay://${peer.serverId}`;
-              this.addPeer(peer, peerEndpoint);
-              if (isNew) {
-                discovered++;
-                console.log(`🌐 Relay bootstrap: Discovered peer ${peer.serverId} via ${node.name || node.endpoint}`);
-              }
-            }
-          }
-        } catch (peerErr) {
-          // Peer list fetch is best-effort; may require auth on some servers
-          console.log(`🌐 Relay bootstrap: Could not fetch peer list from ${node.name || node.endpoint}: ${peerErr.message}`);
-        }
-      } catch (err) {
-        console.log(`🌐 Relay bootstrap: Failed to reach ${node.name || node.endpoint}: ${err.message}`);
       }
     }
 
@@ -644,11 +640,26 @@ class FederationService {
    * protection. Those come only from `local` (this server's own bootstrap configuration, or the fact
    * that it saw the peer on the relay) or from what the owner already decided for this peer.
    * `local.trustLevel` can raise trust, never lower it, and a blocked peer stays blocked.
+   *
+   * A manifest with a different public key for a known peer is not that peer as far as this server
+   * can tell (trust was given to the key it holds), so it is ignored and the owner is told. Only
+   * `local.acceptKey` takes the new key: the owner entered it, or the peer is a bootstrap node of
+   * this server's configuration still answering at the endpoint held for it. Trust then starts again
+   * from what `local` grants; a block stays.
    * @param {object} manifest
    * @param {string} endpoint
-   * @param {{trustLevel?: string, isProtected?: boolean}} [local]
+   * @param {{trustLevel?: string, isProtected?: boolean, acceptKey?: boolean}} [local]
    */
   addPeer(manifest, endpoint, local = {}) {
+    const current = this.peers.get(manifest.serverId);
+    const keyChanged = this.hasKeyConflict(manifest);
+    if (keyChanged) {
+      const accepted = Boolean(local.acceptKey);
+      console.log(`⚠️ Peer ${manifest.serverId} was reported with a different public key (${endpoint}): ${accepted ? 'key replaced, trust reset' : 'ignored'}`);
+      coreNotice('peer-key-change', { serverId: manifest.serverId, endpoint, accepted });
+      if (!accepted) return current;
+    }
+
     // Clean up any stale peers with same endpoint but different serverId
     // This handles cases where a server's identity changed (e.g., after redeploy)
     for (const [existingId, existingPeer] of this.peers.entries()) {
@@ -658,13 +669,14 @@ class FederationService {
       }
     }
 
-    const known = this.peers.get(manifest.serverId) || this.takeRemovedBlock(manifest.serverId);
-    const isNew = !this.peers.has(manifest.serverId);
+    const known = keyChanged ? withoutEarnedTrust(current) : current || this.takeRemovedBlock(manifest.serverId);
+    const isNew = !current;
     const peer = {
       ...known,
       serverId: manifest.serverId,
-      publicKey: manifest.publicKey,
-      endpoint,
+      publicKey: manifest.publicKey || known?.publicKey,
+      // Seeing a peer on the relay does not take away the address it can be reached at directly
+      endpoint: isRelayOnly(endpoint) && known?.endpoint && !isRelayOnly(known.endpoint) ? known.endpoint : endpoint,
       version: manifest.version || known?.version,
       capabilities: manifest.capabilities?.length ? manifest.capabilities : known?.capabilities || [],
       plugins: manifest.plugins?.length ? manifest.plugins : known?.plugins || [],
@@ -701,10 +713,30 @@ class FederationService {
   }
 
   /**
+   * True when `manifest` names a known peer but carries a different public key than the one held for it
+   */
+  hasKeyConflict(manifest) {
+    const held = this.peers.get(manifest?.serverId)?.publicKey;
+    return Boolean(held && manifest.publicKey && manifest.publicKey !== held);
+  }
+
+  /**
    * Get a peer by server ID
    */
   getPeer(serverId) {
     return this.peers.get(serverId);
+  }
+
+  /**
+   * The peer to pull a memory or audio export from: { peer }, or { error } when it is unknown,
+   * blocked or known only through the relay (nothing is requested through the hub).
+   */
+  syncSource(serverId) {
+    const peer = this.peers.get(serverId);
+    if (!peer) return { error: 'Peer not found' };
+    if (peer.trustLevel === BLOCKED) return { error: 'Peer is blocked' };
+    if (isRelayOnly(peer.endpoint)) return { error: relayOnlyError('direct sync') };
+    return { peer };
   }
 
   /**
@@ -950,6 +982,9 @@ class FederationService {
     if (!peer) {
       return { success: false, error: 'Peer not found' };
     }
+    if (isRelayOnly(peer.endpoint)) {
+      return { success: false, error: relayOnlyError('a secure message') };
+    }
 
     // Add metadata to message
     const fullMessage = {
@@ -968,25 +1003,18 @@ class FederationService {
     const signature = this.sign(encrypted);
 
     // Send to peer
-    const url = `${peer.endpoint.replace(/\/$/, '')}/api/federation/message`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fromServerId: this.identity.serverId,
-        encrypted,
-        signature
-      }),
-      signal: AbortSignal.timeout(30000)
-    }).catch(err => ({ ok: false, error: err.message }));
+    const response = await peerRequest(peer.endpoint, '/api/federation/message', {
+      body: { fromServerId: this.identity.serverId, encrypted, signature },
+      timeout: 30000
+    });
 
     if (!response.ok) {
       this.updatePeerHealth(serverId, false);
-      return { success: false, error: response.error || response.statusText };
+      return { success: false, error: response.error };
     }
 
     this.updatePeerHealth(serverId, true);
-    return await response.json();
+    return response.data;
   }
 
   /**
@@ -1002,21 +1030,18 @@ class FederationService {
     if (peer.trustLevel === BLOCKED) {
       return { success: false, error: 'Peer is blocked: unblock it first' };
     }
+    if (isRelayOnly(peer.endpoint)) {
+      return { success: false, error: relayOnlyError('verification') };
+    }
 
     // Step 1: Request a challenge from the peer
-    const challengeUrl = `${peer.endpoint.replace(/\/$/, '')}/api/federation/verify/challenge`;
-    const challengeResponse = await fetch(challengeUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-      signal: AbortSignal.timeout(10000)
-    }).catch(err => ({ ok: false, error: err.message }));
+    const challengeResponse = await peerRequest(peer.endpoint, '/api/federation/verify/challenge', { body: {} });
 
     if (!challengeResponse.ok) {
       return { success: false, error: 'Failed to get challenge from peer' };
     }
 
-    const { challenge, publicKey } = await challengeResponse.json();
+    const { challenge, publicKey } = challengeResponse.data || {};
 
     // Verify the public key matches what we have
     if (publicKey !== peer.publicKey) {
@@ -1027,18 +1052,15 @@ class FederationService {
     const ourResponse = this.answerChallenge(challenge);
 
     // Step 3: Send our response back for verification
-    const verifyUrl = `${peer.endpoint.replace(/\/$/, '')}/api/federation/verify/respond`;
-    const verifyResponse = await fetch(verifyUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const verifyResponse = await peerRequest(peer.endpoint, '/api/federation/verify/respond', {
+      body: {
         challenge,
         response: ourResponse,
         serverId: this.identity.serverId,
         publicKey: this.identity.publicKey
-      }),
-      signal: AbortSignal.timeout(10000)
-    }).catch(err => ({ ok: false, error: err.message }));
+      },
+      json: false
+    });
 
     if (!verifyResponse.ok) {
       return { success: false, error: 'Verification failed' };

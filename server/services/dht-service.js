@@ -18,6 +18,7 @@ const { DATA_DIR } = require('../utils/data-dir');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
 const { getScheduler } = require('./scheduler');
 const bootstrapConfig = require('./federation/bootstrap-nodes');
+const { peerRequest } = require('./federation/peer-http');
 const DHT_DIR = path.join(DATA_DIR, 'federation');
 const DHT_STATE_PATH = path.join(DHT_DIR, 'dht-state.json');
 
@@ -466,7 +467,9 @@ class DHTService {
           }, bootstrap.endpoint, {
             // From this server's bootstrap config, not from the remote's answer
             ...(bootstrap.trusted && { trustLevel: 'trusted' }),
-            ...(bootstrap.protected && { isProtected: true })
+            ...(bootstrap.protected && { isProtected: true }),
+            // A configured node still at the endpoint held for it may bring a new key
+            acceptKey: this.federationService.getPeer(result.serverId)?.endpoint === bootstrap.endpoint
           });
 
           broadcast('federation:bootstrap', {
@@ -512,24 +515,15 @@ class DHTService {
    * Ping a node to check if it's alive
    */
   async pingNode(endpoint) {
-    const url = `${endpoint.replace(/\/$/, '')}/api/federation/ping`;
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        fromServerId: this.federationService.identity.serverId
-      }),
-      signal: AbortSignal.timeout(10000)
+    const response = await peerRequest(endpoint, '/api/federation/ping', {
+      body: { fromServerId: this.federationService.identity.serverId }
     });
 
     if (!response.ok) {
-      throw new Error(`Ping failed: ${response.status}`);
+      throw new Error(`Ping failed: ${response.error}`);
     }
 
-    const data = await response.json();
+    const data = response.data || {};
 
     // Update node in routing table if known
     const node = this.routingTable.getNode(generateNodeId(data.publicKey || ''));
@@ -579,22 +573,17 @@ class DHTService {
       const queries = unqueried.map(async node => {
         queried.add(node.nodeId);
 
-        const url = `${node.endpoint.replace(/\/$/, '')}/api/federation/dht/find-node`;
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+        const response = await peerRequest(node.endpoint, '/api/federation/dht/find-node', {
+          body: {
             targetId,
             fromNodeId: this.nodeId,
             fromServerId: this.federationService.identity.serverId
-          }),
-          signal: AbortSignal.timeout(10000)
-        }).catch(() => null);
+          }
+        });
 
-        if (response?.ok) {
-          const data = await response.json();
+        if (response.ok) {
           node.touch();
-          return data.nodes || [];
+          return Array.isArray(response.data?.nodes) ? response.data.nodes : [];
         }
 
         node.failedPings++;
@@ -711,15 +700,9 @@ class DHTService {
     const signedAnnouncement = this.createSignedAnnouncement();
 
     const announcePromises = nodes.map(async node => {
-      const url = `${node.endpoint.replace(/\/$/, '')}/api/federation/dht/announce`;
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(signedAnnouncement),
-        signal: AbortSignal.timeout(10000)
-      }).catch(() => null);
+      const response = await peerRequest(node.endpoint, '/api/federation/dht/announce', { body: signedAnnouncement, json: false });
 
-      if (response?.ok) {
+      if (response.ok) {
         node.touch();
         return true;
       }
@@ -822,31 +805,15 @@ class DHTService {
     };
 
     // Push new node to all existing nodes
-    const pushPromises = otherNodes.map(async node => {
-      const url = `${node.endpoint.replace(/\/$/, '')}/api/federation/dht/peer-push`;
-      await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(pushPayload),
-        signal: AbortSignal.timeout(5000)
-      }).catch(() => null);
-    });
+    const push = (node, announcement) =>
+      peerRequest(node.endpoint, '/api/federation/dht/peer-push', { body: announcement, timeout: 5000, json: false });
+    const pushPromises = otherNodes.map(node => push(node, pushPayload));
 
     // Create our own signed announcement for reverse push
     const ourSignedAnnouncement = this.createSignedAnnouncement();
 
     // Also push ourselves to the new node (bidirectional discovery)
-    const reversePushPromise = (async () => {
-      const url = `${newNode.endpoint.replace(/\/$/, '')}/api/federation/dht/peer-push`;
-      await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(ourSignedAnnouncement),
-        signal: AbortSignal.timeout(5000)
-      }).catch(() => null);
-    })();
-
-    await Promise.all([...pushPromises, reversePushPromise]);
+    await Promise.all([...pushPromises, push(newNode, ourSignedAnnouncement)]);
   }
 
   /**

@@ -12,6 +12,7 @@
 
 const { getNeo4jService } = require('./neo4j-service');
 const { getScheduler } = require('./scheduler');
+const { peerRequest, isRelayOnly } = require('./federation/peer-http');
 
 // Health check constants
 const HEALTH_CHECK_INTERVAL = 5 * 60 * 1000; // 5 minutes
@@ -530,7 +531,7 @@ class PeerService {
       let isHealthy = false;
       if (this.isPeerOnRelay(peer.serverId)) {
         isHealthy = true;
-      } else if (peer.endpoint && !peer.endpoint.startsWith('relay://')) {
+      } else if (peer.endpoint && !isRelayOnly(peer.endpoint)) {
         // Fall back to HTTP ping for direct-URL peers
         isHealthy = await this.pingPeer(peer.endpoint).catch(() => false);
       }
@@ -558,19 +559,10 @@ class PeerService {
    * Ping a peer to check health (for direct-URL peers only)
    */
   async pingPeer(endpoint) {
-    if (!endpoint || endpoint.startsWith('relay://')) {
-      return false; // Can't HTTP ping relay peers
-    }
-
-    const url = `${endpoint.replace(/\/$/, '')}/api/federation/ping`;
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fromServerId: this.federationService?.identity?.serverId
-      }),
-      signal: AbortSignal.timeout(10000)
+    // A relay-only peer cannot be pinged: peerRequest answers ok: false without contacting anything
+    const response = await peerRequest(endpoint, '/api/federation/ping', {
+      body: { fromServerId: this.federationService?.identity?.serverId },
+      json: false
     });
 
     return response.ok;
