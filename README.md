@@ -27,7 +27,7 @@ cd void-server
 
 The setup script:
 - Installs Node.js dependencies
-- Starts infrastructure (Neo4j, IPFS, Ollama) via Docker
+- Starts infrastructure (Neo4j, IPFS) via Docker; Ollama stays optional (see above)
 - Starts void-server natively with PM2
 
 ### 2b. Lite Mode (60 Seconds, No Docker Required)
@@ -159,7 +159,7 @@ Shortcuts are off while you type in a text field.
 | [MCP Server](docs/MCP.md) | Memory tools for Claude Code and other MCP clients |
 | [Federation](docs/FEDERATION.md) | Peer discovery, memory sharing, trust levels |
 | [Security](docs/SECURITY.md) | Encryption, secret scanning, federation security |
-| [Testing](docs/TESTING.md) | E2E tests and coverage reporting |
+| [Testing](docs/TESTING.md) | Unit tests, smoke runs, E2E tests and coverage |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | `npm run doctor`, the System Health card and update failures |
 | [Remote Access](docs/REMOTE-ACCESS.md) | Tailscale setup for mobile/remote access |
 
@@ -202,7 +202,7 @@ Otherwise it fast-forwards, runs `npm ci` only where a lockfile changed, applies
 
 ## Plugin Development
 
-Plugins are installed, enabled, disabled and removed from the **Plugins** page. The six core plugins live in `plugins/`; plugins you install go to `data/plugins/`. Installing, enabling or disabling from the page rebuilds the client in the background; restart the server to load the plugin's routes.
+Plugins are installed, enabled, disabled and removed from the **Plugins** page. The core plugins live in `plugins/`; plugins you install go to `data/plugins/`. Installing, enabling or disabling from the page rebuilds the client in the background; restart the server to load the plugin's routes.
 
 To develop one, put a `void-plugin-<name>` directory in `data/plugins/` (a symlink to your working copy is fine), run `npm run build --prefix client` and restart. See [docs/PLUGINS.md](docs/PLUGINS.md) for the manifest format, client/server structure, and data storage.
 
@@ -301,18 +301,24 @@ Void Server uses a hybrid architecture: the application runs natively with PM2 w
 
 ```
 void-server/
-├── client/                 # React frontend (Vite + Tailwind)
+├── client/                # React frontend (Vite + Tailwind)
 ├── server/
-│   ├── index.js           # Express server + API
-│   └── plugins.js         # Plugin management module
+│   ├── index.js           # Express app: middleware, API mounts, startup
+│   ├── routes/            # One router per API area
+│   ├── services/          # Business logic by domain (plugin-manager/ installs and updates plugins)
+│   └── plugin-loader.js   # Loads plugins and hands them their ctx
 ├── plugins/
-│   ├── manifest.json      # Available plugins catalog
-│   └── void-plugin-*/     # Installed plugins
-├── scripts/               # CLI utilities
-├── data/                  # User data & configuration (v0.8.0+)
+│   ├── manifest.json      # Catalog of installable third-party plugins
+│   └── void-plugin-*/     # Core plugins (installed ones go to data/plugins/)
+├── scripts/               # CLI tools and data migrations
+├── tests/                 # Unit (node:test) and E2E (Cucumber) tests
+├── data/                  # User data & configuration (git-ignored)
+├── data_template/         # Shipped defaults
 ├── docs/                  # Documentation
 └── setup.sh               # One-command setup
 ```
+
+[AGENTS.md](AGENTS.md) has a fuller map of where things live.
 
 ## License
 

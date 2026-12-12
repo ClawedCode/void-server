@@ -35,7 +35,23 @@ npm run test:coverage:report    # Generate HTML report from V8 data
 
 ## Unit Tests
 
-`npm run test:unit` runs `node --test` over every `*.test.js` in `tests/unit/`, `server/` and every in-tree plugin's `plugins/void-plugin-*/tests/` (see `scripts/test-unit.js`) in a single parallel `node --test` run. The run cannot hang: each test has a 2-minute limit (`--test-timeout`; on Node 22 the limit is per file), and each file's process exits once its tests are done, even with a server or timer left open (`--test-force-exit`). On Node 22, and on Node 24 before 24.18 or 26 before 26.2, that runner has a bug (nodejs/node#62704) that can fail a random file with "Unable to deserialize cloned data". The script prints a note on those versions; rerun, or use Node 24.18+ for a reliable run. The Docker image does not run unit tests; the PR Checks workflow does, on the Node major of the Dockerfile base image. `npm test` is an alias for `npm run test:unit`.
+`npm run test:unit` runs `node --test` over every `*.test.js` in `tests/unit/`, `server/` and every in-tree plugin's `plugins/void-plugin-*/tests/` (see `scripts/test-unit.js`) in a single parallel `node --test` run. The run cannot hang: each test has a 2-minute limit (`--test-timeout`; on Node 22 the limit is per file), and each file's process exits once its tests are done, even with a server or timer left open (`--test-force-exit`). On Node 22, and on Node 24 before 24.18 or 26 before 26.2, that runner has a bug (nodejs/node#62704) that can fail a random file with "Unable to deserialize cloned data". The script prints a note on those versions; rerun, or use Node 24.18+ for a reliable run. The Docker image does not run unit tests; the PR Checks workflow does, on the Node version in `.nvmrc` (the same major as the Dockerfile base image). `npm test` is an alias for `npm run test:unit`.
+
+### Layout
+
+```
+tests/unit/
+├── *.test.js           # One file per module or route area (client-*.test.js import client/src/lib code under Node)
+├── guards/             # Repo-wide rules: docs links and paths, .env.example, route prefixes, import cycles,
+│                       #   label associations, theme variables, prompt lint
+├── helpers/            # Fakes and fixtures builders: fake-clock, fake-embedder, fake-http, fake-neo4j,
+│                       #   http-server, tmp-dir, federation-peer, hostile-ids, ...
+└── fixtures/           # Static fixtures (prompt golden files, fake MCP memory)
+server/**/*.test.js     # A few tests next to their module (routes, AI services, middleware)
+plugins/void-plugin-*/tests/   # Each core plugin's own tests (support/ holds its fakes)
+```
+
+New tests go in `tests/unit/` unless they belong to one plugin. Use the helpers instead of a real Neo4j, model server or network, and write only to temp dirs (`helpers/tmp-dir.js`).
 
 Tests that need a tool CI does not have skip themselves when it is missing, with the reason in the output: Chrome for the renderer end-to-end tests, ffmpeg for video, and a speech engine (`say` or `espeak-ng`) for `plugins/void-plugin-vocals/tests/engines-real.test.js`. Everything else in the vocals plugin runs against a fake engine runner and synthetic signals.
 
@@ -199,38 +215,21 @@ npm run test:e2e -- --tags "@api"
 npm run test:e2e -- --tags "not @requires-neo4j"
 ```
 
-## Test Structure
+## E2E Test Structure
 
 ```
 tests/e2e/
-├── features/           # Gherkin feature files
-│   ├── backup/         # Backup/restore tests
-│   ├── core/           # Dashboard, settings
-│   ├── chat/           # Chat system
-│   ├── federation/     # Federation, peers, security hardening
-│   ├── memories/       # Memory CRUD, graph
-│   ├── plugins/        # Plugin management
-│   └── wallet/         # Wallet operations
-├── steps/              # Step definitions
-├── mocks/              # Mock services (OpenAI-compatible mock LLM, IPFS, Neo4j)
-├── fixtures/           # Test data
-└── support/            # Test utilities
+├── features/           # Gherkin feature files: backup, browsers, chat, core, federation, ipfs,
+│                       #   memories, plugins, prompts, version, wallet
+├── steps/              # Step definitions, one directory per feature area plus common/
+├── support/            # World, hooks, native and Docker configs, the mock LLM launcher
+├── mocks/              # OpenAI-compatible mock LLM server (with its Dockerfile) and an IPFS mock
+└── fixtures/           # Test data
 ```
 
-## Current Coverage
+## CI
 
-| Metric | Coverage |
-|--------|----------|
-| Statements | ~51% |
-| Branches | ~57% |
-| Functions | ~47% |
-
-Target: 70% statements, 65% branches, 60% functions
-
-See `docs/TEST-COVERAGE-GAPS.md` for detailed analysis.
-
-## CI/CD
-
-- **PR checks**: Lint + build validation
-- **Coverage workflow**: Runs on push to main, generates reports
-- **Release testing**: E2E tests run locally before version tags
+- **PR Checks** (`.github/workflows/pr-checks.yml`, every PR to `main`): client and server lint, the hidden-content scan, the changelog fragment check, the client build, `npm run test:unit` and `npm run smoke`.
+- **Release** (`.github/workflows/docker.yml`, `v*` tags): unit and boot smoke tests, then the Docker image build and an image smoke test before it is pushed.
+- **E2E API (nightly)** (`.github/workflows/e2e-api.yml`): `npm run test:e2e:api`, see above.
+- The full E2E suite and E2E coverage run locally only; pushing a version tag runs `npm run test:e2e` from the pre-push hook.

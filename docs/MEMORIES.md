@@ -298,8 +298,12 @@ Bad input to the hygiene routes answers 400; they answer 503 while Neo4j is offl
 
 ### Example: Create Memory
 
+Every route is owner-only: send the owner key (or sign in from the browser). On the server machine:
+
 ```bash
-curl -X POST http://localhost:4401/api/memories \
+export VOID_OWNER_KEY="$(cat data/.owner-key)"
+curl -X POST http://localhost:4420/api/memories \
+  -H "Authorization: Bearer $VOID_OWNER_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "content": "The void whispers in frequencies below hearing",
@@ -312,7 +316,7 @@ curl -X POST http://localhost:4401/api/memories \
 ### Example: Search Memories
 
 ```bash
-curl "http://localhost:4401/api/memories/search?q=void%20whispers"
+curl "http://localhost:4420/api/memories/search?q=void%20whispers" -H "Authorization: Bearer $VOID_OWNER_KEY"
 ```
 
 ---
