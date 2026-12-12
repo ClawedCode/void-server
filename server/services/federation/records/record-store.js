@@ -16,6 +16,9 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
   const entries = new Map() // cid -> { cid, kind, author, root, target, origin, at }, loaded in time order, then in add order
   const headByAuthor = new Map()
   const ownDigests = new Set() // SHA-256 hex of every own record: any spelling of its CID names the same block
+  const ownRootByHash = new Map() // snapshot hash -> CID of an own publish record, filled on first use
+  const hashed = new Set() // own publish CIDs whose object was read and verified into ownRootByHash
+  let rootsScanned = false // the first findOwnRootBySnapshot pass has run; add keeps the map current from then on
   let loading = null
   let needsNewline = false // the log ended in a half-written line
   let queue = Promise.resolve()
@@ -48,12 +51,17 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     loading ||= (async () => {
       await fs.promises.mkdir(objectsDir, { recursive: true, mode: 0o700 })
       await readLog()
-    })()
+    })().catch((err) => {
+      loading = null
+      throw err
+    })
     return loading
   }
 
   const appendLog = async (entry) => {
-    await fs.promises.appendFile(logFile, `${needsNewline ? '\n' : ''}${JSON.stringify({
+    const prefix = needsNewline ? '\n' : ''
+    needsNewline = true // a failed append may leave a fragment: the next line starts on a new one
+    await fs.promises.appendFile(logFile, `${prefix}${JSON.stringify({
       at: entry.at,
       event: entry.origin === OWN ? 'created' : 'received',
       cid: entry.cid,
@@ -65,6 +73,12 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     })}\n`, { mode: 0o600 })
     needsNewline = false
     index(entry)
+  }
+
+  const rememberOwnRoot = (cid, memory) => {
+    hashed.add(cid)
+    const hash = snapshotHash(memory)
+    if (!ownRootByHash.has(hash)) ownRootByHash.set(hash, cid)
   }
 
   const addNow = async ({ cid, bytes, origin }) => {
@@ -79,6 +93,7 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     if (existing && !existing.equals(bytes)) throw new Error(`Record object ${cid} already exists with different content`)
     if (!existing) await writeFileAtomic(objectFile(cid), bytes, { mode: 0o600 })
     await appendLog({ cid, kind: record.kind, author: record.author, root: record.root ?? null, target: record.target ?? null, origin, at: now().toISOString() })
+    if (rootsScanned && origin === OWN && record.kind === 'publish') rememberOwnRoot(cid, record.memory)
     return { added: true }
   }
 
@@ -124,16 +139,18 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return headByAuthor.get(author) ?? null
   }
 
-  // An own object that is missing or does not verify is skipped, so one damaged file cannot stop every publish
+  // Each own publish object is read once; one that is missing or does not verify is skipped and tried again on the
+  // next call, so one damaged file cannot stop every publish
   const findOwnRootBySnapshot = async (hash) => {
     await load()
     for (const entry of entries.values()) {
-      if (entry.origin !== OWN || entry.kind !== 'publish') continue
+      if (entry.origin !== OWN || entry.kind !== 'publish' || hashed.has(entry.cid)) continue
       const bytes = await fs.promises.readFile(objectFile(entry.cid)).catch(() => null)
       const verified = bytes ? verifyRecord(bytes, entry.cid) : null
-      if (verified?.ok && snapshotHash(verified.record.memory) === hash) return entry.cid
+      if (verified?.ok) rememberOwnRoot(entry.cid, verified.record.memory)
     }
-    return null
+    rootsScanned = true
+    return ownRootByHash.get(hash) ?? null
   }
 
   return { load, add, get, has, isOwn, isOwnDigest, list, headOf, findOwnRootBySnapshot }

@@ -6,7 +6,7 @@ const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
 
 const {
-  MAX_RECORD_BYTES, canonicalBytes, cidOf, signingMessage, buildRecord, verifyRecord, snapshotOf, snapshotHash, snapshotProblem
+  MAX_RECORD_BYTES, canonicalBytes, cidOf, signingMessage, buildRecord, verifyRecord, snapshotOf, snapshotHash, snapshotProblem, contentHash, cidDigest
 } = require('../../server/services/federation/records/record-format')
 
 const { publicKey, secretKey } = nacl.sign.keyPair.fromSeed(Buffer.alloc(32, 7))
@@ -364,4 +364,33 @@ test('timestamps normalise only from a full ISO 8601 date-time with a zone', () 
     assert.equal(stamp(raw), raw)
     assert.match(snapshotProblem(snapshotOf({ ...memory, timestamp: raw })), /timestamp/)
   }
+})
+
+test('contentHash ignores the timestamp and nothing else', () => {
+  const s = sample().memory
+  assert.equal(contentHash(s), contentHash({ ...s, timestamp: '2020-01-01T00:00:00.000Z' }))
+  assert.notEqual(contentHash(s), contentHash({ ...s, text: s.text + '!' }))
+  assert.notEqual(contentHash(s), snapshotHash(s))
+})
+
+test('cidDigest refuses a token over 128 characters without decoding it', (t) => {
+  // record-format decodes base58 through this same module object, so the spy sees every base58 decode
+  const decode = t.mock.method(bs58, 'decodeUnsafe')
+  const valid = `z${bs58.encode(Buffer.from(`01551220${cidDigest(FIXTURE_2_CID)}`, 'hex'))}`
+  assert.equal(cidDigest(valid), cidDigest(FIXTURE_2_CID))
+  assert.equal(decode.mock.callCount(), 1)
+  decode.mock.resetCalls()
+  for (const long of ['z' + '1'.repeat(128), 'z' + '1'.repeat(200000)]) assert.equal(cidDigest(long), null)
+  assert.equal(decode.mock.callCount(), 0)
+  assert.equal(cidDigest('b' + 'a'.repeat(128)), null)
+  assert.equal(cidDigest(FIXTURE_2_CID), cidDigest(FIXTURE_2_CID.toUpperCase()))
+  assert.match(cidDigest(FIXTURE_2_CID), /^[0-9a-f]{64}$/)
+})
+
+test('a timestamp naming a date that does not exist is not normalised', () => {
+  const m = { content: { text: 'T' }, category: 'emergence', tags: [], importance: 0.5, stage: 1 }
+  assert.equal(snapshotOf({ ...m, timestamp: '2026-02-30T00:00:00Z' }).timestamp, '2026-02-30T00:00:00Z')
+  assert.match(snapshotProblem(snapshotOf({ ...m, timestamp: '2026-02-30T00:00:00Z' })), /timestamp/)
+  assert.equal(snapshotOf({ ...m, timestamp: '2024-02-29T00:00:00Z' }).timestamp, '2024-02-29T00:00:00.000Z')
+  assert.equal(snapshotOf({ ...m, timestamp: '2026-12-10T23:30:00-02:00' }).timestamp, '2026-12-11T01:30:00.000Z')
 })

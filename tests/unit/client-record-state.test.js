@@ -8,7 +8,27 @@ const OFF = { available: false, reason: 'The IPFS feature is off, so records can
 
 test('a published memory shows its record head', async () => {
   const { recordState } = await load()
-  assert.deepEqual(recordState({ record: { root: 'bafkreiroot', head: 'bafkreihead' } }, ON), { kind: 'published', cid: 'bafkreihead' })
+  assert.deepEqual(recordState({ record: { root: 'bafkreiroot', head: 'bafkreihead' } }, ON), { kind: 'published', cid: 'bafkreihead', edited: false, shared: true, canPatch: false })
+})
+
+test('an edited, shared memory can be patched while publishing is available', async () => {
+  const { recordState } = await load()
+  const memory = { record: { root: 'r', head: 'h', edited: true } }
+  assert.deepEqual(recordState(memory, ON), { kind: 'published', cid: 'h', edited: true, shared: true, canPatch: true })
+  assert.equal(recordState(memory, OFF).canPatch, false)
+  assert.equal(recordState(memory, null).canPatch, false)
+})
+
+test('an edited memory that is no longer shared cannot be patched', async () => {
+  const { recordState } = await load()
+  const state = recordState({ scope: 'space:home', record: { root: 'r', head: 'h', edited: true } }, ON)
+  assert.deepEqual(state, { kind: 'published', cid: 'h', edited: true, shared: false, canPatch: false })
+})
+
+test('a withdrawn record beats edited and published', async () => {
+  const { recordState } = await load()
+  const record = { root: 'r', head: 'h', edited: true, withdrawnAt: '2026-12-01T10:00:00.000Z' }
+  assert.deepEqual(recordState({ record }, ON), { kind: 'withdrawn', cid: 'h', at: '2026-12-01T10:00:00.000Z' })
 })
 
 test('a legacy pin offers Publish as record only for a shared memory while publishing is available', async () => {

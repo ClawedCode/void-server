@@ -102,7 +102,7 @@ A CID field (`prev`, `root`, `target`) is a CID version 1, raw codec, sha2-256, 
 - A `patch` targets the record it replaces: the root or an earlier patch of the same root.
 - An `invalidate` targets the root and withdraws the whole lineage. It is final: later patches of that root are rejected. To say something new, publish a new record.
 
-**Current version of a lineage.** Start at the root and follow author patches. If two patches target the same record (the author published from two machines), the one later in the author's `prev` chain wins; if that cannot be decided from the records held, the later `createdAt` wins, then the larger CID as text. The losing patch stays in history. A lineage with an author `invalidate` is shown as withdrawn, with its history intact.
+**Current version of a lineage.** Start at the root and follow author patches. If two or more accepted patches target the current record (the author published from two machines), first drop every one of them that another of them reaches by following `prev` links (a bounded walk through the records held), because it was signed earlier in the author's chain; of those left, the latest `createdAt` wins, then the larger CID as text. The order in which the records arrive never changes the result. The losing patches stay in history. A lineage with an author `invalidate` is shown as withdrawn, with its history intact.
 
 ## Storage
 
@@ -114,7 +114,9 @@ The record store is files, not Neo4j, so it is append-only by construction, is c
 
 Dropping a mirrored record (below) deletes its object file and unpins it, and appends a `dropped` line. An `own` record has no drop path anywhere in the code.
 
-The memory node in Neo4j gains pointers only: `recordRoot`, `recordHead` (the current version's CID), `recordAuthor`, `recordHash` (a digest of the snapshot fields, to detect drift) and `recordWithdrawnAt`. These are set on publish, patch, withdraw, and on approval of an imported record. The record store is the truth and the pointers are a convenience: every record action also works from the record alone (see "Acting on a record without its memory").
+The memory node in Neo4j gains pointers only: `recordRoot`, `recordHead` (the current version's CID), `recordAuthor`, `recordHash` (a digest of the snapshot fields), `recordContentHash` (the same digest without the timestamp, used to detect drift) and `recordWithdrawnAt`. These are set on publish, patch, withdraw, and on approval of an imported record. The record store is the truth and the pointers are a convenience: every record action also works from the record alone (see "Acting on a record without its memory").
+
+"Edited since publishing" compares `recordContentHash` with the memory's current content and ignores the timestamp, because a graph export and restore keeps whole seconds only and would mark every restored memory as edited. A memory published before `recordContentHash` existed is compared by `recordHash`, timestamp included. The pointers are set on publish and patch and name the version the memory last matched; withdraw sets only `recordWithdrawnAt`.
 
 A memory is **own** when `recordAuthor` is one of this server's wallets, and **imported** otherwise. Own memories get the publishing actions. Imported memories show "From a record by <author>", with History and Annotate only: no drift badge, no patch, no withdraw, and no "publish as my own" in this version (an owner who disagrees annotates). The inbox still lets the owner edit text, category and scope when approving an import; the pointers are kept either way, and scope does not matter for an imported memory because it is never published from here.
 
@@ -122,7 +124,7 @@ A memory is **own** when `recordAuthor` is one of this server's wallets, and **i
 
 **Publish.** Owner action on a `shared` memory that has no record. The service builds the record, signs it with the default signing wallet (the one exports use), writes the object file, adds and pins it on the local IPFS node, appends to the log, sets the pointers, and writes an audit entry (ids only). The confirm dialog says the record is permanent.
 
-**Edit after publishing.** `PUT /api/memories/:id` is unchanged. When the snapshot fields of a published memory no longer match `recordHash`, the memory is shown as "edited since publishing" and offers **Publish patch**, which writes a `patch` targeting the current head.
+**Edit after publishing.** `PUT /api/memories/:id` is unchanged. When the snapshot fields of a published memory no longer match `recordContentHash` (the timestamp is ignored), the memory is shown as "edited since publishing" and offers **Publish patch**, which writes a `patch` targeting the current head.
 
 **Delete after publishing.** `DELETE /api/memories/:id` still deletes the local memory. The record stays in the store and stays pinned. The confirm dialog for a published memory says so.
 

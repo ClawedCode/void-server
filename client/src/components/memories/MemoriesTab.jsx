@@ -411,10 +411,10 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
           visibleMemories.map(memory => (
             <div key={memory.id} data-testid={`memory-${memory.id}`} className="card memory-item">
               <div
-                className="flex items-start justify-between cursor-pointer"
+                className="flex flex-wrap items-start justify-between gap-y-2 cursor-pointer"
                 onClick={() => setExpandedMemory(expandedMemory === memory.id ? null : memory.id)}
               >
-                <div className="flex items-start gap-3 flex-1">
+                <div className="flex items-start gap-3 flex-1 min-w-0">
                   <div className="mt-1">
                     {expandedMemory === memory.id ? (
                       <ChevronDown size={18} className="text-text-secondary" />
@@ -466,7 +466,13 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                     )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1 ml-2">
+                <RecordBadge
+                  memory={memory}
+                  status={recordStatus}
+                  onPublished={fetchMemories}
+                  className="order-last basis-full pl-8 lg:order-none lg:basis-auto lg:pl-0 lg:ml-2"
+                />
+                <div className="flex items-center gap-1 ml-2 shrink-0">
                   <div
                     className="text-xs px-2 py-1 rounded"
                     style={{
@@ -476,7 +482,6 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                   >
                     {(memory.importance * 100).toFixed(0)}%
                   </div>
-                  <RecordBadge memory={memory} status={recordStatus} onPublished={fetchMemories} />
                   <button
                     onClick={e => {
                       e.stopPropagation();
