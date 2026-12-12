@@ -7,6 +7,12 @@
 //   rendered | approved -> rejected           (reject)
 //   approved -> exported                      (export: pinned to IPFS, cid recorded)
 // Deleting is allowed in every status. Each change is appended to `history`.
+//
+// An AI review (reviewer.js) keeps every round as an entry of `versions` ({ n, renderId, codeSha256,
+// status: rendering | rendered | failed | cancelled, quality, verdict, error, at }), with each version's
+// code in creations/<id>.v<n>.code. A revision that renders flash safe becomes the version offered for
+// approval: renderId, quality, codeSha256 and `version` follow it (history action "revise"). Approve,
+// reject and export wait while a review runs.
 const crypto = require('crypto')
 const fsp = require('fs').promises
 const { bad, conflict } = require('./errors')
@@ -16,6 +22,8 @@ const RULES = {
   reject: { from: ['rendered', 'approved'], to: 'rejected' },
   export: { from: ['approved'], to: 'exported' }
 }
+
+const ACTIVE_REVIEW = 'running'
 
 const newCreationId = () => `c-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`
 
@@ -55,6 +63,7 @@ const assertTransition = (creation, action) => {
   if (!rule) throw bad(`Unknown action ${action}`)
   const { status } = creation
   if (status === 'rendering') throw conflict('This creation is still rendering')
+  if (creation.review?.status === ACTIVE_REVIEW) throw conflict('An AI review is running for this creation; wait for it or cancel it first')
   if (action === 'export' && status === 'exported') throw conflict(`This creation is already exported (${creation.cid})`)
   if (!rule.from.includes(status)) {
     const hint = action === 'export' ? ': Approve it first' : ''
@@ -73,9 +82,44 @@ const transition = (creation, action, { now, cid = null, gatewayUrl = null } = {
   return withHistory(creation, action, rule.to, now, action === 'export' ? { cid, gatewayUrl } : {})
 }
 
+// The recorded versions, or version 1 described by the creation itself
+const versionsOf = (creation) => creation.versions || [{
+  n: 1,
+  renderId: creation.renderId,
+  codeSha256: creation.codeSha256 ?? null,
+  status: 'rendered',
+  quality: creation.quality ?? null,
+  verdict: null,
+  error: null,
+  at: creation.updatedAt ?? null
+}]
+
+const addVersion = (creation, version) => ({ ...creation, versions: [...versionsOf(creation), version] })
+
+// Updates version n; a version that has rendered flash safe becomes the one offered for approval
+const settleVersion = (creation, n, patch, now) => {
+  const versions = versionsOf(creation).map(v => (v.n === n ? { ...v, ...patch } : v))
+  const version = versions.find(v => v.n === n)
+  const next = { ...creation, versions, updatedAt: now }
+  if (version.status !== 'rendered' || version.quality?.flashSafe !== true) return next
+  return withHistory(next, 'revise', 'rendered', now, { renderId: version.renderId, codeSha256: version.codeSha256, quality: version.quality, version: n })
+}
+
+// A review left "running" by a job that no longer exists (a server restart)
+const interruptReview = (creation, now) => ({
+  ...creation,
+  updatedAt: now,
+  review: { ...creation.review, status: 'interrupted', stage: null, error: 'Interrupted by a server restart', finishedAt: now },
+  versions: versionsOf(creation).map(v => (v.status === 'rendering' ? { ...v, status: 'failed', error: 'Interrupted by a server restart' } : v))
+})
+
 const createCreationStore = ({ dir, lib }) => {
   const root = lib.resolveInside(dir, 'creations')
   const fileOf = (id) => lib.resolveInside(root, `${lib.assertSafeId(id)}.json`)
+  const codeFileOf = (id, n) => {
+    if (!Number.isInteger(n) || n < 1) throw new TypeError('version must be a positive integer')
+    return lib.resolveInside(root, `${lib.assertSafeId(id)}.v${n}.code`)
+  }
 
   const get = async (id) => lib.readJson(fileOf(id), null)
   const save = async (creation) => {
@@ -94,11 +138,27 @@ const createCreationStore = ({ dir, lib }) => {
     for (const id of ids) all.push(await get(id))
     return all.filter(Boolean).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
   }
-  const remove = async (id) => fsp.rm(fileOf(id)).then(() => true, (err) => {
-    if (err.code === 'ENOENT') return false
+  const saveCode = async (id, n, code) => {
+    await fsp.mkdir(root, { recursive: true })
+    await lib.writeFileAtomic(codeFileOf(id, n), code)
+  }
+  const readCode = async (id, n) => fsp.readFile(codeFileOf(id, n), 'utf8').catch((err) => {
+    if (err.code === 'ENOENT') return null
     throw err
   })
-  return { get, save, list, remove }
+  const removeCode = async (id) => {
+    const prefix = `${lib.assertSafeId(id)}.v`
+    const names = await fsp.readdir(root).catch(() => [])
+    await Promise.all(names.filter(n => n.startsWith(prefix) && n.endsWith('.code')).map(n => fsp.rm(lib.resolveInside(root, n), { force: true })))
+  }
+  const remove = async (id) => {
+    await removeCode(id)
+    return fsp.rm(fileOf(id)).then(() => true, (err) => {
+      if (err.code === 'ENOENT') return false
+      throw err
+    })
+  }
+  return { get, save, list, remove, saveCode, readCode }
 }
 
-module.exports = { applyRender, assertTransition, transition, createCreationStore, newCreationId }
+module.exports = { applyRender, assertTransition, transition, createCreationStore, newCreationId, qualityOf, versionsOf, addVersion, settleVersion, interruptReview, ACTIVE_REVIEW }

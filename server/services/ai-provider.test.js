@@ -131,3 +131,19 @@ test('plugin generate tags the plugin, and a configured fallback answers a rate-
   assert.equal(cd.kind, 'rate-limit');
   assert.ok(cd.remainingMs > 3500000);
 });
+
+test('generate with options.preset uses that preset, not the chat assignment, and checks it is ready', async (t) => {
+  const { lines, requests } = stubWire(t, () => openaiOk('picked'));
+  cfg.presets.cloud = openaiPreset();
+  cfg.presets.eyes = openaiPreset({ resolved: { wire: 'openai', endpoint: 'http://eyes/v1' } });
+  cfg.assignments = { chat: { preset: 'cloud', tier: 'deep' } };
+  const r = await aiProvider.generate('hi', { preset: 'eyes', feature: 'media' });
+  assert.equal(r.success, true);
+  assert.equal(r.servedBy, 'eyes');
+  assert.ok(requests.every((q) => q.url.startsWith('http://eyes')));
+  assert.equal(lines[0].feature, 'media');
+
+  const missing = await aiProvider.generate('hi', { preset: 'nope' });
+  assert.equal(missing.success, false);
+  assert.match(missing.error, /nope/);
+});

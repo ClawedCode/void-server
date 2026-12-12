@@ -44,7 +44,7 @@ data/
 ├── plugin-workers/     # status.json: last known state of each plugin worker, read by npm run doctor
 ├── queues/             # <plugin-name>/<name>.json: time-slotted plugin queues (0600; see Queues below)
 ├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
-├── void-plugin-animation/ # Animation workspace: creations/<id>.json, one per creation (see below)
+├── void-plugin-animation/ # Animation workspace: creations/<id>.json per creation, plus its versions' code (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── ai-providers.json   # AI provider configuration
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget, turn logs kept per chat
@@ -282,9 +282,15 @@ Deleting the directory resets the bot to its defaults (off, dry run, no channels
 
 ### Animation workspace (`data/void-plugin-animation/`)
 
-`creations/<id>.json`, one per creation from the Animation page, written atomically: `id`, `title`, `source` (`skill` or `import`), `skillId`, `skillVersion`, `params`, `seed`, `profile`, `assets` (the `id@N` code assets it used), `kind`, `settings` (`width`, `height`, `fps`, `durationSec`, `format`), `codeSha256`, `renderId`, `status` (`rendering`, `rendered`, `failed`, `approved`, `rejected`, `exported`), `progress`, `quality` (`score`, `flashSafe`, `issues`), `error`, `cid` and `gatewayUrl` once exported, `history` (each status change with its time) and the timestamps. Skill code is not stored (the skill version, params and seed reproduce it); an imported HTML sketch keeps its converted `code` and the import `importNotes`.
+`creations/<id>.json`, one per creation from the Animation page, written atomically: `id`, `title`, `source` (`skill` or `import`), `skillId`, `skillVersion`, `params`, `seed`, `profile`, `assets` (the `id@N` code assets it used), `kind`, `settings` (`width`, `height`, `fps`, `durationSec`, `format`), `codeSha256`, `renderId`, `status` (`rendering`, `rendered`, `failed`, `approved`, `rejected`, `exported`), `progress`, `quality` (`score`, `flashSafe`, `issues`), `error`, `cid` and `gatewayUrl` once exported, `history` (each status change with its time) and the timestamps. An imported HTML sketch also keeps its converted `code` and the import `importNotes`.
 
-The video is never copied: it is the renderer's file in `data/media/renders/` (see [Renders](#renders)), named by `renderId`. Deleting a creation from the page deletes that render too; an IPFS pin made by Export stays pinned (see `data/ipfs/`). Deleting the directory forgets every creation but leaves their renders on the Renders page.
+`creations/<id>.v<n>.code` is the code the renderer ran for version `n` (UTF-8, written atomically): `v1` is the composed code of the first render, later ones the coder's revisions from an AI review. A creation that has been reviewed also has:
+
+- `versions`: one entry per version, `{ n, renderId, codeSha256, status (rendering, rendered, failed, cancelled), quality, verdict, error, at }`. `verdict` is the reviewer's checked JSON (`pass`, `summary`, `issues`, `fixes`), model text kept as data.
+- `version`: the version offered for approval (the latest that rendered flash safe); `renderId`, `quality` and `codeSha256` follow it, and the switch is recorded in `history` as `revise`.
+- `review`: the last review, `{ status (running, passed, exhausted, failed, cancelled, interrupted), stage, round, rounds, brief, reviewPreset, coderPreset, error, startedAt, finishedAt }`. A review left running by a restart reads as `interrupted`.
+
+The video is never copied: it is the renderer's file in `data/media/renders/` (see [Renders](#renders)), named by `renderId`. Deleting a creation from the page deletes the render of every version and its code files too; an IPFS pin made by Export stays pinned (see `data/ipfs/`). Deleting the directory forgets every creation but leaves their renders on the Renders page.
 
 ### Image generation (`data/imagegen/`)
 

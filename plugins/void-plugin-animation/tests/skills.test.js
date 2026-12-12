@@ -53,7 +53,23 @@ test('the four shipped kits load, with docs and examples', () => {
     assert.ok(skill.doc.length > 200, `${skill.id} SKILL.md has guidance`)
     assert.ok(skill.code.length > 100, `${skill.id} has an example`)
     assert.ok(skill.params.length >= 3, `${skill.id} has params`)
+    assert.ok(skill.checklist.length >= 3, `${skill.id} has a review checklist`)
   }
+})
+
+test('the review checklist is the bullet list under "## Checklist" in SKILL.md, empty without one', (t) => {
+  const md = '# Demo\n\nHow it works.\n\n## Checklist\n\n- First thing\n* Second thing\n  continued\n\n## Tips\n\n- Not a check'
+  const { skills } = write(t, { demo: { json: validJson(), md }, plain: { json: validJson({ id: 'plain' }) } })
+  assert.deepEqual(skills.get('demo').checklist, ['First thing', 'Second thing continued'])
+  assert.deepEqual(skills.get('plain').checklist, [])
+})
+
+test('a checklist with too many or too long items is a skill error', (t) => {
+  const many = `# Demo\n\n## Checklist\n\n${Array.from({ length: 13 }, (_, i) => `- Item ${i}`).join('\n')}\n`
+  const long = `# Demo\n\n## Checklist\n\n- ${'x'.repeat(201)}\n`
+  const result = write(t, { many: { json: validJson({ id: 'many' }), md: many }, long: { json: validJson({ id: 'long' }), md: long } })
+  assert.match(errorsOf(result, 'many').join(' '), /at most 12/)
+  assert.match(errorsOf(result, 'long').join(' '), /200 characters/)
 })
 
 test('a valid skill loads with its doc, example code and normalised params', (t) => {

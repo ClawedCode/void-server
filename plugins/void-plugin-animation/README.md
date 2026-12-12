@@ -4,7 +4,8 @@ A workspace for generative animation. Pick a **content skill**, tweak its params
 profile, preview one frame, render a video with the core renderer ([docs/MEDIA.md](../../docs/MEDIA.md#renderer)),
 then review it: approve, reject, delete, or export an approved video to IPFS.
 
-Capabilities: `media` (the renderer and its quality gates) and `ipfs` (pinning). Everything is
+Capabilities: `media` (the renderer, its quality gates and media analysis), `ipfs` (pinning), `ai`
+(the coder model of the [AI review](#ai-review)) and `broadcast` (review progress). Everything is
 owner-only under `/api/animation`; the page is **Animation** in the sidebar.
 
 ## Using it
@@ -18,6 +19,56 @@ owner-only under `/api/animation`; the page is **Animation** in the sidebar.
 5. **Approve** is only possible when the video passed the flash check. **Export to IPFS** pins an
    approved video and shows its CID; when IPFS is off or unreachable the button says why.
 6. **Delete** removes the creation and its render (an IPFS pin stays pinned).
+7. **AI review** (optional) has a vision model check the render and a coder model revise it; see below.
+
+## AI review
+
+**AI review** on a rendered (or rejected) creation opens a small form: a **brief** (what it should
+look like, at most 600 characters), how many **revisions** at most (1-4, default 2), the **reviewer**
+(a preset with vision; *Automatic* takes the chat preset when it can see, else the first one that can)
+and the **coder** (default: the chat preset). Then it runs as a background job:
+
+1. **Review.** Six frames of the current render, with a summary of its soundtrack, go to the reviewer
+   through the core [media analysis](../../docs/MEDIA.md#analysis) with a question built from the
+   brief, the skill's description, its **checklist** (below) and the render's quality checks. The
+   reviewer must answer with JSON: `{ "pass", "summary", "issues": [], "fixes": [] }`. The answer is
+   parsed with the fenced-JSON helper and checked (anything else fails the review). A render that is
+   not flash safe never passes, whatever the model says.
+2. **Revise.** On a fail, the coder gets the code the renderer ran, the brief, the skill's guide
+   (SKILL.md) and the renderer contract, with the reviewer's notes (and the last render error, if
+   any) as untrusted input, and must reply with the whole revised code in one fenced block.
+3. **Render** the revision with the same size, frame rate, duration, format and seed, and review it
+   again. A revision that does not render (no code in the reply, a code error, a failed job) is kept as
+   a failed version and the next revision sees its error.
+
+It stops at the first pass (**AI review passed**) or when the revisions are used up (**Still failing
+after N round(s)**). Every version is listed under the creation with its verdict, issues and fixes, and
+can be played. The version **offered for approval** is the latest one that rendered flash safe; the
+review never approves, rejects or exports anything: that stays your click. While a review runs,
+Approve, Reject and Export wait (409); **Cancel review** stops it and cancels a revision that is still
+rendering. Progress arrives over the owner socket as `animation:review:progress`
+(`{ creationId, status, stage, round }`). A review left running by a server restart shows as
+*interrupted*.
+
+| Route | Body | Response |
+|-------|------|----------|
+| `GET /api/animation/review/presets` | | `{ vision: [{ id, name, chat }], coder: [{ id, name, vision, chat }] }` |
+| `POST /api/animation/creations/:id/review` | `{ rounds?, brief?, reviewPreset?, coderPreset? }` | `202 { creation }`; 400 bad options, 404, 409 (not rendered, already running, no vision preset, made before reviews kept code), 422 unknown preset |
+| `POST /api/animation/creations/:id/review/cancel` | | `{ creation }`; 409 when none runs |
+| `GET /api/animation/creations/:id/file?version=n` | | The render of version `n` |
+
+Starting and cancelling are audited (`plugin.animation.creation.review.start` with the rounds and
+preset ids, `.review.cancel`).
+
+**Checklist.** A skill's SKILL.md may end with a `## Checklist` bullet list (at most 12 items of at
+most 200 characters): what the reviewer checks besides the brief. Skills without one, and imported
+sketches, get a general list (visible motion, no blank or broken frames, readable colour without harsh
+flashing, matches the brief).
+
+**Trying it without a model.** `VOID_ANIMATION_FAKE_REVIEW=1` (unset by default) swaps the reviewer
+and the coder for `support/fake-review.js`: the reviewer fails every other review and the coder returns
+the code with a comment added. The server logs a warning and the page shows a **Test AI** banner. It is
+for browser checks on a throwaway server; never set it on a real install.
 
 ### Importing HTML
 
@@ -44,7 +95,7 @@ A skill is a folder `skills/<id>/` with three files:
 ```
 skills/my-skill/
 ├── skill.json      # metadata, params, assets
-├── SKILL.md        # technique guidance shown in the UI
+├── SKILL.md        # technique guidance shown in the UI (optional "## Checklist" for the AI review)
 └── example.js      # or example.glsl: the code that is rendered
 ```
 
@@ -149,12 +200,14 @@ Shipped assets:
 
 ## Data
 
-Creations are `data/void-plugin-animation/creations/<id>.json` (see [docs/DATA.md](../../docs/DATA.md#animation-workspace-datavoid-plugin-animation));
+Creations are `data/void-plugin-animation/creations/<id>.json`, with the code of each version beside
+it as `<id>.v<n>.code` (see [docs/DATA.md](../../docs/DATA.md#animation-workspace-datavoid-plugin-animation));
 videos stay in `data/media/renders/`.
 
 ## Tests
 
 `npm run test:unit` runs `plugins/void-plugin-animation/tests/`: skill validation, the asset resolver
-and lockfile, variation determinism and bounds, composition, the creations status machine, HTML
-import, the routes (with the owner guard) and an end-to-end render of every skill (skipped without
+and lockfile, variation determinism and bounds, composition, the creations status machine and versions, HTML
+import, the review prompts and verdict checks, the review job (with fake media and a fake coder),
+the routes (with the owner guard and the test seam) and an end-to-end render of every skill (skipped without
 Chrome; the video part is skipped without ffmpeg).

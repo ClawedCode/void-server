@@ -238,3 +238,32 @@ test('plugin-ai templates lists ids, names and descriptions only, and renders by
   assert.throws(() => ai.templates.render('missing', {}), e => e.status === 404)
   assert.throws(() => ai.templates.render('broken', {}), e => e.status === 422)
 })
+
+test('plugin-ai generates with a chosen preset when given one (its revise too), and refuses a bad id', async () => {
+  const provider = fakeProvider({ success: true, content: 'from the coder' })
+  const ai = createPluginAi(provider, 'void-plugin-demo', { policy: { appliesTo: () => false } })
+  assert.equal(await ai.generate('p', { preset: 'coder-1', tier: 'deep' }), 'from the coder')
+  assert.equal(provider.calls[0].options.preset, 'coder-1')
+  assert.equal(provider.calls[0].options.modelType, 'deep')
+  await ai.generate('q')
+  assert.equal('preset' in provider.calls[1].options, false)
+  await assert.rejects(ai.generate('p', { preset: '../x' }), e => e.status === 400)
+  await assert.rejects(ai.generate('p', { preset: 7 }), e => e.status === 400)
+})
+
+test('plugin-ai presets lists enabled presets with their vision flag, the chat preset marked', () => {
+  const provider = {
+    getProviders: () => ({
+      presets: {
+        blind: { name: 'Blind', enabled: true, harness: 'direct', backend: 'ollama', apiKey: '••••' },
+        eyes: { name: 'Eyes', enabled: true, harness: 'direct', backend: 'anthropic-api' },
+        off: { name: 'Off', enabled: false, harness: 'direct', backend: 'anthropic-api' }
+      },
+      assignments: { chat: { preset: 'blind', tier: 'medium' } }
+    })
+  }
+  assert.deepEqual(createPluginAi(provider).presets(), [
+    { id: 'blind', name: 'Blind', vision: false, chat: true },
+    { id: 'eyes', name: 'Eyes', vision: true, chat: false }
+  ])
+})

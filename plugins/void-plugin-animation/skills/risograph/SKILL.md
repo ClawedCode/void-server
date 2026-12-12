@@ -35,3 +35,11 @@ like it is breathing rather than flickering.
 - `info.random` and `createPrng(seed)` restart on every frame, which keeps the layout and the grain
   still while `t` moves the shapes.
 - Two inks that are far apart in hue (warm against cool) give the clearest overlap colour.
+
+## Checklist
+
+- Two inks read as halftone dots on paper, not as flat fills or gradients.
+- The two dot screens are at different angles and slightly out of register.
+- Where the inks overlap, a third, darker colour appears.
+- Paper grain is visible but does not hide the dots.
+- The shapes move slowly; the dot screens and grain stay still.
