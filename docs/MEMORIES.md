@@ -396,6 +396,8 @@ Backups are stored in:
 
 ### Restore from Backup
 
+The API restores a listed backup (`POST /api/backup/restore`) or an uploaded export of up to 64 MB (`POST /api/backup/restore/upload`, owner only). By hand:
+
 1. Stop the server
 2. Import the JSON backup into Neo4j using the Neo4j Browser or `cypher-shell`
 3. Restart the server

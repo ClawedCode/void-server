@@ -1,0 +1,56 @@
+// App-wide JSON body parser, registered before every route (federation auth reads the parsed body).
+// Core routes keep express's 100 kB default unless CORE_BODY_LIMITS lists them; requests under a
+// loaded plugin's apiPath use that plugin's manifest bodyLimit when it declares one.
+const { getLoadedPlugins } = require('../plugin-loader');
+
+// Byte count from an env var, clamped to [min, max]; the default when unset or not a number
+const boundedBytes = (envVar, defaultVal, min, max) => {
+  const val = parseInt(process.env[envVar], 10);
+  return Number.isNaN(val) ? defaultVal : Math.max(min, Math.min(max, val));
+};
+
+const MB = 1024 * 1024;
+const FEDERATION_MAX_BODY_SIZE = boundedBytes('FEDERATION_MAX_BODY_SIZE', 5 * MB, 1024, 100 * MB);
+const FEDERATION_MAX_MEMORY_IMPORT_SIZE = boundedBytes('FEDERATION_MAX_MEMORY_IMPORT_SIZE', 10 * MB, 1024, 100 * MB);
+
+// Core routes that take larger JSON bodies than express's 100 kB default
+const CORE_BODY_LIMITS = [
+  // Render requests carry up to 200 kB of code (server/lib/media-render/validate.js), JSON-escaped
+  { prefix: '/api/media/renders', limit: '1mb' },
+  // Tone.js code checks carry up to 200 kB of code (server/lib/audio-render/validate.js)
+  { prefix: '/api/audio/render/check', limit: '1mb' },
+  // An init image (at most 10 MiB, base64) and an uploaded ComfyUI workflow
+  { prefix: '/api/imagegen/generate', limit: '16mb' },
+  { prefix: '/api/imagegen/config', limit: '1mb' },
+  // Peer exports and messages (docs/FEDERATION.md, Payload Size Limits)
+  { prefix: '/api/federation/memories/import', limit: FEDERATION_MAX_MEMORY_IMPORT_SIZE },
+  { prefix: '/api/federation/gated/memories/import', limit: FEDERATION_MAX_MEMORY_IMPORT_SIZE },
+  { prefix: '/api/federation/audio/import', limit: FEDERATION_MAX_BODY_SIZE },
+  { prefix: '/api/federation/gated/audio/import', limit: FEDERATION_MAX_BODY_SIZE },
+  { prefix: '/api/federation/message', limit: FEDERATION_MAX_BODY_SIZE },
+  { prefix: '/api/federation/secure-message', limit: FEDERATION_MAX_BODY_SIZE }
+];
+
+// Routes that read the body themselves, after their owner check: the IPFS file upload takes raw
+// bytes (a .json file must not be parsed) and a backup restore upload is larger than any cap here.
+const ROUTE_PARSED_PATHS = ['/api/ipfs/pin/file', '/api/backup/restore/upload'];
+
+// True when a lower-cased request path is the prefix itself or below it (express mounts match case-insensitively)
+const isUnderPrefix = (requestPath, prefix) => requestPath === prefix || requestPath.startsWith(`${prefix}/`);
+
+function createJsonBodyParser(expressModule, { getPlugins = getLoadedPlugins } = {}) {
+  const parsers = new Map();
+  const parserFor = (limit) => {
+    if (!parsers.has(limit)) parsers.set(limit, limit ? expressModule.json({ limit }) : expressModule.json());
+    return parsers.get(limit);
+  };
+  return (req, res, next) => {
+    const requestPath = req.path.toLowerCase();
+    if (ROUTE_PARSED_PATHS.some(prefix => isUnderPrefix(requestPath, prefix))) return next();
+    const core = CORE_BODY_LIMITS.find(entry => isUnderPrefix(requestPath, entry.prefix));
+    const plugin = core ? null : getPlugins().find(p => p.bodyLimit && isUnderPrefix(requestPath, `/api${p.mountPath}`.toLowerCase()));
+    parserFor(core?.limit || plugin?.bodyLimit || null)(req, res, next);
+  };
+}
+
+module.exports = { createJsonBodyParser, FEDERATION_MAX_BODY_SIZE, FEDERATION_MAX_MEMORY_IMPORT_SIZE };

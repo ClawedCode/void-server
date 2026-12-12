@@ -265,8 +265,11 @@ Federation implements defense-in-depth with multiple security layers.
 |----------|-------|---------------|
 | General federation | 60 req/min | `FEDERATION_RATE_LIMIT_MAX` |
 | Memory operations | 10 ops/min | `FEDERATION_RATE_LIMIT_MEMORY_MAX` |
-| Body size | 5MB | `FEDERATION_MAX_BODY_SIZE` |
+| Messages and audio imports | 5MB | `FEDERATION_MAX_BODY_SIZE` |
 | Memory imports | 10MB | `FEDERATION_MAX_MEMORY_IMPORT_SIZE` |
+| Other federation routes | 100 kB | Core JSON default |
+
+Core JSON bodies are capped at 100 kB unless `server/middleware/body-parser.js` lists the route (the federation limits above, media/audio code checks, image generation). `POST /api/backup/restore/upload` (an uploaded Neo4j export, up to 64 MB) and `POST /api/ipfs/pin/file` (raw bytes, up to 100 MB) read their own bodies after the owner check. `POST /api/ipfs/pin/directory` only pins an existing directory inside `data/`, resolved through symlinks.
 
 ### Scoped Memories Stay Local
 

@@ -48,7 +48,8 @@ const pm2Service = require('./services/pm2-service');
 const walkthroughRoutes = require('./routes/walkthroughs');
 const { setIO } = require('./utils/broadcast');
 const { createLogRelay } = require('./utils/log-relay');
-const { loadPlugins, unloadPlugin, stopWorkers, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
+const { loadPlugins, unloadPlugin, stopWorkers, getLoadedPlugins, toPublicPlugin } = require('./plugin-loader');
+const { createJsonBodyParser } = require('./middleware/body-parser');
 const { getScheduler, stop: stopScheduler } = require('./services/scheduler');
 const { createJobsRoutes } = require('./routes/jobs');
 const { createMcpRoutes } = require('./routes/mcp');
@@ -283,7 +284,7 @@ const setupLogStreaming = () => {
 // req.id and the X-Request-Id header, named in error log lines
 app.use(requestId);
 app.use(cors({ origin: ALLOWED_ORIGINS }));
-// 100 kB JSON bodies for core routes (a few listed exceptions); plugins may raise their own cap with manifest "bodyLimit"
+// 100 kB JSON bodies for core routes (exceptions in middleware/body-parser.js); plugins may raise their own cap with manifest "bodyLimit"
 app.use(createJsonBodyParser(express));
 
 // Security headers
