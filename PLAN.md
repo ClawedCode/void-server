@@ -37,7 +37,10 @@ Immutable, signed, content-addressed records of shared memories, addressed by CI
 - [ ] The two peer routes, the mirror job with its limits, drop and block, the Records tab
 - [ ] An owner who imports their own record on a second machine gets an imported memory they cannot patch there (record-import.js)
 - [ ] A record first held as `cid-import` is not protected from unpinning if the same wallet later treats it as its own (record-store.js, ipfs-service.js)
-- [ ] When a pin fails partway through an import, the records already pinned stay pinned on the IPFS node though nothing is stored (record-import.js `fetchWithDependencies`)
+- [ ] When a pin fails partway through an import, the records already pinned stay pinned on the IPFS node though nothing is stored; when a damaged object file stops an import, the records stored before it stay stored (record-import.js `fetchWithDependencies`)
+- [ ] Re-importing a record does not fetch again a record it depends on whose object file is missing; only importing that record by its own CID restores it (record-import.js `collect`)
+- [ ] If the notification for a withdrawal fails, the memory is already marked and a retry does not notify (record-import.js)
+- [ ] Imports run one at a time, so one import waiting on IPFS holds up the others (record-import.js)
 - [ ] Withdrawn imported memories are filtered after each recall source's limit, so recall can return fewer memories; filter in the query instead (memory-query-service.js)
 - [ ] A withdrawal's prev-reach check looks only at the earliest withdrawal (record-lineage.js)
 - [ ] The client inbox item (MemoryInboxPanel.jsx) has no test: its import guard, text diff choice and field display are untested (the field changes it lists are tested through recordState.js)

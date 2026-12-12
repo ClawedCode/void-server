@@ -258,7 +258,7 @@ Memories waiting for review (see [MEMORIES.md](MEMORIES.md#memory-inbox)), writt
 - `kind` is `model`, `federation` (`source` has `sourceServerId`, `originalId`, `contentHash`), `marketplace` (an IPFS import; `source` has `cid`) or `record` (a published record imported by CID; `source` has `cid`, `root` and `author`). A `record` item that corrects an imported memory also has `source.memoryId` and `previous`, what the memory had when the item was held (`text`, `context`, `category`, `tags`, `importance`), and its `hash` is taken from the version's CID, not the text.
 - `signals` (only when present) lists prompt-injection signal codes found in the proposed text or context, such as `["ignore-instructions"]` (see [AI-SAFETY.md](AI-SAFETY.md#detectinjectiontext)).
 - At most 200 items; while full, new proposals are refused and logged.
-- `tombstones` keep only a hash of the text and when it was approved or dismissed (at most 500, for 30 days), so the same text is not held again in that time.
+- `tombstones` keep only a hash (of the text, or of the record CID for a correction) and when it was approved or dismissed (at most 500, for 30 days), so the same text is not held again in that time.
 - Nothing in the inbox is embedded or in Neo4j. Deleting the file drops every pending item and resets the setting to off.
 
 ### Federation peers (`data/federation/peers.json`)
