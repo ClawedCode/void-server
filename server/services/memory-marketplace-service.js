@@ -8,8 +8,8 @@
  * - Usage analytics for shared memories
  */
 
+const { integer } = require('neo4j-driver');
 const { getNeo4jService } = require('./neo4j-service');
-const { getFederationService } = require('./federation-service');
 const { SHARED_ONLY } = require('./memory-scope');
 
 // Quality scoring weights
@@ -21,6 +21,9 @@ const QUALITY_WEIGHTS = {
   downvotes: -1.5,      // Each downvote subtracts 1.5
   age_decay: 0.99       // Daily decay multiplier
 };
+
+// Counts and sums of integers come back from Neo4j as driver Integers, which plain arithmetic rejects
+const num = (value) => (value == null ? 0 : integer.toNumber(value));
 
 // Reputation thresholds
 const REPUTATION_TIERS = {
@@ -135,6 +138,8 @@ class MemoryMarketplaceService {
       ON CREATE SET c.createdAt = datetime()
       SET cited.citationCount = COALESCE(cited.citationCount, 0) + 1
     `, { citingMemoryId, citedMemoryId });
+
+    await this.refreshReputationFor(citedMemoryId);
   }
 
   /**
@@ -168,6 +173,8 @@ class MemoryMarketplaceService {
                                                   - CASE WHEN $previousVote = -1 AND $vote <> -1 THEN 1 ELSE 0 END
     `, { memoryId, voterId, vote, previousVote });
 
+    await this.refreshReputationFor(memoryId);
+
     return { success: true, previousVote, newVote: vote };
   }
 
@@ -193,7 +200,9 @@ class MemoryMarketplaceService {
 
     if (!result[0]) return 0;
 
-    const { views, interactions, citations, upvotes, downvotes, createdAt } = result[0];
+    const { createdAt } = result[0];
+    const [views, interactions, citations, upvotes, downvotes] =
+      ['views', 'interactions', 'citations', 'upvotes', 'downvotes'].map(key => num(result[0][key]));
 
     // Calculate base score
     let score = (views * QUALITY_WEIGHTS.views) +
@@ -293,8 +302,8 @@ class MemoryMarketplaceService {
 
     return {
       ...contributor,
-      sharedCount: result[0].sharedCount || 0,
-      totalCitations: result[0].totalCitations || 0,
+      sharedCount: num(result[0].sharedCount),
+      totalCitations: num(result[0].totalCitations),
       tier: this.getReputationTier(reputation)
     };
   }
@@ -333,14 +342,15 @@ class MemoryMarketplaceService {
 
     if (!result[0]) return 0;
 
-    const { memoryCount, totalQuality, totalCitations, totalUpvotes, totalDownvotes } = result[0];
+    const [memoryCount, totalQuality, totalCitations, totalUpvotes, totalDownvotes] =
+      ['memoryCount', 'totalQuality', 'totalCitations', 'totalUpvotes', 'totalDownvotes'].map(key => num(result[0][key]));
 
     // Reputation formula: quality + citations + upvotes - downvotes + base for sharing
-    const reputation = (totalQuality || 0) +
-                      (totalCitations || 0) * 5 +
-                      (totalUpvotes || 0) * 2 -
-                      (totalDownvotes || 0) * 3 +
-                      (memoryCount || 0) * 1;
+    const reputation = totalQuality +
+                      totalCitations * 5 +
+                      totalUpvotes * 2 -
+                      totalDownvotes * 3 +
+                      memoryCount * 1;
 
     await neo4j.write(`
       MATCH (c:Contributor {serverId: $serverId})
@@ -350,6 +360,29 @@ class MemoryMarketplaceService {
     `, { serverId, reputation, memoryCount });
 
     return reputation;
+  }
+
+  /**
+   * Re-score a memory and update the reputation (and so the tier) of every contributor that shared
+   * it. Votes, citations and attributions change what both are computed from.
+   * @param {string} memoryId - Memory ID
+   * @returns {Promise<Object<string, number>>} new reputation by contributor server ID
+   */
+  async refreshReputationFor(memoryId) {
+    const neo4j = getNeo4jService();
+    if (!await neo4j.isAvailable()) return {};
+
+    await this.calculateQualityScore(memoryId);
+    const contributors = await neo4j.read(`
+      MATCH (c:Contributor)-[:SHARED]->(m:Memory {id: $memoryId})
+      RETURN DISTINCT c.serverId as serverId
+    `, { memoryId });
+
+    const reputations = {};
+    for (const { serverId } of contributors) {
+      reputations[serverId] = await this.updateContributorReputation(serverId);
+    }
+    return reputations;
   }
 
   /**
@@ -373,6 +406,8 @@ class MemoryMarketplaceService {
       ON CREATE SET s.sharedAt = datetime()
       SET s.sharedBy = $sharedBy
     `, { memoryId, sourceServerId, sharedBy });
+
+    await this.refreshReputationFor(memoryId);
   }
 
   /**

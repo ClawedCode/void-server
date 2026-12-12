@@ -83,7 +83,7 @@ Improve memory retrieval, embedding quality, and model flexibility.
 - Configurable embedding dimensions per model
 - Batch processing for large memory imports
 - Embedding versioning (re-embed on model change)
-- [ ] Re-embed action: a model with a new vector size re-creates the vector index and reports the count of memories to re-embed (`server/services/memory-indexes.js` applyDimension, Hygiene tab), but there is no button or route that re-embeds them yet
+- [x] Re-embed action: a model with a new vector size re-creates the vector index and reports the count of memories to re-embed; Memories › Hygiene re-embeds them (`POST /api/memories/hygiene/reembed`, `server/services/memory-reembed.js`: batched, resumable, progress over the socket)
 
 ### 3.3 Multi-Model Orchestration
 - **File:** `server/services/ai-orchestrator.js` (new)
@@ -141,7 +141,7 @@ Enhance the plugin system for community contributions.
 Enhance the client experience.
 
 ### 5.0 Theme Debt
-- Move the hardcoded colors in `LEGACY_COLOR_FILES` (`client/eslint.config.js`: branch tree overlay, mood audio timeline, federation graph, memories page and graph, logs page) to theme variables, then drop the list
+- [ ] Use the kit's `ProgressBar` for the hand-rolled progress bars in `client/src/components/audio/TrackRender.jsx` and `client/src/components/renders/RenderList.jsx` (same markup; left out of the re-embed change to keep it scoped)
 
 ### 5.1 Memory Visualization
 - 3D knowledge graph explorer (enhance existing)

@@ -89,3 +89,22 @@ export const previewText = (content, max = 160) => {
   const text = typeof content === 'string' ? content : content?.text || '';
   return text.length > max ? `${text.slice(0, max)}…` : text;
 };
+
+// Re-embed job state (GET /api/memories/hygiene/reembed and `memory:reembed` events): one line for
+// the Hygiene tab. Empty before the first run.
+export const reembedSummary = job => {
+  if (!job || job.status === 'idle') return '';
+  const counts = `${job.updated} re-embedded${job.skipped ? `, ${job.skipped} skipped` : ''}`;
+  switch (job.status) {
+    case 'running':
+      return job.total == null
+        ? 'Counting the memories to re-embed…'
+        : `${job.processed} of ${job.total} memories · ${counts}`;
+    case 'done':
+      return `Finished: ${counts}`;
+    case 'cancelled':
+      return `Cancelled after ${counts}. Start again to re-embed the rest.`;
+    default:
+      return `Failed after ${counts}: ${job.error}`;
+  }
+};

@@ -3,7 +3,7 @@ import { AlertTriangle, ListOrdered } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../utils/api';
 import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
-import { formatDuration } from '../utils/schedule-text';
+import { formatDuration } from '../utils/format';
 import { SlotQueueList, confirm } from './ui';
 
 const REFRESH_MS = 15000;

@@ -15,11 +15,11 @@ Code conventions and standards for void-server development.
 - **No direct `localStorage` / `sessionStorage`** - use `local` / `session` from `client/src/utils/storage.js` (see [Browser storage](#browser-storage))
 - **No shell commands** - run processes with `execFile`/`spawn` and an argument array, never `exec` with a built string or `shell: true`
 
-Lint enforces the color, alert/confirm, polling and shell rules (`client/eslint.config.js`, `eslint.config.js`). Files that predate the color rule are listed in `LEGACY_COLOR_FILES` and report warnings until they move to theme variables; don't add to that list.
+Lint enforces the color, alert/confirm, polling and shell rules (`client/eslint.config.js`, `eslint.config.js`). The color rule is an error in every client file; canvas and three.js code reads theme colors through `useThemeColors()` (see [THEME.md](THEME.md#canvas-svg-and-threejs)).
 
 ## UI Kit
 
-`client/src/components/ui/` holds the shared, accessible, theme-based components: Modal, ConfirmDialog (`confirm()`), Tabs, CustomSelect, MultiSelect, PageHeader, StatsCard, EmptyState, Spinner, DiffViewer, ErrorBoundary, ConnectionStatus, MobileDrawer, ToggleSwitch and SlotQueueList. The catalog with every component's props is [client/src/components/ui/README.md](../client/src/components/ui/README.md).
+`client/src/components/ui/` holds the shared, accessible, theme-based components: Modal, ConfirmDialog (`confirm()`), Tabs, CustomSelect, MultiSelect, PageHeader, StatsCard, EmptyState, Spinner, DiffViewer, ErrorBoundary, ConnectionStatus, MobileDrawer, ProgressBar, ToggleSwitch and SlotQueueList. The catalog with every component's props is [client/src/components/ui/README.md](../client/src/components/ui/README.md).
 
 **Use the kit before writing a new one.** Import from the barrel (`import { Modal, confirm } from '../components/ui'`; plugins use `@void/components/ui`). If a page needs something the kit lacks and another page could use it too, add it to the kit with a README section; a unit test fails when a component in that folder is missing from `index.js` or the README.
 

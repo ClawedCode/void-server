@@ -7,6 +7,7 @@ const express = require('express');
 const router = express.Router();
 const path = require('path');
 const { DATA_DIR } = require('../utils/data-dir');
+const { resolveDataDir } = require('../lib/safe-path');
 const fs = require('fs').promises;
 const os = require('os');
 const ipfsService = require('../services/ipfs-service');
@@ -71,18 +72,16 @@ router.post('/pin/file', express.raw({ type: '*/*', limit: '100mb' }), async (re
   const rawFilename = req.query.filename || req.headers['x-filename'] || 'unnamed';
   const filename = path.basename(rawFilename).replace(/[^a-zA-Z0-9._-]/g, '_');
 
-  // Save to temp file
+  // Save to a temp file, removed whether or not pinning succeeds. The app-wide JSON parser skips
+  // this route (middleware/body-parser.js), so req.body is the raw bytes for every content type.
   const tempPath = path.join(os.tmpdir(), `ipfs-upload-${Date.now()}-${filename}`);
-  await fs.writeFile(tempPath, req.body);
+  await fs.writeFile(tempPath, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
 
   console.log(`📤 Pinning uploaded file: ${filename}`);
   const pin = await ipfsService.pinFile(tempPath, {
     name: filename,
     source: 'upload'
-  });
-
-  // Clean up temp file
-  await fs.unlink(tempPath);
+  }).finally(() => fs.rm(tempPath, { force: true }));
 
   res.json({ success: true, pin });
 });
@@ -130,15 +129,8 @@ router.post('/pin/directory', async (req, res) => {
     });
   }
 
-  // Validate directory is within allowed paths (data dir only)
-  const dataDir = path.resolve(process.env.DATA_DIR || DATA_DIR);
-  const resolvedDir = path.resolve(dirPath);
-  if (!resolvedDir.startsWith(dataDir)) {
-    return res.status(403).json({
-      success: false,
-      error: 'Directory must be within the data directory'
-    });
-  }
+  // Only directories inside the data dir, symlinks included (400 outside or not a directory, 404 missing)
+  const resolvedDir = await resolveDataDir(DATA_DIR, dirPath);
 
   // Check daemon first
   const status = await ipfsService.checkDaemon();
@@ -146,15 +138,6 @@ router.post('/pin/directory', async (req, res) => {
     return res.status(503).json({
       success: false,
       error: 'IPFS daemon not running'
-    });
-  }
-
-  // Verify directory exists
-  const stats = await fs.stat(resolvedDir);
-  if (!stats.isDirectory()) {
-    return res.status(400).json({
-      success: false,
-      error: 'Path is not a directory'
     });
   }
 

@@ -102,7 +102,7 @@ const SettingsPage = () => {
                     ].map(([label, color]) => (
                       <div
                         key={label}
-                        className="w-6 h-6 rounded-sm border border-white/20"
+                        className="w-6 h-6 rounded-sm border border-text-primary/20"
                         style={{ backgroundColor: color, boxShadow: `0 0 8px ${color}` }}
                         title={label}
                       />

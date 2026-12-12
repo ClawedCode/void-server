@@ -16,8 +16,8 @@ const MAX_MEMORIES = 10000
 
 const defaultChats = {
   list: () => require('./chat-service').listChats(),
-  messages: (id) => {
-    const result = require('./chat-service').getMessages(id)
+  messages: async (id) => {
+    const result = await require('./chat-service').getMessages(id)
     return result.success ? result.messages : null
   }
 }

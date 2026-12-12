@@ -405,8 +405,6 @@ class AreaEnricher {
   calculateLocationAffinityScore(location, area, context) {
     let score = 0;
     const roomType = area.type || 'normal';
-    const depthRatio = context.roomNumber / context.totalRooms;
-    const depth = depthRatio > 0.7 ? 'late' : depthRatio > 0.3 ? 'mid' : 'early';
 
     // +15 points: Room role match (boss location for boss room)
     if (location.preferredRoomRoles && location.preferredRoomRoles.includes(roomType)) {
