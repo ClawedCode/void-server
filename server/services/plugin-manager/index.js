@@ -2,7 +2,7 @@
  * Plugin management: installing, removing, enabling/disabling, configuring and updating plugins.
  * Core plugins live under plugins/ and update with void-server; user plugins live in data/plugins/.
  *
- *   config.js   paths, config/plugins.json, the catalog, location detection, name validation, enable/disable
+ *   config.js   paths, data/config/plugins.json, the catalog, location detection, name validation, enable/disable
  *   catalog.js  installed and available plugin listings
  *   releases.js GitHub release lookups, release zip URLs, downloads, version comparison
  *   install.js  installs (release zip, zip URL, git), the hidden-content scan, uninstall

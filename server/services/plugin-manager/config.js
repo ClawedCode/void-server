@@ -1,40 +1,40 @@
 /**
- * Plugin manager: paths, config/plugins.json, the plugin catalog, install-location detection and name
- * validation. Uses functional programming patterns (no classes).
+ * Plugin manager: paths, the plugin config (data/config/plugins.json), the plugin catalog,
+ * install-location detection and name validation. Uses functional programming patterns (no classes).
  */
 
 const fs = require('fs');
 const path = require('path');
-const { dataPath } = require('../../utils/data-dir');
+const { DATA_DIR, dataPath } = require('../../utils/data-dir');
 const { writeJsonAtomicSync } = require('../../lib/atomic-json');
+const { legacyAppDir, pluginConfigFile, readPluginConfig, dropInvalidMountPaths } = require('../../lib/plugin-config');
 
 // Paths
 const PROJECT_ROOT = path.resolve(__dirname, '../../..');
-const CONFIG_DIR = path.join(PROJECT_ROOT, 'config');
 const CORE_PLUGINS_DIR = path.join(PROJECT_ROOT, 'plugins');
 const USER_PLUGINS_DIR = dataPath('plugins');
-const PLUGINS_CONFIG_PATH = path.join(CONFIG_DIR, 'plugins.json');
+const PLUGINS_CONFIG_PATH = pluginConfigFile(DATA_DIR);
 const PLUGINS_MANIFEST_PATH = path.join(CORE_PLUGINS_DIR, 'manifest.json');
-
-// Ensure config directory exists
-if (!fs.existsSync(CONFIG_DIR)) {
-  fs.mkdirSync(CONFIG_DIR, { recursive: true });
-}
 
 // ============================================================================
 // Config Management
 // ============================================================================
 
+// Each ignored mount path is reported once per process, not on every read
+const warned = new Set();
+const warnOnce = (message) => {
+  if (warned.has(message)) return;
+  warned.add(message);
+  console.warn(message);
+};
+
 /**
- * Load plugin configuration from disk
+ * Load plugin configuration from disk (before core migration 008 has run, from the legacy
+ * config/plugins.json). Saved mount paths that are not valid are left out, so the plugin uses its default.
  * @returns {Object} Plugin configuration object
  */
-const loadConfig = () => {
-  if (!fs.existsSync(PLUGINS_CONFIG_PATH)) {
-    return {};
-  }
-  return JSON.parse(fs.readFileSync(PLUGINS_CONFIG_PATH, 'utf8'));
-};
+const loadConfig = () =>
+  dropInvalidMountPaths(readPluginConfig({ dataDir: DATA_DIR, appDir: legacyAppDir() }), warnOnce);
 
 /**
  * Save plugin configuration to disk
