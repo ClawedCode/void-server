@@ -12,8 +12,10 @@ const FORMATS = {
 
 const frameInput = (fps) => ['-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'png', '-i', 'pipe:0']
 const audioInput = (audio) => ['-protocol_whitelist', 'file', '-i', `file:${audio}`]
-// Silence pads short audio; -shortest then ends the file with the video
-const audioOutput = (codec, bitrate) => ['-map', '0:v', '-map', '1:a', '-af', 'apad', '-c:a', codec, '-b:a', bitrate, '-shortest']
+// Silence pads short audio; -t then ends the file at the video's exact length (frames / fps). Not -shortest:
+// that cuts at the muxer, and while frames arrive slowly on stdin the audio runs ahead and overshoots.
+const audioOutput = (codec, bitrate, seconds) =>
+  ['-map', '0:v', '-map', '1:a', '-af', 'apad', '-c:a', codec, '-b:a', bitrate, '-t', String(seconds)]
 
 const VIDEO_CODECS = {
   // yuv420p needs even dimensions: pad odd sizes by one pixel
@@ -25,13 +27,14 @@ const VIDEO_CODECS = {
 const AUDIO_CODECS = { mp4: ['aac', '192k'], webm: ['libopus', '128k'] }
 
 // Frames (PNG on stdin) -> output. For gif, output is the intermediate (.mkv)
-const encodeArgs = ({ format, fps, output, audio = null }) => {
+const encodeArgs = ({ format, fps, frames, output, audio = null }) => {
   if (!VIDEO_CODECS[format]) throw new Error(`No encoder for ${format}`)
   if (audio && !AUDIO_CODECS[format]) throw new Error(`${format} output cannot carry audio`)
+  if (audio && !(frames > 0)) throw new Error('Audio needs the frame count to cut it to the video length')
   return [
     '-v', 'error', '-y',
     ...frameInput(fps),
-    ...(audio ? [...audioInput(audio), ...audioOutput(...AUDIO_CODECS[format])] : []),
+    ...(audio ? [...audioInput(audio), ...audioOutput(...AUDIO_CODECS[format], frames / fps)] : []),
     ...VIDEO_CODECS[format],
     output
   ]

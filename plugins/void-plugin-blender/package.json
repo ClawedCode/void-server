@@ -1,0 +1,9 @@
+{
+  "name": "void-plugin-blender",
+  "version": "0.1.0",
+  "description": "Blender studio for void-server: headless renders of bundled procedural toon scenes",
+  "main": "server/index.js",
+  "private": true,
+  "keywords": ["void-plugin", "blender", "3d", "render"],
+  "license": "ISC"
+}

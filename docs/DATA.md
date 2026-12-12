@@ -49,6 +49,7 @@ data/
 ├── void-plugin-devtools/ # Devtools plugin: sessions/<id>.json per agent console session (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── void-plugin-vocals/ # Vocals plugin: takes/<id>.json and <id>.wav, the Piper model setting (see below)
+├── void-plugin-blender/ # Blender plugin: renders/<id>.json and <id>.png|.mp4, the Blender path setting (see below)
 ├── ai-providers.json   # AI provider configuration, including API keys (0600)
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget, turn logs kept per chat
 ├── chat-index.json     # Cache of the chat list (title, dates, counts per chat); rebuilt from data/chats/ (see below)
@@ -361,6 +362,17 @@ Deleting a dataset or a finished job from the page removes its directory; deleti
 | `settings.json` | `{ "piperModel": "/absolute/path/voice.onnx" }` or `null`. 0600. |
 
 A take left `queued` or `rendering` by a restart is marked `failed` when the plugin loads. Deleting a take from the page removes both files; a copy saved to the audio library stays there. Deleting the directory forgets every take and the Piper setting. See the [plugin README](../plugins/void-plugin-vocals/README.md).
+
+### Blender plugin (`data/void-plugin-blender/`)
+
+| Path | Contents |
+|------|----------|
+| `renders/<id>.json` | One render (`render-<yyyymmdd>-<6 hex>`). Holds `status` (`queued`, `rendering`, `encoding`, `checking`, `done`, `flagged`, `failed`, `cancelled`), `version`, `scene`, `params` (every parameter of the scene, validated; see the [README](../plugins/void-plugin-blender/README.md#scenes)), `createdAt`, `startedAt` and `finishedAt`. Once finished it also has `renderMs`, `engine`, `blenderVersion`, `file`, `contentType` and `size`, plus `quality`: `{ kind: 'image', passed, issues }` for a still, or `{ kind: 'video', flashSafe, flash, score, issues }` for a video. `error` holds the reason when a render failed or was flagged, and `qualityError` when a still's frame check could not run. Written atomically, 0600. |
+| `renders/<id>.png`, `renders/<id>.mp4` | The finished still, or the H.264 video. 0600. A `flagged` video's file is kept but never served. |
+| `settings.json` | `{ "blenderPath": "/absolute/path/to/blender" }` or `null`. 0600. |
+| `work/<id>/` | A running render's work directory (0700): `job.json` (the validated job, 0600), Blender's `still.png` or `frames/f_0001.png ...`, and `result.json`. It is removed when the render ends, and the whole `work/` directory is cleared when the plugin loads. |
+
+A render left active by a restart is marked `failed` when the plugin loads. Deleting a render from the page removes both of its files. Deleting the directory forgets every render and the Blender path.
 
 ### MUD world lab (`data/void-plugin-mud/staging/`, `balance/`)
 

@@ -504,6 +504,33 @@ Image generation ([IMAGEGEN.md](IMAGEGEN.md)) calls a backend the owner configur
 - **Library**: `audio.add` stores a take as an audio-only track (no code, so federation never exports it) with `source: "plugin:void-plugin-vocals"`; `audio.file` only takes ids that pass `assertSafeId`.
 - **Audit**: `plugin.vocals.take.create` (take id, engine, voice, carrier type, text length), `plugin.vocals.take.save` (library track id), `plugin.vocals.take.delete` and `plugin.vocals.settings.update` (changed keys), plus `audio.library.add` with the plugin as actor. Never the text; socket events (`vocals:take`) carry the id and status only.
 
+## Blender Plugin
+
+`plugins/void-plugin-blender` renders bundled procedural scenes with the owner's own Blender, headless, to a PNG still or an MP4. It sends every result through the media quality gates (the `media` capability). It runs nothing until the owner asks for a render ([README](../plugins/void-plugin-blender/README.md)).
+
+- **Routes** (all owner-only via `ctx.guards.requireOwner`, under `/api/blender`): `GET /status`, `PUT /settings`, `GET /scenes`, `GET`/`POST /renders`, `GET`/`DELETE /renders/:id`, `GET /renders/:id/file`, `POST /renders/:id/cancel`. Render ids must match `^render-\d{8}-[0-9a-f]{6}$`, and paths are built with `resolveInside`. Files are served with their own content type, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
+- **What owner input can reach**:
+  - `POST /renders` takes `{ scene, params }` only. Every parameter is checked against `blender/schema.json`: its type (an integer, a finite number, a boolean, an allowed value, a `#rrggbb` colour, or 1-40 printable ASCII characters of title text) and its range (each side 64-1920 px and at most 1920 × 1080 pixels, 6-30 fps, 1-10 s). Unknown fields and prototype keys are refused.
+  - The validated values go into a 0600 JSON job file in the render's own work directory. That file is the only thing that carries them to Blender.
+  - The owner's other input is the Blender path in `PUT /settings`. It must be absolute, without control characters, and name an existing executable file. It is checked when saved and again before each use.
+- **Command execution** (`server/blender.js`):
+  - Blender runs through `execFile` with the absolute program path, an argument array and `shell: false`. A relative program, non-string arguments or a `shell` option are refused.
+  - The arguments are fixed: `-b --factory-startup -noaudio --disable-autoexec --python-exit-code 1 --python <plugin>/blender/studio.py -- <work>/<id>/job.json`, plus `--version` for detection.
+  - `--factory-startup` loads no user preferences or add-ons, and `--disable-autoexec` keeps scripts embedded in `.blend` files from running. No `.blend` file is ever opened, and owner-uploaded `.blend` files are not accepted.
+- **Python**:
+  - `studio.py` and `validate.py` are bundled files, never generated. Owner text is never passed as Python code (no `--python-expr`, no `eval` or `exec`).
+  - The script validates the job file against the same schema before building anything. It refuses a file over 64 KiB, invalid JSON, `NaN`/`Infinity`, duplicate keys, unknown fields and wrong types or ranges with `STUDIO_ERROR` and exit code 3.
+  - Values are used only as numbers, colours and the title's text body.
+  - A unit test runs the Python validator under Blender's own Python and checks that it decides the same as the JS validator on every shared case.
+- **Process limits**:
+  - Blender gets an environment allowlist (`PATH`, `HOME`, locale and display variables, temp directories set to the work directory), so no API keys and no `PYTHONPATH`.
+  - A render has a 15-minute timeout, and Blender's output is capped at 8 MiB. A timeout, an overflow or a cancel lists Blender's process tree (`ps`, or `taskkill /T` on Windows) and kills all of it.
+  - One render runs at a time, at most 3 wait (429), and at most 50 are kept (409). The plugin never installs or downloads Blender.
+- **Quality gates**:
+  - MP4 encoding uses the server's ffmpeg with an argument array; the input is the frame pattern in the work directory. MP4 needs ffmpeg already installed: the plugin answers 503 rather than triggering the download.
+  - A video that fails the flash-safety check, or whose check cannot run, is marked `flagged` and its file is never served.
+- **Audit**: `plugin.blender.render.create` (render id, scene, output, width, height, frame count), `plugin.blender.render.cancel`, `plugin.blender.render.delete` and `plugin.blender.settings.update` (changed keys). The title text is never audited. Socket events (`blender:render`) carry the id, the status and frame progress only.
+
 ## Media Quality Checks
 
 `POST /api/media/quality/glsl` and `POST /api/media/quality/video` ([MEDIA.md](MEDIA.md)) are owner-only (deny-by-default gate plus `requireOwner` in the router) and change nothing, so they are not audited.
@@ -512,6 +539,7 @@ Image generation ([IMAGEGEN.md](IMAGEGEN.md)) calls a backend the owner configur
 - **ffmpeg**: run with argument arrays through `spawn`, never a shell. The input is passed as `file:<absolute path>` with `-protocol_whitelist file`, so a playlist or concat file inside `data/` cannot make ffmpeg fetch from the network. Error messages name the file without its directory.
 - **Load**: one video check runs at a time (a second answers 429). The route never triggers the ffmpeg download: without ffmpeg and ffprobe it answers 503.
 - **GLSL**: the source is only scanned as text (bounded by the 100 kB JSON body limit), never compiled or run.
+- **Plugins** (`media.check`) can only check a PNG or video inside their own data directory, resolved the same way (symlinks followed, 400 outside, 404 missing, 415 for any other type). They get the same 503 without ffmpeg and never trigger the download.
 
 ## Media Analysis
 
@@ -585,6 +613,7 @@ data/void-plugin-livecode/ state.json, keys.json 0600
 data/void-plugin-finetune/ datasets/<id>/ and jobs/<id>/ 0700, dataset files, job.json, config.yml, train.log, settings.json 0600
 data/void-plugin-devtools/sessions/ 0700, <id>.json 0600
 data/void-plugin-vocals/  takes/ 0700, takes/<id>.json, takes/<id>.wav, settings.json 0600
+data/void-plugin-blender/ renders/ and work/ 0700, renders/<id>.json, renders/<id>.png|.mp4, work/<id>/job.json, settings.json 0600
 data/backups/snapshots/   0700 directories, 0600 files (also in the mirror)
 data/models/id_ed25519    0600 (owner read/write only)
 ```

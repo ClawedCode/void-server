@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "limits": {
+    "maxPixels": 2073600,
+    "jobFileBytes": 65536
+  },
+  "common": {
+    "output": { "type": "enum", "values": ["png", "mp4"], "default": "png", "label": "Output" },
+    "width": { "type": "int", "min": 64, "max": 1920, "default": 640, "label": "Width (px)" },
+    "height": { "type": "int", "min": 64, "max": 1920, "default": 360, "label": "Height (px)" },
+    "fps": { "type": "int", "min": 6, "max": 30, "default": 24, "label": "Frames per second" },
+    "durationSec": { "type": "number", "min": 1, "max": 10, "default": 4, "label": "Duration (s)" },
+    "atSec": { "type": "number", "min": 0, "max": 10, "default": 1, "label": "Still at (s)" },
+    "look": { "type": "enum", "values": ["toon", "flat"], "default": "toon", "label": "Look" },
+    "shades": { "type": "int", "min": 2, "max": 5, "default": 3, "label": "Toon shades" },
+    "outlineWidth": { "type": "number", "min": 0, "max": 5, "default": 2, "label": "Outline width" },
+    "baseColor": { "type": "color", "default": "#f2a541", "label": "Base colour" },
+    "accentColor": { "type": "color", "default": "#4a90d9", "label": "Accent colour" },
+    "backgroundColor": { "type": "color", "default": "#dccfba", "label": "Background colour" },
+    "outlineColor": { "type": "color", "default": "#1d1a24", "label": "Outline colour" }
+  },
+  "scenes": {
+    "character": {
+      "label": "Character turntable",
+      "description": "A small character built from primitives on a simple armature rig: an idle bob or a wave, optionally turning on a turntable.",
+      "params": {
+        "action": { "type": "enum", "values": ["idle", "wave"], "default": "wave", "label": "Action" },
+        "turntable": { "type": "bool", "default": true, "label": "Turntable" }
+      }
+    },
+    "bounce": {
+      "label": "Bouncing shape",
+      "description": "A primitive bouncing on the floor with squash and stretch, as a seamless loop.",
+      "params": {
+        "shape": { "type": "enum", "values": ["sphere", "cube", "cone", "torus", "monkey"], "default": "sphere", "label": "Shape" },
+        "bounces": { "type": "int", "min": 1, "max": 4, "default": 2, "label": "Bounces per loop" },
+        "squash": { "type": "number", "min": 0, "max": 0.6, "default": 0.3, "label": "Squash" }
+      }
+    },
+    "title": {
+      "label": "Title",
+      "description": "Extruded title text that sways, spins or rises into view.",
+      "params": {
+        "text": { "type": "text", "maxLength": 40, "default": "Hello", "label": "Text" },
+        "extrude": { "type": "number", "min": 0, "max": 0.5, "default": 0.15, "label": "Depth" },
+        "motion": { "type": "enum", "values": ["sway", "spin", "rise"], "default": "sway", "label": "Motion" }
+      }
+    }
+  }
+}
