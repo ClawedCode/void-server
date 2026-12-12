@@ -355,7 +355,7 @@ test('pm2: ok when registered and online, warn when absent or daemon down, fail 
   assert.match(res.detail, /custom-pm2/)
 })
 
-test('plugins: ok for valid manifests, warn on unknown capabilities, fail on broken JSON or a bad name', async (t) => {
+test('plugins: ok for valid manifests and client-only plugins, warn on unknown capabilities, fail on broken JSON, a bad name, a missing server entry or a newer minServerVersion', async (t) => {
   const fx = fixture(t)
   const okResults = await runCheck(fakeDeps(fx), 'plugins')
   assert.deepEqual(okResults.map(r => [r.id, r.status]), [['plugin:void-plugin-good', 'ok']])
@@ -364,7 +364,14 @@ test('plugins: ok for valid manifests, warn on unknown capabilities, fail on bro
   write(path.join(fx.root, 'plugins', 'void-plugin-broken', 'manifest.json'), '{ not json')
   write(path.join(fx.root, 'data', 'plugins', 'void-plugin-misnamed', 'manifest.json'), JSON.stringify({ name: 'misnamed' }))
   write(path.join(fx.root, 'data', 'plugins', 'void-plugin-misnamed', 'index.js'), '')
-  write(path.join(fx.root, 'plugins', 'void-plugin-noentry', 'manifest.json'), JSON.stringify({ name: 'void-plugin-noentry' }))
+  write(path.join(fx.root, 'plugins', 'void-plugin-pages', 'manifest.json'), JSON.stringify({ name: 'void-plugin-pages' }))
+  write(path.join(fx.root, 'plugins', 'void-plugin-declared', 'manifest.json'), JSON.stringify({ name: 'void-plugin-declared', server: { entry: 'server/main.js' } }))
+  write(path.join(fx.root, 'plugins', 'void-plugin-declared', 'server', 'main.js'), '')
+  write(path.join(fx.root, 'plugins', 'void-plugin-gone', 'manifest.json'), JSON.stringify({ name: 'void-plugin-gone', server: { entry: 'server/index.js' } }))
+  write(path.join(fx.root, 'plugins', 'void-plugin-badmain', 'manifest.json'), JSON.stringify({ name: 'void-plugin-badmain' }))
+  write(path.join(fx.root, 'plugins', 'void-plugin-badmain', 'package.json'), JSON.stringify({ main: 'server/index.js' }))
+  write(path.join(fx.root, 'plugins', 'void-plugin-future', 'manifest.json'), JSON.stringify({ name: 'void-plugin-future', minServerVersion: '99.0.0' }))
+  write(path.join(fx.root, 'plugins', 'void-plugin-future', 'index.js'), '')
   const results = Object.fromEntries((await runCheck(fakeDeps(fx), 'plugins')).map(r => [r.id, r]))
   assert.equal(results['plugin:void-plugin-good'].status, 'ok')
   assert.equal(results['plugin:void-plugin-odd'].status, 'warn')
@@ -373,7 +380,14 @@ test('plugins: ok for valid manifests, warn on unknown capabilities, fail on bro
   assert.equal(results['plugin:void-plugin-broken'].status, 'fail')
   assert.match(results['plugin:void-plugin-broken'].detail, /manifest\.json/)
   assert.equal(results['plugin:void-plugin-misnamed'].status, 'fail')
-  assert.equal(results['plugin:void-plugin-noentry'].status, 'fail')
+  assert.equal(results['plugin:void-plugin-pages'].status, 'ok')
+  assert.match(results['plugin:void-plugin-pages'].detail, /client only/)
+  assert.equal(results['plugin:void-plugin-declared'].status, 'ok')
+  assert.match(results['plugin:void-plugin-gone'].detail, /server\.entry "server\/index\.js" not found/)
+  assert.equal(results['plugin:void-plugin-gone'].status, 'fail')
+  assert.equal(results['plugin:void-plugin-badmain'].status, 'fail')
+  assert.equal(results['plugin:void-plugin-future'].status, 'fail')
+  assert.match(results['plugin:void-plugin-future'].detail, /requires void-server 99\.0\.0/)
 })
 
 test('plugins: the disabled state comes from data/config/plugins.json, or the legacy config/plugins.json before it is migrated', async (t) => {
