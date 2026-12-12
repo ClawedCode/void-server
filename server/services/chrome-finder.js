@@ -128,6 +128,5 @@ function getChromeInfo() {
 module.exports = {
   findChrome,
   getChromeInfo,
-  clearCache,
-  getPlaywrightChromium
+  clearCache
 };

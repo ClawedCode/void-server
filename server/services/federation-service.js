@@ -506,13 +506,6 @@ class FederationService {
   }
 
   /**
-   * Get federation mode
-   */
-  getFederationMode() {
-    return getFederationMode();
-  }
-
-  /**
    * Get list of installed plugins
    */
   getPluginList() {
@@ -1099,7 +1092,5 @@ module.exports = {
   TRUST_LEVELS,
   mergeTrust,
   signMessage,
-  verifySignature,
-  generateChallenge,
   respondToChallenge
 };

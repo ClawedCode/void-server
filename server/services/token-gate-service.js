@@ -276,7 +276,6 @@ function isValidWallet(address) {
 
 module.exports = {
   CLAWED_TOKEN,
-  ACCESS_TIERS,
   FEATURE_GATES,
   getClawedBalance,
   getTierForBalance,

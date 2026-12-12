@@ -318,15 +318,6 @@ async function deleteTrack(trackId) {
 }
 
 /**
- * Get mood statistics
- * @returns {Promise<object>} - Mood stats
- */
-async function getMoodStats() {
-  const index = await loadIndex();
-  return index.moods;
-}
-
-/**
  * Add a new track to the library
  * @param {string} trackId - Track ID
  * @param {string} audioCode - Tone.js code
@@ -410,19 +401,15 @@ function generateSessionId() {
 }
 
 module.exports = {
-  loadIndex,
-  saveIndex,
   getAllTracks,
   getTrackById,
   findTrackAudio,
   updateTrackMood,
   updateTrackMetadata,
   deleteTrack,
-  getMoodStats,
   addTrack,
   generateTrackId,
   generateSessionId,
   LIBRARY_DIR,
-  INDEX_PATH,
-  AUDIO_EXTENSIONS,
+  INDEX_PATH
 };

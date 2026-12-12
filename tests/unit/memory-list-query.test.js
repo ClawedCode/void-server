@@ -5,7 +5,7 @@ process.env.OLLAMA_URL = 'http://127.0.0.1:9'
 const os = require('os')
 const fs = require('fs')
 const path = require('path')
-// Own data dir: this file writes a memories.json backup that other test files must not see
+// Own data dir, so nothing written here is seen by other test files
 process.env.VOID_DATA_DIR = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mem-list-')), 'data')
 
 const test = require('node:test')
@@ -15,14 +15,11 @@ const express = require('express')
 const {
   parseMemoryFilters,
   parseMemorySort,
-  buildMemoryListQuery,
-  matchesMemoryFilters,
-  compareMemories
+  buildMemoryListQuery
 } = require('../../server/services/memory-list-query')
 const memoryService = require('../../server/services/memory-service')
 const { getNeo4jService } = require('../../server/services/neo4j-service')
 const { errorHandler } = require('../../server/middleware/error-handler')
-const { dataPath } = require('../../server/utils/data-dir')
 
 const num = (value) => (typeof value === 'object' ? value.toNumber() : value)
 
@@ -89,31 +86,6 @@ test('buildMemoryListQuery never interpolates an unknown sort field', () => {
   assert.doesNotMatch(q.cypher, /DELETE|DROP/)
 })
 
-test('matchesMemoryFilters applies the same rules to file-backup memories', () => {
-  const memory = { id: 'a', category: 'void', stage: 0, importance: 0.6, tags: ['Cats'], content: { text: 'Into the abyss' } }
-  assert.ok(matchesMemoryFilters(memory, {}))
-  assert.ok(matchesMemoryFilters(memory, { stage: 0, category: 'void', minImportance: 0.6, scope: 'shared' }))
-  assert.ok(matchesMemoryFilters(memory, { tags: ['cat'] }), 'tag substring, case-insensitive')
-  assert.ok(matchesMemoryFilters(memory, { tags: ['ABYSS'] }), 'text match')
-  assert.ok(!matchesMemoryFilters(memory, { stage: 1 }))
-  assert.ok(!matchesMemoryFilters(memory, { minImportance: 0.7 }))
-  assert.ok(!matchesMemoryFilters(memory, { scope: 'space:work' }))
-  assert.ok(!matchesMemoryFilters(memory, { tags: ['dog'] }))
-})
-
-test('compareMemories orders like the query: field, then newest, then id; missing values as in Cypher', () => {
-  const list = [
-    { id: 'b', importance: 0.5, timestamp: '2026-01-01' },
-    { id: 'a', importance: 0.5, timestamp: '2026-01-01' },
-    { id: 'c', importance: 0.9, timestamp: '2025-01-01' },
-    { id: 'd', importance: 0.5, timestamp: '2026-06-01' },
-    { id: 'e', timestamp: '2026-01-01' }
-  ]
-  assert.deepEqual([...list].sort(compareMemories('importance', 'DESC')).map(m => m.id), ['e', 'c', 'd', 'a', 'b'])
-  assert.deepEqual([...list].sort(compareMemories('importance', 'ASC')).map(m => m.id), ['d', 'a', 'b', 'c', 'e'])
-  assert.deepEqual([...list].sort(compareMemories()).map(m => m.id), ['d', 'a', 'b', 'e', 'c'])
-})
-
 test('listMemories reads one page and the total of all matches from the graph', async (t) => {
   const reads = []
   patch(t, getNeo4jService(), {
@@ -132,20 +104,9 @@ test('listMemories reads one page and the total of all matches from the graph', 
   assert.ok(reads.every(r => r.cypher.includes('m.stage = $stage')))
 })
 
-test('listMemories filters, sorts and pages the file backup when the graph is down', async (t) => {
+test('listMemories answers 503 when the graph is down', async (t) => {
   patch(t, getNeo4jService(), { isAvailable: async () => false })
-  const file = dataPath('memories', 'memories.json')
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  const memories = Array.from({ length: 7 }, (_, i) => ({
-    id: `mem_${i}`, stage: i % 2, importance: i / 10, category: 'void', timestamp: `2026-01-0${i + 1}`, content: { text: 't' }
-  }))
-  fs.writeFileSync(file, JSON.stringify({ version: '2.0', memories }))
-  t.after(() => fs.rmSync(file, { force: true }))
-
-  const page = await memoryService.listMemories({ stage: 0 }, { sort: 'importance', order: 'DESC', limit: 2, offset: 1 })
-  assert.equal(page.total, 4)
-  assert.deepEqual(page.memories.map(m => m.id), ['mem_4', 'mem_2'])
-  assert.equal((await memoryService.listMemories({}, { limit: 0 })).memories.length, 7, 'limit 0 means everything')
+  await assert.rejects(memoryService.listMemories({}, { limit: 1 }), err => err.status === 503)
 })
 
 const startApp = async (t, service) => {

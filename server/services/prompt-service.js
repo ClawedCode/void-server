@@ -631,9 +631,6 @@ function initialize() {
 module.exports = {
   initialize,
   loadTemplates,
-  loadVariables,
-  saveTemplates,
-  saveVariables,
   getTemplates,
   getTemplate,
   createTemplate,

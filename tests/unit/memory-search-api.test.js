@@ -32,10 +32,11 @@ test('searchMemoriesWithProvenance formats hits and reports the search mode', as
   assert.deepEqual(out.search, { mode: 'fulltext-only', notes: ['embedding-unavailable'], k: 60 })
 })
 
-test('without Neo4j the search reads the file backup and says so', async () => {
-  const out = await memoryService.searchMemoriesWithProvenance('cats', {}, { db: { isAvailable: async () => false }, search: null })
-  assert.deepEqual(out.memories, [])
-  assert.deepEqual(out.search, { mode: 'file-backup', notes: ['neo4j-unavailable'], k: null })
+test('without Neo4j the search answers 503', async () => {
+  await assert.rejects(
+    memoryService.searchMemoriesWithProvenance('cats', {}, { db: { isAvailable: async () => false }, search: null }),
+    err => err.status === 503
+  )
 })
 
 test('searchMemories (used by the MCP memory tools) returns the hybrid results as a plain list', async () => {

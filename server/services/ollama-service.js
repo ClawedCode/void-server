@@ -119,30 +119,11 @@ async function pullConfiguredModels() {
   return results;
 }
 
-/**
- * Delete a model from Ollama
- * @param {string} modelName - Model name to delete
- */
-async function deleteModel(modelName) {
-  const response = await fetch(`${apiUrl()}/api/delete`, {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: modelName })
-  });
-
-  if (!response.ok) {
-    return { success: false, error: response.statusText };
-  }
-
-  return { success: true };
-}
-
 module.exports = {
   listModels,
   pullModel,
   hasModel,
   getStatus,
   pullConfiguredModels,
-  deleteModel,
   apiUrl
 };

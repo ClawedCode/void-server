@@ -200,7 +200,5 @@ module.exports = {
   scheduleKey,
   nextRunTime,
   inQuietHours,
-  quietHoursEnd,
-  MIN_INTERVAL_MS,
-  MAX_INTERVAL_MS
+  quietHoursEnd
 };
