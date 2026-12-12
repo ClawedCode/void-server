@@ -19,15 +19,17 @@ Phases 1 (federation protocol), 2 (memory sharing network), 2.5 (federation secu
 
 ## Published memory records
 
-Immutable, signed, content-addressed records of shared memories, addressed by CID and never changed. Design: [docs/superpowers/specs/2026-12-11-published-memory-records-design.md](docs/superpowers/specs/2026-12-11-published-memory-records-design.md). The record core (format, append-only store, publish, unpin refusals, restore that keeps records) is built; see [docs/MEMORIES.md](docs/MEMORIES.md#publishing-a-record).
+Immutable, signed, content-addressed records of shared memories, addressed by CID and never changed. Design: [docs/superpowers/specs/2026-12-11-published-memory-records-design.md](docs/superpowers/specs/2026-12-11-published-memory-records-design.md). The record core (format, append-only store, publish, patch, withdraw, notes, history, unpin refusals, restore that keeps records) is built; see [docs/MEMORIES.md](docs/MEMORIES.md#publishing-a-record).
 
-### Patch, annotate, withdraw
-- [ ] The three other record kinds, with the rule that only the root's author can patch or withdraw; lineage resolution; the History drawer and its actions
-- [ ] "Edited since publishing": compare the memory's snapshot with `recordHash`. A Neo4j export and restore rebuilds timestamps to whole seconds (server/services/neo4j-export.js), so either leave `timestamp` out of the comparison or keep sub-second time in the export
+### Patch, annotate, withdraw (follow-ups)
 - [ ] Cache each own record's snapshot hash in the store index, so finding a record by snapshot stops reading every own object (server/services/federation/records/record-store.js `findOwnRootBySnapshot`)
 - [ ] Store hardening: mark the log as needing a newline before an append and clear it after, so a failed partial append cannot glue two lines; clear the cached load promise when loading fails
 - [ ] A failed publish after the IPFS add leaves a pinned record nothing refers to; sweep or reuse it
 - [ ] Restore: fall back to an exclusive copy where the filesystem has no hard links; report merged log lines in the restore result, the audit entry and the client's result line
+- [ ] A retry after a failed pointer write can create a duplicate publish record when another memory already uses the same-content root (record-service.js `publish`)
+- [ ] Re-publishing a memory whose newest patch file is missing moves its pointer back to an older version
+- [ ] The client line diff (client/src/components/memories/lineDiff.js) is a copy of the server's and has no tests
+- [ ] The history view (RecordHistory.jsx) has no stale-response guard: a slow answer for a closed or changed record can replace a newer one
 - [ ] Unit tests for client/src/components/memories/recordState.js
 - [ ] Give `cidDigest` its own length cap (server/services/federation/records/record-format.js): every caller bounds its input today, but base58 and base36 decoding is quadratic
 - [ ] Refuse a calendar date that does not exist when normalising a memory timestamp (record-format.js `isoTimestamp`); the graph never stores one, so this only guards other callers
