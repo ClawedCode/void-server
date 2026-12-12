@@ -19,6 +19,8 @@ import bmesh
 import bpy
 from mathutils import Matrix, Quaternion, Vector
 
+# The plugin directory may be read-only, and nothing is cached next to the bundled scripts
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import validate  # noqa: E402  (bundled next to this file)
 
