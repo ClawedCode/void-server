@@ -552,6 +552,60 @@ useEffect(() => {
 
 At most 20 actions are kept. The loader drops malformed entries and logs why (`⚠️ void-plugin-x declares invalid actions (ignored): ...`); the rest load normally. Loaded plugins carry the normalized list as `actions` in `GET /api/plugins` (`loadedPlugins`). Recently used actions are remembered by id in the browser's localStorage, like pages.
 
+## Dashboard Widgets
+
+`manifest.json` `widgets` adds cards to the dashboard (`/`). Core cards and plugin widgets are one list, keyed `core:<id>` and `<plugin name>:<id>`, and the owner arranges them with **Edit layout** (show or hide, reorder, resize, reset):
+
+```json
+{
+  "client": { "entry": "client/index.jsx" },
+  "widgets": [
+    {
+      "id": "summary",
+      "title": "Example",
+      "component": "ExampleWidget",
+      "defaultSize": "sm",
+      "description": "What is going on in the example plugin"
+    }
+  ]
+}
+```
+
+| Field | Required | Rules |
+|-------|----------|-------|
+| `id` | yes | `^[a-z0-9][a-z0-9-]{0,63}$`, unique within the plugin |
+| `title` | yes | 1-80 characters; shown as the card heading and in Edit layout |
+| `component` | yes | `^[A-Z][A-Za-z0-9_]{0,63}$`: a key of the client entry's `componentMap` (or a direct export), found the same way as page components. It is a name, never a file path |
+| `defaultSize` | yes | `sm` (one column), `md` (two) or `lg` (full width); every size is full width on narrow screens |
+| `description` | no | at most 200 characters; shown for a hidden widget in Edit layout |
+
+The widget needs a `client.entry`; export its loader from `componentMap` so it is only downloaded when the dashboard shows it:
+
+```jsx
+// client/index.jsx
+export const componentMap = {
+  ExamplePage: () => import('./pages/ExamplePage'),
+  ExampleWidget: () => import('./widgets/ExampleWidget')
+};
+
+// client/widgets/ExampleWidget.jsx
+import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
+import { apiJson } from '@void/utils/api';
+
+export default function ExampleWidget({ plugin }) {
+  const { data } = useVisibleRefetch(
+    signal => apiJson(`/api${plugin.mountPath}/status`, { signal }),
+    { intervalMs: 60_000 }
+  );
+  return <p className="text-sm text-text-secondary">{data?.status ?? 'Loading...'}</p>;
+}
+```
+
+- The dashboard renders the component inside a card with the widget's `title` as its heading, so return only the body. It gets one prop, `plugin`: the loaded-plugin entry (`name`, `mountPath`, ...), to build links and API paths from, since the owner may change the mount path. Use theme classes only, and `useVisibleRefetch` (or a socket event) for live data.
+- Each widget sits in its own error boundary: a component that fails to download or throws shows a small error card with **Try again** in its cell, and the rest of the dashboard keeps working. A plugin installed after the client was built shows a "rebuild the client" note instead.
+- At most 10 widgets per plugin. The loader drops malformed entries and logs why (`⚠️ void-plugin-x declares invalid widgets (ignored): ...`), and a plugin without a client entry serves none; the plugin itself still loads. Loaded plugins carry the normalized list as `widgets` in `GET /api/plugins` (`loadedPlugins`); a plugin disabled since the server started serves an empty list there until the restart.
+- New widgets appear at the end of a saved layout; widgets of a disabled or removed plugin are skipped, and their place, size and visibility are kept for when the plugin comes back. The layout is stored server-side (`data/config/dashboard-layout.json`, see [DATA.md](DATA.md#dashboard-layout)).
+
 ## Nested Client Apps (`App` export)
 
 Instead of listing every page in `client.routes`, a plugin with its own sub-routing exports an `App` loader from its client entry. The core client mounts it at `<mountPath>/*` and the plugin renders its own `<Routes>` relative to that mount:
