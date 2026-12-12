@@ -59,6 +59,30 @@ test('apiJson throws server error message', async (t) => {
   await assert.rejects(() => apiJson('/api/x'), { message: 'Game is busy' })
 })
 
+test('apiJson attaches the status and body to the thrown error', async (t) => {
+  setup(t, { fetchImpl: () => json(409, { success: false, error: 'Not ready', code: 'PRESET_NOT_READY' }) })
+  const { apiJson } = await loadApi()
+  await assert.rejects(() => apiJson('/api/x'), err => {
+    assert.equal(err.status, 409)
+    assert.equal(err.data.code, 'PRESET_NOT_READY')
+    return true
+  })
+})
+
+test('apiJson treats a 200 success:false body as a failure only with requireSuccess', async (t) => {
+  const { calls } = setup(t, { fetchImpl: () => json(200, { success: false, error: 'Node offline' }) })
+  const { apiJson } = await loadApi()
+  assert.deepEqual(await apiJson('/api/x'), { success: false, error: 'Node offline' })
+  await assert.rejects(() => apiJson('/api/x', { requireSuccess: true }), { message: 'Node offline', status: 200 })
+  assert.equal('requireSuccess' in calls[1].opts, false)
+})
+
+test('apiJson with requireSuccess has a fallback message when the body has none', async (t) => {
+  setup(t, { fetchImpl: () => json(200, { success: false }) })
+  const { apiJson } = await loadApi()
+  await assert.rejects(() => apiJson('/api/x', { requireSuccess: true }), { message: 'Request failed' })
+})
+
 test('apiJson stringifies object bodies and returns parsed JSON', async (t) => {
   const { calls } = setup(t, { fetchImpl: () => json(200, { ok: 1 }) })
   const { apiJson } = await loadApi()
