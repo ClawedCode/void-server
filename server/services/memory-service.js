@@ -277,8 +277,12 @@ async function createMemory(data) {
  * Update a memory. The write sets every property, so the stored embedding is carried over from the read
  * (and re-generated when the text changes): an `embedding` in `updates` is ignored, so a caller that
  * sends back a memory as the API returned it (without its embedding) can never clear or replace the vector.
+ * `id` is the only id written: an `id` in `updates` that names another memory is a 400, never a write to it.
  */
-async function updateMemory(id, { embedding: _ignored, ...updates }) {
+async function updateMemory(id, { embedding: _ignored, id: bodyId, ...updates }) {
+  if (bodyId !== undefined && bodyId !== id) {
+    throw new HttpError(400, `The body id ${bodyId} does not match the memory id ${id}`);
+  }
   if (updates.scope !== undefined) parseScope(updates.scope);
   const neo4j = getNeo4jService();
 

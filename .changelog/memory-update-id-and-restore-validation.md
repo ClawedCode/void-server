@@ -1,0 +1,4 @@
+---
+section: Fixes
+---
+- **A memory update can no longer overwrite another memory** - `PUT /api/memories/:id` copied an `id` from the request body, so a body naming a different memory wrote over that one. The path id is now the only id written; a body id that does not match it is a 400. (Creating a memory with a taken id was already a 409, never an overwrite.)
