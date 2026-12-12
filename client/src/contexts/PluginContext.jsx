@@ -1,77 +1,31 @@
-import React, { createContext, useContext } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { createContext, useContext, useMemo } from 'react';
+import toast from 'react-hot-toast';
+import { createPluginApi, pluginApiPath } from '../utils/pluginApi.js';
 
 /**
- * PluginContext provides basePath-aware navigation and routing utilities
- * for plugin components that need to work with dynamic mount paths.
+ * The plugin a page belongs to. PluginViewer wraps every plugin page in a PluginProvider for the
+ * loaded plugin, so its client reads its mount and API paths at runtime instead of hardcoding them:
+ * the owner can change the mount path (Plugins › Configure).
  */
-const PluginContext = createContext({
-  basePath: '',
-  navigate: () => {},
-  location: null,
-  buildPath: path => path,
-});
+const PluginContext = createContext(null);
 
-export const usePlugin = () => useContext(PluginContext);
-
-/**
- * PluginProvider wraps plugin components to provide basePath-aware utilities
- *
- * @param {string} basePath - The mount path for this plugin (e.g., '/audio')
- * @param {ReactNode} children - Plugin component tree
- */
-export function PluginProvider({ basePath = '', children }) {
-  const navigate = useNavigate();
-  const location = useLocation();
-
-  // Build a full path from a relative plugin path
-  const buildPath = relativePath => {
-    if (!relativePath) return basePath;
-    if (relativePath.startsWith('/')) {
-      // Absolute path - check if it starts with basePath
-      if (relativePath.startsWith(basePath)) {
-        return relativePath;
-      }
-      // Prepend basePath
-      return `${basePath}${relativePath}`;
-    }
-    // Relative path
-    return `${basePath}/${relativePath}`;
-  };
-
-  // Navigate relative to the plugin's basePath
-  const pluginNavigate = (to, options) => {
-    if (typeof to === 'string') {
-      navigate(buildPath(to), options);
-    } else {
-      // Handle object form of navigation
-      navigate(
-        {
-          ...to,
-          pathname: buildPath(to.pathname),
-        },
-        options
-      );
-    }
-  };
-
-  // Get the current path relative to the plugin's basePath
-  const getRelativePath = () => {
-    if (location.pathname.startsWith(basePath)) {
-      return location.pathname.slice(basePath.length) || '/';
-    }
-    return location.pathname;
-  };
-
-  const value = {
-    basePath,
-    navigate: pluginNavigate,
-    location,
-    buildPath,
-    getRelativePath,
-  };
-
+export function PluginProvider({ plugin, children }) {
+  const { name, mountPath } = plugin;
+  const value = useMemo(() => {
+    const apiPath = pluginApiPath(mountPath);
+    const api = createPluginApi(apiPath, { notify: message => toast.error(message) });
+    return { name, mountPath, apiPath, api };
+  }, [name, mountPath]);
   return <PluginContext.Provider value={value}>{children}</PluginContext.Provider>;
 }
 
-export default PluginContext;
+// { name, mountPath, apiPath, api } of the plugin whose page this is
+export const usePlugin = () => {
+  const value = useContext(PluginContext);
+  if (!value)
+    throw new Error('usePlugin and usePluginApi work only inside a plugin page (PluginProvider)');
+  return value;
+};
+
+// The plugin's request helper (createPluginApi in utils/pluginApi.js): url, fetch, json, request
+export const usePluginApi = () => usePlugin().api;

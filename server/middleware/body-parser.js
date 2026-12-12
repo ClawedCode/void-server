@@ -40,6 +40,20 @@ const ROUTE_PARSED_PATHS = ['/api/ipfs/pin/file', '/api/backup/restore/upload'];
 // True when a lower-cased request path is the prefix itself or below it (express mounts match case-insensitively)
 const isUnderPrefix = (requestPath, prefix) => requestPath === prefix || requestPath.startsWith(`${prefix}/`);
 
+// express.json()'s cap when nothing above sets one
+const DEFAULT_JSON_LIMIT = '100kb';
+
+// The JSON body cap for a request path: its CORE_BODY_LIMITS entry, else the plugin's manifest
+// bodyLimit, else null (express's default); false when the route reads the body itself.
+// The API explorer (services/api-catalog.js) reports the same value per route.
+const jsonBodyLimitFor = (path, getPlugins) => {
+  const requestPath = path.toLowerCase();
+  if (ROUTE_PARSED_PATHS.some(prefix => isUnderPrefix(requestPath, prefix))) return false;
+  const core = CORE_BODY_LIMITS.find(entry => isUnderPrefix(requestPath, entry.prefix));
+  if (core) return core.limit;
+  return getPlugins().find(p => p.bodyLimit && isUnderPrefix(requestPath, `/api${p.mountPath}`.toLowerCase()))?.bodyLimit || null;
+};
+
 function createJsonBodyParser(expressModule, { getPlugins = () => [] } = {}) {
   const parsers = new Map();
   const parserFor = (limit) => {
@@ -47,12 +61,17 @@ function createJsonBodyParser(expressModule, { getPlugins = () => [] } = {}) {
     return parsers.get(limit);
   };
   return (req, res, next) => {
-    const requestPath = req.path.toLowerCase();
-    if (ROUTE_PARSED_PATHS.some(prefix => isUnderPrefix(requestPath, prefix))) return next();
-    const core = CORE_BODY_LIMITS.find(entry => isUnderPrefix(requestPath, entry.prefix));
-    const plugin = core ? null : getPlugins().find(p => p.bodyLimit && isUnderPrefix(requestPath, `/api${p.mountPath}`.toLowerCase()));
-    parserFor(core?.limit || plugin?.bodyLimit || null)(req, res, next);
+    const limit = jsonBodyLimitFor(req.path, getPlugins);
+    if (limit === false) return next();
+    parserFor(limit)(req, res, next);
   };
 }
 
-module.exports = { createJsonBodyParser, FEDERATION_MAX_BODY_SIZE, FEDERATION_MAX_MEMORY_IMPORT_SIZE };
+module.exports = {
+  createJsonBodyParser,
+  jsonBodyLimitFor,
+  isUnderPrefix,
+  DEFAULT_JSON_LIMIT,
+  FEDERATION_MAX_BODY_SIZE,
+  FEDERATION_MAX_MEMORY_IMPORT_SIZE
+};

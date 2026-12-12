@@ -50,7 +50,6 @@ function createHygieneRouter({
   })
 
   router.post('/reembed/cancel', (req, res) => {
-    console.log('🧠 POST /api/memories/hygiene/reembed/cancel')
     res.json({ success: true, job: reembedJob().cancel() })
   })
 
@@ -61,7 +60,6 @@ function createHygieneRouter({
 
   router.get('/duplicates', async (req, res) => {
     const threshold = parseThreshold(req.query.threshold)
-    console.log(`🧹 GET /api/memories/hygiene/duplicates threshold=${threshold}`)
     const result = await service().findDuplicates({ threshold })
     console.log(`✅ ${result.groups.length} duplicate groups (${result.method})`)
     res.json({ success: true, ...result })
@@ -69,7 +67,6 @@ function createHygieneRouter({
 
   router.post('/merge', async (req, res) => {
     const { survivorId, duplicateIds } = validateMerge(req.body)
-    console.log(`🧹 POST /api/memories/hygiene/merge survivor=${survivorId} duplicates=${duplicateIds.length}`)
     const result = await service().mergeMemories({ survivorId, duplicateIds })
     auditLog.record(req, 'memory.merge', survivorId, { merged: duplicateIds, movedRelationships: result.movedRelationships })
     res.json({ success: true, ...result })
@@ -77,21 +74,18 @@ function createHygieneRouter({
 
   router.get('/missing-source', async (req, res) => {
     const limit = parseLimit(req.query.limit, { fallback: 200, max: MAX_MISSING_SOURCE })
-    console.log(`📋 GET /api/memories/hygiene/missing-source limit=${limit}`)
     const result = await service().findMissingSource({ limit })
     res.json({ success: true, ...result })
   })
 
   router.post('/backfill-source', async (req, res) => {
     const { ids, source } = validateBackfill(req.body)
-    console.log(`✏️ POST /api/memories/hygiene/backfill-source source=${source} ids=${ids.length}`)
     const result = await service().backfillSource({ ids, source })
     auditLog.record(req, 'memory.source.backfill', null, { source, updated: result.updated.length })
     res.json({ success: true, ...result })
   })
 
   router.post('/reembed', async (req, res) => {
-    console.log('🧠 POST /api/memories/hygiene/reembed')
     const job = await reembedJob().start()
     auditLog.record(req, 'memory.reembed', null, { dimension: job.dimension })
     res.status(202).json({ success: true, job })

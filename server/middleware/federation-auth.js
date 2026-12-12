@@ -1,15 +1,8 @@
 const { safeEqual } = require('../services/owner-key-service');
-const { isLoopback, isLoopbackAddress, isLoopbackHost, isOwner } = require('./require-owner');
-const { originIsLocal } = require('./access');
+const { isOwner } = require('./require-owner');
+const { isLocalClient, isLoopbackAddress } = require('./locality');
 
 const DEFAULT_ALLOW_PATHS = new Set(['/manifest', '/identity', '/ping']);
-
-// A local caller gets the admin role, so the peer address alone is not enough:
-//  - isLoopback also refuses a client that a same-host proxy (Vite, nginx) forwarded from elsewhere;
-//  - Host must name this machine (a DNS-rebinding page reaches 127.0.0.1 under its own name);
-//  - an Origin header, when a browser sends one, must be a loopback origin (a page on another site can
-//    POST to 127.0.0.1 without a CORS preflight).
-const isLocalCaller = (req) => isLoopback(req) && isLoopbackHost(req) && originIsLocal(req.headers?.origin);
 
 // Lazy load federation service to avoid circular dependencies
 let federationServiceInstance = null;
@@ -35,10 +28,12 @@ function requireFederationAuth(options = {}) {
   const allowPaths = options.allowPaths || DEFAULT_ALLOW_PATHS;
   const requiredRole = options.role || null;
 
-  return (req, res, next) => {
+  const gate = (req, res, next) => {
     const mode = process.env.FEDERATION_AUTH_MODE || 'off';
     const allowLocal = process.env.FEDERATION_AUTH_ALLOW_LOCAL !== 'false';
-    const isLocal = allowLocal && isLocalCaller(req);
+    // A local caller gets the admin role, so the peer address alone is not enough: isLocalClient also checks
+    // forwarded clients, Host (DNS rebinding) and Origin (cross-site posts); see locality.js.
+    const isLocal = allowLocal && isLocalClient(req);
 
     if (allowPaths.has(req.path)) {
       req.federationAuth = { mode, role: 'public', isLocal };
@@ -87,10 +82,13 @@ function requireFederationAuth(options = {}) {
     req.federationAuth = { mode, role, isLocal: false };
     return next();
   };
+  // Read by the API explorer (services/api-catalog.js) to label the routes behind this gate
+  gate.federationAllowPaths = allowPaths;
+  return gate;
 }
 
 function requireFederationRole(role) {
-  return (req, res, next) => {
+  const gate = (req, res, next) => {
     const mode = process.env.FEDERATION_AUTH_MODE || 'off';
     const currentRole = req.federationAuth?.role;
 
@@ -111,6 +109,8 @@ function requireFederationRole(role) {
 
     return next();
   };
+  gate.federationRole = role; // read by the API explorer, like federationAllowPaths above
+  return gate;
 }
 
 /**

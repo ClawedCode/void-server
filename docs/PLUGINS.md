@@ -97,6 +97,36 @@ export default function ExamplePage() {
 }
 ```
 
+## Calling the Plugin's API
+
+The owner can change a plugin's mount path (Plugins › Configure), and its API moves with it (`/api` plus the mount path, see `ctx.apiPath`). So a plugin page never hardcodes `/api/<name>`: it takes the path from the host at runtime. The core client wraps every plugin page in a `PluginProvider` for the loaded plugin, and `usePluginApi()` returns requests bound to the current API path:
+
+```jsx
+import toast from 'react-hot-toast';
+import { usePluginApi, usePlugin } from '@void/contexts/PluginContext';
+
+export default function ExamplePage() {
+  const { request, json, fetch, url } = usePluginApi();
+  const { mountPath, apiPath } = usePlugin(); // also: name, api
+  const save = async settings => {
+    const saved = await request('/settings', { method: 'PUT', body: settings, failure: 'Save failed' });
+    if (saved) toast.success('Saved');
+  };
+  // ...
+}
+```
+
+| Member | What it does |
+|--------|--------------|
+| `request(path, opts)` | `apiJson` under the API path that never rejects: resolves the body, or shows the failure as a toast and resolves `null`. `failure: 'Save failed'` prefixes the toast (`Save failed: <server message>`), `quiet: true` skips it, and an aborted request (`signal`) resolves `null` without a toast |
+| `json(path, opts)` | `apiJson` under the API path: rejects with an `Error` carrying the server's message, the reply `status` and its body as `data` (use it with `useVisibleRefetch`, or when the page shows the error itself) |
+| `fetch(path, opts)` | `apiFetch` under the API path, for files and blobs (`res.blob()`) |
+| `url(path)` | The API path plus `path` |
+
+`request` and the others are stable while the mount path is unchanged, so they can go in hook dependency lists. Plain modules (a `lib/` file without React) do not import the context: the page passes them the `api` object (or `apiPath`) as an argument. `pluginApiPath(mountPath)` from `@void/utils/pluginApi` gives the API path where there is no provider, for example in a dashboard widget, which gets the loaded plugin as its `plugin` prop. The hooks throw outside a plugin page.
+
+Plugins that build `/api/<name>` paths themselves keep working as before; they just stop working when the owner moves them to another mount path.
+
 ## Plugin Data Storage
 
 **Important:** Do NOT store user data inside the plugin directory, and never build data paths from `__dirname` or `process.cwd()`. Use `ctx.dataDir`, which the loader creates for you at `data/<plugin-name>/`.
@@ -580,10 +610,11 @@ export const componentMap = {
 // client/widgets/ExampleWidget.jsx
 import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import { apiJson } from '@void/utils/api';
+import { pluginApiPath } from '@void/utils/pluginApi';
 
 export default function ExampleWidget({ plugin }) {
   const { data } = useVisibleRefetch(
-    signal => apiJson(`/api${plugin.mountPath}/status`, { signal }),
+    signal => apiJson(`${pluginApiPath(plugin.mountPath)}/status`, { signal }),
     { intervalMs: 60_000 }
   );
   return <p className="text-sm text-text-secondary">{data?.status ?? 'Loading...'}</p>;
@@ -620,12 +651,13 @@ export default function App() {
 Plugin client code imports core client modules through the `@void` alias, which points at `client/src`:
 
 ```jsx
+import { usePluginApi } from '@void/contexts/PluginContext';
 import { apiFetch, apiJson } from '@void/utils/api';
 import { useWebSocket } from '@void/contexts/WebSocketContext';
 import { useWalkthroughBridge } from '@void/walkthrough/useWalkthroughBridge';
 ```
 
-- Use `apiFetch`/`apiJson` instead of bare `fetch` for owner-only routes: they attach the owner key and show the unlock dialog on a 401. `apiJson` also sends object bodies as JSON and throws an `Error` carrying the server's message (plus `status` and the parsed body as `data`) on a non-2xx reply; with `requireSuccess: true` it also throws on a 200 whose body is `{ success: false }`.
+- Call your own API through `usePluginApi()` (see [Calling the Plugin's API](#calling-the-plugins-api)); it follows the mount path. For other routes use `apiFetch`/`apiJson` instead of bare `fetch`: they attach the owner key and show the unlock dialog on a 401. `apiJson` also sends object bodies as JSON and throws an `Error` carrying the server's message (plus `status` and the reply as `data`) on a non-2xx reply; with `requireSuccess: true` it also throws on a 200 whose body is `{ success: false }`.
 - Never render untrusted HTML (generated cards, model output) directly. Show it in `<iframe sandbox="allow-scripts">` (never `allow-same-origin`) or as an `<img>` of the PNG.
 - An `<img src>` cannot send the owner key: fetch the image with `apiFetch` and use an object URL.
 - Live data: refresh on your plugin's own socket events (the `broadcast` capability; they arrive as `<short-name>:<event>`) with `useSocketEvent` from `@void/hooks/useSocketEvent`, or poll with `useVisibleRefetch` from `@void/hooks/useVisibleRefetch` (only while the tab is visible, no overlapping calls, aborted on unmount, backs off on errors). Lint rejects `setInterval` and `startInterval` in plugin clients. See [STYLE-GUIDE.md](STYLE-GUIDE.md#live-data-socket-events-and-polling).

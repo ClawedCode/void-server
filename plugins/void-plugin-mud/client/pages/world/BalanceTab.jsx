@@ -4,7 +4,7 @@ import toast from 'react-hot-toast';
 import { EmptyState, StatsCard, confirm } from '@void/components/ui';
 import NumberInput from '../../components/NumberInput';
 import ValidatorReport from './ValidatorReport';
-import { request } from '../../lib/worldApi';
+import { usePluginApi } from '@void/contexts/PluginContext';
 import { formatDelta, toggleCompare, OUTCOME_BADGE, POLICIES } from '../../lib/worldLab';
 
 const worldKey = world => `${world.source}:${world.id}`;
@@ -158,6 +158,7 @@ function Comparison({ comparison }) {
 }
 
 export default function BalanceTab() {
+  const { request } = usePluginApi();
   const [worlds, setWorlds] = useState([]);
   const [runs, setRuns] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -167,12 +168,12 @@ export default function BalanceTab() {
   const [comparison, setComparison] = useState(null);
   const [report, setReport] = useState(null);
 
-  const loadRuns = useCallback(() => request('/balance/runs').then(data => data && setRuns(data.runs)), []);
+  const loadRuns = useCallback(() => request('/balance/runs').then(data => data && setRuns(data.runs)), [request]);
 
   useEffect(() => {
     request('/balance/worlds').then(data => data && setWorlds(data.worlds));
     loadRuns();
-  }, [loadRuns]);
+  }, [request, loadRuns]);
 
   useEffect(() => {
     if (!selected) return undefined;
@@ -183,7 +184,7 @@ export default function BalanceTab() {
     return () => {
       live = false;
     };
-  }, [selected]);
+  }, [request, selected]);
 
   const [a, b] = compare;
   useEffect(() => {
@@ -195,7 +196,7 @@ export default function BalanceTab() {
     return () => {
       live = false;
     };
-  }, [a, b]);
+  }, [request, a, b]);
 
   const startRun = async body => {
     setBusy(true);

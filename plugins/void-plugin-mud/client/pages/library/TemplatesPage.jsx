@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { LayoutTemplate, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { apiJson } from '@void/utils/api';
+import { usePluginApi } from '@void/contexts/PluginContext';
 import MapView from '../../components/mapview/MapView';
 import NumberInput from '../../components/NumberInput';
 import { GRID_SIZES, layoutToLevel } from '../../components/mapview/templateLayout';
@@ -14,7 +14,7 @@ import useMudLibrary, { selectTemplates } from '../../hooks/useMudLibrary';
 import useLibraryRoute from '../../hooks/useLibraryRoute';
 
 // Parametric templates are previewed by generating a map with them
-const generatePreview = (template, params) => apiJson('/api/mud/library/maps/generate', {
+const generatePreview = (api, template, params) => api.json('/library/maps/generate', {
   method: 'POST',
   body: {
     themeId: !template.theme || template.theme === 'any' ? 'terminal' : template.theme,
@@ -70,6 +70,7 @@ function ParameterEditor({ template, draft, setDraft }) {
 }
 
 export default function TemplatesPage() {
+  const api = usePluginApi();
   const navigate = useNavigate();
   const { base, selectedId, open, close } = useLibraryRoute('templates');
   const templates = useMudLibrary('templates', selectTemplates);
@@ -88,14 +89,14 @@ export default function TemplatesPage() {
     if (!current || current.baseLayout) return undefined;
     let live = true;
     setPreviewing(true);
-    generatePreview(current, applied)
+    generatePreview(api, current, applied)
       .then(result => live && setGenerated({ templateId: current.id, level: result.level, seed: result.seed }))
       .catch(err => live && toast.error(`Preview failed: ${err.message}`))
       .finally(() => live && setPreviewing(false));
     return () => {
       live = false;
     };
-  }, [current, applied]);
+  }, [api, current, applied]);
 
   const preview = layoutLevel
     ? { level: layoutLevel, seed: null }

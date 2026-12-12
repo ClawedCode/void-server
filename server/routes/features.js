@@ -28,7 +28,6 @@ const createFeatureRoutes = ({ registry = getFeatureRegistry(), audit = require(
       throw new HttpError(400, 'Body must be { enabled: true | false | null }')
     }
     const { enabled } = req.body
-    console.log(`✏️ PUT /api/features/${id} enabled=${enabled}`)
     const previous = registry.isEnabled(id)
     const feature = await registry.set(id, enabled)
     audit.record(req, auditAction(enabled), id, { enabled: feature.enabled, previous, source: feature.source })

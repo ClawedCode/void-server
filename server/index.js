@@ -38,7 +38,8 @@ const { registerSigninTerminal } = require('./sockets/signin-terminal');
 // Owner key: guards plugin management, server restart and plugin APIs (all modes)
 const ownerKeyService = require('./services/owner-key-service');
 const ownerPasswordService = require('./services/owner-password-service');
-const { requireOwner, authenticateOwnerSocket, parseTrustProxy } = require('./middleware/require-owner');
+const { requireOwner, authenticateOwnerSocket } = require('./middleware/require-owner');
+const { parseTrustProxy } = require('./middleware/locality');
 const ownerRoutes = require('./routes/owner');
 const { createPm2Routes } = require('./routes/pm2');
 const { createSystemRoutes, createDefaultHealthService } = require('./routes/system');
@@ -56,6 +57,7 @@ const { createMcpRoutes } = require('./routes/mcp');
 const { createPluginRoutes, rebuildClientInBackground } = require('./routes/plugins');
 const { errorHandler } = require('./middleware/error-handler');
 const { requestId } = require('./middleware/request-id');
+const { requestLog } = require('./middleware/request-log');
 const auditRoutes = require('./routes/audit');
 const secretsRoutes = require('./routes/secrets');
 const { createClientErrorRoutes } = require('./routes/client-errors');
@@ -115,7 +117,7 @@ const PORT = process.env.PORT || 4401;
 
 const app = express();
 // Opt-in: only behind a reverse proxy should req.ip (and loopback checks) honor X-Forwarded-For.
-// Same parser as isLoopback; throws at startup on the unsafe TRUST_PROXY=true.
+// Same parser as isLoopbackClient (middleware/locality.js); throws at startup on the unsafe TRUST_PROXY=true.
 const trustProxy = parseTrustProxy(process.env.TRUST_PROXY);
 if (trustProxy !== false) {
   app.set('trust proxy', trustProxy);
@@ -201,6 +203,8 @@ let logStreamer = null;
 
 // req.id and the X-Request-Id header, named in error log lines
 app.use(requestId);
+// One log line per API write: method, path, status and duration (reads and bulk machine writes are skipped)
+app.use(requestLog);
 app.use(cors({ origin: ALLOWED_ORIGINS }));
 // 100 kB JSON bodies for core routes (exceptions in middleware/body-parser.js); plugins may raise their own cap with manifest "bodyLimit"
 app.use(createJsonBodyParser(express));
@@ -285,7 +289,6 @@ if (!BOOTSTRAP_MODE) {
   // Memories API
   // POST /api/memories/neo4j/start - One-click start of Neo4j (runs docker/neo4j on the host)
   app.post('/api/memories/neo4j/start', requireOwner, async (req, res) => {
-    console.log('🧠 POST /api/memories/neo4j/start');
     const result = await neo4jLauncher.startNeo4j();
     res.status(result.success ? 200 : 503).json(result);
   });
@@ -346,7 +349,7 @@ if (!BOOTSTRAP_MODE && bootMigrations.ok) {
   require('./services/mood-loader').ensureMoods().catch(err => console.log(`❌ Mood seeding failed: ${err.message}`));
 
   // Register the automated-backup job from data/backup.json
-  backupRoutes.start().catch(err => console.log(`❌ Backup schedule failed to start: ${err.message}`));
+  require('./services/backup-service').start().catch(err => console.log(`❌ Backup schedule failed to start: ${err.message}`));
 }
 
 // Load plugins BEFORE defining the catch-all route (skip in bootstrap mode).
@@ -498,8 +501,7 @@ const gracefulShutdown = () => {
 
   // Remove the services' jobs and one-shot timers: backup schedule, federation bootstrap/relay,
   // peer health checks, DHT refresh
-  backupRoutes?.stop();
-  ['./services/federation-service', './services/peer-service', './services/dht-service']
+  ['./services/backup-service', './services/federation-service', './services/peer-service', './services/dht-service']
     .forEach(name => loadedModule(name)?.stop());
 
   // Close the Neo4j driver once running jobs (a backup, say) are done with it; exit waits for it

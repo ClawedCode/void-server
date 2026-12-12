@@ -11,10 +11,10 @@ export const apiFetch = async (path, opts = {}) => {
   return res;
 };
 
-// JSON helper: object bodies are stringified; non-2xx throws the server's error message.
+// JSON helper: object bodies are stringified; non-2xx throws an Error with the server's error message,
+// the reply's `status` and its parsed body as `data` (null when it was not JSON).
 // requireSuccess: also throw on a `{ success: false }` body, for routes that report failure with a 200
 // (the message is the body's `error`, else its `message`).
-// The thrown Error carries the HTTP `status` and the parsed body as `data` (e.g. an error `code`).
 export const apiJson = async (path, { requireSuccess = false, ...opts } = {}) => {
   const headers = new Headers(opts.headers);
   let body = opts.body;

@@ -12,7 +12,6 @@ const router = express.Router();
 
 // List all browser profiles
 router.get('/', async (req, res) => {
-  console.log('🌐 GET /api/browsers');
   const browsers = await browserService.listBrowsers();
   const isDocker = browserService.isRunningInDocker();
   console.log(`✅ Listed ${browsers.length} browser profiles (docker: ${isDocker})`);
@@ -21,7 +20,6 @@ router.get('/', async (req, res) => {
 
 // Get port range info (must be before /:id to avoid matching "config" as id)
 router.get('/config/ports', async (req, res) => {
-  console.log('🌐 GET /api/browsers/config/ports');
   const portRange = browserService.getPortRange();
   const usedPorts = await browserService.getUsedPorts();
   res.json({ success: true, portRange, usedPorts });
@@ -29,7 +27,6 @@ router.get('/config/ports', async (req, res) => {
 
 // Get single browser profile
 router.get('/:id', async (req, res) => {
-  console.log(`🌐 GET /api/browsers/${req.params.id}`);
   const browser = await browserService.getBrowser(req.params.id);
 
   if (!browser) {
@@ -52,7 +49,6 @@ router.get('/:id/status', async (req, res) => {
 
 // Get Chrome/Chromium status (must be before /:id to avoid matching "chrome" as id)
 router.get('/config/chrome', async (req, res) => {
-  console.log('🌐 GET /api/browsers/config/chrome');
   const chromeInfo = browserService.getChromeStatus();
   res.json({ success: true, chrome: chromeInfo });
 });
@@ -60,7 +56,6 @@ router.get('/config/chrome', async (req, res) => {
 // Get authentication command for running Chrome on host (Docker mode)
 router.get('/:id/auth-command', async (req, res) => {
   const { url } = req.query;
-  console.log(`🌐 GET /api/browsers/${req.params.id}/auth-command`);
 
   const commands = await browserService.getAuthCommand(req.params.id, url);
 
@@ -74,7 +69,6 @@ router.get('/:id/auth-command', async (req, res) => {
 // Create new browser profile
 router.post('/', async (req, res) => {
   const { id, name, description, port, autoAssignPort = true, startUrl } = req.body;
-  console.log(`🌐 POST /api/browsers id=${id} name="${name}" port=${port || 'auto'} startUrl=${startUrl || 'none'}`);
 
   if (!id) {
     return res.status(400).json({ success: false, error: 'Browser ID is required' });
@@ -96,7 +90,6 @@ router.post('/', async (req, res) => {
 // Update browser profile
 router.put('/:id', async (req, res) => {
   const { name, description, port, startUrl } = req.body;
-  console.log(`🌐 PUT /api/browsers/${req.params.id} port=${port} startUrl=${startUrl !== undefined ? startUrl || 'none' : 'unchanged'}`);
 
   const result = await browserService.updateBrowser(req.params.id, { name, description, port, startUrl });
 
@@ -110,7 +103,6 @@ router.put('/:id', async (req, res) => {
 // Launch browser for authentication
 router.post('/:id/launch', async (req, res) => {
   const { url } = req.body;
-  console.log(`🌐 POST /api/browsers/${req.params.id}/launch url=${url || 'about:blank'}`);
 
   const result = await browserService.launchBrowser(req.params.id, { url });
 
@@ -123,7 +115,6 @@ router.post('/:id/launch', async (req, res) => {
 
 // Close running browser
 router.post('/:id/close', async (req, res) => {
-  console.log(`🌐 POST /api/browsers/${req.params.id}/close`);
 
   const result = await browserService.closeBrowser(req.params.id);
 
@@ -136,7 +127,6 @@ router.post('/:id/close', async (req, res) => {
 
 // Delete browser profile
 router.delete('/:id', async (req, res) => {
-  console.log(`🌐 DELETE /api/browsers/${req.params.id}`);
 
   const result = await browserService.deleteBrowser(req.params.id);
 

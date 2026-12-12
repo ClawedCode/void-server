@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Cpu, Server, SlidersHorizontal, FileCode, KeyRound, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { CustomSelect, EmptyState, confirm } from '@void/components/ui';
-import { request } from '../lib/request.js';
+import { usePluginApi } from '@void/contexts/PluginContext';
 import { Section, NumberField } from './Section.jsx';
 
 const DEFAULT_FORM = {
@@ -41,6 +41,7 @@ const Fact = ({ label, value, ok }) => (
 );
 
 const EnvironmentCard = ({ environment, refreshStatus }) => {
+  const { request } = usePluginApi();
   const [busy, setBusy] = useState(false);
   const refresh = async () => {
     setBusy(true);
@@ -99,6 +100,7 @@ const EnvironmentCard = ({ environment, refreshStatus }) => {
 };
 
 const RunnerCard = ({ status, refreshStatus }) => {
+  const { request } = usePluginApi();
   const [ssh, setSsh] = useState(status.settings.ssh);
   const [url, setUrl] = useState(status.settings.http.url);
   const [token, setToken] = useState('');
@@ -218,6 +220,7 @@ const targetOptions = status => {
 };
 
 export default function TrainingTab({ status, datasets, refreshStatus, onLaunched }) {
+  const { request } = usePluginApi();
   const options = targetOptions(status);
   const [picked, setDatasetId] = useState('');
   const datasetId = picked || datasets[0]?.id || '';

@@ -1,12 +1,16 @@
 // Pure helpers for the Animation page (unit-tested in tests/client-view.test.js).
 
-export const API = '/api/animation';
-
 export const FORMAT_OPTIONS = [
   { value: 'mp4', label: 'MP4 (H.264)' },
   { value: 'webm', label: 'WebM (VP9)' },
   { value: 'gif', label: 'GIF' },
 ];
+
+// A failed request as the page shows it: { error: { message, reasons, line, origin } } from apiJson's error
+// (the server's reply is its data)
+export const requestError = err => ({
+  error: { message: err.message, reasons: err.data?.reasons, line: err.data?.line, origin: err.data?.origin },
+});
 
 export const DEFAULT_SETTINGS = { width: '480', height: '270', fps: '30', durationSec: '4', format: 'mp4' };
 

@@ -16,7 +16,7 @@ const backupRoutes = require('../../server/routes/backup')
 const audit = require('../../server/services/audit-log')
 
 loadOrCreateKey(dataDir)
-const service = backupRoutes.backupService
+const service = require('../../server/services/backup-service').getBackupService()
 service.runBackup = async () => ({ success: false, error: 'Neo4j is not available' })
 
 let call = null
