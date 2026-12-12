@@ -2,7 +2,6 @@
 
 const express = require('express');
 const { getFederationService } = require('../../services/federation-service');
-const { requireFederationRole } = require('../../middleware/federation-auth');
 const tokenGate = require('../../services/token-gate-service');
 
 const router = express.Router();
@@ -63,15 +62,6 @@ router.post('/token-gate/challenge', async (req, res) => {
 
   const federation = getFederationService();
   res.json({ success: true, ...await tokenGate.createWalletChallenge(wallet, federation.identity.serverId) });
-});
-
-// POST /api/federation/token-gate/clear-cache - Clear balance cache
-router.post('/token-gate/clear-cache', requireFederationRole('admin'), (req, res) => {
-  const { wallet } = req.body;
-
-  tokenGate.clearCache(wallet);
-
-  res.json({ success: true, cleared: wallet || 'all' });
 });
 
 module.exports = router;

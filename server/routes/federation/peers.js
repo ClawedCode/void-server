@@ -263,33 +263,4 @@ router.post('/peers/neo4j/sync', requireFederationRole('admin'), async (req, res
   });
 });
 
-// POST /api/federation/peers/neo4j/health-check - Run health checks
-router.post('/peers/neo4j/health-check', requireFederationRole('admin'), async (req, res) => {
-
-  const peerService = ensurePeerServiceInitialized();
-  await peerService.runHealthChecks();
-
-  const stats = await peerService.getStats();
-
-  res.json({
-    success: true,
-    stats
-  });
-});
-
-// POST /api/federation/peers/neo4j/cleanup - Clean up duplicate peers
-router.post('/peers/neo4j/cleanup', requireFederationRole('admin'), async (req, res) => {
-
-  const federation = getFederationService();
-  const peerService = ensurePeerServiceInitialized();
-  await peerService.cleanupDuplicateServerIds();
-  await peerService.reconcile(federation);
-
-  res.json({
-    success: true,
-    message: 'Cleanup complete',
-    count: federation.getAllPeers().length
-  });
-});
-
 module.exports = router;
