@@ -124,7 +124,7 @@ const PluginViewer = ({ plugin: propPlugin }) => {
         setPluginComponent(() => found.component);
       }
     } else {
-      // If no routes defined, check for default export or first named export
+      // Older entries without routes: the first exported component (defaultNav is a legacy, unread export)
       const moduleKeys = Object.keys(pluginModule).filter(
         k => !['routes', 'defaultNav', 'componentMap', 'App'].includes(k)
       );

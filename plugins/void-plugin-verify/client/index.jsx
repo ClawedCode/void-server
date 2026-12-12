@@ -4,7 +4,7 @@
  * Exports all client components for dynamic loading by void-server-core.
  */
 
-// Route definitions from manifest
+// Pages under the mount path ("" is the mount path itself)
 export const routes = [
   {
     path: '',
@@ -12,13 +12,6 @@ export const routes = [
     title: 'Verify Signature'
   }
 ];
-
-// Default navigation config
-export const defaultNav = {
-  section: null,
-  title: 'Verify',
-  icon: 'shield'
-};
 
 // Component map for dynamic loading
 export const componentMap = {

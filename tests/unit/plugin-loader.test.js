@@ -358,3 +358,133 @@ test('unloadPlugin (disable, uninstall) removes the plugin\'s scheduled jobs as 
   require('../../server/plugin-loader').unloadPlugin('void-plugin-cron', core)
   assert.deepEqual(scheduler.list(), [])
 })
+
+// Writes a plugin directory from { relative path: contents } (objects are written as JSON)
+const writePluginFiles = (dir, name, files) => {
+  const pluginDir = path.join(dir, name)
+  for (const [file, contents] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(pluginDir, file)), { recursive: true })
+    fs.writeFileSync(path.join(pluginDir, file), typeof contents === 'string' ? contents : JSON.stringify(contents))
+  }
+  return pluginDir
+}
+
+// A server entry that records it ran, as data/<name>/ran
+const marker = (label) => `module.exports = (app, ctx) => require('fs').writeFileSync(require('path').join(ctx.dataDir, 'ran'), '${label}')`
+const ran = (core, name) => {
+  const file = path.join(core.dataRoot, name, 'ran')
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
+}
+
+test('the server entry: manifest server.entry first, then package.json main or index.js, else client only', async (t) => {
+  const lines = quiet(t)
+  const pluginsDir = tmpDir('plugins-')
+  writePluginFiles(pluginsDir, 'void-plugin-declared', {
+    'manifest.json': { name: 'void-plugin-declared', server: { entry: 'server/entry.js' } },
+    'package.json': { main: 'legacy.js' },
+    'legacy.js': marker('main'),
+    'server/entry.js': marker('server.entry')
+  })
+  writePluginFiles(pluginsDir, 'void-plugin-main', {
+    'manifest.json': { name: 'void-plugin-main' },
+    'package.json': { main: 'server/index.js' },
+    'server/index.js': marker('main')
+  })
+  writePluginFiles(pluginsDir, 'void-plugin-root', { 'manifest.json': { name: 'void-plugin-root' }, 'index.js': marker('index.js') })
+  // Written for an older server: fields it no longer reads, and a server.entry that was never checked
+  writePluginFiles(pluginsDir, 'void-plugin-legacy', {
+    'manifest.json': {
+      name: 'void-plugin-legacy',
+      server: { entry: 'server/missing.js' },
+      client: { entry: 'client/index.jsx', routes: [{ path: '', component: 'LegacyPage', title: 'Legacy' }] },
+      dependencies: { runtime: ['lucide-react'], devDependencies: [] }
+    },
+    'package.json': { main: 'server/index.js' },
+    'server/index.js': marker('main')
+  })
+  writePluginFiles(pluginsDir, 'void-plugin-pages', {
+    'manifest.json': { name: 'void-plugin-pages', client: { entry: 'client/index.jsx' }, nav: { title: 'Pages', icon: 'file' } },
+    'client/index.jsx': 'export const routes = []'
+  })
+  const core = makeCore({ pluginDirs: [pluginsDir] })
+
+  const loaded = await loadPlugins(express(), core)
+  const byName = Object.fromEntries(loaded.map(p => [p.name, p]))
+
+  assert.deepEqual(Object.keys(byName).sort(), ['void-plugin-declared', 'void-plugin-legacy', 'void-plugin-main', 'void-plugin-pages', 'void-plugin-root'])
+  assert.deepEqual(getLoadFailures(), [])
+  assert.equal(ran(core, 'void-plugin-declared'), 'server.entry')
+  assert.equal(ran(core, 'void-plugin-main'), 'main')
+  assert.equal(ran(core, 'void-plugin-root'), 'index.js')
+  assert.equal(ran(core, 'void-plugin-legacy'), 'main')
+  assert.ok(lines.some(l => l.includes('void-plugin-legacy') && l.includes('server/missing.js')))
+  assert.equal(byName['void-plugin-pages'].status, 'active')
+  assert.equal(byName['void-plugin-pages'].navTitle, 'Pages')
+  assert.equal(fs.existsSync(path.join(core.dataRoot, 'void-plugin-pages')), false, 'a client-only plugin gets no ctx')
+  assert.ok(lines.some(l => l.includes('void-plugin-pages') && l.includes('client only')))
+  for (const field of ['clientRoutes', 'clientEntry', 'configurable']) {
+    assert.equal(field in byName['void-plugin-legacy'], false, field)
+  }
+})
+
+test('a server entry that cannot be found is a load failure', async (t) => {
+  quiet(t)
+  const pluginsDir = tmpDir('plugins-')
+  writePluginFiles(pluginsDir, 'void-plugin-gone', { 'manifest.json': { name: 'void-plugin-gone', server: { entry: 'server/index.js' } } })
+  writePluginFiles(pluginsDir, 'void-plugin-escape', {
+    'manifest.json': { name: 'void-plugin-escape', server: { entry: '../void-plugin-ok/index.js' } },
+    'index.js': 'module.exports = () => {}'
+  })
+  writePluginFiles(pluginsDir, 'void-plugin-badmain', { 'manifest.json': { name: 'void-plugin-badmain' }, 'package.json': { main: 'server/index.js' } })
+  writePluginFiles(pluginsDir, 'void-plugin-ok', { 'manifest.json': { name: 'void-plugin-ok' }, 'index.js': 'module.exports = () => {}' })
+
+  const loaded = await loadPlugins(express(), makeCore({ pluginDirs: [pluginsDir] }))
+
+  assert.deepEqual(loaded.map(p => p.name), ['void-plugin-ok'])
+  const failures = Object.fromEntries(getLoadFailures().map(f => [f.name, f.reason]))
+  assert.match(failures['void-plugin-gone'], /server\.entry "server\/index\.js" not found/)
+  assert.match(failures['void-plugin-escape'], /outside the plugin directory/)
+  assert.match(failures['void-plugin-badmain'], /"main" "server\/index\.js" not found/)
+  for (const f of getLoadFailures()) assert.equal(f.reason.includes(pluginsDir), false, 'no absolute paths')
+})
+
+test('minServerVersion newer than the running server skips the plugin with a load failure', async (t) => {
+  const lines = quiet(t)
+  const pluginsDir = tmpDir('plugins-')
+  const plugin = (name, manifest) => writePluginFiles(pluginsDir, name, { 'manifest.json': { name, ...manifest }, 'index.js': marker(name) })
+  plugin('void-plugin-future', { minServerVersion: '0.19.0' })
+  plugin('void-plugin-same', { minServerVersion: '0.18.0' })
+  plugin('void-plugin-older', { minServerVersion: 'v0.9.12' })
+  plugin('void-plugin-any', {})
+  plugin('void-plugin-garbled', { minServerVersion: 'soon' })
+  const core = makeCore({ pluginDirs: [pluginsDir], appVersion: '0.18.0' })
+
+  const loaded = await loadPlugins(express(), core)
+
+  assert.deepEqual(loaded.map(p => p.name).sort(), ['void-plugin-any', 'void-plugin-garbled', 'void-plugin-older', 'void-plugin-same'])
+  assert.deepEqual(getLoadFailures(), [{ name: 'void-plugin-future', reason: getLoadFailures()[0].reason }])
+  assert.match(getLoadFailures()[0].reason, /Requires void-server 0\.19\.0 or later \(this is 0\.18\.0\)/)
+  assert.equal(ran(core, 'void-plugin-future'), null, 'its code never ran')
+  assert.ok(lines.some(l => l.includes('Skipping void-plugin-future')))
+
+  // Without a known app version nothing is skipped
+  const unknown = await loadPlugins(express(), makeCore({ pluginDirs: [pluginsDir] }))
+  assert.equal(unknown.length, 5)
+})
+
+test('the in-tree client-only plugins (ascii, verify) load without a server entry', async (t) => {
+  quiet(t)
+  const pluginsDir = tmpDir('plugins-')
+  for (const name of ['void-plugin-ascii', 'void-plugin-verify']) {
+    fs.symlinkSync(path.join(__dirname, '..', '..', 'plugins', name), path.join(pluginsDir, name), 'dir')
+  }
+  const pkg = require('../../package.json')
+
+  const loaded = await loadPlugins(express(), makeCore({ pluginDirs: [pluginsDir], appVersion: pkg.version }))
+
+  assert.deepEqual(getLoadFailures(), [])
+  assert.deepEqual(loaded.map(p => [p.name, p.mountPath, p.status]), [
+    ['void-plugin-ascii', '/ascii', 'active'],
+    ['void-plugin-verify', '/verify', 'active']
+  ])
+})

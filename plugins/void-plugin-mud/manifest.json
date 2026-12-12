@@ -38,9 +38,5 @@
       "description": "Active world and the last play-through"
     }
   ],
-  "defaultMountPath": "/mud",
-  "dependencies": {
-    "runtime": ["react-router-dom", "react-hot-toast", "lucide-react"],
-    "devDependencies": []
-  }
+  "defaultMountPath": "/mud"
 }

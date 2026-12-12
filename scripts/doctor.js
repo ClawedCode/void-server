@@ -225,13 +225,27 @@ const parseComposePs = (stdout) => {
   return text.split('\n').map(line => parseJson(line).value).filter(Boolean)
 }
 
-// The module the plugin loader will require: package.json "main", else index.js.
-const pluginEntry = (dir) => {
+// The module require() finds for a plugin directory: package.json "main", else index.js
+const nodeEntry = (dir) => {
   const main = readJsonFile(path.join(dir, 'package.json'))?.value?.main
-  const candidates = typeof main === 'string' && main
-    ? [main, `${main}.js`, `${main}.json`, path.join(main, 'index.js')]
-    : ['index.js', 'index.json']
-  return candidates.map(c => path.join(dir, c)).find(file => statOf(file)?.isFile()) || null
+  const mains = typeof main === 'string' && main ? [main, `${main}.js`, `${main}.json`, path.join(main, 'index.js')] : []
+  const file = [...mains, 'index.js', 'index.json'].map(c => path.join(dir, c)).find(f => statOf(f)?.isFile())
+  return { file: file || null, main }
+}
+
+// The server entry the plugin loader will require, resolved as server/lib/plugin-manifest.js does: manifest
+// "server.entry", else nodeEntry. { file } (null: a client-only plugin) or { error }.
+const pluginEntry = (dir, manifest) => {
+  const declared = manifest?.server?.entry
+  const declaredFile = typeof declared === 'string' && declared.trim() ? path.resolve(dir, declared) : null
+  const inside = declaredFile && !path.relative(path.resolve(dir), declaredFile).startsWith('..')
+  if (declaredFile && !inside) return { error: `server.entry ${JSON.stringify(declared)} is outside the plugin directory` }
+  if (declaredFile && statOf(declaredFile)?.isFile()) return { file: declaredFile }
+  const { file, main } = nodeEntry(dir)
+  if (file) return { file }
+  if (declaredFile) return { error: `server.entry ${JSON.stringify(declared)} not found` }
+  if (main !== undefined) return { error: `package.json "main" ${JSON.stringify(main)} not found` }
+  return { file: null }
 }
 
 const normalizeBodyLimit = (value) => {
@@ -268,8 +282,14 @@ const checkPlugin = (ctx, dir, disabled) => {
   if (typeof name !== 'string' || !name.startsWith(PLUGIN_PREFIX) || !SAFE_ID.test(name)) {
     return { ...base, ...fail(`${where}: manifest name ${JSON.stringify(name)} must start with ${PLUGIN_PREFIX} and use only letters, digits, - and _`, 'Fix "name" in manifest.json; the loader skips this plugin') }
   }
-  if (!pluginEntry(dir)) {
-    return { ...base, ...fail(`${where}: no server entry (package.json "main" or index.js)`, 'Add the server entry the manifest describes, or reinstall the plugin') }
+  const entry = pluginEntry(dir, manifest)
+  if (entry.error) {
+    return { ...base, ...fail(`${where}: ${entry.error}`, 'Fix "server.entry" in manifest.json (remove it for a client-only plugin), or reinstall the plugin') }
+  }
+  const min = manifest?.minServerVersion
+  const running = ctx.pkg?.version
+  if (!disabled && typeof min === 'string' && running && compareVersions(parseVersion(running), parseVersion(min)) < 0) {
+    return { ...base, ...fail(`${name} requires void-server ${min} or later (this is ${running}); the loader skips it`, 'Update void-server, or install an older version of the plugin') }
   }
   const notes = []
   const unknown = (Array.isArray(manifest?.capabilities) ? manifest.capabilities : []).filter(c => !CAPABILITIES.includes(c))
@@ -278,7 +298,7 @@ const checkPlugin = (ctx, dir, disabled) => {
     notes.push(`invalid bodyLimit ${JSON.stringify(manifest.bodyLimit)} ignored`)
   }
   if (!manifest) notes.push('no manifest.json, loader defaults apply')
-  const state = disabled ? ' (disabled)' : ''
+  const state = `${entry.file ? '' : ' (client only)'}${disabled ? ' (disabled)' : ''}`
   const worker = !disabled && Array.isArray(manifest?.capabilities) && manifest.capabilities.includes('worker') ? workerNote(ctx, name) : null
   if (worker?.crashed) {
     return { ...base, ...warn(`${name}: ${[worker.text, ...notes].join('; ')}`, 'Read the server log (npm run logs) and the plugin page; disable and enable the plugin, or restart the server, to try again') }
