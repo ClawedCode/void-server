@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 const { packageById } = require('./../services/ai/packages');
-const { isLoopbackSocket } = require('./../middleware/access');
+const { isLoopbackSocket } = require('../middleware/locality');
 
 const MAX_INPUT_BYTES = 4096;
 const IDLE_MS = 10 * 60 * 1000;
