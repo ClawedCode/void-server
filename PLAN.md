@@ -29,6 +29,8 @@ Immutable, signed, content-addressed records of shared memories, addressed by CI
 - [ ] A failed publish after the IPFS add leaves a pinned record nothing refers to; sweep or reuse it
 - [ ] Restore: fall back to an exclusive copy where the filesystem has no hard links; report merged log lines in the restore result, the audit entry and the client's result line
 - [ ] Unit tests for client/src/components/memories/recordState.js
+- [ ] Give `cidDigest` its own length cap (server/services/federation/records/record-format.js): every caller bounds its input today, but base58 and base36 decoding is quadratic
+- [ ] Refuse a calendar date that does not exist when normalising a memory timestamp (record-format.js `isoTimestamp`); the graph never stores one, so this only guards other callers
 
 ### Receiving and mirroring
 - [ ] Import by CID through the memory inbox, the two peer routes, the mirror job with its limits, drop and block, the Records tab
