@@ -6,7 +6,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 
-const { createMemoryInbox, validateBulk, isInboxId, MAX_ITEMS } = require('../../server/services/memory-inbox')
+const { createMemoryInbox, validateBulk, isInboxId, MAX_ITEMS, registerApprovalHook, isUntrustedSource } = require('../../server/services/memory-inbox')
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -180,6 +180,68 @@ test('approving a federation or marketplace item records its origin after the wr
     { kind: 'federation', source: { sourceServerId: 'void-peer', originalId: 'mem_042', contentHash: 'abc' }, memoryId: 'fed_peer_042' },
     { kind: 'marketplace', source: { cid: 'bafy1', sourceServerId: 'void-peer' }, memoryId: 'mem_9' }
   ])
+})
+
+const recordProposal = (text, source = {}, extra = {}) => ({
+  kind: 'record',
+  reason: 'Published record by 7xKXtg2C…',
+  source: { cid: 'bafkreihead', root: 'bafkreiroot', author: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', ...source },
+  proposed: { text, context: 'from a record', category: 'void', tags: ['a'], importance: 0.6, stage: 2, timestamp: '2026-12-10T00:00:00.000Z', scope: 'shared' },
+  ...extra
+})
+
+test('a record proposal is held as untrusted and approved through the create path with source record', async (t) => {
+  const { inbox, created } = setup(t)
+  assert.equal(isUntrustedSource('record'), true)
+  assert.doesNotThrow(() => registerApprovalHook('record', async () => {}))
+  const { held: [item], skipped } = await inbox.propose([recordProposal('A published thought')])
+  assert.deepEqual(skipped, [])
+  assert.equal(item.kind, 'record')
+  assert.deepEqual(item.source, { cid: 'bafkreihead', root: 'bafkreiroot', author: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU' })
+  const out = await inbox.approve(item.id)
+  assert.equal(out.updated, undefined)
+  assert.equal(created.length, 1)
+  assert.equal(created[0].source, 'record')
+  assert.equal(created[0].scope, 'shared')
+  assert.deepEqual(created[0].content, { text: 'A published thought', context: 'from a record', impact: '', significance: 'normal' })
+})
+
+test('an item that changes an existing memory keeps its previous text and is approved through updateMemory', async (t) => {
+  const updated = []
+  const hooks = []
+  const { inbox, created } = setup(t, {
+    updateMemory: async (id, data) => { updated.push([id, data]); return { id, scope: 'shared', category: data.category, ...data } },
+    memoryExists: async (id) => id === 'mem_imported',
+    afterCreate: { record: async (item, memory) => { hooks.push([item.source.cid, memory.id]) } }
+  })
+  const proposal = recordProposal('The corrected thought', { memoryId: 'mem_imported', cid: 'bafkreipatch' }, { previous: { text: 'x'.repeat(5000) } })
+  const { held: [item] } = await inbox.propose([proposal])
+  assert.equal(item.source.memoryId, 'mem_imported')
+  assert.equal(item.previous.text.length, 4000, 'previous text is clipped like text')
+
+  const out = await inbox.approve(item.id, { content: 'The corrected thought, owner-edited', category: 'social' })
+  assert.equal(out.updated, true)
+  assert.equal(out.memory.id, 'mem_imported')
+  assert.equal(created.length, 0, 'not created')
+  assert.deepEqual(updated, [['mem_imported', {
+    content: { text: 'The corrected thought, owner-edited', context: 'from a record' },
+    category: 'social',
+    tags: ['a'],
+    importance: 0.6,
+    stage: 2
+  }]])
+  assert.deepEqual(hooks, [['bafkreipatch', 'mem_imported']])
+  assert.equal((await inbox.list()).count, 0)
+})
+
+test('an item for a memory that no longer exists is 409 and stays; a scope edit on it is 400', async (t) => {
+  const updated = []
+  const { inbox } = setup(t, { updateMemory: async (id, data) => { updated.push(id); return { id, ...data } }, memoryExists: async () => false })
+  const { held: [item] } = await inbox.propose([recordProposal('The corrected thought', { memoryId: 'mem_gone' }, { previous: { text: 'old' } })])
+  await assert.rejects(inbox.approve(item.id), (err) => err.status === 409 && err.message === 'The memory this change applies to no longer exists')
+  await assert.rejects(inbox.approve(item.id, { scope: 'space:work' }), (err) => err.status === 400)
+  assert.deepEqual(updated, [])
+  assert.deepEqual((await inbox.list()).items.map(i => i.id), [item.id])
 })
 
 test('dismiss drops the item and keeps a hash tombstone that expires', async (t) => {

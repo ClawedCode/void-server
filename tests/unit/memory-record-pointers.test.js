@@ -12,6 +12,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 
 const { formatMemoryFromNeo4j } = require('../../server/services/memory-service')
+const { isWithdrawnImport } = require('../../server/services/memory-record-state')
 const { snapshotOf, snapshotHash, contentHash } = require('../../server/services/federation/records/record-format')
 
 const props = {
@@ -41,7 +42,9 @@ test('edited compares the memory with the content hash of its record', () => {
     author: 'author',
     hash: snapshotHash(published),
     withdrawnAt: null,
-    edited: false
+    edited: false,
+    imported: false,
+    kept: false
   })
   assert.equal(recordOf({ recordContentHash, content: 'The loom holds, mended.' }).edited, true)
   assert.equal(recordOf({ recordContentHash, tags: ['a', 'b', 'c'] }).edited, true)
@@ -65,4 +68,28 @@ test('a published memory that no longer fits the record limits is reported as ed
 
 test('withdrawnAt passes through', () => {
   assert.equal(recordOf({ recordWithdrawnAt: '2026-12-11T00:00:05.000Z' }).withdrawnAt, '2026-12-11T00:00:05.000Z')
+})
+
+test('an imported memory says so, is never reported as edited, and carries its kept mark', () => {
+  const recordContentHash = contentHash(published)
+  const imported = recordOf({ recordContentHash, source: 'record', content: 'Owner-edited wording.' })
+  assert.equal(imported.imported, true)
+  assert.equal(imported.edited, false)
+  assert.equal(imported.kept, false)
+  assert.equal(recordOf({ recordContentHash, content: 'Owner-edited wording.' }).imported, false)
+  assert.equal(recordOf({ source: 'record', recordWithdrawnAt: '2026-12-11T00:00:05.000Z', recordKeptAt: '2026-12-12T00:00:00.000Z' }).kept, true)
+})
+
+test('isWithdrawnImport: an imported memory with a withdrawn mark and no kept mark, mapped or raw', () => {
+  const at = '2026-12-11T00:00:05.000Z'
+  const mapped = (changes) => formatMemoryFromNeo4j({ properties: { ...props, ...pointers, ...changes } })
+  assert.equal(isWithdrawnImport(mapped({ source: 'record', recordWithdrawnAt: at })), true)
+  assert.equal(isWithdrawnImport(mapped({ source: 'record', recordWithdrawnAt: at, recordKeptAt: at })), false)
+  assert.equal(isWithdrawnImport(mapped({ source: 'record' })), false)
+  assert.equal(isWithdrawnImport(mapped({ recordWithdrawnAt: at })), false, 'an own withdrawn memory stays in recall')
+  assert.equal(isWithdrawnImport({ source: 'record', recordWithdrawnAt: at }), true)
+  assert.equal(isWithdrawnImport({ source: 'record', recordWithdrawnAt: at, recordKeptAt: at }), false)
+  assert.equal(isWithdrawnImport({ source: 'manual', recordWithdrawnAt: at }), false)
+  assert.equal(isWithdrawnImport({ source: 'record', record: null, recordWithdrawnAt: at }), true)
+  assert.equal(isWithdrawnImport(null), false)
 })

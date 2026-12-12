@@ -1,12 +1,42 @@
 // Imports a published record by its CID: fetches the block and the records it depends on (its root and target)
 // from IPFS, verifies each, checks they belong together, and only then pins and stores them, dependencies first.
+//
+// importByCid then acts on what it imported, by kind, never writing a memory itself:
+// - publish (or a patch of a record not imported yet): the current version is held in the memory inbox as a
+//   `record` item; approving it creates the memory and points it at that version (the approval hook below)
+// - patch of an imported memory: the new version is held as a change to that memory, with its current text
+// - invalidate of an imported memory: the memory is marked withdrawn (recall leaves it out) and the owner told
+// - annotate, or anything with no imported memory to act on: only stored
+// A patch or invalidate by anyone but the root's author is not accepted (the lineage rejects it).
 const { HttpError } = require('../../../lib/http-error')
 const { verifyRecord, isRecordCid } = require('./record-format')
 const { ORIGIN } = require('./record-store')
+const { getRecordService } = require('./record-service')
+const { registerApprovalHook } = require('../../memory-inbox')
 
 const DEFAULT_MAX_RECORDS = 50
 
-const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS }) => {
+// How an author is named in an inbox reason
+const shortAuthor = (author) => `${author.slice(0, 8)}…`
+
+// What the inbox holds for a version of a record: the memory it carries, recalled everywhere
+const proposedOf = (memory) => ({
+  text: memory.text,
+  context: memory.context,
+  category: memory.category,
+  tags: memory.tags,
+  importance: memory.importance,
+  stage: memory.stage,
+  timestamp: memory.timestamp,
+  scope: 'shared'
+})
+
+const FEATURE_OFF = {
+  ipfs: 'The IPFS feature is off, so records cannot be fetched.',
+  federation: 'The federation feature is off.'
+}
+
+const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, records, inbox, graph, notify, features }) => {
   // One record: from the store when held, else fetched and verified. Nothing is written here.
   const load = async (cid) => {
     const held = await store.get(cid)
@@ -67,7 +97,115 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS })
     return { cid, record: target.record, root: rootOf(target), added: fresh.map((e) => e.cid) }
   }
 
-  return { fetchWithDependencies }
+  // Hold a proposal in the inbox; one the inbox does not hold (already pending, recently decided, full) is a 409
+  const hold = async (proposal) => {
+    const { held, skipped } = await inbox.propose([proposal])
+    if (!held.length) throw new HttpError(409, `Not held for review: ${skipped[0]?.reason ?? 'not held'}`)
+    return held[0].id
+  }
+
+  // A record item of this root already waiting for review with another version: a second item would let the
+  // owner approve two memories, or two corrections, of one record
+  const assertNoOtherVersionPending = async (root, head) => {
+    const pending = (await inbox.list()).items.find((i) => i.kind === 'record' && i.source?.root === root && i.source?.cid !== head)
+    if (pending) throw new HttpError(409, `Not held for review: another version of this record is waiting in the inbox (${pending.id})`)
+  }
+
+  const importByCid = async (cid) => {
+    const off = Object.keys(FEATURE_OFF).filter((id) => !features.isEnabled(id))
+    if (off.length) throw new HttpError(409, off.map((id) => FEATURE_OFF[id]).join(' '))
+
+    const { record, root } = await fetchWithDependencies(cid)
+    const loaded = await records.lineageOf(root)
+    if (!loaded) throw new HttpError(409, 'The root record is not available on this server')
+    const { lineage } = loaded
+    const rejected = lineage.rejected.find((r) => r.cid === cid)
+    if (rejected) throw new HttpError(400, `This record is not accepted in its history: ${rejected.reason}`)
+
+    const { kind } = record
+    const result = (outcome, message, extra = {}) => {
+      console.log(`📥 Record ${cid} (${kind}, root ${root}): ${outcome}${extra.inboxId ? ` as ${extra.inboxId}` : ''}${extra.memoryId ? ` for ${extra.memoryId}` : ''}`)
+      return { cid, kind, root, outcome, ...extra, message }
+    }
+    if (kind === 'annotate') return result('stored', 'The note is stored with the record it belongs to.')
+    if (await store.isOwn(root)) throw new HttpError(409, 'This is a record you published')
+
+    const [memory] = await graph.memoriesByRoot(root)
+    if (kind === 'invalidate') {
+      if (!memory) return result('stored', 'The withdrawal is stored. No memory was imported from this record.')
+      const { withdrawn } = lineage
+      await graph.markWithdrawn(root, withdrawn.createdAt)
+      await notify({
+        title: 'A record you imported was withdrawn',
+        body: withdrawn.note || 'No reason given',
+        priority: 'normal',
+        source: 'core:records',
+        dedupKey: `record-withdrawn:${root}`,
+        link: '/memories'
+      })
+      return result('withdrawn', 'The memory imported from this record is marked withdrawn and left out of recall.', { memoryId: memory.id })
+    }
+
+    const head = lineage.versions.find((v) => v.cid === lineage.head)
+    const source = { cid: lineage.head, root, author: lineage.author }
+    if (lineage.withdrawn) throw new HttpError(409, 'This record was withdrawn by its author')
+
+    if (kind === 'publish' || !memory) {
+      if (memory) throw new HttpError(409, `This record is already imported (memory ${memory.id})`)
+      await assertNoOtherVersionPending(root, lineage.head)
+      const inboxId = await hold({
+        kind: 'record',
+        reason: `Published record by ${shortAuthor(lineage.author)}`,
+        source,
+        proposed: proposedOf(head.record.memory)
+      })
+      return result('held', 'The record is waiting for your review in the memory inbox.', { inboxId })
+    }
+
+    // A patch of a record a memory was imported from
+    if (memory.head === lineage.head) {
+      return result('stored', 'The imported memory already has the current version of this record.', { memoryId: memory.id })
+    }
+    await assertNoOtherVersionPending(root, lineage.head)
+    const inboxId = await hold({
+      kind: 'record',
+      reason: `Correction by ${shortAuthor(lineage.author)}`,
+      source: { ...source, memoryId: memory.id },
+      previous: { text: memory.text },
+      proposed: proposedOf(head.record.memory)
+    })
+    return result('edit-held', 'The correction is waiting for your review in the memory inbox.', { inboxId, memoryId: memory.id })
+  }
+
+  return { fetchWithDependencies, importByCid }
 }
 
-module.exports = { createRecordImporter }
+// After the owner approves a record item: point the memory at the version that was proposed
+const pointApproved = (records) => (item, memory) =>
+  records.pointImported(memory.id, { root: item.source.root, head: item.source.cid })
+
+registerApprovalHook('record', (item, memory) => pointApproved(getRecordService())(item, memory))
+
+let shared = null
+const getRecordImporter = () => {
+  if (shared) return shared
+  const ipfsService = require('../../ipfs-service')
+  const { getRecordStore } = require('./record-store')
+  const { neo4jGraph } = require('./record-service')
+  const { getMemoryInbox } = require('../../memory-inbox')
+  const { getNotifications } = require('../../notifications')
+  const { getFeatureRegistry } = require('../../feature-registry')
+  const graph = neo4jGraph()
+  shared = createRecordImporter({
+    store: getRecordStore(),
+    ipfs: { getBlock: ipfsService.getBlock, pinCid: ipfsService.pinCid },
+    records: getRecordService(),
+    inbox: getMemoryInbox(),
+    graph: { memoriesByRoot: graph.memoriesByRoot, markWithdrawn: graph.markWithdrawn },
+    notify: (notification) => getNotifications().notify(notification),
+    features: getFeatureRegistry()
+  })
+  return shared
+}
+
+module.exports = { createRecordImporter, getRecordImporter, pointApproved }

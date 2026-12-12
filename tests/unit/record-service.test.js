@@ -44,6 +44,7 @@ function setup() {
   const addCalls = []
   const ipfs = { addRecord: async (bytes, cid) => (addCalls.push(cid), cid) }
   const withdrawnCalls = []
+  const keptCalls = []
   // Like the real graph: the pointers show up on the memory as `record`
   const graph = {
     getMemory: async (id) => memories.get(id) || null,
@@ -56,14 +57,15 @@ function setup() {
       withdrawnCalls.push([root, at])
       for (const memory of memories.values()) if (memory.record?.root === root) memory.record.withdrawnAt = at
     },
-    rootInUse: async (root, exceptId) => [...memories.values()].some((m) => m.id !== exceptId && m.record?.root === root)
+    rootInUse: async (root, exceptId) => [...memories.values()].some((m) => m.id !== exceptId && m.record?.root === root),
+    setKept: async (id, at) => { keptCalls.push([id, at]) }
   }
   const features = { isEnabled: () => true }
   // One second later on every call, so records sort by time
   let tick = 0
   const now = () => new Date(Date.UTC(2026, 11, 11, 0, 0, tick++))
   const service = createRecordService({ store, wallet, ipfs, graph, features, now })
-  return { dir, store, memories, pointers, wallet, ipfs, graph, features, service, addCalls, withdrawnCalls, signCalls }
+  return { dir, store, memories, pointers, wallet, ipfs, graph, features, service, addCalls, withdrawnCalls, signCalls, keptCalls }
 }
 
 test('publishing writes one verified own record and points the memory at it', async () => {
@@ -668,4 +670,49 @@ test('a memory with the snapshot of a patched root no memory points at gets a fr
   const third = await service.publishMemory('m3')
   assert.equal(third.reused, false)
   assert.notEqual(third.cid, first.cid)
+})
+
+test('pointImported points a memory at an imported version, with the root author, its hashes and the withdrawal', async () => {
+  const { service, store, pointers } = setup()
+  const snap = { ...snapshotOf(fakeMemory('x', 'Imported thought.')) }
+  const root = await heldRecord(store, otherAuthor, { kind: 'publish', memory: snap, createdAt: '2026-12-11T10:00:00.000Z' }, 'cid-import')
+  const fix = await heldRecord(store, otherAuthor, { kind: 'patch', root: root.cid, target: root.cid, prev: root.cid, memory: { ...snap, text: 'Imported, corrected.' }, createdAt: '2026-12-11T11:00:00.000Z' }, 'cid-import')
+  await service.pointImported('m1', { root: root.cid, head: fix.cid })
+  assert.deepEqual(pointers.get('m1'), pointersFor(root.cid, fix.cid, otherAuthor, fix.record.memory, null))
+  await service.pointImported('m2', { root: root.cid, head: root.cid })
+  assert.deepEqual(pointers.get('m2'), pointersFor(root.cid, root.cid, otherAuthor, root.record.memory, null))
+
+  const gone = await heldRecord(store, otherAuthor, { kind: 'invalidate', root: root.cid, target: root.cid, prev: fix.cid, createdAt: '2026-12-11T13:00:00.000Z' }, 'cid-import')
+  await service.pointImported('m1', { root: root.cid, head: fix.cid })
+  assert.equal(pointers.get('m1').withdrawnAt, gone.record.createdAt)
+
+  const unknown = cidOf(Buffer.from('a root this server does not hold'))
+  await assert.rejects(service.pointImported('m1', { root: unknown, head: unknown }), (e) => e.status === 409)
+  await assert.rejects(service.pointImported('m1', { root: root.cid, head: unknown }), (e) => e.status === 409)
+  assert.equal(pointers.get('m1').head, fix.cid)
+})
+
+test('keepImported marks a withdrawn imported memory kept and refuses anything else', async () => {
+  const { service, memories, keptCalls } = setup()
+  const at = '2026-12-11T13:00:00.000Z'
+  memories.get('m1').record = { root: 'bafkreiroot', head: 'bafkreiroot', author: otherAuthor, withdrawnAt: at, imported: true, kept: false }
+  memories.get('m2').record = { root: 'bafkreiroot', head: 'bafkreiroot', author: otherAuthor, withdrawnAt: null, imported: true, kept: false }
+  memories.set('m3', { ...fakeMemory('m3', 'Own.'), record: { root: 'bafkreiown', head: 'bafkreiown', author, withdrawnAt: at, imported: false, kept: false } })
+  await assert.rejects(service.keepImported('missing'), (e) => e.status === 404)
+  await assert.rejects(service.keepImported('m2'), (e) => e.status === 409)
+  await assert.rejects(service.keepImported('m3'), (e) => e.status === 409)
+  assert.deepEqual(keptCalls, [])
+  const kept = await service.keepImported('m1')
+  assert.equal(kept.id, 'm1')
+  assert.match(kept.keptAt, /^2026-12-11T/)
+  assert.deepEqual(keptCalls, [['m1', kept.keptAt]])
+})
+
+test('lineageOf reads a held root, or null', async () => {
+  const { service } = setup()
+  const first = await service.publishMemory('m1')
+  const loaded = await service.lineageOf(first.cid)
+  assert.equal(loaded.lineage.head, first.cid)
+  assert.deepEqual(loaded.unavailable, [])
+  assert.equal(await service.lineageOf(cidOf(Buffer.from('nothing held'))), null)
 })

@@ -6,6 +6,10 @@
  *   auto-approve for model memories)
  * - `federation`: received from a peer (sync, import, relay bootstrap); always held
  * - `marketplace`: imported from an IPFS CID; always held
+ * - `record`: imported from someone else's published record by its CID; always held. An item whose
+ *   `source.memoryId` is set is a correction of a memory imported earlier: approving it updates that memory
+ *   (its text, context, category, tags, importance and stage) instead of creating one, and it carries the
+ *   memory's text as `previous` so the review can show what changes
  *
  * Nothing is embedded or written to Neo4j while an item waits. Approve writes it through the normal create
  * path (memory-service.createMemory) with the proposed scope, after any edits the owner made to its text,
@@ -26,6 +30,7 @@ const { readJson, updateJson } = require('../lib/atomic-json')
 const { dataPath } = require('../utils/data-dir')
 const { SHARED, isScope, parseScope } = require('./memory-scope')
 const { detectInjection } = require('../lib/input-sanitizer')
+const { RECORD_SOURCE } = require('./memory-record-state')
 
 const MAX_ITEMS = 200
 const MAX_TOMBSTONES = 500
@@ -38,13 +43,13 @@ const MAX_TAGS = 20
 const MAX_TAG = 50
 const MAX_SOURCE_VALUE = 200
 
-const KINDS = ['model', 'federation', 'marketplace']
-const SOURCE_LABEL = { model: 'llm-extracted', federation: 'federation', marketplace: 'marketplace' }
+const KINDS = ['model', 'federation', 'marketplace', 'record']
+const SOURCE_LABEL = { model: 'llm-extracted', federation: 'federation', marketplace: 'marketplace', record: RECORD_SOURCE }
 // Memory sources written by someone other than the owner or the owner's own model: treated as untrusted data
 // when they reach a model (memory-query-service.formatMemoriesForPrompt, memory tool provenance).
-const UNTRUSTED_SOURCES = new Set([SOURCE_LABEL.federation, SOURCE_LABEL.marketplace])
+const UNTRUSTED_SOURCES = new Set([SOURCE_LABEL.federation, SOURCE_LABEL.marketplace, SOURCE_LABEL.record])
 const isUntrustedSource = (source) => UNTRUSTED_SOURCES.has(source)
-const SOURCE_FIELDS = ['chatId', 'templateId', 'sourceServerId', 'originalId', 'contentHash', 'cid']
+const SOURCE_FIELDS = ['chatId', 'templateId', 'sourceServerId', 'originalId', 'contentHash', 'cid', 'root', 'author', 'memoryId']
 const EDIT_FIELDS = ['content', 'category', 'scope']
 const INBOX_ID = /^inbox_[a-f0-9]{16}$/
 const CATEGORY = /^[a-z][a-z0-9_-]{0,31}$/
@@ -72,6 +77,9 @@ const normalizeState = (state) => ({
 const cleanSource = (source) => Object.fromEntries(SOURCE_FIELDS
   .filter(k => typeof source?.[k] === 'string' && source[k])
   .map(k => [k, clip(source[k], MAX_SOURCE_VALUE)]))
+
+// The text a change to an existing memory replaces, kept so the review can show both; clipped like text
+const cleanPrevious = (previous) => (typeof previous?.text === 'string' ? { text: clip(previous.text, MAX_TEXT) } : null)
 
 const cleanImportance = (value) => {
   const n = Number(value)
@@ -102,6 +110,19 @@ const normalizeProposed = (p = {}) => {
       ...(typeof p.type === 'string' && /^[a-z_-]{1,32}$/.test(p.type) && { type: p.type }),
       ...(typeof p.timestamp === 'string' && !Number.isNaN(Date.parse(p.timestamp)) && { timestamp: p.timestamp })
     }
+  }
+}
+
+// What the update path receives for an approved change to an existing memory: its impact, significance, scope,
+// source and record pointers are kept
+const updateDataOf = (item, edits) => {
+  const p = item.proposed
+  return {
+    content: { text: edits.content ?? p.text, context: p.context || '' },
+    category: edits.category ?? p.category,
+    tags: p.tags,
+    importance: p.importance,
+    stage: p.stage || 1
   }
 }
 
@@ -155,6 +176,8 @@ const memoryDataOf = (item, edits) => {
  * @param {object} deps
  * @param {string} [deps.file] inbox JSON file
  * @param {(data: object) => Promise<object>} deps.createMemory the normal create path
+ * @param {(id: string, data: object) => Promise<object>} [deps.updateMemory] the update path for an item that
+ *   changes an existing memory (`source.memoryId`); resolves the updated memory
  * @param {(id: string) => Promise<boolean>} deps.memoryExists
  * @param {() => Promise<boolean>} deps.isAvailable whether the graph can take writes
  * @param {Record<string, (item: object, memory: object) => Promise<void>>} [deps.afterCreate] per kind
@@ -165,6 +188,7 @@ function createMemoryInbox({
   now = () => new Date(),
   randomId = () => crypto.randomBytes(8).toString('hex'),
   createMemory,
+  updateMemory,
   memoryExists,
   isAvailable,
   afterCreate = {},
@@ -222,12 +246,14 @@ function createMemoryInbox({
         if (decided.has(hash)) return skipped.push({ index, reason: 'recently-decided' })
         if (state.items.length >= cap) return skipped.push({ index, reason: 'inbox-full' })
         const signals = detectInjection(`${proposed.text}\n${proposed.context}`).signals.map(s => s.code)
+        const previous = cleanPrevious(proposal.previous)
         const item = {
           id: `inbox_${randomId()}`,
           kind: proposal.kind,
           reason: clip(String(proposal.reason || ''), MAX_REASON),
           source: cleanSource(proposal.source),
           proposed,
+          ...(previous && { previous }),
           hash,
           createdAt: now().toISOString(),
           ...(signals.length && { signals })
@@ -258,7 +284,11 @@ function createMemoryInbox({
     const edits = validateEdits(rawEdits)
     if (!await isAvailable()) throw new HttpError(503, 'Neo4j is not connected: approving a memory needs the graph database')
     const item = await findItem(id)
-    if (item.proposed.id && await memoryExists(item.proposed.id)) {
+    const target = item.source?.memoryId
+    if (target) {
+      if (edits.scope !== undefined) throw bad('the scope of an existing memory cannot be changed by approving a change to it')
+      if (!await memoryExists(target)) throw new HttpError(409, 'The memory this change applies to no longer exists')
+    } else if (item.proposed.id && await memoryExists(item.proposed.id)) {
       throw new HttpError(409, `A memory with id ${item.proposed.id} already exists`)
     }
 
@@ -269,14 +299,21 @@ function createMemoryInbox({
     })).result
     if (!claimed) throw notFound()
 
-    const memory = await createMemory(memoryDataOf(claimed, edits)).catch(async (err) => {
+    const write = () => (target ? updateMemory(target, updateDataOf(claimed, edits)) : createMemory(memoryDataOf(claimed, edits)))
+    const memory = await Promise.resolve().then(write).catch(async (err) => {
       await mutate((state) => { state.items.unshift(claimed) })
       throw err
     })
     await afterCreate[claimed.kind]?.(claimed, memory)
     const { count } = await mutate((state) => addTombstone(state, claimed.hash, 'approved'))
     return {
-      result: { id: claimed.id, kind: claimed.kind, memory: { id: memory.id, scope: memory.scope, category: memory.category }, edited: Object.keys(edits) },
+      result: {
+        id: claimed.id,
+        kind: claimed.kind,
+        memory: { id: memory.id, scope: memory.scope, category: memory.category },
+        edited: Object.keys(edits),
+        ...(target && { updated: true })
+      },
       count
     }
   }
@@ -340,7 +377,8 @@ function createMemoryInbox({
 }
 
 // Work to do after an approved item of a kind is written, registered by the services that import that kind
-// (memory-sync-service: federation, memory-ipfs-service: marketplace). Registering from their side keeps this
+// (memory-sync-service: federation, memory-ipfs-service: marketplace, record-import: record). For an item that
+// changes an existing memory the hook gets the updated memory. Registering from their side keeps this
 // module free of a require cycle with them.
 const approvalHooks = {}
 const registerApprovalHook = (kind, fn) => {
@@ -356,6 +394,12 @@ function getMemoryInbox() {
     const memoryService = () => require('./memory-service')
     instance = createMemoryInbox({
       createMemory: (data) => memoryService().createMemory(data),
+      // updateMemory merges content, so the memory's impact and significance are kept
+      updateMemory: async (id, data) => {
+        const result = await memoryService().updateMemory(id, data)
+        if (!result.success) throw new HttpError(409, 'The memory this change applies to no longer exists')
+        return result.memory
+      },
       memoryExists: async (id) => Boolean(await memoryService().getMemory(id)),
       isAvailable: () => require('./neo4j-service').getNeo4jService().isAvailable(),
       afterCreate: approvalHooks,

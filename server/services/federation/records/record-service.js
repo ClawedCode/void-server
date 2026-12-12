@@ -1,12 +1,14 @@
 // Record service: publishes a shared memory as an immutable signed record, then patches, annotates and withdraws
-// it with further records and reads its history. Every outside dependency (wallet, IPFS, graph, feature registry)
-// is injected; getRecordService() wires the real ones lazily.
+// it with further records and reads its history. It also points a memory imported from someone else's record at
+// the version the owner approved, and keeps an imported memory whose record was withdrawn. Every outside
+// dependency (wallet, IPFS, graph, feature registry) is injected; getRecordService() wires the real ones lazily.
 const { HttpError } = require('../../../lib/http-error')
 const { isShared } = require('../../memory-scope')
 const { buildRecord, verifyRecord, snapshotOf, snapshotHash, contentHash, snapshotProblem, noteProblem, cidDigest } = require('./record-format')
 const { resolveLineage } = require('./record-lineage')
 const { getRecordStore } = require('./record-store')
 const { toNumber } = require('../../../lib/neo4j-number')
+const { RECORD_SOURCE } = require('../../memory-record-state')
 
 // What every unpin path answers for an own record (ipfs-service's unpin and Pinata unpin, unpinMemory, the routes)
 const RECORD_UNPIN_REFUSAL = 'This CID is a published record and cannot be unpinned. Published records are permanent.'
@@ -267,6 +269,29 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     }
   }
 
+  // Point a memory imported from a record at one accepted version of it (the one the owner approved): the author
+  // is the root's, the hashes are that version's, and the withdrawal is the lineage's
+  async function pointImported(id, { root, head }) {
+    const loaded = await readLineage(root)
+    if (!loaded) throw new HttpError(409, ROOT_UNAVAILABLE)
+    const { lineage } = loaded
+    const version = lineage.versions.find((v) => v.cid === head)
+    if (!version) throw new HttpError(409, 'This version of the record is not available on this server')
+    await graph.setRecordPointers(id, pointersOf(root, head, lineage.author, version.record.memory, lineage.withdrawn?.createdAt ?? null))
+  }
+
+  // Keep anyway: an imported memory whose record was withdrawn goes back into recall. The withdrawn mark stays.
+  async function keepImported(id) {
+    const memory = await graph.getMemory(id)
+    if (!memory) throw new HttpError(404, 'Memory not found')
+    if (!memory.record?.imported || !memory.record.withdrawnAt) {
+      throw new HttpError(409, 'Only an imported memory whose record was withdrawn can be kept')
+    }
+    const keptAt = now().toISOString()
+    await graph.setKept(id, keptAt)
+    return { id, keptAt }
+  }
+
   const listOwn = () => store.list({ origin: 'own' })
   // Any spelling of an own record's CID (multibase, CID version, codec) names the same block; a non-CID is not own
   const isOwnRecord = async (token) => {
@@ -274,7 +299,41 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     return digest !== null && store.isOwnDigest(digest)
   }
 
-  return { availability, publishMemory, patchMemory, withdraw, annotate, history, listOwn, isOwnRecord }
+  return { availability, publishMemory, patchMemory, withdraw, annotate, history, listOwn, isOwnRecord, lineageOf: readLineage, pointImported, keepImported }
+}
+
+// The graph writes and reads of records, on Neo4j (shared with the record importer)
+const neo4jGraph = () => {
+  const memoryService = require('../../memory-service')
+  const { getNeo4jService } = require('../../neo4j-service')
+  return {
+    getMemory: memoryService.getMemory,
+    setRecordPointers: async (id, { root, head, author, hash, contentHash, withdrawnAt }) => {
+      await getNeo4jService().write(
+        'MATCH (m:Memory {id: $id}) SET m.recordRoot = $root, m.recordHead = $head, m.recordAuthor = $author, m.recordHash = $hash, m.recordContentHash = $contentHash, m.recordWithdrawnAt = $withdrawnAt',
+        { id, root, head, author, hash, contentHash, withdrawnAt }
+      )
+    },
+    // Never clears a kept mark: Keep anyway outlasts a later withdrawal mark
+    markWithdrawn: async (root, at) => {
+      await getNeo4jService().write('MATCH (m:Memory {recordRoot: $root}) SET m.recordWithdrawnAt = $at', { root, at })
+    },
+    rootInUse: async (root, exceptId) => {
+      const [row] = await getNeo4jService().read('MATCH (m:Memory {recordRoot: $root}) WHERE m.id <> $id RETURN count(m) AS n', { root, id: exceptId })
+      return toNumber(row?.n, 0) > 0
+    },
+    // The memories imported from the record with this root
+    memoriesByRoot: async (root) => {
+      const rows = await getNeo4jService().read(
+        'MATCH (m:Memory {recordRoot: $root}) WHERE m.source = $source RETURN m.id AS id, m.recordHead AS head, m.content AS text ORDER BY m.id',
+        { root, source: RECORD_SOURCE }
+      )
+      return rows.map((r) => ({ id: r.id, head: r.head || root, text: r.text || '' }))
+    },
+    setKept: async (id, at) => {
+      await getNeo4jService().write('MATCH (m:Memory {id: $id}) SET m.recordKeptAt = $at', { id, at })
+    }
+  }
 }
 
 let shared = null
@@ -283,8 +342,6 @@ function getRecordService() {
   const walletService = require('../../wallet/wallet-service')
   const { defaultSigningWallet } = require('../memory-signing-service')
   const ipfsService = require('../../ipfs-service')
-  const memoryService = require('../../memory-service')
-  const { getNeo4jService } = require('../../neo4j-service')
   const { getFeatureRegistry } = require('../../feature-registry')
 
   shared = createRecordService({
@@ -301,25 +358,10 @@ function getRecordService() {
       addRecord: async (bytes, cid) =>
         (await ipfsService.pinBuffer(bytes, { name: `record-${cid}`, type: 'record', source: 'void-record' }, { cidV1Raw: true })).cid
     },
-    graph: {
-      getMemory: memoryService.getMemory,
-      setRecordPointers: async (id, { root, head, author, hash, contentHash, withdrawnAt }) => {
-        await getNeo4jService().write(
-          'MATCH (m:Memory {id: $id}) SET m.recordRoot = $root, m.recordHead = $head, m.recordAuthor = $author, m.recordHash = $hash, m.recordContentHash = $contentHash, m.recordWithdrawnAt = $withdrawnAt',
-          { id, root, head, author, hash, contentHash, withdrawnAt }
-        )
-      },
-      markWithdrawn: async (root, at) => {
-        await getNeo4jService().write('MATCH (m:Memory {recordRoot: $root}) SET m.recordWithdrawnAt = $at', { root, at })
-      },
-      rootInUse: async (root, exceptId) => {
-        const [row] = await getNeo4jService().read('MATCH (m:Memory {recordRoot: $root}) WHERE m.id <> $id RETURN count(m) AS n', { root, id: exceptId })
-        return toNumber(row?.n, 0) > 0
-      }
-    },
+    graph: neo4jGraph(),
     features: getFeatureRegistry()
   })
   return shared
 }
 
-module.exports = { createRecordService, getRecordService, RECORD_UNPIN_REFUSAL }
+module.exports = { createRecordService, getRecordService, neo4jGraph, RECORD_UNPIN_REFUSAL }

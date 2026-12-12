@@ -6,9 +6,13 @@
 // Scoped recall: the read tools take optional `scopes` (e.g. ["space:work", "person:ana"]); results are shared
 // memories plus those scopes. The scopes go to the facade (filtered in the queries) and every result is checked
 // again here, so a memory outside the active scopes is never returned. memory_add takes an optional `scope`.
+//
+// An imported memory whose record its author withdrew (and the owner did not keep) is left out of search, related
+// and recall; memory_get by id still returns it, marked `withdrawn: true`.
 const { LIMITS, clip, ToolError } = require('./limits')
 const { SHARED, MAX_ACTIVE_SCOPES, activeScopes, isScope, isVisible, scopeOf } = require('../memory-scope')
 const { isUntrustedSource } = require('../memory-inbox')
+const { isWithdrawnImport } = require('../memory-record-state')
 
 // Lazy: the memory services pull in the Neo4j driver, which the tests and the settings routes don't need.
 const memoryService = () => require('../memory-service')
@@ -98,14 +102,16 @@ const shapeMemory = (m) => {
     tags: (Array.isArray(m.tags) ? m.tags : []).slice(0, LIMITS.MAX_TAGS).map(t => clip(String(t), LIMITS.MAX_TAG_CHARS)),
     provenance: provenanceOf(m),
     ...(m.matchSource && { match: String(m.matchSource) }),
-    ...(score !== null && { score: Math.round(score * 1000) / 1000 })
+    ...(score !== null && { score: Math.round(score * 1000) / 1000 }),
+    ...(isWithdrawnImport(m) && { withdrawn: true })
   }
 }
 
-// At most `limit` shaped memories (only those visible in `scopes`), dropping trailing ones until the
-// serialized result fits the byte cap.
-const toResult = (list, limit = LIMITS.MAX_ITEMS, scopes = [SHARED]) => {
-  const memories = (Array.isArray(list) ? list : []).filter(m => m && m.id !== undefined && isVisible(m, scopes))
+// At most `limit` shaped memories (only those visible in `scopes`, and no withdrawn imported memory unless
+// `withdrawn` is true), dropping trailing ones until the serialized result fits the byte cap.
+const toResult = (list, limit = LIMITS.MAX_ITEMS, scopes = [SHARED], { withdrawn = false } = {}) => {
+  const memories = (Array.isArray(list) ? list : [])
+    .filter(m => m && m.id !== undefined && isVisible(m, scopes) && (withdrawn || !isWithdrawnImport(m)))
     .slice(0, Math.min(limit, LIMITS.MAX_ITEMS)).map(shapeMemory)
   const result = (items, truncated) => ({ count: items.length, truncated, memories: items })
   let truncated = false
@@ -156,7 +162,7 @@ const createMemoryTools = ({ memory = defaultMemory } = {}) => {
     handler: async (args) => {
       const id = requireText(args, 'id', LIMITS.MAX_QUERY_CHARS)
       const scopes = scopesOf(args)
-      return toResult([await visibleMemory(id, scopes)], 1, scopes)
+      return toResult([await visibleMemory(id, scopes)], 1, scopes, { withdrawn: true })
     }
   },
   {
