@@ -1,7 +1,11 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
+import toast from 'react-hot-toast';
 import BranchTreeOverlay from '../components/chat/BranchTreeOverlay';
+import { LoadError } from '../components/ui';
+import { apiJson } from '../utils/api';
+import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
 
 /**
  * Dedicated page for viewing the conversation tree
@@ -9,55 +13,41 @@ import BranchTreeOverlay from '../components/chat/BranchTreeOverlay';
 function BranchTreePage() {
   const { id: chatId } = useParams();
   const navigate = useNavigate();
-  const [treeStructure, setTreeStructure] = useState([]);
-  const [branches, setBranches] = useState([]);
-  const [activeBranchId, setActiveBranchId] = useState(null);
-  const [chatTitle, setChatTitle] = useState('');
-  const [loading, setLoading] = useState(true);
 
-  const fetchTreeData = useCallback(async () => {
-    setLoading(true);
-
-    // Fetch chat info
-    const chatResponse = await fetch(`/api/chat/${chatId}`);
-    const chatData = await chatResponse.json();
-
-    if (!chatData.success) {
-      navigate('/chat');
-      return;
-    }
-
-    setChatTitle(chatData.chat.title);
-    setActiveBranchId(chatData.chat.activeBranchId);
-
-    // Fetch tree structure
-    const treeResponse = await fetch(`/api/chat/${chatId}/tree`);
-    const treeData = await treeResponse.json();
-
-    if (treeData.success) {
-      setTreeStructure(treeData.tree);
-      setBranches(treeData.branches);
-    }
-
-    setLoading(false);
-  }, [chatId, navigate]);
-
-  useEffect(() => {
-    fetchTreeData();
-  }, [fetchTreeData]);
+  // A chat that cannot be opened sends the user back to the chat list; a tree that fails shows an error
+  const { data, error, loading, refetch } = useVisibleRefetch(
+    async signal => {
+      const { chat } = await apiJson(`/api/chat/${chatId}`, { signal }).catch(err => {
+        if (err.name !== 'AbortError') {
+          toast.error(err.message);
+          navigate('/chat');
+        }
+        throw err;
+      });
+      const tree = await apiJson(`/api/chat/${chatId}/tree`, { signal });
+      return { chat, tree };
+    },
+    { deps: [chatId] }
+  );
 
   const handleMessageSelect = () => {
     // Navigate to the chat at that message
     navigate(`/chat/${chatId}`);
   };
 
-  if (loading) {
+  if (!data) {
+    if (error && !loading) {
+      return (
+        <LoadError title="Could not load the conversation tree" error={error} onRetry={refetch} />
+      );
+    }
     return (
       <div className="h-full flex items-center justify-center">
         <div className="text-text-secondary">Loading tree...</div>
       </div>
     );
   }
+  const { chat, tree } = data;
 
   return (
     <div className="h-full flex flex-col">
@@ -70,7 +60,7 @@ function BranchTreePage() {
           <ArrowLeft size={20} />
         </button>
         <div>
-          <h1 className="text-lg font-medium text-text-primary">{chatTitle}</h1>
+          <h1 className="text-lg font-medium text-text-primary">{chat.title}</h1>
           <p className="text-sm text-text-tertiary">Conversation Tree View</p>
         </div>
       </div>
@@ -80,9 +70,9 @@ function BranchTreePage() {
         <BranchTreeOverlay
           isOpen={true}
           onClose={() => navigate(`/chat/${chatId}`)}
-          tree={treeStructure}
-          branches={branches}
-          activeBranchId={activeBranchId}
+          tree={tree.tree}
+          branches={tree.branches}
+          activeBranchId={chat.activeBranchId}
           onMessageSelect={handleMessageSelect}
           personaName="Clawed"
           isFullPage={true}

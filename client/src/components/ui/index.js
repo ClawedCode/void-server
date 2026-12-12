@@ -6,6 +6,7 @@ export { default as CustomSelect } from './CustomSelect.jsx';
 export { default as DiffViewer } from './DiffViewer.jsx';
 export { default as EmptyState } from './EmptyState.jsx';
 export { default as ErrorBoundary } from './ErrorBoundary.jsx';
+export { default as LoadError } from './LoadError.jsx';
 export { default as MobileDrawer } from './MobileDrawer.jsx';
 export { default as Modal } from './Modal.jsx';
 export { default as MultiSelect } from './MultiSelect.jsx';
