@@ -11,6 +11,8 @@
  * Every label and type here is a constant: none comes from the backup file.
  */
 
+const { toNumber: toNeo4jNumber } = require('../lib/neo4j-number');
+
 const EXPORT_VERSION = '1.2';
 
 // key: section name in the export; label: node label; id: the property a restore MERGEs on.
@@ -37,12 +39,7 @@ const RELATIONSHIP_SECTIONS = [
 
 const SECTION_KEYS = [...NODE_SECTIONS, ...RELATIONSHIP_SECTIONS].map(s => s.key);
 
-const toNumber = (val) => {
-  if (val === null || val === undefined) return 0;
-  if (typeof val === 'bigint') return Number(val);
-  if (typeof val === 'object' && 'low' in val) return typeof val.low === 'bigint' ? Number(val.low) : val.low;
-  return Number(val) || 0;
-};
+const toNumber = (val) => toNeo4jNumber(val, 0);
 
 // Neo4j Integer, BigInt and temporal values to plain JSON values (temporals become ISO strings).
 function normalizeProperties(obj) {

@@ -7,6 +7,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const { compareVersions } = require('../lib/compare-versions');
 const { coreNotice } = require('./core-notices');
 const { USER_PLUGINS_DIR, loadConfig: loadPluginConfig } = require('./plugin-manager/config');
 
@@ -84,21 +85,6 @@ function fetchLatestRelease() {
 }
 
 /**
- * Compare version strings (semver)
- */
-function compareVersions(current, latest) {
-  const parseSemver = (v) => v.split('.').map(n => parseInt(n, 10) || 0);
-  const c = parseSemver(current);
-  const l = parseSemver(latest);
-
-  for (let i = 0; i < 3; i++) {
-    if (l[i] > c[i]) return 1;  // latest is newer
-    if (l[i] < c[i]) return -1; // current is newer
-  }
-  return 0; // equal
-}
-
-/**
  * Check for updates (with caching)
  */
 async function checkForUpdate() {
@@ -110,7 +96,7 @@ async function checkForUpdate() {
     return {
       currentVersion,
       latestVersion: cachedLatestVersion.version,
-      updateAvailable: compareVersions(currentVersion, cachedLatestVersion.version) > 0,
+      updateAvailable: compareVersions(cachedLatestVersion.version, currentVersion) > 0,
       releaseUrl: cachedLatestVersion.url,
       releaseName: cachedLatestVersion.name,
       cached: true
@@ -126,7 +112,7 @@ async function checkForUpdate() {
       return {
         currentVersion,
         latestVersion: cachedLatestVersion.version,
-        updateAvailable: compareVersions(currentVersion, cachedLatestVersion.version) > 0,
+        updateAvailable: compareVersions(cachedLatestVersion.version, currentVersion) > 0,
         releaseUrl: cachedLatestVersion.url,
         releaseName: cachedLatestVersion.name,
         cached: true,
@@ -145,7 +131,7 @@ async function checkForUpdate() {
   cachedLatestVersion = latest;
   lastCheckTime = now;
 
-  const updateAvailable = compareVersions(currentVersion, latest.version) > 0;
+  const updateAvailable = compareVersions(latest.version, currentVersion) > 0;
 
   return {
     currentVersion,
@@ -174,6 +160,14 @@ function isDocker() {
   }
 
   return false;
+}
+
+/**
+ * Clear the version cache (useful after update)
+ */
+function clearCache() {
+  cachedLatestVersion = null;
+  lastCheckTime = 0;
 }
 
 /**
@@ -355,6 +349,7 @@ const rebuildClientWithNotice = () => rebuildClient().then(
 module.exports = {
   getCurrentVersion,
   checkForUpdate,
+  clearCache,
   isDocker,
   triggerWatchtowerUpdate,
   rebuildClient: rebuildClientWithNotice,

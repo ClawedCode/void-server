@@ -11,6 +11,7 @@ const { getEmbeddingService } = require('./embedding-service');
 const { getHybridSearch } = require('./memory-search');
 const { SHARED, activeScopes, parseScope, scopeOf } = require('./memory-scope');
 const { buildMemoryListQuery } = require('./memory-list-query');
+const { toNumber } = require('../lib/neo4j-number');
 
 // Category and stage configurations
 const CATEGORIES = {
@@ -156,8 +157,6 @@ async function requireNeo4j(action) {
 
 /** The most memories one list call returns (also what limit 0, "everything", means) */
 const MAX_LIST = 10000;
-
-const toNumber = value => (typeof value === 'object' && value !== null ? value.toNumber() : value);
 
 /**
  * One page of the memories matching `filters` (see memory-list-query.js) and how many match in all
