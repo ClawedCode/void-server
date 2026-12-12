@@ -6,7 +6,8 @@ export const recordState = (memory, status) => {
   const available = Boolean(status?.available);
   if (memory?.record) return { kind: 'published', cid: memory.record.head };
   if (memory?.legacyPin) return { kind: 'legacy', canPublish: available };
-  if (scopeOf(memory) === SHARED) {
+  // Status not loaded yet: show no publish action rather than a misleading disabled one
+  if (scopeOf(memory) === SHARED && status) {
     return available
       ? { kind: 'publish', disabled: false }
       : {

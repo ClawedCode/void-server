@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { confirm, CopyButton } from '../ui';
 import { apiJson } from '../../utils/api';
@@ -15,23 +15,32 @@ const buttonClass =
 // `status` is the body of GET /api/federation/records/status.
 const RecordBadge = ({ memory, status, onPublished }) => {
   const [busy, setBusy] = useState(false);
+  // Set synchronously so a fast double click cannot open two dialogs or send two requests
+  const inFlight = useRef(false);
   const state = recordState(memory, status);
   if (state.kind === 'none') return null;
 
   const publish = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
     const ok = await confirm({
       title: 'Publish this memory?',
       body: PUBLISH_BODY,
       confirmLabel: 'Publish',
     });
-    if (!ok) return;
-    setBusy(true);
+    if (!ok) {
+      inFlight.current = false;
+      setBusy(false);
+      return;
+    }
     const error = await apiJson(`/api/federation/records/publish/${memory.id}`, {
       method: 'POST',
     }).then(
       () => null,
       err => err
     );
+    inFlight.current = false;
     setBusy(false);
     if (error) {
       toast.error(error.message || 'Could not publish');
