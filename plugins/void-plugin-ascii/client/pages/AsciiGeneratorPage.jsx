@@ -95,8 +95,9 @@ function AsciiGeneratorPage() {
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-2">
-            <label className="form-label">Text to Convert</label>
+            <label htmlFor="ascii-text" className="form-label">Text to Convert</label>
             <input
+              id="ascii-text"
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
@@ -110,8 +111,9 @@ function AsciiGeneratorPage() {
           </div>
 
           <div className="space-y-2">
-            <label className="form-label">Box Width</label>
+            <label htmlFor="ascii-box-width" className="form-label">Box Width</label>
             <input
+              id="ascii-box-width"
               type="number"
               value={boxWidth}
               onChange={(e) => setBoxWidth(parseInt(e.target.value) || 63)}
@@ -140,8 +142,9 @@ function AsciiGeneratorPage() {
         {useBox && (
           <div className="pt-2 border-border">
             <div className="space-y-2">
-              <label className="form-label">Header Text</label>
+              <label htmlFor="ascii-header-text" className="form-label">Header Text</label>
               <input
+                id="ascii-header-text"
                 type="text"
                 value={headerText}
                 onChange={(e) => setHeaderText(e.target.value)}
