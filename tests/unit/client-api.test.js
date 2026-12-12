@@ -43,7 +43,9 @@ test('apiFetch sends no Authorization header without a key', async (t) => {
   const { calls } = setup(t, { fetchImpl: () => json(200, {}) })
   const { apiFetch } = await loadApi()
   await apiFetch('/api/x')
-  assert.equal(new Headers(calls[0].opts.headers).has('Authorization'), false)
+  // The interceptor asks for the loopback auto-unlock first; this stub hands out no key
+  assert.deepEqual(calls.map(c => c.path), ['/api/owner/key', '/api/x'])
+  assert.equal(new Headers(calls[1].opts.headers).has('Authorization'), false)
 })
 
 const authOf = call => new Headers(call.opts.headers).get('Authorization')
@@ -107,7 +109,7 @@ test('apiJson attaches the status and body to the thrown error', async (t) => {
 })
 
 test('apiJson treats a 200 success:false body as a failure only with requireSuccess', async (t) => {
-  const { calls } = setup(t, { fetchImpl: () => json(200, { success: false, error: 'Node offline' }) })
+  const { calls } = setup(t, { stored: 'abc123', fetchImpl: () => json(200, { success: false, error: 'Node offline' }) })
   const { apiJson } = await loadApi()
   assert.deepEqual(await apiJson('/api/x'), { success: false, error: 'Node offline' })
   await assert.rejects(() => apiJson('/api/x', { requireSuccess: true }), { message: 'Node offline', status: 200 })
@@ -124,7 +126,7 @@ test('apiJson with requireSuccess falls back to the body message, then a generic
 })
 
 test('apiJson stringifies object bodies and returns parsed JSON', async (t) => {
-  const { calls } = setup(t, { fetchImpl: () => json(200, { ok: 1 }) })
+  const { calls } = setup(t, { stored: 'abc123', fetchImpl: () => json(200, { ok: 1 }) })
   const { apiJson } = await loadApi()
   const out = await apiJson('/api/x', { method: 'POST', body: { a: 1 } })
   assert.deepEqual(out, { ok: 1 })

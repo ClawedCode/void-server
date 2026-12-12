@@ -25,6 +25,8 @@ cd void-server
 ./setup.sh    # Installs deps, starts Docker infra, starts void-server with PM2
 ```
 
+On Windows, run `.\setup.ps1` in PowerShell instead.
+
 The setup script:
 - Installs Node.js dependencies
 - Starts infrastructure (Neo4j, IPFS) via Docker; Ollama stays optional (see above)
@@ -56,6 +58,18 @@ npm run restart       # Restart void-server
 npm run infra         # Start Docker infrastructure
 npm run infra:down    # Stop Docker infrastructure
 ```
+
+### 4. First Chat and First Memory
+
+The Dashboard's **Getting Started** card lists what is left and ticks each step off as you go:
+
+1. **Connect the memory graph** - Neo4j, which the setup script already started.
+2. **Set up a chat model** - **Settings > AI > Setup** looks at your machine, recommends a local model and applies it step by step. Nothing is downloaded or installed until you click. A cloud API key or a CLI you already use works too ([docs/AI-PROVIDERS.md](docs/AI-PROVIDERS.md)).
+3. **Add an embedding model** (optional) - Ollama with `nomic-embed-text`, for memory search by meaning.
+4. **Have a first chat** - **Chat**, then **New Chat** ([docs/CHAT.md](docs/CHAT.md)).
+5. **Save a first memory** - write one on the **Memories** page, or approve what the model proposes in its **Inbox** tab ([docs/MEMORIES.md](docs/MEMORIES.md)).
+
+If a step stays open, `npm run doctor` and the Dashboard's System Health card say what is wrong ([docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)).
 
 ---
 

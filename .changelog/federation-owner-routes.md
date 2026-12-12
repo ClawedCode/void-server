@@ -1,7 +1,0 @@
----
-section: Security
----
-- **Federation owner actions need the admin role** - With `FEDERATION_AUTH_MODE=off` (the default), anyone who could reach `/api/federation/*` could make the server send, sync, publish, pin or import: audio import, sync and publish, memory sync, publish and bootstrap push/fetch, the IPFS pin, unpin, import and publish routes, the marketplace writes, `/peers/connect-by-id`, `/secure-message` and `/verify-peer`. These now require the owner (the web UI already signs in) or a caller on the machine itself; `FEDERATION_ADMIN_TOKEN` also works once a `FEDERATION_AUTH_MODE` is set. Peer protocol routes are unchanged; `/audio/export` now asks for a `verified` or `trusted` peer, as the memory export does
-- **Local callers are checked properly** - A request counts as local only when the connection is loopback, no proxy header names a client elsewhere, `Host` names this machine and any `Origin` is a loopback origin. Behind a reverse proxy on the same host every caller used to count as local, and local callers are federation admins
-- **Token-gated routes need proof of the wallet** - `/api/federation/gated/*` accepted any wallet address in a header. Callers now request a challenge (`POST /api/federation/token-gate/challenge`), sign it with the wallet and send `X-Wallet-Challenge` and `X-Wallet-Signature`; see docs/FEDERATION.md
-- **Peer messages respect trust levels** - `memory_query`, `memory_share`, `audio_query` and `audio_share` messages are refused unless the sending peer is `verified` or `trusted`

@@ -7,7 +7,8 @@ const load = () => import('../../client/src/utils/pluginApi.js')
 const setup = (t, reply) => {
   const calls = []
   const saved = { fetch: globalThis.fetch, localStorage: globalThis.localStorage, window: globalThis.window, location: globalThis.location }
-  globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} }
+  // A signed-in browser, so the interceptor sends each request as it is
+  globalThis.localStorage = { getItem: () => 'owner-key', setItem: () => {}, removeItem: () => {} }
   globalThis.window = new EventTarget()
   // apiFetch goes through the fetch interceptor, which resolves request paths against the page origin
   globalThis.location = new URL('http://localhost:4420/')

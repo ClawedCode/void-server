@@ -1,4 +1,0 @@
----
-section: Added
----
-- **Scoped memory recall** - Every memory now has a scope: `shared` (the default, and what all existing memories count as) or `space:<id>` / `person:<id>`. A chat can be given a space (button next to the chat title): it then recalls shared memories plus its space, and memories written in it default to the space. MCP memory tools take `scopes` (and `memory_add` a `scope`), the search and context APIs take `?scopes=`, and plugins get a read-only `memory` capability with explicit scopes; with none named, recall returns shared memories only. The filter is applied inside the vector, full-text and in-process fallback queries and checked again in the server. The Memories page can filter by scope and edit a memory's scope. Federation exports, IPFS pins and marketplace listings now exclude scoped memories: only shared memories leave the server. No migration: queries treat a missing scope as shared

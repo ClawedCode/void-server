@@ -168,16 +168,9 @@ jobs:
           VERSION="${{ steps.version.outputs.version }}"
           VERSION_NUM="${VERSION#v}"
 
-          # Get content between this version header and next version header (or end)
-          CHANGELOG=$(awk "/^## \[${VERSION_NUM}\]/{found=1; next} /^## \[/{found=0} found" CHANGELOG.md)
-
-          # If no changelog found, use a default message
-          if [ -z "$CHANGELOG" ]; then
-            CHANGELOG="See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) for details."
-          fi
-
-          # Write to file to preserve newlines
-          echo "$CHANGELOG" > /tmp/changelog.txt
+          # This version's section of CHANGELOG.md, shortened when it is too long for a release body
+          node scripts/changelog.js --notes "$VERSION_NUM" \
+            "https://github.com/${{ github.repository }}/blob/${VERSION}/CHANGELOG.md" > /tmp/changelog.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2

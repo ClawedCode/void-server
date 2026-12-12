@@ -1,4 +1,0 @@
----
-section: Changed
----
-- **Plugin settings live in the data directory** - The per-plugin settings from the Plugins page (enabled, mount path, navigation, install details) moved from `config/plugins.json` in the install directory to `data/config/plugins.json`, so they are in the Docker data volume and in snapshots like the rest of your data. Core migration `008` copies the file over at startup (an existing `data/config/plugins.json` wins) and keeps the old one as `config/plugins.migrated.json`; until it has run, the server, `npm run migrations` and `npm run doctor` still read the old file. The server, the plugin rebuild check, `npm run migrations` and `npm run doctor` now share one reader, and nothing creates `config/` any more. A saved mount path that is not a single valid segment, or that void-server uses itself, is now ignored at load with a warning and the plugin mounts at its default path. See docs/DATA.md (Plugin config)
