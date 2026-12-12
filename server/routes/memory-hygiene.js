@@ -6,6 +6,9 @@
  * GET  /missing-source?limit=   memories with no source
  * POST /backfill-source         { ids, source } set a source label on those still missing one
  * GET  /index-status            vector/full-text index state and any re-embedding needed
+ * GET  /reembed                 state of the re-embed job (progress also arrives as `memory:reembed`)
+ * POST /reembed                 start re-embedding memories whose embedding is not the model's size (202)
+ * POST /reembed/cancel          stop the running re-embed after its current batch
  */
 
 const express = require('express')
@@ -19,6 +22,7 @@ const {
 } = require('../services/memory-hygiene')
 const { getNeo4jService } = require('../services/neo4j-service')
 const { getMemoryIndexes } = require('../services/memory-indexes')
+const { getMemoryReembed } = require('../services/memory-reembed')
 const audit = require('../services/audit-log')
 
 const MAX_MISSING_SOURCE = 1000
@@ -28,14 +32,26 @@ function createHygieneRouter({
   hygiene,
   isAvailable = () => getNeo4jService().isAvailable(),
   indexStatus = () => getMemoryIndexes().status(),
+  reembed,
   audit: auditLog = audit
 } = {}) {
   const router = express.Router()
   const service = () => hygiene || getMemoryHygiene()
+  const reembedJob = () => reembed || getMemoryReembed()
 
   // Cached index state; answers even while Neo4j is down (checked: false until indexes were checked)
   router.get('/index-status', (req, res) => {
     res.json({ success: true, indexes: indexStatus() })
+  })
+
+  // Job state lives in memory, so these answer while Neo4j is down too
+  router.get('/reembed', (req, res) => {
+    res.json({ success: true, job: reembedJob().status() })
+  })
+
+  router.post('/reembed/cancel', (req, res) => {
+    console.log('🧠 POST /api/memories/hygiene/reembed/cancel')
+    res.json({ success: true, job: reembedJob().cancel() })
   })
 
   router.use(asyncRoute(async (req, res, next) => {
@@ -72,6 +88,13 @@ function createHygieneRouter({
     const result = await service().backfillSource({ ids, source })
     auditLog.record(req, 'memory.source.backfill', null, { source, updated: result.updated.length })
     res.json({ success: true, ...result })
+  }))
+
+  router.post('/reembed', asyncRoute(async (req, res) => {
+    console.log('🧠 POST /api/memories/hygiene/reembed')
+    const job = await reembedJob().start()
+    auditLog.record(req, 'memory.reembed', null, { dimension: job.dimension })
+    res.status(202).json({ success: true, job })
   }))
 
   return router
