@@ -1,7 +1,20 @@
-import { BadgeCheck, Radio, ShieldCheck, ShieldOff, Trash2, Unlock, Users } from 'lucide-react';
+import {
+  BadgeCheck,
+  Radio,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldOff,
+  Trash2,
+  Unlock,
+  Users,
+} from 'lucide-react';
 import FederationCard from './FederationCard';
 import StatusBadge from './StatusBadge';
 import TrustLevelSelector from './TrustLevelSelector';
+
+// Why a peer's `reverify` mark asks for another verification (set by core migration 011, see docs/FEDERATION.md)
+const REVERIFY_HINT =
+  'An earlier release marked this peer verified without checking its signature, so it was put back to "seen". Verify it again, or set its trust level yourself if you know the peer by other means.';
 
 // Table of known peers with trust, health and verify/block/delete actions
 const PeersCard = ({
@@ -30,6 +43,21 @@ const PeersCard = ({
       </div>
     ) : (
       <div className="overflow-x-auto">
+        {neo4jPeers.some(peer => peer.reverify && peer.trustLevel !== 'blocked') && (
+          <div
+            className="mb-3 flex items-start gap-2 rounded border border-warning/30 bg-warning/10 p-3 text-xs text-void-fg-primary"
+            role="status"
+            data-testid="reverify-notice"
+          >
+            <ShieldAlert className="w-4 h-4 shrink-0 text-warning" />
+            <span>
+              Peers marked <strong>Re-verify</strong> were verified by an earlier release that did
+              not check their signature. They were put back to &quot;seen&quot;, so they can no
+              longer request memories or audio from this server or send it any. Press{' '}
+              <strong>Verify</strong> on each to check it against the key on record.
+            </span>
+          </div>
+        )}
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-void-fg-muted border-b border-void-border">
@@ -76,6 +104,16 @@ const PeersCard = ({
                         currentLevel={peer.trustLevel}
                         onChange={changeTrustLevel}
                       />
+                    )}
+                    {peer.reverify && peer.trustLevel !== 'blocked' && (
+                      <div
+                        className="mt-1 flex items-center gap-1 text-xs text-warning"
+                        title={REVERIFY_HINT}
+                        data-testid={`reverify-hint-${peer.serverId}`}
+                      >
+                        <ShieldAlert className="w-3 h-3 shrink-0" />
+                        <span>Re-verify</span>
+                      </div>
                     )}
                   </td>
                   <td className="py-2">

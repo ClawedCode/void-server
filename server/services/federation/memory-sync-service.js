@@ -18,6 +18,7 @@ const { getFederationService } = require('./federation-service');
 const memoryService = require('../memory-service');
 const walletService = require('../wallet/wallet-service');
 const memorySigningService = require('./memory-signing-service');
+const { isHash, itemDigest, sinceFilter, limitFilter, definedFilters, manifestBinding, itemMismatch } = require('./export-integrity');
 const { isShared, SHARED } = require('../memory-scope');
 const { getMemoryInbox, registerApprovalHook } = require('../memory-inbox');
 
@@ -28,17 +29,67 @@ const { FEDERATION_MAX_MEMORY_IMPORT_SIZE } = require('../../middleware/body-par
 // Sync metadata stored in Neo4j
 const SYNC_NODE_LABEL = 'MemorySyncState';
 
+// A memory's text: its content may be an object with a `text` or the text itself
+function textOf(memory) {
+  const text = memory.content?.text ?? memory.content;
+  return typeof text === 'string' ? text : '';
+}
+
 /**
  * Generate content hash for deduplication
  * Uses SHA-256 of normalized content
  */
 function generateContentHash(memory) {
   const content = {
-    text: (memory.content?.text || memory.content || '').trim().toLowerCase(),
+    text: textOf(memory).trim().toLowerCase(),
     category: memory.category,
-    tags: (memory.tags || []).sort()
+    tags: [...(memory.tags || [])].sort()
   };
   return crypto.createHash('sha256').update(JSON.stringify(content)).digest('hex');
+}
+
+/**
+ * Digest of every field of an exported memory that an importer keeps (see export-integrity.js):
+ * listed in the signed manifest and signed by the wallet, recomputed by the importer.
+ */
+function memoryDigest(memory, sourceServerId) {
+  const { content } = memory;
+  return itemDigest('memory', [
+    sourceServerId, memory.id,
+    textOf(memory), content?.context, content?.impact, content?.significance,
+    memory.category, memory.stage, memory.importance, memory.tags, memory.type, memory.timestamp,
+    memory.federation?.contentHash
+  ]);
+}
+
+const MAX_MEMORY_ID_LENGTH = 200;
+const MAX_FILTER_TAGS = 50;
+
+// Why a memory from another server cannot be taken in, or null. Checked before anything is computed from it.
+function memoryProblem(memory) {
+  if (!memory || typeof memory !== 'object') return 'Not a memory';
+  if (typeof memory.id !== 'string' || !memory.id || memory.id.length > MAX_MEMORY_ID_LENGTH) return 'Invalid memory id';
+  if (typeof (memory.content?.text ?? memory.content) !== 'string') return 'Memory has no text';
+  if (memory.tags != null && !(Array.isArray(memory.tags) && memory.tags.every(tag => typeof tag === 'string'))) return 'Invalid tags';
+  if (!isHash(memory.federation?.contentHash)) return 'Invalid content hash';
+  return null;
+}
+
+/**
+ * The filters of a memory export, from a request body or a peer's message: the documented fields
+ * with the documented types and nothing else. Whether and with which wallet an export is signed is
+ * never among them.
+ */
+function memoryExportFilters(input) {
+  const { category, stage, tags, minImportance, since, limit } = input && typeof input === 'object' ? input : {};
+  return definedFilters({
+    category: typeof category === 'string' && category ? category : undefined,
+    stage: Number.isFinite(stage) ? stage : undefined,
+    tags: Array.isArray(tags) && tags.length ? tags.filter(tag => typeof tag === 'string').slice(0, MAX_FILTER_TAGS) : undefined,
+    minImportance: Number.isFinite(minImportance) ? minImportance : undefined,
+    since: sinceFilter(since),
+    limit: limitFilter(limit)
+  });
 }
 
 /**
@@ -50,7 +101,7 @@ function normalizeForExport(memory, sourceServerId) {
     // Core content
     id: memory.id,
     content: {
-      text: memory.content?.text || memory.content || '',
+      text: textOf(memory),
       context: memory.content?.context || '',
       impact: memory.content?.impact || '',
       significance: memory.content?.significance || 'normal'
@@ -130,17 +181,18 @@ class MemorySyncService {
 
   /**
    * Export memories for federation sharing
-   * @param {Object} options - Export options
-   * @param {string} options.category - Filter by category
-   * @param {number} options.stage - Filter by stage
-   * @param {string[]} options.tags - Filter by tags (any match)
-   * @param {number} options.minImportance - Minimum importance threshold
-   * @param {string} options.since - ISO timestamp for delta sync
-   * @param {number} options.limit - Max memories to export
-   * @param {boolean} options.sign - Sign each memory with wallet (default: true)
-   * @param {string} options.signingWallet - Public key of signing wallet (optional)
+   * @param {Object} filters - What to export; may come straight from a peer (see memoryExportFilters)
+   * @param {string} filters.category - Filter by category
+   * @param {number} filters.stage - Filter by stage
+   * @param {string[]} filters.tags - Filter by tags (any match)
+   * @param {number} filters.minImportance - Minimum importance threshold
+   * @param {string} filters.since - ISO timestamp for delta sync
+   * @param {number} filters.limit - Max memories to export
+   * @param {Object} [signing] - This server's own choice, never taken from a request
+   * @param {boolean} [signing.sign] - Sign each memory with the default wallet (default: true)
    */
-  async exportMemories(options = {}) {
+  async exportMemories(filters = {}, { sign = true } = {}) {
+    const options = memoryExportFilters(filters);
     const federation = this.federationService();
     const sourceServerId = federation.identity.serverId;
 
@@ -179,28 +231,18 @@ class MemorySyncService {
     // Normalize for export
     let exportedMemories = memories.map(m => normalizeForExport(m, sourceServerId));
 
-    // Sign memories if requested (default: true)
-    const shouldSign = options.sign !== false;
-    let signingWallet = options.signingWallet;
+    // Sign memories with the default wallet, if there is one
+    const signingWallet = sign ? memorySigningService.defaultSigningWallet() : null;
+    const digestOf = (memory) => memoryDigest(memory, sourceServerId);
     let signingErrors = [];
 
-    if (shouldSign) {
-      // Get signing wallet if not provided
-      if (!signingWallet) {
-        const groups = walletService.getWalletGroups();
-        if (groups?.length && groups[0].addresses?.length) {
-          signingWallet = groups[0].addresses[0].publicKey;
-        }
-      }
+    if (signingWallet) {
+      const signResult = memorySigningService.signMemoriesForExport(exportedMemories, signingWallet, digestOf);
+      exportedMemories = signResult.signed;
+      signingErrors = signResult.errors;
 
-      if (signingWallet) {
-        const signResult = memorySigningService.signMemoriesForExport(exportedMemories, signingWallet);
-        exportedMemories = signResult.signed;
-        signingErrors = signResult.errors;
-
-        if (signResult.errors.length > 0) {
-          console.log(`Memory export: ${signResult.errors.length} signing errors`);
-        }
+      if (signResult.errors.length > 0) {
+        console.log(`Memory export: ${signResult.errors.length} signing errors`);
       }
     }
 
@@ -209,12 +251,13 @@ class MemorySyncService {
       version: '1.1', // Updated for signed memories
       sourceServerId,
       sourcePublicKey: federation.identity.publicKey,
-      signingWallet: signingWallet || null,
-      signed: shouldSign && !!signingWallet,
+      signingWallet,
+      signed: !!signingWallet,
       exportedAt: new Date().toISOString(),
       filters: options,
       count: exportedMemories.length,
-      contentHashes: exportedMemories.map(m => m.federation.contentHash)
+      contentHashes: exportedMemories.map(m => m.federation.contentHash),
+      itemHashes: exportedMemories.map(digestOf)
     };
 
     // Sign the manifest
@@ -229,41 +272,53 @@ class MemorySyncService {
   }
 
   /**
-   * Import memories from another server
+   * Import memories from another server. The manifest must be signed by a known peer that is not
+   * blocked (or by this server). Each memory must be one the manifest lists: its content hash and its
+   * digest are recomputed here and looked up in the manifest, and its wallet signature must cover that
+   * digest. Nothing a memory says about itself is taken on trust.
    * @param {Object} exportData - Data from exportMemories
    * @param {Object} options - Import options
    * @param {boolean} options.skipDuplicates - Skip memories with matching content hash
    * @param {boolean} options.dryRun - Don't actually import, just check
    * @param {boolean} options.requireSignatures - Require valid signatures (default: true)
+   * @param {string} options.expectedSource - The peer the export was asked from or arrived from: its
+   *   manifest must name that server
    */
   async importMemories(exportData, options = {}) {
     const federation = this.federationService();
-    const { manifest, signature, memories } = exportData;
+    const { manifest, signature, memories } = exportData || {};
+    if (typeof manifest?.sourceServerId !== 'string' || !Array.isArray(memories)) {
+      return { success: false, error: 'exportData needs a manifest and a list of memories' };
+    }
+    const sourceServerId = manifest.sourceServerId;
+    if (options.expectedSource && sourceServerId !== options.expectedSource) {
+      return { success: false, error: `This export was made by ${sourceServerId}, not by ${options.expectedSource}, the peer it came from` };
+    }
     // Default to requiring signatures for security; disable only if explicitly set to 'false'
     const requireSignatures = options.requireSignatures ?? (process.env.FEDERATION_REQUIRE_SIGNATURES !== 'false');
     const requireVerifiedPeers = process.env.FEDERATION_REQUIRE_VERIFIED_PEERS === 'true';
 
     // Allow self-import (for testing and local memory backup/restore)
-    const isSelfImport = manifest.sourceServerId === federation.identity.serverId;
+    const isSelfImport = sourceServerId === federation.identity.serverId;
 
     if (!isSelfImport) {
       // Verify signature from source server
-      const peer = federation.getPeer(manifest.sourceServerId);
+      const peer = federation.getPeer(sourceServerId);
       if (!peer) {
         return {
           success: false,
-          error: `Unknown source server: ${manifest.sourceServerId}. Add as peer first.`
+          error: `Unknown source server: ${sourceServerId}. Add as peer first.`
         };
       }
 
       if (peer.trustLevel === 'blocked') {
-        return { success: false, error: `Peer ${manifest.sourceServerId} is blocked` };
+        return { success: false, error: `Peer ${sourceServerId} is blocked` };
       }
 
       if (requireVerifiedPeers && !['verified', 'trusted'].includes(peer.trustLevel)) {
         return {
           success: false,
-          error: `Peer ${manifest.sourceServerId} is not verified or trusted`
+          error: `Peer ${sourceServerId} is not verified or trusted`
         };
       }
 
@@ -285,6 +340,9 @@ class MemorySyncService {
       }
     }
 
+    const binding = manifestBinding(manifest);
+    if (binding.error) return { success: false, error: binding.error };
+
     // Check for duplicates
     const existingHashes = await this.getExistingContentHashes();
     const toHold = [];
@@ -298,7 +356,21 @@ class MemorySyncService {
     };
 
     for (const memory of memories) {
-      const contentHash = memory.federation.contentHash;
+      const problem = memoryProblem(memory);
+      if (problem) {
+        // Reported as text, clipped: the id may be anything
+        results.errors.push({ id: String(memory?.id).slice(0, 80), error: problem });
+        continue;
+      }
+
+      // Worked out here from the content; the memory's own claims only have to agree
+      const contentHash = generateContentHash(memory);
+      const digest = memoryDigest(memory, sourceServerId);
+      const mismatch = itemMismatch(binding, memory, { sourceServerId, contentHash, digest });
+      if (mismatch) {
+        results.errors.push({ id: memory.id, error: mismatch });
+        continue;
+      }
 
       // Check for duplicate
       if (existingHashes.has(contentHash)) {
@@ -311,24 +383,17 @@ class MemorySyncService {
         continue;
       }
 
-      // Verify memory signature if present
-      if (memorySigningService.isSigned(memory)) {
-        const verification = memorySigningService.verifyMemorySignature(memory);
-        if (!verification.valid) {
-          results.signatureErrors.push({
-            id: memory.id,
-            error: verification.error || 'Invalid signature'
-          });
-          if (requireSignatures) {
-            continue; // Skip memories with invalid signatures
-          }
-        }
-      } else if (requireSignatures) {
-        results.signatureErrors.push({
-          id: memory.id,
-          error: 'Memory not signed'
-        });
-        continue;
+      // An unsigned memory is only an error while signatures are required
+      const verdict = memorySigningService.isSigned(memory)
+        ? memorySigningService.verifyMemorySignature(memory, {
+          contentHash,
+          digest: binding.itemHashes && digest,
+          signingWallet: manifest.signingWallet
+        })
+        : { valid: !requireSignatures, error: 'Memory not signed' };
+      if (!verdict.valid) {
+        results.signatureErrors.push({ id: memory.id, error: verdict.error || 'Invalid signature' });
+        if (requireSignatures) continue;
       }
 
       if (options.dryRun) {
@@ -344,7 +409,7 @@ class MemorySyncService {
     if (toHold.length > 0) {
       const { held, skipped } = await this.inbox().propose(toHold.map(local => ({
         kind: 'federation',
-        reason: `Imported from peer ${manifest.sourceServerId}`,
+        reason: `Imported from peer ${sourceServerId}`,
         source: {
           sourceServerId: local.provenance.sourceServerId,
           originalId: local.provenance.originalId,
@@ -367,12 +432,12 @@ class MemorySyncService {
       // Not held: already pending, recently approved or dismissed, or the inbox is full
       results.notHeld = skipped.map(({ index, reason }) => ({ id: toHold[index].provenance.originalId, reason }));
       results.skipped += skipped.length;
-      console.log(`📥 Held ${held.length} memories from ${manifest.sourceServerId} for review in the memory inbox`);
+      console.log(`📥 Held ${held.length} memories from ${sourceServerId} for review in the memory inbox`);
     }
 
     // Update sync state
     if (!options.dryRun && results.held > 0) {
-      await this.updateSyncState(manifest.sourceServerId, {
+      await this.updateSyncState(sourceServerId, {
         lastSync: new Date().toISOString(),
         memoriesImported: results.held,
         lastManifest: manifest
@@ -382,7 +447,7 @@ class MemorySyncService {
     return {
       success: true,
       dryRun: options.dryRun || false,
-      source: manifest.sourceServerId,
+      source: sourceServerId,
       ...results,
       signatureErrors: results.signatureErrors.length > 0 ? results.signatureErrors : undefined
     };
@@ -509,6 +574,7 @@ class MemorySyncService {
     const response = await peerRequest(peer.endpoint, '/api/federation/memories/export', {
       body: { ...filters, requesterId: federation.identity.serverId },
       signedBy: federation,
+      audience: peer.serverId,
       timeout: 60000,
       maxBytes: FEDERATION_MAX_MEMORY_IMPORT_SIZE // as large as an export this server accepts on /memories/import
     });
@@ -537,8 +603,8 @@ class MemorySyncService {
     const exported = await this.requestExport(peer, { since });
     if (!exported.success) return exported;
 
-    // Import the memories
-    return this.importMemories(exported.data, { skipDuplicates: true });
+    // Import the memories: the export must be the one this peer made
+    return this.importMemories(exported.data, { skipDuplicates: true, expectedSource: peerId });
   }
 
   /**
@@ -586,7 +652,7 @@ class MemorySyncService {
     if (!exported.success) return exported;
 
     // Dry run import
-    return this.importMemories(exported.data, { dryRun: true });
+    return this.importMemories(exported.data, { dryRun: true, expectedSource: peerId });
   }
 
   // ============================================
@@ -780,5 +846,6 @@ registerApprovalHook('federation', (item, memory) =>
 module.exports = {
   MemorySyncService,
   getMemorySyncService,
-  generateContentHash
+  generateContentHash,
+  memoryDigest
 };
