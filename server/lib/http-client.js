@@ -208,6 +208,50 @@ const getJson = async (url, options = {}) => {
   return result.data;
 };
 
+/** Thrown by readCapped when a response body passes its byte cap. */
+class BodyTooLargeError extends Error {
+  constructor(maxBytes) {
+    super(`larger than ${maxBytes} bytes`);
+    this.name = 'BodyTooLargeError';
+    this.maxBytes = maxBytes;
+  }
+}
+
+/**
+ * A response body as a Buffer, refusing to read past maxBytes: a declared content-length over the cap is
+ * refused without reading, otherwise the read stops (and the stream is cancelled) at the first byte over it.
+ * Rejects with BodyTooLargeError; any other stream error (an abort, a reset) rejects as it is.
+ * @param {{ headers?: Headers, body?: AsyncIterable }} response - a fetch Response (or a body with headers)
+ * @param {number} maxBytes
+ */
+const readCapped = async (response, maxBytes) => {
+  if (Number(response.headers?.get('content-length')) > maxBytes) {
+    await response.body?.cancel?.();
+    throw new BodyTooLargeError(maxBytes);
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body || []) {
+    size += chunk.length;
+    if (size > maxBytes) throw new BodyTooLargeError(maxBytes); // leaving the loop cancels the stream
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+};
+
+/** readCapped as UTF-8 text, or null (rather than a rejection) when the body is over the cap. */
+const readCappedText = (response, maxBytes) => readCapped(response, maxBytes)
+  .then(buffer => buffer.toString('utf8'), err => (err instanceof BodyTooLargeError ? null : Promise.reject(err)));
+
+/** JSON from another server: { value } when it parses, null when it does not (so a literal `null` is told apart). */
+const parseJson = (text) => {
+  try {
+    return { value: JSON.parse(text) };
+  } catch {
+    return null;
+  }
+};
+
 module.exports = {
   request,
   get,
@@ -217,6 +261,10 @@ module.exports = {
   delete: del,
   postJson,
   getJson,
+  BodyTooLargeError,
+  readCapped,
+  readCappedText,
+  parseJson,
   // Export for testing/extension
   logRequest,
   logResponse
