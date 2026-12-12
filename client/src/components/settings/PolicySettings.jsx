@@ -9,15 +9,15 @@ import {
   BarChart3,
   RefreshCw,
 } from 'lucide-react';
-import { apiJson } from '../utils/api';
-import { Modal, CustomSelect, ToggleSwitch, StatsCard, EmptyState, Spinner, confirm } from './ui';
+import { apiJson } from '../../utils/api';
+import { Modal, CustomSelect, ToggleSwitch, StatsCard, EmptyState, Spinner, confirm } from '../ui';
 import {
   FLAG_OPTIONS,
   emptyForm,
   formFromRule,
   ruleFromForm,
   highlightSegments,
-} from './policy/policyView';
+} from '../policy/policyView';
 
 const ACTION_OPTIONS = [
   { value: 'flag', label: 'Flag', description: 'Let the reply through and record the violation' },

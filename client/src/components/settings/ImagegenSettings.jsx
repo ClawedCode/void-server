@@ -2,12 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { Image as ImageIcon, Save, Upload, RotateCcw } from 'lucide-react';
-import { CustomSelect, Spinner, ToggleSwitch } from './ui';
-import ParamFields from './imagegen/ParamFields';
-import HealthBadge from './imagegen/HealthBadge';
-import { apiJson } from '../utils/api';
-import { featureStore } from '../lib/featureStore';
-import { paramsToValues, valuesToParams } from '../lib/imagegen';
+import { CustomSelect, Spinner, ToggleSwitch } from '../ui';
+import ParamFields from '../imagegen/ParamFields';
+import HealthBadge from '../imagegen/HealthBadge';
+import { apiJson } from '../../utils/api';
+import { featureStore } from '../../lib/featureStore';
+import { paramsToValues, valuesToParams } from '../../lib/imagegen';
 
 // Adapter-specific settings (every adapter also has enabled, timeoutMs and defaults).
 const TEXT_FIELDS = {

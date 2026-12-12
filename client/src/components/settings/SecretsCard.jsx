@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Lock, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { apiJson } from '../utils/api';
-import { fetchOwnerStatus } from '../utils/owner';
-import { formatDate } from '../utils/format';
+import { apiJson } from '../../utils/api';
+import { fetchOwnerStatus } from '../../utils/owner';
+import { formatDate } from '../../utils/format';
 
 const NAME_PATTERN = /^(void-plugin-[A-Za-z0-9_-]+\/)?[A-Za-z0-9_.-]{1,80}$/;
 

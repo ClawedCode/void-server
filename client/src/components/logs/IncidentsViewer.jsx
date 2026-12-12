@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle, EyeOff, RefreshCw, Siren } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { apiJson } from '../utils/api';
-import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
-import { useSocketEvent } from '../hooks/useSocketEvent';
+import { apiJson } from '../../utils/api';
+import { useVisibleRefetch } from '../../hooks/useVisibleRefetch';
+import { useSocketEvent } from '../../hooks/useSocketEvent';
 
 // Openings and resolutions arrive over the socket; the poll picks up repeat counts.
 const POLL_MS = 60_000;

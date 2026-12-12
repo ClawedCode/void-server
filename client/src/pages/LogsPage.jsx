@@ -14,9 +14,9 @@ import {
 import toast from 'react-hot-toast';
 import { apiJson } from '../utils/api';
 import { openEventStream } from '../utils/sse';
-import AuditLogViewer from '../components/AuditLogViewer';
-import ClientErrorsViewer from '../components/ClientErrorsViewer';
-import IncidentsViewer from '../components/IncidentsViewer';
+import AuditLogViewer from '../components/logs/AuditLogViewer';
+import ClientErrorsViewer from '../components/logs/ClientErrorsViewer';
+import IncidentsViewer from '../components/logs/IncidentsViewer';
 import { Tabs } from '../components/ui';
 
 const INITIAL_LINES_OPTIONS = [
