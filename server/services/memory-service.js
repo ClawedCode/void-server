@@ -1,8 +1,7 @@
 /**
  * Memory Service
  *
- * Manages memory CRUD operations with Neo4j as primary storage
- * and JSON file backup for resilience.
+ * Manages memory CRUD operations; Neo4j is the only store. Without it the calls answer 503.
  */
 
 const fs = require('fs').promises;
@@ -14,7 +13,7 @@ const { dataPath } = require('../utils/data-dir');
 const { getNeo4jService } = require('./neo4j-service');
 const { getEmbeddingService } = require('./embedding-service');
 const { getHybridSearch } = require('./memory-search');
-const { SHARED, activeScopes, isVisible, parseScope, scopeOf } = require('./memory-scope');
+const { SHARED, activeScopes, parseScope, scopeOf } = require('./memory-scope');
 
 const CONFIG_DIR = dataPath('memories');
 const MEMORIES_FILE = path.join(CONFIG_DIR, 'memories.json');
@@ -148,7 +147,19 @@ function autoTag(memory) {
 const generateMemoryId = () => `mem_${randomUUID()}`;
 
 /**
- * Load memories from file backup
+ * The graph is the only store memories are read from and written to: without it the call fails with
+ * a 503 (the same answer createMemory gives) instead of returning an empty list.
+ */
+async function requireNeo4j(action) {
+  const neo4j = getNeo4jService();
+  if (!await neo4j.isAvailable()) {
+    throw new HttpError(503, `Neo4j is not connected: ${action} needs the graph database`);
+  }
+  return neo4j;
+}
+
+/**
+ * Load the memories.json file left by older installs (only syncToNeo4j reads it; nothing writes it)
  */
 async function loadFromFile() {
   if (!fsSync.existsSync(MEMORIES_FILE)) {
@@ -167,35 +178,8 @@ async function loadFromFile() {
  * @param {string} order - Sort order: DESC or ASC
  */
 async function getAllMemories(limit = 100, sort = 'timestamp', order = 'DESC') {
-  const neo4j = getNeo4jService();
+  const neo4j = await requireNeo4j('listing memories');
   const effectiveLimit = limit === 0 ? 10000 : limit;
-
-  if (!await neo4j.isAvailable()) {
-    // Fallback to file with client-side sorting
-    const data = await loadFromFile();
-    let memories = [...data.memories];
-
-    // Sort by field
-    const sortKey = sort === 'timestamp' ? 'timestamp' :
-                    sort === 'importance' ? 'importance' :
-                    sort === 'relevance' ? 'metrics.relevance' :
-                    sort === 'interactions' ? 'metrics.interactions' : 'timestamp';
-
-    memories.sort((a, b) => {
-      const aVal = sortKey.includes('.') ? a.metrics?.[sortKey.split('.')[1]] : a[sortKey];
-      const bVal = sortKey.includes('.') ? b.metrics?.[sortKey.split('.')[1]] : b[sortKey];
-      if (order === 'ASC') return aVal > bVal ? 1 : -1;
-      return bVal > aVal ? 1 : -1;
-    });
-
-    const memoriesToReturn = limit === 0 ? memories : memories.slice(0, limit);
-    return {
-      memories: memoriesToReturn,
-      statistics: calculateStatistics(data.memories),
-      categories: CATEGORIES,
-      stages: STAGES
-    };
-  }
 
   const result = await neo4j.getAllMemories(effectiveLimit, sort, order);
   const memories = result.map(r => formatMemoryFromNeo4j(r.m));
@@ -212,12 +196,7 @@ async function getAllMemories(limit = 100, sort = 'timestamp', order = 'DESC') {
  * Get memory by ID
  */
 async function getMemory(id) {
-  const neo4j = getNeo4jService();
-
-  if (!await neo4j.isAvailable()) {
-    const data = await loadFromFile();
-    return data.memories.find(m => m.id === id) || null;
-  }
+  const neo4j = await requireNeo4j('reading a memory');
 
   const result = await neo4j.getMemory(id);
   return result ? formatMemoryFromNeo4j(result) : null;
@@ -229,13 +208,8 @@ async function getMemory(id) {
 async function createMemory(data) {
   // Validate before any I/O: a bad scope is the caller's error (400)
   const scope = parseScope(data.scope);
-  const neo4j = getNeo4jService();
+  const neo4j = await requireNeo4j('creating a memory');
   const embedding = getEmbeddingService();
-
-  // The graph is the only store a new memory goes to: without it nothing would be saved
-  if (!await neo4j.isAvailable()) {
-    throw new HttpError(503, 'Neo4j is not connected: creating a memory needs the graph database');
-  }
 
   const id = data.id || generateMemoryId();
 
@@ -335,30 +309,13 @@ async function deleteMemory(id) {
 }
 
 /**
- * Search memories in the JSON file backup (used when Neo4j is down)
- */
-async function searchMemoriesInFile(query, scopes = [SHARED]) {
-  const data = await loadFromFile();
-  const searchTerm = query.toLowerCase();
-
-  return data.memories.filter(mem => isVisible(mem, scopes) && (
-    (mem.content?.text || mem.content || '').toLowerCase().includes(searchTerm) ||
-    (mem.tags || []).some(tag => tag.toLowerCase().includes(searchTerm))
-  ));
-}
-
-/**
  * Hybrid search (vector + full-text, rank-fused). Each memory carries `provenance`; `search`
  * reports the mode and any fallback notes. Returns shared memories plus those in `scopes`.
  */
 async function searchMemoriesWithProvenance(query, { limit = 20, scopes: requested } = {}, { db = getNeo4jService(), search = getHybridSearch() } = {}) {
   const scopes = activeScopes(requested);
   if (!await db.isAvailable()) {
-    const memories = (await searchMemoriesInFile(query, scopes)).slice(0, limit);
-    return {
-      memories: memories.map(m => ({ ...m, provenance: null })),
-      search: { mode: 'file-backup', notes: ['neo4j-unavailable'], k: null }
-    };
+    throw new HttpError(503, 'Neo4j is not connected: searching memories needs the graph database');
   }
 
   const found = await search.search(query, { limit, scopes });
@@ -379,18 +336,7 @@ async function searchMemories(query, { limit = 10, scopes } = {}, deps) {
  * Get memories by keywords
  */
 async function getMemoriesByKeywords(keywords, limit = 5) {
-  const neo4j = getNeo4jService();
-
-  if (!await neo4j.isAvailable()) {
-    const data = await loadFromFile();
-    return data.memories.filter(mem =>
-      keywords.some(kw => {
-        const content = (mem.content?.text || mem.content || '').toLowerCase();
-        const tags = (mem.tags || []).map(t => t.toLowerCase());
-        return content.includes(kw.toLowerCase()) || tags.includes(kw.toLowerCase());
-      })
-    ).slice(0, limit);
-  }
+  const neo4j = await requireNeo4j('listing memories');
 
   const result = await neo4j.getMemoriesByKeywords(keywords, limit);
   return result.map(r => formatMemoryFromNeo4j(r.m));
@@ -400,12 +346,7 @@ async function getMemoriesByKeywords(keywords, limit = 5) {
  * Get memories by category
  */
 async function getMemoriesByCategory(category, limit = 10) {
-  const neo4j = getNeo4jService();
-
-  if (!await neo4j.isAvailable()) {
-    const data = await loadFromFile();
-    return data.memories.filter(m => m.category === category).slice(0, limit);
-  }
+  const neo4j = await requireNeo4j('listing memories');
 
   const result = await neo4j.getMemoriesByCategory(category, limit);
   return result.map(r => formatMemoryFromNeo4j(r.m));
@@ -415,15 +356,7 @@ async function getMemoriesByCategory(category, limit = 10) {
  * Get recent high-importance memories
  */
 async function getRecentMemories(limit = 5, minImportance = 0.7) {
-  const neo4j = getNeo4jService();
-
-  if (!await neo4j.isAvailable()) {
-    const data = await loadFromFile();
-    return data.memories
-      .filter(m => m.importance >= minImportance)
-      .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
-      .slice(0, limit);
-  }
+  const neo4j = await requireNeo4j('listing memories');
 
   const result = await neo4j.getRecentMemories(limit, minImportance);
   return result.map(r => formatMemoryFromNeo4j(r.m));
@@ -433,24 +366,7 @@ async function getRecentMemories(limit = 5, minImportance = 0.7) {
  * Get related memories
  */
 async function getRelatedMemories(memoryId, limit = 5) {
-  const neo4j = getNeo4jService();
-
-  if (!await neo4j.isAvailable()) {
-    // Fallback: find by similar tags/category
-    const memory = await getMemory(memoryId);
-    if (!memory) return [];
-
-    const data = await loadFromFile();
-    return data.memories
-      .filter(m => m.id !== memoryId)
-      .map(m => ({
-        memory: m,
-        score: calculateSimilarity(memory, m)
-      }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit)
-      .map(item => item.memory);
-  }
+  const neo4j = await requireNeo4j('finding related memories');
 
   const result = await neo4j.getRelatedMemories(memoryId, limit);
   return result.map(r => formatMemoryFromNeo4j(r.related));

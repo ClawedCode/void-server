@@ -1,5 +1,4 @@
 const net = require('net');
-const dns = require('dns').promises;
 
 function parseAllowlist(raw) {
   if (!raw) return [];
@@ -89,30 +88,6 @@ function validateFederationEndpoint(endpoint, options = {}) {
   return { ok: true, url, needsDnsCheck };
 }
 
-/**
- * Async version that resolves DNS to prevent rebinding attacks
- */
-async function validateFederationEndpointAsync(endpoint, options = {}) {
-  const result = validateFederationEndpoint(endpoint, options);
-  if (!result.ok || !result.needsDnsCheck) return result;
-
-  const addresses = await dns.resolve4(result.url.hostname).catch(() => []);
-  const addresses6 = await dns.resolve6(result.url.hostname).catch(() => []);
-  const allAddresses = [...addresses, ...addresses6];
-
-  for (const addr of allAddresses) {
-    if (net.isIP(addr) === 4 && isPrivateIPv4(addr)) {
-      return { ok: false, reason: 'endpoint resolves to private address' };
-    }
-    if (net.isIP(addr) === 6 && isPrivateIPv6(addr)) {
-      return { ok: false, reason: 'endpoint resolves to private address' };
-    }
-  }
-
-  return { ok: true, url: result.url };
-}
-
 module.exports = {
   validateFederationEndpoint,
-  validateFederationEndpointAsync
 };

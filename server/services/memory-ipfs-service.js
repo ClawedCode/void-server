@@ -572,6 +572,5 @@ module.exports = {
   listPinnedMemories,
   publishMemoryToPinata,
   importMemoryFromCid,
-  recordImportOrigin,
-  AUTO_PIN_QUALITY_THRESHOLD
+  recordImportOrigin
 };

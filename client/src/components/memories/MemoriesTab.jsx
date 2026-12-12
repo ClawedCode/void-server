@@ -108,6 +108,9 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
       setMemories(data.memories || []);
       if (data.statistics) setStatistics(data.statistics);
       if (data.categories) setCategories(data.categories);
+    } else {
+      // The server answers 503 while Neo4j is down: show that state, not the previous list
+      setMemories([]);
     }
 
     setLoading(false);
@@ -351,7 +354,11 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
         ) : visibleMemories.length === 0 ? (
           <div className="card text-center py-8">
             <Brain size={48} className="mx-auto mb-4 text-text-tertiary opacity-50" />
-            <p className="text-text-secondary">No memories found</p>
+            <p className="text-text-secondary">
+              {neo4jStatus.connected === false
+                ? 'Neo4j unavailable: memories cannot be listed until it is connected'
+                : 'No memories found'}
+            </p>
             {neo4jStatus.available && (
               <button onClick={handleNew} className="btn btn-primary mt-4">
                 Create your first memory

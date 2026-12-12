@@ -287,44 +287,6 @@ class PeerService {
   }
 
   /**
-   * Get peers that trust a given peer (incoming trust)
-   */
-  async getPeersThatTrust(serverId) {
-    if (!await this.isNeo4jAvailable()) {
-      return [];
-    }
-
-    const neo4j = getNeo4jService();
-
-    const cypher = `
-      MATCH (p:FederationPeer)-[:TRUSTS]->(target:FederationPeer {serverId: $serverId})
-      RETURN p
-    `;
-
-    const result = await neo4j.read(cypher, { serverId });
-    return result.map(r => this.formatPeer(r.p));
-  }
-
-  /**
-   * Get peers trusted by a given peer (outgoing trust)
-   */
-  async getPeersTrustedBy(serverId) {
-    if (!await this.isNeo4jAvailable()) {
-      return [];
-    }
-
-    const neo4j = getNeo4jService();
-
-    const cypher = `
-      MATCH (source:FederationPeer {serverId: $serverId})-[:TRUSTS]->(p:FederationPeer)
-      RETURN p
-    `;
-
-    const result = await neo4j.read(cypher, { serverId });
-    return result.map(r => this.formatPeer(r.p));
-  }
-
-  /**
    * Calculate trust score based on network position
    * Uses PageRank-style algorithm on trust graph
    */

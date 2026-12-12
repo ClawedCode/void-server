@@ -506,63 +506,6 @@ class Neo4jService {
   }
 
   /**
-   * Create or update a User node
-   */
-  async upsertUser(user) {
-    const cypher = `
-      MERGE (u:User {handle: $handle})
-      SET u.id = $id,
-          u.status = $status,
-          u.joined = datetime($joined),
-          u.lastSeen = datetime($lastSeen),
-          u.totalInteractions = $totalInteractions
-      RETURN u
-    `;
-
-    const params = {
-      handle: user.handle,
-      id: user.id || user.handle,
-      status: user.status || 'active',
-      joined: user.joined || new Date().toISOString(),
-      lastSeen: user.lastSeen || new Date().toISOString(),
-      totalInteractions: user.totalInteractions || 0
-    };
-
-    const result = await this.write(cypher, params);
-    return result[0]?.u;
-  }
-
-  /**
-   * Create relationship between memory and user (MENTIONS)
-   */
-  async linkMemoryToUser(memoryId, userHandle) {
-    const cypher = `
-      MATCH (m:Memory {id: $memoryId})
-      MERGE (u:User {handle: $userHandle})
-      MERGE (m)-[r:MENTIONS]->(u)
-      SET r.timestamp = datetime()
-      RETURN m, u
-    `;
-
-    return await this.write(cypher, { memoryId, userHandle });
-  }
-
-  /**
-   * Create relationship between memories (RELATES_TO)
-   */
-  async linkMemories(fromMemoryId, toMemoryId, relationshipType = 'RELATES_TO') {
-    const cypher = `
-      MATCH (m1:Memory {id: $fromId})
-      MATCH (m2:Memory {id: $toId})
-      MERGE (m1)-[r:${relationshipType}]->(m2)
-      SET r.timestamp = datetime()
-      RETURN m1, m2
-    `;
-
-    return await this.write(cypher, { fromId: fromMemoryId, toId: toMemoryId });
-  }
-
-  /**
    * Get all memories with sorting
    * @param {number} limit - Max memories to return
    * @param {string} sort - Sort field: timestamp, importance, relevance, interactions

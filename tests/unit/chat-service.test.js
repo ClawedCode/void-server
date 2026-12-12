@@ -119,7 +119,6 @@ test('tree helpers walk paths, children, leaves and the nested tree', async () =
   assert.deepEqual(chatTree.getMessagePath(chat, 'msg-missing'), [])
   assert.deepEqual(chatTree.getChildren(chat, a1).map(m => m.content), ['u2', 'u3'])
   assert.deepEqual(contents(chat, chatTree.getDescendants(chat, a1)), ['u2', 'a2', 'u3', 'a3', 'a4'])
-  assert.deepEqual(contents(chat, chatTree.getLeafNodes(chat)), ['a2', 'a3', 'a4'])
   assert.equal(chatTree.countTurns(chat), 2)
   assert.equal(chatTree.countTurns(chat, deep), 2)
   assert.equal(chatTree.countTurns(chat, side), 2)

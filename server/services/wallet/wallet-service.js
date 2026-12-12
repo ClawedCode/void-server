@@ -1013,7 +1013,6 @@ function signMessage(publicKey, message) {
 
 module.exports = {
   configure,
-  loadWallets,
   saveWallets,
   loadKnownTokens,
   getWalletGroups,
@@ -1031,9 +1030,7 @@ module.exports = {
   buyToken,
   signMessage,
   // Settings
-  loadSettings,
   saveSettings,
-  getSettings,
+  getSettings
   // Internal (for relay-client authentication)
-  getKeypairByPublicKey
 };

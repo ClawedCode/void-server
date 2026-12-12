@@ -185,15 +185,6 @@ function slugToDisplayName(slug) {
     .join(' ');
 }
 
-/**
- * Get mood element path for prompt system
- * @param {string} slug - Mood file slug (without .md)
- * @returns {string} - Element path for prompt system
- */
-function getMoodElementPath(slug) {
-  return `moods/${slug}`;
-}
-
 module.exports = {
   seedMoods,
   ensureMoods,
@@ -201,7 +192,5 @@ module.exports = {
   loadCategories,
   getMoodContent,
   updateMoodContent,
-  getMoodElementPath,
-  MOODS_DIR,
   TEMPLATE_DIR
 };

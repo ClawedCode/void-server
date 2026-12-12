@@ -780,7 +780,5 @@ registerApprovalHook('federation', (item, memory) =>
 module.exports = {
   MemorySyncService,
   getMemorySyncService,
-  generateContentHash,
-  normalizeForExport,
-  prepareForImport
+  generateContentHash
 };

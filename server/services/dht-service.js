@@ -1105,9 +1105,5 @@ module.exports = {
   getDHTService,
   stop,
   generateNodeId,
-  xorDistance,
-  getBucketIndex,
-  K,
-  ALPHA,
-  ANNOUNCEMENT_TTL_MS
+  K
 };

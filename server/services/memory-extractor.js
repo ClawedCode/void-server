@@ -184,7 +184,6 @@ Do NOT create memories for:
 }
 
 module.exports = {
-  extractMemories,
   saveExtractedMemories,
   processResponse,
   getMemoryInstructions
