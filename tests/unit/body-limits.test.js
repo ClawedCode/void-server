@@ -1,5 +1,5 @@
-// Request body limits through the real middleware chain (app-wide JSON parser, owner gate, routes,
-// error handler): each listed route takes a body just under its limit and refuses one just over it
+// Request body limits through the real middleware chain (owner gate, app-wide JSON parser, routes,
+// error handler, in server/index.js's order): each listed route takes a body just under its limit and refuses one just over it
 // with 413. Also the IPFS upload (raw bytes for every content type, temp file always removed) and
 // the directory pin (data dir only, symlinks included).
 const os = require('os')
@@ -32,8 +32,8 @@ const MB = 1024 * 1024
 
 const startApp = async (t) => {
   const app = express()
-  app.use(createJsonBodyParser(express, { getPlugins: () => [] }))
   app.use(ownerGate)
+  app.use(createJsonBodyParser(express, { getPlugins: () => [] }))
   app.use('/api/federation', federationRoutes)
   app.use('/api/backup', backupRoutes)
   app.use('/api/ipfs', ipfsRoutes)
@@ -85,6 +85,28 @@ test('federation imports and messages take bodies up to their documented limits'
 
   await assertLimit(post, '/api/federation/memories/import', FEDERATION_MAX_MEMORY_IMPORT_SIZE, 400)
   await assertLimit(post, '/api/federation/audio/import', FEDERATION_MAX_BODY_SIZE, 400)
+})
+
+test('server/index.js mounts the owner, degraded and feature gates before the JSON parser', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../../server/index.js'), 'utf8')
+  const parser = source.indexOf('app.use(createJsonBodyParser(')
+  assert.ok(parser > 0)
+  for (const gate of ['app.use(ownerGate)', 'app.use(createDegradedGate(', 'app.use(createFeatureGate(']) {
+    const at = source.indexOf(gate)
+    assert.ok(at > 0 && at < parser, `${gate} runs before the parser`)
+  }
+})
+
+test('a stranger\'s oversized, malformed body is refused by the owner gate without being parsed', async (t) => {
+  const post = await startApp(t)
+  // Over the 16 MB imagegen cap and not JSON: parsing would answer 413 or 400
+  const junk = `{${'x'.repeat(17 * MB)}`
+  for (const route of ['/api/imagegen/generate', '/api/backup/restore/upload', '/api/ipfs/pin/directory']) {
+    const res = await post(route, junk, { owner: false })
+    assert.equal(res.status, 401, route)
+  }
+  // The owner's malformed body is parsed and refused by the parser
+  assert.equal((await post('/api/ipfs/pin/directory', '{not json')).status, 400)
 })
 
 test('other federation routes keep the 100 kB default', async (t) => {
