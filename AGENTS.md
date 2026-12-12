@@ -106,6 +106,7 @@ git commit -am "Release v0.x.x" && git tag v0.x.x && git push origin main --tags
 | Trigger | Action |
 |---------|--------|
 | PR to main | Lint + build check |
-| Version tag (v*) | Docker build → GitHub release |
+| Version tag (v*) | Unit + boot smoke tests → Docker build and image smoke test → push → GitHub release |
+| Manual dispatch of `docker.yml` | Same build and image smoke test, no push (`dry_run`, default on) |
 
 No CI on direct main pushes - testing done locally.

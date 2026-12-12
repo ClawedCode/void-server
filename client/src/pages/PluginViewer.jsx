@@ -3,11 +3,31 @@ import { useLocation, useOutletContext, Routes, Route } from 'react-router-dom';
 import { Box, AlertTriangle, Terminal, Copy, Check } from 'lucide-react';
 import { pluginModules } from 'virtual:plugins';
 import { Spinner } from '../components/ui';
+import { findPluginComponent } from '../lib/pluginComponent';
+import { apiJson } from '../utils/api.js';
 import { copyText } from '../utils/clipboard';
 
 const lazyApps = new Map();
 
 const LoadingSpinner = () => <Spinner center label="Loading plugin" />;
+
+// How to rebuild the client depends on how void-server runs: a Docker image, the Vite dev server
+// under PM2 (which rescans plugins on restart), or a built client served by the server under PM2.
+const rebuildHint = isDocker => {
+  if (isDocker) {
+    return {
+      label: 'For Docker installations, run:',
+      command: 'docker compose down && docker compose up -d --build',
+    };
+  }
+  if (import.meta.env.DEV) {
+    return { label: 'Restart the client dev server:', command: 'pm2 restart void-client' };
+  }
+  return {
+    label: 'Rebuild the client and restart the server:',
+    command: 'npm run build --prefix client && pm2 restart void-server',
+  };
+};
 
 // Error boundary for plugin components
 class PluginErrorBoundary extends React.Component {
@@ -44,6 +64,7 @@ const PluginViewer = ({ plugin: propPlugin }) => {
   const [loading, setLoading] = useState(true);
   const [moduleNotFound, setModuleNotFound] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [hint, setHint] = useState(null);
 
   // Use prop plugin or find from context based on path
   const plugin = propPlugin || plugins.find(p => location.pathname.startsWith(p.mountPath));
@@ -52,8 +73,7 @@ const PluginViewer = ({ plugin: propPlugin }) => {
   const subPath = plugin ? location.pathname.slice(plugin.mountPath.length) || '' : '';
 
   const copyCommand = async () => {
-    const command = 'docker compose down && docker compose up -d --build';
-    if (!(await copyText(command, { success: 'Command copied to clipboard' }))) return;
+    if (!(await copyText(hint.command, { success: 'Command copied to clipboard' }))) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -95,19 +115,13 @@ const PluginViewer = ({ plugin: propPlugin }) => {
       }) || routes[0];
 
     if (matchingRoute && pluginModule.componentMap) {
-      const componentName = matchingRoute.component;
-      const loadComponent = pluginModule.componentMap[componentName];
-
-      if (loadComponent) {
-        // Create a lazy component
-        const LazyComponent = lazy(loadComponent);
+      // A componentMap loader (lazy), else a direct export; dashboard widgets resolve the same way
+      const found = findPluginComponent(pluginModule, matchingRoute.component);
+      if (found?.load) {
+        const LazyComponent = lazy(found.load);
         setPluginComponent(() => LazyComponent);
-      } else {
-        // Try direct export
-        const DirectComponent = pluginModule[componentName];
-        if (DirectComponent) {
-          setPluginComponent(() => DirectComponent);
-        }
+      } else if (found?.component) {
+        setPluginComponent(() => found.component);
       }
     } else {
       // If no routes defined, check for default export or first named export
@@ -124,6 +138,13 @@ const PluginViewer = ({ plugin: propPlugin }) => {
 
     setLoading(false);
   }, [plugin, subPath]);
+
+  useEffect(() => {
+    if (!moduleNotFound) return;
+    apiJson('/api/version/environment')
+      .then(env => setHint(rebuildHint(env.isDocker)))
+      .catch(() => setHint(rebuildHint(false)));
+  }, [moduleNotFound]);
 
   if (!plugin) {
     return (
@@ -163,34 +184,32 @@ const PluginViewer = ({ plugin: propPlugin }) => {
             but the browser needs an updated client bundle to display its interface.
           </p>
 
-          <div className="bg-[var(--color-background)] rounded-lg p-4 border border-[var(--color-border)]">
-            <div className="flex items-center gap-2 mb-3">
-              <Terminal className="w-4 h-4 text-[var(--color-primary)]" />
-              <span className="text-sm font-medium text-[var(--color-text-primary)]">
-                For Docker installations, run:
-              </span>
+          {hint && (
+            <div className="bg-[var(--color-background)] rounded-lg p-4 border border-[var(--color-border)]">
+              <div className="flex items-center gap-2 mb-3">
+                <Terminal className="w-4 h-4 text-[var(--color-primary)]" />
+                <span className="text-sm font-medium text-[var(--color-text-primary)]">
+                  {hint.label}
+                </span>
+              </div>
+              <div className="relative">
+                <pre className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded p-3 pr-12 font-mono text-sm text-[var(--color-text-primary)] overflow-x-auto">
+                  {hint.command}
+                </pre>
+                <button
+                  onClick={copyCommand}
+                  className={`absolute top-2 right-2 p-2 rounded transition-colors ${
+                    copied
+                      ? 'bg-success/20 text-success'
+                      : 'bg-[var(--color-background)] hover:bg-[var(--color-border)] text-[var(--color-text-secondary)]'
+                  }`}
+                  title="Copy to clipboard"
+                >
+                  {copied ? <Check size={14} /> : <Copy size={14} />}
+                </button>
+              </div>
             </div>
-            <div className="relative">
-              <pre className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded p-3 pr-12 font-mono text-sm text-[var(--color-text-primary)] overflow-x-auto">
-                docker compose down && docker compose up -d --build
-              </pre>
-              <button
-                onClick={copyCommand}
-                className={`absolute top-2 right-2 p-2 rounded transition-colors ${
-                  copied
-                    ? 'bg-success/20 text-success'
-                    : 'bg-[var(--color-background)] hover:bg-[var(--color-border)] text-[var(--color-text-secondary)]'
-                }`}
-                title="Copy to clipboard"
-              >
-                {copied ? <Check size={14} /> : <Copy size={14} />}
-              </button>
-            </div>
-          </div>
-
-          <p className="text-sm text-[var(--color-text-tertiary)]">
-            For local development, restart the Vite dev server to pick up new plugins.
-          </p>
+          )}
         </div>
       </div>
     );

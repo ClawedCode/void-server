@@ -65,6 +65,30 @@ For tints, mix a token rather than hardcoding an rgba value:
 background-color: color-mix(in srgb, var(--color-error) 12%, transparent);
 ```
 
+### Visualization tokens
+
+Data visualizations have their own tokens, set per theme in `client/src/theme/themes.js` like every other token:
+
+```css
+/* Memory categories (MEMORY_CATEGORIES in themes.js) */
+var(--color-category-emergence)     /* one per category: emergence, liminal, quantum, glitch, void,
+                                       economic, social, linguistic, technical, philosophy,
+                                       creativity, discovery, creative */
+var(--color-category-other)         /* any category not in the list */
+
+/* Chat branch tree node fills (labels on them use --color-text-primary) */
+var(--color-chat-node-user)
+var(--color-chat-node-assistant)
+```
+
+The colorful themes share one vivid category palette; Phosphor uses greens, ambers and cyans, and Monochrome a desaturated version of the vivid hues, so categories stay distinguishable in every theme. Use the helpers in `client/src/components/memories/categoryColors.js` rather than building the variable name: `categoryColor(category)` and `categoryTint(category, percent)` return CSS values for style props, with the `other` fallback built in.
+
+Other visualizations reuse the general tokens: the federation trust graph colors peers like the trust badges (`highlight` trusted, `info` verified, `warning` seen, `text-tertiary` unknown, `error` blocked), and graph edges and labels use the text tokens.
+
+### Canvas, SVG and three.js
+
+SVG accepts `var()` in a `style` prop (`style={{ fill: 'var(--color-primary)' }}`), so SVG charts need nothing special. Canvas 2D and three.js materials need real color strings: call `useThemeColors()` (`client/src/hooks/useThemeColors.js`) once in the component that owns the canvas and pass the colors down. It returns every token keyed like `CSS_VARS` (`colors.primary`, `colors.background`, `colors.categoryVoid`), read from the resolved CSS variables once per theme change, so a theme switch re-renders the scene with new colors without remounting it. `resolvedCategoryColor(colors, category)` picks a category's color from that object.
+
 ## Tailwind Theme Classes
 
 `index.css` declares a `@theme reference inline` block, so these utilities (with any opacity modifier or variant) read the runtime variables:
@@ -120,7 +144,7 @@ className="form-label"          // Form labels
 
 ## Theme Compliance Rules
 
-**NEVER hardcode colors.** Always use CSS variables or Tailwind theme classes.
+**NEVER hardcode colors.** Always use CSS variables or Tailwind theme classes. Client lint reports any color literal outside `client/src/theme/themes.js` as an error. Text on a solid accent fill (`bg-primary`, `bg-error`, `bg-highlight`) uses `text-on-primary`, not `text-white`.
 
 ```jsx
 // BAD - hardcoded colors

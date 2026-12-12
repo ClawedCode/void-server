@@ -47,22 +47,22 @@ const { createDegradedGate } = require('./middleware/degraded-gate');
 const pm2Service = require('./services/pm2-service');
 const walkthroughRoutes = require('./routes/walkthroughs');
 const { setIO } = require('./utils/broadcast');
-const { createLogRelay } = require('./utils/log-relay');
-const { loadPlugins, unloadPlugin, stopWorkers, getLoadedPlugins, toPublicPlugin, createJsonBodyParser } = require('./plugin-loader');
+const { createLogRelay, followLogFile } = require('./utils/log-relay');
+const { loadPlugins, stopWorkers, createJsonBodyParser } = require('./plugin-loader');
 const { getScheduler, stop: stopScheduler } = require('./services/scheduler');
 const { createJobsRoutes } = require('./routes/jobs');
+const { createQueuesRoutes } = require('./routes/queues');
 const { createMcpRoutes } = require('./routes/mcp');
-const { writeJsonAtomicSync } = require('./lib/atomic-json');
+const { createPluginRoutes, rebuildClientInBackground } = require('./routes/plugins');
 const { errorHandler } = require('./middleware/error-handler');
 const { requestId } = require('./middleware/request-id');
-const audit = require('./services/audit-log');
 const auditRoutes = require('./routes/audit');
 const secretsRoutes = require('./routes/secrets');
 const { createClientErrorRoutes } = require('./routes/client-errors');
 const { createIncidentRoutes } = require('./routes/incidents');
 const { createNotificationRoutes } = require('./routes/notifications');
 const { createPolicyRoutes } = require('./routes/policy');
-const { coreNotice } = require('./services/core-notices');
+const { createDashboardRoutes } = require('./routes/dashboard');
 const { getFeatureRegistry } = require('./services/feature-registry');
 const { createFeatureRoutes } = require('./routes/features');
 const { createFeatureGate } = require('./middleware/feature-gate');
@@ -155,22 +155,9 @@ console.log(`🔑 Owner password ${ownerPasswordService.isPasswordSet() ? 'set: 
 // Sockets that present the owner key join the owner room; others still connect as guests
 io.use(authenticateOwnerSocket);
 
-if (!process.env.CONTENT_DIR) {
-  // Point to the existing void-server content directory for development
-  process.env.CONTENT_DIR = path.resolve(__dirname, '../../void-server/content');
-}
-const CONTENT_DIR = process.env.CONTENT_DIR;
-const CONFIG_DIR = path.resolve(__dirname, '../config');
-const PLUGINS_CONFIG_PATH = path.join(CONFIG_DIR, 'plugins.json');
-
 // Read version from package.json
 const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
 const APP_VERSION = packageJson.version;
-
-// Ensure config directory exists
-if (!fs.existsSync(CONFIG_DIR)) {
-  fs.mkdirSync(CONFIG_DIR, { recursive: true });
-}
 
 // Server log lines go to owner sockets only (buffered for owners who connect later)
 const logRelay = createLogRelay();
@@ -209,81 +196,13 @@ console.error = function (...args) {
   }
 };
 
-// PM2 log streaming setup (cross-platform, works on Windows)
+// Under PM2 console output goes to logs/server-out.log, which is followed once the server listens
 let logStreamer = null;
-
-const setupLogStreaming = () => {
-  const logPath = path.join(__dirname, '../logs/server-out.log');
-
-  // Check if log file exists, create it if not
-  if (!fs.existsSync(logPath)) {
-    const logsDir = path.dirname(logPath);
-    if (!fs.existsSync(logsDir)) {
-      fs.mkdirSync(logsDir, { recursive: true });
-    }
-    fs.writeFileSync(logPath, '');
-  }
-
-  // Cross-platform log streaming using fs.watch + file reading
-  let lastSize = 0;
-  let lastLines = [];
-
-  // Initial read of last 50 lines
-  const content = fs.readFileSync(logPath, 'utf8');
-  lastLines = content.split('\n').slice(-50).filter(line => line.trim());
-  lastSize = fs.statSync(logPath).size;
-
-  // Broadcast initial lines
-  lastLines.forEach(line => broadcastLog('info', line));
-
-  // Watch for file changes (with Windows error handling)
-  let watcher;
-  try {
-    watcher = fs.watch(logPath, (eventType) => {
-      if (eventType !== 'change') return;
-
-      try {
-        // Check if file still exists
-        if (!fs.existsSync(logPath)) return;
-
-        const stats = fs.statSync(logPath);
-        if (stats.size <= lastSize) {
-          // File was truncated, reset
-          lastSize = stats.size;
-          return;
-        }
-
-        // Read only new content
-        const fd = fs.openSync(logPath, 'r');
-        const buffer = Buffer.alloc(stats.size - lastSize);
-        fs.readSync(fd, buffer, 0, buffer.length, lastSize);
-        fs.closeSync(fd);
-
-        const newContent = buffer.toString('utf8');
-        const lines = newContent.split('\n').filter(line => line.trim());
-        lines.forEach(line => broadcastLog('info', line));
-
-        lastSize = stats.size;
-      } catch (err) {
-        // Silently ignore file access errors (common on Windows)
-      }
-    });
-
-    watcher.on('error', (error) => {
-      // Silently ignore - log streaming is non-critical
-    });
-  } catch (err) {
-    console.log('📋 Log streaming not available (non-critical)');
-    return { close: () => {} };
-  }
-
-  return { close: () => watcher?.close() };
-};
 
 // req.id and the X-Request-Id header, named in error log lines
 app.use(requestId);
 app.use(cors({ origin: ALLOWED_ORIGINS }));
-// 100 kB JSON bodies for core routes (a few listed exceptions); plugins may raise their own cap with manifest "bodyLimit"
+// 100 kB JSON bodies for core routes (exceptions in middleware/body-parser.js); plugins may raise their own cap with manifest "bodyLimit"
 app.use(createJsonBodyParser(express));
 
 // Security headers
@@ -336,11 +255,17 @@ app.use('/api/notifications', createNotificationRoutes());
 // Output policy rules, test, stats and violations (owner only, all modes; rule changes audited)
 app.use('/api/policy', createPolicyRoutes());
 
+// Dashboard layout: widget order, sizes and hidden widgets (owner only, all modes)
+app.use('/api/dashboard', createDashboardRoutes());
+
 // Federation API (always mounted - core of bootstrap mode)
 app.use('/api/federation', federationRoutes);
 
 // Scheduled jobs API (always mounted; owner-only)
 app.use('/api/jobs', createJobsRoutes({ scheduler }));
+
+// Plugin queues API (always mounted; owner-only, changes audited)
+app.use('/api/queues', createQueuesRoutes());
 
 // Optional features (always mounted; owner-only, audited)
 app.use('/api/features', createFeatureRoutes({ registry: features }));
@@ -401,10 +326,6 @@ if (!BOOTSTRAP_MODE) {
   app.use('/api/imagegen', require('./routes/imagegen').createImagegenRoutes());
 }
 
-// Plugins API
-// Note: Plugin routes are defined inline below for enhanced functionality
-// (Docker auto-rebuild, runtime status, etc.)
-
 // Initialize services (skip in bootstrap mode, and in degraded mode after failed migrations)
 if (!BOOTSTRAP_MODE && bootMigrations.ok) {
   // Initialize Provider system
@@ -421,30 +342,11 @@ if (!BOOTSTRAP_MODE && bootMigrations.ok) {
   // Initialize Prompt Executor (which initializes prompt and chat services)
   promptExecutor.initialize();
 
+  // Copy shipped moods missing from data/audio/moods (never overwrites edited ones)
+  require('./services/mood-loader').ensureMoods().catch(err => console.log(`❌ Mood seeding failed: ${err.message}`));
+
   // Register the automated-backup job from data/backup.json
   backupRoutes.start().catch(err => console.log(`❌ Backup schedule failed to start: ${err.message}`));
-}
-
-// Bootstrap mode skips all plugin functionality
-if (BOOTSTRAP_MODE) {
-  // Minimal API for bootstrap mode - just return empty plugins
-  app.get('/api/plugins', (req, res) => {
-    res.json({ installed: [], available: [], loadedPlugins: [], bootstrapMode: true });
-  });
-}
-
-// Load saved plugin configurations
-function loadPluginConfig() {
-  if (fs.existsSync(PLUGINS_CONFIG_PATH)) {
-    const config = JSON.parse(fs.readFileSync(PLUGINS_CONFIG_PATH, 'utf8'));
-    return config;
-  }
-  return {};
-}
-
-// Save plugin configurations
-function savePluginConfig(config) {
-  writeJsonAtomicSync(PLUGINS_CONFIG_PATH, config);
 }
 
 // Load plugins BEFORE defining the catch-all route (skip in bootstrap mode).
@@ -455,7 +357,7 @@ const pluginsLoaded = BOOTSTRAP_MODE || !bootMigrations.ok
       dataRoot: DATA_DIR,
       appVersion: APP_VERSION,
       pluginDirs: [path.resolve(__dirname, '../plugins'), path.join(DATA_DIR, 'plugins')],
-      pluginConfig: loadPluginConfig(),
+      pluginConfig: pluginManager.loadConfig(),
       express,
       browserService,
       ffmpegService,
@@ -463,209 +365,8 @@ const pluginsLoaded = BOOTSTRAP_MODE || !bootMigrations.ok
       scheduler
     });
 
-// API to get plugins (enhanced to include installed and available) - skip in bootstrap mode
-if (!BOOTSTRAP_MODE) {
-app.get('/api/plugins', (req, res) => {
-  const installed = pluginManager.listInstalledPlugins();
-  const available = pluginManager.listAvailablePlugins();
-
-  const loaded = getLoadedPlugins();
-
-  // Merge with in-memory loaded plugins for runtime status
-  const installedWithStatus = installed.map(plugin => ({
-    ...plugin,
-    loaded: loaded.some(p => p.name === plugin.name),
-    status: loaded.find(p => p.name === plugin.name)?.status || 'stopped'
-  }));
-
-  res.json({
-    installed: installedWithStatus,
-    available,
-    loadedPlugins: loaded.map(toPublicPlugin)
-  });
-});
-
-// API to get plugin manifest (catalog)
-app.get('/api/plugins/manifest', (req, res) => {
-  const manifest = pluginManager.loadManifest();
-  res.json(manifest);
-});
-
-// API to install a plugin
-app.post('/api/plugins/install', requireOwner, async (req, res) => {
-  const { plugin, gitUrl, branch, name } = req.body;
-
-  // Either plugin name from manifest or gitUrl required
-  const source = gitUrl || plugin;
-  if (!source) {
-    return res.status(400).json({ error: 'Plugin name or gitUrl required' });
-  }
-
-  const result = await pluginManager.installPlugin(source, { branch, name });
-
-  if (!result.success) {
-    return res.status(400).json({ error: result.error });
-  }
-  audit.record(req, 'plugin.install', result.plugin || name || source, { source, branch });
-
-  // In Docker, auto-rebuild client to include new plugin
-  if (versionService.isDocker()) {
-    console.log('🐳 Docker detected - auto-rebuilding client bundle...');
-    result.rebuilding = true;
-
-    // Send response first, then rebuild in background
-    res.json(result);
-
-    // Rebuild client asynchronously
-    versionService.rebuildClient()
-      .then(() => {
-        console.log('✅ Client rebuild complete - plugin ready to use');
-        // Notify connected clients via WebSocket
-        io.emit('plugin:rebuild:complete', { plugin: result.plugin });
-      })
-      .catch(err => {
-        console.error('❌ Client rebuild failed:', err.message);
-        io.emit('plugin:rebuild:failed', { plugin: result.plugin, error: err.message });
-      });
-    return;
-  }
-
-  res.json(result);
-});
-
-// API to uninstall a plugin
-app.delete('/api/plugins/:name', requireOwner, (req, res) => {
-  const { name } = req.params;
-
-  // Validate plugin name format
-  const validation = pluginManager.validatePluginName(name);
-  if (!validation.valid) {
-    return res.status(400).json({ error: validation.error });
-  }
-
-  const result = pluginManager.uninstallPlugin(name);
-
-  if (!result.success) {
-    return res.status(404).json({ error: result.error });
-  }
-  audit.record(req, 'plugin.uninstall', name);
-  // Its routes stay mounted until restart, but its scheduled jobs, MCP tools and worker go now
-  unloadPlugin(name, { scheduler }).catch(err => console.log(`⚠️ ${name} worker stop failed: ${err.message}`));
-
-  res.json(result);
-});
-
-// API to enable/disable a plugin
-app.put('/api/plugins/:name/enable', requireOwner, (req, res) => {
-  const { name } = req.params;
-  const { enabled } = req.body;
-
-  if (typeof enabled !== 'boolean') {
-    return res.status(400).json({ error: 'enabled (boolean) required' });
-  }
-
-  const result = pluginManager.setPluginEnabled(name, enabled);
-
-  if (!result.success) {
-    return res.status(404).json({ error: result.error });
-  }
-  audit.record(req, enabled ? 'plugin.enable' : 'plugin.disable', name);
-  // A disabled plugin's scheduled jobs, MCP tools and worker go now; enabling it registers them again on restart
-  if (!enabled) unloadPlugin(name, { scheduler }).catch(err => console.log(`⚠️ ${name} worker stop failed: ${err.message}`));
-
-  // In Docker, auto-rebuild client to include/exclude plugin
-  if (versionService.isDocker()) {
-    console.log(`🐳 Docker detected - auto-rebuilding client after ${enabled ? 'enabling' : 'disabling'} plugin...`);
-    result.rebuilding = true;
-
-    // Send response first, then rebuild in background
-    res.json(result);
-
-    // Rebuild client asynchronously
-    versionService.rebuildClient()
-      .then(() => {
-        console.log('✅ Client rebuild complete - plugin change ready');
-        io.emit('plugin:rebuild:complete', { plugin: name });
-      })
-      .catch(err => {
-        console.error('❌ Client rebuild failed:', err.message);
-        io.emit('plugin:rebuild:failed', { plugin: name, error: err.message });
-      });
-    return;
-  }
-
-  res.json(result);
-});
-
-// API to update plugin configuration
-app.put('/api/plugins/:name/config', requireOwner, (req, res) => {
-  const { name } = req.params;
-  const { mountPath, navSection, navTitle, navIcon } = req.body;
-
-  const plugin = getLoadedPlugins().find(p => p.name === name);
-  if (!plugin) {
-    return res.status(404).json({ error: 'Plugin not found' });
-  }
-
-  // Load current config
-  const savedConfig = loadPluginConfig();
-
-  // Update config
-  savedConfig[name] = {
-    ...(savedConfig[name] || {}),
-    mountPath: mountPath || plugin.mountPath,
-    navConfig: {
-      navSection: navSection !== undefined ? navSection : plugin.navSection,
-      navTitle: navTitle || plugin.navTitle,
-      navIcon: navIcon || plugin.navIcon
-    }
-  };
-
-  // Save config
-  savePluginConfig(savedConfig);
-  audit.record(req, 'config.plugin', name, { mountPath: savedConfig[name].mountPath, ...savedConfig[name].navConfig });
-
-  // Update in-memory plugin (note: mountPath changes require restart)
-  plugin.navSection = savedConfig[name].navConfig.navSection;
-  plugin.navTitle = savedConfig[name].navConfig.navTitle;
-  plugin.navIcon = savedConfig[name].navConfig.navIcon;
-
-  // Notify if mountPath changed (requires restart)
-  const mountPathChanged = mountPath && mountPath !== plugin.mountPath;
-
-  res.json({
-    success: true,
-    plugin: toPublicPlugin(plugin),
-    requiresRestart: mountPathChanged,
-    message: mountPathChanged
-      ? 'Configuration saved. Restart required for mount path change to take effect.'
-      : 'Configuration saved.'
-  });
-});
-
-// API to check for plugin updates
-app.get('/api/plugins/updates', async (req, res) => {
-  const updates = await pluginManager.checkAllPluginUpdates();
-  const hasUpdates = updates.some(u => u.hasUpdate);
-  updates.filter(u => u.hasUpdate).forEach(u => coreNotice('plugin-update', u));
-  res.json({ success: true, hasUpdates, plugins: updates });
-});
-
-// API to check single plugin for updates
-app.get('/api/plugins/:name/check-update', async (req, res) => {
-  const { name } = req.params;
-  const result = await pluginManager.checkPluginUpdate(name);
-  res.json(result);
-});
-
-// API to update a plugin
-app.post('/api/plugins/:name/update', requireOwner, async (req, res) => {
-  const { name } = req.params;
-  const result = await pluginManager.updatePlugin(name);
-  audit.record(req, 'plugin.update', name, { success: result?.success === true });
-  res.json(result);
-});
-} // End of !BOOTSTRAP_MODE block for plugin routes
+// Plugin management API (bootstrap mode serves an empty list)
+app.use('/api/plugins', createPluginRoutes({ pluginManager, versionService, scheduler }));
 
 // API to restart the server
 app.post('/api/server/restart', requireOwner, (req, res) => {
@@ -740,7 +441,6 @@ const startHttp = () => {
       console.log(`💡 Connect peers to this node for DHT discovery`);
     } else {
       console.log(`🚀 Void Server Core running on port ${PORT}`);
-      console.log(`📂 Content Directory: ${CONTENT_DIR}`);
     }
     console.log(`🔌 WebSocket server ready`);
     if (!bootMigrations.ok) {
@@ -749,7 +449,7 @@ const startHttp = () => {
 
     // Start PM2 log streaming if running under PM2
     if (process.env.PM2_HOME) {
-      logStreamer = setupLogStreaming();
+      logStreamer = followLogFile(path.join(__dirname, '../logs/server-out.log'), line => broadcastLog('info', line));
       console.log(`📋 PM2 log streaming initialized`);
     }
 
@@ -760,15 +460,7 @@ const startHttp = () => {
         console.log(`🔧 User plugins not in client bundle: ${pluginsNeedingRebuild.join(', ')}`);
         console.log(`🔨 Auto-rebuilding client to include user plugins...`);
 
-        versionService.rebuildClient()
-          .then(() => {
-            console.log('✅ Client rebuild complete - user plugins now available');
-            io.emit('plugin:rebuild:complete', { plugins: pluginsNeedingRebuild });
-          })
-          .catch(err => {
-            console.error('❌ Client rebuild failed:', err.message);
-            io.emit('plugin:rebuild:failed', { plugins: pluginsNeedingRebuild, error: err.message });
-          });
+        rebuildClientInBackground(versionService, { plugins: pluginsNeedingRebuild }, 'user plugins now available');
       }
     }
 

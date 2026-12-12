@@ -40,7 +40,7 @@ test.after(() => new Promise(resolve => server.close(resolve)))
 test.beforeEach((t) => t.mock.method(console, 'log', () => {}))
 
 const auditEvents = async (n = 20) => {
-  await new Promise(resolve => setTimeout(resolve, 50))
+  await audit.flush()
   return (await audit.list({ limit: n, action: 'backup.snapshot' })).events
 }
 const auditText = () => fs.readdirSync(path.join(dataDir, 'audit')).map(f => fs.readFileSync(path.join(dataDir, 'audit', f), 'utf8')).join('')

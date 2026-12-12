@@ -14,14 +14,14 @@ The server resolves the directory through `server/utils/data-dir.js` (`DATA_DIR`
 
 ```
 data/
-├── chats/              # Chat history and conversations (<id>/chat.json, <id>/turns/)
+├── chats/              # Chat history and conversations (<id>/chat.json, <id>/turns/; see Chats below)
 ├── browsers/           # Browser profile configurations
 ├── prompts/            # Prompt templates and variables (templates.json, variables.json)
 │   ├── history/        # Saved versions: <templates|variables>/<id>/<timestamp>.json
 │   └── stages/         # Your staged prompts: <name>/stage-config.json + <stage>.md (see PROMPTS.md)
 ├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review (see below)
 ├── wallets/            # Wallet plugin data
-├── audio/              # library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav from the audio renderer); analysis/: soundtrack analysis cache
+├── audio/              # moods/: mood files (<slug>.md, see Moods below); library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav from the audio renderer); analysis/: soundtrack analysis cache
 ├── media/
 │   └── renders/        # Rendered media: <id>.<mp4|webm|gif|png> + <id>.json metadata; .tmp/ while a job runs (see Renders below)
 ├── health/             # dismissed.json: dismissed System Health warnings (id + message hash)
@@ -32,7 +32,7 @@ data/
 ├── update/             # Self-update: status.json, update.log (+ update.prev.log) and update.lock while a run is active
 ├── audit/              # Append-only operator audit log, one YYYY-MM.jsonl per month (0600)
 ├── mcp/                # MCP server: config.json ({ enabled, allowWrite }, both off by default) and .key (HTTP bearer key, 0600); see MCP.md
-├── config/             # features.json: owner overrides for optional features (Settings › Features)
+├── config/             # features.json: owner overrides for optional features (Settings › Features); dashboard-layout.json: the dashboard layout (see below)
 ├── logs/               # client-errors.jsonl (+ client-errors.1.jsonl): browser error reports (0700 / 0600)
 ├── incidents/          # incidents.json: recurring failures grouped by fingerprint (0600)
 ├── notifications/      # notifications.json: the notification center behind the header bell (0600)
@@ -42,11 +42,13 @@ data/
 ├── policy/             # Output policy (Settings › Policy): rules.json and violations.jsonl (+ violations.1.jsonl), 0700 / 0600; see AI-SAFETY.md
 ├── agent-safety/       # trust.json: default trust-store file of the agent-safety helpers (features pass their own file; 0600)
 ├── plugin-workers/     # status.json: last known state of each plugin worker, read by npm run doctor
+├── queues/             # <plugin-name>/<name>.json: time-slotted plugin queues (0600; see Queues below)
 ├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
 ├── void-plugin-animation/ # Animation workspace: creations/<id>.json, one per creation (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── ai-providers.json   # AI provider configuration
-├── chat-settings.json  # Chat settings: conversation folding on/off and history budget
+├── chat-settings.json  # Chat settings: conversation folding on/off and history budget, turn logs kept per chat
+├── chat-index.json     # Cache of the chat list (title, dates, counts per chat); rebuilt from data/chats/ (see below)
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
 ├── neo4j.json          # Neo4j connection settings
 ├── backup.json         # Backup configuration
@@ -71,6 +73,57 @@ data/
 Only features listed here are pinned; any other feature follows auto-detection or its default (every optional feature is on by default, except image generation, which is detected as on once a generator is enabled in `imagegen/config.json`). `PUT /api/features/:id` with `{ "enabled": null }` removes an entry. Turning a feature off never touches its data (`data/wallets/`, `data/federation/`, `data/ipfs/`, `data/audio/`, `data/browsers/`, `data/media/renders/`, `data/walkthroughs/`): it only hides the pages, suspends the jobs and blocks the API routes, and turning it back on brings everything back. A file that is not valid JSON is logged and left alone: every feature uses its default and changes answer 500 until you fix or delete it. Deleting the file resets every feature to its default.
 
 `scheduler/state.json` keeps entries for jobs that are not registered right now (a disabled plugin, say), so their history and the owner's settings come back with them. A lock file left behind by a process that died mid-run is reported as an interrupted run at the next boot and removed.
+
+## Dashboard layout
+
+`config/dashboard-layout.json` holds the owner's dashboard arrangement from **Edit layout**, written atomically, so it is the same on every device:
+
+```json
+{
+  "version": 1,
+  "widgets": [
+    { "key": "core:services", "size": "lg", "hidden": false },
+    { "key": "void-plugin-mud:summary", "size": "sm", "hidden": false },
+    { "key": "core:tips", "size": "sm", "hidden": true }
+  ],
+  "updatedAt": "2026-12-11T10:00:00.000Z"
+}
+```
+
+- `key` is `core:<id>` for a core card (`hero`, `services`, `health`, `ready`, `tips`) or `<plugin name>:<id>` for a plugin widget ([PLUGINS.md](PLUGINS.md#dashboard-widgets)); `size` is `sm`, `md` or `lg`. Order is the dashboard order.
+- Widgets not listed (new core cards, a newly installed plugin) appear after the listed ones at their default size. Entries for widgets that are not loaded (a disabled plugin) are skipped on the dashboard and kept in the file, so the widget returns where it was.
+- API (owner only): `GET /api/dashboard/layout` answers `{ layout }` (`null` without a saved layout), `PUT /api/dashboard/layout` with `{ widgets }` replaces it (at most 100 entries, unknown fields, bad keys or sizes and duplicate keys answer 400; the body is capped at 16 KB), and `DELETE /api/dashboard/layout` (**Reset to default**) removes the file.
+- A file that does not parse or validate reads as the default layout and is replaced by the next save. Deleting it resets the dashboard.
+
+## Queues
+
+`queues/<plugin-name>/<name>.json` is one time-slotted queue of a plugin with the `queue` capability ([PLUGINS.md](PLUGINS.md#time-slotted-queues-queue-capability)), written atomically (0600) with each change serialised per file:
+
+```json
+{
+  "version": 1,
+  "slotMs": 900000,
+  "retry": { "baseMs": 60000, "factor": 2, "capMs": 3600000, "maxAttempts": 5 },
+  "items": [
+    {
+      "id": "scene-12",
+      "payload": { "scene": 12 },
+      "scheduledFor": null,
+      "slotAt": "2026-12-11T10:15:00.000Z",
+      "status": "queued",
+      "attempts": 1,
+      "nextAttemptAt": "2026-12-11T10:17:00.000Z",
+      "lastError": "renderer unavailable",
+      "finishedAt": null
+    }
+  ]
+}
+```
+
+- `scheduledFor` is the time the plugin asked for, or `null`; `slotAt` is when the item runs (its `scheduledFor`, or the slot it was given). Items are kept in `slotAt` order.
+- `status` is `queued`, `running`, `done` or `failed`. `nextAttemptAt` is set while a failed attempt waits for its retry; `lastError` is scrubbed of secrets.
+- At most 1000 items; only the 50 most recent `done` items are kept. Payloads are at most 16 KiB of JSON.
+- The owner reorders, retries and removes items under **Settings → Jobs → Queues**. Disabling or uninstalling the plugin leaves its queues in place; deleting a file deletes that queue. A file that cannot be read is logged and left out of the list.
 
 ## Notifications
 
@@ -118,6 +171,17 @@ The manifest covers `templates.json` and `variables.json` only. Shipped staged p
 ## Staged prompts
 
 A staged prompt runs as a series of AI calls, one per stage, each stage able to use the outputs of earlier ones. Each is a directory holding `stage-config.json` and one `<stage>.md` template per stage. Shipped ones are in `data_template/prompts/stages/<name>/`; your own go in `data/prompts/stages/<name>/`. A directory in `data/` replaces the shipped one of the same name as a whole (files are not merged), so to change a shipped staged prompt, copy its directory into `data/prompts/stages/` and edit the copy; delete the copy to go back to the shipped one. Configs are validated strictly whenever they are read; a staged prompt with any error is listed but not run. Nothing is written to these directories by the server. The config format, the template syntax and the API are in [PROMPTS.md](PROMPTS.md).
+
+## Chats
+
+Each chat is a folder, `data/chats/<id>/`:
+
+- `chat.json` is the chat: its metadata, every message (a tree, so a chat can branch) and the fold state of each branch. It is the only copy of the conversation. Every change is written to a temporary file and renamed over it, and changes to one chat are applied one at a time, so a reply arriving while the chat is renamed (or two tabs sending at once) loses nothing.
+- `turns/<NNNN>/` holds the debug log of one turn: `request.json` (the compiled prompt sent to the AI, with the recalled memories in it), `response.json` (what came back) and `memory.json` (memories recalled and created). Only the most recently written turns of a chat are kept: 50 by default, set with `turnLogs.keep` in `chat-settings.json` (0 to 1000; `0` writes no turn logs). The cap is applied when a turn starts, so an older chat is trimmed the next time it is used. The owner can read them: `GET /api/chat/<id>/turns` lists a chat's logged turns, most recent first, and `GET /api/chat/<id>/turns/<n>` returns one. Change the cap with `PUT /api/chat/settings` and `{ "turnLogs": { "keep": 20 } }`.
+
+`data/chat-index.json` is a cache of what the chat list shows (title, template, dates, message and branch counts), so listing chats does not read every conversation. Each entry records the size, modification time and inode of the `chat.json` it was built from; on every listing the entries are checked against the files, and a missing or outdated entry is rebuilt from its `chat.json`. Deleting the index, restoring chats from a backup or editing a `chat.json` by hand is therefore safe: the next listing puts it right. Nothing is stored only in the index.
+
+Chats saved by earlier versions need no migration step: a single-file chat (`data/chats/<id>.json`) is moved into its folder the first time it is listed or opened, and a chat with a flat message list is converted to the tree format the first time it is opened.
 
 ## Chat folding
 
@@ -251,6 +315,10 @@ Every AI call (chat, prompt templates, plugin AI, preset tests) appends one JSON
 ```
 
 Optional fields: `plugin` (plugin AI calls), `costUsd` (when the backend reports a cost), `errorKind` (failed calls), `fallbackFrom` (the preset that was called when a fallback answered; `preset` is the one that answered), `truncated` (the reply hit the token limit) and `images` (how many images the call carried). Prompt, reply, image and error content are never written. The file is only appended to; delete it to reset the totals. Settings > AI > Usage and `GET /api/ai/usage` read it (see [AI-PROVIDERS.md](AI-PROVIDERS.md#usage-ledger)).
+
+## Moods
+
+The mood library (Audio › Moods) is `data/audio/moods/<slug>.md`: markdown with `category`, `tags` and `energy` frontmatter, edited in place by `POST /api/audio/moods/update`. The shipped moods live in `data_template/audio/moods/`. At startup (and on the first mood read) every shipped mood missing from `data/audio/moods/` is copied in; a file that is already there is never overwritten, so your edits and your own moods stay as they are and new shipped moods arrive with updates. A shipped mood you delete comes back at the next start; to undo your edits to one, delete the file and restart. Up to v0.18 the moods were tracked in git under `data/audio/moods/`; they are now ignored like the rest of `data/` (the changelog entry for the move says what to do if you had edited any).
 
 ## Rendered audio
 

@@ -29,6 +29,15 @@
       { "title": "Players", "path": "/players", "icon": "users" }
     ]
   },
+  "widgets": [
+    {
+      "id": "summary",
+      "title": "MUD",
+      "component": "MudSummaryWidget",
+      "defaultSize": "sm",
+      "description": "Active world and the last play-through"
+    }
+  ],
   "defaultMountPath": "/mud",
   "dependencies": {
     "runtime": ["react-router-dom", "react-hot-toast", "lucide-react"],

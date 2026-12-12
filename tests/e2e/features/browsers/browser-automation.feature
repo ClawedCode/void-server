@@ -18,7 +18,7 @@ Feature: Browser Automation
     When I navigate to "https://github.com/ClawedCode/void-server" using profile "automation-test"
     Then the page title should contain "void-server"
 
-  @api
+  @api @not-lite
   Scenario: Get browser context status
     When I GET "/api/browsers/automation-test/status"
     Then the response should be successful

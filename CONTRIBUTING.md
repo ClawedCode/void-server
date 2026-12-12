@@ -66,7 +66,7 @@ Releases are managed by maintainers:
 1. Changes are committed to `main`
 2. E2E tests run locally before release
 3. Version tagged (`git tag v0.x.x`)
-4. Tag push triggers Docker build and GitHub release
+4. Tag push runs the unit and boot smoke tests, then builds and smoke-tests the Docker image, pushes it and creates the GitHub release. To exercise the image build without publishing, run the "Build and Push Docker Image" workflow manually (its `dry_run` input defaults to on)
 
 ## Questions?
 
