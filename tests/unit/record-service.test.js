@@ -8,7 +8,7 @@ const nacl = require('tweetnacl')
 const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
 
-const { snapshotOf, snapshotHash } = require('../../server/services/federation/records/record-format')
+const { snapshotOf, snapshotHash, cidDigest } = require('../../server/services/federation/records/record-format')
 const { createRecordStore } = require('../../server/services/federation/records/record-store')
 const { createRecordService } = require('../../server/services/federation/records/record-service')
 
@@ -59,6 +59,23 @@ test('publishing writes one verified own record and points the memory at it', as
   assert.deepEqual(pointers.get('m1'), { root: cid, head: cid, author, hash: snapshotHash(record.memory) })
   assert.deepEqual((await service.listOwn()).map((e) => e.cid), [cid])
   assert.equal(await service.isOwnRecord(cid), true)
+})
+
+test('isOwnRecord matches an own record in any CID spelling, and nothing that is not a CID', async () => {
+  const { service } = setup()
+  const { cid } = await service.publishMemory('m1')
+  // CIDv1 raw bytes of the record (cidDigest itself is tested in record-format.test.js)
+  const bytes = Buffer.from(`01551220${cidDigest(cid)}`, 'hex')
+  assert.equal(await service.isOwnRecord(cid), true)
+  assert.equal(await service.isOwnRecord(`B${cid.slice(1).toUpperCase()}`), true)
+  assert.equal(await service.isOwnRecord(`f${bytes.toString('hex')}`), true)
+  assert.equal(await service.isOwnRecord(`z${bs58.encode(bytes)}`), true)
+  assert.equal(await service.isOwnRecord(bs58.encode(bytes.subarray(2))), true) // CIDv0 of the same digest
+  for (const token of [`${cid}&recursive=true`, `/ipfs/${cid}`, 'not-a-cid', '', undefined]) {
+    assert.equal(await service.isOwnRecord(token), false, String(token))
+  }
+  const { cid: otherCid } = await setup().service.publishMemory('m2')
+  assert.equal(await service.isOwnRecord(otherCid), false)
 })
 
 test('the second record of an author links to the first', async () => {

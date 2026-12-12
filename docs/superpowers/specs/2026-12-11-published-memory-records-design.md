@@ -134,7 +134,7 @@ A memory is **own** when `recordAuthor` is one of this server's wallets, and **i
 
 **Annotate.** Writes an `annotate` on any record this server holds, own or mirrored.
 
-**Unpinning.** `unpinMemory`, `DELETE /api/ipfs/pin/:cid` and the Pinata unpin refuse a CID that is an `own` record, with a message that says why. Publishing a record to Pinata is not offered in this version: the existing Pinata path downloads and re-uploads the content, and Pinata then assigns its own CID, which would not be the record's. Pinning a record on a remote service by its CID is a follow-up to list in `PLAN.md`.
+**Unpinning.** `unpinMemory`, `DELETE /api/ipfs/pin/:cid` and the Pinata unpin refuse a CID that is an `own` record, with a message that says why. The refusal is in the IPFS service's `unpin` and `unpinFromPinata`, so no caller can skip it, and it compares SHA-256 digests, not strings: the same block named in another multibase, as CID version 0 or with another codec is refused too. An unpin takes only one CID token that the server can decode; anything else is refused with 400 before any request. Publishing a record to Pinata is not offered in this version: the existing Pinata path downloads and re-uploads the content, and Pinata then assigns its own CID, which would not be the record's. Pinning a record on a remote service by its CID is a follow-up to list in `PLAN.md`.
 
 **Existing pins.** A memory with an `ipfsCid` and no record is shown as a "legacy pin" and keeps working, unpin included. The owner can publish it as a record; nothing does so automatically, because publishing is an owner act that signs with their wallet.
 

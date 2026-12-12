@@ -4,7 +4,7 @@ const fs = require('fs')
 const path = require('path')
 const { writeFileAtomic } = require('../../../lib/atomic-json')
 const { dataPath } = require('../../../utils/data-dir')
-const { verifyRecord, snapshotHash } = require('./record-format')
+const { verifyRecord, snapshotHash, cidDigest } = require('./record-format')
 
 const OWN = 'own'
 
@@ -15,6 +15,7 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
 
   const entries = new Map() // cid -> { cid, kind, author, root, target, origin, at }, loaded in time order, then in add order
   const headByAuthor = new Map()
+  const ownDigests = new Set() // SHA-256 hex of every own record: any spelling of its CID names the same block
   let loading = null
   let needsNewline = false // the log ended in a half-written line
   let queue = Promise.resolve()
@@ -22,6 +23,8 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
   const index = (entry) => {
     entries.set(entry.cid, entry)
     headByAuthor.set(entry.author, entry.cid)
+    const digest = entry.origin === OWN ? cidDigest(entry.cid) : null
+    if (digest) ownDigests.add(digest)
   }
 
   const readLog = async () => {
@@ -104,6 +107,11 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return entries.get(cid)?.origin === OWN
   }
 
+  const isOwnDigest = async (hexDigest) => {
+    await load()
+    return ownDigests.has(hexDigest)
+  }
+
   const list = async ({ origin, author, root } = {}) => {
     await load()
     return [...entries.values()]
@@ -126,7 +134,7 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return null
   }
 
-  return { load, add, get, has, isOwn, list, headOf, findOwnRootBySnapshot }
+  return { load, add, get, has, isOwn, isOwnDigest, list, headOf, findOwnRootBySnapshot }
 }
 
 // ISO timestamps compare as strings; a line without one sorts first

@@ -1,4 +1,5 @@
-// pinBuffer asks the IPFS API for a CID v1 raw-leaves add only when cidV1Raw is set (a record's id is that CID).
+// pinBuffer asks the IPFS API for a CID v1 raw-leaves sha2-256 add only when cidV1Raw is set (a record's id is that
+// CID; the hash is named rather than left to the node's default).
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -6,7 +7,7 @@ const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
 
-test('pinBuffer requests add?pin=true, plus cid-version=1&raw-leaves=true with cidV1Raw', async (t) => {
+test('pinBuffer requests add?pin=true, plus cid-version=1&raw-leaves=true&hash=sha2-256 with cidV1Raw', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ipfs-pin-buffer-'))
   const requested = []
   const server = http.createServer((req, res) => {
@@ -28,5 +29,5 @@ test('pinBuffer requests add?pin=true, plus cid-version=1&raw-leaves=true with c
 
   await ipfs.pinBuffer(Buffer.from('plain'), { name: 'a' })
   await ipfs.pinBuffer(Buffer.from('record'), { name: 'b' }, { cidV1Raw: true })
-  assert.deepEqual(requested, ['/api/v0/add?pin=true', '/api/v0/add?pin=true&cid-version=1&raw-leaves=true'])
+  assert.deepEqual(requested, ['/api/v0/add?pin=true', '/api/v0/add?pin=true&cid-version=1&raw-leaves=true&hash=sha2-256'])
 })

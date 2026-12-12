@@ -168,3 +168,18 @@ test('concurrent adds of the same record log it once', async () => {
   assert.deepEqual(results.map((r) => r.added), [true, false, false])
   assert.equal(readLog(dir).length, 1)
 })
+
+test('isOwnDigest knows the digest of every own record, after a reload too, and not of a received one', async () => {
+  const { cidDigest } = require('../../server/services/federation/records/record-format')
+  const dir = tmp()
+  const own = buildRecord(sample(), sign)
+  const received = buildRecord(sample({ memory: { ...sample().memory, text: 'Elsewhere.' } }), sign)
+  const store = createRecordStore({ dir })
+  await store.add({ ...own, origin: 'own' })
+  await store.add({ ...received, origin: 'peer-1' })
+  for (const s of [store, createRecordStore({ dir })]) {
+    assert.equal(await s.isOwnDigest(cidDigest(own.cid)), true)
+    assert.equal(await s.isOwnDigest(cidDigest(received.cid)), false)
+    assert.equal(await s.isOwnDigest('00'.repeat(32)), false)
+  }
+})

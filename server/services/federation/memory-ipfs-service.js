@@ -19,15 +19,13 @@ const fs = require('fs').promises;
 const path = require('path');
 const { dataPath } = require('../../utils/data-dir');
 const { SHARED, SHARED_ONLY, isShared } = require('../memory-scope');
-const { getRecordService } = require('./records/record-service');
+const { getRecordService, RECORD_UNPIN_REFUSAL } = require('./records/record-service');
 const { getMemoryInbox, registerApprovalHook } = require('../memory-inbox');
 
 const notShared = (ids) => ({
   success: false,
   error: `Only shared memories can be pinned or published; scoped: ${ids.slice(0, 10).join(', ')}`
 });
-
-const RECORD_UNPIN_REFUSAL = 'This CID is a published record and cannot be unpinned. Published records are permanent.';
 
 // Quality threshold for auto-pinning
 const AUTO_PIN_QUALITY_THRESHOLD = 10.0;

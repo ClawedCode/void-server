@@ -2,8 +2,11 @@
 // (wallet, IPFS, graph, feature registry) is injected; getRecordService() wires the real ones lazily.
 const { HttpError } = require('../../../lib/http-error')
 const { isShared } = require('../../memory-scope')
-const { buildRecord, snapshotOf, snapshotHash, snapshotProblem } = require('./record-format')
+const { buildRecord, snapshotOf, snapshotHash, snapshotProblem, cidDigest } = require('./record-format')
 const { getRecordStore } = require('./record-store')
+
+// What every unpin path answers for an own record (ipfs-service's unpin and Pinata unpin, unpinMemory, the routes)
+const RECORD_UNPIN_REFUSAL = 'This CID is a published record and cannot be unpinned. Published records are permanent.'
 
 function createRecordService({ store, wallet, ipfs, graph, features, now = () => new Date() }) {
   const availability = () => {
@@ -65,7 +68,11 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
   }
 
   const listOwn = () => store.list({ origin: 'own' })
-  const isOwnRecord = (cid) => store.isOwn(cid)
+  // Any spelling of an own record's CID (multibase, CID version, codec) names the same block; a non-CID is not own
+  const isOwnRecord = async (token) => {
+    const digest = cidDigest(token)
+    return digest !== null && store.isOwnDigest(digest)
+  }
 
   return { availability, publishMemory, listOwn, isOwnRecord }
 }
@@ -108,4 +115,4 @@ function getRecordService() {
   return shared
 }
 
-module.exports = { createRecordService, getRecordService }
+module.exports = { createRecordService, getRecordService, RECORD_UNPIN_REFUSAL }

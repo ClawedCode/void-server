@@ -12,9 +12,6 @@ const fs = require('fs').promises;
 const os = require('os');
 const ipfsService = require('../services/ipfs-service');
 const audit = require('../services/audit-log');
-const { getRecordService } = require('../services/federation/records/record-service');
-
-const RECORD_UNPIN_REFUSAL = 'This CID is a published record and cannot be unpinned. Published records are permanent.';
 
 /**
  * GET /api/ipfs/status
@@ -157,10 +154,9 @@ router.post('/pin/directory', async (req, res) => {
 router.delete('/pin/:cid', async (req, res) => {
   const { cid } = req.params;
 
-  // Published records are permanent; checked before the daemon so the refusal never depends on it
-  if (await getRecordService().isOwnRecord(cid)) {
-    return res.status(409).json({ success: false, error: RECORD_UNPIN_REFUSAL });
-  }
+  // 400 for anything but one CID token, 409 for a published record in any spelling (published records are
+  // permanent). Checked before the daemon so the refusal never depends on it; unpin checks again.
+  await ipfsService.assertUnpinnable(cid);
 
   // Check daemon first
   const status = await ipfsService.checkDaemon();
@@ -225,9 +221,8 @@ router.post('/pinata/pin/:cid', async (req, res) => {
 router.delete('/pinata/pin/:cid', async (req, res) => {
   const { cid } = req.params;
 
-  if (await getRecordService().isOwnRecord(cid)) {
-    return res.status(409).json({ success: false, error: RECORD_UNPIN_REFUSAL });
-  }
+  // Same refusals as DELETE /pin/:cid; unpinFromPinata checks again
+  await ipfsService.assertUnpinnable(cid);
 
   console.log(`☁️ Unpinning from Pinata: ${cid}`);
   const result = await ipfsService.unpinFromPinata(cid);
