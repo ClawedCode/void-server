@@ -12,6 +12,7 @@ const ed2curve = require('ed2curve');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { isDeepStrictEqual } = require('util');
 const { broadcast } = require('../../utils/broadcast');
 const { coreNotice } = require('../core-notices');
 
@@ -347,6 +348,14 @@ class FederationService {
     const bootstrapNodes = getBootstrapNodes();
     console.log(`🌐 Relay bootstrap: Discovering peers from ${bootstrapNodes.length} node(s)...`);
 
+    // Every peer this cycle changed, saved together at the end (a known peer that is reported again
+    // as it is changes nothing and keeps its health)
+    const changes = new Map();
+    const record = (manifest, endpoint, local) => {
+      const { change } = this.recordPeer(manifest, endpoint, local);
+      if (change && changes.get(manifest.serverId) !== 'added') changes.set(manifest.serverId, change);
+      return change === 'added';
+    };
     let discovered = 0;
 
     for (const node of bootstrapNodes) {
@@ -361,7 +370,7 @@ class FederationService {
 
       const manifest = response.data?.manifest || response.data || {};
 
-      if (manifest.serverId !== this.identity.serverId && this.addBootstrapPeer(manifest, node)) {
+      if (manifest.serverId !== this.identity.serverId && record(manifest, node.endpoint, this.bootstrapFacts(manifest, node))) {
         discovered++;
         console.log(`🌐 Relay bootstrap: Discovered ${manifest.serverId} at ${node.endpoint}`);
       }
@@ -378,17 +387,17 @@ class FederationService {
       for (const peer of peers) {
         if (!peer?.serverId || peer.serverId === this.identity.serverId) continue;
 
-        const isNew = !this.peers.has(peer.serverId);
         // The node's word for where another server is. It gives a peer that is new here its address,
         // if that is one this server may contact (relay:// otherwise), and never moves a known peer.
         const reported = validateFederationEndpoint(peer.endpoint).ok ? peer.endpoint : `relay://${peer.serverId}`;
-        if (this.addPeer(peer, reported) && isNew) {
+        if (record(peer, reported)) {
           discovered++;
           console.log(`🌐 Relay bootstrap: Discovered peer ${peer.serverId} via ${label}`);
         }
       }
     }
 
+    this.commitPeers(changes);
     console.log(`🌐 Relay bootstrap: Discovered ${discovered} peer(s) total`);
     return { discovered, total: bootstrapNodes.length };
   }
@@ -616,15 +625,20 @@ class FederationService {
    * Returns what addPeer() returns.
    */
   addBootstrapPeer(manifest, node) {
+    return this.addPeer(manifest, node.endpoint, this.bootstrapFacts(manifest, node));
+  }
+
+  /** What this server's own configuration says about the server that answered at bootstrap `node` (see addBootstrapPeer) */
+  bootstrapFacts(manifest, node) {
     const held = this.peers.get(manifest?.serverId);
     const vouchedFor = !held || sameEndpoint(held.endpoint, node.endpoint);
-    return this.addPeer(manifest, node.endpoint, vouchedFor ? {
+    return vouchedFor ? {
       ...(node.trusted && { trustLevel: 'trusted' }),
       ...(node.protected && { isProtected: true }),
       acceptKey: true,
       byOwner: true,
       reached: true
-    } : {});
+    } : {};
   }
 
   /**
@@ -653,21 +667,35 @@ class FederationService {
    * with `local.reached` (this server just reached the peer or saw it on the relay), and are
    * otherwise left alone.
    *
+   * A report that changes nothing in the record writes nothing.
+   *
    * Returns the peer as recorded, the unchanged record when the report was ignored, or undefined.
    * @param {object} manifest
    * @param {string} endpoint
    * @param {{trustLevel?: string, isProtected?: boolean, acceptKey?: boolean, byOwner?: boolean, signedEndpoint?: boolean, reached?: boolean}} [local]
    */
   addPeer(manifest, endpoint, local = {}) {
+    const { peer, change } = this.recordPeer(manifest, endpoint, local);
+    if (change) this.commitPeers(new Map([[peer.serverId, change]]));
+    return peer;
+  }
+
+  /**
+   * addPeer() without saving: updates the record in memory and returns { peer, change }, where
+   * change is 'added', 'updated' or null (nothing changed). The caller hands the changes to
+   * commitPeers(), so that many reports (a discovery cycle) are saved once.
+   */
+  recordPeer(manifest, endpoint, local = {}) {
     const serverId = manifest?.serverId;
-    if (typeof serverId !== 'string' || !serverId) return undefined;
+    if (typeof serverId !== 'string' || !serverId) return { peer: undefined, change: null };
 
     const current = this.peers.get(serverId);
+    const unchanged = { peer: current, change: null };
     const relayOnly = isRelayOnly(endpoint);
     const checked = relayOnly ? null : validateFederationEndpoint(endpoint);
     if (checked && !checked.ok) {
       console.log(`⚠️ Peer ${serverId} not recorded: ${checked.reason}`);
-      return current;
+      return unchanged;
     }
     const address = relayOnly ? `relay://${serverId}` : checked.origin;
 
@@ -676,7 +704,7 @@ class FederationService {
       const accepted = Boolean(local.acceptKey);
       console.log(`⚠️ Peer ${serverId} was reported with a different public key (${address}): ${accepted ? 'key replaced, trust reset' : 'ignored'}`);
       coreNotice('peer-key-change', { serverId, endpoint: address, accepted });
-      if (!accepted) return current;
+      if (!accepted) return unchanged;
     }
 
     // The owner named this endpoint: a peer recorded there under another ID is that server's old
@@ -714,27 +742,37 @@ class FederationService {
       failedChecks: fresh ? 0 : known.failedChecks || 0
     };
 
+    if (current && isDeepStrictEqual(peer, current)) return unchanged;
+
     this.peers.set(serverId, peer);
-    this.savePeers();
     console.log(`🌐 Added/updated peer: ${peer.serverId}${peer.isProtected ? ' (protected)' : ''}`);
     if (isNew && !peer.isProtected && ['unknown', 'seen'].includes(peer.trustLevel)) coreNotice('peer-trust', peer);
+    return { peer, change: isNew ? 'added' : 'updated' };
+  }
 
-    this.mirrorPeer(peer.serverId);
-
-    // Broadcast to connected clients
-    broadcast('federation:peer-update', {
-      type: isNew ? 'added' : 'updated',
-      peer: {
-        serverId: peer.serverId,
-        endpoint: peer.endpoint,
-        capabilities: peer.capabilities,
-        trustLevel: peer.trustLevel,
-        isProtected: peer.isProtected,
-        customName: peer.customName
-      }
-    });
-
-    return peer;
+  /**
+   * Save peers that recordPeer() changed: one write of the peer store, then each peer's Neo4j copy
+   * and an update to connected clients. `changes` maps serverId to 'added' or 'updated'.
+   */
+  commitPeers(changes) {
+    if (changes.size === 0) return;
+    this.savePeers();
+    for (const [serverId, type] of changes) {
+      this.mirrorPeer(serverId);
+      const peer = this.peers.get(serverId);
+      if (!peer) continue; // replaced later in the same batch: forgetPeer() already copied that
+      broadcast('federation:peer-update', {
+        type,
+        peer: {
+          serverId: peer.serverId,
+          endpoint: peer.endpoint,
+          capabilities: peer.capabilities,
+          trustLevel: peer.trustLevel,
+          isProtected: peer.isProtected,
+          customName: peer.customName
+        }
+      });
+    }
   }
 
   /**
@@ -1067,11 +1105,43 @@ let instance = null;
 
 function getFederationService() {
   if (!instance) {
-    instance = new FederationService();
-    instance.initialize();
+    // Kept only once initialized: a failure (an unreadable identity.json, say) is retried on the next call
+    const service = new FederationService();
+    service.initialize();
+    instance = service;
   }
   return instance;
 }
+
+let starting = null;
+
+/**
+ * Bring federation up in the background: identity and peers, the relay connection (or the DHT in
+ * DHT mode), peer discovery and peer health checks. Logs one line when it has started or failed.
+ * Resolves either way, never rejects; calling it again while started does nothing.
+ * The server calls it after listen() unless the federation feature is off or FEDERATION_AUTOSTART
+ * is false; otherwise federation starts on the first federation request.
+ */
+function start() {
+  if (!starting) {
+    starting = Promise.resolve()
+      .then(() => {
+        const federation = getFederationService();
+        return getPeerServiceLazy().start(federation).then(() => federation);
+      })
+      .then(
+        federation => console.log(`🌐 Federation started: ${federation.identity.serverId} (${getFederationMode()} mode)`),
+        err => {
+          starting = null;
+          console.log(`❌ Federation failed to start: ${err.message}`);
+        }
+      );
+  }
+  return starting;
+}
+
+// FEDERATION_AUTOSTART=false keeps federation from starting at boot (the unit runner and the boot smoke test set it)
+const autostartEnabled = () => process.env.FEDERATION_AUTOSTART !== 'false';
 
 // Shutdown hook: stops the shared service without creating it.
 const stop = () => instance?.stop();
@@ -1082,6 +1152,8 @@ const setActive = (active) => instance?.setActive(active);
 module.exports = {
   FederationService,
   getFederationService,
+  start,
+  autostartEnabled,
   stop,
   setActive,
   TRUST_LEVELS,

@@ -84,7 +84,7 @@ jobs:
 
       - name: Smoke-test the image (boot, core migrations, plugin rebuild)
         run: |
-          docker run -d --name void-smoke -e VOID_LITE_MODE=true void-server:ci
+          docker run -d --name void-smoke -e VOID_LITE_MODE=true -e FEDERATION_AUTOSTART=false void-server:ci
           for i in $(seq 1 60); do
             if docker exec void-smoke node -e "fetch('http://127.0.0.1:4401/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"; then break; fi
             [ "$i" = 60 ] && { echo "::error::/health never answered 200"; exit 1; }

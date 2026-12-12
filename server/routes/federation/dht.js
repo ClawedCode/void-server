@@ -13,16 +13,10 @@ const router = express.Router();
 const isDHTMode = () => getFederationMode() === 'dht';
 
 /**
- * The DHT service, started on first use. Only call this in DHT mode: in relay mode the DHT stays
- * off (no bootstrap, no refresh job, no routing table on disk).
+ * The DHT service, started on first use (initialize() does nothing once it has run). Only call this
+ * in DHT mode: in relay mode the DHT stays off (no bootstrap, no refresh job, no routing table on disk).
  */
-function ensureDHTInitialized() {
-  const dht = getDHTService();
-  if (!dht.nodeId) {
-    dht.initialize(getFederationService());
-  }
-  return dht;
-}
+const ensureDHTInitialized = () => getDHTService().initialize(getFederationService());
 
 // Refuses DHT routes that act on the network or the routing table unless the mode is dht.
 function requireDHTMode(req, res, next) {

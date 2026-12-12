@@ -39,7 +39,7 @@ The relay mode is **NAT-friendly** - peers connect through a central relay hub w
            (NAT)          (NAT)         (public)
 ```
 
-1. When void-server starts, it connects outbound to the relay hub (void-mud.onrender.com)
+1. When void-server starts, it connects outbound to the relay hub (void-mud.onrender.com, or `RELAY_URL`). Federation starts in the background once the server listens, unless the Federation feature is off (Settings › Features) or `FEDERATION_AUTOSTART=false`; it never holds up the boot, and one log line says whether it started
 2. The relay hub notifies all connected peers when someone joins/leaves
 3. Signed memories and audio you publish go to the hub, which tells connected peers that new ones are available
 4. Syncing with one particular peer is a direct HTTPS request to that peer: see [Relay-only peers](#relay-only-peers)
@@ -98,8 +98,9 @@ That is what any caller gets. An admin caller (you: the web UI, or `curl` on the
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `RELAY_URL` | `https://void-mud.onrender.com` | Custom relay hub URL |
+| `RELAY_URL` | `https://void-mud.onrender.com` | Custom relay hub URL. Its origin is also the built-in bootstrap node |
 | `FEDERATION_MODE` | `relay` | Set to `dht` for legacy DHT mode |
+| `FEDERATION_AUTOSTART` | `true` | `false` keeps federation from starting at boot (the unit tests and the boot smoke test set it); it then starts on the first federation request |
 
 ## Security Hardening (v0.17.0+)
 
@@ -240,8 +241,8 @@ Bootstrap nodes are the entry points to the DHT network. They help new nodes dis
 
 ### How It Works
 
-1. When void-server starts, it connects to known bootstrap nodes
-2. Bootstrap nodes share their routing tables with the new node
+1. When void-server starts, it pings the known bootstrap nodes; each answers with its server ID and public key, from which its node ID is derived
+2. Bootstrap nodes share their routing tables with the new node, which then announces itself (signed) to the nodes it knows
 3. The new node can now discover and connect to other peers via DHT lookup
 4. Once connected to any peer, DHT queries can find any other node in the network
 
@@ -274,7 +275,9 @@ curl -X POST http://localhost:4420/api/federation/dht/bootstrap-nodes \
 ]
 ```
 
-The file holds only your custom nodes; the built-in ClawedCode node is always added in code (see `server/services/federation/bootstrap-nodes.js`). Relay-mode peer discovery uses the same list, so `/dht/bootstrap-nodes` works in either mode.
+The file holds only your custom nodes; the built-in node is always added in code (see `server/services/federation/bootstrap-nodes.js`). It is the relay hub: the origin of `RELAY_URL`, or the ClawedCode hub when that is unset. A custom node at the same address is left out while `RELAY_URL` points there. A hub on a private address is contacted for discovery only when private endpoints are allowed (see [SSRF protection](#ssrf-protection)). Relay-mode peer discovery uses the same list, so `/dht/bootstrap-nodes` works in either mode.
+
+A discovery cycle (every 5 minutes in relay mode) saves the peer list once, and only when something changed: a known peer that a node lists again keeps its record, health included.
 
 ### Environment Variables
 
@@ -460,7 +463,7 @@ Neo4j holds a copy (`FederationPeer` nodes) for the trust graph, peer statistics
 
 Two cases go the other way, once: a block, a `seen` level or a peer that an earlier version wrote to Neo4j only is taken into `peers.json` the first time the copy is reconciled, and if `peers.json` is missing at startup the peers, blocks included, are restored from Neo4j.
 
-The health score moves by one rule everywhere: up 0.05 for a successful check, ping or message, down 0.1 for a failed one or when the peer leaves the relay. These are all things this server does or sees itself: its own health checks, pings, verifications and messages, and the relay it is connected to. What others say does not count: `POST /ping` answers any caller and records nothing about the server ID the caller names, and a report about a known peer (a bootstrap list, an announcement) leaves its health and "last seen" alone. Health never changes trust.
+The health score moves by one rule everywhere: up 0.05 for a successful check, ping or message, down 0.1 for a failed one or when the peer leaves the relay. These are all things this server does or sees itself: its own health checks, pings, verifications and messages, and the relay it is connected to. What others say does not count: `POST /ping` answers any caller (with this server's ID and public key) and records nothing about the server ID the caller names, and a report about a known peer (a bootstrap list, an announcement) leaves its health and "last seen" alone. Health never changes trust.
 
 ### Managing Trust
 

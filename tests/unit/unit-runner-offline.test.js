@@ -9,9 +9,10 @@ const { spawnSync } = require('child_process')
 const { unitTestEnv, HANG_GUARD_ARGS } = require('../../scripts/test-unit')
 const { tmpDir } = require('./helpers/tmp-dir')
 
-test('the unit runner environment points Neo4j, Ollama and IPFS at a refused port', () => {
-  const env = unitTestEnv({ NEO4J_URI: 'bolt://localhost:7687', OLLAMA_URL: 'http://localhost:11434', IPFS_API_URL: 'http://localhost:5001', PATH: '/bin' }, '/tmp/x')
-  for (const name of ['NEO4J_URI', 'OLLAMA_URL', 'IPFS_API_URL']) assert.match(env[name], /127\.0\.0\.1:9$/, name)
+test('the unit runner environment points Neo4j, Ollama, IPFS and the relay hub at a refused port', () => {
+  const env = unitTestEnv({ NEO4J_URI: 'bolt://localhost:7687', OLLAMA_URL: 'http://localhost:11434', IPFS_API_URL: 'http://localhost:5001', RELAY_URL: 'https://relay.example', FEDERATION_AUTOSTART: 'true', PATH: '/bin' }, '/tmp/x')
+  for (const name of ['NEO4J_URI', 'OLLAMA_URL', 'IPFS_API_URL', 'RELAY_URL']) assert.match(env[name], /127\.0\.0\.1:9$/, name)
+  assert.equal(env.FEDERATION_AUTOSTART, 'false')
   assert.equal(env.VOID_DATA_DIR, '/tmp/x/data')
   assert.equal(env.PATH, '/bin')
 })

@@ -30,6 +30,9 @@ const ID_BITS = 256; // Node ID bit length
 const REFRESH_INTERVAL = 60 * 60 * 1000; // 1 hour
 const REFRESH_JOB = 'dht-refresh';
 const NODE_TIMEOUT = 15 * 60 * 1000; // 15 minutes without response = stale
+// Query rounds in one lookup. Each answer may name nodes never seen before, so without a bound a
+// lookup could go on for as long as other servers keep inventing them.
+const MAX_LOOKUP_ROUNDS = 8;
 
 /**
  * Generate node ID from public key
@@ -350,9 +353,11 @@ class DHTService {
   }
 
   /**
-   * Initialize the DHT service
+   * Initialize the DHT service. Only the first call does anything: the federation service starts
+   * it in DHT mode and the DHT routes on first use, whichever comes first.
    */
   initialize(federationService) {
+    if (this.nodeId) return this;
     this.federationService = federationService;
 
     // Generate node ID from server's public key
@@ -563,9 +568,9 @@ class DHTService {
       results.set(node.nodeId, node);
     }
 
-    // Iterative lookup
+    // Iterative lookup, for at most MAX_LOOKUP_ROUNDS rounds
     let improved = true;
-    while (improved) {
+    for (let round = 0; improved && round < MAX_LOOKUP_ROUNDS; round++) {
       improved = false;
 
       // Get ALPHA closest unqueried nodes
@@ -1103,5 +1108,7 @@ module.exports = {
   getDHTService,
   stop,
   generateNodeId,
-  K
+  K,
+  ALPHA,
+  MAX_LOOKUP_ROUNDS
 };
