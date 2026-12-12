@@ -294,7 +294,8 @@ async function updateMemory(id, { embedding: _ignored, id: bodyId, ...updates })
   const updated = {
     ...existing,
     ...updates,
-    content: { ...existing.content, ...(updates.content || {}) },
+    // A plain-string content (the older shape) is the text; spreading the string would scatter its characters
+    content: { ...existing.content, ...(typeof updates.content === 'string' ? { text: updates.content } : updates.content || {}) },
     metrics: {
       ...existing.metrics,
       ...(updates.metrics || {}),

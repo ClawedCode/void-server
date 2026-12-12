@@ -77,3 +77,16 @@ test('PUT /api/memories/:id with a mismatching body id answers 400', async (t) =
   assert.equal((await res.json()).success, false)
   assert.equal(writes.length, 0)
 })
+
+test('a plain-string content updates the text and keeps the other content fields', async (t) => {
+  const writes = fakeGraph(t)
+  const { memory } = await memoryService.updateMemory('mem_a', { content: 'alpha, revised' })
+  assert.deepEqual(memory.content, { text: 'alpha, revised', context: 'ctx a', impact: '', significance: 'normal' })
+  assert.equal(writes[0].content.text, 'alpha, revised')
+})
+
+test('an update without content keeps the stored content as it is', async (t) => {
+  const writes = fakeGraph(t)
+  await memoryService.updateMemory('mem_b', { tags: ['x'] })
+  assert.deepEqual(writes[0].content, { text: 'beta', context: 'ctx b', impact: '', significance: 'normal' })
+})
