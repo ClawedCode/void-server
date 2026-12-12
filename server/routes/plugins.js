@@ -12,7 +12,7 @@
  * GET    /api/plugins/:name/check-update update check for one plugin
  * POST   /api/plugins/:name/update       update a user plugin
  *
- * deps: pluginManager (server/plugins.js; null in bootstrap mode, where only an empty list is served),
+ * deps: pluginManager (server/services/plugin-manager/; null in bootstrap mode, where only an empty list is served),
  * versionService, scheduler, getPlugins (loaded plugins; tests).
  */
 const express = require('express');
@@ -96,7 +96,7 @@ const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugi
   // Installed and available plugins, merged with the in-memory loaded plugins for runtime status
   router.get('/', (req, res) => {
     const installed = pluginManager.listInstalledPlugins();
-    const available = pluginManager.listAvailablePlugins();
+    const available = pluginManager.listAvailablePlugins(installed);
 
     const loaded = getPlugins();
 

@@ -177,6 +177,8 @@ FEDERATION_MODE=dht
 PUBLIC_URL=https://your-server.com:4420
 ```
 
+Outside DHT mode the DHT never starts: `GET /dht/status` reports `enabled: false`, `GET /dht/nodes` is empty, and the routes that act on the DHT (`/dht/bootstrap`, `/dht/announce`, `/dht/peer-push`, `/dht/find-node`, `/dht/lookup/:nodeId`, `/peers/connect-by-id`) answer `409` with `DHT is disabled`.
+
 ## Bootstrap Nodes (DHT Mode)
 
 Bootstrap nodes are the entry points to the DHT network. They help new nodes discover existing peers via DHT routing.
@@ -216,6 +218,8 @@ curl -X POST http://localhost:4420/api/federation/dht/bootstrap-nodes \
   { "endpoint": "https://void-bootstrap-1.onrender.com", "name": "Primary" }
 ]
 ```
+
+The file holds only your custom nodes; the built-in ClawedCode node is always added in code (see `server/services/federation/bootstrap-nodes.js`). Relay-mode peer discovery uses the same list, so `/dht/bootstrap-nodes` works in either mode.
 
 ### Environment Variables
 
@@ -561,14 +565,14 @@ See the full API at `/api/federation/`:
 | `/manifest` | GET | Get server identity |
 | `/status` | GET | Get federation status |
 | `/peers` | GET/POST | List or add peers |
-| `/peers/connect-by-id` | POST | Connect to peer by Node ID |
+| `/peers/connect-by-id` | POST | Connect to peer by Node ID (DHT mode) |
 | `/peers/neo4j` | GET/POST | List peers with trust and health (`?includeBlocked=true` for blocked ones), or add one |
 | `/peers/neo4j/:serverId` | GET/DELETE | Get or delete a peer |
 | `/peers/neo4j/:serverId/trust` | PUT | Set a peer's trust level |
 | `/peers/neo4j/:serverId/block`, `/unblock` | POST | Block or unblock a peer |
 | `/peers/neo4j/sync` | POST | Reconcile the Neo4j copy of the peers |
-| `/dht/status` | GET | Get DHT network status |
-| `/dht/lookup/:nodeId` | GET | Look up node by ID |
+| `/dht/status` | GET | Get DHT network status (`enabled: false` outside DHT mode) |
+| `/dht/lookup/:nodeId` | GET | Look up node by ID (DHT mode) |
 | `/memories/export` | POST | Export memories |
 | `/memories/import` | POST | Import memories |
 | `/ipfs/stats` | GET | Get IPFS stats |

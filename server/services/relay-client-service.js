@@ -17,7 +17,7 @@ const { writeJsonAtomicSync } = require('../lib/atomic-json');
 const { safeListener } = require('../lib/safe-listener');
 
 // Default relay URL
-const DEFAULT_RELAY_URL = 'https://void-mud.onrender.com';
+const { getRelayUrl } = require('./federation/bootstrap-nodes');
 
 // Session token persistence file
 const SESSION_FILE = dataPath('federation-session.json');
@@ -110,7 +110,7 @@ class RelayClientService {
    */
   initialize(federationService) {
     this.federationService = federationService;
-    this.relayUrl = process.env.RELAY_URL || DEFAULT_RELAY_URL;
+    this.relayUrl = getRelayUrl();
 
     // Don't connect if in DHT-only mode
     if (process.env.FEDERATION_MODE === 'dht') {

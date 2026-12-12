@@ -17,6 +17,7 @@ const { runMigrations } = require('./lib/migrations');
 const { wrapUntrusted, detectInjection } = require('./lib/input-sanitizer');
 const { scrub, secretKinds } = require('./lib/scrub');
 const { parseJsonFromModel } = require('./lib/fenced-json');
+const { loadPluginManifest } = require('./lib/plugin-manifest');
 const agentSafety = require('./lib/agent-safety');
 const { requireOwner } = require('./middleware/require-owner');
 const { broadcastToOwner } = require('./utils/broadcast');
@@ -165,15 +166,6 @@ function pluginWidgets(pluginName, manifest) {
     console.log(`⚠️ ${pluginName} declares invalid widgets (ignored): ${rejected.join('; ')}`);
   }
   return widgets;
-}
-
-// Load manifest.json from a plugin directory
-function loadPluginManifest(pluginPath) {
-  const manifestPath = path.join(pluginPath, 'manifest.json');
-  if (fs.existsSync(manifestPath)) {
-    return JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  }
-  return null;
 }
 
 // render-service pulls in playwright; load it only when a plugin actually renders

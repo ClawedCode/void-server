@@ -28,6 +28,7 @@ function getPeerServiceLazy() {
 const { DATA_DIR } = require('../utils/data-dir');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
 const { getScheduler } = require('./scheduler');
+const { getBootstrapNodes, getFederationMode } = require('./federation/bootstrap-nodes');
 
 const BOOTSTRAP_JOB = 'federation-bootstrap';
 const BOOTSTRAP_INTERVAL = 5 * 60 * 1000; // 5 minutes
@@ -247,7 +248,7 @@ class FederationService {
     console.log(`🌐 Federation service initialized: ${this.identity.serverId}`);
 
     // Initialize based on federation mode
-    const federationMode = process.env.FEDERATION_MODE || 'relay';
+    const federationMode = getFederationMode();
 
     this._initTimer = setTimeout(() => {
       if (federationMode === 'dht') {
@@ -347,22 +348,7 @@ class FederationService {
    * relay-connected peers that have no public HTTP endpoint.
    */
   async bootstrapFromKnownNodes() {
-    const BOOTSTRAP_PATH = path.join(DATA_DIR, 'federation', 'bootstrap-nodes.json');
-
-    const defaultBootstrap = [
-      { endpoint: 'https://void-mud.onrender.com', name: 'ClawedCode Primary', trusted: true, protected: true }
-    ];
-
-    let customNodes = [];
-    if (fs.existsSync(BOOTSTRAP_PATH)) {
-      try {
-        customNodes = JSON.parse(fs.readFileSync(BOOTSTRAP_PATH, 'utf8'));
-      } catch (e) {
-        console.error(`🌐 Failed to read bootstrap-nodes.json: ${e.message}`);
-      }
-    }
-
-    const bootstrapNodes = [...defaultBootstrap, ...customNodes];
+    const bootstrapNodes = getBootstrapNodes();
     console.log(`🌐 Relay bootstrap: Discovering peers from ${bootstrapNodes.length} node(s)...`);
 
     let discovered = 0;
@@ -527,7 +513,7 @@ class FederationService {
    * Get federation mode
    */
   getFederationMode() {
-    return process.env.FEDERATION_MODE || 'relay';
+    return getFederationMode();
   }
 
   /**
