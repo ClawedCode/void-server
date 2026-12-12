@@ -24,6 +24,8 @@ test('formatBytes: fixed decimals, capped units and an empty fallback', async ()
   const { formatBytes } = await load()
   assert.equal(formatBytes(2048, { fixed: 1 }), '2.0 KB')
   assert.equal(formatBytes(1024 ** 3, { units: ['B', 'KB', 'MB'], fixed: 1 }), '1024.0 MB')
+  const finetune = { units: ['B', 'KB', 'MB'], fixed: 1 }
+  assert.deepEqual([512, 2048, 5 * 1024 * 1024].map(n => formatBytes(n, finetune)), ['512 B', '2.0 KB', '5.0 MB'])
   assert.equal(formatBytes(undefined, { empty: '' }), '')
   assert.equal(formatBytes(0, { empty: '' }), '0 B')
 })

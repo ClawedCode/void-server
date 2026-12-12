@@ -12,6 +12,9 @@ const PLUGIN_CLIENT_FILES = ['plugins/void-plugin-*/client/**/*.{js,jsx}'];
 // Colors come from the theme (CSS variables / Tailwind theme classes), never literals; a
 // `var(--x, #fallback)` string is fine. src/theme/themes.js is where literal colors live.
 const COLOR_LITERAL = String.raw`/^(?!\s*var\()(.*[\s'"(:,\[])?(#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\()/`;
+// Tailwind palette classes (bg-gray-500, text-red-400/20, border-black, bg-white/10) ignore the active theme too.
+const PALETTE_CLASS = String.raw`/(^|[\s'"\x60:!])(?:[a-z-]+:)*-?(?:bg|text|border|ring|from|via|to|fill|stroke|divide|outline|shadow|accent|caret|decoration|placeholder)-(?:black|white|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3})(?![\w-])/`;
+const PALETTE_MESSAGE = 'Tailwind palette class: use a theme class (bg-background, text-text-secondary, bg-success/10 ...), see docs/THEME.md.';
 const COLOR_MESSAGE = 'Hardcoded color: use a theme CSS variable or Tailwind theme class (see docs/THEME.md).';
 const POLL_MESSAGE = 'Poll with useVisibleRefetch (src/hooks/useVisibleRefetch.js), or refetch on a server event with useSocketEvent. A clock or animation tick may use startInterval (src/utils/interval.js) with an eslint-disable comment giving the reason.';
 const houseRules = {
@@ -20,6 +23,8 @@ const houseRules = {
     'error',
     { selector: `Literal[value=${COLOR_LITERAL}]`, message: COLOR_MESSAGE },
     { selector: `TemplateElement[value.raw=${COLOR_LITERAL}]`, message: COLOR_MESSAGE },
+    { selector: `Literal[value=${PALETTE_CLASS}]`, message: PALETTE_MESSAGE },
+    { selector: `TemplateElement[value.raw=${PALETTE_CLASS}]`, message: PALETTE_MESSAGE },
   ],
   'no-restricted-globals': [
     'error',
