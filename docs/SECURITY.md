@@ -379,6 +379,26 @@ Details in [AI-SAFETY.md](AI-SAFETY.md).
 - **Test seam**: `VOID_ANIMATION_FAKE_REVIEW=1` (unset by default) answers reviews with the bundled `support/fake-review.js` (a reviewer that fails every other review and a coder that only appends a comment) instead of any AI preset; the server logs a warning and the page shows a **Test AI** banner while it is on.
 - **Audit**: `plugin.animation.creation.create` (source, skill id, format, render id), `plugin.animation.creation.approve`, `plugin.animation.creation.reject`, `plugin.animation.creation.export` (cid), `plugin.animation.creation.delete` (render id), `plugin.animation.creation.review.start` (rounds and preset ids) and `plugin.animation.creation.review.cancel`, plus `media.render.create|delete` and `ipfs.add` with the plugin as actor. Never code, HTML, briefs or model text.
 
+## Text Tools and Inline Calls
+
+`plugins/void-plugin-ascii` registers four pure text tools (`ascii_banner`, `ascii_box`, `ascii_decorate`, `ascii_chart`) through the `tools` capability ([MCP.md](MCP.md#plugin-tools)). They are read-only (not write tools), deterministic and touch no files or network; every argument is checked (unknown keys, types, ranges) and input and output are capped (40 characters for a banner, 4000 for a box, 500 values for a chart).
+
+Inline calls (`server/lib/inline-tools.js`, `ctx.services.tools.expandInline`, [PLUGINS.md](PLUGINS.md#inline-tool-calls)) let owner text call those tools:
+
+- **Strict parser**: quoted strings with four escapes, numbers, booleans, bare words and flat lists; nothing is evaluated. `__proto__`, `constructor` and `prototype` keys and repeated keys are refused.
+- **Only pure tools**: a tool must be registered with `pure: true` (which cannot be combined with `write: true`), and the `<short>.<tool>` name must match the tool's own plugin. Nothing but that tool's handler runs, and its output is never expanded again.
+- **Bounded**: at most 16 tool runs per expansion (the caller's `maxCalls`, default 8), 8 KiB per output, 32 KiB in total, 2 seconds per call, 20000 characters of input. Anything past a limit, and every parse or tool error, becomes a visible `[@name: reason]` marker; error messages are scrubbed of secrets and cut at 200 characters.
+
+## Cards Plugin
+
+`plugins/void-plugin-cards` fills neutral card templates with owner text (after inline calls) and renders them to PNG with the sandboxed renderer ([Render Isolation](#render-isolation), via the `render` capability).
+
+- **Routes** (all owner-only via `ctx.guards.requireOwner`, under `/api/cards`): `GET /templates`, `POST /preview` (at most 120 a minute), `GET`/`POST /renders` (render at most 20 a minute), `GET /renders/:id/png`, `DELETE /renders/:id`. Ids pass `assertSafeId` and paths are built with `resolveInside`; the PNG is sent as an attachment with `X-Content-Type-Options: nosniff`. Request bodies use the core 100 kB cap.
+- **Input**: only the chosen template's fields, each a string with a length limit (and a line limit for list items and code), from a fixed set of templates, themes and sizes; anything else is a 400.
+- **No markup from text**: every piece of owner text and tool output is HTML-escaped (`&`, `<`, `>`, `"`, `'`) and placed only in element content; the only values written into attributes are numbers the server computes. The card page carries a Content-Security-Policy of `default-src 'none'; style-src 'unsafe-inline'`, so even a script that reached it would not run and nothing can be loaded; the renderer's network block applies on top. The page shows the preview in an `<iframe sandbox="">` (no scripts, no same-origin access).
+- **Rendering**: refused with 422 while an inline call has an error; at most 500 renders are kept (409 past that).
+- **Audit**: `plugin.cards.render.create` (id, template, theme, size, bytes, tool call count) and `plugin.cards.render.delete` (id). Never the card text.
+
 ## MUD World Lab
 
 `plugins/void-plugin-mud` generates worlds in the background into a staging area and runs headless play-throughs against them ([README](../plugins/void-plugin-mud/README.md#world-lab)).
