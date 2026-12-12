@@ -17,10 +17,10 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     return missing.length ? { available: false, reason: missing.join(' '), author: author || null } : { available: true, reason: null, author }
   }
 
-  // Point the memory at a stored record, with the author that signed it
-  const reuse = async (id, cid, hash) => {
+  // Point the memory at a stored record, with the author and snapshot hash of that record (not of the memory now)
+  const reuse = async (id, cid) => {
     const { record } = await store.get(cid)
-    await graph.setRecordPointers(id, { root: cid, head: cid, author: record.author, hash })
+    await graph.setRecordPointers(id, { root: cid, head: cid, author: record.author, hash: snapshotHash(record.memory) })
     return { cid, record, reused: true }
   }
 
@@ -37,10 +37,10 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     const hash = snapshotHash(snapshot)
 
     const existing = memory.record?.root
-    if (existing && (await store.isOwn(existing))) return reuse(id, existing, hash)
+    if (existing && (await store.isOwn(existing))) return reuse(id, existing)
     // A stored record signed by another wallet is not this author's: publish a new one instead
     const found = await store.findOwnRootBySnapshot(hash)
-    if (found && (await store.get(found)).record.author === author) return reuse(id, found, hash)
+    if (found && (await store.get(found)).record.author === author) return reuse(id, found)
 
     const { record, bytes, cid } = buildRecord(
       { kind: 'publish', author, createdAt: now().toISOString(), prev: await store.headOf(author), root: null, target: null, memory: snapshot, note: null },

@@ -79,6 +79,18 @@ test('publishing a memory that already has a record returns it and writes nothin
   assert.equal(addCalls.length, 1)
 })
 
+test('republishing an edited memory keeps the pointer hash of the stored record', async () => {
+  const { service, store, memories, pointers } = setup()
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited since publishing.'
+  memories.get('m1').record = { root: first.cid, head: first.cid, author }
+  const again = await service.publishMemory('m1')
+  assert.equal(again.reused, true)
+  assert.equal((await store.list()).length, 1)
+  assert.equal(pointers.get('m1').hash, snapshotHash(first.record.memory))
+  assert.notEqual(pointers.get('m1').hash, snapshotHash(snapshotOf(memories.get('m1'))))
+})
+
 test('a retry after the graph write failed reuses the stored record', async () => {
   const { service, store, graph, pointers, addCalls } = setup()
   graph.setRecordPointers = async () => { throw new Error('neo4j down') }
