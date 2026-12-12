@@ -6,6 +6,7 @@ const express = require('express')
 const { setIO, OWNER_ROOM } = require('../../server/utils/broadcast')
 const { buildPluginContext, loadPlugins, getLoadedPlugins, getLoadFailures, toPublicPlugin, createJsonBodyParser, normalizeBodyLimit, unloadPluginJobs } = require('../../server/plugin-loader')
 const { createScheduler } = require('../../server/services/scheduler')
+const { createToolRegistry } = require('../../server/services/mcp/tool-registry')
 const { tmpDir } = require('./helpers/tmp-dir')
 
 
@@ -480,19 +481,21 @@ test('minServerVersion newer than the running server skips the plugin with a loa
   assert.equal(unknown.length, 5)
 })
 
-test('the in-tree client-only plugins (ascii, verify) load without a server entry', async (t) => {
+test('the in-tree ascii and verify plugins load (verify without a server entry, ascii with its text tools)', async (t) => {
   quiet(t)
   const pluginsDir = tmpDir('plugins-')
   for (const name of ['void-plugin-ascii', 'void-plugin-verify']) {
     fs.symlinkSync(path.join(__dirname, '..', '..', 'plugins', name), path.join(pluginsDir, name), 'dir')
   }
   const pkg = require('../../package.json')
+  const toolRegistry = createToolRegistry()
 
-  const loaded = await loadPlugins(express(), makeCore({ pluginDirs: [pluginsDir], appVersion: pkg.version }))
+  const loaded = await loadPlugins(express(), makeCore({ pluginDirs: [pluginsDir], appVersion: pkg.version, toolRegistry }))
 
   assert.deepEqual(getLoadFailures(), [])
   assert.deepEqual(loaded.map(p => [p.name, p.mountPath, p.status]), [
     ['void-plugin-ascii', '/ascii', 'active'],
     ['void-plugin-verify', '/verify', 'active']
   ])
+  assert.deepEqual(toolRegistry.inlineTools().map(t => t.name), ['ascii.banner', 'ascii.box', 'ascii.decorate', 'ascii.chart'])
 })

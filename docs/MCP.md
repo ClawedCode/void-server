@@ -133,6 +133,17 @@ Bad arguments, a missing memory or a refused write come back as a tool result wi
 
 Plugins that declare the `tools` capability can add their own tools, named `<plugin-short-name>_<tool>`; see [PLUGINS.md](PLUGINS.md#capabilities). They follow the same write grant, result cap and audit rules, and disappear when the plugin is disabled or uninstalled.
 
+The bundled ASCII plugin ([README](../plugins/void-plugin-ascii/README.md#text-tools)) adds four read-only text tools. Each returns plain text and refuses unknown or out-of-range arguments:
+
+| Tool | Arguments | What it does |
+|------|-----------|--------------|
+| `ascii_banner` | `text`, `width?` | Block-letter banner text in the plugin's bundled font (at most 40 characters, wrapped to `width`) |
+| `ascii_box` | `text`, `style?`, `padding?`, `align?`, `title?`, `width?` | Text in a `single`, `double`, `rounded`, `heavy` or `ascii` border |
+| `ascii_decorate` | `text`, `style` | Unicode look-alike letters (`bold`, `italic`, `script`, `fraktur`, `monospace`, `smallcaps`, `circled`); not readable by screen readers, so for decoration only |
+| `ascii_chart` | `values`, `type?`, `labels?`, `width?`, `height?` | Horizontal bar chart, sparkline or small line plot of a numeric series, never wider than `width` |
+
+They are registered as pure text tools, so plugins can also call them inline from owner text as `{{@ascii.box ...}}` ([PLUGINS.md](PLUGINS.md#inline-tool-calls)). Chat does not call tools; these are for MCP clients and inline use.
+
 ## Files
 
 | Path | Contents |
