@@ -59,7 +59,7 @@ test('chat settings default to folding on and validate updates', () => {
 
 test('executeChat folds long chats and keeps the prompt prefix stable between folds', async () => {
   chatSettings.updateChatSettings({ folding: { enabled: true, budgetTokens: 1500 } })
-  const chatId = chatService.createChat('chat', 'exec fold').chat.id
+  const chatId = (await chatService.createChat('chat', 'exec fold')).chat.id
   const turns = []
   for (let n = 0; n < 24; n++) {
     const message = `message ${n} `.padEnd(400, 'm')
@@ -85,17 +85,49 @@ test('executeChat folds long chats and keeps the prompt prefix stable between fo
   const last = turns.at(-1).prompt
   assert.match(last, new RegExp(`summary ${summaries.length}`))
   assert.doesNotMatch(last, /message 0 /, 'the oldest messages are folded away')
-  assert.ok(chatService.getChat(chatId).folds['branch-main'])
+  assert.ok((await chatService.getChat(chatId)).folds['branch-main'])
 })
 
 test('with folding off the history is the last maxHistory messages, as before', async () => {
   chatSettings.updateChatSettings({ folding: { enabled: false } })
   const before = summaries.length
-  const chatId = chatService.createChat('chat', 'exec no fold').chat.id
+  const chatId = (await chatService.createChat('chat', 'exec no fold')).chat.id
   for (let n = 0; n < 14; n++) await executor.executeChat(chatId, `plain ${n} `.padEnd(400, 'p'), { maxHistory: 6 })
   assert.equal(summaries.length, before)
   const last = prompts.at(-1)
   assert.doesNotMatch(last, /plain 9 /)
   assert.match(last, /plain 11 /)
-  assert.equal(chatService.getChat(chatId).folds, undefined)
+  assert.equal((await chatService.getChat(chatId)).folds, undefined)
+})
+
+test('two messages sent to one chat at the same time are both stored, each with its own turn log', async () => {
+  const chatId = (await chatService.createChat('chat', 'two tabs')).chat.id
+  const [a, b] = await Promise.all([
+    executor.executeChat(chatId, 'from tab one', {}),
+    executor.executeChat(chatId, 'from tab two', {})
+  ])
+  assert.equal(a.success, true, a.error)
+  assert.equal(b.success, true, b.error)
+
+  const { messages } = await chatService.getMessages(chatId)
+  assert.equal(messages.length, 4, 'both questions and both replies are on the branch')
+  assert.deepEqual(messages.filter(m => m.role === 'user').map(m => m.content).sort(), ['from tab one', 'from tab two'])
+  assert.equal(messages.filter(m => m.role === 'assistant').length, 2)
+
+  const turns = (await chatService.listTurns(chatId)).map(t => t.turn).sort()
+  assert.deepEqual(turns, [1, 2])
+  const logs = await Promise.all(turns.map(turn => chatService.getTurnLogs(chatId, turn)))
+  assert.deepEqual(logs.map(l => l.request.userMessage).sort(), ['from tab one', 'from tab two'])
+  assert.ok(logs.every(l => l.response.success && l.memory))
+})
+
+test('a message to a chat deleted meanwhile fails as not found', async () => {
+  const chatId = (await chatService.createChat('chat', 'short lived')).chat.id
+  const pending = executor.executeChat(chatId, 'hello', {})
+  await chatService.deleteChat(chatId)
+  const r = await pending
+  // either the turn finished first or it found the chat gone; it never throws and never brings the chat back
+  if (!r.success) assert.match(r.error, /not found/)
+  assert.equal(await chatService.getChat(chatId), null)
+  assert.equal(fs.existsSync(path.join(process.env.VOID_DATA_DIR, 'chats', chatId)), false)
 })
