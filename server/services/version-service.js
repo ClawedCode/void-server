@@ -177,14 +177,6 @@ function isDocker() {
 }
 
 /**
- * Clear the version cache (useful after update)
- */
-function clearCache() {
-  cachedLatestVersion = null;
-  lastCheckTime = 0;
-}
-
-/**
  * Trigger Watchtower to check for and apply updates (Docker only)
  * Watchtower HTTP API: POST /v1/update with Authorization header
  */
@@ -363,8 +355,6 @@ const rebuildClientWithNotice = () => rebuildClient().then(
 module.exports = {
   getCurrentVersion,
   checkForUpdate,
-  clearCache,
-  compareVersions,
   isDocker,
   triggerWatchtowerUpdate,
   rebuildClient: rebuildClientWithNotice,

@@ -245,7 +245,5 @@ module.exports = {
   getRelevantMemories,
   retrieveRelevantMemories,
   buildMemoryDebug,
-  formatMemoriesForPrompt,
-  getMemoriesByCategory,
-  getRecentMemories
+  formatMemoriesForPrompt
 };

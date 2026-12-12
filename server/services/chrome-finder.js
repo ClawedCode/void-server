@@ -100,13 +100,6 @@ function findChrome() {
 }
 
 /**
- * Clear the cached Chrome path (useful for testing)
- */
-function clearCache() {
-  cachedChrome = null;
-}
-
-/**
  * Get info about the found Chrome
  */
 function getChromeInfo() {
@@ -127,6 +120,5 @@ function getChromeInfo() {
 
 module.exports = {
   findChrome,
-  getChromeInfo,
-  clearCache
+  getChromeInfo
 };
