@@ -1,14 +1,13 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const express = require('express')
 const { setIO, OWNER_ROOM } = require('../../server/utils/broadcast')
 const { buildPluginContext, loadPlugins, getLoadedPlugins, getLoadFailures, toPublicPlugin, createJsonBodyParser, normalizeBodyLimit, unloadPluginJobs } = require('../../server/plugin-loader')
 const { createScheduler } = require('../../server/services/scheduler')
+const { tmpDir } = require('./helpers/tmp-dir')
 
-const tmpDir = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 
 const makeCore = (overrides = {}) => ({
   dataRoot: tmpDir('plugin-data-'),

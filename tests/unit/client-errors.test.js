@@ -10,11 +10,12 @@ const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-ser
 const { ownerGate } = require('../../server/middleware/owner-gate')
 const { createClientErrorLog, pagePattern } = require('../../server/services/client-errors')
 const { createClientErrorRoutes } = require('../../server/routes/client-errors')
+const { tmpDir } = require('./helpers/tmp-dir')
 
 loadOrCreateKey(fs.mkdtempSync(path.join(os.tmpdir(), 'client-errors-key-')))
 
 const KEY = 'sk-proj-abcdefghijklmnop1234567890'
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'client-errors-'))
+const tmp = () => tmpDir('client-errors-')
 
 const recorder = () => {
   const calls = []

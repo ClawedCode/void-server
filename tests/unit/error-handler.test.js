@@ -1,11 +1,11 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const http = require('node:http')
 const express = require('express')
 const { errorHandler } = require('../../server/middleware/error-handler')
 const { asyncRoute } = require('../../server/lib/async-route')
 const { HttpError, asyncRoute: forwardingRoute } = require('../../server/lib/http-error')
 const { registerSecret } = require('../../server/lib/scrub')
+const { listen } = require('./helpers/http-server')
 
 const apiKey = ['sk', 'ant', 'api03', 'Zz9'.repeat(12)].join('-')
 const secret = `handler-secret-${'q4'.repeat(10)}`
@@ -18,10 +18,8 @@ const quiet = (t) => {
 }
 
 const serve = async (t, app) => {
-  const server = http.createServer(app)
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => server.close())
-  return (route) => fetch(`http://127.0.0.1:${server.address().port}${route}`)
+  const { url } = await listen(app, t)
+  return (route) => fetch(`${url}${route}`)
     .then(async res => ({ status: res.status, body: await res.json() }))
 }
 

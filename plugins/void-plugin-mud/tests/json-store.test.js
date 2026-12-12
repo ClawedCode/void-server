@@ -1,14 +1,14 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { readJson, writeJsonAtomic, withLock, updateJson } = require('../server/lib/json-store')
+const { tmpDir } = require('../../../tests/unit/helpers/tmp-dir')
 
-const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mud-json-store-'))
+const tmp = () => tmpDir('mud-json-store-')
 
 test('writeJsonAtomic survives concurrent writes', async () => {
-  const file = path.join(tmpDir(), 'data.json')
+  const file = path.join(tmp(), 'data.json')
   const writes = Array.from({ length: 25 }, (_, n) => writeJsonAtomic(file, { n, pad: 'x'.repeat(5000) }))
   await Promise.all(writes)
   const data = await readJson(file)
@@ -17,14 +17,14 @@ test('writeJsonAtomic survives concurrent writes', async () => {
 })
 
 test('readJson returns the fallback only when the file is missing', async () => {
-  const dir = tmpDir()
+  const dir = tmp()
   assert.deepEqual(await readJson(path.join(dir, 'nope.json'), { a: 1 }), { a: 1 })
   fs.writeFileSync(path.join(dir, 'bad.json'), '{')
   await assert.rejects(readJson(path.join(dir, 'bad.json'), {}), SyntaxError)
 })
 
 test('updateJson serializes read-modify-write', async () => {
-  const file = path.join(tmpDir(), 'counter.json')
+  const file = path.join(tmp(), 'counter.json')
   await Promise.all(Array.from({ length: 20 }, () =>
     updateJson(file, { count: 0 }, (data) => [{ count: data.count + 1 }, null])))
   assert.equal((await readJson(file)).count, 20)

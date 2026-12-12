@@ -3,11 +3,11 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { createRunLocks } = require('../../server/lib/run-lock')
+const { tmpDir } = require('./helpers/tmp-dir')
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'run-lock-'))
+const tmp = () => tmpDir('run-lock-')
 const HOUR = 3_600_000
 
 const makeLocks = ({ dir = tmp(), pid = 1000, alive = [], clock = { t: Date.UTC(2026, 2, 10) } } = {}) => ({
