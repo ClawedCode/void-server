@@ -224,7 +224,7 @@ Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error ha
 | `ctx.services.worker` | `{ register({ start, stop }), status() }` for one long-running worker, only with the `worker` capability |
 | `ctx.services.imagegen` | `{ generate(input) }` runs an image generation with the owner's generators, only with the `imagegen` capability |
 | `ctx.services.datasets` | `{ listChats(), chatMessages(id), listMemories() }`, read-only bulk access to the owner's chats and memories, only with the `datasets` capability |
-| `ctx.services.media` | `{ render, still, get, file, remove, checkGlsl }` for the code-to-video renderer and its quality gates, only with the `media` capability |
+| `ctx.services.media` | `{ render, still, get, file, remove, check, checkGlsl }` for the code-to-video renderer and its quality gates, only with the `media` capability |
 | `ctx.services.ipfs` | `{ status(), add(input, { name }) }` pins content on the owner's IPFS node, only with the `ipfs` capability |
 | `ctx.services.queue` | `{ open(name, options), list(), delete(name) }` for the plugin's own time-slotted queues, only with the `queue` capability |
 | `ctx.services.audio` | `{ list, file, add, wav: { parse, encode } }` for the owner's audio library and the WAV codec, only with the `audio` capability |
@@ -374,6 +374,7 @@ const { png, check } = await media.still({ kind: 'glsl', code: shader, width: 32
 | `get(id)` / `file(id)` | The render (as `GET /api/media/renders/:id`) and `{ path, contentType, name }` of its file, or `null`. Only renders the plugin started are visible. |
 | `remove(id)` | Cancels or deletes one of the plugin's own renders (`false` for any other id); audited as `media.render.delete`. |
 | `checkGlsl(source)` | The static GLSL checks: `{ ok, issues }`. |
+| `check({ path })` | The quality gates on a file the plugin made itself. `path` must be inside its own data directory (relative to it, or absolute inside it). A PNG gets the frame checks: `{ kind: 'image', passed, issues, metrics }`. A video (`.mp4`, `.webm`, `.mov`, `.mkv`, `.gif`) gets the full analysis: `{ kind: 'video', flashSafe, flash, score, sequence }`. Errors: 400 for a path outside the directory, 404 when the file is missing, 415 for any other file type, 422 when the file cannot be decoded, 503 for a video without ffmpeg (it never triggers the download). It works while the Renders feature is off. The Blender plugin holds back every video whose `flashSafe` is not `true`. |
 | `analyze({ renderId \| path, question, frames, preset })` | Asks a vision-capable AI preset one question about one of the plugin's finished renders (`renderId`, 404 for any other) or a file inside its own data directory (`path`, 400 outside it), as the core [media analysis](MEDIA.md#analysis) does: `frames` (1-16, default 6) sampled frames labelled with their timestamps plus a soundtrack summary, or a still image as it is. Resolves `{ frames: [{ t }], audio, answer, preset }`. `answer` is untrusted model text that has passed the `plugins` output-policy surface; the call is recorded in the usage ledger under the plugin. Same errors as the route (400/422 input, 409 `NO_VISION_PRESET`, 503 without ffmpeg for a video or when the model call fails). |
 | `visionPresets()` | The enabled presets that can see images: `[{ id, name, chat }]`, the chat preset first. |
 

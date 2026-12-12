@@ -109,6 +109,8 @@ Owner only (see [SECURITY.md](SECURITY.md#media-quality-checks)); not mounted on
 
 The video route answers `400` for a path outside `data/` (symlinks included) or one that is not a file, `404` for a missing file, `422` for a file ffmpeg cannot decode, `429` while another video check runs and `503` when ffmpeg or ffprobe is not installed. It never downloads ffmpeg itself.
 
+Plugins run the same gates on files in their own data directory with `media.check({ path })`: the frame checks for a PNG, flash safety, the score and the sequence checks for a video ([PLUGINS.md](PLUGINS.md#rendering-media-media-capability)). The Blender plugin uses it on every still and MP4 it renders, and holds back any video that is not flash-safe.
+
 ```bash
 curl -s -X POST http://localhost:4401/api/media/quality/video \
   -H "Authorization: Bearer $(cat data/.owner-key)" -H 'Content-Type: application/json' \
