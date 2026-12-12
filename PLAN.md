@@ -229,7 +229,7 @@ Enhance the client experience.
 | AI Providers | `server/services/ai-provider.js`, `prompt-executor.js` |
 | Embeddings | `server/services/embedding-service.js` |
 | Wallet | `server/services/wallet/` |
-| Plugin System | `server/plugins.js` |
+| Plugin System | `server/services/plugin-manager/`, `server/plugin-loader.js` |
 | IPFS | `server/services/ipfs-service.js` |
 | Client App | `client/src/App.jsx` |
 | Memories Page | `client/src/pages/MemoriesPage.jsx` |

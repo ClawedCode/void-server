@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { checkPluginContent, swapPluginDir } = require('../../server/plugins')
+const { checkPluginContent, swapPluginDir } = require('../../server/services/plugin-manager')
 
 const tmp = (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-check-'))
