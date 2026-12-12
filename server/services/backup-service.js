@@ -863,6 +863,15 @@ class BackupService extends EventEmitter {
   }
 }
 
+// The one instance the backup routes, the boot and the shutdown share
+let shared = null;
+const getBackupService = () => (shared ??= new BackupService());
+
 module.exports = BackupService;
 module.exports.scheduleFromConfig = scheduleFromConfig;
 module.exports.BACKUP_JOB = BACKUP_JOB;
+module.exports.getBackupService = getBackupService;
+// Boot hook: registers the backup job from backup.json with the scheduler
+module.exports.start = () => getBackupService().startSchedule();
+// Shutdown hook: removes the backup job
+module.exports.stop = () => shared?.stopSchedule();

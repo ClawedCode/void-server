@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Map as MapIcon, Pencil, RefreshCw, Save, Sparkles, X } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { apiJson } from '@void/utils/api';
+import { usePluginApi } from '@void/contexts/PluginContext';
 import MapView from '../../components/mapview/MapView';
 import AreaEditorModal from '../../components/AreaEditorModal';
 import LibraryLayout from '../../components/library/LibraryLayout';
@@ -68,6 +68,7 @@ const MetricList = ({ entries }) => (
 
 // Procedural generation: configure, preview, name and save
 function GenerateMapModal({ themes, templates, initial, onClose, onSave }) {
+  const { request } = usePluginApi();
   const [themeId, setThemeId] = useState(initial?.theme || '');
   const [seed, setSeed] = useState(initial?.seed ?? '');
   const [config, setConfig] = useState(() => defaultConfig('medium'));
@@ -103,11 +104,7 @@ function GenerateMapModal({ themes, templates, initial, onClose, onSave }) {
         layoutTemplate: config.layoutTemplate || undefined
       }
     };
-    const generated = await apiJson('/api/mud/library/maps/generate', { method: 'POST', body })
-      .catch(err => {
-        toast.error(`Map generation failed: ${err.message}`);
-        return null;
-      });
+    const generated = await request('/library/maps/generate', { method: 'POST', body, failure: 'Map generation failed' });
     setBusy(false);
     if (!generated) return;
     setResult(generated);

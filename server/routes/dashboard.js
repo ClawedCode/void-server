@@ -4,28 +4,27 @@
 //   DELETE /api/dashboard/layout   back to the default layout
 const express = require('express')
 const { requireOwner } = require('../middleware/require-owner')
-const { asyncRoute } = require('../lib/http-error')
 const { getDashboardLayoutStore } = require('../services/dashboard-layout')
 
 const createDashboardRoutes = ({ store = getDashboardLayoutStore() } = {}) => {
   const router = express.Router()
   router.use(requireOwner)
 
-  router.get('/layout', asyncRoute(async (req, res) => {
+  router.get('/layout', async (req, res) => {
     res.json({ success: true, layout: await store.get() })
-  }))
+  })
 
-  router.put('/layout', asyncRoute(async (req, res) => {
+  router.put('/layout', async (req, res) => {
     const layout = await store.save(req.body)
     console.log(`🧩 Dashboard layout saved: ${layout.widgets.length} widgets (${layout.widgets.filter(w => w.hidden).length} hidden)`)
     res.json({ success: true, layout })
-  }))
+  })
 
-  router.delete('/layout', asyncRoute(async (req, res) => {
+  router.delete('/layout', async (req, res) => {
     await store.reset()
     console.log('🧩 Dashboard layout reset to the default')
     res.json({ success: true, layout: null })
-  }))
+  })
 
   return router
 }

@@ -97,16 +97,19 @@ test('peer protocol routes are not admin-only: a remote peer reaches their own v
   const reached = [
     ['/message', {}, /fromServerId, encrypted, and signature required/],
     ['/verify/respond', {}, /challenge required/],
-    ['/verify/complete', {}, /serverId, challenge, and response required/],
-    ['/dht/find-node', {}, /targetId required/],
-    ['/dht/peer-push', {}, /required/],
-    // A body with a nodeId is a peer's announcement, not this node announcing itself.
-    ['/dht/announce', { nodeId: 'abc' }, /endpoint and publicKey required/]
+    ['/verify/complete', {}, /serverId, challenge, and response required/]
   ]
   for (const [route, body, error] of reached) {
     const res = await call('POST', route, REMOTE, body)
     assert.equal(res.status, 400, route)
     assert.match(res.body.error, error, route)
+  }
+  // The DHT peer routes get past the role check too; in the default relay mode the DHT is off.
+  // A body with a nodeId is a peer's announcement, not this node announcing itself.
+  for (const [route, body] of [['/dht/find-node', {}], ['/dht/peer-push', {}], ['/dht/announce', { nodeId: 'abc' }]]) {
+    const res = await call('POST', route, REMOTE, body)
+    assert.equal(res.status, 409, route)
+    assert.match(res.body.error, /DHT is disabled/, route)
   }
 })
 

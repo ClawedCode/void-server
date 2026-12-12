@@ -4,15 +4,15 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const lib = require('./support/core-lib')
 const { scrub } = require('../../../server/lib/scrub')
 const { createDatasetStore } = require('../server/dataset-store')
 const { createJobManager, canTransition, STATES } = require('../server/jobs')
+const { tmpDir } = require('../../../tests/unit/helpers/tmp-dir')
 
 const FAKE = path.join(__dirname, '..', 'support', 'fake-axolotl.js')
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'finetune-jobs-'))
+const tmp = () => tmpDir('finetune-jobs-')
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))
 
 const spawned = new Set()
@@ -146,6 +146,16 @@ test('cancel stops a running local job (its process group) and a queued one at o
   assert.equal(alive(running.pid), false)
   assert.equal(notes.length, 0, 'the owner cancelled: no notification')
   await assert.rejects(manager.cancel(slow.id), /cannot be cancelled/)
+})
+
+test('jobs created in the same millisecond keep their creation order', async (t) => {
+  const { manager, manifest } = await managerFor(tmp())
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-01T00:00:00.000Z') })
+  const first = await manager.create({ datasetId: manifest.id, target: 'local', form: { baseModel: 'fake/ok' } })
+  const second = await manager.create({ datasetId: manifest.id, target: 'local', form: { baseModel: 'fake/ok' } })
+  t.mock.timers.reset()
+  assert.ok(second.createdAt > first.createdAt, `${second.createdAt} after ${first.createdAt}`)
+  assert.deepEqual((await manager.list()).map(j => j.id), [second.id, first.id], 'newest first')
 })
 
 test('restart: a live process that is ours is reattached; a dead one or a stranger is interrupted', async () => {

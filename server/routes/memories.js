@@ -12,7 +12,6 @@ const { getEmbeddingService } = require('../services/embedding-service');
 const { getNeo4jService } = require('../services/neo4j-service');
 const audit = require('../services/audit-log');
 // HttpErrors (bad scopes, validation) answer with their status through the error handler
-const { asyncRoute } = require('../lib/http-error');
 const { parseLimit } = require('../lib/pagination');
 const { createHygieneRouter } = require('./memory-hygiene');
 const { createInboxRouter } = require('./memory-inbox');
@@ -30,7 +29,6 @@ router.get('/', async (req, res) => {
   const sort = allowedSorts.includes(req.query.sort) ? req.query.sort : 'timestamp';
   const order = req.query.order === 'ASC' ? 'ASC' : 'DESC';
 
-  console.log(`📋 GET /api/memories (limit=${limit}, sort=${sort}, order=${order})`);
 
   const data = await memoryService.getAllMemories(limit, sort, order);
 
@@ -45,9 +43,8 @@ const MAX_SEARCH_LIMIT = 100;
 
 // GET /api/memories/search?q=&limit=&scopes= - Hybrid search (vector + full-text, rank-fused) with provenance.
 // Returns shared memories plus those in the comma-separated scopes (e.g. scopes=space:work,person:ana).
-router.get('/search', asyncRoute(async (req, res) => {
+router.get('/search', async (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-  console.log(`🔍 GET /api/memories/search q=${q.slice(0, 80)}`);
 
   if (!q) {
     return res.status(400).json({ success: false, error: 'Query parameter "q" required' });
@@ -67,11 +64,10 @@ router.get('/search', asyncRoute(async (req, res) => {
     memories,
     search
   });
-}));
+});
 
 // GET /api/memories/filter - Advanced filtering
 router.get('/filter', async (req, res) => {
-  console.log(`🔍 GET /api/memories/filter`);
 
   const filters = {
     category: req.query.category,
@@ -112,7 +108,6 @@ router.get('/filter', async (req, res) => {
 
 // GET /api/memories/stats - Statistics
 router.get('/stats', async (req, res) => {
-  console.log(`📊 GET /api/memories/stats`);
 
   const stats = await memoryService.getStatistics();
 
@@ -124,7 +119,6 @@ router.get('/stats', async (req, res) => {
 
 // GET /api/memories/graph - Graph data for visualization
 router.get('/graph', async (req, res) => {
-  console.log(`📊 GET /api/memories/graph`);
 
   const graphData = await memoryService.getGraphData();
 
@@ -138,7 +132,6 @@ router.get('/graph', async (req, res) => {
 
 // GET /api/memories/status - Neo4j connection status
 router.get('/status', async (req, res) => {
-  console.log(`📊 GET /api/memories/status`);
 
   const neo4jStatus = await memoryService.getNeo4jStatus();
 
@@ -150,7 +143,6 @@ router.get('/status', async (req, res) => {
 
 // GET /api/memories/config - Get Neo4j configuration
 router.get('/config', (req, res) => {
-  console.log(`⚙️ GET /api/memories/config`);
 
   const neo4j = getNeo4jService();
   const config = neo4j.getConfig();
@@ -163,7 +155,6 @@ router.get('/config', (req, res) => {
 
 // PUT /api/memories/config - Update Neo4j configuration
 router.put('/config', async (req, res) => {
-  console.log(`⚙️ PUT /api/memories/config`);
 
   const neo4j = getNeo4jService();
   const result = await neo4j.updateConfig(req.body);
@@ -179,7 +170,6 @@ router.put('/config', async (req, res) => {
 // POST /api/memories/toggle - Toggle memory system on/off
 router.post('/toggle', (req, res) => {
   const { enabled } = req.body;
-  console.log(`🧠 POST /api/memories/toggle enabled=${enabled}`);
 
   const neo4j = getNeo4jService();
   const newState = neo4j.setMemoryEnabled(enabled);
@@ -192,9 +182,8 @@ router.post('/toggle', (req, res) => {
 });
 
 // GET /api/memories/context - Get relevant memories for chat context (shared plus ?scopes=)
-router.get('/context', asyncRoute(async (req, res) => {
+router.get('/context', async (req, res) => {
   const { message, user, category, limit } = req.query;
-  console.log(`🧠 GET /api/memories/context message="${(message || '').substring(0, 50)}..."`);
   const scopes = parseScopeList(req.query.scopes);
 
   const { memories, search } = await memoryQueryService.retrieveRelevantMemories({
@@ -214,13 +203,12 @@ router.get('/context', asyncRoute(async (req, res) => {
     search,
     context: formattedContext
   });
-}));
+});
 
 // GET /api/memories/scopes - Scopes in use, with how many memories each holds
-router.get('/scopes', asyncRoute(async (req, res) => {
-  console.log(`📋 GET /api/memories/scopes`);
+router.get('/scopes', async (req, res) => {
   res.json({ success: true, scopes: await memoryService.listScopes() });
-}));
+});
 
 // /api/memories/hygiene/* - Duplicates, merge, missing sources and backfill (see memory-hygiene.js)
 router.use('/hygiene', createHygieneRouter());
@@ -231,7 +219,6 @@ router.use('/inbox', createInboxRouter());
 // GET /api/memories/:id - Get single memory
 router.get('/:id', async (req, res) => {
   const { id } = req.params;
-  console.log(`📋 GET /api/memories/${id}`);
 
   const memory = await memoryService.getMemory(id);
 
@@ -249,7 +236,6 @@ router.get('/:id', async (req, res) => {
 router.get('/:id/related', async (req, res) => {
   const { id } = req.params;
   const limit = parseInt(req.query.limit) || 5;
-  console.log(`🔗 GET /api/memories/${id}/related limit=${limit}`);
 
   const related = await memoryService.getRelatedMemories(id, limit);
 
@@ -262,8 +248,7 @@ router.get('/:id/related', async (req, res) => {
 });
 
 // POST /api/memories - Create memory (scope: shared by default; a bad scope is 400)
-router.post('/', asyncRoute(async (req, res) => {
-  console.log(`➕ POST /api/memories`);
+router.post('/', async (req, res) => {
 
   const memory = await memoryService.createMemory(req.body || {});
 
@@ -271,12 +256,11 @@ router.post('/', asyncRoute(async (req, res) => {
     success: true,
     memory
   });
-}));
+});
 
 // PUT /api/memories/:id - Update memory (including its scope; a bad scope is 400)
-router.put('/:id', asyncRoute(async (req, res) => {
+router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  console.log(`✏️ PUT /api/memories/${id}`);
 
   const result = await memoryService.updateMemory(id, req.body || {});
 
@@ -285,12 +269,11 @@ router.put('/:id', asyncRoute(async (req, res) => {
   }
 
   res.json(result);
-}));
+});
 
 // DELETE /api/memories/:id - Delete memory
 router.delete('/:id', async (req, res) => {
   const { id } = req.params;
-  console.log(`🗑️ DELETE /api/memories/${id}`);
 
   const result = await memoryService.deleteMemory(id);
 
@@ -304,7 +287,6 @@ router.delete('/:id', async (req, res) => {
 // POST /api/memories/:id/access - Track memory access
 router.post('/:id/access', async (req, res) => {
   const { id } = req.params;
-  console.log(`👁️ POST /api/memories/${id}/access`);
 
   await memoryService.recordAccess(id);
 
@@ -313,7 +295,6 @@ router.post('/:id/access', async (req, res) => {
 
 // POST /api/memories/sync - Sync file backup to Neo4j
 router.post('/sync', async (req, res) => {
-  console.log(`🔄 POST /api/memories/sync`);
 
   const result = await memoryService.syncToNeo4j();
 
@@ -324,7 +305,6 @@ router.post('/sync', async (req, res) => {
 
 // GET /api/memories/maintenance/all - Get maintenance data
 router.get('/maintenance/all', async (req, res) => {
-  console.log(`🔧 GET /api/memories/maintenance/all`);
 
   const data = await memoryService.getMaintenanceData();
 
@@ -337,7 +317,6 @@ router.get('/maintenance/all', async (req, res) => {
 // POST /api/memories/maintenance/bulk-delete - Bulk delete memories
 router.post('/maintenance/bulk-delete', async (req, res) => {
   const { ids } = req.body;
-  console.log(`🗑️ POST /api/memories/maintenance/bulk-delete ids=${ids?.length}`);
 
   if (!ids || !Array.isArray(ids) || ids.length === 0) {
     return res.status(400).json({ success: false, error: 'ids array required' });
@@ -351,7 +330,6 @@ router.post('/maintenance/bulk-delete', async (req, res) => {
 // POST /api/memories/maintenance/smart-connect - Create connections between memories
 router.post('/maintenance/smart-connect', async (req, res) => {
   const { ids } = req.body;
-  console.log(`🔗 POST /api/memories/maintenance/smart-connect ids=${ids?.length}`);
 
   if (!ids || !Array.isArray(ids) || ids.length === 0) {
     return res.status(400).json({ success: false, error: 'ids array required' });
@@ -364,7 +342,6 @@ router.post('/maintenance/smart-connect', async (req, res) => {
 
 // POST /api/memories/maintenance/auto-fix/preview - Preview auto-fix suggestions
 router.post('/maintenance/auto-fix/preview', async (req, res) => {
-  console.log(`🔮 POST /api/memories/maintenance/auto-fix/preview`);
 
   const result = await memoryService.previewAutoFixes();
 
@@ -374,7 +351,6 @@ router.post('/maintenance/auto-fix/preview', async (req, res) => {
 // POST /api/memories/maintenance/auto-fix/apply - Apply auto-fix suggestions
 router.post('/maintenance/auto-fix/apply', async (req, res) => {
   const { fixes } = req.body;
-  console.log(`✨ POST /api/memories/maintenance/auto-fix/apply fixes=${fixes?.length}`);
 
   if (!fixes || !Array.isArray(fixes)) {
     return res.status(400).json({ success: false, error: 'fixes array required' });
@@ -391,7 +367,6 @@ router.post('/maintenance/auto-fix/apply', async (req, res) => {
 
 // GET /api/memories/embedding/status - Get embedding service status
 router.get('/embedding/status', async (req, res) => {
-  console.log(`📊 GET /api/memories/embedding/status`);
 
   const embeddingService = getEmbeddingService();
   const status = await embeddingService.getFullStatus();
@@ -411,7 +386,6 @@ router.get('/embedding/status', async (req, res) => {
 
 // GET /api/memories/embedding/models - List available embedding models
 router.get('/embedding/models', async (req, res) => {
-  console.log(`📊 GET /api/memories/embedding/models`);
 
   const embeddingService = getEmbeddingService();
   const models = await embeddingService.getAvailableModels();
@@ -425,7 +399,6 @@ router.get('/embedding/models', async (req, res) => {
 // PUT /api/memories/embedding/provider - Switch embedding provider
 router.put('/embedding/provider', async (req, res) => {
   const { provider } = req.body;
-  console.log(`🔄 PUT /api/memories/embedding/provider provider=${provider}`);
 
   if (provider !== 'ollama') {
     return res.status(400).json({

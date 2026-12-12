@@ -8,7 +8,6 @@ import {
   RefreshCw,
   CheckCircle,
   XCircle,
-  ExternalLink,
   Edit2,
   Save,
   Copy,
@@ -17,10 +16,19 @@ import {
 import toast from 'react-hot-toast';
 import { useSocketEvent } from '../hooks/useSocketEvent';
 import { copyText } from '../utils/clipboard';
+import { LoadError, Spinner } from '../components/ui';
+import { apiJson } from '../utils/api';
+import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
 
 export default function BrowsersPage() {
-  const [browsers, setBrowsers] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const {
+    data: list,
+    error,
+    loading,
+    refetch: loadBrowsers,
+  } = useVisibleRefetch(signal => apiJson('/api/browsers', { signal }));
+  const browsers = list?.browsers ?? [];
+  const isDocker = list?.isDocker || false;
   const [creating, setCreating] = useState(false);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newBrowser, setNewBrowser] = useState({
@@ -33,33 +41,15 @@ export default function BrowsersPage() {
   const [portRange, setPortRange] = useState({ start: 9111, end: 9199 });
   const [editingBrowser, setEditingBrowser] = useState(null);
   const [editForm, setEditForm] = useState({ name: '', description: '', port: '', startUrl: '' });
-  const [isDocker, setIsDocker] = useState(false);
   const [authModal, setAuthModal] = useState(null); // { id, commands }
   const [selectedPlatform, setSelectedPlatform] = useState('darwin');
 
-  const loadBrowsers = async () => {
-    setLoading(true);
-    const response = await fetch('/api/browsers');
-    const data = await response.json();
-
-    if (data.success) {
-      setBrowsers(data.browsers);
-      setIsDocker(data.isDocker || false);
-    }
-    setLoading(false);
-  };
-
-  const loadPortConfig = async () => {
-    const response = await fetch('/api/browsers/config/ports');
-    const data = await response.json();
-    if (data.success) {
-      setPortRange(data.portRange);
-    }
-  };
-
+  // The port range is a hint for the create form; the default range stays when it cannot be read
   useEffect(() => {
-    loadBrowsers();
-    loadPortConfig();
+    apiJson('/api/browsers/config/ports').then(
+      data => setPortRange(data.portRange),
+      () => {}
+    );
   }, []);
 
   const handleCreate = async () => {
@@ -76,23 +66,17 @@ export default function BrowsersPage() {
       startUrl: newBrowser.startUrl || undefined,
     };
 
-    const response = await fetch('/api/browsers', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+    const data = await apiJson('/api/browsers', { method: 'POST', body: payload }).catch(err => {
+      toast.error(err.message);
+      return null;
     });
-
-    const data = await response.json();
     setCreating(false);
+    if (!data) return;
 
-    if (data.success) {
-      toast.success(`Browser profile created (port ${data.browser.port})`);
-      setShowCreateForm(false);
-      setNewBrowser({ id: '', name: '', description: '', port: '', startUrl: '' });
-      loadBrowsers();
-    } else {
-      toast.error(data.error || 'Failed to create browser profile');
-    }
+    toast.success(`Browser profile created (port ${data.browser.port})`);
+    setShowCreateForm(false);
+    setNewBrowser({ id: '', name: '', description: '', port: '', startUrl: '' });
+    loadBrowsers();
   };
 
   const startEditing = browser => {
@@ -118,21 +102,14 @@ export default function BrowsersPage() {
       startUrl: editForm.startUrl,
     };
 
-    const response = await fetch(`/api/browsers/${id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(updates),
-    });
-
-    const data = await response.json();
-
-    if (data.success) {
-      toast.success('Browser profile updated');
-      cancelEditing();
-      loadBrowsers();
-    } else {
-      toast.error(data.error || 'Failed to update browser');
-    }
+    await apiJson(`/api/browsers/${id}`, { method: 'PUT', body: updates }).then(
+      () => {
+        toast.success('Browser profile updated');
+        cancelEditing();
+        loadBrowsers();
+      },
+      err => toast.error(err.message)
+    );
   };
 
   // The server announces when a launched browser exits (browser:status); browsers opened from this
@@ -148,37 +125,26 @@ export default function BrowsersPage() {
   const handleLaunch = async (id, url) => {
     toast.loading('Opening browser...', { id: `launch-${id}` });
 
-    const response = await fetch(`/api/browsers/${id}/launch`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url }),
-    });
-
-    const data = await response.json();
-
-    if (data.success) {
-      toast.success('Browser opened. Close when done to save session.', {
-        id: `launch-${id}`,
-        duration: 5000,
-      });
-      launched.current.add(id);
-    } else {
-      toast.error(data.error || 'Failed to open browser', { id: `launch-${id}` });
-    }
+    await apiJson(`/api/browsers/${id}/launch`, { method: 'POST', body: { url } }).then(
+      () => {
+        toast.success('Browser opened. Close when done to save session.', {
+          id: `launch-${id}`,
+          duration: 5000,
+        });
+        launched.current.add(id);
+      },
+      err => toast.error(err.message, { id: `launch-${id}` })
+    );
 
     loadBrowsers();
   };
 
   const fetchAuthCommand = async (id, url) => {
     const queryParams = url ? `?url=${encodeURIComponent(url)}` : '';
-    const response = await fetch(`/api/browsers/${id}/auth-command${queryParams}`);
-    const data = await response.json();
-
-    if (data.success) {
-      setAuthModal({ id, commands: data.commands, url });
-    } else {
-      toast.error(data.error || 'Failed to get auth command');
-    }
+    await apiJson(`/api/browsers/${id}/auth-command${queryParams}`).then(
+      data => setAuthModal({ id, commands: data.commands, url }),
+      err => toast.error(err.message)
+    );
   };
 
   const copyCommand = () => {
@@ -189,27 +155,19 @@ export default function BrowsersPage() {
   };
 
   const handleClose = async id => {
-    const response = await fetch(`/api/browsers/${id}/close`, { method: 'POST' });
-    const data = await response.json();
-
-    if (data.success) {
-      toast.success('Browser closed');
-    } else {
-      toast.error(data.error || 'Failed to close browser');
-    }
+    await apiJson(`/api/browsers/${id}/close`, { method: 'POST' }).then(
+      () => toast.success('Browser closed'),
+      err => toast.error(err.message)
+    );
 
     loadBrowsers();
   };
 
   const handleDelete = async id => {
-    const response = await fetch(`/api/browsers/${id}`, { method: 'DELETE' });
-    const data = await response.json();
-
-    if (data.success) {
-      toast.success('Browser profile deleted');
-    } else {
-      toast.error(data.error || 'Failed to delete browser profile');
-    }
+    await apiJson(`/api/browsers/${id}`, { method: 'DELETE' }).then(
+      () => toast.success('Browser profile deleted'),
+      err => toast.error(err.message)
+    );
 
     loadBrowsers();
   };
@@ -371,7 +329,11 @@ export default function BrowsersPage() {
       {/* Browser List */}
       {loading ? (
         <div className="card flex items-center justify-center py-12">
-          <RefreshCw className="w-8 h-8 text-primary animate-spin" />
+          <Spinner size={32} />
+        </div>
+      ) : error ? (
+        <div className="card">
+          <LoadError title="Could not load browser profiles" error={error} onRetry={loadBrowsers} />
         </div>
       ) : browsers.length === 0 ? (
         <div className="card text-center py-12">

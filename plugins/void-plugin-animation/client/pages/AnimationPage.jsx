@@ -3,12 +3,14 @@ import toast from 'react-hot-toast';
 import { Palette, RefreshCw } from 'lucide-react';
 import { PageHeader, Spinner, confirm } from '@void/components/ui';
 import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
+import { useWebSocket } from '@void/contexts/WebSocketContext';
 import SourcePanel from '../components/SourcePanel.jsx';
 import CreationsPanel from '../components/CreationsPanel.jsx';
-import { request } from '../lib/request.js';
-import { DEFAULT_SETTINGS, anyRendering, createBody, defaultParams, previewBody, randomSeed } from '../lib/view.js';
+import { usePluginApi } from '@void/contexts/PluginContext';
+import { DEFAULT_SETTINGS, anyRendering, createBody, defaultParams, previewBody, randomSeed, requestError } from '../lib/view.js';
 
 const POLL_MS = 2000;
+const REVIEW_EVENT = 'animation:review:progress';
 
 const PreviewPanel = ({ preview }) => {
   if (!preview) return null;
@@ -34,8 +36,9 @@ const PreviewPanel = ({ preview }) => {
 };
 
 // Creations workspace: pick a skill (or import HTML), tweak params, seed and profile, preview a frame,
-// render a video, then review the creations (approve, reject, export to IPFS, delete).
+// render a video, then review the creations (AI review rounds, approve, reject, export to IPFS, delete).
 export default function AnimationPage() {
+  const { json, request } = usePluginApi();
   const [status, setStatus] = useState(null);
   const [skills, setSkills] = useState([]);
   const [skill, setSkill] = useState(null);
@@ -48,21 +51,25 @@ export default function AnimationPage() {
   const [creations, setCreations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState(null);
+  const [selectedVersion, setSelectedVersion] = useState(null);
+  const [presets, setPresets] = useState(null);
+  const { on, off } = useWebSocket();
 
   const loadCreations = useCallback(async () => {
     const data = await request('/creations');
     setLoading(false);
     if (data) setCreations(data.creations);
-  }, []);
+  }, [request]);
 
   const loadStatus = useCallback(async () => {
-    const [statusData, skillData] = await Promise.all([request('/status'), request('/skills')]);
+    const [statusData, skillData, presetData] = await Promise.all([request('/status'), request('/skills'), request('/review/presets')]);
     if (statusData) setStatus(statusData);
+    if (presetData) setPresets({ vision: presetData.vision, coder: presetData.coder });
     if (skillData) {
       setSkills(skillData.skills);
       setSource(prev => (prev.skillId || !skillData.skills.length ? prev : { ...prev, skillId: skillData.skills[0].id }));
     }
-  }, []);
+  }, [request]);
 
   useEffect(() => {
     loadStatus();
@@ -81,11 +88,17 @@ export default function AnimationPage() {
     return () => {
       cancelled = true;
     };
-  }, [source.skillId]);
+  }, [request, source.skillId]);
 
   const rendering = anyRendering(creations);
-  // Render progress lives on the creations, so they are re-read while one renders
+  // Render and review progress live on the creations, so they are re-read while one renders or is reviewed
   useVisibleRefetch(loadCreations, { intervalMs: POLL_MS, enabled: rendering });
+
+  // A review stage change shows at once rather than at the next poll
+  useEffect(() => {
+    on(REVIEW_EVENT, loadCreations);
+    return () => off(REVIEW_EVENT, loadCreations);
+  }, [on, off, loadCreations]);
 
   const run = async fn => {
     setBusy(true);
@@ -104,7 +117,7 @@ export default function AnimationPage() {
 
   const checkImport = () =>
     run(async () => {
-      const data = await request('/import/check', { method: 'POST', body: { html: source.html }, quiet: true });
+      const data = await json('/import/check', { method: 'POST', body: { html: source.html } }).catch(requestError);
       setImportResult(data.error ? { error: data.error } : { ok: data });
       if (data.width) setSettings(prev => ({ ...prev, width: String(data.width), height: String(data.height) }));
     });
@@ -116,24 +129,45 @@ export default function AnimationPage() {
 
   const doPreview = () =>
     run(async () => {
-      const data = await request('/preview', { method: 'POST', body: previewBody(source, settings), quiet: true });
+      const data = await json('/preview', { method: 'POST', body: previewBody(source, settings) }).catch(requestError);
       if (data.error) return showError(data.error);
       setPreview(data);
     });
 
   const doRender = () =>
     run(async () => {
-      const data = await request('/creations', { method: 'POST', body: createBody(source, settings, title), quiet: true });
+      const data = await json('/creations', { method: 'POST', body: createBody(source, settings, title) }).catch(requestError);
       if (data.error) return showError(data.error);
       toast.success('Render started');
       setCreations(list => [data.creation, ...list]);
-      setSelectedId(data.creation.id);
+      select(data.creation.id);
     });
+
+  const replace = updated => setCreations(list => list.map(c => (c.id === updated.id ? updated : c)));
+
+  const select = (id, version) => {
+    setSelectedId(id);
+    setSelectedVersion(version || null);
+  };
+
+  // Resolves true when the review started
+  const startReview = async (creation, body) => {
+    const data = await request(`/creations/${creation.id}/review`, { method: 'POST', body });
+    if (!data) return false;
+    replace(data.creation);
+    toast.success('AI review started');
+    return true;
+  };
+
+  const cancelReview = async creation => {
+    const data = await request(`/creations/${creation.id}/review/cancel`, { method: 'POST' });
+    if (data) replace(data.creation);
+  };
 
   const act = async (creation, action) => {
     const data = await request(`/creations/${creation.id}/${action}`, { method: 'POST' });
     if (!data) return;
-    setCreations(list => list.map(c => (c.id === creation.id ? data.creation : c)));
+    replace(data.creation);
     if (action === 'export') toast.success(`Pinned: ${data.creation.cid}`);
   };
 
@@ -150,7 +184,7 @@ export default function AnimationPage() {
     if (!ok) return;
     if (!(await request(`/creations/${creation.id}`, { method: 'DELETE' }))) return;
     setCreations(list => list.filter(c => c.id !== creation.id));
-    if (selectedId === creation.id) setSelectedId(null);
+    if (selectedId === creation.id) select(null);
   };
 
   const invalid = [...(status?.invalidSkills || []), ...(status?.assetErrors || []).map(e => ({ dir: e.file, errors: [e.message] }))];
@@ -186,6 +220,11 @@ export default function AnimationPage() {
           </ul>
         </div>
       )}
+      {status?.fakeReview && (
+        <div className="banner-warning rounded-lg p-3 text-sm" role="status" data-testid="animation-fake-review">
+          <strong>Test AI</strong>: AI reviews use the built-in test reviewer and coder (VOID_ANIMATION_FAKE_REVIEW=1), not your AI presets.
+        </div>
+      )}
       {!status ? (
         <Spinner center label="Loading" />
       ) : (
@@ -215,10 +254,14 @@ export default function AnimationPage() {
               creations={creations}
               loading={loading}
               selectedId={selectedId}
+              selectedVersion={selectedVersion}
               ipfs={status.ipfs}
-              onSelect={setSelectedId}
+              presets={presets}
+              onSelect={select}
               onAction={act}
               onDelete={remove}
+              onReview={startReview}
+              onCancelReview={cancelReview}
             />
           </div>
         </div>

@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react';
-import { Brain, Save, RefreshCw, Database, Check, Info, Eye, EyeOff } from 'lucide-react';
+import { Brain, Save, Database, Check, Info, Eye, EyeOff } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ToggleSwitch from '../ui/ToggleSwitch';
+import { LoadError, Spinner } from '../ui';
+import { apiJson } from '../../utils/api';
 
 // ============================================
 // SETTINGS TAB COMPONENT
@@ -15,6 +17,7 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
   });
   const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -23,9 +26,12 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
 
   const loadConfig = async () => {
     setLoading(true);
-    const response = await fetch('/api/memories/config');
-    const data = await response.json();
-    if (data.success) {
+    const data = await apiJson('/api/memories/config').catch(err => {
+      setLoadError(err);
+      return null;
+    });
+    if (data) {
+      setLoadError(null);
       setConfig({
         uri: data.config.uri || '',
         user: data.config.user || '',
@@ -40,20 +46,17 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
 
   const handleToggleMemory = async newState => {
     setTogglingMemory(true);
-    const response = await fetch('/api/memories/toggle', {
+    const data = await apiJson('/api/memories/toggle', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: newState }),
+      body: { enabled: newState },
+    }).catch(err => {
+      toast.error(`Failed to toggle memory system: ${err.message}`);
+      return null;
     });
-    const data = await response.json();
     setTogglingMemory(false);
-
-    if (data.success) {
-      setMemoryEnabled(data.memoryEnabled);
-      toast.success(data.message);
-    } else {
-      toast.error('Failed to toggle memory system');
-    }
+    if (!data) return;
+    setMemoryEnabled(data.memoryEnabled);
+    toast.success(data.message);
   };
 
   useEffect(() => {
@@ -67,46 +70,47 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
     }
   };
 
+  // Saving connects with the new settings; the route answers a failed connection with a 200
+  // and { success: false, message }
+  const saveConfig = () =>
+    apiJson('/api/memories/config', { method: 'PUT', body: config, requireSuccess: true }).then(
+      () => true,
+      err => {
+        toast.error(err.message);
+        return false;
+      }
+    );
+
   const handleSave = async () => {
     setSaving(true);
-    const response = await fetch('/api/memories/config', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(config),
-    });
-    const data = await response.json();
+    const ok = await saveConfig();
     setSaving(false);
-
-    if (data.success) {
-      toast.success('Configuration saved and connected');
-      fetchStatus();
-    } else {
-      toast.error(data.message || 'Failed to connect with new settings');
-    }
+    if (!ok) return;
+    toast.success('Configuration saved and connected');
+    fetchStatus();
   };
 
   const handleTest = async () => {
     setTesting(true);
-    const response = await fetch('/api/memories/config', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(config),
-    });
-    const data = await response.json();
+    const ok = await saveConfig();
     setTesting(false);
-
-    if (data.success) {
-      toast.success('Connection successful!');
-      fetchStatus();
-    } else {
-      toast.error(data.message || 'Connection failed');
-    }
+    if (!ok) return;
+    toast.success('Connection successful!');
+    fetchStatus();
   };
+
+  if (loadError) {
+    return (
+      <div className="card">
+        <LoadError title="Could not load memory settings" error={loadError} onRetry={loadConfig} />
+      </div>
+    );
+  }
 
   if (loading) {
     return (
       <div className="card text-center py-8">
-        <RefreshCw size={24} className="mx-auto mb-2 animate-spin text-primary" />
+        <Spinner size={24} className="mb-2" />
         <p className="text-text-secondary">Loading configuration...</p>
       </div>
     );
@@ -245,7 +249,7 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
               >
                 {testing ? (
                   <>
-                    <RefreshCw size={16} className="animate-spin" />
+                    <Spinner size={16} inline />
                     Testing...
                   </>
                 ) : (
@@ -262,7 +266,7 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
               >
                 {saving ? (
                   <>
-                    <RefreshCw size={16} className="animate-spin" />
+                    <Spinner size={16} inline />
                     Saving...
                   </>
                 ) : (

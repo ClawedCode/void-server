@@ -3,9 +3,10 @@ const express = require('express')
 const rateLimit = require('express-rate-limit')
 const ownerKey = require('../services/owner-key-service')
 const ownerPassword = require('../services/owner-password-service')
-const { requireOwner, isOwner, isKeyHolder, ownerSession, isLoopback, isLoopbackHost } = require('../middleware/require-owner')
+const { requireOwner, isOwner, isKeyHolder, ownerSession } = require('../middleware/require-owner')
+const { isLocalClient } = require('../middleware/locality')
 const { revokeOwnerSockets, revokeSessionSockets } = require('../utils/broadcast')
-const { asyncRoute } = require('../lib/async-route')
+const { verboseErrorHandler } = require('../middleware/error-handler')
 const audit = require('../services/audit-log')
 
 const router = express.Router()
@@ -26,10 +27,10 @@ const verifyLimiter = rateLimit({
   }
 })
 
-// Auto-unlock for a browser on this machine: loopback peer (no non-loopback proxied client)
-// and a loopback Host header (DNS rebinding).
+// Auto-unlock for a browser on this machine: loopback client (no non-loopback proxied client), a loopback
+// Host header (DNS rebinding) and, when sent, a loopback Origin.
 router.get('/key', (req, res) => {
-  if (!isLoopback(req) || !isLoopbackHost(req)) {
+  if (!isLocalClient(req)) {
     return res.status(403).json({ success: false, error: 'Owner key is only available from this machine' })
   }
   res.json({ key: ownerKey.getKey() })
@@ -80,7 +81,7 @@ const deviceLabel = (ua = '') => {
 
 const passwordField = (value) => (typeof value === 'string' ? value : '')
 
-router.post('/login', loginLimiter, asyncRoute(async (req, res) => {
+router.post('/login', loginLimiter, async (req, res) => {
   if (!ownerPassword.isPasswordSet()) {
     return res.status(409).json({ success: false, error: 'No owner password is set. Set one in Settings on the server machine.' })
   }
@@ -92,7 +93,7 @@ router.post('/login', loginLimiter, asyncRoute(async (req, res) => {
   console.log(`🔑 Owner signed in with password: ${session.label} (${session.id})`)
   audit.record({ auditActor: { type: 'session', id: session.id, label: session.label } }, 'owner.login', session.id)
   res.json({ success: true, token, expiresAt: session.expiresAt })
-}))
+})
 
 router.post('/logout', requireOwner, (req, res) => {
   const session = ownerSession(req)
@@ -106,7 +107,7 @@ router.post('/logout', requireOwner, (req, res) => {
 })
 
 // Set or change the password. Changing needs the current one; other devices are signed out.
-router.put('/password', requireOwner, asyncRoute(async (req, res) => {
+router.put('/password', requireOwner, async (req, res) => {
   const hadPassword = ownerPassword.isPasswordSet()
   if (hadPassword && !await ownerPassword.verifyPassword(passwordField(req.body?.currentPassword))) {
     return res.status(403).json({ success: false, error: 'Current password is incorrect' })
@@ -121,10 +122,10 @@ router.put('/password', requireOwner, asyncRoute(async (req, res) => {
   console.log(`🔑 Owner password ${hadPassword ? 'changed' : 'set'}${revoked.length ? `; signed out ${revoked.length} device(s)` : ''}`)
   audit.record(req, hadPassword ? 'owner.password.change' : 'owner.password.set', null, { revokedSessions: revoked.length })
   res.json({ success: true, passwordSet: true, revoked: revoked.length })
-}))
+})
 
 // Remove the password: password sign-in is disabled and every device session ends.
-router.delete('/password', requireOwner, asyncRoute(async (req, res) => {
+router.delete('/password', requireOwner, async (req, res) => {
   if (!await ownerPassword.verifyPassword(passwordField(req.body?.currentPassword))) {
     return res.status(403).json({ success: false, error: 'Current password is incorrect' })
   }
@@ -134,7 +135,7 @@ router.delete('/password', requireOwner, asyncRoute(async (req, res) => {
   console.log(`🔑 Owner password removed; signed out ${revoked.length} device(s)`)
   audit.record(req, 'owner.password.remove', null, { revokedSessions: revoked.length })
   res.json({ success: true, passwordSet: false, revoked: revoked.length })
-}))
+})
 
 router.get('/sessions', requireOwner, (req, res) => {
   const currentId = ownerSession(req)?.id
@@ -159,5 +160,8 @@ router.delete('/sessions/:id', requireOwner, (req, res) => {
   audit.record(req, 'owner.session.revoke', req.params.id)
   res.json({ success: true })
 })
+
+// The sign-in and password forms show why they failed, so unexpected errors keep their (scrubbed) message.
+router.use(['/login', '/password'], verboseErrorHandler)
 
 module.exports = router

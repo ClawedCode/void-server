@@ -104,7 +104,7 @@ If the chat preset is not ready, chat returns HTTP 409 with `code` (`PRESET_NOT_
 
 A failed generation also carries `kind` (see [Error kinds](#error-kinds)), plus `retryable` and, when the provider said how long to wait, `waitMs`. Chat and `/api/prompts/execute` include them in the error body, and Test in Settings > AI shows the kind in its message.
 
-Plugins with the `ai` capability (`ctx.services.ai.generate`) also generate with the chat assignment, choosing their own tier per call. A missing or not-ready chat preset is a 503 `AI provider unavailable: <reason>` for the plugin. A failed call is the same 503; the thrown error carries `kind`, and the HTTP error body includes it.
+Plugins with the `ai` capability (`ctx.services.ai.generate`) also generate with the chat assignment, choosing their own tier per call, or with a preset they name (`preset`, picked by the owner from `ctx.services.ai.presets()`). [Media analysis](MEDIA.md#analysis) uses a preset that can see: the one named, else the chat preset when it has vision, else the first enabled one that does. A missing or not-ready chat preset is a 503 `AI provider unavailable: <reason>` for the plugin. A failed call is the same 503; the thrown error carries `kind`, and the HTTP error body includes it.
 
 ## Reliability
 
@@ -178,7 +178,7 @@ For Codex and OpenCode the images are written to a fresh directory per call unde
 
 Every call appends one line to `data/ai/usage.jsonl` (format in [DATA.md](DATA.md#ai-usage-ledger-dataaiusagejsonl)): time, preset that answered, backend, harness, model, feature, plugin, input and output tokens, cost when the backend reports one (`usage.cost`), duration, ok or error kind, attempts, `fallbackFrom` and, for calls with images, `images` (the count). Prompt, reply, image and error text are never recorded. Token counts are what the backend reported (Anthropic, OpenAI-compatible, Gemini and Ollama report them; CLI harnesses do not).
 
-Features: `chat`, `chat-fold` (summaries of long chats), `policy-revise` (chat replies rewritten for the output policy, see [AI-SAFETY.md](AI-SAFETY.md#output-policy)), `prompt` (template runs), `audio`, `plugin` (with the plugin name; their policy rewrites count here too), `test` (preset Test) and `other`.
+Features: `chat`, `chat-fold` (summaries of long chats), `policy-revise` (chat replies rewritten for the output policy, see [AI-SAFETY.md](AI-SAFETY.md#output-policy)), `prompt` (template runs), `audio`, `media` ([media analysis](MEDIA.md#analysis) from the owner's route), `plugin` (with the plugin name; their policy rewrites count here too), `test` (preset Test) and `other`.
 
 `GET /api/ai/usage?from=&to=&groupBy=` returns `{ from, to, groupBy, rows, totals, cooldowns }`. `from` and `to` are `YYYY-MM-DD` (UTC days; `to` includes the whole day) or ISO timestamps, defaulting to the last 30 days. `groupBy` is `preset` (default), `backend`, `feature`, `plugin` or `day`. Each row has `key`, `calls`, `ok`, `errors`, `errorKinds`, `inputTokens`, `outputTokens`, `costUsd`, `durationMs` (sum) and `fallbacks`.
 
@@ -186,9 +186,9 @@ Features: `chat`, `chat-fold` (summaries of long chats), `policy-revise` (chat r
 
 - Mutating `/api/ai/*` routes require a local request or the admin token (`requireLocalOrAdmin`).
 - Software installs and updates, runtime actions, Ollama model pulls and `/api/ai/recommendation/apply` are loopback-only, with no token bypass (`requireLoopback`).
-- A request is local only if all of these hold (`server/middleware/access.js`):
-  - the peer address is loopback;
-  - every `X-Forwarded-For` hop is loopback (the Vite dev proxy forwards LAN clients, so they are not treated as local);
+- A request is local only if all of these hold (the strict check, `isLocalRequest` in `server/middleware/locality.js`):
+  - the socket's peer address is loopback (`req.ip` and `TRUST_PROXY` are never consulted);
+  - every client a proxy reports (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) is loopback (the Vite dev proxy forwards LAN clients, so they are not treated as local);
   - the `Host` header names `localhost`, `127.0.0.1` or `[::1]` (this defeats DNS rebinding);
   - an `Origin` header, if present, names one of those hosts (a page on another website runs in your browser and connects from 127.0.0.1; CORS does not stop simple POSTs or WebSockets). `Origin: null` is refused.
   The same rules apply to the sign-in terminal's socket. curl and other clients that send no `Origin` still count as local.

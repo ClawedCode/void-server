@@ -3,7 +3,7 @@ import { Bot, Activity, Inbox, ShieldAlert, Gauge } from 'lucide-react';
 import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import { PageHeader, StatsCard, Tabs, Spinner } from '@void/components/ui';
 import { connectionView, workerView } from '../lib/view.js';
-import { request } from '../lib/request.js';
+import { usePluginApi } from '@void/contexts/PluginContext';
 import { OverviewTab, ChannelsTab, BehaviourTab } from '../components/SettingsTabs.jsx';
 import { PeopleTab, OutboxTab, ArchiveTab } from '../components/ActivityTabs.jsx';
 
@@ -29,6 +29,7 @@ const sumCodes = (counts, pattern) =>
     .reduce((n, [, c]) => n + c, 0);
 
 export default function DiscordPage() {
+  const { request } = usePluginApi();
   const [status, setStatus] = useState(null);
   const [tab, setTab] = useState('overview');
 
@@ -49,7 +50,7 @@ export default function DiscordPage() {
       refresh();
       return true;
     },
-    [refresh]
+    [request, refresh]
   );
 
   const connection = connectionView(status?.connection);

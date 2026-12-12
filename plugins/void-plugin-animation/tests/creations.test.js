@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { applyRender, transition, createCreationStore, newCreationId } = require('../server/creations')
+const { applyRender, transition, createCreationStore, newCreationId, versionsOf, addVersion, settleVersion, interruptReview } = require('../server/creations')
 const lib = require('./support/core-lib')
 
 const NOW = '2026-01-01T00:00:00.000Z'
@@ -82,4 +82,71 @@ test('the store saves, lists newest first, gets and removes creations as JSON fi
   assert.equal(await store.get(a.id), null)
   await assert.rejects(store.get('../escape'), (err) => err.status === 400)
   assert.match(newCreationId(), /^c-[a-z0-9]+-[0-9a-f]{8}$/)
+})
+
+test('versionsOf: the recorded versions, or version 1 built from the creation itself', () => {
+  const rendered = applyRender(base({ codeSha256: 'abc' }), done(), NOW)
+  assert.deepEqual(versionsOf(rendered), [{ n: 1, renderId: 'r-1', codeSha256: 'abc', status: 'rendered', quality: rendered.quality, verdict: null, error: null, at: NOW }])
+  const withVersions = { ...rendered, versions: [{ n: 1 }, { n: 2 }] }
+  assert.deepEqual(versionsOf(withVersions), [{ n: 1 }, { n: 2 }])
+})
+
+test('a new version is appended; once it renders flash safe it becomes the one offered for approval', () => {
+  const rendered = { ...applyRender(base({ codeSha256: 'abc' }), done(), NOW), status: 'rejected' }
+  const started = addVersion(rendered, { n: 2, renderId: 'r-2', codeSha256: 'def', status: 'rendering', quality: null, verdict: null, error: null, at: NOW })
+  assert.equal(started.versions.length, 2)
+  assert.equal(started.renderId, 'r-1')
+  const safe = { score: 90, flashSafe: true, issues: [] }
+  const settled = settleVersion(started, 2, { status: 'rendered', quality: safe }, NOW)
+  assert.equal(settled.renderId, 'r-2')
+  assert.equal(settled.version, 2)
+  assert.equal(settled.codeSha256, 'def')
+  assert.deepEqual(settled.quality, safe)
+  assert.equal(settled.status, 'rendered')
+  assert.deepEqual(settled.history.at(-1), { action: 'revise', from: 'rejected', to: 'rendered', at: NOW })
+  assert.equal(settled.versions[1].status, 'rendered')
+})
+
+test('a version that fails to render, or fails the flash check, is kept but never offered', () => {
+  const rendered = applyRender(base(), done(), NOW)
+  const started = addVersion(rendered, { n: 2, renderId: 'r-2', status: 'rendering', quality: null, verdict: null, error: null, at: NOW })
+  const unsafe = settleVersion(started, 2, { status: 'rendered', quality: { score: 50, flashSafe: false, issues: [] } }, NOW)
+  assert.equal(unsafe.renderId, 'r-1')
+  assert.equal(unsafe.versions[1].quality.flashSafe, false)
+  const failed = settleVersion(started, 2, { status: 'failed', error: 'SyntaxError' }, NOW)
+  assert.equal(failed.renderId, 'r-1')
+  assert.equal(failed.versions[1].error, 'SyntaxError')
+})
+
+test('approve, reject and export wait while an AI review runs', () => {
+  const reviewing = { ...applyRender(base(), done(), NOW), review: { status: 'running' } }
+  for (const action of ['approve', 'reject']) {
+    assert.throws(() => transition(reviewing, action, { now: NOW }), (err) => err.status === 409 && /review is running/.test(err.message))
+  }
+  const finished = { ...reviewing, review: { status: 'passed' } }
+  assert.equal(transition(finished, 'approve', { now: NOW }).status, 'approved')
+})
+
+test('interruptReview marks a review that no job runs any more, and its rendering versions', () => {
+  const stale = { ...applyRender(base(), done(), NOW), review: { status: 'running', stage: 'rendering' }, versions: [{ n: 1, status: 'rendered' }, { n: 2, status: 'rendering' }] }
+  const fixed = interruptReview(stale, NOW)
+  assert.equal(fixed.review.status, 'interrupted')
+  assert.equal(fixed.review.stage, null)
+  assert.match(fixed.review.error, /restart/)
+  assert.equal(fixed.versions[1].status, 'failed')
+})
+
+test('the store keeps each version\'s code beside the creation and removes it with the creation', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'animation-code-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const store = createCreationStore({ dir, lib })
+  const c = { ...base({ id: newCreationId() }), createdAt: NOW }
+  await store.save(c)
+  await store.saveCode(c.id, 1, 'function render () {}')
+  await store.saveCode(c.id, 2, 'function render () { /* v2 */ }')
+  assert.equal(await store.readCode(c.id, 2), 'function render () { /* v2 */ }')
+  assert.equal(await store.readCode(c.id, 3), null)
+  assert.deepEqual((await store.list()).map(x => x.id), [c.id])
+  await store.remove(c.id)
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'creations')), [])
 })

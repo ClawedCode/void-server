@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { coreNotice } = require('./core-notices');
+const { USER_PLUGINS_DIR, loadConfig: loadPluginConfig } = require('./plugin-manager/config');
 
 const REPO_OWNER = 'ClawedCode';
 const REPO_NAME = 'void-server';
@@ -251,23 +252,19 @@ function triggerWatchtowerUpdate() {
  */
 function getPluginsNeedingRebuild() {
   const projectRoot = path.resolve(__dirname, '../..');
-  const userPluginsDir = path.join(projectRoot, 'data/plugins');
-  const pluginConfigPath = path.join(projectRoot, 'config/plugins.json');
   const bundleManifestPath = path.join(projectRoot, 'client/dist/.plugin-manifest.json');
 
   // Get enabled user plugins from filesystem and config
   const enabledUserPlugins = [];
 
-  if (fs.existsSync(userPluginsDir)) {
-    const entries = fs.readdirSync(userPluginsDir, { withFileTypes: true });
-    const pluginConfig = fs.existsSync(pluginConfigPath)
-      ? JSON.parse(fs.readFileSync(pluginConfigPath, 'utf8'))
-      : {};
+  if (fs.existsSync(USER_PLUGINS_DIR)) {
+    const entries = fs.readdirSync(USER_PLUGINS_DIR, { withFileTypes: true });
+    const pluginConfig = loadPluginConfig();
 
     for (const entry of entries) {
       if (!entry.name.startsWith('void-plugin-')) continue;
 
-      const pluginPath = path.join(userPluginsDir, entry.name);
+      const pluginPath = path.join(USER_PLUGINS_DIR, entry.name);
       const manifestPath = path.join(pluginPath, 'manifest.json');
 
       // Must have manifest with client entry

@@ -1,11 +1,13 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { X, Search, ChevronRight, RefreshCw, Info, Users } from 'lucide-react';
+import { X, Search, ChevronRight, Info, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { categoryColor, categoryTint, resolvedCategoryColor } from './categoryColors';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Text } from '@react-three/drei';
 import * as THREE from 'three';
+import { LoadError, Spinner } from '../ui';
+import { apiJson } from '../../utils/api';
 
 // ============================================
 // VISUALIZATION TAB COMPONENT
@@ -242,6 +244,7 @@ function GraphScene({ nodes, edges, positions, selectedNode, setSelectedNode, co
 function VisualizationTab() {
   const [graphData, setGraphData] = useState({ nodes: [], edges: [] });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [selectedNode, setSelectedNode] = useState(null);
   const [showInfo, setShowInfo] = useState(true);
   const [simulationEnabled, setSimulationEnabled] = useState(false);
@@ -254,10 +257,13 @@ function VisualizationTab() {
 
   const fetchGraphData = async () => {
     setLoading(true);
-    const response = await fetch('/api/memories/graph');
-    const data = await response.json();
+    const data = await apiJson('/api/memories/graph').catch(err => {
+      setLoadError(err);
+      return null;
+    });
 
-    if (data.success) {
+    if (data) {
+      setLoadError(null);
       setGraphData({ nodes: data.nodes || [], edges: data.edges || [] });
       setSimulationEnabled(true);
 
@@ -398,10 +404,22 @@ function VisualizationTab() {
     }
   };
 
+  if (loadError && !loading) {
+    return (
+      <div className="card">
+        <LoadError
+          title="Could not load the memory graph"
+          error={loadError}
+          onRetry={fetchGraphData}
+        />
+      </div>
+    );
+  }
+
   if (loading) {
     return (
       <div className="card text-center py-16">
-        <RefreshCw size={32} className="mx-auto mb-4 animate-spin text-primary" />
+        <Spinner size={32} className="mb-4" />
         <p className="text-text-secondary">Loading graph data...</p>
         <p className="text-sm text-text-tertiary mt-1">Preparing visualization</p>
       </div>

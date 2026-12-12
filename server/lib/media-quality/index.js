@@ -23,5 +23,8 @@ module.exports = {
   analyzeVideoFlashSafety: video.analyzeVideoFlashSafety,
   sampleVideoFrames: video.sampleVideoFrames,
   scoreVideo: video.scoreVideo,
-  analyzeVideo: video.analyzeVideo
+  analyzeVideo: video.analyzeVideo,
+  extractFrames: video.extractFrames,
+  hasAudioStream: video.hasAudioStream,
+  extractAudioWav: video.extractAudioWav
 }

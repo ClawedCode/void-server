@@ -48,65 +48,61 @@ function ChatPage() {
 
   // Fetch chats list
   const fetchChats = useCallback(async () => {
-    const response = await fetch('/api/chat');
-    const data = await response.json();
-    if (data.success) {
-      setChats(data.chats);
-    }
+    await apiJson('/api/chat').then(
+      data => setChats(data.chats),
+      err => toast.error(`Failed to load chats: ${err.message}`)
+    );
   }, []);
 
   // Fetch templates
   const fetchTemplates = useCallback(async () => {
-    const response = await fetch('/api/prompts/templates');
-    const data = await response.json();
-    if (data.success) {
-      setTemplates(data.templates);
-    }
+    await apiJson('/api/prompts/templates').then(
+      data => setTemplates(data.templates),
+      err => toast.error(`Failed to load templates: ${err.message}`)
+    );
   }, []);
 
   // Fetch providers
   const fetchProviders = useCallback(async () => {
-    const response = await fetch('/api/prompts/providers');
-    const data = await response.json();
-    if (data.success) {
-      setProviders(data.providers.filter(p => !isEmbeddingsOnly(p.key, p)));
-    }
+    await apiJson('/api/prompts/providers').then(
+      data => setProviders(data.providers.filter(p => !isEmbeddingsOnly(p.key, p))),
+      err => toast.error(`Failed to load providers: ${err.message}`)
+    );
   }, []);
 
   // Fetch Neo4j status
   const fetchNeo4jStatus = useCallback(async () => {
-    const response = await fetch('/api/memories/status');
-    const data = await response.json();
-    if (data.success) {
-      setNeo4jStatus(data.neo4j);
-    }
+    await apiJson('/api/memories/status').then(
+      data => setNeo4jStatus(data.neo4j),
+      err => toast.error(`Failed to check memory status: ${err.message}`)
+    );
   }, []);
 
   // Fetch a specific chat
   const fetchChat = useCallback(
     async id => {
-      const response = await fetch(`/api/chat/${id}`);
-      const data = await response.json();
-      if (data.success) {
-        setActiveChat(data.chat);
-        // Extract branch info from v2 schema
-        setBranches(data.chat.branches || []);
-        setActiveBranchId(data.chat.activeBranchId || 'branch-main');
-      } else {
-        toast.error('Chat not found');
-        navigate('/chat');
-      }
+      await apiJson(`/api/chat/${id}`).then(
+        data => {
+          setActiveChat(data.chat);
+          // Extract branch info from v2 schema
+          setBranches(data.chat.branches || []);
+          setActiveBranchId(data.chat.activeBranchId || 'branch-main');
+        },
+        err => {
+          toast.error(err.message);
+          navigate('/chat');
+        }
+      );
     },
     [navigate]
   );
 
   // Fetch messages for a specific branch
   const fetchBranchMessages = useCallback(async (chatId, branchId) => {
-    const response = await fetch(`/api/chat/${chatId}/branch/${branchId}/messages`);
-    const data = await response.json();
-    if (data.success) {
-      setBranchMessages(data.messages);
-    }
+    await apiJson(`/api/chat/${chatId}/branch/${branchId}/messages`).then(
+      data => setBranchMessages(data.messages),
+      err => toast.error(`Failed to load messages: ${err.message}`)
+    );
     const foldData = await apiJson(
       `/api/chat/${chatId}/fold?branchId=${encodeURIComponent(branchId)}`
     ).catch(() => null);
@@ -150,85 +146,68 @@ function ChatPage() {
     if (!activeChat) return;
 
     const branchName = `Branch ${branches.length + 1}`;
-    const response = await fetch(`/api/chat/${activeChat.id}/branch`, {
+    const data = await apiJson(`/api/chat/${activeChat.id}/branch`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        forkPointMessageId: messageId,
-        name: branchName,
-      }),
+      body: { forkPointMessageId: messageId, name: branchName },
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
     });
-
-    const data = await response.json();
-    if (data.success) {
-      setBranches(data.chat.branches);
-      // Switch to the new branch
-      handleSwitchBranch(data.branch.id);
-      toast.success(`Created "${branchName}"`);
-    } else {
-      toast.error(data.error || 'Failed to create branch');
-    }
+    if (!data) return;
+    setBranches(data.chat.branches);
+    // Switch to the new branch
+    handleSwitchBranch(data.branch.id);
+    toast.success(`Created "${branchName}"`);
   };
 
   // Switch to a different branch
   const handleSwitchBranch = async branchId => {
     if (!activeChat) return;
 
-    const response = await fetch(`/api/chat/${activeChat.id}/branch/${branchId}`, {
+    await apiJson(`/api/chat/${activeChat.id}/branch/${branchId}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ setActive: true }),
-    });
-
-    const data = await response.json();
-    if (data.success) {
-      setActiveBranchId(branchId);
-      setBranches(data.chat.branches);
-    } else {
-      toast.error(data.error || 'Failed to switch branch');
-    }
+      body: { setActive: true },
+    }).then(
+      data => {
+        setActiveBranchId(branchId);
+        setBranches(data.chat.branches);
+      },
+      err => toast.error(err.message)
+    );
   };
 
   // Delete a branch
   const handleDeleteBranch = async branchId => {
     if (!activeChat || branchId === 'branch-main') return;
 
-    const response = await fetch(
-      `/api/chat/${activeChat.id}/branch/${branchId}?deleteMessages=true`,
-      {
-        method: 'DELETE',
-      }
+    await apiJson(`/api/chat/${activeChat.id}/branch/${branchId}?deleteMessages=true`, {
+      method: 'DELETE',
+    }).then(
+      data => {
+        setBranches(data.chat.branches);
+        if (activeBranchId === branchId) {
+          setActiveBranchId('branch-main');
+        }
+        toast.success('Branch deleted');
+      },
+      err => toast.error(err.message)
     );
-
-    const data = await response.json();
-    if (data.success) {
-      setBranches(data.chat.branches);
-      if (activeBranchId === branchId) {
-        setActiveBranchId('branch-main');
-      }
-      toast.success('Branch deleted');
-    } else {
-      toast.error(data.error || 'Failed to delete branch');
-    }
   };
 
   // Rename a branch
   const handleRenameBranch = async (branchId, newName) => {
     if (!activeChat) return;
 
-    const response = await fetch(`/api/chat/${activeChat.id}/branch/${branchId}`, {
+    await apiJson(`/api/chat/${activeChat.id}/branch/${branchId}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: newName }),
-    });
-
-    const data = await response.json();
-    if (data.success) {
-      setBranches(data.chat.branches);
-      toast.success('Branch renamed');
-    } else {
-      toast.error(data.error || 'Failed to rename branch');
-    }
+      body: { name: newName },
+    }).then(
+      data => {
+        setBranches(data.chat.branches);
+        toast.success('Branch renamed');
+      },
+      err => toast.error(err.message)
+    );
   };
 
   // Focus input when chat is loaded
@@ -240,23 +219,17 @@ function ChatPage() {
 
   // Create new chat
   const handleNewChat = async () => {
-    const response = await fetch('/api/chat', {
+    const data = await apiJson('/api/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        templateId: selectedTemplate,
-        providerOverride: providerOverride || undefined,
-      }),
+      body: { templateId: selectedTemplate, providerOverride: providerOverride || undefined },
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
     });
-
-    const data = await response.json();
-    if (data.success) {
-      await fetchChats();
-      navigate(`/chat/${data.chat.id}`);
-      toast.success('New chat created');
-    } else {
-      toast.error(data.error || 'Failed to create chat');
-    }
+    if (!data) return;
+    await fetchChats();
+    navigate(`/chat/${data.chat.id}`);
+    toast.success('New chat created');
   };
 
   // Send message
@@ -279,65 +252,64 @@ function ChatPage() {
       },
     ]);
 
-    const response = await fetch(`/api/chat/${activeChat.id}/message`, {
+    const { data, error } = await apiJson(`/api/chat/${activeChat.id}/message`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      body: {
         content: message,
         providerOverride: providerOverride || undefined,
         modelType: modelTypeOverride || undefined,
         debug: true,
-      }),
-    });
-
-    const data = await response.json();
+      },
+    }).then(
+      data => ({ data }),
+      error => ({ error })
+    );
     setIsLoading(false);
 
-    if (data.success) {
+    if (data) {
       setActiveChat(data.chat);
       setBranches(data.chat.branches);
       // Refresh branch messages
       fetchBranchMessages(activeChat.id, activeBranchId);
       fetchChats(); // Refresh list for updated title/timestamp
-    } else {
-      if (data.code) {
-        // PRESET_NOT_READY / NO_PRESET_ASSIGNED: show the one-click fix and keep the text for the retry.
-        setNotReady(data);
-        setInputValue(message);
-      } else {
-        toast.error(data.error || 'Failed to send message');
-      }
-      // Remove optimistic message on error
-      setBranchMessages(prev => prev.slice(0, -1));
+      return;
     }
+    if (error.data?.code) {
+      // PRESET_NOT_READY / NO_PRESET_ASSIGNED: show the one-click fix and keep the text for the retry.
+      setNotReady(error.data);
+      setInputValue(message);
+    } else {
+      toast.error(error.message);
+    }
+    // Remove optimistic message on error
+    setBranchMessages(prev => prev.slice(0, -1));
   };
 
   // Delete chat
   const handleDeleteChat = async id => {
-    const response = await fetch(`/api/chat/${id}`, { method: 'DELETE' });
-    const data = await response.json();
-
-    if (data.success) {
-      await fetchChats();
-      if (chatId === id) {
-        navigate('/chat');
-      }
-      toast.success('Chat deleted');
-    } else {
-      toast.error(data.error || 'Failed to delete chat');
+    const data = await apiJson(`/api/chat/${id}`, { method: 'DELETE' }).catch(err => {
+      toast.error(err.message);
+      return null;
+    });
+    if (!data) return;
+    await fetchChats();
+    if (chatId === id) {
+      navigate('/chat');
     }
+    toast.success('Chat deleted');
   };
 
   // Clear messages
   const handleClearMessages = async () => {
     if (!activeChat) return;
 
-    const response = await fetch(`/api/chat/${activeChat.id}/messages`, {
+    const data = await apiJson(`/api/chat/${activeChat.id}/messages`, {
       method: 'DELETE',
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
     });
-    const data = await response.json();
-
-    if (data.success) {
+    if (data) {
       setActiveChat(prev => ({ ...prev, messages: {} }));
       setBranchMessages([]);
       setBranches([
@@ -352,14 +324,13 @@ function ChatPage() {
       ]);
       setActiveBranchId('branch-main');
       toast.success('Messages cleared');
-    } else {
-      toast.error(data.error || 'Failed to clear messages');
     }
   };
 
   // Export chat: fetched (so the owner credential is sent) and saved through an object URL
   const handleExport = async (format = 'markdown') => {
     if (!activeChat) return;
+    // eslint-disable-next-line no-restricted-globals -- binary download saved as a blob
     const res = await fetch(`/api/chat/${activeChat.id}/export?format=${format}`).catch(() => null);
     if (!res?.ok) {
       toast.error('Failed to export chat');

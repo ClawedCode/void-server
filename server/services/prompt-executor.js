@@ -18,6 +18,7 @@ const { getPolicyService, revisePrompt } = require('./policy-service');
 const { harnessById } = require('./ai/harnesses');
 const { backendById } = require('./ai/backends');
 const { SIGN_IN_PATTERN } = require('./ai/readiness');
+const { HttpError } = require('../lib/http-error');
 
 const notReady = (presetId, reason, fix) => ({
   error: { code: 'PRESET_NOT_READY', presetId, reason, fix }
@@ -220,28 +221,29 @@ async function enforceChatPolicy(content, resolved, requestedModelType) {
 }
 
 /**
- * Execute a chat message within a chat session
+ * Execute a chat message within a chat session. A missing chat, template or active branch throws a
+ * 404 HttpError; a failed generation returns { success: false, ... } with the provider's details.
  */
 async function executeChat(chatId, userMessage, options = {}) {
   // Get chat session
   const chat = await chatService.getChat(chatId);
   if (!chat) {
-    return { success: false, error: `Chat "${chatId}" not found` };
+    throw new HttpError(404, `Chat "${chatId}" not found`);
   }
 
   // Get template
   const template = promptService.getTemplate(chat.templateId);
   if (!template) {
-    return { success: false, error: `Template "${chat.templateId}" not found` };
+    throw new HttpError(404, `Template "${chat.templateId}" not found`);
   }
 
-  // Add user message to chat
+  // Add user message to chat (fails only when the chat was deleted meanwhile or its active branch is gone)
   const added = await chatService.addMessage(chatId, {
     role: 'user',
     content: userMessage
   });
   if (!added.success) {
-    return added;
+    throw new HttpError(404, added.error);
   }
 
   // This turn's number, counted on the chat as saved with the message, so turns sent to one chat at

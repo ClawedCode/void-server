@@ -42,7 +42,7 @@ const MAX_READ_BYTES = 1024 * 1024;
 /**
  * Follows a log file: calls onLine with its last `initialLines` non-blank lines, then with each new
  * line as it is appended. Only the tail and the appended bytes are read, asynchronously. The path is
- * polled (fs.watchFile), so following survives rotation (the file renamed and recreated) and
+ * polled every `intervalMs`, so following survives rotation (the file renamed and recreated) and
  * truncation, both of which restart from the top of the new file; a missing file is waited for.
  * Returns { ready, close }: `ready` settles once the initial tail has been sent.
  */
@@ -95,18 +95,24 @@ function followLogFile(file, onLine, { initialLines = 50, intervalMs = 1000 } = 
     });
   };
 
-  // Reads run one at a time; a missing or unreadable file is skipped until the next change
+  // Reads run one at a time; a missing or unreadable file is skipped until the next poll.
+  // Polled with a timer, not fs.watchFile: watchFile only reports a difference from a baseline stat it
+  // takes asynchronously after it starts, so a file created before that first stat was never seen.
   const stat = () => fs.promises.stat(file);
   let reading = stat().then(readTail).catch(() => {});
   const ready = reading;
-  const onChange = () => {
-    reading = reading.then(() => stat().then(readAppended)).catch(() => {});
+  let polling = false;
+  const poll = () => {
+    if (polling || closed) return;
+    polling = true;
+    reading = reading.then(() => stat().then(readAppended)).catch(() => {}).then(() => { polling = false; });
   };
-  fs.watchFile(file, { interval: intervalMs, persistent: false }, onChange);
+  const timer = setInterval(poll, intervalMs);
+  timer.unref();
 
   const close = () => {
     closed = true;
-    fs.unwatchFile(file, onChange);
+    clearInterval(timer);
   };
 
   return { ready, close };

@@ -11,11 +11,12 @@ Code conventions and standards for void-server development.
 - **Functional components** - prefer functions over classes
 - **Responsive design** - use Tailwind responsive prefixes (sm:, md:, lg:)
 - **Test IDs** - add `data-testid` attributes to interactive elements (see below)
+- **API calls through `apiJson`** - pages and components call the server with `apiJson` from `client/src/utils/api.js` (object bodies sent as JSON, the owner key attached, a non-2xx reply thrown as an `Error` with the server's message, `status` and parsed body as `data`; pass `requireSuccess: true` for a route that answers a failure with a 200 and `{ success: false }`). Show a failure with `toast.error(err.message)`, or `<LoadError>` from the UI kit where a load would otherwise spin forever. Streams, raw-body or FormData uploads, binary downloads and calls that need the response itself keep `fetch` with `// eslint-disable-next-line no-restricted-globals -- <reason>`
 - **No polling loops in views** - refresh on a socket event with `useSocketEvent`, or poll with `useVisibleRefetch` (see [Live data](#live-data-socket-events-and-polling)); never a raw `setInterval`
 - **No direct `localStorage` / `sessionStorage`** - use `local` / `session` from `client/src/utils/storage.js` (see [Browser storage](#browser-storage))
 - **No shell commands** - run processes with `execFile`/`spawn` and an argument array, never `exec` with a built string or `shell: true`
 
-Lint enforces the color, alert/confirm, polling and shell rules (`client/eslint.config.js`, `eslint.config.js`). The color rule is an error in every client file; canvas and three.js code reads theme colors through `useThemeColors()` (see [THEME.md](THEME.md#canvas-svg-and-threejs)).
+Lint enforces the color, alert/confirm, bare `fetch`, polling and shell rules (`client/eslint.config.js`, `eslint.config.js`). The color rule is an error in every client file; canvas and three.js code reads theme colors through `useThemeColors()` (see [THEME.md](THEME.md#canvas-svg-and-threejs)).
 
 ## UI Kit
 
@@ -211,6 +212,8 @@ console.log(`✅ Success message with ${count} items`);
 console.log(`❌ Error: ${error.message}`);
 ```
 
+Don't log the request itself in a route (`📋 GET /api/...`): `server/middleware/request-log.js` writes one line per API write once it is answered, `✅ POST /api/backup/run 200 1204ms` (`⚠️` for a 4xx, `❌` for a 5xx). Reads are not logged, so page loads and polls stay out of the live log, and neither are writes machines send in bulk (browser error reports, walkthrough progress, MCP tool calls). The line holds the path only, scrubbed, never the query string, body or headers. A route logs what the request line can't tell: the outcome (`✅ Created wallet "x" with 3 addresses`) or why it failed.
+
 ### Emoji Conventions
 
 | Emoji | Usage |
@@ -239,8 +242,8 @@ Reach for these in `server/lib/` (and `server/middleware/`) before writing the p
 
 | Helper | Use it for |
 |--------|------------|
-| `http-error.js` | `throw new HttpError(status, message)` from a route; `asyncRoute(fn)` forwards rejections to the error handler |
-| `async-route.js` | `asyncRoute(fn)` variant that answers a 500 JSON itself (redacted, keeping a `CONFIG_CORRUPT` code) |
+| `http-error.js` | `throw new HttpError(status, message)` from a route or service; the error handler answers with that status. Async handlers need no wrapper: `async-routes.js` forwards a rejection to the error handler |
+| `middleware/error-handler.js` | `errorHandler` (500s say "Internal server error") and `verboseErrorHandler`, mounted at the end of a router whose page shows an unexpected error's scrubbed message; both keep a `CONFIG_CORRUPT` code and end a stream that already started |
 | `atomic-json.js` | `readJson`, `writeJsonAtomic`, `updateJson` (serialized read-modify-write) for files under `data/`; `writeFileAtomic` for bytes (an image) |
 | `safe-path.js` | `assertSafeId`, `resolveInside` for ids and paths taken from a request |
 | `slot-queue.js` | Pure time-slotted queue state (`enqueue`, `reorder`, `due`, `start`, `complete`, `fail` with exponential retry); plugins use it through the `queue` capability, which stores it with `services/slot-queue-store.js` |
@@ -252,6 +255,7 @@ Reach for these in `server/lib/` (and `server/middleware/`) before writing the p
 | `input-sanitizer.js` | `wrapUntrusted(text, { label })` for text the owner did not write before it reaches a model, `detectInjection(text)` (log the codes, not the text), `neutralizeTemplateSyntax(text)`; see [AI-SAFETY.md](AI-SAFETY.md) |
 | `agent-safety/` | Trust tiers (`createTrustStore`), message `fingerprint`s, a dry-run `createSender` and the code-only `safetyLog`, for features that act on their own |
 | `middleware/request-id.js` | Sets `req.id` and `X-Request-Id`; error log lines include it |
+| `middleware/request-log.js` | The request log line for API writes (method, path, status, duration); routes don't log requests themselves |
 
 ## Available Icons
 

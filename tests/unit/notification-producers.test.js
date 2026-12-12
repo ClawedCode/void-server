@@ -5,8 +5,6 @@ process.env.NEO4J_URI = 'bolt://127.0.0.1:9'
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { EventEmitter } = require('events')
 const childProcess = require('child_process')
@@ -26,14 +24,14 @@ childProcess.spawn = (command, args) => {
   return child
 }
 
-// The federation service saves peers to Neo4j through peer-service; a fake stands in for it.
+// The federation service copies peers to Neo4j through peer-service; a fake stands in for it.
 const peerServicePath = require.resolve('../../server/services/peer-service')
-const upserted = []
+const mirrored = []
 require.cache[peerServicePath] = {
   id: peerServicePath,
   filename: peerServicePath,
   loaded: true,
-  exports: { getPeerService: () => ({ upsertPeer: async (peer) => { upserted.push(peer.serverId); return peer } }) }
+  exports: { getPeerService: () => ({ mirror: async (federation, serverId) => { mirrored.push(serverId); return true } }) }
 }
 
 const { coreNotice, setNoticeStore, NOTICES } = require('../../server/services/core-notices')
@@ -44,8 +42,9 @@ const { FederationService } = require('../../server/services/federation-service'
 const versionService = require('../../server/services/version-service')
 const { createIncidentStore } = require('../../server/services/incident-service')
 const { makeDataDir } = require('./helpers/snapshot-fixture')
+const { tmpDir } = require('./helpers/tmp-dir')
 
-const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+const tmp = (prefix) => tmpDir(prefix)
 
 // A recording store: what each producer asked for, in order.
 const recorder = () => {
@@ -72,6 +71,7 @@ test('every core notice builds a valid notification with a core source and an in
     'backup-failed': { error: 'Neo4j is not available' },
     'snapshot-failed': { error: 'disk full', scheduled: true },
     'peer-trust': { serverId: 'void-1234abcd', endpoint: 'https://peer.example', trustLevel: 'unknown' },
+    'peer-key-change': { serverId: 'void-1234abcd', endpoint: 'relay://void-1234abcd', accepted: false },
     'plugin-update': { name: 'void-plugin-demo', currentVersion: '1.0.0', latestVersion: '1.1.0' },
     'rebuild-done': {},
     'rebuild-failed': { error: 'vite exploded' },
@@ -215,7 +215,7 @@ test('a new federation peer that is not yet trusted (and not a built-in node) no
   assert.equal(rec.calls[0].link, '/federation')
   assert.equal(rec.calls[0].source, 'core:federation')
   assert.match(rec.calls[0].body, /void-1234abcd/)
-  assert.ok(upserted.includes('void-1234abcd'), 'the peer store fake was used')
+  assert.ok(mirrored.includes('void-1234abcd'), 'the peer store fake was used')
 })
 
 // ---- client rebuild ----

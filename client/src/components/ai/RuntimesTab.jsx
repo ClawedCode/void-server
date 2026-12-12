@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
 import { getJson } from './api';
 import { UnavailableNotice } from './ui';
+import { Spinner } from '../ui';
 import SplashCard from './SplashCard';
 import OllamaCard from './OllamaCard';
 
@@ -31,7 +31,7 @@ const RuntimesTab = () => {
   if (!data) {
     return (
       <div className="flex items-center gap-2 text-[var(--color-text-secondary)]">
-        <RefreshCw className="w-4 h-4 animate-spin" />
+        <Spinner size={16} inline />
         Loading runtimes...
       </div>
     );

@@ -9,7 +9,7 @@
  */
 const express = require('express')
 const { requireOwner } = require('../middleware/require-owner')
-const { HttpError, asyncRoute } = require('../lib/http-error')
+const { HttpError } = require('../lib/http-error')
 const { getFeatureRegistry } = require('../services/feature-registry')
 
 const auditAction = (enabled) => (enabled === null ? 'feature.reset' : enabled ? 'feature.enable' : 'feature.disable')
@@ -22,18 +22,17 @@ const createFeatureRoutes = ({ registry = getFeatureRegistry(), audit = require(
     res.json({ success: true, features: registry.list() })
   })
 
-  router.put('/:id', asyncRoute(async (req, res) => {
+  router.put('/:id', async (req, res) => {
     const { id } = req.params
     if (!req.body || !Object.prototype.hasOwnProperty.call(req.body, 'enabled')) {
       throw new HttpError(400, 'Body must be { enabled: true | false | null }')
     }
     const { enabled } = req.body
-    console.log(`✏️ PUT /api/features/${id} enabled=${enabled}`)
     const previous = registry.isEnabled(id)
     const feature = await registry.set(id, enabled)
     audit.record(req, auditAction(enabled), id, { enabled: feature.enabled, previous, source: feature.source })
     res.json({ success: true, feature })
-  }))
+  })
 
   // HttpErrors (400/404/409, and 500 for an unreadable features.json) answer with their message
   router.use((err, req, res, _next) => {

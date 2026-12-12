@@ -1,9 +1,10 @@
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw, Download, ArrowUpCircle, LogIn, X } from 'lucide-react';
+import { Download, ArrowUpCircle, LogIn, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getJson } from './api';
 import useSseAction from './useSseAction';
 import { Pill, StreamLog, UnavailableNotice } from './ui';
+import { Spinner } from '../ui';
 import { lazyWithReload } from '../../lib/lazyWithReload';
 
 // Loaded on demand: the terminal pulls in xterm
@@ -69,11 +70,7 @@ const SoftwareRow = ({ item, canSignIn, busyId, setBusyId, onChanged, onSignIn }
             data-testid={`software-install-${item.id}`}
             className="btn btn-primary text-xs py-1 px-3 flex items-center gap-1"
           >
-            {installSse.running ? (
-              <RefreshCw className="w-3 h-3 animate-spin" />
-            ) : (
-              <Download className="w-3 h-3" />
-            )}
+            {installSse.running ? <Spinner size={12} inline /> : <Download className="w-3 h-3" />}
             Install
           </button>
         )}
@@ -85,7 +82,7 @@ const SoftwareRow = ({ item, canSignIn, busyId, setBusyId, onChanged, onSignIn }
             className="btn btn-primary text-xs py-1 px-3 flex items-center gap-1"
           >
             {updateSse.running ? (
-              <RefreshCw className="w-3 h-3 animate-spin" />
+              <Spinner size={12} inline />
             ) : (
               <ArrowUpCircle className="w-3 h-3" />
             )}
@@ -154,7 +151,7 @@ const SoftwareTab = () => {
   if (!data) {
     return (
       <div className="flex items-center gap-2 text-[var(--color-text-secondary)]">
-        <RefreshCw className="w-4 h-4 animate-spin" />
+        <Spinner size={16} inline />
         Loading software...
       </div>
     );

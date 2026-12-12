@@ -46,3 +46,47 @@ test('approve and export buttons say why they are off', async () => {
   assert.match(exportView({ status: 'exported', cid: 'bafy' }, { available: true }).reason, /bafy/)
   assert.equal(anyRendering([{ status: 'approved' }, { status: 'rendering' }]), true)
 })
+
+test('review status, progress and the Review button say what is going on', async () => {
+  const { reviewStatusView, reviewProgress, reviewView, approveView, anyRendering } = await load()
+  for (const status of ['running', 'passed', 'exhausted', 'failed', 'cancelled', 'interrupted']) {
+    assert.ok(reviewStatusView({ status, rounds: 2 }).label)
+    assert.match(reviewStatusView({ status, rounds: 2 }).badge, /^badge-/)
+  }
+  assert.match(reviewStatusView({ status: 'exhausted', rounds: 3 }).label, /3/)
+  assert.equal(reviewProgress({ status: 'running', stage: 'revising', round: 1, rounds: 2 }), 'Round 1 of 2: revising the code')
+  assert.equal(reviewProgress({ status: 'running', stage: 'reviewing', round: 0, rounds: 2 }), 'Reviewing the frames')
+  assert.equal(reviewProgress({ status: 'passed' }), null)
+
+  const presets = { vision: [{ id: 'eyes' }], coder: [] }
+  assert.equal(reviewView({ status: 'rendered' }, presets).enabled, true)
+  assert.equal(reviewView({ status: 'rejected' }, presets).enabled, true)
+  assert.match(reviewView({ status: 'rendering' }, presets).reason, /rendering/)
+  assert.match(reviewView({ status: 'approved' }, presets).reason, /approved/)
+  assert.match(reviewView({ status: 'rendered', review: { status: 'running' } }, presets).reason, /running/)
+  assert.match(reviewView({ status: 'rendered' }, { vision: [], coder: [] }).reason, /vision/)
+  assert.match(reviewView({ status: 'rendered' }, null).reason, /Loading/)
+
+  assert.match(approveView({ status: 'rendered', quality: { flashSafe: true }, review: { status: 'running' } }).reason, /review/)
+  // A running review keeps the list refreshing like a render does
+  assert.equal(anyRendering([{ status: 'rendered', review: { status: 'running' } }]), true)
+})
+
+test('reviewBody sends only what the owner set, and versions show newest first with the one offered marked', async () => {
+  const { reviewBody, versionsView } = await load()
+  assert.deepEqual(reviewBody({ rounds: '3', brief: '  Blue  ', reviewPreset: '', coderPreset: 'coder' }), { rounds: 3, brief: 'Blue', coderPreset: 'coder' })
+  assert.deepEqual(reviewBody({ rounds: '2', brief: '', reviewPreset: 'eyes', coderPreset: '' }), { rounds: 2, reviewPreset: 'eyes' })
+  assert.deepEqual(versionsView({ versions: undefined }), [])
+  const versions = versionsView({ version: 2, versions: [{ n: 1, status: 'rendered' }, { n: 2, status: 'rendered' }, { n: 3, status: 'failed' }] })
+  assert.deepEqual(versions.map(v => [v.n, v.current]), [[3, false], [2, true], [1, false]])
+  assert.equal(versionsView({ versions: [{ n: 1, status: 'rendered' }] })[0].current, true)
+})
+
+test('requestError keeps the server message and the HTML check details for the page', async () => {
+  const { requestError } = await load()
+  const err = Object.assign(new Error('Import failed'), { status: 422, data: { error: 'Import failed', reasons: ['r'], line: 4, origin: 'x' } })
+  assert.deepEqual(requestError(err), { error: { message: 'Import failed', reasons: ['r'], line: 4, origin: 'x' } })
+  assert.deepEqual(requestError(new TypeError('Failed to fetch')), {
+    error: { message: 'Failed to fetch', reasons: undefined, line: undefined, origin: undefined }
+  })
+})

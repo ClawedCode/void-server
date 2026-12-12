@@ -11,21 +11,21 @@ void-plugin-example/
 │   └── pages/
 │       └── ExamplePage.jsx    # Page components
 ├── server/
-│   └── index.js               # Express routes (the server entry, see below)
+│   └── index.js               # Express routes (manifest server.entry; omit for a client-only plugin)
 ├── migrations/                # Optional numbered data migrations
 │   └── 001-short-name.js
-├── manifest.json              # Plugin metadata
-├── package.json               # "main" names the server entry
+├── manifest.json              # Plugin metadata, including both entries
 └── README.md
 ```
 
 ## How Plugins Are Found and Loaded
 
 - **Discovery.** The server scans `plugins/` (core) and `data/plugins/` (user-installed) for directories whose name starts with `void-plugin-`. The client build (`client/vite-plugin-discover-plugins.js`) scans the same two directories, follows symlinks, and bundles every plugin whose `manifest.json` has a `client.entry` that exists. When both directories hold the same name, the one in `plugins/` wins in the client bundle.
-- **Server entry.** The loader calls `require()` on the plugin directory itself, so Node resolves the entry from `package.json` `"main"` (for example `server/index.js`) or, without one, `index.js` at the plugin root. There is no `server.entry` manifest field. The module must export a function `(app, ctx)`; the second argument is the `ctx` object, not a config object. A non-function export is recorded as a load failure (see System Health) and the rest of the server starts normally.
+- **Server entry.** The loader requires the file `manifest.json` `server.entry` names (a path inside the plugin directory, for example `server/index.js`). A plugin without `server.entry` that has a `package.json` `"main"` or an `index.js` at its root loads that instead, as plugins written before `server.entry` was read do; with none of the three it is a client-only plugin, which gets its pages, navigation and widgets but runs nothing on the server. The module must export a function `(app, ctx)`; the second argument is the `ctx` object, not a config object. A non-function export, a `server.entry` or `"main"` naming a missing file, or a `minServerVersion` newer than the running server is recorded as a load failure (see System Health) and the rest of the server starts normally.
 - **Dependencies.** Installing a plugin never runs `npm install`. A plugin's server code can use what void-server already depends on (declare it under `peerDependencies`), and its client code can use the runtime dependencies listed at the end of this page. Do not rely on a per-plugin `node_modules`.
+- **Installing.** The Plugins page installs a catalog plugin from its latest GitHub release (the catalog's pinned version when the release cannot be looked up), or a plugin from a git URL (`https://host/path` or `git@host:path.git`; the branch may use letters, digits, `.`, `_`, `-` and `/`) or a release zip URL. Downloads stop after 5 minutes or 200 MB, and every install passes the hidden-content scan ([SECURITY.md](SECURITY.md)) before it reaches `data/plugins/`. Keep plugin state in `data/<plugin-name>/`: a `data/` directory inside a user plugin is carried across updates only so that older plugins keep their state.
 - **Client rebuild.** Plugin pages are compiled into the client bundle, so a new, removed, enabled or disabled plugin needs a client rebuild. Installing or toggling a plugin from the Plugins page starts the rebuild in the background and the server also rebuilds at boot when it finds a user plugin missing from the bundle. A plugin you place in `data/plugins/` by hand needs `npm run build --prefix client`.
-- **Restart.** Server routes load at startup, so restart the server (`pm2 restart void-server`) after adding, removing or changing a plugin's server code. Settings (enabled, mount path, navigation) live in `config/plugins.json` and are edited on the Plugins page at `/plugins`. A new mount path must be one segment (`/` then letters, digits, `-` or `_`) that no core page or API and no other plugin uses.
+- **Restart.** Server routes load at startup, so restart the server (`pm2 restart void-server`) after adding, removing or changing a plugin's server code. Settings (enabled, mount path, navigation) live in `data/config/plugins.json` (see [DATA.md](DATA.md#plugin-config)) and are edited on the Plugins page at `/plugins`. A new mount path must be one segment (`/` then letters, digits, `-` or `_`) that no core page or API and no other plugin uses; a saved mount path that breaks these rules is ignored at load with a warning and the plugin mounts at its default.
 
 ## manifest.json
 
@@ -33,51 +33,40 @@ void-plugin-example/
 {
   "name": "void-plugin-example",
   "version": "1.0.0",
+  "minServerVersion": "0.18.0",
   "description": "Example plugin description",
-  "client": {
-    "entry": "client/index.jsx",
-    "routes": [
-      {
-        "path": "",
-        "component": "ExamplePage",
-        "title": "Example"
-      }
-    ]
-  },
+  "server": { "entry": "server/index.js" },
+  "client": { "entry": "client/index.jsx" },
   "nav": {
     "section": null,
     "title": "Example",
     "icon": "box"
   },
-  "defaultMountPath": "/example",
-  "dependencies": {
-    "runtime": ["react-hot-toast", "lucide-react"]
-  }
+  "defaultMountPath": "/example"
 }
 ```
 
 - `name` must start with `void-plugin-` and match `^[A-Za-z0-9_-]{1,80}$`; it names the plugin's data directory (`data/<name>/`). Plugins with any other name, or with a `manifest.json` that does not parse, are skipped with a log line (other plugins still load).
+- `server.entry` (optional) is the server entry, relative to the plugin directory; leave it out for a client-only plugin (see [How Plugins Are Found and Loaded](#how-plugins-are-found-and-loaded)). `client.entry` (optional) is the client entry the client build bundles.
+- `minServerVersion` (optional) is the oldest void-server version the plugin works with. On an older server the plugin is skipped and listed as a load failure that names both versions; without it the plugin always loads.
+- Fields the server does not read are ignored, so manifests written for older versions (with `client.routes` or `dependencies`, for example) still load.
 - `bodyLimit` (optional, for example `"4mb"` or `"512kb"`, at most `16mb`) raises the JSON body size cap for requests under the plugin's `ctx.apiPath`. Without it plugin routes share the core 100 kB cap. Core parses request bodies before any plugin router runs, so a plugin's own `express.json({ limit })` cannot raise the cap on its own.
 
 ## Client Entry (index.jsx)
 
-```jsx
-export { default as ExamplePage } from './pages/ExamplePage';
+Export `routes` (the pages under the mount path, `""` being the mount path itself) and a `componentMap` of loaders, so each page is only downloaded when it is opened:
 
+```jsx
 export const routes = [
   { path: '', component: 'ExamplePage', title: 'Example' }
 ];
-
-export const defaultNav = {
-  section: null,
-  title: 'Example',
-  icon: 'box'
-};
 
 export const componentMap = {
   ExamplePage: () => import('./pages/ExamplePage')
 };
 ```
+
+A plugin with its own sub-routing exports an `App` loader instead of `routes` (see [Nested Client Apps](#nested-client-apps-app-export)). Older entries keep working: a `routes` component may also be a direct export, an entry without `routes` shows its first exported component, and a `defaultNav` export is ignored (navigation comes from `manifest.json` `nav`).
 
 ## Example Page Component
 
@@ -107,6 +96,36 @@ export default function ExamplePage() {
   );
 }
 ```
+
+## Calling the Plugin's API
+
+The owner can change a plugin's mount path (Plugins › Configure), and its API moves with it (`/api` plus the mount path, see `ctx.apiPath`). So a plugin page never hardcodes `/api/<name>`: it takes the path from the host at runtime. The core client wraps every plugin page in a `PluginProvider` for the loaded plugin, and `usePluginApi()` returns requests bound to the current API path:
+
+```jsx
+import toast from 'react-hot-toast';
+import { usePluginApi, usePlugin } from '@void/contexts/PluginContext';
+
+export default function ExamplePage() {
+  const { request, json, fetch, url } = usePluginApi();
+  const { mountPath, apiPath } = usePlugin(); // also: name, api
+  const save = async settings => {
+    const saved = await request('/settings', { method: 'PUT', body: settings, failure: 'Save failed' });
+    if (saved) toast.success('Saved');
+  };
+  // ...
+}
+```
+
+| Member | What it does |
+|--------|--------------|
+| `request(path, opts)` | `apiJson` under the API path that never rejects: resolves the body, or shows the failure as a toast and resolves `null`. `failure: 'Save failed'` prefixes the toast (`Save failed: <server message>`), `quiet: true` skips it, and an aborted request (`signal`) resolves `null` without a toast |
+| `json(path, opts)` | `apiJson` under the API path: rejects with an `Error` carrying the server's message, the reply `status` and its body as `data` (use it with `useVisibleRefetch`, or when the page shows the error itself) |
+| `fetch(path, opts)` | `apiFetch` under the API path, for files and blobs (`res.blob()`) |
+| `url(path)` | The API path plus `path` |
+
+`request` and the others are stable while the mount path is unchanged, so they can go in hook dependency lists. Plain modules (a `lib/` file without React) do not import the context: the page passes them the `api` object (or `apiPath`) as an argument. `pluginApiPath(mountPath)` from `@void/utils/pluginApi` gives the API path where there is no provider, for example in a dashboard widget, which gets the loaded plugin as its `plugin` prop. The hooks throw outside a plugin page.
+
+Plugins that build `/api/<name>` paths themselves keep working as before; they just stop working when the owner moves them to another mount path.
 
 ## Plugin Data Storage
 
@@ -164,7 +183,7 @@ The server entry exports a function (sync or async) that receives the Express `a
 // server/index.js
 module.exports = async function plugin(app, ctx) {
   const { express } = ctx.services;
-  const { asyncRoute, assertSafeId, resolveInside } = ctx.lib;
+  const { assertSafeId, resolveInside } = ctx.lib;
 
   const router = express.Router();
   router.use(ctx.guards.requireOwner);   // owner key required for every route
@@ -172,18 +191,18 @@ module.exports = async function plugin(app, ctx) {
 
   router.get('/status', (req, res) => res.json({ success: true, status: 'ok' }));
 
-  router.post('/things/:id', asyncRoute(async (req, res) => {
+  router.post('/things/:id', async (req, res) => {
     const id = assertSafeId(req.params.id);            // throws HttpError(400) when unsafe
     const file = resolveInside(ctx.dataDir, 'things', `${id}.json`);
     // ... read or write `file` ...
     res.json({ success: true });
-  }));
+  });
 
   app.use(ctx.apiPath, router);
 };
 ```
 
-Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyncRoute()` and throw `new ctx.lib.HttpError(status, message)`; the core error handler answers `{ success: false, error }` with that status.
+Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error handler answers `{ success: false, error }` with that status (an unexpected error is a 500 `Internal server error`). A rejected async handler reaches it without a wrapper when the router comes from `ctx.services.express`; `ctx.lib.asyncRoute(fn)` is kept for plugins that wrap their handlers or build routers from their own copy of express.
 
 ### ctx reference
 
@@ -231,7 +250,7 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 
 | Capability | Effect |
 |------------|--------|
-| `ai` | `ctx.services.ai.generate(prompt, { tier, system, json, images, untrusted })` runs the prompt through the configured AI provider. `tier` is the provider's model type (`light`, `medium` by default, or `deep`); `json: true` parses the reply into an object (a code fence or a sentence before or after the JSON is tolerated). `images` is an optional array of `{ data, mimeType? }` (`data` a Buffer or base64 string) or `{ path }` (a file inside the data directory, e.g. `data/<plugin-name>/shot.png`); see [Images](#images-in-plugin-ai) below. `untrusted` carries text you did not write; see [Untrusted input](#untrusted-input-in-plugin-ai) below. A missing, disabled or failing provider throws `HttpError(503, "AI provider unavailable: <reason>")`; unparseable JSON throws a 502; invalid images throw a 400. |
+| `ai` | `ctx.services.ai.generate(prompt, { tier, system, json, images, untrusted, preset })` runs the prompt through the configured AI provider: the chat preset, or `preset` (an id from `ctx.services.ai.presets()`, which lists the enabled presets as `{ id, name, vision, chat }` so you can offer the owner a choice; a malformed id is a 400, an unknown or not-ready one a 503). `tier` is the provider's model type (`light`, `medium` by default, or `deep`); `json: true` parses the reply into an object (a code fence or a sentence before or after the JSON is tolerated). `images` is an optional array of `{ data, mimeType? }` (`data` a Buffer or base64 string) or `{ path }` (a file inside the data directory, e.g. `data/<plugin-name>/shot.png`); see [Images](#images-in-plugin-ai) below. `untrusted` carries text you did not write; see [Untrusted input](#untrusted-input-in-plugin-ai) below. A missing, disabled or failing provider throws `HttpError(503, "AI provider unavailable: <reason>")`; unparseable JSON throws a 502; invalid images throw a 400. |
 | `render` | `ctx.services.render.htmlToPng(html, { width = 1080, height = 1350, delayMs = 0, timeoutMs = 30000 })` returns a PNG `Buffer` from a sandboxed chromium. Page scripts may run, but all network requests except `data:` URLs are blocked, as are WebSockets, popups and local files (see [SECURITY.md](SECURITY.md)). At most two pages render at once. When chromium cannot start the call rejects: save your HTML first and answer `503 Renderer unavailable: ...`. |
 | `broadcast` | `ctx.services.broadcast(event, payload)` emits `<plugin-short-name>:<event>` (for example `mud:game:progress`) over Socket.IO to the owner only, meaning sockets that authenticated with the owner key. Send small payloads such as ids and names, never whole documents. |
 | `walkthrough` | The plugin's `walkthroughs/*.json` scenarios are listed read-only by the core walkthrough service. See [WALKTHROUGHS.md](WALKTHROUGHS.md). |
@@ -353,6 +372,8 @@ const { png, check } = await media.still({ kind: 'glsl', code: shader, width: 32
 | `get(id)` / `file(id)` | The render (as `GET /api/media/renders/:id`) and `{ path, contentType, name }` of its file, or `null`. Only renders the plugin started are visible. |
 | `remove(id)` | Cancels or deletes one of the plugin's own renders (`false` for any other id); audited as `media.render.delete`. |
 | `checkGlsl(source)` | The static GLSL checks: `{ ok, issues }`. |
+| `analyze({ renderId \| path, question, frames, preset })` | Asks a vision-capable AI preset one question about one of the plugin's finished renders (`renderId`, 404 for any other) or a file inside its own data directory (`path`, 400 outside it), as the core [media analysis](MEDIA.md#analysis) does: `frames` (1-16, default 6) sampled frames labelled with their timestamps plus a soundtrack summary, or a still image as it is. Resolves `{ frames: [{ t }], audio, answer, preset }`. `answer` is untrusted model text that has passed the `plugins` output-policy surface; the call is recorded in the usage ledger under the plugin. Same errors as the route (400/422 input, 409 `NO_VISION_PRESET`, 503 without ffmpeg for a video or when the model call fails). |
+| `visionPresets()` | The enabled presets that can see images: `[{ id, name, chat }]`, the chat preset first. |
 
 `render` and `still` answer 503 while the **Renders** feature is off (Settings › Features). Renders from plugins also show on the Renders page.
 
@@ -591,10 +612,11 @@ export const componentMap = {
 // client/widgets/ExampleWidget.jsx
 import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import { apiJson } from '@void/utils/api';
+import { pluginApiPath } from '@void/utils/pluginApi';
 
 export default function ExampleWidget({ plugin }) {
   const { data } = useVisibleRefetch(
-    signal => apiJson(`/api${plugin.mountPath}/status`, { signal }),
+    signal => apiJson(`${pluginApiPath(plugin.mountPath)}/status`, { signal }),
     { intervalMs: 60_000 }
   );
   return <p className="text-sm text-text-secondary">{data?.status ?? 'Loading...'}</p>;
@@ -608,7 +630,7 @@ export default function ExampleWidget({ plugin }) {
 
 ## Nested Client Apps (`App` export)
 
-Instead of listing every page in `client.routes`, a plugin with its own sub-routing exports an `App` loader from its client entry. The core client mounts it at `<mountPath>/*` and the plugin renders its own `<Routes>` relative to that mount:
+Instead of listing every page in `routes`, a plugin with its own sub-routing exports an `App` loader from its client entry. The core client mounts it at `<mountPath>/*` and the plugin renders its own `<Routes>` relative to that mount:
 
 ```jsx
 // client/index.jsx
@@ -631,12 +653,13 @@ export default function App() {
 Plugin client code imports core client modules through the `@void` alias, which points at `client/src`:
 
 ```jsx
+import { usePluginApi } from '@void/contexts/PluginContext';
 import { apiFetch, apiJson } from '@void/utils/api';
 import { useWebSocket } from '@void/contexts/WebSocketContext';
 import { useWalkthroughBridge } from '@void/walkthrough/useWalkthroughBridge';
 ```
 
-- Use `apiFetch`/`apiJson` instead of bare `fetch` for owner-only routes: they attach the owner key and show the unlock dialog on a 401. `apiJson` also sends object bodies as JSON and throws an `Error` carrying the server's message on a non-2xx reply.
+- Call your own API through `usePluginApi()` (see [Calling the Plugin's API](#calling-the-plugins-api)); it follows the mount path. For other routes use `apiFetch`/`apiJson` instead of bare `fetch`: they attach the owner key and show the unlock dialog on a 401. `apiJson` also sends object bodies as JSON and throws an `Error` carrying the server's message (plus `status` and the reply as `data`) on a non-2xx reply; with `requireSuccess: true` it also throws on a 200 whose body is `{ success: false }`.
 - Never render untrusted HTML (generated cards, model output) directly. Show it in `<iframe sandbox="allow-scripts">` (never `allow-same-origin`) or as an `<img>` of the PNG.
 - An `<img src>` cannot send the owner key: fetch the image with `apiFetch` and use an object URL.
 - Live data: refresh on your plugin's own socket events (the `broadcast` capability; they arrive as `<short-name>:<event>`) with `useSocketEvent` from `@void/hooks/useSocketEvent`, or poll with `useVisibleRefetch` from `@void/hooks/useVisibleRefetch` (only while the tab is visible, no overlapping calls, aborted on unmount, backs off on errors). Lint rejects `setInterval` and `startInterval` in plugin clients. See [STYLE-GUIDE.md](STYLE-GUIDE.md#live-data-socket-events-and-polling).
@@ -661,12 +684,3 @@ Plugins can use these without bundling:
 - `react-router-dom`
 - `react-hot-toast`
 - `lucide-react`
-
-Declare in manifest.json:
-```json
-{
-  "dependencies": {
-    "runtime": ["react-hot-toast", "lucide-react"]
-  }
-}
-```

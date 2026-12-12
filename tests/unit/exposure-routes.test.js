@@ -9,6 +9,7 @@ const path = require('path')
 const dataDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'exposure-routes-')), 'data')
 process.env.VOID_DATA_DIR = dataDir
 
+require('../../server/lib/async-routes') // async handler rejections reach the router's error handler, as in server/index.js
 const express = require('express')
 const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-service')
 const { isPublicRoute } = require('../../server/middleware/owner-gate')

@@ -1,19 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import {
-  Clock,
-  Play,
-  Pencil,
-  RotateCw,
-  ToggleLeft,
-  ToggleRight,
-  AlertTriangle,
-} from 'lucide-react';
+import { Clock, Play, Pencil, ToggleLeft, ToggleRight, AlertTriangle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../utils/api';
 import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
 import { useSocketEvent } from '../hooks/useSocketEvent';
 import { describeSchedule, WEEKDAY_LABELS } from '../utils/schedule-text';
 import { formatDuration, relativeTime } from '../utils/format';
+import { Spinner } from './ui';
 
 const REFRESH_MS = 15000;
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
@@ -156,7 +149,7 @@ const LastRun = ({ job, now }) => {
   if (job.running) {
     return (
       <span className="flex items-center gap-1 text-info">
-        <RotateCw className="w-3 h-3 animate-spin" />
+        <Spinner size={12} inline />
         Running, started {relativeTime(job.runningSince, now)}
       </span>
     );
@@ -336,7 +329,7 @@ const JobsSettings = () => {
                     title={job.enabled ? 'Pause' : 'Enable'}
                   >
                     {busy[job.id] === 'toggle' ? (
-                      <RotateCw className="w-5 h-5 animate-spin" />
+                      <Spinner size={20} inline />
                     ) : job.enabled ? (
                       <ToggleRight className="w-5 h-5" />
                     ) : (

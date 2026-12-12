@@ -11,7 +11,7 @@
  */
 const express = require('express');
 const { requireOwner } = require('../middleware/require-owner');
-const { HttpError, asyncRoute } = require('../lib/http-error');
+const { HttpError } = require('../lib/http-error');
 const { assertSafeId } = require('../lib/safe-path');
 const { getSlotQueueStore } = require('../services/slot-queue-store');
 
@@ -24,43 +24,40 @@ const createQueuesRoutes = ({ store = getSlotQueueStore(), audit = require('../s
   const router = express.Router();
   router.use(requireOwner);
 
-  router.get('/', asyncRoute(async (req, res) => {
+  router.get('/', async (req, res) => {
     res.json({ success: true, queues: await store.list() });
-  }));
+  });
 
-  router.get('/:owner/:name', asyncRoute(async (req, res) => {
+  router.get('/:owner/:name', async (req, res) => {
     const { owner, name } = queueOf(req);
     const queue = await store.get(owner, name);
     if (!queue) throw new HttpError(404, 'No such queue');
     res.json({ success: true, queue });
-  }));
+  });
 
-  router.post('/:owner/:name/reorder', asyncRoute(async (req, res) => {
+  router.post('/:owner/:name/reorder', async (req, res) => {
     const { owner, name } = queueOf(req);
     const ids = req.body?.ids;
-    console.log(`🔀 POST /api/queues/${owner}/${name}/reorder ids=${Array.isArray(ids) ? ids.length : 'invalid'}`);
     const queue = await store.reorder(owner, name, ids);
     audit.record(req, 'queue.reorder', `${owner}/${name}`, { count: ids.length });
     res.json({ success: true, queue });
-  }));
+  });
 
-  router.post('/:owner/:name/items/:id/retry', asyncRoute(async (req, res) => {
+  router.post('/:owner/:name/items/:id/retry', async (req, res) => {
     const { owner, name } = queueOf(req);
     const id = assertSafeId(req.params.id, 'item id');
-    console.log(`🔄 POST /api/queues/${owner}/${name}/items/${id}/retry`);
     const queue = await store.retry(owner, name, id);
     audit.record(req, 'queue.retry', `${owner}/${name}`, { id });
     res.json({ success: true, queue });
-  }));
+  });
 
-  router.delete('/:owner/:name/items/:id', asyncRoute(async (req, res) => {
+  router.delete('/:owner/:name/items/:id', async (req, res) => {
     const { owner, name } = queueOf(req);
     const id = assertSafeId(req.params.id, 'item id');
-    console.log(`🗑️ DELETE /api/queues/${owner}/${name}/items/${id}`);
     const queue = await store.remove(owner, name, id);
     audit.record(req, 'queue.remove', `${owner}/${name}`, { id });
     res.json({ success: true, queue });
-  }));
+  });
 
   // HttpErrors (400/404/409) answer with their message; anything else is a logged 500
   router.use((err, req, res, _next) => {

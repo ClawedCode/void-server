@@ -20,6 +20,14 @@ import DeriveMoreModal from '../components/wallet/DeriveMoreModal';
 import BuyTokenModal from '../components/wallet/BuyTokenModal';
 import SettingsModal from '../components/wallet/SettingsModal';
 import SeedModal from '../components/wallet/SeedModal';
+import { confirm, LoadError, Tabs, Spinner } from '../components/ui';
+import { apiJson } from '../utils/api';
+
+const WALLET_TABS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'send', label: 'Send' },
+  { id: 'sign', label: 'Sign' },
+];
 
 const WalletPage = () => {
   const [groups, setGroups] = useState([]);
@@ -28,6 +36,7 @@ const WalletPage = () => {
   const [walletDetails, setWalletDetails] = useState(null);
   const [activeTab, setActiveTab] = useState('overview');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState({});
 
@@ -38,14 +47,14 @@ const WalletPage = () => {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [buyToken, setBuyToken] = useState(null); // { mint, symbol, name }
 
-  // Delete confirmation state: { type: 'wallet' | 'group', id: string, name: string }
-  const [deleteConfirmation, setDeleteConfirmation] = useState(null);
-
-  // Load wallet groups
+  // Load wallet groups; resolves to whether they loaded
   const loadGroups = useCallback(async () => {
-    const res = await fetch(`${API_BASE}/groups`);
-    const data = await res.json();
-    if (data.success) {
+    const data = await apiJson(`${API_BASE}/groups`).catch(err => {
+      setLoadError(err);
+      return null;
+    });
+    if (data) {
+      setLoadError(null);
       setGroups(data.groups);
       // Auto-expand all groups
       const expanded = {};
@@ -55,15 +64,15 @@ const WalletPage = () => {
       setExpandedGroups(expanded);
     }
     setLoading(false);
+    return Boolean(data);
   }, []);
 
   // Load wallet details
   const loadWalletDetails = useCallback(async walletId => {
-    const res = await fetch(`${API_BASE}/${walletId}`);
-    const data = await res.json();
-    if (data.success) {
-      setWalletDetails(data.wallet);
-    }
+    await apiJson(`${API_BASE}/${walletId}`).then(
+      data => setWalletDetails(data.wallet),
+      err => toast.error(`Wallet details: ${err.message}`)
+    );
   }, []);
 
   useEffect(() => {
@@ -81,12 +90,12 @@ const WalletPage = () => {
   // Handlers
   const handleRefresh = async () => {
     setRefreshing(true);
-    await loadGroups();
+    const ok = await loadGroups();
     if (selectedWallet) {
       await loadWalletDetails(selectedWallet.id);
     }
     setRefreshing(false);
-    toast.success('Wallets refreshed');
+    if (ok) toast.success('Wallets refreshed');
   };
 
   const handleSelectWallet = (wallet, group) => {
@@ -95,24 +104,38 @@ const WalletPage = () => {
     setActiveTab('overview');
   };
 
-  const handleDeleteWallet = (walletId, walletName, e) => {
+  const handleDeleteWallet = async (walletId, walletName, e) => {
     e.stopPropagation();
-    setDeleteConfirmation({ type: 'wallet', id: walletId, name: walletName });
+    const ok = await confirm({
+      title: 'Remove Address',
+      body: `Are you sure you want to stop tracking "${walletName}"? You can re-import it later using your seed phrase.`,
+      confirmLabel: 'Remove',
+      danger: true,
+    });
+    if (ok) deleteEntry('wallet', walletId);
   };
 
-  const handleDeleteGroup = (groupId, groupName, e) => {
+  const handleDeleteGroup = async (groupId, groupName, e) => {
     e.stopPropagation();
-    setDeleteConfirmation({ type: 'group', id: groupId, name: groupName });
+    const ok = await confirm({
+      title: 'Delete Wallet Group',
+      body: `Are you sure you want to delete "${groupName}" and all its addresses? This action cannot be undone.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (ok) deleteEntry('group', groupId);
   };
 
-  const confirmDelete = async () => {
-    if (!deleteConfirmation) return;
+  const deleteEntry = async (type, id) => {
+    const deleted = await apiJson(`${API_BASE}/${id}`, {
+      method: 'DELETE',
+      requireSuccess: true,
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
+    });
 
-    const { type, id } = deleteConfirmation;
-    const res = await fetch(`${API_BASE}/${id}`, { method: 'DELETE' });
-    const data = await res.json();
-
-    if (data.success) {
+    if (deleted) {
       toast.success(type === 'wallet' ? 'Address removed' : 'Wallet deleted');
 
       if (type === 'wallet') {
@@ -149,10 +172,7 @@ const WalletPage = () => {
           setWalletDetails(null);
         }
       }
-    } else {
-      toast.error(data.error);
     }
-    setDeleteConfirmation(null);
   };
 
   const toggleGroup = groupId => {
@@ -200,8 +220,12 @@ const WalletPage = () => {
       {/* Loading State */}
       {loading ? (
         <div className="card text-center py-12">
-          <RefreshCw className="w-8 h-8 mx-auto mb-4 text-text-secondary animate-spin" />
+          <Spinner size={32} inline className="mb-4 text-text-secondary" />
           <p className="text-text-secondary">Loading wallets...</p>
+        </div>
+      ) : loadError ? (
+        <div className="card">
+          <LoadError title="Could not load wallets" error={loadError} onRetry={loadGroups} />
         </div>
       ) : (
         <div className="wallet-grid">
@@ -380,21 +404,13 @@ const WalletPage = () => {
                 </div>
 
                 {/* Tabs */}
-                <div className="flex gap-1 mb-6 border-b border-border">
-                  {['overview', 'send', 'sign'].map(tab => (
-                    <button
-                      key={tab}
-                      onClick={() => setActiveTab(tab)}
-                      className={`px-4 py-3 text-sm capitalize font-medium transition-colors ${
-                        activeTab === tab
-                          ? 'border-b-2 border-primary text-primary'
-                          : 'text-text-secondary hover:text-text-primary'
-                      }`}
-                    >
-                      {tab}
-                    </button>
-                  ))}
-                </div>
+                <Tabs
+                  tabs={WALLET_TABS}
+                  value={activeTab}
+                  onChange={setActiveTab}
+                  label="Wallet actions"
+                  className="mb-6"
+                />
 
                 {/* Tab Content */}
                 {activeTab === 'overview' && (
@@ -470,41 +486,6 @@ const WalletPage = () => {
             toast.success('Settings saved. Refresh to apply changes.');
           }}
         />
-      )}
-
-      {/* Delete Confirmation Modal */}
-      {deleteConfirmation && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-surface border border-border rounded-xl p-6 max-w-md w-full shadow-xl">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 rounded-full bg-error/20 flex items-center justify-center flex-shrink-0">
-                <Trash2 className="w-5 h-5 text-error" />
-              </div>
-              <h3 className="text-lg font-semibold text-text-primary">
-                {deleteConfirmation.type === 'wallet' ? 'Remove Address' : 'Delete Wallet Group'}
-              </h3>
-            </div>
-            <p className="text-text-secondary mb-6">
-              {deleteConfirmation.type === 'wallet'
-                ? `Are you sure you want to stop tracking "${deleteConfirmation.name}"? You can re-import it later using your seed phrase.`
-                : `Are you sure you want to delete "${deleteConfirmation.name}" and all its addresses? This action cannot be undone.`}
-            </p>
-            <div className="flex gap-3 justify-end">
-              <button
-                onClick={() => setDeleteConfirmation(null)}
-                className="btn btn-secondary px-4 py-2"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={confirmDelete}
-                className="btn px-4 py-2 bg-error hover:bg-error/85 text-on-primary"
-              >
-                {deleteConfirmation.type === 'wallet' ? 'Remove' : 'Delete'}
-              </button>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

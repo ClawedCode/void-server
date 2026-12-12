@@ -7,14 +7,7 @@
     "entry": "server/index.js"
   },
   "client": {
-    "entry": "client/index.jsx",
-    "routes": [
-      {
-        "path": "",
-        "component": "DiscordPage",
-        "title": "Discord"
-      }
-    ]
+    "entry": "client/index.jsx"
   },
   "capabilities": ["ai", "secrets", "notify", "worker"],
   "nav": {
@@ -22,9 +15,5 @@
     "title": "Discord",
     "icon": "bot"
   },
-  "defaultMountPath": "/discord",
-  "dependencies": {
-    "runtime": ["react-hot-toast", "lucide-react"],
-    "devDependencies": []
-  }
+  "defaultMountPath": "/discord"
 }

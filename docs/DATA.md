@@ -32,7 +32,7 @@ data/
 ├── update/             # Self-update: status.json, update.log (+ update.prev.log) and update.lock while a run is active
 ├── audit/              # Append-only operator audit log, one YYYY-MM.jsonl per month (0600)
 ├── mcp/                # MCP server: config.json ({ enabled, allowWrite }, both off by default) and .key (HTTP bearer key, 0600); see MCP.md
-├── config/             # features.json: owner overrides for optional features (Settings › Features); dashboard-layout.json: the dashboard layout (see below)
+├── config/             # features.json: owner overrides for optional features (Settings › Features); dashboard-layout.json: the dashboard layout; plugins.json: per-plugin settings (see below)
 ├── logs/               # client-errors.jsonl (+ client-errors.1.jsonl): browser error reports (0700 / 0600)
 ├── incidents/          # incidents.json: recurring failures grouped by fingerprint (0600)
 ├── notifications/      # notifications.json: the notification center behind the header bell (0600)
@@ -44,7 +44,7 @@ data/
 ├── plugin-workers/     # status.json: last known state of each plugin worker, read by npm run doctor
 ├── queues/             # <plugin-name>/<name>.json: time-slotted plugin queues (0600; see Queues below)
 ├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
-├── void-plugin-animation/ # Animation workspace: creations/<id>.json, one per creation (see below)
+├── void-plugin-animation/ # Animation workspace: creations/<id>.json per creation, plus its versions' code (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── ai-providers.json   # AI provider configuration
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget, turn logs kept per chat
@@ -73,6 +73,25 @@ data/
 Only features listed here are pinned; any other feature follows auto-detection or its default (every optional feature is on by default, except image generation, which is detected as on once a generator is enabled in `imagegen/config.json`). `PUT /api/features/:id` with `{ "enabled": null }` removes an entry. Turning a feature off never touches its data (`data/wallets/`, `data/federation/`, `data/ipfs/`, `data/audio/`, `data/browsers/`, `data/media/renders/`, `data/walkthroughs/`): it only hides the pages, suspends the jobs and blocks the API routes, and turning it back on brings everything back. A file that is not valid JSON is logged and left alone: every feature uses its default and changes answer 500 until you fix or delete it. Deleting the file resets every feature to its default.
 
 `scheduler/state.json` keeps entries for jobs that are not registered right now (a disabled plugin, say), so their history and the owner's settings come back with them. A lock file left behind by a process that died mid-run is reported as an interrupted run at the next boot and removed.
+
+## Plugin config
+
+`config/plugins.json` holds the owner's per-plugin settings from the Plugins page, keyed by plugin name and written atomically:
+
+```json
+{
+  "void-plugin-mud": {
+    "enabled": true,
+    "mountPath": "/mud",
+    "navConfig": { "navSection": null, "navTitle": "MUD", "navIcon": "box" }
+  }
+}
+```
+
+- A plugin with no entry is enabled and uses the mount path and nav settings from its manifest. `enabled: false` keeps its files but skips it at the next start. Plugins you install also record `installedAt` and `installedFrom` (the source URL).
+- A `mountPath` that is not one segment (`/` then letters, digits, `-` or `_`, at most 64 characters) or that void-server uses itself is ignored when the file is read, with a warning in the log, and the plugin mounts at its default path. The next save from the Plugins page drops it.
+- It lives under `config/`, not `plugins/`: `plugins/` holds the directories of plugins you install.
+- Installs before this location kept it in `config/plugins.json` in the install directory. Core migration `008` copies it here at startup (an existing `data/config/plugins.json` wins) and renames the old file to `config/plugins.migrated.json`. Until the migration has run, the server, `npm run migrations` and `npm run doctor` read the old file. In Docker, a `config/` directory you mounted into the container is picked up the same way on the first start of the new image; from then on the file is in the data volume and in snapshots.
 
 ## Dashboard layout
 
@@ -263,9 +282,15 @@ Deleting the directory resets the bot to its defaults (off, dry run, no channels
 
 ### Animation workspace (`data/void-plugin-animation/`)
 
-`creations/<id>.json`, one per creation from the Animation page, written atomically: `id`, `title`, `source` (`skill` or `import`), `skillId`, `skillVersion`, `params`, `seed`, `profile`, `assets` (the `id@N` code assets it used), `kind`, `settings` (`width`, `height`, `fps`, `durationSec`, `format`), `codeSha256`, `renderId`, `status` (`rendering`, `rendered`, `failed`, `approved`, `rejected`, `exported`), `progress`, `quality` (`score`, `flashSafe`, `issues`), `error`, `cid` and `gatewayUrl` once exported, `history` (each status change with its time) and the timestamps. Skill code is not stored (the skill version, params and seed reproduce it); an imported HTML sketch keeps its converted `code` and the import `importNotes`.
+`creations/<id>.json`, one per creation from the Animation page, written atomically: `id`, `title`, `source` (`skill` or `import`), `skillId`, `skillVersion`, `params`, `seed`, `profile`, `assets` (the `id@N` code assets it used), `kind`, `settings` (`width`, `height`, `fps`, `durationSec`, `format`), `codeSha256`, `renderId`, `status` (`rendering`, `rendered`, `failed`, `approved`, `rejected`, `exported`), `progress`, `quality` (`score`, `flashSafe`, `issues`), `error`, `cid` and `gatewayUrl` once exported, `history` (each status change with its time) and the timestamps. An imported HTML sketch also keeps its converted `code` and the import `importNotes`.
 
-The video is never copied: it is the renderer's file in `data/media/renders/` (see [Renders](#renders)), named by `renderId`. Deleting a creation from the page deletes that render too; an IPFS pin made by Export stays pinned (see `data/ipfs/`). Deleting the directory forgets every creation but leaves their renders on the Renders page.
+`creations/<id>.v<n>.code` is the code the renderer ran for version `n` (UTF-8, written atomically): `v1` is the composed code of the first render, later ones the coder's revisions from an AI review. A creation that has been reviewed also has:
+
+- `versions`: one entry per version, `{ n, renderId, codeSha256, status (rendering, rendered, failed, cancelled), quality, verdict, error, at }`. `verdict` is the reviewer's checked JSON (`pass`, `summary`, `issues`, `fixes`), model text kept as data.
+- `version`: the version offered for approval (the latest that rendered flash safe); `renderId`, `quality` and `codeSha256` follow it, and the switch is recorded in `history` as `revise`.
+- `review`: the last review, `{ status (running, passed, exhausted, failed, cancelled, interrupted), stage, round, rounds, brief, reviewPreset, coderPreset, error, startedAt, finishedAt }`. A review left running by a restart reads as `interrupted`.
+
+The video is never copied: it is the renderer's file in `data/media/renders/` (see [Renders](#renders)), named by `renderId`. Deleting a creation from the page deletes the render of every version and its code files too; an IPFS pin made by Export stays pinned (see `data/ipfs/`). Deleting the directory forgets every creation but leaves their renders on the Renders page.
 
 ### Image generation (`data/imagegen/`)
 
@@ -529,7 +554,7 @@ Rules:
 
 ## Migration from v0.7.x
 
-Earlier versions kept data in `config/`, `backups/` and the old wallet plugin directory. Core migrations `001` to `007` move it into the data directory at startup (backup config and history, `backups/`, browser profiles, chats, memories, prompt templates and variables, wallets, `neo4j.json`). Each one moves only what is missing in the data directory and leaves the old copy otherwise. You can also preview and run the older all-in-one script by hand:
+Earlier versions kept data in `config/`, `backups/` and the old wallet plugin directory. Core migrations `001` to `008` move it into the data directory at startup (backup config and history, `backups/`, browser profiles, chats, memories, prompt templates and variables, wallets, `neo4j.json`, and `plugins.json`, which goes to `data/config/`). Each one moves only what is missing in the data directory and leaves the old copy otherwise. You can also preview and run the older all-in-one script by hand:
 
 ```bash
 # Preview what will be migrated

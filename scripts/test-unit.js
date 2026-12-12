@@ -54,12 +54,18 @@ const COVERAGE_ARGS = [
   '--test-reporter=lcov', '--test-reporter-destination=coverage/unit/lcov.info'
 ]
 
+// A failure must never hang the run. --test-timeout fails a test that never settles, by name (on Node 22 the
+// limit applies to each file as a whole). --test-force-exit ends a file's process once its tests are done, even
+// if a handle is still open: an after hook that throws skips the hooks after it, so a server, socket or
+// timer they would have closed otherwise keeps the process, and the whole run, waiting until CI cancels it.
+const HANG_GUARD_ARGS = ['--test-timeout=120000', '--test-force-exit']
+
 const runTests = (files, env, { coverage = false } = {}) => {
   if (!runnerHasFrameFix(process.versions.node.split('.').map(Number))) {
     console.log(`Note: Node ${process.versions.node}'s test runner can fail a random file with "Unable to deserialize cloned data"; use Node 24.18+ or 26.2+ for reliable runs.\n`)
   }
   if (coverage) fs.mkdirSync(path.join(root, 'coverage', 'unit'), { recursive: true })
-  const args = ['--test', ...(coverage ? COVERAGE_ARGS : []), ...files]
+  const args = ['--test', ...HANG_GUARD_ARGS, ...(coverage ? COVERAGE_ARGS : []), ...files]
   const result = spawnSync(process.execPath, args, { stdio: 'inherit', cwd: root, env })
   return result.status === null ? 1 : result.status
 }
@@ -82,4 +88,4 @@ const main = () => {
 
 if (require.main === module) main()
 
-module.exports = { unitTestEnv, OFFLINE }
+module.exports = { unitTestEnv, OFFLINE, HANG_GUARD_ARGS }

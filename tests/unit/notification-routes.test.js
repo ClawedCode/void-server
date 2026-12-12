@@ -7,6 +7,7 @@ const os = require('os')
 const path = require('path')
 const http = require('http')
 const express = require('express')
+const { errorHandler } = require('../../server/middleware/error-handler')
 const { Server } = require('socket.io')
 const { io: connect } = require('socket.io-client')
 const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-service')
@@ -15,10 +16,11 @@ const { authenticateOwnerSocket } = require('../../server/middleware/require-own
 const { setIO } = require('../../server/utils/broadcast')
 const { createNotificationStore } = require('../../server/services/notifications')
 const { createNotificationRoutes } = require('../../server/routes/notifications')
+const { tmpDir } = require('./helpers/tmp-dir')
 
 loadOrCreateKey(fs.mkdtempSync(path.join(os.tmpdir(), 'notification-routes-key-')))
 
-const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'notification-routes-')), 'notifications.json')
+const tmpFile = () => path.join(tmpDir('notification-routes-'), 'notifications.json')
 
 const startApp = async (t, storeOptions = { emit: () => {} }) => {
   const notifications = createNotificationStore({ file: tmpFile(), log: () => {}, ...storeOptions })
@@ -26,6 +28,7 @@ const startApp = async (t, storeOptions = { emit: () => {} }) => {
   app.use(express.json())
   app.use(ownerGate)
   app.use('/api/notifications', createNotificationRoutes({ notifications }))
+  app.use(errorHandler)
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) }))
   t.mock.method(console, 'log', () => {})

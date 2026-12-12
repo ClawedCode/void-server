@@ -11,7 +11,7 @@ const promptExecutor = require('../services/prompt-executor');
 const promptHistory = require('../services/prompt-history');
 const promptStages = require('../services/prompt-stages');
 const { lint, tagNames } = require('../lib/prompt-template');
-const { asyncRoute } = require('../lib/async-route');
+const { verboseErrorHandler } = require('../middleware/error-handler');
 
 // ============================================================================
 // Template Routes
@@ -112,7 +112,7 @@ router.post('/templates/:id/reset', (req, res) => {
  * POST /api/prompts/templates/:id/test
  * Test a template with sample values
  */
-router.post('/templates/:id/test', asyncRoute(async (req, res) => {
+router.post('/templates/:id/test', async (req, res) => {
   const { values, execute } = req.body;
 
   const result = await promptExecutor.testTemplate(req.params.id, values || {}, {
@@ -120,7 +120,7 @@ router.post('/templates/:id/test', asyncRoute(async (req, res) => {
   });
 
   res.json(result);
-}));
+});
 
 /**
  * POST /api/prompts/templates/validate
@@ -368,12 +368,12 @@ router.post('/stages/:name/lint', (req, res) => {
  * POST /api/prompts/stages/:name/run
  * Run the stages in order: { inputs, dryRun }. dryRun renders every stage without calling AI.
  */
-router.post('/stages/:name/run', stageRunLimiter, asyncRoute(async (req, res) => {
+router.post('/stages/:name/run', stageRunLimiter, async (req, res) => {
   const { inputs = {}, dryRun } = req.body || {};
   const result = await promptStages.runStaged(req.params.name, inputs, { dryRun: dryRun === true });
   if (!result) return notFound(res, 'Staged prompt not found');
   res.status(RUN_STATUS[result.code] || 200).json(result);
-}));
+});
 
 // ============================================================================
 // Execution Routes
@@ -383,7 +383,7 @@ router.post('/stages/:name/run', stageRunLimiter, asyncRoute(async (req, res) =>
  * POST /api/prompts/execute
  * Execute a template with variables
  */
-router.post('/execute', asyncRoute(async (req, res) => {
+router.post('/execute', async (req, res) => {
   const { templateId, variables, providerOverride, modelType, settings } = req.body;
 
   if (!templateId) {
@@ -401,7 +401,7 @@ router.post('/execute', asyncRoute(async (req, res) => {
   }
 
   res.json(result);
-}));
+});
 
 /**
  * GET /api/prompts/providers
@@ -411,5 +411,8 @@ router.get('/providers', (req, res) => {
   const providers = promptExecutor.getAvailableProviders();
   res.json({ success: true, providers });
 });
+
+// Prompt test and run results show why a run failed, so unexpected errors keep their (scrubbed) message.
+router.use(['/templates/:id/test', '/stages/:name/run', '/execute'], verboseErrorHandler);
 
 module.exports = router;

@@ -9,9 +9,11 @@ const parse = async res => {
 
 const networkError = () => ({ success: false, error: 'Network error', httpStatus: 0 });
 
+// eslint-disable-next-line no-restricted-globals -- returns the HTTP status with the body
 export const getJson = url => fetch(url).then(parse, networkError);
 
 export const sendJson = (url, method, body) =>
+  // eslint-disable-next-line no-restricted-globals -- returns the HTTP status with the body
   fetch(url, {
     method,
     headers: { 'Content-Type': 'application/json' },

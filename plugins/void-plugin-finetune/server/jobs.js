@@ -88,6 +88,13 @@ function createJobManager ({
   const preparing = new Map() // id -> AbortController of the running preparation step
   let timer = null
   let ticking = null
+  let lastCreated = 0
+
+  // Queued jobs start in createdAt order, so two jobs created in the same millisecond must not tie
+  const creationTime = () => {
+    lastCreated = Math.max(Date.now(), lastCreated + 1)
+    return new Date(lastCreated).toISOString()
+  }
 
   // ---- records ----
 
@@ -376,7 +383,7 @@ function createJobManager ({
     const yaml = renderConfig({ manifest, target, form: parsed, jobId: id, config })
     await fs.promises.writeFile(path.join(directory, 'config.yml'), yaml, { mode: 0o600 })
 
-    const now = new Date().toISOString()
+    const now = creationTime()
     const job = {
       id,
       state: 'queued',

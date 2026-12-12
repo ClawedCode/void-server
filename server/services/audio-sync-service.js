@@ -17,21 +17,9 @@ const libraryService = require('./audio-library-service');
 const walletService = require('./wallet/wallet-service');
 const memorySigningService = require('./memory-signing-service');
 const { writeJsonAtomic } = require('../lib/atomic-json');
+const { peerRequest } = require('./federation/peer-http');
 
 const SYNC_STATE_PATH = dataPath('audio', 'sync-state.json');
-
-/**
- * Generate signed identity headers for outbound trust-gated requests.
- */
-function signedIdentityHeaders(federation) {
-  const timestamp = Date.now();
-  const signature = federation.sign({ serverId: federation.identity.serverId, timestamp });
-  return {
-    'x-federation-server-id': federation.identity.serverId,
-    'x-federation-signature': signature,
-    'x-federation-timestamp': String(timestamp)
-  };
-}
 
 /**
  * Generate content hash for deduplication
@@ -235,6 +223,9 @@ async function importTracks(exportData, options = {}) {
     if (!peer) {
       return { success: false, error: `Unknown source server: ${manifest.sourceServerId}. Add as peer first.` };
     }
+    if (peer.trustLevel === 'blocked') {
+      return { success: false, error: `Peer ${manifest.sourceServerId} is blocked` };
+    }
     const isValid = federation.verify(manifest, signature, peer.publicKey);
     if (!isValid) {
       return { success: false, error: 'Invalid signature - manifest may have been tampered with' };
@@ -308,33 +299,26 @@ async function importTracks(exportData, options = {}) {
  */
 async function deltaSync(peerId) {
   const federation = getFederationService();
-  const peer = federation.getPeer(peerId);
-
-  if (!peer) {
-    return { success: false, error: 'Peer not found' };
-  }
+  const { peer, error } = federation.syncSource(peerId);
+  if (error) return { success: false, error };
 
   const syncState = await getSyncState(peerId);
   const since = syncState?.lastSync || null;
 
-  const url = `${peer.endpoint.replace(/\/$/, '')}/api/federation/audio/export`;
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...signedIdentityHeaders(federation) },
-    body: JSON.stringify({
-      since,
-      requesterId: federation.identity.serverId
-    }),
-    signal: AbortSignal.timeout(60000)
-  }).catch(err => ({ ok: false, error: err.message }));
+  // Request export from peer with signed identity proof
+  const response = await peerRequest(peer.endpoint, '/api/federation/audio/export', {
+    body: { since, requesterId: federation.identity.serverId },
+    signedBy: federation,
+    timeout: 60000
+  });
 
   if (!response.ok) {
     return { success: false, error: response.error || 'Failed to fetch from peer' };
   }
 
-  const data = await response.json();
-  if (!data.success) {
-    return { success: false, error: data.error };
+  const data = response.data;
+  if (!data?.success) {
+    return { success: false, error: data?.error };
   }
 
   return importTracks(data.data, { skipDuplicates: true });

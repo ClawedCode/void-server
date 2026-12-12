@@ -2,13 +2,13 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
+const { tmpDir } = require('./helpers/tmp-dir')
 const {
   createUpdateState, initialStatus, statusFile, lockFile, logFile, previousLogFile, STEPS, isActive
 } = require('../../server/lib/update-state')
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'update-state-'))
+const tmp = () => tmpDir('update-state-')
 const T0 = Date.UTC(2026, 11, 10, 9, 0, 0)
 
 const stateFor = (dataDir, { pid = 1000, alive = [], clock = { t: T0 } } = {}) => createUpdateState({

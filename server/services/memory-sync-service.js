@@ -21,23 +21,9 @@ const memorySigningService = require('./memory-signing-service');
 const { isShared, SHARED } = require('./memory-scope');
 const { getMemoryInbox, registerApprovalHook } = require('./memory-inbox');
 
-// Default void-mud relay URL
-const DEFAULT_RELAY_URL = 'https://void-mud.onrender.com';
-
-/**
- * Generate signed identity headers for outbound trust-gated requests.
- * Signs {serverId, timestamp} with our Ed25519 private key so the
- * receiving peer can verify we are who we claim to be.
- */
-function signedIdentityHeaders(federation) {
-  const timestamp = Date.now();
-  const signature = federation.sign({ serverId: federation.identity.serverId, timestamp });
-  return {
-    'x-federation-server-id': federation.identity.serverId,
-    'x-federation-signature': signature,
-    'x-federation-timestamp': String(timestamp)
-  };
-}
+const { getRelayUrl } = require('./federation/bootstrap-nodes');
+const { peerRequest } = require('./federation/peer-http');
+const { FEDERATION_MAX_MEMORY_IMPORT_SIZE } = require('../middleware/body-parser');
 
 // Sync metadata stored in Neo4j
 const SYNC_NODE_LABEL = 'MemorySyncState';
@@ -268,6 +254,10 @@ class MemorySyncService {
           success: false,
           error: `Unknown source server: ${manifest.sourceServerId}. Add as peer first.`
         };
+      }
+
+      if (peer.trustLevel === 'blocked') {
+        return { success: false, error: `Peer ${manifest.sourceServerId} is blocked` };
       }
 
       if (requireVerifiedPeers && !['verified', 'trusted'].includes(peer.trustLevel)) {
@@ -511,45 +501,44 @@ class MemorySyncService {
   }
 
   /**
+   * Ask a peer for an export of its shared memories, with signed identity proof.
+   * Resolves { success: true, data } with the export, or { success: false, error }.
+   */
+  async requestExport(peer, filters) {
+    const federation = getFederationService();
+    const response = await peerRequest(peer.endpoint, '/api/federation/memories/export', {
+      body: { ...filters, requesterId: federation.identity.serverId },
+      signedBy: federation,
+      timeout: 60000,
+      maxBytes: FEDERATION_MAX_MEMORY_IMPORT_SIZE // as large as an export this server accepts on /memories/import
+    });
+
+    if (!response.ok) {
+      return { success: false, error: response.error || 'Failed to fetch from peer' };
+    }
+    if (!response.data?.success) {
+      return { success: false, error: response.data?.error };
+    }
+    return { success: true, data: response.data.data };
+  }
+
+  /**
    * Perform delta sync with a peer
    * Only fetches memories modified since last sync
    */
   async deltaSync(peerId) {
-    const federation = getFederationService();
-    const peer = federation.getPeer(peerId);
-
-    if (!peer) {
-      return { success: false, error: 'Peer not found' };
-    }
+    const { peer, error } = getFederationService().syncSource(peerId);
+    if (error) return { success: false, error };
 
     // Get last sync timestamp
     const syncState = await this.getSyncState(peerId);
     const since = syncState?.lastSync || null;
 
-    // Request export from peer with signed identity proof
-    const url = `${peer.endpoint.replace(/\/$/, '')}/api/federation/memories/export`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...signedIdentityHeaders(federation) },
-      body: JSON.stringify({
-        since,
-        requesterId: federation.identity.serverId
-      }),
-      signal: AbortSignal.timeout(60000)
-    }).catch(err => ({ ok: false, error: err.message }));
-
-    if (!response.ok) {
-      return { success: false, error: response.error || 'Failed to fetch from peer' };
-    }
-
-    const exportData = await response.json();
-
-    if (!exportData.success) {
-      return { success: false, error: exportData.error };
-    }
+    const exported = await this.requestExport(peer, { since });
+    if (!exported.success) return exported;
 
     // Import the memories
-    return this.importMemories(exportData.data, { skipDuplicates: true });
+    return this.importMemories(exported.data, { skipDuplicates: true });
   }
 
   /**
@@ -590,37 +579,14 @@ class MemorySyncService {
    * Check what would be imported from a peer (dry run)
    */
   async previewImport(peerId, options = {}) {
-    const federation = getFederationService();
-    const peer = federation.getPeer(peerId);
+    const { peer, error } = getFederationService().syncSource(peerId);
+    if (error) return { success: false, error };
 
-    if (!peer) {
-      return { success: false, error: 'Peer not found' };
-    }
-
-    // Request export from peer with signed identity proof
-    const url = `${peer.endpoint.replace(/\/$/, '')}/api/federation/memories/export`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...signedIdentityHeaders(federation) },
-      body: JSON.stringify({
-        ...options,
-        requesterId: federation.identity.serverId
-      }),
-      signal: AbortSignal.timeout(60000)
-    }).catch(err => ({ ok: false, error: err.message }));
-
-    if (!response.ok) {
-      return { success: false, error: response.error || 'Failed to fetch from peer' };
-    }
-
-    const exportData = await response.json();
-
-    if (!exportData.success) {
-      return { success: false, error: exportData.error };
-    }
+    const exported = await this.requestExport(peer, options);
+    if (!exported.success) return exported;
 
     // Dry run import
-    return this.importMemories(exportData.data, { dryRun: true });
+    return this.importMemories(exported.data, { dryRun: true });
   }
 
   // ============================================
@@ -633,7 +599,7 @@ class MemorySyncService {
    */
   async getBootstrapAuthToken() {
     const federation = getFederationService();
-    const relayUrl = process.env.RELAY_URL || DEFAULT_RELAY_URL;
+    const relayUrl = getRelayUrl();
 
     // Get primary wallet
     const groups = walletService.getWalletGroups();
@@ -658,27 +624,19 @@ class MemorySyncService {
     }
 
     // Exchange for session token via HTTP
-    const authUrl = `${relayUrl}/api/federation/auth`;
-    const response = await fetch(authUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        publicKey,
-        signature: signResult.signature,
-        message
-      }),
-      signal: AbortSignal.timeout(30000)
-    }).catch(err => ({ ok: false, error: err.message }));
+    const response = await peerRequest(relayUrl, '/api/federation/auth', {
+      body: { publicKey, signature: signResult.signature, message },
+      timeout: 30000
+    });
 
     if (!response.ok) {
-      // Try to parse error response
-      const errorText = await response.text?.() || 'Request failed';
-      return { success: false, error: errorText };
+      // The hub's own error text, when it answered
+      return { success: false, error: response.text || 'Request failed' };
     }
 
-    const data = await response.json();
-    if (!data.success) {
-      return { success: false, error: data.error };
+    const data = response.data;
+    if (!data?.success) {
+      return { success: false, error: data?.error };
     }
 
     return {
@@ -695,7 +653,7 @@ class MemorySyncService {
    * @param {Object} options - Export options (passed to exportMemories)
    */
   async pushBootstrapMemories(options = {}) {
-    const relayUrl = process.env.RELAY_URL || DEFAULT_RELAY_URL;
+    const relayUrl = getRelayUrl();
 
     // Get auth token
     const authResult = await this.getBootstrapAuthToken();
@@ -707,30 +665,24 @@ class MemorySyncService {
     const exportData = await this.exportMemories(options);
 
     // Push to void-mud
-    const pushUrl = `${relayUrl}/api/federation/memories/bootstrap`;
-    const response = await fetch(pushUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${authResult.sessionToken}`
-      },
-      body: JSON.stringify({
+    const response = await peerRequest(relayUrl, '/api/federation/memories/bootstrap', {
+      headers: { 'Authorization': `Bearer ${authResult.sessionToken}` },
+      body: {
         memories: exportData.memories,
         metadata: {
           manifest: exportData.manifest,
           signature: exportData.signature,
           options
         }
-      }),
-      signal: AbortSignal.timeout(120000)
-    }).catch(err => ({ ok: false, error: err.message }));
+      },
+      timeout: 120000
+    });
 
     if (!response.ok) {
-      const errorText = await response.text?.() || 'Push failed';
-      return { success: false, error: errorText };
+      return { success: false, error: response.text || 'Push failed' };
     }
 
-    const result = await response.json();
+    const result = response.data || {};
     return {
       success: result.success,
       pushedAt: result.pushedAt,
@@ -745,7 +697,7 @@ class MemorySyncService {
    * @param {boolean} options.dryRun - Don't actually import, just preview
    */
   async fetchBootstrapMemories(options = {}) {
-    const relayUrl = process.env.RELAY_URL || DEFAULT_RELAY_URL;
+    const relayUrl = getRelayUrl();
 
     // Get auth token
     const authResult = await this.getBootstrapAuthToken();
@@ -754,21 +706,17 @@ class MemorySyncService {
     }
 
     // Fetch from void-mud
-    const fetchUrl = `${relayUrl}/api/federation/memories/bootstrap`;
-    const response = await fetch(fetchUrl, {
-      method: 'GET',
-      headers: {
-        'Authorization': `Bearer ${authResult.sessionToken}`
-      },
-      signal: AbortSignal.timeout(120000)
-    }).catch(err => ({ ok: false, error: err.message }));
+    const response = await peerRequest(relayUrl, '/api/federation/memories/bootstrap', {
+      headers: { 'Authorization': `Bearer ${authResult.sessionToken}` },
+      timeout: 120000,
+      maxBytes: FEDERATION_MAX_MEMORY_IMPORT_SIZE
+    });
 
     if (!response.ok) {
-      const errorText = await response.text?.() || 'Fetch failed';
-      return { success: false, error: errorText };
+      return { success: false, error: response.text || 'Fetch failed' };
     }
 
-    const data = await response.json();
+    const data = response.data || {};
 
     if (!data.available) {
       return {
@@ -803,19 +751,15 @@ class MemorySyncService {
    * Check bootstrap memory availability (no auth required)
    */
   async checkBootstrapStatus() {
-    const relayUrl = process.env.RELAY_URL || DEFAULT_RELAY_URL;
+    const relayUrl = getRelayUrl();
 
-    const statusUrl = `${relayUrl}/api/federation/memories/bootstrap/status`;
-    const response = await fetch(statusUrl, {
-      method: 'GET',
-      signal: AbortSignal.timeout(10000)
-    }).catch(err => ({ ok: false, error: err.message }));
+    const response = await peerRequest(relayUrl, '/api/federation/memories/bootstrap/status');
 
     if (!response.ok) {
       return { success: false, error: 'Failed to check bootstrap status' };
     }
 
-    return response.json();
+    return response.data;
   }
 }
 

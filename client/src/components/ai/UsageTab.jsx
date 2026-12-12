@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { apiJson } from '../../utils/api';
 import { useVisibleRefetch } from '../../hooks/useVisibleRefetch';
 import { inputClass, Pill } from './ui';
+import { Spinner } from '../ui';
 import {
   DAY_MS,
   utcDay,
@@ -241,7 +242,7 @@ const UsageTab = () => {
 
         {!usage && (
           <div className="flex items-center gap-2 text-[var(--color-text-secondary)]">
-            <RefreshCw className="w-4 h-4 animate-spin" />
+            <Spinner size={16} inline />
             Loading usage...
           </div>
         )}
