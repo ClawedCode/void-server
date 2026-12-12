@@ -14,15 +14,6 @@ const MAX_NAME = 80
 
 const newId = (prefix) => `${prefix}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(3).toString('hex')}`
 
-const writeFileAtomic = async (file, text) => {
-  const temp = `${file}.${process.pid}.tmp`
-  const handle = await fs.promises.open(temp, 'w', 0o600)
-  await handle.writeFile(text)
-  await handle.sync()
-  await handle.close()
-  await fs.promises.rename(temp, file)
-}
-
 const jsonl = (records) => records.map(r => JSON.stringify(r)).join('\n') + (records.length ? '\n' : '')
 
 const describeFile = (text, lines) => ({
@@ -40,7 +31,7 @@ const cleanName = (name) => {
 const isDatasetId = (id) => typeof id === 'string' && DATASET_ID.test(id)
 
 const createDatasetStore = ({ dir, lib }) => {
-  const { readJson, writeJsonAtomic, resolveInside } = lib
+  const { readJson, writeJsonAtomic, writeFileAtomic, resolveInside } = lib
   const datasetDir = (id) => resolveInside(dir, id)
 
   const filePath = (id, file) => {
@@ -56,7 +47,7 @@ const createDatasetStore = ({ dir, lib }) => {
     const files = {}
     for (const [file, records] of [['train.jsonl', result.train], ['val.jsonl', result.val]]) {
       const text = jsonl(records)
-      await writeFileAtomic(path.join(target, file), text)
+      await writeFileAtomic(path.join(target, file), text, { mode: 0o600 })
       files[file] = describeFile(text, records.length)
     }
     const { stats } = result

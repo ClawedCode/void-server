@@ -8,13 +8,12 @@
 const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
-const { HttpError, assertSafeId, readJson, writeJsonAtomic, withLock, updateJson } = require('../lib/json-store')
+const { HttpError, assertSafeId, readJson, writeJsonAtomic, writeFileAtomic, withLock, updateJson } = require('../lib/json-store')
 const { calculateStats, calculateDifficulty } = require('../services/content-service')
 const { roomIds, roomOf, placed } = require('./world-model')
 
 const fsp = fs.promises
 const ASSET_FILES = { items: 'items.json', encounters: 'encounters.json', clues: 'clues.json' }
-const SAFE_NAME = /^[A-Za-z0-9_-]{1,80}$/
 
 // Strictly increasing millisecond stamps, so entries created in the same millisecond keep their order
 let lastStamp = 0
@@ -37,7 +36,7 @@ const missingAsNull = (err) => {
 /**
  * @param {object} deps
  * @param {object} deps.dirs - data paths (stagingDir, mapsDir, mapsIndex, assetsDir, root)
- * @param {{ resolveInside: Function }} deps.lib
+ * @param {{ resolveInside: Function, isSafeId: Function }} deps.lib
  * @param {Function} [deps.writeJson] - JSON writer used for the library files promote() changes (tests inject failures)
  */
 const createStagingStore = ({ dirs, lib, writeJson = writeJsonAtomic, now = Date.now }) => {
@@ -52,7 +51,7 @@ const createStagingStore = ({ dirs, lib, writeJson = writeJsonAtomic, now = Date
 
   const list = async () => {
     const names = await fsp.readdir(dirs.stagingDir).catch(err => (err.code === 'ENOENT' ? [] : Promise.reject(err)))
-    const metas = await Promise.all(names.filter(name => SAFE_NAME.test(name))
+    const metas = await Promise.all(names.filter(name => lib.isSafeId(name))
       .map(name => readJson(path.join(dirs.stagingDir, name, 'meta.json'), null)))
     return metas.filter(Boolean).sort((a, b) => a.seq - b.seq)
   }
@@ -128,14 +127,12 @@ const createStagingStore = ({ dirs, lib, writeJson = writeJsonAtomic, now = Date
         await fsp.rm(target, { force: true })
         continue
       }
-      const tmp = `${target}.${process.pid}.restore.tmp`
-      await fsp.writeFile(tmp, await fsp.readFile(path.join(dir, backup)))
-      await fsp.rename(tmp, target)
+      await writeFileAtomic(target, await fsp.readFile(path.join(dir, backup)))
     }
   }
 
-  // Read-modify-write under the same per-file lock the content service uses
-  const rewrite = (file, fallback, change) => withLock(`update:${file}`, async () => {
+  // Read-modify-write under the same per-file lock updateJson (and so the content service) uses
+  const rewrite = (file, fallback, change) => withLock(`update:${path.resolve(file)}`, async () => {
     await writeJson(file, change(await readJson(file, fallback)))
   })
 

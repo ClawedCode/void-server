@@ -3,6 +3,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { deriveParams, resolveParams, PROFILES } = require('../server/variation')
+require('./support/core-lib')
 
 const skill = {
   id: 'demo',
