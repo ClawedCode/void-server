@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Plus, RefreshCw, Play, Pencil, Eye } from 'lucide-react';
+import { Plus, Play, Pencil, Eye } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getJson, sendJson, errorMessage } from './api';
 import { Pill, ConfirmButton } from './ui';
+import { Spinner } from '../ui';
 import PresetEditor from './PresetEditor';
 import { formatUntil } from './usageFormat';
 
@@ -77,7 +78,7 @@ const PresetsTab = () => {
   if (!presets || !catalog) {
     return (
       <div className="flex items-center gap-2 text-[var(--color-text-secondary)]">
-        <RefreshCw className="w-4 h-4 animate-spin" />
+        <Spinner size={16} inline />
         Loading presets...
       </div>
     );
@@ -156,11 +157,7 @@ const PresetsTab = () => {
                   disabled={testing === id}
                   className="btn btn-secondary text-xs py-1 px-3 flex items-center gap-1"
                 >
-                  {testing === id ? (
-                    <RefreshCw className="w-3 h-3 animate-spin" />
-                  ) : (
-                    <Play className="w-3 h-3" />
-                  )}
+                  {testing === id ? <Spinner size={12} inline /> : <Play className="w-3 h-3" />}
                   Test
                 </button>
                 <button

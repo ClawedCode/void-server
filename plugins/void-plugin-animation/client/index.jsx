@@ -4,8 +4,6 @@
 
 export const routes = [{ path: '', component: 'AnimationPage', title: 'Animation' }];
 
-export const defaultNav = { section: null, title: 'Animation', icon: 'palette' };
-
 export const componentMap = {
   AnimationPage: () => import('./pages/AnimationPage'),
 };

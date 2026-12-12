@@ -4,7 +4,7 @@ import toast from 'react-hot-toast';
 import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import { EmptyState, confirm } from '@void/components/ui';
 import { ACTIVE_STATES, jobBadge, progressView, displayCommand } from '../lib/view.js';
-import { request } from '../lib/request.js';
+import { usePluginApi } from '@void/contexts/PluginContext';
 import { Section } from './Section.jsx';
 
 const ProgressBar = ({ progress, testId }) => {
@@ -29,6 +29,7 @@ const ProgressBar = ({ progress, testId }) => {
 };
 
 const OllamaForm = ({ job, onRegistered, ollamaCli }) => {
+  const { request } = usePluginApi();
   const [name, setName] = useState('');
   const [from, setFrom] = useState('');
   const [result, setResult] = useState(null);
@@ -90,6 +91,7 @@ const OllamaForm = ({ job, onRegistered, ollamaCli }) => {
 };
 
 const JobDetail = ({ id, refreshList, ollamaCli }) => {
+  const { request } = usePluginApi();
   const [job, setJob] = useState(null);
 
   const { refetch: refresh } = useVisibleRefetch(
@@ -186,6 +188,7 @@ const JobDetail = ({ id, refreshList, ollamaCli }) => {
 };
 
 export default function JobsTab({ ollamaCli }) {
+  const { request } = usePluginApi();
   const [jobs, setJobs] = useState(null);
   const [selected, setSelected] = useState(null);
 

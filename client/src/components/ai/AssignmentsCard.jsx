@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Link2, Save, RefreshCw } from 'lucide-react';
+import { Link2, Save } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getJson, sendJson, errorMessage } from './api';
 import { chatPresetOptions, TIERS } from './presetFilters';
+import { Spinner } from '../ui';
 
 const inputClass =
   'w-full px-3 py-2 rounded bg-[var(--color-background)] border border-[var(--color-border)] text-[var(--color-text-primary)] text-sm focus:outline-none focus:border-[var(--color-primary)]';
@@ -158,7 +159,7 @@ const AssignmentsCard = ({ presets, assignments, onSaved }) => {
         data-testid="save-assignments"
         className="btn btn-primary flex items-center gap-2"
       >
-        {saving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+        {saving ? <Spinner size={16} inline /> : <Save className="w-4 h-4" />}
         Save assignments
       </button>
     </div>

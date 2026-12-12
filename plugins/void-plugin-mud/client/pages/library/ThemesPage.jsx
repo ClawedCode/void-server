@@ -3,6 +3,7 @@ import { Palette, Wand2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import AssetLibraryPage from '../../components/library/AssetLibraryPage';
 import { enrichThemeAffinity } from '../../hooks/useMudLibrary';
+import { usePluginApi } from '@void/contexts/PluginContext';
 import { idColumn, nameColumn, descriptionColumn, idField, nameField, descriptionField } from '../../components/library/columns';
 
 const COLUMNS = [
@@ -32,11 +33,12 @@ const DEFAULTS = { id: '', name: '', description: '', atmospherePrompt: '', narr
 
 // Enrich runs an LLM over all content kinds, so it asks for confirmation first
 const EnrichButton = ({ theme }) => {
+  const api = usePluginApi();
   const [state, setState] = useState('idle');
 
   const run = async () => {
     setState('running');
-    const result = await enrichThemeAffinity(theme.id);
+    const result = await enrichThemeAffinity(api, theme.id);
     if (result) toast.success(`Enriched ${result.total ?? 0} entries for ${theme.name}`);
     setState('idle');
   };

@@ -9,6 +9,7 @@ import {
   ToggleRight,
   ShieldCheck,
   Image,
+  Braces,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useTheme } from '../contexts/ThemeContext';
@@ -21,6 +22,7 @@ import McpCard from '../components/McpCard';
 import FeaturesSettings from '../components/FeaturesSettings';
 import PolicySettings from '../components/PolicySettings';
 import ImagegenSettings from '../components/ImagegenSettings';
+import ApiExplorer from '../components/ApiExplorer';
 import { PageHeader, Tabs } from '../components/ui';
 
 const TABS = [
@@ -30,6 +32,7 @@ const TABS = [
   { id: 'features', label: 'Features', icon: ToggleRight },
   { id: 'policy', label: 'Policy', icon: ShieldCheck },
   { id: 'imagegen', label: 'Images', icon: Image },
+  { id: 'api', label: 'API', icon: Braces },
 ];
 
 const SettingsPage = () => {
@@ -49,7 +52,7 @@ const SettingsPage = () => {
       <PageHeader
         icon={Settings}
         title="Settings"
-        description="Configure system preferences, AI, scheduled jobs, optional features, the output policy and image generation"
+        description="Configure system preferences, AI, scheduled jobs, optional features, the output policy and image generation, and explore the server's API"
       />
 
       <Tabs tabs={TABS} value={activeTab} onChange={handleTabChange} label="Settings sections" />
@@ -153,6 +156,8 @@ const SettingsPage = () => {
       {activeTab === 'policy' && <PolicySettings />}
 
       {activeTab === 'imagegen' && <ImagegenSettings />}
+
+      {activeTab === 'api' && <ApiExplorer />}
     </div>
   );
 };

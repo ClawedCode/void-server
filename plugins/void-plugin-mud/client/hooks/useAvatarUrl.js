@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
-import { apiFetch } from '@void/utils/api';
+import { usePluginApi } from '@void/contexts/PluginContext';
 
 // Object URL for a player's avatar. The endpoint needs the owner key, so a plain <img src> would 401;
 // `version` (e.g. updatedAt) re-fetches after an upload.
 export default function useAvatarUrl(playerId, hasAvatar, version) {
+  const api = usePluginApi();
   const [url, setUrl] = useState(null);
 
   useEffect(() => {
@@ -13,7 +14,7 @@ export default function useAvatarUrl(playerId, hasAvatar, version) {
     }
     let cancelled = false;
     let objectUrl = null;
-    apiFetch(`/api/mud/players/${encodeURIComponent(playerId)}/avatar?v=${encodeURIComponent(version || '')}`)
+    api.fetch(`/players/${encodeURIComponent(playerId)}/avatar?v=${encodeURIComponent(version || '')}`)
       .then(res => (res.ok ? res.blob() : null))
       .then(blob => {
         if (cancelled || !blob) return;
@@ -25,7 +26,7 @@ export default function useAvatarUrl(playerId, hasAvatar, version) {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [playerId, hasAvatar, version]);
+  }, [api, playerId, hasAvatar, version]);
 
   return url;
 }

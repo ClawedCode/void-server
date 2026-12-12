@@ -10,7 +10,8 @@ const PeersCard = ({
   relayStatus,
   changeTrustLevel,
   unblockPeer,
-  setConfirmAction,
+  blockPeer,
+  deletePeer,
 }) => (
   <FederationCard
     title={`Peers (${neo4jPeers.length})`}
@@ -124,7 +125,7 @@ const PeersCard = ({
                           </button>
                         ) : (
                           <button
-                            onClick={() => setConfirmAction({ type: 'block', peer })}
+                            onClick={() => blockPeer(peer)}
                             className="flex items-center gap-1 px-2 py-1 hover:bg-void-bg-tertiary rounded text-warning text-xs"
                             title="Block peer"
                           >
@@ -133,7 +134,7 @@ const PeersCard = ({
                           </button>
                         )}
                         <button
-                          onClick={() => setConfirmAction({ type: 'delete', peer })}
+                          onClick={() => deletePeer(peer)}
                           className="p-1 hover:bg-void-bg-tertiary rounded text-error"
                           title="Delete peer"
                         >

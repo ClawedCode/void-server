@@ -235,6 +235,9 @@ async function importTracks(exportData, options = {}) {
     if (!peer) {
       return { success: false, error: `Unknown source server: ${manifest.sourceServerId}. Add as peer first.` };
     }
+    if (peer.trustLevel === 'blocked') {
+      return { success: false, error: `Peer ${manifest.sourceServerId} is blocked` };
+    }
     const isValid = federation.verify(manifest, signature, peer.publicKey);
     if (!isValid) {
       return { success: false, error: 'Invalid signature - manifest may have been tampered with' };
@@ -312,6 +315,9 @@ async function deltaSync(peerId) {
 
   if (!peer) {
     return { success: false, error: 'Peer not found' };
+  }
+  if (peer.trustLevel === 'blocked') {
+    return { success: false, error: 'Peer is blocked' };
   }
 
   const syncState = await getSyncState(peerId);

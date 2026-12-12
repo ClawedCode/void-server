@@ -3,7 +3,15 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useOverlay } from './useOverlay';
 
-const SIZES = { sm: 'max-w-sm', md: 'max-w-lg', lg: 'max-w-2xl', xl: 'max-w-4xl' };
+// Narrowest to widest: sm, narrow, md, lg, wide, xl.
+const SIZES = {
+  sm: 'max-w-sm',
+  narrow: 'max-w-md',
+  md: 'max-w-lg',
+  lg: 'max-w-2xl',
+  wide: 'max-w-3xl',
+  xl: 'max-w-4xl',
+};
 
 // Accessible dialog: focus trap, Escape and backdrop close, focus restore, scroll lock.
 function Modal({
@@ -11,12 +19,15 @@ function Modal({
   onClose,
   title,
   description,
+  icon,
   children,
   footer,
   size = 'md',
   initialFocusRef,
   closeOnBackdrop = true,
   ariaLabel,
+  closeLabel = 'Close',
+  closeTestId,
   className = '',
   testId = 'modal',
 }) {
@@ -48,25 +59,29 @@ function Modal({
       >
         {(title || onClose) && (
           <div className="flex items-start justify-between gap-3 p-4 border-b border-border">
-            <div className="min-w-0">
-              {title && (
-                <h2 id={titleId} className="text-lg font-semibold text-text-primary">
-                  {title}
-                </h2>
-              )}
-              {description && (
-                <p id={descriptionId} className="text-sm text-text-secondary mt-1">
-                  {description}
-                </p>
-              )}
+            <div className="flex items-center gap-3 min-w-0">
+              {icon && <div className="flex-shrink-0">{icon}</div>}
+              <div className="min-w-0">
+                {title && (
+                  <h2 id={titleId} className="text-lg font-semibold text-text-primary">
+                    {title}
+                  </h2>
+                )}
+                {description && (
+                  <p id={descriptionId} className="text-sm text-text-secondary mt-1">
+                    {description}
+                  </p>
+                )}
+              </div>
             </div>
             {onClose && (
               <button
                 type="button"
                 onClick={onClose}
                 className="p-1 rounded text-text-secondary hover:text-text-primary hover:bg-surface-raised"
-                aria-label="Close"
-                data-testid={`${testId}-close`}
+                aria-label={closeLabel}
+                title={closeLabel}
+                data-testid={closeTestId ?? `${testId}-close`}
               >
                 <X size={18} aria-hidden="true" />
               </button>

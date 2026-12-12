@@ -2,12 +2,13 @@ import React, { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Check, X, Trash2, UploadCloud, Play, Clapperboard } from 'lucide-react';
 import { EmptyState, Spinner } from '@void/components/ui';
-import { apiFetch } from '@void/utils/api';
-import { API, approveView, exportView, statusView } from '../lib/view.js';
+import { usePluginApi } from '@void/contexts/PluginContext';
+import { approveView, exportView, statusView } from '../lib/view.js';
 
 // The selected creation's video, fetched with the owner credential into an object URL
 // (a <video src> pointing at the API could not send the Authorization header).
 const Player = ({ creation }) => {
+  const api = usePluginApi();
   const [url, setUrl] = useState(null);
   const id = creation?.id;
   const ready = Boolean(creation) && !['rendering', 'failed'].includes(creation.status);
@@ -16,7 +17,7 @@ const Player = ({ creation }) => {
     if (!ready) return undefined;
     let cancelled = false;
     let objectUrl = null;
-    apiFetch(`${API}/creations/${id}/file`)
+    api.fetch(`/creations/${id}/file`)
       .then(res => {
         if (!res.ok) throw new Error(`Could not load the video (${res.status})`);
         return res.blob();
@@ -34,7 +35,7 @@ const Player = ({ creation }) => {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       setUrl(null);
     };
-  }, [id, ready]);
+  }, [api, id, ready]);
 
   if (!creation) return null;
   if (!ready) return null;

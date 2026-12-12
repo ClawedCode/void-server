@@ -38,7 +38,8 @@ const { registerSigninTerminal } = require('./sockets/signin-terminal');
 // Owner key: guards plugin management, server restart and plugin APIs (all modes)
 const ownerKeyService = require('./services/owner-key-service');
 const ownerPasswordService = require('./services/owner-password-service');
-const { requireOwner, authenticateOwnerSocket, parseTrustProxy } = require('./middleware/require-owner');
+const { requireOwner, authenticateOwnerSocket } = require('./middleware/require-owner');
+const { parseTrustProxy } = require('./middleware/locality');
 const ownerRoutes = require('./routes/owner');
 const { createPm2Routes } = require('./routes/pm2');
 const { createSystemRoutes, createDefaultHealthService } = require('./routes/system');
@@ -116,7 +117,7 @@ const PORT = process.env.PORT || 4401;
 
 const app = express();
 // Opt-in: only behind a reverse proxy should req.ip (and loopback checks) honor X-Forwarded-For.
-// Same parser as isLoopback; throws at startup on the unsafe TRUST_PROXY=true.
+// Same parser as isLoopbackClient (middleware/locality.js); throws at startup on the unsafe TRUST_PROXY=true.
 const trustProxy = parseTrustProxy(process.env.TRUST_PROXY);
 if (trustProxy !== false) {
   app.set('trust proxy', trustProxy);

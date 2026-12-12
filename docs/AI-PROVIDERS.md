@@ -186,9 +186,9 @@ Features: `chat`, `chat-fold` (summaries of long chats), `policy-revise` (chat r
 
 - Mutating `/api/ai/*` routes require a local request or the admin token (`requireLocalOrAdmin`).
 - Software installs and updates, runtime actions, Ollama model pulls and `/api/ai/recommendation/apply` are loopback-only, with no token bypass (`requireLoopback`).
-- A request is local only if all of these hold (`server/middleware/access.js`):
-  - the peer address is loopback;
-  - every `X-Forwarded-For` hop is loopback (the Vite dev proxy forwards LAN clients, so they are not treated as local);
+- A request is local only if all of these hold (the strict check, `isLocalRequest` in `server/middleware/locality.js`):
+  - the socket's peer address is loopback (`req.ip` and `TRUST_PROXY` are never consulted);
+  - every client a proxy reports (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) is loopback (the Vite dev proxy forwards LAN clients, so they are not treated as local);
   - the `Host` header names `localhost`, `127.0.0.1` or `[::1]` (this defeats DNS rebinding);
   - an `Origin` header, if present, names one of those hosts (a page on another website runs in your browser and connects from 127.0.0.1; CORS does not stop simple POSTs or WebSockets). `Origin: null` is refused.
   The same rules apply to the sign-in terminal's socket. curl and other clients that send no `Origin` still count as local.

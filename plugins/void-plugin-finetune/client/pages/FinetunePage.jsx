@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { GraduationCap } from 'lucide-react';
 import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import { PageHeader, Tabs, Spinner } from '@void/components/ui';
-import { request } from '../lib/request.js';
+import { usePluginApi } from '@void/contexts/PluginContext';
 import DatasetsTab from '../components/DatasetsTab.jsx';
 import TrainingTab from '../components/TrainingTab.jsx';
 import JobsTab from '../components/JobsTab.jsx';
@@ -51,6 +51,7 @@ const EnvironmentBanner = ({ status }) => {
 };
 
 export default function FinetunePage() {
+  const { request } = usePluginApi();
   const [status, setStatus] = useState(null);
   const [datasets, setDatasets] = useState([]);
   const [tab, setTab] = useState('datasets');
@@ -68,7 +69,7 @@ export default function FinetunePage() {
       request('/datasets').then(data => {
         if (data) setDatasets(data.datasets);
       }),
-    []
+    [request]
   );
 
   useEffect(() => {

@@ -1,18 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  Copy,
-  GitMerge,
-  Loader2,
-  RefreshCw,
-  Search,
-  Tag,
-  XCircle,
-} from 'lucide-react';
+import { AlertTriangle, Copy, GitMerge, RefreshCw, Search, Tag, XCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../../utils/api';
 import { useSocketEvent } from '../../hooks/useSocketEvent';
-import { ProgressBar } from '../ui';
+import { ProgressBar, Spinner } from '../ui';
 import { formatSimilarity, previewText, reasonLabel, reembedSummary } from './memoryView';
 
 const SOURCE_SUGGESTIONS = ['manual', 'imported', 'legacy', 'chat'];
@@ -92,7 +83,7 @@ function Reembed({ needed, onFinished }) {
               disabled={busy}
               data-testid="hygiene-reembed-button"
             >
-              {busy ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+              {busy ? <Spinner size={14} inline /> : <RefreshCw size={14} />}
               Re-embed {needed.count} memories
             </button>
           )
@@ -241,7 +232,7 @@ function DuplicateGroup({ group, onMerged }) {
             disabled={busy}
             data-testid={`hygiene-merge-confirm-${group.ids[0]}`}
           >
-            {busy ? <Loader2 size={14} className="animate-spin" /> : 'Merge'}
+            {busy ? <Spinner size={14} inline /> : 'Merge'}
           </button>
           <button
             className="btn btn-secondary"
@@ -317,7 +308,7 @@ function Duplicates({ onMerged }) {
           disabled={loading}
           data-testid="hygiene-scan-button"
         >
-          {loading ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}
+          {loading ? <Spinner size={14} inline /> : <Search size={14} />}
           Find duplicates
         </button>
       </div>
@@ -481,7 +472,7 @@ function MissingSource({ refreshKey }) {
                   disabled={busy}
                   data-testid="hygiene-backfill-confirm"
                 >
-                  {busy ? <Loader2 size={14} className="animate-spin" /> : 'Set source'}
+                  {busy ? <Spinner size={14} inline /> : 'Set source'}
                 </button>
                 <button
                   className="btn btn-secondary"
