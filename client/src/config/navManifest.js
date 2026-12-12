@@ -297,6 +297,12 @@ export const NAV_ITEMS = [
           'defaults',
         ],
       },
+      {
+        id: 'settings-api',
+        label: 'API explorer',
+        path: '/settings/api',
+        keywords: ['api', 'routes', 'endpoints', 'openapi', 'curl', 'rest'],
+      },
     ],
   },
 ];
