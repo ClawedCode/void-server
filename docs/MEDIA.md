@@ -264,7 +264,7 @@ Plugins call it through the `media` capability (`media.analyze({ renderId | path
 
 ## Audio rendering
 
-Library tracks are Tone.js code that the Audio pages play live in the browser. The audio renderer turns a track's stored code (`data/audio/library/<trackId>.js`) into a 16-bit PCM WAV next to it, `data/audio/library/<trackId>.wav`, without an audio device: the code runs in a sandboxed headless Chromium inside `Tone.Offline`, so it renders faster than real time and the same code gives the same file. The [soundtrack analysis](DATA.md#soundtrack-analysis) then works on that file, and since its cache is keyed by the file's hash, a new render gets a fresh analysis.
+Library tracks are Tone.js code that the Audio pages play live in the browser (in a sandboxed frame, see [SECURITY.md](SECURITY.md#audio-preview)). The audio renderer turns a track's stored code (`data/audio/library/<trackId>.js`) into a 16-bit PCM WAV next to it, `data/audio/library/<trackId>.wav`, without an audio device: the code runs in a sandboxed headless Chromium inside `Tone.Offline`, so it renders faster than real time and the same code gives the same file. The [soundtrack analysis](DATA.md#soundtrack-analysis) then works on that file, and since its cache is keyed by the file's hash, a new render gets a fresh analysis.
 
 Strudel patterns are not supported yet (the packages are not installed); see [PLAN.md](../PLAN.md).
 

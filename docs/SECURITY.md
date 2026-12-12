@@ -537,6 +537,16 @@ Image generation ([IMAGEGEN.md](IMAGEGEN.md)) calls a backend the owner configur
 - **Limits**: at most 200 KB of code, 330 s, 22050-48000 Hz, 1-2 channels; unknown fields refused. Loading the code is bounded at 30 s and the render at 10 minutes, after which the page is closed (stopping an endless loop). One render at a time, three queued or running at most (429 beyond), one job per track (409).
 - **Files**: track ids pass `assertSafeId` before any path is built; the output name is always `<trackId>.wav` in `data/audio/library/`, written to a temporary file there and renamed. Audio is served with its content type from a fixed table, `X-Content-Type-Options: nosniff` and `Content-Disposition: inline`. Metadata holds the code's sha256, not a copy of it.
 
+## Audio Preview
+
+The Audio pages play a track or a mood preview by running its Tone.js code in the browser (`client/src/components/audio/AudioPreviewPlayer.jsx`, `client/src/utils/audio-preview-frame.js`). A track from a peer is held until you approve it ([FEDERATION.md](FEDERATION.md#sharing-audio)), but approval is a judgement about music, not a code review, so the code is treated as untrusted wherever it came from.
+
+- **Frame**: the code runs in an `<iframe sandbox="allow-scripts">` built from `srcdoc`. Without `allow-same-origin` the frame has an opaque origin: it cannot read the app's `localStorage` (where the owner key lives), `sessionStorage`, IndexedDB or cookies, cannot reach the app's document, and its requests to the API carry no credential and are cross-origin: they are answered 401, the key auto-unlock (`GET /api/owner/key`) refuses the `null` origin, and the frame cannot read any answer (CORS allows only the app's own origins; a `no-cors` request gets an opaque response). Popups, top-level navigation and form submission are off too. It can still load from the network: Tone.js comes from cdnjs, and a track may load samples.
+- **Messages**: the app and the frame talk only by `postMessage`. The app takes a message only from its own frame's window at the opaque origin and rebuilds it from the fields it knows (`ready`, `playing`, `stopped`, `blocked`, `error` with a bounded text, `progress` with finite numbers and at most 64 instrument volumes); nothing from the frame is used as markup. The frame takes commands only from its parent window at the app's origin. What the app sends is the track's own code and playback commands, never a credential.
+- **Starting audio**: the frame has `allow="autoplay"`, so browsers that delegate autoplay let it start on the click made in the app. Where the browser wants the click inside the frame's own document (Safari), the player lays the invisible frame over its play button and asks for one more click.
+
+The server-side renderer never runs this code in the owner's browser: see [Audio Renderer](#audio-renderer).
+
 ## Walkthroughs
 
 `/api/walkthroughs` ([WALKTHROUGHS.md](WALKTHROUGHS.md)) stores scenarios and sessions; reads are open and every write needs the owner key. Scenarios run only in the owner's browser, in same-origin frames of the stream page (the app sends `X-Frame-Options: SAMEORIGIN`).

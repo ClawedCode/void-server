@@ -236,7 +236,7 @@ async function updateTrackMood(trackId, newMood) {
   const trackIndex = index.tracks.findIndex(t => t.id === trackId);
 
   if (trackIndex === -1) {
-    throw new Error(`Track ${trackId} not found`);
+    throw new HttpError(404, 'Track not found');
   }
 
   const oldMood = index.tracks[trackIndex].mood;
@@ -269,7 +269,7 @@ async function updateTrackMetadata(trackId, updates) {
   const trackIndex = index.tracks.findIndex(t => t.id === trackId);
 
   if (trackIndex === -1) {
-    throw new Error(`Track ${trackId} not found`);
+    throw new HttpError(404, 'Track not found');
   }
 
   const track = index.tracks[trackIndex];
@@ -351,7 +351,7 @@ async function deleteTrack(trackId) {
 
   if (trackIndex === -1) {
     assertSafeId(trackId, 'track id');
-    throw new Error(`Track ${trackId} not found`);
+    throw new HttpError(404, 'Track not found');
   }
 
   // An index entry whose id is not a safe file name (left by an import from before ids were checked) can
