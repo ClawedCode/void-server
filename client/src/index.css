@@ -91,6 +91,22 @@
   --color-warning: #ffb13d;
   --color-error: #ff4d6d;
   --color-info: #3dd8ff;
+  --color-chat-node-user: #115e59;
+  --color-chat-node-assistant: #334155;
+  --color-category-emergence: #9333ea;
+  --color-category-liminal: #06b6d4;
+  --color-category-quantum: #10b981;
+  --color-category-glitch: #ef4444;
+  --color-category-void: #6366f1;
+  --color-category-economic: #f59e0b;
+  --color-category-social: #ec4899;
+  --color-category-linguistic: #8b5cf6;
+  --color-category-technical: #14b8a6;
+  --color-category-philosophy: #a855f7;
+  --color-category-creativity: #f472b6;
+  --color-category-discovery: #22d3ee;
+  --color-category-creative: #fb923c;
+  --color-category-other: #6b7280;
   --glow-color: rgba(61, 255, 143, 0.35);
   --glow-blur: 8px;
   --font-mono:
@@ -815,7 +831,7 @@ html:is([data-theme='clawed'], [data-theme='green'], [data-theme='gray']) {
 }
 
 .mud-btn-close {
-  @apply font-mono border transition-colors px-4 py-3 border-border text-text-secondary hover:border-white hover:text-white text-sm;
+  @apply font-mono border transition-colors px-4 py-3 border-border text-text-secondary hover:border-text-primary hover:text-text-primary text-sm;
   min-height: 44px;
 }
 

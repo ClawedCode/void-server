@@ -120,5 +120,7 @@ test('every E2E npm script runs Cucumber through the guarded wrapper', () => {
   const { scripts } = require('../../package.json')
   const e2e = Object.entries(scripts).filter(([, cmd]) => /cucumber|test-e2e/.test(cmd))
   assert.ok(e2e.length >= 4, 'found the E2E scripts')
-  for (const [name, cmd] of e2e) assert.match(cmd, /node scripts\/test-e2e\.js/, name)
+  // test-e2e-api.js boots a throwaway server, then runs Cucumber through test-e2e.js
+  for (const [name, cmd] of e2e) assert.match(cmd, /node scripts\/test-e2e(-api)?\.js/, name)
+  assert.match(fs.readFileSync(path.join(__dirname, '../../scripts/test-e2e-api.js'), 'utf8'), /'scripts', 'test-e2e\.js'/)
 })
