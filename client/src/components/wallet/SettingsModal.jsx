@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
-import { RefreshCw, Eye, EyeOff, Settings } from 'lucide-react';
+import { Eye, EyeOff, Settings } from 'lucide-react';
 import { API_BASE } from './walletUtils';
-import { CopyButton, Modal } from '../ui';
+import { CopyButton, Modal, Spinner } from '../ui';
 
 // Settings Modal
 const SettingsModal = ({ onClose, onSuccess }) => {
@@ -77,7 +77,7 @@ const SettingsModal = ({ onClose, onSuccess }) => {
           >
             {saving ? (
               <>
-                <RefreshCw className="w-4 h-4 animate-spin" />
+                <Spinner size={16} inline />
                 Saving...
               </>
             ) : (
@@ -89,8 +89,8 @@ const SettingsModal = ({ onClose, onSuccess }) => {
     >
       {loading ? (
         <div className="p-4 text-center text-text-secondary">
-          <RefreshCw className="w-6 h-6 mx-auto mb-2 animate-spin" />
-          Loading settings...
+          <Spinner size={24} inline className="mb-2" />
+          <p>Loading settings...</p>
         </div>
       ) : (
         <div className="space-y-6">

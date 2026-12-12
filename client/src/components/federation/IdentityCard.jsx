@@ -1,7 +1,8 @@
-import { Check, Copy, Edit2, RefreshCw, Server, Shield } from 'lucide-react';
+import { Check, Copy, Edit2, Server, Shield } from 'lucide-react';
 import { copyText } from '../../utils/clipboard';
 import FederationCard from './FederationCard';
 import StatusBadge from './StatusBadge';
+import { Spinner } from '../ui';
 
 // This server's identity, display name, crypto self-test and connection info
 const IdentityCard = ({
@@ -122,11 +123,7 @@ const IdentityCard = ({
               disabled={cryptoTest?.loading}
               className="flex items-center gap-1.5 px-2 py-1 text-xs bg-void-bg-tertiary hover:bg-void-bg-elevated rounded border border-void-border transition-colors disabled:opacity-50"
             >
-              {cryptoTest?.loading ? (
-                <RefreshCw className="w-3 h-3 animate-spin" />
-              ) : (
-                <Shield className="w-3 h-3" />
-              )}
+              {cryptoTest?.loading ? <Spinner size={12} inline /> : <Shield className="w-3 h-3" />}
               Run Test
             </button>
           </div>

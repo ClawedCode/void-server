@@ -1,17 +1,9 @@
 import React, { useState } from 'react';
-import {
-  Sparkles,
-  Check,
-  Circle,
-  Lock,
-  AlertTriangle,
-  Copy,
-  ArrowRight,
-  RefreshCw,
-} from 'lucide-react';
+import { Sparkles, Check, Circle, Lock, AlertTriangle, Copy, ArrowRight } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { sendJson, errorMessage } from './api';
 import { copyText } from '../../utils/clipboard';
+import { Spinner } from '../ui';
 
 const OS_NAMES = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' };
 
@@ -178,7 +170,7 @@ const RecommendationCard = ({ system, onNavigate, onApplied }) => {
             data-testid="apply-recommendation"
             className="btn btn-primary flex items-center gap-2"
           >
-            {applying && <RefreshCw className="w-4 h-4 animate-spin" />}
+            {applying && <Spinner size={16} inline />}
             Apply recommended setup
           </button>
           <p className="text-xs text-[var(--color-text-secondary)]">

@@ -15,7 +15,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { Modal } from '../ui';
+import { Modal, Spinner } from '../ui';
 import {
   filterByScope,
   isScope,
@@ -340,7 +340,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
       <div data-testid="memories" className="space-y-3">
         {loading ? (
           <div className="card text-center py-8">
-            <RefreshCw size={24} className="mx-auto mb-2 animate-spin text-primary" />
+            <Spinner size={24} className="mb-2" />
             <p className="text-text-secondary">Loading memories...</p>
           </div>
         ) : visibleMemories.length === 0 ? (

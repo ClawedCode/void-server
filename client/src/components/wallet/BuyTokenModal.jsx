@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import toast from 'react-hot-toast';
-import { RefreshCw, ShoppingCart } from 'lucide-react';
+import { ShoppingCart } from 'lucide-react';
 import { API_BASE } from './walletUtils';
-import { Modal } from '../ui';
+import { Modal, Spinner } from '../ui';
 
 // Buy Token Modal
 const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => {
@@ -90,7 +90,7 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
           >
             {buying ? (
               <>
-                <RefreshCw className="w-4 h-4 animate-spin" />
+                <Spinner size={16} inline />
                 Buying...
               </>
             ) : (

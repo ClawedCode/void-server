@@ -9,7 +9,7 @@ import IdentityCard from '../components/federation/IdentityCard';
 import RelayCard from '../components/federation/RelayCard';
 import AddPeerCard from '../components/federation/AddPeerCard';
 import PeersCard from '../components/federation/PeersCard';
-import { confirm } from '../components/ui';
+import { confirm, Spinner } from '../components/ui';
 
 const FederationPage = () => {
   const [manifest, setManifest] = useState(null);
@@ -234,7 +234,7 @@ const FederationPage = () => {
   if (loading && !manifest) {
     return (
       <div className="flex items-center justify-center h-64">
-        <RefreshCw className="w-8 h-8 text-void-fg-muted animate-spin" />
+        <Spinner size={32} inline className="text-void-fg-muted" />
       </div>
     );
   }

@@ -140,7 +140,7 @@ function MemoriesPage() {
 
         {neo4jStatus.connected === null && (
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-border/50">
-            <RefreshCw size={12} className="animate-spin text-text-tertiary" />
+            <Spinner size={12} inline className="text-text-tertiary" />
             <span className="text-sm text-text-tertiary">Connecting...</span>
           </div>
         )}
@@ -184,11 +184,7 @@ function MemoriesPage() {
                     disabled={neo4jAction !== null}
                     className="btn btn-primary flex items-center gap-2 text-sm"
                   >
-                    {neo4jAction === 'starting' ? (
-                      <RefreshCw size={14} className="animate-spin" />
-                    ) : (
-                      <Play size={14} />
-                    )}
+                    {neo4jAction === 'starting' ? <Spinner size={14} inline /> : <Play size={14} />}
                     {neo4jAction === 'starting' ? 'Starting Neo4j...' : 'Start Neo4j'}
                   </button>
                 )}

@@ -4,7 +4,7 @@ import toast from 'react-hot-toast';
 import { getJson, sendJson, errorMessage } from './api';
 import { inputClass } from './ui';
 import { TIERS } from './presetFilters';
-import { Modal } from '../ui';
+import { Modal, Spinner } from '../ui';
 
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const STEPS = ['Harness', 'Backend', 'Models', 'Settings'];
@@ -515,11 +515,7 @@ const PresetEditor = ({
               data-testid="editor-save"
               className="btn btn-primary flex items-center gap-2"
             >
-              {saving ? (
-                <RefreshCw className="w-4 h-4 animate-spin" />
-              ) : (
-                <Save className="w-4 h-4" />
-              )}
+              {saving ? <Spinner size={16} inline /> : <Save className="w-4 h-4" />}
               Save preset
             </button>
           )}

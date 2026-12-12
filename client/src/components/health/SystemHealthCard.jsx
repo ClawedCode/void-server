@@ -6,7 +6,6 @@ import {
   Check,
   AlertTriangle,
   X,
-  Loader,
   RefreshCw,
   EyeOff,
   Eye,
@@ -15,6 +14,7 @@ import {
 } from 'lucide-react';
 import { apiJson } from '../../utils/api';
 import { statusView, summaryText, versionLabel, dismissPath, methodsLabel } from './healthView';
+import { Spinner } from '../ui';
 
 const STATUS_ICONS = { ok: Check, warn: AlertTriangle, fail: X, disabled: PowerOff };
 
@@ -177,7 +177,7 @@ const SystemHealthCard = () => {
           className="text-sm text-text-secondary flex items-center gap-2"
           data-testid="system-health-loading"
         >
-          <Loader className="w-4 h-4 animate-spin text-warning" />
+          <Spinner size={16} inline className="text-warning" />
           Checking subsystems...
         </p>
       )}

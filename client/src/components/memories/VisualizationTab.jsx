@@ -1,10 +1,11 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { X, Search, ChevronRight, RefreshCw, Info, Users } from 'lucide-react';
+import { X, Search, ChevronRight, Info, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { CATEGORY_COLORS } from './categoryColors';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Text } from '@react-three/drei';
 import * as THREE from 'three';
+import { Spinner } from '../ui';
 
 // ============================================
 // VISUALIZATION TAB COMPONENT
@@ -391,7 +392,7 @@ function VisualizationTab() {
   if (loading) {
     return (
       <div className="card text-center py-16">
-        <RefreshCw size={32} className="mx-auto mb-4 animate-spin text-primary" />
+        <Spinner size={32} className="mb-4" />
         <p className="text-text-secondary">Loading graph data...</p>
         <p className="text-sm text-text-tertiary mt-1">Preparing visualization</p>
       </div>

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { PackagePlus, RotateCw, Settings } from 'lucide-react';
+import { PackagePlus, Settings } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useWebSocket } from '../contexts/WebSocketContext';
 import { apiFetch } from '../utils/api';
@@ -12,7 +12,7 @@ import InstalledPluginsTab from '../components/plugins/InstalledPluginsTab';
 import AvailablePluginsTab from '../components/plugins/AvailablePluginsTab';
 import InstallUrlModal from '../components/plugins/InstallUrlModal';
 import PluginConfigModal from '../components/plugins/PluginConfigModal';
-import { confirm } from '../components/ui';
+import { confirm, Spinner } from '../components/ui';
 
 // Install and update run a hidden-content scan of the plugin code; anything it flagged short of
 // refusing the install (binaries, invisible characters, encoded blobs) is worth a look.
@@ -409,7 +409,7 @@ const PluginManager = () => {
       {/* Loading State */}
       {loading && (
         <div className="card text-center py-12">
-          <RotateCw className="w-8 h-8 mx-auto mb-4 text-[var(--color-text-secondary)] animate-spin" />
+          <Spinner size={32} inline className="mb-4 text-[var(--color-text-secondary)]" />
           <p className="text-[var(--color-text-secondary)]">Loading plugins...</p>
         </div>
       )}

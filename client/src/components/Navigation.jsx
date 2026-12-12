@@ -5,7 +5,6 @@ import {
   ChevronRight,
   ChevronLeft,
   ArrowUpCircle,
-  RefreshCw,
   Copy,
   Terminal,
   Check,
@@ -26,7 +25,7 @@ import { useFeatures } from '../hooks/useFeatures';
 import { useNavBadges } from '../hooks/useNavBadges';
 import NavIcon from './NavIcon';
 import { copyText } from '../utils/clipboard';
-import { Modal } from './ui';
+import { Modal, Spinner } from './ui';
 
 // Count or short word beside a nav item (lib/navBadges.js). Collapsed, it shrinks to a dot on the icon.
 const NavBadge = ({ value, testId }) => (
@@ -482,11 +481,7 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [], onOpenPalette })
                       title={`Update to v${updateInfo.latestVersion}`}
                       disabled={isUpdating}
                     >
-                      {isUpdating ? (
-                        <RefreshCw size={12} className="animate-spin" />
-                      ) : (
-                        <ArrowUpCircle size={12} />
-                      )}
+                      {isUpdating ? <Spinner size={12} inline /> : <ArrowUpCircle size={12} />}
                       <span>v{updateInfo.latestVersion}</span>
                     </button>
                   )}

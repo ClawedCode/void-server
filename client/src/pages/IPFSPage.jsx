@@ -18,7 +18,6 @@ import {
   CheckCircle,
   XCircle,
   Cloud,
-  CloudOff,
   Settings,
   Eye,
   EyeOff,
@@ -27,7 +26,7 @@ import {
 import { useSessionState } from '../hooks/useSessionState';
 import { formatBytes, formatDate } from '../utils/format';
 import { copyText } from '../utils/clipboard';
-import { Tabs } from '../components/ui';
+import { Tabs, Spinner, ToggleSwitch } from '../components/ui';
 
 const PIN_TABS = [
   { id: 'upload', label: 'Upload File', icon: Upload },
@@ -271,7 +270,7 @@ const IPFSPage = () => {
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
-        <RefreshCw className="w-8 h-8 animate-spin text-primary" />
+        <Spinner size={32} />
       </div>
     );
   }
@@ -443,24 +442,15 @@ const IPFSPage = () => {
                 <label className="text-text-primary font-medium">Enable Pinata</label>
                 <p className="text-xs text-secondary">Use Pinata for public content availability</p>
               </div>
-              <button
-                onClick={() =>
-                  handleSaveConfig({
-                    ...config,
-                    pinata: { ...config?.pinata, enabled: !config?.pinata?.enabled },
-                  })
+              <ToggleSwitch
+                ariaLabel="Enable Pinata"
+                enabled={Boolean(config?.pinata?.enabled)}
+                onChange={enabled =>
+                  handleSaveConfig({ ...config, pinata: { ...config?.pinata, enabled } })
                 }
                 disabled={savingConfig}
-                className={`w-12 h-6 rounded-full transition-colors ${
-                  config?.pinata?.enabled ? 'bg-primary' : 'bg-border'
-                }`}
-              >
-                <div
-                  className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                    config?.pinata?.enabled ? 'translate-x-6' : 'translate-x-0.5'
-                  }`}
-                />
-              </button>
+                testId="ipfs-pinata-toggle"
+              />
             </div>
 
             {/* Pinata JWT */}
@@ -493,7 +483,7 @@ const IPFSPage = () => {
                     disabled={savingConfig}
                     className="btn btn-primary"
                   >
-                    {savingConfig ? <RefreshCw size={16} className="animate-spin" /> : 'Save'}
+                    {savingConfig ? <Spinner size={16} inline /> : 'Save'}
                   </button>
                 </div>
                 <p className="text-xs text-secondary mt-1">
@@ -610,7 +600,7 @@ const IPFSPage = () => {
               disabled={!status?.daemonOnline || isPinning || !urlInput.trim()}
               className="btn btn-primary px-6"
             >
-              {isPinning ? <RefreshCw size={16} className="animate-spin" /> : 'Pin'}
+              {isPinning ? <Spinner size={16} inline /> : 'Pin'}
             </button>
           </div>
         )}
@@ -717,7 +707,7 @@ const IPFSPage = () => {
                             title="Publish to Pinata"
                           >
                             {publishingCid === pin.cid ? (
-                              <RefreshCw size={16} className="animate-spin" />
+                              <Spinner size={16} inline />
                             ) : (
                               <Cloud size={16} />
                             )}
@@ -737,7 +727,7 @@ const IPFSPage = () => {
                           title="Unpin"
                         >
                           {deletingCid === pin.cid ? (
-                            <RefreshCw size={16} className="animate-spin" />
+                            <Spinner size={16} inline />
                           ) : (
                             <Trash2 size={16} />
                           )}

@@ -1,6 +1,6 @@
 import { useId, useRef } from 'react';
-import { Download, Link as LinkIcon, RotateCw } from 'lucide-react';
-import { Modal } from '../ui';
+import { Download, Link as LinkIcon } from 'lucide-react';
+import { Modal, Spinner } from '../ui';
 
 // Install a plugin from a git repository URL
 const InstallUrlModal = ({
@@ -33,7 +33,7 @@ const InstallUrlModal = ({
           >
             {installing === 'url' ? (
               <>
-                <RotateCw className="w-4 h-4 animate-spin" />
+                <Spinner size={16} inline />
                 Installing...
               </>
             ) : (

@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { ChevronDown, Loader2, Brain } from 'lucide-react';
+import { ChevronDown, Brain } from 'lucide-react';
 import ForkButton from './ForkButton';
 import FoldMarker from './FoldMarker';
 import DebugPanel from './DebugPanel';
 import { parseMessageContent } from './messageContent';
+import { Spinner } from '../ui';
 
 /**
  * Collapsible thinking block component
@@ -132,7 +133,7 @@ function ChatMessageList({ messages, fold, isLoading, onFork, messagesEndRef }) 
       {isLoading && (
         <div className="flex justify-start">
           <div className="bg-border/50 rounded-lg px-4 py-2 flex items-center gap-2 text-text-secondary">
-            <Loader2 size={16} className="animate-spin" />
+            <Spinner size={16} inline />
             <span>Thinking...</span>
           </div>
         </div>

@@ -1,8 +1,8 @@
 import { useId } from 'react';
-import { RotateCw, Save } from 'lucide-react';
+import { Save } from 'lucide-react';
 import IconPicker from '../IconPicker';
 import { SECTION_PRESETS } from './sectionPresets';
-import { Modal } from '../ui';
+import { Modal, Spinner } from '../ui';
 
 // Mount path, navigation title / section / icon for an installed plugin
 const PluginConfigModal = ({
@@ -36,7 +36,7 @@ const PluginConfigModal = ({
           >
             {saving ? (
               <>
-                <RotateCw className="w-4 h-4 animate-spin" />
+                <Spinner size={16} inline />
                 Saving...
               </>
             ) : (

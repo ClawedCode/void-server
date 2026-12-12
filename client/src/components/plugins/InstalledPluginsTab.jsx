@@ -1,13 +1,6 @@
-import {
-  ArrowUpCircle,
-  Box,
-  RotateCw,
-  Settings,
-  ToggleLeft,
-  ToggleRight,
-  Trash2,
-} from 'lucide-react';
+import { ArrowUpCircle, Box, Settings, ToggleLeft, ToggleRight, Trash2 } from 'lucide-react';
 import NavIcon from '../NavIcon';
+import { Spinner } from '../ui';
 
 // Installed plugins with enable toggle, update, configure and uninstall actions
 const InstalledPluginsTab = ({
@@ -114,7 +107,7 @@ const InstalledPluginsTab = ({
                   title={isDisabled ? 'Enable' : 'Disable'}
                 >
                   {togglingPlugin === plugin.name ? (
-                    <RotateCw className="w-5 h-5 animate-spin" />
+                    <Spinner size={20} inline />
                   ) : isDisabled ? (
                     <ToggleLeft className="w-5 h-5" />
                   ) : (
@@ -131,7 +124,7 @@ const InstalledPluginsTab = ({
                   >
                     {updatingPlugin === plugin.name ? (
                       <>
-                        <RotateCw className="w-4 h-4 animate-spin" />
+                        <Spinner size={16} inline />
                         Updating...
                       </>
                     ) : (

@@ -6,6 +6,7 @@ import { getJson, sendJson, errorMessage } from './api';
 import { fixLabel } from './presetFilters';
 import { copyText } from '../../utils/clipboard';
 import { lazyWithReload } from '../../lib/lazyWithReload';
+import { Spinner } from '../ui';
 
 // The terminal pulls in xterm (~330 KB), so it loads only when a sign-in is started.
 const SigninTerminalModal = lazyWithReload(() => import('./SigninTerminalModal'));
@@ -69,7 +70,7 @@ const PresetNotReadyBanner = ({ code, error, fix, presetId, onFixed, onRetry }) 
           className={btn}
           data-testid="fix-start-runtime"
         >
-          {busy ? <RefreshCw size={14} className="animate-spin" /> : <Play size={14} />}
+          {busy ? <Spinner size={14} inline /> : <Play size={14} />}
           {fixLabel(fix)}
         </button>
       );

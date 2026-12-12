@@ -20,7 +20,7 @@ import DeriveMoreModal from '../components/wallet/DeriveMoreModal';
 import BuyTokenModal from '../components/wallet/BuyTokenModal';
 import SettingsModal from '../components/wallet/SettingsModal';
 import SeedModal from '../components/wallet/SeedModal';
-import { confirm, Tabs } from '../components/ui';
+import { confirm, Tabs, Spinner } from '../components/ui';
 
 const WALLET_TABS = [
   { id: 'overview', label: 'Overview' },
@@ -212,7 +212,7 @@ const WalletPage = () => {
       {/* Loading State */}
       {loading ? (
         <div className="card text-center py-12">
-          <RefreshCw className="w-8 h-8 mx-auto mb-4 text-text-secondary animate-spin" />
+          <Spinner size={32} inline className="mb-4 text-text-secondary" />
           <p className="text-text-secondary">Loading wallets...</p>
         </div>
       ) : (

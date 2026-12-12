@@ -22,7 +22,7 @@ import {
   shouldReload,
 } from '../utils/update-progress.js';
 import { copyText } from '../utils/clipboard';
-import { Modal } from './ui';
+import { Modal, Spinner } from './ui';
 
 const POLL_MS = 2000;
 
@@ -101,7 +101,7 @@ function UpdateProgress({ runId, onClose }) {
       description={(from || to) && `${from}${to && to !== from ? ` → ${to}` : ''}`}
       icon={
         <div className="p-2 rounded-lg bg-primary/10 text-primary">
-          {final ? <ArrowUpCircle size={20} /> : <RefreshCw size={20} className="animate-spin" />}
+          {final ? <ArrowUpCircle size={20} /> : <Spinner size={20} inline label="Updating" />}
         </div>
       }
       closeOnBackdrop={false}

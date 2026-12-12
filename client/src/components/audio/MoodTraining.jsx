@@ -3,9 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import {
   ChevronRight,
   Zap,
-  Play,
   Star,
-  RefreshCw,
   Save,
   Sparkles,
   CheckCircle,
@@ -14,7 +12,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import AudioPreviewPlayer from './AudioPreviewPlayer';
-import { Modal } from '../ui';
+import { Modal, Spinner } from '../ui';
 import { extractAudioFingerprint } from '../../utils/audioFingerprintExtractor';
 
 /**
@@ -269,7 +267,7 @@ export default function MoodTraining() {
           >
             {generating ? (
               <>
-                <RefreshCw className="w-4 h-4 animate-spin" />
+                <Spinner size={16} inline />
                 Generating...
               </>
             ) : (
@@ -289,7 +287,7 @@ export default function MoodTraining() {
           >
             {analyzing ? (
               <>
-                <RefreshCw className="w-4 h-4 animate-spin" />
+                <Spinner size={16} inline />
                 Analyzing...
               </>
             ) : (
@@ -329,7 +327,7 @@ export default function MoodTraining() {
 
               {track.status === 'generating' && (
                 <div className="flex items-center gap-2 text-sm text-[var(--color-text-secondary)]">
-                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  <Spinner size={16} inline />
                   Generating audio...
                 </div>
               )}

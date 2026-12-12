@@ -1,6 +1,7 @@
-import { Crown, Radio, RefreshCw, Wallet, Wifi, WifiOff, Zap } from 'lucide-react';
+import { Crown, Radio, Wallet, Wifi, WifiOff, Zap } from 'lucide-react';
 import FederationCard from './FederationCard';
 import StatusBadge from './StatusBadge';
+import { Spinner } from '../ui';
 
 // Relay hub connection, auth wallet / disciple tier and peers online via the relay
 const RelayCard = ({ relayStatus, changeAuthWallet, reconnectRelay, reconnecting }) => (
@@ -78,11 +79,7 @@ const RelayCard = ({ relayStatus, changeAuthWallet, reconnectRelay, reconnecting
               disabled={reconnecting}
               className="w-full mt-3 flex items-center justify-center gap-2 px-3 py-2 text-sm rounded-lg transition-colors disabled:opacity-50 bg-void-accent hover:bg-void-accent/80 text-white"
             >
-              {reconnecting ? (
-                <RefreshCw className="w-4 h-4 animate-spin" />
-              ) : (
-                <Zap className="w-4 h-4" />
-              )}
+              {reconnecting ? <Spinner size={16} inline /> : <Zap className="w-4 h-4" />}
               {reconnecting ? 'Connecting...' : 'Connect'}
             </button>
           )}

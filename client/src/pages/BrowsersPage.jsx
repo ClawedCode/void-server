@@ -8,7 +8,6 @@ import {
   RefreshCw,
   CheckCircle,
   XCircle,
-  ExternalLink,
   Edit2,
   Save,
   Copy,
@@ -17,6 +16,7 @@ import {
 import toast from 'react-hot-toast';
 import { useSocketEvent } from '../hooks/useSocketEvent';
 import { copyText } from '../utils/clipboard';
+import { Spinner } from '../components/ui';
 
 export default function BrowsersPage() {
   const [browsers, setBrowsers] = useState([]);
@@ -371,7 +371,7 @@ export default function BrowsersPage() {
       {/* Browser List */}
       {loading ? (
         <div className="card flex items-center justify-center py-12">
-          <RefreshCw className="w-8 h-8 text-primary animate-spin" />
+          <Spinner size={32} />
         </div>
       ) : browsers.length === 0 ? (
         <div className="card text-center py-12">
