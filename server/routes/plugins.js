@@ -49,7 +49,7 @@ const RESERVED_MOUNT_SEGMENTS = new Set([
   'logs', 'plugins', 'settings', 'chat', 'prompts', 'memories', 'browsers', 'ipfs', 'federation',
   'audio', 'images', 'renders', 'walkthroughs',
   // Core API prefixes (/api/<segment>)
-  'ai', 'audit', 'backup', 'client-errors', 'features', 'imagegen', 'incidents', 'jobs', 'mcp',
+  'ai', 'audit', 'backup', 'client-errors', 'dashboard', 'features', 'imagegen', 'incidents', 'jobs', 'mcp',
   'media', 'notifications', 'owner', 'pm2', 'policy', 'secrets', 'server', 'system', 'version'
 ]);
 
