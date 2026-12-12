@@ -41,7 +41,7 @@ test('webm is VP9', () => {
 })
 
 test('audio is read through the file protocol only, padded and cut to the video length', () => {
-  const mp4 = encodeArgs({ format: 'mp4', fps: 30, output: 'o.mp4', audio: '/data/a.wav' })
+  const mp4 = encodeArgs({ format: 'mp4', fps: 30, frames: 45, output: 'o.mp4', audio: '/data/a.wav' })
   const audioInput = mp4.indexOf('file:/data/a.wav')
   assert.ok(audioInput > 0)
   assert.equal(mp4[audioInput - 1], '-i')
@@ -49,12 +49,14 @@ test('audio is read through the file protocol only, padded and cut to the video 
   assert.ok(mp4.lastIndexOf('-protocol_whitelist', audioInput) > mp4.indexOf('pipe:0'))
   assert.deepEqual(mp4.filter((a, i) => mp4[i - 1] === '-map'), ['0:v', '1:a'])
   assert.equal(after(mp4, '-c:a'), 'aac')
-  assert.ok(mp4.includes('-shortest'))
   assert.equal(after(mp4, '-af'), 'apad')
+  // An exact cut at frames / fps: -shortest cuts at the muxer and overshoots when frames arrive slowly
+  assert.equal(after(mp4, '-t'), '1.5')
+  assert.ok(!mp4.includes('-shortest'))
 
-  const webm = encodeArgs({ format: 'webm', fps: 30, output: 'o.webm', audio: '/data/a.wav' })
+  const webm = encodeArgs({ format: 'webm', fps: 24, frames: 12, output: 'o.webm', audio: '/data/a.wav' })
   assert.equal(after(webm, '-c:a'), 'libopus')
-  assert.ok(webm.includes('-shortest'))
+  assert.equal(after(webm, '-t'), '0.5')
 
   assert.throws(() => encodeArgs({ format: 'gif', fps: 10, output: 'o', audio: '/a.wav' }), /audio/)
 })
