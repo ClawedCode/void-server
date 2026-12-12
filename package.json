@@ -26,6 +26,7 @@
     "test:unit": "node scripts/test-unit.js",
     "test:unit:coverage": "node scripts/test-unit.js --coverage",
     "smoke": "node scripts/smoke-boot.js",
+    "smoke:client": "node scripts/smoke-client.js",
     "lint:server": "client/node_modules/.bin/eslint --max-warnings 0 server scripts tests/unit plugins eslint.config.js",
     "leak-check": "node scripts/leak-check.js",
     "doctor": "node scripts/doctor.js",

@@ -10,6 +10,9 @@ npm run test:unit:coverage      # Unit tests with Node's built-in coverage
 # Boot smoke test (lite mode, temp data dir, random port)
 npm run smoke
 
+# Built-client smoke run (every route in headless Chrome; needs npm run build first)
+npm run smoke:client
+
 # Server, scripts, unit test and plugin server lint (correctness rules only)
 npm run lint:server
 
@@ -68,6 +71,27 @@ Pass the service to factories that take an `embedding` dependency (`createHybrid
 `npm run smoke` (`scripts/smoke-boot.js`) starts `node server/index.js` in lite mode (`VOID_LITE_MODE=true`, so no Neo4j, IPFS or Ollama) with a throwaway `VOID_DATA_DIR`, a minimal allowlisted environment and a random free port. It passes when `GET /health` returns 200 within 30s, the process is still running 2s later, API routes refuse callers without the owner key, `GET /api/system/health` answers with the owner key, and SIGTERM makes it exit 0 within 15s. It never touches `data/` or a server already running on the default ports. CI runs it after the unit tests.
 
 `VOID_DATA_DIR` (default `<repo>/data`) relocates the whole data directory for any server run.
+
+## Built-Client Smoke Run
+
+`npm run smoke:client` (`scripts/smoke-client.js`, pure helpers in `scripts/lib/client-smoke.js`) opens every client route of the production build in headless Chrome and checks that it renders cleanly. It builds nothing: run `npm run build` first, or it stops with a message that `client/dist` is missing. It is a local check and is not part of CI.
+
+1. **Throwaway server.** Starts `node server/index.js` with `NODE_ENV=production` on a free port in 4450-4690, from a temp dir that is also its `HOME`, `VOID_DATA_DIR`, `VOID_MIGRATIONS_APP_DIR` and `CONTENT_DIR`, with only `PATH` from your environment. Neo4j, IPFS and Ollama point at a closed port (`127.0.0.1:9`), `FEDERATION_MODE=none`, and `PM2_HOME` is a plain file so the server's PM2 calls fail at once instead of starting a daemon. It reads the owner key from the temp data dir. The server (its whole process group) is stopped and the temp dir removed when the run ends, fails, or gets Ctrl+C.
+2. **Routes.** The static routes in `client/src/App.jsx` (routes with a `:param` and the catch-all are skipped) plus every page entry the command palette would list (`paletteEntries` from `client/src/lib/nav.js` over `NAV_ITEMS` and the plugins `GET /api/plugins` reports as loaded): sub-pages such as `/logs?tab=audit` and every plugin nav page included, plugin actions left out. Nothing is hardcoded, so new pages and plugins are picked up.
+3. **Visits.** Each route at desktop (1280x800) and mobile (390x844) size, in a fresh browser context (empty cache) with the owner key in `localStorage`, `waitUntil: 'load'` plus a 1.5s settle (not `networkidle`, which never comes on streaming pages such as `/logs`). Four visits run at a time.
+4. **Per route and size** it records console errors and uncaught page errors, horizontal overflow (the document is wider than the viewport, or the layout's scrolling `<main>` is wider than it shows, by more than 1px), a blank render (no `<main>`, or a `<main>` with no text and no visible image, svg, canvas, video, iframe or form control) and the bytes transferred on that first load (response bodies as sent plus headers, for requests finished by the end of the settle wait; on a busy machine late requests such as a plugin's lazy chunk or a page's data fetches can land after it, so the count varies a little between runs, which is why byte growth only warns).
+5. **Report.** JSON in `tests/e2e/reports/client-smoke/<timestamp>.json` (gitignored), compared with the previous report there: new errors, routes newly overflowing or blank, routes whose first-load bytes grew more than 10%, and routes added or gone.
+
+**Exit code:** non-zero on any console or page error, or any blank render. Overflow and byte growth are printed as warnings; `npm run smoke:client -- --strict` fails on them too.
+
+**Allowlist.** The dead services make some pages log failed requests on purpose. `ALLOWLIST` in `scripts/lib/client-smoke.js` ignores exactly those, each rule matching the browser's exact message and the API path it came from (only console messages; uncaught page errors never are):
+
+| Rule | Ignores | Why |
+|------|---------|-----|
+| `memory-graph-down` | `503 (Service Unavailable)` from `/api/memories/...` | Neo4j is unreachable (Memories › Hygiene asks for missing sources) |
+| `pm2-unavailable` | `500 (Internal Server Error)` from `/api/pm2/processes` | the server is not run under PM2 (Logs page) |
+
+Ignored errors stay in the report under `ignored` with the rule id. Add a rule only for a failure the dead services cause, taken from a real run's message, and add its case to `tests/unit/client-smoke.test.js`.
 
 ## Server Lint
 
