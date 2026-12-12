@@ -13,6 +13,8 @@ const https = require('https');
 const http = require('http');
 const { writeJsonAtomic } = require('../lib/atomic-json');
 const { coalesce } = require('../lib/coalesce');
+const { HttpError } = require('../lib/http-error');
+const { isCid } = require('./federation/records/record-format');
 
 // Configuration paths
 const DATA_DIR = dataPath('ipfs');
@@ -269,9 +271,11 @@ async function pinFile(filePath, metadata = {}) {
 }
 
 /**
- * Pin in-memory content via HTTP API; metadata.name names it (default "file")
+ * Pin in-memory content via HTTP API; metadata.name names it (default "file").
+ * cidV1Raw adds it as a CID v1 raw-leaves sha2-256 block (what a record's id is; the hash is named, not left to
+ * the node's default).
  */
-async function pinBuffer(fileContent, metadata = {}) {
+async function pinBuffer(fileContent, metadata = {}, { cidV1Raw = false } = {}) {
   const config = await loadConfig();
   const filename = (metadata.name || 'file').replace(/["\r\n]/g, '_');
 
@@ -286,7 +290,7 @@ async function pinBuffer(fileContent, metadata = {}) {
     `--${boundary}--`
   ].join('\r\n');
 
-  const result = await ipfsRequest('add?pin=true', {
+  const result = await ipfsRequest(cidV1Raw ? 'add?pin=true&cid-version=1&raw-leaves=true&hash=sha2-256' : 'add?pin=true', {
     headers: {
       'Content-Type': `multipart/form-data; boundary=${boundary}`,
       'Content-Length': Buffer.byteLength(formData, 'binary')
@@ -437,11 +441,26 @@ async function pinDirectory(dirPath, metadata = {}) {
   return pin;
 }
 
+// One CID token: letters and digits only, so nothing can be appended to the API query or path
+const CID_TOKEN = /^[A-Za-z0-9]{1,128}$/;
+
+/**
+ * Throw unless `cid` may be unpinned: 400 when it is not one CID token this server can read, 409 when it names an own
+ * published record in any spelling. Every unpin runs it before any request; routes may call it first.
+ */
+async function assertUnpinnable(cid) {
+  if (typeof cid !== 'string' || !CID_TOKEN.test(cid) || !isCid(cid)) throw new HttpError(400, 'Not a CID');
+  // Required here, not at load: the record service wires this module in, and loading it must not touch disk
+  const { getRecordService, RECORD_UNPIN_REFUSAL } = require('./federation/records/record-service');
+  if (await getRecordService().isOwnRecord(cid)) throw new HttpError(409, RECORD_UNPIN_REFUSAL);
+}
+
 /**
  * Unpin content from IPFS
  */
 async function unpin(cid) {
-  await ipfsRequest(`pin/rm?arg=${cid}`);
+  await assertUnpinnable(cid);
+  await ipfsRequest(`pin/rm?arg=${encodeURIComponent(cid)}`);
   await removePinFromRegistry(cid);
   console.log(`📤 Unpinned: ${cid}`);
   return { success: true, cid };
@@ -720,6 +739,7 @@ async function pinByHashToPinata(cid, name = '') {
  * Unpin from Pinata
  */
 async function unpinFromPinata(cid) {
+  await assertUnpinnable(cid);
   await pinataRequest(`/pinning/unpin/${cid}`, { method: 'DELETE' });
   console.log(`📤 Unpinned from Pinata: ${cid}`);
   return { success: true, cid };
@@ -758,6 +778,7 @@ module.exports = {
   pinBuffer,
   pinUrl,
   pinDirectory,
+  assertUnpinnable,
   unpin,
   listPins,
   getStatus,

@@ -19,6 +19,7 @@ const fs = require('fs').promises;
 const path = require('path');
 const { dataPath } = require('../../utils/data-dir');
 const { SHARED, SHARED_ONLY, isShared } = require('../memory-scope');
+const { getRecordService, RECORD_UNPIN_REFUSAL } = require('./records/record-service');
 const { getMemoryInbox, registerApprovalHook } = require('../memory-inbox');
 
 const notShared = (ids) => ({
@@ -90,6 +91,7 @@ function serializeMemory(memory) {
  */
 async function pinMemory(memory, options = {}) {
   if (!isShared(memory)) return notShared([memory.id]);
+  if (memory.recordRoot) return { success: false, error: 'This memory is already published as a record.' };
   await initialize();
 
   const serialized = serializeMemory(memory);
@@ -315,6 +317,10 @@ async function unpinMemory(memoryId) {
   const cid = result[0]?.cid;
   if (!cid) {
     return { success: false, error: 'Memory not pinned to IPFS' };
+  }
+
+  if (await getRecordService().isOwnRecord(cid)) {
+    return { success: false, error: RECORD_UNPIN_REFUSAL };
   }
 
   // Unpin from IPFS

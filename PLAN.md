@@ -17,6 +17,33 @@ Phases 1 (federation protocol), 2 (memory sharing network), 2.5 (federation secu
 
 ---
 
+## Published memory records
+
+Immutable, signed, content-addressed records of shared memories, addressed by CID and never changed. Design: [docs/superpowers/specs/2026-12-11-published-memory-records-design.md](docs/superpowers/specs/2026-12-11-published-memory-records-design.md). The record core (format, append-only store, publish, unpin refusals, restore that keeps records) is built; see [docs/MEMORIES.md](docs/MEMORIES.md#publishing-a-record).
+
+### Patch, annotate, withdraw
+- [ ] The three other record kinds, with the rule that only the root's author can patch or withdraw; lineage resolution; the History drawer and its actions
+- [ ] "Edited since publishing": compare the memory's snapshot with `recordHash`. A Neo4j export and restore rebuilds timestamps to whole seconds (server/services/neo4j-export.js), so either leave `timestamp` out of the comparison or keep sub-second time in the export
+- [ ] Cache each own record's snapshot hash in the store index, so finding a record by snapshot stops reading every own object (server/services/federation/records/record-store.js `findOwnRootBySnapshot`)
+- [ ] Store hardening: mark the log as needing a newline before an append and clear it after, so a failed partial append cannot glue two lines; clear the cached load promise when loading fails
+- [ ] A failed publish after the IPFS add leaves a pinned record nothing refers to; sweep or reuse it
+- [ ] Restore: fall back to an exclusive copy where the filesystem has no hard links; report merged log lines in the restore result, the audit entry and the client's result line
+- [ ] Unit tests for client/src/components/memories/recordState.js
+- [ ] Give `cidDigest` its own length cap (server/services/federation/records/record-format.js): every caller bounds its input today, but base58 and base36 decoding is quadratic
+- [ ] Refuse a calendar date that does not exist when normalising a memory timestamp (record-format.js `isoTimestamp`); the graph never stores one, so this only guards other callers
+
+### Receiving and mirroring
+- [ ] Import by CID through the memory inbox, the two peer routes, the mirror job with its limits, drop and block, the Records tab
+- [ ] Validate `origin` before any peer origin is written: a server id of `own` or `cid-import` must be refused (record-store.js `add`)
+- [ ] Track an author's head by `prev` links, not arrival order: a mirror walks backwards from the head
+- [ ] Reload the store index after a snapshot restore, and re-pin own records that are in the store but not on the IPFS node (a restore onto a new machine)
+- [ ] Pin a record on a remote pinning service by its CID (the existing Pinata path re-uploads and gets another CID)
+
+### Docs
+- [ ] An ADR for the record layer with the pinned fixtures as test vectors; FEDERATION.md, SECURITY.md and PRD updates; a two-server test
+
+---
+
 ## Phase 3: AI Enhancements
 
 Improve memory retrieval, embedding quality, and model flexibility.

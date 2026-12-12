@@ -154,6 +154,10 @@ router.post('/pin/directory', async (req, res) => {
 router.delete('/pin/:cid', async (req, res) => {
   const { cid } = req.params;
 
+  // 400 for anything but one CID token, 409 for a published record in any spelling (published records are
+  // permanent). Checked before the daemon so the refusal never depends on it; unpin checks again.
+  await ipfsService.assertUnpinnable(cid);
+
   // Check daemon first
   const status = await ipfsService.checkDaemon();
   if (!status.online) {
@@ -216,6 +220,9 @@ router.post('/pinata/pin/:cid', async (req, res) => {
  */
 router.delete('/pinata/pin/:cid', async (req, res) => {
   const { cid } = req.params;
+
+  // Same refusals as DELETE /pin/:cid; unpinFromPinata checks again
+  await ipfsService.assertUnpinnable(cid);
 
   console.log(`☁️ Unpinning from Pinata: ${cid}`);
   const result = await ipfsService.unpinFromPinata(cid);
