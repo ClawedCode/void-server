@@ -12,7 +12,8 @@ export const apiFetch = async (path, opts = {}) => {
 };
 
 // JSON helper: object bodies are stringified; non-2xx throws the server's error message.
-// requireSuccess: also throw on a `{ success: false }` body, for routes that report failure with a 200.
+// requireSuccess: also throw on a `{ success: false }` body, for routes that report failure with a 200
+// (the message is the body's `error`, else its `message`).
 // The thrown Error carries the HTTP `status` and the parsed body as `data` (e.g. an error `code`).
 export const apiJson = async (path, { requireSuccess = false, ...opts } = {}) => {
   const headers = new Headers(opts.headers);
@@ -35,7 +36,7 @@ export const apiJson = async (path, { requireSuccess = false, ...opts } = {}) =>
   if (!res.ok || (requireSuccess && data?.success === false)) {
     const message =
       data?.error ||
-      (res.ok ? 'Request failed' : res.statusText) ||
+      (res.ok ? data?.message || 'Request failed' : res.statusText) ||
       `Request failed (${res.status})`;
     throw Object.assign(new Error(message), { status: res.status, data });
   }

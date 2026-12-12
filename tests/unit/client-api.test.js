@@ -77,9 +77,12 @@ test('apiJson treats a 200 success:false body as a failure only with requireSucc
   assert.equal('requireSuccess' in calls[1].opts, false)
 })
 
-test('apiJson with requireSuccess has a fallback message when the body has none', async (t) => {
-  setup(t, { fetchImpl: () => json(200, { success: false }) })
+test('apiJson with requireSuccess falls back to the body message, then a generic one', async (t) => {
+  let body = { success: false, message: 'Connection refused' }
+  setup(t, { fetchImpl: () => json(200, body) })
   const { apiJson } = await loadApi()
+  await assert.rejects(() => apiJson('/api/x', { requireSuccess: true }), { message: 'Connection refused' })
+  body = { success: false }
   await assert.rejects(() => apiJson('/api/x', { requireSuccess: true }), { message: 'Request failed' })
 })
 
