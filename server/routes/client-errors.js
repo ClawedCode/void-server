@@ -6,6 +6,7 @@
 const express = require('express')
 const rateLimit = require('express-rate-limit')
 const { requireOwner } = require('../middleware/require-owner')
+const { createErrorHandler } = require('../middleware/error-handler')
 const { createClientErrorLog } = require('../services/client-errors')
 const { parseLimit } = require('../lib/pagination')
 
@@ -51,11 +52,7 @@ const createClientErrorRoutes = ({
   })
 
   // HttpError status (400) passes through; anything else is a 500 without internals.
-  router.use((err, req, res, _next) => {
-    const status = err.status || 500
-    if (status === 500) console.log(`❌ ${req.method} /api/client-errors failed: ${err.message}`)
-    res.status(status).json({ success: false, error: status === 500 ? 'Could not record the error report' : err.message })
-  })
+  router.use(createErrorHandler({ fallback: 'Could not record the error report' }))
 
   return router
 }

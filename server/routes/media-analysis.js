@@ -3,6 +3,7 @@
 //   GET  /api/media/analysis/presets  { presets: [{ id, name, chat }] }: the presets that can see images
 const express = require('express')
 const { requireOwner } = require('../middleware/require-owner')
+const { createErrorHandler } = require('../middleware/error-handler')
 const { resolveDataFile } = require('../lib/safe-path')
 const { DATA_DIR } = require('../utils/data-dir')
 const { getMediaAnalysis } = require('../services/media-analysis-service')
@@ -20,16 +21,11 @@ const createMediaAnalysisRoutes = ({ dataDir = DATA_DIR, analysis = getMediaAnal
   })
 
   // HttpError status (and code, kind) pass through; a file ffmpeg cannot use is a 422; anything else a bare 500
-  router.use((err, req, res, _next) => {
-    const status = err.status || (err.code === 'MEDIA_DECODE_FAILED' ? 422 : 500)
-    if (status === 500) console.log(`❌ ${req.method} /api/media/analysis${req.path} failed: ${err.message}`)
-    res.status(status).json({
-      success: false,
-      error: status === 500 ? 'Media analysis failed' : err.message,
-      ...(err.status && err.code ? { code: err.code } : {}),
-      ...(err.kind ? { kind: err.kind } : {})
-    })
-  })
+  router.use(createErrorHandler({
+    fallback: 'Media analysis failed',
+    statusByCode: { MEDIA_DECODE_FAILED: 422 },
+    fields: (err) => (err.status && err.code ? { code: err.code } : {}) // e.g. NO_VISION_PRESET
+  }))
 
   return router
 }

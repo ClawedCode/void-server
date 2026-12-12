@@ -1,0 +1,19 @@
+{
+  "name": "void-plugin-vocals",
+  "version": "0.1.0",
+  "minServerVersion": "0.18.0",
+  "description": "Spoken and sung vocals: text-to-speech with a local engine (macOS say, espeak-ng or piper), a channel vocoder onto a synth chord, a note sequence or a library track, and Save to library",
+  "server": {
+    "entry": "server/index.js"
+  },
+  "client": {
+    "entry": "client/index.jsx"
+  },
+  "capabilities": ["audio", "broadcast"],
+  "nav": {
+    "section": null,
+    "title": "Vocals",
+    "icon": "mic-vocal"
+  },
+  "defaultMountPath": "/vocals"
+}

@@ -218,7 +218,7 @@ Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error ha
 | `ctx.services.broadcast` | `broadcast(event, payload)`, only with the `broadcast` capability |
 | `ctx.services.secrets` | `{ get(name), set(name, value, { description }), delete(name), list() }`, only with the `secrets` capability |
 | `ctx.services.schedule` | `{ register, unregister, list, get, runNow }` for recurring jobs, only with the `schedule` capability |
-| `ctx.services.tools` | `{ register({ name, description, inputSchema, handler, write }) }`, only with the `tools` capability |
+| `ctx.services.tools` | `{ register({ name, description, inputSchema, handler, write, pure }), expandInline(text, { maxCalls }), inlineTools() }`, only with the `tools` capability |
 | `ctx.services.memory` | `{ search(query, { limit, scopes }), recall(context, { limit, scopes }) }`, read-only, only with the `memory` capability |
 | `ctx.services.notify` | `notify({ title, body, priority, dedupKey, link })` posts to the owner's notification center, only with the `notify` capability |
 | `ctx.services.worker` | `{ register({ start, stop }), status() }` for one long-running worker, only with the `worker` capability |
@@ -227,6 +227,7 @@ Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error ha
 | `ctx.services.media` | `{ render, still, get, file, remove, checkGlsl }` for the code-to-video renderer and its quality gates, only with the `media` capability |
 | `ctx.services.ipfs` | `{ status(), add(input, { name }) }` pins content on the owner's IPFS node, only with the `ipfs` capability |
 | `ctx.services.queue` | `{ open(name, options), list(), delete(name) }` for the plugin's own time-slotted queues, only with the `queue` capability |
+| `ctx.services.audio` | `{ list, file, add, wav: { parse, encode } }` for the owner's audio library and the WAV codec, only with the `audio` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
 | `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `writeFileAtomic`, `updateJson`, `withLock`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)) |
 | `ctx.audit(req, action, target, detail)` | Records an owner action in the audit log as `plugin.<short-name>.<action>`; `action` matches `^[a-z][a-z0-9_.-]{0,63}$`. Put ids and changed keys in `detail`, never secrets or message text |
@@ -245,7 +246,7 @@ Ids that arrive in a request must pass `ctx.lib.assertSafeId` (`^[A-Za-z0-9_-]{1
 Plugins declare what they need in `manifest.json`; unknown names are ignored with a warning.
 
 ```json
-{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets", "media", "ipfs", "queue"] }
+{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets", "media", "ipfs", "queue", "audio"] }
 ```
 
 | Capability | Effect |
@@ -256,7 +257,7 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 | `walkthrough` | The plugin's `walkthroughs/*.json` scenarios are listed read-only by the core walkthrough service. See [WALKTHROUGHS.md](WALKTHROUGHS.md). |
 | `secrets` | `ctx.services.secrets` stores encrypted named values (AES-256-GCM, see [SECURITY.md](SECURITY.md#named-secrets)), all async: `get(name)` resolves to the value or `null`, `set(name, value, { description })` resolves to metadata, `delete(name)` to `true`/`false`, `list()` to metadata (`name`, `description`, `createdAt`, `updatedAt`; never values). Names match `^[A-Za-z0-9_.-]{1,80}$` and are stored as `<plugin-name>/<name>`, so a plugin only ever sees its own secrets; any other name throws `HttpError(400)`. Values (up to 64 KiB) are registered with the log scrubber when set or read, and set/delete are audited by name. The owner can set a plugin's secret in Settings → Secrets as `void-plugin-name/NAME`, which is the usual way to hand a plugin an API key. Never log, return or broadcast a value you read. |
 | `schedule` | `ctx.services.schedule` registers recurring jobs with the core scheduler; see [Scheduled jobs](#scheduled-jobs-schedule-capability) below. |
-| `tools` | `ctx.services.tools.register({ name, description, inputSchema, handler, write })` adds a tool to the MCP server (see [MCP.md](MCP.md)), named `<plugin-short-name>_<name>` (for example `weather_forecast`; the full name must fit in 64 characters) and returns that full name. `name` is 1-64 letters, digits, `_` or `-`; `description` is required (at most 1000 characters); `inputSchema` is a JSON schema with `type: "object"` (at most 8 KiB, default: no properties); `handler(args)` may be async and returns a string or a JSON value, sent to the client as text and cut at 32 KiB. A thrown `HttpError` or `Error` becomes a tool error whose message is scrubbed of secrets. Set `write: true` for tools that change anything: they are hidden and refused unless the owner has allowed MCP writes. Calls are audited (`mcp.tool.call`, tool name and outcome, never arguments). Tools are offered over HTTP only (the stdio entry does not load plugins) and are removed when the plugin is disabled, uninstalled or fails to initialize. A plugin whose short name is `memory` cannot register tools. Validate `args` yourself: they come from an AI agent. |
+| `tools` | `ctx.services.tools.register({ name, description, inputSchema, handler, write, pure })` adds a tool to the MCP server (see [MCP.md](MCP.md)), named `<plugin-short-name>_<name>` (for example `weather_forecast`; the full name must fit in 64 characters) and returns that full name. `name` is 1-64 letters, digits, `_` or `-`; `description` is required (at most 1000 characters); `inputSchema` is a JSON schema with `type: "object"` (at most 8 KiB, default: no properties); `handler(args)` may be async and returns a string or a JSON value, sent to the client as text and cut at 32 KiB. A thrown `HttpError` or `Error` becomes a tool error whose message is scrubbed of secrets. Set `write: true` for tools that change anything: they are hidden and refused unless the owner has allowed MCP writes. Set `pure: true` for a deterministic text tool without side effects that returns a string (it cannot also be `write`): it can then be called inline from owner text, see [Inline tool calls](#inline-tool-calls). Calls are audited (`mcp.tool.call`, tool name and outcome, never arguments). Tools are offered over HTTP only (the stdio entry does not load plugins) and are removed when the plugin is disabled, uninstalled or fails to initialize. A plugin whose short name is `memory` cannot register tools. Validate `args` yourself: they come from an AI agent. |
 | `memory` | Read-only recall from the memory graph. `ctx.services.memory.search(query, { limit, scopes })` runs the hybrid search and `recall(context, { limit, scopes })` the retrieval chat uses; both resolve to `{ count, truncated, memories }` shaped like the MCP memory tools (id, trimmed text, category, importance, tags, provenance; never embeddings). Results are `shared` memories plus the scopes you name, for example `{ scopes: ['person:' + userId] }` for memories about someone your plugin identifies (see [MEMORIES.md](MEMORIES.md#scopes)). Bad arguments or scopes throw. `limit` is 1-25 (default 10). Memories from a federation peer or the marketplace carry `provenance.untrusted: true`; pass their text to AI as `untrusted`. |
 | `notify` | `ctx.services.notify({ title, body, priority, dedupKey, link })` adds an item to the notification center under the header bell; see [Notifications](#notifications-notify-capability) below. |
 | `worker` | `ctx.services.worker.register({ start, stop })` hands the loader one long-running worker (a bot connection, a watcher) that it starts, stops and restarts for you; see [Workers](#workers-worker-capability) below. |
@@ -265,6 +266,7 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 | `media` | `ctx.services.media` renders GLSL, canvas or three.js code to video or a still with the shared renderer and runs its quality gates; see [Rendering media](#rendering-media-media-capability) below. |
 | `ipfs` | `ctx.services.ipfs` pins files or buffers on the owner's IPFS node; see [Pinning to IPFS](#pinning-to-ipfs-ipfs-capability) below. |
 | `queue` | `ctx.services.queue` keeps the plugin's own time-slotted queues of sequenced work (renders, imports), with retries and an owner view on the Jobs page; see [Time-slotted queues](#time-slotted-queues-queue-capability) below. |
+| `audio` | `ctx.services.audio` reads tracks with audio from the owner's audio library and adds WAVs to it, plus the WAV codec (the vocals plugin saves its takes with it); see [Audio library](#audio-library-audio-capability) below. |
 
 ### Images in plugin AI
 
@@ -377,6 +379,22 @@ const { png, check } = await media.still({ kind: 'glsl', code: shader, width: 32
 
 `render` and `still` answer 503 while the **Renders** feature is off (Settings › Features). Renders from plugins also show on the Renders page.
 
+### Inline tool calls
+
+A plugin that takes text from the owner (a card, a template, a post) can let it call pure text tools inline. `ctx.services.tools.expandInline(text, { maxCalls })` replaces each `{{@<plugin-short-name>.<tool> key=value ...}}` with that tool's output, for example `{{@ascii.box style=double text="hello"}}` runs the ASCII plugin's `box` tool (`ascii_box` over MCP):
+
+```javascript
+const { text, segments, calls, errors } = await ctx.services.tools.expandInline(owner.text, { maxCalls: 8 })
+// segments: [{ type: 'text' | 'tool' | 'error', value }] in order; escape each one before putting it in HTML
+```
+
+- **Grammar.** Arguments are `key=value` pairs separated by spaces. A value is a double-quoted string (escapes `\"`, `\\`, `\n`, `\t` only), a number, `true`/`false`, a bare word (letters, digits, `_`, `-`) or a flat list of those in `[ ]`. Nothing else parses: no nested lists, no other quotes or escapes, no `__proto__`/`constructor`/`prototype` keys, no key given twice, at most 16 arguments and 200 list items.
+- **Only pure tools.** Only tools registered with `pure: true` can be called, and `<short>.<tool>` must name the tool's own plugin. `inlineTools()` lists them as `{ name: 'ascii.box', description }`. Tools of a disabled plugin are gone, so calls to them show `unknown inline tool`.
+- **Errors stay visible.** A placeholder that does not parse, an unknown or non-pure tool, a tool that throws, returns something other than a string, takes more than 2 seconds or answers too much is replaced by `[@<name>: <reason>]` (an `error` segment, also listed in `errors` as `{ name, message }`; messages are scrubbed of secrets and cut at 200 characters). The rest of the text expands normally.
+- **Bounded.** At most `maxCalls` tools run (default 8, never more than 16); calls past that are errors and do not run. Each output is at most 8 KiB and all output together at most 32 KiB. Text over 20000 characters is returned unexpanded with an error.
+- **Nothing else runs.** Tool output is inserted literally and never expanded again, so a tool cannot make another call; the handler gets the parsed arguments and nothing else.
+- Treat the expanded text like owner text: it is not HTML. The cards plugin escapes every segment and renders tool output in monospace ([README](../plugins/void-plugin-cards/README.md)).
+
 ### Pinning to IPFS (`ipfs` capability)
 
 ```javascript
@@ -388,6 +406,28 @@ const pin = await ctx.services.ipfs.add({ path: file.path }, { name: 'clip.mp4' 
 - `status()` checks the **IPFS** feature, the IPFS settings and the daemon (3 s timeout).
 - `add(input, { name })` takes a Buffer or `{ path }`. A path must resolve inside the data directory (symlinks included) and be a regular file; anything else is a 400, a missing file a 404, empty content a 400. When IPFS is unavailable it answers 503 with the reason. Pins are recorded in the IPFS pin registry with `source: "plugin:<name>"` and audited as `ipfs.add` (cid and size) under the plugin.
 - Publishing is permanent once a pin spreads: call `add` only from an owner-only route the owner triggered, never from a schedule or a worker.
+
+### Audio library (`audio` capability)
+
+Read and add to the owner's audio library (Audio › Library, [DATA.md](DATA.md#rendered-audio)), and decode or encode WAVs without a dependency:
+
+```javascript
+const { audio } = ctx.services;
+const tracks = await audio.list();                          // [{ id, mood, source, generatedAt, format, size }]
+const file = await audio.file(tracks[0].id);                // { path, contentType, name, format, size } or null
+const { sampleRate, samples } = audio.wav.parse(await fs.promises.readFile(file.path)); // mono Float32 in [-1, 1]
+const wav = audio.wav.encode({ sampleRate, samples });      // 16-bit PCM Buffer
+const track = await audio.add(wav);                         // a new audio-only library track
+```
+
+| Method | Description |
+|--------|-------------|
+| `list()` | The library tracks that have an audio file (`<id>.wav`, `.flac`, `.mp3`, ...), with its `format` (the extension) and `size`. |
+| `file(trackId)` | The track's audio file, or `null` when it has none. `trackId` must pass `assertSafeId` (400 otherwise). Read the file yourself; WAV is what `wav.parse` decodes. |
+| `add(wav)` | Stores a WAV Buffer (at most 100 MiB; 400 for anything else, 415 when it is not a WAV) as a new audio-only track `<short-name>-<yyyymmdd>-<hex>` with `source: "plugin:<name>"`. Its metadata gets a `render` entry with the same audio checks as a rendered track (silence, clipping, DC offset, levels). Audio-only tracks have no Tone.js code, so federation never exports them. Audited as `audio.library.add` (track id, size, duration) under the plugin. Call it only from an owner-only route the owner triggered. |
+| `wav.parse(buffer)` / `wav.encode({ sampleRate, samples })` | The core WAV codec (`server/lib/audio/wav.js`): parse decodes 8/16/24/32-bit PCM, float 32 and extensible WAVs to mono `samples`; encode writes 16-bit PCM (`channelData` for several channels). A parse error has status 415. |
+
+`list`, `file` and `add` answer 503 while the **Audio** feature is off (Settings › Features).
 
 ### Scheduled jobs (`schedule` capability)
 

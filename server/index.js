@@ -208,8 +208,6 @@ app.use(requestId);
 // One log line per API write: method, path, status and duration (reads and bulk machine writes are skipped)
 app.use(requestLog);
 app.use(cors({ origin: ALLOWED_ORIGINS }));
-// 100 kB JSON bodies for core routes (exceptions in middleware/body-parser.js); plugins may raise their own cap with manifest "bodyLimit"
-app.use(createJsonBodyParser(express));
 
 // Security headers
 app.use((req, res, next) => {
@@ -240,6 +238,10 @@ features.subscribe(({ id, enabled }) => {
 });
 const featuresOff = features.list().filter(f => !f.enabled).map(f => f.id);
 if (featuresOff.length) console.log(`🔌 Features turned off: ${featuresOff.join(', ')} (Settings › Features)`);
+
+// 100 kB JSON bodies for core routes (exceptions in middleware/body-parser.js); plugins may raise their own cap with manifest "bodyLimit".
+// Mounted after the gates above (none of them reads req.body), so a refused request is never parsed.
+app.use(createJsonBodyParser(express));
 
 // Basic health check
 app.get('/health', (req, res) => {

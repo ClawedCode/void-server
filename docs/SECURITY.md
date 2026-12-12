@@ -72,7 +72,7 @@ Owner actions are appended to `data/audit/YYYY-MM.jsonl` (UTC month; directory 0
 {"ts":"2026-12-10T20:41:07.512Z","actor":{"type":"session","id":"4f2a…","label":"iPhone · Safari"},"action":"plugin.enable","target":"void-plugin-mud","detail":{}}
 ```
 
-- **Actor**: `owner-key`, `admin-token`, `session` (with the owner-password device label and session id), `federation-admin` or `local` (federation admin routes), `plugin` (calls a plugin makes through a capability: named secrets, image generation, renders, IPFS pins), `mcp` (MCP tool calls, labelled with the transport) or `system`. Routes that end the caller's own credential (key rotation, sign-out, password removal) capture the actor when the request arrives.
+- **Actor**: `owner-key`, `admin-token`, `session` (with the owner-password device label and session id), `federation-admin` or `local` (federation admin routes), `plugin` (calls a plugin makes through a capability: named secrets, image generation, renders, IPFS pins, audio library tracks), `mcp` (MCP tool calls, labelled with the transport) or `system`. Routes that end the caller's own credential (key rotation, sign-out, password removal) capture the actor when the request arrives.
 - **Detail**: a small object passed through `scrubDeep`, with strings clipped to 300 characters and objects kept shallow. Call sites log which fields changed, never values: no seeds, API keys, passwords, secret values or send amounts.
 - **Actions**: `incident.dismiss`; `config.ai.preset.save|delete`, `config.ai.assignments`, `config.ai.recommendation.apply`, `config.backup`, `config.backup.toggle`, `config.wallet.settings`, `config.memories`, `config.ipfs`, `config.plugin`, `config.mcp`; `backup.run`, `backup.restore`, `backup.snapshot.create|restore|delete` (restore details hold the dry-run flag and file counts, never file contents); `plugin.install|uninstall|enable|disable|update`; `federation.peer.add|remove|trust|block|unblock|trust-relationship`; `owner.password.set|change|remove`, `owner.login`, `owner.session.signout|revoke|revoke-all`, `owner.key.rotate`; `wallet.create|delete|send|buy|sign|seed.export`; `secret.set|delete`; `memory.merge`, `memory.source.backfill`, `memory.inbox.approve|dismiss|bulk|settings` (inbox item ids, the new memory id, which fields the owner edited and counts, never memory text); `mcp.key.rotate`, `mcp.tool.call` (tool name as target; detail is transport, outcome and result count, never the arguments); `system.update` (run id as target; detail is `native` or `docker`); `feature.enable|disable|reset` (feature id as target; detail is the resulting state, the previous state and its source); `policy.rules.update` (no target; detail is the added, removed and changed rule ids and the total and enabled counts, never rule names or patterns); `media.render.create|delete` (render id as target; detail is kind and format, never the code); `audio.render` (track id as target; detail is duration, sample rate and channels, never the code); `ipfs.add` (plugin pins; cid as target, detail is the size); `tailscale.serve.enable|disable` (the tailnet machine name as target, or none when refused; detail is success, port and whether anything changed, or the error status).
 - **Reading**: `GET /api/audit?month=YYYY-MM&limit=&before=&action=` (owner only) returns `{ events, nextBefore, months }`, newest first. `limit` defaults to 100 (at most 500), `action` is a prefix such as `wallet.`, and `before` is the `nextBefore` cursor from the previous page (each event's `seq` is its line number in the month file). The Logs page shows it under the Audit tab.
@@ -396,6 +396,26 @@ Details in [AI-SAFETY.md](AI-SAFETY.md).
 - **Test seam**: `VOID_ANIMATION_FAKE_REVIEW=1` (unset by default) answers reviews with the bundled `support/fake-review.js` (a reviewer that fails every other review and a coder that only appends a comment) instead of any AI preset; the server logs a warning and the page shows a **Test AI** banner while it is on.
 - **Audit**: `plugin.animation.creation.create` (source, skill id, format, render id), `plugin.animation.creation.approve`, `plugin.animation.creation.reject`, `plugin.animation.creation.export` (cid), `plugin.animation.creation.delete` (render id), `plugin.animation.creation.review.start` (rounds and preset ids) and `plugin.animation.creation.review.cancel`, plus `media.render.create|delete` and `ipfs.add` with the plugin as actor. Never code, HTML, briefs or model text.
 
+## Text Tools and Inline Calls
+
+`plugins/void-plugin-ascii` registers four pure text tools (`ascii_banner`, `ascii_box`, `ascii_decorate`, `ascii_chart`) through the `tools` capability ([MCP.md](MCP.md#plugin-tools)). They are read-only (not write tools), deterministic and touch no files or network; every argument is checked (unknown keys, types, ranges) and input and output are capped (40 characters for a banner, 4000 for a box, 500 values for a chart).
+
+Inline calls (`server/lib/inline-tools.js`, `ctx.services.tools.expandInline`, [PLUGINS.md](PLUGINS.md#inline-tool-calls)) let owner text call those tools:
+
+- **Strict parser**: quoted strings with four escapes, numbers, booleans, bare words and flat lists; nothing is evaluated. `__proto__`, `constructor` and `prototype` keys and repeated keys are refused.
+- **Only pure tools**: a tool must be registered with `pure: true` (which cannot be combined with `write: true`), and the `<short>.<tool>` name must match the tool's own plugin. Nothing but that tool's handler runs, and its output is never expanded again.
+- **Bounded**: at most 16 tool runs per expansion (the caller's `maxCalls`, default 8), 8 KiB per output, 32 KiB in total, 2 seconds per call, 20000 characters of input. Anything past a limit, and every parse or tool error, becomes a visible `[@name: reason]` marker; error messages are scrubbed of secrets and cut at 200 characters.
+
+## Cards Plugin
+
+`plugins/void-plugin-cards` fills neutral card templates with owner text (after inline calls) and renders them to PNG with the sandboxed renderer ([Render Isolation](#render-isolation), via the `render` capability).
+
+- **Routes** (all owner-only via `ctx.guards.requireOwner`, under `/api/cards`): `GET /templates`, `POST /preview` (at most 120 a minute), `GET`/`POST /renders` (render at most 20 a minute), `GET /renders/:id/png`, `DELETE /renders/:id`. Ids pass `assertSafeId` and paths are built with `resolveInside`; the PNG is sent as an attachment with `X-Content-Type-Options: nosniff`. Request bodies use the core 100 kB cap.
+- **Input**: only the chosen template's fields, each a string with a length limit (and a line limit for list items and code), from a fixed set of templates, themes and sizes; anything else is a 400.
+- **No markup from text**: every piece of owner text and tool output is HTML-escaped (`&`, `<`, `>`, `"`, `'`) and placed only in element content; the only values written into attributes are numbers the server computes. The card page carries a Content-Security-Policy of `default-src 'none'; style-src 'unsafe-inline'`, so even a script that reached it would not run and nothing can be loaded; the renderer's network block applies on top. The page shows the preview in an `<iframe sandbox="">` (no scripts, no same-origin access).
+- **Rendering**: refused with 422 while an inline call has an error; at most 500 renders are kept (409 past that).
+- **Audit**: `plugin.cards.render.create` (id, template, theme, size, bytes, tool call count) and `plugin.cards.render.delete` (id). Never the card text.
+
 ## MUD World Lab
 
 `plugins/void-plugin-mud` generates worlds in the background into a staging area and runs headless play-throughs against them ([README](../plugins/void-plugin-mud/README.md#world-lab)).
@@ -432,6 +452,18 @@ Image generation ([IMAGEGEN.md](IMAGEGEN.md)) calls a backend the owner configur
 - **HTTP runner**: https, or plain http to localhost only; URLs with credentials, a query or a fragment are refused. The bearer token is the named secret `void-plugin-finetune/RUNNER_TOKEN` (write-only, registered with the scrubber), sent only to the configured runner. Runner answers are capped at 1 MiB, its job id must match `^[A-Za-z0-9_-]{1,80}$`, and its log lines are scrubbed before they are stored.
 - **Ollama**: model names and the `FROM` base are validated (`[a-z0-9._-]` with an optional namespace and tag), the adapter path must be the job's own output directory, and `ollama create` runs only when `ollama list` succeeds; otherwise the command is shown to the owner instead.
 - **Test seam**: `VOID_FINETUNE_FAKE_TRAINER=1` (unset by default) runs the bundled `tests/fake-axolotl.js` instead of Axolotl for local jobs; it can only run that file, and the page shows a badge while it is on.
+
+## Vocals Plugin
+
+`plugins/void-plugin-vocals` speaks text with a local text-to-speech engine (macOS `say`, eSpeak NG or Piper), optionally vocodes it onto a synth or library carrier, and saves finished takes into the audio library through the `audio` capability ([README](../plugins/void-plugin-vocals/README.md)). It runs nothing until the owner asks for a take.
+
+- **Routes** (all owner-only via `ctx.guards.requireOwner`, under `/api/vocals`): `GET /engines`, `GET /engines/:id/voices`, `PUT /settings`, `GET /carriers`, `GET`/`POST /takes`, `GET`/`DELETE /takes/:id`, `GET /takes/:id/audio`, `POST /takes/:id/save`. Take ids match `^take-\d{8}-[0-9a-f]{6}$` and paths are built with `resolveInside`; request bodies are checked field by field (unknown fields refused) under the core 100 kB JSON cap. Audio is served as `audio/wav` with `X-Content-Type-Options: nosniff`.
+- **Command execution** (`server/engines.js`): every engine runs through one wrapper that calls `execFile` with an absolute program path (found by scanning `PATH`, never a shell lookup), an argument array and `shell: false`, with a timeout (10 s for voice lists, 60 s for speech); a string argument list, a relative program or a `shell` option is refused. The commands are fixed: `say -v ?`, `say --voice=<voice> --file-format=WAVE --data-format=LEI16@22050 --output-file=<tmp> --input-file=<tmp>`, `espeak-ng --voices`, `espeak-ng -v <voice> -w <tmp> -f <tmp>` and `piper --model <model> --output_file <tmp>`.
+- **Text never reaches argv**: it is at most 1000 characters (control characters replaced) and goes to `say` and eSpeak in a 0600 temp file and to Piper on stdin, so text such as `"; rm -rf ~ #` or a leading `-` can never become an option or a command. The voice must be one of the engine's own listed voices (option-like names are dropped from the lists); `say` takes it as one `--voice=` token, eSpeak's are language codes that cannot start with a dash. Temp paths are absolute paths the plugin creates, removed after every run.
+- **No installs**: a missing engine is reported with a reason; the plugin never downloads or installs anything. The Piper model is a path the owner sets: absolute, ending in `.onnx`, an existing file.
+- **Limits**: engine output at most 50 MiB, speech at most 90 s, library carriers WAV only and at most 50 MiB, note lists at most 400 characters and 64 steps. One take renders at a time, 3 wait at most (429), 50 takes are kept at most (409). The vocoder is plain JS on decoded samples.
+- **Library**: `audio.add` stores a take as an audio-only track (no code, so federation never exports it) with `source: "plugin:void-plugin-vocals"`; `audio.file` only takes ids that pass `assertSafeId`.
+- **Audit**: `plugin.vocals.take.create` (take id, engine, voice, carrier type, text length), `plugin.vocals.take.save` (library track id), `plugin.vocals.take.delete` and `plugin.vocals.settings.update` (changed keys), plus `audio.library.add` with the plugin as actor. Never the text; socket events (`vocals:take`) carry the id and status only.
 
 ## Media Quality Checks
 
@@ -501,6 +533,7 @@ data/queues/<owner>/<name>.json 0600
 data/policy/               0700, rules.json and violations*.jsonl 0600
 data/void-plugin-discord/ settings.json, state.json, trust.json, archive*.jsonl 0600
 data/void-plugin-finetune/ datasets/<id>/ and jobs/<id>/ 0700, dataset files, job.json, config.yml, train.log, settings.json 0600
+data/void-plugin-vocals/  takes/ 0700, takes/<id>.json, takes/<id>.wav, settings.json 0600
 data/backups/snapshots/   0700 directories, 0600 files (also in the mirror)
 data/models/id_ed25519    0600 (owner read/write only)
 ```

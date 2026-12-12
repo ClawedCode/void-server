@@ -374,10 +374,14 @@ async function getMessages(chatId, options = {}) {
 }
 
 /**
- * Clear all messages in a chat (resets all branches to empty)
+ * Clear all messages in a chat (resets all branches to empty) and remove its turn logs, whose
+ * prompts would otherwise stay listed and turn numbers restart over them
  */
-function clearMessages(chatId) {
-  return mutateChat(chatId, chatTree.clearMessages);
+async function clearMessages(chatId) {
+  const result = await mutateChat(chatId, chatTree.clearMessages);
+  // Under the turns lock, so a log being written finishes first
+  if (result.success !== false) await withTurnsLock(chatId, () => fsp.rm(getTurnsDir(chatId), { recursive: true, force: true }));
+  return result;
 }
 
 /**

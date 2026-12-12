@@ -54,7 +54,7 @@ function CommandPalette({ open, onClose, plugins = [] }) {
     if (!open) return;
     setQuery('');
     setActive(0);
-    setRecentIds(readRecents(window.localStorage));
+    setRecentIds(readRecents());
   }, [open]);
 
   useEffect(() => {
@@ -71,7 +71,7 @@ function CommandPalette({ open, onClose, plugins = [] }) {
   const choose = index => {
     const row = rows[index];
     if (!row) return;
-    setRecentIds(pushRecent(window.localStorage, row.entry.id));
+    setRecentIds(pushRecent(undefined, row.entry.id));
     onClose();
     runEntry(row.entry, {
       navigate,

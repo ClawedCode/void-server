@@ -513,7 +513,7 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [], onOpenPalette })
       {sidebarOpen && isMobile && (
         <div
           data-testid="nav-mobile-overlay"
-          className="fixed inset-0 bg-black/50 z-40 md:hidden"
+          className="fixed inset-0 bg-background/75 backdrop-blur-sm z-40 md:hidden"
           onClick={toggleSidebar}
           style={{
             top: '56px', // Start below mobile header

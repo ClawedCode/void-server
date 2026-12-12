@@ -33,6 +33,7 @@ const { createPluginNotify } = require('./services/plugin-api/plugin-notify');
 const { createPluginImagegen } = require('./services/plugin-api/plugin-imagegen');
 const { createPluginMedia } = require('./services/plugin-api/plugin-media');
 const { createPluginIpfs } = require('./services/plugin-api/plugin-ipfs');
+const { createPluginAudio } = require('./services/plugin-api/plugin-audio');
 const { createPluginQueue } = require('./services/plugin-api/plugin-queue');
 const { createWorkerSupervisor } = require('./services/plugin-api/plugin-worker');
 const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-registry');
@@ -40,7 +41,7 @@ const { getIncidents } = require('./services/incident-service');
 const { SIZES: WIDGET_SIZES } = require('./services/dashboard-layout');
 const { createJsonBodyParser: createCoreJsonBodyParser } = require('./middleware/body-parser');
 
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs', 'queue'];
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs', 'queue', 'audio'];
 const PLUGIN_PREFIX = 'void-plugin-';
 
 // Manifest "bodyLimit" (e.g. "4mb"): JSON body cap for requests under the plugin's apiPath
@@ -347,7 +348,16 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
         })
         : undefined,
       // Time-slotted queues in data/queues/<plugin-name>/; core.queues overrides the store (tests)
-      queue: has('queue') ? createPluginQueue(core.queues, pluginName) : undefined
+      queue: has('queue') ? createPluginQueue(core.queues, pluginName) : undefined,
+      // The audio library and WAV codec; core.audioLibrary overrides the library service (tests)
+      audio: has('audio')
+        ? createPluginAudio({
+          library: core.audioLibrary || require('./services/audio-library-service'),
+          isEnabled: (id) => featuresOf(core).isEnabled(id),
+          audit: auditOf(core),
+          pluginName
+        })
+        : undefined
     },
     guards: { requireOwner },
     lib: {
@@ -391,15 +401,22 @@ function pluginMigrationOptions({ pluginName, pluginPath, manifest, dataRoot }) 
 }
 
 // Plugins the loader would load (valid name, not disabled) that ship a migrations/ directory.
+// A plugin that needs a newer server than appVersion is skipped (logged), as loadPlugin skips it.
 // A manifest.json that does not parse throws, naming the file.
-function findMigratablePlugins({ pluginDirs, pluginConfig = {} }) {
+function findMigratablePlugins({ pluginDirs, pluginConfig = {}, appVersion = null, log = console }) {
   return findPluginPaths(pluginDirs)
     .filter(pluginPath => fs.existsSync(path.join(pluginPath, 'migrations')))
     .flatMap(pluginPath => {
       const manifest = loadPluginManifest(pluginPath);
       const pluginName = manifest?.name || path.basename(pluginPath);
       const enabled = pluginConfig[pluginName]?.enabled !== false;
-      return isPluginName(pluginName) && enabled ? [{ pluginName, pluginPath, manifest }] : [];
+      if (!isPluginName(pluginName) || !enabled) return [];
+      const tooOld = minServerVersionError(manifest, appVersion);
+      if (tooOld) {
+        log.info(`⏭️ Skipping migrations for ${pluginName}: ${tooOld}`);
+        return [];
+      }
+      return [{ pluginName, pluginPath, manifest }];
     });
 }
 

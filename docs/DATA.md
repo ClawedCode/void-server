@@ -21,7 +21,7 @@ data/
 │   └── stages/         # Your staged prompts: <name>/stage-config.json + <stage>.md (see PROMPTS.md)
 ├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review (see below)
 ├── wallets/            # Wallet plugin data
-├── audio/              # moods/: mood files (<slug>.md, see Moods below); library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav from the audio renderer); analysis/: soundtrack analysis cache
+├── audio/              # moods/: mood files (<slug>.md, see Moods below); library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav from the audio renderer; audio-only tracks from plugins have <id>.json and <id>.wav, no .js); analysis/: soundtrack analysis cache
 ├── media/
 │   └── renders/        # Rendered media: <id>.<mp4|webm|gif|png> + <id>.json metadata; .tmp/ while a job runs (see Renders below)
 ├── health/             # dismissed.json: dismissed System Health warnings (id + message hash)
@@ -45,7 +45,9 @@ data/
 ├── queues/             # <plugin-name>/<name>.json: time-slotted plugin queues (0600; see Queues below)
 ├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
 ├── void-plugin-animation/ # Animation workspace: creations/<id>.json per creation, plus its versions' code (see below)
+├── void-plugin-cards/  # Cards plugin: renders/<id>.png and <id>.json per rendered card (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
+├── void-plugin-vocals/ # Vocals plugin: takes/<id>.json and <id>.wav, the Piper model setting (see below)
 ├── ai-providers.json   # AI provider configuration
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget, turn logs kept per chat
 ├── chat-index.json     # Cache of the chat list (title, dates, counts per chat); rebuilt from data/chats/ (see below)
@@ -292,6 +294,15 @@ Deleting the directory resets the bot to its defaults (off, dry run, no channels
 
 The video is never copied: it is the renderer's file in `data/media/renders/` (see [Renders](#renders)), named by `renderId`. Deleting a creation from the page deletes the render of every version and its code files too; an IPFS pin made by Export stays pinned (see `data/ipfs/`). Deleting the directory forgets every creation but leaves their renders on the Renders page.
 
+### Cards plugin (`data/void-plugin-cards/`)
+
+| Path | Contents |
+|------|----------|
+| `renders/<id>.png` | A rendered card, written atomically (0600). |
+| `renders/<id>.json` | Its record, written after the PNG (0600): `id`, `template`, `theme`, `size`, `width`, `height`, `fields` (the owner's text as typed, before inline tool calls were expanded), `bytes`, `sha256`, `createdAt`. |
+
+Ids are `<base36 time>-<12 hex digits>`. At most 500 renders are kept; the page refuses new renders past that. Deleting a render from the page removes both files; deleting the directory forgets every render.
+
 ### Image generation (`data/imagegen/`)
 
 | File | Contents |
@@ -316,6 +327,16 @@ Deleting an image from the gallery removes both files. Deleting `images/` emptie
 | `settings.json` | Runner settings: ssh host alias, remote directory, HTTP runner URL. 0600. The runner token is the named secret `void-plugin-finetune/RUNNER_TOKEN` in `secrets.json`. |
 
 Deleting a dataset or a finished job from the page removes its directory; deleting the whole directory removes every dataset, job and runner setting (a job that is still training keeps running until it ends). See the [plugin README](../plugins/void-plugin-finetune/README.md).
+
+### Vocals plugin (`data/void-plugin-vocals/`)
+
+| Path | Contents |
+|------|----------|
+| `takes/<id>.json` | One take (`take-<yyyymmdd>-<6 hex>`): `status` (`queued`, `rendering`, `done`, `failed`), `text`, `engine`, `voice`, `carrier` (`none`, `synth` with `notes`, `waveform`, `bpm`, or `library` with `trackId`), `vocoder` (`bands`, `formantShift`, `mix`, `peakDb`), `createdAt`, `startedAt`, `finishedAt`, `renderMs`, and once done `durationSec`, `sampleRate` and `size`; `error` when it failed; `libraryTrackId` and `savedAt` once saved to the audio library. Written atomically, 0600. |
+| `takes/<id>.wav` | The finished take: mono 16-bit PCM at the speech engine's sample rate. 0600. |
+| `settings.json` | `{ "piperModel": "/absolute/path/voice.onnx" }` or `null`. 0600. |
+
+A take left `queued` or `rendering` by a restart is marked `failed` when the plugin loads. Deleting a take from the page removes both files; a copy saved to the audio library stays there. Deleting the directory forgets every take and the Piper setting. See the [plugin README](../plugins/void-plugin-vocals/README.md).
 
 ### MUD world lab (`data/void-plugin-mud/staging/`, `balance/`)
 
@@ -364,7 +385,9 @@ The mood library (Audio › Moods) is `data/audio/moods/<slug>.md`: markdown wit
 }
 ```
 
-`codeSha256` tells whether the WAV is stale: compare it with the hash of the current `.js`. The issue codes and statistics are listed in [MEDIA.md](MEDIA.md#checks-of-the-result). Queued, running and failed renders live only in memory.
+`codeSha256` tells whether the WAV is stale: compare it with the hash of the current `.js`.
+
+A plugin with the `audio` capability can add **audio-only tracks** ([PLUGINS.md](PLUGINS.md#audio-library-audio-capability)): `<trackId>.wav` (written atomically) and `<trackId>.json`, with no `.js`. The id is `<plugin short name>-<yyyymmdd>-<6 hex>`, `source` is `plugin:<plugin name>`, and `render` has `file`, `format`, `size`, `sampleRate`, `channels`, `renderedAt` and `check` but no `codeSha256` or `renderMs`. They play and analyse like any rendered track; there is nothing to re-render, and federation export skips them (it only exports tracks with code). The issue codes and statistics are listed in [MEDIA.md](MEDIA.md#checks-of-the-result). Queued, running and failed renders live only in memory.
 
 ## Soundtrack analysis
 
