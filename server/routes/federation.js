@@ -20,6 +20,10 @@ const { requireFederationAuth, requireFederationRole, requirePeerTrustLevel } = 
 const { validateFederationEndpoint } = require('../utils/endpoint-validation');
 const { peerRequest } = require('../services/federation/peer-http');
 const audit = require('../services/audit-log');
+const { parseLimit } = require('../lib/pagination');
+
+// ?limit= on federation lists: a limit above 1000 means 1000
+const listLimit = (raw, fallback) => parseLimit(raw, { fallback, max: 1000, clamp: true });
 
 // Rate limiting configuration (can be overridden via environment variables)
 // Bounded env var parser to prevent DoS via misconfiguration
@@ -1096,11 +1100,12 @@ router.get('/marketplace/stats', async (req, res) => {
 
 // GET /api/federation/marketplace/top-memories - Get top quality memories
 router.get('/marketplace/top-memories', requireFederationRole('admin'), async (req, res) => {
-  const { limit, category, minScore } = req.query;
+  const { category, minScore } = req.query;
+  const limit = listLimit(req.query.limit, 20);
 
   const marketplace = await ensureMarketplaceInitialized();
   const memories = await marketplace.getTopMemories({
-    limit: Math.min(parseInt(limit, 10) || 20, 1000),
+    limit,
     category: category || null,
     minScore: Math.max(0, parseFloat(minScore) || 0)
   });
@@ -1114,11 +1119,11 @@ router.get('/marketplace/top-memories', requireFederationRole('admin'), async (r
 
 // GET /api/federation/marketplace/top-contributors - Get top contributors
 router.get('/marketplace/top-contributors', async (req, res) => {
-  const { limit } = req.query;
+  const limit = listLimit(req.query.limit, 20);
 
   const marketplace = await ensureMarketplaceInitialized();
   const contributors = await marketplace.getTopContributors({
-    limit: Math.min(parseInt(limit, 10) || 20, 1000)
+    limit
   });
 
   res.json({
@@ -1259,10 +1264,11 @@ router.get('/ipfs/stats', async (req, res) => {
 
 // GET /api/federation/ipfs/memories - List pinned memories
 router.get('/ipfs/memories', requireFederationRole('admin'), async (req, res) => {
-  const { limit, category } = req.query;
+  const { category } = req.query;
+  const limit = listLimit(req.query.limit, 100);
 
   const memories = await memoryIpfs.listPinnedMemories({
-    limit: Math.min(parseInt(limit, 10) || 100, 1000),
+    limit,
     category: category || null
   });
 

@@ -12,6 +12,10 @@ const chatFold = require('../services/chat-fold');
 const { getTreeStructure } = require('../services/chat-tree');
 const { verboseErrorHandler } = require('../middleware/error-handler');
 const { requireOwner } = require('../middleware/require-owner');
+const { parsePage } = require('../lib/pagination');
+
+// ?limit=&offset= on message lists: no limit means every message; a larger limit means this many
+const messagePage = (query) => parsePage(query, { defaultLimit: undefined, maxLimit: 10000, clamp: true });
 
 // ============================================================================
 // Chat Session Routes
@@ -151,12 +155,7 @@ router.post('/:id/message', async (req, res) => {
  * Get messages with optional pagination
  */
 router.get('/:id/messages', async (req, res) => {
-  const { limit, offset } = req.query;
-
-  const result = await chatService.getMessages(req.params.id, {
-    limit: limit ? parseInt(limit) : undefined,
-    offset: offset ? parseInt(offset) : 0
-  });
+  const result = await chatService.getMessages(req.params.id, messagePage(req.query));
 
   if (!result.success) {
     return res.status(404).json(result);
@@ -251,12 +250,9 @@ router.post('/:id/branch', async (req, res) => {
  * Get messages for a specific branch
  */
 router.get('/:id/branch/:branchId/messages', async (req, res) => {
-  const { limit, offset } = req.query;
-
   const result = await chatService.getMessages(req.params.id, {
     branchId: req.params.branchId,
-    limit: limit ? parseInt(limit) : undefined,
-    offset: offset ? parseInt(offset) : 0
+    ...messagePage(req.query)
   });
 
   if (!result.success) {

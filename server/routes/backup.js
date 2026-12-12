@@ -12,6 +12,7 @@ const { assertSnapshotId } = require('../services/backup-snapshots');
 const { requireOwner } = require('../middleware/require-owner');
 const { verboseErrorHandler } = require('../middleware/error-handler');
 const audit = require('../services/audit-log');
+const { parseLimit } = require('../lib/pagination');
 
 const backupService = getBackupService();
 
@@ -46,9 +47,10 @@ router.post('/run', requireOwner, async (req, res) => {
   res.status(statusOf(result)).json(result);
 });
 
-// GET /api/backup/history - Get backup history
+// GET /api/backup/history?limit= - Get backup history (newest first; a limit above the cap means the cap)
+const MAX_HISTORY = 1000;
 router.get('/history', async (req, res) => {
-  const limit = parseInt(req.query.limit) || 10;
+  const limit = parseLimit(req.query.limit, { fallback: 10, max: MAX_HISTORY, clamp: true });
   const history = await backupService.getBackupHistory(limit);
   res.json(history);
 });
