@@ -482,7 +482,10 @@ const checks = {
   },
 
   plugins: (ctx) => {
-    const pluginConfig = configFrom(path.join(ctx.root, 'config', 'plugins.json'))
+    // data/config/plugins.json, or the legacy config/plugins.json until migration 008 moves it
+    // (the same order as server/lib/plugin-config.js, which this script cannot require)
+    const configFile = [path.join(ctx.dataDir, 'config', 'plugins.json'), path.join(ctx.root, 'config', 'plugins.json')].find(file => fs.existsSync(file))
+    const pluginConfig = configFile ? configFrom(configFile) : {}
     const dirs = [path.join(ctx.root, 'plugins'), path.join(ctx.dataDir, 'plugins')]
     const found = dirs.filter(isDir).flatMap(dir => fs.readdirSync(dir)
       .filter(name => name.startsWith(PLUGIN_PREFIX))

@@ -376,6 +376,16 @@ test('plugins: ok for valid manifests, warn on unknown capabilities, fail on bro
   assert.equal(results['plugin:void-plugin-noentry'].status, 'fail')
 })
 
+test('plugins: the disabled state comes from data/config/plugins.json, or the legacy config/plugins.json before it is migrated', async (t) => {
+  const fx = fixture(t)
+  const detail = async () => (await runCheck(fakeDeps(fx), 'plugins')).find(r => r.id === 'plugin:void-plugin-good').detail
+  assert.doesNotMatch(await detail(), /disabled/)
+  write(path.join(fx.root, 'config', 'plugins.json'), JSON.stringify({ 'void-plugin-good': { enabled: false } }))
+  assert.match(await detail(), /disabled/)
+  write(path.join(fx.root, 'data', 'config', 'plugins.json'), JSON.stringify({ 'void-plugin-good': { enabled: true } }))
+  assert.doesNotMatch(await detail(), /disabled/, 'the data dir copy wins')
+})
+
 test('plugins: a worker plugin reports its last saved worker state; a crashed worker warns with its code', async (t) => {
   const fx = fixture(t)
   write(path.join(fx.root, 'plugins', 'void-plugin-bot', 'manifest.json'), JSON.stringify({ name: 'void-plugin-bot', capabilities: ['worker'] }))

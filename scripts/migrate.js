@@ -11,6 +11,7 @@
 const fs = require('fs')
 const path = require('path')
 const { runMigrations, getMigrationStatus } = require('../server/lib/migrations')
+const { legacyAppDir, readPluginConfig } = require('../server/lib/plugin-config')
 
 const ROOT = path.join(__dirname, '..')
 const FLAGS = ['--status', '--dry-run', '--core', '--help']
@@ -23,19 +24,16 @@ const USAGE = [
   '  --help      show this help'
 ].join('\n')
 
-const readPluginConfig = (appDir) => {
-  const file = path.join(appDir, 'config', 'plugins.json')
-  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}
-}
-
 const defaultOptions = () => {
   const { DATA_DIR } = require('../server/utils/data-dir')
+  const appDir = legacyAppDir()
   return {
     dataDir: DATA_DIR,
-    appDir: process.env.VOID_MIGRATIONS_APP_DIR ? path.resolve(process.env.VOID_MIGRATIONS_APP_DIR) : ROOT,
+    appDir,
     coreDir: path.join(__dirname, 'migrations'),
     pluginDirs: [path.join(ROOT, 'plugins'), path.join(DATA_DIR, 'plugins')],
-    pluginConfig: readPluginConfig(ROOT),
+    // Read before the core migrations run, so it may still come from the legacy config/plugins.json
+    pluginConfig: readPluginConfig({ dataDir: DATA_DIR, appDir }),
     appVersion: JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version,
     log: { info: console.log, warn: console.warn, error: console.error }
   }

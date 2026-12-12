@@ -96,7 +96,7 @@ COPY scripts/migrate.js scripts/mcp-stdio.js ./scripts/
 COPY scripts/migrations/ ./scripts/migrations/
 
 # Create directories for volume mounts
-RUN mkdir -p config backups logs data
+RUN mkdir -p backups logs data
 
 # Create non-root user for security (Debian syntax)
 RUN groupadd -g 1001 voidserver && \
