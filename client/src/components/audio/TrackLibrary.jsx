@@ -2,6 +2,8 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Library, Trash2, ChevronRight, Heart, Copy, Check, ArrowLeft, X } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { LoadError } from '../ui';
+import { apiJson } from '../../utils/api';
 import AudioPreviewPlayer from './AudioPreviewPlayer';
 import AudioTimeline from './AudioTimeline';
 import SoundtrackAnalysis from './SoundtrackAnalysis';
@@ -20,6 +22,7 @@ export default function TrackLibrary() {
   const navigate = useNavigate();
   const [tracks, setTracks] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [availableMoods, setAvailableMoods] = useState([]);
   const [trackAudioCode, setTrackAudioCode] = useState({});
   const [trackProgress, setTrackProgress] = useState({});
@@ -32,22 +35,27 @@ export default function TrackLibrary() {
     favoritesOnly: false,
   });
 
-  useEffect(() => {
-    const loadTracks = async () => {
-      setLoading(true);
-      const response = await fetch('/api/audio/library');
-      const data = await response.json();
+  const loadTracks = useCallback(async () => {
+    setLoading(true);
+    const data = await apiJson('/api/audio/library').catch(err => {
+      setLoadError(err);
+      return null;
+    });
+    if (data) {
+      setLoadError(null);
       setTracks(data.tracks || []);
-      setLoading(false);
-    };
-    const loadMoods = async () => {
-      const response = await fetch('/api/audio/moods');
-      const data = await response.json();
-      setAvailableMoods(data.moods || []);
-    };
-    loadTracks();
-    loadMoods();
+    }
+    setLoading(false);
   }, []);
+
+  useEffect(() => {
+    loadTracks();
+    // The mood filter and labels degrade to slugs when the list cannot be loaded
+    apiJson('/api/audio/moods').then(
+      data => setAvailableMoods(data.moods || []),
+      err => toast.error(`Moods: ${err.message}`)
+    );
+  }, [loadTracks]);
 
   // Load specific track when trackId changes (and again after a render updates its metadata)
   const loadDetails = useCallback(async () => {
@@ -55,11 +63,10 @@ export default function TrackLibrary() {
       setSelectedTrack(null);
       return;
     }
-    const response = await fetch(`/api/audio/library/${trackId}`);
-    if (response.ok) {
-      const data = await response.json();
-      setSelectedTrack(data.track);
-    }
+    await apiJson(`/api/audio/library/${trackId}`).then(
+      data => setSelectedTrack(data.track),
+      err => toast.error(`Could not load track: ${err.message}`)
+    );
   }, [trackId]);
 
   useEffect(() => {
@@ -93,9 +100,9 @@ export default function TrackLibrary() {
     const loadAudioCodeForTracks = async () => {
       for (const track of filteredTracks) {
         if (!trackAudioCode[track.id]) {
-          const response = await fetch(`/api/audio/library/${track.id}`);
-          if (!response.ok) continue;
-          const { track: full } = await response.json();
+          // Tracks whose code cannot be read stay without a preview
+          const data = await apiJson(`/api/audio/library/${track.id}`).catch(() => null);
+          const full = data?.track;
           if (full?.audioCode) {
             setTrackAudioCode(prev => ({ ...prev, [track.id]: full.audioCode }));
           }
@@ -110,18 +117,16 @@ export default function TrackLibrary() {
   }, [filteredTracks]);
 
   const handleToggleFavorite = async (trackId, currentFavorite) => {
-    const response = await fetch(`/api/audio/library/${trackId}/update`, {
+    const data = await apiJson(`/api/audio/library/${trackId}/update`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ favorite: !currentFavorite }),
+      body: { favorite: !currentFavorite },
+    }).catch(err => {
+      toast.error(`Failed to toggle favorite: ${err.message}`);
+      return null;
     });
+    if (!data) return;
 
-    if (!response.ok) {
-      toast.error('Failed to toggle favorite');
-      return;
-    }
-
-    const { track: updatedTrack } = await response.json();
+    const updatedTrack = data.track;
     setTracks(tracks.map(t => (t.id === trackId ? updatedTrack : t)));
     if (selectedTrack?.id === trackId) {
       setSelectedTrack({ ...selectedTrack, favorite: !currentFavorite });
@@ -135,18 +140,16 @@ export default function TrackLibrary() {
       return;
     }
 
-    const response = await fetch(`/api/audio/library/${trackId}/reclassify`, {
+    const data = await apiJson(`/api/audio/library/${trackId}/reclassify`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mood: newMood }),
+      body: { mood: newMood },
+    }).catch(err => {
+      toast.error(`Failed to reclassify track: ${err.message}`);
+      return null;
     });
+    if (!data) return;
 
-    if (!response.ok) {
-      toast.error('Failed to reclassify track');
-      return;
-    }
-
-    const { track: updatedTrack } = await response.json();
+    const updatedTrack = data.track;
     setTracks(tracks.map(t => (t.id === trackId ? updatedTrack : t)));
 
     const moodLabel = availableMoods.find(m => m.value === newMood)?.label || newMood;
@@ -155,12 +158,11 @@ export default function TrackLibrary() {
   };
 
   const handleDelete = async id => {
-    const response = await fetch(`/api/audio/library/${id}`, { method: 'DELETE' });
-
-    if (!response.ok) {
-      toast.error('Failed to delete track');
-      return;
-    }
+    const deleted = await apiJson(`/api/audio/library/${id}`, { method: 'DELETE' }).catch(err => {
+      toast.error(`Failed to delete track: ${err.message}`);
+      return null;
+    });
+    if (!deleted) return;
 
     setTracks(tracks.filter(t => t.id !== id));
     toast.success('Track deleted');
@@ -179,8 +181,11 @@ export default function TrackLibrary() {
       return;
     }
 
-    const response = await fetch(`/api/audio/library/${track.id}`);
-    const data = await response.json();
+    const data = await apiJson(`/api/audio/library/${track.id}`).catch(err => {
+      toast.error(err.message);
+      return null;
+    });
+    if (!data) return;
     if (data.track?.audioCode) {
       if (!(await copyText(data.track.audioCode, { success: 'Code copied' }))) return;
       setCopiedTrackId(track.id);
@@ -395,6 +400,12 @@ export default function TrackLibrary() {
         <div className="text-[var(--color-text-secondary)] text-center py-12">
           Loading tracks...
         </div>
+      ) : loadError ? (
+        <LoadError
+          title="Could not load the track library"
+          error={loadError}
+          onRetry={loadTracks}
+        />
       ) : filteredTracks.length === 0 ? (
         <div className="text-center py-12 text-[var(--color-text-secondary)]">
           <Library className="w-12 h-12 mx-auto mb-4 opacity-30" />

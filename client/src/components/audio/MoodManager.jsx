@@ -1,10 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Music, ChevronRight, Code, FileText, Zap, PlayCircle, Edit } from 'lucide-react';
 import toast from 'react-hot-toast';
 import AudioPreviewPlayer from './AudioPreviewPlayer';
 import MoodAudioTimeline from './MoodAudioTimeline';
-import { Tabs } from '../ui';
+import { LoadError, Tabs } from '../ui';
+import { apiJson } from '../../utils/api';
 import { extractAudioFingerprint } from '../../utils/audioFingerprintExtractor';
 
 const MOOD_TABS = [
@@ -27,6 +28,7 @@ export default function MoodManager() {
   const [moods, setMoods] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [selectedMood, setSelectedMood] = useState(null);
   const [moodContent, setMoodContent] = useState('');
   const [previewCode, setPreviewCode] = useState('');
@@ -36,21 +38,26 @@ export default function MoodManager() {
   const [saving, setSaving] = useState(false);
 
   // Load moods list
-  useEffect(() => {
-    const loadMoods = async () => {
-      setLoading(true);
-      const res = await fetch('/api/audio/moods');
-      const data = await res.json();
-      setMoods(data.moods || []);
-
-      const catRes = await fetch('/api/audio/moods/categories');
-      const catData = await catRes.json();
-      setCategories(catData.categories || []);
-
-      setLoading(false);
-    };
-    loadMoods();
+  const loadMoods = useCallback(async () => {
+    setLoading(true);
+    const loaded = await Promise.all([
+      apiJson('/api/audio/moods'),
+      apiJson('/api/audio/moods/categories'),
+    ]).catch(err => {
+      setLoadError(err);
+      return null;
+    });
+    if (loaded) {
+      setLoadError(null);
+      setMoods(loaded[0].moods || []);
+      setCategories(loaded[1].categories || []);
+    }
+    setLoading(false);
   }, []);
+
+  useEffect(() => {
+    loadMoods();
+  }, [loadMoods]);
 
   // Load selected mood details
   useEffect(() => {
@@ -63,26 +70,22 @@ export default function MoodManager() {
     }
 
     const loadMoodDetails = async () => {
-      const contentRes = await fetch('/api/audio/moods/content', {
+      const contentData = await apiJson('/api/audio/moods/content', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ moodSlug: slug }),
+        body: { moodSlug: slug },
+      }).catch(err => {
+        toast.error(`Mood file: ${err.message}`);
+        return null;
       });
-      const contentData = await contentRes.json();
-      if (contentData.content) {
+      if (contentData?.content) {
         setMoodContent(contentData.content);
         setEditedContent(contentData.content);
       }
 
-      const previewRes = await fetch(`/api/audio/moods/${slug}/preview`);
-      if (previewRes.ok) {
-        const previewData = await previewRes.json();
-        setPreviewCode(previewData.previewCode || '');
-        setFingerprint(extractAudioFingerprint(previewData.previewCode || ''));
-      } else {
-        setPreviewCode('');
-        setFingerprint(null);
-      }
+      // A mood without preview code just shows no preview
+      const previewData = await apiJson(`/api/audio/moods/${slug}/preview`).catch(() => null);
+      setPreviewCode(previewData?.previewCode || '');
+      setFingerprint(previewData ? extractAudioFingerprint(previewData.previewCode || '') : null);
 
       const mood = moods.find(m => m.value === slug);
       setSelectedMood(mood || { value: slug, label: slug });
@@ -113,18 +116,16 @@ export default function MoodManager() {
     if (!slug) return;
 
     setSaving(true);
-    const res = await fetch('/api/audio/moods/update', {
+    await apiJson('/api/audio/moods/update', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ moodSlug: slug, content: editedContent }),
-    });
-
-    if (res.ok) {
-      setMoodContent(editedContent);
-      toast.success('Mood file saved');
-    } else {
-      toast.error('Failed to save mood file');
-    }
+      body: { moodSlug: slug, content: editedContent },
+    }).then(
+      () => {
+        setMoodContent(editedContent);
+        toast.success('Mood file saved');
+      },
+      err => toast.error(`Failed to save mood file: ${err.message}`)
+    );
     setSaving(false);
   };
 
@@ -144,6 +145,8 @@ export default function MoodManager() {
 
         {loading ? (
           <div className="text-[var(--color-text-secondary)]">Loading moods...</div>
+        ) : loadError ? (
+          <LoadError title="Could not load moods" error={loadError} onRetry={loadMoods} />
         ) : (
           <div className="space-y-6">
             {categories.map(category => (
