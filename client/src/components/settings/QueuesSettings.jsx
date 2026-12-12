@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, ListOrdered } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { apiJson } from '../utils/api';
-import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
-import { formatDuration } from '../utils/format';
-import { SlotQueueList, confirm } from './ui';
+import { apiJson } from '../../utils/api';
+import { useVisibleRefetch } from '../../hooks/useVisibleRefetch';
+import { formatDuration } from '../../utils/format';
+import { SlotQueueList, confirm } from '../ui';
 
 const REFRESH_MS = 15000;
 

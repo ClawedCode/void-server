@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Copy, KeyRound, Plug, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { apiJson } from '../utils/api';
-import { fetchOwnerStatus } from '../utils/owner';
-import { copyText } from '../utils/clipboard';
+import { apiJson } from '../../utils/api';
+import { fetchOwnerStatus } from '../../utils/owner';
+import { copyText } from '../../utils/clipboard';
 
 const SERVER_NAME = 'void-memory';
 // Used in snippets when the key is not on screen: MCP clients and shells expand it from the environment

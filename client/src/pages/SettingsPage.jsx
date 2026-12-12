@@ -14,16 +14,16 @@ import {
 import toast from 'react-hot-toast';
 import { useTheme } from '../contexts/ThemeContext';
 import AiSettings from '../components/ai/AiSettings';
-import OwnerAccessCard from '../components/OwnerAccessCard';
+import OwnerAccessCard from '../components/settings/OwnerAccessCard';
 import TailscaleCard from '../components/exposure/TailscaleCard';
-import SecretsCard from '../components/SecretsCard';
-import JobsSettings from '../components/JobsSettings';
-import QueuesSettings from '../components/QueuesSettings';
-import McpCard from '../components/McpCard';
-import FeaturesSettings from '../components/FeaturesSettings';
-import PolicySettings from '../components/PolicySettings';
-import ImagegenSettings from '../components/ImagegenSettings';
-import ApiExplorer from '../components/ApiExplorer';
+import SecretsCard from '../components/settings/SecretsCard';
+import JobsSettings from '../components/settings/JobsSettings';
+import QueuesSettings from '../components/settings/QueuesSettings';
+import McpCard from '../components/settings/McpCard';
+import FeaturesSettings from '../components/settings/FeaturesSettings';
+import PolicySettings from '../components/settings/PolicySettings';
+import ImagegenSettings from '../components/settings/ImagegenSettings';
+import ApiExplorer from '../components/settings/ApiExplorer';
 import { PageHeader, Tabs } from '../components/ui';
 
 const TABS = [

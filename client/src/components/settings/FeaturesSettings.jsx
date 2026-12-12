@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import toast from 'react-hot-toast';
 import { ToggleRight, RotateCcw, Lock, RefreshCw } from 'lucide-react';
-import { ToggleSwitch, Spinner, confirm } from './ui';
-import { featureStore } from '../lib/featureStore';
-import { useFeatures } from '../hooks/useFeatures';
+import { ToggleSwitch, Spinner, confirm } from '../ui';
+import { featureStore } from '../../lib/featureStore';
+import { useFeatures } from '../../hooks/useFeatures';
 
 const SOURCE_LABELS = { override: 'Set here', detected: 'Detected', default: 'Default' };
 
