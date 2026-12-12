@@ -26,15 +26,19 @@ const resolveInside = (baseDir, ...segments) => {
   return target
 }
 
-// A regular file inside baseDir, named relative to it (or absolute inside it). Symlinks must not lead
-// out of it. Resolves to the real path; 400 for a path outside or not a file, 404 when missing.
-const resolveDataFile = async (baseDir, requested, label = 'path') => {
+// An existing entry inside baseDir, named relative to it (or absolute inside it). Symlinks must not lead
+// out of it. Resolves to the real path; 400 for a path outside or of the wrong kind, 404 when missing.
+const resolveDataEntry = (kind) => async (baseDir, requested, label = 'path') => {
   if (typeof requested !== 'string' || !requested.trim()) throw new HttpError(400, `${label} must be a non-empty string`)
   const candidate = resolveInside(baseDir, requested)
-  const real = await fsp.realpath(candidate).catch(() => { throw new HttpError(404, 'File not found') })
+  const real = await fsp.realpath(candidate).catch(() => { throw new HttpError(404, `${kind === 'file' ? 'File' : 'Directory'} not found`) })
   if (!isInside(await fsp.realpath(baseDir), real)) throw new HttpError(400, 'Path escapes data directory')
-  if (!(await fsp.stat(real)).isFile()) throw new HttpError(400, `${label} must name a file`)
+  const stats = await fsp.stat(real)
+  if (kind === 'file' ? !stats.isFile() : !stats.isDirectory()) throw new HttpError(400, `${label} must name a ${kind}`)
   return real
 }
 
-module.exports = { isSafeId, assertSafeId, resolveInside, isInside, resolveDataFile }
+const resolveDataFile = resolveDataEntry('file')
+const resolveDataDir = resolveDataEntry('directory')
+
+module.exports = { isSafeId, assertSafeId, resolveInside, isInside, resolveDataFile, resolveDataDir }
