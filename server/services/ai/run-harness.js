@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const childProcess = require('child_process');
+const { StringDecoder } = require('string_decoder');
 const { harnessById } = require('./harnesses');
 const { materialize, resolveSecrets } = require('./materialize');
 const { findUnsafeArgs } = require('./safety');
@@ -146,6 +147,9 @@ const killTree = (child, killGroup) => {
   child.kill('SIGKILL');
 };
 
+// opts.cwd runs the harness in that existing directory instead of its isolated one (the args stay the catalog's),
+// opts.onOutput(text, 'stdout' | 'stderr') sees output as it arrives, and aborting opts.signal kills the run
+// (errorCode 'cancelled'). Results of a run that exited carry its exitCode.
 const runHarness = (preset, prompt, opts = {}) => {
   const {
     tier = 'medium',
@@ -156,6 +160,9 @@ const runHarness = (preset, prompt, opts = {}) => {
     maxOutputBytes = OUTPUT_LIMIT_BYTES,
     images = [],
     stageRoot = os.tmpdir(),
+    cwd = null,
+    onOutput = null,
+    signal = null,
   } = opts;
   const model = tierModel(preset, tier);
   const start = Date.now();
@@ -167,6 +174,8 @@ const runHarness = (preset, prompt, opts = {}) => {
     return { model, duration: Date.now() - start, ...r };
   };
 
+  const cancelled = { success: false, errorCode: 'cancelled', error: 'Cancelled' };
+  if (signal?.aborted) return Promise.resolve(done(cancelled));
   const m = materialize(preset, { runtimes });
   if (!m.ok) return Promise.resolve(done({ success: false, error: m.error }));
 
@@ -190,7 +199,11 @@ const runHarness = (preset, prompt, opts = {}) => {
   } catch (e) {
     return Promise.resolve(done({ success: false, error: e.message }));
   }
-  if (inv.cwd) {
+  if (cwd && !fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
+    return Promise.resolve(done({ success: false, error: 'The working directory does not exist' }));
+  }
+  if (cwd) inv.cwd = cwd;
+  else if (inv.cwd) {
     try { fs.mkdirSync(inv.cwd, { recursive: true }); } catch (e) {
       return Promise.resolve(done({ success: false, error: `Cannot prepare working directory: ${e.message}` }));
     }
@@ -204,10 +217,12 @@ const runHarness = (preset, prompt, opts = {}) => {
     let timedOut = false;
     let settled = false;
     let timer = null;
+    let onAbort = null;
     const finish = (r) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       resolve(done(r));
     };
 
@@ -229,40 +244,54 @@ const runHarness = (preset, prompt, opts = {}) => {
       killTree(child, killGroup);
       finish({ success: false, errorCode: 'timeout', error: `Harness timed out after ${limit}ms` });
     }, limit);
-
-    // Chunks are kept as Buffers and decoded once, so a multibyte character split across chunks survives.
-    const collect = (into) => (d) => {
-      if (settled) return;
-      const chunk = Buffer.isBuffer(d) ? d : Buffer.from(String(d));
-      outputBytes += chunk.length;
-      if (outputBytes > maxOutputBytes) {
-        timedOut = true; // the close that follows the kill is not a result
-        child.stdin?.end();
-        killTree(child, killGroup);
-        const mib = Math.round(maxOutputBytes / (1024 * 1024));
-        return finish({
-          success: false,
-          errorCode: 'output-limit',
-          error: `Harness output exceeded ${mib >= 1 ? `${mib} MiB` : `${maxOutputBytes} bytes`}; the process was stopped (output-limit)`,
-        });
-      }
-      into.push(chunk);
+    onAbort = () => {
+      timedOut = true; // the close that follows the kill is not a result
+      child.stdin?.end();
+      killTree(child, killGroup);
+      finish(cancelled);
     };
-    child.stdout?.on('data', collect(out));
-    child.stderr?.on('data', collect(err));
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    // Chunks are kept as Buffers and decoded once, so a multibyte character split across chunks survives
+    // (onOutput gets them through a per-stream decoder for the same reason).
+    const collect = (into, stream) => {
+      const decoder = onOutput ? new StringDecoder('utf8') : null;
+      return (d) => {
+        if (settled) return;
+        const chunk = Buffer.isBuffer(d) ? d : Buffer.from(String(d));
+        outputBytes += chunk.length;
+        if (outputBytes > maxOutputBytes) {
+          timedOut = true; // the close that follows the kill is not a result
+          child.stdin?.end();
+          killTree(child, killGroup);
+          const mib = Math.round(maxOutputBytes / (1024 * 1024));
+          return finish({
+            success: false,
+            errorCode: 'output-limit',
+            error: `Harness output exceeded ${mib >= 1 ? `${mib} MiB` : `${maxOutputBytes} bytes`}; the process was stopped (output-limit)`,
+          });
+        }
+        into.push(chunk);
+        const text = decoder?.write(chunk);
+        if (text) onOutput(text, stream);
+      };
+    };
+    child.stdout?.on('data', collect(out, 'stdout'));
+    child.stderr?.on('data', collect(err, 'stderr'));
     const text = (chunks) => Buffer.concat(chunks).toString('utf8');
     child.stdin?.on('error', () => {});
     child.on('error', (e) => finish({ success: false, error: `Failed to start ${inv.command}: ${e.message}` }));
     child.on('close', (code) => {
       if (timedOut) return;
+      const exited = (r) => finish({ ...r, exitCode: code });
       const streamed = inv.outputFormat === 'stream-json' ? parseStreamJsonResult(text(out)) : null;
       if (streamed) {
-        if (!streamed.ok) return finish({ success: false, error: (streamed.text.trim() || `Exited with code ${code}`).slice(0, 2000) });
-        return finish({ success: true, content: streamed.text.trim() });
+        if (!streamed.ok) return exited({ success: false, error: (streamed.text.trim() || `Exited with code ${code}`).slice(0, 2000) });
+        return exited({ success: true, content: streamed.text.trim() });
       }
-      if (code !== 0) return finish({ success: false, error: (text(err).trim() || `Exited with code ${code}`).slice(0, 2000) });
-      if (inv.outputFormat === 'stream-json') return finish({ success: false, error: 'The CLI returned no result' });
-      finish({ success: true, content: text(out).trim() });
+      if (code !== 0) return exited({ success: false, error: (text(err).trim() || `Exited with code ${code}`).slice(0, 2000) });
+      if (inv.outputFormat === 'stream-json') return exited({ success: false, error: 'The CLI returned no result' });
+      exited({ success: true, content: text(out).trim() });
     });
 
     if (inv.stdin != null) child.stdin?.write(inv.stdin);

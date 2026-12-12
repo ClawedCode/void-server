@@ -6,7 +6,7 @@ const fs = require('fs')
 const path = require('path')
 
 const ROOT = path.join(__dirname, '../../..')
-const CODE_DIRS = ['server', 'scripts', 'plugins/void-plugin-mud/server', 'plugins/void-plugin-discord/server', 'plugins/void-plugin-finetune/server', 'plugins/void-plugin-animation/server', 'plugins/void-plugin-ascii/server', 'plugins/void-plugin-cards/server']
+const CODE_DIRS = ['server', 'scripts', 'plugins/void-plugin-mud/server', 'plugins/void-plugin-discord/server', 'plugins/void-plugin-finetune/server', 'plugins/void-plugin-animation/server', 'plugins/void-plugin-ascii/server', 'plugins/void-plugin-cards/server', 'plugins/void-plugin-devtools/server']
 const CODE_FILES = ['ecosystem.config.js']
 const COMPOSE_FILES = ['docker-compose.yml']
 // Set by the OS, the shell or PM2, not by the user

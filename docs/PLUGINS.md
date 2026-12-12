@@ -227,6 +227,7 @@ Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error ha
 | `ctx.services.media` | `{ render, still, get, file, remove, checkGlsl }` for the code-to-video renderer and its quality gates, only with the `media` capability |
 | `ctx.services.ipfs` | `{ status(), add(input, { name }) }` pins content on the owner's IPFS node, only with the `ipfs` capability |
 | `ctx.services.queue` | `{ open(name, options), list(), delete(name) }` for the plugin's own time-slotted queues, only with the `queue` capability |
+| `ctx.services.checkout` | `{ root, isTestCheckout, agents(), runAgent(options) }`: the directory void-server runs from and the owner's CLI harness presets run in it, only with the `checkout` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
 | `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `writeFileAtomic`, `updateJson`, `withLock`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)) |
 | `ctx.audit(req, action, target, detail)` | Records an owner action in the audit log as `plugin.<short-name>.<action>`; `action` matches `^[a-z][a-z0-9_.-]{0,63}$`. Put ids and changed keys in `detail`, never secrets or message text |
@@ -245,7 +246,7 @@ Ids that arrive in a request must pass `ctx.lib.assertSafeId` (`^[A-Za-z0-9_-]{1
 Plugins declare what they need in `manifest.json`; unknown names are ignored with a warning.
 
 ```json
-{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets", "media", "ipfs", "queue"] }
+{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets", "media", "ipfs", "queue", "checkout"] }
 ```
 
 | Capability | Effect |
@@ -265,6 +266,7 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 | `media` | `ctx.services.media` renders GLSL, canvas or three.js code to video or a still with the shared renderer and runs its quality gates; see [Rendering media](#rendering-media-media-capability) below. |
 | `ipfs` | `ctx.services.ipfs` pins files or buffers on the owner's IPFS node; see [Pinning to IPFS](#pinning-to-ipfs-ipfs-capability) below. |
 | `queue` | `ctx.services.queue` keeps the plugin's own time-slotted queues of sequenced work (renders, imports), with retries and an owner view on the Jobs page; see [Time-slotted queues](#time-slotted-queues-queue-capability) below. |
+| `checkout` | `ctx.services.checkout` is for owner tools that work on the void-server checkout itself; see [The checkout](#the-checkout-checkout-capability) below. It hands the plugin the checkout path and a way to run the owner's CLI agents there, so declare it only for a plugin meant to have that much reach (the [devtools plugin](../plugins/void-plugin-devtools/README.md) is the one that ships). |
 
 ### Images in plugin AI
 
@@ -491,6 +493,22 @@ module.exports = async (app, ctx) => {
 
 A queue holds at most 1000 items; enqueue answers 409 when it is full. Invalid input rejects with `HttpError(400)`, an unknown item with 404, a wrong state with 409. Queues are stored in `data/queues/<plugin-name>/<name>.json` ([DATA.md](DATA.md#queues)) and outlive the plugin being disabled; a plugin can never open another plugin's queue.
 
+### The checkout (`checkout` capability)
+
+```javascript
+const { root, agents, runAgent } = ctx.services.checkout;
+// root: the absolute path of the directory void-server runs from
+const offered = agents().filter(a => a.offered);   // [{ id, name, harness, harnessLabel, offered, reason }]
+const controller = new AbortController();
+const result = await runAgent({ preset: offered[0].id, prompt: 'What does server/index.js do?', signal: controller.signal, onOutput: (text, stream) => {}, timeoutMs: 600000 });
+// { success, exitCode, errorCode ('timeout', 'cancelled', ...), error, content, durationMs, model }
+```
+
+- `root` is the install directory, or `VOID_TEST_CHECKOUT_DIR` when that tests-only variable is set (`isTestCheckout` is then `true`); it is not checked to be a git repository.
+- `agents()` lists every stored AI preset (never its key or endpoint) with `offered` and, when not offered, `reason`: built-in (HTTP) presets have no CLI, a disabled preset is off, and a harness whose invocation would carry a permission-bypass flag is never offered.
+- `runAgent` runs an offered preset through the shared harness runner (`server/services/ai/run-harness.js`) with the catalog's own arguments, so the CLI keeps the restrictions chat gives it (see [AI-PROVIDERS.md](AI-PROVIDERS.md#text-only-harnesses)); only the working directory is `root` instead of the empty harness directory. The prompt (1-20000 characters, no NUL) is scrubbed like every AI prompt. `onOutput` gets stdout and stderr as they arrive, aborting `signal` kills the CLI's process group, and `timeoutMs` is 10 s to 60 min (default 10 min). Bad input is a 400, an unknown preset a 404, one that is not offered or not ready a 409; a run that fails resolves with `success: false`.
+- The run is not recorded in the usage ledger, and nothing is audited for you: audit the owner's action yourself.
+
 ### Notifications (`notify` capability)
 
 Tell the owner about something that needs their attention later (a finished digest, a failed sync, an expiring token) without them watching your page. Items show under the bell in the header; new `high` and `critical` ones also raise a toast.
@@ -692,6 +710,21 @@ import { useWalkthroughBridge } from '@void/walkthrough/useWalkthroughBridge';
 | Core plugins | `plugins/` | Shipped with void-server |
 | User plugins | `data/plugins/` | Installed from the Plugins page (or placed by hand, then rebuild the client); persists in Docker |
 | Plugin data | `data/<plugin-name>/` | User data for any plugin |
+
+### Core plugins
+
+| Plugin | What it is |
+|--------|------------|
+| [void-plugin-animation](../plugins/void-plugin-animation/README.md) | Generative animation workspace: content skills rendered to video, AI review, IPFS export |
+| [void-plugin-ascii](../plugins/void-plugin-ascii/README.md) | ASCII block letters and pure text tools for MCP clients and inline calls |
+| [void-plugin-cards](../plugins/void-plugin-cards/README.md) | Neutral text cards rendered to PNG |
+| [void-plugin-devtools](../plugins/void-plugin-devtools/README.md) | Owner-only processes (with kill), git for the checkout and an agent console for CLI harness presets; grants full process, git and agent control to the owner session |
+| [void-plugin-discord](../plugins/void-plugin-discord/README.md) | Presence bot for the owner's own Discord server |
+| [void-plugin-finetune](../plugins/void-plugin-finetune/README.md) | Fine-tuning datasets from the owner's chats and memories, and training jobs |
+| [void-plugin-mud](../plugins/void-plugin-mud/README.md) | Game-master studio for AI-narrated MUD games |
+| [void-plugin-verify](../plugins/void-plugin-verify/README.md) | Client-side Ed25519 signature verification |
+
+Every core plugin is enabled until the owner turns it off on the Plugins page; the plugin system has no default-off flag.
 
 ## Available Runtime Dependencies
 

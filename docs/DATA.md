@@ -46,6 +46,7 @@ data/
 ├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
 ├── void-plugin-animation/ # Animation workspace: creations/<id>.json per creation, plus its versions' code (see below)
 ├── void-plugin-cards/  # Cards plugin: renders/<id>.png and <id>.json per rendered card (see below)
+├── void-plugin-devtools/ # Devtools plugin: sessions/<id>.json per agent console session (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── ai-providers.json   # AI provider configuration
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget, turn logs kept per chat
@@ -301,6 +302,14 @@ The video is never copied: it is the renderer's file in `data/media/renders/` (s
 | `renders/<id>.json` | Its record, written after the PNG (0600): `id`, `template`, `theme`, `size`, `width`, `height`, `fields` (the owner's text as typed, before inline tool calls were expanded), `bytes`, `sha256`, `createdAt`. |
 
 Ids are `<base36 time>-<12 hex digits>`. At most 500 renders are kept; the page refuses new renders past that. Deleting a render from the page removes both files; deleting the directory forgets every render.
+
+### Devtools plugin (`data/void-plugin-devtools/`)
+
+| Path | Contents |
+|------|----------|
+| `sessions/<id>.json` | One agent console session (directory 0700, file 0600), written atomically when it starts and when it ends: `id`, `preset`, `presetName`, `harness`, `harnessLabel`, `prompt` (as typed), `timeoutMinutes`, `status` (`running`, `done`, `failed`, `timeout`, `cancelled`, `interrupted`), `startedAt`, `endedAt`, `exitCode`, `error`, `output` (stdout and stderr as they arrived, scrubbed of secrets, at most 256 KiB) and `outputTruncated`. |
+
+Ids are `<base36 time>-<6 hex digits>`. The newest 100 sessions are kept; older files are deleted when a session ends. A session still `running` when the server starts again is rewritten as `interrupted`. Deleting the directory forgets the history. The plugin keeps nothing else: processes and git state are read live.
 
 ### Image generation (`data/imagegen/`)
 
