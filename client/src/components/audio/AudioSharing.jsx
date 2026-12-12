@@ -329,7 +329,7 @@ export default function AudioSharing() {
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <span
-                      className={`w-2 h-2 rounded-full flex-shrink-0 ${isOnline ? 'bg-success' : 'bg-gray-500'}`}
+                      className={`w-2 h-2 rounded-full flex-shrink-0 ${isOnline ? 'bg-success' : 'bg-text-tertiary'}`}
                     />
                     <span className="text-sm text-[var(--color-text-primary)] truncate">
                       {peer.serverId}

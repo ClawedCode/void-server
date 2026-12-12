@@ -48,12 +48,6 @@ export const droppedSummary = stats => {
   return rows.filter(row => row.count > 0);
 };
 
-export const formatBytes = bytes => {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-};
-
 // A command for the owner to copy into a terminal: arguments with anything but safe characters single-quoted
 const quote = arg => (/^[A-Za-z0-9_./:=@%+-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, "'\\''")}'`);
 export const displayCommand = args => args.map(quote).join(' ');

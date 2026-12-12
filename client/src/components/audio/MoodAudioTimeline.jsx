@@ -151,7 +151,7 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
   const currentBar = Math.floor(currentTime / ((60 / bpm) * 4));
 
   return (
-    <div className="border border-[var(--color-primary)] rounded-lg p-4 bg-black/30 mt-4">
+    <div className="border border-[var(--color-primary)] rounded-lg p-4 bg-background/60 mt-4">
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <Music className="w-5 h-5 text-[var(--color-primary)]" />
