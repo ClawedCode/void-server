@@ -3,6 +3,7 @@ import { Save, X, RefreshCw, AlertTriangle, Database, Check } from 'lucide-react
 import toast from 'react-hot-toast';
 import SnapshotsPanel from '../backup/SnapshotsPanel';
 import { apiJson } from '../../utils/api';
+import { formatBytes, formatDate, formatDuration } from '../../utils/format';
 
 // ============================================
 // MAINTENANCE TAB COMPONENT (Database Backup)
@@ -142,26 +143,6 @@ function MaintenanceTab() {
     if (!data) return;
     toast.success('Configuration updated');
     loadStatus();
-  };
-
-  const formatBytes = bytes => {
-    if (bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return Math.round((bytes / Math.pow(k, i)) * 100) / 100 + ' ' + sizes[i];
-  };
-
-  const formatDuration = ms => {
-    if (ms < 1000) return `${ms}ms`;
-    if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
-    return `${(ms / 60000).toFixed(1)}m`;
-  };
-
-  const formatDate = dateString => {
-    if (!dateString) return 'Never';
-    const date = new Date(dateString);
-    return date.toLocaleString();
   };
 
   if (loading) {
@@ -446,7 +427,7 @@ function MaintenanceTab() {
                       <>
                         <p className="text-sm text-text-primary">{formatBytes(backup.size)}</p>
                         <p className="text-xs text-text-tertiary">
-                          {formatDuration(backup.duration)}
+                          {formatDuration(backup.duration, { compact: true })}
                         </p>
                         {backup.stats && (
                           <p className="text-xs text-text-tertiary">

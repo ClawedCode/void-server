@@ -3,14 +3,13 @@
  * Each function returns array of area rectangles with conceptual anchor positions and metadata
  */
 
-const { randomInt, randomChoice } = require('../core/rng');
+const { randomInt } = require('../core/rng');
 const { overlapsAny, rectInBounds } = require('../core/geometry');
 const { poissonSample } = require('./area-placer');
 const {
   getTemplate,
   getSizeMultiplier,
-  parsePosition,
-  matchesPattern
+  parsePosition
 } = require('./template-loader');
 
 /**
@@ -55,9 +54,6 @@ function generateFromTemplate(templateId, params, rng) {
   const { gridSize, areaConfig } = params;
   const { minSize, maxSize, count, padding } = areaConfig;
   const baseSize = (minSize + maxSize) / 2;
-
-  const centerX = Math.floor(gridSize.w / 2);
-  const centerY = Math.floor(gridSize.h / 2);
 
   const anchors = [];
   const anchorMetadata = [];

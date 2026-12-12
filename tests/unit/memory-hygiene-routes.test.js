@@ -6,7 +6,9 @@ const express = require('express')
 const { createHygieneRouter } = require('../../server/routes/memory-hygiene')
 const { errorHandler } = require('../../server/middleware/error-handler')
 
-const startApp = async (t, { available = true, hygiene = {} } = {}) => {
+const runningJob = { status: 'running', dimension: 768, total: null, processed: 0, updated: 0, skipped: 0 }
+
+const startApp = async (t, { available = true, hygiene = {}, reembed = {} } = {}) => {
   const calls = []
   const audits = []
   const record = (name, result) => async (...args) => {
@@ -21,12 +23,19 @@ const startApp = async (t, { available = true, hygiene = {} } = {}) => {
     backfillSource: record('backfillSource', { source: 'manual', updated: ['a'], skipped: [] }),
     ...hygiene
   }
+  const reembedJob = {
+    status: () => ({ status: 'idle' }),
+    start: record('reembed.start', runningJob),
+    cancel: () => { calls.push({ name: 'reembed.cancel', args: [] }); return runningJob },
+    ...reembed
+  }
   const app = express()
   app.use(express.json())
   app.use('/api/memories/hygiene', createHygieneRouter({
     hygiene: service,
     isAvailable: async () => available,
     indexStatus: () => ({ vectorDimension: 768, reembedNeeded: { count: 2, dimension: 768, previousDimension: 384 } }),
+    reembed: reembedJob,
     audit: { record: (req, action, target, detail) => audits.push({ action, target, detail }) }
   }))
   app.use(errorHandler)
@@ -122,4 +131,43 @@ test('every hygiene route answers 503 while Neo4j is down', async (t) => {
   }
   assert.equal(calls.length, 0)
   assert.equal((await call('GET', '/index-status')).status, 200, 'cached index state answers while Neo4j is down')
+})
+
+test('POST reembed starts the job (202) and audits it', async (t) => {
+  const { call, calls, audits } = await startApp(t)
+  const res = await call('POST', '/reembed', {})
+  assert.equal(res.status, 202)
+  assert.deepEqual(res.body.job, runningJob)
+  assert.deepEqual(calls.map(c => c.name), ['reembed.start'])
+  assert.deepEqual(audits, [{ action: 'memory.reembed', target: null, detail: { dimension: 768 } }])
+})
+
+test('POST reembed passes on the job refusals (409 running, 503 model unreachable) without auditing', async (t) => {
+  const { HttpError } = require('../../server/lib/http-error')
+  for (const [status, message] of [[409, 'Re-embedding is already running'], [503, 'The embedding model is not reachable']]) {
+    const { call, audits } = await startApp(t, { reembed: { start: async () => { throw new HttpError(status, message) } } })
+    const res = await call('POST', '/reembed', {})
+    assert.equal(res.status, status)
+    assert.equal(res.body.error, message)
+    assert.equal(audits.length, 0)
+  }
+})
+
+test('GET reembed and cancel answer from the job state, even while Neo4j is down', async (t) => {
+  const { call, calls } = await startApp(t, { available: false })
+  const status = await call('GET', '/reembed')
+  assert.equal(status.status, 200)
+  assert.deepEqual(status.body.job, { status: 'idle' })
+  const cancel = await call('POST', '/reembed/cancel', {})
+  assert.equal(cancel.status, 200)
+  assert.deepEqual(calls.map(c => c.name), ['reembed.cancel'])
+  assert.equal((await call('POST', '/reembed', {})).status, 503, 'starting needs Neo4j')
+})
+
+test('POST reembed/cancel with nothing running is 409', async (t) => {
+  const { HttpError } = require('../../server/lib/http-error')
+  const { call } = await startApp(t, { reembed: { cancel: () => { throw new HttpError(409, 'Re-embedding is not running') } } })
+  const res = await call('POST', '/reembed/cancel', {})
+  assert.equal(res.status, 409)
+  assert.match(res.body.error, /not running/)
 })

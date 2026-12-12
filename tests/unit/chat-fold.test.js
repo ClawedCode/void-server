@@ -11,6 +11,7 @@ process.env.VOID_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-fold-'))
 
 const chatService = require('../../server/services/chat-service')
 const chatFold = require('../../server/services/chat-fold')
+const chatTree = require('../../server/services/chat-tree')
 
 const quiet = { log: () => {} }
 
@@ -29,13 +30,13 @@ const noMemory = { isAvailable: async () => false, createMemory: async () => { t
 // 400 characters = 100 estimated tokens per message (plus the "User: " prefix).
 const words = (n, tag) => `${tag} `.padEnd(n, 'x')
 
-const newChat = () => chatService.createChat('chat', 'Chat fold test').chat.id
+const newChat = async () => (await chatService.createChat('chat', 'Chat fold test')).chat.id
 
 // Adds the user message, prepares the history the way the executor does, then adds the reply.
 const turn = async (chatId, n, opts) => {
-  const added = chatService.addMessage(chatId, { role: 'user', content: words(400, `u${n}`) })
+  const added = await chatService.addMessage(chatId, { role: 'user', content: words(400, `u${n}`) })
   const result = await chatFold.prepareHistory(chatId, { excludeMessageId: added.message.id, ...opts })
-  chatService.addMessage(chatId, { role: 'assistant', content: words(400, `a${n}`) })
+  await chatService.addMessage(chatId, { role: 'assistant', content: words(400, `a${n}`) })
   return result
 }
 
@@ -92,7 +93,7 @@ test('planFold counts the existing recollection and starts after its boundary', 
 // --- turns against a real chat --------------------------------------------------------------------
 
 test('the boundary moves only in coarse steps and the summariser runs only when it moves', async () => {
-  const chatId = newChat()
+  const chatId = await newChat()
   const { calls, summarise } = fakeSummariser()
   const opts = { budgetTokens: 1500, step: 6, minTail: 4, summarise, memory: noMemory, ...quiet }
   const boundaries = []
@@ -114,7 +115,7 @@ test('the boundary moves only in coarse steps and the summariser runs only when 
 })
 
 test('the history prefix is byte-identical between turns until the boundary moves', async () => {
-  const chatId = newChat()
+  const chatId = await newChat()
   const { summarise } = fakeSummariser()
   const opts = { budgetTokens: 1500, step: 6, minTail: 4, summarise, memory: noMemory, ...quiet }
   let previous = null
@@ -132,7 +133,7 @@ test('the history prefix is byte-identical between turns until the boundary move
 })
 
 test('a recollection is stored once and reused verbatim on later turns', async () => {
-  const chatId = newChat()
+  const chatId = await newChat()
   const { calls, summarise } = fakeSummariser()
   const opts = { budgetTokens: 1500, step: 6, minTail: 4, summarise, memory: noMemory, ...quiet }
   let firstFold = null
@@ -142,7 +143,7 @@ test('a recollection is stored once and reused verbatim on later turns', async (
   }
   assert.ok(firstFold, 'folded at least once')
   assert.equal(calls.length, 1)
-  const chat = chatService.getChat(chatId)
+  const chat = await chatService.getChat(chatId)
   const state = chat.folds['branch-main']
   assert.equal(state.recollection, 'recollection #1')
   assert.ok(chat.messages[state.boundaryMessageId], 'boundary is a real message')
@@ -153,7 +154,7 @@ test('a recollection is stored once and reused verbatim on later turns', async (
 })
 
 test('the summary prompt carries the previous recollection and the messages being folded', async () => {
-  const chatId = newChat()
+  const chatId = await newChat()
   const { calls, summarise } = fakeSummariser()
   const opts = { budgetTokens: 1500, step: 6, minTail: 4, summarise, memory: noMemory, ...quiet }
   for (let n = 0; n < 30; n++) await turn(chatId, n, opts)
@@ -166,63 +167,63 @@ test('the summary prompt carries the previous recollection and the messages bein
 // --- branches ----------------------------------------------------------------------------------------
 
 test('fold state is per branch and follows the active branch path', async () => {
-  const chatId = newChat()
+  const chatId = await newChat()
   const { summarise } = fakeSummariser()
   const opts = { budgetTokens: 1500, step: 6, minTail: 4, summarise, memory: noMemory, ...quiet }
   for (let n = 0; n < 12; n++) await turn(chatId, n, opts)
-  const mainState = chatService.getChat(chatId).folds['branch-main']
+  const mainState = (await chatService.getChat(chatId)).folds['branch-main']
   assert.ok(mainState)
 
   // Fork before the boundary: main's recollection covers messages this branch never had.
-  const chat = chatService.getChat(chatId)
-  const mainPath = chatService.getBranchMessages(chat, 'branch-main')
+  const chat = await chatService.getChat(chatId)
+  const mainPath = chatTree.getBranchMessages(chat, 'branch-main')
   const early = mainPath[1]
-  const { branch } = chatService.createBranch(chatId, { forkPointMessageId: early.id, name: 'early' })
-  chatService.setActiveBranch(chatId, branch.id)
+  const { branch } = await chatService.createBranch(chatId, { forkPointMessageId: early.id, name: 'early' })
+  await chatService.setActiveBranch(chatId, branch.id)
   const r = await chatFold.prepareHistory(chatId, opts)
   assert.equal(r.fold.foldedCount, 0)
   assert.ok(!r.lines.some(l => l.includes('recollection #')), 'no recollection from another path')
 
   // Fork after the boundary: the branch shares main's folded prefix and inherits its recollection.
   const late = mainPath[mainPath.length - 1]
-  const lateBranch = chatService.createBranch(chatId, { forkPointMessageId: late.id, name: 'late' }).branch
-  chatService.setActiveBranch(chatId, lateBranch.id)
+  const lateBranch = (await chatService.createBranch(chatId, { forkPointMessageId: late.id, name: 'late' })).branch
+  await chatService.setActiveBranch(chatId, lateBranch.id)
   const inherited = await chatFold.prepareHistory(chatId, opts)
   assert.equal(inherited.fold.boundaryMessageId, mainState.boundaryMessageId)
   assert.match(inherited.lines[0], /recollection #1/)
   // and keeps its own copy, so later folds on main don't move this branch's prefix
-  assert.deepEqual(chatService.getChat(chatId).folds[lateBranch.id].boundaryMessageId, mainState.boundaryMessageId)
+  assert.deepEqual((await chatService.getChat(chatId)).folds[lateBranch.id].boundaryMessageId, mainState.boundaryMessageId)
 
   // Switching back to main uses main's own state.
-  chatService.setActiveBranch(chatId, 'branch-main')
+  await chatService.setActiveBranch(chatId, 'branch-main')
   const back = await chatFold.prepareHistory(chatId, opts)
   assert.equal(back.fold.boundaryMessageId, mainState.boundaryMessageId)
 })
 
 test('deleting a branch drops its fold state and clearing messages drops all of it', async () => {
-  const chatId = newChat()
+  const chatId = await newChat()
   const { summarise } = fakeSummariser()
   const opts = { budgetTokens: 1500, step: 6, minTail: 4, summarise, memory: noMemory, ...quiet }
   for (let n = 0; n < 12; n++) await turn(chatId, n, opts)
-  const chat = chatService.getChat(chatId)
+  const chat = await chatService.getChat(chatId)
   const tip = chat.branches[0].tipMessageId
-  const { branch } = chatService.createBranch(chatId, { forkPointMessageId: tip })
-  chatService.setActiveBranch(chatId, branch.id)
+  const { branch } = await chatService.createBranch(chatId, { forkPointMessageId: tip })
+  await chatService.setActiveBranch(chatId, branch.id)
   await chatFold.prepareHistory(chatId, opts)
-  assert.ok(chatService.getChat(chatId).folds[branch.id])
-  chatService.deleteBranch(chatId, branch.id)
-  assert.equal(chatService.getChat(chatId).folds[branch.id], undefined)
-  chatService.clearMessages(chatId)
-  assert.deepEqual(chatService.getChat(chatId).folds || {}, {})
+  assert.ok((await chatService.getChat(chatId)).folds[branch.id])
+  await chatService.deleteBranch(chatId, branch.id)
+  assert.equal((await chatService.getChat(chatId)).folds[branch.id], undefined)
+  await chatService.clearMessages(chatId)
+  assert.deepEqual((await chatService.getChat(chatId)).folds || {}, {})
 })
 
 test('getFoldView reports the fold the active branch would use', async () => {
-  const chatId = newChat()
-  assert.equal(chatFold.getFoldView(chatId), null)
+  const chatId = await newChat()
+  assert.equal(await chatFold.getFoldView(chatId), null)
   const { summarise } = fakeSummariser()
   const opts = { budgetTokens: 1500, step: 6, minTail: 4, summarise, memory: noMemory, ...quiet }
   for (let n = 0; n < 12; n++) await turn(chatId, n, opts)
-  const view = chatFold.getFoldView(chatId)
+  const view = await chatFold.getFoldView(chatId)
   assert.equal(view.recollection, 'recollection #1')
   assert.ok(view.boundaryMessageId)
   assert.ok(view.foldedCount > 0)
@@ -231,7 +232,7 @@ test('getFoldView reports the fold the active branch would use', async () => {
 // --- failure fallback ---------------------------------------------------------------------------------
 
 test('a failed summary falls back to the newest history within budget, logs, and retries next turn', async () => {
-  const chatId = newChat()
+  const chatId = await newChat()
   const logs = []
   let fail = true
   let calls = 0
@@ -248,14 +249,14 @@ test('a failed summary falls back to the newest history within budget, logs, and
   }
   assert.ok(failed, 'hit the fallback')
   assert.ok(chatFold.estimateTokens(failed.lines) <= 1500, 'truncated to the budget')
-  const all = chatService.getBranchMessages(chatService.getChat(chatId), 'branch-main')
+  const all = chatTree.getBranchMessages(await chatService.getChat(chatId), 'branch-main')
   // the newest messages survive; the oldest are dropped
   // all ends with the user message the prompt was for (not history) and its reply
   const lastHistory = all[all.length - 3]
   assert.ok(failed.lines[failed.lines.length - 1].includes(lastHistory.content))
   assert.ok(!failed.lines.some(l => l.startsWith('User: u0 ')))
   assert.ok(logs.some(l => /fold/i.test(l) && /model offline/.test(l)))
-  assert.equal(chatService.getChat(chatId).folds?.['branch-main'], undefined, 'no fold state saved')
+  assert.equal((await chatService.getChat(chatId)).folds?.['branch-main'], undefined, 'no fold state saved')
 
   // A throwing summariser is a failure too, never an exception out of prepareHistory.
   const thrown = await chatFold.prepareHistory(chatId, { ...opts, summarise: async () => { throw new Error('boom') } })
@@ -270,7 +271,7 @@ test('a failed summary falls back to the newest history within budget, logs, and
 })
 
 test('an empty summary counts as a failure', async () => {
-  const chatId = newChat()
+  const chatId = await newChat()
   const opts = { budgetTokens: 1500, step: 6, minTail: 4, summarise: async () => ({ success: true, content: '  <think>hm</think> ' }), memory: noMemory, ...quiet }
   let fallback = false
   for (let n = 0; n < 12; n++) fallback = (await turn(chatId, n, opts)).fold.fallback || fallback
@@ -280,7 +281,7 @@ test('an empty summary counts as a failure', async () => {
 // --- memories ------------------------------------------------------------------------------------------
 
 test('a new recollection is stored as a chat-fold memory tagged with the chat id', async () => {
-  const chatId = newChat()
+  const chatId = await newChat()
   const created = []
   const memory = {
     isAvailable: async () => true,
@@ -294,18 +295,18 @@ test('a new recollection is stored as a chat-fold memory tagged with the chat id
   assert.ok(created[0].tags.includes(`chat:${chatId}`))
   assert.ok(created[0].tags.includes('chat-fold'))
   assert.equal(created[0].content.text, 'recollection #1')
-  assert.equal(chatService.getChat(chatId).folds['branch-main'].memoryId, 'mem_1')
+  assert.equal((await chatService.getChat(chatId)).folds['branch-main'].memoryId, 'mem_1')
 })
 
 test('folding works without memories, and a failing memory store does not break it', async () => {
   for (const memory of [noMemory, { isAvailable: async () => true, createMemory: async () => { throw new Error('neo4j down') } }]) {
-    const chatId = newChat()
+    const chatId = await newChat()
     const { summarise } = fakeSummariser()
     const opts = { budgetTokens: 1500, step: 6, minTail: 4, summarise, memory, ...quiet }
     let folded = false
     for (let n = 0; n < 12; n++) folded = (await turn(chatId, n, opts)).fold.folded || folded
     assert.equal(folded, true)
-    const state = chatService.getChat(chatId).folds['branch-main']
+    const state = (await chatService.getChat(chatId)).folds['branch-main']
     assert.equal(state.recollection, 'recollection #1')
     assert.equal(state.memoryId, undefined)
   }
@@ -324,8 +325,8 @@ test('storeRecollectionMemory skips the store when memories are unavailable', as
 test('a recollection stored as a memory takes the chat space as its scope', async () => {
   const created = []
   const memory = { isAvailable: async () => true, createMemory: async (data) => { created.push(data); return { id: `mem_${created.length}` } } }
-  const spaced = chatService.createChat('chat', 'Spaced fold', null, 'work').chat.id
-  const plain = newChat()
+  const spaced = (await chatService.createChat('chat', 'Spaced fold', null, 'work')).chat.id
+  const plain = await newChat()
   for (const chatId of [spaced, plain]) {
     const opts = { budgetTokens: 1500, step: 6, minTail: 4, summarise: fakeSummariser().summarise, memory, ...quiet }
     for (let n = 0; n < 12 && !created.some(c => c.tags.includes(`chat:${chatId}`)); n++) await turn(chatId, n, opts)

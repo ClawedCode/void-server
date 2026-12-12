@@ -7,6 +7,47 @@ const NEON_FONT =
   "'JetBrains Mono', 'Fira Code', 'IBM Plex Mono', ui-monospace, 'SF Mono', 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace";
 const CLASSIC_FONT = "'Courier New', Courier, monospace";
 
+// Memory categories the server assigns (server/services/memory-service.js). Each gets a
+// --color-category-<name> variable; anything else falls back to --color-category-other.
+export const MEMORY_CATEGORIES = [
+  'emergence',
+  'liminal',
+  'quantum',
+  'glitch',
+  'void',
+  'economic',
+  'social',
+  'linguistic',
+  'technical',
+  'philosophy',
+  'creativity',
+  'discovery',
+  'creative',
+];
+const capitalize = word => word[0].toUpperCase() + word.slice(1);
+// Theme key of a category's color, e.g. 'void' -> 'categoryVoid'
+export const categoryKey = category => `category${capitalize(category)}`;
+const categoryColors = colors =>
+  Object.fromEntries(Object.entries(colors).map(([c, v]) => [categoryKey(c), v]));
+
+// Distinct hues that read on any dark background; the colorful themes share them.
+const VIVID_CATEGORIES = categoryColors({
+  emergence: '#9333ea',
+  liminal: '#06b6d4',
+  quantum: '#10b981',
+  glitch: '#ef4444',
+  void: '#6366f1',
+  economic: '#f59e0b',
+  social: '#ec4899',
+  linguistic: '#8b5cf6',
+  technical: '#14b8a6',
+  philosophy: '#a855f7',
+  creativity: '#f472b6',
+  discovery: '#22d3ee',
+  creative: '#fb923c',
+  other: '#6b7280',
+});
+
 // Theme key -> CSS custom property. Every theme declares every key, so a theme
 // switch always overwrites the previous theme's values.
 export const CSS_VARS = {
@@ -42,6 +83,12 @@ export const CSS_VARS = {
   gridColor: '--fx-grid-color',
   scanlineOpacity: '--fx-scanline-opacity',
   bgImageFilter: '--fx-bg-image-filter',
+  // Chat branch tree node fills (text on them is --color-text-primary)
+  chatNodeUser: '--color-chat-node-user',
+  chatNodeAssistant: '--color-chat-node-assistant',
+  ...Object.fromEntries(
+    [...MEMORY_CATEGORIES, 'other'].map(c => [categoryKey(c), `--color-category-${c}`])
+  ),
 };
 
 export const themes = {
@@ -82,6 +129,9 @@ export const themes = {
     scanlineOpacity: '0.07',
     // The clawed cat keeps its own green — it's the brand mark, not a tint target
     bgImageFilter: 'sepia(0.2) hue-rotate(90deg) brightness(0.75) saturate(1.3)',
+    chatNodeUser: '#115e59',
+    chatNodeAssistant: '#334155',
+    ...VIVID_CATEGORIES,
   },
   'chrome-sunset': {
     name: 'Chrome Sunset',
@@ -119,6 +169,9 @@ export const themes = {
     gridColor: 'rgba(255, 61, 139, 0.06)',
     scanlineOpacity: '0.07',
     bgImageFilter: 'hue-rotate(200deg) saturate(1.6) brightness(0.85)',
+    chatNodeUser: '#6b2a16',
+    chatNodeAssistant: '#3a2347',
+    ...VIVID_CATEGORIES,
   },
   'acid-rain': {
     name: 'Acid Rain',
@@ -156,6 +209,9 @@ export const themes = {
     gridColor: 'rgba(0, 229, 199, 0.06)',
     scanlineOpacity: '0.08',
     bgImageFilter: 'hue-rotate(-40deg) saturate(1.5) brightness(0.85)',
+    chatNodeUser: '#0f5249',
+    chatNodeAssistant: '#273a33',
+    ...VIVID_CATEGORIES,
   },
   clawed: {
     name: 'Clawed Classic',
@@ -192,6 +248,9 @@ export const themes = {
     gridColor: 'transparent',
     scanlineOpacity: '0',
     bgImageFilter: 'sepia(0.2) hue-rotate(90deg) brightness(0.7) saturate(1.2)',
+    chatNodeUser: '#115e59',
+    chatNodeAssistant: '#334155',
+    ...VIVID_CATEGORIES,
   },
   green: {
     name: 'Phosphor',
@@ -228,6 +287,24 @@ export const themes = {
     gridColor: 'transparent',
     scanlineOpacity: '0.1',
     bgImageFilter: 'sepia(0.3) hue-rotate(60deg) brightness(0.8)',
+    chatNodeUser: '#0b4d1c',
+    chatNodeAssistant: '#1d3a24',
+    ...categoryColors({
+      emergence: '#ccff66',
+      liminal: '#66ffff',
+      quantum: '#33ff33',
+      glitch: '#ff9933',
+      void: '#33cc99',
+      economic: '#ffcc33',
+      social: '#99ff99',
+      linguistic: '#66ccff',
+      technical: '#00cc66',
+      philosophy: '#99ffdd',
+      creativity: '#ffff66',
+      discovery: '#33ffcc',
+      creative: '#ffb366',
+      other: '#4d994d',
+    }),
   },
   gray: {
     name: 'Monochrome',
@@ -264,6 +341,24 @@ export const themes = {
     gridColor: 'transparent',
     scanlineOpacity: '0',
     bgImageFilter: 'grayscale(1) brightness(0.6)',
+    chatNodeUser: '#444444',
+    chatNodeAssistant: '#262626',
+    ...categoryColors({
+      emergence: '#9073aa',
+      liminal: '#6ca3ad',
+      quantum: '#6fa996',
+      glitch: '#b38080',
+      void: '#9596bf',
+      economic: '#ac946d',
+      social: '#b3819a',
+      linguistic: '#a092c0',
+      technical: '#71a8a2',
+      philosophy: '#a78ebe',
+      creativity: '#c7a0b4',
+      discovery: '#6fa2aa',
+      creative: '#b8997f',
+      other: '#898b8f',
+    }),
   },
 };
 

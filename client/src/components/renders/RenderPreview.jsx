@@ -3,7 +3,8 @@ import toast from 'react-hot-toast';
 import { Download } from 'lucide-react';
 import { Spinner } from '../ui';
 import { apiFetch } from '../../utils/api';
-import { formatBytes, qualitySummary } from '../../lib/renders';
+import { RENDER_SIZE_FORMAT, qualitySummary } from '../../lib/renders';
+import { formatBytes } from '../../utils/format';
 
 const QualityPanel = ({ render }) => {
   const summary = qualitySummary(render);
@@ -124,7 +125,7 @@ const RenderPreview = ({ render }) => {
           <dt>Size</dt>
           <dd className="text-text-primary">
             {render.outputWidth || render.width}×{render.outputHeight || render.height} ·{' '}
-            {formatBytes(render.size)}
+            {formatBytes(render.size, RENDER_SIZE_FORMAT)}
           </dd>
           {render.duration != null && (
             <>

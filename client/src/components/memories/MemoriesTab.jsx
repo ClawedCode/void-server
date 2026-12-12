@@ -24,7 +24,15 @@ import {
   searchScopesParam,
 } from './memoryScope';
 import { apiJson } from '../../utils/api';
-import { CATEGORY_COLORS } from './categoryColors';
+import { MEMORY_CATEGORIES, categoryColor } from './categoryColors';
+import { formatDate } from '../../utils/format';
+
+const importanceColor = importance =>
+  importance > 0.7
+    ? 'var(--color-error)'
+    : importance > 0.4
+      ? 'var(--color-warning)'
+      : 'var(--color-success)';
 
 // ============================================
 // MEMORIES TAB COMPONENT
@@ -207,16 +215,6 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
     setFormData({ ...formData, tags: formData.tags.filter(t => t !== tag) });
   };
 
-  // Format date
-  const formatDate = timestamp => {
-    if (!timestamp) return 'Unknown';
-    return new Date(timestamp).toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    });
-  };
-
   return (
     <div className="space-y-6">
       {/* Action Buttons */}
@@ -255,27 +253,25 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                 Object.values(statistics.byCategory || {}).reduce((a, b) => a + b, 0)}
             </p>
           </div>
-          {Object.entries(CATEGORY_COLORS)
-            .filter(([cat]) =>
-              ['emergence', 'liminal', 'quantum', 'glitch', 'void', 'economic', 'social'].includes(
-                cat
-              )
-            )
-            .map(([cat, color]) => (
-              <div
-                key={cat}
-                className={`card cursor-pointer transition-all ${filterCategory === cat ? 'ring-2 ring-primary' : ''}`}
-                onClick={() => setFilterCategory(filterCategory === cat ? '' : cat)}
-              >
-                <div className="flex items-center gap-2 mb-1">
-                  <div className="w-3 h-3 rounded-full" style={{ backgroundColor: color }} />
-                  <span className="text-xs font-medium text-text-secondary capitalize">{cat}</span>
-                </div>
-                <p className="text-xl font-bold text-text-primary">
-                  {statistics.byCategory?.[cat] || 0}
-                </p>
+          {/* The first seven categories (emergence .. social) get a stat card */}
+          {MEMORY_CATEGORIES.slice(0, 7).map(cat => (
+            <div
+              key={cat}
+              className={`card cursor-pointer transition-all ${filterCategory === cat ? 'ring-2 ring-primary' : ''}`}
+              onClick={() => setFilterCategory(filterCategory === cat ? '' : cat)}
+            >
+              <div className="flex items-center gap-2 mb-1">
+                <div
+                  className="w-3 h-3 rounded-full"
+                  style={{ backgroundColor: categoryColor(cat) }}
+                />
+                <span className="text-xs font-medium text-text-secondary capitalize">{cat}</span>
               </div>
-            ))}
+              <p className="text-xl font-bold text-text-primary">
+                {statistics.byCategory?.[cat] || 0}
+              </p>
+            </div>
+          ))}
         </div>
       )}
 
@@ -305,7 +301,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
           style={{ width: '160px', flexShrink: 0 }}
         >
           <option value="">All Categories</option>
-          {Object.keys(CATEGORY_COLORS).map(cat => (
+          {MEMORY_CATEGORIES.map(cat => (
             <option key={cat} value={cat}>
               {cat}
             </option>
@@ -380,7 +376,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                     <div className="flex items-center gap-2 mb-1 flex-wrap">
                       <div
                         className="w-2 h-2 rounded-full"
-                        style={{ backgroundColor: CATEGORY_COLORS[memory.category] || '#666' }}
+                        style={{ backgroundColor: categoryColor(memory.category) }}
                       />
                       <span className="text-xs font-medium text-text-secondary capitalize">
                         {memory.category}
@@ -395,7 +391,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                         </span>
                       )}
                       <span className="text-xs text-text-tertiary">
-                        {formatDate(memory.timestamp)}
+                        {formatDate(memory.timestamp, { style: 'short', fallback: 'Unknown' })}
                       </span>
                     </div>
                     <p className="text-text-primary line-clamp-2">
@@ -424,13 +420,8 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                   <div
                     className="text-xs px-2 py-1 rounded"
                     style={{
-                      backgroundColor: `rgba(${memory.importance > 0.7 ? '239,68,68' : memory.importance > 0.4 ? '245,158,11' : '34,197,94'}, 0.1)`,
-                      color:
-                        memory.importance > 0.7
-                          ? '#ef4444'
-                          : memory.importance > 0.4
-                            ? '#f59e0b'
-                            : '#22c55e',
+                      backgroundColor: `color-mix(in srgb, ${importanceColor(memory.importance)} 10%, transparent)`,
+                      color: importanceColor(memory.importance),
                     }}
                   >
                     {(memory.importance * 100).toFixed(0)}%
@@ -482,7 +473,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                       <div className="space-y-1 text-sm">
                         <p>
                           <span className="text-text-tertiary">ID:</span>{' '}
-                          {memory.id?.startsWith('mem_') ? (
+                          {/^mem_\d+$/.test(memory.id ?? '') ? (
                             <a
                               href={`https://x.com/ClawedCode/status/${memory.id.split('_')[1]}`}
                               target="_blank"
@@ -603,7 +594,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                     onChange={e => setFormData({ ...formData, category: e.target.value })}
                     className="form-input w-full"
                   >
-                    {Object.keys(CATEGORY_COLORS).map(cat => (
+                    {MEMORY_CATEGORIES.map(cat => (
                       <option key={cat} value={cat}>
                         {cat}
                       </option>
@@ -759,7 +750,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                 <div className="flex items-center gap-2 mt-2">
                   <div
                     className="w-2 h-2 rounded-full"
-                    style={{ backgroundColor: CATEGORY_COLORS[deleteConfirm.category] || '#666' }}
+                    style={{ backgroundColor: categoryColor(deleteConfirm.category) }}
                   />
                   <span className="text-xs text-text-tertiary capitalize">
                     {deleteConfirm.category}
@@ -778,7 +769,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
               </button>
               <button
                 onClick={() => handleDelete(deleteConfirm.id)}
-                className="btn bg-error hover:bg-error/80 text-white flex items-center gap-2"
+                className="btn bg-error hover:bg-error/80 text-on-primary flex items-center gap-2"
                 data-testid="confirm-delete"
               >
                 <Trash2 size={16} />

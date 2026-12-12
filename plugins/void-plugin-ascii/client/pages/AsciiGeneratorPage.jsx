@@ -1,6 +1,7 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Terminal, Copy, Download, RefreshCw, Eye } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { copyText } from '@void/utils/clipboard';
 
 // ASCII font for block letters (ANSI Shadow style)
 const ASCII_FONT = {
@@ -580,11 +581,7 @@ function AsciiGeneratorPage() {
   const [output, setOutput] = useState('');
   const outputRef = useRef(null);
 
-  useEffect(() => {
-    generateOutput();
-  }, [inputText, boxWidth, useBox, headerText]);
-
-  const generateOutput = () => {
+  const generateOutput = useCallback(() => {
     if (!inputText.trim()) {
       setOutput('');
       return;
@@ -623,12 +620,13 @@ function AsciiGeneratorPage() {
     } else {
       setOutput(generateAsciiText(inputText));
     }
-  };
+  }, [inputText, boxWidth, useBox, headerText]);
 
-  const copyToClipboard = async () => {
-    await navigator.clipboard.writeText(output);
-    toast.success('Copied to clipboard');
-  };
+  useEffect(() => {
+    generateOutput();
+  }, [generateOutput]);
+
+  const copyToClipboard = () => copyText(output);
 
   const downloadTxt = () => {
     const blob = new Blob([output], { type: 'text/plain' });

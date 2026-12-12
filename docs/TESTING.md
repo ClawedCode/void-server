@@ -12,7 +12,7 @@ npm run smoke
 # Built-client smoke run (every route in headless Chrome; needs npm run build first)
 npm run smoke:client
 
-# Server/scripts lint (correctness rules only)
+# Server, scripts, unit test and plugin server lint (correctness rules only)
 npm run lint:server
 
 # Install diagnostics (read-only; see TROUBLESHOOTING.md)
@@ -31,7 +31,7 @@ npm run test:coverage:report    # Generate HTML report from V8 data
 
 ## Unit Tests
 
-`npm run test:unit` runs `node --test` over every `*.test.js` in `tests/unit/`, `server/`, `plugins/void-plugin-mud/tests/`, `plugins/void-plugin-discord/tests/`, `plugins/void-plugin-finetune/tests/` and `plugins/void-plugin-animation/tests/` (see `scripts/test-unit.js`) in a single parallel `node --test` run. On Node 22, and on Node 24 before 24.18 or 26 before 26.2, that runner has a bug (nodejs/node#62704) that can fail a random file with "Unable to deserialize cloned data". The script prints a note on those versions; rerun, or use Node 24.18+ for a reliable run. The Docker image does not run unit tests; the PR Checks workflow does, on the Node major of the Dockerfile base image.
+`npm run test:unit` runs `node --test` over every `*.test.js` in `tests/unit/`, `server/` and every in-tree plugin's `plugins/void-plugin-*/tests/` (see `scripts/test-unit.js`) in a single parallel `node --test` run. On Node 22, and on Node 24 before 24.18 or 26 before 26.2, that runner has a bug (nodejs/node#62704) that can fail a random file with "Unable to deserialize cloned data". The script prints a note on those versions; rerun, or use Node 24.18+ for a reliable run. The Docker image does not run unit tests; the PR Checks workflow does, on the Node major of the Dockerfile base image.
 
 ### Clean-tree guard
 
@@ -87,7 +87,7 @@ Ignored errors stay in the report under `ignored` with the rule id. Add a rule o
 
 ## Server Lint
 
-`npm run lint:server` lints `server/` and `scripts/` with the root `eslint.config.js` (correctness rules such as `no-undef` and `no-unreachable` are errors; unused variables are warnings). It reuses the ESLint install in `client/node_modules`, so run `npm install --prefix client` first.
+`npm run lint:server` lints `server/`, `scripts/`, `tests/unit/` and each in-tree plugin's `server/` and `tests/` with the root `eslint.config.js` (correctness rules such as `no-undef` and `no-unreachable` are errors; unused variables are warnings, and `--max-warnings 0` fails the run on any warning). It reuses the ESLint install in `client/node_modules`, so run `npm install --prefix client` first.
 
 ## Mock LLM in E2E
 

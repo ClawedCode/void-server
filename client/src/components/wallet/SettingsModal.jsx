@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { RefreshCw, Eye, EyeOff, Settings } from 'lucide-react';
 import { API_BASE } from './walletUtils';
-import { CopyButton } from './CopyableKey';
+import { CopyButton } from '../ui';
 
 // Settings Modal
 const SettingsModal = ({ onClose, onSuccess }) => {

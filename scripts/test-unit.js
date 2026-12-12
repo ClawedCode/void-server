@@ -6,7 +6,11 @@ const path = require('path')
 const { checkCleanTree } = require('./lib/clean-tree')
 
 const root = path.join(__dirname, '..')
-const dirs = ['tests/unit', 'server', 'plugins/void-plugin-mud/tests', 'plugins/void-plugin-discord/tests', 'plugins/void-plugin-finetune/tests', 'plugins/void-plugin-animation/tests']
+// Every in-tree plugin's tests/ directory (user-installed plugins live in data/plugins/, not here)
+const pluginTestDirs = () => fs.readdirSync(path.join(root, 'plugins'))
+  .filter(name => name.startsWith('void-plugin-'))
+  .map(name => `plugins/${name}/tests`)
+const dirs = ['tests/unit', 'server', ...pluginTestDirs()]
 
 // Unit tests never reach a real Neo4j, model server or IPFS node, whatever the shell exports: they get
 // endpoints that refuse connections (port 9). Tests that need one inject a fake.

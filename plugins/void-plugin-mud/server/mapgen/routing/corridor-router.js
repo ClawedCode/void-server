@@ -3,9 +3,6 @@
  * Orthogonal (cardinal directions only) with optional meander
  */
 
-const { randomInt, randomChoice } = require('../core/rng');
-const { clamp } = require('../core/geometry');
-
 /**
  * Check if a line segment intersects or passes through an area
  * @param {Object} p1 - Start point {x, y}
@@ -396,7 +393,7 @@ function findPathAStar(start, goal, fromAreaId, toAreaId, areaMap, existingPaths
     }
 
     // Check if point is in any area's interior
-    for (const [areaId, area] of areaMap) {
+    for (const area of areaMap.values()) {
       const interior = getAreaInterior(area.rect);
 
       // Block all area interiors (except at door positions which are handled above)
@@ -530,7 +527,7 @@ function buildCorridors(edges, areaMap, meanderChance, rng) {
   // Map<areaId, Map<side, Array<{x, y}>>>
   const areaDoorPositions = new Map();
 
-  for (const [areaId, area] of areaMap) {
+  for (const areaId of areaMap.keys()) {
     areaConnections.set(areaId, new Set());
     areaDoorPositions.set(areaId, new Map([
       ['N', []],

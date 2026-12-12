@@ -8,16 +8,16 @@
 const fs = require('fs').promises;
 const fsSync = require('fs');
 const path = require('path');
+const { randomUUID } = require('crypto');
+const { HttpError } = require('../lib/http-error');
 const { dataPath } = require('../utils/data-dir');
 const { getNeo4jService } = require('./neo4j-service');
 const { getEmbeddingService } = require('./embedding-service');
-const { writeJsonAtomic } = require('../lib/atomic-json');
 const { getHybridSearch } = require('./memory-search');
 const { SHARED, activeScopes, isVisible, parseScope, scopeOf } = require('./memory-scope');
 
 const CONFIG_DIR = dataPath('memories');
 const MEMORIES_FILE = path.join(CONFIG_DIR, 'memories.json');
-const BACKUP_FILE = path.join(CONFIG_DIR, 'backups/memories.backup.json');
 
 // Category and stage configurations
 const CATEGORIES = {
@@ -142,44 +142,10 @@ function autoTag(memory) {
 }
 
 /**
- * Generate next memory ID
+ * A new memory id: random, so a delete or a concurrent create never hands out an id already in use.
+ * Older ids (mem_001) stay valid; nothing reads meaning from the part after "mem_".
  */
-async function generateMemoryId() {
-  const neo4j = getNeo4jService();
-
-  const result = await neo4j.read(`
-    MATCH (m:Memory)
-    RETURN count(m) as count
-  `);
-
-  const count = result[0]?.count || 0;
-  const nextNum = (typeof count === 'object' ? count.toNumber() : count) + 1;
-
-  return `mem_${String(nextNum).padStart(3, '0')}`;
-}
-
-/**
- * Ensure config directory exists
- */
-async function ensureConfigDir() {
-  await fs.mkdir(CONFIG_DIR, { recursive: true });
-  await fs.mkdir(path.dirname(BACKUP_FILE), { recursive: true });
-}
-
-/**
- * Save memories to file backup
- */
-async function saveToFile(memories) {
-  await ensureConfigDir();
-
-  const data = {
-    version: '2.0',
-    lastUpdated: new Date().toISOString(),
-    memories
-  };
-
-  await writeJsonAtomic(MEMORIES_FILE, data);
-}
+const generateMemoryId = () => `mem_${randomUUID()}`;
 
 /**
  * Load memories from file backup
@@ -266,8 +232,12 @@ async function createMemory(data) {
   const neo4j = getNeo4jService();
   const embedding = getEmbeddingService();
 
-  // Generate ID
-  const id = data.id || await generateMemoryId();
+  // The graph is the only store a new memory goes to: without it nothing would be saved
+  if (!await neo4j.isAvailable()) {
+    throw new HttpError(503, 'Neo4j is not connected: creating a memory needs the graph database');
+  }
+
+  const id = data.id || generateMemoryId();
 
   // Prepare memory object
   const memory = {
@@ -297,11 +267,11 @@ async function createMemory(data) {
     memory.embedding = memoryEmbedding;
   }
 
-  // Save to Neo4j
-  if (await neo4j.isAvailable()) {
-    await neo4j.upsertMemory(memory);
-    console.log(`🧠 Created memory: ${memory.id}`);
+  // Create, never overwrite: a caller-supplied id that is taken is a conflict
+  if (!await neo4j.createMemory(memory)) {
+    throw new HttpError(409, `A memory with id ${id} already exists`);
   }
+  console.log(`🧠 Created memory: ${memory.id}`);
 
   return memory;
 }
@@ -685,7 +655,6 @@ async function getMaintenanceData() {
  * Bulk delete memories
  */
 async function bulkDeleteMemories(ids) {
-  const neo4j = getNeo4jService();
   let deleted = 0;
 
   for (const id of ids) {
