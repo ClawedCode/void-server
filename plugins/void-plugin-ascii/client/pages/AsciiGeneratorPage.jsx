@@ -2,24 +2,12 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Terminal, Copy, Download, RefreshCw, Eye } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { copyText } from '@void/utils/clipboard';
-import FONT from '../../font/ansi-shadow.json';
 
 // Block letter font (ANSI Shadow style), shared with the server's ascii_banner tool
-const ASCII_FONT = FONT.glyphs;
+import FONT from '../../font/ansi-shadow.json';
+import { generateAsciiText as renderText } from '../lib/ascii-text.js';
 
-const generateAsciiText = (text) => {
-  const upperText = text.toUpperCase();
-  const lines = ['', '', '', '', '', ''];
-
-  for (const char of upperText) {
-    const charArt = ASCII_FONT[char] || ASCII_FONT[' '];
-    for (let i = 0; i < 6; i++) {
-      lines[i] += charArt[i];
-    }
-  }
-
-  return lines.join('\n');
-};
+const generateAsciiText = (text) => renderText(text, FONT);
 
 function AsciiGeneratorPage() {
   const [inputText, setInputText] = useState('CLAWED!');
