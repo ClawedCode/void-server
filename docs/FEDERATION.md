@@ -61,7 +61,7 @@ To sync with it directly, the peer needs an address you can reach (`PUBLIC_URL`,
 
 Why requests are not relayed: the hub names the sender of every relayed message and hands out each relay-only peer's public key, and such a peer cannot complete challenge-response verification (that is an HTTP exchange). Sync through the hub would therefore rest on the hub's word for who is asking and whose key is whose, which is weaker than what the HTTP path enforces (signed identity, trust level, blocks, size limits). The unused client code for it (request, chunked transfer and broadcast senders) was removed rather than left half-working.
 
-Messages other peers relay to this server are still answered, behind the same gate as the HTTP routes: a blocked peer is refused, and the data messages (`audio_query`, `audio_share`) need a peer at `verified` or `trusted` that put its signed identity in the payload (`requesterSignature`, `requesterTimestamp`, see [Trust Gating](#trust-gating)). A chunked payload that is not JSON or is larger than `FEDERATION_MAX_BODY_SIZE` is refused.
+Messages other peers relay to this server are still answered, behind the same gate as the HTTP routes: a blocked peer is refused, and the data messages (`audio_query`, `audio_share`) need a peer at `verified` or `trusted` that put its signed identity in the payload (`requesterSignature`, `requesterTimestamp`, see [Trust Gating](#trust-gating)). A chunked payload that is not JSON or is larger than `FEDERATION_MAX_BODY_SIZE` is refused. Tracks that arrive in an `audio_share` are checked and held for review like any other import ([Sharing Audio](#sharing-audio)).
 
 ### Check Relay Status
 
@@ -92,6 +92,8 @@ curl http://localhost:4420/api/federation/relay/status
 }
 ```
 
+That is what any caller gets. An admin caller (you: the web UI, or `curl` on the machine that runs the server, see [Access Control](#access-control)) also gets `authWallet` and `availableWallets` (the address and label of the wallet used to sign in to the relay and of every wallet that could be), and `discipleInfo` (that wallet's $CLAWED balance and tier). The same holds for the `relay` part of `GET /status`. No balance is looked up for other callers.
+
 ### Configuration
 
 | Variable | Default | Description |
@@ -105,14 +107,17 @@ Federation includes multiple security layers to protect against malicious peers 
 
 ### Access Control
 
-`/api/federation/*` is the one API prefix that is not behind the owner sign-in, because peers call it server-to-server. Each route therefore belongs to one of four groups:
+`/api/federation/*` is the one API prefix that is not behind the owner sign-in, because peers call it server-to-server. Each route therefore belongs to one of five groups:
 
 | Group | Routes | Who may call |
 |-------|--------|--------------|
 | Public discovery and status | `/manifest`, `/identity`, `/ping`, `/status`, `/peers` (GET), `/peers/neo4j*` (GET), `/dht/status`, `/dht/nodes`, `/dht/bootstrap-nodes` (GET), `/relay/status`, `/memories/bootstrap/status`, the `stats` and sync-state routes, the marketplace contributor and attribution reads, `/token-gate/config`, `/token-gate/check`, `/token-gate/challenge` | Anyone (or any holder of the peer token when `FEDERATION_AUTH_MODE` is set) |
 | Peer protocol | `/verify/challenge`, `/verify/respond`, `/verify/complete`, `/message`, `/dht/announce` (with a signed body), `/dht/peer-push`, `/dht/find-node` | Peers; each checks a signature or validates its input |
 | Peer data transfer | `/memories/export`, `/memories/import`, `/audio/export`, and the `memory_*` / `audio_*` message types of `/message` | Peers at trust level `verified` or `trusted` (see Trust Gating) |
-| Owner actions | Everything else: adding, removing, trusting and blocking peers, `/peers/connect-by-id`, `/verify-peer`, `/secure-message`, `/test-crypto`, `/dht/bootstrap`, `/dht/lookup/:nodeId`, `/dht/announce` (no body), `/memories/sync/:peerId` (and `/preview`), `/memories/publish`, `/memories/bootstrap/push|fetch`, `/audio/import`, `/audio/sync/:peerId`, `/audio/publish`, every `/ipfs/*` route except `/ipfs/stats`, the marketplace writes, `/marketplace/top-memories`, `/marketplace/memory/:id/quality`, relay and identity settings | The owner only: admin role |
+| Token-gated reads | `/gated/memories/export`, `/gated/audio/export` | Anyone who proves a wallet that holds enough $CLAWED (see [Token-Gated Access](#token-gated-access)) |
+| Owner actions | Everything else: adding, removing, trusting and blocking peers, `/peers/connect-by-id`, `/verify-peer`, `/secure-message`, `/test-crypto`, `/dht/bootstrap`, `/dht/lookup/:nodeId`, `/dht/announce` (no body), `/memories/sync/:peerId` (and `/preview`), `/memories/publish`, `/memories/bootstrap/push|fetch`, `/audio/import`, `/audio/sync/:peerId`, `/audio/publish`, `/gated/memories/import`, `/gated/memories/sync/:peerId`, `/gated/audio/import`, `/gated/audio/sync/:peerId` (admin role first, then the wallet proof), every `/ipfs/*` route except `/ipfs/stats`, the marketplace writes, `/marketplace/top-memories`, `/marketplace/memory/:id/quality`, relay and identity settings | The owner only: admin role |
+
+The public status routes leave out what only the owner should read unless the caller has the admin role: `/relay/status` and the `relay` part of `/status` omit the wallets this server holds, the relay auth wallet and its balance and tier, and the peer reads under `/peers/neo4j` omit `blockReason` (that a peer is blocked stays visible in its `trustLevel`).
 
 The admin role is required even with `FEDERATION_AUTH_MODE=off`. A caller has it when it is one of:
 
@@ -152,7 +157,7 @@ A blocked peer is refused by all of these, also with `FEDERATION_TRUST_GATING=fa
 |----------|---------|-------------|
 | `FEDERATION_REQUIRE_SIGNATURES` | `true` | Require signed memories on import |
 
-When enabled, imported memories must have valid Ed25519 signatures. Unsigned or improperly signed memories are rejected.
+When enabled, imported memories and audio tracks must have valid Ed25519 signatures. Unsigned or improperly signed ones are rejected and listed in the import's `signatureErrors`.
 
 ### Rate Limiting
 
@@ -449,6 +454,19 @@ An import answers `held` (memories now waiting in the inbox) and `imported: 0`; 
 curl -X POST http://localhost:4420/api/federation/memories/sync/void-b2c3d4e5
 ```
 
+## Sharing Audio
+
+An audio track is Tone.js code: playing one runs it in your browser. Tracks are exported and imported with `/audio/export`, `/audio/import` and `/audio/sync/:peerId` (Audio › Sharing in the UI), or arrive from a `verified` or `trusted` peer as an `audio_share` message. However a track arrives, the same rules apply before anything is stored:
+
+- **The export** must carry a manifest signed by a known peer that is not blocked (or by this server, for your own export). With `FEDERATION_REQUIRE_VERIFIED_PEERS=true` the peer must be `verified` or `trusted`, as for memory imports.
+- **Each track** needs a plain id (`[A-Za-z0-9_-]`, at most 80 characters: the form library ids have), code of at most 200 KB, a mood that is a plain label, a SHA-256 content hash, and a valid wallet signature of that hash. `FEDERATION_REQUIRE_SIGNATURES=false` admits unsigned tracks, as it does unsigned memories. A track that fails a check is listed in the answer's `errors` or `signatureErrors` and the rest of the import goes on.
+- **The local id** is `fed_<24 hex>`: a hash of the sending server's id and the track's id there. Nothing the sender wrote becomes part of a file name, the track's files (`<id>.js`, `<id>.json`) are written only to `data/audio/library/`, and the same remote track always maps to the same local one. Tracks imported by earlier versions keep the id they have (`fed_<server>_<remote id>`).
+- **The source** is recorded on the track: `source: "federation"` and `provenance` (`sourceServerId` from the signed manifest, never from the track's own claim, `originalId`, `contentHash`, `importedAt`, and `signer` when a signature was verified). The sender's fingerprint is not kept.
+
+**Review.** An imported track is stored with `review: { "status": "pending" }` and is shown in the library with a Review badge instead of a player. Until you approve it (the Approve button on the track's page, or `POST /api/audio/library/:trackId/approve`, owner only, audited as `audio.library.approve`) it is not played in the browser, not rendered and not exported or published again; you can read its code, and deleting it is the way to dismiss it. Approving takes the track's fingerprint from its code on this server, as for a track you saved yourself. Tracks imported before this review existed wait for approval too. At most 200 tracks wait at once; further ones are refused until you approve or delete some.
+
+Why tracks have no separate inbox like memories do: an imported memory would be recalled into model prompts on its own, so it is kept out of the graph until approved. A track does nothing on its own: nothing selects or runs library code automatically, and the only things that execute it are the player, the renderer and a peer that receives it, which are exactly the three things a pending track is barred from. So the hold lives on the track in the library, where its code can be read, rather than in a second store. Unlike the memory inbox, deleting a pending track leaves no tombstone: a peer can offer it again on a later sync.
+
 ## Token-Gated Access
 
 Memory sharing can be gated by $CLAWED token balance:
@@ -482,6 +500,8 @@ curl -X POST http://localhost:4420/api/federation/gated/memories/export \
 ```
 
 A wallet address is public, so the gated routes (`/gated/memories/*`, `/gated/audio/*`) never accept one on its own: the caller must prove it holds the wallet's key. A challenge is valid for 5 minutes, works once, and its message names the wallet and this server, so a signature cannot be replayed or reused on another server. The three values may also be sent in the JSON body as `walletAddress`, `walletChallenge` and `walletSignature`.
+
+Holding tokens opens the reads only (`/gated/memories/export`, `/gated/audio/export`). The gated routes that write to this server or make it contact a peer (`/gated/memories/import`, `/gated/memories/sync/:peerId`, `/gated/audio/import`, `/gated/audio/sync/:peerId`) are owner actions like `/audio/import` and the `/sync/:peerId` routes: they need the admin role first (`403 Admin role required` otherwise) and then the wallet proof.
 
 ## IPFS Memory Distribution
 
