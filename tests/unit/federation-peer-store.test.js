@@ -5,11 +5,11 @@
 // Neo4j is a fake here (the three calls PeerService makes on the nodes); nothing real is contacted,
 // also when this file is run on its own.
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
+const { tmpDir } = require('./helpers/tmp-dir')
 process.env.NEO4J_URI = 'bolt://127.0.0.1:9'
 // Its own data dir, whatever the runner set: these tests write and delete peers.json
-const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'peer-store-'))
+const DATA = tmpDir('peer-store-')
 process.env.VOID_DATA_DIR = DATA
 
 const test = require('node:test')
@@ -20,8 +20,6 @@ const { getNeo4jService } = require('../../server/services/neo4j-service')
 
 // New peers raise an owner notification; nothing is stored here
 require('../../server/services/core-notices').setNoticeStore({ notify: async () => {} })
-
-test.after(() => fs.rmSync(DATA, { recursive: true, force: true }))
 
 // Stands in for the FederationPeer nodes in Neo4j: can be unreachable, and can fail a number of writes.
 const fakeGraph = () => {

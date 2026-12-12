@@ -5,12 +5,13 @@
 // Runs on the shared services with a fake in place of Neo4j; no relay, peer or database is contacted,
 // also when this file is run on its own.
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
+const { tmpDir } = require('./helpers/tmp-dir')
+const { listen } = require('./helpers/http-server')
 process.env.NEO4J_URI = 'bolt://127.0.0.1:9'
 process.env.FEDERATION_RATE_LIMIT_MAX = '1000'
 // Its own data dir, whatever the runner set: these tests write peers.json and bootstrap-nodes.json
-const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'blocked-peer-'))
+const DATA = tmpDir('blocked-peer-')
 process.env.VOID_DATA_DIR = DATA
 
 const test = require('node:test')
@@ -47,8 +48,6 @@ const peerService = Object.assign(getPeerService(), {
   writeNode: async (peer) => { nodes.set(peer.serverId, { ...structuredClone(peer), mirrored: true }) },
   deleteNode: async (serverId) => { nodes.delete(serverId) }
 })
-
-test.after(() => fs.rmSync(DATA, { recursive: true, force: true }))
 
 // Another server: its own keypair, signing and encrypting as a real peer does.
 const remoteServer = (serverId) => {
@@ -105,9 +104,7 @@ const startApp = async (t) => {
   const app = express()
   app.use(express.json())
   app.use('/api/federation', federationRoutes)
-  const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
-  t.after(() => new Promise(resolve => server.close(resolve)))
-  const { port } = server.address()
+  const { port } = await listen(app, t)
   return (method, route, body, headers = {}) => new Promise((resolve, reject) => {
     const payload = body === undefined ? undefined : JSON.stringify(body)
     const req = http.request({
