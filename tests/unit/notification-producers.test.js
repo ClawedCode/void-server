@@ -24,14 +24,14 @@ childProcess.spawn = (command, args) => {
   return child
 }
 
-// The federation service saves peers to Neo4j through peer-service; a fake stands in for it.
+// The federation service copies peers to Neo4j through peer-service; a fake stands in for it.
 const peerServicePath = require.resolve('../../server/services/peer-service')
-const upserted = []
+const mirrored = []
 require.cache[peerServicePath] = {
   id: peerServicePath,
   filename: peerServicePath,
   loaded: true,
-  exports: { getPeerService: () => ({ upsertPeer: async (peer) => { upserted.push(peer.serverId); return peer } }) }
+  exports: { getPeerService: () => ({ mirror: async (federation, serverId) => { mirrored.push(serverId); return true } }) }
 }
 
 const { coreNotice, setNoticeStore, NOTICES } = require('../../server/services/core-notices')
@@ -214,7 +214,7 @@ test('a new federation peer that is not yet trusted (and not a built-in node) no
   assert.equal(rec.calls[0].link, '/federation')
   assert.equal(rec.calls[0].source, 'core:federation')
   assert.match(rec.calls[0].body, /void-1234abcd/)
-  assert.ok(upserted.includes('void-1234abcd'), 'the peer store fake was used')
+  assert.ok(mirrored.includes('void-1234abcd'), 'the peer store fake was used')
 })
 
 // ---- client rebuild ----

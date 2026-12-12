@@ -11,7 +11,7 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const router = express.Router();
-const { getFederationService } = require('../services/federation-service');
+const { getFederationService, TRUST_LEVELS } = require('../services/federation-service');
 const { getDHTService, generateNodeId } = require('../services/dht-service');
 const { getBootstrapNodes, addBootstrapNode, getFederationMode } = require('../services/federation/bootstrap-nodes');
 const { getPeerService } = require('../services/peer-service');
@@ -199,12 +199,12 @@ router.post('/peers', requireFederationRole('admin'), async (req, res) => {
 });
 
 // DELETE /api/federation/peers/:serverId - Remove a peer
-router.delete('/peers/:serverId', requireFederationRole('admin'), (req, res) => {
+router.delete('/peers/:serverId', requireFederationRole('admin'), async (req, res) => {
   const { serverId } = req.params;
   console.log(`🌐 DELETE /api/federation/peers/${serverId}`);
 
-  const federation = getFederationService();
-  const removed = federation.removePeer(serverId);
+  const removed = getFederationService().removePeer(serverId);
+  await reconciledPeerService();
 
   if (!removed) {
     return res.status(404).json({ success: false, error: 'Peer not found' });
@@ -266,10 +266,16 @@ router.post('/verify/complete', (req, res) => {
     return res.status(404).json({ success: false, error: 'Peer not found' });
   }
 
+  // Proving a key does not lift a block: only the owner unblocks
+  if (peer.trustLevel === 'blocked') {
+    console.log(`❌ Peer ${serverId} verification refused: blocked`);
+    return res.status(403).json({ success: false, verified: false, trustLevel: 'blocked', error: 'Peer is blocked' });
+  }
+
   const isValid = federation.verifyChallenge(challenge, response, peer.publicKey, serverId);
 
   if (isValid) {
-    federation.setTrustLevel(serverId, 'verified');
+    federation.raiseTrust(serverId, 'verified');
     console.log(`✅ Peer ${serverId} verified`);
   } else {
     console.log(`❌ Peer ${serverId} verification failed`);
@@ -278,7 +284,7 @@ router.post('/verify/complete', (req, res) => {
   res.json({
     success: isValid,
     verified: isValid,
-    trustLevel: isValid ? 'verified' : peer.trustLevel
+    trustLevel: peer.trustLevel
   });
 });
 
@@ -302,6 +308,11 @@ router.post('/message', async (req, res) => {
   if (!federation.verify(encrypted, signature, peer.publicKey)) {
     console.log(`❌ Invalid signature from ${fromServerId}`);
     return res.status(401).json({ success: false, error: 'Invalid signature' });
+  }
+
+  if (peer.trustLevel === 'blocked') {
+    console.log(`❌ Message from ${fromServerId} refused: blocked`);
+    return res.status(403).json({ success: false, error: 'Peer is blocked' });
   }
 
   // Decrypt message
@@ -696,20 +707,17 @@ router.post('/peers/connect-by-id', requireFederationRole('admin'), requireDHTMo
     return res.status(404).json(result);
   }
 
-  // Also add to Neo4j for persistence
-  const peerService = ensurePeerServiceInitialized();
-  await peerService.upsertPeer({
-    serverId: result.peer.serverId,
-    publicKey: result.peer.publicKey || '',
-    endpoint: result.peer.endpoint,
-    capabilities: result.peer.capabilities || [],
-    trustLevel: 'seen'
-  });
+  // The peer answered, so it is at least 'seen'
+  getFederationService().raiseTrust(result.peer.serverId, 'seen');
+  await reconciledPeerService();
 
   res.json(result);
 });
 
-// ============ Neo4j Peer Management ============
+// ============ Peer Management ============
+// The /peers/neo4j paths are historical: peers, trust and blocks live in the federation service
+// (data/federation/peers.json), which copies each change to Neo4j (see peer-service.js). Every
+// route here reads and writes that one store and waits for the copy.
 
 /**
  * Ensure peer service is initialized
@@ -725,13 +733,25 @@ function ensurePeerServiceInitialized() {
   return peerService;
 }
 
-// POST /api/federation/peers/neo4j - Add/update a peer in Neo4j
+// The peer service once its Neo4j copy has caught up with the peer store (for routes that read the graph)
+async function reconciledPeerService() {
+  const peerService = ensurePeerServiceInitialized();
+  await peerService.flush(getFederationService());
+  return peerService;
+}
+
+// POST /api/federation/peers/neo4j - Add/update a peer
+// trustLevel can raise an existing peer's trust or block it; PUT .../trust lowers it, .../unblock unblocks
 router.post('/peers/neo4j', requireFederationRole('admin'), async (req, res) => {
-  const { serverId, publicKey, endpoint, version, capabilities, plugins, trustLevel } = req.body;
+  const { serverId, publicKey, endpoint, version, capabilities, plugins, trustLevel = 'unknown' } = req.body;
   console.log(`🌐 POST /api/federation/peers/neo4j serverId=${serverId}`);
 
   if (!serverId || !publicKey || !endpoint) {
     return res.status(400).json({ success: false, error: 'serverId, publicKey, and endpoint required' });
+  }
+
+  if (!TRUST_LEVELS.includes(trustLevel)) {
+    return res.status(400).json({ success: false, error: `trustLevel must be one of: ${TRUST_LEVELS.join(', ')}` });
   }
 
   const endpointCheck = validateFederationEndpoint(endpoint);
@@ -739,35 +759,25 @@ router.post('/peers/neo4j', requireFederationRole('admin'), async (req, res) => 
     return res.status(400).json({ success: false, error: endpointCheck.reason });
   }
 
-  const peerService = ensurePeerServiceInitialized();
-  const peer = await peerService.upsertPeer({
-    serverId,
-    publicKey,
-    endpoint,
-    version,
-    capabilities: capabilities || [],
-    plugins: plugins || [],
-    trustLevel: trustLevel || 'unknown'
-  });
-
-  if (!peer) {
-    return res.status(500).json({ success: false, error: 'Failed to add peer - Neo4j may be unavailable' });
-  }
-  audit.record(req, 'federation.peer.add', serverId, { endpoint, trustLevel: trustLevel || 'unknown' });
+  const federation = getFederationService();
+  federation.addPeer({ serverId, publicKey, version, capabilities, plugins }, endpoint, { trustLevel });
+  const peer = trustLevel === 'blocked' ? federation.blockPeer(serverId) : federation.getPeer(serverId);
+  await reconciledPeerService();
+  audit.record(req, 'federation.peer.add', serverId, { endpoint, trustLevel });
 
   res.json({
     success: true,
-    peer: await peerService.getPeer(serverId)
+    peer
   });
 });
 
-// DELETE /api/federation/peers/neo4j/:serverId - Delete a peer from Neo4j
+// DELETE /api/federation/peers/neo4j/:serverId - Delete a peer
 router.delete('/peers/neo4j/:serverId', requireFederationRole('admin'), async (req, res) => {
   const { serverId } = req.params;
   console.log(`🌐 DELETE /api/federation/peers/neo4j/${serverId}`);
 
-  const peerService = ensurePeerServiceInitialized();
-  const deleted = await peerService.deletePeer(serverId);
+  const deleted = getFederationService().removePeer(serverId);
+  await reconciledPeerService();
 
   if (!deleted) {
     return res.status(404).json({ success: false, error: 'Peer not found' });
@@ -780,13 +790,13 @@ router.delete('/peers/neo4j/:serverId', requireFederationRole('admin'), async (r
   });
 });
 
-// GET /api/federation/peers/neo4j - Get all peers from Neo4j
+// GET /api/federation/peers/neo4j - Get all peers
 router.get('/peers/neo4j', async (req, res) => {
   console.log(`🌐 GET /api/federation/peers/neo4j`);
 
-  const peerService = ensurePeerServiceInitialized();
-  const peers = await peerService.getAllPeers({
-    excludeBlocked: req.query.includeBlocked !== 'true'
+  await reconciledPeerService();
+  const peers = getFederationService().listPeers({
+    includeBlocked: req.query.includeBlocked === 'true'
   });
 
   res.json({
@@ -801,8 +811,8 @@ router.get('/peers/neo4j/healthy', async (req, res) => {
   console.log(`🌐 GET /api/federation/peers/neo4j/healthy`);
 
   const minHealth = Math.max(0, Math.min(1, parseFloat(req.query.minHealth) || 0.5));
-  const peerService = ensurePeerServiceInitialized();
-  const peers = await peerService.getHealthyPeers(minHealth);
+  await reconciledPeerService();
+  const peers = getFederationService().listPeers({ minHealthScore: minHealth });
 
   res.json({
     success: true,
@@ -815,8 +825,8 @@ router.get('/peers/neo4j/healthy', async (req, res) => {
 router.get('/peers/neo4j/trusted', async (req, res) => {
   console.log(`🌐 GET /api/federation/peers/neo4j/trusted`);
 
-  const peerService = ensurePeerServiceInitialized();
-  const peers = await peerService.getTrustedPeers();
+  await reconciledPeerService();
+  const peers = getFederationService().listPeers({ trustLevel: 'trusted' });
 
   res.json({
     success: true,
@@ -829,7 +839,7 @@ router.get('/peers/neo4j/trusted', async (req, res) => {
 router.get('/peers/neo4j/stats', async (req, res) => {
   console.log(`🌐 GET /api/federation/peers/neo4j/stats`);
 
-  const peerService = ensurePeerServiceInitialized();
+  const peerService = await reconciledPeerService();
   const stats = await peerService.getStats();
 
   res.json({
@@ -842,7 +852,7 @@ router.get('/peers/neo4j/stats', async (req, res) => {
 router.get('/peers/neo4j/graph', async (req, res) => {
   console.log(`🌐 GET /api/federation/peers/neo4j/graph`);
 
-  const peerService = ensurePeerServiceInitialized();
+  const peerService = await reconciledPeerService();
   const graph = await peerService.getTrustGraph();
 
   res.json({
@@ -856,8 +866,8 @@ router.get('/peers/neo4j/:serverId', async (req, res) => {
   const { serverId } = req.params;
   console.log(`🌐 GET /api/federation/peers/neo4j/${serverId}`);
 
-  const peerService = ensurePeerServiceInitialized();
-  const peer = await peerService.getPeer(serverId);
+  await reconciledPeerService();
+  const peer = getFederationService().getPeer(serverId);
 
   if (!peer) {
     return res.status(404).json({ success: false, error: 'Peer not found' });
@@ -874,7 +884,7 @@ router.get('/peers/neo4j/:serverId/trust-score', async (req, res) => {
   const { serverId } = req.params;
   console.log(`🌐 GET /api/federation/peers/neo4j/${serverId}/trust-score`);
 
-  const peerService = ensurePeerServiceInitialized();
+  const peerService = await reconciledPeerService();
   const trustScore = await peerService.calculateTrustScore(serverId);
 
   res.json({
@@ -894,16 +904,19 @@ router.put('/peers/neo4j/:serverId/trust', requireFederationRole('admin'), async
     return res.status(400).json({ success: false, error: 'trustLevel required' });
   }
 
-  const peerService = ensurePeerServiceInitialized();
-  const peer = await peerService.setTrustLevel(serverId, trustLevel);
+  const federation = getFederationService();
+
+  if (trustLevel !== 'blocked' && federation.getPeer(serverId)?.trustLevel === 'blocked') {
+    return res.status(409).json({ success: false, error: 'Peer is blocked: unblock it first' });
+  }
+
+  const peer = federation.setTrustLevel(serverId, trustLevel);
 
   if (!peer) {
     return res.status(404).json({ success: false, error: 'Peer not found or invalid trust level' });
   }
 
-  // Also update in-memory federation service
-  const federation = getFederationService();
-  federation.setTrustLevel(serverId, trustLevel);
+  await reconciledPeerService();
   audit.record(req, 'federation.peer.trust', serverId, { trustLevel });
 
   res.json({
@@ -915,15 +928,16 @@ router.put('/peers/neo4j/:serverId/trust', requireFederationRole('admin'), async
 // POST /api/federation/peers/neo4j/:serverId/block - Block a peer
 router.post('/peers/neo4j/:serverId/block', requireFederationRole('admin'), async (req, res) => {
   const { serverId } = req.params;
-  const { reason } = req.body;
+  const { reason } = req.body || {};
   console.log(`🌐 POST /api/federation/peers/neo4j/${serverId}/block`);
 
-  const peerService = ensurePeerServiceInitialized();
-  const peer = await peerService.blockPeer(serverId, reason);
+  const federation = getFederationService();
+  const peer = federation.blockPeer(serverId, reason);
 
   if (!peer) {
     return res.status(404).json({ success: false, error: 'Peer not found' });
   }
+  await reconciledPeerService();
   audit.record(req, 'federation.peer.block', serverId, { reason });
 
   res.json({
@@ -937,12 +951,13 @@ router.post('/peers/neo4j/:serverId/unblock', requireFederationRole('admin'), as
   const { serverId } = req.params;
   console.log(`🌐 POST /api/federation/peers/neo4j/${serverId}/unblock`);
 
-  const peerService = ensurePeerServiceInitialized();
-  const peer = await peerService.unblockPeer(serverId);
+  const federation = getFederationService();
+  const peer = federation.unblockPeer(serverId);
 
   if (!peer) {
     return res.status(404).json({ success: false, error: 'Peer not found' });
   }
+  await reconciledPeerService();
   audit.record(req, 'federation.peer.unblock', serverId);
 
   res.json({
@@ -972,18 +987,20 @@ router.post('/peers/neo4j/:serverId/trust-relationship', requireFederationRole('
   });
 });
 
-// POST /api/federation/peers/neo4j/sync - Sync peers from memory to Neo4j
+// POST /api/federation/peers/neo4j/sync - Reconcile the Neo4j copy of the peers with the peer store
 router.post('/peers/neo4j/sync', requireFederationRole('admin'), async (req, res) => {
   console.log(`🌐 POST /api/federation/peers/neo4j/sync`);
 
-  const peerService = ensurePeerServiceInitialized();
-  await peerService.syncFromFederationService();
+  const federation = getFederationService();
+  const reconciled = await ensurePeerServiceInitialized().reconcile(federation);
 
-  const peers = await peerService.getAllPeers();
+  if (!reconciled) {
+    return res.status(503).json({ success: false, error: 'Neo4j is not reachable: the peers are copied to it once it is' });
+  }
 
   res.json({
     success: true,
-    synced: peers.length
+    synced: federation.getAllPeers().length
   });
 });
 
@@ -1006,15 +1023,15 @@ router.post('/peers/neo4j/health-check', requireFederationRole('admin'), async (
 router.post('/peers/neo4j/cleanup', requireFederationRole('admin'), async (req, res) => {
   console.log(`🌐 POST /api/federation/peers/neo4j/cleanup`);
 
+  const federation = getFederationService();
   const peerService = ensurePeerServiceInitialized();
   await peerService.cleanupDuplicateServerIds();
-
-  const peers = await peerService.getAllPeers();
+  await peerService.reconcile(federation);
 
   res.json({
     success: true,
     message: 'Cleanup complete',
-    count: peers.length
+    count: federation.getAllPeers().length
   });
 });
 
