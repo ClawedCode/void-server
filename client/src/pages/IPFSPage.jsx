@@ -419,7 +419,7 @@ const IPFSPage = () => {
             {/* Pinata Toggle */}
             <div className="flex items-center justify-between">
               <div>
-                <label className="text-text-primary font-medium">Enable Pinata</label>
+                <span className="text-text-primary font-medium">Enable Pinata</span>
                 <p className="text-xs text-secondary">Use Pinata for public content availability</p>
               </div>
               <ToggleSwitch
@@ -436,10 +436,16 @@ const IPFSPage = () => {
             {/* Pinata JWT */}
             {config?.pinata?.enabled && (
               <div>
-                <label className="text-text-primary font-medium block mb-2">Pinata JWT Token</label>
+                <label
+                  htmlFor="ipfs-pinata-jwt"
+                  className="text-text-primary font-medium block mb-2"
+                >
+                  Pinata JWT Token
+                </label>
                 <div className="flex gap-2">
                   <div className="relative flex-1">
                     <input
+                      id="ipfs-pinata-jwt"
                       type={showJwt ? 'text' : 'password'}
                       value={config?.pinata?.jwt || ''}
                       onChange={e =>
@@ -483,13 +489,13 @@ const IPFSPage = () => {
             {/* Gateway URLs */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-border">
               <div>
-                <label className="text-secondary text-sm">Local Gateway</label>
+                <span className="text-secondary text-sm">Local Gateway</span>
                 <p className="text-text-primary font-mono text-sm">
                   {config?.gateway || 'Not set'}
                 </p>
               </div>
               <div>
-                <label className="text-secondary text-sm">Public Gateway</label>
+                <span className="text-secondary text-sm">Public Gateway</span>
                 <p className="text-text-primary font-mono text-sm">
                   {config?.publicGateway || 'Not set'}
                 </p>
