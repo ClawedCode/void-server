@@ -331,7 +331,7 @@ Every API route is owner-only by default (see Coverage below). The owner is iden
 - **Owner password**: optional (Settings → Owner access). `POST /api/owner/login` (rate limited) checks it and issues a per-device session token that every owner check accepts like the key; sessions cannot rotate the key. Details in [REMOTE-ACCESS.md](REMOTE-ACCESS.md#owner-key-unlocking-owner-only-actions).
 - **Sockets**: Socket.IO clients present the key or a session token in the handshake and join the `owner` room. All `broadcast` events (core and plugin) go to that room only; guests can connect (to unlock) but receive nothing.
 - **Client**: an interceptor installed in `client/src/main.jsx` (`utils/fetch-auth.js`) attaches the stored credential to every same-origin `/api/*` and `/wallet/api/*` request, including plain `fetch()` calls in pages and plugins, and a 401 raises the sign-in dialog. The credential is kept in `localStorage`. Media that must load without a header (an `<img>`/`<audio>` `src`, `window.open`) must instead be fetched and shown through an object URL.
-- **Coverage (deny by default)**: `server/middleware/owner-gate.js` is mounted before every route and requires the owner for all `/api/*` and `/wallet/api/*` requests, reads and writes, core and plugin alike. The only public API routes are owner sign-in (`/api/owner/key|verify|login|status`), the federation API (`/api/federation/*`, which peers call and which has its own `FEDERATION_AUTH_MODE` auth; the owner counts as a federation admin) and `GET /api/version`. Pages, static assets and `/health` stay public. A new route is therefore owner-only unless it is added to that list. The owner-only `GET /api/system/health` report lists these public routes, so the owner can see the current list from the Dashboard (see [TROUBLESHOOTING.md](TROUBLESHOOTING.md#system-health-card)).
+- **Coverage (deny by default)**: `server/middleware/owner-gate.js` is mounted before every route and requires the owner for all `/api/*` and `/wallet/api/*` requests, reads and writes, core and plugin alike. The only public API routes are owner sign-in (`/api/owner/key|verify|login|status`), the federation API (`/api/federation/*`, which peers call and which has its own `FEDERATION_AUTH_MODE` auth; the owner counts as a federation admin) and `GET /api/version`. In-tree plugins can have audience routes listed by name in the same file (`PLUGIN_PUBLIC_ROUTES`): each is one exact method and path under the plugin's API path, opened by the plugin loader only for the plugin loaded from `plugins/` (a user-installed plugin of the same name opens none) and closed when it is disabled. Today that is the three [Live Code Plugin](#live-code-plugin) routes. Pages, static assets and `/health` stay public. A new route is therefore owner-only unless it is added to that list. The owner-only `GET /api/system/health` report lists these public routes, so the owner can see the current list from the Dashboard (see [TROUBLESHOOTING.md](TROUBLESHOOTING.md#system-health-card)).
 
 ## Network Exposure
 
@@ -415,6 +415,26 @@ Inline calls (`server/lib/inline-tools.js`, `ctx.services.tools.expandInline`, [
 - **No markup from text**: every piece of owner text and tool output is HTML-escaped (`&`, `<`, `>`, `"`, `'`) and placed only in element content; the only values written into attributes are numbers the server computes. The card page carries a Content-Security-Policy of `default-src 'none'; style-src 'unsafe-inline'`, so even a script that reached it would not run and nothing can be loaded; the renderer's network block applies on top. The page shows the preview in an `<iframe sandbox="">` (no scripts, no same-origin access).
 - **Rendering**: refused with 422 while an inline call has an error; at most 500 renders are kept (409 past that).
 - **Audit**: `plugin.cards.render.create` (id, template, theme, size, bytes, tool call count) and `plugin.cards.render.delete` (id). Never the card text.
+
+## Live Code Plugin
+
+`plugins/void-plugin-livecode` takes suggestions from a stream's audience ([README](../plugins/void-plugin-livecode/README.md)). It is the only plugin with routes reachable without the owner key.
+
+- **Public routes**, opened in the owner gate by exact method and path at the plugin's API path (default `/api/livecode`; another method or a longer path is still owner-only). All three answer 404 unless the operator has opened a session:
+
+  | Route | Exposes | Limits |
+  |-------|---------|--------|
+  | `GET /audience/status` | The session title and whether suggestions are open. Issues the submitter cookie. | 60 a minute per address |
+  | `POST /audience/suggestions` | Accepts `{ text, name? }` (no other keys) and answers only `{ status: "pending" }`. 403 while suggestions are off or for a blocked submitter, 503 at 200 pending. | 5 a minute per address and 60 a minute for all clients together; the plugin's 8 KB body cap (`bodyLimit`); text 1-280 characters, name up to 32 after cleaning |
+  | `GET /obs/state` | The session title and the latest approved suggestion (text, display name, time). Needs the session's overlay token in `X-Livecode-Token` (compared in constant time; 403 otherwise). | 120 a minute per address |
+
+  They never return pending, rejected or blocked suggestions, ids, submitter ids, address hashes or the overlay token; refusals are answered without the core error log line.
+- **Suggestions are data**: the [untrusted-input sanitizer](AI-SAFETY.md#untrusted-input-sanitizer)'s injection checks run on the text as sent, and the codes are stored for the operator; control, bidirectional and zero-width characters are removed, whitespace collapsed and secret shapes redacted with the [secret scrubber](#secret-scrubber) before storing. Suggestions reach no model, renderer or overlay until the operator approves one; only then is it added to the approved queue and shown as the overlay's latest.
+- **Overlay token**: 192 random bits per session, rotatable (`POST /session/token`); a new session gets a new one and closing the session ends it. The overlay page takes it from the URL fragment (`/livecode/obs#<token>`), which browsers do not send to the server, so it stays out of request logs and `Referer`.
+- **Submitters**: a random 96-bit id in an HttpOnly, `SameSite=Strict` cookie scoped to the audience routes, signed with HMAC-SHA256 under a per-install key (`keys.json`) with its issue time, so it cannot be chosen, forged or backdated. A block refuses the id, and ids issued after the block from the same address (stored only as a keyed hash), so clearing cookies does not undo it; everyone else on that address keeps working.
+- **Pages**: `/livecode/join` and `/livecode/obs` are static HTML shells with no data, sent with `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` and `Referrer-Policy: no-referrer`; their scripts (`/livecode/assets/`) only set server text as `textContent`.
+- **Owner routes** (everything else under `/api/livecode`, via the owner gate and `ctx.guards.requireOwner`): `GET /state`, `POST /session`, `POST /session/close`, `PUT /session/submissions`, `POST /session/token`, `POST /suggestions/:id/approve|reject|block`, `DELETE /suggestions`, `DELETE /blocked/:submitter`, `GET /approved`. Ids pass `assertSafeId`; bodies with unknown keys are refused. `GET /state` returns the overlay token but never address hashes.
+- **Audit**: `plugin.livecode.session.open|close`, `submissions.update` (`open`), `token.rotate`, `suggestion.approve` (`edited`, signal codes), `suggestion.reject`, `suggestion.clear` (count), `submitter.block` (removed count), `submitter.unblock`. Never suggestion text, titles or the token.
 
 ## MUD World Lab
 
@@ -520,6 +540,7 @@ data/notifications/notifications.json 0600
 data/queues/<owner>/<name>.json 0600
 data/policy/               0700, rules.json and violations*.jsonl 0600
 data/void-plugin-discord/ settings.json, state.json, trust.json, archive*.jsonl 0600
+data/void-plugin-livecode/ state.json, keys.json 0600
 data/void-plugin-finetune/ datasets/<id>/ and jobs/<id>/ 0700, dataset files, job.json, config.yml, train.log, settings.json 0600
 data/backups/snapshots/   0700 directories, 0600 files (also in the mirror)
 data/models/id_ed25519    0600 (owner read/write only)

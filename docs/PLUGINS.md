@@ -240,6 +240,10 @@ Persist JSON with `ctx.lib.writeJsonAtomic(file, data, { mode })`: it writes a t
 
 Ids that arrive in a request must pass `ctx.lib.assertSafeId` (`^[A-Za-z0-9_-]{1,80}$`), and every path under the data directory must be built with `ctx.lib.resolveInside(base, ...parts)`, which throws if the result would leave `base`. Ids such as `constructor` or `__proto__` are valid ids, so when looking up a record in a plain object by request id, use `Object.hasOwn(obj, id)`.
 
+### Public routes (in-tree plugins only)
+
+Every plugin route is owner-only: the core owner gate runs before plugin routers. A plugin shipped in this repository's `plugins/` can have a few routes that audiences call without the owner key, listed by plugin name in `PLUGIN_PUBLIC_ROUTES` in `server/middleware/owner-gate.js` as `[method, path under the API path]`. The loader opens each as one exact public route at the plugin's current API path (so it follows a changed mount path) once the plugin has loaded from `plugins/`, and closes them when the plugin is disabled; a user-installed plugin never opens any, whatever its name. Adding a route there is a security change: document exactly what it exposes, when, and its limits in [SECURITY.md](SECURITY.md), and give it its own rate limits. Mount the public router before the router that uses `ctx.guards.requireOwner`, and still check inside the handler when it may answer (the live code plugin answers 404 unless a session is live). [void-plugin-livecode](../plugins/void-plugin-livecode/README.md) is the example: three routes, a signed submitter cookie, per-address and global limits, and static audience pages served outside the API.
+
 ## Capabilities
 
 Plugins declare what they need in `manifest.json`; unknown names are ignored with a warning.
