@@ -148,6 +148,16 @@ test('cancel stops a running local job (its process group) and a queued one at o
   await assert.rejects(manager.cancel(slow.id), /cannot be cancelled/)
 })
 
+test('jobs created in the same millisecond keep their creation order', async (t) => {
+  const { manager, manifest } = await managerFor(tmp())
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-01T00:00:00.000Z') })
+  const first = await manager.create({ datasetId: manifest.id, target: 'local', form: { baseModel: 'fake/ok' } })
+  const second = await manager.create({ datasetId: manifest.id, target: 'local', form: { baseModel: 'fake/ok' } })
+  t.mock.timers.reset()
+  assert.ok(second.createdAt > first.createdAt, `${second.createdAt} after ${first.createdAt}`)
+  assert.deepEqual((await manager.list()).map(j => j.id), [second.id, first.id], 'newest first')
+})
+
 test('restart: a live process that is ours is reattached; a dead one or a stranger is interrupted', async () => {
   const root = tmp()
   const first = await managerFor(root)
