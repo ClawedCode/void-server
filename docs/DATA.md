@@ -276,7 +276,7 @@ The record store for memories published as immutable signed records ([MEMORIES.m
 | `objects/<cid>.json` | The canonical bytes of one record, named by its CID (`bafkrei...`). Written once (atomically, 0600) and never rewritten |
 | `log.jsonl` | One JSON line per event, appended only (0600): `{ at, event, cid, kind, author, root, target, origin }`. `event` is `created` and `origin` is `own` for a record this server published |
 
-The in-memory index is rebuilt from the log at startup. The app never deletes or rewrites a file here. Deleting the directory by hand drops the local copies, but a published record stays on IPFS wherever it was pinned or copied.
+The in-memory index is rebuilt from the log at startup. Nothing in normal operation deletes or rewrites a file here, but a snapshot restore does not protect this directory the way it protects `audit/`: files it holds are overwritten with the snapshot's copies (an older `log.jsonl` replaces a newer one), and with the delete option records published after the snapshot are removed. Take a fresh snapshot first, and do not tick the delete option if you have published since. Deleting the directory by hand drops the local copies, but a published record stays on IPFS wherever it was pinned or copied.
 
 ### Output policy (`data/policy/`)
 
