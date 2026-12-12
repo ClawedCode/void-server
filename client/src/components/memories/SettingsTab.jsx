@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
-import { Brain, Save, RefreshCw, Database, Check, Info, Eye, EyeOff } from 'lucide-react';
+import { Brain, Save, Database, Check, Info, Eye, EyeOff } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ToggleSwitch from '../ui/ToggleSwitch';
+import { Spinner } from '../ui';
 
 // ============================================
 // SETTINGS TAB COMPONENT
@@ -106,7 +107,7 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
   if (loading) {
     return (
       <div className="card text-center py-8">
-        <RefreshCw size={24} className="mx-auto mb-2 animate-spin text-primary" />
+        <Spinner size={24} className="mb-2" />
         <p className="text-text-secondary">Loading configuration...</p>
       </div>
     );
@@ -245,7 +246,7 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
               >
                 {testing ? (
                   <>
-                    <RefreshCw size={16} className="animate-spin" />
+                    <Spinner size={16} inline />
                     Testing...
                   </>
                 ) : (
@@ -262,7 +263,7 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
               >
                 {saving ? (
                   <>
-                    <RefreshCw size={16} className="animate-spin" />
+                    <Spinner size={16} inline />
                     Saving...
                   </>
                 ) : (

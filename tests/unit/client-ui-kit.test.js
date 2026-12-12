@@ -35,3 +35,28 @@ test('confirm() is exported and documented', () => {
   assert.match(barrel, /\bconfirm\b/)
   assert.match(readme, /confirm\(/)
 })
+
+// Dialogs are built on the kit Modal (role="dialog", focus trap, Escape, focus restore) or confirm().
+// These full-screen layers are not dialogs, or cannot give up Escape and Tab, so they keep their own.
+const OWN_OVERLAYS = new Set([
+  'components/ui/Modal.jsx',
+  'components/ui/MobileDrawer.jsx',
+  'components/Navigation.jsx', // backdrop behind the mobile sidebar
+  'components/chat/BranchTreeOverlay.jsx', // full-screen tree view
+  'components/prompts/HistoryDrawer.jsx', // side drawer
+  'components/ai/SigninTerminalModal.jsx', // the terminal needs Escape and Tab
+  'pages/walkthroughs/WalkthroughStreamPage.jsx', // full-screen stream page
+])
+
+test('no hand-rolled overlay dialogs outside the kit', () => {
+  const src = path.join(__dirname, '../../client/src')
+  const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const full = path.join(dir, entry.name)
+    return entry.isDirectory() ? walk(full) : /\.jsx$/.test(entry.name) ? [full] : []
+  })
+  const offenders = walk(src)
+    .map(file => path.relative(src, file).split(path.sep).join('/'))
+    .filter(rel => !OWN_OVERLAYS.has(rel))
+    .filter(rel => /\bfixed inset-0\b/.test(fs.readFileSync(path.join(src, rel), 'utf8')))
+  assert.deepEqual(offenders, [], 'use Modal or confirm() from client/src/components/ui')
+})

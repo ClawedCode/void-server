@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { PackagePlus, RotateCw, Settings } from 'lucide-react';
+import { PackagePlus, Settings } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useWebSocket } from '../contexts/WebSocketContext';
 import { apiFetch } from '../utils/api';
@@ -11,8 +11,8 @@ import PluginTabs from '../components/plugins/PluginTabs';
 import InstalledPluginsTab from '../components/plugins/InstalledPluginsTab';
 import AvailablePluginsTab from '../components/plugins/AvailablePluginsTab';
 import InstallUrlModal from '../components/plugins/InstallUrlModal';
-import UninstallPluginModal from '../components/plugins/UninstallPluginModal';
 import PluginConfigModal from '../components/plugins/PluginConfigModal';
+import { confirm, Spinner } from '../components/ui';
 
 // Install and update run a hidden-content scan of the plugin code; anything it flagged short of
 // refusing the install (binaries, invisible characters, encoded blobs) is worth a look.
@@ -52,7 +52,6 @@ const PluginManager = () => {
   const [installUrl, setInstallUrl] = useState('');
   const [installing, setInstalling] = useState(null);
 
-  const [uninstallingPlugin, setUninstallingPlugin] = useState(null);
   const [togglingPlugin, setTogglingPlugin] = useState(null);
   const [restarting, setRestarting] = useState(false);
   const [pluginUpdates, setPluginUpdates] = useState({});
@@ -272,12 +271,19 @@ const PluginManager = () => {
 
   // Handle uninstall
   const handleUninstall = async plugin => {
+    const ok = await confirm({
+      title: `Uninstall ${plugin.navConfig?.navTitle || plugin.name}?`,
+      body: 'This will remove the plugin and require a server restart.',
+      confirmLabel: 'Uninstall',
+      danger: true,
+    });
+    if (!ok) return;
+
     const response = await apiFetch(`/api/plugins/${plugin.name}`, {
       method: 'DELETE',
     });
 
     const result = await response.json();
-    setUninstallingPlugin(null);
 
     if (result.success) {
       setInstalledPlugins(prev => prev.filter(p => p.name !== plugin.name));
@@ -403,7 +409,7 @@ const PluginManager = () => {
       {/* Loading State */}
       {loading && (
         <div className="card text-center py-12">
-          <RotateCw className="w-8 h-8 mx-auto mb-4 text-[var(--color-text-secondary)] animate-spin" />
+          <Spinner size={32} inline className="mb-4 text-[var(--color-text-secondary)]" />
           <p className="text-[var(--color-text-secondary)]">Loading plugins...</p>
         </div>
       )}
@@ -418,7 +424,7 @@ const PluginManager = () => {
           handleToggle={handleToggle}
           handlePluginUpdate={handlePluginUpdate}
           openEditModal={openEditModal}
-          setUninstallingPlugin={setUninstallingPlugin}
+          handleUninstall={handleUninstall}
         />
       )}
 
@@ -437,14 +443,6 @@ const PluginManager = () => {
           installing={installing}
           onClose={() => setShowInstallUrl(false)}
           handleInstallFromUrl={handleInstallFromUrl}
-        />
-      )}
-
-      {uninstallingPlugin && (
-        <UninstallPluginModal
-          plugin={uninstallingPlugin}
-          onClose={() => setUninstallingPlugin(null)}
-          handleUninstall={handleUninstall}
         />
       )}
 

@@ -1,5 +1,6 @@
-import { Download, Package, RotateCw } from 'lucide-react';
+import { Download, Package } from 'lucide-react';
 import NavIcon from '../NavIcon';
+import { Spinner } from '../ui';
 
 // Plugins from the manifest that are not installed yet
 const AvailablePluginsTab = ({ availablePlugins, installing, handleInstall }) => (
@@ -51,7 +52,7 @@ const AvailablePluginsTab = ({ availablePlugins, installing, handleInstall }) =>
               >
                 {installing === plugin.name ? (
                   <>
-                    <RotateCw className="w-4 h-4 animate-spin" />
+                    <Spinner size={16} inline />
                     Installing...
                   </>
                 ) : (

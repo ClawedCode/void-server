@@ -4,7 +4,14 @@ import { Music, ChevronRight, Code, FileText, Zap, PlayCircle, Edit } from 'luci
 import toast from 'react-hot-toast';
 import AudioPreviewPlayer from './AudioPreviewPlayer';
 import MoodAudioTimeline from './MoodAudioTimeline';
+import { Tabs } from '../ui';
 import { extractAudioFingerprint } from '../../utils/audioFingerprintExtractor';
+
+const MOOD_TABS = [
+  { id: 'preview', label: 'Preview', icon: PlayCircle },
+  { id: 'code', label: 'Example Code', icon: Code },
+  { id: 'raw', label: 'Edit Raw', icon: Edit },
+];
 
 /**
  * MoodManager - Main component for browsing and managing audio moods
@@ -59,7 +66,7 @@ export default function MoodManager() {
       const contentRes = await fetch('/api/audio/moods/content', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ moodSlug: slug })
+        body: JSON.stringify({ moodSlug: slug }),
       });
       const contentData = await contentRes.json();
       if (contentData.content) {
@@ -91,11 +98,11 @@ export default function MoodManager() {
     }
   }, [tab]);
 
-  const handleMoodSelect = (moodSlug) => {
+  const handleMoodSelect = moodSlug => {
     navigate(`/audio/moods/${moodSlug}`);
   };
 
-  const handleTabChange = (newTab) => {
+  const handleTabChange = newTab => {
     setActiveTab(newTab);
     if (slug) {
       navigate(`/audio/moods/${slug}/${newTab}`);
@@ -109,7 +116,7 @@ export default function MoodManager() {
     const res = await fetch('/api/audio/moods/update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ moodSlug: slug, content: editedContent })
+      body: JSON.stringify({ moodSlug: slug, content: editedContent }),
     });
 
     if (res.ok) {
@@ -139,13 +146,13 @@ export default function MoodManager() {
           <div className="text-[var(--color-text-secondary)]">Loading moods...</div>
         ) : (
           <div className="space-y-6">
-            {categories.map((category) => (
+            {categories.map(category => (
               <div key={category.id}>
                 <h3 className="text-sm font-medium text-[var(--color-text-secondary)] mb-3 uppercase tracking-wider">
                   {category.name}
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {category.moods.map((mood) => (
+                  {category.moods.map(mood => (
                     <button
                       key={mood.slug}
                       onClick={() => handleMoodSelect(mood.slug)}
@@ -201,41 +208,7 @@ export default function MoodManager() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 border-b border-[var(--color-border)]">
-        <button
-          onClick={() => handleTabChange('preview')}
-          className={`px-4 py-2 text-sm font-medium transition-colors flex items-center gap-2 ${
-            activeTab === 'preview'
-              ? 'text-[var(--color-primary)] border-b-2 border-[var(--color-primary)]'
-              : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
-          }`}
-        >
-          <PlayCircle className="w-4 h-4" />
-          Preview
-        </button>
-        <button
-          onClick={() => handleTabChange('code')}
-          className={`px-4 py-2 text-sm font-medium transition-colors flex items-center gap-2 ${
-            activeTab === 'code'
-              ? 'text-[var(--color-primary)] border-b-2 border-[var(--color-primary)]'
-              : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
-          }`}
-        >
-          <Code className="w-4 h-4" />
-          Example Code
-        </button>
-        <button
-          onClick={() => handleTabChange('raw')}
-          className={`px-4 py-2 text-sm font-medium transition-colors flex items-center gap-2 ${
-            activeTab === 'raw'
-              ? 'text-[var(--color-primary)] border-b-2 border-[var(--color-primary)]'
-              : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
-          }`}
-        >
-          <Edit className="w-4 h-4" />
-          Edit Raw
-        </button>
-      </div>
+      <Tabs tabs={MOOD_TABS} value={activeTab} onChange={handleTabChange} label="Mood views" />
 
       {/* Tab content */}
       {activeTab === 'preview' && (
@@ -255,12 +228,7 @@ export default function MoodManager() {
           </div>
 
           {/* Interactive Audio Fingerprint & Timeline */}
-          {fingerprint && (
-            <MoodAudioTimeline
-              fingerprint={fingerprint}
-              duration={90}
-            />
-          )}
+          {fingerprint && <MoodAudioTimeline fingerprint={fingerprint} duration={90} />}
 
           {/* Mood description */}
           <div className="prose prose-invert max-w-none">
@@ -299,9 +267,7 @@ export default function MoodManager() {
       {activeTab === 'raw' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-medium text-[var(--color-text-secondary)]">
-              Raw Markdown
-            </h3>
+            <h3 className="text-sm font-medium text-[var(--color-text-secondary)]">Raw Markdown</h3>
             <button
               onClick={handleSaveContent}
               disabled={saving || editedContent === moodContent}
@@ -312,7 +278,7 @@ export default function MoodManager() {
           </div>
           <textarea
             value={editedContent}
-            onChange={(e) => setEditedContent(e.target.value)}
+            onChange={e => setEditedContent(e.target.value)}
             className="w-full h-[600px] p-4 rounded-lg bg-[var(--color-background)] border border-[var(--color-border)] text-sm font-mono text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-primary)] resize-none"
             spellCheck={false}
           />
