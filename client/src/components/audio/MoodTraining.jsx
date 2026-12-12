@@ -11,6 +11,7 @@ import {
   Lightbulb,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { apiJson } from '../../utils/api';
 import AudioPreviewPlayer from './AudioPreviewPlayer';
 import { Modal, Spinner } from '../ui';
 import { extractAudioFingerprint } from '../../utils/audioFingerprintExtractor';
@@ -40,9 +41,9 @@ export default function MoodTraining() {
   // Load mood info
   useEffect(() => {
     const loadMood = async () => {
-      const res = await fetch('/api/audio/moods');
-      const data = await res.json();
-      const foundMood = data.moods?.find(m => m.value === slug);
+      // The mood label is cosmetic: fall back to the slug if the list cannot be loaded
+      const data = await apiJson('/api/audio/moods').catch(() => null);
+      const foundMood = data?.moods?.find(m => m.value === slug);
       setMood(foundMood || { value: slug, label: slug });
     };
     loadMood();
@@ -53,12 +54,17 @@ export default function MoodTraining() {
     setTracks([]);
 
     // Start batch
-    const batchRes = await fetch('/api/audio/training/generate-batch', {
+    const batchData = await apiJson('/api/audio/training/generate-batch', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ moodSlug: slug, count: batchCount }),
+      body: { moodSlug: slug, count: batchCount },
+    }).catch(err => {
+      toast.error(`Could not start the batch: ${err.message}`);
+      return null;
     });
-    const batchData = await batchRes.json();
+    if (!batchData) {
+      setGenerating(false);
+      return;
+    }
     setSession(batchData);
 
     // Initialize tracks with pending status
@@ -80,35 +86,32 @@ export default function MoodTraining() {
       // Update status to generating
       setTracks(prev => prev.map(t => (t.id === track.id ? { ...t, status: 'generating' } : t)));
 
-      const genRes = await fetch('/api/audio/training/generate-track', {
+      const genData = await apiJson('/api/audio/training/generate-track', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           moodSlug: slug,
           trackId: track.id,
           sessionId: batchData.sessionId,
-        }),
-      });
+        },
+      }).catch(() => null);
 
-      if (!genRes.ok) {
+      if (!genData) {
         setTracks(prev => prev.map(t => (t.id === track.id ? { ...t, status: 'error' } : t)));
         continue;
       }
 
-      const genData = await genRes.json();
       const fingerprint = extractAudioFingerprint(genData.audioCode);
 
       // Save track to library
-      await fetch('/api/audio/training/save-track', {
+      await apiJson('/api/audio/training/save-track', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           moodSlug: slug,
           trackId: track.id,
           audioCode: genData.audioCode,
           sessionId: batchData.sessionId,
-        }),
-      });
+        },
+      }).catch(err => toast.error(`Could not save ${track.id} to the library: ${err.message}`));
 
       setTracks(prev =>
         prev.map(t =>
@@ -128,15 +131,10 @@ export default function MoodTraining() {
     setTracks(prev => prev.map(t => (t.id === trackId ? { ...t, rating } : t)));
 
     // Save rating to backend
-    await fetch('/api/audio/training/feedback', {
+    await apiJson('/api/audio/training/feedback', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        moodSlug: slug,
-        trackId,
-        rating,
-      }),
-    });
+      body: { moodSlug: slug, trackId, rating },
+    }).catch(err => toast.error(`Could not save rating: ${err.message}`));
   };
 
   const handleFeedbackChange = (trackId, feedback) => {
@@ -147,18 +145,13 @@ export default function MoodTraining() {
     const track = tracks.find(t => t.id === trackId);
     if (!track) return;
 
-    await fetch('/api/audio/training/feedback', {
+    await apiJson('/api/audio/training/feedback', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        moodSlug: slug,
-        trackId,
-        rating: track.rating,
-        feedback: track.feedback,
-      }),
-    });
-
-    toast.success('Feedback saved');
+      body: { moodSlug: slug, trackId, rating: track.rating, feedback: track.feedback },
+    }).then(
+      () => toast.success('Feedback saved'),
+      err => toast.error(`Could not save feedback: ${err.message}`)
+    );
   };
 
   const handleAnalyze = async () => {
@@ -171,37 +164,32 @@ export default function MoodTraining() {
       return;
     }
 
-    const res = await fetch('/api/audio/training/analyze', {
+    const data = await apiJson('/api/audio/training/analyze', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        moodSlug: slug,
-        trackIds: ratedTracks.map(t => t.id),
-      }),
+      body: { moodSlug: slug, trackIds: ratedTracks.map(t => t.id) },
+    }).catch(err => {
+      toast.error(`Analysis failed: ${err.message}`);
+      return null;
     });
 
-    const data = await res.json();
-    setSuggestions(data.suggestions || []);
-    setShowSuggestions(true);
+    if (data) {
+      setSuggestions(data.suggestions || []);
+      setShowSuggestions(true);
+    }
     setAnalyzing(false);
   };
 
   const handleApplySuggestion = async suggestion => {
-    const res = await fetch('/api/audio/training/apply-suggestions', {
+    await apiJson('/api/audio/training/apply-suggestions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        moodSlug: slug,
-        suggestions: [suggestion],
-      }),
-    });
-
-    if (res.ok) {
-      toast.success('Suggestion applied to mood file');
-      setSuggestions(prev => prev.filter(s => s !== suggestion));
-    } else {
-      toast.error('Failed to apply suggestion');
-    }
+      body: { moodSlug: slug, suggestions: [suggestion] },
+    }).then(
+      () => {
+        toast.success('Suggestion applied to mood file');
+        setSuggestions(prev => prev.filter(s => s !== suggestion));
+      },
+      err => toast.error(`Failed to apply suggestion: ${err.message}`)
+    );
   };
 
   const getSuggestionIcon = type => {
