@@ -1,0 +1,19 @@
+{
+  "name": "void-plugin-cards",
+  "version": "0.1.0",
+  "minServerVersion": "0.18.0",
+  "description": "Neutral text cards (quote, title, stat, list, code) with light and dark variants, filled with your text and inline text tool calls, rendered to PNG in three fixed sizes",
+  "server": {
+    "entry": "server/index.js"
+  },
+  "client": {
+    "entry": "client/index.jsx"
+  },
+  "capabilities": ["render", "tools"],
+  "nav": {
+    "section": null,
+    "title": "Cards",
+    "icon": "layout-template"
+  },
+  "defaultMountPath": "/cards"
+}

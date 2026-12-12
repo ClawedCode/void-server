@@ -44,6 +44,8 @@ test('ctx.services.tools exists only with the tools capability', () => {
   assert.equal(without.services.tools, undefined)
   const withTools = buildPluginContext({ manifest: { capabilities: ['tools'] }, pluginName: 'void-plugin-demo', mountPath: '/demo', core })
   assert.equal(typeof withTools.services.tools.register, 'function')
+  assert.equal(typeof withTools.services.tools.expandInline, 'function')
+  assert.equal(typeof withTools.services.tools.inlineTools, 'function')
 })
 
 test('registered tools are namespaced <plugin-short-name>.<tool> and listed', async () => {

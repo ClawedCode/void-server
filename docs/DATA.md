@@ -45,6 +45,7 @@ data/
 ├── queues/             # <plugin-name>/<name>.json: time-slotted plugin queues (0600; see Queues below)
 ├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
 ├── void-plugin-animation/ # Animation workspace: creations/<id>.json per creation, plus its versions' code (see below)
+├── void-plugin-cards/  # Cards plugin: renders/<id>.png and <id>.json per rendered card (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── void-plugin-vocals/ # Vocals plugin: takes/<id>.json and <id>.wav, the Piper model setting (see below)
 ├── ai-providers.json   # AI provider configuration
@@ -292,6 +293,15 @@ Deleting the directory resets the bot to its defaults (off, dry run, no channels
 - `review`: the last review, `{ status (running, passed, exhausted, failed, cancelled, interrupted), stage, round, rounds, brief, reviewPreset, coderPreset, error, startedAt, finishedAt }`. A review left running by a restart reads as `interrupted`.
 
 The video is never copied: it is the renderer's file in `data/media/renders/` (see [Renders](#renders)), named by `renderId`. Deleting a creation from the page deletes the render of every version and its code files too; an IPFS pin made by Export stays pinned (see `data/ipfs/`). Deleting the directory forgets every creation but leaves their renders on the Renders page.
+
+### Cards plugin (`data/void-plugin-cards/`)
+
+| Path | Contents |
+|------|----------|
+| `renders/<id>.png` | A rendered card, written atomically (0600). |
+| `renders/<id>.json` | Its record, written after the PNG (0600): `id`, `template`, `theme`, `size`, `width`, `height`, `fields` (the owner's text as typed, before inline tool calls were expanded), `bytes`, `sha256`, `createdAt`. |
+
+Ids are `<base36 time>-<12 hex digits>`. At most 500 renders are kept; the page refuses new renders past that. Deleting a render from the page removes both files; deleting the directory forgets every render.
 
 ### Image generation (`data/imagegen/`)
 
