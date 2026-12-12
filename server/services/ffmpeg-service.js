@@ -217,6 +217,15 @@ async function isFfmpegAvailable() {
 }
 
 /**
+ * True when ffmpeg and ffprobe are both installed, without downloading anything: isFfmpegAvailable never
+ * downloads, and getFfprobePath is only reached once ffmpeg is known to exist. `service` is this module or a
+ * test double with the same two methods.
+ */
+async function ffmpegToolsAvailable(service = module.exports) {
+  return (await service.isFfmpegAvailable()) && service.getFfprobePath().then(() => true, () => false);
+}
+
+/**
  * Run ffmpeg with arguments
  */
 async function runFfmpeg(args) {
@@ -264,6 +273,7 @@ module.exports = {
   getFfmpegPath,
   getFfprobePath,
   isFfmpegAvailable,
+  ffmpegToolsAvailable,
   runFfmpeg,
   runFfprobe,
   downloadFfmpeg,

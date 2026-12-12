@@ -2,14 +2,14 @@
   "name": "void-plugin-animation",
   "version": "0.1.0",
   "minServerVersion": "0.18.0",
-  "description": "Generative animation workspace: content skills, versioned code assets and seeded variations rendered to video, reviewed and optionally pinned to IPFS",
+  "description": "Generative animation workspace: content skills, versioned code assets and seeded variations rendered to video, reviewed by a vision model and revised in bounded rounds, approved by the owner and optionally pinned to IPFS",
   "server": {
     "entry": "server/index.js"
   },
   "client": {
     "entry": "client/index.jsx"
   },
-  "capabilities": ["media", "ipfs"],
+  "capabilities": ["media", "ipfs", "ai", "broadcast"],
   "bodyLimit": "1mb",
   "nav": {
     "section": null,

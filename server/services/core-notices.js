@@ -31,6 +31,16 @@ const NOTICES = {
     dedupKey: 'peer-trust',
     link: '/federation'
   }),
+  'peer-key-change': ({ serverId, endpoint, accepted }) => ({
+    title: 'Federation peer reported with a different key',
+    body: accepted
+      ? `${serverId} (${endpoint}) now has a new public key and its trust was reset. Verify or trust it again on the Federation page.`
+      : `${serverId} was reported with a different public key (${endpoint}) and the report was ignored. If the peer really changed its key, remove it and add it again.`,
+    priority: 'high',
+    source: 'core:federation',
+    dedupKey: `peer-key-change:${serverId}`,
+    link: '/federation'
+  }),
   'plugin-update': ({ name, currentVersion, latestVersion }) => ({
     title: 'Plugin update available',
     body: `${name} ${currentVersion} → ${latestVersion}`,

@@ -17,6 +17,7 @@ import { featureStore, isFeatureOn } from '../lib/featureStore';
 import { isPaletteShortcut } from '../lib/palette';
 import { useFeatures } from '../hooks/useFeatures';
 import { local } from '../utils/storage';
+import { apiJson } from '../utils/api';
 import ShortcutsLayer from '../shortcuts/ShortcutsLayer';
 
 // Shown in place of a page whose optional feature is turned off (Settings › Features).
@@ -82,8 +83,7 @@ const Layout = () => {
   });
 
   useEffect(() => {
-    fetch('/api/plugins')
-      .then(res => res.json())
+    apiJson('/api/plugins')
       .then(data => {
         // API returns { installed, available, loadedPlugins }
         // Navigation needs loadedPlugins (runtime state with mountPath/navConfig)

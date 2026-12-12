@@ -1,10 +1,11 @@
 // Owner-only API under /api/animation. Creating, approving, rejecting, exporting and deleting
-// creations are audited (plugin.animation.creation.*) with ids, never code.
+// creations, and starting or cancelling an AI review, are audited (plugin.animation.creation.*) with
+// ids and options, never code.
 const { importHtml } = require('./html-import')
 
 const PREVIEWS_PER_MINUTE = 30
 
-function createRouter ({ express, workspace, ipfs, lib, audit, requireOwner, log }) {
+function createRouter ({ express, workspace, reviewer, reviewPresets, fakeReview = false, ipfs, lib, audit, requireOwner, log }) {
   const { asyncRoute, assertSafeId, rateLimit } = lib
   const router = express.Router()
   router.use(requireOwner)
@@ -26,6 +27,7 @@ function createRouter ({ express, workspace, ipfs, lib, audit, requireOwner, log
       assets: workspace.assets(),
       assetErrors: workspace.assetErrors(),
       profiles: workspace.profiles(),
+      fakeReview,
       ipfs: await ipfs.status()
     })
   }))
@@ -59,8 +61,28 @@ function createRouter ({ express, workspace, ipfs, lib, audit, requireOwner, log
     res.json({ success: true, creation: await workspace.get(assertSafeId(req.params.id)) })
   }))
 
+  // The presets the owner can pick for a review: { vision: [{ id, name, chat }], coder: [{ id, name, vision, chat }] }
+  router.get('/review/presets', (req, res) => res.json({ success: true, ...reviewPresets() }))
+
+  router.post('/creations/:id/review', asyncRoute(async (req, res) => {
+    const creation = await reviewer.start(assertSafeId(req.params.id), req.body || {})
+    const { rounds, reviewPreset, coderPreset } = creation.review
+    audit(req, 'creation.review.start', creation.id, { rounds, reviewPreset, coderPreset })
+    res.status(202).json({ success: true, creation })
+  }))
+
+  router.post('/creations/:id/review/cancel', asyncRoute(async (req, res) => {
+    const creation = await reviewer.cancel(assertSafeId(req.params.id))
+    if (!creation) return res.status(404).json({ success: false, error: 'Creation not found' })
+    audit(req, 'creation.review.cancel', creation.id, {})
+    res.json({ success: true, creation })
+  }))
+
+  // ?version=n serves an earlier round of an AI review
   router.get('/creations/:id/file', asyncRoute(async (req, res) => {
-    const file = await workspace.file(assertSafeId(req.params.id))
+    const { version } = req.query
+    if (version !== undefined && !/^[1-9]\d{0,2}$/.test(String(version))) return res.status(400).json({ success: false, error: 'version must be a version number' })
+    const file = await workspace.file(assertSafeId(req.params.id), version === undefined ? undefined : Number(version))
     if (!file) return res.status(404).json({ success: false, error: 'The rendered file is not available' })
     res.sendFile(file.path, {
       headers: {
@@ -87,7 +109,9 @@ function createRouter ({ express, workspace, ipfs, lib, audit, requireOwner, log
   }))
 
   router.delete('/creations/:id', asyncRoute(async (req, res) => {
-    const creation = await workspace.remove(assertSafeId(req.params.id))
+    const id = assertSafeId(req.params.id)
+    if (reviewer.isRunning(id)) await reviewer.cancel(id)
+    const creation = await workspace.remove(id)
     audit(req, 'creation.delete', creation.id, { renderId: creation.renderId })
     res.json({ success: true })
   }))

@@ -18,6 +18,7 @@ const { readJson, writeJsonAtomic } = require('../lib/atomic-json')
 const { DATA_DIR } = require('../utils/data-dir')
 const { broadcastToOwner } = require('../utils/broadcast')
 const defaultFfmpeg = require('./ffmpeg-service')
+const { ffmpegToolsAvailable } = defaultFfmpeg
 const defaultQuality = require('../lib/media-quality')
 const { validateRenderInput } = require('../lib/media-render/validate')
 const { FORMATS, encodeArgs, gifPaletteArgs, gifEncodeArgs, startEncoder } = require('../lib/media-render/encode')
@@ -72,10 +73,6 @@ const createMediaRenderService = ({
     if (queue.isFull()) throw new HttpError(429, `The render queue is full (${maxPending} renders); try again when one finishes`)
   }
 
-  // isFfmpegAvailable never downloads; getFfprobePath is only reached once ffmpeg is known to exist
-  const toolsAvailable = async () =>
-    (await ffmpeg.isFfmpegAvailable()) && ffmpeg.getFfprobePath().then(() => true, () => false)
-
   const checkAudio = async (file) => {
     const { stdout } = await ffmpeg.runFfprobe([
       '-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'a:0',
@@ -99,7 +96,7 @@ const createMediaRenderService = ({
     // Mistakes in the request (audio path, code errors) are reported before a missing ffmpeg
     const audioPath = params.audio ? await resolveDataFile(dataDir, params.audio, 'audio') : null
     await preflight(params)
-    if (params.format !== 'png' && !(await toolsAvailable())) {
+    if (params.format !== 'png' && !(await ffmpegToolsAvailable(ffmpeg))) {
       throw new HttpError(503, 'Video output needs ffmpeg and ffprobe, which were not found. Install ffmpeg (it includes ffprobe) and try again.')
     }
     if (audioPath) await checkAudio(audioPath)

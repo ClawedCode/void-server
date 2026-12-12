@@ -1,52 +1,52 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import { API_BASE, truncateKey } from './walletUtils';
-import { Modal } from '../ui';
+import { LoadError, Modal } from '../ui';
+import { apiJson } from '../../utils/api';
 
 // Derive More Addresses Modal
 const DeriveMoreModal = ({ group, onClose, onSuccess }) => {
   const [addresses, setAddresses] = useState([]);
   const [selectedIndices, setSelectedIndices] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+
+  const load = useCallback(async () => {
+    const data = await apiJson(`${API_BASE}/${group.id}/derive-more`, {
+      method: 'POST',
+      body: { count: 20 },
+      requireSuccess: true,
+    }).catch(err => {
+      setLoadError(err);
+      return null;
+    });
+    setLoading(false);
+    if (data) {
+      setLoadError(null);
+      setAddresses(data.wallets);
+    }
+  }, [group.id]);
 
   useEffect(() => {
-    const load = async () => {
-      const res = await fetch(`${API_BASE}/${group.id}/derive-more`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ count: 20 }),
-      });
-      const data = await res.json();
-      setLoading(false);
-
-      if (data.success) {
-        setAddresses(data.wallets);
-      }
-    };
     load();
-  }, [group.id]);
+  }, [load]);
 
   const handleImport = async () => {
     if (selectedIndices.length === 0) return;
 
     setLoading(true);
-    const res = await fetch(`${API_BASE}/${group.id}/import-addresses`, {
+    const data = await apiJson(`${API_BASE}/${group.id}/import-addresses`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        accountIndices: selectedIndices,
-        baseName: group.name,
-      }),
+      body: { accountIndices: selectedIndices, baseName: group.name },
+      requireSuccess: true,
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
     });
-    const data = await res.json();
     setLoading(false);
-
-    if (data.success) {
-      toast.success(`Imported ${data.addresses.length} address(es)`);
-      onSuccess();
-    } else {
-      toast.error(data.error);
-    }
+    if (!data) return;
+    toast.success(`Imported ${data.addresses.length} address(es)`);
+    onSuccess();
   };
 
   const toggleIndex = idx => {
@@ -78,7 +78,9 @@ const DeriveMoreModal = ({ group, onClose, onSuccess }) => {
         </>
       }
     >
-      {loading ? (
+      {loadError ? (
+        <LoadError title="Could not derive addresses" error={loadError} onRetry={load} compact />
+      ) : loading ? (
         <div className="text-center text-text-secondary py-8">Loading addresses...</div>
       ) : (
         <>

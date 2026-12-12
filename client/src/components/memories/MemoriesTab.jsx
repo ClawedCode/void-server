@@ -15,7 +15,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { Modal, Spinner } from '../ui';
+import { LoadError, Modal, Spinner } from '../ui';
 import {
   filterByScope,
   isScope,
@@ -51,6 +51,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
   // Counts over every memory (header cards), from the server
   const [statistics, setStatistics] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   // Each search embeds the query, so wait for typing to pause
   const debouncedQuery = useDebouncedValue(searchQuery, 300);
@@ -101,12 +102,14 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
       ? `/api/memories/search?q=${encodeURIComponent(debouncedQuery)}${searchScopes ? `&scopes=${encodeURIComponent(searchScopes)}` : ''}`
       : memoryListUrl({ sortBy, category: filterCategory, scope: filterScope });
 
-    const data = await apiJson(url).catch(err => {
-      toast.error(err.message || 'Failed to load memories');
-      return null;
-    });
+    const { data, error } = await apiJson(url).then(
+      data => ({ data }),
+      error => ({ error })
+    );
     if (requestId !== latestRequest.current) return;
 
+    setListError(error ?? null);
+    if (error) setHasMore(false);
     if (data) {
       setMemories(data.memories || []);
       setTotal(searching ? null : (data.total ?? null));
@@ -407,6 +410,10 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
           <div className="card text-center py-8">
             <Spinner size={24} className="mb-2" />
             <p className="text-text-secondary">Loading memories...</p>
+          </div>
+        ) : listError ? (
+          <div className="card">
+            <LoadError title="Could not load memories" error={listError} onRetry={fetchMemories} />
           </div>
         ) : visibleMemories.length === 0 ? (
           <div className="card text-center py-8">

@@ -55,10 +55,10 @@ const copy = text => copyText(text);
 
 // Fetches /health; null while the server is down.
 const serverVersion = () =>
-  fetch('/health', { cache: 'no-store' })
-    .then(res => (res.ok ? res.json() : null))
-    .then(body => body?.version ?? null)
-    .catch(() => null);
+  apiJson('/health', { cache: 'no-store' }).then(
+    body => body?.version ?? null,
+    () => null
+  );
 
 // Step-by-step progress of a self-update, polled from GET /api/version/update/status. Reloads the page
 // once when the update succeeded and the server reports a new version.

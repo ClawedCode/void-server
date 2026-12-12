@@ -5,6 +5,9 @@
  * capability: maps a tier to the provider's modelType, validates images and turns
  * provider failures and unparseable JSON into HTTP errors.
  *
+ * `preset` (an id from presets()) generates with that preset instead of the chat assignment; presets() lists the
+ * enabled presets ({ id, name, vision, chat }) so a plugin can offer the owner a choice.
+ *
  * `untrusted` inputs (text the plugin did not write: chat messages, web pages, peer memories) are wrapped
  * between random data markers after the prompt, with a system line telling the model they are data, and
  * checked for injection signals (logged as codes). Replies pass through the output policy when a rule
@@ -19,6 +22,8 @@ const { parseJsonFromModel } = require('../lib/fenced-json');
 const { wrapUntrusted, detectInjection } = require('../lib/input-sanitizer');
 const { normalizeImages } = require('./ai/images');
 const { getPolicyService, revisePrompt, SURFACES } = require('./policy-service');
+const { presetSupportsVision } = require('./ai/vision');
+const { isSafeId } = require('../lib/safe-path');
 
 const MAX_UNTRUSTED = 10;
 // Surfaces a plugin may enforce on its own text; chat replies belong to the chat executor
@@ -70,17 +75,19 @@ function createPluginAi(aiProvider, pluginName, { policy = getPolicyService(), p
 
   // images: [{ data: Buffer|base64, mimeType? }] | [{ path }]. Same rules as every AI call (ai/images.js): png, jpeg,
   // webp or gif by magic bytes, at most 8 of 10 MiB each, and a path only inside the data directory. Bad input is a 400.
-  const generate = async (prompt, { tier = 'medium', system, json = false, images, untrusted } = {}) => {
+  const generate = async (prompt, { tier = 'medium', system, json = false, images, untrusted, preset } = {}) => {
+    if (preset !== undefined && !isSafeId(preset)) throw new HttpError(400, 'preset must be a preset id');
     const checked = normalizeImages(images);
     if (!checked.ok) throw new HttpError(400, checked.error);
     const items = untrustedItems(untrusted);
     const withImages = checked.images.length ? { images: checked.images } : {};
+    const withPreset = preset === undefined ? {} : { preset };
     const input = withUntrusted(prompt, system, items);
-    let content = await call(input.prompt, { modelType: tier, systemPrompt: input.system, ...withImages });
+    let content = await call(input.prompt, { modelType: tier, systemPrompt: input.system, ...withImages, ...withPreset });
     if (policy.appliesTo('plugins')) {
       const enforced = await policy.enforce(content, {
         surface: 'plugins',
-        revise: (text, violations) => call(revisePrompt(text, violations), { modelType: tier, systemPrompt: undefined })
+        revise: (text, violations) => call(revisePrompt(text, violations), { modelType: tier, systemPrompt: undefined, ...withPreset })
       });
       if (!enforced.passed && json) throw new HttpError(502, 'AI reply withheld by output policy');
       content = enforced.text;
@@ -110,7 +117,14 @@ function createPluginAi(aiProvider, pluginName, { policy = getPolicyService(), p
     }
   };
 
-  return { generate, enforce, templates };
+  const presets = () => {
+    const { presets: all, assignments } = aiProvider.getProviders();
+    return Object.entries(all)
+      .filter(([, preset]) => preset.enabled)
+      .map(([id, preset]) => ({ id, name: preset.name || id, vision: presetSupportsVision(preset), chat: id === assignments?.chat?.preset }));
+  };
+
+  return { generate, enforce, templates, presets };
 }
 
 module.exports = { createPluginAi };

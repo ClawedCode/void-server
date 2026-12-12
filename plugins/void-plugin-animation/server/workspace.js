@@ -1,11 +1,13 @@
 // The creations workspace: turns a skill (or imported HTML) plus params, seed and profile into
 // renderer input, previews a single frame, starts video renders and keeps creations in step with
-// them. Talks to void-server only through the media and ipfs services it is given.
+// them. Talks to void-server only through the media and ipfs services it is given. Each creation's
+// rendered code is kept as version 1 for the AI review (reviewer.js); endStaleReview ends a review
+// whose job is gone.
 const crypto = require('crypto')
 const { composeCode } = require('./compose')
 const { importHtml } = require('./html-import')
 const { deriveParams, resolveParams, assertSeed, assertProfile, PROFILES, DEFAULT_PROFILE } = require('./variation')
-const { applyRender, assertTransition, transition, newCreationId } = require('./creations')
+const { applyRender, assertTransition, transition, newCreationId, versionsOf, interruptReview, ACTIVE_REVIEW } = require('./creations')
 const { bad, notFound } = require('./errors')
 
 const VIDEO_FORMATS = ['mp4', 'webm', 'gif']
@@ -29,7 +31,10 @@ const mapRenderError = (err, mapLine) => {
   return Object.assign(err, { line: mapped.line, origin: mapped.origin })
 }
 
-const createWorkspace = ({ media, ipfs, store, skills, invalidSkills = [], library, now = () => new Date().toISOString() }) => {
+const createWorkspace = ({ media, ipfs, store, skills, invalidSkills = [], library, endStaleReview = null, now = () => new Date().toISOString() }) => {
+  // Without a reviewer (tests) no job can be running, so a running review is simply interrupted
+  const endStale = endStaleReview || ((creation) => store.save(interruptReview(creation, now())))
+
   const skillOrThrow = (id) => {
     if (typeof id !== 'string' || !skills.has(id)) throw notFound(`Unknown skill ${id}`)
     return skills.get(id)
@@ -73,9 +78,11 @@ const createWorkspace = ({ media, ipfs, store, skills, invalidSkills = [], libra
     }
   }
 
-  // Keeps a rendering creation in step with its render and saves any change
-  const sync = async (creation) => {
-    if (creation.status !== 'rendering') return creation
+  // Keeps a rendering creation in step with its render, ends a review whose job is gone, saves any change
+  // -> the creation, or null if it was deleted meanwhile
+  const sync = async (stored) => {
+    const creation = stored.review?.status === ACTIVE_REVIEW ? await endStale(stored) : stored
+    if (creation?.status !== 'rendering') return creation
     const next = applyRender(creation, await media.get(creation.renderId), now())
     const changed = next.status !== creation.status || next.progress !== creation.progress
     return changed ? store.save(next) : next
@@ -83,8 +90,9 @@ const createWorkspace = ({ media, ipfs, store, skills, invalidSkills = [], libra
 
   const find = async (id) => {
     const creation = await store.get(id)
-    if (!creation) throw notFound('Creation not found')
-    return sync(creation)
+    const synced = creation && await sync(creation)
+    if (!synced) throw notFound('Creation not found')
+    return synced
   }
 
   return {
@@ -140,13 +148,15 @@ const createWorkspace = ({ media, ipfs, store, skills, invalidSkills = [], libra
         createdAt: at,
         updatedAt: at
       }
-      return store.save(creation)
+      await store.save(creation)
+      await store.saveCode(creation.id, 1, input.code)
+      return creation
     },
 
     list: async () => {
       const creations = []
       for (const creation of await store.list()) creations.push(await sync(creation))
-      return creations
+      return creations.filter(Boolean)
     },
     get: find,
 
@@ -163,16 +173,19 @@ const createWorkspace = ({ media, ipfs, store, skills, invalidSkills = [], libra
       return store.save(transition(creation, 'export', { now: now(), cid: pin.cid, gatewayUrl: pin.gatewayUrl || null }))
     },
 
-    file: async (id) => {
+    // The file of the creation's current render, or of version n (an AI review round)
+    file: async (id, n) => {
       const creation = await find(id)
-      return creation.renderId ? media.file(creation.renderId) : null
+      const renderId = n === undefined ? creation.renderId : versionsOf(creation).find(v => v.n === n)?.renderId
+      return renderId ? media.file(renderId) : null
     },
 
-    // Deletes the creation and its render (cancelling it if it is still running); an IPFS pin stays
+    // Deletes the creation and the render of every version (cancelling one still running); an IPFS pin stays
     remove: async (id) => {
       const creation = await store.get(id)
       if (!creation) throw notFound('Creation not found')
-      await media.remove(creation.renderId)
+      const renderIds = new Set([creation.renderId, ...versionsOf(creation).map(v => v.renderId)].filter(Boolean))
+      for (const renderId of renderIds) await media.remove(renderId)
       await store.remove(id)
       return creation
     }

@@ -4,16 +4,20 @@ import toast from 'react-hot-toast';
 import SnapshotsPanel from '../backup/SnapshotsPanel';
 import { apiJson } from '../../utils/api';
 import { formatBytes, formatDate, formatDuration } from '../../utils/format';
-import { Spinner } from '../ui';
+import { LoadError, Spinner } from '../ui';
+import { useVisibleRefetch } from '../../hooks/useVisibleRefetch';
 
 // ============================================
 // MAINTENANCE TAB COMPONENT (Database Backup)
 // ============================================
 function MaintenanceTab() {
-  const [status, setStatus] = useState(null);
+  const {
+    data: status,
+    error: statusError,
+    refetch: loadStatus,
+  } = useVisibleRefetch(signal => apiJson('/api/backup/status', { signal }));
   const [history, setHistory] = useState([]);
   const [health, setHealth] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [availableBackups, setAvailableBackups] = useState([]);
@@ -32,41 +36,35 @@ function MaintenanceTab() {
     },
   });
 
-  const loadStatus = async () => {
-    const res = await fetch('/api/backup/status');
-    const data = await res.json();
-    setStatus(data);
-    if (data.config) {
-      setConfig(data.config);
-    }
-    setLoading(false);
-  };
+  // The form shows the saved configuration each time the status is (re)loaded
+  useEffect(() => {
+    if (status?.config) setConfig(status.config);
+  }, [status]);
 
-  const loadHistory = async () => {
-    const res = await fetch('/api/backup/history?limit=20');
-    const data = await res.json();
-    setHistory(data.backups || []);
-  };
+  const loadHistory = () =>
+    apiJson('/api/backup/history?limit=20').then(
+      data => setHistory(data.backups || []),
+      err => toast.error(`Backup history: ${err.message}`)
+    );
 
-  const runHealthCheck = async () => {
-    const res = await fetch('/api/backup/health');
-    const data = await res.json();
-    setHealth(data);
-  };
+  // A health check that cannot run shows as failed, with the reason
+  const runHealthCheck = () =>
+    apiJson('/api/backup/health').then(setHealth, err =>
+      setHealth({ healthy: false, message: err.message })
+    );
 
-  const loadAvailableBackups = async () => {
-    const res = await fetch('/api/backup/list');
-    const data = await res.json();
-    if (data.success) {
-      setAvailableBackups(data.backups || []);
-      if (data.backups?.length > 0) {
-        setSelectedBackup(data.backups[0].fileName);
-      }
-    }
-  };
+  const loadAvailableBackups = () =>
+    apiJson('/api/backup/list', { requireSuccess: true }).then(
+      data => {
+        setAvailableBackups(data.backups || []);
+        if (data.backups?.length > 0) {
+          setSelectedBackup(data.backups[0].fileName);
+        }
+      },
+      err => toast.error(`Backup list: ${err.message}`)
+    );
 
   useEffect(() => {
-    loadStatus();
     loadHistory();
     runHealthCheck();
     loadAvailableBackups();
@@ -146,7 +144,18 @@ function MaintenanceTab() {
     loadStatus();
   };
 
-  if (loading) {
+  if (!status) {
+    if (statusError) {
+      return (
+        <div className="card">
+          <LoadError
+            title="Could not load backup status"
+            error={statusError}
+            onRetry={loadStatus}
+          />
+        </div>
+      );
+    }
     return (
       <div className="card text-center py-8">
         <Spinner size={24} className="mb-2" />

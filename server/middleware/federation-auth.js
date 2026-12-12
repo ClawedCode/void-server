@@ -1,6 +1,7 @@
 const { safeEqual } = require('../services/owner-key-service');
 const { isOwner } = require('./require-owner');
 const { isLocalClient, isLoopbackAddress } = require('./locality');
+const { checkPeerTrust, peerHasTrust } = require('../services/federation/peer-trust');
 
 const DEFAULT_ALLOW_PATHS = new Set(['/manifest', '/identity', '/ping']);
 
@@ -114,41 +115,6 @@ function requireFederationRole(role) {
 }
 
 /**
- * Verify a peer's identity signature.
- * Peers must sign {serverId, timestamp} with their Ed25519 private key.
- * We verify using the peer's known public key to prevent identity spoofing.
- *
- * @param {string} serverId - The claimed peer server ID
- * @param {string} signature - Base58-encoded Ed25519 signature
- * @param {string} timestamp - ISO timestamp or unix ms from the request
- * @param {string} publicKey - The peer's known public key (base58)
- * @param {number} maxAgeMs - Maximum age of the signature (default: 5 minutes)
- * @returns {boolean}
- */
-function verifyPeerIdentity(serverId, signature, timestamp, publicKey, maxAgeMs = 300000) {
-  if (!serverId || !signature || !publicKey) return false;
-
-  const federation = getFederationServiceLazy();
-
-  // Verify the signature matches the message {serverId, timestamp}
-  const ts = typeof timestamp === 'string' ? parseInt(timestamp, 10) || Date.now() : (timestamp || Date.now());
-  const age = Math.abs(Date.now() - ts);
-  if (age > maxAgeMs) return false;
-
-  const message = { serverId, timestamp: ts };
-  return federation.verify(message, signature, publicKey);
-}
-
-const trustGatingEnabled = () => process.env.FEDERATION_TRUST_GATING !== 'false';
-
-const isBlocked = (peer) => peer?.trustLevel === 'blocked';
-
-// True when the peer's trust level is one of `levels`, or trust gating is switched off. A blocked
-// peer never has trust, whatever the levels and with gating off too.
-const peerHasTrust = (peer, levels) =>
-  !isBlocked(peer) && (!trustGatingEnabled() || levels.includes(peer?.trustLevel || 'unknown'));
-
-/**
  * Middleware to require a minimum peer trust level for memory operations.
  * Trust levels in order: unknown < seen < verified < trusted; a blocked peer is always refused.
  *
@@ -178,76 +144,18 @@ function requirePeerTrustLevel(requiredLevels, options = {}) {
       return next();
     }
 
-    // Get requester ID from body or header
-    const requesterId = req.body?.requesterId || req.headers['x-federation-server-id'];
-
-    if (!trustGatingEnabled()) {
-      // The owner opened these routes to everyone, so nothing is proven here; a request made in a
-      // blocked peer's name is still refused
-      if (requesterId && isBlocked(getFederationServiceLazy().getPeer(requesterId))) {
-        return res.status(403).json({ success: false, error: `Peer ${requesterId} is blocked` });
-      }
-      return next();
-    }
-
-    if (!requesterId) {
-      return res.status(400).json({
-        success: false,
-        error: 'requesterId required for trust-gated operations'
-      });
-    }
-
-    // Look up the peer
-    const federation = getFederationServiceLazy();
-    const peer = federation.getPeer(requesterId);
-
-    if (!peer) {
-      return res.status(403).json({
-        success: false,
-        error: `Unknown peer: ${requesterId}. Add as peer first.`
-      });
-    }
-
-    // Cryptographic proof that the request comes from the peer it names
-    const signature = req.headers['x-federation-signature'] || req.body?.requesterSignature;
-    const unsignedAllowed = (process.env.FEDERATION_AUTH_MODE || 'off') === 'off'
-      && process.env.FEDERATION_ALLOW_UNSIGNED_PEERS === 'true';
-    if (signature || !unsignedAllowed) {
-      if (!peer.publicKey) {
-        return res.status(403).json({
-          success: false,
-          error: 'Peer has no public key on record — cannot verify identity'
-        });
-      }
-
-      const timestamp = req.headers['x-federation-timestamp'] || req.body?.requesterTimestamp;
-
-      if (!signature) {
-        return res.status(401).json({
-          success: false,
-          error: 'Peer identity signature required (x-federation-signature header)'
-        });
-      }
-
-      if (!verifyPeerIdentity(requesterId, signature, timestamp, peer.publicKey)) {
-        return res.status(403).json({
-          success: false,
-          error: 'Invalid peer identity signature — requesterId does not match signing key'
-        });
-      }
-    }
-
-    const peerTrustLevel = peer.trustLevel || 'unknown';
-
-    if (isBlocked(peer) || !levels.includes(peerTrustLevel)) {
-      return res.status(403).json({
-        success: false,
-        error: `Insufficient trust level. Required: ${levels.join(' or ')}. Current: ${peerTrustLevel}`
-      });
+    // The peer names itself and signs in the body or in headers
+    const { status, error, peer } = checkPeerTrust(levels, {
+      requesterId: req.body?.requesterId || req.headers['x-federation-server-id'],
+      signature: req.headers['x-federation-signature'] || req.body?.requesterSignature,
+      timestamp: req.headers['x-federation-timestamp'] || req.body?.requesterTimestamp
+    }, getFederationServiceLazy);
+    if (error) {
+      return res.status(status).json({ success: false, error });
     }
 
     // Attach verified peer info to request for downstream use
-    req.federationPeer = peer;
+    if (peer) req.federationPeer = peer;
     return next();
   };
 }

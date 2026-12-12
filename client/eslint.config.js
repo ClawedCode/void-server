@@ -48,6 +48,26 @@ const viewRules = {
   ],
 };
 
+// Views call the API through apiJson (src/utils/api.js): object bodies as JSON, the owner key, and the
+// server's error message thrown on failure (requireSuccess for routes that answer a failure with a 200).
+// Streams, raw-body or FormData uploads, binary downloads and other calls that need the response itself
+// keep fetch, with `// eslint-disable-next-line no-restricted-globals -- <reason>`.
+const FETCH_MESSAGE = 'Call the API through apiJson (src/utils/api.js). For a stream, upload, binary download or other non-JSON call, keep fetch with an eslint-disable-next-line no-restricted-globals comment giving the reason.';
+const API_VIEW_FILES = ['src/pages/**/*.{js,jsx}', 'src/components/**/*.{js,jsx}'];
+// The audio components move to apiJson after their /api/audio responses change (#67): follow-up #157.
+const API_VIEW_IGNORES = ['src/components/audio/**'];
+const apiViewRules = {
+  'no-restricted-globals': [
+    ...houseRules['no-restricted-globals'],
+    { name: 'fetch', message: FETCH_MESSAGE },
+  ],
+  'no-restricted-properties': [
+    ...houseRules['no-restricted-properties'],
+    { object: 'window', property: 'fetch', message: FETCH_MESSAGE },
+    { object: 'globalThis', property: 'fetch', message: FETCH_MESSAGE },
+  ],
+};
+
 export default defineConfig([
   globalIgnores(['dist']),
   // Node.js config files (vite.config.js, etc.)
@@ -140,4 +160,5 @@ export default defineConfig([
     rules: houseRules,
   },
   { files: VIEW_FILES, rules: viewRules },
+  { files: API_VIEW_FILES, ignores: API_VIEW_IGNORES, rules: apiViewRules },
 ])
