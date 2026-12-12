@@ -14,7 +14,7 @@ The server resolves the directory through `server/utils/data-dir.js` (`DATA_DIR`
 
 ```
 data/
-├── chats/              # Chat history and conversations (<id>/chat.json, <id>/turns/)
+├── chats/              # Chat history and conversations (<id>/chat.json, <id>/turns/; see Chats below)
 ├── browsers/           # Browser profile configurations
 ├── prompts/            # Prompt templates and variables (templates.json, variables.json)
 │   ├── history/        # Saved versions: <templates|variables>/<id>/<timestamp>.json
@@ -46,7 +46,8 @@ data/
 ├── void-plugin-animation/ # Animation workspace: creations/<id>.json, one per creation (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── ai-providers.json   # AI provider configuration
-├── chat-settings.json  # Chat settings: conversation folding on/off and history budget
+├── chat-settings.json  # Chat settings: conversation folding on/off and history budget, turn logs kept per chat
+├── chat-index.json     # Cache of the chat list (title, dates, counts per chat); rebuilt from data/chats/ (see below)
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
 ├── neo4j.json          # Neo4j connection settings
 ├── backup.json         # Backup configuration
@@ -118,6 +119,17 @@ The manifest covers `templates.json` and `variables.json` only. Shipped staged p
 ## Staged prompts
 
 A staged prompt runs as a series of AI calls, one per stage, each stage able to use the outputs of earlier ones. Each is a directory holding `stage-config.json` and one `<stage>.md` template per stage. Shipped ones are in `data_template/prompts/stages/<name>/`; your own go in `data/prompts/stages/<name>/`. A directory in `data/` replaces the shipped one of the same name as a whole (files are not merged), so to change a shipped staged prompt, copy its directory into `data/prompts/stages/` and edit the copy; delete the copy to go back to the shipped one. Configs are validated strictly whenever they are read; a staged prompt with any error is listed but not run. Nothing is written to these directories by the server. The config format, the template syntax and the API are in [PROMPTS.md](PROMPTS.md).
+
+## Chats
+
+Each chat is a folder, `data/chats/<id>/`:
+
+- `chat.json` is the chat: its metadata, every message (a tree, so a chat can branch) and the fold state of each branch. It is the only copy of the conversation. Every change is written to a temporary file and renamed over it, and changes to one chat are applied one at a time, so a reply arriving while the chat is renamed (or two tabs sending at once) loses nothing.
+- `turns/<NNNN>/` holds the debug log of one turn: `request.json` (the compiled prompt sent to the AI, with the recalled memories in it), `response.json` (what came back) and `memory.json` (memories recalled and created). Only the most recently written turns of a chat are kept: 50 by default, set with `turnLogs.keep` in `chat-settings.json` (0 to 1000; `0` writes no turn logs). The cap is applied when a turn starts, so an older chat is trimmed the next time it is used. The owner can read them: `GET /api/chat/<id>/turns` lists a chat's logged turns, most recent first, and `GET /api/chat/<id>/turns/<n>` returns one. Change the cap with `PUT /api/chat/settings` and `{ "turnLogs": { "keep": 20 } }`.
+
+`data/chat-index.json` is a cache of what the chat list shows (title, template, dates, message and branch counts), so listing chats does not read every conversation. Each entry records the size, modification time and inode of the `chat.json` it was built from; on every listing the entries are checked against the files, and a missing or outdated entry is rebuilt from its `chat.json`. Deleting the index, restoring chats from a backup or editing a `chat.json` by hand is therefore safe: the next listing puts it right. Nothing is stored only in the index.
+
+Chats saved by earlier versions need no migration step: a single-file chat (`data/chats/<id>.json`) is moved into its folder the first time it is listed or opened, and a chat with a flat message list is converted to the tree format the first time it is opened.
 
 ## Chat folding
 
