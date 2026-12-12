@@ -51,9 +51,9 @@ const startApp = async (t, { bootstrap = false } = {}) => {
     })
     return { status: res.status, body: await res.json() }
   }
-  // record() is fire-and-forget at call sites; give the append queue a moment
+  // record() is fire-and-forget at call sites; wait for the queued writes
   const auditEvents = async () => {
-    await new Promise(resolve => setTimeout(resolve, 30))
+    await audit.flush()
     return (await audit.list({ limit: 50 })).events.reverse()
   }
   return { call, registry, dir, auditEvents }
