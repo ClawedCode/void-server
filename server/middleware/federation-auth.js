@@ -124,10 +124,13 @@ function requireFederationRole(role) {
  * Middleware to require a minimum peer trust level for memory operations.
  * Trust levels in order: unknown < seen < verified < trusted; a blocked peer is always refused.
  *
- * The requesterId is self-reported, so in every auth mode the peer must prove it with a signed
- * identity: x-federation-signature and x-federation-timestamp headers (or body fields), which peers
- * send since 0.17.0. Only FEDERATION_ALLOW_UNSIGNED_PEERS=true, with FEDERATION_AUTH_MODE off, lets
- * a request without a signature through (for older peers; the requesterId is then unproven).
+ * The requesterId is self-reported, so in every auth mode the peer must prove it: it signs the request
+ * (this server as audience, the method and path, a timestamp and a nonce; see signRequest in
+ * peer-trust.js) and sends x-federation-proof, x-federation-nonce and x-federation-timestamp (or the
+ * requesterProof, requesterNonce and requesterTimestamp body fields). The x-federation-signature of
+ * releases up to 0.17.5 names neither recipient nor request and is accepted only with
+ * FEDERATION_ALLOW_LEGACY_PEERS=true. Only FEDERATION_ALLOW_UNSIGNED_PEERS=true, with
+ * FEDERATION_AUTH_MODE off, lets a request without any signature through (the requesterId is then unproven).
  *
  * @param {string|string[]} requiredLevels - Required trust level(s), e.g., 'verified' or ['verified', 'trusted']
  * @param {Object} options - Configuration options
@@ -150,11 +153,15 @@ function requirePeerTrustLevel(requiredLevels, options = {}) {
       return next();
     }
 
-    // The peer names itself and signs in the body or in headers
+    // The peer names itself and signs this request, in headers or in the body
     const { status, error, peer } = checkPeerTrust(levels, {
       requesterId: req.body?.requesterId || req.headers['x-federation-server-id'],
+      proof: req.headers['x-federation-proof'] || req.body?.requesterProof,
+      nonce: req.headers['x-federation-nonce'] || req.body?.requesterNonce,
       signature: req.headers['x-federation-signature'] || req.body?.requesterSignature,
-      timestamp: req.headers['x-federation-timestamp'] || req.body?.requesterTimestamp
+      timestamp: req.headers['x-federation-timestamp'] || req.body?.requesterTimestamp,
+      method: req.method,
+      path: req.originalUrl.split('?')[0]
     }, getFederationServiceLazy);
     if (error) {
       return res.status(status).json({ success: false, error });

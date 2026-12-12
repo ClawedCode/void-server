@@ -57,18 +57,29 @@ const managerFor = async (root, overrides = {}) => {
   return { manager, manifest, store, notes }
 }
 
-const waitFor = async (manager, id, states, timeoutMs = 15000) => {
+// Ticks until the job matches: a list of states or a predicate. Waits on what the job reports, never a fixed delay.
+const waitFor = async (manager, id, want, timeoutMs = 15000) => {
+  const matches = Array.isArray(want) ? (job) => want.includes(job.state) : want
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     await manager.tick()
     const job = await manager.get(id)
-    if (states.includes(job.state)) return job
+    if (matches(job)) return job
     await sleep(50)
   }
-  throw new Error(`job ${id} did not reach ${states.join('/')}: ${(await manager.get(id)).state}`)
+  const job = await manager.get(id)
+  throw new Error(`job ${id} did not reach ${Array.isArray(want) ? want.join('/') : 'the expected state'}: ${job.state}, step ${job.progress?.step}`)
 }
 
 const alive = (pid) => { try { process.kill(pid, 0); return true } catch { return false } }
+
+// The launch shim writes exit.json just before it exits, so a job can be finished while its pid is still
+// alive for a moment (or not yet reaped): wait for the process to go rather than checking once.
+const exited = async (pid, timeoutMs = 10000) => {
+  const deadline = Date.now() + timeoutMs
+  while (alive(pid) && Date.now() < deadline) await sleep(20)
+  return !alive(pid)
+}
 
 test('the state machine allows only forward transitions', () => {
   assert.deepEqual(STATES, ['queued', 'preparing', 'running', 'succeeded', 'failed', 'cancelled', 'interrupted'])
@@ -142,8 +153,7 @@ test('cancel stops a running local job (its process group) and a queued one at o
   await manager.cancel(slow.id)
   const done = await waitFor(manager, slow.id, ['cancelled', 'failed', 'succeeded'])
   assert.equal(done.state, 'cancelled')
-  await sleep(100)
-  assert.equal(alive(running.pid), false)
+  assert.equal(await exited(running.pid), true)
   assert.equal(notes.length, 0, 'the owner cancelled: no notification')
   await assert.rejects(manager.cancel(slow.id), /cannot be cancelled/)
 })
@@ -164,6 +174,7 @@ test('restart: a live process that is ours is reattached; a dead one or a strang
   const job = await first.manager.create({ datasetId: first.manifest.id, target: 'local', form: { baseModel: 'fake/slow' } })
   const running = await waitFor(first.manager, job.id, ['running'])
   first.manager.stop()
+  const stepBefore = (await first.manager.get(job.id)).progress.step || 0
 
   // A second job record claims to be running with a pid that is alive but not ours (this test process),
   // a third with a pid that is gone.
@@ -180,14 +191,15 @@ test('restart: a live process that is ours is reattached; a dead one or a strang
   assert.equal((await second.manager.get(gone.id)).state, 'interrupted')
   assert.ok(second.notes.some(n => /interrupted/.test(n.title)))
 
-  // Progress keeps coming from the reattached process, and it can still be cancelled
-  await sleep(300)
-  await second.manager.tick()
-  assert.ok((await second.manager.get(job.id)).progress.step >= 1)
+  // Progress keeps coming from the reattached process (a step past the last one the first manager saw), and
+  // it can still be cancelled
+  const progressed = await waitFor(second.manager, job.id, j => j.state !== 'running' || (j.progress.step || 0) > stepBefore)
+  assert.equal(progressed.state, 'running')
+  assert.ok(progressed.progress.step > stepBefore, `step ${progressed.progress.step} after ${stepBefore}`)
   await second.manager.cancel(job.id)
   const done = await waitFor(second.manager, job.id, ['cancelled', 'failed', 'succeeded'])
   assert.equal(done.state, 'cancelled')
-  assert.equal(alive(running.pid), false)
+  assert.equal(await exited(running.pid), true)
 })
 
 test('restart: a job whose process finished while the server was down is finalised from its exit record', async () => {
@@ -196,8 +208,7 @@ test('restart: a job whose process finished while the server was down is finalis
   const job = await first.manager.create({ datasetId: first.manifest.id, target: 'local', form: { baseModel: 'fake/ok' } })
   const running = await waitFor(first.manager, job.id, ['running'])
   first.manager.stop()
-  const deadline = Date.now() + 10000
-  while (alive(running.pid) && Date.now() < deadline) await sleep(50)
+  assert.equal(await exited(running.pid), true)
 
   const second = await managerFor(root, { seeded: { store: first.store, manifest: first.manifest } })
   await second.manager.recover()

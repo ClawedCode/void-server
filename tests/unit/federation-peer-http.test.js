@@ -1,18 +1,21 @@
 // Every outbound request to a peer, a bootstrap node or the relay hub's REST API goes through
-// peerRequest (server/services/federation/peer-http.js). Covered here: the helper itself (base URL,
-// signed identity headers, timeout, status and JSON check, answer size cap) and what each caller puts
-// on the wire, against a fake peer on a loopback port. No relay, real peer or database is contacted,
-// also when this file is run on its own.
+// peerRequest (server/services/federation/peer-http.js). Covered here: the helper itself (the origin
+// it requests, signed identity headers, timeout, status and JSON check, answer size cap, redirects)
+// and what each caller puts on the wire, against a fake peer on a loopback port. No relay, real peer
+// or database is contacted, also when this file is run on its own. Which endpoints are refused is
+// covered in federation-endpoint-trust.test.js.
 const fs = require('fs')
 const { tmpDir } = require('./helpers/tmp-dir')
 process.env.NEO4J_URI = 'bolt://127.0.0.1:9'
 process.env.RELAY_URL = 'http://127.0.0.1:9'
 process.env.VOID_DATA_DIR = tmpDir('peer-http-')
+// The fake peers listen on loopback, which only the owner's setting lets a peer endpoint name
+process.env.FEDERATION_ALLOW_PRIVATE_ENDPOINTS = 'true'
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { startFakeServer, sendJson } = require('./helpers/fake-http')
-const { peerRequest, peerBaseUrl, signedIdentityHeaders, parseJson } = require('../../server/services/federation/peer-http')
+const { peerRequest, relayRequest, signedIdentityHeaders, parseJson } = require('../../server/services/federation/peer-http')
 const federationModule = require('../../server/services/federation/federation-service')
 const { VERIFY_PROTOCOL, verificationProof } = federationModule
 const { getPeerService } = require('../../server/services/federation/peer-service')
@@ -35,9 +38,15 @@ const quiet = (t) => {
 }
 
 const ME = federation.identity.serverId
-// What the receiving peer checks: {serverId, timestamp} signed with the sender's key
-const signedByMe = (headers) => headers['x-federation-server-id'] === ME && federation.verify(
-  { serverId: ME, timestamp: Number(headers['x-federation-timestamp']) }, headers['x-federation-signature'], federation.identity.publicKey)
+// What the receiving peer checks (checkPeerTrust): the sender's signature over this very request,
+// with the receiver as audience. `request` is { audience, method, path } as the receiver sees them.
+const signedByMe = (headers, request) => headers['x-federation-server-id'] === ME && federation.verify({
+  purpose: 'void-federation-request',
+  serverId: ME,
+  ...request,
+  timestamp: Number(headers['x-federation-timestamp']),
+  nonce: headers['x-federation-nonce']
+}, headers['x-federation-proof'], federation.identity.publicKey)
 const JSON_TYPE = 'application/json'
 
 // A fake peer answering every request with `answer` (a function of the request, or a value)
@@ -47,10 +56,38 @@ const fakePeer = async (t, answer = { success: true }) => {
   return peer
 }
 
-test('the base URL loses surrounding spaces and trailing slashes', () => {
-  assert.equal(peerBaseUrl(' https://peer.example// '), 'https://peer.example')
-  assert.equal(peerBaseUrl('https://peer.example/void'), 'https://peer.example/void')
-  assert.equal(peerBaseUrl(undefined), '')
+test('a request goes to the endpoint\'s origin, whatever else the endpoint carries', async (t) => {
+  const peer = await startFakeServer(t, (request, res) => sendJson(res, 200, {}))
+  for (const endpoint of [` ${peer.base}// `, `${peer.base}/void?x=1#y`, peer.base.replace('127.0.0.1', '127.1')]) {
+    assert.equal((await peerRequest(endpoint, '/api/federation/manifest')).ok, true, endpoint)
+  }
+  assert.deepEqual(peer.requests.map(r => [r.url, r.headers.host]), new Array(3).fill(['/api/federation/manifest', new URL(peer.base).host]))
+})
+
+test('a redirect is not followed', async (t) => {
+  const elsewhere = await startFakeServer(t, (request, res) => sendJson(res, 200, { secret: true }))
+  const peer = await startFakeServer(t, (request, res) => {
+    res.writeHead(request.path === '/moved' ? 301 : 307, { location: `${elsewhere.base}/api/secrets` })
+    res.end()
+  })
+
+  assert.deepEqual(await peerRequest(peer.base, '/moved'), { ok: false, status: 301, error: 'HTTP 301: redirects are not followed' })
+  assert.deepEqual(await peerRequest(peer.base, '/api/federation/ping', { body: {}, json: false }), { ok: false, status: 307, error: 'HTTP 307: redirects are not followed' })
+  assert.equal(elsewhere.requests.length, 0)
+})
+
+test('the relay hub is requested at RELAY_URL, this server\'s own setting, also when that is a private address', async (t) => {
+  const hub = await startFakeServer(t, (request, res) => sendJson(res, 200, { available: true }))
+  const { RELAY_URL, FEDERATION_ALLOW_PRIVATE_ENDPOINTS } = process.env
+  t.after(() => Object.assign(process.env, { RELAY_URL, FEDERATION_ALLOW_PRIVATE_ENDPOINTS }))
+  process.env.RELAY_URL = `${hub.base}/`
+  process.env.FEDERATION_ALLOW_PRIVATE_ENDPOINTS = 'false'
+
+  assert.deepEqual(await relayRequest('/api/federation/memories/bootstrap/status'), { ok: true, status: 200, data: { available: true } })
+  assert.deepEqual(await getMemorySyncService().checkBootstrapStatus(), { available: true })
+  // The same address named by a peer is refused
+  assert.deepEqual(await peerRequest(hub.base, '/api/federation/ping'), { ok: false, status: 0, error: 'Request refused: endpoint not allowed' })
+  assert.equal(hub.requests.length, 2)
 })
 
 test('a request with a body is a JSON POST, one without is a bare GET', async (t) => {
@@ -64,17 +101,45 @@ test('a request with a body is a JSON POST, one without is a bare GET', async (t
   const [post, get] = peer.requests
   assert.deepEqual([post.method, post.url, post.headers['content-type']], ['POST', '/api/federation/ping', JSON_TYPE])
   assert.deepEqual([get.method, get.url, get.headers['content-type'], get.headers.accept, get.body], ['GET', '/api/federation/manifest', undefined, JSON_TYPE, null])
-  for (const request of peer.requests) assert.equal(request.headers['x-federation-signature'], undefined)
+  for (const request of peer.requests) assert.equal(request.headers['x-federation-proof'], undefined)
 })
 
-test('signed identity headers prove who is asking', async (t) => {
+test('signed identity headers prove who is asking, of whom and for what', async (t) => {
   const peer = await startFakeServer(t, (request, res) => sendJson(res, 200, {}))
-  await peerRequest(peer.base, '/api/federation/memories/export', { body: {}, signedBy: federation })
+  const path = '/api/federation/memories/export'
+  await peerRequest(peer.base, `${path}?since=0`, { body: {}, signedBy: federation, audience: 'void-fakepeer' })
+  await peerRequest(peer.base, path, { body: {}, signedBy: federation, audience: 'void-fakepeer' })
+
+  const [{ headers }, second] = peer.requests
+  assert.equal(signedByMe(headers, { audience: 'void-fakepeer', method: 'POST', path }), true)
+  // The proof is of no use at another server, on another route or with another method
+  assert.equal(signedByMe(headers, { audience: 'void-elsewhere', method: 'POST', path }), false)
+  assert.equal(signedByMe(headers, { audience: 'void-fakepeer', method: 'POST', path: '/api/federation/audio/export' }), false)
+  assert.equal(signedByMe(headers, { audience: 'void-fakepeer', method: 'GET', path }), false)
+  assert.ok(Math.abs(Date.now() - Number(headers['x-federation-timestamp'])) < 60000)
+  assert.match(headers['x-federation-nonce'], /^[a-f0-9]{32}$/)
+  assert.notEqual(headers['x-federation-nonce'], second.headers['x-federation-nonce'])
+  // The {serverId, timestamp} signature of older releases, which any receiver could present elsewhere, is not sent
+  assert.equal(headers['x-federation-signature'], undefined)
+  assert.deepEqual(Object.keys(signedIdentityHeaders(federation, { audience: 'void-fakepeer', method: 'POST', path })),
+    ['x-federation-server-id', 'x-federation-timestamp', 'x-federation-nonce', 'x-federation-proof'])
+
+  // Without the peer's server ID there is nothing to bind the proof to, so nothing is sent
+  const unbound = await peerRequest(peer.base, path, { body: {}, signedBy: federation })
+  assert.deepEqual(unbound, { ok: false, status: 0, error: 'A signed request needs the server ID of the peer it is for' })
+  assert.equal(peer.requests.length, 2)
+})
+
+test('FEDERATION_ALLOW_LEGACY_PEERS adds the signature of older releases to a signed request', async (t) => {
+  const peer = await startFakeServer(t, (request, res) => sendJson(res, 200, {}))
+  process.env.FEDERATION_ALLOW_LEGACY_PEERS = 'true'
+  t.after(() => { delete process.env.FEDERATION_ALLOW_LEGACY_PEERS })
+  const path = '/api/federation/audio/export'
+  await peerRequest(peer.base, path, { body: {}, signedBy: federation, audience: 'void-fakepeer' })
 
   const { headers } = peer.requests[0]
-  assert.equal(signedByMe(headers), true)
-  assert.ok(Math.abs(Date.now() - Number(headers['x-federation-timestamp'])) < 60000)
-  assert.deepEqual(Object.keys(signedIdentityHeaders(federation)), ['x-federation-server-id', 'x-federation-signature', 'x-federation-timestamp'])
+  assert.equal(signedByMe(headers, { audience: 'void-fakepeer', method: 'POST', path }), true)
+  assert.equal(federation.verify({ serverId: ME, timestamp: Number(headers['x-federation-timestamp']) }, headers['x-federation-signature'], federation.identity.publicKey), true)
 })
 
 test('an HTTP error, an answer that is not JSON and an unreachable peer all resolve ok: false', async (t) => {
@@ -148,10 +213,25 @@ test('memory and audio sync ask for an export with a signed JSON POST', async (t
     ['POST', '/api/federation/memories/export', { category: 'void', tags: ['a'], requesterId: ME }],
     ['POST', '/api/federation/audio/export', { since: null, requesterId: ME }]
   ])
-  for (const { headers } of peer.requests) {
+  for (const { headers, url } of peer.requests) {
     assert.equal(headers['content-type'], JSON_TYPE)
-    assert.equal(signedByMe(headers), true)
+    assert.equal(signedByMe(headers, { audience: 'void-fakepeer', method: 'POST', path: url }), true)
   }
+})
+
+test('sync imports only an export the peer that was asked made itself', async (t) => {
+  quiet(t)
+  // The peer answers with a correctly signed export of another known peer (this server's own key
+  // stands in for both peers')
+  federation.addPeer({ serverId: 'void-another1', publicKey: federation.identity.publicKey }, 'https://void-another1.example')
+  const manifest = { sourceServerId: 'void-another1', exportedAt: new Date().toISOString(), count: 0, contentHashes: [], itemHashes: [] }
+  const signature = federation.sign(manifest)
+  await fakePeer(t, { success: true, data: { manifest, signature, memories: [], tracks: [] } })
+  const refused = { success: false, error: 'This export was made by void-another1, not by void-fakepeer, the peer it came from' }
+
+  assert.deepEqual(await getMemorySyncService().deltaSync('void-fakepeer'), refused)
+  assert.deepEqual(await getMemorySyncService().previewImport('void-fakepeer'), refused)
+  assert.deepEqual(await audioSyncService.deltaSync('void-fakepeer'), refused)
 })
 
 test('sync reports a peer that cannot be reached or answers with something else', async (t) => {
@@ -216,6 +296,6 @@ test('bootstrap discovery reads a node\'s manifest and peer list, and skips a no
     ['GET', '/api/federation/peers', JSON_TYPE, undefined]
   ])
   assert.equal(page.requests.length, 1)
-  assert.equal(federation.getPeer('void-bootnode').endpoint, `${node.base}/`)
+  assert.equal(federation.getPeer('void-bootnode').endpoint, node.base)
   assert.equal(federation.getPeer('void-listed01').endpoint, 'relay://void-listed01')
 })

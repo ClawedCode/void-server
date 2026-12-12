@@ -122,6 +122,7 @@ test('every in-tree plugin loads through the real loader and registers what its 
     ipfs: {},
     queues: {},
     audioLibrary: {},
+    checkout: { root: dataRoot, isTestCheckout: false, agents: () => [], runAgent: async () => ({ success: false }) },
     audit: { record: async () => {} }
   }
   // Whatever a plugin started on load is stopped through the loader's own unload path

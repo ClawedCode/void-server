@@ -37,6 +37,7 @@ const { createPluginMedia } = require('./services/plugin-api/plugin-media');
 const { createPluginIpfs } = require('./services/plugin-api/plugin-ipfs');
 const { createPluginAudio } = require('./services/plugin-api/plugin-audio');
 const { createPluginQueue } = require('./services/plugin-api/plugin-queue');
+const { createPluginCheckout } = require('./services/plugin-api/plugin-checkout');
 const { createWorkerSupervisor } = require('./services/plugin-api/plugin-worker');
 const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-registry');
 const { getIncidents } = require('./services/incident-service');
@@ -49,7 +50,7 @@ const { openPluginRoutes, closePluginRoutes, closeAllPluginRoutes } = require('.
 const IN_TREE_DIR = path.resolve(__dirname, '../plugins');
 const isInTree = (pluginPath) => path.dirname(fs.realpathSync(pluginPath)) === IN_TREE_DIR;
 
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs', 'queue', 'audio'];
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs', 'queue', 'audio', 'checkout'];
 const PLUGIN_PREFIX = 'void-plugin-';
 
 // Manifest "bodyLimit" (e.g. "4mb"): JSON body cap for requests under the plugin's apiPath
@@ -365,7 +366,9 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
           audit: auditOf(core),
           pluginName
         })
-        : undefined
+        : undefined,
+      // The install directory and the owner's CLI harness presets run in it; core.checkout overrides it (tests)
+      checkout: has('checkout') ? (core.checkout || createPluginCheckout()) : undefined
     },
     guards: { requireOwner },
     lib: {

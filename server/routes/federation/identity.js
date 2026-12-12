@@ -86,7 +86,7 @@ router.post('/peers', requireFederationRole('admin'), async (req, res) => {
   }
 
   // Fetch manifest from peer
-  const response = await peerRequest(endpoint, '/api/federation/manifest', { headers: { 'Accept': 'application/json' } });
+  const response = await peerRequest(endpointCheck.origin, '/api/federation/manifest', { headers: { 'Accept': 'application/json' } });
 
   if (!response.ok) {
     console.log(`❌ Failed to fetch peer manifest: ${response.error}`);
@@ -98,7 +98,7 @@ router.post('/peers', requireFederationRole('admin'), async (req, res) => {
 
   const data = response.data;
 
-  if (!data?.success || !data.manifest) {
+  if (!data?.success || typeof data.manifest?.serverId !== 'string' || !data.manifest.serverId) {
     return res.status(400).json({
       success: false,
       error: 'Invalid manifest response from peer'
@@ -113,10 +113,11 @@ router.post('/peers', requireFederationRole('admin'), async (req, res) => {
       error: `Peer ${data.manifest.serverId} is already known with a different public key. Remove it first if you want to accept the key this endpoint reports.`
     });
   }
-  const peer = federation.addPeer(data.manifest, endpoint);
+  // The owner named this endpoint and the server there answered: a known peer moves to it
+  const peer = federation.addPeer(data.manifest, endpointCheck.origin, { byOwner: true, reached: true });
 
   console.log(`✅ Added peer: ${peer.serverId}`);
-  audit.record(req, 'federation.peer.add', peer.serverId, { endpoint });
+  audit.record(req, 'federation.peer.add', peer.serverId, { endpoint: peer.endpoint });
 
   res.json({
     success: true,

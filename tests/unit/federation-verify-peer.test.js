@@ -9,6 +9,8 @@ const { tmpDir } = require('./helpers/tmp-dir')
 const { listen } = require('./helpers/http-server')
 process.env.NEO4J_URI = 'bolt://127.0.0.1:9'
 process.env.RELAY_URL = 'http://127.0.0.1:9'
+// The fake peers listen on loopback, which only the owner's setting lets a peer endpoint name
+process.env.FEDERATION_ALLOW_PRIVATE_ENDPOINTS = 'true'
 process.env.FEDERATION_RATE_LIMIT_MAX = '1000'
 process.env.VOID_DATA_DIR = tmpDir('verify-peer-')
 

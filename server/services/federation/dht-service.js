@@ -19,6 +19,7 @@ const { writeJsonAtomicSync } = require('../../lib/atomic-json');
 const { getScheduler } = require('../scheduler');
 const bootstrapConfig = require('./bootstrap-nodes');
 const { peerRequest } = require('./peer-http');
+const { validateFederationEndpoint, sameEndpoint } = require('../../utils/endpoint-validation');
 const DHT_DIR = path.join(DATA_DIR, 'federation');
 const DHT_STATE_PATH = path.join(DHT_DIR, 'dht-state.json');
 
@@ -29,12 +30,32 @@ const ID_BITS = 256; // Node ID bit length
 const REFRESH_INTERVAL = 60 * 60 * 1000; // 1 hour
 const REFRESH_JOB = 'dht-refresh';
 const NODE_TIMEOUT = 15 * 60 * 1000; // 15 minutes without response = stale
+// Query rounds in one lookup. Each answer may name nodes never seen before, so without a bound a
+// lookup could go on for as long as other servers keep inventing them.
+const MAX_LOOKUP_ROUNDS = 8;
 
 /**
  * Generate node ID from public key
  */
 function generateNodeId(publicKey) {
   return crypto.createHash('sha256').update(publicKey).digest('hex');
+}
+
+const NODE_ID = /^[0-9a-f]{64}$/i;
+
+/**
+ * A node as another server describes it, checked before it may enter the routing table: its ID is
+ * the hash of its public key and its endpoint is one this server may contact (stored as an origin).
+ * Returns a DHTNode, or null when the description fails either check.
+ */
+function describedNode({ nodeId, endpoint, publicKey, serverId } = {}) {
+  if (typeof nodeId !== 'string' || !NODE_ID.test(nodeId)) return null;
+  if (typeof publicKey !== 'string' || generateNodeId(publicKey) !== nodeId.toLowerCase()) return null;
+
+  const checked = validateFederationEndpoint(endpoint);
+  if (!checked.ok) return null;
+
+  return new DHTNode(nodeId.toLowerCase(), checked.origin, publicKey, typeof serverId === 'string' ? serverId : undefined);
 }
 
 /**
@@ -228,18 +249,14 @@ class RoutingTable {
   }
 
   /**
-   * Add a node to the routing table
-   * Cleans up any stale nodes with same endpoint but different nodeId
+   * Add a node to the routing table, or replace the entry with the same ID. Nodes that share its
+   * endpoint stay: an endpoint is only a node's claim, and a node that is gone drops out when it
+   * stops answering (see refresh()). What another server describes goes through
+   * DHTService.learnNode(), which decides whether it may be added or replaced.
    */
   addNode(node) {
     if (node.nodeId === this.localNodeId) {
       return false; // Don't add self
-    }
-
-    // Clean up stale nodes with same endpoint but different nodeId
-    const removed = this.removeNodesByEndpoint(node.endpoint, node.nodeId);
-    if (removed.length > 0) {
-      console.log(`🌐 DHT: Cleaned up ${removed.length} stale node(s) for endpoint ${node.endpoint}`);
     }
 
     const distance = xorDistance(this.localNodeId, node.nodeId);
@@ -306,24 +323,6 @@ class RoutingTable {
     return this.buckets.filter(b => b.needsRefresh() && b.nodes.length > 0);
   }
 
-  /**
-   * Remove all nodes with a given endpoint (except the specified nodeId)
-   * Used to clean up stale entries when a server's identity changes
-   */
-  removeNodesByEndpoint(endpoint, exceptNodeId = null) {
-    const removed = [];
-    for (const bucket of this.buckets) {
-      const toRemove = bucket.nodes.filter(n =>
-        n.endpoint === endpoint && n.nodeId !== exceptNodeId
-      );
-      for (const node of toRemove) {
-        bucket.removeNode(node.nodeId);
-        removed.push(node.nodeId);
-      }
-    }
-    return removed;
-  }
-
   toJSON() {
     return {
       localNodeId: this.localNodeId,
@@ -354,9 +353,11 @@ class DHTService {
   }
 
   /**
-   * Initialize the DHT service
+   * Initialize the DHT service. Only the first call does anything: the federation service starts
+   * it in DHT mode and the DHT routes on first use, whichever comes first.
    */
   initialize(federationService) {
+    if (this.nodeId) return this;
     this.federationService = federationService;
 
     // Generate node ID from server's public key
@@ -416,6 +417,24 @@ class DHTService {
   }
 
   /**
+   * The one way a node enters the routing table. `description` is what another server said about
+   * the node ({nodeId, endpoint, publicKey, serverId}); it must pass describedNode().
+   *
+   * A node that is not in the table yet is added. A node that is already there is replaced, and so
+   * may move to another endpoint, only when `signed`: the description is the node's own
+   * announcement and its signature was checked (the node ID is the hash of the signing key, so that
+   * is the key on record for the node). An unsigned description of a known node, such as a
+   * find-node answer or a requester naming itself, changes nothing.
+   * Returns the DHTNode that entered the table, or null.
+   */
+  learnNode(description, { signed = false } = {}) {
+    const node = describedNode(description);
+    if (!node || node.nodeId === this.nodeId) return null;
+    if (!signed && this.routingTable.getNode(node.nodeId)) return null;
+    return this.routingTable.addNode(node) ? node : null;
+  }
+
+  /**
    * Bootstrap the DHT by connecting to bootstrap nodes
    */
   async bootstrap() {
@@ -448,29 +467,26 @@ class DHTService {
       if (result) {
         contacted++;
 
-        // Add to routing table
-        const node = new DHTNode(
-          generateNodeId(result.publicKey),
-          bootstrap.endpoint,
-          result.publicKey,
-          result.serverId
-        );
+        // Add to routing table. The endpoint is this server's configuration and it just answered, so
+        // the node's entry is renewed; a node known at another endpoint is not moved here on the
+        // answer's word for which key it holds.
+        const node = typeof result.publicKey === 'string' && describedNode({
+          nodeId: generateNodeId(result.publicKey),
+          endpoint: bootstrap.endpoint,
+          publicKey: result.publicKey,
+          serverId: result.serverId
+        });
+        const known = node && this.routingTable.getNode(node.nodeId);
 
-        if (this.routingTable.addNode(node)) {
+        if (node && (!known || sameEndpoint(known.endpoint, node.endpoint)) && this.routingTable.addNode(node)) {
           added++;
 
           // Also add to federation peers (Neo4j)
-          this.federationService.addPeer({
+          this.federationService.addBootstrapPeer({
             serverId: result.serverId,
             publicKey: result.publicKey,
             capabilities: result.capabilities || ['dht-bootstrap']
-          }, bootstrap.endpoint, {
-            // From this server's bootstrap config, not from the remote's answer
-            ...(bootstrap.trusted && { trustLevel: 'trusted' }),
-            ...(bootstrap.protected && { isProtected: true }),
-            // A configured node still at the endpoint held for it may bring a new key
-            acceptKey: this.federationService.getPeer(result.serverId)?.endpoint === bootstrap.endpoint
-          });
+          }, bootstrap);
 
           broadcast('federation:bootstrap', {
             status: 'connected',
@@ -525,9 +541,9 @@ class DHTService {
 
     const data = response.data || {};
 
-    // Update node in routing table if known
-    const node = this.routingTable.getNode(generateNodeId(data.publicKey || ''));
-    if (node) {
+    // Update node in routing table if it is the one known at this endpoint
+    const node = this.routingTable.getNode(generateNodeId(typeof data.publicKey === 'string' ? data.publicKey : ''));
+    if (node && sameEndpoint(node.endpoint, endpoint)) {
       node.touch();
     }
 
@@ -552,9 +568,9 @@ class DHTService {
       results.set(node.nodeId, node);
     }
 
-    // Iterative lookup
+    // Iterative lookup, for at most MAX_LOOKUP_ROUNDS rounds
     let improved = true;
-    while (improved) {
+    for (let round = 0; improved && round < MAX_LOOKUP_ROUNDS; round++) {
       improved = false;
 
       // Get ALPHA closest unqueried nodes
@@ -583,7 +599,8 @@ class DHTService {
 
         if (response.ok) {
           node.touch();
-          return Array.isArray(response.data?.nodes) ? response.data.nodes : [];
+          // No more than a full bucket from one answer
+          return Array.isArray(response.data?.nodes) ? response.data.nodes.slice(0, K) : [];
         }
 
         node.failedPings++;
@@ -592,19 +609,16 @@ class DHTService {
 
       const allResults = await Promise.all(queries);
 
+      // An answer is the answering node's word for other nodes: unsigned, so it can add a node this
+      // server does not know (if it passes the checks in describedNode) and never changes a known one
       for (const nodes of allResults) {
         for (const nodeData of nodes) {
-          if (!results.has(nodeData.nodeId) && nodeData.nodeId !== this.nodeId) {
-            const newNode = new DHTNode(
-              nodeData.nodeId,
-              nodeData.endpoint,
-              nodeData.publicKey,
-              nodeData.serverId
-            );
-            results.set(nodeData.nodeId, newNode);
-            this.routingTable.addNode(newNode);
-            improved = true;
-          }
+          const described = describedNode(nodeData || {});
+          if (!described || results.has(described.nodeId) || described.nodeId === this.nodeId) continue;
+
+          // Queried in this lookup either way; kept in the table when its bucket has room
+          results.set(described.nodeId, this.routingTable.getNode(described.nodeId) || this.learnNode(described) || described);
+          improved = true;
         }
       }
     }
@@ -733,11 +747,9 @@ class DHTService {
    * Handle incoming find-node request
    */
   handleFindNode(targetId, fromNodeId, fromEndpoint, fromPublicKey, fromServerId) {
-    // Add requester to routing table
-    if (fromNodeId && fromEndpoint) {
-      const requester = new DHTNode(fromNodeId, fromEndpoint, fromPublicKey, fromServerId);
-      this.routingTable.addNode(requester);
-    }
+    // The requester names itself, unsigned: it is added if it is not known yet, and an entry this
+    // server already has for that node ID is left alone
+    this.learnNode({ nodeId: fromNodeId, endpoint: fromEndpoint, publicKey: fromPublicKey, serverId: fromServerId });
 
     // Find closest nodes
     const closest = this.routingTable.findClosest(targetId, K);
@@ -751,34 +763,43 @@ class DHTService {
   }
 
   /**
+   * Take a node's announcement into the routing table and the peer list.
+   * @param {Object} announcement - The full announcement payload
+   * @param {boolean} signed - The caller checked the announcement's signature (verifySignedAnnouncement)
+   * @returns {DHTNode|null} The node that entered the routing table
+   */
+  recordAnnouncement(announcement, signed) {
+    const node = this.learnNode(announcement, { signed });
+    if (!node) return null;
+
+    node.capabilities = announcement.capabilities;
+    this.saveState();
+
+    // Also add to federation peers. A signed announcement is the peer's own word for its endpoint:
+    // a known peer moves to it when the signing key is the one on record for that peer.
+    this.federationService.addPeer({
+      serverId: announcement.serverId,
+      publicKey: announcement.publicKey,
+      capabilities: announcement.capabilities
+    }, node.endpoint, { signedEndpoint: signed });
+
+    return node;
+  }
+
+  /**
    * Handle incoming announcement
    * @param {Object} announcement - The full announcement payload (may include signature)
+   * @param {{signed?: boolean}} [options] - signed: the caller checked the announcement's signature
    * @returns {boolean} Whether the node was added
    */
-  handleAnnounce(announcement) {
-    const { nodeId, endpoint, publicKey, serverId, capabilities } = announcement;
+  handleAnnounce(announcement, { signed = false } = {}) {
+    const node = this.recordAnnouncement(announcement, signed);
 
-    const node = new DHTNode(nodeId, endpoint, publicKey, serverId);
-    node.capabilities = capabilities;
+    // Push the new peer to other known nodes (helps discovery)
+    // Pass the original signed announcement for relay
+    if (node) this.pushPeerToNetwork(node, signed ? announcement : null);
 
-    const added = this.routingTable.addNode(node);
-
-    if (added) {
-      this.saveState();
-
-      // Also add to federation peers
-      this.federationService.addPeer({
-        serverId,
-        publicKey,
-        capabilities
-      }, endpoint);
-
-      // Push the new peer to other known nodes (helps discovery)
-      // Pass the original signed announcement for relay
-      this.pushPeerToNetwork(node, announcement.signature ? announcement : null);
-    }
-
-    return added;
+    return Boolean(node);
   }
 
   /**
@@ -819,40 +840,23 @@ class DHTService {
   /**
    * Handle incoming peer push (notification of new peer from bootstrap node)
    * @param {Object} announcement - The full announcement payload (may include signature)
+   * @param {{signed?: boolean}} [options] - signed: the caller checked the announcement's signature
    * @returns {boolean} Whether the node was added
    */
-  handlePeerPush(announcement) {
-    const { nodeId, endpoint, publicKey, serverId, capabilities } = announcement;
-
-    // Skip if it's ourselves
-    if (nodeId === this.nodeId) return false;
-
-    // Check if we already know this peer
-    const existing = this.routingTable.getNode(nodeId);
-    if (existing) {
-      existing.touch();
+  handlePeerPush(announcement, { signed = false } = {}) {
+    // A node this server already has at that endpoint: nothing to record, and only its own signed
+    // announcement shows it is still there
+    const { nodeId } = announcement;
+    const existing = typeof nodeId === 'string' && NODE_ID.test(nodeId) && this.routingTable.getNode(nodeId.toLowerCase());
+    if (existing && (!signed || sameEndpoint(existing.endpoint, announcement.endpoint))) {
+      if (signed) existing.touch();
       return false;
     }
 
-    const node = new DHTNode(nodeId, endpoint, publicKey, serverId);
-    node.capabilities = capabilities;
+    const node = this.recordAnnouncement(announcement, signed);
+    if (node) console.log(`🌐 Discovered new peer via push: ${node.serverId}`);
 
-    const added = this.routingTable.addNode(node);
-
-    if (added) {
-      this.saveState();
-
-      // Add to federation peers
-      this.federationService.addPeer({
-        serverId,
-        publicKey,
-        capabilities
-      }, endpoint);
-
-      console.log(`🌐 Discovered new peer via push: ${serverId}`);
-    }
-
-    return added;
+    return Boolean(node);
   }
 
   /**
@@ -1027,31 +1031,30 @@ class DHTService {
       };
     }
 
-    // Add to federation peers
-    this.federationService.addPeer({
+    // Add to federation peers. The node's endpoint is the DHT's word, not the owner's: it gives a
+    // new peer its address and leaves a peer this server already knows where it is. The key is the
+    // one the node ID was derived from.
+    const peer = this.federationService.addPeer({
       serverId: pingResult.serverId || node.serverId,
-      publicKey: pingResult.publicKey || node.publicKey,
+      publicKey: node.publicKey || pingResult.publicKey,
       capabilities: pingResult.capabilities || []
     }, node.endpoint);
 
-    // Update node in routing table
-    const dhtNode = new DHTNode(
-      node.nodeId,
-      node.endpoint,
-      pingResult.publicKey || node.publicKey,
-      pingResult.serverId || node.serverId
-    );
-    dhtNode.touch();
-    this.routingTable.addNode(dhtNode);
+    if (!peer) {
+      return { success: false, error: 'Node found but its endpoint or server ID cannot be recorded', node };
+    }
+
+    // The node answered: keep its routing table entry fresh (an entry found by a lookup is added)
+    (this.routingTable.getNode(node.nodeId) || this.learnNode(node))?.touch();
     this.saveState();
 
     return {
       success: true,
       source: lookup.source,
       peer: {
-        serverId: pingResult.serverId || node.serverId,
+        serverId: peer.serverId,
         nodeId: node.nodeId,
-        endpoint: node.endpoint,
+        endpoint: peer.endpoint,
         capabilities: pingResult.capabilities || []
       }
     };
@@ -1105,5 +1108,7 @@ module.exports = {
   getDHTService,
   stop,
   generateNodeId,
-  K
+  K,
+  ALPHA,
+  MAX_LOOKUP_ROUNDS
 };

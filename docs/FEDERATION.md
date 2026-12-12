@@ -39,7 +39,7 @@ The relay mode is **NAT-friendly** - peers connect through a central relay hub w
            (NAT)          (NAT)         (public)
 ```
 
-1. When void-server starts, it connects outbound to the relay hub (void-mud.onrender.com)
+1. When void-server starts, it connects outbound to the relay hub (void-mud.onrender.com, or `RELAY_URL`). Federation starts in the background once the server listens, unless the Federation feature is off (Settings › Features) or `FEDERATION_AUTOSTART=false`; it never holds up the boot, and one log line says whether it started
 2. The relay hub notifies all connected peers when someone joins/leaves
 3. Signed memories and audio you publish go to the hub, which tells connected peers that new ones are available
 4. Syncing with one particular peer is a direct HTTPS request to that peer: see [Relay-only peers](#relay-only-peers)
@@ -57,11 +57,11 @@ A peer discovered through the relay that has no public address is listed with th
 - Syncing memories or audio with it, verifying it and sending it a secure message answer at once with `This peer is reachable only through the relay; direct sync needs a reachable address` (or `verification`, `a secure message`). Nothing is sent.
 - Health comes from its presence on the relay, not from pings.
 
-To sync with it directly, the peer needs an address you can reach (`PUBLIC_URL`, port forwarding or a reverse proxy); add it by that URL ([Method 1](#method-1-endpoint-url)). A peer added by URL keeps that address when it is also seen on the relay.
+To sync with it directly, the peer needs an address you can reach (`PUBLIC_URL`, port forwarding or a reverse proxy); add it by that URL ([Method 1](#method-1-endpoint-url)). A peer added by URL keeps that address when it is also seen on the relay. Nothing but your adding it gives a relay-only peer an address in relay mode: what a bootstrap node's peer list says about a peer you already know is not taken (see [Address changes](#address-changes)).
 
 Why requests are not relayed: the hub names the sender of every relayed message and hands out each relay-only peer's public key, and such a peer cannot complete challenge-response verification (that is an HTTP exchange). Sync through the hub would therefore rest on the hub's word for who is asking and whose key is whose, which is weaker than what the HTTP path enforces (signed identity, trust level, blocks, size limits). The unused client code for it (request, chunked transfer and broadcast senders) was removed rather than left half-working.
 
-Messages other peers relay to this server are still answered, behind the same gate as the HTTP routes: a blocked peer is refused, and the data messages (`audio_query`, `audio_share`) need a peer at `verified` or `trusted` that put its signed identity in the payload (`requesterSignature`, `requesterTimestamp`, see [Trust Gating](#trust-gating)). A chunked payload that is not JSON or is larger than `FEDERATION_MAX_BODY_SIZE` is refused. Tracks that arrive in an `audio_share` are checked and held for review like any other import ([Sharing Audio](#sharing-audio)).
+Messages other peers relay to this server are still answered, behind the same gate as the HTTP routes: a blocked peer is refused, and the data messages (`audio_query`, `audio_share`) need a peer at `verified` or `trusted` that put its proof for that message in the payload (`requesterProof`, `requesterNonce`, `requesterTimestamp`: the request proof of [Trust Gating](#trust-gating), signed for the method `RELAY` and the message type as path), and each such message is accepted once. An `audio_share` must carry the sender's own export. A chunked payload that is not JSON or is larger than `FEDERATION_MAX_BODY_SIZE` is refused. Tracks that arrive in an `audio_share` are checked and held for review like any other import ([Sharing Audio](#sharing-audio)).
 
 ### Check Relay Status
 
@@ -98,8 +98,9 @@ That is what any caller gets. An admin caller (you: the web UI, or `curl` on the
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `RELAY_URL` | `https://void-mud.onrender.com` | Custom relay hub URL |
+| `RELAY_URL` | `https://void-mud.onrender.com` | Custom relay hub URL. Its origin is also the built-in bootstrap node |
 | `FEDERATION_MODE` | `relay` | Set to `dht` for legacy DHT mode |
+| `FEDERATION_AUTOSTART` | `true` | `false` keeps federation from starting at boot (the unit tests and the boot smoke test set it); it then starts on the first federation request |
 
 ## Security Hardening (v0.17.0+)
 
@@ -144,10 +145,47 @@ When enabled, all DHT announcements must include:
 |----------|---------|-------------|
 | `FEDERATION_TRUST_GATING` | `true` | Require trusted peers for memory operations |
 | `FEDERATION_ALLOW_UNSIGNED_PEERS` | `false` | Accept a `requesterId` without a signature while `FEDERATION_AUTH_MODE` is off (for peers older than 0.17.0) |
+| `FEDERATION_ALLOW_LEGACY_PEERS` | `false` | Keep exchanging data with peers on 0.17.5 or older: accept their unbound identity signature and their exports without item hashes, and send the old signature along with outbound requests (see [Mixed versions](#mixed-versions)) |
 
 When enabled, memory and audio export and memory import require the requesting peer to have `verified` or `trusted` trust level. The same holds for the encrypted `/message` types that move data (`memory_query`, `memory_share`, `audio_query`, `audio_share`) and for data messages that arrive through the relay: being in the peer list is not enough. Local and admin requests bypass this check.
 
-The peer names itself (`requesterId` in the body, or the `X-Federation-Server-Id` header) and must prove it in every auth mode: it signs `{serverId, timestamp}` with its server key and sends `X-Federation-Signature` and `X-Federation-Timestamp` (or `requesterSignature` and `requesterTimestamp` in the body). The signature is checked against the public key on record for that peer and is good for 5 minutes. Peers send it since 0.17.0. A peer on an older version gets `401 Peer identity signature required`; `FEDERATION_ALLOW_UNSIGNED_PEERS=true` lets it through while `FEDERATION_AUTH_MODE` is off, at the cost that anyone can then name a verified peer.
+The peer names itself (`requesterId` in the body, or the `X-Federation-Server-Id` header) and must prove it in every auth mode with a **request proof**: its server key's signature over the request itself.
+
+```json
+{ "purpose": "void-federation-request", "serverId": "<the sender>", "audience": "<the recipient's server ID>",
+  "method": "POST", "path": "/api/federation/memories/export", "timestamp": 1765400000000, "nonce": "<32 hex>" }
+```
+
+It sends the signature as `X-Federation-Proof`, with `X-Federation-Nonce` and `X-Federation-Timestamp` (or `requesterProof`, `requesterNonce` and `requesterTimestamp` in the body). The receiving server rebuilds the object from what it actually received (its own server ID, the request's method and path without the query string) and checks the signature against the public key on record for that peer. So a proof:
+
+- is of no use at another server: a peer that receives your request cannot present your proof to a third server (the audience is not that server);
+- is of no use on another route or with another method;
+- is good for 5 minutes (keep both servers' clocks in step);
+- is accepted once. The server remembers the nonces of the proofs it accepted while they are fresh, per peer, so a request captured on the wire cannot be sent again. The memory is not kept across a restart, and at most 2000 fresh proofs per peer are remembered (more answer `429`).
+
+The request body is not part of the proof: use HTTPS between servers so that it cannot be changed on the way.
+
+A request without a proof gets `401 Peer identity proof required`. `FEDERATION_ALLOW_UNSIGNED_PEERS=true` lets a request with no signature at all through while `FEDERATION_AUTH_MODE` is off, at the cost that anyone can then name a verified peer.
+
+An encrypted `/message` is bound to its recipient by the encryption itself. It carries the time it was made and is likewise accepted once, within 5 minutes of that time.
+
+#### Mixed versions
+
+Releases up to 0.17.5 prove a request with a signature over `{serverId, timestamp}` only (`X-Federation-Signature`). Any server that received such a request could present the signature to another server for 5 minutes and act as the sender there. They also export memories and tracks without the item hashes described under [Sharing Memories](#sharing-memories), so what arrives cannot be checked against the signed manifest. By default this release neither accepts nor sends either: **both servers need this release to exchange memories and audio.**
+
+| You run | The peer runs | Syncing from the peer (`/memories/sync`, `/audio/sync`) | The peer syncing from you |
+|---------|---------------|---------------------------------------------------------|---------------------------|
+| this release | this release | works | works |
+| this release | 0.17.5 or older | fails with `This export does not list item hashes`; a peer that has `FEDERATION_AUTH_MODE` set refuses the request first (`HTTP 401`), since it gets no signature it knows | fails: your server answers `401 Peer identity proof required` and names the setting below |
+| this release with `FEDERATION_ALLOW_LEGACY_PEERS=true` | 0.17.5 or older | works: your requests carry both signatures and the peer's export is accepted without item hashes | works: the peer's signature is accepted, and the peer accepts your export (the additions are fields it ignores) |
+
+`FEDERATION_ALLOW_LEGACY_PEERS=true` is for the time it takes a peer to update. While it is set:
+
+- an unbound signature is accepted from any peer at the required trust level (once per timestamp), and your own outbound requests carry one, which the receiving peer could replay elsewhere for 5 minutes;
+- an export without item hashes is accepted. Each item's content hash is still recomputed and looked up in the manifest, which covers a memory's text, category and tags and a track's mood and musical structure, but not a memory's other fields or a track's code. An older server's track is refused when its content hash was not taken from its code (the tracks shipped with the app are the common case);
+- an export that does list item hashes is always checked in full, with or without the setting.
+
+Publishing to the relay hub and the hub's bootstrap memories use the same export format. Bootstrap memories that an older release pushed to the hub have no item hashes, so `/memories/bootstrap/fetch` refuses them until they are pushed again from this release (or the setting is on).
 
 A blocked peer is refused by all of these, also with `FEDERATION_TRUST_GATING=false` (see [Blocking](#blocking)).
 
@@ -157,7 +195,9 @@ A blocked peer is refused by all of these, also with `FEDERATION_TRUST_GATING=fa
 |----------|---------|-------------|
 | `FEDERATION_REQUIRE_SIGNATURES` | `true` | Require signed memories on import |
 
-When enabled, imported memories and audio tracks must have valid Ed25519 signatures. Unsigned or improperly signed ones are rejected and listed in the import's `signatureErrors`.
+When enabled, imported memories and audio tracks must carry a valid Ed25519 signature by the wallet the export's manifest names (`signingWallet`). The signature that counts is `federation.contentSignature`, made over `void-federation-item:<item hash>`: it covers every field of the item (see [Sharing Memories](#sharing-memories)). Exports also carry `federation.signature`, over the content hash alone, for older releases and the relay hub; on its own it is accepted only for an export without item hashes ([Mixed versions](#mixed-versions)). Unsigned or improperly signed items are rejected and listed in the import's `signatureErrors`.
+
+The signing wallet is always this server's first wallet. A request for an export cannot choose it, or switch signing off: only the documented filters of a request (`category`, `stage`, `tags`, `minImportance`, `since`, `limit` for memories; `mood`, `since`, `limit` for audio; `limit` is capped at 10000) reach an export, whether they arrive in an HTTP body, an encrypted message or a relayed one, and only those are recorded in the manifest's `filters`.
 
 ### Rate Limiting
 
@@ -180,10 +220,34 @@ The same limits cap what this server reads back from another server (`server/ser
 
 ### SSRF Protection
 
-Outbound peer requests automatically block:
-- Private IP ranges (10.x.x.x, 172.16-31.x.x, 192.168.x.x)
-- Localhost (127.x.x.x)
-- Link-local addresses (169.254.x.x)
+A peer's endpoint is an address this server sends requests to, and most endpoints come from other servers (a bootstrap node's peer list, a DHT announcement or lookup answer). One check (`server/utils/endpoint-validation.js`) decides whether an endpoint may be contacted. It runs when an endpoint is taken in and again inside the one helper that sends every request to a peer, a bootstrap node or the relay hub (`server/services/federation/peer-http.js`), so an endpoint that is already in `peers.json`, `bootstrap-nodes.json` or the DHT routing table is checked on each use as well.
+
+Refused:
+
+- Anything but `http://` and `https://`, and a URL with a user name or password in it.
+- IPv4 loopback (`127.0.0.0/8`), private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), link-local (`169.254.0.0/16`, where cloud metadata services live), carrier-grade NAT (`100.64.0.0/10`), unspecified (`0.0.0.0/8`), multicast and reserved ranges. Every way of writing such an address counts: one decimal number (`http://2130706433`), hex (`0x7f.0.0.1`), octal (`0177.0.0.1`) and short forms (`127.1`).
+- IPv6 outside global unicast (`2000::/3`): loopback (`::1`), unspecified (`::`), link-local (`fe80::/10`), unique-local (`fc00::/7`), multicast and the rest. An IPv4-mapped (`::ffff:10.0.0.1`) or 6to4 address is judged by the IPv4 address it carries.
+- `localhost`, a name without a dot (`neo4j`, `nas`) and names under `.localhost`, `.local`, `.localdomain`, `.internal`, `.intranet`, `.private`, `.lan`, `.home`, `.corp` and `.home.arpa`.
+
+Only the origin of an endpoint (scheme, host and port) is stored and requested; a path, query or fragment is dropped. A redirect is not followed: the request fails with `HTTP 301: redirects are not followed`, so add a peer by the URL it finally answers at (`https://`, not `http://`, if the peer redirects to it).
+
+Private addresses are let through only by your own settings, never by anything another server sends:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `FEDERATION_ALLOW_PRIVATE_ENDPOINTS` | `false` | `true` allows every private address and local name, for development or a federation that lives on one LAN. It applies to endpoints other servers report as well |
+| `FEDERATION_ENDPOINT_ALLOWLIST` | (empty) | Comma-separated hosts (`192.168.1.20`, `nas.lan`: any port) or exact origins (`http://192.168.1.20:4420`) that are allowed although private |
+| `RELAY_URL` | built-in hub | The relay hub. Requests to it are not held to the private-address rule, so a hub on `localhost` works |
+
+Credentials in a URL and other schemes are refused whatever these are set to.
+
+**What is not covered: names are not resolved.** The check reads the host as written. A public-looking DNS name whose record points at a private or loopback address (set up that way, or switched after the peer was added: DNS rebinding) passes, and the request goes to that address. This server does not resolve the name itself before the request, because that answer need not be the one the connection then uses. What limits the damage:
+
+- The request goes to a fixed `/api/federation/...` path with a body this server builds; the other side chooses neither. It cannot be redirected elsewhere.
+- The answer is read only if it is JSON within the size cap, and is treated as a peer's answer, never passed back to whoever supplied the endpoint.
+- A request that lands on this server itself carries the DNS name in its `Host` header, so it is not a local caller and has no admin role (see [Access Control](#access-control)).
+
+A service on your network that acts on an unauthenticated request to a path under `/api/federation/` is therefore still reachable this way. To close it completely, run the server where outbound connections to private ranges are blocked (a container network policy or firewall rule).
 
 ## DHT Mode (Legacy)
 
@@ -199,14 +263,25 @@ PUBLIC_URL=https://your-server.com:4420
 
 Outside DHT mode the DHT never starts: `GET /dht/status` reports `enabled: false`, `GET /dht/nodes` is empty, and the routes that act on the DHT (`/dht/bootstrap`, `/dht/announce`, `/dht/peer-push`, `/dht/find-node`, `/dht/lookup/:nodeId`, `/peers/connect-by-id`) answer `409` with `DHT is disabled`.
 
+### What enters the routing table
+
+Every node is checked before it is stored: its node ID must be the SHA-256 of its public key, and its endpoint must pass the [endpoint check](#ssrf-protection). Beyond that it depends on who is speaking:
+
+| Source | A node not known yet | A node already in the table |
+|--------|----------------------|-----------------------------|
+| The node's own signed announcement (`/dht/announce`, `/dht/peer-push`) | added | updated, and it may move to a new endpoint |
+| An unsigned description: a `/dht/find-node` answer (at most 20 nodes are read from one), a requester naming itself, an unsigned announcement when `DHT_REQUIRE_SIGNED_ANNOUNCEMENTS=false` | added | left as it is |
+
+No node is removed because another one claims its endpoint. A node leaves the table when it stops answering (three failed rounds). The same rules decide what the DHT may change in the peer list: see [Address changes](#address-changes).
+
 ## Bootstrap Nodes (DHT Mode)
 
 Bootstrap nodes are the entry points to the DHT network. They help new nodes discover existing peers via DHT routing.
 
 ### How It Works
 
-1. When void-server starts, it connects to known bootstrap nodes
-2. Bootstrap nodes share their routing tables with the new node
+1. When void-server starts, it pings the known bootstrap nodes; each answers with its server ID and public key, from which its node ID is derived
+2. Bootstrap nodes share their routing tables with the new node, which then announces itself (signed) to the nodes it knows
 3. The new node can now discover and connect to other peers via DHT lookup
 4. Once connected to any peer, DHT queries can find any other node in the network
 
@@ -239,7 +314,9 @@ curl -X POST http://localhost:4420/api/federation/dht/bootstrap-nodes \
 ]
 ```
 
-The file holds only your custom nodes; the built-in ClawedCode node is always added in code (see `server/services/federation/bootstrap-nodes.js`). Relay-mode peer discovery uses the same list, so `/dht/bootstrap-nodes` works in either mode.
+The file holds only your custom nodes; the built-in node is always added in code (see `server/services/federation/bootstrap-nodes.js`). It is the relay hub: the origin of `RELAY_URL`, or the ClawedCode hub when that is unset. A custom node at the same address is left out while `RELAY_URL` points there. A hub on a private address is contacted for discovery only when private endpoints are allowed (see [SSRF protection](#ssrf-protection)). Relay-mode peer discovery uses the same list, so `/dht/bootstrap-nodes` works in either mode.
+
+A discovery cycle (every 5 minutes in relay mode) saves the peer list once, and only when something changed: a known peer that a node lists again keeps its record, health included.
 
 ### Environment Variables
 
@@ -322,7 +399,7 @@ curl -X POST http://localhost:4420/api/federation/peers/connect-by-id \
 **How DHT Lookup Works:**
 - **Partial IDs** (< 64 chars): Searches locally known peers by prefix match
 - **Full IDs** (64 chars): Uses Kademlia DHT routing to find the node across the network
-- Once found, the peer's endpoint is retrieved and connection is established automatically
+- Once found, the peer's endpoint is retrieved and connection is established automatically. For a peer you already have, the address on record stays: the DHT's word does not move it (see [Address changes](#address-changes))
 
 > **Note**: DHT lookup requires the target node to have been discovered through the network. For first-time connections between isolated networks, use the endpoint URL method.
 
@@ -331,7 +408,7 @@ curl -X POST http://localhost:4420/api/federation/peers/connect-by-id \
 To let someone connect to your server, share:
 
 1. **Your endpoint URL** - The URL where your server is accessible
-   - For local network: `http://your-local-ip:4420`
+   - For local network: `http://your-local-ip:4420` (the other server must allow private addresses: `FEDERATION_ALLOW_PRIVATE_ENDPOINTS` or `FEDERATION_ENDPOINT_ALLOWLIST`, see [SSRF Protection](#ssrf-protection))
    - For internet: Your public URL or domain
 
 2. **Your connection info** (optional, for verification):
@@ -387,11 +464,24 @@ Only a valid signature raises the peer to `verified` (a `trusted` peer stays `tr
 | this release | 0.17.5 or older | fails with `The peer runs an older release whose answer cannot be checked`. Verify it again once it is updated, or set its trust level by hand if you know the peer by other means |
 | 0.17.5 or older | this release | fails with `Failed to get challenge from peer` (the old flow starts at the removed `/verify/challenge`). The old flow marked a peer verified without checking any signature, so nothing is lost |
 
-Peers that an older release marked `verified` keep that level after you update. Verify them again, or lower the level, if you did not check them yourself.
+**Peers verified by an older release.** Releases up to 0.17.5 marked a peer `verified` without checking any signature, and that level opens memory and audio transfer. When you update, core migration `011` puts every `verified` peer in `data/federation/peers.json` back to `seen` and marks it (`reverify`, see [DATA.md](DATA.md#federation-peers-datafederationpeersjson)); the same is done for a `verified` level that only the Neo4j copy still holds. The Federation page shows **Re-verify** on those peers. Press **Verify** on each (the peer must run this release, see the table above), or set the level by hand if you know the peer by other means; either clears the mark. `trusted` peers, which only you or the bootstrap configuration can set, blocked peers and everything else are left as they were. The record does not say whether you or the old verification set `verified`, so a level you set by hand is reset too.
 
 ### Key changes
 
 Trust belongs to the public key a peer was added with. When the relay, a bootstrap node's peer list, the DHT or an endpoint you add reports a known server ID with a different public key, the report is ignored, the peer keeps its key, address and trust, and you get a notification (adding by endpoint answers `409` instead). If the peer really has a new key, remove it and add it again, or enter the key yourself with `POST /api/federation/peers/neo4j`. Two cases take a new key: that owner call, and a bootstrap node from your configuration that still answers at the endpoint on record. Either way the peer's trust starts again (from the level you pass, or the one the bootstrap configuration gives) and a block stays.
+
+A peer that was first reported without a key stays without one in the same way: a key that the relay, a peer list or the DHT reports for it later is not taken, since whoever reported one first would become that peer. Such a peer cannot be verified; enter its key with `POST /api/federation/peers/neo4j`, or remove it so that it is added again with its key.
+
+### Address changes
+
+A peer's address is as much a part of it as its key: sync requests, with this server's signed identity, go there. The first address reported for a peer that is new here is taken, if it passes the [endpoint check](#ssrf-protection); a bootstrap list entry with any other address makes the peer relay-only, and an announcement with one is refused. After that the address changes in two ways only:
+
+- **You change it**: add the peer again by URL, or enter it with `POST /api/federation/peers/neo4j`.
+- **The peer signs it**: a DHT announcement signed with the key on record for that peer moves it to the endpoint in the announcement. A peer held without a key cannot be moved this way.
+
+Nothing else moves a known peer: not an entry in a bootstrap node's peer list (with or without a key), not an unsigned announcement, a `/dht/find-node` answer or a lookup by node ID, not a relay join, and not a bootstrap node that answers under that peer's server ID from its own address (the peer gets none of the node's configured trust either).
+
+Removal follows the same rule. A peer is dropped when you remove it, or when an address you named (a peer you add by URL, a bootstrap node of your configuration) is answered by a server with a different server ID: the record at that address is the server's old identity and is replaced. A report from another server that a different peer now lives at an address removes nobody; both records stay.
 
 ### Blocking
 
@@ -410,9 +500,9 @@ Peers, with their trust level and health score, live in `data/federation/peers.j
 
 Neo4j holds a copy (`FederationPeer` nodes) for the trust graph, peer statistics and trust relationships. Each change is copied to it at once. While Neo4j is unreachable the copy falls behind; it is reconciled in full the next time Neo4j answers a peer change, a Federation page load or the 5-minute health check, and `POST /api/federation/peers/neo4j/sync` does it on request. Reconciling makes the nodes match `peers.json`, including removals.
 
-Two cases go the other way, once: a block, a `seen` level or a peer that an earlier version wrote to Neo4j only is taken into `peers.json` the first time the copy is reconciled, and if `peers.json` is missing at startup the peers, blocks included, are restored from Neo4j.
+Two cases go the other way, once: a block, a `seen` level or a peer that an earlier version wrote to Neo4j only is taken into `peers.json` the first time the copy is reconciled, and if `peers.json` is missing at startup the peers, blocks included, are restored from Neo4j. A `verified` level in a node that this mirror did not write comes from a release that checked no signature: it is taken in as `seen` with the re-verify mark (see [Verification](#verification)).
 
-The health score moves by one rule everywhere: up 0.05 for a successful check, ping or message, down 0.1 for a failed one or when the peer leaves the relay. It never changes trust.
+The health score moves by one rule everywhere: up 0.05 for a successful check, ping or message, down 0.1 for a failed one or when the peer leaves the relay. These are all things this server does or sees itself: its own health checks, pings, verifications and messages, and the relay it is connected to. What others say does not count: `POST /ping` answers any caller (with this server's ID and public key) and records nothing about the server ID the caller names, and a report about a known peer (a bootstrap list, an announcement) leaves its health and "last seen" alone. Health never changes trust.
 
 ### Managing Trust
 
@@ -434,6 +524,22 @@ curl -X POST http://localhost:4420/api/federation/peers/neo4j/void-b2c3d4e5/unbl
 ## Sharing Memories
 
 Only `shared` memories are exported, pinned or listed in the marketplace; memories scoped to a space or a person never leave the server (see [MEMORIES.md](MEMORIES.md#scopes)). Imported memories are held in the memory review inbox (Memories → Inbox) until you approve them; nothing from a peer is written to the graph or recalled before that.
+
+### What an import checks
+
+An export is a manifest, the exporting server's signature over it, and the items. The manifest lists two hashes per item:
+
+- `contentHashes`: the hash peers deduplicate on. For a memory it covers the text, category and tags; for a track the mood and the musical structure of its code (tempo, instruments, effects).
+- `itemHashes`: a SHA-256 digest of every field of the item that an importer stores: for a memory its id, text, context, impact, significance, category, stage, importance, tags, type and timestamp; for a track its id, mood, code and date; for both the source server and the content hash.
+
+The importing server trusts neither the items nor what they say about themselves:
+
+1. **The manifest** must be signed by a known peer that is not blocked (or by this server, for your own export), checked against the key on record.
+2. **The source** must be the server the export came from. When your server pulled it (`/memories/sync/:peerId`, `/audio/sync/:peerId` and the previews), the manifest must name that peer; when a peer pushed it (`/memories/import` as a peer, a `memory_share` or `audio_share` message, encrypted or relayed), it must name the pushing peer. A peer can therefore not pass on another server's export, or wrap its own items in a manifest your server signed. Only the owner (`/memories/import` and `/audio/import` with the admin role) can import any known peer's export.
+3. **Each item** has its content hash and its item hash recomputed from what arrived. The content hash must equal the one the item claims and be listed in the manifest; the item hash must be listed too; and the item must name the manifest's source server. An item that was changed, swapped or added after the manifest was signed fails one of these and is listed in the answer's `errors` (`Content hash does not match the content`, `Content does not match the signed manifest`, `Not listed in the signed manifest`, `Names a different source server than the manifest`); the rest of the import goes on.
+4. **The wallet signature** must cover the item hash and come from the manifest's `signingWallet` (see [Memory Signing](#memory-signing)).
+
+An export without `itemHashes` (0.17.5 and older) is refused whole unless `FEDERATION_ALLOW_LEGACY_PEERS=true` ([Mixed versions](#mixed-versions)).
 
 ### Export Memories
 
@@ -481,8 +587,8 @@ curl -X POST http://localhost:4420/api/federation/memories/sync/void-b2c3d4e5
 
 An audio track is Tone.js code: playing one runs it in your browser, in a sandboxed frame that cannot read the app's storage or call the API as you ([SECURITY.md](SECURITY.md#audio-preview)). Tracks are exported and imported with `/audio/export`, `/audio/import` and `/audio/sync/:peerId` (Audio › Sharing in the UI), or arrive from a `verified` or `trusted` peer as an `audio_share` message. However a track arrives, the same rules apply before anything is stored:
 
-- **The export** must carry a manifest signed by a known peer that is not blocked (or by this server, for your own export). With `FEDERATION_REQUIRE_VERIFIED_PEERS=true` the peer must be `verified` or `trusted`, as for memory imports.
-- **Each track** needs a plain id (`[A-Za-z0-9_-]`, at most 80 characters: the form library ids have), code of at most 200 KB, a mood that is a plain label, a SHA-256 content hash, and a valid wallet signature of that hash. `FEDERATION_REQUIRE_SIGNATURES=false` admits unsigned tracks, as it does unsigned memories. A track that fails a check is listed in the answer's `errors` or `signatureErrors` and the rest of the import goes on.
+- **The export** must carry a manifest signed by a known peer that is not blocked (or by this server, for your own export), and that peer must be the one the export came from ([What an import checks](#what-an-import-checks)). With `FEDERATION_REQUIRE_VERIFIED_PEERS=true` the peer must be `verified` or `trusted`, as for memory imports.
+- **Each track** needs a plain id (`[A-Za-z0-9_-]`, at most 80 characters: the form library ids have), code of at most 200 KB, a mood that is a plain label and a SHA-256 content hash. It must be the track the manifest was signed for: its content hash is taken from its code on this server, never from the fingerprint or hash the sender wrote, and its item hash (which covers the code itself) must be listed in the manifest. It also needs a valid wallet signature of that item hash; `FEDERATION_REQUIRE_SIGNATURES=false` admits unsigned tracks, as it does unsigned memories. A track that fails a check is listed in the answer's `errors` or `signatureErrors` and the rest of the import goes on.
 - **The local id** is `fed_<24 hex>`: a hash of the sending server's id and the track's id there. Nothing the sender wrote becomes part of a file name, the track's files (`<id>.js`, `<id>.json`) are written only to `data/audio/library/`, and the same remote track always maps to the same local one. Tracks imported by earlier versions keep the id they have (`fed_<server>_<remote id>`).
 - **The source** is recorded on the track: `source: "federation"` and `provenance` (`sourceServerId` from the signed manifest, never from the track's own claim, `originalId`, `contentHash`, `importedAt`, and `signer` when a signature was verified). The sender's fingerprint is not kept.
 
@@ -615,6 +721,9 @@ The peer has no public address (its endpoint is `relay://...`). See [Relay-only 
 1. Check if the export signature is valid
 2. Verify the source server is not blocked
 3. Check for duplicate memories (same content hash)
+4. `This export does not list item hashes` or `Peer identity proof required`: the other server runs 0.17.5 or older. Update it, or see [Mixed versions](#mixed-versions)
+5. `This export was made by X, not by Y`: the export must come from the server that made it ([What an import checks](#what-an-import-checks))
+6. `Peer identity proof is more than 5 minutes old or ahead`: the two servers' clocks disagree
 
 ### IPFS pinning fails
 

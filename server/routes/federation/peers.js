@@ -22,7 +22,7 @@ const peerFor = (req) => (isFederationAdmin(req) ? (peer) => peer : withoutBlock
 router.post('/peers/neo4j', requireFederationRole('admin'), async (req, res) => {
   const { serverId, publicKey, endpoint, version, capabilities, plugins, trustLevel = 'unknown' } = req.body;
 
-  if (!serverId || !publicKey || !endpoint) {
+  if (!serverId || typeof serverId !== 'string' || !publicKey || !endpoint) {
     return res.status(400).json({ success: false, error: 'serverId, publicKey, and endpoint required' });
   }
 
@@ -36,11 +36,12 @@ router.post('/peers/neo4j', requireFederationRole('admin'), async (req, res) => 
   }
 
   const federation = getFederationService();
-  // The owner entered this key: it replaces the one held for a known peer, whose trust starts again at trustLevel
-  federation.addPeer({ serverId, publicKey, version, capabilities, plugins }, endpoint, { trustLevel, acceptKey: true });
+  // The owner entered this key and endpoint: the key replaces the one held for a known peer, whose
+  // trust starts again at trustLevel, and the peer moves to the endpoint
+  federation.addPeer({ serverId, publicKey, version, capabilities, plugins }, endpointCheck.origin, { trustLevel, acceptKey: true, byOwner: true });
   const peer = trustLevel === 'blocked' ? federation.blockPeer(serverId) : federation.getPeer(serverId);
   await reconciledPeerService();
-  audit.record(req, 'federation.peer.add', serverId, { endpoint, trustLevel });
+  audit.record(req, 'federation.peer.add', serverId, { endpoint: endpointCheck.origin, trustLevel });
 
   res.json({
     success: true,

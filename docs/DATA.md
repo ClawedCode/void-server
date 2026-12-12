@@ -47,6 +47,7 @@ data/
 ├── void-plugin-animation/ # Animation workspace: creations/<id>.json per creation, plus its versions' code (see below)
 ├── void-plugin-cards/  # Cards plugin: renders/<id>.png and <id>.json per rendered card (see below)
 ├── void-plugin-livecode/ # Live code plugin: state.json (session, pending suggestions, blocks) and keys.json (see below)
+├── void-plugin-devtools/ # Devtools plugin: sessions/<id>.json per agent console session (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── void-plugin-vocals/ # Vocals plugin: takes/<id>.json and <id>.wav, the Piper model setting (see below)
 ├── ai-providers.json   # AI provider configuration
@@ -260,6 +261,12 @@ Memories waiting for review (see [MEMORIES.md](MEMORIES.md#memory-inbox)), writt
 - `tombstones` keep only a hash of the text and when it was approved or dismissed (at most 500, for 30 days), so the same text is not held again in that time.
 - Nothing in the inbox is embedded or in Neo4j. Deleting the file drops every pending item and resets the setting to off.
 
+### Federation peers (`data/federation/peers.json`)
+
+The authoritative list of federation peers (see [FEDERATION.md](FEDERATION.md#where-peers-are-stored)): a JSON array of peer records with `serverId`, `publicKey`, `endpoint`, `trustLevel` (`unknown`, `seen`, `verified`, `trusted` or `blocked`), `verifiedAt`, `healthScore`, `isProtected` and what the peer advertises about itself.
+
+A record may also carry `reverify`: `{ "reason": "legacy-verification", "at": "<when it was reset>", "verifiedAt": "<the old verification time, if any>" }`. Core migration `011` adds it when it puts a peer that a release up to 0.17.5 marked `verified` (without checking a signature) back to `seen`; the server adds it likewise to such a level it finds only in the Neo4j copy. The Federation page shows **Re-verify** on those peers, and verifying the peer or setting it to `verified` or `trusted` removes the field. The migration changes `trustLevel`, `verifiedAt` and `reverify` of `verified` peers only, rewrites the file only when there is such a peer, and touches no other file.
+
 ### Output policy (`data/policy/`)
 
 `rules.json` holds the rules from **Settings › Policy** (`{ "version": 1, "rules": [...] }`, written atomically, 0600). There is no file until the first save, and no rules means nothing is checked. `violations.jsonl` (0600) gets one line per violation: rule id, action, surface, attempt, time, and a 16-hex sha256 prefix and the length of the checked text, never the text. It rotates to `violations.1.jsonl` at 1 MiB. Deleting `rules.json` removes every rule; deleting the violation files only resets the counts. Format and fields: [AI-SAFETY.md](AI-SAFETY.md#output-policy).
@@ -312,6 +319,14 @@ Ids are `<base36 time>-<12 hex digits>`. At most 500 renders are kept; the page 
 | `keys.json` | `{ submitterKey }`: the random key that signs submitter cookies and keys the address hashes (0600), created on first use. Deleting it invalidates every submitter cookie and makes existing blocks match by id only. |
 
 Approved suggestions are not kept here: they are items of the plugin's `approved` queue, `queues/void-plugin-livecode/approved.json` (see [Queues](#queues)), payload `{ text, name, signals, sessionId, edited, submittedAt, approvedAt }`. Closing a session clears `session` and keeps `pending` and `blocked`. Deleting the directory closes the session and forgets pending suggestions and blocks.
+
+### Devtools plugin (`data/void-plugin-devtools/`)
+
+| Path | Contents |
+|------|----------|
+| `sessions/<id>.json` | One agent console session (directory 0700, file 0600), written atomically when it starts and when it ends: `id`, `preset`, `presetName`, `harness`, `harnessLabel`, `prompt` (as typed), `timeoutMinutes`, `status` (`running`, `done`, `failed`, `timeout`, `cancelled`, `interrupted`), `startedAt`, `endedAt`, `exitCode`, `error`, `output` (stdout and stderr as they arrived, scrubbed of secrets, at most 256 KiB) and `outputTruncated`. |
+
+Ids are `<base36 time>-<6 hex digits>`. The newest 100 sessions are kept; older files are deleted when a session ends. A session still `running` when the server starts again is rewritten as `interrupted`. Deleting the directory forgets the history. The plugin keeps nothing else: processes and git state are read live.
 
 ### Image generation (`data/imagegen/`)
 
@@ -600,3 +615,5 @@ Rules:
 ## Migration from v0.7.x
 
 Earlier versions kept data in `config/`, `backups/` and the old wallet plugin directory. Core migrations move it into the data directory at startup: `001` to `008` (backup config and history, `backups/`, browser profiles, chats, memories, prompt templates and variables, wallets, `neo4j.json`, and `plugins.json`, which goes to `data/config/`) and `010` (`ai-providers.json`). Each one moves only what is missing in the data directory and leaves the old copy otherwise; `008` and `010` keep the old file as `config/<name>.migrated.json`. Run `npm run migrations` to apply them without starting the server.
+
+Two core migrations change stored values in place instead of moving files: `009` (token logo paths in `wallets/known-tokens.json`) and `011` (federation peers an older release marked `verified`, see [Federation peers](#federation-peers-datafederationpeersjson)).

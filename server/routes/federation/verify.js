@@ -7,7 +7,7 @@ const { getFederationService, VERIFY_PROTOCOL, isChallengeField } = require('../
 const { requireFederationRole } = require('../../middleware/federation-auth');
 const { getMemorySyncService } = require('../../services/federation/memory-sync-service');
 const audioSyncService = require('../../services/federation/audio-sync-service');
-const { peerHasTrust, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('../../services/federation/peer-trust');
+const { peerHasTrust, proofTimestamp, isFresh, useProofOnce, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('../../services/federation/peer-trust');
 const audit = require('../../services/audit-log');
 
 const router = express.Router();
@@ -67,6 +67,18 @@ router.post('/message', async (req, res) => {
     return res.status(400).json({ success: false, error: 'Decryption failed' });
   }
 
+  // A message carries the time it was made (sendSecureMessage) and is accepted once while that time
+  // is fresh: a captured one cannot be sent again, now or later. The nonce it was encrypted under
+  // tells messages apart.
+  const sentAt = proofTimestamp(message.timestamp);
+  const replayed = isFresh(sentAt)
+    ? useProofOnce(fromServerId, `message:${encrypted.nonce}`, sentAt)
+    : { status: 403, error: 'Message is more than 5 minutes old or ahead: check the clocks of both servers' };
+  if (replayed) {
+    console.log(`❌ Message from ${fromServerId} refused: ${replayed.error}`);
+    return res.status(replayed.status).json({ success: false, error: replayed.error });
+  }
+
   console.log(`✅ Received message from ${fromServerId}: ${message.type || 'unknown type'}`);
 
   // Handle different message types
@@ -79,18 +91,18 @@ router.post('/message', async (req, res) => {
 });
 
 // POST /api/federation/ping - Simple health check from a peer
+// Answers whoever asks and records nothing: the caller is not authenticated, so the server ID it
+// names (fromServerId) says nothing about that peer's health. A peer's health score moves only on
+// what this server sees itself (its own checks and messages, the relay).
 router.post('/ping', (req, res) => {
-  const { fromServerId } = req.body;
-
   const federation = getFederationService();
-
-  if (fromServerId) {
-    federation.updatePeerHealth(fromServerId, true);
-  }
 
   res.json({
     success: true,
     serverId: federation.identity.serverId,
+    // A DHT node's ID is the hash of this key: bootstrapping from this server needs it
+    publicKey: federation.identity.publicKey,
+    capabilities: federation.capabilities,
     timestamp: new Date().toISOString(),
     uptime: process.uptime()
   });
@@ -197,7 +209,7 @@ async function handleFederationMessage(message, peer, federation) {
   switch (message.type) {
     case 'memory_query': {
       // Handle memory export request from peer
-      const exportData = await syncService.exportMemories(message.filters || {});
+      const exportData = await syncService.exportMemories(message.filters);
       return {
         type: 'memory_query_response',
         success: true,
@@ -212,7 +224,8 @@ async function handleFederationMessage(message, peer, federation) {
       }
       const result = await syncService.importMemories(message.exportData, {
         skipDuplicates: true,
-        dryRun: message.dryRun || false
+        dryRun: message.dryRun || false,
+        expectedSource: peer.serverId
       });
       return {
         type: 'memory_share_response',
@@ -222,7 +235,7 @@ async function handleFederationMessage(message, peer, federation) {
 
     case 'audio_query': {
       // Handle audio export request from peer
-      const audioExport = await audioSyncService.exportTracks(message.filters || {});
+      const audioExport = await audioSyncService.exportTracks(message.filters);
       return {
         type: 'audio_query_response',
         success: true,
@@ -237,7 +250,8 @@ async function handleFederationMessage(message, peer, federation) {
       }
       const audioResult = await audioSyncService.importTracks(message.exportData, {
         skipDuplicates: true,
-        dryRun: message.dryRun || false
+        dryRun: message.dryRun || false,
+        expectedSource: peer.serverId
       });
       return {
         type: 'audio_share_response',

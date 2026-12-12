@@ -21,7 +21,7 @@ const { getMemorySyncService } = require('./memory-sync-service');
 const { writeJsonAtomicSync } = require('../../lib/atomic-json');
 const { safeListener } = require('../../lib/safe-listener');
 const { parseJson } = require('./peer-http');
-const { checkPeerTrust, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('./peer-trust');
+const { checkPeerTrust, RELAY_METHOD, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('./peer-trust');
 const { FEDERATION_MAX_BODY_SIZE } = require('../../middleware/body-parser');
 
 // Default relay URL
@@ -211,7 +211,7 @@ class RelayClientService {
       const fullManifest = { ...manifest, serverId };
 
       // Record the peer as seen on the relay (the federation service copies it to Neo4j)
-      this.federationService?.addPeer(fullManifest, `relay://${serverId}`, { trustLevel: 'seen' });
+      this.federationService?.addPeer(fullManifest, `relay://${serverId}`, { trustLevel: 'seen', reached: true });
 
       broadcast('federation:peer-update', {
         type: 'joined',
@@ -265,7 +265,7 @@ class RelayClientService {
     // Register audio message handlers (data messages: handleIncomingMessage checks the sender first)
     this.onMessage('audio_query', (from, payload) => {
       const audioSyncService = require('./audio-sync-service');
-      return audioSyncService.exportTracks(payload.filters || {}).then(data => ({
+      return audioSyncService.exportTracks(payload.filters).then(data => ({
         type: 'audio_query_response',
         success: true,
         data
@@ -279,7 +279,8 @@ class RelayClientService {
       }
       return audioSyncService.importTracks(payload.exportData, {
         skipDuplicates: true,
-        dryRun: payload.dryRun || false
+        dryRun: payload.dryRun || false,
+        expectedSource: from
       }).then(result => ({ type: 'audio_share_response', ...result }));
     });
   }
@@ -407,7 +408,7 @@ class RelayClientService {
           const fullManifest = { ...peer.manifest, serverId: peer.serverId };
 
           // Record the peer as seen on the relay (matches relay:peer-joined behavior)
-          this.federationService?.addPeer(fullManifest, `relay://${peer.serverId}`, { trustLevel: 'seen' });
+          this.federationService?.addPeer(fullManifest, `relay://${peer.serverId}`, { trustLevel: 'seen', reached: true });
         }
 
         broadcast('federation:relay-registered', {
@@ -445,8 +446,9 @@ class RelayClientService {
   /**
    * Handle a message another peer sent through the relay hub. The sender is the one the hub names.
    * A blocked peer is refused. A message type that moves data passes the gate of the HTTP export and
-   * import routes first (checkPeerTrust): a known peer at trust level verified or trusted that signed
-   * {serverId, timestamp} as `requesterSignature` and `requesterTimestamp` in the payload.
+   * import routes first (checkPeerTrust): a known peer at trust level verified or trusted whose payload
+   * carries its proof for this message (`requesterProof`, `requesterNonce`, `requesterTimestamp`: its
+   * signature over this server as audience, the method RELAY and the message type as path).
    */
   handleIncomingMessage(envelope, ackCallback) {
     const { from, type, payload, chunked } = envelope || {};
@@ -474,8 +476,12 @@ class RelayClientService {
       const federation = this.federationService;
       const { error } = federation ? checkPeerTrust(DATA_TRUST_LEVELS, {
         requesterId: from,
+        proof: parsedPayload?.requesterProof,
+        nonce: parsedPayload?.requesterNonce,
         signature: parsedPayload?.requesterSignature,
-        timestamp: parsedPayload?.requesterTimestamp
+        timestamp: parsedPayload?.requesterTimestamp,
+        method: RELAY_METHOD,
+        path: type
       }, () => federation) : { error: 'Federation is not ready' };
       if (error) {
         console.log(`❌ Relay: ${type} from ${from} refused: ${error}`);
@@ -602,7 +608,6 @@ class RelayClientService {
     const syncService = getMemorySyncService();
     const exportData = await syncService.exportMemories({
       ...options,
-      sign: true,
       limit: options.limit || 10000 // Default higher limit for initial publish
     });
 
@@ -646,7 +651,6 @@ class RelayClientService {
     const audioSyncService = require('./audio-sync-service');
     const exportData = await audioSyncService.exportTracks({
       ...options,
-      sign: true,
       limit: options.limit || 10000
     });
 
