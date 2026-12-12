@@ -4,6 +4,7 @@ import { Copy, Eye, EyeOff } from 'lucide-react';
 import { API_BASE } from './walletUtils';
 import { copyText } from '../../utils/clipboard';
 import { Modal } from '../ui';
+import { apiJson } from '../../utils/api';
 
 // Seed Phrase Modal
 const SeedModal = ({ group, onClose }) => {
@@ -13,14 +14,14 @@ const SeedModal = ({ group, onClose }) => {
 
   useEffect(() => {
     const fetchSeed = async () => {
-      const res = await fetch(`${API_BASE}/${group.id}/seed`);
-      const data = await res.json();
-      if (data.success) {
-        setSeedPhrase(data.seedPhrase);
-      } else {
-        toast.error(data.error);
-        onClose();
-      }
+      const data = await apiJson(`${API_BASE}/${group.id}/seed`, { requireSuccess: true }).catch(
+        err => {
+          toast.error(err.message);
+          onClose();
+          return null;
+        }
+      );
+      if (data) setSeedPhrase(data.seedPhrase);
       setLoading(false);
     };
     fetchSeed();

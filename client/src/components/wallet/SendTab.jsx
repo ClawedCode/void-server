@@ -2,6 +2,7 @@ import { useState } from 'react';
 import toast from 'react-hot-toast';
 import { Send } from 'lucide-react';
 import { API_BASE } from './walletUtils';
+import { apiJson } from '../../utils/api';
 import { CopyableKey } from './CopyableKey';
 
 // Send Tab
@@ -18,24 +19,18 @@ const SendTab = ({ wallet, onSuccess }) => {
     }
 
     setSending(true);
-    const res = await fetch(`${API_BASE}/${wallet.id}/send`, {
+    const data = await apiJson(`${API_BASE}/${wallet.id}/send`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        recipient,
-        amount: parseFloat(amount),
-        tokenMint: tokenMint || null,
-      }),
+      body: { recipient, amount: parseFloat(amount), tokenMint: tokenMint || null },
+      requireSuccess: true,
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
     });
-    const data = await res.json();
     setSending(false);
-
-    if (data.success) {
-      toast.success(`Transaction sent: ${data.signature.slice(0, 8)}...`);
-      onSuccess();
-    } else {
-      toast.error(data.error);
-    }
+    if (!data) return;
+    toast.success(`Transaction sent: ${data.signature.slice(0, 8)}...`);
+    onSuccess();
   };
 
   const tokens = [

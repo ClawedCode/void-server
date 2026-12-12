@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import { ShoppingCart } from 'lucide-react';
 import { API_BASE } from './walletUtils';
 import { Modal, Spinner } from '../ui';
+import { apiJson } from '../../utils/api';
 
 // Buy Token Modal
 const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => {
@@ -21,34 +22,28 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
     }
 
     setBuying(true);
-    let data;
-    try {
-      const res = await fetch(`${API_BASE}/${wallet.id}/buy`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          tokenMint: token.mint,
-          solAmount: parseFloat(solAmount),
-        }),
-      });
-      data = await res.json();
-    } catch {
-      setBuying(false);
-      toast.error('Network error - please try again');
-      return;
-    }
+    const { data, error } = await apiJson(`${API_BASE}/${wallet.id}/buy`, {
+      method: 'POST',
+      body: { tokenMint: token.mint, solAmount: parseFloat(solAmount) },
+      requireSuccess: true,
+    }).then(
+      data => ({ data }),
+      error => ({ error })
+    );
     setBuying(false);
 
-    if (data.success) {
+    if (data) {
       toast.success(`Bought ${data.outputAmount?.toLocaleString()} ${token.symbol}!`);
       onSuccess();
-    } else if (data.signature) {
+    } else if (!error.data) {
+      toast.error('Network error - please try again');
+    } else if (error.data.signature) {
       // Transaction was sent but confirmation timed out
       toast.error(
         <div>
-          <div>{data.error}</div>
+          <div>{error.message}</div>
           <a
-            href={data.explorerUrl}
+            href={error.data.explorerUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="text-primary underline"
@@ -59,7 +54,7 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
         { duration: 10000 }
       );
     } else {
-      toast.error(data.error || 'Buy failed');
+      toast.error(error.message);
     }
   };
 

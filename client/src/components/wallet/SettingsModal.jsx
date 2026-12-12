@@ -2,12 +2,14 @@ import { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { Eye, EyeOff, Settings } from 'lucide-react';
 import { API_BASE } from './walletUtils';
-import { CopyButton, Modal, Spinner } from '../ui';
+import { CopyButton, LoadError, Modal, Spinner } from '../ui';
+import { apiJson } from '../../utils/api';
 
 // Settings Modal
 const SettingsModal = ({ onClose, onSuccess }) => {
   const [_settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [saving, setSaving] = useState(false);
 
   // Form state - track whether user has modified each field
@@ -17,19 +19,23 @@ const SettingsModal = ({ onClose, onSuccess }) => {
   const [showHelius, setShowHelius] = useState(false);
   const [showJupiter, setShowJupiter] = useState(false);
 
+  const fetchSettings = async () => {
+    const data = await apiJson(`${API_BASE}/settings`).catch(err => {
+      setLoadError(err);
+      return null;
+    });
+    if (data) {
+      setLoadError(null);
+      setSettings(data.settings);
+      // Load actual values into inputs
+      setHeliusApiKey(data.settings.heliusApiKey || '');
+      setJupiterApiKey(data.settings.jupiterApiKey || '');
+      setRpcUrl(data.settings.rpcUrl || '');
+    }
+    setLoading(false);
+  };
+
   useEffect(() => {
-    const fetchSettings = async () => {
-      const res = await fetch(`${API_BASE}/settings`);
-      const data = await res.json();
-      if (data.success) {
-        setSettings(data.settings);
-        // Load actual values into inputs
-        setHeliusApiKey(data.settings.heliusApiKey || '');
-        setJupiterApiKey(data.settings.jupiterApiKey || '');
-        setRpcUrl(data.settings.rpcUrl || '');
-      }
-      setLoading(false);
-    };
     fetchSettings();
   }, []);
 
@@ -42,20 +48,18 @@ const SettingsModal = ({ onClose, onSuccess }) => {
       rpcUrl: rpcUrl || null,
     };
 
-    const res = await fetch(`${API_BASE}/settings`, {
+    const saved = await apiJson(`${API_BASE}/settings`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: payload,
+      requireSuccess: true,
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
     });
-    const data = await res.json();
     setSaving(false);
-
-    if (data.success) {
-      toast.success('Settings saved');
-      onSuccess();
-    } else {
-      toast.error(data.error || 'Failed to save settings');
-    }
+    if (!saved) return;
+    toast.success('Settings saved');
+    onSuccess();
   };
 
   return (
@@ -72,7 +76,7 @@ const SettingsModal = ({ onClose, onSuccess }) => {
           </button>
           <button
             onClick={handleSave}
-            disabled={saving || loading}
+            disabled={saving || loading || Boolean(loadError)}
             className="btn btn-primary flex items-center gap-2 disabled:opacity-50"
           >
             {saving ? (
@@ -87,7 +91,14 @@ const SettingsModal = ({ onClose, onSuccess }) => {
         </>
       }
     >
-      {loading ? (
+      {loadError ? (
+        <LoadError
+          title="Could not load wallet settings"
+          error={loadError}
+          onRetry={fetchSettings}
+          compact
+        />
+      ) : loading ? (
         <div className="p-4 text-center text-text-secondary">
           <Spinner size={24} inline className="mb-2" />
           <p>Loading settings...</p>

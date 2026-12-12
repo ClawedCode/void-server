@@ -20,7 +20,8 @@ import DeriveMoreModal from '../components/wallet/DeriveMoreModal';
 import BuyTokenModal from '../components/wallet/BuyTokenModal';
 import SettingsModal from '../components/wallet/SettingsModal';
 import SeedModal from '../components/wallet/SeedModal';
-import { confirm, Tabs, Spinner } from '../components/ui';
+import { confirm, LoadError, Tabs, Spinner } from '../components/ui';
+import { apiJson } from '../utils/api';
 
 const WALLET_TABS = [
   { id: 'overview', label: 'Overview' },
@@ -35,6 +36,7 @@ const WalletPage = () => {
   const [walletDetails, setWalletDetails] = useState(null);
   const [activeTab, setActiveTab] = useState('overview');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState({});
 
@@ -45,11 +47,14 @@ const WalletPage = () => {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [buyToken, setBuyToken] = useState(null); // { mint, symbol, name }
 
-  // Load wallet groups
+  // Load wallet groups; resolves to whether they loaded
   const loadGroups = useCallback(async () => {
-    const res = await fetch(`${API_BASE}/groups`);
-    const data = await res.json();
-    if (data.success) {
+    const data = await apiJson(`${API_BASE}/groups`).catch(err => {
+      setLoadError(err);
+      return null;
+    });
+    if (data) {
+      setLoadError(null);
       setGroups(data.groups);
       // Auto-expand all groups
       const expanded = {};
@@ -59,15 +64,15 @@ const WalletPage = () => {
       setExpandedGroups(expanded);
     }
     setLoading(false);
+    return Boolean(data);
   }, []);
 
   // Load wallet details
   const loadWalletDetails = useCallback(async walletId => {
-    const res = await fetch(`${API_BASE}/${walletId}`);
-    const data = await res.json();
-    if (data.success) {
-      setWalletDetails(data.wallet);
-    }
+    await apiJson(`${API_BASE}/${walletId}`).then(
+      data => setWalletDetails(data.wallet),
+      err => toast.error(`Wallet details: ${err.message}`)
+    );
   }, []);
 
   useEffect(() => {
@@ -85,12 +90,12 @@ const WalletPage = () => {
   // Handlers
   const handleRefresh = async () => {
     setRefreshing(true);
-    await loadGroups();
+    const ok = await loadGroups();
     if (selectedWallet) {
       await loadWalletDetails(selectedWallet.id);
     }
     setRefreshing(false);
-    toast.success('Wallets refreshed');
+    if (ok) toast.success('Wallets refreshed');
   };
 
   const handleSelectWallet = (wallet, group) => {
@@ -122,10 +127,15 @@ const WalletPage = () => {
   };
 
   const deleteEntry = async (type, id) => {
-    const res = await fetch(`${API_BASE}/${id}`, { method: 'DELETE' });
-    const data = await res.json();
+    const deleted = await apiJson(`${API_BASE}/${id}`, {
+      method: 'DELETE',
+      requireSuccess: true,
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
+    });
 
-    if (data.success) {
+    if (deleted) {
       toast.success(type === 'wallet' ? 'Address removed' : 'Wallet deleted');
 
       if (type === 'wallet') {
@@ -162,8 +172,6 @@ const WalletPage = () => {
           setWalletDetails(null);
         }
       }
-    } else {
-      toast.error(data.error);
     }
   };
 
@@ -214,6 +222,10 @@ const WalletPage = () => {
         <div className="card text-center py-12">
           <Spinner size={32} inline className="mb-4 text-text-secondary" />
           <p className="text-text-secondary">Loading wallets...</p>
+        </div>
+      ) : loadError ? (
+        <div className="card">
+          <LoadError title="Could not load wallets" error={loadError} onRetry={loadGroups} />
         </div>
       ) : (
         <div className="wallet-grid">
