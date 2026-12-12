@@ -43,7 +43,7 @@ const ConfirmPeerActionModal = ({
           </button>
           <button
             onClick={confirmAction.type === 'block' ? confirmBlockPeer : confirmDeletePeer}
-            className={`px-4 py-2 text-sm text-white rounded-lg transition-colors flex items-center gap-2 ${
+            className={`px-4 py-2 text-sm text-on-primary rounded-lg transition-colors flex items-center gap-2 ${
               confirmAction.type === 'block'
                 ? 'bg-warning hover:bg-warning/85'
                 : 'bg-error hover:bg-error/85'

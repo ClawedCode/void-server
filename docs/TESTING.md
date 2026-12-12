@@ -3,8 +3,9 @@
 ## Quick Reference
 
 ```bash
-# Unit tests (node:test: tests/unit, server/**/*.test.js, MUD plugin tests)
+# Unit tests (node:test: tests/unit, server/**/*.test.js, plugin tests); `npm test` runs the same
 npm run test:unit
+npm run test:unit:coverage      # Unit tests with Node's built-in coverage
 
 # Boot smoke test (lite mode, temp data dir, random port)
 npm run smoke
@@ -16,6 +17,9 @@ npm run lint:server
 npm run doctor
 
 # Native mode (development)
+npm run test:e2e                # Full E2E against the running server (port 4420)
+npm run test:e2e:smoke          # @smoke scenarios only
+npm run test:e2e:api            # API scenarios against a throwaway lite-mode server
 npm run test:coverage           # Full E2E with coverage report
 
 # Docker mode
@@ -28,11 +32,15 @@ npm run test:coverage:report    # Generate HTML report from V8 data
 
 ## Unit Tests
 
-`npm run test:unit` runs `node --test` over every `*.test.js` in `tests/unit/`, `server/` and every in-tree plugin's `plugins/void-plugin-*/tests/` (see `scripts/test-unit.js`) in a single parallel `node --test` run. On Node 22, and on Node 24 before 24.18 or 26 before 26.2, that runner has a bug (nodejs/node#62704) that can fail a random file with "Unable to deserialize cloned data". The script prints a note on those versions; rerun, or use Node 24.18+ for a reliable run. The Docker image does not run unit tests; the PR Checks workflow does, on the Node major of the Dockerfile base image.
+`npm run test:unit` runs `node --test` over every `*.test.js` in `tests/unit/`, `server/` and every in-tree plugin's `plugins/void-plugin-*/tests/` (see `scripts/test-unit.js`) in a single parallel `node --test` run. On Node 22, and on Node 24 before 24.18 or 26 before 26.2, that runner has a bug (nodejs/node#62704) that can fail a random file with "Unable to deserialize cloned data". The script prints a note on those versions; rerun, or use Node 24.18+ for a reliable run. The Docker image does not run unit tests; the PR Checks workflow does, on the Node major of the Dockerfile base image. `npm test` is an alias for `npm run test:unit`.
+
+### Unit coverage
+
+`npm run test:unit:coverage` runs the same suite with `--experimental-test-coverage`: a line/branch/function table per file at the end of the spec output, and an LCOV file at `coverage/unit/lcov.info` (git-ignored) for editors and coverage tools. Test files, `tests/` helpers and `node_modules` are left out of the numbers.
 
 ### Clean-tree guard
 
-Tests must write only to temp dirs or git-ignored paths. `scripts/lib/clean-tree.js` snapshots `git status --porcelain` (tracked changes plus untracked, non-ignored files, each with a SHA-256 of its content) before a run and compares after it. `npm run test:unit` (`scripts/test-unit.js`) and every Cucumber script (`test:native`, `test:docker`, `test:docker:api`, `test:ci`, `test:e2e`, `test:e2e:smoke`, all through `scripts/test-e2e.js`) fail when the run created, modified, deleted or reverted a file, and list the files:
+Tests must write only to temp dirs or git-ignored paths. `scripts/lib/clean-tree.js` snapshots `git status --porcelain` (tracked changes plus untracked, non-ignored files, each with a SHA-256 of its content) before a run and compares after it. `npm run test:unit` (`scripts/test-unit.js`) and every Cucumber script (`test:e2e`, `test:e2e:smoke`, `test:e2e:api`, `test:docker`, `test:docker:api`, all through `scripts/test-e2e.js`) fail when the run created, modified, deleted or reverted a file, and list the files:
 
 ```
 ❌ The unit test run changed 1 file(s) in the working tree. Tests must write only to temp dirs or ignored paths:
@@ -80,8 +88,16 @@ npm start
 
 2) Run E2E tests:
 ```bash
-npm run test:native
+npm run test:e2e
 ```
+
+Pushing a version tag (`v*`) runs `npm run test:e2e` from the pre-push hook. Hooks are copied into `.git/hooks`, so rerun `npm run hooks:install` after pulling hook changes.
+
+## E2E API Tests (Lite Mode)
+
+`npm run test:e2e:api` (`scripts/test-e2e-api.js`) needs no running server: it boots `server/index.js` in lite mode with a throwaway `VOID_DATA_DIR`, the boot smoke test's allowlisted environment and a random free port (set `VOID_E2E_PORT` to pick one), points the relay at a closed port, runs the Cucumber `api` profile with `TEST_NO_BROWSER=true`, then stops the server and deletes the temp dir. Extra arguments go to Cucumber (`npm run test:e2e:api -- --name "token gate"`).
+
+The `api` profile in `cucumber.js` selects `@api` scenarios that are not `@ui`, `@automation`, `@not-lite`, `@requires-neo4j`, `@requires-ipfs`, `@requires-docker`, `@docker`, `@pending` or `@wip`, and runs them all instead of stopping at the first failure. The **E2E API (nightly)** workflow (`.github/workflows/e2e-api.yml`) runs it every night and on demand (Actions › E2E API › Run workflow, or `gh workflow run e2e-api.yml`); it is not a PR check. The Cucumber reports are uploaded as the `e2e-api-report` artifact.
 
 ## E2E Tests (Docker)
 
@@ -116,9 +132,9 @@ npm run test:coverage
 ```
 
 This:
-1. Starts the server with c8 on port 4450 (isolated from dev environment)
-2. Runs the full E2E test suite
-3. Generates coverage report
+1. Starts the server with c8 on port 4450 with a throwaway data dir (isolated from the dev server and `data/`)
+2. Waits for `GET /health`, then runs the full E2E test suite
+3. Generates the coverage report, then exits with the E2E suite's status (a failing suite fails the command)
 
 Outputs:
 - Text summary in the terminal
@@ -149,11 +165,12 @@ Tests can be filtered using Cucumber tags:
 | `@requires-neo4j` | Requires Neo4j connection |
 | `@requires-ipfs` | Requires IPFS daemon |
 | `@requires-docker` | Requires Docker environment |
+| `@not-lite` | Uses routes lite mode doesn't mount (left out of `test:e2e:api`) |
 
 Run tagged tests:
 ```bash
-npm run test:native -- --tags "@api"
-npm run test:native -- --tags "not @requires-neo4j"
+npm run test:e2e -- --tags "@api"
+npm run test:e2e -- --tags "not @requires-neo4j"
 ```
 
 ## Test Structure

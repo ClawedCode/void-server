@@ -63,8 +63,8 @@ for entry in "${refs[@]}"; do
     echo "========================================"
     echo ""
 
-    # Run e2e tests (stdin detached: the ref list was already consumed)
-    npm test < /dev/null
+    # Run the full e2e suite against the local server (stdin detached: the ref list was already consumed)
+    npm run test:e2e < /dev/null
     test_exit_code=$?
 
     if [ $test_exit_code -ne 0 ]; then
