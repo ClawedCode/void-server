@@ -1,0 +1,9 @@
+{
+  "name": "void-plugin-cards",
+  "version": "0.1.0",
+  "description": "Neutral text cards rendered to PNG for void-server",
+  "main": "server/index.js",
+  "private": true,
+  "keywords": ["void-plugin", "cards", "images"],
+  "license": "ISC"
+}
