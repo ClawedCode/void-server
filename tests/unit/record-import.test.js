@@ -388,3 +388,42 @@ test('a newer version of a record whose item is still pending is not held a seco
   assert.equal((await ctx.inbox.list()).items.length, 1)
   assert.equal(await ctx.store.has(a.cid), true, 'the patch is stored for when the owner decides')
 })
+
+const chain = (n) => {
+  const p = publish()
+  const all = [p]
+  for (let i = 1; i < n; i++) all.push(patch(p.cid, all[all.length - 1].cid, `c${i}`))
+  return all
+}
+const seed = (ctx, records) => records.reduce((q, r) => q.then(() => ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: ORIGIN.CID_IMPORT })), Promise.resolve())
+
+test('with 50 records of a chain held, the 51st imports on its own', async (t) => {
+  const all = chain(51)
+  const ctx = setup(all)
+  t.after(() => cleanup(ctx))
+  await seed(ctx, all.slice(0, 50))
+  const result = await ctx.importer.fetchWithDependencies(all[50].cid)
+  assert.deepEqual(result.added, [all[50].cid])
+  assert.deepEqual(ctx.calls.get, [all[50].cid])
+})
+
+test('re-importing a held head with more than 50 ancestors fetches nothing', async (t) => {
+  const all = chain(60)
+  const ctx = setup(all)
+  t.after(() => cleanup(ctx))
+  await seed(ctx, all)
+  const result = await ctx.importer.fetchWithDependencies(all[59].cid)
+  assert.deepEqual(result.added, [])
+  assert.deepEqual(ctx.calls.get, [])
+})
+
+test('a fresh chain of exactly 50 imports, 51 is refused', async (t) => {
+  const all = chain(51)
+  const ctx = setup(all)
+  t.after(() => cleanup(ctx))
+  const ok = await ctx.importer.fetchWithDependencies(all[49].cid)
+  assert.equal(ok.added.length, 50)
+  const ctx2 = setup(all)
+  t.after(() => cleanup(ctx2))
+  await rejectsWith(ctx2.importer.fetchWithDependencies(all[50].cid), 400, 'This record depends on too many others')
+})

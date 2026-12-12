@@ -38,9 +38,11 @@ const FEATURE_OFF = {
 
 const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, records, inbox, graph, notify, features }) => {
   // One record: from the store when held, else fetched and verified. Nothing is written here.
-  const load = async (cid) => {
+  // beforeFetch runs just before a block is fetched (the import limit counts only those).
+  const load = async (cid, beforeFetch) => {
     const held = await store.get(cid)
     if (held) return { cid, record: held.record, bytes: held.bytes, held: true }
+    beforeFetch()
     const bytes = await ipfs.getBlock(cid).catch((err) => {
       if (err?.code === 'TOO_LARGE') throw new HttpError(400, `Not a valid record: ${cid}`)
       throw new HttpError(502, `Could not fetch ${cid} from IPFS`)
@@ -52,16 +54,21 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
 
   const rootOf = (entry) => entry.record.root ?? entry.cid
 
-  // Every record the import needs, keyed by CID in dependency-first order (a post-order walk of root and target)
+  // Every record the import needs, keyed by CID in dependency-first order (a post-order walk of root and target).
+  // Only records that must be fetched count toward maxRecords. A held record's own dependencies were stored before
+  // it, so they are walked only when missing; a record still to be stored always has both its dependencies walked.
   const collect = async (start) => {
     const entries = new Map()
+    let toFetch = 0
+    const beforeFetch = () => {
+      if (++toFetch > maxRecords) throw new HttpError(400, 'This record depends on too many others')
+    }
     const walk = async (cid) => {
       if (entries.has(cid)) return
-      if (entries.size >= maxRecords) throw new HttpError(400, 'This record depends on too many others')
-      const entry = await load(cid)
-      entries.set(cid, null) // reserved: counts toward the limit and stops a cycle
+      const entry = await load(cid, beforeFetch)
+      entries.set(cid, null) // visited: a record reached through both root and target is walked once
       for (const dep of new Set([entry.record.root, entry.record.target])) {
-        if (dep) await walk(dep)
+        if (dep && !(entry.held && await store.has(dep))) await walk(dep)
       }
       entries.delete(cid)
       entries.set(cid, entry)
@@ -72,6 +79,7 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
 
   const assertConsistent = (entries) => {
     for (const entry of entries.values()) {
+      if (entry.held) continue // checked when it was stored
       const { root, target } = entry.record
       if (!root) continue
       if (entries.get(root).record.kind !== 'publish') throw new HttpError(400, `Record root is not a publish record: ${entry.cid}`)
@@ -86,15 +94,20 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
 
     const fresh = [...entries.values()].filter((e) => !e.held)
     for (const entry of fresh) {
-      await ipfs.pinCid(entry.cid, { name: entry.cid, size: entry.bytes.length }).catch(() => {
+      await ipfs.pinCid(entry.cid, { name: entry.cid, size: entry.bytes.length }).catch((err) => {
+        console.log(`❌ Could not pin record ${entry.cid}: ${err?.code || err?.message}`)
         throw new HttpError(502, `Could not pin ${entry.cid}`)
       })
     }
-    for (const entry of fresh) await store.add({ cid: entry.cid, bytes: entry.bytes, origin: ORIGIN.CID_IMPORT })
+    const added = []
+    for (const entry of fresh) {
+      const result = await store.add({ cid: entry.cid, bytes: entry.bytes, origin: ORIGIN.CID_IMPORT })
+      if (result.added) added.push(entry.cid)
+    }
 
     const target = entries.get(cid)
-    console.log(`📥 Imported record ${cid}: ${fresh.length} new of ${entries.size}`)
-    return { cid, record: target.record, root: rootOf(target), added: fresh.map((e) => e.cid) }
+    console.log(`📥 Imported record ${cid}: ${added.length} new of ${entries.size}`)
+    return { cid, record: target.record, root: rootOf(target), added }
   }
 
   // Hold a proposal in the inbox; one the inbox does not hold (already pending, recently decided, full) is a 409
