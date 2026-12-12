@@ -84,3 +84,27 @@ test('validateGitUrl accepts the usual SSH and HTTPS forms only', () => {
     assert.equal(validateGitUrl(url).valid, false, url)
   }
 })
+
+test('a cloned plugin whose manifest.json does not parse is removed, not half-installed', async (t) => {
+  const pluginPath = path.join(dataDir, 'plugins', 'void-plugin-broken')
+  fakeGit(t, (args, callback) => {
+    fs.mkdirSync(pluginPath, { recursive: true })
+    fs.writeFileSync(path.join(pluginPath, 'manifest.json'), '{ not json')
+    callback(null, '', '')
+  })
+  const result = await install.installPlugin('https://github.com/example/void-plugin-broken')
+  assert.equal(result.success, false)
+  assert.match(result.error, /manifest\.json is not valid JSON/)
+  assert.equal(fs.existsSync(pluginPath), false)
+})
+
+test('an update check reports a broken manifest instead of throwing', async (t) => {
+  const { checkPluginUpdate } = require('../../server/services/plugin-manager/updates')
+  const pluginPath = path.join(dataDir, 'plugins', 'void-plugin-garbled')
+  fs.mkdirSync(pluginPath, { recursive: true })
+  t.after(() => fs.rmSync(pluginPath, { recursive: true, force: true }))
+  fs.writeFileSync(path.join(pluginPath, 'manifest.json'), '{ nope')
+  const result = await checkPluginUpdate('void-plugin-garbled')
+  assert.equal(result.success, false)
+  assert.match(result.error, /not valid JSON/)
+})

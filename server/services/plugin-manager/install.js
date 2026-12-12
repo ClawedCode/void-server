@@ -8,12 +8,12 @@ const path = require('path');
 const childProcess = require('child_process');
 const AdmZip = require('adm-zip');
 const { scanTree, summarize, formatFinding } = require('../../lib/content-scan');
+const { readPluginManifest } = require('../../lib/plugin-manifest');
 const {
   USER_PLUGINS_DIR,
   loadConfig,
   saveConfig,
   loadManifest,
-  loadPluginManifest,
   getPluginPath,
   isCorePlugin,
   getInstallationType,
@@ -329,16 +329,14 @@ const installPlugin = async (source, options = {}) => {
     installResult = await installFromGitToPath(installSource.url, pluginName, installSource.branch, pluginPath);
   }
 
-  if (!installResult.success) {
+  // The plugin's manifest supplies the defaults; one that does not parse fails the install
+  const read = installResult.success ? readPluginManifest(pluginPath) : { error: installResult.error };
+  if (read.error) {
     // Cleanup on failure
-    if (fs.existsSync(pluginPath)) {
-      fs.rmSync(pluginPath, { recursive: true, force: true });
-    }
-    return { success: false, error: installResult.error };
+    fs.rmSync(pluginPath, { recursive: true, force: true });
+    return { success: false, error: read.error };
   }
-
-  // Load the plugin's manifest for defaults
-  const pluginManifest = loadPluginManifest(pluginPath);
+  const pluginManifest = read.manifest;
 
   // Update config
   const config = loadConfig();

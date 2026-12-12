@@ -9,10 +9,10 @@ const {
   loadConfig,
   saveConfig,
   loadManifest,
-  loadPluginManifest,
   getPluginPath,
   isCorePlugin
 } = require('./config');
+const { readPluginManifest } = require('../../lib/plugin-manifest');
 const { listInstalledPlugins } = require('./catalog');
 const { buildReleaseUrl, fetchLatestVersion, compareVersions } = require('./releases');
 const { installFromZip, swapPluginDir } = require('./install');
@@ -32,7 +32,10 @@ const checkPluginUpdate = async (pluginName) => {
     return { success: false, error: 'Plugin not found' };
   }
 
-  const pluginManifest = loadPluginManifest(pluginPath);
+  const { manifest: pluginManifest, error: manifestError } = readPluginManifest(pluginPath);
+  if (manifestError) {
+    return { success: false, error: manifestError };
+  }
   if (!pluginManifest) {
     return { success: false, error: 'Plugin manifest not found' };
   }
@@ -146,8 +149,7 @@ const updatePlugin = async (pluginName) => {
     return { success: false, error: 'Built-in plugins update with void-server' };
   }
 
-  const pluginManifest = loadPluginManifest(pluginPath);
-  const oldVersion = pluginManifest?.version || 'unknown';
+  const oldVersion = readPluginManifest(pluginPath).manifest?.version || 'unknown';
 
   // Get repository URL
   const config = loadConfig();

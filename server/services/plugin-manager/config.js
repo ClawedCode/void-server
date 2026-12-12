@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { dataPath } = require('../../utils/data-dir');
 const { writeJsonAtomicSync } = require('../../lib/atomic-json');
+const { loadPluginManifest } = require('../../lib/plugin-manifest');
 
 // Paths
 const PROJECT_ROOT = path.resolve(__dirname, '../../..');
@@ -54,19 +55,6 @@ const loadManifest = () => {
     return { version: null, plugins: {} };
   }
   return JSON.parse(fs.readFileSync(PLUGINS_MANIFEST_PATH, 'utf8'));
-};
-
-/**
- * Load manifest.json from a specific plugin directory
- * @param {string} pluginPath - Path to plugin directory
- * @returns {Object|null} Plugin manifest or null if not found
- */
-const loadPluginManifest = (pluginPath) => {
-  const manifestPath = path.join(pluginPath, 'manifest.json');
-  if (!fs.existsSync(manifestPath)) {
-    return null;
-  }
-  return JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 };
 
 // ============================================================================

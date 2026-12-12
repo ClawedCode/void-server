@@ -10,9 +10,9 @@ const {
   USER_PLUGINS_DIR,
   loadConfig,
   loadManifest,
-  loadPluginManifest,
   getInstallationType
 } = require('./config');
+const { loadPluginManifest } = require('../../lib/plugin-manifest');
 
 /**
  * Scan a directory for plugins and return their info
