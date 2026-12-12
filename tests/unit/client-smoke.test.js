@@ -105,6 +105,8 @@ test('allowlist: every rule says why, and matches only dead-backend noise', () =
   // Messages a smoke run logs against the dead services
   const failed = (code, text) => `Failed to load resource: the server responded with a status of ${code} (${text})`
   assert.equal(allowedBy({ type: 'console', text: failed(503, 'Service Unavailable'), url: 'http://127.0.0.1:4450/api/memories/hygiene/missing-source' }), 'memory-graph-down')
+  assert.equal(allowedBy({ type: 'console', text: failed(503, 'Service Unavailable'), url: 'http://127.0.0.1:4450/api/memories?limit=50&offset=0&sort=timestamp&order=DESC' }), 'memory-graph-down', 'the Memories list')
+  assert.equal(allowedBy({ type: 'console', text: failed(503, 'Service Unavailable'), url: 'http://127.0.0.1:4450/api/memoriesx' }), null, 'only the memory API')
   assert.equal(allowedBy({ type: 'console', text: failed(500, 'Internal Server Error'), url: 'http://127.0.0.1:4450/api/pm2/processes' }), 'pm2-unavailable')
   assert.equal(allowedBy({ type: 'console', text: failed(500, 'Internal Server Error'), url: 'http://127.0.0.1:4450/api/memories/x' }), null, 'a memory 500 is a bug')
   assert.equal(allowedBy({ type: 'page', text: failed(503, 'Service Unavailable'), url: 'http://127.0.0.1:4450/api/memories/x' }), null, 'uncaught page errors are never allowlisted')
