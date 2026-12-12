@@ -78,6 +78,9 @@ router.post('/audio/publish', requireFederationRole('admin'), async (req, res) =
   res.json(result);
 });
 
+// The token-gated routes: a wallet above the threshold may read (export). Importing and syncing write to
+// this server's library, so they are owner actions like /audio/import and /audio/sync/:peerId.
+
 // POST /api/federation/gated/audio/export - Token-gated audio export
 router.post('/gated/audio/export',
   tokenGate.requireTokens('federation:read_memories'),
@@ -94,8 +97,9 @@ router.post('/gated/audio/export',
   }
 );
 
-// POST /api/federation/gated/audio/import - Token-gated audio import
+// POST /api/federation/gated/audio/import - Token-gated audio import (owner action)
 router.post('/gated/audio/import',
+  requireFederationRole('admin'),
   tokenGate.requireTokens('federation:write_memories'),
   async (req, res) => {
     const { exportData, skipDuplicates, dryRun } = req.body;
@@ -116,8 +120,9 @@ router.post('/gated/audio/import',
   }
 );
 
-// POST /api/federation/gated/audio/sync/:peerId - Token-gated audio sync
+// POST /api/federation/gated/audio/sync/:peerId - Token-gated audio sync (owner action)
 router.post('/gated/audio/sync/:peerId',
+  requireFederationRole('admin'),
   tokenGate.requireTokens('federation:sync_peers'),
   async (req, res) => {
     const { peerId } = req.params;
