@@ -91,7 +91,7 @@ const OverviewTab = ({ wallet, onBuyToken }) => (
                     onClick={() =>
                       onBuyToken({ mint: token.mint, symbol: token.symbol, name: token.name })
                     }
-                    className="px-3 py-1.5 bg-primary hover:bg-primary-hover text-black font-medium rounded-lg flex items-center gap-1.5 text-sm transition-colors"
+                    className="px-3 py-1.5 bg-primary hover:bg-primary-hover text-on-primary font-medium rounded-lg flex items-center gap-1.5 text-sm transition-colors"
                     title={`Buy ${token.symbol}`}
                   >
                     <ShoppingCart className="w-3.5 h-3.5" />

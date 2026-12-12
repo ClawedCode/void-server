@@ -26,7 +26,7 @@ const UninstallPluginModal = ({ plugin, onClose, handleUninstall }) => (
           </button>
           <button
             onClick={() => handleUninstall(plugin)}
-            className="flex-1 btn bg-error hover:bg-error/85 text-white flex items-center justify-center gap-2"
+            className="flex-1 btn bg-error hover:bg-error/85 text-on-primary flex items-center justify-center gap-2"
           >
             <Trash2 className="w-4 h-4" />
             Uninstall

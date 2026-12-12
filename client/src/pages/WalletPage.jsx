@@ -498,7 +498,7 @@ const WalletPage = () => {
               </button>
               <button
                 onClick={confirmDelete}
-                className="btn px-4 py-2 bg-error hover:bg-error/85 text-white"
+                className="btn px-4 py-2 bg-error hover:bg-error/85 text-on-primary"
               >
                 {deleteConfirmation.type === 'wallet' ? 'Remove' : 'Delete'}
               </button>
