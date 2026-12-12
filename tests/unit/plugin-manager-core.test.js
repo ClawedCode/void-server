@@ -1,7 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const https = require('https')
 const os = require('os')
 const path = require('path')
 
@@ -21,7 +20,7 @@ const forbidSideEffects = (t) => {
   for (const name of ['rmSync', 'unlinkSync', 'renameSync']) {
     t.mock.method(fs, name, () => { throw new Error(`fs.${name} must not run for a core plugin`) })
   }
-  t.mock.method(https, 'get', () => { throw new Error('no network for a core plugin') })
+  t.mock.method(globalThis, 'fetch', () => { throw new Error('no network for a core plugin') })
 }
 
 test('every plugin under plugins/ is core and listed as built-in; a data/plugins/ plugin is not', (t) => {
