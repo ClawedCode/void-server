@@ -5,7 +5,7 @@
 // Messages are scrubbed of registered secrets and never include a credential or an auth failure's response body.
 const { HttpError } = require('../../lib/http-error')
 const { scrub } = require('../../lib/scrub')
-const { logRequest, logResponse } = require('../../lib/http-client')
+const { logRequest, logResponse, readCapped: readBody, BodyTooLargeError } = require('../../lib/http-client')
 const { sniffImageType } = require('../ai/images')
 
 const MAX_DETAIL = 200
@@ -59,23 +59,11 @@ const transportError = (label, url, signal, err) => {
   return new ImagegenError('network', `${label} is unreachable at ${new URL(url).origin} (${err?.cause?.code || err?.code || err?.message || 'fetch failed'})`)
 }
 
-// The body as a Buffer, refusing to read past maxBytes.
-const readCapped = async (res, label, maxBytes) => {
-  const declared = Number(res.headers.get('content-length'))
-  const tooLarge = () => new ImagegenError('bad-response', `${label} sent a response larger than ${Math.round(maxBytes / (1024 * 1024))} MiB`)
-  if (declared > maxBytes) {
-    await res.body?.cancel()
-    throw tooLarge()
-  }
-  const chunks = []
-  let total = 0
-  for await (const chunk of res.body ?? []) {
-    total += chunk.length
-    if (total > maxBytes) throw tooLarge()
-    chunks.push(chunk)
-  }
-  return Buffer.concat(chunks)
-}
+// The body as a Buffer, refusing to read past maxBytes (a bad-response; other read failures are left to the caller).
+const readCapped = (res, label, maxBytes) => readBody(res, maxBytes).catch((err) => {
+  if (!(err instanceof BodyTooLargeError)) throw err
+  throw new ImagegenError('bad-response', `${label} sent a response larger than ${Math.round(maxBytes / (1024 * 1024))} MiB`)
+})
 
 /**
  * One request. Resolves the body (parsed JSON, or a Buffer with { binary: true }); rejects with an ImagegenError.

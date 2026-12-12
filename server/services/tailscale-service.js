@@ -12,6 +12,7 @@ const { HttpError } = require('../lib/http-error')
 const { scrub } = require('../lib/scrub')
 const { withLock } = require('../lib/atomic-json')
 const { coalesce } = require('../lib/coalesce')
+const { parseJson: httpParseJson } = require('../lib/http-client')
 
 const MAC_APP_CLI = '/Applications/Tailscale.app/Contents/MacOS/Tailscale'
 // Checked after PATH: a server started by PM2 or launchd may run with a short PATH
@@ -97,11 +98,7 @@ const readServeState = (config, dnsName, port) => {
 const parseJson = (text) => {
   const trimmed = String(text || '').trim()
   if (!trimmed) return {}
-  try {
-    return JSON.parse(trimmed)
-  } catch {
-    return null
-  }
+  return httpParseJson(trimmed)?.value ?? null
 }
 
 const firstLine = (text) => scrub(String(text || '').trim().split('\n')[0] || '').slice(0, 200)

@@ -14,7 +14,8 @@ const {
 } = require('./config');
 const { readPluginManifest } = require('../../lib/plugin-manifest');
 const { listInstalledPlugins } = require('./catalog');
-const { buildReleaseUrl, fetchLatestVersion, compareVersions } = require('./releases');
+const { buildReleaseUrl, fetchLatestVersion } = require('./releases');
+const { compareVersions } = require('../../lib/compare-versions');
 const { installFromZip, swapPluginDir } = require('./install');
 
 // Cache for plugin version checks (avoid rate limiting)
