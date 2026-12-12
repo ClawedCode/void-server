@@ -513,7 +513,7 @@ Image generation ([IMAGEGEN.md](IMAGEGEN.md)) calls a backend the owner configur
   - `POST /renders` takes `{ scene, params }` only. Every parameter is checked against `blender/schema.json`: its type (an integer, a finite number, a boolean, an allowed value, a `#rrggbb` colour, or 1-40 printable ASCII characters of title text) and its range (each side 64-1920 px and at most 1920 × 1080 pixels, 6-30 fps, 1-10 s). Unknown fields and prototype keys are refused.
   - The validated values go into a 0600 JSON job file in the render's own work directory. That file is the only thing that carries them to Blender.
   - The owner's other input is the Blender path in `PUT /settings`. It must be absolute, without control characters, and name an existing executable file. It is checked when saved and again before each use.
-- **Command execution** (`server/blender.js`):
+- **Command execution** (`plugins/void-plugin-blender/server/blender.js`):
   - Blender runs through `execFile` with the absolute program path, an argument array and `shell: false`. A relative program, non-string arguments or a `shell` option are refused.
   - The arguments are fixed: `-b --factory-startup -noaudio --disable-autoexec --python-exit-code 1 --python <plugin>/blender/studio.py -- <work>/<id>/job.json`, plus `--version` for detection.
   - `--factory-startup` loads no user preferences or add-ons, and `--disable-autoexec` keeps scripts embedded in `.blend` files from running. No `.blend` file is ever opened, and owner-uploaded `.blend` files are not accepted.
