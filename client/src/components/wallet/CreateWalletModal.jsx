@@ -22,7 +22,6 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
     const data = await apiJson(`${API_BASE}/derive`, {
       method: 'POST',
       body: { seedPhrase, count: 10 },
-      requireSuccess: true,
     }).catch(err => {
       toast.error(err.status ? 'Invalid seed phrase' : err.message);
       return null;
@@ -43,7 +42,6 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
     const data = await apiJson(`${API_BASE}/create`, {
       method: 'POST',
       body: { name, seedPhrase, accountIndices: selectedIndices },
-      requireSuccess: true,
     }).catch(err => {
       toast.error(err.message);
       return null;

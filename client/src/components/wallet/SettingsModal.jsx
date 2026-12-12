@@ -51,7 +51,6 @@ const SettingsModal = ({ onClose, onSuccess }) => {
     const saved = await apiJson(`${API_BASE}/settings`, {
       method: 'POST',
       body: payload,
-      requireSuccess: true,
     }).catch(err => {
       toast.error(err.message);
       return null;
