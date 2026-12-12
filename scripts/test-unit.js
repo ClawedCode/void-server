@@ -58,8 +58,7 @@ const COVERAGE_ARGS = [
 // limit applies to each file as a whole). --test-force-exit ends a file's process once its tests are done, even
 // if a handle is still open: an after hook that throws skips the hooks after it, so a server, socket or
 // timer they would have closed otherwise keeps the process, and the whole run, waiting until CI cancels it.
-const TEST_TIMEOUT_MS = 120000
-const HANG_GUARD_ARGS = [`--test-timeout=${TEST_TIMEOUT_MS}`, '--test-force-exit']
+const HANG_GUARD_ARGS = ['--test-timeout=120000', '--test-force-exit']
 
 const runTests = (files, env, { coverage = false } = {}) => {
   if (!runnerHasFrameFix(process.versions.node.split('.').map(Number))) {

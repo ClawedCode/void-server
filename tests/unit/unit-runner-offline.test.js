@@ -4,10 +4,10 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { spawnSync } = require('child_process')
 const { unitTestEnv, HANG_GUARD_ARGS } = require('../../scripts/test-unit')
+const { tmpDir } = require('./helpers/tmp-dir')
 
 test('the unit runner environment points Neo4j, Ollama and IPFS at a refused port', () => {
   const env = unitTestEnv({ NEO4J_URI: 'bolt://localhost:7687', OLLAMA_URL: 'http://localhost:11434', IPFS_API_URL: 'http://localhost:5001', PATH: '/bin' }, '/tmp/x')
@@ -23,9 +23,7 @@ test('an explicit VOID_DATA_DIR is kept; the endpoints are still forced offline'
 })
 
 test('a file left with an open server by a throwing after hook fails by name instead of hanging the run', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unit-runner-hang-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
-  const file = path.join(dir, 'leak.test.js')
+  const file = path.join(tmpDir('unit-runner-hang-', t), 'leak.test.js')
   fs.writeFileSync(file, [
     "const test = require('node:test')",
     "const http = require('http')",
