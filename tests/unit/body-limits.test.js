@@ -111,7 +111,7 @@ test('a stranger\'s oversized, malformed body is refused by the owner gate witho
 
 test('other federation routes keep the 100 kB default', async (t) => {
   const post = await startApp(t)
-  const over = await post('/api/federation/verify/challenge', jsonOfSize(100 * KB + KB))
+  const over = await post('/api/federation/verify/respond', jsonOfSize(100 * KB + KB))
   assert.equal(over.status, 413)
 })
 

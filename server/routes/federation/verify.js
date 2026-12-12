@@ -1,82 +1,35 @@
-// Peer verification (challenge-response) and secure messaging between servers
+// Peer verification (challenge-response) and secure messaging between servers.
+// Verification is something the owner's server does to a peer (/verify-peer, which calls the peer's
+// /verify/respond); no route lets a caller verify itself.
 
 const express = require('express');
-const { getFederationService } = require('../../services/federation/federation-service');
+const { getFederationService, VERIFY_PROTOCOL, isChallengeField } = require('../../services/federation/federation-service');
 const { requireFederationRole } = require('../../middleware/federation-auth');
 const { getMemorySyncService } = require('../../services/federation/memory-sync-service');
 const audioSyncService = require('../../services/federation/audio-sync-service');
 const { peerHasTrust, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('../../services/federation/peer-trust');
+const audit = require('../../services/audit-log');
 
 const router = express.Router();
 
-// POST /api/federation/verify/challenge - Generate a challenge for a peer
-router.post('/verify/challenge', (req, res) => {
-
-  const federation = getFederationService();
-  const { serverId } = req.body || {};
-  const challenge = federation.createChallenge(serverId);
-
-  res.json({
-    success: true,
-    challenge,
-    serverId: federation.identity.serverId,
-    publicKey: federation.identity.publicKey
-  });
-});
-
-// POST /api/federation/verify/respond - Respond to a challenge from another server
+// POST /api/federation/verify/respond - Prove this server's key to a server that is verifying it
+// Signs the caller's challenge together with both server IDs. Trust is never changed here: a server
+// raises a peer's trust only in its own /verify-peer, after checking such an answer.
 router.post('/verify/respond', (req, res) => {
-  const { challenge } = req.body;
+  const { challenge, serverId } = req.body || {};
 
-  if (!challenge) {
-    return res.status(400).json({ success: false, error: 'challenge required' });
+  if (!isChallengeField(challenge) || !isChallengeField(serverId)) {
+    return res.status(400).json({ success: false, error: 'challenge and serverId (the verifying server) required' });
   }
 
   const federation = getFederationService();
-  const response = federation.answerChallenge(challenge);
 
   res.json({
     success: true,
-    response,
+    protocol: VERIFY_PROTOCOL,
+    response: federation.answerChallenge(challenge, serverId),
     serverId: federation.identity.serverId,
     publicKey: federation.identity.publicKey
-  });
-});
-
-// POST /api/federation/verify/complete - Verify a peer's challenge response
-router.post('/verify/complete', (req, res) => {
-  const { serverId, challenge, response } = req.body;
-
-  if (!serverId || !challenge || !response) {
-    return res.status(400).json({ success: false, error: 'serverId, challenge, and response required' });
-  }
-
-  const federation = getFederationService();
-  const peer = federation.getPeer(serverId);
-
-  if (!peer) {
-    return res.status(404).json({ success: false, error: 'Peer not found' });
-  }
-
-  // Proving a key does not lift a block: only the owner unblocks
-  if (peer.trustLevel === 'blocked') {
-    console.log(`❌ Peer ${serverId} verification refused: blocked`);
-    return res.status(403).json({ success: false, verified: false, trustLevel: 'blocked', error: 'Peer is blocked' });
-  }
-
-  const isValid = federation.verifyChallenge(challenge, response, peer.publicKey, serverId);
-
-  if (isValid) {
-    federation.raiseTrust(serverId, 'verified');
-    console.log(`✅ Peer ${serverId} verified`);
-  } else {
-    console.log(`❌ Peer ${serverId} verification failed`);
-  }
-
-  res.json({
-    success: isValid,
-    verified: isValid,
-    trustLevel: peer.trustLevel
   });
 });
 
@@ -161,7 +114,7 @@ router.post('/secure-message', requireFederationRole('admin'), async (req, res) 
   res.json(result);
 });
 
-// POST /api/federation/verify-peer - Perform mutual verification with a peer
+// POST /api/federation/verify-peer - Verify a peer: challenge it and check its signature against the key held for it
 router.post('/verify-peer', requireFederationRole('admin'), async (req, res) => {
   const { serverId } = req.body;
 
@@ -176,6 +129,7 @@ router.post('/verify-peer', requireFederationRole('admin'), async (req, res) => 
     return res.status(400).json(result);
   }
 
+  audit.record(req, 'federation.peer.verify', serverId, { trustLevel: result.trustLevel });
   res.json(result);
 });
 
