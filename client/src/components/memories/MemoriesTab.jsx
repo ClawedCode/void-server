@@ -7,15 +7,14 @@ import {
   Plus,
   Edit,
   Trash2,
-  Save,
-  X,
   Search,
   ChevronDown,
   ChevronRight,
   RefreshCw,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { LoadError, Modal, Spinner } from '../ui';
+import { LoadError, Spinner, confirm } from '../ui';
+import MemoryEditorModal from './MemoryEditorModal';
 import {
   filterByScope,
   isScope,
@@ -35,6 +34,27 @@ const importanceColor = importance =>
     : importance > 0.4
       ? 'var(--color-warning)'
       : 'var(--color-success)';
+
+// The memory being deleted, shown in the confirm dialog
+const DeletePreview = ({ memory }) => (
+  <>
+    <p className="mb-3">
+      Are you sure you want to delete this memory? This action cannot be undone.
+    </p>
+    <div className="p-3 rounded bg-background border border-border">
+      <p className="text-sm text-text-primary line-clamp-3">
+        {memory.content?.text || memory.content || 'No content'}
+      </p>
+      <div className="flex items-center gap-2 mt-2">
+        <div
+          className="w-2 h-2 rounded-full"
+          style={{ backgroundColor: categoryColor(memory.category) }}
+        />
+        <span className="text-xs text-text-tertiary capitalize">{memory.category}</span>
+      </div>
+    </div>
+  </>
+);
 
 // ============================================
 // MEMORIES TAB COMPONENT
@@ -65,21 +85,8 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
   const [scopesInUse, setScopesInUse] = useState([]);
   const [sortBy, setSortBy] = useSessionState('memories:sort', 'timestamp-desc'); // Default: newest first
   const [expandedMemory, setExpandedMemory] = useState(null);
-  const [showModal, setShowModal] = useState(false);
-  const [editingMemory, setEditingMemory] = useState(null);
-  const [deleteConfirm, setDeleteConfirm] = useState(null); // Memory to confirm deletion
-
-  // Form state
-  const [formData, setFormData] = useState({
-    content: { text: '', context: '', impact: '', significance: 'normal' },
-    category: 'emergence',
-    stage: 1,
-    importance: 0.5,
-    tags: [],
-    type: 'observation',
-    scope: 'shared',
-  });
-  const [tagInput, setTagInput] = useState('');
+  // The open editor: { memory } to edit one, { memory: null } for a new one, null when closed
+  const [editor, setEditor] = useState(null);
 
   useEffect(() => {
     apiJson('/api/memories/scopes')
@@ -176,44 +183,16 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
     fetchMemories();
   }, [fetchMemories]);
 
-  // Open modal for new memory
-  const handleNew = () => {
-    setEditingMemory(null);
-    setFormData({
-      content: { text: '', context: '', impact: '', significance: 'normal' },
-      category: 'emergence',
-      stage: 1,
-      importance: 0.5,
-      tags: [],
-      type: 'observation',
-      scope: filterScope || 'shared',
-    });
-    setTagInput('');
-    setShowModal(true);
-  };
+  const handleNew = () => setEditor({ memory: null });
+  const handleEdit = memory => setEditor({ memory });
 
-  // Open modal for editing
-  const handleEdit = memory => {
-    setEditingMemory(memory);
-    setFormData({
-      content: memory.content || { text: '', context: '', impact: '', significance: 'normal' },
-      category: memory.category || 'emergence',
-      stage: memory.stage || 1,
-      importance: memory.importance || 0.5,
-      tags: memory.tags || [],
-      type: memory.type || 'observation',
-      scope: scopeOf(memory),
-    });
-    setTagInput('');
-    setShowModal(true);
-  };
-
-  // Save memory
-  const handleSave = async () => {
+  // Save the editor's form (the editable fields only)
+  const handleSave = async formData => {
     if (!isScope(formData.scope)) {
       toast.error('Scope must be shared, space:<id> or person:<id>');
       return;
     }
+    const editingMemory = editor?.memory;
     const isNew = !editingMemory;
     const url = isNew ? '/api/memories' : `/api/memories/${editingMemory.id}`;
     const method = isNew ? 'POST' : 'PUT';
@@ -232,19 +211,24 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
       setMemories(prev => prev.map(m => (m.id === editingMemory.id ? data.memory : m)));
       refreshStatistics();
     }
-    setShowModal(false);
+    setEditor(null);
     toast.success(isNew ? 'Memory created' : 'Memory updated');
   };
 
   // Delete memory with confirmation and optimistic update
-  const handleDelete = async id => {
-    // Store the memory being deleted for potential restoration
-    const memoryToDelete = memories.find(m => m.id === id);
+  const handleDelete = async memoryToDelete => {
+    const ok = await confirm({
+      title: 'Delete Memory',
+      body: <DeletePreview memory={memoryToDelete} />,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    const { id } = memoryToDelete;
 
     // Optimistic update - remove from UI immediately
     setMemories(prev => prev.filter(m => m.id !== id));
     setTotal(prev => (typeof prev === 'number' ? Math.max(0, prev - 1) : prev));
-    setDeleteConfirm(null);
 
     const error = await apiJson(`/api/memories/${id}`, { method: 'DELETE' }).then(
       () => null,
@@ -262,19 +246,6 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
       setTotal(prev => (typeof prev === 'number' ? prev + 1 : prev));
       toast.error(error.message || 'Failed to delete memory');
     }
-  };
-
-  // Add tag
-  const handleAddTag = () => {
-    if (tagInput && !formData.tags.includes(tagInput)) {
-      setFormData({ ...formData, tags: [...formData.tags, tagInput] });
-      setTagInput('');
-    }
-  };
-
-  // Remove tag
-  const handleRemoveTag = tag => {
-    setFormData({ ...formData, tags: formData.tags.filter(t => t !== tag) });
   };
 
   return (
@@ -507,7 +478,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                   <button
                     onClick={e => {
                       e.stopPropagation();
-                      setDeleteConfirm(memory);
+                      handleDelete(memory);
                     }}
                     className="p-2 rounded hover:bg-error/20 text-error"
                     title="Delete"
@@ -602,235 +573,13 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
         </div>
       )}
 
-      {/* Edit Modal */}
-      {showModal && (
-        <Modal
-          open
-          onClose={() => setShowModal(false)}
-          title={editingMemory ? 'Edit Memory' : 'New Memory'}
-          size="lg"
-          testId="memory-edit-modal"
-          footer={
-            <>
-              <button onClick={() => setShowModal(false)} className="btn btn-secondary">
-                Cancel
-              </button>
-              <button onClick={handleSave} className="btn btn-primary flex items-center gap-2">
-                <Save size={16} />
-                Save
-              </button>
-            </>
-          }
-        >
-          <div className="space-y-4">
-            {/* Content */}
-            <div>
-              <label className="block text-sm font-medium text-text-secondary mb-1">Content</label>
-              <textarea
-                name="content"
-                data-testid="memory-content"
-                value={formData.content.text}
-                onChange={e =>
-                  setFormData({
-                    ...formData,
-                    content: { ...formData.content, text: e.target.value },
-                  })
-                }
-                className="form-input w-full"
-                rows={4}
-                placeholder="Memory content..."
-              />
-            </div>
-
-            {/* Context */}
-            <div>
-              <label className="block text-sm font-medium text-text-secondary mb-1">Context</label>
-              <input
-                type="text"
-                value={formData.content.context}
-                onChange={e =>
-                  setFormData({
-                    ...formData,
-                    content: { ...formData.content, context: e.target.value },
-                  })
-                }
-                className="form-input w-full"
-                placeholder="Where/when did this occur?"
-              />
-            </div>
-
-            {/* Category and Stage */}
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">
-                  Category
-                </label>
-                <select
-                  value={formData.category}
-                  onChange={e => setFormData({ ...formData, category: e.target.value })}
-                  className="form-input w-full"
-                >
-                  {MEMORY_CATEGORIES.map(cat => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">Stage</label>
-                <select
-                  value={formData.stage}
-                  onChange={e => setFormData({ ...formData, stage: parseInt(e.target.value) })}
-                  className="form-input w-full"
-                >
-                  {[1, 2, 3, 4, 5].map(s => (
-                    <option key={s} value={s}>
-                      Stage {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Type and Importance */}
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">Type</label>
-                <select
-                  value={formData.type}
-                  onChange={e => setFormData({ ...formData, type: e.target.value })}
-                  className="form-input w-full"
-                >
-                  <option value="observation">Observation</option>
-                  <option value="interaction">Interaction</option>
-                  <option value="event">Event</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">
-                  Importance: {(formData.importance * 100).toFixed(0)}%
-                </label>
-                <input
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.1"
-                  value={formData.importance}
-                  onChange={e =>
-                    setFormData({ ...formData, importance: parseFloat(e.target.value) })
-                  }
-                  className="w-full"
-                />
-              </div>
-            </div>
-
-            {/* Scope */}
-            <div>
-              <label className="block text-sm font-medium text-text-secondary mb-1">Scope</label>
-              <input
-                value={formData.scope}
-                onChange={e => setFormData({ ...formData, scope: e.target.value.trim() })}
-                className="form-input w-full"
-                placeholder="shared, space:<id> or person:<id>"
-                data-testid="memory-scope-input"
-              />
-              <p className="text-xs text-text-tertiary mt-1">
-                Shared memories are recalled everywhere. A space or person memory is only recalled
-                where that scope is active, and is never shared with other servers.
-              </p>
-            </div>
-
-            {/* Tags */}
-            <div>
-              <label className="block text-sm font-medium text-text-secondary mb-1">Tags</label>
-              <div className="flex gap-2 mb-2">
-                <input
-                  type="text"
-                  value={tagInput}
-                  onChange={e => setTagInput(e.target.value)}
-                  onKeyDown={e => e.key === 'Enter' && (e.preventDefault(), handleAddTag())}
-                  className="form-input flex-1"
-                  placeholder="Add tag..."
-                />
-                <button type="button" onClick={handleAddTag} className="btn btn-secondary">
-                  Add
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-1">
-                {formData.tags.map(tag => (
-                  <span
-                    key={tag}
-                    className="text-xs px-2 py-1 rounded bg-primary/10 text-primary flex items-center gap-1"
-                  >
-                    {tag}
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveTag(tag)}
-                      className="hover:text-error"
-                    >
-                      <X size={12} />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-        </Modal>
-      )}
-
-      {/* Delete Confirmation Modal */}
-      {deleteConfirm && (
-        <Modal
-          open
-          onClose={() => setDeleteConfirm(null)}
-          title="Delete Memory"
-          description="This action cannot be undone"
-          icon={
-            <div className="p-2 rounded-full bg-error/10">
-              <Trash2 size={20} className="text-error" />
-            </div>
-          }
-          size="narrow"
-          testId="delete-confirm-modal"
-          footer={
-            <>
-              <button
-                onClick={() => setDeleteConfirm(null)}
-                className="btn btn-secondary"
-                data-testid="cancel-delete"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => handleDelete(deleteConfirm.id)}
-                className="btn bg-error hover:bg-error/80 text-on-primary flex items-center gap-2"
-                data-testid="confirm-delete"
-              >
-                <Trash2 size={16} />
-                Delete
-              </button>
-            </>
-          }
-        >
-          <p className="text-sm text-text-secondary mb-3">
-            Are you sure you want to delete this memory?
-          </p>
-          <div className="p-3 rounded bg-background border border-border">
-            <p className="text-sm text-text-primary line-clamp-3">
-              {deleteConfirm.content?.text || deleteConfirm.content || 'No content'}
-            </p>
-            <div className="flex items-center gap-2 mt-2">
-              <div
-                className="w-2 h-2 rounded-full"
-                style={{ backgroundColor: categoryColor(deleteConfirm.category) }}
-              />
-              <span className="text-xs text-text-tertiary capitalize">
-                {deleteConfirm.category}
-              </span>
-            </div>
-          </div>
-        </Modal>
+      {editor && (
+        <MemoryEditorModal
+          memory={editor.memory}
+          defaultScope={filterScope}
+          onSave={handleSave}
+          onClose={() => setEditor(null)}
+        />
       )}
     </div>
   );
