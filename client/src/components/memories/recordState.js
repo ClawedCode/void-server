@@ -1,12 +1,23 @@
 // Pure helper: which published-record control a memory row shows.
-// Order: published record, legacy pin (Publish as record only when shared, as the server requires), shared and
+// Order: withdrawn record, published record (edited, no longer shared, patchable), legacy pin (Publish as record only when shared, as the server requires), shared and
 // publishable, shared but not available, nothing.
 import { SHARED, scopeOf } from './memoryScope.js';
 
 export const recordState = (memory, status) => {
   const available = Boolean(status?.available);
   const shared = scopeOf(memory) === SHARED;
-  if (memory?.record) return { kind: 'published', cid: memory.record.head };
+  const record = memory?.record;
+  if (record?.withdrawnAt) return { kind: 'withdrawn', cid: record.head, at: record.withdrawnAt };
+  if (record) {
+    const edited = Boolean(record.edited);
+    return {
+      kind: 'published',
+      cid: record.head,
+      edited,
+      shared,
+      canPatch: edited && shared && available,
+    };
+  }
   if (memory?.legacyPin) return { kind: 'legacy', canPublish: available && shared };
   // Status not loaded yet: show no publish action rather than a misleading disabled one
   if (shared && status) {
