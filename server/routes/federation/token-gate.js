@@ -1,8 +1,8 @@
 // Token gate: configuration, wallet access checks and wallet ownership challenges
 
 const express = require('express');
-const { getFederationService } = require('../../services/federation-service');
-const tokenGate = require('../../services/token-gate-service');
+const { getFederationService } = require('../../services/federation/federation-service');
+const tokenGate = require('../../services/federation/token-gate-service');
 
 const router = express.Router();
 

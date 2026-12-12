@@ -13,8 +13,8 @@ process.env.VOID_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'void-bootstra
 
 const express = require('express')
 const bootstrap = require('../../server/services/federation/bootstrap-nodes')
-const federation = require('../../server/services/federation-service')
-const dht = require('../../server/services/dht-service')
+const federation = require('../../server/services/federation/federation-service')
+const dht = require('../../server/services/federation/dht-service')
 const { getScheduler } = require('../../server/services/scheduler')
 
 // Only DHT mode reaches the service; the routes read the mode without creating it.

@@ -1,7 +1,7 @@
 // Helpers used by more than one federation route file
 
-const { getFederationService } = require('../../services/federation-service');
-const { getPeerService } = require('../../services/peer-service');
+const { getFederationService } = require('../../services/federation/federation-service');
+const { getPeerService } = require('../../services/federation/peer-service');
 const { parseLimit } = require('../../lib/pagination');
 
 // ?limit= on federation lists: a limit above 1000 means 1000

@@ -13,17 +13,17 @@
  */
 
 const crypto = require('crypto');
-const { getNeo4jService } = require('./neo4j-service');
+const { getNeo4jService } = require('../neo4j-service');
 const { getFederationService } = require('./federation-service');
-const memoryService = require('./memory-service');
-const walletService = require('./wallet/wallet-service');
+const memoryService = require('../memory-service');
+const walletService = require('../wallet/wallet-service');
 const memorySigningService = require('./memory-signing-service');
-const { isShared, SHARED } = require('./memory-scope');
-const { getMemoryInbox, registerApprovalHook } = require('./memory-inbox');
+const { isShared, SHARED } = require('../memory-scope');
+const { getMemoryInbox, registerApprovalHook } = require('../memory-inbox');
 
-const { getRelayUrl } = require('./federation/bootstrap-nodes');
-const { peerRequest } = require('./federation/peer-http');
-const { FEDERATION_MAX_MEMORY_IMPORT_SIZE } = require('../middleware/body-parser');
+const { getRelayUrl } = require('./bootstrap-nodes');
+const { peerRequest } = require('./peer-http');
+const { FEDERATION_MAX_MEMORY_IMPORT_SIZE } = require('../../middleware/body-parser');
 
 // Sync metadata stored in Neo4j
 const SYNC_NODE_LABEL = 'MemorySyncState';

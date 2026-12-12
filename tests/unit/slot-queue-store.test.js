@@ -1,12 +1,12 @@
 // server/services/slot-queue-store.js: one JSON file per queue under data/queues/<owner>/<name>.json,
-// and the `queue` plugin capability built on it (server/services/plugin-queue.js).
+// and the `queue` plugin capability built on it (server/services/plugin-api/plugin-queue.js).
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { createSlotQueueStore } = require('../../server/services/slot-queue-store')
-const { createPluginQueue } = require('../../server/services/plugin-queue')
+const { createPluginQueue } = require('../../server/services/plugin-api/plugin-queue')
 const { buildPluginContext } = require('../../server/plugin-loader')
 const { registerSecret } = require('../../server/lib/scrub')
 

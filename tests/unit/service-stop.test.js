@@ -13,7 +13,7 @@ test('neo4j closeNeo4j resolves when the service was never created', async () =>
 })
 
 test('peer health checks run as a 5-minute scheduler job that stop removes', () => {
-  const peer = require('../../server/services/peer-service')
+  const peer = require('../../server/services/federation/peer-service')
   peer.stop()
   const service = peer.getPeerService()
   service.startHealthChecks()
@@ -25,7 +25,7 @@ test('peer health checks run as a 5-minute scheduler job that stop removes', () 
 })
 
 test('dht refresh runs as an hourly scheduler job; stop removes it and the initial bootstrap timer', () => {
-  const dht = require('../../server/services/dht-service')
+  const dht = require('../../server/services/federation/dht-service')
   dht.stop()
   const service = dht.getDHTService()
   service.bootstrap = async () => assert.fail('initial bootstrap should have been cancelled')
@@ -38,7 +38,7 @@ test('dht refresh runs as an hourly scheduler job; stop removes it and the initi
 })
 
 test('federation peer discovery runs as a 5-minute scheduler job; stop removes it and disconnects the relay', () => {
-  const federation = require('../../server/services/federation-service')
+  const federation = require('../../server/services/federation/federation-service')
   federation.stop()
   const service = new federation.FederationService()
   let disconnected = false

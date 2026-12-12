@@ -9,8 +9,8 @@
  */
 
 const { integer } = require('neo4j-driver');
-const { getNeo4jService } = require('./neo4j-service');
-const { SHARED_ONLY } = require('./memory-scope');
+const { getNeo4jService } = require('../neo4j-service');
+const { SHARED_ONLY } = require('../memory-scope');
 
 // Quality scoring weights
 const QUALITY_WEIGHTS = {

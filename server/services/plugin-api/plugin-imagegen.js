@@ -6,7 +6,7 @@
  * and the one-at-a-time queue (a full queue is a 429). The call is audited under the plugin's name (prompt length
  * and hash only) and resolves once the images are stored, with each image's sidecar and absolute file path.
  */
-const { HttpError } = require('../lib/http-error')
+const { HttpError } = require('../../lib/http-error')
 
 function createPluginImagegen(service, pluginName) {
   const req = { auditActor: { type: 'plugin', label: pluginName } }

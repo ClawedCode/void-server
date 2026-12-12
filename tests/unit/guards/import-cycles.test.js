@@ -8,8 +8,8 @@ const path = require('path')
 const ROOT = path.join(__dirname, '../../..')
 const KNOWN = new Set([
   'server/services/ai/config-store.js -> server/services/ai/materialize.js -> server/services/ai/runtimes/ollama.js',
-  'server/services/audio-sync-service.js -> server/services/federation-service.js -> server/services/relay-client-service.js',
-  'server/services/federation-service.js -> server/services/relay-client-service.js -> server/services/memory-sync-service.js'
+  'server/services/federation/audio-sync-service.js -> server/services/federation/federation-service.js -> server/services/federation/relay-client-service.js',
+  'server/services/federation/federation-service.js -> server/services/federation/relay-client-service.js -> server/services/federation/memory-sync-service.js'
 ])
 
 const jsFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

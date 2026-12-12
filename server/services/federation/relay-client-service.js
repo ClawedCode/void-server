@@ -14,18 +14,18 @@
 const { io } = require('socket.io-client');
 const fs = require('fs');
 const path = require('path');
-const { dataPath } = require('../utils/data-dir');
-const { broadcast } = require('../utils/broadcast');
-const walletService = require('./wallet/wallet-service');
+const { dataPath } = require('../../utils/data-dir');
+const { broadcast } = require('../../utils/broadcast');
+const walletService = require('../wallet/wallet-service');
 const { getMemorySyncService } = require('./memory-sync-service');
-const { writeJsonAtomicSync } = require('../lib/atomic-json');
-const { safeListener } = require('../lib/safe-listener');
-const { parseJson } = require('./federation/peer-http');
-const { checkPeerTrust, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('./federation/peer-trust');
-const { FEDERATION_MAX_BODY_SIZE } = require('../middleware/body-parser');
+const { writeJsonAtomicSync } = require('../../lib/atomic-json');
+const { safeListener } = require('../../lib/safe-listener');
+const { parseJson } = require('./peer-http');
+const { checkPeerTrust, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('./peer-trust');
+const { FEDERATION_MAX_BODY_SIZE } = require('../../middleware/body-parser');
 
 // Default relay URL
-const { getRelayUrl } = require('./federation/bootstrap-nodes');
+const { getRelayUrl } = require('./bootstrap-nodes');
 
 // Session token persistence file
 const SESSION_FILE = dataPath('federation-session.json');

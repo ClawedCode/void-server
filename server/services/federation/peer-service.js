@@ -10,9 +10,9 @@
  * stale, and the next write, read or health-check run that finds Neo4j back reconciles it whole.
  */
 
-const { getNeo4jService } = require('./neo4j-service');
-const { getScheduler } = require('./scheduler');
-const { peerRequest, isRelayOnly } = require('./federation/peer-http');
+const { getNeo4jService } = require('../neo4j-service');
+const { getScheduler } = require('../scheduler');
+const { peerRequest, isRelayOnly } = require('./peer-http');
 
 // Health check constants
 const HEALTH_CHECK_INTERVAL = 5 * 60 * 1000; // 5 minutes

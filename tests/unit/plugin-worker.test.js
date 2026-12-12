@@ -2,7 +2,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { createFakeClock } = require('./helpers/fake-clock')
-const { createWorkerSupervisor, errorCodeOf } = require('../../server/services/plugin-worker')
+const { createWorkerSupervisor, errorCodeOf } = require('../../server/services/plugin-api/plugin-worker')
 
 const T0 = Date.parse('2026-12-11T10:00:00Z')
 

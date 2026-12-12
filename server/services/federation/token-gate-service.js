@@ -12,7 +12,7 @@ const bs58Pkg = require('bs58');
 const bs58 = bs58Pkg.default || bs58Pkg; // v6+ exposes .default in CJS
 const { Connection, PublicKey } = require('@solana/web3.js');
 const { getAssociatedTokenAddress, getAccount } = require('@solana/spl-token');
-const { createTtlCache } = require('../lib/ttl-cache');
+const { createTtlCache } = require('../../lib/ttl-cache');
 
 // $CLAWED token configuration
 const CLAWED_TOKEN = {

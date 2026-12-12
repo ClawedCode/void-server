@@ -6,7 +6,7 @@
 // Both return { count, truncated, memories } shaped like the MCP memory tools (no embeddings or metrics) and
 // run through the same handlers, so the same validation, caps and scope filter apply: results are shared
 // memories plus the scopes the plugin names (e.g. "person:<id>" for someone the plugin identifies).
-const { createMemoryTools } = require('./mcp/memory-tools')
+const { createMemoryTools } = require('../mcp/memory-tools')
 
 const createPluginMemory = ({ memory } = {}) => {
   const tools = Object.fromEntries(createMemoryTools(memory ? { memory } : {}).map(t => [t.name, t]))

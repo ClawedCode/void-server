@@ -12,10 +12,10 @@ if (!process.env.VOID_DATA_DIR) process.env.VOID_DATA_DIR = path.join(fs.mkdtemp
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { MemorySyncService, generateContentHash } = require('../../server/services/memory-sync-service')
-const memoryIpfs = require('../../server/services/memory-ipfs-service')
+const { MemorySyncService, generateContentHash } = require('../../server/services/federation/memory-sync-service')
+const memoryIpfs = require('../../server/services/federation/memory-ipfs-service')
 const ipfsService = require('../../server/services/ipfs-service')
-const { MemoryMarketplaceService } = require('../../server/services/memory-marketplace-service')
+const { MemoryMarketplaceService } = require('../../server/services/federation/memory-marketplace-service')
 const { getNeo4jService } = require('../../server/services/neo4j-service')
 
 const SHARED_ONLY = /coalesce\(m\.scope, 'shared'\) = 'shared'/

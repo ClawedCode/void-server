@@ -1,10 +1,10 @@
 // Peer verification (challenge-response) and secure messaging between servers
 
 const express = require('express');
-const { getFederationService } = require('../../services/federation-service');
+const { getFederationService } = require('../../services/federation/federation-service');
 const { requireFederationRole } = require('../../middleware/federation-auth');
-const { getMemorySyncService } = require('../../services/memory-sync-service');
-const audioSyncService = require('../../services/audio-sync-service');
+const { getMemorySyncService } = require('../../services/federation/memory-sync-service');
+const audioSyncService = require('../../services/federation/audio-sync-service');
 const { peerHasTrust, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('../../services/federation/peer-trust');
 
 const router = express.Router();
