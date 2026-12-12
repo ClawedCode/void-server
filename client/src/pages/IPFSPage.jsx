@@ -27,6 +27,12 @@ import {
 import { useSessionState } from '../hooks/useSessionState';
 import { formatBytes, formatDate } from '../utils/format';
 import { copyText } from '../utils/clipboard';
+import { Tabs } from '../components/ui';
+
+const PIN_TABS = [
+  { id: 'upload', label: 'Upload File', icon: Upload },
+  { id: 'url', label: 'Pin URL', icon: Link },
+];
 
 const IPFSPage = () => {
   const [status, setStatus] = useState(null);
@@ -544,30 +550,13 @@ const IPFSPage = () => {
         <h2 className="text-lg font-semibold text-text-primary mb-4">Pin Content</h2>
 
         {/* Tabs */}
-        <div className="flex gap-2 mb-4">
-          <button
-            onClick={() => setActiveTab('upload')}
-            className={`px-4 py-2 rounded-lg flex items-center gap-2 transition-colors ${
-              activeTab === 'upload'
-                ? 'bg-primary text-white'
-                : 'bg-surface hover:bg-border text-text-primary'
-            }`}
-          >
-            <Upload size={16} />
-            Upload File
-          </button>
-          <button
-            onClick={() => setActiveTab('url')}
-            className={`px-4 py-2 rounded-lg flex items-center gap-2 transition-colors ${
-              activeTab === 'url'
-                ? 'bg-primary text-white'
-                : 'bg-surface hover:bg-border text-text-primary'
-            }`}
-          >
-            <Link size={16} />
-            Pin URL
-          </button>
-        </div>
+        <Tabs
+          tabs={PIN_TABS}
+          value={activeTab}
+          onChange={setActiveTab}
+          label="Pin source"
+          className="mb-4"
+        />
 
         {/* Upload Tab */}
         {activeTab === 'upload' && (

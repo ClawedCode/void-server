@@ -20,7 +20,13 @@ import DeriveMoreModal from '../components/wallet/DeriveMoreModal';
 import BuyTokenModal from '../components/wallet/BuyTokenModal';
 import SettingsModal from '../components/wallet/SettingsModal';
 import SeedModal from '../components/wallet/SeedModal';
-import { confirm } from '../components/ui';
+import { confirm, Tabs } from '../components/ui';
+
+const WALLET_TABS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'send', label: 'Send' },
+  { id: 'sign', label: 'Sign' },
+];
 
 const WalletPage = () => {
   const [groups, setGroups] = useState([]);
@@ -386,21 +392,13 @@ const WalletPage = () => {
                 </div>
 
                 {/* Tabs */}
-                <div className="flex gap-1 mb-6 border-b border-border">
-                  {['overview', 'send', 'sign'].map(tab => (
-                    <button
-                      key={tab}
-                      onClick={() => setActiveTab(tab)}
-                      className={`px-4 py-3 text-sm capitalize font-medium transition-colors ${
-                        activeTab === tab
-                          ? 'border-b-2 border-primary text-primary'
-                          : 'text-text-secondary hover:text-text-primary'
-                      }`}
-                    >
-                      {tab}
-                    </button>
-                  ))}
-                </div>
+                <Tabs
+                  tabs={WALLET_TABS}
+                  value={activeTab}
+                  onChange={setActiveTab}
+                  label="Wallet actions"
+                  className="mb-6"
+                />
 
                 {/* Tab Content */}
                 {activeTab === 'overview' && (
