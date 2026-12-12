@@ -235,6 +235,19 @@ The filter is part of every recall query: the vector index query, the full-text 
 
 **Upgrading.** Nothing is migrated: queries read `coalesce(m.scope, 'shared')`, so existing memories stay shared until you change one.
 
+## Publishing a record
+
+A shared memory can be published as a permanent signed record on IPFS. On the Memories page, a shared memory shows **Publish** (owner only); the confirm dialog says the record is permanent.
+
+- **What it does.** The server takes a snapshot of the memory (text, context, category, tags, importance, stage and timestamp), signs it with the default signing wallet, stores it as a record in `data/federation/records/` ([DATA.md](DATA.md#published-records-datafederationrecords)) and pins it on the local IPFS node. The record's id is its CID. The memory then shows a **Published** badge with the CID (copy button) and keeps a pointer to its record. Publishing the same unchanged memory again reuses its record.
+- **Needs** the wallet, IPFS and federation features on and a wallet set up. Otherwise the button is disabled and says why. Only memories in the `shared` scope can be published.
+- **Limits.** The snapshot follows the memory inbox's bounds: text 1 to 4,000 characters, context up to 1,000, at most 20 tags of at most 50 characters (stored unique and sorted), importance 0 to 1, stage 1 to 5 or none, and a lowercase category label. A record is at most 64 KiB. A memory outside the bounds is refused with a message naming the field.
+- **Permanent.** A published record cannot be unpinned: `DELETE /api/ipfs/pin/:cid`, the memory unpin and the Pinata unpin answer with a refusal for its CID. The app never deletes or changes a published record. The owner of a machine can still remove files by hand; a record outlives its publisher only when other nodes hold copies.
+- **Legacy pins.** A memory pinned to IPFS before records existed shows a **Legacy pin** badge. It keeps working, unpin included, and offers **Publish as record**. Nothing is published automatically, because publishing signs with your wallet.
+- **API.** `GET /api/federation/records/status`, `GET /api/federation/records/own` and `POST /api/federation/records/publish/:memoryId` (owner; audited as `federation.record.publish`, ids only).
+
+Patching, withdrawing, annotating and importing records are not available yet.
+
 ## Memory Inbox
 
 Memories that did not come from you are held in an inbox (`data/memories/inbox.json`, see [DATA.md](DATA.md#memory-inbox-datamemoriesinboxjson)) instead of going straight into the graph:

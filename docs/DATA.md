@@ -267,6 +267,17 @@ The authoritative list of federation peers (see [FEDERATION.md](FEDERATION.md#wh
 
 A record may also carry `reverify`: `{ "reason": "legacy-verification", "at": "<when it was reset>", "verifiedAt": "<the old verification time, if any>" }`. Core migration `011` adds it when it puts a peer that a release up to 0.17.5 marked `verified` (without checking a signature) back to `seen`; the server adds it likewise to such a level it finds only in the Neo4j copy. The Federation page shows **Re-verify** on those peers, and verifying the peer or setting it to `verified` or `trusted` removes the field. The migration changes `trustLevel`, `verifiedAt` and `reverify` of `verified` peers only, rewrites the file only when there is such a peer, and touches no other file.
 
+### Published records (`data/federation/records/`)
+
+The record store for memories published as immutable signed records ([MEMORIES.md](MEMORIES.md#publishing-a-record)). It is append-only and holds files, not Neo4j, so snapshots copy it and a Neo4j restore leaves it alone.
+
+| File | Contents |
+|------|----------|
+| `objects/<cid>.json` | The canonical bytes of one record, named by its CID (`bafkrei...`). Written once (atomically, 0600) and never rewritten |
+| `log.jsonl` | One JSON line per event, appended only (0600): `{ at, event, cid, kind, author, root, target, origin }`. `event` is `created` and `origin` is `own` for a record this server published |
+
+The in-memory index is rebuilt from the log at startup. The app never deletes or rewrites a file here. Deleting the directory by hand drops the local copies, but a published record stays on IPFS wherever it was pinned or copied.
+
 ### Output policy (`data/policy/`)
 
 `rules.json` holds the rules from **Settings › Policy** (`{ "version": 1, "rules": [...] }`, written atomically, 0600). There is no file until the first save, and no rules means nothing is checked. `violations.jsonl` (0600) gets one line per violation: rule id, action, surface, attempt, time, and a 16-hex sha256 prefix and the length of the checked text, never the text. It rotates to `violations.1.jsonl` at 1 MiB. Deleting `rules.json` removes every rule; deleting the violation files only resets the counts. Format and fields: [AI-SAFETY.md](AI-SAFETY.md#output-policy).
