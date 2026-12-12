@@ -72,7 +72,11 @@ test('a refused change writes nothing and an unknown chat is not found', async (
   const before = fs.readFileSync(chatPath(chatId), 'utf8')
   assert.equal((await chatService.updateChat(chatId, { title: 'x', space: 'not ok' })).status, 400)
   assert.equal((await chatService.setActiveBranch(chatId, 'branch-missing')).success, false)
-  assert.equal((await chatService.deleteBranch(chatId, 'branch-main')).error, 'Cannot delete the main branch')
+  await assert.rejects(chatService.deleteBranch(chatId, 'branch-main'), { status: 400, message: 'Cannot delete the main branch' })
+  await assert.rejects(chatService.deleteBranch(chatId, 'branch-missing'), { status: 404, message: 'Branch "branch-missing" not found' })
+  await assert.rejects(chatService.createBranch(chatId, { forkPointMessageId: 'msg-missing' }), { status: 404, message: 'Fork point message not found' })
+  await assert.rejects(chatService.createBranch('chat-missing', {}), { status: 404, message: 'Chat "chat-missing" not found' })
+  await assert.rejects(chatService.deleteBranch('chat-missing', 'b'), { status: 404, message: 'Chat "chat-missing" not found' })
   assert.equal(fs.readFileSync(chatPath(chatId), 'utf8'), before)
 
   for (const id of ['chat-missing', '..', '../chats', 'a/b', '', null]) {

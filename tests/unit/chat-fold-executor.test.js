@@ -125,8 +125,12 @@ test('a message to a chat deleted meanwhile fails as not found', async () => {
   const chatId = (await chatService.createChat('chat', 'short lived')).chat.id
   const pending = executor.executeChat(chatId, 'hello', {})
   await chatService.deleteChat(chatId)
-  const r = await pending
-  // either the turn finished first or it found the chat gone; it never throws and never brings the chat back
+  // either the turn finished first or it found the chat gone (a 404 HttpError, or a failed reply when it
+  // went while the reply was written); it never brings the chat back
+  const r = await pending.catch(err => {
+    assert.equal(err.status, 404)
+    return { success: false, error: err.message }
+  })
   if (!r.success) assert.match(r.error, /not found/)
   assert.equal(await chatService.getChat(chatId), null)
   assert.equal(fs.existsSync(path.join(process.env.VOID_DATA_DIR, 'chats', chatId)), false)

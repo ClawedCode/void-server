@@ -137,11 +137,10 @@ router.post('/:id/message', async (req, res) => {
     useMemory: useMemory !== false // Default to true
   });
 
+  // A missing chat or template throws a 404; a preset that cannot answer is 409, any other failure 500
   if (!result.success) {
-    if (result.code === 'PRESET_NOT_READY' || result.code === 'NO_PRESET_ASSIGNED') {
-      return res.status(409).json(result);
-    }
-    return res.status(result.error?.includes('not found') ? 404 : 500).json(result);
+    const notReady = result.code === 'PRESET_NOT_READY' || result.code === 'NO_PRESET_ASSIGNED';
+    return res.status(notReady ? 409 : 500).json(result);
   }
 
   res.json(result);
@@ -238,14 +237,11 @@ router.get('/:id/tree', async (req, res) => {
 router.post('/:id/branch', async (req, res) => {
   const { forkPointMessageId, name } = req.body;
 
+  // A missing chat or fork point throws a 404
   const result = await chatService.createBranch(req.params.id, {
     forkPointMessageId,
     name
   });
-
-  if (!result.success) {
-    return res.status(result.error?.includes('not found') ? 404 : 400).json(result);
-  }
 
   res.status(201).json(result);
 });
@@ -303,11 +299,8 @@ router.put('/:id/branch/:branchId', async (req, res) => {
 router.delete('/:id/branch/:branchId', async (req, res) => {
   const deleteMessages = req.query.deleteMessages === 'true';
 
+  // Throws 404 for a missing chat or branch, 400 for the main branch
   const result = await chatService.deleteBranch(req.params.id, req.params.branchId, deleteMessages);
-
-  if (!result.success) {
-    return res.status(result.error?.includes('Cannot delete') ? 400 : 404).json(result);
-  }
 
   res.json(result);
 });
