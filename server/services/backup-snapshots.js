@@ -63,6 +63,13 @@ const DEFAULT_EXCLUDES = [
 // Backed up, but never rewritten or deleted by a restore: the audit log is append-only.
 const RESTORE_PRESERVES = ['/audit/'];
 
+// Published records are append-only too, but a restore must still bring them to a machine that
+// lacks them: files missing on disk are added, files on disk are never overwritten or deleted,
+// and the log gains the snapshot's lines it does not have.
+const RECORDS_DIR = 'federation/records/';
+const RECORDS_LOG = `${RECORDS_DIR}log.jsonl`;
+const isRecordPath = (rel) => rel.startsWith(RECORDS_DIR);
+
 const DEFAULT_SNAPSHOT_SETTINGS = { path: null, keepLast: 5, keepDaily: 7, keepWeekly: 4, exclude: [] };
 const DEFAULT_MIRROR_SETTINGS = { path: null, keepLast: 5, keepDaily: 14, keepWeekly: 8 };
 
@@ -506,11 +513,22 @@ const pruneSnapshots = async (root, retention, { protect = [], activePartial = n
 
 // ---- restore ------------------------------------------------------------------------------
 
+const readText = (file) => fsp.readFile(file, 'utf8').catch(err => missingOk(err) ?? '');
+const nonEmptyLines = (text) => text.split('\n').filter(Boolean);
+
+// The snapshot log's lines the disk log lacks (exact match), once each, in snapshot order.
+const missingLogLines = (snapshotText, diskText) => {
+  const present = new Set(nonEmptyLines(diskText));
+  return [...new Set(nonEmptyLines(snapshotText).filter(line => !present.has(line)))];
+};
+
 /**
  * What restoring snapshot id into dataDir would change: files to add (missing now), to update
  * (content or mode differ), how many are unchanged, files in data/ the snapshot does not have
- * (extra; kept unless the restore asks to delete them) and files a restore leaves alone
- * (preserved: the append-only audit log). Changes nothing.
+ * (extra; kept unless the restore asks to delete them), logs to merge ({ path, lines }: the
+ * published-records log gains the snapshot's lines it lacks) and files a restore leaves alone
+ * (preserved: the append-only audit log, and published records that differ from the
+ * snapshot's). Published records are never listed as extra. Changes nothing.
  */
 const planRestore = async ({ dataDir, root, id, excludePaths = [] }) => {
   const dir = await existingSnapshot(root, id);
@@ -525,6 +543,7 @@ const planRestore = async ({ dataDir, root, id, excludePaths = [] }) => {
   const inSnapshot = new Set();
   const add = [];
   const update = [];
+  const merge = [];
   const preserved = [];
   let unchanged = 0;
 
@@ -539,6 +558,14 @@ const planRestore = async ({ dataDir, root, id, excludePaths = [] }) => {
     const stats = await fsp.lstat(target).catch(missingOk);
     if (!stats) {
       add.push(rel);
+    } else if (isRecordPath(rel)) {
+      const same = stats.isFile() && (await hashFile(target)).sha256 === entry.sha256 && (stats.mode & 0o777) === parseMode(entry.mode);
+      const lines = !same && stats.isFile() && rel === RECORDS_LOG
+        ? missingLogLines(await readText(resolveInside(dir, 'data', ...toNative(rel))), await readText(target)).length
+        : 0;
+      if (same) unchanged++;
+      else if (lines > 0) merge.push({ path: rel, lines });
+      else preserved.push(rel);
     } else if (!stats.isFile()) {
       update.push(rel);
     } else {
@@ -551,9 +578,9 @@ const planRestore = async ({ dataDir, root, id, excludePaths = [] }) => {
   const excludes = [...(Array.isArray(manifest.excludes) ? manifest.excludes : DEFAULT_EXCLUDES), ...RESTORE_PRESERVES].filter(isValidExcludePattern);
   const skipPaths = new Set(await Promise.all([root, ...excludePaths].filter(Boolean).map(realpathLoose)));
   const { files } = await walkTree(base, { excluded: compileExcludes(excludes), skipPaths });
-  const extra = files.filter(rel => !inSnapshot.has(rel));
+  const extra = files.filter(rel => !inSnapshot.has(rel) && !isRecordPath(rel));
 
-  return { id, add, update, unchanged, extra, preserved, neo4j: manifest.neo4j || null };
+  return { id, add, update, unchanged, extra, merge, preserved, neo4j: manifest.neo4j || null };
 };
 
 // Creates the directories from base down to dir (0700 when new), refusing symlinks and non-directories.
@@ -578,8 +605,10 @@ let restoreCounter = 0;
 
 /**
  * Copies the planned files from snapshot id back into dataDir with their recorded modes and
- * mtimes. Each file is written to a temp file beside its target and renamed over it. Extra files
- * are deleted only with deleteExtra. Per-file failures are collected in errors.
+ * mtimes. Each file is written to a temp file beside its target and renamed over it. Logs to
+ * merge gain the snapshot's lines they lack, appended (worked out again here, so a line written
+ * since the plan is not duplicated). Extra files are deleted only with deleteExtra. Per-file
+ * failures are collected in errors.
  */
 const applyRestore = async ({ dataDir, root, id, plan, deleteExtra = false }) => {
   const dir = await existingSnapshot(root, id);
@@ -601,7 +630,10 @@ const applyRestore = async ({ dataDir, root, id, plan, deleteExtra = false }) =>
       await fsp.copyFile(resolveInside(dir, 'data', ...toNative(rel)), tmp, fs.constants.COPYFILE_EXCL);
       await fsp.chmod(tmp, parseMode(entry.mode));
       if (Number.isFinite(entry.mtimeMs)) await fsp.utimes(tmp, entry.mtimeMs / 1000, entry.mtimeMs / 1000);
-      await fsp.rename(tmp, target);
+      if (!isRecordPath(rel)) return fsp.rename(tmp, target);
+      // A published record that appeared since the plan is never replaced: link fails if it exists
+      await fsp.link(tmp, target);
+      await fsp.rm(tmp);
     };
     return write().then(() => true, async (err) => {
       await fsp.rm(tmp, { force: true }).catch(() => {});
@@ -610,14 +642,38 @@ const applyRestore = async ({ dataDir, root, id, plan, deleteExtra = false }) =>
     });
   };
 
+  // Appends the snapshot's missing lines to the log on disk, each on its own line; never rewrites it.
+  const mergeLog = async (rel) => {
+    const append = async () => {
+      if (rel !== RECORDS_LOG) throw new Error('Only the published-records log can be merged');
+      const target = resolveInside(base, ...toNative(rel));
+      await ensureRealDir(base, path.dirname(target));
+      const stats = await fsp.lstat(target).catch(missingOk);
+      if (!stats || !stats.isFile()) throw new Error('Not a regular file');
+      const diskText = await readText(target);
+      const lines = missingLogLines(await readText(resolveInside(dir, 'data', ...toNative(rel))), diskText);
+      if (lines.length === 0) return false;
+      const lead = diskText && !diskText.endsWith('\n') ? '\n' : '';
+      await fsp.appendFile(target, `${lead}${lines.join('\n')}\n`);
+      return true;
+    };
+    return append().catch((err) => {
+      errors.push({ path: rel, error: err.message });
+      return false;
+    });
+  };
+
   let added = 0;
   let updated = 0;
+  let merged = 0;
   let deleted = 0;
   for (const rel of plan.add) if (await restoreFile(rel)) added++;
   for (const rel of plan.update) if (await restoreFile(rel)) updated++;
+  for (const { path: rel } of plan.merge || []) if (await mergeLog(rel)) merged++;
 
   if (deleteExtra) {
-    for (const rel of plan.extra) {
+    // planRestore never lists published records as extra; a plan built elsewhere cannot delete them either
+    for (const rel of plan.extra.filter(rel => !isRecordPath(rel))) {
       const target = resolveInside(base, ...toNative(assertRelPath(rel)));
       const removed = await ensureRealDir(base, path.dirname(target))
         .then(() => fsp.unlink(target))
@@ -632,6 +688,7 @@ const applyRestore = async ({ dataDir, root, id, plan, deleteExtra = false }) =>
   return {
     added,
     updated,
+    merged,
     unchanged: plan.unchanged,
     preserved: plan.preserved?.length || 0,
     deleted,

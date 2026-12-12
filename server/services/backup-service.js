@@ -732,6 +732,7 @@ class BackupService extends EventEmitter {
         update: plan.update,
         unchanged: plan.unchanged,
         extra: plan.extra,
+        merge: plan.merge,
         preserved: plan.preserved,
         deleteExtra,
         neo4jExport

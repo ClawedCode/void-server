@@ -13,7 +13,7 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
   const logFile = path.join(dir, 'log.jsonl')
   const objectFile = (cid) => path.join(objectsDir, `${cid}.json`)
 
-  const entries = new Map() // cid -> { cid, kind, author, root, target, origin, at }, in add order
+  const entries = new Map() // cid -> { cid, kind, author, root, target, origin, at }, loaded in time order, then in add order
   const headByAuthor = new Map()
   let loading = null
   let needsNewline = false // the log ended in a half-written line
@@ -30,12 +30,15 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
       throw err
     })
     needsNewline = text !== '' && !text.endsWith('\n')
+    const loaded = new Map()
     for (const line of text.split('\n')) {
       const entry = line ? safeParse(line) : null
-      if (entry && typeof entry.cid === 'string' && typeof entry.author === 'string' && !entries.has(entry.cid)) {
-        index({ cid: entry.cid, kind: entry.kind, author: entry.author, root: entry.root ?? null, target: entry.target ?? null, origin: entry.origin, at: entry.at })
+      if (entry && typeof entry.cid === 'string' && typeof entry.author === 'string' && !loaded.has(entry.cid)) {
+        loaded.set(entry.cid, { cid: entry.cid, kind: entry.kind, author: entry.author, root: entry.root ?? null, target: entry.target ?? null, origin: entry.origin, at: entry.at })
       }
     }
+    // A restore merge can leave older lines after newer ones: index in time order (stable sort, so ties keep file order)
+    for (const entry of [...loaded.values()].sort((a, b) => byTime(a.at, b.at))) index(entry)
   }
 
   const load = () => {
@@ -124,6 +127,13 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
   }
 
   return { load, add, get, has, isOwn, list, headOf, findOwnRootBySnapshot }
+}
+
+// ISO timestamps compare as strings; a line without one sorts first
+const byTime = (a, b) => {
+  const x = typeof a === 'string' ? a : ''
+  const y = typeof b === 'string' ? b : ''
+  return x < y ? -1 : x > y ? 1 : 0
 }
 
 const safeParse = (line) => {

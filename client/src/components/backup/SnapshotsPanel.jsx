@@ -293,7 +293,17 @@ export default function SnapshotsPanel() {
             title="Not in the snapshot (kept unless you choose to delete them)"
             paths={result.extra}
           />
-          <PathList title="Left alone (the audit log is append-only)" paths={result.preserved} />
+          <PathList
+            title="Would gain the snapshot's missing lines"
+            paths={result.merge?.map(
+              m => `${m.path} (+${m.lines} line${m.lines === 1 ? '' : 's'})`
+            )}
+            tone="text-success"
+          />
+          <PathList
+            title="Left alone (the audit log and published records are append-only)"
+            paths={result.preserved}
+          />
           <p className="text-xs text-text-tertiary">{result.neo4jExport.note}</p>
         </div>
       );

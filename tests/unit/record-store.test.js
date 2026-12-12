@@ -84,6 +84,41 @@ test('headOf follows the order records were added; findOwnRootBySnapshot matches
   assert.deepEqual((await store.list({ root: first.cid })).map((e) => e.cid), [first.cid])
 })
 
+test('a log whose lines are out of time order (after a restore merge) loads in time order', async () => {
+  const dir = tmp()
+  const first = buildRecord(sample(), sign)
+  const second = buildRecord(sample({ createdAt: '2026-12-11T00:00:01.000Z', prev: first.cid, memory: { ...sample().memory, text: 'Second.' } }), sign)
+  const third = buildRecord(sample({ createdAt: '2026-12-11T00:00:02.000Z', prev: second.cid, memory: { ...sample().memory, text: 'Third.' } }), sign)
+  const times = { [first.cid]: '2026-12-11T01:00:00.000Z', [second.cid]: '2026-12-11T02:00:00.000Z', [third.cid]: '2026-12-11T03:00:00.000Z' }
+  let at = null
+  const writer = createRecordStore({ dir, now: () => new Date(at) })
+  // Out of time order, as a restore merge can leave them
+  for (const r of [third, first, second]) {
+    at = times[r.cid]
+    await writer.add({ ...r, origin: 'own' })
+  }
+  const store = createRecordStore({ dir })
+  assert.equal(await store.headOf(author), third.cid)
+  assert.deepEqual((await store.list()).map((e) => e.cid), [first.cid, second.cid, third.cid])
+
+  const fourth = buildRecord(sample({ createdAt: '2026-12-11T00:00:03.000Z', prev: third.cid, memory: { ...sample().memory, text: 'Fourth.' } }), sign)
+  await store.add({ ...fourth, origin: 'own' })
+  assert.equal(await store.headOf(author), fourth.cid)
+  assert.deepEqual((await store.list()).map((e) => e.cid), [first.cid, second.cid, third.cid, fourth.cid])
+})
+
+test('log lines with the same time keep their file order', async () => {
+  const dir = tmp()
+  const first = buildRecord(sample(), sign)
+  const second = buildRecord(sample({ createdAt: '2026-12-11T00:00:01.000Z', memory: { ...sample().memory, text: 'Second.' } }), sign)
+  const writer = createRecordStore({ dir, now: () => new Date('2026-12-11T01:00:00.000Z') })
+  await writer.add({ ...first, origin: 'own' })
+  await writer.add({ ...second, origin: 'own' })
+  const store = createRecordStore({ dir })
+  assert.equal(await store.headOf(author), second.cid)
+  assert.deepEqual((await store.list()).map((e) => e.cid), [first.cid, second.cid])
+})
+
 test('a half-written last log line is skipped', async () => {
   const dir = tmp()
   const { record, bytes, cid } = buildRecord(sample(), sign)
