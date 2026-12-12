@@ -6,10 +6,8 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { applyRender, transition, createCreationStore, newCreationId } = require('../server/creations')
-const { readJson, writeJsonAtomic } = require('../../../server/lib/atomic-json')
-const { resolveInside, assertSafeId } = require('../../../server/lib/safe-path')
+const lib = require('./support/core-lib')
 
-const lib = { readJson, writeJsonAtomic, resolveInside, assertSafeId }
 const NOW = '2026-01-01T00:00:00.000Z'
 const base = (extra = {}) => ({ id: 'c-1', status: 'rendering', renderId: 'r-1', quality: null, history: [], ...extra })
 const done = (extra = {}) => ({ id: 'r-1', status: 'done', progress: 1, flashSafe: true, quality: { score: { score: 92, issues: ['Limited colour variety'] }, sequence: { issues: [{ code: 'x', message: 'Seq issue' }] }, flash: { passed: true } }, ...extra })

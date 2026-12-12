@@ -3,6 +3,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { parseTrainingForm, generateConfig, toYaml, parseProgress, DEFAULT_FORM } = require('../server/axolotl')
+require('./support/core-lib')
 
 const paths = { train: '/data/ds/train.jsonl', val: '/data/ds/val.jsonl', output: '/data/jobs/j1/out', prepared: '/data/jobs/j1/prepared' }
 

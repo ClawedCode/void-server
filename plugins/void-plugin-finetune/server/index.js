@@ -5,6 +5,7 @@
 // Nothing runs until the owner acts: no probe, export or job starts on its own.
 const fs = require('fs')
 const path = require('path')
+const { useCore } = require('./errors')
 const { createSafety } = require('./safety')
 const { createDatasetStore } = require('./dataset-store')
 const { createSettings } = require('./settings')
@@ -29,6 +30,7 @@ const createEnvironment = (detect) => {
 }
 
 module.exports = async function finetunePlugin (app, ctx) {
+  useCore(ctx.lib)
   const { express, datasets, ai, secrets, notify, worker } = ctx.services
   if (!datasets || !secrets || !worker) throw new Error('void-plugin-finetune needs the datasets, secrets and worker capabilities')
   const { resolveInside } = ctx.lib
