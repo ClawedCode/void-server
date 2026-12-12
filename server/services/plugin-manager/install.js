@@ -5,7 +5,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const childProcess = require('child_process');
 const AdmZip = require('adm-zip');
 const { scanTree, summarize, formatFinding } = require('../../lib/content-scan');
 const {
@@ -18,9 +18,49 @@ const {
   isCorePlugin,
   getInstallationType,
   validatePluginName,
+  validateGitUrl,
   extractPluginName
 } = require('./config');
 const { buildReleaseUrl, downloadFile, fetchLatestVersion } = require('./releases');
+
+const GIT_TIMEOUT_MS = 5 * 60 * 1000;
+
+// A branch or tag git reads as a ref and never as an option: no leading "-", no "..", no spaces
+const BRANCH_PATTERN = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,100}$/;
+
+/**
+ * Validate a git source before anything is cloned
+ * @param {{url: string, branch: string}} source - Git URL and branch
+ * @returns {{valid: boolean, error?: string}}
+ */
+const validateGitSource = ({ url, branch }) => {
+  const urlCheck = validateGitUrl(url);
+  if (!urlCheck.valid) return urlCheck;
+  if (typeof branch !== 'string' || !BRANCH_PATTERN.test(branch)) {
+    return { valid: false, error: 'Invalid branch name. Use letters, digits, ".", "_", "-" and "/"' };
+  }
+  return { valid: true };
+};
+
+/**
+ * Run git without a shell and without blocking the event loop. Credential prompts are disabled so a
+ * private or missing repository fails instead of waiting for input.
+ * @param {string[]} args - git arguments
+ * @param {string} cwd - Working directory
+ * @returns {Promise<{ok: boolean, error?: string}>}
+ */
+const runGit = (args, cwd) => new Promise((resolve) => {
+  const options = {
+    cwd,
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: GIT_TIMEOUT_MS,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+  };
+  childProcess.execFile('git', args, options, (err, stdout, stderr) => {
+    resolve(err ? { ok: false, error: (stderr || '').trim() || err.message } : { ok: true });
+  });
+});
 
 /**
  * Check if a URL is a zip file
@@ -163,30 +203,23 @@ const installFromZip = async (zipUrl, pluginName, pluginPath) => {
 
 /**
  * Install plugin from git repository to a specific path
- * @param {string} gitUrl - Git repository URL
+ * @param {string} gitUrl - Git repository URL (checked by validateGitSource)
  * @param {string} pluginName - Target plugin name
- * @param {string} branch - Git branch
+ * @param {string} branch - Git branch (checked by validateGitSource)
  * @param {string} pluginPath - Target installation path
- * @returns {{success: boolean, error?: string}}
+ * @returns {Promise<{success: boolean, error?: string, warnings?: string[]}>}
  */
-const installFromGitToPath = (gitUrl, pluginName, branch, pluginPath) => {
-  // Clone repository (not as submodule for simpler management)
+const installFromGitToPath = async (gitUrl, pluginName, branch, pluginPath) => {
+  // Clone repository (not as submodule for simpler management); "--" ends the options
   console.log(`📥 Cloning plugin from ${gitUrl}`);
-  const cloneResult = spawnSync('git', ['clone', '--depth', '1', '-b', branch, gitUrl, pluginPath], {
-    encoding: 'utf8',
-    cwd: path.dirname(pluginPath),
-    windowsHide: true
-  });
+  const clone = await runGit(['clone', '--depth', '1', '-b', branch, '--', gitUrl, pluginPath], path.dirname(pluginPath));
 
-  if (cloneResult.status !== 0) {
-    return { success: false, error: cloneResult.stderr || 'Git clone failed' };
+  if (!clone.ok) {
+    return { success: false, error: clone.error || 'Git clone failed' };
   }
 
   // Remove .git directory to make it a plain directory (not a submodule)
-  const gitDir = path.join(pluginPath, '.git');
-  if (fs.existsSync(gitDir)) {
-    fs.rmSync(gitDir, { recursive: true, force: true });
-  }
+  fs.rmSync(path.join(pluginPath, '.git'), { recursive: true, force: true });
 
   const scan = checkPluginContent(pluginPath);
   if (!scan.ok) return { success: false, error: scan.error };
@@ -260,6 +293,14 @@ const installPlugin = async (source, options = {}) => {
     }
   }
 
+  // Nothing is cloned from a URL or branch git could read as an option
+  if (installSource.type === 'git') {
+    const sourceValidation = validateGitSource(installSource);
+    if (!sourceValidation.valid) {
+      return { success: false, error: sourceValidation.error };
+    }
+  }
+
   // Validate plugin name
   const nameValidation = validatePluginName(pluginName);
   if (!nameValidation.valid) {
@@ -285,7 +326,7 @@ const installPlugin = async (source, options = {}) => {
   if (installSource.type === 'zip') {
     installResult = await installFromZip(installSource.url, pluginName, pluginPath);
   } else {
-    installResult = installFromGitToPath(installSource.url, pluginName, installSource.branch, pluginPath);
+    installResult = await installFromGitToPath(installSource.url, pluginName, installSource.branch, pluginPath);
   }
 
   if (!installResult.success) {
@@ -379,6 +420,7 @@ module.exports = {
   checkPluginContent,
   swapPluginDir,
   installFromZip,
+  installFromGitToPath,
   installPlugin,
   resolveCatalogVersion,
   uninstallPlugin

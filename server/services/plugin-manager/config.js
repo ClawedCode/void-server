@@ -200,8 +200,9 @@ const validateGitUrl = (url) => {
     return { valid: false, error: 'Git URL is required' };
   }
 
-  const sshPattern = /^git@[a-zA-Z0-9.-]+:[a-zA-Z0-9._/-]+\.git$/;
-  const httpsPattern = /^https:\/\/[a-zA-Z0-9.-]+\/[a-zA-Z0-9._/-]+(?:\.git)?$/;
+  // Host and path start with a letter or digit, so neither git nor ssh can read them as an option
+  const sshPattern = /^git@[a-zA-Z0-9][a-zA-Z0-9.-]*:[a-zA-Z0-9][a-zA-Z0-9._/-]*\.git$/;
+  const httpsPattern = /^https:\/\/[a-zA-Z0-9][a-zA-Z0-9.-]*\/[a-zA-Z0-9._/-]+(?:\.git)?$/;
 
   if (sshPattern.test(url) || httpsPattern.test(url)) {
     return { valid: true };
