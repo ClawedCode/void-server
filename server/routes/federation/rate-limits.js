@@ -1,0 +1,50 @@
+// Rate limits for the federation routes: one for every route, a stricter one for memory imports
+
+const rateLimit = require('express-rate-limit');
+
+// Rate limiting configuration (can be overridden via environment variables)
+// Bounded env var parser to prevent DoS via misconfiguration
+function boundedInt(envVar, defaultVal, min, max) {
+  const val = parseInt(process.env[envVar], 10);
+  if (isNaN(val)) return defaultVal;
+  return Math.max(min, Math.min(max, val));
+}
+
+const RATE_LIMIT_WINDOW_MS = boundedInt('FEDERATION_RATE_LIMIT_WINDOW_MS', 60000, 1000, 3600000); // 1 minute
+const RATE_LIMIT_MAX = boundedInt('FEDERATION_RATE_LIMIT_MAX', 60, 1, 1000); // 60 requests per window
+const RATE_LIMIT_MEMORY_MAX = boundedInt('FEDERATION_RATE_LIMIT_MEMORY_MAX', 10, 1, 100); // 10 memory ops per window
+
+// General rate limiter for federation routes
+// Uses default IP-based key generator which handles IPv6 properly
+const federationRateLimiter = rateLimit({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  max: RATE_LIMIT_MAX,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    console.log(`⚠️ Federation rate limit exceeded for ${req.ip}`);
+    res.status(429).json({
+      success: false,
+      error: 'Too many requests. Please slow down.',
+      retryAfter: Math.ceil(RATE_LIMIT_WINDOW_MS / 1000)
+    });
+  }
+});
+
+// Stricter rate limiter for memory operations
+const memoryOperationRateLimiter = rateLimit({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  max: RATE_LIMIT_MEMORY_MAX,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    console.log(`⚠️ Memory operation rate limit exceeded for ${req.ip}`);
+    res.status(429).json({
+      success: false,
+      error: 'Too many memory operations. Please slow down.',
+      retryAfter: Math.ceil(RATE_LIMIT_WINDOW_MS / 1000)
+    });
+  }
+});
+
+module.exports = { federationRateLimiter, memoryOperationRateLimiter };
