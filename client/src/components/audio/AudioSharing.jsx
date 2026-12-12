@@ -130,7 +130,7 @@ export default function AudioSharing() {
 
     setLastImport(res);
     const action = dryRun ? 'Would import' : 'Imported';
-    toast.success(`${action} ${res.imported} tracks (${res.skipped} duplicates)`);
+    toast.success(`${action} ${res.imported} tracks for review (${res.skipped} duplicates)`);
     if (!dryRun) fetchData();
   };
 
@@ -147,7 +147,7 @@ export default function AudioSharing() {
     setSyncing(null);
     if (!res) return;
 
-    toast.success(`Synced ${res.imported} tracks from peer (${res.skipped} duplicates)`);
+    toast.success(`Synced ${res.imported} tracks for review (${res.skipped} duplicates)`);
     fetchData();
   };
 
@@ -306,6 +306,11 @@ export default function AudioSharing() {
                 {lastImport.dryRun ? 'Preview: ' : ''}
                 {lastImport.imported} imported, {lastImport.skipped} duplicates
                 {lastImport.errors?.length > 0 && `, ${lastImport.errors.length} errors`}
+                {lastImport.signatureErrors?.length > 0 &&
+                  `, ${lastImport.signatureErrors.length} unsigned or badly signed`}
+                {!lastImport.dryRun &&
+                  lastImport.imported > 0 &&
+                  '. Imported tracks wait in the library until you approve them.'}
               </p>
             </div>
           )}
