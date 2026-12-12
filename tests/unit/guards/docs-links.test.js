@@ -3,6 +3,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
+const os = require('os')
 const path = require('path')
 const { execFileSync, spawnSync } = require('child_process')
 
@@ -67,9 +68,10 @@ test('repo paths named in backticks in AGENTS.md and the docs exist', () => {
       if (!fs.existsSync(path.join(ROOT, target)) && !ALLOWED.has(`${file}: ${span}`)) missing.push({ file, span, target })
     }
   }
-  // Generated or local-only paths (client/dist, tests/e2e/reports/, logs) are git-ignored: naming them is fine
+  // Generated or local-only paths (client/dist, tests/e2e/reports/) are ignored by the repo's .gitignore: naming them
+  // is fine. A global excludes file is left out, so the result is the same on every machine and in CI.
   const ignored = new Set(missing.length
-    ? spawnSync('git', ['check-ignore', '--stdin'], { cwd: ROOT, input: missing.map(m => m.target).join('\n'), encoding: 'utf8' })
+    ? spawnSync('git', ['-c', `core.excludesFile=${os.devNull}`, 'check-ignore', '--stdin'], { cwd: ROOT, input: missing.map(m => m.target).join('\n'), encoding: 'utf8' })
       .stdout.split('\n').filter(Boolean)
     : [])
   assert.deepEqual(missing.filter(m => !ignored.has(m.target)).map(m => `${m.file}: ${m.span}`), [])
