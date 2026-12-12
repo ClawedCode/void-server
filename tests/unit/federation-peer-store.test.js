@@ -14,8 +14,8 @@ process.env.VOID_DATA_DIR = DATA
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { FederationService, mergeTrust } = require('../../server/services/federation-service')
-const { PeerService } = require('../../server/services/peer-service')
+const { FederationService, mergeTrust } = require('../../server/services/federation/federation-service')
+const { PeerService } = require('../../server/services/federation/peer-service')
 const { getNeo4jService } = require('../../server/services/neo4j-service')
 
 // New peers raise an owner notification; nothing is stored here

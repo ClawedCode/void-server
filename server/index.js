@@ -32,7 +32,7 @@ const pluginManager = BOOTSTRAP_MODE ? null : require('./services/plugin-manager
 const federationRoutes = require('./routes/federation');
 
 // Wallet management (core functionality for federation auth)
-const walletRoutes = require('./services/wallet/routes');
+const walletRoutes = require('./routes/wallet');
 const { registerSigninTerminal } = require('./sockets/signin-terminal');
 
 // Owner key: guards plugin management, server restart and plugin APIs (all modes)
@@ -42,7 +42,7 @@ const { requireOwner, authenticateOwnerSocket } = require('./middleware/require-
 const { parseTrustProxy } = require('./middleware/locality');
 const ownerRoutes = require('./routes/owner');
 const { createPm2Routes } = require('./routes/pm2');
-const { createSystemRoutes, createDefaultHealthService } = require('./routes/system');
+const { createSystemRoutes, createDefaultHealthService, createDefaultNetworkServices } = require('./routes/system');
 const { ownerGate } = require('./middleware/owner-gate');
 const { createDegradedGate } = require('./middleware/degraded-gate');
 const pm2Service = require('./services/pm2-service');
@@ -114,6 +114,8 @@ if (!BOOTSTRAP_MODE) {
 }
 
 const PORT = process.env.PORT || 4401;
+// Every interface: other devices on the LAN or tailnet can connect (GET /api/system/exposure reports what that reaches)
+const BIND_HOST = '0.0.0.0';
 
 const app = express();
 // Opt-in: only behind a reverse proxy should req.ip (and loopback checks) honor X-Forwarded-For.
@@ -234,7 +236,7 @@ if (!bootMigrations.ok) {
 const features = getFeatureRegistry();
 app.use(createFeatureGate(features));
 features.subscribe(({ id, enabled }) => {
-  if (id === 'federation') require('./services/federation-service').setActive(enabled);
+  if (id === 'federation') require('./services/federation/federation-service').setActive(enabled);
 });
 const featuresOff = features.list().filter(f => !f.enabled).map(f => f.id);
 if (featuresOff.length) console.log(`🔌 Features turned off: ${featuresOff.join(', ')} (Settings › Features)`);
@@ -391,10 +393,13 @@ app.post('/api/server/restart', requireOwner, (req, res) => {
 app.use('/api/pm2', createPm2Routes({ pm2: pm2Service }));
 
 // ============================================================================
-// System health API (owner-only): aggregate subsystem report + warning dismissals
+// System API (owner-only): health report + warning dismissals, network exposure and Tailscale HTTPS
 // ============================================================================
 
-app.use('/api/system', createSystemRoutes({ health: createDefaultHealthService({ bootstrap: BOOTSTRAP_MODE }) }));
+app.use('/api/system', createSystemRoutes({
+  health: createDefaultHealthService({ bootstrap: BOOTSTRAP_MODE }),
+  ...createDefaultNetworkServices({ listenAddress: () => server.address(), port: Number(PORT), bindHost: BIND_HOST })
+}));
 
 // ============================================================================
 // Static Files / Dev Proxy
@@ -436,7 +441,7 @@ const startHttp = () => {
   // Global async error handler - catches unhandled errors in async route handlers (messages scrubbed)
   app.use(errorHandler);
 
-  server.listen(PORT, '0.0.0.0', () => {
+  server.listen(PORT, BIND_HOST, () => {
     if (LITE_MODE) {
       console.log(`✨ Void Server Lite running on port ${PORT}`);
       console.log(`🔗 Federation relay: /api/federation/relay/status`);
@@ -504,7 +509,7 @@ const gracefulShutdown = () => {
 
   // Remove the services' jobs and one-shot timers: backup schedule, federation bootstrap/relay,
   // peer health checks, DHT refresh
-  ['./services/backup-service', './services/federation-service', './services/peer-service', './services/dht-service']
+  ['./services/backup-service', './services/federation/federation-service', './services/federation/peer-service', './services/federation/dht-service']
     .forEach(name => loadedModule(name)?.stop());
 
   // Close the Neo4j driver once running jobs (a backup, say) are done with it; exit waits for it

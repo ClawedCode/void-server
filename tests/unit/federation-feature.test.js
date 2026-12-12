@@ -9,9 +9,9 @@ const { getScheduler } = require('../../server/services/scheduler')
 const job = (id) => getScheduler().get(id)
 
 test('peer health checks, DHT refresh and peer discovery are federation jobs', () => {
-  const peer = require('../../server/services/peer-service')
-  const dht = require('../../server/services/dht-service')
-  const federation = require('../../server/services/federation-service')
+  const peer = require('../../server/services/federation/peer-service')
+  const dht = require('../../server/services/federation/dht-service')
+  const federation = require('../../server/services/federation/federation-service')
   peer.stop()
   dht.stop()
 
@@ -32,7 +32,7 @@ test('peer health checks, DHT refresh and peer discovery are federation jobs', (
 })
 
 test('setActive(false) drops the relay and the pending discovery; setActive(true) reconnects', () => {
-  const { FederationService } = require('../../server/services/federation-service')
+  const { FederationService } = require('../../server/services/federation/federation-service')
   const service = new FederationService()
   const calls = []
   service.relayClient = { disconnect: () => calls.push('disconnect'), connect: () => calls.push('connect') }
@@ -47,7 +47,7 @@ test('setActive(false) drops the relay and the pending discovery; setActive(true
 })
 
 test('setActive(true) leaves a DHT-only node without a relay alone', () => {
-  const { FederationService } = require('../../server/services/federation-service')
+  const { FederationService } = require('../../server/services/federation/federation-service')
   const service = new FederationService()
   service.relayClient = null
   service.setActive(false)
@@ -56,7 +56,7 @@ test('setActive(true) leaves a DHT-only node without a relay alone', () => {
 })
 
 test('the module-level hook never creates the service just to suspend it', () => {
-  const federation = require('../../server/services/federation-service')
+  const federation = require('../../server/services/federation/federation-service')
   federation.stop()
   assert.doesNotThrow(() => federation.setActive(false))
   assert.doesNotThrow(() => federation.setActive(true))

@@ -121,36 +121,6 @@ async function getRecentMemories(limit = 3, minImportance = 0.7, neo4j = getNeo4
 }
 
 /**
- * Extract keywords from text for memory search
- */
-function extractKeywords(text) {
-  if (!text) return [];
-
-  // Remove common words and extract significant terms
-  const stopWords = new Set([
-    'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
-    'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could',
-    'should', 'may', 'might', 'must', 'shall', 'can', 'need', 'dare',
-    'to', 'of', 'in', 'for', 'on', 'with', 'at', 'by', 'from', 'as',
-    'into', 'through', 'during', 'before', 'after', 'above', 'below',
-    'and', 'but', 'or', 'nor', 'so', 'yet', 'both', 'either', 'neither',
-    'not', 'only', 'own', 'same', 'than', 'too', 'very', 'just', 'also',
-    'i', 'me', 'my', 'we', 'our', 'you', 'your', 'he', 'him', 'his',
-    'she', 'her', 'it', 'its', 'they', 'them', 'their', 'this', 'that',
-    'what', 'which', 'who', 'whom', 'how', 'when', 'where', 'why'
-  ]);
-
-  // Extract words, filter out stop words and short words
-  const words = text.toLowerCase()
-    .replace(/[^\w\s@#]/g, ' ')
-    .split(/\s+/)
-    .filter(word => word.length > 2 && !stopWords.has(word));
-
-  // Keep unique words
-  return [...new Set(words)];
-}
-
-/**
  * Get relevant memories for content generation, with how each was found
  *
  * @param {Object} context
@@ -271,44 +241,11 @@ function formatMemoriesForPrompt(memories) {
   return output;
 }
 
-/**
- * Create a new memory from a chat exchange
- */
-async function createMemoryFromChat(userMessage, aiResponse, metadata = {}) {
-  const memoryService = require('./memory-service');
-
-  // Extract key information for the memory
-  const contentText = `User said: "${userMessage.substring(0, 200)}..." | Response included: "${aiResponse.substring(0, 200)}..."`;
-
-  const memory = {
-    content: {
-      text: contentText,
-      context: metadata.template || 'chat',
-      impact: 'conversation',
-      significance: 'normal'
-    },
-    category: metadata.category || 'social',
-    stage: 1,
-    importance: metadata.importance || 0.5,
-    type: 'interaction',
-    source: 'chat',
-    relatedUsers: metadata.userHandle ? [metadata.userHandle] : [],
-    tags: extractKeywords(userMessage).slice(0, 5),
-    // A chat with a space writes into that space
-    scope: metadata.scope
-  };
-
-  return await memoryService.createMemory(memory);
-}
-
 module.exports = {
   getRelevantMemories,
   retrieveRelevantMemories,
   buildMemoryDebug,
   formatMemoriesForPrompt,
-  extractKeywords,
-  createMemoryFromChat,
-  getMemoriesAboutUser,
   getMemoriesByCategory,
   getRecentMemories
 };

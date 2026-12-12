@@ -612,61 +612,6 @@ async function checkPinata() {
 }
 
 /**
- * Pin file to Pinata
- */
-async function pinFileToPinata(filePath, metadata = {}) {
-  const config = await loadConfig();
-  const fileContent = await fs.readFile(filePath);
-  const filename = metadata.name || path.basename(filePath);
-
-  // Build multipart form data
-  const boundary = '----PinataBoundary' + Date.now();
-
-  const pinataMetadata = JSON.stringify({
-    name: filename,
-    keyvalues: {
-      type: metadata.type || detectFileType(filename),
-      source: 'void-server'
-    }
-  });
-
-  const parts = [
-    `--${boundary}`,
-    `Content-Disposition: form-data; name="file"; filename="${filename}"`,
-    'Content-Type: application/octet-stream',
-    '',
-    fileContent.toString('binary'),
-    `--${boundary}`,
-    'Content-Disposition: form-data; name="pinataMetadata"',
-    'Content-Type: application/json',
-    '',
-    pinataMetadata,
-    `--${boundary}--`
-  ];
-
-  const formData = parts.join('\r\n');
-
-  const result = await pinataRequest('/pinning/pinFileToIPFS', {
-    headers: {
-      'Content-Type': `multipart/form-data; boundary=${boundary}`,
-      'Content-Length': Buffer.byteLength(formData, 'binary')
-    },
-    body: Buffer.from(formData, 'binary'),
-    timeout: 120000
-  });
-
-  console.log(`📌 Pinned to Pinata: ${result.IpfsHash} (${filename})`);
-
-  return {
-    cid: result.IpfsHash,
-    name: filename,
-    size: result.PinSize,
-    timestamp: result.Timestamp,
-    gatewayUrl: `${config.pinata.gateway}/${result.IpfsHash}`
-  };
-}
-
-/**
  * Pin existing CID to Pinata by fetching from local IPFS and uploading
  * (Free plan doesn't support pinByHash, so we fetch and re-upload)
  */
@@ -804,7 +749,6 @@ module.exports = {
   loadConfig,
   saveConfig,
   checkDaemon,
-  checkNatStatus,
   pinFile,
   pinBuffer,
   pinUrl,
@@ -812,12 +756,9 @@ module.exports = {
   unpin,
   listPins,
   getStatus,
-  detectFileType,
   // Pinata
   checkPinata,
-  pinFileToPinata,
   pinByHashToPinata,
   unpinFromPinata,
-  listPinataFiles,
-  updatePinPinataStatus
+  listPinataFiles
 };

@@ -8,7 +8,7 @@ const path = require('path')
 const bip39 = require('bip39')
 const express = require('express')
 const { buildPluginContext } = require('../../server/plugin-loader')
-const { createPluginDatasets } = require('../../server/services/plugin-datasets')
+const { createPluginDatasets } = require('../../server/services/plugin-api/plugin-datasets')
 const { secretKinds, registerSecret } = require('../../server/lib/scrub')
 
 const alnum = (n) => Array.from({ length: n }, (_, i) => 'aB3dE5gH7jK9mN2pQ4sT6vW8xY'[(i * 7) % 26]).join('')

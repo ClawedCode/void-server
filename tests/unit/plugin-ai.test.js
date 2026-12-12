@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { createPluginAi } = require('../../server/services/plugin-ai')
+const { createPluginAi } = require('../../server/services/plugin-api/plugin-ai')
 
 const fakeProvider = (result) => {
   const calls = []

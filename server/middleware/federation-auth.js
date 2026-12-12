@@ -9,7 +9,7 @@ const DEFAULT_ALLOW_PATHS = new Set(['/manifest', '/identity', '/ping']);
 let federationServiceInstance = null;
 function getFederationServiceLazy() {
   if (!federationServiceInstance) {
-    const { getFederationService } = require('../services/federation-service');
+    const { getFederationService } = require('../services/federation/federation-service');
     federationServiceInstance = getFederationService();
   }
   return federationServiceInstance;

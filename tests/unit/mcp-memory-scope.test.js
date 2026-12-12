@@ -5,7 +5,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 
 const { createMemoryTools } = require('../../server/services/mcp/memory-tools')
-const { createPluginMemory } = require('../../server/services/plugin-memory')
+const { createPluginMemory } = require('../../server/services/plugin-api/plugin-memory')
 
 const mem = (id, scope) => ({ id, content: { text: `memory ${id}` }, category: 'void', importance: 0.5, tags: [], ...(scope && { scope }) })
 const all = [mem('shared-1'), mem('work-1', 'space:work'), mem('ana-1', 'person:ana')]

@@ -174,8 +174,6 @@ const setRuntimeSettings = (id, patch = {}, opts) => {
 
 module.exports = {
   MASK,
-  CORRUPT_MESSAGE,
-  ConfigCorruptError,
   loadAiConfig,
   getConfig,
   saveAiConfig,
@@ -184,5 +182,5 @@ module.exports = {
   getAssignments,
   setAssignments,
   getRuntimeSettings,
-  setRuntimeSettings,
+  setRuntimeSettings
 };

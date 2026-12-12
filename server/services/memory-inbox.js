@@ -367,7 +367,6 @@ function getMemoryInbox() {
 
 module.exports = {
   MAX_ITEMS,
-  MAX_BULK,
   KINDS,
   isUntrustedSource,
   createMemoryInbox,
@@ -375,7 +374,6 @@ module.exports = {
   registerApprovalHook,
   approvalHooks,
   validateBulk,
-  validateEdits,
   isInboxId,
   hashText
 }

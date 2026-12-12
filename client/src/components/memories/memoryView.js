@@ -45,7 +45,6 @@ const MODE_TEXT = {
   'vector-only': 'Vector only',
   'in-process-vector-only': 'In-process vector only',
   'fulltext-only': 'Text only',
-  'file-backup': 'File backup (Neo4j offline)',
   none: 'No search',
 };
 
@@ -57,7 +56,6 @@ const NOTE_TEXT = {
   'vector-index-unsupported':
     'This Neo4j has no vector index support: similarity computed in-process (slow on large graphs)',
   'fulltext-index-unavailable': 'Full-text index unavailable: text matching skipped',
-  'neo4j-unavailable': 'Neo4j offline: searched the file backup',
   'reembed-needed':
     'Some memories were embedded with a different model and are left out of vector search until you re-embed them',
 };

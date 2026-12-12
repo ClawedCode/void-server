@@ -36,7 +36,7 @@ test('core and bundled-plugin routes register only under the gated API prefixes'
 })
 
 test('the wallet router mounted at /wallet serves only /api routes', () => {
-  const text = fs.readFileSync(path.join(ROOT, 'server/services/wallet/routes.js'), 'utf8')
+  const text = fs.readFileSync(path.join(ROOT, 'server/routes/wallet.js'), 'utf8')
   const paths = [...text.matchAll(/router\.(get|post|put|patch|delete|all|use)\(\s*(['"`][^'"`]*['"`])/g)].map(m => m[2])
   assert.ok(paths.length > 0)
   assert.deepEqual(paths.filter(p => !/^['"`]\/api\//.test(p)), [])

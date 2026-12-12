@@ -146,16 +146,6 @@ function getDescendants(chat, messageId) {
 }
 
 /**
- * Find all leaf nodes (messages with no children) in the tree
- */
-function getLeafNodes(chat) {
-  const allIds = new Set(Object.keys(chat.messages || {}));
-  const parentIds = new Set(Object.values(chat.messages || {}).map(m => m.parentId).filter(Boolean));
-
-  return [...allIds].filter(id => !parentIds.has(id));
-}
-
-/**
  * Get tree structure for visualization
  * Returns nested structure suitable for rendering
  */
@@ -383,7 +373,6 @@ module.exports = {
   countTurns,
   getChildren,
   getDescendants,
-  getLeafNodes,
   getTreeStructure,
   // Changes
   createBranch,
