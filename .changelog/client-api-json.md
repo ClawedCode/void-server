@@ -1,4 +1,0 @@
----
-section: Changed
----
-- **Pages call the server through one helper** - Chat, conversation tree, Federation, IPFS, Browser Profiles, Templates, Variables, Memories (with its Settings, Maintenance and Graph tabs), Wallet and its dialogs, and the app shell now use `apiJson`. A failed request shows the server's message in a toast, and a page whose data cannot be loaded shows what failed with a Retry button instead of a spinner that never ends (IPFS, Federation, Browser Profiles, Wallet, backup status, memory settings and graph, conversation tree). Busy buttons no longer stay stuck after a network error. `apiJson` gains a `requireSuccess` option for routes that report a failure with a 200, and its errors carry the HTTP `status` and the parsed body. A new `LoadError` component joins the UI kit, and lint now rejects a bare `fetch` in pages and components (streams, uploads and downloads keep it with a commented exception; the audio components follow in #157)

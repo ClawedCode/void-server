@@ -1,4 +1,0 @@
----
-section: Added
----
-- **Hybrid memory search** - Memory search for chat context and `GET /api/memories/search` now queries a Neo4j vector index (`memory_embedding_vector`) and a full-text index (`memory_text_fulltext`) and merges the two lists with reciprocal rank fusion (k=60, `MEMORY_RRF_K` to change it), instead of loading every embedding into the server. Both indexes are created idempotently when Neo4j connects; the vector index is sized from the embedding model (or the stored embeddings when Ollama is down), and a model with a different vector size re-creates it and reports how many memories need re-embedding. Each result carries its provenance (`sources`, `vectorRank`, `vectorScore`, `textRank`, `textScore`, `fusedScore`) and each search its mode: full-text only when no embedding is available, in-process cosine similarity with a warning on Neo4j older than 5.11. The chat Debug Info lists every recalled memory and why it matched

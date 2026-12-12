@@ -1,5 +1,0 @@
----
-section: Documentation
----
-- **Contributor and agent docs** - Repo skills in `.claude/skills/` (`add-page`, `add-plugin`, `ship`) with checklists for adding a core page, adding an in-tree plugin or capability, and the full pre-PR check list; short `AGENTS.md` files for `server/`, `client/`, `plugins/` and `scripts/`, linked from a shorter root `AGENTS.md`
-- **Decisions, product and UX** - Architecture decision records in `docs/decisions/` (native server with Docker infrastructure, `data/` as the single source of truth, owner key and password sessions, plugin capabilities, changelog fragments, feature switches, Neo4j, federation scope, peer discovery, Ollama-only embeddings, token gating, no shell strings), with the decision sections moved out of `PLAN.md`; `docs/PRD.md` (what void-server is, who it is for, and an explicit "Must not" list); `docs/UX.md` (loading, empty, unavailable, stale and error states with the UI kit components, toasts versus inline errors, confirm dialogs, touch targets, narrow screens); a common-symptoms table in `docs/TROUBLESHOOTING.md`. The README now asks for Node.js 22+, matching `engines.node`
