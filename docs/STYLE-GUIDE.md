@@ -211,6 +211,8 @@ console.log(`✅ Success message with ${count} items`);
 console.log(`❌ Error: ${error.message}`);
 ```
 
+Don't log the request itself in a route (`📋 GET /api/...`): `server/middleware/request-log.js` writes one line per API write once it is answered, `✅ POST /api/backup/run 200 1204ms` (`⚠️` for a 4xx, `❌` for a 5xx). Reads are not logged, so page loads and polls stay out of the live log, and neither are writes machines send in bulk (browser error reports, walkthrough progress, MCP tool calls). The line holds the path only, scrubbed, never the query string, body or headers. A route logs what the request line can't tell: the outcome (`✅ Created wallet "x" with 3 addresses`) or why it failed.
+
 ### Emoji Conventions
 
 | Emoji | Usage |
@@ -252,6 +254,7 @@ Reach for these in `server/lib/` (and `server/middleware/`) before writing the p
 | `input-sanitizer.js` | `wrapUntrusted(text, { label })` for text the owner did not write before it reaches a model, `detectInjection(text)` (log the codes, not the text), `neutralizeTemplateSyntax(text)`; see [AI-SAFETY.md](AI-SAFETY.md) |
 | `agent-safety/` | Trust tiers (`createTrustStore`), message `fingerprint`s, a dry-run `createSender` and the code-only `safetyLog`, for features that act on their own |
 | `middleware/request-id.js` | Sets `req.id` and `X-Request-Id`; error log lines include it |
+| `middleware/request-log.js` | The request log line for API writes (method, path, status, duration); routes don't log requests themselves |
 
 ## Available Icons
 

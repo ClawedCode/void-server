@@ -26,14 +26,12 @@ const createJobsRoutes = ({ scheduler = getScheduler() } = {}) => {
 
   router.patch('/:id', async (req, res) => {
     const id = jobIdOf(req);
-    console.log(`✏️ PATCH /api/jobs/${id} ${Object.keys(req.body || {}).join(',')}`);
     const job = await scheduler.update(id, req.body);
     res.json({ success: true, job });
   });
 
   router.post('/:id/run', async (req, res) => {
     const id = jobIdOf(req);
-    console.log(`🔄 POST /api/jobs/${id}/run`);
     const { job } = await scheduler.runNow(id);
     res.status(202).json({ success: true, job });
   });

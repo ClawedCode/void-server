@@ -26,7 +26,6 @@ function createInboxRouter({ inbox, audit: auditLog = audit } = {}) {
   const service = () => inbox || getMemoryInbox()
 
   router.get('/', async (req, res) => {
-    console.log('📋 GET /api/memories/inbox')
     res.json({ success: true, ...await service().list() })
   })
 
@@ -37,14 +36,12 @@ function createInboxRouter({ inbox, audit: auditLog = audit } = {}) {
   router.put('/settings', async (req, res) => {
     if (typeof req.body?.autoApproveModel !== 'boolean') throw new HttpError(400, 'autoApproveModel must be true or false')
     const settings = await service().updateSettings({ autoApproveModel: req.body.autoApproveModel })
-    console.log(`✏️ PUT /api/memories/inbox/settings autoApproveModel=${settings.autoApproveModel}`)
     auditLog.record(req, 'memory.inbox.settings', null, { autoApproveModel: settings.autoApproveModel })
     res.json({ success: true, settings })
   })
 
   router.post('/bulk', async (req, res) => {
     const body = validateBulk(req.body)
-    console.log(`📥 POST /api/memories/inbox/bulk action=${body.action} ids=${body.ids.length}`)
     const result = await service().bulk(body)
     const doneIds = result.done.map(d => d.id)
     auditLog.record(req, 'memory.inbox.bulk', null, { action: body.action, ids: doneIds, done: doneIds.length, failed: result.failed.length })
@@ -53,7 +50,6 @@ function createInboxRouter({ inbox, audit: auditLog = audit } = {}) {
 
   router.post('/:id/approve', async (req, res) => {
     const id = itemId(req)
-    console.log(`✅ POST /api/memories/inbox/${id}/approve`)
     const result = await service().approve(id, req.body || {})
     auditLog.record(req, 'memory.inbox.approve', id, { memoryId: result.memory.id, kind: result.kind, edited: result.edited })
     res.json({ success: true, ...result })
@@ -61,7 +57,6 @@ function createInboxRouter({ inbox, audit: auditLog = audit } = {}) {
 
   router.post('/:id/dismiss', async (req, res) => {
     const id = itemId(req)
-    console.log(`🗑️ POST /api/memories/inbox/${id}/dismiss`)
     const result = await service().dismiss(id)
     auditLog.record(req, 'memory.inbox.dismiss', id, { kind: result.kind })
     res.json({ success: true, ...result })

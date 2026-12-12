@@ -138,7 +138,6 @@ router.get('/library/:trackId', async (req, res) => {
  */
 router.get('/library/:trackId/analysis', async (req, res) => {
   const { cached, analysis } = await soundtrackAnalysis.analyzeTrack(req.params.trackId);
-  console.log(`🎵 GET /api/audio/library/${req.params.trackId}/analysis frames=${analysis.frameCount} cached=${cached}`);
   res.json({ success: true, cached, analysis });
 });
 
