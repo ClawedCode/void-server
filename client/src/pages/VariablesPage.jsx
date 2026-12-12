@@ -237,26 +237,26 @@ function VariablesPage() {
                     return (
                       <div key={variable.id} className="card">
                         <div
-                          className="flex items-center justify-between cursor-pointer"
+                          className="flex flex-wrap items-center justify-between gap-2 cursor-pointer"
                           onClick={() =>
                             setExpandedVariable(
                               expandedVariable === variable.id ? null : variable.id
                             )
                           }
                         >
-                          <div className="flex items-center gap-3">
+                          <div className="flex flex-1 min-w-48 items-center gap-3">
                             {expandedVariable === variable.id ? (
-                              <ChevronDown size={18} className="text-text-secondary" />
+                              <ChevronDown size={18} className="shrink-0 text-text-secondary" />
                             ) : (
-                              <ChevronRight size={18} className="text-text-secondary" />
+                              <ChevronRight size={18} className="shrink-0 text-text-secondary" />
                             )}
-                            <div>
+                            <div className="min-w-0">
                               <h3 className="font-medium text-text-primary">{variable.name}</h3>
                               <p className="text-sm text-text-secondary">{variable.description}</p>
                             </div>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs px-2 py-1 rounded bg-primary/10 text-primary font-mono">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs px-2 py-1 rounded break-all bg-primary/10 text-primary font-mono">
                               {`{{${variable.id}}}`}
                             </span>
                             {variable.isCore && (
@@ -271,55 +271,57 @@ function VariablesPage() {
                                 {varUsage.length}
                               </span>
                             )}
-                            <button
-                              onClick={e => {
-                                e.stopPropagation();
-                                setHistoryFor(variable);
-                              }}
-                              className="p-2 rounded hover:bg-border/50 text-text-secondary"
-                              title="History"
-                              data-testid={`variable-history-${variable.id}`}
-                            >
-                              <History size={16} />
-                            </button>
-                            <button
-                              onClick={e => {
-                                e.stopPropagation();
-                                handleEdit(variable);
-                              }}
-                              className="p-2 rounded hover:bg-border/50 text-text-secondary"
-                              title="Edit"
-                            >
-                              <Edit size={16} />
-                            </button>
-                            {variable.isCore ? (
+                            <div className="flex items-center">
                               <button
                                 onClick={e => {
                                   e.stopPropagation();
-                                  handleReset(variable.id);
+                                  setHistoryFor(variable);
                                 }}
-                                className="p-2 rounded hover:bg-warning/20 text-warning"
-                                title="Reset to default"
+                                className="touch-target p-2 rounded hover:bg-border/50 text-text-secondary"
+                                title="History"
+                                data-testid={`variable-history-${variable.id}`}
                               >
-                                <RotateCcw size={16} />
+                                <History size={16} />
                               </button>
-                            ) : (
                               <button
                                 onClick={e => {
                                   e.stopPropagation();
-                                  handleDelete(variable.id);
+                                  handleEdit(variable);
                                 }}
-                                className={`p-2 rounded ${
-                                  varUsage.length > 0
-                                    ? 'text-text-tertiary cursor-not-allowed'
-                                    : 'hover:bg-error/20 text-error'
-                                }`}
-                                title={varUsage.length > 0 ? 'In use by templates' : 'Delete'}
-                                disabled={varUsage.length > 0}
+                                className="touch-target p-2 rounded hover:bg-border/50 text-text-secondary"
+                                title="Edit"
                               >
-                                <Trash2 size={16} />
+                                <Edit size={16} />
                               </button>
-                            )}
+                              {variable.isCore ? (
+                                <button
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    handleReset(variable.id);
+                                  }}
+                                  className="touch-target p-2 rounded hover:bg-warning/20 text-warning"
+                                  title="Reset to default"
+                                >
+                                  <RotateCcw size={16} />
+                                </button>
+                              ) : (
+                                <button
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    handleDelete(variable.id);
+                                  }}
+                                  className={`touch-target p-2 rounded ${
+                                    varUsage.length > 0
+                                      ? 'text-text-tertiary cursor-not-allowed'
+                                      : 'hover:bg-error/20 text-error'
+                                  }`}
+                                  title={varUsage.length > 0 ? 'In use by templates' : 'Delete'}
+                                  disabled={varUsage.length > 0}
+                                >
+                                  <Trash2 size={16} />
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
 

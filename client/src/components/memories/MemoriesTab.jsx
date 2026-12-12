@@ -338,7 +338,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
       )}
 
       {/* Search and Filter */}
-      <div className="flex gap-3 items-center">
+      <div className="flex flex-wrap gap-3 items-center">
         <div className="relative flex-grow" style={{ minWidth: '200px' }}>
           <input
             ref={searchRef}

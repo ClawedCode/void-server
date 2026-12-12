@@ -67,7 +67,7 @@ function Tabs({
   const panel = typeof children === 'function' ? children(active) : children;
 
   return (
-    <div className={vertical ? `flex gap-4 ${className}` : className} data-testid={testId}>
+    <div className={`${vertical ? 'flex gap-4 ' : ''}min-w-0 ${className}`} data-testid={testId}>
       <div
         role="tablist"
         aria-label={label}
@@ -98,7 +98,7 @@ function Tabs({
               onClick={() => select(tab.id)}
               onKeyDown={event => onKeyDown(event, index)}
               data-testid={tab.testId ?? `tab-${tab.id}`}
-              className={`px-4 py-2 font-medium whitespace-nowrap flex items-center gap-2 transition-colors ${edge} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 ${
+              className={`px-4 py-2 min-h-[44px] sm:min-h-0 font-medium whitespace-nowrap flex items-center gap-2 transition-colors ${edge} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 ${
                 selected
                   ? 'text-primary border-primary'
                   : 'text-text-secondary border-transparent hover:text-text-primary'

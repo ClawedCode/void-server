@@ -88,7 +88,7 @@ Pass the service to factories that take an `embedding` dependency (`createHybrid
 
 | Rule | Ignores | Why |
 |------|---------|-----|
-| `memory-graph-down` | `503 (Service Unavailable)` from `/api/memories/...` | Neo4j is unreachable (Memories › Hygiene asks for missing sources) |
+| `memory-graph-down` | `503 (Service Unavailable)` from `/api/memories` and `/api/memories/...` | Neo4j is unreachable (the Memories list; Memories › Hygiene asks for missing sources) |
 | `pm2-unavailable` | `500 (Internal Server Error)` from `/api/pm2/processes` | the server is not run under PM2 (Logs page) |
 
 Ignored errors stay in the report under `ignored` with the rule id. Add a rule only for a failure the dead services cause, taken from a real run's message, and add its case to `tests/unit/client-smoke.test.js`.

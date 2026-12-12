@@ -80,7 +80,7 @@ Slide-in side panel for small screens. Stays mounted (inert while closed) so it 
 
 ### Tabs
 
-Tablist with a roving tabindex: one tab is in the Tab order; Left/Right (Up/Down when vertical) move and select, Home/End jump, disabled tabs are skipped. Tabs get `data-testid="tab-<id>"` unless the tab sets `testId`.
+Tablist with a roving tabindex: one tab is in the Tab order; Left/Right (Up/Down when vertical) move and select, Home/End jump, disabled tabs are skipped. Tabs get `data-testid="tab-<id>"` unless the tab sets `testId`. A horizontal tablist that is wider than its container scrolls sideways inside itself, so the page doesn't. Below the `sm` breakpoint each tab is at least 44 px tall.
 
 | Prop                 | Type                                         | Default        | Notes                                                                             |
 | -------------------- | -------------------------------------------- | -------------- | --------------------------------------------------------------------------------- |
