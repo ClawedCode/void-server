@@ -211,7 +211,7 @@ class RelayClientService {
       const fullManifest = { ...manifest, serverId };
 
       // Record the peer as seen on the relay (the federation service copies it to Neo4j)
-      this.federationService?.addPeer(fullManifest, `relay://${serverId}`, { trustLevel: 'seen' });
+      this.federationService?.addPeer(fullManifest, `relay://${serverId}`, { trustLevel: 'seen', reached: true });
 
       broadcast('federation:peer-update', {
         type: 'joined',
@@ -408,7 +408,7 @@ class RelayClientService {
           const fullManifest = { ...peer.manifest, serverId: peer.serverId };
 
           // Record the peer as seen on the relay (matches relay:peer-joined behavior)
-          this.federationService?.addPeer(fullManifest, `relay://${peer.serverId}`, { trustLevel: 'seen' });
+          this.federationService?.addPeer(fullManifest, `relay://${peer.serverId}`, { trustLevel: 'seen', reached: true });
         }
 
         broadcast('federation:relay-registered', {

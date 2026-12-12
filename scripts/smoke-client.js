@@ -25,7 +25,8 @@ const {
   reportFileName,
   previousReportName,
   diffReports,
-  verdict
+  verdict,
+  storeOwnerKey
 } = require('./lib/client-smoke')
 
 const ROOT = path.join(__dirname, '..')
@@ -208,7 +209,7 @@ const fold = (errors) => {
 // One route at one size, in a fresh context (empty cache, so the bytes are a first load).
 const visit = async (browser, baseUrl, ownerKey, route, viewport) => {
   const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height } })
-  await context.addInitScript(k => localStorage.setItem('void-owner-key', k), ownerKey)
+  await context.addInitScript(storeOwnerKey, ownerKey)
   const page = await context.newPage()
   const raw = []
   const sizes = []

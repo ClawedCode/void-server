@@ -47,6 +47,7 @@ data/
 ├── void-plugin-animation/ # Animation workspace: creations/<id>.json per creation, plus its versions' code (see below)
 ├── void-plugin-cards/  # Cards plugin: renders/<id>.png and <id>.json per rendered card (see below)
 ├── void-plugin-livecode/ # Live code plugin: state.json (session, pending suggestions, blocks) and keys.json (see below)
+├── void-plugin-devtools/ # Devtools plugin: sessions/<id>.json per agent console session (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── void-plugin-vocals/ # Vocals plugin: takes/<id>.json and <id>.wav, the Piper model setting (see below)
 ├── ai-providers.json   # AI provider configuration
@@ -318,6 +319,14 @@ Ids are `<base36 time>-<12 hex digits>`. At most 500 renders are kept; the page 
 | `keys.json` | `{ submitterKey }`: the random key that signs submitter cookies and keys the address hashes (0600), created on first use. Deleting it invalidates every submitter cookie and makes existing blocks match by id only. |
 
 Approved suggestions are not kept here: they are items of the plugin's `approved` queue, `queues/void-plugin-livecode/approved.json` (see [Queues](#queues)), payload `{ text, name, signals, sessionId, edited, submittedAt, approvedAt }`. Closing a session clears `session` and keeps `pending` and `blocked`. Deleting the directory closes the session and forgets pending suggestions and blocks.
+
+### Devtools plugin (`data/void-plugin-devtools/`)
+
+| Path | Contents |
+|------|----------|
+| `sessions/<id>.json` | One agent console session (directory 0700, file 0600), written atomically when it starts and when it ends: `id`, `preset`, `presetName`, `harness`, `harnessLabel`, `prompt` (as typed), `timeoutMinutes`, `status` (`running`, `done`, `failed`, `timeout`, `cancelled`, `interrupted`), `startedAt`, `endedAt`, `exitCode`, `error`, `output` (stdout and stderr as they arrived, scrubbed of secrets, at most 256 KiB) and `outputTruncated`. |
+
+Ids are `<base36 time>-<6 hex digits>`. The newest 100 sessions are kept; older files are deleted when a session ends. A session still `running` when the server starts again is rewritten as `interrupted`. Deleting the directory forgets the history. The plugin keeps nothing else: processes and git state are read live.
 
 ### Image generation (`data/imagegen/`)
 

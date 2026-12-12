@@ -1,8 +1,11 @@
 // Outbound HTTP to another server: a peer, a bootstrap node or the relay hub's REST API. Every such
-// request goes through peerRequest(), the one place for the base URL, the signed identity headers,
-// the timeout, the status and JSON check and the cap on how much of an answer is read.
+// request goes through peerRequest(), the one place for the check on where the request may go, the
+// signed identity headers, the timeout, the status and JSON check and the cap on how much of an
+// answer is read.
 const { FEDERATION_MAX_BODY_SIZE } = require('../../middleware/body-parser');
 const { readCappedText: readCapped, parseJson } = require('../../lib/http-client');
+const { validateFederationEndpoint } = require('../../utils/endpoint-validation');
+const { getRelayUrl } = require('./bootstrap-nodes');
 const { signRequest, legacyPeersAllowed } = require('./peer-trust');
 
 const DEFAULT_TIMEOUT_MS = 10000;
@@ -16,9 +19,6 @@ const isRelayOnly = (endpoint) => /^relay:\/\//i.test(String(endpoint || '').tri
 
 /** What the owner is told when `action` ('direct sync', 'verification'...) is tried on a relay-only peer. */
 const relayOnlyError = (action) => `This peer is reachable only through the relay; ${action} needs a reachable address`;
-
-/** A peer endpoint without surrounding spaces or trailing slashes, ready to have a path appended. */
-const peerBaseUrl = (endpoint) => String(endpoint || '').trim().replace(/\/+$/, '');
 
 /**
  * Identity headers for a trust-gated request to the peer `audience` (its server ID): this server's
@@ -38,10 +38,10 @@ function signedIdentityHeaders(federation, { audience, method, path }) {
   };
 }
 
-async function send(endpoint, path, { body, headers, signedBy, audience, timeout, maxBytes, json }) {
+async function send(origin, path, { body, headers, signedBy, audience, timeout, maxBytes, json }) {
   const hasBody = body !== undefined;
   const method = hasBody ? 'POST' : 'GET';
-  const response = await fetch(`${peerBaseUrl(endpoint)}${path}`, {
+  const response = await fetch(`${origin}${path}`, {
     method,
     headers: {
       ...(hasBody && { 'Content-Type': 'application/json' }),
@@ -49,10 +49,16 @@ async function send(endpoint, path, { body, headers, signedBy, audience, timeout
       ...headers
     },
     ...(hasBody && { body: JSON.stringify(body) }),
+    // A redirect would send the request on to an address nothing has checked
+    redirect: 'manual',
     signal: AbortSignal.timeout(timeout)
   });
   const { status } = response;
 
+  if (status >= 300 && status < 400) {
+    await response.body?.cancel();
+    return { ok: false, status, error: `HTTP ${status}: redirects are not followed` };
+  }
   if (response.ok && !json) {
     await response.body?.cancel();
     return { ok: true, status };
@@ -69,10 +75,13 @@ async function send(endpoint, path, { body, headers, signedBy, audience, timeout
 }
 
 /**
- * One request to `path` on the server at `endpoint`. Never rejects, and never contacts a relay-only peer.
+ * One request to `path` on the server at `endpoint`. Never rejects, and never contacts a relay-only
+ * peer or an address the endpoint check refuses (utils/endpoint-validation.js): the check runs here,
+ * on every request, so it also covers an endpoint that was stored before it was made. The request
+ * goes to the endpoint's origin and a redirect is not followed.
  * Resolves { ok: true, status, data } for a 2xx answer that is JSON within the size cap, otherwise
- * { ok: false, status, error } (status 0 when the server was not reached or timed out), with the
- * answer's `text` when it was an HTTP error.
+ * { ok: false, status, error } (status 0 when the request was refused, the server was not reached
+ * or it timed out), with the answer's `text` when it was an HTTP error.
  * @param {string} endpoint - The server's base URL
  * @param {string} path - Path to request, starting with '/'
  * @param {object} [options]
@@ -87,15 +96,29 @@ async function send(endpoint, path, { body, headers, signedBy, audience, timeout
 function peerRequest(endpoint, path, options = {}) {
   if (isRelayOnly(endpoint)) return Promise.resolve({ ok: false, status: 0, error: relayOnlyError('a direct request') });
   if (options.signedBy && !options.audience) return Promise.resolve({ ok: false, status: 0, error: 'A signed request needs the server ID of the peer it is for' });
+  return checkedRequest(validateFederationEndpoint(endpoint), path, options);
+}
+
+/**
+ * One request to the relay hub's REST API, answered like peerRequest(). The hub's address is this
+ * server's own setting (RELAY_URL), not something another server supplied, so it may be a private
+ * address, such as a hub run on this machine during development.
+ */
+function relayRequest(path, options = {}) {
+  return checkedRequest(validateFederationEndpoint(getRelayUrl(), { allowPrivate: true }), path, options);
+}
+
+function checkedRequest(target, path, options) {
+  if (!target.ok) return Promise.resolve({ ok: false, status: 0, error: `Request refused: ${target.reason}` });
 
   const { timeout = DEFAULT_TIMEOUT_MS, maxBytes = FEDERATION_MAX_BODY_SIZE, json = true } = options;
-  return send(endpoint, path, { ...options, timeout, maxBytes, json })
+  return send(target.origin, path, { ...options, timeout, maxBytes, json })
     .catch(err => ({ ok: false, status: 0, error: err.message }));
 }
 
 module.exports = {
   peerRequest,
-  peerBaseUrl,
+  relayRequest,
   isRelayOnly,
   relayOnlyError,
   signedIdentityHeaders,

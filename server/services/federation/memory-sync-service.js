@@ -22,8 +22,7 @@ const { isHash, itemDigest, sinceFilter, limitFilter, definedFilters, manifestBi
 const { isShared, SHARED } = require('../memory-scope');
 const { getMemoryInbox, registerApprovalHook } = require('../memory-inbox');
 
-const { getRelayUrl } = require('./bootstrap-nodes');
-const { peerRequest } = require('./peer-http');
+const { peerRequest, relayRequest } = require('./peer-http');
 const { FEDERATION_MAX_MEMORY_IMPORT_SIZE } = require('../../middleware/body-parser');
 
 // Sync metadata stored in Neo4j
@@ -665,7 +664,6 @@ class MemorySyncService {
    */
   async getBootstrapAuthToken() {
     const federation = getFederationService();
-    const relayUrl = getRelayUrl();
 
     // Get primary wallet
     const groups = walletService.getWalletGroups();
@@ -690,7 +688,7 @@ class MemorySyncService {
     }
 
     // Exchange for session token via HTTP
-    const response = await peerRequest(relayUrl, '/api/federation/auth', {
+    const response = await relayRequest('/api/federation/auth', {
       body: { publicKey, signature: signResult.signature, message },
       timeout: 30000
     });
@@ -719,8 +717,6 @@ class MemorySyncService {
    * @param {Object} options - Export options (passed to exportMemories)
    */
   async pushBootstrapMemories(options = {}) {
-    const relayUrl = getRelayUrl();
-
     // Get auth token
     const authResult = await this.getBootstrapAuthToken();
     if (!authResult.success) {
@@ -731,7 +727,7 @@ class MemorySyncService {
     const exportData = await this.exportMemories(options);
 
     // Push to void-mud
-    const response = await peerRequest(relayUrl, '/api/federation/memories/bootstrap', {
+    const response = await relayRequest('/api/federation/memories/bootstrap', {
       headers: { 'Authorization': `Bearer ${authResult.sessionToken}` },
       body: {
         memories: exportData.memories,
@@ -763,8 +759,6 @@ class MemorySyncService {
    * @param {boolean} options.dryRun - Don't actually import, just preview
    */
   async fetchBootstrapMemories(options = {}) {
-    const relayUrl = getRelayUrl();
-
     // Get auth token
     const authResult = await this.getBootstrapAuthToken();
     if (!authResult.success) {
@@ -772,7 +766,7 @@ class MemorySyncService {
     }
 
     // Fetch from void-mud
-    const response = await peerRequest(relayUrl, '/api/federation/memories/bootstrap', {
+    const response = await relayRequest('/api/federation/memories/bootstrap', {
       headers: { 'Authorization': `Bearer ${authResult.sessionToken}` },
       timeout: 120000,
       maxBytes: FEDERATION_MAX_MEMORY_IMPORT_SIZE
@@ -817,9 +811,7 @@ class MemorySyncService {
    * Check bootstrap memory availability (no auth required)
    */
   async checkBootstrapStatus() {
-    const relayUrl = getRelayUrl();
-
-    const response = await peerRequest(relayUrl, '/api/federation/memories/bootstrap/status');
+    const response = await relayRequest('/api/federation/memories/bootstrap/status');
 
     if (!response.ok) {
       return { success: false, error: 'Failed to check bootstrap status' };

@@ -13,16 +13,10 @@ const router = express.Router();
 const isDHTMode = () => getFederationMode() === 'dht';
 
 /**
- * The DHT service, started on first use. Only call this in DHT mode: in relay mode the DHT stays
- * off (no bootstrap, no refresh job, no routing table on disk).
+ * The DHT service, started on first use (initialize() does nothing once it has run). Only call this
+ * in DHT mode: in relay mode the DHT stays off (no bootstrap, no refresh job, no routing table on disk).
  */
-function ensureDHTInitialized() {
-  const dht = getDHTService();
-  if (!dht.nodeId) {
-    dht.initialize(getFederationService());
-  }
-  return dht;
-}
+const ensureDHTInitialized = () => getDHTService().initialize(getFederationService());
 
 // Refuses DHT routes that act on the network or the routing table unless the mode is dht.
 function requireDHTMode(req, res, next) {
@@ -128,7 +122,7 @@ router.post('/dht/announce', adminUnlessPeerAnnouncement, requireDHTMode, async 
     }
   }
 
-  const added = dht.handleAnnounce(req.body);
+  const added = dht.handleAnnounce(req.body, { signed: Boolean(signature) });
 
   res.json({
     success: true,
@@ -169,7 +163,7 @@ router.post('/dht/peer-push', requireDHTMode, (req, res) => {
     }
   }
 
-  const added = dht.handlePeerPush(req.body);
+  const added = dht.handlePeerPush(req.body, { signed: Boolean(signature) });
 
   res.json({
     success: true,
@@ -218,7 +212,7 @@ router.post('/dht/bootstrap-nodes', requireFederationRole('admin'), (req, res) =
     return res.status(400).json({ success: false, error: endpointCheck.reason });
   }
 
-  addBootstrapNode(endpoint, name);
+  addBootstrapNode(endpointCheck.origin, name);
   // A running DHT picks the new node up; in relay mode peer discovery reads the list each cycle
   if (isDHTMode()) ensureDHTInitialized().loadBootstrapNodes();
 

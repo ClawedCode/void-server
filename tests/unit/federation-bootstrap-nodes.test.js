@@ -1,7 +1,10 @@
-// Bootstrap node list (built-in node in code, only custom nodes on disk) and the DHT routes, which
-// leave the DHT service untouched unless FEDERATION_MODE is dht. The federation service is a stub,
-// so no relay, DHT bootstrap node or Neo4j is contacted.
+// Bootstrap node list (the built-in node is the relay hub, in code; only custom nodes on disk) and the
+// DHT routes, which leave the DHT service untouched unless FEDERATION_MODE is dht. The federation
+// service is a stub, so no relay, DHT bootstrap node or Neo4j is contacted.
 process.env.NEO4J_URI = 'bolt://127.0.0.1:9'
+// The relay hub, and so the built-in bootstrap node (a reserved name: it never resolves)
+const HUB = 'https://hub.example'
+process.env.RELAY_URL = HUB
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
@@ -24,7 +27,7 @@ federation.getFederationService = () => ({
 })
 const routes = require('../../server/routes/federation')
 
-const DEFAULT = bootstrap.DEFAULT_BOOTSTRAP_NODES[0].endpoint
+const DEFAULT = bootstrap.DEFAULT_RELAY_URL
 const readFile = () => JSON.parse(fs.readFileSync(bootstrap.BOOTSTRAP_PATH, 'utf8'))
 const reset = (nodes) => {
   fs.mkdirSync(path.dirname(bootstrap.BOOTSTRAP_PATH), { recursive: true })
@@ -50,6 +53,7 @@ test.before(async () => {
 })
 test.after(() => {
   delete process.env.FEDERATION_MODE
+  delete process.env.RELAY_URL
   dht.stop()
   fs.rmSync(process.env.VOID_DATA_DIR, { recursive: true, force: true })
   return new Promise(resolve => server.close(resolve))
@@ -59,7 +63,7 @@ test.beforeEach((t) => {
   delete process.env.FEDERATION_MODE
 })
 
-test('loading drops persisted copies of the built-in node and repeats, and rewrites the file once', () => {
+test('loading drops persisted copies of the default hub and repeats, and rewrites the file once', () => {
   reset([
     { endpoint: DEFAULT, name: 'ClawedCode Primary', trusted: true, protected: true },
     { endpoint: 'https://peer.example', name: 'a' },
@@ -69,12 +73,13 @@ test('loading drops persisted copies of the built-in node and repeats, and rewri
   ])
   assert.deepEqual(bootstrap.loadCustomBootstrapNodes(), [{ endpoint: 'https://peer.example', name: 'a' }])
   assert.deepEqual(readFile(), [{ endpoint: 'https://peer.example', name: 'a' }])
-  assert.deepEqual(bootstrap.getBootstrapNodes().map(n => n.endpoint), [DEFAULT, 'https://peer.example'])
+  assert.deepEqual(bootstrap.getBootstrapNodes().map(n => n.endpoint), [HUB, 'https://peer.example'])
 })
 
 test('adding persists only custom nodes, each endpoint once', () => {
   reset([])
-  assert.equal(bootstrap.addBootstrapNode(DEFAULT, 'dup of built-in'), false)
+  assert.equal(bootstrap.addBootstrapNode(HUB, 'dup of built-in'), false)
+  assert.equal(bootstrap.addBootstrapNode(DEFAULT, 'the default hub'), false)
   assert.equal(bootstrap.addBootstrapNode('https://one.example', 'one'), true)
   assert.equal(bootstrap.addBootstrapNode('https://one.example/', 'one again'), false)
   assert.equal(bootstrap.addBootstrapNode('https://two.example', 'two'), true)
@@ -82,7 +87,7 @@ test('adding persists only custom nodes, each endpoint once', () => {
     { endpoint: 'https://one.example', name: 'one' },
     { endpoint: 'https://two.example', name: 'two' }
   ])
-  assert.equal(bootstrap.getBootstrapNodes().filter(n => n.endpoint === DEFAULT).length, 1)
+  assert.equal(bootstrap.getBootstrapNodes().filter(n => n.endpoint === HUB).length, 1)
 })
 
 test('a missing or unreadable file means no custom nodes', (t) => {
@@ -93,13 +98,30 @@ test('a missing or unreadable file means no custom nodes', (t) => {
   assert.deepEqual(bootstrap.loadCustomBootstrapNodes(), [])
 })
 
-test('the relay URL defaults to the built-in node and follows RELAY_URL', (t) => {
-  const saved = process.env.RELAY_URL
-  t.after(() => { if (saved === undefined) delete process.env.RELAY_URL; else process.env.RELAY_URL = saved })
+test('the relay URL defaults to the built-in hub and follows RELAY_URL, and so does the built-in node', (t) => {
+  t.after(() => { process.env.RELAY_URL = HUB })
+  reset([{ endpoint: 'https://relay.example', name: 'custom copy of the hub' }, { endpoint: 'https://peer.example', name: 'a' }])
+  const builtIn = () => bootstrap.getBootstrapNodes().filter(n => n.protected)
+
   delete process.env.RELAY_URL
-  assert.equal(bootstrap.getRelayUrl(), bootstrap.DEFAULT_RELAY_URL)
-  process.env.RELAY_URL = 'https://relay.example'
-  assert.equal(bootstrap.getRelayUrl(), 'https://relay.example')
+  assert.equal(bootstrap.getRelayUrl(), DEFAULT)
+  assert.deepEqual(builtIn(), [{ endpoint: DEFAULT, name: 'ClawedCode Primary', trusted: true, protected: true }])
+
+  // Stored as an origin; a custom node at the hub's address is left out while the hub is there, and kept on disk
+  process.env.RELAY_URL = 'https://Relay.example/hub/'
+  assert.equal(bootstrap.getRelayUrl(), 'https://Relay.example/hub/')
+  assert.deepEqual(builtIn(), [{ endpoint: 'https://relay.example', name: 'Relay hub', trusted: true, protected: true }])
+  assert.deepEqual(bootstrap.getBootstrapNodes().map(n => n.endpoint), ['https://relay.example', 'https://peer.example'])
+  assert.equal(readFile().length, 2)
+
+  // A hub on this machine is the owner's own setting: it is the built-in node too
+  process.env.RELAY_URL = 'http://localhost:4430'
+  assert.deepEqual(builtIn().map(n => n.endpoint), ['http://localhost:4430'])
+
+  // A relay URL that is not http(s) gives no built-in node (and the default hub is not contacted instead)
+  process.env.RELAY_URL = 'not a url'
+  assert.deepEqual(builtIn(), [])
+  assert.deepEqual(bootstrap.getBootstrapNodes().map(n => n.endpoint), ['https://relay.example', 'https://peer.example'])
 })
 
 test('in relay mode the DHT routes report it disabled and never start the DHT', async () => {
@@ -117,7 +139,7 @@ test('in relay mode the DHT routes report it disabled and never start the DHT', 
   assert.deepEqual(nodes.body, { success: true, enabled: false, count: 0, nodes: [] })
 
   const list = await call('GET', '/dht/bootstrap-nodes')
-  assert.deepEqual(list.body.bootstrapNodes.map(n => n.endpoint), [DEFAULT, 'https://peer.example'])
+  assert.deepEqual(list.body.bootstrapNodes.map(n => n.endpoint), [HUB, 'https://peer.example'])
 
   for (const [method, route, body] of [
     ['POST', '/dht/announce', {}],

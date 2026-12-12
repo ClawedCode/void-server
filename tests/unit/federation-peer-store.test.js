@@ -204,11 +204,16 @@ test('a new identity at a blocked peer\'s endpoint does not erase the block', as
   const { federation } = run
   federation.addPeer(manifest('void-old'), 'https://shared.example')
   federation.blockPeer('void-old')
+  // Another server's word that void-new is at that endpoint removes nobody
   federation.addPeer(manifest('void-new'), 'https://shared.example')
+  await assertStoresAgree(run, graph, { 'void-old': 'blocked', 'void-new': 'unknown' })
+  // The owner adds the endpoint and void-new answers there
+  federation.addPeer(manifest('void-new'), 'https://shared.example', { byOwner: true })
   await assertStoresAgree(run, graph, { 'void-new': 'unknown' })
 
+  // Discovery brings the old identity back: still blocked, and it does not push void-new out
   assert.equal(federation.addPeer(manifest('void-old'), 'https://shared.example').trustLevel, 'blocked')
-  await assertStoresAgree(run, graph, { 'void-old': 'blocked' })
+  await assertStoresAgree(run, graph, { 'void-old': 'blocked', 'void-new': 'unknown' })
 })
 
 test('one health score: every caller moves it by the same steps, in both stores, and never moves trust', async (t) => {

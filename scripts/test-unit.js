@@ -12,9 +12,16 @@ const pluginTestDirs = () => fs.readdirSync(path.join(root, 'plugins'))
   .map(name => `plugins/${name}/tests`)
 const dirs = ['tests/unit', 'server', ...pluginTestDirs()]
 
-// Unit tests never reach a real Neo4j, model server or IPFS node, whatever the shell exports: they get
-// endpoints that refuse connections (port 9). Tests that need one inject a fake.
-const OFFLINE = { NEO4J_URI: 'bolt://127.0.0.1:9', OLLAMA_URL: 'http://127.0.0.1:9', IPFS_API_URL: 'http://127.0.0.1:9' }
+// Unit tests never reach a real Neo4j, model server, IPFS node or relay hub, whatever the shell exports:
+// they get endpoints that refuse connections (port 9), and federation never starts by itself. Tests
+// that need one of these inject a fake.
+const OFFLINE = {
+  NEO4J_URI: 'bolt://127.0.0.1:9',
+  OLLAMA_URL: 'http://127.0.0.1:9',
+  IPFS_API_URL: 'http://127.0.0.1:9',
+  RELAY_URL: 'http://127.0.0.1:9',
+  FEDERATION_AUTOSTART: 'false'
+}
 
 // Tests never write to the real data/ directory (it holds the owner key, wallets and the audit log):
 // unless VOID_DATA_DIR is already set, every test process gets <tmpRoot>/data.

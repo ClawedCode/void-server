@@ -133,7 +133,17 @@ const verdict = (report, diff, { strict = false } = {}) => {
   return { ok: all.length === 0, failures: all, warnings: strict ? [] : soft }
 }
 
+// Init script for every frame of a visited page (Playwright serializes it, so it may use only browser
+// globals): the owner key goes into the top page's localStorage. A sandboxed iframe without
+// allow-same-origin (the cards preview) has no localStorage, and touching it there throws.
+/* global window */
+const storeOwnerKey = (key) => {
+  if (window !== window.top) return
+  localStorage.setItem('void-owner-key', key)
+}
+
 module.exports = {
+  storeOwnerKey,
   appRoutePaths,
   discoverRoutes,
   classifyOverflow,

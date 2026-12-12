@@ -1,0 +1,19 @@
+{
+  "name": "void-plugin-devtools",
+  "version": "0.1.0",
+  "minServerVersion": "0.18.0",
+  "description": "Owner-only operations: the server user's processes (with kill), git for the void-server checkout (status, diff, stage, commit) and an agent console for CLI harness presets",
+  "server": {
+    "entry": "server/index.js"
+  },
+  "client": {
+    "entry": "client/index.jsx"
+  },
+  "capabilities": ["checkout"],
+  "nav": {
+    "section": null,
+    "title": "Devtools",
+    "icon": "terminal"
+  },
+  "defaultMountPath": "/devtools"
+}

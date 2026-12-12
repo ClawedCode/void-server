@@ -39,7 +39,7 @@ The relay mode is **NAT-friendly** - peers connect through a central relay hub w
            (NAT)          (NAT)         (public)
 ```
 
-1. When void-server starts, it connects outbound to the relay hub (void-mud.onrender.com)
+1. When void-server starts, it connects outbound to the relay hub (void-mud.onrender.com, or `RELAY_URL`). Federation starts in the background once the server listens, unless the Federation feature is off (Settings › Features) or `FEDERATION_AUTOSTART=false`; it never holds up the boot, and one log line says whether it started
 2. The relay hub notifies all connected peers when someone joins/leaves
 3. Signed memories and audio you publish go to the hub, which tells connected peers that new ones are available
 4. Syncing with one particular peer is a direct HTTPS request to that peer: see [Relay-only peers](#relay-only-peers)
@@ -57,7 +57,7 @@ A peer discovered through the relay that has no public address is listed with th
 - Syncing memories or audio with it, verifying it and sending it a secure message answer at once with `This peer is reachable only through the relay; direct sync needs a reachable address` (or `verification`, `a secure message`). Nothing is sent.
 - Health comes from its presence on the relay, not from pings.
 
-To sync with it directly, the peer needs an address you can reach (`PUBLIC_URL`, port forwarding or a reverse proxy); add it by that URL ([Method 1](#method-1-endpoint-url)). A peer added by URL keeps that address when it is also seen on the relay.
+To sync with it directly, the peer needs an address you can reach (`PUBLIC_URL`, port forwarding or a reverse proxy); add it by that URL ([Method 1](#method-1-endpoint-url)). A peer added by URL keeps that address when it is also seen on the relay. Nothing but your adding it gives a relay-only peer an address in relay mode: what a bootstrap node's peer list says about a peer you already know is not taken (see [Address changes](#address-changes)).
 
 Why requests are not relayed: the hub names the sender of every relayed message and hands out each relay-only peer's public key, and such a peer cannot complete challenge-response verification (that is an HTTP exchange). Sync through the hub would therefore rest on the hub's word for who is asking and whose key is whose, which is weaker than what the HTTP path enforces (signed identity, trust level, blocks, size limits). The unused client code for it (request, chunked transfer and broadcast senders) was removed rather than left half-working.
 
@@ -98,8 +98,9 @@ That is what any caller gets. An admin caller (you: the web UI, or `curl` on the
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `RELAY_URL` | `https://void-mud.onrender.com` | Custom relay hub URL |
+| `RELAY_URL` | `https://void-mud.onrender.com` | Custom relay hub URL. Its origin is also the built-in bootstrap node |
 | `FEDERATION_MODE` | `relay` | Set to `dht` for legacy DHT mode |
+| `FEDERATION_AUTOSTART` | `true` | `false` keeps federation from starting at boot (the unit tests and the boot smoke test set it); it then starts on the first federation request |
 
 ## Security Hardening (v0.17.0+)
 
@@ -219,10 +220,34 @@ The same limits cap what this server reads back from another server (`server/ser
 
 ### SSRF Protection
 
-Outbound peer requests automatically block:
-- Private IP ranges (10.x.x.x, 172.16-31.x.x, 192.168.x.x)
-- Localhost (127.x.x.x)
-- Link-local addresses (169.254.x.x)
+A peer's endpoint is an address this server sends requests to, and most endpoints come from other servers (a bootstrap node's peer list, a DHT announcement or lookup answer). One check (`server/utils/endpoint-validation.js`) decides whether an endpoint may be contacted. It runs when an endpoint is taken in and again inside the one helper that sends every request to a peer, a bootstrap node or the relay hub (`server/services/federation/peer-http.js`), so an endpoint that is already in `peers.json`, `bootstrap-nodes.json` or the DHT routing table is checked on each use as well.
+
+Refused:
+
+- Anything but `http://` and `https://`, and a URL with a user name or password in it.
+- IPv4 loopback (`127.0.0.0/8`), private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), link-local (`169.254.0.0/16`, where cloud metadata services live), carrier-grade NAT (`100.64.0.0/10`), unspecified (`0.0.0.0/8`), multicast and reserved ranges. Every way of writing such an address counts: one decimal number (`http://2130706433`), hex (`0x7f.0.0.1`), octal (`0177.0.0.1`) and short forms (`127.1`).
+- IPv6 outside global unicast (`2000::/3`): loopback (`::1`), unspecified (`::`), link-local (`fe80::/10`), unique-local (`fc00::/7`), multicast and the rest. An IPv4-mapped (`::ffff:10.0.0.1`) or 6to4 address is judged by the IPv4 address it carries.
+- `localhost`, a name without a dot (`neo4j`, `nas`) and names under `.localhost`, `.local`, `.localdomain`, `.internal`, `.intranet`, `.private`, `.lan`, `.home`, `.corp` and `.home.arpa`.
+
+Only the origin of an endpoint (scheme, host and port) is stored and requested; a path, query or fragment is dropped. A redirect is not followed: the request fails with `HTTP 301: redirects are not followed`, so add a peer by the URL it finally answers at (`https://`, not `http://`, if the peer redirects to it).
+
+Private addresses are let through only by your own settings, never by anything another server sends:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `FEDERATION_ALLOW_PRIVATE_ENDPOINTS` | `false` | `true` allows every private address and local name, for development or a federation that lives on one LAN. It applies to endpoints other servers report as well |
+| `FEDERATION_ENDPOINT_ALLOWLIST` | (empty) | Comma-separated hosts (`192.168.1.20`, `nas.lan`: any port) or exact origins (`http://192.168.1.20:4420`) that are allowed although private |
+| `RELAY_URL` | built-in hub | The relay hub. Requests to it are not held to the private-address rule, so a hub on `localhost` works |
+
+Credentials in a URL and other schemes are refused whatever these are set to.
+
+**What is not covered: names are not resolved.** The check reads the host as written. A public-looking DNS name whose record points at a private or loopback address (set up that way, or switched after the peer was added: DNS rebinding) passes, and the request goes to that address. This server does not resolve the name itself before the request, because that answer need not be the one the connection then uses. What limits the damage:
+
+- The request goes to a fixed `/api/federation/...` path with a body this server builds; the other side chooses neither. It cannot be redirected elsewhere.
+- The answer is read only if it is JSON within the size cap, and is treated as a peer's answer, never passed back to whoever supplied the endpoint.
+- A request that lands on this server itself carries the DNS name in its `Host` header, so it is not a local caller and has no admin role (see [Access Control](#access-control)).
+
+A service on your network that acts on an unauthenticated request to a path under `/api/federation/` is therefore still reachable this way. To close it completely, run the server where outbound connections to private ranges are blocked (a container network policy or firewall rule).
 
 ## DHT Mode (Legacy)
 
@@ -238,14 +263,25 @@ PUBLIC_URL=https://your-server.com:4420
 
 Outside DHT mode the DHT never starts: `GET /dht/status` reports `enabled: false`, `GET /dht/nodes` is empty, and the routes that act on the DHT (`/dht/bootstrap`, `/dht/announce`, `/dht/peer-push`, `/dht/find-node`, `/dht/lookup/:nodeId`, `/peers/connect-by-id`) answer `409` with `DHT is disabled`.
 
+### What enters the routing table
+
+Every node is checked before it is stored: its node ID must be the SHA-256 of its public key, and its endpoint must pass the [endpoint check](#ssrf-protection). Beyond that it depends on who is speaking:
+
+| Source | A node not known yet | A node already in the table |
+|--------|----------------------|-----------------------------|
+| The node's own signed announcement (`/dht/announce`, `/dht/peer-push`) | added | updated, and it may move to a new endpoint |
+| An unsigned description: a `/dht/find-node` answer (at most 20 nodes are read from one), a requester naming itself, an unsigned announcement when `DHT_REQUIRE_SIGNED_ANNOUNCEMENTS=false` | added | left as it is |
+
+No node is removed because another one claims its endpoint. A node leaves the table when it stops answering (three failed rounds). The same rules decide what the DHT may change in the peer list: see [Address changes](#address-changes).
+
 ## Bootstrap Nodes (DHT Mode)
 
 Bootstrap nodes are the entry points to the DHT network. They help new nodes discover existing peers via DHT routing.
 
 ### How It Works
 
-1. When void-server starts, it connects to known bootstrap nodes
-2. Bootstrap nodes share their routing tables with the new node
+1. When void-server starts, it pings the known bootstrap nodes; each answers with its server ID and public key, from which its node ID is derived
+2. Bootstrap nodes share their routing tables with the new node, which then announces itself (signed) to the nodes it knows
 3. The new node can now discover and connect to other peers via DHT lookup
 4. Once connected to any peer, DHT queries can find any other node in the network
 
@@ -278,7 +314,9 @@ curl -X POST http://localhost:4420/api/federation/dht/bootstrap-nodes \
 ]
 ```
 
-The file holds only your custom nodes; the built-in ClawedCode node is always added in code (see `server/services/federation/bootstrap-nodes.js`). Relay-mode peer discovery uses the same list, so `/dht/bootstrap-nodes` works in either mode.
+The file holds only your custom nodes; the built-in node is always added in code (see `server/services/federation/bootstrap-nodes.js`). It is the relay hub: the origin of `RELAY_URL`, or the ClawedCode hub when that is unset. A custom node at the same address is left out while `RELAY_URL` points there. A hub on a private address is contacted for discovery only when private endpoints are allowed (see [SSRF protection](#ssrf-protection)). Relay-mode peer discovery uses the same list, so `/dht/bootstrap-nodes` works in either mode.
+
+A discovery cycle (every 5 minutes in relay mode) saves the peer list once, and only when something changed: a known peer that a node lists again keeps its record, health included.
 
 ### Environment Variables
 
@@ -361,7 +399,7 @@ curl -X POST http://localhost:4420/api/federation/peers/connect-by-id \
 **How DHT Lookup Works:**
 - **Partial IDs** (< 64 chars): Searches locally known peers by prefix match
 - **Full IDs** (64 chars): Uses Kademlia DHT routing to find the node across the network
-- Once found, the peer's endpoint is retrieved and connection is established automatically
+- Once found, the peer's endpoint is retrieved and connection is established automatically. For a peer you already have, the address on record stays: the DHT's word does not move it (see [Address changes](#address-changes))
 
 > **Note**: DHT lookup requires the target node to have been discovered through the network. For first-time connections between isolated networks, use the endpoint URL method.
 
@@ -370,7 +408,7 @@ curl -X POST http://localhost:4420/api/federation/peers/connect-by-id \
 To let someone connect to your server, share:
 
 1. **Your endpoint URL** - The URL where your server is accessible
-   - For local network: `http://your-local-ip:4420`
+   - For local network: `http://your-local-ip:4420` (the other server must allow private addresses: `FEDERATION_ALLOW_PRIVATE_ENDPOINTS` or `FEDERATION_ENDPOINT_ALLOWLIST`, see [SSRF Protection](#ssrf-protection))
    - For internet: Your public URL or domain
 
 2. **Your connection info** (optional, for verification):
@@ -432,6 +470,19 @@ Only a valid signature raises the peer to `verified` (a `trusted` peer stays `tr
 
 Trust belongs to the public key a peer was added with. When the relay, a bootstrap node's peer list, the DHT or an endpoint you add reports a known server ID with a different public key, the report is ignored, the peer keeps its key, address and trust, and you get a notification (adding by endpoint answers `409` instead). If the peer really has a new key, remove it and add it again, or enter the key yourself with `POST /api/federation/peers/neo4j`. Two cases take a new key: that owner call, and a bootstrap node from your configuration that still answers at the endpoint on record. Either way the peer's trust starts again (from the level you pass, or the one the bootstrap configuration gives) and a block stays.
 
+A peer that was first reported without a key stays without one in the same way: a key that the relay, a peer list or the DHT reports for it later is not taken, since whoever reported one first would become that peer. Such a peer cannot be verified; enter its key with `POST /api/federation/peers/neo4j`, or remove it so that it is added again with its key.
+
+### Address changes
+
+A peer's address is as much a part of it as its key: sync requests, with this server's signed identity, go there. The first address reported for a peer that is new here is taken, if it passes the [endpoint check](#ssrf-protection); a bootstrap list entry with any other address makes the peer relay-only, and an announcement with one is refused. After that the address changes in two ways only:
+
+- **You change it**: add the peer again by URL, or enter it with `POST /api/federation/peers/neo4j`.
+- **The peer signs it**: a DHT announcement signed with the key on record for that peer moves it to the endpoint in the announcement. A peer held without a key cannot be moved this way.
+
+Nothing else moves a known peer: not an entry in a bootstrap node's peer list (with or without a key), not an unsigned announcement, a `/dht/find-node` answer or a lookup by node ID, not a relay join, and not a bootstrap node that answers under that peer's server ID from its own address (the peer gets none of the node's configured trust either).
+
+Removal follows the same rule. A peer is dropped when you remove it, or when an address you named (a peer you add by URL, a bootstrap node of your configuration) is answered by a server with a different server ID: the record at that address is the server's old identity and is replaced. A report from another server that a different peer now lives at an address removes nobody; both records stay.
+
 ### Blocking
 
 Blocking is the owner's decision and only the owner undoes it:
@@ -451,7 +502,7 @@ Neo4j holds a copy (`FederationPeer` nodes) for the trust graph, peer statistics
 
 Two cases go the other way, once: a block, a `seen` level or a peer that an earlier version wrote to Neo4j only is taken into `peers.json` the first time the copy is reconciled, and if `peers.json` is missing at startup the peers, blocks included, are restored from Neo4j. A `verified` level in a node that this mirror did not write comes from a release that checked no signature: it is taken in as `seen` with the re-verify mark (see [Verification](#verification)).
 
-The health score moves by one rule everywhere: up 0.05 for a successful check, ping or message, down 0.1 for a failed one or when the peer leaves the relay. It never changes trust.
+The health score moves by one rule everywhere: up 0.05 for a successful check, ping or message, down 0.1 for a failed one or when the peer leaves the relay. These are all things this server does or sees itself: its own health checks, pings, verifications and messages, and the relay it is connected to. What others say does not count: `POST /ping` answers any caller (with this server's ID and public key) and records nothing about the server ID the caller names, and a report about a known peer (a bootstrap list, an announcement) leaves its health and "last seen" alone. Health never changes trust.
 
 ### Managing Trust
 

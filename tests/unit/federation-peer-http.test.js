@@ -1,18 +1,21 @@
 // Every outbound request to a peer, a bootstrap node or the relay hub's REST API goes through
-// peerRequest (server/services/federation/peer-http.js). Covered here: the helper itself (base URL,
-// signed identity headers, timeout, status and JSON check, answer size cap) and what each caller puts
-// on the wire, against a fake peer on a loopback port. No relay, real peer or database is contacted,
-// also when this file is run on its own.
+// peerRequest (server/services/federation/peer-http.js). Covered here: the helper itself (the origin
+// it requests, signed identity headers, timeout, status and JSON check, answer size cap, redirects)
+// and what each caller puts on the wire, against a fake peer on a loopback port. No relay, real peer
+// or database is contacted, also when this file is run on its own. Which endpoints are refused is
+// covered in federation-endpoint-trust.test.js.
 const fs = require('fs')
 const { tmpDir } = require('./helpers/tmp-dir')
 process.env.NEO4J_URI = 'bolt://127.0.0.1:9'
 process.env.RELAY_URL = 'http://127.0.0.1:9'
 process.env.VOID_DATA_DIR = tmpDir('peer-http-')
+// The fake peers listen on loopback, which only the owner's setting lets a peer endpoint name
+process.env.FEDERATION_ALLOW_PRIVATE_ENDPOINTS = 'true'
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { startFakeServer, sendJson } = require('./helpers/fake-http')
-const { peerRequest, peerBaseUrl, signedIdentityHeaders, parseJson } = require('../../server/services/federation/peer-http')
+const { peerRequest, relayRequest, signedIdentityHeaders, parseJson } = require('../../server/services/federation/peer-http')
 const federationModule = require('../../server/services/federation/federation-service')
 const { VERIFY_PROTOCOL, verificationProof } = federationModule
 const { getPeerService } = require('../../server/services/federation/peer-service')
@@ -53,10 +56,38 @@ const fakePeer = async (t, answer = { success: true }) => {
   return peer
 }
 
-test('the base URL loses surrounding spaces and trailing slashes', () => {
-  assert.equal(peerBaseUrl(' https://peer.example// '), 'https://peer.example')
-  assert.equal(peerBaseUrl('https://peer.example/void'), 'https://peer.example/void')
-  assert.equal(peerBaseUrl(undefined), '')
+test('a request goes to the endpoint\'s origin, whatever else the endpoint carries', async (t) => {
+  const peer = await startFakeServer(t, (request, res) => sendJson(res, 200, {}))
+  for (const endpoint of [` ${peer.base}// `, `${peer.base}/void?x=1#y`, peer.base.replace('127.0.0.1', '127.1')]) {
+    assert.equal((await peerRequest(endpoint, '/api/federation/manifest')).ok, true, endpoint)
+  }
+  assert.deepEqual(peer.requests.map(r => [r.url, r.headers.host]), new Array(3).fill(['/api/federation/manifest', new URL(peer.base).host]))
+})
+
+test('a redirect is not followed', async (t) => {
+  const elsewhere = await startFakeServer(t, (request, res) => sendJson(res, 200, { secret: true }))
+  const peer = await startFakeServer(t, (request, res) => {
+    res.writeHead(request.path === '/moved' ? 301 : 307, { location: `${elsewhere.base}/api/secrets` })
+    res.end()
+  })
+
+  assert.deepEqual(await peerRequest(peer.base, '/moved'), { ok: false, status: 301, error: 'HTTP 301: redirects are not followed' })
+  assert.deepEqual(await peerRequest(peer.base, '/api/federation/ping', { body: {}, json: false }), { ok: false, status: 307, error: 'HTTP 307: redirects are not followed' })
+  assert.equal(elsewhere.requests.length, 0)
+})
+
+test('the relay hub is requested at RELAY_URL, this server\'s own setting, also when that is a private address', async (t) => {
+  const hub = await startFakeServer(t, (request, res) => sendJson(res, 200, { available: true }))
+  const { RELAY_URL, FEDERATION_ALLOW_PRIVATE_ENDPOINTS } = process.env
+  t.after(() => Object.assign(process.env, { RELAY_URL, FEDERATION_ALLOW_PRIVATE_ENDPOINTS }))
+  process.env.RELAY_URL = `${hub.base}/`
+  process.env.FEDERATION_ALLOW_PRIVATE_ENDPOINTS = 'false'
+
+  assert.deepEqual(await relayRequest('/api/federation/memories/bootstrap/status'), { ok: true, status: 200, data: { available: true } })
+  assert.deepEqual(await getMemorySyncService().checkBootstrapStatus(), { available: true })
+  // The same address named by a peer is refused
+  assert.deepEqual(await peerRequest(hub.base, '/api/federation/ping'), { ok: false, status: 0, error: 'Request refused: endpoint not allowed' })
+  assert.equal(hub.requests.length, 2)
 })
 
 test('a request with a body is a JSON POST, one without is a bare GET', async (t) => {
@@ -265,6 +296,6 @@ test('bootstrap discovery reads a node\'s manifest and peer list, and skips a no
     ['GET', '/api/federation/peers', JSON_TYPE, undefined]
   ])
   assert.equal(page.requests.length, 1)
-  assert.equal(federation.getPeer('void-bootnode').endpoint, `${node.base}/`)
+  assert.equal(federation.getPeer('void-bootnode').endpoint, node.base)
   assert.equal(federation.getPeer('void-listed01').endpoint, 'relay://void-listed01')
 })

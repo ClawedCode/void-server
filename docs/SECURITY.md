@@ -17,6 +17,7 @@ All sensitive data is stored in the `data/` directory, which is excluded from ve
 | `data/incidents/incidents.json` | Recurring-failure incidents | gitignored, scrubbed, 0600 |
 | `data/policy/` | Output policy rules and violation log (rule ids, hashes and lengths, never text) | gitignored, 0700 / 0600 |
 | `data/agent-safety/trust.json` | Agent-safety trust tiers and block fingerprints (hashes, never message text); unused until a feature adopts the helpers | gitignored, 0600 |
+| `data/void-plugin-devtools/sessions/` | Agent console sessions: prompts and CLI output (scrubbed), which can quote repository files | gitignored, 0700 / 0600 |
 | `data/backups/snapshots/` | Full snapshots of `data/`, including the keys and wallets above | gitignored, 0700 / 0600 |
 | `data/models/id_ed25519` | SSH private key for model downloads | gitignored |
 | `data/federation-session.json` | Federation auth token | gitignored |
@@ -280,7 +281,8 @@ Federation implements defense-in-depth with multiple security layers.
 - **Signed Announcements**: All DHT announcements require Ed25519 signatures
 - **Node ID Verification**: `nodeId` must equal `sha256(publicKey)` to prevent spoofing
 - **Timestamp Validation**: 5-minute TTL on announcements prevents replay attacks
-- **SSRF Protection**: Private IP ranges blocked on outbound peer requests
+- **SSRF Protection**: every request to a peer goes through one endpoint check at the point of use: loopback, private, link-local, unique-local and unspecified addresses (IPv4 and IPv6, in every notation), local names and URLs with credentials are refused, and redirects are not followed. Names are not resolved, so DNS rebinding is a documented residual risk ([FEDERATION.md](./FEDERATION.md#ssrf-protection))
+- **Routing table and peer addresses**: an unsigned description of a node (a `find-node` answer, a requester) can add a node and never changes or removes one; a known peer's address changes only by the owner or by an announcement signed with the key on record ([FEDERATION.md](./FEDERATION.md#address-changes))
 
 ### Rate Limiting & DoS Protection
 
@@ -440,6 +442,18 @@ Inline calls (`server/lib/inline-tools.js`, `ctx.services.tools.expandInline`, [
 - **Owner routes** (everything else under `/api/livecode`, via the owner gate and `ctx.guards.requireOwner`): `GET /state`, `POST /session`, `POST /session/close`, `PUT /session/submissions`, `POST /session/token`, `POST /suggestions/:id/approve|reject|block`, `DELETE /suggestions`, `DELETE /blocked/:submitter`, `GET /approved`. Ids pass `assertSafeId`; bodies with unknown keys are refused. `GET /state` returns the overlay token but never address hashes.
 - **Audit**: `plugin.livecode.session.open|close`, `submissions.update` (`open`), `token.rotate`, `suggestion.approve` (`edited`, signal codes), `suggestion.reject`, `suggestion.clear` (count), `submitter.block` (removed count), `submitter.unblock`. Never suggestion text, titles or the token.
 
+## Devtools Plugin
+
+`plugins/void-plugin-devtools` gives the owner session control over the server user's processes, git in the void-server checkout and CLI agents run there ([README](../plugins/void-plugin-devtools/README.md#what-this-can-do)). It is enabled like every core plugin (there is no default-off flag); turn it off on the Plugins page if the owner session should not have that reach.
+
+- **Routes** (all owner-only via `ctx.guards.requireOwner`, under `/api/devtools`): `GET /status`, `GET /processes`, `POST /processes/:pid/kill`, `GET /git/status`, `GET /git/diff`, `POST /git/stage`, `POST /git/unstage`, `POST /git/commit`, `GET /agent/presets`, `GET`/`POST /agent/sessions`, `GET /agent/sessions/:id`, `GET /agent/sessions/:id/stream` (server-sent events), `POST /agent/sessions/:id/cancel`. Session ids pass `isSafeId` and paths are built with `resolveInside`. Request bodies use the core 100 kB cap.
+- **Command execution**: `ps` and `git` only, through one wrapper (`server/exec.js`) that runs `execFile` with a program from a fixed list, an argument array of strings and `shell: false`. No request names a program or an option.
+- **Kill rules**: the pid must be a plain positive whole number and the signal `SIGTERM` or `SIGKILL`. Refused with 403: pid 1, the server's own pid, its parent, its PM2 daemon (`PM2_HOME/pm2.pid`), and any kill while the server runs as root. The process list is read again before signalling: a pid not owned by the server's user is a 404, and one whose command line no longer matches what the confirm dialog showed is a 409.
+- **Git rules**: only the directory the server runs from, and only when it is the top of its git work tree; `GIT_DIR`-style variables are dropped and `core.fsmonitor` is off. Paths must be relative without `..`, `.` or empty segments, must not start with `-` or `:` or point into `.git`, must be in the current status and must not resolve outside the repository through a symlink; they follow `--` under `--literal-pathspecs`. Diffs use `--no-ext-diff --no-textconv` and are capped at 512 KiB. The commit message goes on stdin (`commit -F -`). There is no route that pushes, fetches, amends, skips hooks, switches branches, resets or checks out files.
+- **Agent console**: through the core `checkout` capability ([PLUGINS.md](PLUGINS.md#the-checkout-checkout-capability)), which runs a preset with the shared harness runner and the catalog's own arguments in the checkout. Built-in presets and any harness whose invocation would carry a permission-bypass flag are not offered, and the runner's argument guard ([AI-PROVIDERS.md](AI-PROVIDERS.md#why-permission-skipping-flags-are-refused)) applies again before spawn. One session at a time, a 1-60 minute timeout, cancel kills the CLI's process group. Prompts are scrubbed before the CLI sees them; output is scrubbed before it is streamed or stored (at most 256 KiB per session, newest 100 sessions kept).
+- **Audit**: `plugin.devtools.process.kill` (pid; signal, process name, `sent` or `refused` with the status, still alive), `plugin.devtools.git.stage`, `plugin.devtools.git.unstage` (path count), `plugin.devtools.git.commit` (sha; file count, message length), `plugin.devtools.agent.start` (session id; preset, harness, prompt length, timeout) and `plugin.devtools.agent.cancel`. Never command lines, paths, commit messages, prompts or output.
+- **Test seam**: `VOID_TEST_CHECKOUT_DIR` (unset by default) points the `checkout` capability at another directory, so tests and throwaway servers use a temporary repository; the server logs a warning and the page shows a **Test checkout** banner while it is set.
+
 ## MUD World Lab
 
 `plugins/void-plugin-mud` generates worlds in the background into a staging area and runs headless play-throughs against them ([README](../plugins/void-plugin-mud/README.md#world-lab)).
@@ -558,6 +572,7 @@ data/policy/               0700, rules.json and violations*.jsonl 0600
 data/void-plugin-discord/ settings.json, state.json, trust.json, archive*.jsonl 0600
 data/void-plugin-livecode/ state.json, keys.json 0600
 data/void-plugin-finetune/ datasets/<id>/ and jobs/<id>/ 0700, dataset files, job.json, config.yml, train.log, settings.json 0600
+data/void-plugin-devtools/sessions/ 0700, <id>.json 0600
 data/void-plugin-vocals/  takes/ 0700, takes/<id>.json, takes/<id>.wav, settings.json 0600
 data/backups/snapshots/   0700 directories, 0600 files (also in the mirror)
 data/models/id_ed25519    0600 (owner read/write only)
