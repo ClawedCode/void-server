@@ -29,7 +29,7 @@ The page filters by source, method and access, searches path and summary, and ha
 
 ```bash
 export VOID_OWNER_KEY="$(cat data/.owner-key)"
-curl -s "http://localhost:4401/api/jobs" -H "Authorization: Bearer $VOID_OWNER_KEY"
+curl -s "http://localhost:4420/api/jobs" -H "Authorization: Bearer $VOID_OWNER_KEY"
 ```
 
 ## Endpoints

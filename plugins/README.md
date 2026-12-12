@@ -6,4 +6,4 @@ Each plugin is a directory named `void-plugin-<name>` with a `manifest.json` and
 
 **[docs/PLUGINS.md](../docs/PLUGINS.md)**
 
-Theme rules for plugin UI (CSS variables, no hardcoded colors) are in [docs/THEME.md](../docs/THEME.md).
+Theme rules for plugin UI (CSS variables, no hardcoded colors) are in [docs/THEME.md](../docs/THEME.md). The rules for code in this directory (everything through `ctx`, owner-only routes, tests, the lists that name each plugin) are in [AGENTS.md](AGENTS.md), and the `add-plugin` skill (`.claude/skills/add-plugin/SKILL.md`) is the checklist for a new in-tree plugin.

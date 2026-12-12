@@ -74,3 +74,52 @@ This file captures completed roadmap items moved out of `PLAN.md` to keep the ac
 - CLAWED mint: `ELusVXzUPHyAuPB3M7qemr2Y2KshiWnGXauK17XYpump`
 - Treasury: `HHj6pCU5Y7ThymSAwqJmJrvAb9YvmEyf8ghr2jFFyv13`
 - Threshold: 500,000 CLAWED
+
+## Phase 2.5: Federation Security Hardening (Complete, v0.17.0)
+
+Audit of 2026-01-28 ([findings](SECURITY-AUDIT-FEDERATION-2026-01-28.md)); every finding remediated:
+
+- Critical: federation routes lacked authN/authZ (peer tampering, memory exfiltration and injection)
+- Critical: token-gated endpoints bypassed through a feature-name mismatch
+- High: SSRF via peer add and DHT endpoints
+- High: DHT node id spoofing and routing table poisoning
+- Medium: challenge-response replay and signing-oracle risk
+- Medium: memory sharing ignored trust and accepted unsigned content by default
+- Medium: import and embedding DoS without limits
+- Low: wallet format not validated in the token-gate middleware
+
+Remediation:
+
+- Federation auth middleware (admin, peer, local) for `/api/federation/*`, using the shared `safeEqual` and loopback check
+- Token gate feature mapping fixed; unknown features fail closed; wallet format validated
+- Peer endpoints validated, private addresses blocked by default (SSRF)
+- DHT: `nodeId == sha256(publicKey)` checked on announce, push and lookup; signed, timestamped announcements required
+- Challenge-response: issued challenges tracked with a TTL, replays rejected
+- Trust gating: verified or trusted peers only for memory export, import and sync
+- Signed memories required on import by default
+- Payload size limits and rate limiting on federation routes
+- Federation and hardening E2E scenarios (SSRF, signatures, trust gating, rate limits)
+
+Settings it introduced include `DHT_REQUIRE_SIGNED_ANNOUNCEMENTS`, `FEDERATION_TRUST_GATING`, `FEDERATION_REQUIRE_SIGNATURES`, `FEDERATION_MAX_BODY_SIZE` and `FEDERATION_MAX_MEMORY_IMPORT_SIZE`; the current federation settings are in `.env.example` and [FEDERATION.md](FEDERATION.md).
+
+## Phase 2.6: Test Coverage Expansion (Complete)
+
+- Backup and restore, memory CRUD and wallet E2E scenarios (`tests/e2e/features/backup/`, `memories/`, `wallet/`)
+- The `node:test` unit suite (`npm run test:unit`), now the main safety net: run on every PR together with the boot smoke test, with Node's built-in coverage (`npm run test:unit:coverage`), fake embedder, Neo4j, HTTP and clock helpers, and the repo-wide guards in `tests/unit/guards/`
+- The nightly API E2E workflow against a lite-mode server (`.github/workflows/e2e-api.yml`)
+
+## Phase 3: AI Enhancements (Completed Items)
+
+- Hybrid memory search: vector and full-text indexes fused by rank (`server/services/memory-search.js`)
+- Re-embed action: a model with a new vector size re-creates the vector index and reports how many memories need re-embedding; Memories › Hygiene re-embeds them in resumable batches with progress over the socket (`server/services/memory-reembed.js`)
+- Multi-model orchestration: presets assigned per feature (chat, embeddings) with a tier per call, ordered fallback chains between presets, and a usage ledger with tokens and cost per preset, backend, feature and plugin ([AI-PROVIDERS.md](AI-PROVIDERS.md))
+
+## Phase 4: Plugin Ecosystem (Completed Items)
+
+- Plugin catalog (`plugins/manifest.json`) with install from a GitHub release, git URL or zip, staged updates and update notifications (`server/services/plugin-manager/`)
+- Version compatibility: `minServerVersion` in the manifest
+- Capability contracts: plugins declare capabilities and get only those services on `ctx` ([PLUGINS.md](PLUGINS.md#capabilities)), including read-only memory access (`memory`)
+
+## Phase 5: UI/UX (Completed Items)
+
+- Theme debt: the kit's `ProgressBar` replaces the hand-rolled progress bars in the audio render and renders views

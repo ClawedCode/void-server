@@ -51,7 +51,7 @@ check_node() {
   if command -v node &>/dev/null; then
     local version
     version=$(node -v | cut -d'v' -f2 | cut -d'.' -f1)
-    if [[ "$version" -ge 18 ]]; then
+    if [[ "$version" -ge 22 ]]; then
       return 0
     fi
   fi
@@ -107,7 +107,7 @@ else
   else
     MISSING="$MISSING node"
   fi
-  print_error "Node.js 18+ not found"
+  print_error "Node.js 22+ not found"
 fi
 
 # Exit if missing prerequisites
@@ -128,7 +128,7 @@ fi
 
 print_header "Starting Infrastructure (Docker)"
 
-print_step "Starting Neo4j, IPFS, and Ollama containers..."
+print_step "Starting Neo4j and IPFS containers..."
 docker compose up -d
 
 # Wait for Neo4j to be healthy

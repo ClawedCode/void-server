@@ -110,7 +110,7 @@ Owner only (see [SECURITY.md](SECURITY.md#media-quality-checks)); not mounted on
 The video route answers `400` for a path outside `data/` (symlinks included) or one that is not a file, `404` for a missing file, `422` for a file ffmpeg cannot decode, `429` while another video check runs and `503` when ffmpeg or ffprobe is not installed. It never downloads ffmpeg itself.
 
 ```bash
-curl -s -X POST http://localhost:4401/api/media/quality/video \
+curl -s -X POST http://localhost:4420/api/media/quality/video \
   -H "Authorization: Bearer $(cat data/.owner-key)" -H 'Content-Type: application/json' \
   -d '{"path":"renders/intro.mp4"}'
 ```
@@ -220,7 +220,7 @@ The service also has `still(input)`: the same validation and preflight for PNG i
 Progress goes to owner sockets as `media-render:progress`: the job (as `GET /:id` returns it) on every status change and at most every 250 ms while frames render, the finished record with `status: 'done'`, and `{ id, deleted: true }` after a delete.
 
 ```bash
-curl -s -X POST http://localhost:4401/api/media/renders \
+curl -s -X POST http://localhost:4420/api/media/renders \
   -H "Authorization: Bearer $(cat data/.owner-key)" -H 'Content-Type: application/json' \
   -d '{"kind":"glsl","code":"void mainImage(out vec4 c, in vec2 p) { c = vec4(p / iResolution.xy, 0.5 + 0.5 * sin(iTime), 1.0); }","width":640,"height":360,"fps":30,"durationSec":4,"format":"mp4"}'
 ```
@@ -255,7 +255,7 @@ Owner only (deny-by-default gate plus `requireOwner` in the router); see [SECURI
 Errors come in this order, so input problems are never hidden by a missing tool: `400` for a path outside `data/` (symlinks included) or bad options (unknown fields too), `404` for a missing file, `422` for a named preset that is unknown, disabled or cannot see, `409` with `code: "NO_VISION_PRESET"` when no preset can see, `422` for a still over 10 MiB; then `503` when a video needs ffmpeg or ffprobe and they are not installed (never downloaded here), `422` for a file ffmpeg cannot decode or whose duration is unknown, and `503 AI provider unavailable: <reason>` (with `kind`) when the model call fails.
 
 ```bash
-curl -s -X POST http://localhost:4401/api/media/analysis \
+curl -s -X POST http://localhost:4420/api/media/analysis \
   -H "Authorization: Bearer $(cat data/.owner-key)" -H 'Content-Type: application/json' \
   -d '{"path":"media/renders/abc123.mp4","question":"Does the motion loop cleanly?","frames":8}'
 ```
@@ -328,7 +328,7 @@ Options: `durationSec` above 0 and up to 330, `sampleRate` an integer from 22050
 The WAV is written to a temporary file in the library directory and renamed over `<trackId>.wav`, so a failed render leaves the previous audio in place. The track metadata gets a `render` record ([DATA.md](DATA.md#rendered-audio)). Progress goes to owner sockets as `audio-render:progress`: the job on every status change and at most every 250 ms while rendering, then `{ trackId, status: 'done', progress: 1, render }` or the failed job.
 
 ```bash
-curl -s -X POST http://localhost:4401/api/audio/render/check \
+curl -s -X POST http://localhost:4420/api/audio/render/check \
   -H "Authorization: Bearer $(cat data/.owner-key)" -H 'Content-Type: application/json' \
   -d '{"code":"const s = new Tone.Synth().toDestination()\ns.triggerAttackRelease(\"C4\", \"8n\", 0)","durationSec":2}'
 ```
