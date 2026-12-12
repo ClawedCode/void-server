@@ -233,10 +233,14 @@ export default function BrowsersPage() {
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-secondary mb-1">
+              <label
+                htmlFor="browser-new-id"
+                className="block text-sm font-medium text-secondary mb-1"
+              >
                 Profile ID <span className="text-error">*</span>
               </label>
               <input
+                id="browser-new-id"
                 type="text"
                 value={newBrowser.id}
                 onChange={e =>
@@ -252,8 +256,14 @@ export default function BrowsersPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-secondary mb-1">Display Name</label>
+              <label
+                htmlFor="browser-new-name"
+                className="block text-sm font-medium text-secondary mb-1"
+              >
+                Display Name
+              </label>
               <input
+                id="browser-new-name"
                 type="text"
                 value={newBrowser.name}
                 onChange={e => setNewBrowser({ ...newBrowser, name: e.target.value })}
@@ -265,8 +275,14 @@ export default function BrowsersPage() {
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-secondary mb-1">Description</label>
+              <label
+                htmlFor="browser-new-description"
+                className="block text-sm font-medium text-secondary mb-1"
+              >
+                Description
+              </label>
               <input
+                id="browser-new-description"
                 type="text"
                 value={newBrowser.description}
                 onChange={e => setNewBrowser({ ...newBrowser, description: e.target.value })}
@@ -276,8 +292,14 @@ export default function BrowsersPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-secondary mb-1">Start URL</label>
+              <label
+                htmlFor="browser-new-start-url"
+                className="block text-sm font-medium text-secondary mb-1"
+              >
+                Start URL
+              </label>
               <input
+                id="browser-new-start-url"
                 type="text"
                 value={newBrowser.startUrl}
                 onChange={e => setNewBrowser({ ...newBrowser, startUrl: e.target.value })}
@@ -290,8 +312,14 @@ export default function BrowsersPage() {
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-secondary mb-1">CDP Port</label>
+              <label
+                htmlFor="browser-new-port"
+                className="block text-sm font-medium text-secondary mb-1"
+              >
+                CDP Port
+              </label>
               <input
+                id="browser-new-port"
                 type="number"
                 value={newBrowser.port}
                 onChange={e => setNewBrowser({ ...newBrowser, port: e.target.value })}
@@ -359,10 +387,14 @@ export default function BrowsersPage() {
 
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-sm font-medium text-secondary mb-1">
+                      <label
+                        htmlFor="browser-edit-name"
+                        className="block text-sm font-medium text-secondary mb-1"
+                      >
                         Display Name
                       </label>
                       <input
+                        id="browser-edit-name"
                         type="text"
                         value={editForm.name}
                         onChange={e => setEditForm({ ...editForm, name: e.target.value })}
@@ -371,10 +403,14 @@ export default function BrowsersPage() {
                       />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-secondary mb-1">
+                      <label
+                        htmlFor="browser-edit-description"
+                        className="block text-sm font-medium text-secondary mb-1"
+                      >
                         Description
                       </label>
                       <input
+                        id="browser-edit-description"
                         type="text"
                         value={editForm.description}
                         onChange={e => setEditForm({ ...editForm, description: e.target.value })}
@@ -386,10 +422,14 @@ export default function BrowsersPage() {
 
                   <div className="grid grid-cols-2 gap-4 mt-3">
                     <div>
-                      <label className="block text-sm font-medium text-secondary mb-1">
+                      <label
+                        htmlFor="browser-edit-start-url"
+                        className="block text-sm font-medium text-secondary mb-1"
+                      >
                         Start URL
                       </label>
                       <input
+                        id="browser-edit-start-url"
                         type="text"
                         value={editForm.startUrl}
                         onChange={e => setEditForm({ ...editForm, startUrl: e.target.value })}
@@ -399,10 +439,14 @@ export default function BrowsersPage() {
                       <p className="text-xs text-tertiary mt-1">URL to open on launch (optional)</p>
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-secondary mb-1">
+                      <label
+                        htmlFor="browser-edit-port"
+                        className="block text-sm font-medium text-secondary mb-1"
+                      >
                         CDP Port
                       </label>
                       <input
+                        id="browser-edit-port"
                         type="number"
                         value={editForm.port}
                         onChange={e => setEditForm({ ...editForm, port: e.target.value })}

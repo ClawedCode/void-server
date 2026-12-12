@@ -395,8 +395,14 @@ function VariablesPage() {
             {/* ID and Name */}
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">ID</label>
+                <label
+                  htmlFor="variable-id"
+                  className="block text-sm font-medium text-text-secondary mb-1"
+                >
+                  ID
+                </label>
                 <input
+                  id="variable-id"
                   type="text"
                   name="id"
                   data-testid="variable-id"
@@ -411,8 +417,14 @@ function VariablesPage() {
                 </p>
               </div>
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">Name</label>
+                <label
+                  htmlFor="variable-name"
+                  className="block text-sm font-medium text-text-secondary mb-1"
+                >
+                  Name
+                </label>
                 <input
+                  id="variable-name"
                   type="text"
                   name="name"
                   data-testid="variable-name"
@@ -426,8 +438,14 @@ function VariablesPage() {
 
             {/* Category */}
             <div>
-              <label className="block text-sm font-medium text-text-secondary mb-1">Category</label>
+              <label
+                htmlFor="variable-category"
+                className="block text-sm font-medium text-text-secondary mb-1"
+              >
+                Category
+              </label>
               <select
+                id="variable-category"
                 value={formData.category}
                 onChange={e => setFormData({ ...formData, category: e.target.value })}
                 className="form-input w-full"
@@ -442,10 +460,14 @@ function VariablesPage() {
 
             {/* Description */}
             <div>
-              <label className="block text-sm font-medium text-text-secondary mb-1">
+              <label
+                htmlFor="variable-description"
+                className="block text-sm font-medium text-text-secondary mb-1"
+              >
                 Description
               </label>
               <input
+                id="variable-description"
                 type="text"
                 value={formData.description}
                 onChange={e => setFormData({ ...formData, description: e.target.value })}
@@ -456,8 +478,14 @@ function VariablesPage() {
 
             {/* Content */}
             <div>
-              <label className="block text-sm font-medium text-text-secondary mb-1">Content</label>
+              <label
+                htmlFor="variable-content"
+                className="block text-sm font-medium text-text-secondary mb-1"
+              >
+                Content
+              </label>
               <textarea
+                id="variable-content"
                 name="value"
                 value={formData.content}
                 onChange={e => setFormData({ ...formData, content: e.target.value })}

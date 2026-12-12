@@ -246,10 +246,14 @@ function Pm2Logs() {
         <div className="mb-4 p-4 rounded-lg border bg-surface border-border">
           <div className="flex flex-wrap gap-6">
             <div>
-              <label className="block text-sm mb-2 text-text-secondary">
+              <label
+                htmlFor="logs-initial-lines"
+                className="block text-sm mb-2 text-text-secondary"
+              >
                 Initial Lines to Fetch
               </label>
               <select
+                id="logs-initial-lines"
                 value={initialLines}
                 onChange={e => setInitialLines(Number(e.target.value))}
                 className="px-3 py-2 rounded-lg border bg-background border-border text-text-primary focus:outline-none"
@@ -263,8 +267,11 @@ function Pm2Logs() {
             </div>
 
             <div>
-              <label className="block text-sm mb-2 text-text-secondary">Max Lines in View</label>
+              <label htmlFor="logs-max-lines" className="block text-sm mb-2 text-text-secondary">
+                Max Lines in View
+              </label>
               <select
+                id="logs-max-lines"
                 value={maxDomLines}
                 onChange={e => setMaxDomLines(Number(e.target.value))}
                 className="px-3 py-2 rounded-lg border bg-background border-border text-text-primary focus:outline-none"

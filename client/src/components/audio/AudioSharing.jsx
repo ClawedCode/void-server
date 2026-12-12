@@ -217,10 +217,14 @@ export default function AudioSharing() {
       <Card title="Export Tracks" icon={Upload}>
         <div className="space-y-3">
           <div>
-            <label className="block text-xs text-[var(--color-text-secondary)] mb-1">
+            <label
+              htmlFor="audio-export-mood"
+              className="block text-xs text-[var(--color-text-secondary)] mb-1"
+            >
               Filter by mood (optional)
             </label>
             <input
+              id="audio-export-mood"
               type="text"
               value={exportMood}
               onChange={e => setExportMood(e.target.value)}
@@ -270,10 +274,14 @@ export default function AudioSharing() {
       <Card title="Import Tracks" icon={Download}>
         <div className="space-y-3">
           <div>
-            <label className="block text-xs text-[var(--color-text-secondary)] mb-1">
+            <label
+              htmlFor="audio-import-json"
+              className="block text-xs text-[var(--color-text-secondary)] mb-1"
+            >
               Paste export JSON
             </label>
             <textarea
+              id="audio-import-json"
               value={importJson}
               onChange={e => setImportJson(e.target.value)}
               placeholder="Paste export data from another server..."

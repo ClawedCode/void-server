@@ -341,10 +341,14 @@ export default function TrackLibrary() {
       <div className="p-4 border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)]">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
-            <label className="block text-xs text-[var(--color-text-tertiary)] mb-1">
+            <label
+              htmlFor="track-search"
+              className="block text-xs text-[var(--color-text-tertiary)] mb-1"
+            >
               Search Track ID
             </label>
             <input
+              id="track-search"
               type="text"
               value={filters.search}
               onChange={e => setFilters({ ...filters, search: e.target.value })}
@@ -354,8 +358,14 @@ export default function TrackLibrary() {
           </div>
 
           <div>
-            <label className="block text-xs text-[var(--color-text-tertiary)] mb-1">Mood</label>
+            <label
+              htmlFor="track-mood"
+              className="block text-xs text-[var(--color-text-tertiary)] mb-1"
+            >
+              Mood
+            </label>
             <select
+              id="track-mood"
               value={filters.mood}
               onChange={e => setFilters({ ...filters, mood: e.target.value })}
               className="w-full px-3 py-1.5 bg-[var(--color-background)] border border-[var(--color-border)] rounded text-sm text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-primary)]"
