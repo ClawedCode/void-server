@@ -1,7 +1,5 @@
 // Pure helpers for the fine-tune page (unit-tested in tests/client-view.test.js).
 
-export const API = '/api/finetune';
-
 const STATES = {
   queued: { label: 'Queued', tone: 'info' },
   preparing: { label: 'Preparing', tone: 'info' },

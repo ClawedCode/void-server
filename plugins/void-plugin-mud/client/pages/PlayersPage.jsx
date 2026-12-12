@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { Users, Plus, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { apiJson } from '@void/utils/api';
+import { usePluginApi } from '@void/contexts/PluginContext';
 import LibraryModal from '../components/library/LibraryModal';
 import NumberInput from '../components/NumberInput';
 import useAvatarUrl from '../hooks/useAvatarUrl';
@@ -10,7 +10,7 @@ import useAvatarUrl from '../hooks/useAvatarUrl';
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const STAT_KEYS = ['strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'charisma'];
-const BASE = '/api/mud/players';
+const BASE = '/players';
 
 const EMPTY_FORM = {
   name: '',
@@ -138,6 +138,7 @@ const Detail = ({ label: name, children }) => (
 );
 
 export default function PlayersPage() {
+  const api = usePluginApi();
   const { id } = useParams();
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -151,13 +152,10 @@ export default function PlayersPage() {
   const selected = players.find(p => p.id === id) || null;
 
   const reload = useCallback(async () => {
-    const data = await apiJson(BASE).catch(err => {
-      toast.error(`Failed to load players: ${err.message}`);
-      return null;
-    });
+    const data = await api.request(BASE, { failure: 'Failed to load players' });
     if (data) setPlayers(data.players || []);
     setLoading(false);
-  }, []);
+  }, [api]);
 
   useEffect(() => {
     reload();
@@ -175,16 +173,14 @@ export default function PlayersPage() {
     const editing = form !== 'new';
     const { name, handle, personaPrompt, characterDescription, level, xp, stats } = data;
     const body = { name, handle, personaPrompt, characterDescription, level, xp, stats };
-    let player = await (editing ? apiJson(`${BASE}/${form.id}`, { method: 'PUT', body }) : apiJson(BASE, { method: 'POST', body }))
-      .catch(err => {
-        toast.error(`Save failed: ${err.message}`);
-        return null;
-      });
+    let player = await (editing
+      ? api.request(`${BASE}/${form.id}`, { method: 'PUT', body, failure: 'Save failed' })
+      : api.request(BASE, { method: 'POST', body, failure: 'Save failed' }));
     if (!player) return null;
 
     const avatarError = file
       ? await readBase64(file)
-        .then(dataBase64 => apiJson(`${BASE}/${player.id}/avatar`, { method: 'PUT', body: { dataBase64, mimeType: file.type } }))
+        .then(dataBase64 => api.json(`${BASE}/${player.id}/avatar`, { method: 'PUT', body: { dataBase64, mimeType: file.type } }))
         .then(withAvatar => { player = withAvatar; return null; }, err => err)
       : null;
 
@@ -202,10 +198,7 @@ export default function PlayersPage() {
   };
 
   const remove = async () => {
-    const result = await apiJson(`${BASE}/${selected.id}`, { method: 'DELETE' }).catch(err => {
-      toast.error(`Delete failed: ${err.message}`);
-      return null;
-    });
+    const result = await api.request(`${BASE}/${selected.id}`, { method: 'DELETE', failure: 'Delete failed' });
     if (!result) return;
     toast.success('Player deleted');
     select(null);

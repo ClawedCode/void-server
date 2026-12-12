@@ -3,7 +3,7 @@ import { Users, Inbox, Archive, Ban, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { CustomSelect, EmptyState, confirm } from '@void/components/ui';
 import { ARCHIVE_FILTERS, codeTone, describeCode, formatWhen } from '../lib/view.js';
-import { request } from '../lib/request.js';
+import { usePluginApi } from '@void/contexts/PluginContext';
 
 const TIER_OPTIONS = [
   { value: 'unknown', label: 'Unknown', description: 'Default for everyone' },
@@ -16,8 +16,9 @@ const POSTURE_BADGES = { warm: 'badge-success', neutral: 'badge-secondary', guar
 
 // Loads a list from the API and reloads it on demand (again whenever path changes); errors become toasts.
 const useList = (path, key) => {
+  const { request } = usePluginApi();
   const [items, setItems] = useState(null);
-  const load = useCallback(() => request(path).then(data => setItems(data ? data[key] : [])), [path, key]);
+  const load = useCallback(() => request(path).then(data => setItems(data ? data[key] : [])), [request, path, key]);
   useEffect(() => {
     load();
   }, [load]);
@@ -27,6 +28,7 @@ const useList = (path, key) => {
 // ---- People: who was seen, operator-set tiers and notes ----
 
 const PersonRow = ({ person, onSaved }) => {
+  const { request } = usePluginApi();
   const [tier, setTier] = useState(person.tier);
   const [note, setNote] = useState(person.note);
   const dirty = tier !== person.tier || note !== person.note;
@@ -84,6 +86,7 @@ const PersonRow = ({ person, onSaved }) => {
 };
 
 const Blocks = () => {
+  const { request } = usePluginApi();
   const [blocks, reload] = useList('/blocks', 'blocks');
   const remove = async hash => {
     if (!(await request(`/blocks/${hash}`, { method: 'DELETE' }))) return;
@@ -153,6 +156,7 @@ export const PeopleTab = () => {
 // ---- Outbox: what dry run would have sent ----
 
 export const OutboxTab = ({ dryRun, onChange }) => {
+  const { request } = usePluginApi();
   const [outbox, reload] = useList('/outbox', 'outbox');
   const clear = async () => {
     if (!(await request('/outbox', { method: 'DELETE' }))) return;

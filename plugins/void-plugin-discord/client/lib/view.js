@@ -1,7 +1,5 @@
 // Pure helpers for the Discord page (unit-tested in tests/client-view.test.js).
 
-export const API = '/api/discord';
-
 const FAILURES = {
   auth_failed: 'Discord refused the bot token. Replace it with a valid token from the Developer Portal.',
   disallowed_intents:

@@ -46,3 +46,12 @@ test('approve and export buttons say why they are off', async () => {
   assert.match(exportView({ status: 'exported', cid: 'bafy' }, { available: true }).reason, /bafy/)
   assert.equal(anyRendering([{ status: 'approved' }, { status: 'rendering' }]), true)
 })
+
+test('requestError keeps the server message and the HTML check details for the page', async () => {
+  const { requestError } = await load()
+  const err = Object.assign(new Error('Import failed'), { status: 422, data: { error: 'Import failed', reasons: ['r'], line: 4, origin: 'x' } })
+  assert.deepEqual(requestError(err), { error: { message: 'Import failed', reasons: ['r'], line: 4, origin: 'x' } })
+  assert.deepEqual(requestError(new TypeError('Failed to fetch')), {
+    error: { message: 'Failed to fetch', reasons: undefined, line: undefined, origin: undefined }
+  })
+})

@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { FlaskConical, Swords } from 'lucide-react';
 import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import { apiJson } from '@void/utils/api';
+import { pluginApiPath } from '@void/utils/pluginApi';
 import { Spinner } from '@void/components/ui';
 import ThemeBadge from '../components/library/ThemeBadge';
 import { OUTCOME_BADGE } from '../lib/worldLab';
@@ -16,11 +17,12 @@ const when = iso => (iso ? new Date(iso).toLocaleString() : '');
 
 export default function MudSummaryWidget({ plugin }) {
   const base = plugin.mountPath;
+  const apiPath = pluginApiPath(base);
   const { data, error, loading } = useVisibleRefetch(
     signal =>
       Promise.all([
-        apiJson(`/api${base}/games`, { signal }),
-        apiJson(`/api${base}/balance/runs`, { signal }),
+        apiJson(`${apiPath}/games`, { signal }),
+        apiJson(`${apiPath}/balance/runs`, { signal }),
       ]).then(([games, runs]) => widgetSummary({ games: games.games, runs: runs.runs })),
     { intervalMs: 60_000, deps: [base] }
   );

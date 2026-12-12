@@ -6,7 +6,7 @@ import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import NumberInput from '../../components/NumberInput';
 import ValidatorReport from './ValidatorReport';
 import useMudLibrary from '../../hooks/useMudLibrary';
-import { request } from '../../lib/worldApi';
+import { usePluginApi } from '@void/contexts/PluginContext';
 import { buildBatch, diffSections, SIZES, STATUS_BADGE } from '../../lib/worldLab';
 
 const POLL_MS = 2500;
@@ -154,6 +154,7 @@ function EntryDetail({ detail, onPromote, onDiscard }) {
 }
 
 export default function StagingTab() {
+  const { request } = usePluginApi();
   const [state, setState] = useState(null);
   const themes = useMudLibrary('themes').items;
   // Game instances are per-game copies; only library maps can be replaced
@@ -162,7 +163,7 @@ export default function StagingTab() {
   const [selected, setSelected] = useState(null);
   const [detail, setDetail] = useState(null);
 
-  const load = useCallback(() => request('/staging', { quiet: true }).then(data => data && setState(data)), []);
+  const load = useCallback(() => request('/staging', { quiet: true }).then(data => data && setState(data)), [request]);
 
   useEffect(() => {
     load();
@@ -182,7 +183,7 @@ export default function StagingTab() {
     return () => {
       live = false;
     };
-  }, [selected, selectedStatus]);
+  }, [request, selected, selectedStatus]);
 
   const queue = async requests => {
     setBusy(true);

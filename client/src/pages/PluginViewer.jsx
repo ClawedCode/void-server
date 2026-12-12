@@ -3,6 +3,7 @@ import { useLocation, useOutletContext, Routes, Route } from 'react-router-dom';
 import { Box, AlertTriangle, Terminal, Copy, Check } from 'lucide-react';
 import { pluginModules } from 'virtual:plugins';
 import { Spinner } from '../components/ui';
+import { PluginProvider } from '../contexts/PluginContext';
 import { findPluginComponent } from '../lib/pluginComponent';
 import { apiJson } from '../utils/api.js';
 import { copyText } from '../utils/clipboard';
@@ -172,9 +173,7 @@ const PluginViewer = ({ plugin: propPlugin }) => {
             <h2 className="text-2xl font-bold text-[var(--color-text-primary)]">
               Client Rebuild Required
             </h2>
-            <p className="text-[var(--color-text-secondary)]">
-              {plugin.navConfig?.navTitle || plugin.name}
-            </p>
+            <p className="text-[var(--color-text-secondary)]">{plugin.navTitle || plugin.name}</p>
           </div>
         </div>
 
@@ -220,7 +219,7 @@ const PluginViewer = ({ plugin: propPlugin }) => {
     return (
       <div className="p-6">
         <h2 className="text-2xl font-bold text-[var(--color-text-primary)] mb-4">
-          {plugin.navConfig?.navTitle || plugin.name}
+          {plugin.navTitle || plugin.name}
         </h2>
         <div className="bg-[var(--color-surface)] rounded-lg p-4 space-y-2">
           <div className="flex justify-between">
@@ -243,9 +242,11 @@ const PluginViewer = ({ plugin: propPlugin }) => {
 
   return (
     <PluginErrorBoundary>
-      <Suspense fallback={<LoadingSpinner />}>
-        <PluginComponent />
-      </Suspense>
+      <PluginProvider plugin={plugin}>
+        <Suspense fallback={<LoadingSpinner />}>
+          <PluginComponent />
+        </Suspense>
+      </PluginProvider>
     </PluginErrorBoundary>
   );
 };
