@@ -19,7 +19,7 @@ const InstalledPluginsTab = ({
   handleToggle,
   handlePluginUpdate,
   openEditModal,
-  setUninstallingPlugin,
+  handleUninstall,
 }) => (
   <div data-testid="plugins" className="space-y-4">
     {installedPlugins.length === 0 ? (
@@ -155,7 +155,7 @@ const InstalledPluginsTab = ({
                 {/* Uninstall - hidden for built-in plugins */}
                 {!plugin.builtIn && (
                   <button
-                    onClick={() => setUninstallingPlugin(plugin)}
+                    onClick={() => handleUninstall(plugin)}
                     className="p-2 text-[var(--color-text-secondary)] hover:text-error transition-colors"
                     title="Uninstall"
                   >

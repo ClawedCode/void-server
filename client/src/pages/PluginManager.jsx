@@ -11,8 +11,8 @@ import PluginTabs from '../components/plugins/PluginTabs';
 import InstalledPluginsTab from '../components/plugins/InstalledPluginsTab';
 import AvailablePluginsTab from '../components/plugins/AvailablePluginsTab';
 import InstallUrlModal from '../components/plugins/InstallUrlModal';
-import UninstallPluginModal from '../components/plugins/UninstallPluginModal';
 import PluginConfigModal from '../components/plugins/PluginConfigModal';
+import { confirm } from '../components/ui';
 
 // Install and update run a hidden-content scan of the plugin code; anything it flagged short of
 // refusing the install (binaries, invisible characters, encoded blobs) is worth a look.
@@ -52,7 +52,6 @@ const PluginManager = () => {
   const [installUrl, setInstallUrl] = useState('');
   const [installing, setInstalling] = useState(null);
 
-  const [uninstallingPlugin, setUninstallingPlugin] = useState(null);
   const [togglingPlugin, setTogglingPlugin] = useState(null);
   const [restarting, setRestarting] = useState(false);
   const [pluginUpdates, setPluginUpdates] = useState({});
@@ -272,12 +271,19 @@ const PluginManager = () => {
 
   // Handle uninstall
   const handleUninstall = async plugin => {
+    const ok = await confirm({
+      title: `Uninstall ${plugin.navConfig?.navTitle || plugin.name}?`,
+      body: 'This will remove the plugin and require a server restart.',
+      confirmLabel: 'Uninstall',
+      danger: true,
+    });
+    if (!ok) return;
+
     const response = await apiFetch(`/api/plugins/${plugin.name}`, {
       method: 'DELETE',
     });
 
     const result = await response.json();
-    setUninstallingPlugin(null);
 
     if (result.success) {
       setInstalledPlugins(prev => prev.filter(p => p.name !== plugin.name));
@@ -418,7 +424,7 @@ const PluginManager = () => {
           handleToggle={handleToggle}
           handlePluginUpdate={handlePluginUpdate}
           openEditModal={openEditModal}
-          setUninstallingPlugin={setUninstallingPlugin}
+          handleUninstall={handleUninstall}
         />
       )}
 
@@ -437,14 +443,6 @@ const PluginManager = () => {
           installing={installing}
           onClose={() => setShowInstallUrl(false)}
           handleInstallFromUrl={handleInstallFromUrl}
-        />
-      )}
-
-      {uninstallingPlugin && (
-        <UninstallPluginModal
-          plugin={uninstallingPlugin}
-          onClose={() => setUninstallingPlugin(null)}
-          handleUninstall={handleUninstall}
         />
       )}
 
