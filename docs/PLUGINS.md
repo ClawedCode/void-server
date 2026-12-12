@@ -165,7 +165,7 @@ The server entry exports a function (sync or async) that receives the Express `a
 // server/index.js
 module.exports = async function plugin(app, ctx) {
   const { express } = ctx.services;
-  const { asyncRoute, assertSafeId, resolveInside } = ctx.lib;
+  const { assertSafeId, resolveInside } = ctx.lib;
 
   const router = express.Router();
   router.use(ctx.guards.requireOwner);   // owner key required for every route
@@ -173,18 +173,18 @@ module.exports = async function plugin(app, ctx) {
 
   router.get('/status', (req, res) => res.json({ success: true, status: 'ok' }));
 
-  router.post('/things/:id', asyncRoute(async (req, res) => {
+  router.post('/things/:id', async (req, res) => {
     const id = assertSafeId(req.params.id);            // throws HttpError(400) when unsafe
     const file = resolveInside(ctx.dataDir, 'things', `${id}.json`);
     // ... read or write `file` ...
     res.json({ success: true });
-  }));
+  });
 
   app.use(ctx.apiPath, router);
 };
 ```
 
-Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyncRoute()` and throw `new ctx.lib.HttpError(status, message)`; the core error handler answers `{ success: false, error }` with that status.
+Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error handler answers `{ success: false, error }` with that status (an unexpected error is a 500 `Internal server error`). A rejected async handler reaches it without a wrapper when the router comes from `ctx.services.express`; `ctx.lib.asyncRoute(fn)` is kept for plugins that wrap their handlers or build routers from their own copy of express.
 
 ### ctx reference
 

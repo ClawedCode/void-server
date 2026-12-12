@@ -10,7 +10,6 @@ const path = require('path')
 const express = require('express')
 const { requireOwner } = require('../middleware/require-owner')
 const { requireMcpAccess } = require('../middleware/mcp-auth')
-const { asyncRoute } = require('../lib/http-error')
 const { errorHandler } = require('../middleware/error-handler')
 const { DATA_DIR } = require('../utils/data-dir')
 const defaultStore = require('../services/mcp/store')
@@ -40,7 +39,7 @@ const createMcpRoutes = ({
   })
   const access = requireMcpAccess(store)
 
-  router.post('/', access, asyncRoute(async (req, res) => {
+  router.post('/', access, async (req, res) => {
     const requested = req.headers['mcp-protocol-version']
     if (requested !== undefined && !SUPPORTED_PROTOCOL_VERSIONS.includes(requested)) {
       return rpcError(res, 400, `Unsupported MCP-Protocol-Version: ${String(requested).slice(0, 40)}`)
@@ -48,7 +47,7 @@ const createMcpRoutes = ({
     const response = await mcp.handle(req.body)
     if (!response) return res.status(202).end()
     res.json(response)
-  }))
+  })
 
   const notAllowed = (req, res) => {
     res.set('Allow', 'POST')
@@ -68,7 +67,7 @@ const createMcpRoutes = ({
 
   router.get('/config', requireOwner, (req, res) => res.json({ success: true, ...view() }))
 
-  router.put('/config', requireOwner, asyncRoute(async (req, res) => {
+  router.put('/config', requireOwner, async (req, res) => {
     const patch = {}
     for (const field of ['enabled', 'allowWrite']) {
       if (typeof req.body?.[field] === 'boolean') patch[field] = req.body[field]
@@ -77,14 +76,14 @@ const createMcpRoutes = ({
     await audit.record(req, 'config.mcp', null, patch)
     console.log(`✏️ MCP settings: ${Object.entries(patch).map(([k, v]) => `${k}=${v}`).join(' ') || 'unchanged'}`)
     res.json({ success: true, ...view(), ...(key && { key }) })
-  }))
+  })
 
-  router.post('/key/rotate', requireOwner, asyncRoute(async (req, res) => {
+  router.post('/key/rotate', requireOwner, async (req, res) => {
     const key = store.rotateKey()
     await audit.record(req, 'mcp.key.rotate')
     console.log('🔑 MCP key rotated')
     res.json({ success: true, key })
-  }))
+  })
 
   router.use(errorHandler)
   return router
