@@ -6,6 +6,7 @@
 //   DELETE /api/media/renders/:id       cancels a queued or running render, or deletes a finished one
 const express = require('express')
 const { requireOwner } = require('../middleware/require-owner')
+const { createErrorHandler } = require('../middleware/error-handler')
 const { HttpError } = require('../lib/http-error')
 const audit = require('../services/audit-log')
 const { getMediaRenderService } = require('../services/media-render-service')
@@ -51,16 +52,13 @@ const createMediaRenderRoutes = ({ service = getMediaRenderService() } = {}) => 
   })
 
   // HttpError status passes through (422 code errors keep their line); anything else is a bare 500
-  router.use((err, req, res, _next) => {
-    const status = err.status || 500
-    if (status === 500) console.log(`❌ ${req.method} /api/media/renders${req.path} failed: ${err.message}`)
-    res.status(status).json({
-      success: false,
-      error: status === 500 ? 'Render request failed' : err.message,
+  router.use(createErrorHandler({
+    fallback: 'Render request failed',
+    fields: (err) => ({
       ...(err.line !== undefined ? { line: err.line, column: err.column } : {}),
       ...(err.errors ? { errors: err.errors } : {})
     })
-  })
+  }))
 
   return router
 }
