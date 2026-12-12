@@ -32,7 +32,7 @@ const pluginManager = BOOTSTRAP_MODE ? null : require('./services/plugin-manager
 const federationRoutes = require('./routes/federation');
 
 // Wallet management (core functionality for federation auth)
-const walletRoutes = require('./services/wallet/routes');
+const walletRoutes = require('./routes/wallet');
 const { registerSigninTerminal } = require('./sockets/signin-terminal');
 
 // Owner key: guards plugin management, server restart and plugin APIs (all modes)
@@ -236,7 +236,7 @@ if (!bootMigrations.ok) {
 const features = getFeatureRegistry();
 app.use(createFeatureGate(features));
 features.subscribe(({ id, enabled }) => {
-  if (id === 'federation') require('./services/federation-service').setActive(enabled);
+  if (id === 'federation') require('./services/federation/federation-service').setActive(enabled);
 });
 const featuresOff = features.list().filter(f => !f.enabled).map(f => f.id);
 if (featuresOff.length) console.log(`🔌 Features turned off: ${featuresOff.join(', ')} (Settings › Features)`);
@@ -509,7 +509,7 @@ const gracefulShutdown = () => {
 
   // Remove the services' jobs and one-shot timers: backup schedule, federation bootstrap/relay,
   // peer health checks, DHT refresh
-  ['./services/backup-service', './services/federation-service', './services/peer-service', './services/dht-service']
+  ['./services/backup-service', './services/federation/federation-service', './services/federation/peer-service', './services/federation/dht-service']
     .forEach(name => loadedModule(name)?.stop());
 
   // Close the Neo4j driver once running jobs (a backup, say) are done with it; exit waits for it

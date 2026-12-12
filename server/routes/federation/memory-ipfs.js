@@ -3,7 +3,7 @@
 const express = require('express');
 const { getNeo4jService } = require('../../services/neo4j-service');
 const { requireFederationRole } = require('../../middleware/federation-auth');
-const memoryIpfs = require('../../services/memory-ipfs-service');
+const memoryIpfs = require('../../services/federation/memory-ipfs-service');
 const { listLimit } = require('./shared');
 
 const router = express.Router();

@@ -5,9 +5,9 @@
  */
 
 const express = require('express');
-const walletService = require('./wallet-service');
-const { parseRitualReceipt, formatWitnessPost } = require('./ritual-signer');
-const audit = require('../audit-log');
+const walletService = require('../services/wallet/wallet-service');
+const { parseRitualReceipt, formatWitnessPost } = require('../services/wallet/ritual-signer');
+const audit = require('../services/audit-log');
 
 const router = express.Router();
 

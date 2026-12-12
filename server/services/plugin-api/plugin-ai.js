@@ -17,13 +17,13 @@
  * templates.list() / templates.render(id, values) read and render the owner's prompt templates.
  */
 
-const { HttpError } = require('../lib/http-error');
-const { parseJsonFromModel } = require('../lib/fenced-json');
-const { wrapUntrusted, detectInjection } = require('../lib/input-sanitizer');
-const { normalizeImages } = require('./ai/images');
-const { getPolicyService, revisePrompt, SURFACES } = require('./policy-service');
-const { presetSupportsVision } = require('./ai/vision');
-const { isSafeId } = require('../lib/safe-path');
+const { HttpError } = require('../../lib/http-error');
+const { parseJsonFromModel } = require('../../lib/fenced-json');
+const { wrapUntrusted, detectInjection } = require('../../lib/input-sanitizer');
+const { normalizeImages } = require('../ai/images');
+const { getPolicyService, revisePrompt, SURFACES } = require('../policy-service');
+const { presetSupportsVision } = require('../ai/vision');
+const { isSafeId } = require('../../lib/safe-path');
 
 const MAX_UNTRUSTED = 10;
 // Surfaces a plugin may enforce on its own text; chat replies belong to the chat executor
@@ -50,7 +50,7 @@ function untrustedItems(untrusted) {
 // pluginName tags each call in the usage ledger (data/ai/usage.jsonl).
 // prompts: the prompt service (getTemplates, buildPrompt), loaded on first use
 function createPluginAi(aiProvider, pluginName, { policy = getPolicyService(), prompts } = {}) {
-  const promptService = () => prompts || require('./prompt-service');
+  const promptService = () => prompts || require('../prompt-service');
   const tag = pluginName ? { feature: 'plugin', plugin: pluginName } : {};
 
   const call = async (prompt, options) => {

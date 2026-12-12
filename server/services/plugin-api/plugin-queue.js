@@ -6,8 +6,8 @@
  * list or delete its own queues; queue names must match ^[A-Za-z0-9_-]{1,80}$. Errors passed to
  * fail() are scrubbed of secrets before they are stored (the owner sees them on the Jobs page).
  */
-const { scrub } = require('../lib/scrub');
-const { getSlotQueueStore } = require('./slot-queue-store');
+const { scrub } = require('../../lib/scrub');
+const { getSlotQueueStore } = require('../slot-queue-store');
 
 function createPluginQueue(store = getSlotQueueStore(), pluginName) {
   const handle = (name) => ({

@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { rpcUrlFromEnv } = require('../../server/services/token-gate-service')
+const { rpcUrlFromEnv } = require('../../server/services/federation/token-gate-service')
 
 test('an explicit SOLANA_RPC_URL wins even without a Helius key', () => {
   assert.equal(rpcUrlFromEnv({ SOLANA_RPC_URL: 'https://rpc.example.test' }), 'https://rpc.example.test')

@@ -11,13 +11,13 @@
 const crypto = require('crypto');
 const fs = require('fs').promises;
 const path = require('path');
-const { dataPath } = require('../utils/data-dir');
+const { dataPath } = require('../../utils/data-dir');
 const { getFederationService } = require('./federation-service');
-const libraryService = require('./audio-library-service');
-const walletService = require('./wallet/wallet-service');
+const libraryService = require('../audio-library-service');
+const walletService = require('../wallet/wallet-service');
 const memorySigningService = require('./memory-signing-service');
-const { writeJsonAtomic } = require('../lib/atomic-json');
-const { peerRequest } = require('./federation/peer-http');
+const { writeJsonAtomic } = require('../../lib/atomic-json');
+const { peerRequest } = require('./peer-http');
 
 const SYNC_STATE_PATH = dataPath('audio', 'sync-state.json');
 

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 const path = require('path')
 const express = require('express')
 const { buildPluginContext, CAPABILITIES } = require('../../server/plugin-loader')
-const { createPluginNotify, RATE_LIMIT } = require('../../server/services/plugin-notify')
+const { createPluginNotify, RATE_LIMIT } = require('../../server/services/plugin-api/plugin-notify')
 const { createNotificationStore } = require('../../server/services/notifications')
 const { tmpDir } = require('./helpers/tmp-dir')
 

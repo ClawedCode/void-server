@@ -3,7 +3,7 @@
 // others 'trusted', or mark peers 'blocked' or protected. (customName is the peer's own advertised name.)
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { FederationService } = require('../../server/services/federation-service')
+const { FederationService } = require('../../server/services/federation/federation-service')
 
 const service = () => {
   const s = new FederationService()

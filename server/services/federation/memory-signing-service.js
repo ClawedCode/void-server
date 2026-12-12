@@ -5,7 +5,7 @@
  * Uses wallet service for actual signing, adds federation metadata.
  */
 
-const walletService = require('./wallet/wallet-service');
+const walletService = require('../wallet/wallet-service');
 const nacl = require('tweetnacl');
 const bs58Pkg = require('bs58');
 const bs58 = bs58Pkg.default || bs58Pkg;

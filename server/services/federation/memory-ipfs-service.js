@@ -11,15 +11,15 @@
  * memory-scope.js). Imports from a CID are held in the review inbox until the owner approves them.
  */
 
-const ipfsService = require('./ipfs-service');
-const { getNeo4jService } = require('./neo4j-service');
+const ipfsService = require('../ipfs-service');
+const { getNeo4jService } = require('../neo4j-service');
 const { getMemoryMarketplaceService } = require('./memory-marketplace-service');
 const crypto = require('crypto');
 const fs = require('fs').promises;
 const path = require('path');
-const { dataPath } = require('../utils/data-dir');
-const { SHARED, SHARED_ONLY, isShared } = require('./memory-scope');
-const { getMemoryInbox, registerApprovalHook } = require('./memory-inbox');
+const { dataPath } = require('../../utils/data-dir');
+const { SHARED, SHARED_ONLY, isShared } = require('../memory-scope');
+const { getMemoryInbox, registerApprovalHook } = require('../memory-inbox');
 
 const notShared = (ids) => ({
   success: false,

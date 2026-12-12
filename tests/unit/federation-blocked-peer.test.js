@@ -22,12 +22,12 @@ const express = require('express')
 const nacl = require('tweetnacl')
 const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
-const federationModule = require('../../server/services/federation-service')
+const federationModule = require('../../server/services/federation/federation-service')
 const { FederationService, getFederationService, respondToChallenge } = federationModule
-const { getPeerService } = require('../../server/services/peer-service')
-const { RelayClientService } = require('../../server/services/relay-client-service')
-const { getMemorySyncService } = require('../../server/services/memory-sync-service')
-const audioSyncService = require('../../server/services/audio-sync-service')
+const { getPeerService } = require('../../server/services/federation/peer-service')
+const { RelayClientService } = require('../../server/services/federation/relay-client-service')
+const { getMemorySyncService } = require('../../server/services/federation/memory-sync-service')
+const audioSyncService = require('../../server/services/federation/audio-sync-service')
 const { requirePeerTrustLevel, peerHasTrust } = require('../../server/middleware/federation-auth')
 const federationRoutes = require('../../server/routes/federation')
 

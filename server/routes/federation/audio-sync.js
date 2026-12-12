@@ -1,10 +1,10 @@
 // Audio sync between peers: export, import, delta sync, signed publishing and the token-gated routes
 
 const express = require('express');
-const { getFederationService } = require('../../services/federation-service');
+const { getFederationService } = require('../../services/federation/federation-service');
 const { requireFederationRole, requirePeerTrustLevel } = require('../../middleware/federation-auth');
-const tokenGate = require('../../services/token-gate-service');
-const audioSyncService = require('../../services/audio-sync-service');
+const tokenGate = require('../../services/federation/token-gate-service');
+const audioSyncService = require('../../services/federation/audio-sync-service');
 const { connectedRelayClient } = require('./shared');
 
 const router = express.Router();

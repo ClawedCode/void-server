@@ -9,8 +9,8 @@
  */
 const fsp = require('fs').promises
 const path = require('path')
-const { HttpError } = require('../lib/http-error')
-const { resolveDataFile } = require('../lib/safe-path')
+const { HttpError } = require('../../lib/http-error')
+const { resolveDataFile } = require('../../lib/safe-path')
 
 const FEATURE = 'ipfs'
 const DAEMON_TIMEOUT_MS = 3000

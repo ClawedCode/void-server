@@ -1,8 +1,8 @@
 // DHT routes: status, nodes, bootstrap, announcements, lookups and connecting to a peer by node ID
 
 const express = require('express');
-const { getFederationService } = require('../../services/federation-service');
-const { getDHTService, generateNodeId } = require('../../services/dht-service');
+const { getFederationService } = require('../../services/federation/federation-service');
+const { getDHTService, generateNodeId } = require('../../services/federation/dht-service');
 const { getBootstrapNodes, addBootstrapNode, getFederationMode } = require('../../services/federation/bootstrap-nodes');
 const { requireFederationRole } = require('../../middleware/federation-auth');
 const { validateFederationEndpoint } = require('../../utils/endpoint-validation');
