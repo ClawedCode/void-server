@@ -23,14 +23,17 @@ async function reconciledPeerService() {
   return peerService;
 }
 
+// The relay client (DHT mode has none); otherwise answers 400 and returns null
+function relayClientOr400(res) {
+  const { relayClient } = getFederationService();
+  if (!relayClient) res.status(400).json({ success: false, error: 'Relay client not initialized' });
+  return relayClient || null;
+}
+
 // The relay client once it is connected and authenticated; otherwise answers 400 and returns null
 function connectedRelayClient(res) {
-  const relayClient = getFederationService().relayClient;
-
-  if (!relayClient) {
-    res.status(400).json({ success: false, error: 'Relay client not initialized' });
-    return null;
-  }
+  const relayClient = relayClientOr400(res);
+  if (!relayClient) return null;
 
   if (!relayClient.isConnected || !relayClient.isAuthenticated) {
     res.status(400).json({
@@ -45,4 +48,4 @@ function connectedRelayClient(res) {
   return relayClient;
 }
 
-module.exports = { listLimit, ensurePeerServiceInitialized, reconciledPeerService, connectedRelayClient };
+module.exports = { listLimit, ensurePeerServiceInitialized, reconciledPeerService, relayClientOr400, connectedRelayClient };

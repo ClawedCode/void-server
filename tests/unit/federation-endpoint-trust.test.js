@@ -25,18 +25,15 @@ process.env.VOID_DATA_DIR = DATA
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const express = require('express')
-const nacl = require('tweetnacl')
-const bs58Pkg = require('bs58')
-const bs58 = bs58Pkg.default || bs58Pkg
 const { validateFederationEndpoint, isPrivateHost, sameEndpoint } = require('../../server/utils/endpoint-validation')
 const federationModule = require('../../server/services/federation/federation-service')
-const { FederationService } = federationModule
 const { getPeerService } = require('../../server/services/federation/peer-service')
 const { getMemorySyncService } = require('../../server/services/federation/memory-sync-service')
 const { getDHTService, generateNodeId, K } = require('../../server/services/federation/dht-service')
 const { peerRequest } = require('../../server/services/federation/peer-http')
 const { setNoticeStore } = require('../../server/services/core-notices')
 const federationRoutes = require('../../server/routes/federation')
+const { remoteServer } = require('./helpers/federation-peer')
 
 setNoticeStore({ notify: async () => {} })
 
@@ -75,13 +72,6 @@ const fresh = (t, answer = () => ({})) => {
   return requests
 }
 
-// Another server: its own keypair, signing as a real peer does.
-const remoteServer = (serverId) => {
-  const keys = nacl.sign.keyPair()
-  const remote = new FederationService()
-  remote.identity = { serverId, publicKey: bs58.encode(keys.publicKey), secretKey: bs58.encode(keys.secretKey) }
-  return remote
-}
 
 // Adds `remote` to this server's peers at an endpoint and trust level, as the owner would.
 const known = (remote, endpoint, trustLevel) => {

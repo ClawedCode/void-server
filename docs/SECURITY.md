@@ -20,7 +20,7 @@ All sensitive data is stored in the `data/` directory, which is excluded from ve
 | `data/void-plugin-devtools/sessions/` | Agent console sessions: prompts and CLI output (scrubbed), which can quote repository files | gitignored, 0700 / 0600 |
 | `data/backups/snapshots/` | Full snapshots of `data/`, including the keys and wallets above | gitignored, 0700 / 0600 |
 | `data/models/id_ed25519` | SSH private key for model downloads | gitignored |
-| `data/federation-session.json` | Federation auth token | gitignored |
+| `data/federation-session.json` | Relay hub session token | gitignored |
 | `data/ai-providers.json` | API key configuration | gitignored |
 
 ## Encryption
@@ -258,29 +258,27 @@ Keys can also be provided via environment variables:
 
 ## Federation Security
 
-Federation implements defense-in-depth with multiple security layers.
+Federation is described in full, as the code stands, in [FEDERATION.md](FEDERATION.md#security-model): access per route, auth modes, trust levels, request proofs, the relay's limits, residual risks and every setting. This is the summary.
 
 ### Authentication & Authorization
 
-- **Wallet Signatures**: Ed25519 signatures verify wallet ownership
-- **Token Gating**: 500K+ CLAWED balance required for network participation
-- **Session Tokens**: Stateless HMAC-signed tokens (7-day expiry)
-- **Replay Prevention**: Auth messages expire after 5 minutes
-- **Trust Gating**: Memory and audio transfers between peers require `verified` or `trusted` peer trust level, over REST (`/memories/export`, `/memories/import`, `/audio/export`) and over encrypted `/message` types alike. The requesting peer proves its `requesterId` in every auth mode with its server key's signature over the request itself: the recipient's server ID, the method and path, a timestamp and a nonce. The proof is therefore useless at another server or on another route, expires after 5 minutes and is accepted once; relayed data messages carry the same proof, and an encrypted `/message` is accepted once while fresh. The unbound `{serverId, timestamp}` signature of releases up to 0.17.5 is refused unless `FEDERATION_ALLOW_LEGACY_PEERS=true` (`FEDERATION_ALLOW_UNSIGNED_PEERS=true` still admits pre-0.17.0 peers with no signature while auth is off). See [FEDERATION.md](FEDERATION.md#trust-gating)
+- **Who may call what**: `/api/federation/*` is outside the owner gate, because other servers call it. Three routes are public in every mode (`GET /manifest`, `GET /identity`, `POST /ping`); every route that is not peer protocol or a public read carries `requireFederationRole('admin')`: peers and trust, DHT and relay settings, sending and verifying, sync, publish, bootstrap push and fetch, audio import, IPFS pin, unpin, import and publish, and the marketplace writes. The admin role is the owner, a local caller, or `FEDERATION_ADMIN_TOKEN` once an auth mode is set, and it is required in every `FEDERATION_AUTH_MODE`, `off` included. [FEDERATION.md](FEDERATION.md#access-control) has the route table, made from the router and checked by a unit test
+- **Auth modes**: with `FEDERATION_AUTH_MODE` off (the default) the public reads and the peer protocol answer anyone, and each route's own gates (admin role, trust level and request proof, wallet proof, signed announcement) decide. Any other value requires a token (`FEDERATION_AUTH_TOKEN` for the peer role, `FEDERATION_ADMIN_TOKEN` for admin), a local caller or the owner on every route but the three public ones. No void-server sends a federation token, so that mode shuts out other void-servers: it locks the API down to the owner and to clients given the token ([FEDERATION.md](FEDERATION.md#auth-modes-and-tokens))
+- **Local callers**: a local caller has the admin role, so "local" means all of: a loopback connection, no forwarding header (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) naming a client elsewhere (or, with `TRUST_PROXY`, a loopback address from the trusted chain), a `Host` that names this machine, and a loopback `Origin` when one is sent. A same-host reverse proxy, a DNS-rebinding page and a cross-site post do not qualify. `FEDERATION_AUTH_ALLOW_LOCAL=false` turns it off
+- **Trust Gating**: memory and audio transfers between peers require `verified` or `trusted` peer trust level, over REST (`/memories/export`, `/memories/import`, `/audio/export`), encrypted `/message` types and relayed data messages alike. The requesting peer proves its `requesterId` in every auth mode with its server key's signature over the request itself: the recipient's server ID, the method and path, a timestamp and a nonce. The proof is therefore useless at another server or on another route, expires after 5 minutes and is accepted once; an encrypted `/message` is accepted once while fresh. The unbound `{serverId, timestamp}` signature of releases up to 0.17.5 is refused unless `FEDERATION_ALLOW_LEGACY_PEERS=true`; `FEDERATION_ALLOW_UNSIGNED_PEERS=true` (auth mode off only) admits a request with no signature at all, from peers older than 0.17.0. The two switches admit different releases and neither includes the other. See [FEDERATION.md](FEDERATION.md#trust-gating)
 - **Export integrity**: a memory or audio export is accepted only from the server that made it (the peer that was asked, or the peer that pushed it), and each item must be one its signed manifest lists: the importing server recomputes the item's content hash and a digest of all its fields, and the wallet signature must cover that digest. A requesting peer can set an export's documented filters only, never its signing wallet or whether it is signed. See [FEDERATION.md](FEDERATION.md#what-an-import-checks)
 - **Peer verification**: a peer becomes `verified` only when the owner verifies it (`/verify-peer`) or sets the level by hand. The server sends the peer a random challenge made for that one request and accepts only a signature over that challenge and both server IDs that matches the public key already on record, so an answer cannot be replayed, redirected to another peer or reused at another server. No route lets a caller raise its own or anyone else's trust: `/verify/respond` only signs, and the self-service `/verify/challenge` and `/verify/complete` routes were removed (see [FEDERATION.md](FEDERATION.md#verification), which also covers peers on older releases). Releases up to 0.17.5 gave that level without checking a signature, so updating resets such peers to `seen` until they are verified again (core migration `011`)
 - **Blocked peers**: a block is refused at every trust check (export, import, encrypted and relayed messages, sync), also with trust gating off, and survives bootstrap, relay joins, DHT announcements, verification, health checks, removal of the peer and restarts; only the owner's unblock lifts it. Peers and their trust live in `data/federation/peers.json`, which every check reads; Neo4j holds a copy reconciled from it (see [FEDERATION.md](FEDERATION.md#where-peers-are-stored))
-- **Owner actions**: `/api/federation/*` is outside the owner gate, so every route that is not peer protocol carries `requireFederationRole('admin')`: peers and trust, DHT and relay settings, sending and verifying, sync, publish, bootstrap push and fetch, audio import, IPFS pin, unpin, import and publish, and the marketplace writes. The role is required in every `FEDERATION_AUTH_MODE`, `off` included. [FEDERATION.md](./FEDERATION.md#access-control) lists each route's group
-- **Local callers**: a local caller has the admin role, so "local" means all of: a loopback connection, no forwarding header (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) naming a client elsewhere (or, with `TRUST_PROXY`, a loopback address from the trusted chain), a `Host` that names this machine, and a loopback `Origin` when one is sent. A same-host reverse proxy, a DNS-rebinding page and a cross-site post do not qualify
 - **Token-gated routes**: `/gated/memories/*` and `/gated/audio/*` require a signed, single-use challenge from the wallet (`POST /token-gate/challenge`) before the balance is checked; an `X-Wallet-Address` on its own is refused. Tokens open the exports only: the gated import and sync routes also require the admin role, like their ungated twins
+- **Relay sign-in**: this server signs in to the relay hub by signing `{action: "federation:auth", timestamp, serverId}` with one of its wallets. The hub checks the signature and the wallet's $CLAWED balance and returns a session token, kept in `data/federation-session.json` until an hour before the expiry the hub gave it, or until the hub rejects it (changing the auth wallet clears it); those checks and the token's lifetime are the hub's, not this code's. The hub names the sender of relayed messages and reports the key of peers that join, so a peer first seen on the relay is recorded under the key the hub reported; data still needs a request proof and a trust level that only the owner can give a relay-only peer ([FEDERATION.md](FEDERATION.md#what-the-relay-does-not-do))
 - **Public status routes**: `/relay/status`, `/status` and the `/peers/neo4j` reads answer anyone, so for a caller without the admin role they leave out the wallets this server holds, the relay auth wallet with its balance and tier (no balance lookup is made), and the reason a peer was blocked
 - **Imported audio tracks**: a track from a peer is code, and its id used to become a file name. `server/services/audio-library-service.js` now builds every track path itself and refuses an id that is not one plain segment (`assertSafeId`, then `resolveInside` the library), in every function, so a traversal cannot be reached through any caller (HTTP routes, the renderer, plugins, federation). `server/services/federation/audio-sync-service.js` checks each incoming track (plain id, code size, mood, content hash, wallet signature), stores it under a hash-derived id (`fed_<24 hex>`), records the signed manifest's server as its source and marks it `review: pending`; a pending track is not played by the UI, rendered or exported until the owner approves it ([FEDERATION.md](./FEDERATION.md#sharing-audio)). This holds for `POST /audio/import`, peer sync, and `audio_share` over `/message` or the relay
 
-### DHT Security (v0.17.0+)
+### DHT Security
 
-- **Signed Announcements**: All DHT announcements require Ed25519 signatures
+- **Signed Announcements**: DHT announcements need the node's Ed25519 signature (unless `DHT_REQUIRE_SIGNED_ANNOUNCEMENTS=false`); an unsigned description of a node can add it, never change it
 - **Node ID Verification**: `nodeId` must equal `sha256(publicKey)` to prevent spoofing
-- **Timestamp Validation**: 5-minute TTL on announcements prevents replay attacks
+- **Timestamp Validation**: an announcement is refused when more than 5 minutes old or a minute ahead. Within that window the same announcement can be delivered again; it only repeats what the node said
 - **SSRF Protection**: every request to a peer goes through one endpoint check at the point of use: loopback, private, link-local, unique-local and unspecified addresses (IPv4 and IPv6, in every notation), local names and URLs with credentials are refused, and redirects are not followed. Names are not resolved, so DNS rebinding is a documented residual risk ([FEDERATION.md](./FEDERATION.md#ssrf-protection))
 - **Routing table and peer addresses**: an unsigned description of a node (a `find-node` answer, a requester) can add a node and never changes or removes one; a known peer's address changes only by the owner or by an announcement signed with the key on record ([FEDERATION.md](./FEDERATION.md#address-changes))
 
@@ -289,7 +287,7 @@ Federation implements defense-in-depth with multiple security layers.
 | Resource | Limit | Configuration |
 |----------|-------|---------------|
 | General federation | 60 req/min | `FEDERATION_RATE_LIMIT_MAX` |
-| Memory operations | 10 ops/min | `FEDERATION_RATE_LIMIT_MEMORY_MAX` |
+| Memory imports (`POST /memories/import`) | 10/min | `FEDERATION_RATE_LIMIT_MEMORY_MAX` |
 | Messages and audio imports | 5MB | `FEDERATION_MAX_BODY_SIZE` |
 | Memory imports | 10MB | `FEDERATION_MAX_MEMORY_IMPORT_SIZE` |
 | Other federation routes | 100 kB | Core JSON default |
@@ -308,22 +306,18 @@ Memories received from peers (import, delta sync, gated import, relay bootstrap)
 
 ### Memory Signing
 
-Memories shared via federation are cryptographically signed:
+Memories and audio tracks shared via federation are signed twice:
 
-- **Algorithm**: Ed25519 over SHA-256 content hash
-- **Verification**: Import rejects memories with invalid signatures by default
-- **Configuration**: `FEDERATION_REQUIRE_SIGNATURES=true` (default)
+- **Manifest**: the export's manifest is signed with the exporting server's Ed25519 key and checked against the key on record for that peer
+- **Items**: each item carries an Ed25519 signature by the manifest's `signingWallet` over `void-federation-item:<item hash>`, a digest of every stored field. Import rejects items without a valid one unless `FEDERATION_REQUIRE_SIGNATURES=false`; the older signature over the content hash alone counts only for an export without item hashes, with `FEDERATION_ALLOW_LEGACY_PEERS=true`
+
+### Residual Risks
+
+Not covered, as the code stands ([FEDERATION.md](FEDERATION.md#residual-risks) has the details): DNS rebinding of peer endpoints; the record of accepted proofs lives in memory, so a proof captured in the 5 minutes before a restart can be used once more; request bodies are not signed, so servers should talk over HTTPS; export manifests name neither the server they were made for nor a time limit, so an older export of a peer stays importable where that peer is the expected source; the relay hub's word for senders and new peers' keys; and the built-in bootstrap node (the relay hub's origin) is `trusted` by default.
 
 ### Security Configuration
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `DHT_REQUIRE_SIGNED_ANNOUNCEMENTS` | `true` | Require signed DHT announcements |
-| `FEDERATION_TRUST_GATING` | `true` | Require trusted peers for memory ops |
-| `FEDERATION_REQUIRE_SIGNATURES` | `true` | Require signed memories on import |
-| `FEDERATION_RATE_LIMIT_WINDOW_MS` | `60000` | Rate limit window (ms) |
-
-See [FEDERATION.md](./FEDERATION.md) for full configuration details.
+Every federation setting, with its default and effect, is in one table: [FEDERATION.md](FEDERATION.md#environment-variables). The ones that widen access are off by default: `FEDERATION_TRUST_GATING=false`, `FEDERATION_ALLOW_UNSIGNED_PEERS=true`, `FEDERATION_ALLOW_LEGACY_PEERS=true`, `FEDERATION_REQUIRE_SIGNATURES=false`, `FEDERATION_ALLOW_PRIVATE_ENDPOINTS=true` and `DHT_REQUIRE_SIGNED_ANNOUNCEMENTS=false`.
 
 ## Owner Key
 
@@ -553,7 +547,7 @@ Image generation ([IMAGEGEN.md](IMAGEGEN.md)) calls a backend the owner configur
 
 ## Follow-ups
 
-- With `FEDERATION_AUTH_MODE=off` (the default) the federation peer API accepts unauthenticated callers. Its owner actions (routes using `requireFederationRole('admin')`, see Federation Security above) always need a local caller or the owner (`FEDERATION_ADMIN_TOKEN` counts once a mode is set), but the public reads and the peer protocol stay open, and in this mode the peer trust gate takes the caller's `requesterId` without a signature; set a mode and tokens before exposing the peer API beyond networks you trust.
+- With `FEDERATION_AUTH_MODE=off` (the default) the federation public reads (status, peer list, DHT nodes, statistics, sync state) and the peer protocol answer unauthenticated callers. Admin routes always need a local caller or the owner, and memory and audio transfer always needs a signed request from a `verified` or `trusted` peer. Setting a mode closes everything but the manifest, identity and ping, but it also shuts out other void-servers, which send no token ([FEDERATION.md](FEDERATION.md#auth-modes-and-tokens)); a server that takes part in the network has no way yet to keep its public reads to its peers.
 
 ## File Permissions
 

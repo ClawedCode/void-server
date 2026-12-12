@@ -26,10 +26,9 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('events')
 const express = require('express')
-const nacl = require('tweetnacl')
 const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
-const { newWallet, relayProof, signItem, signedExport, contentHashOfCode, trackDigest } = require('./helpers/federation-peer')
+const { remoteServer, newWallet, relayProof, signItem, signedExport, contentHashOfCode, trackDigest } = require('./helpers/federation-peer')
 
 // One local track, so the library is not seeded from data_template
 const LIBRARY = path.join(DATA, 'audio', 'library')
@@ -42,7 +41,6 @@ fs.writeFileSync(path.join(LIBRARY, 'local-1.json'), JSON.stringify(LOCAL))
 fs.writeFileSync(path.join(LIBRARY, 'local-1.js'), CODE)
 
 const federationModule = require('../../server/services/federation/federation-service')
-const { FederationService } = federationModule
 const { getPeerService } = require('../../server/services/federation/peer-service')
 const { RelayClientService } = require('../../server/services/federation/relay-client-service')
 const audioSyncService = require('../../server/services/federation/audio-sync-service')
@@ -77,13 +75,6 @@ const fresh = (t) => {
   fs.rmSync(path.join(DATA, 'audio', 'sync-state.json'), { force: true })
 }
 
-// Another server: its own keypair, signing as a real peer does.
-const remoteServer = (serverId) => {
-  const keys = nacl.sign.keyPair()
-  const remote = new FederationService()
-  remote.identity = { serverId, publicKey: bs58.encode(keys.publicKey), secretKey: bs58.encode(keys.secretKey) }
-  return remote
-}
 
 // Adds `remote` to this server's peers at a trust level.
 const known = (remote, trustLevel = 'verified') => {

@@ -349,6 +349,8 @@ class DHTService {
     this.federationService = null;
     this.refreshJob = null;
     this.bootstrapTimer = null;
+    // Set when switching federation off cancelled the pending initial bootstrap (see setActive)
+    this.bootstrapCancelled = false;
     this.isBootstrapped = false;
   }
 
@@ -406,14 +408,6 @@ class DHTService {
   loadBootstrapNodes() {
     this.bootstrapNodes = bootstrapConfig.getBootstrapNodes();
     console.log(`🌐 Loaded ${this.bootstrapNodes.length} bootstrap nodes`);
-  }
-
-  /**
-   * Add a custom bootstrap node (persisted without the built-in ones)
-   */
-  addBootstrapNode(endpoint, name = null) {
-    bootstrapConfig.addBootstrapNode(endpoint, name);
-    this.loadBootstrapNodes();
   }
 
   /**
@@ -863,12 +857,7 @@ class DHTService {
    * Start the periodic refresh loop (a scheduler job) after a one-off initial bootstrap
    */
   startRefreshLoop() {
-    // Initial bootstrap after short delay
-    clearTimeout(this.bootstrapTimer);
-    this.bootstrapTimer = setTimeout(() => {
-      this.bootstrapTimer = null;
-      this.bootstrap().catch(console.error);
-    }, 5000);
+    this.scheduleBootstrap();
 
     // Periodic refresh
     this.refreshJob = getScheduler().register({
@@ -881,12 +870,37 @@ class DHTService {
     }).id;
   }
 
+  // The initial bootstrap, after a short delay
+  scheduleBootstrap() {
+    clearTimeout(this.bootstrapTimer);
+    this.bootstrapTimer = setTimeout(() => {
+      this.bootstrapTimer = null;
+      this.bootstrap().catch(console.error);
+    }, 5000);
+  }
+
+  /**
+   * Federation switched off or on in Settings › Features. Off cancels a pending initial bootstrap
+   * (the scheduler suspends the refresh job itself); on schedules it again if off cancelled it.
+   */
+  setActive(active) {
+    if (!active) {
+      this.bootstrapCancelled = this.bootstrapCancelled || Boolean(this.bootstrapTimer);
+      clearTimeout(this.bootstrapTimer);
+      this.bootstrapTimer = null;
+    } else if (this.bootstrapCancelled) {
+      this.bootstrapCancelled = false;
+      this.scheduleBootstrap();
+    }
+  }
+
   /**
    * Stop the refresh loop and any pending initial bootstrap
    */
   stopRefreshLoop() {
     clearTimeout(this.bootstrapTimer);
     this.bootstrapTimer = null;
+    this.bootstrapCancelled = false;
     if (this.refreshJob) {
       getScheduler().unregister(this.refreshJob);
       this.refreshJob = null;
@@ -1103,10 +1117,14 @@ function getDHTService() {
 // Shutdown hook: stops the refresh loop without creating the service.
 const stop = () => instance?.stopRefreshLoop();
 
+// Feature toggle hook: like stop, never creates the service.
+const setActive = (active) => instance?.setActive(active);
+
 module.exports = {
   DHTService,
   getDHTService,
   stop,
+  setActive,
   generateNodeId,
   K,
   ALPHA,

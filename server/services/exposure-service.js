@@ -69,7 +69,7 @@ const buildWarnings = ({ port, reachable, tls, federation, trustProxy, tailscale
   if (federation.enabled && federation.authMode === 'off' && reachable.beyondLoopback) {
     add('federation-open', 'warn',
       'The federation peer API answers unauthenticated callers on the network (FEDERATION_AUTH_MODE=off).',
-      'Set FEDERATION_AUTH_MODE and tokens (docs/FEDERATION.md), or turn federation off in Settings › Features.')
+      'Set FEDERATION_AUTH_MODE and tokens to lock it down (other void-servers send no token, so they are shut out too: docs/FEDERATION.md, Auth modes and tokens), or turn federation off in Settings › Features.')
   }
   if (tailscale.funnel) {
     add('tailscale-funnel', 'warn',

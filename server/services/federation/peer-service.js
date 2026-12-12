@@ -51,8 +51,10 @@ class PeerService {
     // Clean up duplicates FIRST, then add constraint
     await this.cleanupDuplicateServerIds();
     await this.ensureConstraints();
-    await this.flush(federationService);
-    console.log('🌐 Peer service initialized with Neo4j backend');
+    const copied = await this.flush(federationService);
+    console.log(copied
+      ? '🌐 Peer service initialized with Neo4j backend'
+      : '🌐 Peer service started without Neo4j: peers are copied there once it can be reached');
   }
 
   /**

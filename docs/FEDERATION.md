@@ -94,60 +94,153 @@ curl http://localhost:4420/api/federation/relay/status
 
 That is what any caller gets. An admin caller (you: the web UI, or `curl` on the machine that runs the server, see [Access Control](#access-control)) also gets `authWallet` and `availableWallets` (the address and label of the wallet used to sign in to the relay and of every wallet that could be), and `discipleInfo` (that wallet's $CLAWED balance and tier). The same holds for the `relay` part of `GET /status`. No balance is looked up for other callers.
 
-### Configuration
+Relay settings (`RELAY_URL`, `FEDERATION_MODE`, `FEDERATION_AUTOSTART`) are in [Environment Variables](#environment-variables).
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `RELAY_URL` | `https://void-mud.onrender.com` | Custom relay hub URL. Its origin is also the built-in bootstrap node |
-| `FEDERATION_MODE` | `relay` | Set to `dht` for legacy DHT mode |
-| `FEDERATION_AUTOSTART` | `true` | `false` keeps federation from starting at boot (the unit tests and the boot smoke test set it); it then starts on the first federation request |
+### What the relay does not do
 
-## Security Hardening (v0.17.0+)
+The hub is a meeting point, not a trusted party, and some of what it says is taken on its word:
 
-Federation includes multiple security layers to protect against malicious peers and attacks.
+- **Who sent a relayed message.** The hub names the sender. A message that moves data (`audio_query`, `audio_share`) must also carry the sender's request proof, checked against the key on record, so the hub's word alone moves nothing. The other relayed messages (`federation:ping`, `federation:get-manifest`) are answered on the hub's word; they return only what `/manifest` shows anyone. `memory_query` and `memory_share` have no handler on the relay.
+- **A new peer's public key.** A peer first seen on the relay is recorded with the key the hub reports for it. Later reports of another key for that server ID are ignored (see [Key changes](#key-changes)), so the first report wins: a dishonest hub could record a server ID you do not know yet under a key of its choosing. Such a peer starts at `seen`, and a relay-only peer cannot be verified, so it reaches `verified` or `trusted` only if you set the level by hand.
+- **Requests between peers.** The hub carries no sync, verification or secure message (see above). Two servers that both lack a reachable address can see each other on the relay but cannot exchange memories or audio.
+- **Its own trust.** The hub's origin is the built-in bootstrap node, which this server adds at `trusted` (see [Trust Levels](#trust-levels)). That is a choice of the default configuration, not something the protocol needs.
+
+## Security Model
+
+`/api/federation/*` is the one API prefix that is not behind the owner sign-in, because other servers call it. This section describes, as the code stands, who may call each route, how a peer proves who it is, what each trust level opens, and what is not covered. [SECURITY.md](SECURITY.md#federation-security) has the summary.
 
 ### Access Control
 
-`/api/federation/*` is the one API prefix that is not behind the owner sign-in, because peers call it server-to-server. Each route therefore belongs to one of five groups:
+Every federation route passes the federation rate limiter and the federation auth gate (`server/middleware/federation-auth.js`), then the gates of its own route file. Three routes are public in every auth mode: `GET /manifest`, `GET /identity` and `POST /ping`.
 
-| Group | Routes | Who may call |
-|-------|--------|--------------|
-| Public discovery and status | `/manifest`, `/identity`, `/ping`, `/status`, `/peers` (GET), `/peers/neo4j*` (GET), `/dht/status`, `/dht/nodes`, `/dht/bootstrap-nodes` (GET), `/relay/status`, `/memories/bootstrap/status`, the `stats` and sync-state routes, the marketplace contributor and attribution reads, `/token-gate/config`, `/token-gate/check`, `/token-gate/challenge` | Anyone (or any holder of the peer token when `FEDERATION_AUTH_MODE` is set) |
-| Peer protocol | `/verify/respond`, `/message`, `/dht/announce` (with a signed body), `/dht/peer-push`, `/dht/find-node` | Peers; each checks a signature or validates its input |
-| Peer data transfer | `/memories/export`, `/memories/import`, `/audio/export`, and the `memory_*` / `audio_*` message types of `/message` | Peers at trust level `verified` or `trusted` (see Trust Gating) |
-| Token-gated reads | `/gated/memories/export`, `/gated/audio/export` | Anyone who proves a wallet that holds enough $CLAWED (see [Token-Gated Access](#token-gated-access)) |
-| Owner actions | Everything else: adding, removing, trusting and blocking peers, `/peers/connect-by-id`, `/verify-peer`, `/secure-message`, `/test-crypto`, `/dht/bootstrap`, `/dht/lookup/:nodeId`, `/dht/announce` (no body), `/memories/sync/:peerId` (and `/preview`), `/memories/publish`, `/memories/bootstrap/push|fetch`, `/audio/import`, `/audio/sync/:peerId`, `/audio/publish`, `/gated/memories/import`, `/gated/memories/sync/:peerId`, `/gated/audio/import`, `/gated/audio/sync/:peerId` (admin role first, then the wallet proof), every `/ipfs/*` route except `/ipfs/stats`, the marketplace writes, `/marketplace/top-memories`, `/marketplace/memory/:id/quality`, relay and identity settings | The owner only: admin role |
-
-The public status routes leave out what only the owner should read unless the caller has the admin role: `/relay/status` and the `relay` part of `/status` omit the wallets this server holds, the relay auth wallet and its balance and tier, and the peer reads under `/peers/neo4j` omit `blockReason` (that a peer is blocked stays visible in its `trustLevel`).
-
-The admin role is required even with `FEDERATION_AUTH_MODE=off`. A caller has it when it is one of:
+**Admin** in the table means a caller this server treats as its owner. The role is required even with `FEDERATION_AUTH_MODE=off`, and a caller has it when it is one of:
 
 - **The owner**: the request carries the owner key or a device session (the web UI attaches it to every request), or `ADMIN_TOKEN`.
 - **A local caller**, unless `FEDERATION_AUTH_ALLOW_LOCAL=false`: the connection comes from this machine, no proxy header (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) names a client elsewhere, the `Host` header names this machine (`localhost`, `127.0.0.1`, `[::1]`) and an `Origin` header, if a browser sent one, is a loopback origin. A request relayed by a reverse proxy on the same host, a DNS-rebinding page and a cross-site form post are therefore not local. With `TRUST_PROXY` set, the client address Express derives from the trusted proxy chain is used.
 - **`FEDERATION_ADMIN_TOKEN`** as a bearer token, when `FEDERATION_AUTH_MODE` is set.
 
-The `curl http://localhost:4420/...` examples in this guide for owner actions work as written on the machine that runs the server. From anywhere else add `-H "Authorization: Bearer <owner key>"`.
+The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the default. With an auth mode set, every route but the three public ones first needs a token, a local caller or the owner ([Auth modes and tokens](#auth-modes-and-tokens)). It is made from the federation router by `node scripts/federation-access-table.js --write`, and a unit test fails when it no longer matches the routes.
 
-### DHT Security
+<!-- federation-access-table: made by scripts/federation-access-table.js --write; do not edit by hand -->
+| Method | Route | Who may call (`FEDERATION_AUTH_MODE` off) |
+|--------|-------|--------------------------------------------|
+| GET | `/manifest` | Anyone, in every auth mode |
+| GET | `/identity` | Anyone, in every auth mode |
+| PUT | `/identity/name` | Admin |
+| GET | `/peers` | Anyone |
+| POST | `/peers` | Admin |
+| DELETE | `/peers/:serverId` | Admin |
+| POST | `/verify/respond` | Anyone |
+| POST | `/message` | Anyone |
+| POST | `/ping` | Anyone, in every auth mode |
+| POST | `/secure-message` | Admin |
+| POST | `/verify-peer` | Admin |
+| POST | `/test-crypto` | Admin |
+| GET | `/dht/status` | Anyone |
+| GET | `/dht/nodes` | Anyone |
+| POST | `/dht/bootstrap` | Admin; DHT mode only |
+| POST | `/dht/announce` | Admin, or a peer's signed announcement (a body with `nodeId`); DHT mode only |
+| POST | `/dht/peer-push` | Anyone; DHT mode only |
+| POST | `/dht/find-node` | Anyone; DHT mode only |
+| POST | `/dht/bootstrap-nodes` | Admin |
+| GET | `/dht/bootstrap-nodes` | Anyone |
+| GET | `/dht/lookup/:nodeId` | Admin; DHT mode only |
+| POST | `/peers/connect-by-id` | Admin; DHT mode only |
+| POST | `/peers/neo4j` | Admin |
+| DELETE | `/peers/neo4j/:serverId` | Admin |
+| GET | `/peers/neo4j` | Anyone |
+| GET | `/peers/neo4j/healthy` | Anyone |
+| GET | `/peers/neo4j/trusted` | Anyone |
+| GET | `/peers/neo4j/stats` | Anyone |
+| GET | `/peers/neo4j/graph` | Anyone |
+| GET | `/peers/neo4j/:serverId` | Anyone |
+| GET | `/peers/neo4j/:serverId/trust-score` | Anyone |
+| PUT | `/peers/neo4j/:serverId/trust` | Admin |
+| POST | `/peers/neo4j/:serverId/block` | Admin |
+| POST | `/peers/neo4j/:serverId/unblock` | Admin |
+| POST | `/peers/neo4j/:serverId/trust-relationship` | Admin |
+| POST | `/peers/neo4j/sync` | Admin |
+| GET | `/token-gate/config` | Anyone |
+| GET | `/token-gate/check` | Anyone |
+| POST | `/token-gate/challenge` | Anyone |
+| GET | `/marketplace/stats` | Anyone |
+| GET | `/marketplace/top-memories` | Admin |
+| GET | `/marketplace/top-contributors` | Anyone |
+| GET | `/marketplace/contributor/:serverId` | Anyone |
+| POST | `/marketplace/contributor/:serverId` | Admin |
+| GET | `/marketplace/memory/:memoryId/quality` | Admin |
+| GET | `/marketplace/memory/:memoryId/attribution` | Anyone |
+| POST | `/marketplace/memory/:memoryId/view` | Admin |
+| POST | `/marketplace/memory/:memoryId/interaction` | Admin |
+| POST | `/marketplace/memory/:memoryId/vote` | Admin |
+| POST | `/marketplace/memory/:memoryId/cite` | Admin |
+| GET | `/ipfs/stats` | Anyone |
+| GET | `/ipfs/memories` | Admin |
+| POST | `/ipfs/pin/:memoryId` | Admin |
+| POST | `/ipfs/pin-collection` | Admin |
+| DELETE | `/ipfs/pin/:memoryId` | Admin |
+| POST | `/ipfs/auto-pin` | Admin |
+| GET | `/ipfs/memory/:cid` | Admin |
+| POST | `/ipfs/import/:cid` | Admin |
+| POST | `/ipfs/publish-pinata/:memoryId` | Admin |
+| POST | `/memories/export` | Admin, or a peer at `verified` or `trusted` with a request proof |
+| POST | `/memories/import` | Admin, or a peer at `verified` or `trusted` with a request proof |
+| GET | `/memories/sync/stats` | Anyone |
+| GET | `/memories/sync/states` | Anyone |
+| GET | `/memories/sync/:peerId` | Anyone |
+| POST | `/memories/sync/:peerId` | Admin |
+| POST | `/memories/sync/:peerId/preview` | Admin |
+| GET | `/memories/bootstrap/status` | Anyone |
+| POST | `/memories/bootstrap/push` | Admin |
+| POST | `/memories/bootstrap/fetch` | Admin |
+| POST | `/memories/publish` | Admin |
+| POST | `/gated/memories/export` | A wallet proof at DISCIPLE (500,000 $CLAWED) |
+| POST | `/gated/memories/import` | Admin, then a wallet proof at ACOLYTE (1,000,000 $CLAWED) |
+| POST | `/gated/memories/sync/:peerId` | Admin, then a wallet proof at DISCIPLE (500,000 $CLAWED) |
+| POST | `/audio/export` | Admin, or a peer at `verified` or `trusted` with a request proof |
+| POST | `/audio/import` | Admin |
+| GET | `/audio/sync/stats` | Anyone |
+| POST | `/audio/sync/:peerId` | Admin |
+| POST | `/audio/publish` | Admin |
+| POST | `/gated/audio/export` | A wallet proof at DISCIPLE (500,000 $CLAWED) |
+| POST | `/gated/audio/import` | Admin, then a wallet proof at ACOLYTE (1,000,000 $CLAWED) |
+| POST | `/gated/audio/sync/:peerId` | Admin, then a wallet proof at DISCIPLE (500,000 $CLAWED) |
+| GET | `/relay/status` | Anyone |
+| POST | `/relay/reconnect` | Admin |
+| PUT | `/relay/auth-wallet` | Admin |
+| GET | `/status` | Anyone |
+<!-- /federation-access-table -->
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `DHT_REQUIRE_SIGNED_ANNOUNCEMENTS` | `true` | Require Ed25519 signed DHT announcements |
+Some of the routes open to anyone check the caller themselves:
 
-When enabled, all DHT announcements must include:
-- Timestamp (max 5 minutes old)
-- Node ID matching `sha256(publicKey)`
-- Valid Ed25519 signature
+- `POST /verify/respond` signs the caller's challenge together with both server IDs and changes nothing on this server ([Verification](#verification)).
+- `POST /message` takes an encrypted message from a known peer only: it must be signed and encrypted with the key on record for `fromServerId`, at most 5 minutes old, and it is accepted once. A blocked peer is refused, and the types that move data (`memory_query`, `memory_share`, `audio_query`, `audio_share`) need a peer at `verified` or `trusted`. `capability_check` answers any known peer.
+- `POST /dht/announce` with a body and `POST /dht/peer-push` need an announcement signed with the key whose hash is the node ID (unless `DHT_REQUIRE_SIGNED_ANNOUNCEMENTS=false`); `POST /dht/find-node` takes an unsigned description of the requester, which can add a node but never change one ([What enters the routing table](#what-enters-the-routing-table)).
+- `POST /ping` answers anyone and records nothing about the caller.
+- `GET /token-gate/check` looks up the $CLAWED balance of the wallet it is given.
+
+The other routes open to anyone are reads: status, the peer list (endpoints, keys and trust levels), DHT nodes, marketplace and IPFS statistics and memory sync state. For a caller without the admin role, `/relay/status` and the `relay` part of `/status` leave out the wallets this server holds and the relay auth wallet with its balance and tier (no balance is looked up), and the peer reads under `/peers/neo4j` leave out `blockReason` (that a peer is blocked stays visible in its `trustLevel`).
+
+The `curl http://localhost:4420/...` examples in this guide for admin routes work as written on the machine that runs the server. From anywhere else add `-H "Authorization: Bearer <owner key>"`.
+
+### Auth modes and tokens
+
+`FEDERATION_AUTH_MODE` has two settings: `off` (the default) and any other value (`token` in the examples). It decides what a caller needs before a route's own gates run:
+
+| Caller | `off` | Any other value |
+|--------|-------|-----------------|
+| The owner, or a local caller | admin role on every route | admin role on every route |
+| `Authorization: Bearer <FEDERATION_ADMIN_TOKEN>` | no role: treated as anyone | admin role |
+| `Authorization: Bearer <FEDERATION_AUTH_TOKEN>` | no role: treated as anyone | peer role: every route the table opens to anyone or to a peer |
+| Anyone else | the routes the table opens to anyone or to a peer | `GET /manifest`, `GET /identity` and `POST /ping` only; `401 Federation auth token required` (`403` for a wrong token) elsewhere |
+
+The token may also be sent as `X-Federation-Token`. `FEDERATION_AUTH_TOKEN` falls back to `FEDERATION_ADMIN_TOKEN` when it is unset. Tokens are compared in constant time. A token does not replace the request proof of [Trust Gating](#trust-gating): with the peer token, memory and audio transfer still need a signed request from a `verified` or `trusted` peer. The admin token skips the trust gate, as the owner does.
+
+**Token mode shuts out other void-servers.** No void-server sends a federation token: what it sends to a peer (sync requests, verification, encrypted messages, DHT announcements and lookups, reading a bootstrap node's peer list) carries only its request proof or a signed body. A server with an auth mode set therefore answers every other void-server with `401` on everything but the three public routes. Peers can still read its manifest and ping it, so it stays listed and healthy at theirs, but they cannot sync from it, verify it, message it or use it as a DHT node. Its own requests to peers are not affected. Token mode is for locking the federation API down to yourself and to clients you hand the token to (scripts, a proxy that adds the header). A server that takes part in the network runs with the mode off and relies on the per-route gates and the request proof. The network exposure report (Dashboard › Network exposure) warns while the mode is off and the port is reachable from the network.
 
 ### Trust Gating
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `FEDERATION_TRUST_GATING` | `true` | Require trusted peers for memory operations |
-| `FEDERATION_ALLOW_UNSIGNED_PEERS` | `false` | Accept a `requesterId` without a signature while `FEDERATION_AUTH_MODE` is off (for peers older than 0.17.0) |
-| `FEDERATION_ALLOW_LEGACY_PEERS` | `false` | Keep exchanging data with peers on 0.17.5 or older: accept their unbound identity signature and their exports without item hashes, and send the old signature along with outbound requests (see [Mixed versions](#mixed-versions)) |
-
-When enabled, memory and audio export and memory import require the requesting peer to have `verified` or `trusted` trust level. The same holds for the encrypted `/message` types that move data (`memory_query`, `memory_share`, `audio_query`, `audio_share`) and for data messages that arrive through the relay: being in the peer list is not enough. Local and admin requests bypass this check.
+Memory and audio export and memory import require the requesting peer to have trust level `verified` or `trusted`. The same holds for the encrypted `/message` types that move data (`memory_query`, `memory_share`, `audio_query`, `audio_share`) and for data messages that arrive through the relay: being in the peer list is not enough. Admin callers skip this check. `FEDERATION_TRUST_GATING=false` switches the check off for everyone (a blocked peer is still refused).
 
 The peer names itself (`requesterId` in the body, or the `X-Federation-Server-Id` header) and must prove it in every auth mode with a **request proof**: its server key's signature over the request itself.
 
@@ -169,6 +262,8 @@ A request without a proof gets `401 Peer identity proof required`. `FEDERATION_A
 
 An encrypted `/message` is bound to its recipient by the encryption itself. It carries the time it was made and is likewise accepted once, within 5 minutes of that time.
 
+A blocked peer is refused by all of these, also with `FEDERATION_TRUST_GATING=false` (see [Blocking](#blocking)).
+
 #### Mixed versions
 
 Releases up to 0.17.5 prove a request with a signature over `{serverId, timestamp}` only (`X-Federation-Signature`). Any server that received such a request could present the signature to another server for 5 minutes and act as the sender there. They also export memories and tracks without the item hashes described under [Sharing Memories](#sharing-memories), so what arrives cannot be checked against the signed manifest. By default this release neither accepts nor sends either: **both servers need this release to exchange memories and audio.**
@@ -176,7 +271,7 @@ Releases up to 0.17.5 prove a request with a signature over `{serverId, timestam
 | You run | The peer runs | Syncing from the peer (`/memories/sync`, `/audio/sync`) | The peer syncing from you |
 |---------|---------------|---------------------------------------------------------|---------------------------|
 | this release | this release | works | works |
-| this release | 0.17.5 or older | fails with `This export does not list item hashes`; a peer that has `FEDERATION_AUTH_MODE` set refuses the request first (`HTTP 401`), since it gets no signature it knows | fails: your server answers `401 Peer identity proof required` and names the setting below |
+| this release | 0.17.5 or older | fails with `This export does not list item hashes`; a peer that has `FEDERATION_AUTH_MODE` set refuses the request first (`HTTP 401`), since no void-server sends a federation token | fails: your server answers `401 Peer identity proof required` and names the setting below |
 | this release with `FEDERATION_ALLOW_LEGACY_PEERS=true` | 0.17.5 or older | works: your requests carry both signatures and the peer's export is accepted without item hashes | works: the peer's signature is accepted, and the peer accepts your export (the additions are fields it ignores) |
 
 `FEDERATION_ALLOW_LEGACY_PEERS=true` is for the time it takes a peer to update. While it is set:
@@ -187,34 +282,28 @@ Releases up to 0.17.5 prove a request with a signature over `{serverId, timestam
 
 Publishing to the relay hub and the hub's bootstrap memories use the same export format. Bootstrap memories that an older release pushed to the hub have no item hashes, so `/memories/bootstrap/fetch` refuses them until they are pushed again from this release (or the setting is on).
 
-A blocked peer is refused by all of these, also with `FEDERATION_TRUST_GATING=false` (see [Blocking](#blocking)).
+#### Upgrading a mixed network
+
+- **Update both sides.** Memory and audio exchange, verification and relayed data messages need this release on both servers. Until a peer is updated, `FEDERATION_ALLOW_LEGACY_PEERS=true` on your side keeps exchanging data with it (0.17.5 and older); remove it once the peer is updated.
+- **Peers older than 0.17.0** send no signature at all. `FEDERATION_ALLOW_UNSIGNED_PEERS=true` admits them while `FEDERATION_AUTH_MODE` is off. The two switches admit different releases and neither includes the other: `FEDERATION_ALLOW_UNSIGNED_PEERS` does not accept the older signature (a signature that is sent is always checked), and `FEDERATION_ALLOW_LEGACY_PEERS` does not admit a request without one. A network with both kinds of old peer needs both, and while `FEDERATION_ALLOW_UNSIGNED_PEERS` is on anyone can act in a `verified` peer's name.
+- **Verified peers start over.** The update resets peers that an older release marked `verified` to `seen` ([Verification](#verification)); verify each again once it runs this release.
+- **Clocks.** Request proofs and encrypted messages are refused when more than 5 minutes off: keep both servers on network time.
+- **Auth mode.** A server with `FEDERATION_AUTH_MODE` set accepts no other void-server, whatever its release ([Auth modes and tokens](#auth-modes-and-tokens)).
+
 
 ### Memory Signing
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `FEDERATION_REQUIRE_SIGNATURES` | `true` | Require signed memories on import |
-
-When enabled, imported memories and audio tracks must carry a valid Ed25519 signature by the wallet the export's manifest names (`signingWallet`). The signature that counts is `federation.contentSignature`, made over `void-federation-item:<item hash>`: it covers every field of the item (see [Sharing Memories](#sharing-memories)). Exports also carry `federation.signature`, over the content hash alone, for older releases and the relay hub; on its own it is accepted only for an export without item hashes ([Mixed versions](#mixed-versions)). Unsigned or improperly signed items are rejected and listed in the import's `signatureErrors`.
+Unless `FEDERATION_REQUIRE_SIGNATURES=false`, imported memories and audio tracks must carry a valid Ed25519 signature by the wallet the export's manifest names (`signingWallet`). The signature that counts is `federation.contentSignature`, made over `void-federation-item:<item hash>`: it covers every field of the item (see [Sharing Memories](#sharing-memories)). Exports also carry `federation.signature`, over the content hash alone, for older releases and the relay hub; on its own it is accepted only for an export without item hashes ([Mixed versions](#mixed-versions)). Unsigned or improperly signed items are rejected and listed in the import's `signatureErrors`.
 
 The signing wallet is always this server's first wallet. A request for an export cannot choose it, or switch signing off: only the documented filters of a request (`category`, `stage`, `tags`, `minImportance`, `since`, `limit` for memories; `mood`, `since`, `limit` for audio; `limit` is capped at 10000) reach an export, whether they arrive in an HTTP body, an encrypted message or a relayed one, and only those are recorded in the manifest's `filters`.
 
 ### Rate Limiting
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `FEDERATION_RATE_LIMIT_WINDOW_MS` | `60000` | Rate limit window in milliseconds |
-| `FEDERATION_RATE_LIMIT_MAX` | `60` | Max requests per window |
-| `FEDERATION_RATE_LIMIT_MEMORY_MAX` | `10` | Max memory operations per window |
+Every federation route counts against one limit per client address: `FEDERATION_RATE_LIMIT_MAX` requests (default 60) per `FEDERATION_RATE_LIMIT_WINDOW_MS` (default one minute). `POST /memories/import` also counts against a stricter one, `FEDERATION_RATE_LIMIT_MEMORY_MAX` (default 10) per window. Over a limit the answer is `429`. The address is the one Express reports, so behind a reverse proxy set `TRUST_PROXY`, or every client shares the proxy's limit.
 
 ### Payload Size Limits
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `FEDERATION_MAX_BODY_SIZE` | `5242880` | Max JSON body (5MB) for `/message`, `/secure-message`, `/audio/import` and `/gated/audio/import` |
-| `FEDERATION_MAX_MEMORY_IMPORT_SIZE` | `10485760` | Max JSON body (10MB) for `/memories/import` and `/gated/memories/import` |
-
-Both accept 1 KB to 100 MB. Other federation routes keep the 100 kB core default. The limits are applied by the app-wide JSON parser (`server/middleware/body-parser.js`); a larger body gets `413`.
+`FEDERATION_MAX_BODY_SIZE` (default 5 MB) caps the JSON body of `/message`, `/secure-message`, `/audio/import` and `/gated/audio/import`; `FEDERATION_MAX_MEMORY_IMPORT_SIZE` (default 10 MB) caps `/memories/import` and `/gated/memories/import`. Both accept 1 KB to 100 MB. Other federation routes keep the 100 kB core default. The limits are applied by the app-wide JSON parser (`server/middleware/body-parser.js`); a larger body gets `413`.
 
 The same limits cap what this server reads back from another server (`server/services/federation/peer-http.js`): `FEDERATION_MAX_MEMORY_IMPORT_SIZE` for a memory export it pulls from a peer or the relay hub, `FEDERATION_MAX_BODY_SIZE` for every other answer. A larger answer, or one that is not JSON, counts as a failed request.
 
@@ -233,11 +322,9 @@ Only the origin of an endpoint (scheme, host and port) is stored and requested; 
 
 Private addresses are let through only by your own settings, never by anything another server sends:
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `FEDERATION_ALLOW_PRIVATE_ENDPOINTS` | `false` | `true` allows every private address and local name, for development or a federation that lives on one LAN. It applies to endpoints other servers report as well |
-| `FEDERATION_ENDPOINT_ALLOWLIST` | (empty) | Comma-separated hosts (`192.168.1.20`, `nas.lan`: any port) or exact origins (`http://192.168.1.20:4420`) that are allowed although private |
-| `RELAY_URL` | built-in hub | The relay hub. Requests to it are not held to the private-address rule, so a hub on `localhost` works |
+- `FEDERATION_ALLOW_PRIVATE_ENDPOINTS=true` allows every private address and local name, for development or a federation that lives on one LAN. It applies to endpoints other servers report as well.
+- `FEDERATION_ENDPOINT_ALLOWLIST` lists hosts (`192.168.1.20`, `nas.lan`: any port) or exact origins (`http://192.168.1.20:4420`) that are allowed although private.
+- Requests to the relay hub (`RELAY_URL`) are not held to the private-address rule, so a hub on `localhost` works.
 
 Credentials in a URL and other schemes are refused whatever these are set to.
 
@@ -248,6 +335,18 @@ Credentials in a URL and other schemes are refused whatever these are set to.
 - A request that lands on this server itself carries the DNS name in its `Host` header, so it is not a local caller and has no admin role (see [Access Control](#access-control)).
 
 A service on your network that acts on an unauthenticated request to a path under `/api/federation/` is therefore still reachable this way. To close it completely, run the server where outbound connections to private ranges are blocked (a container network policy or firewall rule).
+
+### Residual Risks
+
+What the checks above do not cover, as the code stands:
+
+- **DNS rebinding.** Endpoint names are not resolved before a request, so a public-looking name that points at a private address reaches it. The request path and body are this server's own and the answer is only read as a peer's JSON ([SSRF Protection](#ssrf-protection)); block outbound connections to private ranges to close it.
+- **Replay protection is kept in memory.** A request proof, a relayed data message and an encrypted `/message` are each accepted once, but the record of what was accepted lives in the server process. After a restart, a proof captured in the 5 minutes before it can be used once more, at this server and on the route it was signed for. At most 2000 fresh proofs are remembered per peer; a peer that sends more gets `429` until some expire.
+- **The request body is not signed.** A request proof covers the sender, this server, the method, the path, the time and a nonce, not the body. Over plain HTTP an on-path attacker could change a request's filters (an export) or `dryRun` (an import); an export inside a body is still checked against its own signed manifest. Use HTTPS between servers.
+- **Export manifests are not bound to who asked or to when.** A manifest is signed by the server that made it and lists its items, but it names neither the server it was made for nor a time limit (`exportedAt` is recorded, not checked). An export of server A therefore stays importable wherever A is the expected source: an on-path attacker of a plain-HTTP sync with A can answer with an older export of A, and the owner can import any known peer's export by hand. The items are A's own, signed and unaltered, but may be ones A has since changed or withdrawn. Imports wait for review either way.
+- **The relay hub's word.** It names the sender of relayed messages and the key of peers that join; see [What the relay does not do](#what-the-relay-does-not-do).
+- **The built-in bootstrap node is trusted.** Whatever server answers `/api/federation/manifest` at the relay hub's origin (`RELAY_URL`, or the default hub) is added at `trusted`, so it can pull your shared memory and audio exports, and a new key it reports at that address is accepted. Only the TLS of the hub's address ties that server to the hub. Lowering its level does not last (the next discovery cycle raises it again); blocking it does, as does pointing `RELAY_URL` at a hub you run.
+- **Switches that widen.** `FEDERATION_TRUST_GATING=false` opens memory and audio transfer to any caller; `FEDERATION_ALLOW_UNSIGNED_PEERS=true` (with auth mode off) lets anyone act in the name of a `verified` peer; `FEDERATION_ALLOW_LEGACY_PEERS=true` accepts signatures that can be replayed at other servers for 5 minutes and exports whose items are only partly bound to the manifest; `FEDERATION_REQUIRE_SIGNATURES=false` admits unsigned items; `FEDERATION_ALLOW_PRIVATE_ENDPOINTS=true` lets other servers point this one at addresses on your network. None is set by default, and nothing in the UI shows that one is: check your environment.
 
 ## DHT Mode (Legacy)
 
@@ -271,6 +370,8 @@ Every node is checked before it is stored: its node ID must be the SHA-256 of it
 |--------|----------------------|-----------------------------|
 | The node's own signed announcement (`/dht/announce`, `/dht/peer-push`) | added | updated, and it may move to a new endpoint |
 | An unsigned description: a `/dht/find-node` answer (at most 20 nodes are read from one), a requester naming itself, an unsigned announcement when `DHT_REQUIRE_SIGNED_ANNOUNCEMENTS=false` | added | left as it is |
+
+A signed announcement is the node's Ed25519 signature over its node ID, endpoint, public key, server ID, capabilities and a timestamp. It is refused when it is more than 5 minutes old or more than a minute ahead. It is not single-use: within those 5 minutes the same announcement can be delivered again, which repeats what the node itself said.
 
 No node is removed because another one claims its endpoint. A node leaves the table when it stops answering (three failed rounds). The same rules decide what the DHT may change in the peer list: see [Address changes](#address-changes).
 
@@ -318,13 +419,7 @@ The file holds only your custom nodes; the built-in node is always added in code
 
 A discovery cycle (every 5 minutes in relay mode) saves the peer list once, and only when something changed: a known peer that a node lists again keeps its record, health included.
 
-### Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `BOOTSTRAP_MODE` | `false` | Enable lightweight bootstrap mode |
-| `PORT` | `4420` | Server port |
-| `PUBLIC_URL` | auto | Your server's public URL (for federation) |
+`BOOTSTRAP_MODE`, `PUBLIC_URL` and `PORT` are in [Environment Variables](#environment-variables).
 
 ## Getting Your Connection Info
 
@@ -429,15 +524,13 @@ For peers to connect to you:
 
 ## Trust Levels
 
-Peers progress through trust levels based on interactions:
-
-| Level | Description |
-|-------|-------------|
-| `unknown` | New peer, not yet verified |
-| `seen` | Peer has been contacted |
-| `verified` | You verified the peer: it signed your server's challenge with the key on record (see [Verification](#verification)) |
-| `trusted` | Manually trusted or high reputation |
-| `blocked` | Blocked from federation |
+| Level | How a peer gets it | What it opens |
+|-------|--------------------|---------------|
+| `unknown` | Added by URL, by `POST /peers/neo4j` without a level, from a bootstrap node's peer list or a DHT report; unblocking puts a peer back here | Nothing beyond the routes open to anyone; any known peer may send encrypted `/message`s, but not the data types |
+| `seen` | Seen on the relay, reached by node ID (`/peers/connect-by-id`), or reset by the update from a release that verified without a signature ([Verification](#verification)) | As `unknown` |
+| `verified` | Only by you: **Verify** (`POST /verify-peer`), where the peer signs your server's challenge with the key on record, or setting the level by hand | Memory and audio export and import, the data types of `/message` and relayed data messages ([Trust Gating](#trust-gating)) |
+| `trusted` | Setting the level by hand, or being the server that answers at a bootstrap node your configuration marks trusted: the built-in node, the relay hub's origin, is one | As `verified` |
+| `blocked` | Only by you: **Block**, or `POST /peers/neo4j` with `trustLevel: "blocked"` | Nothing: refused at every trust check, also with trust gating off ([Blocking](#blocking)) |
 
 Trust and the protected flag are always local decisions: they come from your own actions (verify, trust, block) and the built-in bootstrap configuration, never from a manifest or peer list another node sends. A remote node can't make itself, or anyone it lists, `trusted`.
 
@@ -600,12 +693,13 @@ Why tracks have no separate inbox like memories do: an imported memory would be 
 
 Memory sharing can be gated by $CLAWED token balance:
 
-| Action | Required Tier | Token Balance |
-|--------|--------------|---------------|
-| Read shared memories | DISCIPLE | 500,000 |
-| Write to federation | ACOLYTE | 1,000,000 |
-| Manage peers | ACOLYTE | 1,000,000 |
-| Admin functions | ARCHITECT | 10,000,000 |
+| Routes | Feature | Required tier |
+|--------|---------|---------------|
+| `/gated/memories/export`, `/gated/audio/export` | `federation:read_memories` | DISCIPLE (500,000 $CLAWED) |
+| `/gated/memories/import`, `/gated/audio/import` (admin first) | `federation:write_memories` | ACOLYTE (1,000,000 $CLAWED) |
+| `/gated/memories/sync/:peerId`, `/gated/audio/sync/:peerId` (admin first) | `federation:sync_peers` | DISCIPLE (500,000 $CLAWED) |
+
+`GET /token-gate/config` lists every tier and feature; the relay hub applies its own threshold when this server signs in to it ([SECURITY.md](SECURITY.md#federation-security)).
 
 ```bash
 # Check access for a wallet
@@ -703,7 +797,42 @@ Contributors earn reputation based on their shared memories (quality + 5 per cit
 | EXPERT | 1,000+ |
 | SAGE | 5,000+ |
 
+## Environment Variables
+
+Every setting that changes how federation behaves. Booleans are on only for the exact value `true` (or off only for `false`, where the default is on).
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `FEDERATION_MODE` | `relay` | `dht` runs the DHT instead of the relay connection ([DHT Mode](#dht-mode-legacy)); any other value is relay mode |
+| `RELAY_URL` | `https://void-mud.onrender.com` | The relay hub. Its origin is also the built-in bootstrap node, added at `trusted` |
+| `FEDERATION_AUTOSTART` | `true` | `false` keeps federation from starting at boot (the unit tests and the boot smoke test set it); it then starts on the first federation request |
+| `FEDERATION_AUTH_MODE` | `off` | Any other value requires a token, a local caller or the owner on every route but `/manifest`, `/identity` and `/ping`, which shuts out other void-servers ([Auth modes and tokens](#auth-modes-and-tokens)) |
+| `FEDERATION_AUTH_TOKEN` | `FEDERATION_ADMIN_TOKEN` | The peer token, with an auth mode set |
+| `FEDERATION_ADMIN_TOKEN` | (unset) | The admin token, with an auth mode set; ignored while the mode is `off` |
+| `FEDERATION_AUTH_ALLOW_LOCAL` | `true` | `false` stops treating a caller on this machine as admin ([Access Control](#access-control)) |
+| `FEDERATION_TRUST_GATING` | `true` | `false` lets any caller export and import memories and audio without a trust level or request proof; a blocked peer is still refused |
+| `FEDERATION_ALLOW_UNSIGNED_PEERS` | `false` | `true`, with auth mode `off`, admits a trust-gated request that carries no signature at all (peers older than 0.17.0): the `requesterId` is then unproven. A signature that is sent is still checked, so it does not admit the older signature of 0.17.0 to 0.17.5 |
+| `FEDERATION_ALLOW_LEGACY_PEERS` | `false` | `true` accepts the unbound `{serverId, timestamp}` signature and exports without item hashes of releases up to 0.17.5, and sends that signature along with this server's requests ([Mixed versions](#mixed-versions)). It does not admit a request without any signature |
+| `FEDERATION_REQUIRE_SIGNATURES` | `true` | `false` imports memories and tracks without a valid wallet signature |
+| `FEDERATION_REQUIRE_VERIFIED_PEERS` | `false` | `true` imports only exports whose manifest names a `verified` or `trusted` peer (any import path, the owner's included) |
+| `FEDERATION_ALLOW_PRIVATE_ENDPOINTS` | `false` | `true` lets peer endpoints be loopback, private or local addresses ([SSRF Protection](#ssrf-protection)) |
+| `FEDERATION_ENDPOINT_ALLOWLIST` | (empty) | Comma-separated private hosts or exact origins that peers may point at |
+| `DHT_REQUIRE_SIGNED_ANNOUNCEMENTS` | `true` | `false` accepts unsigned DHT announcements, which can add a node but never change one |
+| `FEDERATION_RATE_LIMIT_WINDOW_MS` | `60000` | Rate limit window (1000 to 3600000) |
+| `FEDERATION_RATE_LIMIT_MAX` | `60` | Requests per window and client address on every federation route (1 to 1000) |
+| `FEDERATION_RATE_LIMIT_MEMORY_MAX` | `10` | `POST /memories/import` calls per window and client address (1 to 100) |
+| `FEDERATION_MAX_BODY_SIZE` | `5242880` | JSON body cap for messages and audio imports, and for answers read from peers |
+| `FEDERATION_MAX_MEMORY_IMPORT_SIZE` | `10485760` | JSON body cap for memory imports, and for memory exports read from peers |
+| `PUBLIC_URL` | `http://localhost:<PORT>` | The endpoint this server announces in DHT mode. Other servers refuse a loopback address, so set it there |
+| `PORT` | `4420` under PM2, `4401` otherwise | The server port |
+| `BOOTSTRAP_MODE` | `false` | `true` runs a lightweight bootstrap node ([Bootstrap Nodes](#bootstrap-nodes-dht-mode)); `VOID_LITE_MODE=true` implies it |
+| `TRUST_PROXY` | (unset) | Express's trusted proxy setting: decides the client address used for local callers and rate limits |
+
 ## Troubleshooting
+
+### `401 Federation auth token required`
+
+The server you called has `FEDERATION_AUTH_MODE` set. void-servers send no federation token, so that server accepts no other void-server on anything but its manifest, identity and ping ([Auth modes and tokens](#auth-modes-and-tokens)). Its owner can switch the mode off, or call it with the token themselves.
 
 ### Peer won't connect
 
@@ -733,27 +862,4 @@ The peer has no public address (its endpoint is `relay://...`). See [Relay-only 
 
 ## API Reference
 
-See the full API at `/api/federation/`:
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/manifest` | GET | Get server identity |
-| `/status` | GET | Get federation status |
-| `/peers` | GET/POST | List or add peers |
-| `/peers/connect-by-id` | POST | Connect to peer by Node ID (DHT mode) |
-| `/peers/neo4j` | GET/POST | List peers with trust and health (`?includeBlocked=true` for blocked ones), or add one |
-| `/peers/neo4j/:serverId` | GET/DELETE | Get or delete a peer |
-| `/peers/neo4j/:serverId/trust` | PUT | Set a peer's trust level |
-| `/verify-peer` | POST | Verify a peer: challenge it and check its signature |
-| `/verify/respond` | POST | Sign another server's verification challenge |
-| `/peers/neo4j/:serverId/block`, `/unblock` | POST | Block or unblock a peer |
-| `/peers/neo4j/sync` | POST | Reconcile the Neo4j copy of the peers |
-| `/dht/status` | GET | Get DHT network status (`enabled: false` outside DHT mode) |
-| `/dht/lookup/:nodeId` | GET | Look up node by ID (DHT mode) |
-| `/memories/export` | POST | Export memories |
-| `/memories/import` | POST | Import memories |
-| `/ipfs/stats` | GET | Get IPFS stats |
-| `/ipfs/pin/:id` | POST | Pin memory to IPFS |
-| `/marketplace/stats` | GET | Get marketplace stats |
-| `/token-gate/config` | GET | Get token gate config |
-| `/token-gate/challenge` | POST | Get a challenge to sign for the gated routes |
+Every federation route, with who may call it, is in the [access table](#access-control) above, made from the router. Settings › API in the app lists the same routes with their summaries and curl examples ([API.md](API.md)).

@@ -116,12 +116,6 @@ class RelayClientService {
     this.federationService = federationService;
     this.relayUrl = getRelayUrl();
 
-    // Don't connect if in DHT-only mode
-    if (process.env.FEDERATION_MODE === 'dht') {
-      console.log('🌐 Relay: Skipped (FEDERATION_MODE=dht)');
-      return;
-    }
-
     this.connect();
   }
 
@@ -235,11 +229,6 @@ class RelayClientService {
     // Incoming relayed messages
     this.socket.on('relay:message', (envelope, ackCallback) => {
       this.handleIncomingMessage(envelope, ackCallback);
-    });
-
-    // Incoming broadcasts
-    this.socket.on('relay:broadcast', (payload) => {
-      this.handleIncomingBroadcast(payload);
     });
 
     // Memory updates from treasury
@@ -437,7 +426,7 @@ class RelayClientService {
   }
 
   /**
-   * True when the owner blocked the peer a relayed message or broadcast comes from
+   * True when the owner blocked the peer a relayed message comes from
    */
   isBlocked(serverId) {
     return this.federationService?.getPeer(serverId)?.trustLevel === 'blocked';
@@ -499,22 +488,6 @@ class RelayClientService {
       console.error(`🌐 Relay: Handler error for ${type}:`, err.message);
       ack({ success: false, error: err.message });
     });
-  }
-
-  /**
-   * Handle incoming broadcast
-   */
-  handleIncomingBroadcast(payload) {
-    const { from, type } = payload || {};
-    console.log(`🌐 Relay: Received broadcast ${type} from ${from}`);
-    if (this.isBlocked(from)) return;
-
-    const handler = this.messageHandlers.get(`broadcast:${type}`);
-    if (handler) {
-      Promise.resolve().then(() => handler(from, payload)).catch(err => {
-        console.error(`🌐 Relay: Broadcast handler error for ${type}:`, err.message);
-      });
-    }
   }
 
   /**
