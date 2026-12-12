@@ -51,7 +51,6 @@ const SettingsModal = ({ onClose, onSuccess }) => {
     const saved = await apiJson(`${API_BASE}/settings`, {
       method: 'POST',
       body: payload,
-      requireSuccess: true,
     }).catch(err => {
       toast.error(err.message);
       return null;
@@ -107,7 +106,10 @@ const SettingsModal = ({ onClose, onSuccess }) => {
         <div className="space-y-6">
           {/* Helius API Key */}
           <div>
-            <label className="block text-sm font-medium text-text-primary mb-1">
+            <label
+              htmlFor="wallet-helius-key"
+              className="block text-sm font-medium text-text-primary mb-1"
+            >
               Helius API Key
               <span className="ml-2 text-xs text-text-secondary">(Optional)</span>
             </label>
@@ -125,6 +127,7 @@ const SettingsModal = ({ onClose, onSuccess }) => {
             <div className="flex gap-2">
               <div className="relative flex-1">
                 <input
+                  id="wallet-helius-key"
                   type={showHelius ? 'text' : 'password'}
                   value={heliusApiKey}
                   onChange={e => setHeliusApiKey(e.target.value)}
@@ -145,7 +148,10 @@ const SettingsModal = ({ onClose, onSuccess }) => {
 
           {/* Jupiter API Key */}
           <div>
-            <label className="block text-sm font-medium text-text-primary mb-1">
+            <label
+              htmlFor="wallet-jupiter-key"
+              className="block text-sm font-medium text-text-primary mb-1"
+            >
               Jupiter API Key
               <span className="ml-2 text-xs text-warning">(Required for token buying)</span>
             </label>
@@ -163,6 +169,7 @@ const SettingsModal = ({ onClose, onSuccess }) => {
             <div className="flex gap-2">
               <div className="relative flex-1">
                 <input
+                  id="wallet-jupiter-key"
                   type={showJupiter ? 'text' : 'password'}
                   value={jupiterApiKey}
                   onChange={e => setJupiterApiKey(e.target.value)}
@@ -183,7 +190,10 @@ const SettingsModal = ({ onClose, onSuccess }) => {
 
           {/* Custom RPC URL */}
           <div>
-            <label className="block text-sm font-medium text-text-primary mb-1">
+            <label
+              htmlFor="wallet-rpc-url"
+              className="block text-sm font-medium text-text-primary mb-1"
+            >
               Custom RPC URL
               <span className="ml-2 text-xs text-text-secondary">(Optional)</span>
             </label>
@@ -191,6 +201,7 @@ const SettingsModal = ({ onClose, onSuccess }) => {
               Override default RPC. Leave empty to use Helius (if configured) or public mainnet.
             </p>
             <input
+              id="wallet-rpc-url"
               type="text"
               value={rpcUrl}
               onChange={e => setRpcUrl(e.target.value)}

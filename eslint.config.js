@@ -1,4 +1,5 @@
-// ESLint flat config for the Node side (server/, scripts/, tests/unit/ and in-tree plugin servers).
+// ESLint flat config for the Node side (server/, scripts/, tests/unit/ and in-tree plugin servers), plus the
+// plain browser scripts in-tree plugins serve from assets/.
 // Correctness rules only, no style.
 // Run with `npm run lint:server`; ESLint and `globals` are reused from client/node_modules.
 const path = require('path')
@@ -60,5 +61,15 @@ module.exports = [
     },
     linterOptions: { reportUnusedDisableDirectives: 'off' },
     rules: { ...correctness, 'no-restricted-syntax': noShellCommands }
+  },
+  // Plain browser scripts a plugin serves itself from assets/ (outside the client bundle)
+  {
+    files: ['plugins/void-plugin-livecode/assets/**/*.js'],
+    languageOptions: {
+      ecmaVersion: 2020,
+      sourceType: 'script',
+      globals: { ...globals.browser }
+    },
+    rules: correctness
   }
 ]

@@ -486,6 +486,5 @@ module.exports = {
   generateTrackId,
   generateSessionId,
   LIBRARY_DIR,
-  INDEX_PATH,
   AUDIO_CONTENT_TYPES,
 };

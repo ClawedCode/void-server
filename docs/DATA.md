@@ -46,6 +46,7 @@ data/
 ├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
 ├── void-plugin-animation/ # Animation workspace: creations/<id>.json per creation, plus its versions' code (see below)
 ├── void-plugin-cards/  # Cards plugin: renders/<id>.png and <id>.json per rendered card (see below)
+├── void-plugin-livecode/ # Live code plugin: state.json (session, pending suggestions, blocks) and keys.json (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── void-plugin-vocals/ # Vocals plugin: takes/<id>.json and <id>.wav, the Piper model setting (see below)
 ├── ai-providers.json   # AI provider configuration
@@ -302,6 +303,15 @@ The video is never copied: it is the renderer's file in `data/media/renders/` (s
 | `renders/<id>.json` | Its record, written after the PNG (0600): `id`, `template`, `theme`, `size`, `width`, `height`, `fields` (the owner's text as typed, before inline tool calls were expanded), `bytes`, `sha256`, `createdAt`. |
 
 Ids are `<base36 time>-<12 hex digits>`. At most 500 renders are kept; the page refuses new renders past that. Deleting a render from the page removes both files; deleting the directory forgets every render.
+
+### Live code plugin (`data/void-plugin-livecode/`)
+
+| File | Contents |
+|------|----------|
+| `state.json` | Written atomically (0600), one serialized change at a time. `session`: `null`, or `{ id, title, openedAt, submissions, obsToken, latest }` where `latest` is the last suggestion approved during this session (`{ id, text, name, approvedAt }`) and `obsToken` is the overlay token. `pending`: suggestions waiting for the operator, `{ id, text, name, signals, submitter, ipHash, at }` (text and name after cleaning, `signals` the injection check's codes, `submitter` the submitter id, `ipHash` a keyed 16-hex hash of the address, never the address). At most 200. `blocked`: `{ submitter, ipHash, at }`, at most 1000. |
+| `keys.json` | `{ submitterKey }`: the random key that signs submitter cookies and keys the address hashes (0600), created on first use. Deleting it invalidates every submitter cookie and makes existing blocks match by id only. |
+
+Approved suggestions are not kept here: they are items of the plugin's `approved` queue, `queues/void-plugin-livecode/approved.json` (see [Queues](#queues)), payload `{ text, name, signals, sessionId, edited, submittedAt, approvedAt }`. Closing a session clears `session` and keeps `pending` and `blocked`. Deleting the directory closes the session and forgets pending suggestions and blocks.
 
 ### Image generation (`data/imagegen/`)
 
@@ -589,21 +599,4 @@ Rules:
 
 ## Migration from v0.7.x
 
-Earlier versions kept data in `config/`, `backups/` and the old wallet plugin directory. Core migrations `001` to `008` move it into the data directory at startup (backup config and history, `backups/`, browser profiles, chats, memories, prompt templates and variables, wallets, `neo4j.json`, and `plugins.json`, which goes to `data/config/`). Each one moves only what is missing in the data directory and leaves the old copy otherwise. You can also preview and run the older all-in-one script by hand:
-
-```bash
-# Preview what will be migrated
-node scripts/migrate-data.js --dry-run
-
-# Execute migration
-node scripts/migrate-data.js
-```
-
-The script migrates:
-- `config/prompts/chats/` → `data/chats/`
-- `config/browsers/` → `data/browsers/`
-- `config/memories/` → `data/memories/`
-- `config/prompts/*.json` → `data/prompts/`
-- `config/*.json` → `data/`
-- `backups/` → `data/backups/`
-- Plugin data directories → `data/<plugin-name>/`
+Earlier versions kept data in `config/`, `backups/` and the old wallet plugin directory. Core migrations move it into the data directory at startup: `001` to `008` (backup config and history, `backups/`, browser profiles, chats, memories, prompt templates and variables, wallets, `neo4j.json`, and `plugins.json`, which goes to `data/config/`) and `010` (`ai-providers.json`). Each one moves only what is missing in the data directory and leaves the old copy otherwise; `008` and `010` keep the old file as `config/<name>.migrated.json`. Run `npm run migrations` to apply them without starting the server.

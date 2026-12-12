@@ -2,24 +2,12 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Terminal, Copy, Download, RefreshCw, Eye } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { copyText } from '@void/utils/clipboard';
-import FONT from '../../font/ansi-shadow.json';
 
 // Block letter font (ANSI Shadow style), shared with the server's ascii_banner tool
-const ASCII_FONT = FONT.glyphs;
+import FONT from '../../font/ansi-shadow.json';
+import { generateAsciiText as renderText } from '../lib/ascii-text.js';
 
-const generateAsciiText = (text) => {
-  const upperText = text.toUpperCase();
-  const lines = ['', '', '', '', '', ''];
-
-  for (const char of upperText) {
-    const charArt = ASCII_FONT[char] || ASCII_FONT[' '];
-    for (let i = 0; i < 6; i++) {
-      lines[i] += charArt[i];
-    }
-  }
-
-  return lines.join('\n');
-};
+const generateAsciiText = (text) => renderText(text, FONT);
 
 function AsciiGeneratorPage() {
   const [inputText, setInputText] = useState('CLAWED!');
@@ -107,8 +95,9 @@ function AsciiGeneratorPage() {
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-2">
-            <label className="form-label">Text to Convert</label>
+            <label htmlFor="ascii-text" className="form-label">Text to Convert</label>
             <input
+              id="ascii-text"
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
@@ -122,8 +111,9 @@ function AsciiGeneratorPage() {
           </div>
 
           <div className="space-y-2">
-            <label className="form-label">Box Width</label>
+            <label htmlFor="ascii-box-width" className="form-label">Box Width</label>
             <input
+              id="ascii-box-width"
               type="number"
               value={boxWidth}
               onChange={(e) => setBoxWidth(parseInt(e.target.value) || 63)}
@@ -152,8 +142,9 @@ function AsciiGeneratorPage() {
         {useBox && (
           <div className="pt-2 border-border">
             <div className="space-y-2">
-              <label className="form-label">Header Text</label>
+              <label htmlFor="ascii-header-text" className="form-label">Header Text</label>
               <input
+                id="ascii-header-text"
                 type="text"
                 value={headerText}
                 onChange={(e) => setHeaderText(e.target.value)}

@@ -96,8 +96,7 @@ test('peer protocol routes are not admin-only: a remote peer reaches their own v
   const call = await startApp(t)
   const reached = [
     ['/message', {}, /fromServerId, encrypted, and signature required/],
-    ['/verify/respond', {}, /challenge required/],
-    ['/verify/complete', {}, /serverId, challenge, and response required/]
+    ['/verify/respond', {}, /challenge and serverId \(the verifying server\) required/]
   ]
   for (const [route, body, error] of reached) {
     const res = await call('POST', route, REMOTE, body)

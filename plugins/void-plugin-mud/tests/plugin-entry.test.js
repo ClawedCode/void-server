@@ -4,6 +4,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const express = require('express')
+const { listen } = require('../../../tests/unit/helpers/http-server')
 // Core context builder and body parser, so the plugin sees exactly what void-server hands it
 const { buildPluginContext, createJsonBodyParser, normalizeBodyLimit } = require('../../../server/plugin-loader')
 const mudPlugin = require('../server')
@@ -29,9 +30,8 @@ const startPlugin = async (t, { capabilities, aiProvider, coreParser = false }) 
   }
   await mudPlugin(app, ctx)
   app.use((err, req, res, next) => res.status(err.status || 500).json({ success: false, error: err.message }))
-  const server = app.listen(0)
-  t.after(() => server.close())
-  const base = `http://127.0.0.1:${server.address().port}/api/mud`
+  const { url } = await listen(app, t)
+  const base = `${url}/api/mud`
   const post = (route, body) => fetch(`${base}${route}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },

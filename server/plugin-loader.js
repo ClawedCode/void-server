@@ -19,11 +19,13 @@ const { scrub, secretKinds } = require('./lib/scrub');
 const { parseJsonFromModel } = require('./lib/fenced-json');
 const { loadPluginManifest, resolveServerEntry, minServerVersionError } = require('./lib/plugin-manifest');
 const agentSafety = require('./lib/agent-safety');
+const { parseLimit, parsePage, pageResult } = require('./lib/pagination');
 
 // ctx.lib.asyncRoute, kept for existing plugins. Core routes need no wrapper (lib/async-routes.js forwards a rejected
 // handler to the error handler), but a plugin may build its router from its own copy of express, which is not patched.
 const asyncRoute = (fn) => (req, res, next) => Promise.resolve().then(() => fn(req, res, next)).catch(next);
 const { requireOwner } = require('./middleware/require-owner');
+const { createErrorHandler } = require('./middleware/error-handler');
 const { broadcastToOwner } = require('./utils/broadcast');
 const { createPluginAi } = require('./services/plugin-api/plugin-ai');
 const { createPluginSchedule } = require('./services/plugin-api/plugin-schedule');
@@ -40,6 +42,12 @@ const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-re
 const { getIncidents } = require('./services/incident-service');
 const { SIZES: WIDGET_SIZES } = require('./services/dashboard-layout');
 const { createJsonBodyParser: createCoreJsonBodyParser } = require('./middleware/body-parser');
+const { openPluginRoutes, closePluginRoutes, closeAllPluginRoutes } = require('./middleware/owner-gate');
+
+// Core plugins shipped in this repository. Only these may open the public routes listed for them in
+// middleware/owner-gate.js (PLUGIN_PUBLIC_ROUTES); a symlink into this directory counts, a copy elsewhere does not.
+const IN_TREE_DIR = path.resolve(__dirname, '../plugins');
+const isInTree = (pluginPath) => path.dirname(fs.realpathSync(pluginPath)) === IN_TREE_DIR;
 
 const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs', 'queue', 'audio'];
 const PLUGIN_PREFIX = 'void-plugin-';
@@ -361,10 +369,11 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
     },
     guards: { requireOwner },
     lib: {
-      assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, rateLimit,
+      assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, createErrorHandler, rateLimit,
       readJson, writeJsonAtomic, writeFileAtomic, updateJson, withLock,
       wrapUntrusted, detectInjection, parseJsonFromModel, agentSafety: pluginAgentSafety(dataDir),
-      scrubSecrets: scrub, secretKinds
+      scrubSecrets: scrub, secretKinds,
+      parseLimit, parsePage, pageResult
     },
     audit: pluginAudit(core, short),
     log: {
@@ -545,6 +554,11 @@ async function loadPlugin(app, core, pluginPath) {
   }
   if (workerDefs.has(pluginName)) createWorker(core, pluginName, mountPath);
 
+  if (isInTree(pluginPath)) {
+    const opened = openPluginRoutes(pluginName, `/api${mountPath}`);
+    if (opened.length) console.log(`🌐 ${pluginName} public routes: ${opened.join(', ')}`);
+  }
+
   // Serve static assets from plugin's assets folder if it exists
   const assetsPath = path.join(pluginPath, 'assets');
   if (fs.existsSync(assetsPath)) {
@@ -597,6 +611,7 @@ async function loadPlugins(app, core) {
   await Promise.all([...workers.keys()].map(stopWorker));
   loadedPlugins.length = 0;
   loadFailures.length = 0;
+  closeAllPluginRoutes();
   toolRegistryOf(core).clear();
 
   for (const pluginPath of findPluginPaths(core.pluginDirs)) {
@@ -615,9 +630,10 @@ async function loadPlugins(app, core) {
   return loadedPlugins;
 }
 
-// A disabled or uninstalled plugin's MCP tools, scheduled jobs and worker go away at once; its routes stay
-// until the restart. Resolves once its worker has stopped.
+// A disabled or uninstalled plugin's public routes (owner gate), MCP tools, scheduled jobs and worker go away
+// at once; its routes stay (owner-only) until the restart. Resolves once its worker has stopped.
 function unloadPlugin(pluginName, core = {}) {
+  closePluginRoutes(pluginName);
   toolRegistryOf(core).unregisterPlugin(pluginName);
   unloadPluginJobs(pluginName, core);
   return stopWorker(pluginName);
@@ -637,7 +653,6 @@ module.exports = {
   normalizeActions,
   normalizeWidgets,
   createJsonBodyParser,
-  loadPluginManifest,
   buildPluginContext,
   pluginMigrationOptions,
   findMigratablePlugins,

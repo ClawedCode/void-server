@@ -112,7 +112,7 @@ Federation includes multiple security layers to protect against malicious peers 
 | Group | Routes | Who may call |
 |-------|--------|--------------|
 | Public discovery and status | `/manifest`, `/identity`, `/ping`, `/status`, `/peers` (GET), `/peers/neo4j*` (GET), `/dht/status`, `/dht/nodes`, `/dht/bootstrap-nodes` (GET), `/relay/status`, `/memories/bootstrap/status`, the `stats` and sync-state routes, the marketplace contributor and attribution reads, `/token-gate/config`, `/token-gate/check`, `/token-gate/challenge` | Anyone (or any holder of the peer token when `FEDERATION_AUTH_MODE` is set) |
-| Peer protocol | `/verify/challenge`, `/verify/respond`, `/verify/complete`, `/message`, `/dht/announce` (with a signed body), `/dht/peer-push`, `/dht/find-node` | Peers; each checks a signature or validates its input |
+| Peer protocol | `/verify/respond`, `/message`, `/dht/announce` (with a signed body), `/dht/peer-push`, `/dht/find-node` | Peers; each checks a signature or validates its input |
 | Peer data transfer | `/memories/export`, `/memories/import`, `/audio/export`, and the `memory_*` / `audio_*` message types of `/message` | Peers at trust level `verified` or `trusted` (see Trust Gating) |
 | Token-gated reads | `/gated/memories/export`, `/gated/audio/export` | Anyone who proves a wallet that holds enough $CLAWED (see [Token-Gated Access](#token-gated-access)) |
 | Owner actions | Everything else: adding, removing, trusting and blocking peers, `/peers/connect-by-id`, `/verify-peer`, `/secure-message`, `/test-crypto`, `/dht/bootstrap`, `/dht/lookup/:nodeId`, `/dht/announce` (no body), `/memories/sync/:peerId` (and `/preview`), `/memories/publish`, `/memories/bootstrap/push|fetch`, `/audio/import`, `/audio/sync/:peerId`, `/audio/publish`, `/gated/memories/import`, `/gated/memories/sync/:peerId`, `/gated/audio/import`, `/gated/audio/sync/:peerId` (admin role first, then the wallet proof), every `/ipfs/*` route except `/ipfs/stats`, the marketplace writes, `/marketplace/top-memories`, `/marketplace/memory/:id/quality`, relay and identity settings | The owner only: admin role |
@@ -358,13 +358,36 @@ Peers progress through trust levels based on interactions:
 |-------|-------------|
 | `unknown` | New peer, not yet verified |
 | `seen` | Peer has been contacted |
-| `verified` | Peer completed challenge-response verification |
+| `verified` | You verified the peer: it signed your server's challenge with the key on record (see [Verification](#verification)) |
 | `trusted` | Manually trusted or high reputation |
 | `blocked` | Blocked from federation |
 
 Trust and the protected flag are always local decisions: they come from your own actions (verify, trust, block) and the built-in bootstrap configuration, never from a manifest or peer list another node sends. A remote node can't make itself, or anyone it lists, `trusted`.
 
-Automatic paths only ever raise trust: a peer seen on the relay or reached by node ID becomes `seen`, one that completes verification becomes `verified`, and a bootstrap node your configuration marks trusted becomes `trusted`. None of them lowers a level you set.
+Automatic paths only ever raise trust: a peer seen on the relay or reached by node ID becomes `seen`, and a bootstrap node your configuration marks trusted becomes `trusted`. Nothing automatic makes a peer `verified`: that takes your verification of it, or you setting the level by hand. None of these paths lowers a level you set, and health checks and pings never change trust.
+
+### Verification
+
+Verification is something your server does to a peer, at your request: the **Verify** button in the peer list, or `POST /api/federation/verify-peer`. A peer cannot verify itself.
+
+1. Your server makes a random 32-byte challenge for this one request. It is not stored: it is gone when the request is answered, fails or times out (10 seconds).
+2. It posts `{ challenge, serverId }` (your server's ID) to the peer's `/api/federation/verify/respond`.
+3. The peer signs `{ purpose: "void-federation-peer-verification", challenge, verifier, responder }` with its server key, where `verifier` is the ID you sent and `responder` its own ID, and returns `{ protocol: 2, response, serverId, publicKey }`.
+4. Your server checks `response` against the public key it already holds for that peer, over the challenge it sent and both server IDs. The `serverId` and `publicKey` in the answer are only compared with the record, never taken from it.
+
+Only a valid signature raises the peer to `verified` (a `trusted` peer stays `trusted`). Because the challenge is new each time and the signature names both servers, an answer cannot be replayed later, passed off as another peer's, or used at another server. When verification fails, trust is left alone and the answer says why: the peer did not answer, a different server answered at its address, its signature does not match the key on record, it runs an older release, or it is reachable only through the relay (verification is a direct HTTP exchange).
+
+`/verify/respond` changes nothing on the server that answers it. The `/verify/challenge` and `/verify/complete` routes of earlier releases, which let a caller raise its own trust level, are gone.
+
+**Mixed versions.** Earlier releases (0.17.5 and older) answer `/verify/respond` with a signature over `{ challenge, timestamp }` and do not send the timestamp, so nobody else can check it:
+
+| You run | The peer runs | Verifying the peer |
+|---------|---------------|--------------------|
+| this release | this release | works as above |
+| this release | 0.17.5 or older | fails with `The peer runs an older release whose answer cannot be checked`. Verify it again once it is updated, or set its trust level by hand if you know the peer by other means |
+| 0.17.5 or older | this release | fails with `Failed to get challenge from peer` (the old flow starts at the removed `/verify/challenge`). The old flow marked a peer verified without checking any signature, so nothing is lost |
+
+Peers that an older release marked `verified` keep that level after you update. Verify them again, or lower the level, if you did not check them yourself.
 
 ### Key changes
 
@@ -375,7 +398,7 @@ Trust belongs to the public key a peer was added with. When the relay, a bootstr
 Blocking is the owner's decision and only the owner undoes it:
 
 - A blocked peer is refused wherever trust is checked: memory and audio export and import, every encrypted `/message` and relayed message, and memory and audio sync (this server neither pulls from it nor imports what it signed).
-- Nothing automatic changes a blocked peer: not bootstrap discovery (even for a node the configuration marks trusted), a relay join, a DHT announcement, challenge-response verification (`/verify/complete` and `/verify-peer` answer that the peer is blocked) or health checks.
+- Nothing automatic changes a blocked peer: not bootstrap discovery (even for a node the configuration marks trusted), a relay join, a DHT announcement, verification (`/verify-peer` answers that the peer is blocked) or health checks.
 - Setting a trust level on a blocked peer answers `409`: unblock it first. Unblocking puts the peer back at `unknown`.
 - Deleting a blocked peer keeps the block (in `data/federation/removed-blocks.json`), so the peer is blocked again when discovery brings it back. Unblock it, before or after deleting, to forget the block.
 
@@ -394,7 +417,7 @@ The health score moves by one rule everywhere: up 0.05 for a successful check, p
 ### Managing Trust
 
 ```bash
-# Verify a peer (challenge-response)
+# Verify a peer (it must sign your server's challenge with the key on record)
 curl -X POST http://localhost:4420/api/federation/verify-peer \
   -H "Content-Type: application/json" \
   -d '{"serverId": "void-b2c3d4e5"}'
@@ -612,6 +635,8 @@ See the full API at `/api/federation/`:
 | `/peers/neo4j` | GET/POST | List peers with trust and health (`?includeBlocked=true` for blocked ones), or add one |
 | `/peers/neo4j/:serverId` | GET/DELETE | Get or delete a peer |
 | `/peers/neo4j/:serverId/trust` | PUT | Set a peer's trust level |
+| `/verify-peer` | POST | Verify a peer: challenge it and check its signature |
+| `/verify/respond` | POST | Sign another server's verification challenge |
 | `/peers/neo4j/:serverId/block`, `/unblock` | POST | Block or unblock a peer |
 | `/peers/neo4j/sync` | POST | Reconcile the Neo4j copy of the peers |
 | `/dht/status` | GET | Get DHT network status (`enabled: false` outside DHT mode) |

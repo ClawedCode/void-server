@@ -22,7 +22,6 @@ const SendTab = ({ wallet, onSuccess }) => {
     const data = await apiJson(`${API_BASE}/${wallet.id}/send`, {
       method: 'POST',
       body: { recipient, amount: parseFloat(amount), tokenMint: tokenMint || null },
-      requireSuccess: true,
     }).catch(err => {
       toast.error(err.message);
       return null;
@@ -47,8 +46,11 @@ const SendTab = ({ wallet, onSuccess }) => {
       <div className="space-y-4">
         {/* Token Selection */}
         <div>
-          <label className="block text-sm text-text-secondary mb-1">Token</label>
+          <label htmlFor="wallet-send-token" className="block text-sm text-text-secondary mb-1">
+            Token
+          </label>
           <select
+            id="wallet-send-token"
             value={tokenMint}
             onChange={e => setTokenMint(e.target.value)}
             className="w-full px-3 py-2 bg-background border border-border rounded-lg text-text-primary"
@@ -63,8 +65,11 @@ const SendTab = ({ wallet, onSuccess }) => {
 
         {/* Recipient */}
         <div>
-          <label className="block text-sm text-text-secondary mb-1">Recipient Address</label>
+          <label htmlFor="wallet-send-recipient" className="block text-sm text-text-secondary mb-1">
+            Recipient Address
+          </label>
           <input
+            id="wallet-send-recipient"
             type="text"
             value={recipient}
             onChange={e => setRecipient(e.target.value)}
@@ -75,8 +80,11 @@ const SendTab = ({ wallet, onSuccess }) => {
 
         {/* Amount */}
         <div>
-          <label className="block text-sm text-text-secondary mb-1">Amount</label>
+          <label htmlFor="wallet-send-amount" className="block text-sm text-text-secondary mb-1">
+            Amount
+          </label>
           <input
+            id="wallet-send-amount"
             type="number"
             value={amount}
             onChange={e => setAmount(e.target.value)}

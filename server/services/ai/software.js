@@ -195,5 +195,5 @@ async function installPackage(id, action, emit, signal, { run = runStreaming } =
 
 module.exports = {
   ACTIONS, installCommand, packageStatus, listSoftware, installPackage, compareVersions, parseVersion,
-  resetSoftwareCache, setSoftwareDeps, invalidatePackage, defaultWhich,
+  resetSoftwareCache, setSoftwareDeps, defaultWhich,
 };

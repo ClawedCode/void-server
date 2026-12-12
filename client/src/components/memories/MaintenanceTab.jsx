@@ -54,7 +54,7 @@ function MaintenanceTab() {
     );
 
   const loadAvailableBackups = () =>
-    apiJson('/api/backup/list', { requireSuccess: true }).then(
+    apiJson('/api/backup/list').then(
       data => {
         setAvailableBackups(data.backups || []);
         if (data.backups?.length > 0) {
@@ -295,8 +295,11 @@ function MaintenanceTab() {
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm text-text-secondary mb-1">Schedule</label>
+              <label htmlFor="backup-schedule" className="block text-sm text-text-secondary mb-1">
+                Schedule
+              </label>
               <select
+                id="backup-schedule"
                 value={config.schedule}
                 onChange={e => setConfig({ ...config, schedule: e.target.value })}
                 className="form-input w-full"
@@ -308,8 +311,11 @@ function MaintenanceTab() {
               </select>
             </div>
             <div>
-              <label className="block text-sm text-text-secondary mb-1">Time (24-hour)</label>
+              <label htmlFor="backup-time" className="block text-sm text-text-secondary mb-1">
+                Time (24-hour)
+              </label>
               <input
+                id="backup-time"
                 type="time"
                 value={config.time}
                 onChange={e => setConfig({ ...config, time: e.target.value })}
@@ -320,8 +326,11 @@ function MaintenanceTab() {
           </div>
 
           <div>
-            <label className="block text-sm text-text-secondary mb-1">Backup Path</label>
+            <label htmlFor="backup-path" className="block text-sm text-text-secondary mb-1">
+              Backup Path
+            </label>
             <input
+              id="backup-path"
               type="text"
               value={config.backupPath}
               onChange={e => setConfig({ ...config, backupPath: e.target.value })}
@@ -331,10 +340,11 @@ function MaintenanceTab() {
 
           <div className="grid grid-cols-3 gap-4">
             <div>
-              <label className="block text-sm text-text-secondary mb-1">
+              <label htmlFor="backup-keep-days" className="block text-sm text-text-secondary mb-1">
                 Keep Uncompressed (days)
               </label>
               <input
+                id="backup-keep-days"
                 type="number"
                 value={config.retention.keepDays}
                 onChange={e =>
@@ -347,10 +357,14 @@ function MaintenanceTab() {
               />
             </div>
             <div>
-              <label className="block text-sm text-text-secondary mb-1">
+              <label
+                htmlFor="backup-archive-days"
+                className="block text-sm text-text-secondary mb-1"
+              >
                 Archive Compressed (days)
               </label>
               <input
+                id="backup-archive-days"
                 type="number"
                 value={config.retention.archiveDays}
                 onChange={e =>
@@ -363,10 +377,14 @@ function MaintenanceTab() {
               />
             </div>
             <div>
-              <label className="block text-sm text-text-secondary mb-1">
+              <label
+                htmlFor="backup-compress-after-days"
+                className="block text-sm text-text-secondary mb-1"
+              >
                 Compress After (days)
               </label>
               <input
+                id="backup-compress-after-days"
                 type="number"
                 value={config.compression.afterDays}
                 onChange={e =>
@@ -472,8 +490,14 @@ function MaintenanceTab() {
         ) : (
           <div className="space-y-4">
             <div>
-              <label className="block text-sm text-text-secondary mb-1">Select Backup File</label>
+              <label
+                htmlFor="backup-restore-file"
+                className="block text-sm text-text-secondary mb-1"
+              >
+                Select Backup File
+              </label>
               <select
+                id="backup-restore-file"
                 value={selectedBackup}
                 onChange={e => setSelectedBackup(e.target.value)}
                 className="form-input w-full"

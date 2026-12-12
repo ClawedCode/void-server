@@ -25,7 +25,6 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
     const { data, error } = await apiJson(`${API_BASE}/${wallet.id}/buy`, {
       method: 'POST',
       body: { tokenMint: token.mint, solAmount: parseFloat(solAmount) },
-      requireSuccess: true,
     }).then(
       data => ({ data }),
       error => ({ error })
@@ -109,8 +108,11 @@ const BuyTokenModal = ({ wallet, walletDetails, token, onClose, onSuccess }) => 
 
         {/* SOL Amount Input */}
         <div>
-          <label className="block text-sm text-text-secondary mb-2">Amount to Spend (SOL)</label>
+          <label htmlFor="wallet-buy-amount" className="block text-sm text-text-secondary mb-2">
+            Amount to Spend (SOL)
+          </label>
           <input
+            id="wallet-buy-amount"
             type="number"
             value={solAmount}
             onChange={e => setSolAmount(e.target.value)}

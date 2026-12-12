@@ -4,21 +4,23 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { createMemoryReembed, EVENT } = require('../../server/services/memory-reembed')
+const { createMemoryReembed, EVENT, STALE_BATCH, WRITE_BATCH } = require('../../server/services/memory-reembed')
+const { STALE_COUNT } = require('../../server/services/memory-indexes')
 const { EmbeddingService } = require('../../server/services/embedding-service')
 const { fakeOllamaFetch, fakeEmbed } = require('./helpers/fake-embedder')
 
 const DIM = 8
 const num = (v) => (v && typeof v.toNumber === 'function' ? v.toNumber() : v)
 
-// Memories m01..mNN with old 4-dimensional embeddings; answers the job's queries and the stale count.
-const fakeGraph = (count, { content = (i) => `memory number ${i}` } = {}) => {
+// Memories m01..mNN with old 4-dimensional embeddings (or none); answers the job's queries and the stale
+// count the way NEEDS_EMBEDDING selects: no embedding (and some text), or an embedding of another size.
+const fakeGraph = (count, { content = (i) => `memory number ${i}`, embedding = () => [0, 0, 0, 1] } = {}) => {
   const memories = new Map()
   for (let i = 1; i <= count; i++) {
     const id = `m${String(i).padStart(2, '0')}`
-    memories.set(id, { id, content: content(i), embedding: [0, 0, 0, 1] })
+    memories.set(id, { id, content: content(i), embedding: embedding(i) })
   }
-  const stale = (m, dimension) => m.embedding && m.embedding.length !== dimension
+  const stale = (m, dimension) => (m.embedding == null ? m.content.trim() !== '' : m.embedding.length !== dimension)
   const db = {
     memories,
     writes: 0,
@@ -92,7 +94,30 @@ const setup = ({ count = 5, batchSize = 2, graph, dimension } = {}) => {
   return { db, job, control, indexes, events, ended }
 }
 
-const embeddedNow = (db) => [...db.memories.values()].filter(m => m.embedding.length === DIM).map(m => m.id)
+const embeddedNow = (db) => [...db.memories.values()].filter(m => m.embedding?.length === DIM).map(m => m.id)
+
+test('the count, the batch read and the batch write all select memories with no embedding as well as stale ones', () => {
+  for (const cypher of [STALE_COUNT, STALE_BATCH, WRITE_BATCH]) {
+    assert.match(cypher, /m\.embedding IS NULL AND trim\(coalesce\(m\.content, ''\)\) <> ''/)
+    assert.match(cypher, /OR size\(m\.embedding\) <> \$dimension/)
+    assert.doesNotMatch(cypher, /m\.embedding IS NOT NULL/)
+  }
+})
+
+test('memories saved without an embedding are embedded too; one with no text is neither counted nor touched', async () => {
+  const graph = fakeGraph(4, {
+    content: (i) => (i === 4 ? '' : `memory number ${i}`),
+    embedding: (i) => (i === 2 ? [0, 0, 0, 1] : null)
+  })
+  const { db, job, ended } = setup({ graph, batchSize: 10 })
+  await job.start()
+  const done = await ended()
+  assert.equal(done.status, 'done')
+  assert.equal(done.total, 3)
+  assert.equal(done.updated, 3)
+  assert.deepEqual(embeddedNow(db), ['m01', 'm02', 'm03'])
+  assert.equal(db.memories.get('m04').embedding, null)
+})
 
 test('re-embeds every stale memory in batches, reporting progress to the owner', async () => {
   const { db, job, indexes, events, ended } = setup({ count: 5, batchSize: 2 })

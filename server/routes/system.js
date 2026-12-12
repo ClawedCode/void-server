@@ -12,7 +12,7 @@ const express = require('express')
 const path = require('path')
 const { requireOwner } = require('../middleware/require-owner')
 const { createErrorHandler } = require('../middleware/error-handler')
-const { PUBLIC_ROUTES } = require('../middleware/owner-gate')
+const { publicRoutes } = require('../middleware/owner-gate')
 const { createHealthService } = require('../services/health-service')
 const { createHealthProbes } = require('../services/health-probes')
 const { createApiCatalog } = require('../services/api-catalog')
@@ -36,7 +36,8 @@ const getVersion = () => {
   return versionInfo
 }
 
-const publicRouteList = () => PUBLIC_ROUTES.map(([methods, pattern]) => ({
+// Read at each report: in-tree plugins open and close their public routes as they load and are disabled
+const publicRouteList = () => publicRoutes().map(([methods, pattern]) => ({
   methods: methods === '*' ? ['*'] : methods,
   pattern: pattern.source
 }))
@@ -45,7 +46,7 @@ const createDefaultHealthService = ({ bootstrap = false } = {}) => createHealthS
   probes: createHealthProbes({ bootstrap }),
   dismissedFile: dataPath('health', 'dismissed.json'),
   getVersion,
-  publicRoutes: publicRouteList(),
+  publicRoutes: publicRouteList,
   features: getFeatureRegistry()
 })
 

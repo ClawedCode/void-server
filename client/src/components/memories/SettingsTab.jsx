@@ -153,10 +153,14 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
 
         <div className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-text-secondary mb-1">
+            <label
+              htmlFor="neo4j-uri"
+              className="block text-sm font-medium text-text-secondary mb-1"
+            >
               Connection URI
             </label>
             <input
+              id="neo4j-uri"
               type="text"
               value={config.uri}
               onChange={e => setConfig({ ...config, uri: e.target.value })}
@@ -172,8 +176,14 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-text-secondary mb-1">Username</label>
+              <label
+                htmlFor="neo4j-user"
+                className="block text-sm font-medium text-text-secondary mb-1"
+              >
+                Username
+              </label>
               <input
+                id="neo4j-user"
                 type="text"
                 value={config.user}
                 onChange={e => setConfig({ ...config, user: e.target.value })}
@@ -182,9 +192,15 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-text-secondary mb-1">Password</label>
+              <label
+                htmlFor="neo4j-password"
+                className="block text-sm font-medium text-text-secondary mb-1"
+              >
+                Password
+              </label>
               <div className="relative">
                 <input
+                  id="neo4j-password"
                   type={showPassword && !passwordIsPlaceholder ? 'text' : 'password'}
                   value={config.password}
                   onChange={e => setConfig({ ...config, password: e.target.value })}
@@ -220,10 +236,14 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-text-secondary mb-1">
+            <label
+              htmlFor="neo4j-database"
+              className="block text-sm font-medium text-text-secondary mb-1"
+            >
               Database Name
             </label>
             <input
+              id="neo4j-database"
               type="text"
               value={config.database}
               onChange={e => setConfig({ ...config, database: e.target.value })}

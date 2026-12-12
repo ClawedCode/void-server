@@ -20,7 +20,7 @@ import DeriveMoreModal from '../components/wallet/DeriveMoreModal';
 import BuyTokenModal from '../components/wallet/BuyTokenModal';
 import SettingsModal from '../components/wallet/SettingsModal';
 import SeedModal from '../components/wallet/SeedModal';
-import { confirm, LoadError, Tabs, Spinner } from '../components/ui';
+import { confirm, LoadError, PageHeader, Tabs, Spinner } from '../components/ui';
 import { apiJson } from '../utils/api';
 
 const WALLET_TABS = [
@@ -129,7 +129,6 @@ const WalletPage = () => {
   const deleteEntry = async (type, id) => {
     const deleted = await apiJson(`${API_BASE}/${id}`, {
       method: 'DELETE',
-      requireSuccess: true,
     }).catch(err => {
       toast.error(err.message);
       return null;
@@ -181,41 +180,38 @@ const WalletPage = () => {
 
   return (
     <div className="max-w-7xl mx-auto">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
-        <div className="flex items-center gap-3">
-          <Wallet className="w-6 h-6 sm:w-8 sm:h-8 text-primary flex-shrink-0" />
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-text-primary">Wallet Manager</h1>
-            <p className="text-xs sm:text-sm text-text-secondary">Manage your Crypto wallets</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowSettingsModal(true)}
-            className="btn btn-secondary flex items-center gap-2 text-sm"
-            title="Settings"
-          >
-            <Settings className="w-4 h-4" />
-            <span className="hide-mobile-text">Settings</span>
-          </button>
-          <button
-            onClick={handleRefresh}
-            disabled={refreshing}
-            className="btn btn-secondary flex items-center gap-2 text-sm"
-          >
-            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-            <span className="hide-mobile-text">Refresh</span>
-          </button>
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="btn btn-primary flex items-center gap-2 text-sm whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            Import
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        icon={Wallet}
+        title="Wallet Manager"
+        description="Manage your Crypto wallets"
+        actions={
+          <>
+            <button
+              onClick={() => setShowSettingsModal(true)}
+              className="btn btn-secondary flex items-center gap-2 text-sm"
+              title="Settings"
+            >
+              <Settings className="w-4 h-4" />
+              <span className="hide-mobile-text">Settings</span>
+            </button>
+            <button
+              onClick={handleRefresh}
+              disabled={refreshing}
+              className="btn btn-secondary flex items-center gap-2 text-sm"
+            >
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+              <span className="hide-mobile-text">Refresh</span>
+            </button>
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="btn btn-primary flex items-center gap-2 text-sm whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              Import
+            </button>
+          </>
+        }
+      />
 
       {/* Loading State */}
       {loading ? (

@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { useWebSocket } from '../../contexts/WebSocketContext';
+import { Modal } from '../ui';
 
 // Terminal colours come from the theme variables, not literals.
 const cssVar = (name, fallbackVar) =>
@@ -12,8 +12,10 @@ const cssVar = (name, fallbackVar) =>
   getComputedStyle(document.documentElement).getPropertyValue(fallbackVar).trim() ||
   undefined;
 
-// A small xterm over the `terminal:*` socket events. Opens one sign-in session for a package id,
-// closes it on unmount, and never logs terminal data (it can contain auth codes).
+// A small xterm over the `terminal:*` socket events, in the kit Modal. Opens one sign-in session for
+// a package id, closes it on unmount, and never logs terminal data (it can contain auth codes).
+// Escape and Tab belong to the terminal: the Modal does not close on Escape, and xterm consumes the
+// keys it handles before the Modal's focus trap sees them. Closing restores focus to the opener.
 const SigninTerminalModal = ({ packageId, label, onClose, onExit }) => {
   const { socket } = useWebSocket();
   const hostRef = useRef(null);
@@ -81,44 +83,31 @@ const SigninTerminalModal = ({ packageId, label, onClose, onExit }) => {
   }, [socket, packageId, onExit]);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60"
-      data-testid="signin-terminal"
+    <Modal
+      open
+      onClose={onClose}
+      title={`Sign in to ${label}`}
+      description="Follow the prompts below. Close this window when you are done; closing ends the session."
+      size="wide"
+      closeOnEscape={false}
+      closeOnBackdrop={false}
+      testId="signin-terminal"
     >
-      <div className="card w-full max-w-3xl space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-lg font-medium text-[var(--color-text-primary)]">
-            Sign in to {label}
-          </h3>
-          <button
-            onClick={onClose}
-            aria-label="Close"
-            className="text-[var(--color-text-secondary)]"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-        <p className="text-xs text-[var(--color-text-secondary)]">
-          Follow the prompts below. Close this window when you are done; closing ends the session.
-        </p>
+      <div className="space-y-3">
         <div
           ref={hostRef}
-          className="rounded border border-[var(--color-border)] bg-[var(--color-background)] p-2 h-80 overflow-hidden"
+          className="rounded border border-border bg-background p-2 h-80 overflow-hidden"
         />
         {(status === 'exited' || status === 'error') && (
           <p
-            className={`text-sm ${
-              status === 'error'
-                ? 'text-[var(--color-error)]'
-                : 'text-[var(--color-text-secondary)]'
-            }`}
+            className={`text-sm ${status === 'error' ? 'text-error' : 'text-text-secondary'}`}
             data-testid="terminal-message"
           >
             {message}
           </p>
         )}
       </div>
-    </div>
+    </Modal>
   );
 };
 

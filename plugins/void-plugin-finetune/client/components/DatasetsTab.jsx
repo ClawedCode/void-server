@@ -3,8 +3,12 @@ import { Database, Filter, ListChecks, Download, Trash2, ShieldAlert, Files } fr
 import toast from 'react-hot-toast';
 import { usePluginApi } from '@void/contexts/PluginContext';
 import { CustomSelect, MultiSelect, ToggleSwitch, StatsCard, EmptyState, confirm } from '@void/components/ui';
-import { REASON_LABELS, droppedSummary, formatBytes } from '../lib/view.js';
+import { formatBytes } from '@void/utils/format';
+import { REASON_LABELS, droppedSummary } from '../lib/view.js';
 import { Section, NumberField } from './Section.jsx';
+
+// Sizes read in B, KB or MB with one decimal
+const BYTES_FORMAT = { units: ['B', 'KB', 'MB'], fixed: 1 };
 
 const FORMAT_OPTIONS = [
   { value: 'chat', label: 'Chat (messages)', description: 'Axolotl type: chat_template' },
@@ -399,7 +403,7 @@ const DatasetList = ({ datasets, refreshDatasets }) => {
                     data-testid={`finetune-download-${d.id}-${file}`}
                   >
                     <Download className="w-4 h-4" /> {file}
-                    {d.files[file] && ` (${formatBytes(d.files[file].bytes)})`}
+                    {d.files[file] && ` (${formatBytes(d.files[file].bytes, BYTES_FORMAT)})`}
                   </button>
                 ))}
                 <button

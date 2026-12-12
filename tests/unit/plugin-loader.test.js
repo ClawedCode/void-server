@@ -46,7 +46,7 @@ test('undeclared capabilities are undefined', () => {
   assert.deepEqual(ctx.services.browserService, { name: 'browser' })
   assert.deepEqual(ctx.services.ffmpegService, { name: 'ffmpeg' })
   assert.equal(typeof ctx.guards.requireOwner, 'function')
-  for (const fn of ['assertSafeId', 'isSafeId', 'resolveInside', 'asyncRoute', 'HttpError', 'rateLimit', 'readJson', 'writeJsonAtomic', 'writeFileAtomic', 'updateJson', 'withLock']) {
+  for (const fn of ['assertSafeId', 'isSafeId', 'resolveInside', 'asyncRoute', 'HttpError', 'createErrorHandler', 'rateLimit', 'readJson', 'writeJsonAtomic', 'writeFileAtomic', 'updateJson', 'withLock']) {
     assert.equal(typeof ctx.lib[fn], 'function', fn)
   }
 })
@@ -498,4 +498,32 @@ test('the in-tree ascii and verify plugins load (verify without a server entry, 
     ['void-plugin-verify', '/verify', 'active']
   ])
   assert.deepEqual(toolRegistry.inlineTools().map(t => t.name), ['ascii.banner', 'ascii.box', 'ascii.decorate', 'ascii.chart'])
+})
+
+test('the in-tree livecode plugin opens its listed public routes at its mount path; a user copy opens none', async (t) => {
+  quiet(t)
+  const { isPublicRoute } = require('../../server/middleware/owner-gate')
+  const { unloadPlugin } = require('../../server/plugin-loader')
+  const pkg = require('../../package.json')
+  const inTree = tmpDir('plugins-')
+  fs.symlinkSync(path.join(__dirname, '..', '..', 'plugins', 'void-plugin-livecode'), path.join(inTree, 'void-plugin-livecode'), 'dir')
+  const core = makeCore({ pluginDirs: [inTree], appVersion: pkg.version, queues: {}, pluginConfig: { 'void-plugin-livecode': { mountPath: '/onair' } } })
+  t.after(() => unloadPlugin('void-plugin-livecode', core))
+
+  await loadPlugins(express(), core)
+  assert.deepEqual(getLoadFailures(), [])
+  assert.equal(isPublicRoute('POST', '/api/onair/audience/suggestions'), true)
+  assert.equal(isPublicRoute('GET', '/api/onair/obs/state'), true)
+  assert.equal(isPublicRoute('POST', '/api/livecode/audience/suggestions'), false, 'only at the configured mount path')
+  assert.equal(isPublicRoute('GET', '/api/onair/state'), false)
+
+  await unloadPlugin('void-plugin-livecode', core)
+  assert.equal(isPublicRoute('POST', '/api/onair/audience/suggestions'), false, 'disabling closes them at once')
+
+  // The same name installed by the user (a copy outside plugins/) gets no public routes
+  const userDir = tmpDir('user-plugins-')
+  fs.cpSync(path.join(__dirname, '..', '..', 'plugins', 'void-plugin-livecode'), path.join(userDir, 'void-plugin-livecode'), { recursive: true })
+  await loadPlugins(express(), makeCore({ pluginDirs: [userDir], appVersion: pkg.version, queues: {} }))
+  assert.deepEqual(getLoadedPlugins().map(p => p.name), ['void-plugin-livecode'])
+  assert.equal(isPublicRoute('POST', '/api/livecode/audience/suggestions'), false)
 })

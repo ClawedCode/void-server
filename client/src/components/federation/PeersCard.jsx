@@ -1,14 +1,16 @@
-import { Radio, ShieldCheck, ShieldOff, Trash2, Unlock, Users } from 'lucide-react';
+import { BadgeCheck, Radio, ShieldCheck, ShieldOff, Trash2, Unlock, Users } from 'lucide-react';
 import FederationCard from './FederationCard';
 import StatusBadge from './StatusBadge';
 import TrustLevelSelector from './TrustLevelSelector';
 
-// Table of known peers with trust, health and block/delete actions
+// Table of known peers with trust, health and verify/block/delete actions
 const PeersCard = ({
   neo4jPeers,
   status,
   relayStatus,
   changeTrustLevel,
+  verifyPeer,
+  verifying,
   unblockPeer,
   blockPeer,
   deletePeer,
@@ -124,14 +126,32 @@ const PeersCard = ({
                             <Unlock className="w-4 h-4" />
                           </button>
                         ) : (
-                          <button
-                            onClick={() => blockPeer(peer)}
-                            className="flex items-center gap-1 px-2 py-1 hover:bg-void-bg-tertiary rounded text-warning text-xs"
-                            title="Block peer"
-                          >
-                            <ShieldOff className="w-4 h-4" />
-                            <span>Block</span>
-                          </button>
+                          <>
+                            <button
+                              onClick={() => verifyPeer(peer.serverId)}
+                              disabled={isViaRelay || verifying === peer.serverId}
+                              className="flex items-center gap-1 px-2 py-1 hover:bg-void-bg-tertiary rounded text-success text-xs disabled:opacity-50 disabled:cursor-not-allowed"
+                              title={
+                                isViaRelay
+                                  ? 'Reachable only through the relay: verification needs a reachable address'
+                                  : 'Verify peer: challenge it to prove it holds its key'
+                              }
+                              data-testid={`verify-peer-${peer.serverId}`}
+                            >
+                              <BadgeCheck
+                                className={`w-4 h-4 ${verifying === peer.serverId ? 'animate-pulse' : ''}`}
+                              />
+                              <span>Verify</span>
+                            </button>
+                            <button
+                              onClick={() => blockPeer(peer)}
+                              className="flex items-center gap-1 px-2 py-1 hover:bg-void-bg-tertiary rounded text-warning text-xs"
+                              title="Block peer"
+                            >
+                              <ShieldOff className="w-4 h-4" />
+                              <span>Block</span>
+                            </button>
+                          </>
                         )}
                         <button
                           onClick={() => deletePeer(peer)}

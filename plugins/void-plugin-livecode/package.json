@@ -1,0 +1,9 @@
+{
+  "name": "void-plugin-livecode",
+  "version": "0.1.0",
+  "description": "Live-coding studio for streams: operator-approved audience suggestions for void-server",
+  "main": "server/index.js",
+  "private": true,
+  "keywords": ["void-plugin", "livecode", "streaming"],
+  "license": "ISC"
+}

@@ -16,7 +16,7 @@ import {
 import toast from 'react-hot-toast';
 import { useSocketEvent } from '../hooks/useSocketEvent';
 import { copyText } from '../utils/clipboard';
-import { LoadError, Spinner } from '../components/ui';
+import { LoadError, PageHeader, Spinner } from '../components/ui';
 import { apiJson } from '../utils/api';
 import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
 
@@ -201,30 +201,25 @@ export default function BrowsersPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Globe className="w-8 h-8 text-primary" />
-          <div>
-            <h1 className="text-2xl font-bold text-text-primary">Browser Profiles</h1>
-            <p className="text-secondary text-sm">
-              Manage authenticated browser sessions for plugins
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <button onClick={loadBrowsers} className="btn btn-ghost p-2" title="Refresh">
-            <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
-          </button>
-          <button
-            onClick={() => setShowCreateForm(true)}
-            className="btn btn-primary flex items-center gap-2"
-          >
-            <Plus size={18} />
-            New Profile
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        icon={Globe}
+        title="Browser Profiles"
+        description="Manage authenticated browser sessions for plugins"
+        actions={
+          <>
+            <button onClick={loadBrowsers} className="btn btn-ghost p-2" title="Refresh">
+              <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
+            </button>
+            <button
+              onClick={() => setShowCreateForm(true)}
+              className="btn btn-primary flex items-center gap-2"
+            >
+              <Plus size={18} />
+              New Profile
+            </button>
+          </>
+        }
+      />
 
       {/* Create Form */}
       {showCreateForm && (
@@ -233,10 +228,14 @@ export default function BrowsersPage() {
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-secondary mb-1">
+              <label
+                htmlFor="browser-new-id"
+                className="block text-sm font-medium text-secondary mb-1"
+              >
                 Profile ID <span className="text-error">*</span>
               </label>
               <input
+                id="browser-new-id"
                 type="text"
                 value={newBrowser.id}
                 onChange={e =>
@@ -252,8 +251,14 @@ export default function BrowsersPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-secondary mb-1">Display Name</label>
+              <label
+                htmlFor="browser-new-name"
+                className="block text-sm font-medium text-secondary mb-1"
+              >
+                Display Name
+              </label>
               <input
+                id="browser-new-name"
                 type="text"
                 value={newBrowser.name}
                 onChange={e => setNewBrowser({ ...newBrowser, name: e.target.value })}
@@ -265,8 +270,14 @@ export default function BrowsersPage() {
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-secondary mb-1">Description</label>
+              <label
+                htmlFor="browser-new-description"
+                className="block text-sm font-medium text-secondary mb-1"
+              >
+                Description
+              </label>
               <input
+                id="browser-new-description"
                 type="text"
                 value={newBrowser.description}
                 onChange={e => setNewBrowser({ ...newBrowser, description: e.target.value })}
@@ -276,8 +287,14 @@ export default function BrowsersPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-secondary mb-1">Start URL</label>
+              <label
+                htmlFor="browser-new-start-url"
+                className="block text-sm font-medium text-secondary mb-1"
+              >
+                Start URL
+              </label>
               <input
+                id="browser-new-start-url"
                 type="text"
                 value={newBrowser.startUrl}
                 onChange={e => setNewBrowser({ ...newBrowser, startUrl: e.target.value })}
@@ -290,8 +307,14 @@ export default function BrowsersPage() {
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-secondary mb-1">CDP Port</label>
+              <label
+                htmlFor="browser-new-port"
+                className="block text-sm font-medium text-secondary mb-1"
+              >
+                CDP Port
+              </label>
               <input
+                id="browser-new-port"
                 type="number"
                 value={newBrowser.port}
                 onChange={e => setNewBrowser({ ...newBrowser, port: e.target.value })}
@@ -359,10 +382,14 @@ export default function BrowsersPage() {
 
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-sm font-medium text-secondary mb-1">
+                      <label
+                        htmlFor="browser-edit-name"
+                        className="block text-sm font-medium text-secondary mb-1"
+                      >
                         Display Name
                       </label>
                       <input
+                        id="browser-edit-name"
                         type="text"
                         value={editForm.name}
                         onChange={e => setEditForm({ ...editForm, name: e.target.value })}
@@ -371,10 +398,14 @@ export default function BrowsersPage() {
                       />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-secondary mb-1">
+                      <label
+                        htmlFor="browser-edit-description"
+                        className="block text-sm font-medium text-secondary mb-1"
+                      >
                         Description
                       </label>
                       <input
+                        id="browser-edit-description"
                         type="text"
                         value={editForm.description}
                         onChange={e => setEditForm({ ...editForm, description: e.target.value })}
@@ -386,10 +417,14 @@ export default function BrowsersPage() {
 
                   <div className="grid grid-cols-2 gap-4 mt-3">
                     <div>
-                      <label className="block text-sm font-medium text-secondary mb-1">
+                      <label
+                        htmlFor="browser-edit-start-url"
+                        className="block text-sm font-medium text-secondary mb-1"
+                      >
                         Start URL
                       </label>
                       <input
+                        id="browser-edit-start-url"
                         type="text"
                         value={editForm.startUrl}
                         onChange={e => setEditForm({ ...editForm, startUrl: e.target.value })}
@@ -399,10 +434,14 @@ export default function BrowsersPage() {
                       <p className="text-xs text-tertiary mt-1">URL to open on launch (optional)</p>
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-secondary mb-1">
+                      <label
+                        htmlFor="browser-edit-port"
+                        className="block text-sm font-medium text-secondary mb-1"
+                      >
                         CDP Port
                       </label>
                       <input
+                        id="browser-edit-port"
                         type="number"
                         value={editForm.port}
                         onChange={e => setEditForm({ ...editForm, port: e.target.value })}
