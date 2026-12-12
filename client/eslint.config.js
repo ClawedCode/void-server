@@ -54,8 +54,6 @@ const viewRules = {
 // keep fetch, with `// eslint-disable-next-line no-restricted-globals -- <reason>`.
 const FETCH_MESSAGE = 'Call the API through apiJson (src/utils/api.js). For a stream, upload, binary download or other non-JSON call, keep fetch with an eslint-disable-next-line no-restricted-globals comment giving the reason.';
 const API_VIEW_FILES = ['src/pages/**/*.{js,jsx}', 'src/components/**/*.{js,jsx}'];
-// The audio components move to apiJson after their /api/audio responses change (#67): follow-up #157.
-const API_VIEW_IGNORES = ['src/components/audio/**'];
 const apiViewRules = {
   'no-restricted-globals': [
     ...houseRules['no-restricted-globals'],
@@ -160,5 +158,5 @@ export default defineConfig([
     rules: houseRules,
   },
   { files: VIEW_FILES, rules: viewRules },
-  { files: API_VIEW_FILES, ignores: API_VIEW_IGNORES, rules: apiViewRules },
+  { files: API_VIEW_FILES, rules: apiViewRules },
 ])

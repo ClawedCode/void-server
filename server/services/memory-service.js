@@ -14,6 +14,7 @@ const { getNeo4jService } = require('./neo4j-service');
 const { getEmbeddingService } = require('./embedding-service');
 const { getHybridSearch } = require('./memory-search');
 const { SHARED, activeScopes, parseScope, scopeOf } = require('./memory-scope');
+const { buildMemoryListQuery } = require('./memory-list-query');
 
 const CONFIG_DIR = dataPath('memories');
 const MEMORIES_FILE = path.join(CONFIG_DIR, 'memories.json');
@@ -171,18 +172,40 @@ async function loadFromFile() {
 
 // ============ Public API ============
 
+/** The most memories one list call returns (also what limit 0, "everything", means) */
+const MAX_LIST = 10000;
+
+const toNumber = value => (typeof value === 'object' && value !== null ? value.toNumber() : value);
+
+/**
+ * One page of the memories matching `filters` (see memory-list-query.js) and how many match in all
+ * @param {object} filters - category, stage, tags, minImportance, scope
+ * @param {{sort?: string, order?: string, limit?: number, offset?: number}} page - limit 0 means up to MAX_LIST
+ * @returns {Promise<{memories: object[], total: number}>}
+ */
+async function listMemories(filters = {}, { sort = 'timestamp', order = 'DESC', limit = 100, offset = 0 } = {}) {
+  const neo4j = await requireNeo4j('listing memories');
+  const size = limit === 0 ? MAX_LIST : Math.min(limit, MAX_LIST);
+
+  const query = buildMemoryListQuery(filters, { sort, order, limit: size, offset });
+  const [rows, counted] = await Promise.all([
+    neo4j.read(query.cypher, query.params),
+    neo4j.read(query.countCypher, query.countParams)
+  ]);
+  return {
+    memories: rows.map(r => formatMemoryFromNeo4j(r.m)),
+    total: toNumber(counted[0]?.total ?? 0)
+  };
+}
+
 /**
  * Get all memories with sorting
- * @param {number} limit - Max memories to return (0 = no limit)
- * @param {string} sort - Sort field: timestamp, importance, relevance, interactions
+ * @param {number} limit - Max memories to return (0 = no limit, up to MAX_LIST)
+ * @param {string} sort - Sort field: timestamp, importance, relevance, interactions, category
  * @param {string} order - Sort order: DESC or ASC
  */
 async function getAllMemories(limit = 100, sort = 'timestamp', order = 'DESC') {
-  const neo4j = await requireNeo4j('listing memories');
-  const effectiveLimit = limit === 0 ? 10000 : limit;
-
-  const result = await neo4j.getAllMemories(effectiveLimit, sort, order);
-  const memories = result.map(r => formatMemoryFromNeo4j(r.m));
+  const { memories } = await listMemories({}, { sort, order, limit });
 
   return {
     memories,
@@ -333,36 +356,6 @@ async function searchMemories(query, { limit = 10, scopes } = {}, deps) {
 }
 
 /**
- * Get memories by keywords
- */
-async function getMemoriesByKeywords(keywords, limit = 5) {
-  const neo4j = await requireNeo4j('listing memories');
-
-  const result = await neo4j.getMemoriesByKeywords(keywords, limit);
-  return result.map(r => formatMemoryFromNeo4j(r.m));
-}
-
-/**
- * Get memories by category
- */
-async function getMemoriesByCategory(category, limit = 10) {
-  const neo4j = await requireNeo4j('listing memories');
-
-  const result = await neo4j.getMemoriesByCategory(category, limit);
-  return result.map(r => formatMemoryFromNeo4j(r.m));
-}
-
-/**
- * Get recent high-importance memories
- */
-async function getRecentMemories(limit = 5, minImportance = 0.7) {
-  const neo4j = await requireNeo4j('listing memories');
-
-  const result = await neo4j.getRecentMemories(limit, minImportance);
-  return result.map(r => formatMemoryFromNeo4j(r.m));
-}
-
-/**
  * Get related memories
  */
 async function getRelatedMemories(memoryId, limit = 5) {
@@ -453,13 +446,34 @@ async function listScopes() {
 }
 
 /**
- * Get statistics
+ * Counts over every memory: { total, byCategory, byStage, byType }. Counted in the graph, so they never
+ * depend on how many memories a page holds.
+ */
+async function countMemories() {
+  const neo4j = await requireNeo4j('counting memories');
+
+  const rows = await neo4j.read(`
+    MATCH (m:Memory)
+    RETURN m.category AS category, m.stage AS stage, coalesce(m.type, 'observation') AS type, count(m) AS count
+  `);
+  const stats = { total: 0, byCategory: {}, byStage: {}, byType: {} };
+  const add = (bucket, key, count) => { bucket[key] = (bucket[key] || 0) + count; };
+  for (const row of rows) {
+    const count = toNumber(row.count);
+    stats.total += count;
+    add(stats.byCategory, row.category, count);
+    add(stats.byStage, toNumber(row.stage), count);
+    add(stats.byType, row.type, count);
+  }
+  return stats;
+}
+
+/**
+ * Get statistics (counts over every memory, plus the category and stage definitions)
  */
 async function getStatistics() {
-  const data = await getAllMemories(1000);
-
   return {
-    ...data.statistics,
+    ...await countMemories(),
     categories: CATEGORIES,
     stages: STAGES
   };
@@ -682,6 +696,7 @@ async function smartConnect(ids) {
 
 module.exports = {
   formatMemoryFromNeo4j,
+  listMemories,
   getAllMemories,
   getMemory,
   createMemory,
@@ -689,12 +704,10 @@ module.exports = {
   deleteMemory,
   searchMemories,
   searchMemoriesWithProvenance,
-  getMemoriesByKeywords,
-  getMemoriesByCategory,
-  getRecentMemories,
   getRelatedMemories,
   recordAccess,
   getGraphData,
+  countMemories,
   getStatistics,
   listScopes,
   syncToNeo4j,

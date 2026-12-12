@@ -261,11 +261,11 @@ Each item records why it is there (the reason and its source: chat, peer or CID)
 The memory system exposes a REST API:
 
 ```
-GET    /api/memories              # List all memories with stats
+GET    /api/memories?limit=&offset=&sort=&order=   # One page (default 100, newest first; limit=0 = everything up to 10000), filters as /filter, total/hasMore, stats over every memory
 GET    /api/memories/search?q=&limit=&scopes=   # Hybrid search (shared + scopes); each memory has provenance, plus a search mode
 GET    /api/memories/scopes       # Scopes in use with memory counts
-GET    /api/memories/filter       # Advanced filtering
-GET    /api/memories/stats        # Statistics by category/stage
+GET    /api/memories/filter?category=&stage=&tags=&minImportance=&scope=&limit=&offset=   # Filtered page (default 50, at most 500; most important first), with total/hasMore
+GET    /api/memories/stats        # Counts over every memory by category/stage/type
 GET    /api/memories/graph        # Graph data for visualization
 GET    /api/memories/context      # Get relevant memories for chat (shared + ?scopes=)
 GET    /api/memories/:id          # Get single memory

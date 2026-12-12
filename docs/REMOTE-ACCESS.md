@@ -61,6 +61,10 @@ Once Tailscale is running on both your server and your device:
 
 That's it! Your Void Server is now accessible from anywhere.
 
+## HTTPS from Your Devices (Recommended)
+
+Plain `http://100.x.y.z:4401` over the tailnet is already encrypted by Tailscale, but an `https://` address gives browsers a secure context and one address to bookmark that is encrypted wherever you are (a LAN address such as `http://192.168.x.y:4401` is not). With MagicDNS and HTTPS Certificates enabled for your tailnet (admin console › DNS), open **Settings › General › Tailscale HTTPS** on the server and choose **Turn on HTTPS**. void-server runs `tailscale serve` for you and shows the address, `https://<machine>.<tailnet>.ts.net`. Only devices on your tailnet can open it. The Dashboard's **Network exposure** card shows what else can reach the server. Every state the card can show, and its next step, is in [TROUBLESHOOTING.md](TROUBLESHOOTING.md#network-exposure-and-tailscale-https).
+
 ## Using MagicDNS (Optional)
 
 Tailscale can assign friendly hostnames to your devices:

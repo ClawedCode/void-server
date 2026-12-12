@@ -1,0 +1,5 @@
+---
+section: Added
+---
+- **Network exposure status** - A new Dashboard card, **Network exposure**, shows where the server listens, which LAN, tailnet or public addresses can reach it, whether HTTPS is in front of it, the sign-in state (owner password, devices signed in, whether `ADMIN_TOKEN` is set) and federation. It warns in plain language about risks such as "Listening on the LAN without HTTPS: a password sign-in from another device travels unencrypted". The data comes from the owner-only `GET /api/system/exposure`, which never returns keys or tokens
+- **One-click Tailscale HTTPS** - Settings › General › Tailscale HTTPS turns `tailscale serve` on or off for this server, after a confirmation, and shows the resulting `https://<machine>.<tailnet>.ts.net` address. Only devices on your tailnet can open it, and Funnel is never offered. When Tailscale is missing, not running, logged out, waiting for approval or has HTTPS certificates turned off, the card says so and gives the next step. void-server never installs Tailscale. Both directions are audited (`tailscale.serve.enable` / `tailscale.serve.disable`); see docs/TROUBLESHOOTING.md
