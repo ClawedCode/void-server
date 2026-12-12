@@ -72,6 +72,8 @@ NVIDIA's hosted inference API (`https://integrate.api.nvidia.com/v1`) is an Open
 
 Harnesses generate text. They are never run as coding agents.
 
+The devtools plugin's agent console ([README](../plugins/void-plugin-devtools/README.md)) runs a CLI preset with the same arguments, environment and argument guard, in the void-server checkout instead of the empty directory below (the `checkout` plugin capability). Nothing in this section is relaxed for it: tools stay off for Claude Code and OpenCode, Codex keeps its read-only sandbox and Antigravity plan mode.
+
 - Claude Code runs with tools, slash commands and MCP disabled and no session persistence (`--bare` for API-key and local backends, with `CLAUDE_CODE_MAX_RETRIES=0` against local backends). The prompt goes on stdin.
 - Antigravity runs `agy --mode plan --print=<prompt>`. Plan mode may still write plan artifacts under `~/.gemini` (for example `~/.gemini/antigravity-cli/brain/<id>/implementation_plan.md`), outside void-server's control. They do not touch the isolated working directory. To clear them, delete those folders by hand.
   - agy has no per-run flag to turn off MCP, so **MCP servers configured for agy stay reachable in plan mode**. Don't configure MCP servers on the account void-server uses for chat.
