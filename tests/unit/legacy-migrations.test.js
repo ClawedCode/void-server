@@ -57,7 +57,8 @@ test('the core migrations directory is valid and numbered in order', () => {
     '006-wallets-to-data-dir',
     '007-neo4j-config-to-data-dir',
     '008-plugin-config-to-data-dir',
-    '009-known-token-logo-paths'
+    '009-known-token-logo-paths',
+    '010-ai-providers-to-data-dir'
   ])
 })
 
@@ -426,4 +427,71 @@ test('009 does nothing without a known-tokens file', () => {
   const { dataDir, ctx } = setup()
   migrations['009-known-token-logo-paths'].up(ctx)
   assert.deepEqual(snapshot(dataDir), {})
+})
+
+// --- 010 AI provider settings --------------------------------------------------------------------
+
+const AI_PROVIDERS = JSON.stringify({ version: 2, presets: { local: { name: 'Local', harness: 'chat', backend: 'ollama' } } })
+const M010 = '010-ai-providers-to-data-dir'
+
+test('010 copies config/ai-providers.json to data/ai-providers.json and keeps the old file as a backup', async () => {
+  const { appDir, dataDir, ctx, lines } = setup()
+  write(path.join(appDir, 'config/ai-providers.json'), AI_PROVIDERS)
+  write(path.join(appDir, 'config/secrets-allowlist.json'), '[]')
+
+  await run(M010, ctx)
+
+  assert.equal(read(path.join(dataDir, 'ai-providers.json')), AI_PROVIDERS)
+  assert.equal(exists(path.join(appDir, 'config/ai-providers.json')), false)
+  assert.equal(read(path.join(appDir, 'config/ai-providers.migrated.json')), AI_PROVIDERS)
+  assert.equal(read(path.join(appDir, 'config/secrets-allowlist.json')), '[]', 'other config/ files stay')
+  assert.deepEqual(fs.readdirSync(dataDir), ['ai-providers.json'], 'no temp file left behind')
+  assert.deepEqual(lines, ['📦 Migrated ai-providers.json from config/ to data/', '📦 Kept the old file as config/ai-providers.migrated.json'])
+
+  const after = { app: snapshot(appDir), data: snapshot(dataDir) }
+  await run(M010, ctx)
+  assert.deepEqual({ app: snapshot(appDir), data: snapshot(dataDir) }, after, 'a second run changes nothing')
+})
+
+test('010 is a no-op on the current layout and on a fresh install', async () => {
+  await assertNoOpOnCurrentLayout(M010, (dataDir) => write(path.join(dataDir, 'ai-providers.json'), AI_PROVIDERS))
+  await assertNoOpOnCurrentLayout(M010, () => {})
+})
+
+test('010 keeps data/ai-providers.json when both exist and sets the old file aside', async () => {
+  const { appDir, dataDir, ctx } = setup()
+  write(path.join(appDir, 'config/ai-providers.json'), 'old')
+  write(path.join(dataDir, 'ai-providers.json'), 'new')
+
+  await run(M010, ctx)
+
+  assert.equal(read(path.join(dataDir, 'ai-providers.json')), 'new')
+  assert.equal(exists(path.join(appDir, 'config/ai-providers.json')), false)
+  assert.equal(read(path.join(appDir, 'config/ai-providers.migrated.json')), 'old')
+})
+
+test('010 never overwrites an earlier backup: the old file then stays where it is', async () => {
+  const { appDir, dataDir, ctx, lines } = setup()
+  write(path.join(appDir, 'config/ai-providers.json'), 'old')
+  write(path.join(appDir, 'config/ai-providers.migrated.json'), 'older')
+
+  await run(M010, ctx)
+
+  assert.equal(read(path.join(dataDir, 'ai-providers.json')), 'old')
+  assert.equal(read(path.join(appDir, 'config/ai-providers.json')), 'old')
+  assert.equal(read(path.join(appDir, 'config/ai-providers.migrated.json')), 'older')
+  assert.match(lines.at(-1), /already exists; config\/ai-providers\.json is left where it is/)
+})
+
+test('010 still succeeds when config/ cannot be written (a read-only mount)', { skip: process.getuid?.() === 0 && 'root ignores directory permissions' }, async (t) => {
+  const { appDir, dataDir, ctx, lines } = setup()
+  write(path.join(appDir, 'config/ai-providers.json'), AI_PROVIDERS)
+  fs.chmodSync(path.join(appDir, 'config'), 0o555)
+  t.after(() => fs.chmodSync(path.join(appDir, 'config'), 0o755))
+
+  await run(M010, ctx)
+
+  assert.equal(read(path.join(dataDir, 'ai-providers.json')), AI_PROVIDERS)
+  assert.equal(read(path.join(appDir, 'config/ai-providers.json')), AI_PROVIDERS)
+  assert.match(lines.at(-1), /Could not rename config\/ai-providers\.json/)
 })
