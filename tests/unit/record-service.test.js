@@ -603,3 +603,30 @@ test('publishing a withdrawn memory again marks it withdrawn', async () => {
   assert.deepEqual(withdrawnCalls, [[first.cid, gone.record.createdAt]])
   assert.equal(memories.get('m1').record.withdrawnAt, gone.record.createdAt)
 })
+
+test('a missing note does not block patching or withdrawing', async () => {
+  const { service, memories, dir } = setup()
+  const first = await service.publishMemory('m1')
+  const note = await service.annotate(first.cid, { note: 'Context.' })
+  fs.unlinkSync(path.join(dir, 'objects', `${note.cid}.json`))
+  memories.get('m1').content.text = 'Edited.'
+  const patch = await service.patchMemory('m1')
+  assert.equal(patch.reused, false)
+  assert.equal(patch.record.target, first.cid)
+  const gone = await service.withdraw(first.cid)
+  assert.equal(gone.reused, false)
+  assert.equal(gone.record.kind, 'invalidate')
+  assert.deepEqual((await service.history(first.cid)).unavailable, [note.cid])
+})
+
+test('a memory with the snapshot of a patched root no memory points at gets a fresh record', async () => {
+  const { service, memories } = setup()
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  await service.patchMemory('m1')
+  memories.delete('m1')
+  memories.set('m3', fakeMemory('m3', 'The loom holds.'))
+  const third = await service.publishMemory('m3')
+  assert.equal(third.reused, false)
+  assert.notEqual(third.cid, first.cid)
+})

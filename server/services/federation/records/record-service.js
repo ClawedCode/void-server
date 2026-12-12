@@ -81,15 +81,15 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     return (cid) => records.get(cid) ?? null
   }
 
-  // The lineage of a held root from the records the log lists for it; those that cannot be read are `unavailable`.
-  // null when the root itself cannot be read
+  // The lineage of a held root from the records the log lists for it; the log entries of those that cannot be read
+  // are `unavailable`. null when the root itself cannot be read
   const readLineage = async (root) => {
     const items = []
     const unavailable = []
-    for (const { cid } of await store.list({ root })) {
-      const record = await readVerified(cid)
-      if (record) items.push({ cid, record })
-      else unavailable.push(cid)
+    for (const entry of await store.list({ root })) {
+      const record = await readVerified(entry.cid)
+      if (record) items.push({ cid: entry.cid, record })
+      else unavailable.push(entry)
     }
     const rootRecord = items.find((i) => i.cid === root)?.record
     if (rootRecord?.kind !== 'publish') return null
@@ -101,10 +101,13 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     if (!loaded) throw new HttpError(409, ROOT_UNAVAILABLE)
     return loaded
   }
-  // A missing record could be a withdrawal or a later patch: a lineage with one is not changed
-  const loadWholeLineage = async (root) => {
+  // A missing patch or withdrawal could change the current version or end the lineage, so a lineage with one is not
+  // changed; a missing note changes neither
+  const loadChangeableLineage = async (root) => {
     const loaded = await loadLineage(root)
-    if (loaded.unavailable.length) throw new HttpError(409, 'Some records in this history are not available on this server, so it cannot be changed')
+    if (loaded.unavailable.some((e) => e.kind === 'patch' || e.kind === 'invalidate')) {
+      throw new HttpError(409, 'Some records in this history are not available on this server, so it cannot be changed')
+    }
     return loaded
   }
   const recordIn = (items, cid) => items.find((i) => i.cid === cid).record
@@ -175,7 +178,7 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     if (problem) throw new HttpError(400, `Memory cannot be patched: ${problem}`)
     const checkedNote = checkNote(note)
 
-    const { lineage, items } = await loadWholeLineage(root.cid)
+    const { lineage, items } = await loadChangeableLineage(root.cid)
     if (lineage.withdrawn) throw new HttpError(409, 'This record was withdrawn')
     const head = recordIn(items, lineage.head)
     if (contentHash(snapshot) === contentHash(head.memory)) {
@@ -197,7 +200,7 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     if (root.author !== author) throw new HttpError(409, OTHER_WALLET)
     const checkedNote = checkNote(note)
 
-    const { lineage, items } = await loadWholeLineage(root.cid)
+    const { lineage, items } = await loadChangeableLineage(root.cid)
     if (lineage.withdrawn) {
       // Marking again lets a retry after a failed graph write converge
       await graph.markWithdrawn(root.cid, lineage.withdrawn.createdAt)
@@ -248,7 +251,7 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
       versions: lineage.versions.map(entryOf),
       annotations: lineage.annotations.map(entryOf),
       rejected: lineage.rejected,
-      unavailable
+      unavailable: unavailable.map((e) => e.cid)
     }
   }
 
