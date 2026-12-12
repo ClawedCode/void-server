@@ -255,7 +255,7 @@ Memories waiting for review (see [MEMORIES.md](MEMORIES.md#memory-inbox)), writt
 }
 ```
 
-- `kind` is `model`, `federation` (`source` has `sourceServerId`, `originalId`, `contentHash`) or `marketplace` (an IPFS import; `source` has `cid`).
+- `kind` is `model`, `federation` (`source` has `sourceServerId`, `originalId`, `contentHash`), `marketplace` (an IPFS import; `source` has `cid`) or `record` (a published record imported by CID; `source` has `cid`, `root` and `author`). A `record` item that corrects an imported memory also has `source.memoryId` and `previous`, what the memory had when the item was held (`text`, `context`, `category`, `tags`, `importance`), and its `hash` is taken from the version's CID, not the text.
 - `signals` (only when present) lists prompt-injection signal codes found in the proposed text or context, such as `["ignore-instructions"]` (see [AI-SAFETY.md](AI-SAFETY.md#detectinjectiontext)).
 - At most 200 items; while full, new proposals are refused and logged.
 - `tombstones` keep only a hash of the text and when it was approved or dismissed (at most 500, for 30 days), so the same text is not held again in that time.
@@ -273,7 +273,7 @@ The record store for memories published as immutable signed records ([MEMORIES.m
 
 | File | Contents |
 |------|----------|
-| `objects/<cid>.json` | The canonical bytes of one record, named by its CID (`bafkrei...`). Written once (atomically, 0600) and never rewritten |
+| `objects/<cid>.json` | The canonical bytes of one record, named by its CID (`bafkrei...`). Written once (atomically, 0600) and never rewritten. When the file is missing but its log line is there, importing the record again writes it back from bytes that verify to the CID; a file with other bytes is left alone |
 | `log.jsonl` | One JSON line per event, appended only (0600): `{ at, event, cid, kind, author, root, target, origin }`. `event` is `created` and `origin` is `own` for a record this server published; `received` for a record imported by CID, with `origin` `cid-import` (a record received from a peer will carry `peer:<server id>`; an origin is `own`, `cid-import` or `peer:` and a server id of letters, digits and `_.:-`, anything else is refused) |
 
 The in-memory index is rebuilt from the log at startup, in the order of the lines' `at` times (lines with the same time keep their file order), so a merged log that has older lines after newer ones loads the same. Nothing deletes or rewrites a file here, a snapshot restore included: a restore adds the record files the disk lacks (a new machine gets its records back), never overwrites or deletes a record file that is on disk, with or without the delete option, and appends to `log.jsonl` the snapshot's lines it does not have (exact line match, in the snapshot's order, each once). Deleting the directory by hand drops the local copies, but a published record stays on IPFS wherever it was pinned or copied.

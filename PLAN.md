@@ -40,7 +40,11 @@ Immutable, signed, content-addressed records of shared memories, addressed by CI
 - [ ] When a pin fails partway through an import, the records already pinned stay pinned on the IPFS node though nothing is stored (record-import.js `fetchWithDependencies`)
 - [ ] Withdrawn imported memories are filtered after each recall source's limit, so recall can return fewer memories; filter in the query instead (memory-query-service.js)
 - [ ] A withdrawal's prev-reach check looks only at the earliest withdrawal (record-lineage.js)
-- [ ] The client inbox correction logic (MemoryInboxPanel.jsx) has no unit test
+- [ ] The client inbox item (MemoryInboxPanel.jsx) has no test: its import guard, text diff choice and field display are untested (the field changes it lists are tested through recordState.js)
+- [ ] A pointer write that fails after an imported record is approved leaves a memory with the `record` source and no record pointers (memory-inbox.js approval hook); it cannot be published or patched, and a re-import creates a second memory
+- [ ] A withdrawal of an own record signed by the same wallet on another machine is stored but answers "This is a record you published" and does not mark the own memory (record-import.js)
+- [ ] Imported shared memories, withdrawn ones included, are still sent to peers by the federation export
+- [ ] `PUT /api/memories/:id` can change an imported memory's source, which drops its untrusted label
 - [ ] `getBlock` and `pinCid` (ipfs-service.js) have no test against a stub daemon
 - [ ] Track an author's head by `prev` links, not arrival order: a mirror walks backwards from the head
 - [ ] Reload the store index after a snapshot restore, and re-pin own records that are in the store but not on the IPFS node (a restore onto a new machine)

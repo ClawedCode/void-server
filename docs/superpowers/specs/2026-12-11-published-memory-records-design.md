@@ -108,8 +108,8 @@ A CID field (`prev`, `root`, `target`) is a CID version 1, raw codec, sha2-256, 
 
 The record store is files, not Neo4j, so it is append-only by construction, is copied by snapshot backups as part of `data/`, and survives a Neo4j restore:
 
-- `data/federation/records/objects/<cid>.json`: the canonical bytes of every record this server holds, its own and mirrored. Written once with the atomic writer; never rewritten.
-- `data/federation/records/log.jsonl`: one line per event, appended only: `{ at, event, cid, kind, author, root, target, origin }`, where `event` is `created`, `received` or `dropped`, and `origin` is `own`, a peer's server id, or `cid-import`.
+- `data/federation/records/objects/<cid>.json`: the canonical bytes of every record this server holds, its own and mirrored. Written once with the atomic writer; never rewritten. A file that is missing while its log line is there is written again from bytes that verify to its CID (the same record), and the log line stays as it is.
+- `data/federation/records/log.jsonl`: one line per event, appended only: `{ at, event, cid, kind, author, root, target, origin }`, where `event` is `created`, `received` or `dropped`, and `origin` is `own`, `peer:<server id>` for a record received from a peer, or `cid-import`.
 - An in-memory index (by CID, by root, by author) rebuilt from the log at startup.
 
 Dropping a mirrored record (below) deletes its object file and unpins it, and appends a `dropped` line. An `own` record has no drop path anywhere in the code.
@@ -142,14 +142,14 @@ A memory is **own** when it has a record and is not imported, and **imported** w
 
 ## Receiving records
 
-**Import by CID** (`POST /api/federation/records/import/:cid`, owner). Fetch the bytes through the local IPFS node, verify, then fetch and verify what the record depends on (its root and target, to a depth limit of 50 records). Then, by kind:
+**Import by CID** (`POST /api/federation/records/import/:cid`, owner). Fetch the bytes through the local IPFS node, verify, then fetch and verify what the record depends on (its root and target). At most 50 records are fetched for one import; records already held are not counted. The import needs Neo4j (503 when it is not connected) and imports run one at a time. Then, by kind:
 
 - `publish`: propose to the memory inbox with `source: { cid, author }` and a reason naming the author. On approval the new memory gets the record pointers.
-- `patch`: if this server holds a memory imported from that root, propose the change to the inbox as an edit of that memory, showing old and new text; otherwise treat the lineage's current version as a `publish`. A correction is refused while another version of the same record is waiting in the inbox, and approving an item is refused when its record has since been withdrawn or its version is no longer accepted.
-- `invalidate`: never deletes anything. If this server holds a memory from that root, mark it withdrawn and raise a notification with the author's reason.
+- `patch`: if this server holds a memory imported from that root, propose the change to the inbox as an edit of that memory, showing old and new text and each of context, category, tags and importance that changes; otherwise treat the lineage's current version as a `publish`. A correction is refused while another version of the same record is waiting in the inbox, and approving an item is refused when its record has since been withdrawn, its version is no longer accepted, or (for an item that is not a correction) a memory was already imported from the record.
+- `invalidate`: never deletes anything. If this server holds a memory from that root, mark it withdrawn and raise a notification with the author's reason, once: a withdrawal imported again does not notify again.
 - `annotate`: stored and shown in the record's history.
 
-The inbox gets a new kind, `record`, labelled as an untrusted source exactly like `federation` and `marketplace`, so imported text reaches models only as untrusted data.
+The inbox gets a new kind, `record`, labelled as an untrusted source exactly like `federation` and `marketplace`, so imported text reaches models only as untrusted data. The review shows the text and category (both editable) and, read-only, the context, tags and importance. A proposed timestamp later than the version's `createdAt` or than now becomes the earlier of the two. Publishing or patching a memory with the `record` source is refused (409), with or without its record pointers.
 
 The old `POST /api/federation/ipfs/import/:cid` keeps accepting the old pin format; its inbox reason now says the content is unsigned.
 
