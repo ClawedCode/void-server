@@ -196,25 +196,9 @@ Enhance the client experience.
 
 ---
 
-## Architecture Decisions
+## Decisions
 
-### Why Neo4j for Federation?
-- Already the memory store
-- Native graph traversal for relationship queries
-- Can store peer relationships and trust graphs
-- Existing backup/restore infrastructure
-
-### Why Not Full Chat Integration?
-- User specified federation-only approach
-- Keep void-server focused on AI memory
-- Void-Chat can remain separate for messaging
-- Server-to-server focus enables memory sharing without user chat complexity
-
-### Token Economics Rationale (Write-Gating)
-- **500K threshold for read**: Creates baseline demand, aligns with disciple tier
-- **Stake/burn/spend to write**: Multiple commitment paths for contributors
-- **Slash for bad data**: Community governance with economic consequences
-- **Treasury spend option**: Sustainable funding for network development
+Decisions already made (Neo4j for federation, federation without chat, discovery, token gating, Ollama-only embeddings and the rest) are recorded as ADRs in [docs/decisions/](docs/decisions/README.md). This plan holds active work only.
 
 ---
 
@@ -232,15 +216,6 @@ Enhance the client experience.
 | IPFS | `server/services/ipfs-service.js` |
 | Client App | `client/src/App.jsx` |
 | Memories Page | `client/src/pages/MemoriesPage.jsx` |
-
----
-
-## Decisions Made
-
-- **Discovery**: DHT-based (decentralized, Kademlia-style)
-- **Token threshold**: 500K $CLAWED for read access (disciple level)
-- **Write access**: Stake, burn, or spend $CLAWED
-- **Embeddings**: Ollama-only (self-hosted)
 
 ---
 

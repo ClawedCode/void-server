@@ -31,7 +31,7 @@ const ROOT = path.join(__dirname, '..')
 const LOCAL_FILE = '.leakcheck.local'
 const SCAN_PATHS = [
   'plugins/', 'server/', 'client/src/', 'docs/', '.changelog/', 'scripts/',
-  'README.md', 'CHANGELOG.md', 'PLAN.md', 'AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md'
+  'README.md', 'CHANGELOG.md', 'PLAN.md', 'AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'client/AGENTS.md', '.claude/skills/'
 ]
 
 const BASE58 = '(?=[1-9A-HJ-NP-Za-km-z]*\\d)[1-9A-HJ-NP-Za-km-z]{32,44}'
