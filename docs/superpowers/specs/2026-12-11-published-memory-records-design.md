@@ -46,7 +46,7 @@ This design adds a **published record**: a small signed document, addressed by i
 
 - House rules in `AGENTS.md`: no shell strings, user data only under `data/`, no try/catch where avoidable, theme variables for colour, toasts not alerts, one changelog fragment per change.
 - Owner gate: every new `/api/*` route is owner-only unless it is a federation peer route, which goes through the existing trust gate.
-- Publishing needs three optional features switched on: wallet (to sign), IPFS (to store) and federation. With any of them off, the publish actions are hidden and the API answers with the standard "feature is off" response ([ADR 0006](../../decisions/0006-optional-feature-switches.md)).
+- Publishing needs three optional features switched on: wallet (to sign), IPFS (to store) and federation. With any of them off, the publish actions are hidden. With the federation feature off the whole federation API is gated, so the record routes answer the standard feature-off 404 ([ADR 0006](../../decisions/0006-optional-feature-switches.md)). With the wallet or IPFS feature off, or no signing wallet set up, the publish API answers 409 with a sentence that says which.
 - Unit tests must run with no IPFS daemon, no Neo4j and no wallet on disk: every outside dependency of the record service is injected, as `importMemoryFromCid` already does with `inbox` and `fetchByCid`.
 - CI runs on Node 24 without ffmpeg.
 - No new runtime dependency unless the builder finds one unavoidable. `tweetnacl` and `bs58` are already used for signatures.
@@ -63,25 +63,29 @@ Chosen: approach 1, plus one piece of approach 3. Every record carries the CID o
 
 A record is a JSON object. Its stored form is its **canonical bytes**: UTF-8 JSON with object keys sorted, no insignificant whitespace, no `undefined` and no absent-versus-null ambiguity (every field below is always present; unused ones are `null`). Maximum size 64 KiB, so a record is always a single IPFS block.
 
+The canonical form is RFC 8785, the JSON Canonicalization Scheme: object keys sorted by their UTF-16 code units at every depth, numbers in the ECMAScript serialisation (`0.1`, `1e-7`), strings escaped as `JSON.stringify` escapes them (`\"` and `\\`; `\b`, `\f`, `\n`, `\r` and `\t`; the other characters below U+0020 as `\u00xx` in lower-case hex; everything else, U+2028 and non-BMP characters included, as raw UTF-8), and no Unicode normalisation. Every string in a record must be well-formed Unicode: a lone surrogate has no UTF-8 form, so a record carrying one fails verification and is never built. Every length limit below (text, context, tags, note) counts UTF-16 code units, as JavaScript's `length` does. Two fixture records in `tests/unit/record-format.test.js` pin the bytes, signing message and CID of format v1.
+
 | Field | Type | Meaning |
 |-------|------|---------|
 | `type` | `"void-record"` | Fixed |
 | `v` | `1` | Format version |
 | `kind` | `publish`, `patch`, `annotate`, `invalidate` | What this record does |
-| `author` | base58 Ed25519 public key | The wallet that signed it |
-| `createdAt` | ISO 8601 UTC string | When it was signed |
+| `author` | base58 Ed25519 public key, not a small-order point | The wallet that signed it |
+| `createdAt` | UTC string, exactly `YYYY-MM-DDTHH:mm:ss.sssZ` | When it was signed |
 | `prev` | CID or `null` | The author's previous record of any kind; `null` for their first |
 | `root` | CID or `null` | The `publish` record this one belongs to; `null` on a `publish` |
 | `target` | CID or `null` | The record this one acts on; `null` on a `publish` |
+
+A CID field (`prev`, `root`, `target`) is a CID version 1, raw codec, sha2-256, in lower-case base32 with the `b` prefix: 59 characters matching `^bafkrei[a-h][a-z2-7]{50}[aeimquy4]$` (the unused trailing bits are zero). `createdAt` and `memory.timestamp` are exactly the form `toISOString` gives for years 0000 to 9999 (`YYYY-MM-DDTHH:mm:ss.sssZ`, three fractional digits, no expanded or negative years). A memory timestamp is converted to that form only from a full ISO 8601 date-time with `Z` or an offset; anything else is refused, so no machine time zone decides the signed time. The author key must not be one of the 14 encodings of the eight small-order Ed25519 points (the list libsodium blocks), because such a key lets a forged signature verify for any message.
 | `memory` | object or `null` | The memory snapshot; present on `publish` and `patch` |
 | `note` | string or `null` | Up to 2,000 characters; required on `annotate`, optional reason on `invalidate` and `patch` |
 | `sig` | base58 signature | See below |
 
-`memory` holds exactly: `text`, `context`, `category`, `tags` (unique, sorted), `importance`, `stage`, `timestamp`. Their bounds are part of format v1 and equal what the memory inbox accepts today (`server/services/memory-inbox.js`), so an imported record is never clipped or normalised and its digest always matches: text 1 to 4,000 characters, context up to 1,000, at most 20 tags of at most 50 characters, importance 0 to 1, stage 1 to 5 or `null`, category matching the inbox's category pattern. The record service takes these limits from the inbox module, not from copies. `tags` are unique and sorted in UTF-16 code-unit order (JavaScript's default string sort); a snapshot whose tags are unsorted or repeat fails verification. Publishing a memory outside them is refused with a message naming the field; a received record outside them fails verification.
+`memory` holds exactly: `text`, `context`, `category`, `tags` (unique, sorted), `importance`, `stage`, `timestamp`. Their bounds are part of format v1 and equal what the memory inbox accepts today (`server/services/memory-inbox.js`), so an imported record is never clipped or normalised and its digest always matches: text 1 to 4,000 characters, context up to 1,000, at most 20 tags of at most 50 characters, importance 0 to 1, stage 1 to 5 or `null`, category matching the inbox's category pattern. The record service takes these limits from the inbox module, not from copies. `tags` are unique and sorted in UTF-16 code-unit order (JavaScript's default string sort, so a non-BMP character, stored as a surrogate pair, sorts before U+E000 to U+FFFF); a snapshot whose tags are unsorted or repeat fails verification. Publishing a memory outside them is refused with a message naming the field; a received record outside them fails verification.
 
 **Signature.** `sig` is the author's Ed25519 signature over the string `void-record:v1:` followed by the SHA-256 hex digest of the canonical bytes of the record without `sig`. The prefix keeps the signature from meaning anything elsewhere, as `void-federation-item:` does for exports. The signature must be exactly 64 bytes and its S value (the last 32 bytes, little-endian) must be below the Ed25519 group order, so one signed record has one byte form; a record with any other encoding fails verification.
 
-**Identity.** A record's id is the CID of its canonical bytes (with `sig`): CID version 1, raw codec, SHA-256, base32. For a single raw block that is a fixed prefix plus the SHA-256 digest, so the record service computes it in-process, with no daemon and no CID library. Unit tests pin fixture records to their expected CIDs. When a record is added to the local IPFS node (CID version 1, raw leaves), the CID the node returns must equal the computed one; if it does not, the operation fails loudly and nothing is logged as published.
+**Identity.** A record's id is the CID of its canonical bytes (with `sig`): CID version 1, raw codec, SHA-256, lower-case base32. For a single raw block that is a fixed prefix plus the SHA-256 digest, so the record service computes it in-process, with no daemon and no CID library. Unit tests pin fixture records to their expected CIDs. When a record is added to the local IPFS node (CID version 1, raw leaves), the CID the node returns must equal the computed one; if it does not, the operation fails loudly and nothing is logged as published.
 
 **Verification**, the same for every record wherever it came from, in this order:
 

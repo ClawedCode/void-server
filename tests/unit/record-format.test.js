@@ -13,6 +13,13 @@ const { publicKey, secretKey } = nacl.sign.keyPair.fromSeed(Buffer.alloc(32, 7))
 const author = bs58.encode(publicKey)
 const sign = (m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), secretKey))
 
+// Second format v1 fixture (see the test that uses them): literal bytes, signing message and CID
+// In the bytes: U+0001 is escaped as \u0001 (lower-case hex), " and \ are escaped, U+2028, U+00E9, U+1F600 and U+FFFF
+// are raw UTF-8. These literals are format v1: a change that makes them fail is a format break, not a test to update.
+const FIXTURE_2_BYTES = '{"author":"GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB","createdAt":"2026-12-11T00:00:00.000Z","kind":"publish","memory":{"category":"emergence","context":"","importance":0.1,"stage":null,"tags":["\u{1F600}","￿"],"text":"Q\u{1F600} \\u0001 \\" \\\\   é","timestamp":"2026-12-10T00:00:00.000Z"},"note":null,"prev":null,"root":null,"sig":"23TH5UnAiDwWjqVNRv4h5FtF5MrPNFvyRg257F7RfPhvZj52uCzLfJqvZ89AQobkefnWSF6vFhjnNwuBm4AoXzPM","target":null,"type":"void-record","v":1}'
+const FIXTURE_2_MESSAGE = 'void-record:v1:bcb16c958505bc64e578398c04e669133159c462efd5266316ee84c03c8652fe'
+const FIXTURE_2_CID = 'bafkreicjtzb7aaprenoggz7v26xuqp4k4wto47stx4qyfucopalllwy6zi'
+
 const sample = () => ({
   kind: 'publish',
   author,
@@ -159,4 +166,202 @@ test('patch, annotate and invalidate records build and verify', () => {
 
 test('KINDS is frozen', () => {
   assert.equal(Object.isFrozen(require('../../server/services/federation/records/record-format').KINDS), true)
+})
+
+// These literals (FIXTURE_2_*) are format v1 too: string escaping, UTF-16 tag order and number form are pinned.
+// A change that makes this test fail is a format break, not a test to update.
+test('format v1 fixture: escaping, non-BMP text and tag order are pinned', () => {
+  const memory = {
+    text: 'Q\u{1F600} \u0001 " \\   é',
+    context: '',
+    category: 'emergence',
+    tags: ['￿', '\u{1F600}'],
+    importance: 0.1,
+    stage: null,
+    timestamp: '2026-12-10T00:00:00.000Z'
+  }
+  const { record, bytes, cid } = buildRecord({ ...sample(), memory }, sign)
+  // UTF-16 code-unit order puts the surrogate pair (0xD83D...) before U+FFFF
+  assert.deepEqual(record.memory.tags, ['\u{1F600}', '￿'])
+  const { sig, ...unsigned } = record
+  assert.equal(bytes.toString(), FIXTURE_2_BYTES)
+  assert.equal(signingMessage(unsigned), FIXTURE_2_MESSAGE)
+  assert.equal(cid, FIXTURE_2_CID)
+  assert.deepEqual(verifyRecord(Buffer.from(FIXTURE_2_BYTES), FIXTURE_2_CID), { ok: true, record: { ...unsigned, sig }, cid })
+})
+
+test('canonical numbers use the ECMAScript form', () => {
+  assert.equal(canonicalBytes({ a: 1e-7, b: 0.1 }).toString(), '{"a":1e-7,"b":0.1}')
+  const { bytes, cid, record } = buildRecord({ ...sample(), memory: { ...sample().memory, importance: 1e-7 } }, sign)
+  assert.match(bytes.toString(), /"importance":1e-7,/)
+  assert.deepEqual(verifyRecord(bytes, cid), { ok: true, record, cid })
+})
+
+// Sign a record object as given, bypassing buildRecord's checks, to see what verifyRecord makes of it
+const signedBytes = (fields) => {
+  const unsigned = { type: 'void-record', v: 1, ...sample(), ...fields }
+  return canonicalBytes({ ...unsigned, sig: sign(signingMessage(unsigned)) })
+}
+
+test('a string that is not well-formed Unicode (a lone surrogate) is refused, naming the field', () => {
+  const memory = sample().memory
+  const cases = [
+    [{ memory: { ...memory, text: 'a\uD800b' } }, /text/],
+    [{ memory: { ...memory, context: 'x\uDC00' } }, /context/],
+    [{ memory: { ...memory, tags: ['a', 'b\uD83D'] } }, /tags/],
+    [{ kind: 'annotate', memory: null, prev: null, root: buildRecord(sample(), sign).cid, target: buildRecord(sample(), sign).cid, note: 'n\uDFFF' }, /note/]
+  ]
+  for (const [fields, field] of cases) {
+    const result = verifyRecord(signedBytes(fields))
+    assert.equal(result.ok, false, `accepted ${field}`)
+    assert.match(result.error, field)
+    assert.match(result.error, /Unicode/)
+    assert.throws(() => buildRecord({ ...sample(), ...fields }, sign), field)
+  }
+})
+
+test('createdAt and timestamp must be exactly YYYY-MM-DDTHH:mm:ss.sssZ', () => {
+  for (const t of ['+012026-12-10T00:00:00.000Z', '-000001-01-01T00:00:00.000Z']) {
+    assert.equal(new Date(t).toISOString(), t) // round-trips, so only the pattern refuses it
+    const created = verifyRecord(signedBytes({ createdAt: t }))
+    assert.equal(created.ok, false)
+    assert.match(created.error, /createdAt/)
+    const stamped = verifyRecord(signedBytes({ memory: { ...sample().memory, timestamp: t } }))
+    assert.equal(stamped.ok, false)
+    assert.match(stamped.error, /timestamp/)
+  }
+})
+
+test('prev, root and target must be CIDv1 raw sha2-256 base32 with zero pad bits', () => {
+  const { cid } = buildRecord(sample(), sign)
+  const last = 'abcdefghijklmnopqrstuvwxyz234567'.indexOf(cid.at(-1))
+  const padBitsSet = `${cid.slice(0, -1)}${'abcdefghijklmnopqrstuvwxyz234567'[last | 1]}`
+  const ninthOutOfRange = `bafkreiz${cid.slice(8)}` // the 8th character holds 2 bits of the prefix: only a-h are possible
+  for (const bad of [padBitsSet, ninthOutOfRange]) {
+    const result = verifyRecord(signedBytes({ prev: bad }))
+    assert.equal(result.ok, false, bad)
+    assert.match(result.error, /prev/)
+  }
+  assert.equal(verifyRecord(signedBytes({ prev: cid })).ok, true)
+  assert.equal(verifyRecord(signedBytes({ prev: 'bafkreifjjcie6lypi6ny7amxnfftagclbuxndqonfipmb64f2km2devei4' })).ok, true)
+})
+
+// The y coordinates of the eight small-order points, sign bit clear (libsodium's ge25519_has_small_order list)
+const SMALL_ORDER_Y = [
+  '0000000000000000000000000000000000000000000000000000000000000000',
+  '0100000000000000000000000000000000000000000000000000000000000000',
+  '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
+  'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
+  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f'
+]
+const withSign = (hex) => `${hex.slice(0, 62)}${(parseInt(hex.slice(62), 16) | 0x80).toString(16)}`
+const SMALL_ORDER_KEYS = SMALL_ORDER_Y.flatMap((y) => [y, withSign(y)])
+
+// Independent check of the list: decode each encoding and multiply it by 8 on the curve (affine BigInt arithmetic)
+const P = (1n << 255n) - 19n
+const mod = (a) => ((a % P) + P) % P
+const pow = (b, e) => { let r = 1n; b = mod(b); for (; e > 0n; e >>= 1n) { if (e & 1n) r = mod(r * b); b = mod(b * b) } return r }
+const inv = (a) => pow(a, P - 2n)
+const D = mod(-121665n * inv(121666n))
+const decodePoint = (hex) => {
+  const b = Buffer.from(hex, 'hex')
+  const sign = b[31] >> 7
+  b[31] &= 0x7f
+  const y = mod(BigInt(`0x${Buffer.from(b).reverse().toString('hex')}`))
+  const x2 = mod((y * y - 1n) * inv(D * y * y + 1n))
+  let x = pow(x2, (P + 3n) / 8n)
+  if (mod(x * x - x2) !== 0n) x = mod(x * pow(2n, (P - 1n) / 4n))
+  if (mod(x * x - x2) !== 0n) return null
+  return { x: x !== 0n && Number(x & 1n) !== sign ? mod(-x) : x, y }
+}
+const addPoints = (a, b) => {
+  const t = mod(D * a.x * b.x * a.y * b.y)
+  return { x: mod((a.x * b.y + a.y * b.x) * inv(1n + t)), y: mod((a.y * b.y + a.x * b.x) * inv(1n - t)) }
+}
+
+test('the small-order list is the 14 encodings of the 8 points of order dividing 8', () => {
+  const points = new Set()
+  for (const hex of SMALL_ORDER_KEYS) {
+    let q = decodePoint(hex)
+    points.add(`${q.x}:${q.y}`)
+    for (let i = 0; i < 3; i++) q = addPoints(q, q)
+    assert.deepEqual(q, { x: 0n, y: 1n }, `${hex} times 8 is not the identity`)
+  }
+  assert.equal(new Set(SMALL_ORDER_KEYS).size, 14)
+  assert.equal(points.size, 8)
+  // The fixture author is a real key and is not small order
+  let q = decodePoint(Buffer.from(publicKey).toString('hex'))
+  for (let i = 0; i < 3; i++) q = addPoints(q, q)
+  assert.notDeepEqual(q, { x: 0n, y: 1n })
+})
+
+test('an author that is a small-order point is refused', () => {
+  // With the identity as key, R = identity and S = 0 "verify" for any message under the plain Ed25519 equation
+  const identity = Buffer.concat([Buffer.from([1]), Buffer.alloc(31)])
+  const unsigned = { type: 'void-record', v: 1, ...sample(), author: bs58.encode(identity) }
+  const forged = bs58.encode(Buffer.concat([identity, Buffer.alloc(32)]))
+  const result = verifyRecord(canonicalBytes({ ...unsigned, sig: forged }))
+  assert.equal(result.ok, false)
+  assert.match(result.error, /author/)
+  for (const hex of SMALL_ORDER_KEYS) {
+    const author = bs58.encode(Buffer.from(hex, 'hex'))
+    assert.match(verifyRecord(signedBytes({ author })).error, /author/, hex)
+    assert.throws(() => buildRecord({ ...sample(), author }, sign), /author/)
+  }
+})
+
+test('cidDigest reads the sha2-256 digest from every accepted CID spelling', () => {
+  const { cidDigest } = require('../../server/services/federation/records/record-format')
+  const { bytes, cid } = buildRecord(sample(), sign)
+  const digest = require('crypto').createHash('sha256').update(bytes).digest()
+  const hex = digest.toString('hex')
+  const B32 = 'abcdefghijklmnopqrstuvwxyz234567'
+  const base32 = (buf) => {
+    let bits = ''
+    for (const byte of buf) bits += byte.toString(2).padStart(8, '0')
+    return bits.padEnd(Math.ceil(bits.length / 5) * 5, '0').match(/.{5}/g).map((b) => B32[parseInt(b, 2)]).join('')
+  }
+  const multihash = Buffer.concat([Buffer.from([0x12, 0x20]), digest])
+  const v1 = (codec) => Buffer.concat([Buffer.from([0x01, ...codec]), multihash])
+  const last = B32.indexOf(cid.at(-1))
+  const spellings = {
+    plain: cid,
+    'base32 upper': `B${cid.slice(1).toUpperCase()}`,
+    base58btc: `z${bs58.encode(v1([0x55]))}`,
+    base16: `f${v1([0x55]).toString('hex')}`,
+    'base16 upper': `F${v1([0x55]).toString('hex').toUpperCase()}`,
+    base36: `k${BigInt(`0x${v1([0x55]).toString('hex')}`).toString(36)}`,
+    'base36 upper': `K${BigInt(`0x${v1([0x55]).toString('hex')}`).toString(36).toUpperCase()}`,
+    'dag-pb codec': `b${base32(v1([0x70]))}`,
+    'two-byte codec varint (dag-json 0x0129)': `b${base32(v1([0xa9, 0x02]))}`,
+    'CIDv0 base58': bs58.encode(multihash),
+    'CIDv0 bytes in base32': `b${base32(multihash)}`,
+    'trailing pad bits set': `${cid.slice(0, -1)}${B32[last | 3]}`
+  }
+  assert.equal(spellings['dag-pb codec'].startsWith('bafybei'), true)
+  assert.equal(spellings['CIDv0 base58'].startsWith('Qm'), true)
+  for (const [name, token] of Object.entries(spellings)) assert.equal(cidDigest(token), hex, name)
+
+  const sha512 = Buffer.concat([Buffer.from([0x01, 0x55, 0x13, 0x40]), Buffer.alloc(64, 1)])
+  const garbage = [
+    undefined, null, 42, '', 'b', 'hello', `${cid}a`, cid.slice(0, -2), `x${cid.slice(1)}`, `b${cid.slice(1)}!`,
+    `b${base32(sha512)}`, `b${base32(Buffer.concat([v1([0x55]), Buffer.from([0])]))}`,
+    `b${base32(Buffer.concat([Buffer.from([0x02, 0x55]), multihash]))}`, `f${v1([0x55]).toString('hex')}0`,
+    `Qm${'0'.repeat(44)}`, `/ipfs/${cid}`, `${cid}&recursive=true`
+  ]
+  for (const token of garbage) assert.equal(cidDigest(token), null, String(token))
+})
+
+test('timestamps normalise only from a full ISO 8601 date-time with a zone', () => {
+  const memory = { content: { text: 'T' }, category: 'emergence', tags: [], importance: 0.5, stage: null }
+  const stamp = (timestamp) => snapshotOf({ ...memory, timestamp }).timestamp
+  assert.equal(stamp('2026-12-10T01:00:00+01:00'), '2026-12-10T00:00:00.000Z')
+  assert.equal(stamp('2026-12-10T00:00:00.123000000Z'), '2026-12-10T00:00:00.123Z')
+  assert.equal(stamp('2026-12-10T00:00:00Z'), '2026-12-10T00:00:00.000Z')
+  for (const raw of ['2026-12-10T00:00:00', 'Dec 10 2026', 2020, null]) {
+    assert.equal(stamp(raw), raw)
+    assert.match(snapshotProblem(snapshotOf({ ...memory, timestamp: raw })), /timestamp/)
+  }
 })

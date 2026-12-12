@@ -11,7 +11,23 @@ const MAX_NOTE = 2000
 const KINDS = Object.freeze(['publish', 'patch', 'annotate', 'invalidate'])
 const FIELDS = ['type', 'v', 'kind', 'author', 'createdAt', 'prev', 'root', 'target', 'memory', 'note', 'sig']
 const SNAPSHOT_FIELDS = ['text', 'context', 'category', 'tags', 'importance', 'stage', 'timestamp']
-const CID_PATTERN = /^bafkrei[a-z2-7]{52}$/
+// CIDv1, raw codec, sha2-256, base32: the 8th character carries the prefix's last 2 bits and the last one 2 zero pad bits
+const CID_PATTERN = /^bafkrei[a-h][a-z2-7]{50}[aeimquy4]$/
+// Exactly what toISOString gives for years 0000-9999
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+// The date-time forms a memory timestamp is normalised from: a full date and time with Z or an offset
+const ISO_ZONED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/
+// The y coordinates (sign bit clear) of the eight Ed25519 points of order dividing 8, canonical and not: the list
+// libsodium's ge25519_has_small_order checks. With the sign bit either way they are the 14 small-order encodings.
+const SMALL_ORDER_Y = [
+  '0000000000000000000000000000000000000000000000000000000000000000',
+  '0100000000000000000000000000000000000000000000000000000000000000',
+  '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
+  'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
+  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f'
+]
 // Order of the Ed25519 group; a signature whose S is not below it has a second valid encoding
 const GROUP_ORDER = (1n << 252n) + 27742317777372353535851937790883648493n
 const SIGNING_PREFIX = 'void-record:v1:'
@@ -65,6 +81,88 @@ function base32(bytes) {
 // CID v1, raw codec (0x55), sha2-256 multihash (0x12 0x20), base32 lower case with the "b" multibase prefix
 const cidOf = (bytes) => `b${base32(Buffer.concat([Buffer.from([0x01, 0x55, 0x12, 0x20]), sha256(bytes)]))}`
 
+// RFC 4648 decoding without padding, any case; the value of the trailing pad bits is ignored, a whole spare character is not
+function decodeBits(text, alphabet, bitsPerChar) {
+  const bytes = []
+  let bits = 0
+  let acc = 0
+  for (const ch of text.toLowerCase()) {
+    const value = alphabet.indexOf(ch)
+    if (value < 0) return null
+    acc = (acc << bitsPerChar) | value
+    bits += bitsPerChar
+    if (bits >= 8) {
+      bits -= 8
+      bytes.push((acc >>> bits) & 0xff)
+    }
+    acc &= (1 << bits) - 1
+  }
+  return bits < bitsPerChar ? Buffer.from(bytes) : null
+}
+
+// Base-x decoding (base36): leading zero characters are zero bytes, the rest is one big number
+function decodeBigBase(text, alphabet) {
+  const digits = [...text.toLowerCase()].map((ch) => alphabet.indexOf(ch))
+  if (digits.some((d) => d < 0)) return null
+  const zeros = digits.findIndex((d) => d !== 0)
+  if (zeros < 0) return Buffer.alloc(digits.length)
+  const value = digits.slice(zeros).reduce((n, d) => n * BigInt(alphabet.length) + BigInt(d), 0n).toString(16)
+  return Buffer.concat([Buffer.alloc(zeros), Buffer.from(value.padStart(value.length + (value.length % 2), '0'), 'hex')])
+}
+
+const MULTIBASE = {
+  b: (s) => decodeBits(s, BASE32, 5),
+  B: (s) => decodeBits(s, BASE32, 5),
+  f: (s) => decodeBits(s, '0123456789abcdef', 4),
+  F: (s) => decodeBits(s, '0123456789abcdef', 4),
+  k: (s) => decodeBigBase(s, '0123456789abcdefghijklmnopqrstuvwxyz'),
+  K: (s) => decodeBigBase(s, '0123456789abcdefghijklmnopqrstuvwxyz'),
+  z: (s) => {
+    const bytes = bs58.decodeUnsafe(s)
+    return bytes ? Buffer.from(bytes) : null
+  }
+}
+
+// An unsigned varint at `at`: [value, next offset], or null (at most 8 bytes, so the value stays exact)
+function readVarint(bytes, at) {
+  let value = 0
+  for (let i = 0; i < 8 && at + i < bytes.length; i++) {
+    value += (bytes[at + i] & 0x7f) * 2 ** (7 * i)
+    if (!(bytes[at + i] & 0x80)) return [value, at + i + 1]
+  }
+  return null
+}
+
+// The multihash a CID token names: { code, digest }, or null when the token is not a CID in a form this server reads.
+// CIDv0 (base58btc "Qm..."), or a multibase string (b, B, f, F, k, K, z) holding either a bare sha2-256 multihash
+// (CIDv0 bytes) or 0x01, a codec varint (any codec) and a multihash, with no trailing bytes.
+function cidMultihash(token) {
+  if (typeof token !== 'string' || token.length < 2) return null
+  const isV0 = token.length === 46 && token.startsWith('Qm')
+  const bytes = isV0 ? MULTIBASE.z(token) : MULTIBASE[token[0]]?.(token.slice(1))
+  if (!bytes) return null
+  let at = 0
+  if (!(bytes.length === 34 && bytes[0] === 0x12 && bytes[1] === 0x20)) {
+    if (isV0 || bytes[0] !== 0x01) return null
+    const codec = readVarint(bytes, 1)
+    if (!codec) return null
+    at = codec[1]
+  }
+  const code = readVarint(bytes, at)
+  const length = code && readVarint(bytes, code[1])
+  if (!length || bytes.length - length[1] !== length[0]) return null
+  return { code: code[0], digest: bytes.subarray(length[1]) }
+}
+
+const isCid = (token) => cidMultihash(token) !== null
+
+// The lower-case hex SHA-256 digest a CID token refers to, or null when it is not a CID with a sha2-256 multihash.
+// Every spelling of the same block (multibase, CID version, codec) gives the same digest.
+const cidDigest = (token) => {
+  const multihash = cidMultihash(token)
+  return multihash?.code === 0x12 && multihash.digest.length === 32 ? multihash.digest.toString('hex') : null
+}
+
 const withoutSig = (record) => {
   const { sig, ...unsigned } = record
   return unsigned
@@ -75,8 +173,9 @@ const signingMessage = (unsigned) => `${SIGNING_PREFIX}${sha256(canonicalBytes(u
 const sortedTags = (tags) => (Array.isArray(tags) ? [...tags].sort() : tags)
 
 // The memory-service timestamp is the Neo4j driver's string (nine fractional digits, or none); the record
-// carries it as toISOString. One that does not parse stays as given so snapshotProblem names it.
-const isoTimestamp = (t) => (Number.isNaN(Date.parse(t)) ? t : new Date(t).toISOString())
+// carries it as toISOString. Only a full date-time with a zone is converted, so no machine time zone and no
+// lenient parse decides the signed time; anything else stays as given so snapshotProblem names it.
+const isoTimestamp = (t) => (typeof t === 'string' && ISO_ZONED.test(t) && Number.isFinite(Date.parse(t)) ? new Date(t).toISOString() : t)
 
 function snapshotOf(memory) {
   return {
@@ -92,11 +191,16 @@ function snapshotOf(memory) {
 
 const snapshotHash = (snapshot) => sha256(canonicalBytes(snapshot)).toString('hex')
 
-const isIsoUtc = (s) => typeof s === 'string' && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString() === s
+const isIsoUtc = (s) => typeof s === 'string' && ISO_UTC.test(s) && Number.isFinite(Date.parse(s)) && new Date(s).toISOString() === s
+
+// Lone surrogates have no UTF-8 form, so every implementation would sign different bytes for them
+const isWellFormed = (s) => typeof s !== 'string' || s.isWellFormed()
 
 // The first problem with a memory snapshot, naming the field, or null. Bounds are the inbox's.
 function snapshotProblem(s) {
   if (!isPlainObject(s) || !sameKeys(s, SNAPSHOT_FIELDS)) return `memory must have exactly the fields ${SNAPSHOT_FIELDS.join(', ')}`
+  const illFormed = SNAPSHOT_FIELDS.find((f) => (Array.isArray(s[f]) ? !s[f].every(isWellFormed) : !isWellFormed(s[f])))
+  if (illFormed) return `${illFormed} must be well-formed Unicode (no lone surrogates)`
   if (typeof s.text !== 'string' || s.text.length < 1 || s.text.length > LIMITS.MAX_TEXT) return `text must be 1-${LIMITS.MAX_TEXT} characters`
   if (typeof s.context !== 'string' || s.context.length > LIMITS.MAX_CONTEXT) return `context must be at most ${LIMITS.MAX_CONTEXT} characters`
   if (typeof s.category !== 'string' || !LIMITS.CATEGORY.test(s.category)) return 'category must be a lowercase label such as "social"'
@@ -105,7 +209,7 @@ function snapshotProblem(s) {
   if (s.tags.some((t, i) => i > 0 && !(s.tags[i - 1] < t))) return 'tags must be sorted and have no duplicates'
   if (typeof s.importance !== 'number' || !(s.importance >= 0 && s.importance <= 1)) return 'importance must be a number from 0 to 1'
   if (s.stage !== null && !(Number.isInteger(s.stage) && s.stage >= 1 && s.stage <= 5)) return 'stage must be 1 to 5 or null'
-  if (!isIsoUtc(s.timestamp)) return 'timestamp must be an ISO 8601 UTC string'
+  if (!isIsoUtc(s.timestamp)) return 'timestamp must be an ISO 8601 UTC string of the form YYYY-MM-DDTHH:mm:ss.sssZ'
   return null
 }
 
@@ -117,30 +221,39 @@ const KIND_RULES = {
   invalidate: { root: 'set', target: 'set', memory: 'null', note: 'opt' }
 }
 
-const isPublicKey = (s) => {
-  if (typeof s !== 'string') return false
-  try {
-    return bs58.decode(s).length === 32
-  } catch {
-    return false
-  }
+const publicKeyBytes = (s) => {
+  const bytes = typeof s === 'string' ? bs58.decodeUnsafe(s) : undefined
+  return bytes?.length === 32 ? Buffer.from(bytes) : null
+}
+
+// A small-order key lets R = identity, S = 0 "sign" any message; compared with the sign bit cleared, as libsodium does
+const isSmallOrder = (key) => {
+  const y = Buffer.from(key)
+  y[31] &= 0x7f
+  return SMALL_ORDER_Y.includes(y.toString('hex'))
 }
 
 // The first problem with a record's fields (everything but whether the signature is valid), or null
 function shapeProblem(r) {
   if (!isPlainObject(r) || !sameKeys(r, FIELDS)) return `a record must have exactly the fields ${FIELDS.join(', ')}`
+  const illFormed = FIELDS.find((f) => !isWellFormed(r[f]))
+  if (illFormed) return `${illFormed} must be well-formed Unicode (no lone surrogates)`
   if (r.type !== 'void-record') return 'type must be "void-record"'
   if (r.v !== 1) return 'v must be 1'
   if (!KINDS.includes(r.kind)) return `unknown kind, expected one of ${KINDS.join(', ')}`
-  if (!isPublicKey(r.author)) return 'author must be a base58 Ed25519 public key'
-  if (!isIsoUtc(r.createdAt)) return 'createdAt must be an ISO 8601 UTC string'
+  const key = publicKeyBytes(r.author)
+  if (!key) return 'author must be a base58 Ed25519 public key'
+  if (isSmallOrder(key)) return 'author must not be a small-order Ed25519 point'
+  if (!isIsoUtc(r.createdAt)) return 'createdAt must be an ISO 8601 UTC string of the form YYYY-MM-DDTHH:mm:ss.sssZ'
   const rules = KIND_RULES[r.kind]
   for (const f of ['root', 'target', 'memory', 'note']) {
     if (rules[f] === 'set' && r[f] === null) return `${r.kind} record needs ${f}`
     if (rules[f] === 'null' && r[f] !== null) return `${r.kind} record must have ${f} null`
   }
   for (const f of ['prev', 'root', 'target']) {
-    if (r[f] !== null && !(typeof r[f] === 'string' && CID_PATTERN.test(r[f]))) return `${f} must be null or a CID`
+    if (r[f] !== null && !(typeof r[f] === 'string' && CID_PATTERN.test(r[f]) && cidDigest(r[f]) !== null)) {
+      return `${f} must be null or a CIDv1 raw sha2-256 base32 CID`
+    }
   }
   if (r.note !== null && !(typeof r.note === 'string' && r.note.length >= 1 && r.note.length <= MAX_NOTE)) return `note must be null or 1-${MAX_NOTE} characters`
   if (typeof r.sig !== 'string' || !r.sig) return 'sig must be a base58 signature'
@@ -201,6 +314,8 @@ module.exports = {
   KINDS,
   canonicalBytes,
   cidOf,
+  cidDigest,
+  isCid,
   signingMessage,
   snapshotOf,
   snapshotHash,
