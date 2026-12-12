@@ -153,14 +153,6 @@ function getSettings() {
   };
 }
 
-/**
- * Mask API key for display (show first 4 and last 4 chars)
- */
-function maskApiKey(key) {
-  if (!key || key.length < 12) return '****';
-  return key.slice(0, 4) + '****' + key.slice(-4);
-}
-
 // RPC Request Queue to avoid rate limits (429 errors)
 const rpcQueue = {
   queue: [],

@@ -3,6 +3,13 @@ import { Music } from 'lucide-react';
 // eslint-disable-next-line no-restricted-imports -- reads the preview iframe's playback state, no requests
 import { startInterval } from '../../utils/interval.js';
 
+// Instrument lanes use the info color, effect lanes the highlight color
+const INFO = 'var(--color-info)';
+const HIGHLIGHT = 'var(--color-highlight)';
+const BACKGROUND = 'var(--color-background)';
+// A theme color at `percent`% opacity
+const mix = (color, percent) => `color-mix(in srgb, ${color} ${percent}%, transparent)`;
+
 /**
  * MoodAudioTimeline - Interactive audio timeline for mood presets
  * Shows instrument lanes that can be muted/unmuted by clicking
@@ -241,21 +248,13 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
                 onClick={() => toggleInstrumentMute(synth.type)}
                 className="relative w-full text-left p-2 rounded border transition-all hover:border-info cursor-pointer"
                 style={{
-                  borderColor: isMuted
-                    ? 'rgba(34, 211, 238, 0.2)'
-                    : isLikelyActive
-                      ? 'rgba(34, 211, 238, 0.6)'
-                      : 'rgba(34, 211, 238, 0.3)',
+                  borderColor: mix(INFO, isMuted ? 20 : isLikelyActive ? 60 : 30),
                   backgroundColor: isMuted
-                    ? 'rgba(10, 10, 10, 0.5)'
-                    : isLikelyActive
-                      ? 'rgba(34, 211, 238, 0.08)'
-                      : 'rgba(34, 211, 238, 0.02)',
+                    ? mix(BACKGROUND, 50)
+                    : mix(INFO, isLikelyActive ? 8 : 2),
                   opacity: isMuted ? 0.5 : 1,
                   boxShadow:
-                    isLikelyActive && !isMuted && isPlaying
-                      ? '0 0 8px rgba(34, 211, 238, 0.4)'
-                      : 'none',
+                    isLikelyActive && !isMuted && isPlaying ? `0 0 8px ${mix(INFO, 40)}` : 'none',
                 }}
                 title={isMuted ? `Click to unmute ${synth.type}` : `Click to mute ${synth.type}`}
               >
@@ -266,11 +265,14 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
                       <div
                         className="w-2 h-2 rounded-full transition-all"
                         style={{
-                          backgroundColor: isLikelyActive && !isMuted ? '#22d3ee' : '#374151',
+                          backgroundColor:
+                            isLikelyActive && !isMuted
+                              ? 'var(--color-info)'
+                              : 'var(--color-text-disabled)',
                           opacity: isLikelyActive && !isMuted ? 0.4 + volumeLevel * 0.6 : 0.3,
                           boxShadow:
                             isLikelyActive && !isMuted
-                              ? `0 0 6px rgba(34, 211, 238, ${volumeLevel})`
+                              ? `0 0 6px ${mix(INFO, Math.round(Math.min(Math.max(volumeLevel, 0), 1) * 100))}`
                               : 'none',
                         }}
                       />
@@ -293,8 +295,8 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
                             key={eIdx}
                             className="px-1.5 py-0.5 rounded text-xs font-mono"
                             style={{
-                              backgroundColor: 'rgba(168, 85, 247, 0.2)',
-                              color: '#a855f7',
+                              backgroundColor: mix(HIGHLIGHT, 20),
+                              color: 'var(--color-highlight)',
                               opacity: isMuted ? 0.5 : 1,
                             }}
                           >
@@ -329,10 +331,8 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
                     onClick={() => toggleEffectMute(effect.type)}
                     className="relative w-full text-left p-2 rounded border transition-all hover:border-highlight cursor-pointer"
                     style={{
-                      borderColor: isMuted ? 'rgba(168, 85, 247, 0.2)' : 'rgba(168, 85, 247, 0.4)',
-                      backgroundColor: isMuted
-                        ? 'rgba(10, 10, 10, 0.5)'
-                        : 'rgba(168, 85, 247, 0.05)',
+                      borderColor: mix(HIGHLIGHT, isMuted ? 20 : 40),
+                      backgroundColor: isMuted ? mix(BACKGROUND, 50) : mix(HIGHLIGHT, 5),
                       opacity: isMuted ? 0.5 : 1,
                     }}
                     title={

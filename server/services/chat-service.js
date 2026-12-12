@@ -1,575 +1,259 @@
 /**
  * Chat Service
- * Manages chat sessions and message persistence
+ * Chat sessions on disk: data/chats/<id>/chat.json (schema v2, a message tree with branches, see
+ * chat-tree.js) and the per-turn debug logs under data/chats/<id>/turns/.
  *
- * Schema v2: Tree-based messages with branching support
- * - Messages stored as object { [id]: msg } for O(1) lookup
- * - Each message has parentId forming a tree structure
- * - Branches track fork points and tips (leaf nodes)
+ * - Every read and write is async. A change runs under the chat's lock (load, apply, save), so two
+ *   writers to one chat (a turn in flight and a rename, two tabs) never lose each other's work.
+ * - listChats answers from data/chat-index.json, a cache of each chat's list entry. It is checked
+ *   against the chat files on every call and rebuilt from them where missing or out of date.
+ * - Turn logs keep the most recent turns of a chat (chat settings: turnLogs.keep).
  */
 
-const fs = require('fs');
+const fsp = require('fs').promises;
 const path = require('path');
-const { dataPath } = require('../utils/data-dir');
 const crypto = require('crypto');
-const { writeJsonAtomicSync } = require('../lib/atomic-json');
+const { dataPath } = require('../utils/data-dir');
+const { readJson, writeJsonAtomic, withLock } = require('../lib/atomic-json');
 const { isSpaceId } = require('./memory-scope');
+const chatTree = require('./chat-tree');
+const { getChatSettings } = require('./chat-settings');
+
+const { CURRENT_SCHEMA_VERSION, MAIN_BRANCH_ID } = chatTree;
 
 const CHATS_DIR = dataPath('chats');
+const INDEX_PATH = dataPath('chat-index.json');
+const INDEX_VERSION = 1;
+const INDEX_LOCK = 'chat-index';
+// Chats read at once when the index is rebuilt: bounds the memory held by files being parsed
+const INDEX_READ_CONCURRENCY = 8;
+const TURN_FILES = ['request', 'response', 'memory'];
 
-const CURRENT_SCHEMA_VERSION = 2;
+// ============================================================================
+// Paths
+// ============================================================================
 
-/**
- * Ensure chats directory exists
- */
-function ensureChatsDir() {
-  if (!fs.existsSync(CHATS_DIR)) {
-    fs.mkdirSync(CHATS_DIR, { recursive: true });
-  }
+// A chat id is a single path segment; anything else is an unknown chat
+const isChatId = (id) => typeof id === 'string' && id !== '' && id !== '.' && id !== '..' && !/[/\\\0]/.test(id);
+
+const getChatDir = (chatId) => path.join(CHATS_DIR, chatId);
+const getChatPath = (chatId) => path.join(getChatDir(chatId), 'chat.json');
+// Pre-folder layout: one <id>.json per chat
+const getLegacyPath = (chatId) => path.join(CHATS_DIR, `${chatId}.json`);
+const getTurnsDir = (chatId) => path.join(getChatDir(chatId), 'turns');
+const getTurnDir = (chatId, turnNumber) => path.join(getTurnsDir(chatId), String(turnNumber).padStart(4, '0'));
+
+const exists = (file) => fsp.access(file).then(() => true, () => false);
+
+const notFound = (chatId) => ({ success: false, error: `Chat "${chatId}" not found` });
+
+// ============================================================================
+// Loading and saving one chat
+// ============================================================================
+
+const withChatLock = (chatId, fn) => withLock(`chat:${chatId}`, fn);
+// A chat's turn logs are written, pruned and removed one at a time
+const withTurnsLock = (chatId, fn) => withLock(`chat-turns:${chatId}`, fn);
+
+// Chats written since listChats last read them: their index entries are out of date whatever the file stat says
+const changedSinceListed = new Set();
+
+async function saveChat(chatId, chat) {
+  await writeJsonAtomic(getChatPath(chatId), chat);
+  changedSinceListed.add(chatId);
 }
 
 /**
- * Generate a unique chat ID
+ * Under the chat's lock: move a pre-folder <id>.json to <id>/chat.json. Returns its data, or null when there is none.
  */
-function generateChatId() {
-  return crypto.randomUUID();
-}
+async function migrateChatToFolder(chatId) {
+  const legacyPath = getLegacyPath(chatId);
+  const data = await readJson(legacyPath, null);
+  if (data === null) return null;
 
-/**
- * Generate a unique message ID
- */
-function generateMessageId() {
-  return `msg-${crypto.randomUUID()}`;
-}
-
-/**
- * Generate a unique branch ID
- */
-function generateBranchId() {
-  return `branch-${crypto.randomUUID()}`;
-}
-
-/**
- * Get chat folder path (new structure)
- */
-function getChatDir(chatId) {
-  return path.join(CHATS_DIR, chatId);
-}
-
-/**
- * Get chat.json file path within chat folder
- */
-function getChatPath(chatId) {
-  return path.join(getChatDir(chatId), 'chat.json');
-}
-
-/**
- * Get turns directory for a chat
- */
-function getTurnsDir(chatId) {
-  return path.join(getChatDir(chatId), 'turns');
-}
-
-/**
- * Get turn directory path (padded number)
- */
-function getTurnDir(chatId, turnNumber) {
-  const padded = String(turnNumber).padStart(4, '0');
-  return path.join(getTurnsDir(chatId), padded);
-}
-
-/**
- * Ensure chat folder structure exists
- */
-function ensureChatDir(chatId) {
-  const chatDir = getChatDir(chatId);
-  if (!fs.existsSync(chatDir)) {
-    fs.mkdirSync(chatDir, { recursive: true });
-  }
-  const turnsDir = getTurnsDir(chatId);
-  if (!fs.existsSync(turnsDir)) {
-    fs.mkdirSync(turnsDir, { recursive: true });
-  }
-}
-
-/**
- * Check if chat exists (supports both old and new formats)
- */
-function chatExists(chatId) {
-  // New format: folder with chat.json
-  if (fs.existsSync(getChatPath(chatId))) {
-    return true;
-  }
-  // Old format: single JSON file
-  const legacyPath = path.join(CHATS_DIR, `${chatId}.json`);
-  return fs.existsSync(legacyPath);
-}
-
-/**
- * Migrate a single chat from old format to new format
- */
-function migrateChatToFolder(chatId) {
-  const legacyPath = path.join(CHATS_DIR, `${chatId}.json`);
-  if (!fs.existsSync(legacyPath)) {
-    return false;
-  }
-
-  // Read old format
-  const data = JSON.parse(fs.readFileSync(legacyPath, 'utf8'));
-
-  // Create new folder structure
-  ensureChatDir(chatId);
-
-  // Write to new location
-  writeJsonAtomicSync(getChatPath(chatId), data);
-
-  // Remove old file
-  fs.unlinkSync(legacyPath);
+  await writeJsonAtomic(getChatPath(chatId), data);
+  await fsp.mkdir(getTurnsDir(chatId), { recursive: true });
+  await fsp.unlink(legacyPath);
 
   console.log(`📦 Migrated chat ${chatId} to folder format`);
-  return true;
+  return data;
+}
+
+/**
+ * Under the chat's lock: the chat in the current layout and schema (migrated and saved first if it was not), or null.
+ */
+async function loadChat(chatId) {
+  if (!isChatId(chatId)) return null;
+
+  const stored = await readJson(getChatPath(chatId), null) ?? await migrateChatToFolder(chatId);
+  if (!stored || stored.schemaVersion === CURRENT_SCHEMA_VERSION) return stored;
+
+  const chat = chatTree.migrateToTreeStructure(stored);
+  await saveChat(chatId, chat);
+  return chat;
+}
+
+/**
+ * Get full chat with messages (auto-migrates to v2 schema)
+ */
+async function getChat(chatId) {
+  if (!isChatId(chatId)) return null;
+
+  // A write replaces the file in one rename, so a read needs no lock
+  const chat = await readJson(getChatPath(chatId), null);
+  if (chat?.schemaVersion === CURRENT_SCHEMA_VERSION) return chat;
+
+  // Missing (it may be in the old layout) or an old schema: migrating writes, so it takes the lock
+  return withChatLock(chatId, () => loadChat(chatId));
+}
+
+/**
+ * Change a chat: under its lock, load it, apply change(chat) and save. change returns the result;
+ * { success: false } leaves the chat as it was.
+ */
+function mutateChat(chatId, change) {
+  return withChatLock(chatId, async () => {
+    const chat = await loadChat(chatId);
+    if (!chat) return notFound(chatId);
+
+    const result = change(chat);
+    if (result.success !== false) await saveChat(chatId, chat);
+    return result;
+  });
 }
 
 // ============================================================================
-// Schema v2 Migration (Tree Structure)
+// Chat list (metadata index)
 // ============================================================================
 
-/**
- * Migrate a chat from v1 (linear array) to v2 (tree structure)
- */
-function migrateToTreeStructure(chat) {
-  // Already migrated
-  if (chat.schemaVersion === CURRENT_SCHEMA_VERSION) {
-    return chat;
-  }
+// What listChats returns for a chat, as JSON stores it (no undefined fields): the same fresh or read from the index
+function listEntry(data) {
+  return JSON.parse(JSON.stringify({
+    id: data.id,
+    templateId: data.templateId,
+    title: data.title,
+    createdAt: data.createdAt,
+    updatedAt: data.updatedAt,
+    // v2: messages is an object; v1: an array
+    messageCount: data.schemaVersion === CURRENT_SCHEMA_VERSION
+      ? Object.keys(data.messages || {}).length
+      : (data.messages?.length || 0),
+    providerOverride: data.providerOverride,
+    space: data.space,
+    branchCount: data.branches?.length || 1
+  }));
+}
 
-  console.log(`🌳 Migrating chat "${chat.title}" to tree structure...`);
+const sameFile = (entry, stat) =>
+  entry.size === stat.size && entry.mtimeMs === stat.mtimeMs && entry.ino === stat.ino;
 
-  // Convert messages array to object with IDs
-  const messagesObj = {};
-  let prevId = null;
+// The stored index entries by chat id; empty when the file is missing, unreadable or from another version
+async function readIndex() {
+  const index = await readJson(INDEX_PATH, null).catch(() => null);
+  const usable = index?.version === INDEX_VERSION && index.chats && typeof index.chats === 'object';
+  return usable ? index.chats : {};
+}
 
-  for (const msg of chat.messages || []) {
-    const id = generateMessageId();
-    messagesObj[id] = {
-      id,
-      parentId: prevId,
-      role: msg.role,
-      content: msg.content,
-      timestamp: msg.timestamp,
-      // Preserve any metadata (provider, model, duration, etc.)
-      ...(msg.provider && { provider: msg.provider }),
-      ...(msg.model && { model: msg.model }),
-      ...(msg.duration && { duration: msg.duration }),
-      ...(msg.debug && { debug: msg.debug })
-    };
-    prevId = id;
-  }
-
-  // Create default main branch
-  const mainBranchId = 'branch-main';
-  const branches = [{
-    id: mainBranchId,
-    name: 'Main',
-    createdAt: chat.createdAt,
-    forkPointMessageId: null, // null for main branch
-    tipMessageId: prevId, // Last message (or null if empty)
-    isActive: true
-  }];
-
-  // Build migrated chat
-  const migratedChat = {
-    schemaVersion: CURRENT_SCHEMA_VERSION,
-    id: chat.id,
-    templateId: chat.templateId,
-    title: chat.title,
-    createdAt: chat.createdAt,
-    updatedAt: chat.updatedAt,
-    providerOverride: chat.providerOverride,
-    ...(chat.space && { space: chat.space }),
-    messages: messagesObj,
-    branches,
-    activeBranchId: mainBranchId
+// Runs fn over items, at most `limit` at a time
+async function eachLimit(items, limit, fn) {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) await fn(items[next++]);
   };
-
-  console.log(`✅ Migrated ${Object.keys(messagesObj).length} messages to tree structure`);
-  return migratedChat;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
 
-// ============================================================================
-// Tree Traversal Helpers
-// ============================================================================
+// Chat ids on disk. Chats still in the pre-folder layout are moved into folders first; one that cannot be moved is left as it is.
+async function chatIdsOnDisk() {
+  await fsp.mkdir(CHATS_DIR, { recursive: true });
+  const ids = new Set();
 
-/**
- * Get the linear path from root to a specific message
- * Returns array of message IDs from root to target (inclusive)
- */
-function getMessagePath(chat, messageId) {
-  if (!messageId || !chat.messages[messageId]) {
-    return [];
-  }
-
-  const path = [];
-  let currentId = messageId;
-
-  while (currentId) {
-    path.unshift(currentId);
-    currentId = chat.messages[currentId]?.parentId;
-  }
-
-  return path;
-}
-
-/**
- * Get all messages in order for a branch (from root to tip)
- */
-function getBranchMessages(chat, branchId) {
-  const branch = chat.branches?.find(b => b.id === branchId);
-  if (!branch?.tipMessageId) {
-    return [];
-  }
-
-  const msgPath = getMessagePath(chat, branch.tipMessageId);
-  return msgPath.map(id => chat.messages[id]).filter(Boolean);
-}
-
-/**
- * Get all descendants of a message (children, grandchildren, etc.)
- */
-function getDescendants(chat, messageId) {
-  const descendants = [];
-  const children = Object.values(chat.messages || {}).filter(m => m.parentId === messageId);
-
-  for (const child of children) {
-    descendants.push(child.id);
-    descendants.push(...getDescendants(chat, child.id));
-  }
-
-  return descendants;
-}
-
-/**
- * Get direct children of a message
- */
-function getChildren(chat, messageId) {
-  return Object.values(chat.messages || {}).filter(m => m.parentId === messageId);
-}
-
-/**
- * Find all leaf nodes (messages with no children) in the tree
- */
-function getLeafNodes(chat) {
-  const allIds = new Set(Object.keys(chat.messages || {}));
-  const parentIds = new Set(Object.values(chat.messages || {}).map(m => m.parentId).filter(Boolean));
-
-  return [...allIds].filter(id => !parentIds.has(id));
-}
-
-/**
- * Get tree structure for visualization
- * Returns nested structure suitable for rendering
- */
-function getTreeStructure(chat) {
-  const messages = chat.messages || {};
-
-  // Find root messages (no parent)
-  const roots = Object.values(messages).filter(m => !m.parentId);
-
-  function buildNode(msg) {
-    const children = Object.values(messages).filter(m => m.parentId === msg.id);
-    return {
-      id: msg.id,
-      role: msg.role,
-      preview: msg.content?.substring(0, 50) + (msg.content?.length > 50 ? '...' : ''),
-      timestamp: msg.timestamp,
-      children: children.map(buildNode)
-    };
-  }
-
-  return roots.map(buildNode);
-}
-
-// ============================================================================
-// Branch Management
-// ============================================================================
-
-/**
- * Create a new branch forking from a specific message
- */
-function createBranch(chatId, options = {}) {
-  const chat = getChat(chatId);
-  if (!chat) {
-    return { success: false, error: `Chat "${chatId}" not found` };
-  }
-
-  const { forkPointMessageId, name } = options;
-
-  // Validate fork point exists (unless creating from scratch)
-  if (forkPointMessageId && !chat.messages[forkPointMessageId]) {
-    return { success: false, error: 'Fork point message not found' };
-  }
-
-  const branchId = generateBranchId();
-  const branchNumber = chat.branches.length + 1;
-
-  const newBranch = {
-    id: branchId,
-    name: name || `Branch ${branchNumber}`,
-    createdAt: new Date().toISOString(),
-    forkPointMessageId: forkPointMessageId || null,
-    tipMessageId: forkPointMessageId || null, // Start at fork point
-    isActive: false
-  };
-
-  chat.branches.push(newBranch);
-  chat.updatedAt = new Date().toISOString();
-
-  const chatPath = getChatPath(chatId);
-  writeJsonAtomicSync(chatPath, chat);
-
-  console.log(`🌿 Created branch "${newBranch.name}" from message ${forkPointMessageId || 'root'}`);
-  return { success: true, branch: newBranch, chat };
-}
-
-/**
- * Switch to a different branch
- */
-function setActiveBranch(chatId, branchId) {
-  const chat = getChat(chatId);
-  if (!chat) {
-    return { success: false, error: `Chat "${chatId}" not found` };
-  }
-
-  const branch = chat.branches.find(b => b.id === branchId);
-  if (!branch) {
-    return { success: false, error: `Branch "${branchId}" not found` };
-  }
-
-  // Deactivate all, activate selected
-  chat.branches.forEach(b => { b.isActive = (b.id === branchId); });
-  chat.activeBranchId = branchId;
-  chat.updatedAt = new Date().toISOString();
-
-  const chatPath = getChatPath(chatId);
-  writeJsonAtomicSync(chatPath, chat);
-
-  console.log(`🔀 Switched to branch "${branch.name}"`);
-  return { success: true, branch, chat };
-}
-
-/**
- * Update branch metadata
- */
-function updateBranch(chatId, branchId, updates) {
-  const chat = getChat(chatId);
-  if (!chat) {
-    return { success: false, error: `Chat "${chatId}" not found` };
-  }
-
-  const branchIndex = chat.branches.findIndex(b => b.id === branchId);
-  if (branchIndex === -1) {
-    return { success: false, error: `Branch "${branchId}" not found` };
-  }
-
-  // Only allow updating name
-  if (updates.name !== undefined) {
-    chat.branches[branchIndex].name = updates.name;
-  }
-
-  chat.updatedAt = new Date().toISOString();
-
-  const chatPath = getChatPath(chatId);
-  writeJsonAtomicSync(chatPath, chat);
-
-  console.log(`✏️ Updated branch "${chat.branches[branchIndex].name}"`);
-  return { success: true, branch: chat.branches[branchIndex], chat };
-}
-
-/**
- * Delete a branch (and optionally its messages)
- */
-function deleteBranch(chatId, branchId, deleteMessages = false) {
-  const chat = getChat(chatId);
-  if (!chat) {
-    return { success: false, error: `Chat "${chatId}" not found` };
-  }
-
-  const branchIndex = chat.branches.findIndex(b => b.id === branchId);
-  if (branchIndex === -1) {
-    return { success: false, error: `Branch "${branchId}" not found` };
-  }
-
-  const branch = chat.branches[branchIndex];
-
-  // Cannot delete main branch
-  if (branch.id === 'branch-main') {
-    return { success: false, error: 'Cannot delete the main branch' };
-  }
-
-  // If deleting messages, remove all messages unique to this branch
-  if (deleteMessages && branch.forkPointMessageId) {
-    const branchPath = getMessagePath(chat, branch.tipMessageId);
-    const forkIndex = branchPath.indexOf(branch.forkPointMessageId);
-
-    // Messages after fork point belong to this branch
-    const branchOnlyMessages = branchPath.slice(forkIndex + 1);
-
-    // Only delete if no other branch uses these messages
-    for (const msgId of branchOnlyMessages) {
-      const usedByOther = chat.branches.some(b =>
-        b.id !== branchId && getMessagePath(chat, b.tipMessageId).includes(msgId)
-      );
-      if (!usedByOther) {
-        delete chat.messages[msgId];
-      }
+  for (const entry of await fsp.readdir(CHATS_DIR, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      ids.add(entry.name);
+    } else if (entry.name.endsWith('.json')) {
+      const chatId = entry.name.slice(0, -'.json'.length);
+      await withChatLock(chatId, async () => {
+        if (!(await exists(getChatPath(chatId)))) await migrateChatToFolder(chatId);
+      }).catch(err => console.log(`⚠️ Chat ${chatId} is not listed: ${entry.name} could not be moved into a folder (${err.message})`));
+      ids.add(chatId);
     }
   }
 
-  // Remove branch and its fold state
-  chat.branches.splice(branchIndex, 1);
-  if (chat.folds) delete chat.folds[branchId];
-
-  // If deleted branch was active, switch to main
-  if (chat.activeBranchId === branchId) {
-    chat.activeBranchId = 'branch-main';
-    const mainBranch = chat.branches.find(b => b.id === 'branch-main');
-    if (mainBranch) mainBranch.isActive = true;
-  }
-
-  chat.updatedAt = new Date().toISOString();
-
-  const chatPath = getChatPath(chatId);
-  writeJsonAtomicSync(chatPath, chat);
-
-  console.log(`🗑️ Deleted branch "${branch.name}"`);
-  return { success: true, message: `Deleted branch "${branch.name}"`, chat };
+  return [...ids];
 }
 
 /**
- * List all branches for a chat
+ * The index entry for a chat: the stored one while chat.json is the file it was built from,
+ * otherwise rebuilt from chat.json. null when the chat cannot be listed.
  */
-function listBranches(chatId) {
-  const chat = getChat(chatId);
-  if (!chat) {
-    return { success: false, error: `Chat "${chatId}" not found` };
-  }
+async function indexEntry(chatId, stored) {
+  const changed = changedSinceListed.delete(chatId);
+  const chatPath = getChatPath(chatId);
 
-  const branchesWithCounts = chat.branches.map(branch => {
-    const messages = getBranchMessages(chat, branch.id);
-    return {
-      ...branch,
-      messageCount: messages.length
-    };
+  // Stat before read: a write landing in between leaves an entry that no longer matches the file
+  const stat = await fsp.stat(chatPath).catch(() => null);
+  if (!stat) return null; // a folder without a chat
+  if (!changed && stored?.meta && sameFile(stored, stat)) return stored;
+
+  const data = await readJson(chatPath, null).catch((err) => {
+    console.log(`⚠️ Chat ${chatId} is not listed: chat.json could not be read (${err.message})`);
+    return null;
   });
+  if (!data || typeof data !== 'object') return null;
 
-  return { success: true, branches: branchesWithCounts };
+  return { size: stat.size, mtimeMs: stat.mtimeMs, ino: stat.ino, meta: listEntry(data) };
+}
+
+/**
+ * List all chat sessions (metadata only, no messages)
+ */
+function listChats() {
+  // One run at a time: each sees the index the one before it saved
+  return withLock(INDEX_LOCK, async () => {
+    const ids = await chatIdsOnDisk();
+    const stored = await readIndex();
+    const entries = new Map(ids.map(id => [id, null]));
+
+    await eachLimit(ids, INDEX_READ_CONCURRENCY, async (id) => {
+      entries.set(id, await indexEntry(id, stored[id]));
+    });
+
+    const chats = Object.fromEntries([...entries].filter(([, entry]) => entry));
+    const unchanged = Object.keys(chats).length === Object.keys(stored).length
+      && Object.keys(chats).every(id => chats[id] === stored[id]);
+    if (!unchanged) {
+      // The index is only a cache: failing to save it costs the next call a rebuild, nothing else
+      await writeJsonAtomic(INDEX_PATH, { version: INDEX_VERSION, chats })
+        .catch(err => console.log(`⚠️ Chat index not saved: ${err.message}`));
+    }
+
+    // Sort by updatedAt descending (most recent first)
+    return Object.values(chats)
+      .map(entry => entry.meta)
+      .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+  });
 }
 
 // ============================================================================
 // Chat CRUD
 // ============================================================================
 
-/**
- * List all chat sessions (metadata only, no messages)
- */
-function listChats() {
-  ensureChatsDir();
-
-  const entries = fs.readdirSync(CHATS_DIR, { withFileTypes: true });
-  const chats = [];
-
-  for (const entry of entries) {
-    let data;
-
-    if (entry.isDirectory()) {
-      // New format: folder with chat.json
-      const chatJsonPath = path.join(CHATS_DIR, entry.name, 'chat.json');
-      if (!fs.existsSync(chatJsonPath)) continue;
-      data = JSON.parse(fs.readFileSync(chatJsonPath, 'utf8'));
-    } else if (entry.name.endsWith('.json') && entry.name !== '.gitkeep') {
-      // Old format: single JSON file - migrate it
-      const chatId = entry.name.replace('.json', '');
-      migrateChatToFolder(chatId);
-      data = JSON.parse(fs.readFileSync(getChatPath(chatId), 'utf8'));
-    } else {
-      continue;
-    }
-
-    // Calculate message count based on schema version
-    let messageCount = 0;
-    if (data.schemaVersion === CURRENT_SCHEMA_VERSION) {
-      // v2: messages is an object
-      messageCount = Object.keys(data.messages || {}).length;
-    } else {
-      // v1: messages is an array
-      messageCount = data.messages?.length || 0;
-    }
-
-    chats.push({
-      id: data.id,
-      templateId: data.templateId,
-      title: data.title,
-      createdAt: data.createdAt,
-      updatedAt: data.updatedAt,
-      messageCount,
-      providerOverride: data.providerOverride,
-      space: data.space,
-      branchCount: data.branches?.length || 1
-    });
-  }
-
-  // Sort by updatedAt descending (most recent first)
-  chats.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
-
-  return chats;
-}
-
-/**
- * Get full chat with messages (auto-migrates to v2 schema)
- */
-function getChat(chatId) {
-  ensureChatsDir();
-
-  // Check for old format and migrate if needed
-  const legacyPath = path.join(CHATS_DIR, `${chatId}.json`);
-  if (fs.existsSync(legacyPath) && !fs.existsSync(getChatPath(chatId))) {
-    migrateChatToFolder(chatId);
-  }
-
-  const chatPath = getChatPath(chatId);
-  if (!fs.existsSync(chatPath)) {
-    return null;
-  }
-
-  let chat = JSON.parse(fs.readFileSync(chatPath, 'utf8'));
-
-  // Auto-migrate to v2 tree structure if needed
-  if (chat.schemaVersion !== CURRENT_SCHEMA_VERSION) {
-    chat = migrateToTreeStructure(chat);
-    // Persist the migrated chat
-    writeJsonAtomicSync(chatPath, chat);
-  }
-
-  return chat;
-}
-
-/**
- * Create a new chat session (v2 schema with tree structure)
- */
 // A chat's space (memory-scope.js): unset, or an id of 1-64 letters, digits, _ . @ -
 const spaceError = (space) => (space === null || isSpaceId(space)
   ? null
   : 'space must be 1-64 letters, digits, _ . @ or - (or null for no space)');
 
-function createChat(templateId, title = null, providerOverride = null, space = null) {
+/**
+ * Create a new chat session (v2 schema with tree structure)
+ */
+async function createChat(templateId, title = null, providerOverride = null, space = null) {
   if (space !== null && space !== undefined && spaceError(space)) {
     return { success: false, status: 400, error: spaceError(space) };
   }
-  ensureChatsDir();
 
-  const id = generateChatId();
+  const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  const mainBranchId = 'branch-main';
 
   const chat = {
     schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -581,22 +265,12 @@ function createChat(templateId, title = null, providerOverride = null, space = n
     providerOverride,
     ...(space && { space }),
     messages: {},
-    branches: [{
-      id: mainBranchId,
-      name: 'Main',
-      createdAt: now,
-      forkPointMessageId: null,
-      tipMessageId: null,
-      isActive: true
-    }],
-    activeBranchId: mainBranchId
+    branches: [chatTree.mainBranch(now)],
+    activeBranchId: MAIN_BRANCH_ID
   };
 
-  // Create folder structure
-  ensureChatDir(id);
-
-  const chatPath = getChatPath(id);
-  writeJsonAtomicSync(chatPath, chat);
+  await fsp.mkdir(getTurnsDir(id), { recursive: true });
+  await saveChat(id, chat);
 
   console.log(`💬 Created chat: ${chat.title} (${id})`);
   return { success: true, chat };
@@ -606,62 +280,52 @@ function createChat(templateId, title = null, providerOverride = null, space = n
  * Update chat metadata
  */
 function updateChat(chatId, updates) {
-  const chat = getChat(chatId);
-  if (!chat) {
-    return { success: false, error: `Chat "${chatId}" not found` };
-  }
+  return mutateChat(chatId, (chat) => {
+    const invalidSpace = updates.space !== undefined && spaceError(updates.space);
+    if (invalidSpace) return { success: false, status: 400, error: invalidSpace };
 
-  const invalidSpace = updates.space !== undefined && spaceError(updates.space);
-  if (invalidSpace) return { success: false, status: 400, error: invalidSpace };
-
-  // Only allow updating certain fields
-  const allowedUpdates = ['title', 'templateId', 'providerOverride'];
-  for (const key of allowedUpdates) {
-    if (updates[key] !== undefined) {
-      chat[key] = updates[key];
+    // Only allow updating certain fields
+    const allowedUpdates = ['title', 'templateId', 'providerOverride'];
+    for (const key of allowedUpdates) {
+      if (updates[key] !== undefined) {
+        chat[key] = updates[key];
+      }
     }
-  }
-  if (updates.space !== undefined) {
-    if (updates.space === null) delete chat.space;
-    else chat.space = updates.space;
-  }
+    if (updates.space !== undefined) {
+      if (updates.space === null) delete chat.space;
+      else chat.space = updates.space;
+    }
 
-  chat.updatedAt = new Date().toISOString();
+    chat.updatedAt = new Date().toISOString();
 
-  const chatPath = getChatPath(chatId);
-  writeJsonAtomicSync(chatPath, chat);
-
-  console.log(`✏️ Updated chat: ${chat.title}`);
-  return { success: true, chat };
+    console.log(`✏️ Updated chat: ${chat.title}`);
+    return { success: true, chat };
+  });
 }
 
 /**
- * Delete a chat session
+ * Delete a chat session (its folder with the turn logs, or its pre-folder file)
  */
 function deleteChat(chatId) {
-  // Check for old format first
-  const legacyPath = path.join(CHATS_DIR, `${chatId}.json`);
-  if (fs.existsSync(legacyPath)) {
-    const chat = JSON.parse(fs.readFileSync(legacyPath, 'utf8'));
-    fs.unlinkSync(legacyPath);
-    console.log(`🗑️ Deleted chat: ${chat.title}`);
-    return { success: true, message: `Deleted chat "${chat.title}"` };
-  }
+  if (!isChatId(chatId)) return Promise.resolve(notFound(chatId));
 
-  // New format: folder
-  const chatPath = getChatPath(chatId);
-  if (!fs.existsSync(chatPath)) {
-    return { success: false, error: `Chat "${chatId}" not found` };
-  }
+  return withChatLock(chatId, async () => {
+    const [legacy, current] = [getLegacyPath(chatId), getChatPath(chatId)];
+    const file = (await exists(legacy)) ? legacy : (await exists(current)) ? current : null;
+    if (!file) return notFound(chatId);
 
-  const chat = JSON.parse(fs.readFileSync(chatPath, 'utf8'));
-  const chatDir = getChatDir(chatId);
+    // The title is only for the message: an unreadable chat can still be deleted
+    const chat = await readJson(file, null).catch(() => null);
+    const title = chat?.title ?? chatId;
 
-  // Remove folder recursively
-  fs.rmSync(chatDir, { recursive: true, force: true });
+    await fsp.rm(getLegacyPath(chatId), { force: true });
+    // Not while a turn log is being written: the write would put the folder back
+    await withTurnsLock(chatId, () => fsp.rm(getChatDir(chatId), { recursive: true, force: true }));
+    changedSinceListed.delete(chatId);
 
-  console.log(`🗑️ Deleted chat: ${chat.title}`);
-  return { success: true, message: `Deleted chat "${chat.title}"` };
+    console.log(`🗑️ Deleted chat: ${title}`);
+    return { success: true, message: `Deleted chat "${title}"` };
+  });
 }
 
 // ============================================================================
@@ -678,85 +342,29 @@ function deleteChat(chatId) {
  *   - branchId: Target branch (otherwise uses active branch)
  */
 function addMessage(chatId, message, options = {}) {
-  const chat = getChat(chatId);
-  if (!chat) {
-    return { success: false, error: `Chat "${chatId}" not found` };
-  }
-
-  const now = new Date().toISOString();
-  const targetBranchId = options.branchId || chat.activeBranchId;
-  const branch = chat.branches.find(b => b.id === targetBranchId);
-
-  if (!branch) {
-    return { success: false, error: `Branch "${targetBranchId}" not found` };
-  }
-
-  // Determine parent: explicit, or branch tip, or null (first message)
-  const parentId = options.parentId !== undefined ? options.parentId : branch.tipMessageId;
-
-  // Generate message ID
-  const msgId = generateMessageId();
-
-  const msg = {
-    id: msgId,
-    parentId,
-    role: message.role, // 'user' or 'assistant'
-    content: message.content,
-    timestamp: now,
-    ...message.metadata // provider, model, duration, etc.
-  };
-
-  // Add to messages object
-  chat.messages[msgId] = msg;
-
-  // Update branch tip
-  branch.tipMessageId = msgId;
-
-  chat.updatedAt = now;
-
-  // Auto-generate title from first user message if still default
-  const messageCount = Object.keys(chat.messages).length;
-  if (messageCount === 1 && message.role === 'user') {
-    const firstWords = message.content.split(/\s+/).slice(0, 5).join(' ');
-    if (chat.title.startsWith('Chat ')) {
-      chat.title = firstWords.length > 30 ? firstWords.slice(0, 30) + '...' : firstWords;
-    }
-  }
-
-  const chatPath = getChatPath(chatId);
-  writeJsonAtomicSync(chatPath, chat);
-
-  return { success: true, message: msg, chat };
+  return mutateChat(chatId, chat => chatTree.addMessage(chat, message, options));
 }
 
 /**
  * Get messages from a chat for a specific branch
  * Returns linear message array from root to branch tip
  */
-function getMessages(chatId, options = {}) {
-  const chat = getChat(chatId);
-  if (!chat) {
-    return { success: false, error: `Chat "${chatId}" not found` };
-  }
+async function getMessages(chatId, options = {}) {
+  const chat = await getChat(chatId);
+  if (!chat) return notFound(chatId);
 
   const { limit, offset = 0, branchId } = options;
   const targetBranchId = branchId || chat.activeBranchId;
 
-  // Get messages for the branch (linear path from root to tip)
-  let messages = getBranchMessages(chat, targetBranchId);
-
-  if (offset > 0) {
-    messages = messages.slice(offset);
-  }
-
-  if (limit) {
-    messages = messages.slice(0, limit);
-  }
+  // Linear path from root to the branch tip
+  const all = chatTree.getBranchMessages(chat, targetBranchId);
+  let messages = offset > 0 ? all.slice(offset) : all;
+  if (limit) messages = messages.slice(0, limit);
 
   return {
     success: true,
     messages,
-    total: getBranchMessages(chat, targetBranchId).length,
+    total: all.length,
     branchId: targetBranchId
   };
 }
@@ -765,84 +373,43 @@ function getMessages(chatId, options = {}) {
  * Clear all messages in a chat (resets all branches to empty)
  */
 function clearMessages(chatId) {
-  const chat = getChat(chatId);
-  if (!chat) {
-    return { success: false, error: `Chat "${chatId}" not found` };
-  }
-
-  // Reset to empty state
-  chat.messages = {};
-  chat.branches = [{
-    id: 'branch-main',
-    name: 'Main',
-    createdAt: chat.createdAt,
-    forkPointMessageId: null,
-    tipMessageId: null,
-    isActive: true
-  }];
-  chat.activeBranchId = 'branch-main';
-  chat.folds = {};
-  chat.updatedAt = new Date().toISOString();
-
-  const chatPath = getChatPath(chatId);
-  writeJsonAtomicSync(chatPath, chat);
-
-  console.log(`🧹 Cleared messages in chat: ${chat.title}`);
-  return { success: true, message: `Cleared messages in "${chat.title}"` };
+  return mutateChat(chatId, chatTree.clearMessages);
 }
 
 /**
- * Store the conversation-fold state for one branch (see chat-fold.js). Reads the chat fresh so a
- * write made while a summary was being generated is kept. null removes the branch's state.
+ * Store the conversation-fold state for one branch (see chat-fold.js). Applied to the chat as it is
+ * now, so a write made while a summary was being generated is kept. null removes the branch's state.
  */
 function setFoldState(chatId, branchId, state) {
-  const chat = getChat(chatId);
-  if (!chat) {
-    return { success: false, error: `Chat "${chatId}" not found` };
-  }
-  chat.folds = { ...chat.folds };
-  if (state) chat.folds[branchId] = state;
-  else delete chat.folds[branchId];
-  writeJsonAtomicSync(getChatPath(chatId), chat);
-  return { success: true };
+  return mutateChat(chatId, chat => chatTree.setFoldState(chat, branchId, state));
 }
 
 /**
  * Get chat history formatted for prompt injection (branch-aware)
  * Returns array of formatted messages for the active branch
  */
-function getChatHistory(chatId, maxMessages = 20, branchId = null) {
-  const chat = getChat(chatId);
-  if (!chat) {
-    return [];
-  }
+async function getChatHistory(chatId, maxMessages = 20, branchId = null) {
+  const chat = await getChat(chatId);
+  if (!chat) return [];
 
-  const targetBranchId = branchId || chat.activeBranchId;
-  const branchMessages = getBranchMessages(chat, targetBranchId);
-
-  // Get last N messages from the branch
-  const recentMessages = branchMessages.slice(-maxMessages);
-
-  return recentMessages.map(msg => {
-    const role = msg.role === 'user' ? 'User' : 'Assistant';
-    return `${role}: ${msg.content}`;
-  });
+  // Last N messages of the branch
+  return chatTree.getBranchMessages(chat, branchId || chat.activeBranchId)
+    .slice(-maxMessages)
+    .map(msg => `${msg.role === 'user' ? 'User' : 'Assistant'}: ${msg.content}`);
 }
 
 /**
  * Export chat to different formats (branch-aware)
  */
-function exportChat(chatId, format = 'json', branchId = null) {
-  const chat = getChat(chatId);
-  if (!chat) {
-    return { success: false, error: `Chat "${chatId}" not found` };
-  }
-
-  const targetBranchId = branchId || chat.activeBranchId;
-  const branch = chat.branches.find(b => b.id === targetBranchId);
-  const branchMessages = getBranchMessages(chat, targetBranchId);
+async function exportChat(chatId, format = 'json', branchId = null) {
+  const chat = await getChat(chatId);
+  if (!chat) return notFound(chatId);
 
   if (format === 'markdown') {
+    const targetBranchId = branchId || chat.activeBranchId;
+    const branch = chat.branches.find(b => b.id === targetBranchId);
+    const branchMessages = chatTree.getBranchMessages(chat, targetBranchId);
+
     let md = `# ${chat.title}\n\n`;
     md += `Template: ${chat.templateId}\n`;
     md += `Created: ${chat.createdAt}\n`;
@@ -862,133 +429,150 @@ function exportChat(chatId, format = 'json', branchId = null) {
 }
 
 // ============================================================================
-// Turn Logging (Debug Info)
+// Branch Management
 // ============================================================================
 
 /**
- * Get the current turn number for a chat (branch-aware)
+ * Create a new branch forking from a specific message
  */
-function getCurrentTurnNumber(chatId, branchId = null) {
-  const chat = getChat(chatId);
-  if (!chat) return 0;
+function createBranch(chatId, options = {}) {
+  return mutateChat(chatId, chat => chatTree.createBranch(chat, options));
+}
 
-  // Get messages for the active branch
-  const targetBranchId = branchId || chat.activeBranchId;
-  const branchMsgs = getBranchMessages(chat, targetBranchId);
+/**
+ * Switch to a different branch
+ */
+function setActiveBranch(chatId, branchId) {
+  return mutateChat(chatId, chat => chatTree.setActiveBranch(chat, branchId));
+}
 
-  // Each user+assistant pair is one turn
-  const userMessages = branchMsgs.filter(m => m.role === 'user');
-  return userMessages.length;
+/**
+ * Update branch metadata
+ */
+function updateBranch(chatId, branchId, updates) {
+  return mutateChat(chatId, chat => chatTree.updateBranch(chat, branchId, updates));
+}
+
+/**
+ * Delete a branch (and optionally its messages)
+ */
+function deleteBranch(chatId, branchId, deleteMessages = false) {
+  return mutateChat(chatId, chat => chatTree.deleteBranch(chat, branchId, deleteMessages));
+}
+
+/**
+ * List all branches for a chat
+ */
+async function listBranches(chatId) {
+  const chat = await getChat(chatId);
+  if (!chat) return notFound(chatId);
+
+  return { success: true, branches: chatTree.listBranches(chat) };
+}
+
+// ============================================================================
+// Turn Logging (Debug Info)
+// ============================================================================
+
+// The logged turns of a chat, most recently written first: [{ turn, mtimeMs }]
+async function readTurnDirs(chatId) {
+  const turnsDir = getTurnsDir(chatId);
+  const entries = await fsp.readdir(turnsDir, { withFileTypes: true }).catch(() => []);
+
+  const turns = await Promise.all(entries
+    .filter(entry => entry.isDirectory() && /^\d+$/.test(entry.name))
+    .map(async (entry) => {
+      const stat = await fsp.stat(path.join(turnsDir, entry.name)).catch(() => null);
+      return stat && { turn: parseInt(entry.name, 10), name: entry.name, mtimeMs: stat.mtimeMs };
+    }));
+
+  return turns.filter(Boolean).sort((a, b) => b.mtimeMs - a.mtimeMs || b.turn - a.turn);
+}
+
+// Remove all but the `keep` most recent turn logs of a chat: the turn just opened and the ones written last before it
+async function pruneTurnLogs(chatId, keep, openedTurn) {
+  const earlier = (await readTurnDirs(chatId)).filter(({ turn }) => turn !== openedTurn);
+  for (const { name } of earlier.slice(keep - 1)) {
+    await fsp.rm(path.join(getTurnsDir(chatId), name), { recursive: true, force: true });
+  }
+}
+
+/**
+ * Write one part of a turn's log. The request opens the turn: it replaces whatever an earlier turn
+ * with the same number left (numbers restart after a clear and repeat across branches), and the
+ * chat's oldest logs beyond the retention cap are removed.
+ */
+async function writeTurnLog(chatId, turnNumber, part, data) {
+  // Turn logs kept per chat; 0 writes none
+  const { keep } = getChatSettings().turnLogs;
+  if (keep === 0 || !isChatId(chatId)) return;
+
+  await withTurnsLock(chatId, async () => {
+    // Never bring back the folder of a chat deleted while its turn was running
+    if (!(await exists(getChatPath(chatId)))) return;
+
+    const turnDir = getTurnDir(chatId, turnNumber);
+    if (part === 'request') await fsp.rm(turnDir, { recursive: true, force: true });
+    await writeJsonAtomic(path.join(turnDir, `${part}.json`), data);
+    if (part === 'request') await pruneTurnLogs(chatId, keep, Number(turnNumber));
+  });
 }
 
 /**
  * Log turn request (what was sent to the AI)
  */
-function logTurnRequest(chatId, turnNumber, data) {
-  ensureChatDir(chatId);
-  const turnDir = getTurnDir(chatId, turnNumber);
-
-  if (!fs.existsSync(turnDir)) {
-    fs.mkdirSync(turnDir, { recursive: true });
-  }
-
-  const requestPath = path.join(turnDir, 'request.json');
-  writeJsonAtomicSync(requestPath, data);
-}
+const logTurnRequest = (chatId, turnNumber, data) => writeTurnLog(chatId, turnNumber, 'request', data);
 
 /**
  * Log turn response (what the AI returned)
  */
-function logTurnResponse(chatId, turnNumber, data) {
-  ensureChatDir(chatId);
-  const turnDir = getTurnDir(chatId, turnNumber);
-
-  if (!fs.existsSync(turnDir)) {
-    fs.mkdirSync(turnDir, { recursive: true });
-  }
-
-  const responsePath = path.join(turnDir, 'response.json');
-  writeJsonAtomicSync(responsePath, data);
-}
+const logTurnResponse = (chatId, turnNumber, data) => writeTurnLog(chatId, turnNumber, 'response', data);
 
 /**
  * Log turn memory info (memories used and created)
  */
-function logTurnMemory(chatId, turnNumber, data) {
-  ensureChatDir(chatId);
-  const turnDir = getTurnDir(chatId, turnNumber);
-
-  if (!fs.existsSync(turnDir)) {
-    fs.mkdirSync(turnDir, { recursive: true });
-  }
-
-  const memoryPath = path.join(turnDir, 'memory.json');
-  writeJsonAtomicSync(memoryPath, data);
-}
+const logTurnMemory = (chatId, turnNumber, data) => writeTurnLog(chatId, turnNumber, 'memory', data);
 
 /**
  * Log a complete turn (convenience function)
  */
-function logTurn(chatId, turnNumber, { request, response, memory }) {
-  if (request) logTurnRequest(chatId, turnNumber, request);
-  if (response) logTurnResponse(chatId, turnNumber, response);
-  if (memory) logTurnMemory(chatId, turnNumber, memory);
+async function logTurn(chatId, turnNumber, { request, response, memory }) {
+  if (request) await logTurnRequest(chatId, turnNumber, request);
+  if (response) await logTurnResponse(chatId, turnNumber, response);
+  if (memory) await logTurnMemory(chatId, turnNumber, memory);
 }
 
 /**
- * Get turn logs for a specific turn
+ * Get turn logs for a specific turn: { request, response, memory } with the parts that were
+ * written, or null when the turn has no log
  */
-function getTurnLogs(chatId, turnNumber) {
+async function getTurnLogs(chatId, turnNumber) {
+  if (!isChatId(chatId)) return null;
+
   const turnDir = getTurnDir(chatId, turnNumber);
+  const parts = await Promise.all(TURN_FILES.map(part => readJson(path.join(turnDir, `${part}.json`), null)));
+  const logs = Object.fromEntries(TURN_FILES.map((part, i) => [part, parts[i]]).filter(([, data]) => data !== null));
 
-  if (!fs.existsSync(turnDir)) {
-    return null;
-  }
-
-  const logs = {};
-
-  const requestPath = path.join(turnDir, 'request.json');
-  if (fs.existsSync(requestPath)) {
-    logs.request = JSON.parse(fs.readFileSync(requestPath, 'utf8'));
-  }
-
-  const responsePath = path.join(turnDir, 'response.json');
-  if (fs.existsSync(responsePath)) {
-    logs.response = JSON.parse(fs.readFileSync(responsePath, 'utf8'));
-  }
-
-  const memoryPath = path.join(turnDir, 'memory.json');
-  if (fs.existsSync(memoryPath)) {
-    logs.memory = JSON.parse(fs.readFileSync(memoryPath, 'utf8'));
-  }
-
-  return logs;
+  return Object.keys(logs).length ? logs : null;
 }
 
 /**
- * List all turn numbers for a chat
+ * List the logged turns of a chat, most recently written first: [{ turn, updatedAt }]
  */
-function listTurns(chatId) {
-  const turnsDir = getTurnsDir(chatId);
+async function listTurns(chatId) {
+  if (!isChatId(chatId)) return [];
 
-  if (!fs.existsSync(turnsDir)) {
-    return [];
-  }
-
-  return fs.readdirSync(turnsDir)
-    .filter(f => fs.statSync(path.join(turnsDir, f)).isDirectory())
-    .map(f => parseInt(f, 10))
-    .sort((a, b) => a - b);
+  return (await readTurnDirs(chatId))
+    .map(({ turn, mtimeMs }) => ({ turn, updatedAt: new Date(mtimeMs).toISOString() }));
 }
 
 /**
- * Initialize chat service
+ * Initialize chat service: brings the chat index up to date. Never rejects.
  */
 function initialize() {
-  ensureChatsDir();
-
-  const chats = listChats();
-  console.log(`💬 Chat service initialized (${chats.length} chats)`);
+  return listChats()
+    .then(chats => console.log(`💬 Chat service initialized (${chats.length} chats)`))
+    .catch(err => console.log(`❌ Chat service could not list chats: ${err.message}`));
 }
 
 module.exports = {
@@ -1010,15 +594,7 @@ module.exports = {
   updateBranch,
   deleteBranch,
   listBranches,
-  getBranchMessages,
-  // Tree traversal
-  getMessagePath,
-  getDescendants,
-  getChildren,
-  getLeafNodes,
-  getTreeStructure,
   // Turn logging
-  getCurrentTurnNumber,
   logTurnRequest,
   logTurnResponse,
   logTurnMemory,

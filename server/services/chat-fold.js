@@ -19,10 +19,11 @@
  */
 
 const chatService = require('./chat-service');
+const { getBranchMessages } = require('./chat-tree');
+const { DEFAULT_BUDGET_TOKENS } = require('./chat-settings');
 const { chatWriteScope } = require('./memory-scope');
 
 const CHARS_PER_TOKEN = 4;
-const DEFAULT_BUDGET_TOKENS = 8000;
 // Messages are folded this many at a time, so the boundary (and the summary) changes rarely.
 const DEFAULT_FOLD_STEP = 8;
 // The newest messages are never folded.
@@ -195,16 +196,16 @@ async function prepareHistory(chatId, options = {}) {
     log = console.log
   } = options;
 
-  const chat = chatService.getChat(chatId);
+  const chat = await chatService.getChat(chatId);
   if (!chat) return { lines: [], fold: { folded: false, fallback: false, foldedCount: 0, boundaryMessageId: null } };
 
   const branchId = options.branchId || chat.activeBranchId;
-  let messages = chatService.getBranchMessages(chat, branchId);
+  let messages = getBranchMessages(chat, branchId);
   if (excludeMessageId && messages.at(-1)?.id === excludeMessageId) messages = messages.slice(0, -1);
 
   const pathIds = messages.map(m => m.id);
   const { state, inherited } = resolveFoldState(chat, branchId, pathIds);
-  if (inherited) chatService.setFoldState(chatId, branchId, state);
+  if (inherited) await chatService.setFoldState(chatId, branchId, state);
 
   const plan = planFold({ messages, state, budgetTokens, step, minTail });
   const current = plan.boundaryIndex >= 0 ? state : null;
@@ -236,7 +237,7 @@ async function prepareHistory(chatId, options = {}) {
   const next = { boundaryMessageId, recollection, foldedCount, updatedAt: new Date().toISOString() };
   const memoryId = await storeRecollectionMemory({ chatId, branchId, recollection, scope: chatWriteScope(chat) }, memory, log);
   if (memoryId) next.memoryId = memoryId;
-  chatService.setFoldState(chatId, branchId, next);
+  await chatService.setFoldState(chatId, branchId, next);
   log(`🗜️ Folded ${plan.foldCount} message(s) of chat ${chatId} into its recollection (${foldedCount} folded in all)`);
 
   const tail = plan.tail.slice(plan.foldCount);
@@ -249,11 +250,11 @@ async function prepareHistory(chatId, options = {}) {
 /**
  * The fold a branch would use right now (for the chat view), or null. Does not write anything.
  */
-function getFoldView(chatId, branchId = null) {
-  const chat = chatService.getChat(chatId);
+async function getFoldView(chatId, branchId = null) {
+  const chat = await chatService.getChat(chatId);
   if (!chat) return null;
   const targetBranchId = branchId || chat.activeBranchId;
-  const pathIds = chatService.getBranchMessages(chat, targetBranchId).map(m => m.id);
+  const pathIds = getBranchMessages(chat, targetBranchId).map(m => m.id);
   const { state } = resolveFoldState(chat, targetBranchId, pathIds);
   if (!state) return null;
   return {

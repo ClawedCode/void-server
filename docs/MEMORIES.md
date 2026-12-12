@@ -120,6 +120,7 @@ Memories the server did not get from you wait here for review; see [Memory Inbox
 Keeps the graph clean. Merges and backfills are recorded in the audit log.
 
 - **Search indexes** - Whether the full-text and vector indexes are ready, the vector dimension, and how many memories need re-embedding after an embedding model change
+- **Re-embed** - Shown when memories need re-embedding: embeds them again with the current model, 32 at a time, with a progress bar (live over the socket) and a Cancel button. A batch is saved only when the model answered for all of it, so stopping, a failure or a restart never leaves a memory half-done; the next run carries on with the memories still to do. If the embedding model is not reachable it says so and changes nothing. Only one run at a time
 - **Duplicates** - Groups memories with identical text (after folding case, punctuation and whitespace) or near-identical embeddings (cosine similarity at or above the threshold, 0.95 by default). Pick the memory to keep and merge: the others' relationships and the highest importance move onto it, their ids are added to its `mergedFrom` list, and they are deleted, all in one transaction
 - **Memories without a source** - Memories with no `source` property (federated memories record their origin and are not listed). Select some, choose a label such as `manual` or `imported`, and backfill; memories that already have a source are never overwritten
 
@@ -280,6 +281,9 @@ POST   /api/memories/hygiene/merge                   # { survivorId, duplicateId
 GET    /api/memories/hygiene/missing-source?limit=   # Memories with no source
 POST   /api/memories/hygiene/backfill-source         # { ids, source }
 GET    /api/memories/hygiene/index-status            # Index state and re-embedding needed
+GET    /api/memories/hygiene/reembed                 # Re-embed job state (progress also as the `memory:reembed` socket event)
+POST   /api/memories/hygiene/reembed                 # Start re-embedding (202; 409 while running, 503 when the model is unreachable)
+POST   /api/memories/hygiene/reembed/cancel          # Stop after the current batch
 
 GET    /api/memories/inbox                     # Pending items, count, cap and settings
 GET    /api/memories/inbox/settings            # { autoApproveModel }
@@ -371,7 +375,7 @@ NEO4J_DATABASE=neo4j
 1. Verify Ollama is running (Settings > AI > Runtimes)
 2. Check an embedding model such as `nomic-embed-text` is pulled
 3. The system falls back to full-text search when embeddings are unavailable
-4. After switching to an embedding model with a different vector size, memories embedded with the old model are left out of vector search until they are re-embedded; the Hygiene tab shows how many
+4. After switching to an embedding model with a different vector size, memories embedded with the old model are left out of vector search until they are re-embedded; the Hygiene tab shows how many and its Re-embed button embeds them again
 
 ---
 
@@ -395,6 +399,8 @@ Backups are stored in:
 ```
 
 ### Restore from Backup
+
+The API restores a listed backup (`POST /api/backup/restore`) or an uploaded export of up to 64 MB (`POST /api/backup/restore/upload`, owner only). By hand:
 
 1. Stop the server
 2. Import the JSON backup into Neo4j using the Neo4j Browser or `cypher-shell`
