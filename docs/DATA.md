@@ -36,7 +36,6 @@ data/
 ├── logs/               # client-errors.jsonl (+ client-errors.1.jsonl): browser error reports (0700 / 0600)
 ├── incidents/          # incidents.json: recurring failures grouped by fingerprint (0600)
 ├── notifications/      # notifications.json: the notification center behind the header bell (0600)
-├── video-downloads/    # Video download plugin data
 ├── ai/                 # usage.jsonl: append-only AI usage ledger, one line per call (no prompt or reply text)
 ├── imagegen/           # Image generation: config.json (Settings › Images) and images/ (<id>.<ext> + <id>.json sidecar); see below
 ├── policy/             # Output policy (Settings › Policy): rules.json and violations.jsonl (+ violations.1.jsonl), 0700 / 0600; see AI-SAFETY.md
@@ -496,23 +495,15 @@ Plugins should store user data in `data/<plugin-name>/`, NOT inside the plugin d
 
 ```javascript
 // server/index.js
-const path = require('path');
-const fs = require('fs');
-
-module.exports = (app, config = {}) => {
-  // Use main app data directory
-  const DATA_DIR = path.join(__dirname, '../../../data/my-plugin');
-
-  // Create on demand when writing
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-
-  // Now use DATA_DIR for all persistent storage
-  const settingsPath = path.join(DATA_DIR, 'settings.json');
-  // ...
+module.exports = async function plugin(app, ctx) {
+  // ctx.dataDir is data/<plugin-name>/, created by the loader
+  const settingsFile = ctx.lib.resolveInside(ctx.dataDir, 'settings.json');
+  const settings = await ctx.lib.readJson(settingsFile, {});
+  // ... write with ctx.lib.writeJsonAtomic(settingsFile, next)
 };
 ```
+
+Never build the path from `__dirname` or `process.cwd()`: `VOID_DATA_DIR` can move the data directory. See [Plugin Data Storage](PLUGINS.md#plugin-data-storage).
 
 ### Migration Pattern
 
@@ -581,7 +572,7 @@ Add a file `scripts/migrations/NNN-short-name.js` with the next free number (thr
 const path = require('path')
 
 module.exports = {
-  id: '008-rename-chat-title-field',          // must equal the file name without .js
+  id: '012-rename-chat-title-field',          // must equal the file name without .js
   description: 'Rename chat "name" to "title"',
   async up ({ dataDir, appDir, log, readJson, writeJsonAtomic, updateJson }) {
     const file = path.join(dataDir, 'chat-index.json')
@@ -612,8 +603,22 @@ Rules:
 - Only `NNN-name.js` files directly in the directory are migrations. Other `.js` files there are rejected, so put shared helpers in a subdirectory (`scripts/migrations/lib/`). Every file is checked before anything runs: a malformed file (bad name, `id` that does not match, no `description`, no `up` function, a load error) or two files with the same number stop the whole run.
 - Test each migration in `tests/unit/` on a fixture of the old layout and on an already-current layout (see `tests/unit/legacy-migrations.test.js`).
 
-## Migration from v0.7.x
+## Core migrations
 
-Earlier versions kept data in `config/`, `backups/` and the old wallet plugin directory. Core migrations move it into the data directory at startup: `001` to `008` (backup config and history, `backups/`, browser profiles, chats, memories, prompt templates and variables, wallets, `neo4j.json`, and `plugins.json`, which goes to `data/config/`) and `010` (`ai-providers.json`). Each one moves only what is missing in the data directory and leaves the old copy otherwise; `008` and `010` keep the old file as `config/<name>.migrated.json`. Run `npm run migrations` to apply them without starting the server.
+| Id | What it does |
+|----|--------------|
+| `001-backup-files-to-data-dir` | Moves `config/backup.json`, `config/backup-history.json` and `backups/` into the data directory |
+| `002-browsers-to-data-dir` | Moves browser profiles from `config/browsers/` to `data/browsers/` |
+| `003-chats-to-data-dir` | Moves chats from `config/prompts/chats/` to `data/chats/` |
+| `004-memories-to-data-dir` | Moves memory files from `config/memories/` to `data/memories/` |
+| `005-prompts-to-data-dir` | Moves `templates.json` and `variables.json` from `config/prompts/` to `data/prompts/` |
+| `006-wallets-to-data-dir` | Moves wallet files from the old wallet plugin directory to `data/wallets/` |
+| `007-neo4j-config-to-data-dir` | Moves `config/neo4j.json` into the data directory |
+| `008-plugin-config-to-data-dir` | Copies `config/plugins.json` to `data/config/plugins.json` and keeps the old file as `config/plugins.migrated.json` (see [Plugin config](#plugin-config)) |
+| `009-known-token-logo-paths` | Rewrites `/wallet/assets/` token logo paths in `wallets/known-tokens.json` to `/tokens/`, where the logos are served now; other entries and fields are left alone |
+| `010-ai-providers-to-data-dir` | Copies `config/ai-providers.json` to `data/ai-providers.json` (an existing one wins) and keeps the old file as `config/ai-providers.migrated.json` |
+| `011-reset-legacy-verified-peers` | Puts federation peers that a release up to 0.17.5 marked `verified` without checking a signature back to `seen`, with a `reverify` note, until they are verified again (see [Federation peers](#federation-peers-datafederationpeersjson)) |
 
-Two core migrations change stored values in place instead of moving files: `009` (token logo paths in `wallets/known-tokens.json`) and `011` (federation peers an older release marked `verified`, see [Federation peers](#federation-peers-datafederationpeersjson)).
+### Migration from v0.7.x
+
+Earlier versions kept data in `config/`, `backups/` and the old wallet plugin directory. Migrations `001` to `008` and `010` move it into the data directory at startup. Each one moves only what is missing in the data directory and leaves the old copy otherwise. Run `npm run migrations` to apply them without starting the server. `009` and `011` change stored values in place instead of moving files.

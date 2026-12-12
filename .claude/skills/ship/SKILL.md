@@ -57,7 +57,7 @@ section: Fixes
 
 ## 5. Node and CI environment
 
-- `engines.node` is `>=22`. CI and the Docker image use Node 24. On Node 22, Node 24 before 24.18 and Node 26 before 26.2, `node --test` can fail a random file with "Unable to deserialize cloned data" (a runner bug; `scripts/test-unit.js` prints a note). Rerun, or use a newer Node for a reliable run.
+- `engines.node` is `>=22`. CI (`node-version-file: .nvmrc`) and the Docker image use Node 24; `nvm use` picks it up locally. On Node 22, Node 24 before 24.18 and Node 26 before 26.2, `node --test` can fail a random file with "Unable to deserialize cloned data" (a runner bug; `scripts/test-unit.js` prints a note). Rerun, or use a newer Node for a reliable run.
 - CI has no ffmpeg (and ffmpeg is never downloaded by tests). Tests that need a tool CI lacks (ffmpeg, ffprobe, Chrome, a speech engine) must skip themselves with the reason when it is missing, as `tests/unit/media-render-e2e.test.js` does ([docs/TESTING.md](../../../docs/TESTING.md)). To check, run the affected test files with ffmpeg off `PATH` and a fresh data dir (ffmpeg is also looked up in `<data>/bin`):
 
   ```bash

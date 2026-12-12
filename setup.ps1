@@ -41,7 +41,7 @@ function Test-NodeAvailable {
     $node = Get-Command node -ErrorAction SilentlyContinue
     if (-not $node) { return $false }
     $version = (node -v) -replace 'v', '' -split '\.' | Select-Object -First 1
-    return [int]$version -ge 18
+    return [int]$version -ge 22
 }
 
 function Test-PM2Available {
@@ -73,7 +73,7 @@ if (Test-NodeAvailable) {
     Write-Success "Node.js $(node -v) installed"
 } else {
     $missing += "node"
-    Write-Error "Node.js 18+ not found"
+    Write-Error "Node.js 22+ not found"
 }
 
 # Exit if missing prerequisites
@@ -94,7 +94,7 @@ if ($missing.Count -gt 0) {
 
 Write-Header "Starting Infrastructure (Docker)"
 
-Write-Step "Starting Neo4j, IPFS, and Ollama containers..."
+Write-Step "Starting Neo4j and IPFS containers..."
 docker compose up -d
 
 # Wait for Neo4j

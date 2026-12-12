@@ -6,6 +6,7 @@
 # =============================================================================
 # Stage 1: Builder - Install dependencies and build client
 # =============================================================================
+# Keep the Node major in step with .nvmrc, which CI uses
 FROM node:24-bookworm-slim AS builder
 
 WORKDIR /app
