@@ -190,6 +190,8 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 | POST | `/records/patch/:memoryId` | Admin |
 | POST | `/records/withdraw/:root` | Admin |
 | POST | `/records/annotate/:cid` | Admin |
+| POST | `/records/import/:cid` | Admin |
+| POST | `/records/keep/:memoryId` | Admin |
 | POST | `/memories/export` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/memories/import` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | GET | `/memories/sync/stats` | Admin |

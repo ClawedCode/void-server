@@ -517,7 +517,7 @@ async function importMemoryFromCid(cid, options = {}, { inbox = getMemoryInbox()
   const text = typeof memory.content === 'string' ? memory.content : String(memory.content?.text || '');
   const { held, skipped } = await inbox.propose([{
     kind: 'marketplace',
-    reason: `Imported from IPFS${sourceServerId ? ` (shared by ${sourceServerId})` : ''}`,
+    reason: `Imported from IPFS (unsigned)${sourceServerId ? ` (shared by ${sourceServerId})` : ''}`,
     source: { cid, ...(sourceServerId && { sourceServerId }) },
     proposed: {
       id: memory.id,

@@ -169,6 +169,7 @@ test('an IPFS import is held in the inbox as a marketplace item', async (t) => {
   assert.equal(inbox.proposals[0].kind, 'marketplace')
   assert.equal(inbox.proposals[0].proposed.text, 'from ipfs')
   assert.equal(inbox.proposals[0].proposed.scope, 'shared')
+  assert.equal(inbox.proposals[0].reason, 'Imported from IPFS (unsigned) (shared by void-peer)')
 })
 
 test('recording an approved IPFS import sets its origin and attribution', async (t) => {
