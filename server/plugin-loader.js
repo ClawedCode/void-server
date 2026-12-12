@@ -639,7 +639,6 @@ module.exports = {
   normalizeActions,
   normalizeWidgets,
   createJsonBodyParser,
-  loadPluginManifest,
   buildPluginContext,
   pluginMigrationOptions,
   findMigratablePlugins,
