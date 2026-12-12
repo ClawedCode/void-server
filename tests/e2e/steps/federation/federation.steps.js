@@ -585,7 +585,6 @@ When('I request a federation challenge', async function () {
 When('I store the challenge', async function () {
   this.testData.storedChallenge = this.testData.lastResponse.challenge;
   this.testData.storedChallengeServerId = this.testData.lastResponse.serverId;
-  this.testData.storedChallengePublicKey = this.testData.lastResponse.publicKey;
 });
 
 When('I verify the challenge successfully', async function () {
@@ -596,12 +595,13 @@ When('I verify the challenge successfully', async function () {
 });
 
 When('I attempt to reuse the same challenge', async function () {
-  // Attempt to verify with the same challenge again
-  const response = await this.request.post(`${this.config.appUrl}/api/federation/verify/response`, {
+  // Attempt to verify with the same challenge again (/verify/complete checks and consumes challenges;
+  // /verify/respond only signs one)
+  const response = await this.request.post(`${this.config.appUrl}/api/federation/verify/complete`, {
     data: {
+      serverId: this.testData.storedChallengeServerId,
       challenge: this.testData.storedChallenge,
-      signature: 'fake-signature', // Signature doesn't matter, challenge should be rejected
-      publicKey: this.testData.storedChallengePublicKey
+      response: 'fake-signature' // Signature doesn't matter, challenge should be rejected
     }
   });
   this.testData.lastResponse = await response.json().catch(() => ({}));
