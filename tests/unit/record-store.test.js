@@ -9,7 +9,7 @@ const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
 
 const { buildRecord } = require('../../server/services/federation/records/record-format')
-const { createRecordStore } = require('../../server/services/federation/records/record-store')
+const { createRecordStore, peerOrigin, ORIGIN } = require('../../server/services/federation/records/record-store')
 
 const { publicKey, secretKey } = nacl.sign.keyPair.fromSeed(Buffer.alloc(32, 7))
 const author = bs58.encode(publicKey)
@@ -52,10 +52,10 @@ test('a record from elsewhere is logged as received and is not own', async () =>
   const dir = tmp()
   const { record, bytes, cid } = buildRecord(sample(), sign)
   const store = createRecordStore({ dir })
-  await store.add({ cid, bytes, record, origin: 'peer-1' })
+  await store.add({ cid, bytes, record, origin: peerOrigin('peer-1') })
   assert.equal(readLog(dir)[0].event, 'received')
   assert.equal(await store.isOwn(cid), false)
-  assert.equal((await store.get(cid)).origin, 'peer-1')
+  assert.equal((await store.get(cid)).origin, 'peer:peer-1')
   assert.equal(await store.get('bafkreinothing'), null)
 })
 
@@ -70,7 +70,7 @@ test('headOf follows the order records were added; findOwnRootBySnapshot matches
   assert.equal(await store.headOf(author), first.cid)
   await store.add({ ...second, origin: 'own' })
   assert.equal(await store.headOf(author), second.cid)
-  await store.add({ ...foreign, origin: 'peer-1' })
+  await store.add({ ...foreign, origin: peerOrigin('peer-1') })
 
   const { snapshotHash } = require('../../server/services/federation/records/record-format')
   assert.equal(await store.findOwnRootBySnapshot(snapshotHash(first.record.memory)), first.cid)
@@ -79,7 +79,7 @@ test('headOf follows the order records were added; findOwnRootBySnapshot matches
 
   assert.deepEqual((await store.list()).map((e) => e.cid), [first.cid, second.cid, foreign.cid])
   assert.deepEqual((await store.list({ origin: 'own' })).map((e) => e.cid), [first.cid, second.cid])
-  assert.deepEqual((await store.list({ origin: 'peer-1' })).map((e) => e.cid), [foreign.cid])
+  assert.deepEqual((await store.list({ origin: peerOrigin('peer-1') })).map((e) => e.cid), [foreign.cid])
   assert.equal((await store.list({ author: 'nobody' })).length, 0)
   assert.deepEqual((await store.list({ root: first.cid })).map((e) => e.cid), [first.cid])
 })
@@ -176,7 +176,7 @@ test('isOwnDigest knows the digest of every own record, after a reload too, and 
   const received = buildRecord(sample({ memory: { ...sample().memory, text: 'Elsewhere.' } }), sign)
   const store = createRecordStore({ dir })
   await store.add({ ...own, origin: 'own' })
-  await store.add({ ...received, origin: 'peer-1' })
+  await store.add({ ...received, origin: peerOrigin('peer-1') })
   for (const s of [store, createRecordStore({ dir })]) {
     assert.equal(await s.isOwnDigest(cidDigest(own.cid)), true)
     assert.equal(await s.isOwnDigest(cidDigest(received.cid)), false)
@@ -260,4 +260,28 @@ test('a load that fails can be retried', async (t) => {
   await store.load()
   const rec = buildRecord(sample(), sign)
   assert.deepEqual(await store.add({ ...rec, origin: 'own' }), { added: true })
+})
+
+test('add refuses an origin that is not own, cid-import or a peer origin, and writes nothing', async () => {
+  const dir = tmp()
+  const store = createRecordStore({ dir })
+  const { record, bytes, cid } = buildRecord(sample(), sign)
+  for (const origin of ['', undefined, 'peer:', 'Own', 'peer:a b', 'peer-1']) {
+    await assert.rejects(store.add({ cid, bytes, record, origin }), /origin is not valid/)
+  }
+  assert.equal(fs.existsSync(path.join(dir, 'objects', `${cid}.json`)), false)
+  assert.equal(fs.existsSync(path.join(dir, 'log.jsonl')), false)
+})
+
+test('peerOrigin builds a peer origin from a plain server id and refuses anything else', async () => {
+  assert.deepEqual({ ...ORIGIN }, { OWN: 'own', CID_IMPORT: 'cid-import' })
+  assert.equal(peerOrigin('own'), 'peer:own')
+  assert.throws(() => peerOrigin('a b'))
+  assert.throws(() => peerOrigin(''))
+  assert.throws(() => peerOrigin(5))
+  const store = createRecordStore({ dir: tmp() })
+  const { record, bytes, cid } = buildRecord(sample(), sign)
+  assert.deepEqual(await store.add({ cid, bytes, record, origin: peerOrigin('own') }), { added: true })
+  const other = buildRecord(sample({ createdAt: '2026-12-11T00:00:09.000Z' }), sign)
+  assert.deepEqual(await store.add({ ...other, origin: ORIGIN.CID_IMPORT }), { added: true })
 })

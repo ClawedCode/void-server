@@ -453,7 +453,7 @@ test('the writers share one queue with publishing', async () => {
 })
 
 // A record signed by `who` and held in the store as received from a peer, or as own
-const heldRecord = async (store, who, fields, origin = 'peer-1') => {
+const heldRecord = async (store, who, fields, origin = 'peer:peer-1') => {
   const keys = who === author ? secretKey : other.secretKey
   const sign = (m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), keys))
   const built = buildRecord({ author: who, prev: null, root: null, target: null, memory: null, note: null, createdAt: '2026-12-11T12:00:00.000Z', ...fields }, sign)

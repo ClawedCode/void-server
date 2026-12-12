@@ -6,7 +6,17 @@ const { writeFileAtomic } = require('../../../lib/atomic-json')
 const { dataPath } = require('../../../utils/data-dir')
 const { verifyRecord, snapshotHash, cidDigest } = require('./record-format')
 
-const OWN = 'own'
+const ORIGIN = Object.freeze({ OWN: 'own', CID_IMPORT: 'cid-import' })
+const OWN = ORIGIN.OWN
+const SERVER_ID = /^[A-Za-z0-9_.:-]{1,200}$/
+const PEER_ORIGIN = /^peer:[A-Za-z0-9_.:-]{1,200}$/
+
+// The origin of a record received from the server with this id
+const peerOrigin = (serverId) => {
+  if (typeof serverId !== 'string' || !SERVER_ID.test(serverId)) throw new Error('Server id is not valid for a record origin')
+  return `peer:${serverId}`
+}
+const validOrigin = (origin) => typeof origin === 'string' && (origin === ORIGIN.OWN || origin === ORIGIN.CID_IMPORT || PEER_ORIGIN.test(origin))
 
 const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () => new Date() } = {}) => {
   const objectsDir = path.join(dir, 'objects')
@@ -82,6 +92,7 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
   }
 
   const addNow = async ({ cid, bytes, origin }) => {
+    if (!validOrigin(origin)) throw new Error('Record origin is not valid')
     const verified = verifyRecord(bytes, cid)
     if (!verified.ok) throw new Error(`Record ${cid} does not verify: ${verified.error}`)
     if (entries.has(cid)) return { added: false }
@@ -174,4 +185,4 @@ const safeParse = (line) => {
 let shared = null
 const getRecordStore = () => (shared ||= createRecordStore())
 
-module.exports = { createRecordStore, getRecordStore }
+module.exports = { createRecordStore, getRecordStore, ORIGIN, peerOrigin }
