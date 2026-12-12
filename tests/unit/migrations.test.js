@@ -4,6 +4,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { spawnSync } = require('child_process')
+const { tmpDir } = require('./helpers/tmp-dir')
 const {
   loadMigrations,
   runMigrations,
@@ -12,7 +13,6 @@ const {
   lockFile
 } = require('../../server/lib/migrations')
 
-const tmpDir = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 
 // Silent logger that keeps every line for assertions.
 const captureLog = () => {

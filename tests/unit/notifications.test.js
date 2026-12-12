@@ -3,12 +3,12 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { createNotificationStore, isInAppLink, ID_PATTERN } = require('../../server/services/notifications')
 const { registerSecret } = require('../../server/lib/scrub')
+const { tmpDir } = require('./helpers/tmp-dir')
 
-const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'notifications-')), 'notifications', 'notifications.json')
+const tmpFile = () => path.join(tmpDir('notifications-'), 'notifications', 'notifications.json')
 
 // A store on a temp file with a controllable clock and a recorded emit.
 const makeStore = (options = {}) => {

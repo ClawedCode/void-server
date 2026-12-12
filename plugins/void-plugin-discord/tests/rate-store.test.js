@@ -1,17 +1,17 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { readJson, writeJsonAtomic } = require('../../../server/lib/atomic-json')
 const { refill, createRateStore } = require('../server/rate-store')
+const { tmpDir } = require('../../../tests/unit/helpers/tmp-dir')
 
 const T0 = Date.parse('2026-12-11T10:00:00Z')
 const MIN = 60_000
 const LIMITS = { channel: { capacity: 2, refillPerMinute: 1 }, global: { capacity: 3, refillPerMinute: 1 } }
 
 const make = (file, clock) => createRateStore({ file, readJson, writeJsonAtomic, now: () => clock.t, limits: () => LIMITS })
-const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'discord-rate-')), 'state.json')
+const tmpFile = () => path.join(tmpDir('discord-rate-'), 'state.json')
 
 test('refill adds tokens for elapsed time, capped at capacity', () => {
   assert.deepEqual(refill(null, { capacity: 5, refillPerMinute: 1 }, T0), { tokens: 5, updatedAt: T0 })

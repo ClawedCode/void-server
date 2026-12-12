@@ -15,10 +15,11 @@ const { authenticateOwnerSocket } = require('../../server/middleware/require-own
 const { setIO } = require('../../server/utils/broadcast')
 const { createNotificationStore } = require('../../server/services/notifications')
 const { createNotificationRoutes } = require('../../server/routes/notifications')
+const { tmpDir } = require('./helpers/tmp-dir')
 
 loadOrCreateKey(fs.mkdtempSync(path.join(os.tmpdir(), 'notification-routes-key-')))
 
-const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'notification-routes-')), 'notifications.json')
+const tmpFile = () => path.join(tmpDir('notification-routes-'), 'notifications.json')
 
 const startApp = async (t, storeOptions = { emit: () => {} }) => {
   const notifications = createNotificationStore({ file: tmpFile(), log: () => {}, ...storeOptions })

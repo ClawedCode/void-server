@@ -4,13 +4,12 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const express = require('express')
 const { loadPlugins, unloadPlugin, toPublicPlugin, getLoadedPlugins, stopWorkers, buildPluginContext, CAPABILITIES } = require('../../server/plugin-loader')
 const { createFeatureRegistry } = require('../../server/services/feature-registry')
+const { tmpDir } = require('./helpers/tmp-dir')
 
-const tmpDir = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 const wait = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms))
 
 const quiet = (t) => {

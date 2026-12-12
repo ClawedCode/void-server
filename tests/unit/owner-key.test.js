@@ -1,11 +1,11 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { loadOrCreateKey, getKey, verifyKey, rotateKey } = require('../../server/services/owner-key-service')
+const { tmpDir } = require('./helpers/tmp-dir')
 
-const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'owner-key-'))
+const tempDir = () => tmpDir('owner-key-')
 
 test('loadOrCreateKey persists 64-hex key with 0600', () => {
   const dir = tempDir()
