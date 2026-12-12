@@ -165,6 +165,25 @@ A labelled figure in a `card`. With `onClick` it renders as a button.
 | `action`  | node      |         | e.g. a button              |
 | `compact` | bool      | `false` | Less padding, smaller icon |
 
+### LoadError
+
+A view whose data could not be loaded: a warning icon, what failed, the server's message and a **Retry** button, in place of a spinner that would never end. Built on EmptyState, announced with `role="alert"`.
+
+```jsx
+const { data, error, loading, refetch } = useVisibleRefetch(signal =>
+  apiJson('/api/ipfs/pins', { signal })
+);
+if (error && !data)
+  return <LoadError title="Could not load pins" error={error} onRetry={refetch} />;
+```
+
+| Prop      | Type           | Default | Notes                                      |
+| --------- | -------------- | ------- | ------------------------------------------ |
+| `title`   | node           |         | What could not be loaded                   |
+| `error`   | Error / string |         | Its message is shown as the hint           |
+| `onRetry` | fn             |         | Optional; shows Retry (`load-error-retry`) |
+| `compact` | bool           | `false` | Less padding, smaller icon                 |
+
 ### SlotQueueList
 
 The items of a time-slotted queue (`ctx.services.queue`, see [PLUGINS.md](../../../../docs/PLUGINS.md#time-slotted-queues-queue-capability)) in slot order: id, status badge, slot time (local), a **fixed** badge for items with their own time, the attempt count, the next retry time and the last error. Untimed queued items can be reordered by dragging (native HTML5 drag and drop) or with the **Move earlier** / **Move later** buttons, which keep keyboard focus and announce the new position to screen readers. Timed, running and finished items do not move.

@@ -32,3 +32,11 @@ which gives the "boil" of hand-drawn animation, where each frame was traced agai
 - Keep `boil` well under the frame rate; a new jitter every frame reads as noise.
 - Small jitter on thin lines is safe for the flash check: each frame changes only a few pixels.
 - Use a mid-tone paper so both dark and light marks read.
+
+## Checklist
+
+- Lines look drawn by hand: slightly wobbly and doubled, not perfectly smooth vectors.
+- The jitter "boils" a few times a second, never every frame (no buzzing noise).
+- Hatching follows the shapes and stays inside them.
+- Shapes drift or turn slowly; something moves in every part of the clip.
+- Paper is a mid tone, so both dark and light marks read.

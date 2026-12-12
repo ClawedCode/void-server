@@ -21,6 +21,7 @@ const STATUS = {
   approved: { label: 'Approved', badge: 'badge-success' },
   rejected: { label: 'Rejected', badge: 'badge-secondary' },
   exported: { label: 'Exported to IPFS', badge: 'badge-success' },
+  cancelled: { label: 'Cancelled', badge: 'badge-secondary' },
 };
 
 export const statusView = status => STATUS[status] || { label: status, badge: 'badge-secondary' };
@@ -75,8 +76,11 @@ export const exportView = (creation, ipfs) => {
   return { enabled: true, reason: 'Pin the video to your IPFS node' };
 };
 
+const reviewRunning = creation => creation.review?.status === 'running';
+
 // -> { enabled, reason } for Approve
 export const approveView = creation => {
+  if (reviewRunning(creation)) return { enabled: false, reason: 'An AI review is running' };
   if (!['rendered', 'rejected'].includes(creation.status)) {
     return { enabled: false, reason: creation.status === 'rendering' ? 'Still rendering' : `Already ${creation.status}` };
   }
@@ -85,4 +89,48 @@ export const approveView = creation => {
   return { enabled: true, reason: 'Approve this creation' };
 };
 
-export const anyRendering = creations => creations.some(c => c.status === 'rendering');
+// True while any creation renders or has an AI review running (the list keeps refreshing)
+export const anyRendering = creations => creations.some(c => c.status === 'rendering' || reviewRunning(c));
+
+export const REVIEW_ROUNDS = [1, 2, 3, 4];
+
+const REVIEW_STATUS = {
+  running: { label: 'AI review running', badge: 'badge-info' },
+  passed: { label: 'AI review passed', badge: 'badge-success' },
+  failed: { label: 'AI review failed', badge: 'badge-danger' },
+  cancelled: { label: 'AI review cancelled', badge: 'badge-secondary' },
+  interrupted: { label: 'AI review interrupted', badge: 'badge-warning' },
+};
+
+export const reviewStatusView = review =>
+  review.status === 'exhausted'
+    ? { label: `Still failing after ${review.rounds} round(s)`, badge: 'badge-warning' }
+    : REVIEW_STATUS[review.status] || { label: review.status, badge: 'badge-secondary' };
+
+const STAGES = { reviewing: 'reviewing the frames', revising: 'revising the code', rendering: 'rendering the revision' };
+
+// One line for a running review, null otherwise
+export const reviewProgress = review => {
+  if (review?.status !== 'running') return null;
+  const stage = STAGES[review.stage] || 'working';
+  return review.round ? `Round ${review.round} of ${review.rounds}: ${stage}` : stage.charAt(0).toUpperCase() + stage.slice(1);
+};
+
+// -> { enabled, reason } for the AI review button; presets is GET /review/presets (null while loading)
+export const reviewView = (creation, presets) => {
+  if (reviewRunning(creation)) return { enabled: false, reason: 'An AI review is already running' };
+  if (creation.status === 'rendering') return { enabled: false, reason: 'Still rendering' };
+  if (!['rendered', 'rejected'].includes(creation.status)) return { enabled: false, reason: `A creation that is ${creation.status} cannot be reviewed` };
+  if (!presets) return { enabled: false, reason: 'Loading the AI presets' };
+  if (!presets.vision.length) return { enabled: false, reason: 'No AI preset has vision; enable one in Settings › AI' };
+  return { enabled: true, reason: 'Ask a vision model to review the frames and revise the code' };
+};
+
+export const reviewBody = ({ rounds, brief, reviewPreset, coderPreset }) => {
+  const body = { rounds: Number(rounds), brief: brief.trim() || undefined, reviewPreset: reviewPreset || undefined, coderPreset: coderPreset || undefined };
+  return Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined));
+};
+
+// The versions from AI review rounds, newest first; `current` marks the one offered for approval
+export const versionsView = creation =>
+  [...(creation.versions || [])].reverse().map(v => ({ ...v, current: v.n === (creation.version ?? 1) }));

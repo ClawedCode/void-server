@@ -15,7 +15,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { Modal, Spinner } from '../ui';
+import { LoadError, Modal, Spinner } from '../ui';
 import {
   filterByScope,
   isScope,
@@ -45,6 +45,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
   const [categories, setCategories] = useState({});
   void categories; // Set by API for future filtering
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   // Each search embeds the query, so wait for typing to pause
   const debouncedQuery = useDebouncedValue(searchQuery, 300);
@@ -100,11 +101,14 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
       url = `/api/memories?limit=0&sort=${sort}&order=${order.toUpperCase()}`;
     }
 
-    const response = await fetch(url);
-    const data = await response.json();
+    const { data, error } = await apiJson(url).then(
+      data => ({ data }),
+      error => ({ error })
+    );
     if (requestId !== latestRequest.current) return;
 
-    if (data.success) {
+    setListError(error ?? null);
+    if (data) {
       setMemories(data.memories || []);
       if (data.statistics) setStatistics(data.statistics);
       if (data.categories) setCategories(data.categories);
@@ -164,21 +168,14 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
     const url = isNew ? '/api/memories' : `/api/memories/${editingMemory.id}`;
     const method = isNew ? 'POST' : 'PUT';
 
-    const response = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(formData),
+    const saved = await apiJson(url, { method, body: formData }).catch(err => {
+      toast.error(err.message);
+      return null;
     });
-
-    const data = await response.json();
-
-    if (data.success) {
-      await fetchMemories();
-      setShowModal(false);
-      toast.success(isNew ? 'Memory created' : 'Memory updated');
-    } else {
-      toast.error(data.error || 'Failed to save memory');
-    }
+    if (!saved) return;
+    await fetchMemories();
+    setShowModal(false);
+    toast.success(isNew ? 'Memory created' : 'Memory updated');
   };
 
   // Delete memory with confirmation and optimistic update
@@ -190,20 +187,16 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
     setMemories(prev => prev.filter(m => m.id !== id));
     setDeleteConfirm(null);
 
-    const response = await fetch(`/api/memories/${id}`, {
-      method: 'DELETE',
-    });
-    const data = await response.json();
-
-    if (data.success) {
-      toast.success('Memory deleted');
-    } else {
-      // Restore on failure
-      setMemories(prev =>
-        [...prev, memoryToDelete].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
-      );
-      toast.error(data.error || 'Failed to delete memory');
-    }
+    await apiJson(`/api/memories/${id}`, { method: 'DELETE' }).then(
+      () => toast.success('Memory deleted'),
+      err => {
+        // Restore on failure
+        setMemories(prev =>
+          [...prev, memoryToDelete].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
+        );
+        toast.error(err.message);
+      }
+    );
   };
 
   // Add tag
@@ -350,6 +343,10 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
           <div className="card text-center py-8">
             <Spinner size={24} className="mb-2" />
             <p className="text-text-secondary">Loading memories...</p>
+          </div>
+        ) : listError ? (
+          <div className="card">
+            <LoadError title="Could not load memories" error={listError} onRetry={fetchMemories} />
           </div>
         ) : visibleMemories.length === 0 ? (
           <div className="card text-center py-8">

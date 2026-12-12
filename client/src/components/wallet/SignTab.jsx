@@ -2,6 +2,7 @@ import { useState } from 'react';
 import toast from 'react-hot-toast';
 import { Copy, PenTool, Twitter } from 'lucide-react';
 import { API_BASE } from './walletUtils';
+import { apiJson } from '../../utils/api';
 import { copyText } from '../../utils/clipboard';
 
 // Sign Tab
@@ -17,23 +18,18 @@ const SignTab = ({ wallet }) => {
     }
 
     setSigning(true);
-    const res = await fetch(`${API_BASE}/sign`, {
+    const data = await apiJson(`${API_BASE}/sign`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        publicKey: wallet.publicKey,
-        message,
-      }),
+      body: { publicKey: wallet.publicKey, message },
+      requireSuccess: true,
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
     });
-    const data = await res.json();
     setSigning(false);
-
-    if (data.success) {
-      setSignature(data);
-      toast.success('Message signed');
-    } else {
-      toast.error(data.error);
-    }
+    if (!data) return;
+    setSignature(data);
+    toast.success('Message signed');
   };
 
   const getSignedMessageBlock = () => {

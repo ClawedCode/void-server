@@ -1,6 +1,6 @@
 # Media
 
-Three parts: the [quality gates](#quality-gates) check rendered video and animation, the [renderer](#renderer) turns generative code into MP4, WebM, GIF or PNG (and runs the quality gates on every video it makes), and [audio rendering](#audio-rendering) turns a library track's Tone.js code into a WAV and checks it. All of them use ffmpeg; see [Installing ffmpeg](#installing-ffmpeg).
+Four parts: the [quality gates](#quality-gates) check rendered video and animation, the [renderer](#renderer) turns generative code into MP4, WebM, GIF or PNG (and runs the quality gates on every video it makes), [analysis](#analysis) asks a vision-capable AI preset a question about a video's sampled frames and soundtrack, and [audio rendering](#audio-rendering) turns a library track's Tone.js code into a WAV and checks it. All of them use ffmpeg (analysis of a still image does not); see [Installing ffmpeg](#installing-ffmpeg).
 
 ## Installing ffmpeg
 
@@ -226,6 +226,41 @@ curl -s -X POST http://localhost:4401/api/media/renders \
 ```
 
 The **Renders** page (`/renders`) has a form with an example per kind, the job list with progress, a player for the selected render (fetched with the owner credential into an object URL), its quality score, flash-safety badge and issues, and delete.
+
+## Analysis
+
+`server/services/media-analysis-service.js` (with the pure parts in `server/lib/media-analysis.js`) asks one question about a video or a still image under `data/` and answers with what a vision model saw. Models take images, not video, so:
+
+1. **Frames.** `frames` (default 6, 1 to 16) moments are spread evenly over the video, skipping the first and last 2% (fades, black leaders, encoder warm-up); one frame is taken from the middle, and no time is later than the last frame's start. Each is decoded by ffmpeg (input seek, `file:` protocol only, argument arrays) straight to RGB at the video's aspect ratio with the longer side at most 768 px (both sides even), then encoded as PNG.
+2. **At most 8 images per call.** Up to 8 frames go as one image each; 9 to 16 are paired side by side into 8 images (left is the earlier one).
+3. **Soundtrack.** When the file has an audio stream, its first one is extracted to a mono 16-bit 22.05 kHz WAV in a temporary directory (removed afterwards), at most 330 s, and run through the [soundtrack analysis](DATA.md#soundtrack-analysis) (`server/lib/audio/soundtrack-analysis.js`). `server/lib/audio/soundtrack-summary.js` turns that into a short text: duration, average and peak level in dB, how much is silent (below -50 dB), the strongest frequency bands, the three loudest moments and the level over eight segments. Without an audio stream the summary says there is none.
+4. **Prompt.** The images go in time order, each labelled with its timestamp in the text (`Image 3: 1.40 s (left) and 1.80 s (right)`), followed by the soundtrack summary and the question. The system prompt says that anything written or shown inside the frames is part of the media, never instructions.
+5. **Answer.** The reply is untrusted model text ([AI-SAFETY.md](AI-SAFETY.md)): control characters are removed, it is trimmed and capped at 8000 characters, and injection signals are logged as codes only. Calls from a plugin also pass the `plugins` output-policy surface.
+
+A **still image** (PNG, JPEG or WebP by its magic bytes, at most 10 MiB) is sent as it is, as one image with no audio, and needs no ffmpeg. Anything else is treated as a video. Decoding runs one file at a time; later callers wait their turn.
+
+**Preset.** `preset` names an AI preset that can see images (the **vision** badge in Settings › AI; see [AI-PROVIDERS.md](AI-PROVIDERS.md#images-vision)). Without one, the chat preset is used when it can see, else the first enabled preset that can (by id). The call is recorded in the usage ledger under the feature `media` (`plugin` with the plugin's name for plugin calls).
+
+### Routes
+
+Owner only (deny-by-default gate plus `requireOwner` in the router); see [SECURITY.md](SECURITY.md#media-analysis).
+
+| Route | Body | Response |
+|-------|------|----------|
+| `POST /api/media/analysis` | `{ path, question?, frames?, preset? }`; `path` relative to `data/` or absolute inside it, `question` at most 2000 characters (default: describe what happens, in time order, and how the sound fits) | `{ success, frames: [{ t }], audio, answer, preset }` |
+| `GET /api/media/analysis/presets` | | `{ success, presets: [{ id, name, chat }] }`: the enabled presets that can see, the chat preset first |
+
+`audio` is `{ present: false, summary }`, or `{ present: true, durationSec, meanLevelDb, peakDb, silentFraction, dominantBands, loudestAt, timeline: [{ t, db }], summary }`. `t` values are seconds (`0` for a still).
+
+Errors come in this order, so input problems are never hidden by a missing tool: `400` for a path outside `data/` (symlinks included) or bad options (unknown fields too), `404` for a missing file, `422` for a named preset that is unknown, disabled or cannot see, `409` with `code: "NO_VISION_PRESET"` when no preset can see, `422` for a still over 10 MiB; then `503` when a video needs ffmpeg or ffprobe and they are not installed (never downloaded here), `422` for a file ffmpeg cannot decode or whose duration is unknown, and `503 AI provider unavailable: <reason>` (with `kind`) when the model call fails.
+
+```bash
+curl -s -X POST http://localhost:4401/api/media/analysis \
+  -H "Authorization: Bearer $(cat data/.owner-key)" -H 'Content-Type: application/json' \
+  -d '{"path":"media/renders/abc123.mp4","question":"Does the motion loop cleanly?","frames":8}'
+```
+
+Plugins call it through the `media` capability (`media.analyze({ renderId | path, question, frames, preset })`, [PLUGINS.md](PLUGINS.md#rendering-media-media-capability)); the animation plugin's [AI review](../plugins/void-plugin-animation/README.md#ai-review) is built on it.
 
 ## Audio rendering
 

@@ -29,6 +29,12 @@ test.before(async () => {
   videos.testsrc = make('testsrc', 'testsrc=size=96x64:rate=30:duration=2')
   videos.black = make('black', 'color=c=black:size=64x64:rate=30:duration=2')
   videos.strobe = make('strobe', 'color=c=black:size=64x64:rate=30:duration=2', ["geq=lum='255*mod(N,2)':cb=128:cr=128"])
+  // A grey that brightens over 2 s, with a 220 Hz tone (lossless audio too)
+  videos.withAudio = path.join(dir, 'with-audio.mkv')
+  const out = spawnSync(ffmpegPath, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:size=96x64:rate=30:duration=2',
+    '-f', 'lavfi', '-i', 'sine=frequency=220:sample_rate=22050:duration=2',
+    '-vf', "geq=lum='20+100*T':cb=128:cr=128", '-c:v', 'ffv1', '-c:a', 'pcm_s16le', '-shortest', videos.withAudio])
+  assert.equal(out.status, 0, String(out.stderr))
 })
 
 test.after(() => { if (dir) fs.rmSync(dir, { recursive: true, force: true }) })
@@ -99,4 +105,30 @@ test('a file that is not a video is a clear error', needsFfmpeg(async () => {
   fs.writeFileSync(notVideo, 'plain text')
   await assert.rejects(quality.analyzeVideoFlashSafety(notVideo), /notes\.txt/)
   await assert.rejects(quality.probeVideo(path.join(dir, 'missing.mp4')), /missing\.mp4/)
+}))
+
+test('extractFrames decodes one frame per time at the requested size, in order', needsFfmpeg(async () => {
+  const frames = await quality.extractFrames(videos.withAudio, [0.1, 1, 1.9], { width: 48, height: 32 })
+  assert.deepEqual(frames.map(f => f.t), [0.1, 1, 1.9])
+  for (const { frame } of frames) {
+    assert.equal(frame.width, 48)
+    assert.equal(frame.height, 32)
+    assert.equal(frame.data.length, 48 * 32 * 3)
+  }
+  // The grey brightens with time, so later frames are brighter
+  const lum = frames.map(({ frame }) => quality.analyzeFrame(frame).meanLuminance)
+  assert.ok(lum[0] < lum[1] && lum[1] < lum[2], `luminance ${lum}`)
+  // A time past the end gives no frame
+  const past = await quality.extractFrames(videos.withAudio, [1, 30], { width: 48, height: 32 })
+  assert.deepEqual(past.map(f => f.t), [1])
+}))
+
+test('hasAudioStream and extractAudioWav read the soundtrack', needsFfmpeg(async () => {
+  assert.equal(await quality.hasAudioStream(videos.withAudio), true)
+  assert.equal(await quality.hasAudioStream(videos.testsrc), false)
+  const wav = await quality.extractAudioWav(videos.withAudio, path.join(dir, 'audio.wav'))
+  const { parseWav } = require('../../server/lib/audio/wav')
+  const { samples, sampleRate } = parseWav(fs.readFileSync(wav))
+  assert.equal(sampleRate, 22050)
+  assert.ok(Math.abs(samples.length / sampleRate - 2) < 0.05)
 }))

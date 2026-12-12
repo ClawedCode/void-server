@@ -36,3 +36,11 @@ shape, each deformed a little differently.
 - Because the PRNG restarts each frame, every wash keeps its shape and only `t` moves it. Feeding `t`
   into the deformation (as `crawl` does) keeps the edges alive; without it a slow wash reads as a
   still image.
+
+## Checklist
+
+- Washes are translucent, with the paper showing through, and darker at their ragged edges.
+- Overlapping washes mix like glazes (darker where they overlap), not like opaque paint.
+- Edges keep moving gently (bleeding), so the clip never reads as a still image.
+- The paper has a faint texture and a warm tone.
+- Colours stay around one hue range rather than a rainbow.

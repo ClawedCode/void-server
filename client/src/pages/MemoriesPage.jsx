@@ -73,11 +73,15 @@ function MemoriesPage() {
 
   // Fetch Neo4j status
   const fetchStatus = useCallback(async () => {
-    const response = await fetch('/api/memories/status');
-    const data = await response.json();
-    if (data.success) {
-      setNeo4jStatus(data.neo4j);
-    }
+    // A status that cannot be read shows as disconnected, with the reason
+    await apiJson('/api/memories/status').then(
+      data => setNeo4jStatus(data.neo4j),
+      err =>
+        setNeo4jStatus({
+          connected: false,
+          error: { message: 'Could not check the Neo4j status', details: err.message },
+        })
+    );
   }, []);
 
   useEffect(() => {
