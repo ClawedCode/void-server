@@ -142,12 +142,14 @@ verified
         {/* Public Key */}
         <div>
           <label
+            htmlFor="verify-public-key"
             className="block text-sm mb-2"
             style={{ color: 'var(--color-primary)' }}
           >
             Public Key (base58)
           </label>
           <input
+            id="verify-public-key"
             type="text"
             value={publicKey}
             onChange={(e) => setPublicKey(e.target.value)}
@@ -165,12 +167,14 @@ verified
         {/* Message */}
         <div>
           <label
+            htmlFor="verify-message"
             className="block text-sm mb-2"
             style={{ color: 'var(--color-primary)' }}
           >
             Message
           </label>
           <textarea
+            id="verify-message"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             rows={6}
@@ -189,12 +193,14 @@ verified
         {/* Signature */}
         <div>
           <label
+            htmlFor="verify-signature"
             className="block text-sm mb-2"
             style={{ color: 'var(--color-primary)' }}
           >
             Signature (base58)
           </label>
           <textarea
+            id="verify-signature"
             value={signature}
             onChange={(e) => setSignature(e.target.value)}
             rows={3}
