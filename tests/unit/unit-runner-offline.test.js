@@ -1,9 +1,13 @@
 // Unit tests must never reach the owner's real services (a Neo4j, model server or IPFS node running on
 // this machine): the runner points every endpoint at a port that refuses connections, whatever the shell
-// exports, and gives each run a throwaway data dir.
+// exports, and gives each run a throwaway data dir. A failing test can never hang the run.
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { unitTestEnv } = require('../../scripts/test-unit')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const { spawnSync } = require('child_process')
+const { unitTestEnv, HANG_GUARD_ARGS } = require('../../scripts/test-unit')
 
 test('the unit runner environment points Neo4j, Ollama and IPFS at a refused port', () => {
   const env = unitTestEnv({ NEO4J_URI: 'bolt://localhost:7687', OLLAMA_URL: 'http://localhost:11434', IPFS_API_URL: 'http://localhost:5001', PATH: '/bin' }, '/tmp/x')
@@ -16,4 +20,26 @@ test('an explicit VOID_DATA_DIR is kept; the endpoints are still forced offline'
   const env = unitTestEnv({ VOID_DATA_DIR: '/elsewhere', NEO4J_URI: 'bolt://localhost:7687' }, null)
   assert.equal(env.VOID_DATA_DIR, '/elsewhere')
   assert.match(env.NEO4J_URI, /127\.0\.0\.1:9$/)
+})
+
+test('a file left with an open server by a throwing after hook fails by name instead of hanging the run', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unit-runner-hang-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'leak.test.js')
+  fs.writeFileSync(file, [
+    "const test = require('node:test')",
+    "const http = require('http')",
+    "test('cleanup that throws', (t) => {",
+    '  const server = http.createServer().listen(0)',
+    "  t.after(() => { throw new Error('cleanup failed') })",
+    '  t.after(() => server.close()) // skipped: the hook before it threw',
+    '})'
+  ].join('\n'))
+  // Unset, so the nested runner reports to stdout instead of to this test process
+  const { NODE_TEST_CONTEXT: _context, ...env } = process.env
+  const result = spawnSync(process.execPath, ['--test', '--test-reporter=spec', ...HANG_GUARD_ARGS, file], { env, encoding: 'utf8', timeout: 30000 })
+  assert.equal(result.signal, null, 'the run ended by itself')
+  assert.equal(result.status, 1)
+  assert.match(result.stdout, /cleanup that throws/)
+  assert.match(result.stdout, /cleanup failed/)
 })

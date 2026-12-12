@@ -23,7 +23,6 @@ const FEATURES = [
 
 const startApp = async (t, { bootstrap = false } = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'feature-routes-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   t.mock.method(console, 'log', () => {})
   const registry = createFeatureRegistry({ file: path.join(dir, 'config', 'features.json'), dataDir: dir, features: FEATURES, bootstrap, log: () => {} })
   const audit = createAuditLog({ dir: path.join(dir, 'audit') })
@@ -38,7 +37,14 @@ const startApp = async (t, { bootstrap = false } = {}) => {
   app.get('/api/net/pins/list', (req, res) => res.json({ success: true, pins: [] }))
   app.get('/api/chat', (req, res) => res.json({ success: true }))
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
-  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) }))
+  // One hook, in this order. A PUT's audit write is still in flight when a test ends, and removing the
+  // directory under it fails (ENOTEMPTY); a throwing after hook skips the hooks registered after it, so
+  // the server must be closed first or it keeps the test process alive.
+  t.after(async () => {
+    await new Promise(resolve => { server.closeAllConnections(); server.close(resolve) })
+    await audit.flush()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
   const { port } = server.address()
   const call = async (method, route, body, { owner = true } = {}) => {
     const res = await fetch(`http://127.0.0.1:${port}${route}`, {
