@@ -6,12 +6,14 @@ const { retrieveRelevantMemories, buildMemoryDebug } = require('../../server/ser
 
 const mem = (id, extra = {}) => ({ properties: { id, content: `memory ${id}`, category: 'void', importance: 0.5, ...extra } })
 
+// Each source lists ids, or nodes built with mem()
+const node = (x) => (typeof x === 'string' ? mem(x) : x)
 const fakeDb = ({ available = true, user = [], category = [], recent = [] } = {}) => ({
   isAvailable: async () => available,
   read: async (cypher) => {
-    if (cypher.includes(':MENTIONS]')) return user.map(id => ({ m: mem(id) }))
-    if (cypher.includes('{category: $category}')) return category.map(id => ({ m: mem(id) }))
-    if (cypher.includes('m.importance >= $minImportance')) return recent.map(id => ({ m: mem(id) }))
+    if (cypher.includes(':MENTIONS]')) return user.map(x => ({ m: node(x) }))
+    if (cypher.includes('{category: $category}')) return category.map(x => ({ m: node(x) }))
+    if (cypher.includes('m.importance >= $minImportance')) return recent.map(x => ({ m: node(x) }))
     throw new Error(`unexpected cypher: ${cypher}`)
   }
 })
@@ -88,4 +90,17 @@ test('buildMemoryDebug lists recalled memories with why they matched', () => {
   })
   assert.equal(debug.memoriesRetrieved[1].provenance, null)
   assert.equal(buildMemoryDebug([], null).memorySearch, null)
+})
+
+test('a withdrawn imported memory is left out of recall unless it was kept; an own withdrawn memory stays', async () => {
+  const at = '2026-12-11T00:00:05.000Z'
+  const withdrawnImport = { source: 'record', recordRoot: 'bafkreiroot', recordWithdrawnAt: at }
+  const search = fakeSearch([
+    { memory: mem('gone', withdrawnImport), provenance: prov(['vector'], 2 / 61) },
+    { memory: mem('kept', { ...withdrawnImport, recordKeptAt: at }), provenance: prov(['vector'], 1 / 62) },
+    { memory: mem('own', { source: 'manual', recordRoot: 'bafkreiown', recordWithdrawnAt: at }), provenance: prov(['vector'], 1 / 63) }
+  ])
+  const db = fakeDb({ user: [mem('gone-user', withdrawnImport)], category: [mem('gone-cat', withdrawnImport)], recent: [mem('gone-recent', withdrawnImport), 'r'] })
+  const out = await retrieveRelevantMemories({ message: 'x', userHandle: '@ana', category: 'void', limit: 10 }, { db, search })
+  assert.deepEqual(out.memories.map(m => m.id).sort(), ['kept', 'own', 'r'])
 })

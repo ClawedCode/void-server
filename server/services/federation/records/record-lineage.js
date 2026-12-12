@@ -44,7 +44,8 @@ function acceptPatches(rootItem, patches) {
   return taken
 }
 
-function resolveLineage(rootCid, items, lookup) {
+function resolveLineage(rootCid, allItems, lookup) {
+  const items = allItems.filter((item, i) => allItems.findIndex((o) => o.cid === item.cid) === i) // a CID listed twice counts once: the first wins
   const rootItem = items.find((i) => i.cid === rootCid && i.record.kind === 'publish')
   if (!rootItem) throw new Error('Root record not found')
   const author = rootItem.record.author
@@ -64,9 +65,22 @@ function resolveLineage(rootCid, items, lookup) {
     else invalidates.push(item)
   }
 
-  const patches = acceptPatches(rootItem, patchCandidates)
+  const held = new Map(items.map((i) => [i.cid, i.record]))
+  const find = (cid) => lookup(cid) ?? held.get(cid) ?? null
+
+  // The withdrawal is the earliest invalidate of the root by its author; a patch signed after it is not taken
+  const withdrawal = invalidates.filter((item) => item.record.target === rootCid).sort(byTimeThenCid)[0]
+  const afterWithdrawal = (item) => withdrawal
+    && (item.record.createdAt > withdrawal.record.createdAt || reaches(item, withdrawal.cid, find))
+  const livePatches = patchCandidates.filter((item) => {
+    if (!afterWithdrawal(item)) return true
+    reject(item, 'signed after the withdrawal')
+    return false
+  })
+
+  const patches = acceptPatches(rootItem, livePatches)
   const acceptedPatchCids = new Set(patches.map((p) => p.cid))
-  for (const item of patchCandidates) {
+  for (const item of livePatches) {
     if (!acceptedPatchCids.has(item.cid)) reject(item, 'targets a record outside this lineage')
   }
 
@@ -83,8 +97,6 @@ function resolveLineage(rootCid, items, lookup) {
     return false
   }).sort(byTimeThenCid)
 
-  const held = new Map(items.map((i) => [i.cid, i.record]))
-  const find = (cid) => lookup(cid) ?? held.get(cid) ?? null
   const children = new Map()
   for (const patch of patches.sort(byTimeThenCid)) {
     const siblings = children.get(patch.record.target) ?? []

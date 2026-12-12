@@ -6,7 +6,17 @@ const { writeFileAtomic } = require('../../../lib/atomic-json')
 const { dataPath } = require('../../../utils/data-dir')
 const { verifyRecord, snapshotHash, cidDigest } = require('./record-format')
 
-const OWN = 'own'
+const ORIGIN = Object.freeze({ OWN: 'own', CID_IMPORT: 'cid-import' })
+const OWN = ORIGIN.OWN
+const SERVER_ID = /^[A-Za-z0-9_.:-]{1,200}$/
+const PEER_ORIGIN = /^peer:[A-Za-z0-9_.:-]{1,200}$/
+
+// The origin of a record received from the server with this id
+const peerOrigin = (serverId) => {
+  if (typeof serverId !== 'string' || !SERVER_ID.test(serverId)) throw new Error('Server id is not valid for a record origin')
+  return `peer:${serverId}`
+}
+const validOrigin = (origin) => typeof origin === 'string' && (origin === ORIGIN.OWN || origin === ORIGIN.CID_IMPORT || PEER_ORIGIN.test(origin))
 
 const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () => new Date() } = {}) => {
   const objectsDir = path.join(dir, 'objects')
@@ -81,17 +91,23 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     if (!ownRootByHash.has(hash)) ownRootByHash.set(hash, cid)
   }
 
+  // An object file is written only where there is none: for a new record, or to put back the missing file of a
+  // logged one (its bytes verify to its CID, so they are the same record; the log entry and its origin stay as
+  // they are). A file with other bytes is never overwritten.
   const addNow = async ({ cid, bytes, origin }) => {
+    if (!validOrigin(origin)) throw new Error('Record origin is not valid')
     const verified = verifyRecord(bytes, cid)
     if (!verified.ok) throw new Error(`Record ${cid} does not verify: ${verified.error}`)
-    if (entries.has(cid)) return { added: false }
     const { record } = verified
     const existing = await fs.promises.readFile(objectFile(cid)).catch((err) => {
       if (err.code === 'ENOENT') return null
       throw err
     })
-    if (existing && !existing.equals(bytes)) throw new Error(`Record object ${cid} already exists with different content`)
+    if (existing && !existing.equals(bytes)) {
+      throw Object.assign(new Error(`Record object ${cid} already exists with different content`), { code: 'RECORD_OBJECT_CONFLICT' })
+    }
     if (!existing) await writeFileAtomic(objectFile(cid), bytes, { mode: 0o600 })
+    if (entries.has(cid)) return existing ? { added: false } : { added: false, restored: true }
     await appendLog({ cid, kind: record.kind, author: record.author, root: record.root ?? null, target: record.target ?? null, origin, at: now().toISOString() })
     if (rootsScanned && origin === OWN && record.kind === 'publish') rememberOwnRoot(cid, record.memory)
     return { added: true }
@@ -174,4 +190,4 @@ const safeParse = (line) => {
 let shared = null
 const getRecordStore = () => (shared ||= createRecordStore())
 
-module.exports = { createRecordStore, getRecordStore }
+module.exports = { createRecordStore, getRecordStore, ORIGIN, peerOrigin }

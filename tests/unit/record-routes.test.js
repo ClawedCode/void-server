@@ -9,6 +9,7 @@ const { HttpError } = require('../../server/lib/http-error')
 const audit = require('../../server/services/audit-log')
 const { getRecordService } = require('../../server/services/federation/records/record-service')
 const recordRoutes = require('../../server/routes/federation/records')
+const { getRecordImporter } = require('../../server/services/federation/records/record-import')
 
 const CID = 'bafkreitest'
 const SECRET = 'a private thought'
@@ -27,6 +28,10 @@ const start = async (t, publish, role = 'local') => {
   t.mock.method(records, 'patchMemory', result({ reused: false }))
   t.mock.method(records, 'withdraw', result({ reused: false }))
   t.mock.method(records, 'annotate', result())
+  t.mock.method(records, 'keepImported', async (id) => ({ id, keptAt: '2026-02-02T00:00:00.000Z' }))
+  const importer = getRecordImporter()
+  const importResult = { cid: CID, kind: 'publish', root: 'root1', outcome: 'held', inboxId: 'inb_1', message: SECRET }
+  t.mock.method(importer, 'importByCid', async () => importResult)
   t.mock.method(records, 'history', async () => ({ root: CID, status: 'live', entries: [] }))
   t.mock.method(records, 'publishMemory', publish || (async () => ({ cid: CID, reused: false, record: { kind: 'publish', text: SECRET } })))
   const app = express()
@@ -42,7 +47,7 @@ const start = async (t, publish, role = 'local') => {
     })
     return { status: res.status, body: await res.json() }
   }
-  return { call, audits, records }
+  return { call, audits, records, importer, importResult }
 }
 
 test('GET /records/status returns the availability', async (t) => {
@@ -211,4 +216,70 @@ test('a service HttpError keeps its status on patch, withdraw, annotate and hist
     assert.equal(res.status, 404, route)
   }
   assert.equal(audits.length, 0)
+})
+
+// A fresh process that loads only the routes (as server start does), so the hook cannot come from this file's own requires
+test('requiring the routes leaves the record approval hook registered', () => {
+  const script = "require('./server/routes/federation/records'); process.stdout.write(typeof require('./server/services/memory-inbox').approvalHooks.record)"
+  const out = require('node:child_process').execFileSync(process.execPath, ['-e', script], { cwd: require('node:path').join(__dirname, '..', '..'), encoding: 'utf8' })
+  assert.equal(out, 'function')
+})
+
+test('POST /records/import/:cid answers 201 for held and edit-held and audits kind, root and outcome only', async (t) => {
+  const { call, audits, importer, importResult } = await start(t)
+  for (const outcome of ['held', 'edit-held']) {
+    audits.length = 0
+    importer.importByCid.mock.mockImplementation(async () => ({ ...importResult, outcome }))
+    const res = await call('POST', '/records/import/' + CID)
+    assert.equal(res.status, 201, outcome)
+    assert.deepEqual(res.body, { success: true, ...importResult, outcome })
+    assert.deepEqual(audits, [{ action: 'federation.record.import', target: CID, detail: { kind: 'publish', root: 'root1', outcome } }])
+    assert.ok(!JSON.stringify(audits).includes(SECRET))
+  }
+  assert.equal(importer.importByCid.mock.calls[0].arguments[0], CID)
+})
+
+test('POST /records/import/:cid answers 200 for withdrawn and stored', async (t) => {
+  const { call, importer, importResult } = await start(t)
+  for (const outcome of ['withdrawn', 'stored']) {
+    importer.importByCid.mock.mockImplementation(async () => ({ ...importResult, outcome }))
+    assert.equal((await call('POST', '/records/import/' + CID)).status, 200, outcome)
+  }
+})
+
+test('POST /records/import/:cid passes a service HttpError through with no audit entry', async (t) => {
+  const { call, audits, importer } = await start(t)
+  importer.importByCid.mock.mockImplementation(async () => { throw new HttpError(422, 'Record failed verification') })
+  const res = await call('POST', '/records/import/' + CID)
+  assert.equal(res.status, 422)
+  assert.equal(res.body.error, 'Record failed verification')
+  assert.equal(audits.length, 0)
+})
+
+test('POST /records/keep/:memoryId returns the kept time and audits the id only', async (t) => {
+  const { call, audits, records } = await start(t)
+  const res = await call('POST', '/records/keep/mem_1')
+  assert.equal(res.status, 200)
+  assert.deepEqual(res.body, { success: true, id: 'mem_1', keptAt: '2026-02-02T00:00:00.000Z' })
+  assert.equal(records.keepImported.mock.calls[0].arguments[0], 'mem_1')
+  assert.deepEqual(audits, [{ action: 'federation.record.keep', target: 'mem_1', detail: {} }])
+})
+
+test('POST /records/keep/:memoryId passes a service HttpError through', async (t) => {
+  const { call, audits, records } = await start(t)
+  records.keepImported.mock.mockImplementation(async () => { throw new HttpError(409, 'Only an imported memory whose record was withdrawn can be kept') })
+  const res = await call('POST', '/records/keep/mem_1')
+  assert.equal(res.status, 409)
+  assert.equal(audits.length, 0)
+})
+
+test('import and keep refuse a caller that is not an admin', async (t) => {
+  for (const role of [null, 'peer']) {
+    const { call, records, importer, audits } = await start(t, undefined, role)
+    assert.equal((await call('POST', '/records/import/' + CID)).status, 403)
+    assert.equal((await call('POST', '/records/keep/mem_1')).status, 403)
+    assert.equal(importer.importByCid.mock.calls.length, 0)
+    assert.equal(records.keepImported.mock.calls.length, 0)
+    assert.equal(audits.length, 0)
+  }
 })

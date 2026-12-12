@@ -59,3 +59,55 @@ test('a failed status check is not available, with the server message as the rea
   assert.deepEqual(statusAfterError(new Error('')), { available: false, reason: 'Could not check publishing' })
   assert.deepEqual(statusAfterError(undefined), { available: false, reason: 'Could not check publishing' })
 })
+
+const AUTHOR = 'abcdef0123456789abcdef0123456789'
+
+test('an imported memory shows its author and never offers a patch, even when edited', async () => {
+  const { recordState } = await load()
+  const record = { root: 'r', head: 'h', author: AUTHOR, imported: true, edited: true }
+  assert.deepEqual(recordState({ record }, ON), { kind: 'imported', cid: 'h', author: AUTHOR })
+  assert.deepEqual(recordState({ record: { ...record, edited: false } }, null), { kind: 'imported', cid: 'h', author: AUTHOR })
+})
+
+test('an imported memory whose record was withdrawn offers Keep anyway until it is kept', async () => {
+  const { recordState } = await load()
+  const record = { root: 'r', head: 'h', author: AUTHOR, imported: true, withdrawnAt: '2026-12-01T10:00:00.000Z' }
+  assert.deepEqual(recordState({ record }, ON), { kind: 'imported-withdrawn', cid: 'h', at: '2026-12-01T10:00:00.000Z', kept: false })
+  assert.deepEqual(recordState({ record: { ...record, kept: true } }, ON), { kind: 'imported-withdrawn', cid: 'h', at: '2026-12-01T10:00:00.000Z', kept: true })
+})
+
+test('a record that is not imported keeps the own states', async () => {
+  const { recordState } = await load()
+  assert.equal(recordState({ record: { root: 'r', head: 'h', imported: false, withdrawnAt: 'x' } }, ON).kind, 'withdrawn')
+})
+
+test('the short author is the first 8 characters and an ellipsis', async () => {
+  const { shortAuthor } = await load()
+  assert.equal(shortAuthor(AUTHOR), 'abcdef01…')
+  assert.equal(shortAuthor('abc'), 'abc…')
+  assert.equal(shortAuthor(undefined), '…')
+})
+
+test('a memory with the record source never offers Publish, even without its record pointers', async () => {
+  const { recordState } = await load()
+  assert.deepEqual(recordState({ source: 'record', scope: 'shared' }, ON), { kind: 'none' })
+  assert.deepEqual(recordState({ source: 'record', scope: 'shared', legacyPin: 'bafkreipin' }, ON), { kind: 'none' })
+  assert.deepEqual(recordState({ source: 'manual', scope: 'shared' }, ON), { kind: 'publish', disabled: false })
+})
+
+test('a correction lists each reviewed field that differs from what the memory has now, as plain values', async () => {
+  const { correctionChanges } = await load()
+  const previous = { text: 'old', context: 'Before', category: 'void', tags: ['a', 'b'], importance: 0.5 }
+  const now = { context: 'After', category: 'social', tags: ['a', 'b'], importance: 1 }
+  assert.deepEqual(correctionChanges(previous, now), [
+    { field: 'Context', was: 'Before', now: 'After' },
+    { field: 'Category', was: 'void', now: 'social' },
+    { field: 'Importance', was: '0.5', now: '1' }
+  ])
+  assert.deepEqual(correctionChanges(previous, { context: '', category: 'void', tags: [], importance: 0.5 }), [
+    { field: 'Context', was: 'Before', now: '(none)' },
+    { field: 'Tags', was: 'a, b', now: '(none)' }
+  ])
+  assert.deepEqual(correctionChanges({ text: 'only the text is known' }, now), [], 'an item held before the fields were kept shows none')
+  assert.deepEqual(correctionChanges(undefined, now), [])
+})

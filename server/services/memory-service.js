@@ -12,6 +12,7 @@ const { getHybridSearch } = require('./memory-search');
 const { SHARED, activeScopes, parseScope, scopeOf } = require('./memory-scope');
 const { buildMemoryListQuery } = require('./memory-list-query');
 const { toNumber } = require('../lib/neo4j-number');
+const { RECORD_SOURCE } = require('./memory-record-state');
 
 // Category and stage configurations
 const CATEGORIES = {
@@ -106,13 +107,18 @@ function formatMemoryFromNeo4j(node) {
     }
   };
   if (props.recordRoot) {
+    // An imported memory follows its author's record: the owner's own edits are not something to patch
+    const imported = props.source === RECORD_SOURCE;
     memory.record = {
       root: props.recordRoot,
       head: props.recordHead || props.recordRoot,
       author: props.recordAuthor || null,
       hash: props.recordHash || null,
       withdrawnAt: props.recordWithdrawnAt || null,
-      edited: editedSinceRecord(memory, props)
+      edited: imported ? false : editedSinceRecord(memory, props),
+      imported,
+      kept: Boolean(props.recordKeptAt),
+      keptAt: props.recordKeptAt || null
     };
   }
   return memory;

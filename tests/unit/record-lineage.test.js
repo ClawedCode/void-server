@@ -201,3 +201,51 @@ test('a missing root throws', () => {
   const p1 = patch(root, root, 'one', 1)
   assert.throws(() => resolve(root, [p1]), /Root record not found/)
 })
+
+test('a patch signed after the withdrawal is rejected, whatever the order of the items', () => {
+  const root = publish()
+  const p1 = patch(root, root, 'one', 1)
+  const w = invalidate(root, root, 2)
+  const p2 = patch(root, p1, 'two', 3)
+  const p3 = patch(root, p2, 'three', 1)
+  const expected = {
+    versions: [[root.cid, 'superseded'], [p1.cid, 'current']],
+    head: p1.cid,
+    withdrawn: { cid: w.cid, note: w.record.note, createdAt: w.record.createdAt },
+    annotations: [],
+    rejected: [
+      { cid: p2.cid, reason: 'signed after the withdrawal' },
+      { cid: p3.cid, reason: 'targets a record outside this lineage' }
+    ].sort((a, b) => (a.cid < b.cid ? -1 : 1))
+  }
+  for (const items of permutations([root, p1, w, p2, p3])) assert.deepEqual(summary(resolve(root, items)), expected)
+})
+
+test('a patch dated before the withdrawal but reaching it through prev is rejected', () => {
+  const root = publish()
+  const w = invalidate(root, root, 5)
+  const sneaky = patch(root, root, 'sneaky', 3, { prev: w.cid })
+  const l = resolve(root, [root, w, sneaky])
+  assert.equal(l.head, root.cid)
+  assert.deepEqual(l.rejected, [{ cid: sneaky.cid, reason: 'signed after the withdrawal' }])
+})
+
+test('a patch dated the same as the withdrawal and not reaching it is not after it', () => {
+  const root = publish()
+  const w = invalidate(root, root, 2)
+  const same = patch(root, root, 'same', 2)
+  const l = resolve(root, [root, w, same])
+  assert.equal(l.head, same.cid)
+  assert.deepEqual(l.rejected, [])
+})
+
+test('items listed twice count once, rejected ones included', () => {
+  const root = publish()
+  const p1 = patch(root, root, 'one', 1)
+  const w = invalidate(root, root, 2)
+  const p2 = patch(root, p1, 'two', 3)
+  const stray = publish('stray', bob, 1)
+  const once = resolve(root, [root, p1, w, p2, stray])
+  assert.deepEqual(resolve(root, [root, p1, w, p2, stray, root, p1, w, p2, stray]), once)
+  assert.equal(once.rejected.length, 2)
+})

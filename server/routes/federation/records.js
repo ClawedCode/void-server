@@ -7,10 +7,14 @@
 // POST /api/federation/records/patch/:memoryId      publish the memory's current text as a patch of its record (201; 200 when it re-points at the patch already published), body { note? }
 // POST /api/federation/records/withdraw/:root       withdraw a published record (201; 200 when already withdrawn), body { note? }
 // POST /api/federation/records/annotate/:cid        add a note to the root, an accepted version or the withdrawal of a record (201), body { note }
+// POST /api/federation/records/import/:cid          fetch, verify and import another author's record by CID (201 when held for review; 200 for a withdrawal or a stored annotation)
+// POST /api/federation/records/keep/:memoryId       keep an imported memory whose record was withdrawn
 
 const express = require('express');
 const { requireFederationRole } = require('../../middleware/federation-auth');
 const { getRecordService } = require('../../services/federation/records/record-service');
+// Loaded at startup so the inbox approval hook for the record kind is registered before any item is approved
+const { getRecordImporter } = require('../../services/federation/records/record-import');
 const audit = require('../../services/audit-log');
 const { HttpError } = require('../../lib/http-error');
 
@@ -74,6 +78,21 @@ router.post('/records/annotate/:cid', requireFederationRole('admin'), async (req
   const { cid, record } = await getRecordService().annotate(target, { note });
   audit.record(req, 'federation.record.annotate', target, { cid, noteLength: note?.length ?? 0 });
   res.status(201).json({ success: true, cid, record });
+});
+
+router.post('/records/import/:cid', requireFederationRole('admin'), async (req, res) => {
+  const { cid: requested } = req.params;
+  const result = await getRecordImporter().importByCid(requested);
+  const { cid, kind, root, outcome } = result;
+  audit.record(req, 'federation.record.import', requested, { kind, root, outcome });
+  res.status(outcome === 'held' || outcome === 'edit-held' ? 201 : 200).json({ success: true, ...result, cid });
+});
+
+router.post('/records/keep/:memoryId', requireFederationRole('admin'), async (req, res) => {
+  const { memoryId } = req.params;
+  const { id, keptAt } = await getRecordService().keepImported(memoryId);
+  audit.record(req, 'federation.record.keep', memoryId, {});
+  res.json({ success: true, id, keptAt });
 });
 
 module.exports = router;
