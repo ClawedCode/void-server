@@ -1,13 +1,13 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const pw = require('../../server/services/owner-password-service')
+const { tmpDir } = require('./helpers/tmp-dir')
 
 // Cheap scrypt cost so the suite stays fast; production uses the default (much higher) cost.
 const FAST = { N: 1024, r: 8, p: 1 }
-const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'owner-pw-'))
+const tempDir = () => tmpDir('owner-pw-')
 const fresh = () => { const dir = tempDir(); pw.init(dir, { scryptParams: FAST }); return dir }
 
 test('no password is set on a fresh install', () => {

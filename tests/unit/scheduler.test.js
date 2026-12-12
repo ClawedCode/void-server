@@ -3,10 +3,10 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { createScheduler, MAX_TIMER_MS } = require('../../server/services/scheduler')
 const { createFakeClock } = require('./helpers/fake-clock')
+const { tmpDir } = require('./helpers/tmp-dir')
 
 const at = (y, mo, d, h = 0, mi = 0, s = 0) => new Date(y, mo - 1, d, h, mi, s).getTime()
 const iso = (ms) => new Date(ms).toISOString()
@@ -17,7 +17,7 @@ const DAY = 24 * HOUR
 const START = at(2026, 3, 10, 12)
 const PID = 1000
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'scheduler-'))
+const tmp = () => tmpDir('scheduler-')
 
 const deferred = () => {
   let resolve

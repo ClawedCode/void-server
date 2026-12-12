@@ -9,18 +9,19 @@ const ownerPassword = require('../../server/services/owner-password-service')
 const { registerSecret } = require('../../server/lib/scrub')
 const { createAuditLog, actorOf } = require('../../server/services/audit-log')
 const { createAuditRoutes } = require('../../server/routes/audit')
+const { tmpDir } = require('./helpers/tmp-dir')
 
 const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-key-'))
 loadOrCreateKey(keyDir)
 ownerPassword.init(keyDir, { scryptParams: { N: 1024, r: 8, p: 1 } })
 
-const tmpDir = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'audit-')), 'audit')
+const auditDir = () => path.join(tmpDir('audit-'), 'audit')
 const ownerReq = () => ({ headers: { authorization: `Bearer ${getKey()}` } })
 const clockAt = (iso) => { let t = new Date(iso).getTime(); return () => new Date(t++) }
 const readLines = (file) => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)
 
 test('record appends one JSON line per event to data/audit/YYYY-MM.jsonl', async () => {
-  const dir = tmpDir()
+  const dir = auditDir()
   const audit = createAuditLog({ dir, now: clockAt('2026-03-15T10:00:00.000Z') })
   const entry = await audit.record(ownerReq(), 'plugin.install', 'void-plugin-demo', { source: 'catalog' })
   assert.equal(entry.action, 'plugin.install')
@@ -36,7 +37,7 @@ test('record appends one JSON line per event to data/audit/YYYY-MM.jsonl', async
 })
 
 test('the log is append-only: earlier bytes never change', async () => {
-  const dir = tmpDir()
+  const dir = auditDir()
   const audit = createAuditLog({ dir, now: clockAt('2026-03-01T00:00:00.000Z') })
   await audit.record(ownerReq(), 'a.one', 'x')
   await audit.record(ownerReq(), 'a.two', 'y')
@@ -50,7 +51,7 @@ test('the log is append-only: earlier bytes never change', async () => {
 })
 
 test('concurrent records keep call order', async () => {
-  const dir = tmpDir()
+  const dir = auditDir()
   const audit = createAuditLog({ dir, now: clockAt('2026-03-01T00:00:00.000Z') })
   await Promise.all(Array.from({ length: 40 }, (_, i) => audit.record(null, 'order.test', String(i))))
   const targets = readLines(path.join(dir, '2026-03.jsonl')).map(l => JSON.parse(l).target)
@@ -58,7 +59,7 @@ test('concurrent records keep call order', async () => {
 })
 
 test('flush waits for records nobody awaited', async () => {
-  const dir = tmpDir()
+  const dir = auditDir()
   const audit = createAuditLog({ dir, now: clockAt('2026-03-01T00:00:00.000Z') })
   for (let i = 0; i < 5; i++) audit.record(null, 'flush.test', String(i))
   await audit.flush()
@@ -67,7 +68,7 @@ test('flush waits for records nobody awaited', async () => {
 })
 
 test('events roll over into a new file each month', async () => {
-  const dir = tmpDir()
+  const dir = auditDir()
   let now = new Date('2026-01-31T23:59:59.000Z')
   const audit = createAuditLog({ dir, now: () => now })
   await audit.record(null, 'month.jan', 'a')
@@ -80,7 +81,7 @@ test('events roll over into a new file each month', async () => {
 })
 
 test('list returns newest first with a before cursor', async () => {
-  const dir = tmpDir()
+  const dir = auditDir()
   const audit = createAuditLog({ dir, now: clockAt('2026-04-02T00:00:00.000Z') })
   for (let i = 0; i < 25; i++) await audit.record(null, 'page.item', String(i))
 
@@ -96,7 +97,7 @@ test('list returns newest first with a before cursor', async () => {
 })
 
 test('an exact final page has no next cursor', async () => {
-  const dir = tmpDir()
+  const dir = auditDir()
   const audit = createAuditLog({ dir, now: clockAt('2026-04-02T00:00:00.000Z') })
   for (let i = 0; i < 4; i++) await audit.record(null, 'page.item', String(i))
   const page = await audit.list({ month: '2026-04', limit: 4 })
@@ -105,7 +106,7 @@ test('an exact final page has no next cursor', async () => {
 })
 
 test('list filters by action prefix', async () => {
-  const dir = tmpDir()
+  const dir = auditDir()
   const audit = createAuditLog({ dir, now: clockAt('2026-05-01T00:00:00.000Z') })
   await audit.record(null, 'wallet.create', 'w1')
   await audit.record(null, 'plugin.install', 'p1')
@@ -116,7 +117,7 @@ test('list filters by action prefix', async () => {
 })
 
 test('a missing month lists nothing; a torn or corrupt line is skipped', async () => {
-  const dir = tmpDir()
+  const dir = auditDir()
   const audit = createAuditLog({ dir, now: clockAt('2026-06-01T00:00:00.000Z') })
   assert.deepEqual((await audit.list({ month: '2020-01' })).events, [])
   await audit.record(null, 'ok.one', 'a')
@@ -146,7 +147,7 @@ test('actor labels: key holder, admin token, password session, plugin and system
 })
 
 test('target and detail are scrubbed and kept small', async () => {
-  const dir = tmpDir()
+  const dir = auditDir()
   const audit = createAuditLog({ dir, now: clockAt('2026-07-01T00:00:00.000Z') })
   const secret = `audit-secret-${'m2'.repeat(12)}`
   registerSecret(secret)
@@ -164,7 +165,7 @@ test('target and detail are scrubbed and kept small', async () => {
 })
 
 test('audit files are owner-only (0600)', async () => {
-  const dir = tmpDir()
+  const dir = auditDir()
   const audit = createAuditLog({ dir, now: clockAt('2026-08-01T00:00:00.000Z') })
   await audit.record(null, 'mode.check', 'x')
   assert.equal(fs.statSync(path.join(dir, '2026-08.jsonl')).mode & 0o777, 0o600)
@@ -197,12 +198,12 @@ const startRoutes = async (t, audit) => {
 }
 
 test('GET /api/audit needs the owner', async (t) => {
-  const get = await startRoutes(t, createAuditLog({ dir: tmpDir() }))
+  const get = await startRoutes(t, createAuditLog({ dir: auditDir() }))
   assert.equal((await get('', { owner: false })).status, 401)
 })
 
 test('GET /api/audit pages newest first and lists months', async (t) => {
-  const dir = tmpDir()
+  const dir = auditDir()
   const audit = createAuditLog({ dir, now: clockAt('2026-09-09T00:00:00.000Z') })
   for (let i = 0; i < 5; i++) await audit.record(ownerReq(), i % 2 ? 'wallet.send' : 'plugin.enable', String(i))
   const get = await startRoutes(t, audit)
@@ -219,7 +220,7 @@ test('GET /api/audit pages newest first and lists months', async (t) => {
 })
 
 test('GET /api/audit rejects malformed parameters', async (t) => {
-  const get = await startRoutes(t, createAuditLog({ dir: tmpDir() }))
+  const get = await startRoutes(t, createAuditLog({ dir: auditDir() }))
   for (const query of ['?month=2026-13', '?month=../etc', '?limit=0', '?limit=abc', '?before=-1', '?action=a%20b']) {
     assert.equal((await get(query)).status, 400, query)
   }

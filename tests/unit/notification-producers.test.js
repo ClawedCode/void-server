@@ -5,8 +5,6 @@ process.env.NEO4J_URI = 'bolt://127.0.0.1:9'
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { EventEmitter } = require('events')
 const childProcess = require('child_process')
@@ -44,8 +42,9 @@ const { FederationService } = require('../../server/services/federation-service'
 const versionService = require('../../server/services/version-service')
 const { createIncidentStore } = require('../../server/services/incident-service')
 const { makeDataDir } = require('./helpers/snapshot-fixture')
+const { tmpDir } = require('./helpers/tmp-dir')
 
-const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+const tmp = (prefix) => tmpDir(prefix)
 
 // A recording store: what each producer asked for, in order.
 const recorder = () => {
