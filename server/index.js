@@ -200,7 +200,7 @@ let logStreamer = null;
 // req.id and the X-Request-Id header, named in error log lines
 app.use(requestId);
 app.use(cors({ origin: ALLOWED_ORIGINS }));
-// 100 kB JSON bodies for core routes (a few listed exceptions); plugins may raise their own cap with manifest "bodyLimit"
+// 100 kB JSON bodies for core routes (exceptions in middleware/body-parser.js); plugins may raise their own cap with manifest "bodyLimit"
 app.use(createJsonBodyParser(express));
 
 // Security headers
