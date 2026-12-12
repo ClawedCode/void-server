@@ -11,6 +11,7 @@
  */
 const express = require('express');
 const { requireOwner } = require('../middleware/require-owner');
+const { errorHandler } = require('../middleware/error-handler');
 const { HttpError } = require('../lib/http-error');
 const { assertSafeId } = require('../lib/safe-path');
 const { getSlotQueueStore } = require('../services/slot-queue-store');
@@ -60,11 +61,7 @@ const createQueuesRoutes = ({ store = getSlotQueueStore(), audit = require('../s
   });
 
   // HttpErrors (400/404/409) answer with their message; anything else is a logged 500
-  router.use((err, req, res, _next) => {
-    const status = err.status || err.statusCode || 500;
-    if (status >= 500) console.log(`❌ ${req.method} /api/queues${req.path}: ${err.message}`);
-    res.status(status).json({ success: false, error: status === 500 ? 'Internal server error' : err.message });
-  });
+  router.use(errorHandler);
 
   return router;
 };
