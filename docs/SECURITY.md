@@ -280,7 +280,8 @@ Federation implements defense-in-depth with multiple security layers.
 - **Signed Announcements**: All DHT announcements require Ed25519 signatures
 - **Node ID Verification**: `nodeId` must equal `sha256(publicKey)` to prevent spoofing
 - **Timestamp Validation**: 5-minute TTL on announcements prevents replay attacks
-- **SSRF Protection**: Private IP ranges blocked on outbound peer requests
+- **SSRF Protection**: every request to a peer goes through one endpoint check at the point of use: loopback, private, link-local, unique-local and unspecified addresses (IPv4 and IPv6, in every notation), local names and URLs with credentials are refused, and redirects are not followed. Names are not resolved, so DNS rebinding is a documented residual risk ([FEDERATION.md](./FEDERATION.md#ssrf-protection))
+- **Routing table and peer addresses**: an unsigned description of a node (a `find-node` answer, a requester) can add a node and never changes or removes one; a known peer's address changes only by the owner or by an announcement signed with the key on record ([FEDERATION.md](./FEDERATION.md#address-changes))
 
 ### Rate Limiting & DoS Protection
 
