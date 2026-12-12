@@ -450,7 +450,7 @@ const IPFSPage = () => {
                 }`}
               >
                 <div
-                  className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                  className={`w-5 h-5 rounded-full bg-text-primary shadow transition-transform ${
                     config?.pinata?.enabled ? 'translate-x-6' : 'translate-x-0.5'
                   }`}
                 />
@@ -549,7 +549,7 @@ const IPFSPage = () => {
             onClick={() => setActiveTab('upload')}
             className={`px-4 py-2 rounded-lg flex items-center gap-2 transition-colors ${
               activeTab === 'upload'
-                ? 'bg-primary text-white'
+                ? 'bg-primary text-on-primary'
                 : 'bg-surface hover:bg-border text-text-primary'
             }`}
           >
@@ -560,7 +560,7 @@ const IPFSPage = () => {
             onClick={() => setActiveTab('url')}
             className={`px-4 py-2 rounded-lg flex items-center gap-2 transition-colors ${
               activeTab === 'url'
-                ? 'bg-primary text-white'
+                ? 'bg-primary text-on-primary'
                 : 'bg-surface hover:bg-border text-text-primary'
             }`}
           >
