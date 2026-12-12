@@ -14,6 +14,7 @@ import toast from 'react-hot-toast';
 import { useTheme } from '../contexts/ThemeContext';
 import AiSettings from '../components/ai/AiSettings';
 import OwnerAccessCard from '../components/OwnerAccessCard';
+import TailscaleCard from '../components/exposure/TailscaleCard';
 import SecretsCard from '../components/SecretsCard';
 import JobsSettings from '../components/JobsSettings';
 import QueuesSettings from '../components/QueuesSettings';
@@ -58,6 +59,7 @@ const SettingsPage = () => {
       {activeTab === 'general' && (
         <div className="space-y-6">
           <OwnerAccessCard />
+          <TailscaleCard />
           <SecretsCard />
           <McpCard />
 

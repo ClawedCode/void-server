@@ -5,6 +5,7 @@ import { ErrorBoundary, Spinner } from '../ui';
 import { findPluginComponent } from '../../lib/pluginComponent';
 import { lazyWithReload } from '../../lib/lazyWithReload';
 import SystemHealthCard from '../health/SystemHealthCard';
+import NetworkExposureWidget from '../exposure/NetworkExposureWidget';
 import { HeroWidget, ReadyWidget, ServiceStatusWidget, TipsWidget } from './coreWidgets';
 
 // One dashboard widget's content, contained: a widget whose code fails to load or throws while rendering
@@ -15,6 +16,7 @@ const CORE_WIDGET_COMPONENTS = {
   hero: HeroWidget,
   services: ServiceStatusWidget,
   health: SystemHealthCard,
+  exposure: NetworkExposureWidget,
   ready: ReadyWidget,
   tips: TipsWidget,
 };

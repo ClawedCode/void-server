@@ -66,6 +66,49 @@ curl -s -X DELETE -H "Authorization: Bearer $KEY" http://localhost:4420/api/syst
 
 Both dismissal routes answer `{ success, report }` with the latest report; an unknown id or a row that is not a warning answers 404.
 
+## Network exposure and Tailscale HTTPS
+
+The Dashboard's **Network exposure** card (`GET /api/system/exposure`, owner-only) shows where the server listens (`0.0.0.0:<port>`, every IPv4 interface), which non-loopback addresses that reaches (LAN, tailnet or public), whether an HTTPS front end is in place (Tailscale HTTPS, or a reverse proxy declared with `TRUST_PROXY`), the sign-in state (owner password set, devices signed in, whether `ADMIN_TOKEN` is set) and federation. Its warnings:
+
+| Warning | Meaning | What to do |
+|---------|---------|------------|
+| Listening on the LAN without HTTPS | A password sign-in (or a pasted owner key) from another device crosses the LAN in plain text | Turn on Tailscale HTTPS below, or put an HTTPS reverse proxy in front and set `TRUST_PROXY=loopback` |
+| HTTPS is available, but plain HTTP still answers (info) | HTTPS is on, yet the LAN address still works over HTTP | Sign in from other devices through the `https://` address only |
+| Listening on a public address | An interface has an internet-routable address | Block the port in your firewall or router; reach the server through Tailscale |
+| `TRUST_PROXY` is a hop count | A client that can reach the port directly can forge `X-Forwarded-For` | Use `TRUST_PROXY=loopback` or firewall the port |
+| Federation peer API answers unauthenticated callers | `FEDERATION_AUTH_MODE=off` with federation on and the server reachable | Set `FEDERATION_AUTH_MODE` ([FEDERATION.md](FEDERATION.md)) or turn federation off in Settings › Features |
+| Tailscale Funnel publishes this server | Funnel was turned on outside void-server | `tailscale funnel` to turn it off, unless you mean it |
+
+Addresses in `100.64.0.0/10` (and `fd7a:115c:a1e0::/48`) count as the tailnet: that traffic is already encrypted by Tailscale, so tailnet-only reach is not a plain-HTTP warning.
+
+**Settings › General › Tailscale HTTPS** turns `tailscale serve` on or off for this server: `https://<machine>.<tailnet>.ts.net` on port 443, proxied to `http://127.0.0.1:<port>`, visible to devices on your tailnet only. Funnel (public internet) is never offered. void-server looks for the CLI in the macOS app (`/Applications/Tailscale.app/Contents/MacOS/Tailscale`), then on `PATH`, then in `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and `/usr/sbin`; it reads `tailscale status --json` and `tailscale serve status --json` (5 s timeout each) and picks the `serve` syntax from `tailscale serve --help` (the current `--bg --https=443` form, or the older `https:443 / <target>` form). It never installs anything. Turning HTTPS on asks for confirmation first; both directions are audited (`tailscale.serve.enable` / `tailscale.serve.disable`). The serve setting belongs to Tailscale, so it stays on after void-server stops until you turn it off here or with `tailscale serve --https=443 off`.
+
+| State | Shown as | Next step |
+|-------|----------|-----------|
+| `missing` | Not installed | Install Tailscale from tailscale.com/download and sign in, then **Refresh** |
+| `stopped` | Not running | Open the Tailscale app (or start `tailscaled`) |
+| `turned-off` | Turned off | Connect in the app, or `tailscale up` |
+| `logged-out` | Logged out | Sign in from the app, or `tailscale up` |
+| `needs-approval` | Awaiting approval | Approve the machine in the admin console's Machines page |
+| `needs-https` | HTTPS not enabled | Admin console › DNS: turn on MagicDNS and HTTPS Certificates |
+| `conflict` | Port 443 in use | Something else is already served at `https://<machine>/`; void-server will not replace it. Check `tailscale serve status` |
+| `timeout` | No answer | The CLI did not answer within 5 s; check the app and refresh |
+| `error` | Unreadable | The CLI's output could not be parsed; update Tailscale |
+| `off` | Off | **Turn on HTTPS** |
+| `on` | On | Open or copy the `https://` address; **Turn off HTTPS** |
+
+If turning it on fails with "did not finish within 20 s", the CLI was most likely waiting for HTTPS to be enabled for the tailnet (newer versions print a link and wait): enable it in the admin console and try again. A "syntax void-server does not recognize" refusal means the installed CLI's `serve` help matches neither known form: update Tailscale.
+
+```bash
+KEY=$(cat data/.owner-key)
+curl -s -H "Authorization: Bearer $KEY" http://localhost:4420/api/system/exposure
+curl -s -H "Authorization: Bearer $KEY" http://localhost:4420/api/system/tailscale
+curl -s -X POST   -H "Authorization: Bearer $KEY" http://localhost:4420/api/system/tailscale/serve
+curl -s -X DELETE -H "Authorization: Bearer $KEY" http://localhost:4420/api/system/tailscale/serve
+```
+
+Signing in through the `https://` address works like any other device: the request's `Host` is the `ts.net` name, not this machine's loopback name, so the owner key is never auto-unlocked there; sign in with the owner password. No `TRUST_PROXY` setting is needed for Tailscale HTTPS.
+
 ## Update failures
 
 Updates run through one updater, `scripts/update.js`, whether you click **Update** in the sidebar, run `./update.sh` / `.\update.ps1`, or run `npm run update`. It writes its progress to `data/update/status.json` (what the in-app panel shows) and everything it runs, with the command output, to `data/update/update.log` (the run before is kept as `update.prev.log`).

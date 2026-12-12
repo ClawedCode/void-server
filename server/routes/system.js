@@ -2,6 +2,10 @@
 //   GET    /api/system/health              aggregate report, one row per subsystem
 //   POST   /api/system/health/dismiss/:id  hide a warning until its message changes
 //   DELETE /api/system/health/dismiss/:id  show it again
+//   GET    /api/system/exposure            bind address, reachable interfaces, TLS, auth and warnings
+//   GET    /api/system/tailscale           Tailscale CLI state and the HTTPS (serve) state
+//   POST   /api/system/tailscale/serve     turn Tailscale HTTPS on (audited)
+//   DELETE /api/system/tailscale/serve     turn it off (audited)
 const express = require('express')
 const path = require('path')
 const { requireOwner } = require('../middleware/require-owner')
@@ -9,9 +13,13 @@ const { asyncRoute } = require('../lib/http-error')
 const { PUBLIC_ROUTES } = require('../middleware/owner-gate')
 const { createHealthService } = require('../services/health-service')
 const { createHealthProbes } = require('../services/health-probes')
+const { createExposureService } = require('../services/exposure-service')
+const { createTailscaleService } = require('../services/tailscale-service')
+const { tailscaleTestSeam } = require('../services/tailscale-fake')
 const { getFeatureRegistry } = require('../services/feature-registry')
 const { readGitInfo } = require('../lib/git-info')
 const { dataPath } = require('../utils/data-dir')
+const audit = require('../services/audit-log')
 
 const ROOT = path.join(__dirname, '../..')
 
@@ -38,7 +46,16 @@ const createDefaultHealthService = ({ bootstrap = false } = {}) => createHealthS
   features: getFeatureRegistry()
 })
 
-const createSystemRoutes = ({ health = createDefaultHealthService() } = {}) => {
+// The exposure report and Tailscale HTTPS for the server listening on bindHost:port. listenAddress() is the
+// http server's address() (null before it listens). VOID_TAILSCALE_FAKE swaps in a simulated CLI for tests.
+const createDefaultNetworkServices = ({ listenAddress, port, bindHost }) => {
+  const currentPort = () => listenAddress()?.port ?? port
+  const tailscale = createTailscaleService({ port: currentPort, ...tailscaleTestSeam(currentPort) })
+  const exposure = createExposureService({ listenAddress, port, bindHost, tailscaleStatus: tailscale.status })
+  return { exposure, tailscale }
+}
+
+const createSystemRoutes = ({ health = createDefaultHealthService(), exposure, tailscale } = {}) => {
   const router = express.Router()
   router.use(requireOwner)
 
@@ -54,14 +71,39 @@ const createSystemRoutes = ({ health = createDefaultHealthService() } = {}) => {
     res.json({ success: true, report: await health.restore(req.params.id) })
   }))
 
-  // HttpError status (400/404) passes through; anything else is a 500 without internals.
+  if (exposure) {
+    router.get('/exposure', asyncRoute(async (req, res) => {
+      res.json({ success: true, ...(await exposure.report()) })
+    }))
+  }
+
+  if (tailscale) {
+    router.get('/tailscale', asyncRoute(async (req, res) => {
+      res.json({ success: true, status: await tailscale.status() })
+    }))
+
+    // Audited whether it worked or not: target is the tailnet name, detail the port and outcome.
+    const serveRoute = (action) => asyncRoute(async (req, res) => {
+      const result = await tailscale[action]().catch(err => {
+        audit.record(req, `tailscale.serve.${action}`, null, { success: false, status: err.status || 500 })
+        throw err
+      })
+      audit.record(req, `tailscale.serve.${action}`, result.hostname, { success: true, port: result.port, changed: result.changed })
+      res.json({ success: true, status: result })
+    })
+    router.post('/tailscale/serve', serveRoute('enable'))
+    router.delete('/tailscale/serve', serveRoute('disable'))
+  }
+
+  // HttpError status (400/404/409/502/504) passes through; anything else is a 500 without internals.
   router.use((err, req, res, _next) => {
     const status = err.status || 500
     if (status === 500) console.log(`❌ ${req.method} /api/system${req.path} failed: ${err.message}`)
-    res.status(status).json({ success: false, error: status === 500 ? 'Health check failed' : err.message })
+    const failed = req.path.startsWith('/health') ? 'Health check failed' : 'Network check failed'
+    res.status(status).json({ success: false, error: status === 500 ? failed : err.message })
   })
 
   return router
 }
 
-module.exports = { createSystemRoutes, createDefaultHealthService }
+module.exports = { createSystemRoutes, createDefaultHealthService, createDefaultNetworkServices }
