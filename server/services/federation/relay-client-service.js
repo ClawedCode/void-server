@@ -96,7 +96,7 @@ class RelayClientService {
    */
   persistSession(sessionToken, expiresAt) {
     const data = { sessionToken, expiresAt, savedAt: Date.now() };
-    writeJsonAtomicSync(SESSION_FILE, data);
+    writeJsonAtomicSync(SESSION_FILE, data, { mode: 0o600 }); // a bearer token: owner-only
     console.log('🌐 Relay: Session token persisted to disk');
   }
 

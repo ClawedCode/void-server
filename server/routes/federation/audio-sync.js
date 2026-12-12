@@ -41,8 +41,8 @@ router.post('/audio/import', requireFederationRole('admin'), async (req, res) =>
   res.json(result);
 });
 
-// GET /api/federation/audio/sync/stats - Get audio sync statistics
-router.get('/audio/sync/stats', async (req, res) => {
+// GET /api/federation/audio/sync/stats - Get audio sync statistics (owner only: which peers it synced with)
+router.get('/audio/sync/stats', requireFederationRole('admin'), async (req, res) => {
 
   const stats = await audioSyncService.getStats();
 

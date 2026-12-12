@@ -9,6 +9,7 @@ const { writeJsonAtomicSync } = require('../../lib/atomic-json');
 const { registerSecret } = require('../../lib/scrub');
 const TEMPLATE_FILE = path.resolve(__dirname, '../../../data_template/ai-providers.json');
 const MASK = '••••••••';
+const SECRET = { mode: 0o600 };
 // The only fields a user owns on a preset; everything else (extraArgs, resolved, ...) is dropped.
 const USER_FIELDS = ['name', 'harness', 'backend', 'enabled', 'models', 'settings', 'timeout', 'endpoint', 'apiKey', 'fallbacks', 'vision'];
 
@@ -69,7 +70,7 @@ const normalize = (cfg) => ({
 const saveAiConfig = (cfg, opts) => {
   readConfigFile(configPath(opts)); // throws CONFIG_CORRUPT instead of overwriting a file the user must repair
   const next = recompute(normalize(cfg));
-  writeAtomic(configPath(opts), next);
+  writeAtomic(configPath(opts), next, SECRET); // preset API keys: owner-only
   return next;
 };
 
@@ -99,6 +100,7 @@ const loadAiConfig = (opts) => {
   }
   if (!isCurrent(raw) && !fs.existsSync(backupPath(opts))) {
     fs.copyFileSync(file, backupPath(opts));
+    fs.chmodSync(backupPath(opts), SECRET.mode);
     console.log('🤖 Backed up v1 ai-providers.json before migrating to v2');
   }
   const cfg = saveAiConfig(disableBroken(normalize(migrateConfig(raw))), opts);

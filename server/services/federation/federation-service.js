@@ -113,7 +113,7 @@ function loadIdentity() {
 
   const identity = generateIdentity();
   identity.serverId = generateServerId(identity.publicKey);
-  writeJsonAtomicSync(IDENTITY_PATH, identity);
+  writeJsonAtomicSync(IDENTITY_PATH, identity, { mode: 0o600 }); // holds the signing key: owner-only
   console.log(`🌐 Generated new server identity: ${identity.publicKey.slice(0, 8)}...`);
   return identity;
 }
@@ -471,7 +471,7 @@ class FederationService {
       return { success: false, error: 'Name may only contain letters, numbers, spaces, hyphens, dots, underscores, and colons' };
     }
     this.identity.customName = trimmed || undefined;
-    writeJsonAtomicSync(IDENTITY_PATH, this.identity);
+    writeJsonAtomicSync(IDENTITY_PATH, this.identity, { mode: 0o600 });
     console.log(`🌐 Server custom name set: ${trimmed || '(cleared)'}`);
     return { success: true, customName: trimmed || null };
   }
@@ -1169,6 +1169,7 @@ const setActive = (active) => instance?.setActive(active);
 module.exports = {
   FederationService,
   getFederationService,
+  loadIdentity,
   start,
   autostartEnabled,
   stop,

@@ -134,7 +134,7 @@ function saveSettings(newSettings) {
     updatedAt: new Date().toISOString()
   };
 
-  writeJsonAtomicSync(SETTINGS_PATH, data);
+  writeJsonAtomicSync(SETTINGS_PATH, data, { mode: 0o600 }); // API keys (and a key-bearing RPC URL): owner-only
 
   // Re-configure with merged settings
   configure(mergedSettings);
