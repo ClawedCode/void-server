@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
 import { getJson } from './api';
 import RecommendationCard from './RecommendationCard';
 import AssignmentsCard from './AssignmentsCard';
+import { Spinner } from '../ui';
 
 const SetupTab = ({ onNavigate }) => {
   const [system, setSystem] = useState(null);
@@ -36,7 +36,7 @@ const SetupTab = ({ onNavigate }) => {
   if (loading) {
     return (
       <div className="flex items-center gap-2 text-[var(--color-text-secondary)]">
-        <RefreshCw className="w-4 h-4 animate-spin" />
+        <Spinner size={16} inline />
         Loading AI setup...
       </div>
     );

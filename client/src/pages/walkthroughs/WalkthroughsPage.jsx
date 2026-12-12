@@ -8,12 +8,12 @@ import {
   Trash2,
   Play,
   Save,
-  X,
   MonitorPlay,
   SlidersHorizontal,
   Repeat,
 } from 'lucide-react';
 import { apiJson } from '../../utils/api';
+import { Modal } from '../../components/ui';
 import { useWebSocket } from '../../contexts/WebSocketContext';
 
 const NEW_SCENARIO = {
@@ -320,45 +320,59 @@ const WalkthroughsPage = () => {
       </section>
 
       {duplicating && (
-        <div className="fixed inset-0 bg-[var(--color-background-translucent)] z-50 flex items-center justify-center p-4">
-          <div className="bg-[var(--color-surface-solid)] border border-[var(--color-border)] rounded-lg p-5 w-full max-w-md space-y-3">
-            <h3 className="font-semibold text-[var(--color-text-primary)]">
-              Duplicate {duplicating.id}
-            </h3>
-            <input
-              className="form-input w-full"
-              value={duplicating.newId}
-              onChange={e => setDuplicating({ ...duplicating, newId: e.target.value })}
-              placeholder="new-scenario-id"
-            />
-            <div className="flex justify-end gap-2">
+        <Modal
+          open
+          onClose={() => setDuplicating(null)}
+          title={`Duplicate ${duplicating.id}`}
+          size="narrow"
+          testId="scenario-duplicate-modal"
+          footer={
+            <>
               <button className="btn btn-secondary" onClick={() => setDuplicating(null)}>
                 Cancel
               </button>
               <button className="btn btn-primary" onClick={duplicate}>
                 Duplicate
               </button>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+        >
+          <input
+            className="form-input w-full"
+            aria-label="New scenario id"
+            value={duplicating.newId}
+            onChange={e => setDuplicating({ ...duplicating, newId: e.target.value })}
+            placeholder="new-scenario-id"
+          />
+        </Modal>
       )}
 
       {editor && (
-        <div className="fixed inset-0 bg-[var(--color-background-translucent)] z-50 flex items-center justify-center p-4">
-          <div className="bg-[var(--color-surface-solid)] border border-[var(--color-border)] rounded-lg p-5 w-full max-w-3xl space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-[var(--color-text-primary)]">
-                {editor.existingId
-                  ? `${readOnly ? 'View' : 'Edit'} ${editor.existingId}`
-                  : 'New scenario'}
-              </h3>
-              <button
-                className="text-[var(--color-text-secondary)]"
-                onClick={() => setEditor(null)}
-              >
-                <X className="w-5 h-5" />
+        <Modal
+          open
+          onClose={() => setEditor(null)}
+          title={
+            editor.existingId
+              ? `${readOnly ? 'View' : 'Edit'} ${editor.existingId}`
+              : 'New scenario'
+          }
+          size="wide"
+          closeOnBackdrop={false}
+          testId="scenario-editor-modal"
+          footer={
+            <>
+              <button className="btn btn-secondary" onClick={() => setEditor(null)}>
+                Close
               </button>
-            </div>
+              {!readOnly && (
+                <button className="btn btn-primary flex items-center gap-2" onClick={save}>
+                  <Save className="w-4 h-4" /> Save
+                </button>
+              )}
+            </>
+          }
+        >
+          <div className="space-y-3">
             {readOnly && (
               <p className="text-sm text-[var(--color-text-secondary)]">
                 Provided by {editor.source}; read-only. Duplicate it to make an editable copy.
@@ -380,18 +394,8 @@ const WalkthroughsPage = () => {
                 {saveError}
               </div>
             )}
-            <div className="flex justify-end gap-2">
-              <button className="btn btn-secondary" onClick={() => setEditor(null)}>
-                Close
-              </button>
-              {!readOnly && (
-                <button className="btn btn-primary flex items-center gap-2" onClick={save}>
-                  <Save className="w-4 h-4" /> Save
-                </button>
-              )}
-            </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

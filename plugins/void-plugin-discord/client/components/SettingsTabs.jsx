@@ -3,7 +3,7 @@ import { KeyRound, Hash, Sparkles, Gauge, AlertTriangle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { ToggleSwitch, CustomSelect, confirm } from '@void/components/ui';
 import { parseIdList } from '../lib/view.js';
-import { request } from '../lib/request.js';
+import { usePluginApi } from '@void/contexts/PluginContext';
 
 const Section = ({ icon: Icon, title, children, testId }) => (
   <div className="card space-y-4" data-testid={testId}>
@@ -34,6 +34,7 @@ const NumberField = ({ label, value, onChange, step = 1, min, max, testId }) => 
 // ---- Overview: on/off, dry run, token, rate limits ----
 
 const TokenForm = ({ tokenSet, refresh }) => {
+  const { request } = usePluginApi();
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -223,6 +224,7 @@ export const ChannelsTab = ({ settings, saveSettings }) => {
 // ---- Behaviour: persona, name, stored text, unprompted messages, rate limits ----
 
 export const BehaviourTab = ({ settings, saveSettings }) => {
+  const { request } = usePluginApi();
   const [templates, setTemplates] = useState([]);
   const [name, setName] = useState(settings.name);
   const [unprompted, setUnprompted] = useState(settings.unprompted);
@@ -230,7 +232,7 @@ export const BehaviourTab = ({ settings, saveSettings }) => {
 
   useEffect(() => {
     request('/templates').then(data => data && setTemplates(data.templates));
-  }, []);
+  }, [request]);
 
   const toggleStoreText = async storeText => {
     if (!storeText) return saveSettings({ storeText: false });

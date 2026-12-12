@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Server, Download, Play, Square, RefreshCw, X } from 'lucide-react';
+import { Server, Download, Play, Square, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { sendJson, errorMessage } from './api';
 import useSseAction from './useSseAction';
 import { Pill, StreamLog, ConfirmButton, inputClass } from './ui';
+import { Spinner } from '../ui';
 import { splashStateView } from './splashState';
 
 const formatContext = n => (n >= 1000000 ? '1M' : `${n / 1024}K`) + ' tokens';
@@ -165,11 +166,7 @@ const SplashCard = ({ status, onChanged }) => {
             data-testid="splash-install"
             className="btn btn-primary flex items-center gap-2"
           >
-            {install.running ? (
-              <RefreshCw className="w-4 h-4 animate-spin" />
-            ) : (
-              <Download className="w-4 h-4" />
-            )}
+            {install.running ? <Spinner size={16} inline /> : <Download className="w-4 h-4" />}
             {installed ? 'Download model' : 'Install'}
             {selected ? ` (≈${formatGb(selected.downloadBytes)})` : ''}
           </button>
@@ -194,11 +191,7 @@ const SplashCard = ({ status, onChanged }) => {
             data-testid="splash-start"
             className="btn btn-primary flex items-center gap-2"
           >
-            {busy === 'start' ? (
-              <RefreshCw className="w-4 h-4 animate-spin" />
-            ) : (
-              <Play className="w-4 h-4" />
-            )}
+            {busy === 'start' ? <Spinner size={16} inline /> : <Play className="w-4 h-4" />}
             Start
           </button>
         )}
@@ -209,11 +202,7 @@ const SplashCard = ({ status, onChanged }) => {
             data-testid="splash-stop"
             className="btn btn-secondary flex items-center gap-2"
           >
-            {busy === 'stop' ? (
-              <RefreshCw className="w-4 h-4 animate-spin" />
-            ) : (
-              <Square className="w-4 h-4" />
-            )}
+            {busy === 'stop' ? <Spinner size={16} inline /> : <Square className="w-4 h-4" />}
             Stop
           </button>
         )}

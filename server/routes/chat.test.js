@@ -8,19 +8,24 @@ const stub = (rel, exports) => {
   const file = require.resolve(path.join(__dirname, rel));
   require.cache[file] = { id: file, filename: file, loaded: true, exports };
 };
+const { HttpError } = require('../lib/http-error');
+
+// next: what the stubbed service call resolves to, or an Error it rejects with
 let next = null;
-stub('../services/prompt-executor.js', { executeChat: async () => next });
-stub('../services/chat-service.js', {});
+const answer = async () => { if (next instanceof Error) throw next; return next; };
+stub('../services/prompt-executor.js', { executeChat: answer });
+stub('../services/chat-service.js', { createBranch: answer, deleteBranch: answer });
 const router = require('./chat');
 
-const post = (body) => new Promise((resolve) => {
+const call = (method, url, body = {}) => new Promise((resolve) => {
   const req = new EventEmitter();
-  Object.assign(req, { method: 'POST', url: '/c1/message', originalUrl: '/c1/message', headers: {}, body });
-  const res = { statusCode: 200 };
+  Object.assign(req, { method, url, originalUrl: url, headers: {}, query: {}, body });
+  const res = { statusCode: 200, headersSent: false };
   res.status = (c) => { res.statusCode = c; return res; };
   res.json = (b) => { res.body = b; resolve(res); return res; };
   router.handle(req, res, () => resolve(res));
 });
+const post = (body) => call('POST', '/c1/message', body);
 
 test('PRESET_NOT_READY maps to 409 with the full body', async () => {
   next = { success: false, code: 'PRESET_NOT_READY', error: 'Splash is stopped', fix: { kind: 'startRuntime', runtime: 'splash' }, presetId: 'local' };
@@ -36,11 +41,35 @@ test('NO_PRESET_ASSIGNED maps to 409 with the full body', async () => {
   assert.deepEqual(res.body, next);
 });
 
-test('other failures keep their status and success stays 200', async () => {
-  next = { success: false, error: 'Chat not found' };
-  assert.equal((await post({ content: 'hi' })).statusCode, 404);
-  next = { success: false, error: 'boom' };
-  assert.equal((await post({ content: 'hi' })).statusCode, 500);
+test('a missing chat or template answers 404 with its message; other failures 500; success 200', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  next = new HttpError(404, 'Chat "c1" not found');
+  let res = await post({ content: 'hi' });
+  assert.equal(res.statusCode, 404);
+  assert.deepEqual(res.body, { success: false, error: 'Chat "c1" not found' });
+  next = { success: false, error: 'boom', provider: 'p' };
+  res = await post({ content: 'hi' });
+  assert.equal(res.statusCode, 500);
+  assert.deepEqual(res.body, next, 'a failed generation keeps its full body');
   next = { success: true };
   assert.equal((await post({ content: 'hi' })).statusCode, 200);
+});
+
+test('branch create and delete answer with the status the service throws', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const cases = [
+    ['POST', '/c1/branch', new HttpError(404, 'Fork point message not found'), 404],
+    ['POST', '/c1/branch', new HttpError(404, 'Chat "c1" not found'), 404],
+    ['DELETE', '/c1/branch/branch-main', new HttpError(400, 'Cannot delete the main branch'), 400],
+    ['DELETE', '/c1/branch/b9', new HttpError(404, 'Branch "b9" not found'), 404]
+  ];
+  for (const [method, url, error, status] of cases) {
+    next = error;
+    const res = await call(method, url);
+    assert.equal(res.statusCode, status, `${method} ${url}`);
+    assert.deepEqual(res.body, { success: false, error: error.message });
+  }
+  next = { success: true, branch: { id: 'b1' } };
+  assert.equal((await call('POST', '/c1/branch')).statusCode, 201);
+  assert.equal((await call('DELETE', '/c1/branch/b1')).statusCode, 200);
 });

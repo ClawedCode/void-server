@@ -38,7 +38,6 @@ const createQueuesRoutes = ({ store = getSlotQueueStore(), audit = require('../s
   router.post('/:owner/:name/reorder', async (req, res) => {
     const { owner, name } = queueOf(req);
     const ids = req.body?.ids;
-    console.log(`🔀 POST /api/queues/${owner}/${name}/reorder ids=${Array.isArray(ids) ? ids.length : 'invalid'}`);
     const queue = await store.reorder(owner, name, ids);
     audit.record(req, 'queue.reorder', `${owner}/${name}`, { count: ids.length });
     res.json({ success: true, queue });
@@ -47,7 +46,6 @@ const createQueuesRoutes = ({ store = getSlotQueueStore(), audit = require('../s
   router.post('/:owner/:name/items/:id/retry', async (req, res) => {
     const { owner, name } = queueOf(req);
     const id = assertSafeId(req.params.id, 'item id');
-    console.log(`🔄 POST /api/queues/${owner}/${name}/items/${id}/retry`);
     const queue = await store.retry(owner, name, id);
     audit.record(req, 'queue.retry', `${owner}/${name}`, { id });
     res.json({ success: true, queue });
@@ -56,7 +54,6 @@ const createQueuesRoutes = ({ store = getSlotQueueStore(), audit = require('../s
   router.delete('/:owner/:name/items/:id', async (req, res) => {
     const { owner, name } = queueOf(req);
     const id = assertSafeId(req.params.id, 'item id');
-    console.log(`🗑️ DELETE /api/queues/${owner}/${name}/items/${id}`);
     const queue = await store.remove(owner, name, id);
     audit.record(req, 'queue.remove', `${owner}/${name}`, { id });
     res.json({ success: true, queue });

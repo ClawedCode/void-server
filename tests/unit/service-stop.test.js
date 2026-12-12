@@ -52,10 +52,14 @@ test('federation peer discovery runs as a 5-minute scheduler job; stop removes i
   assert.equal(disconnected, true)
 })
 
-test('backup routes stop removes the backup job', async () => {
-  const backupRoutes = require('../../server/routes/backup')
-  assert.equal(typeof backupRoutes.stop, 'function')
-  assert.equal(typeof backupRoutes.start, 'function')
-  await backupRoutes.stop()
+test('backup service stop removes the backup job', async () => {
+  const backup = require('../../server/services/backup-service')
+  assert.equal(typeof backup.start, 'function')
+  const service = backup.getBackupService()
+  assert.equal(backup.getBackupService(), service, 'one shared instance')
+  service.config = { schedule: 'daily', time: '02:00', enabled: false } // as start() would load it, without touching data/
+  getScheduler().register(service.jobDefinition())
+  assert.ok(job('backup'))
+  await backup.stop()
   assert.equal(job('backup'), null)
 })

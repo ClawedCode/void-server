@@ -1,6 +1,7 @@
 import React from 'react';
 
-function ToggleSwitch({ enabled, onChange, disabled = false, label, testId }) {
+// On/off switch over a native checkbox. `ariaLabel` names it when there is no visible `label`.
+function ToggleSwitch({ enabled, onChange, disabled = false, label, ariaLabel, testId }) {
   return (
     <div className="flex items-center gap-3">
       {label && (
@@ -12,7 +13,7 @@ function ToggleSwitch({ enabled, onChange, disabled = false, label, testId }) {
         <input
           type="checkbox"
           role="switch"
-          aria-label={label}
+          aria-label={label || ariaLabel}
           className="sr-only peer"
           checked={enabled}
           onChange={e => onChange(e.target.checked)}

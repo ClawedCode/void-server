@@ -287,39 +287,6 @@ async function updateTrackMetadata(trackId, updates) {
 }
 
 /**
- * Mark track as used in a post
- * @param {string} trackId - Track ID
- * @param {string} postId - Post ID where track was used
- * @returns {Promise<object>} - Updated track
- */
-async function markTrackAsUsed(trackId, postId) {
-  const index = await loadIndex();
-  const trackIndex = index.tracks.findIndex(t => t.id === trackId);
-
-  if (trackIndex === -1) {
-    throw new Error(`Track ${trackId} not found`);
-  }
-
-  const track = index.tracks[trackIndex];
-
-  if (!track.usedInPosts) {
-    track.usedInPosts = [];
-  }
-
-  if (!track.usedInPosts.includes(postId)) {
-    track.usedInPosts.push(postId);
-  }
-
-  await saveIndex(index);
-
-  // Update individual metadata file
-  const metaPath = path.join(LIBRARY_DIR, `${trackId}.json`);
-  await writeJsonAtomic(metaPath, track);
-
-  return track;
-}
-
-/**
  * Delete a track from the library
  * @param {string} trackId - Track ID
  */
@@ -450,7 +417,6 @@ module.exports = {
   findTrackAudio,
   updateTrackMood,
   updateTrackMetadata,
-  markTrackAsUsed,
   deleteTrack,
   getMoodStats,
   addTrack,

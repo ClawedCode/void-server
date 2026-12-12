@@ -15,6 +15,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { Modal, Spinner } from '../ui';
 import {
   filterByScope,
   isScope,
@@ -344,7 +345,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
       <div data-testid="memories" className="space-y-3">
         {loading ? (
           <div className="card text-center py-8">
-            <RefreshCw size={24} className="mx-auto mb-2 animate-spin text-primary" />
+            <Spinner size={24} className="mb-2" />
             <p className="text-text-secondary">Loading memories...</p>
           </div>
         ) : visibleMemories.length === 0 ? (
@@ -521,190 +522,14 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
 
       {/* Edit Modal */}
       {showModal && (
-        <div
-          className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"
-          onClick={() => setShowModal(false)}
-        >
-          <div
-            className="border border-border rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto"
-            style={{ backgroundColor: 'var(--color-surface-solid)' }}
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="p-4 border-b border-border flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-text-primary">
-                {editingMemory ? 'Edit Memory' : 'New Memory'}
-              </h2>
-              <button
-                onClick={() => setShowModal(false)}
-                className="p-2 rounded hover:bg-border/50 text-text-secondary"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="p-4 space-y-4">
-              {/* Content */}
-              <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">
-                  Content
-                </label>
-                <textarea
-                  name="content"
-                  data-testid="memory-content"
-                  value={formData.content.text}
-                  onChange={e =>
-                    setFormData({
-                      ...formData,
-                      content: { ...formData.content, text: e.target.value },
-                    })
-                  }
-                  className="form-input w-full"
-                  rows={4}
-                  placeholder="Memory content..."
-                />
-              </div>
-
-              {/* Context */}
-              <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">
-                  Context
-                </label>
-                <input
-                  type="text"
-                  value={formData.content.context}
-                  onChange={e =>
-                    setFormData({
-                      ...formData,
-                      content: { ...formData.content, context: e.target.value },
-                    })
-                  }
-                  className="form-input w-full"
-                  placeholder="Where/when did this occur?"
-                />
-              </div>
-
-              {/* Category and Stage */}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-text-secondary mb-1">
-                    Category
-                  </label>
-                  <select
-                    value={formData.category}
-                    onChange={e => setFormData({ ...formData, category: e.target.value })}
-                    className="form-input w-full"
-                  >
-                    {MEMORY_CATEGORIES.map(cat => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-text-secondary mb-1">
-                    Stage
-                  </label>
-                  <select
-                    value={formData.stage}
-                    onChange={e => setFormData({ ...formData, stage: parseInt(e.target.value) })}
-                    className="form-input w-full"
-                  >
-                    {[1, 2, 3, 4, 5].map(s => (
-                      <option key={s} value={s}>
-                        Stage {s}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Type and Importance */}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-text-secondary mb-1">Type</label>
-                  <select
-                    value={formData.type}
-                    onChange={e => setFormData({ ...formData, type: e.target.value })}
-                    className="form-input w-full"
-                  >
-                    <option value="observation">Observation</option>
-                    <option value="interaction">Interaction</option>
-                    <option value="event">Event</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-text-secondary mb-1">
-                    Importance: {(formData.importance * 100).toFixed(0)}%
-                  </label>
-                  <input
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.1"
-                    value={formData.importance}
-                    onChange={e =>
-                      setFormData({ ...formData, importance: parseFloat(e.target.value) })
-                    }
-                    className="w-full"
-                  />
-                </div>
-              </div>
-
-              {/* Scope */}
-              <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">Scope</label>
-                <input
-                  value={formData.scope}
-                  onChange={e => setFormData({ ...formData, scope: e.target.value.trim() })}
-                  className="form-input w-full"
-                  placeholder="shared, space:<id> or person:<id>"
-                  data-testid="memory-scope-input"
-                />
-                <p className="text-xs text-text-tertiary mt-1">
-                  Shared memories are recalled everywhere. A space or person memory is only recalled
-                  where that scope is active, and is never shared with other servers.
-                </p>
-              </div>
-
-              {/* Tags */}
-              <div>
-                <label className="block text-sm font-medium text-text-secondary mb-1">Tags</label>
-                <div className="flex gap-2 mb-2">
-                  <input
-                    type="text"
-                    value={tagInput}
-                    onChange={e => setTagInput(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && (e.preventDefault(), handleAddTag())}
-                    className="form-input flex-1"
-                    placeholder="Add tag..."
-                  />
-                  <button type="button" onClick={handleAddTag} className="btn btn-secondary">
-                    Add
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {formData.tags.map(tag => (
-                    <span
-                      key={tag}
-                      className="text-xs px-2 py-1 rounded bg-primary/10 text-primary flex items-center gap-1"
-                    >
-                      {tag}
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveTag(tag)}
-                        className="hover:text-error"
-                      >
-                        <X size={12} />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Modal footer */}
-            <div className="p-4 border-t border-border flex items-center justify-end gap-2">
+        <Modal
+          open
+          onClose={() => setShowModal(false)}
+          title={editingMemory ? 'Edit Memory' : 'New Memory'}
+          size="lg"
+          testId="memory-edit-modal"
+          footer={
+            <>
               <button onClick={() => setShowModal(false)} className="btn btn-secondary">
                 Cancel
               </button>
@@ -712,54 +537,182 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                 <Save size={16} />
                 Save
               </button>
+            </>
+          }
+        >
+          <div className="space-y-4">
+            {/* Content */}
+            <div>
+              <label className="block text-sm font-medium text-text-secondary mb-1">Content</label>
+              <textarea
+                name="content"
+                data-testid="memory-content"
+                value={formData.content.text}
+                onChange={e =>
+                  setFormData({
+                    ...formData,
+                    content: { ...formData.content, text: e.target.value },
+                  })
+                }
+                className="form-input w-full"
+                rows={4}
+                placeholder="Memory content..."
+              />
+            </div>
+
+            {/* Context */}
+            <div>
+              <label className="block text-sm font-medium text-text-secondary mb-1">Context</label>
+              <input
+                type="text"
+                value={formData.content.context}
+                onChange={e =>
+                  setFormData({
+                    ...formData,
+                    content: { ...formData.content, context: e.target.value },
+                  })
+                }
+                className="form-input w-full"
+                placeholder="Where/when did this occur?"
+              />
+            </div>
+
+            {/* Category and Stage */}
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-text-secondary mb-1">
+                  Category
+                </label>
+                <select
+                  value={formData.category}
+                  onChange={e => setFormData({ ...formData, category: e.target.value })}
+                  className="form-input w-full"
+                >
+                  {MEMORY_CATEGORIES.map(cat => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-text-secondary mb-1">Stage</label>
+                <select
+                  value={formData.stage}
+                  onChange={e => setFormData({ ...formData, stage: parseInt(e.target.value) })}
+                  className="form-input w-full"
+                >
+                  {[1, 2, 3, 4, 5].map(s => (
+                    <option key={s} value={s}>
+                      Stage {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Type and Importance */}
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-text-secondary mb-1">Type</label>
+                <select
+                  value={formData.type}
+                  onChange={e => setFormData({ ...formData, type: e.target.value })}
+                  className="form-input w-full"
+                >
+                  <option value="observation">Observation</option>
+                  <option value="interaction">Interaction</option>
+                  <option value="event">Event</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-text-secondary mb-1">
+                  Importance: {(formData.importance * 100).toFixed(0)}%
+                </label>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.1"
+                  value={formData.importance}
+                  onChange={e =>
+                    setFormData({ ...formData, importance: parseFloat(e.target.value) })
+                  }
+                  className="w-full"
+                />
+              </div>
+            </div>
+
+            {/* Scope */}
+            <div>
+              <label className="block text-sm font-medium text-text-secondary mb-1">Scope</label>
+              <input
+                value={formData.scope}
+                onChange={e => setFormData({ ...formData, scope: e.target.value.trim() })}
+                className="form-input w-full"
+                placeholder="shared, space:<id> or person:<id>"
+                data-testid="memory-scope-input"
+              />
+              <p className="text-xs text-text-tertiary mt-1">
+                Shared memories are recalled everywhere. A space or person memory is only recalled
+                where that scope is active, and is never shared with other servers.
+              </p>
+            </div>
+
+            {/* Tags */}
+            <div>
+              <label className="block text-sm font-medium text-text-secondary mb-1">Tags</label>
+              <div className="flex gap-2 mb-2">
+                <input
+                  type="text"
+                  value={tagInput}
+                  onChange={e => setTagInput(e.target.value)}
+                  onKeyDown={e => e.key === 'Enter' && (e.preventDefault(), handleAddTag())}
+                  className="form-input flex-1"
+                  placeholder="Add tag..."
+                />
+                <button type="button" onClick={handleAddTag} className="btn btn-secondary">
+                  Add
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {formData.tags.map(tag => (
+                  <span
+                    key={tag}
+                    className="text-xs px-2 py-1 rounded bg-primary/10 text-primary flex items-center gap-1"
+                  >
+                    {tag}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveTag(tag)}
+                      className="hover:text-error"
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* Delete Confirmation Modal */}
       {deleteConfirm && (
-        <div
-          className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"
-          onClick={() => setDeleteConfirm(null)}
-          data-testid="delete-confirm-modal"
-        >
-          <div
-            className="border border-border rounded-lg max-w-md w-full"
-            style={{ backgroundColor: 'var(--color-surface-solid)' }}
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="p-4 border-b border-border flex items-center gap-3">
-              <div className="p-2 rounded-full bg-error/10">
-                <Trash2 size={20} className="text-error" />
-              </div>
-              <div>
-                <h2 className="text-lg font-semibold text-text-primary">Delete Memory</h2>
-                <p className="text-sm text-text-secondary">This action cannot be undone</p>
-              </div>
+        <Modal
+          open
+          onClose={() => setDeleteConfirm(null)}
+          title="Delete Memory"
+          description="This action cannot be undone"
+          icon={
+            <div className="p-2 rounded-full bg-error/10">
+              <Trash2 size={20} className="text-error" />
             </div>
-
-            <div className="p-4">
-              <p className="text-sm text-text-secondary mb-3">
-                Are you sure you want to delete this memory?
-              </p>
-              <div className="p-3 rounded bg-background border border-border">
-                <p className="text-sm text-text-primary line-clamp-3">
-                  {deleteConfirm.content?.text || deleteConfirm.content || 'No content'}
-                </p>
-                <div className="flex items-center gap-2 mt-2">
-                  <div
-                    className="w-2 h-2 rounded-full"
-                    style={{ backgroundColor: categoryColor(deleteConfirm.category) }}
-                  />
-                  <span className="text-xs text-text-tertiary capitalize">
-                    {deleteConfirm.category}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="p-4 border-t border-border flex items-center justify-end gap-2">
+          }
+          size="narrow"
+          testId="delete-confirm-modal"
+          footer={
+            <>
               <button
                 onClick={() => setDeleteConfirm(null)}
                 className="btn btn-secondary"
@@ -775,9 +728,27 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                 <Trash2 size={16} />
                 Delete
               </button>
+            </>
+          }
+        >
+          <p className="text-sm text-text-secondary mb-3">
+            Are you sure you want to delete this memory?
+          </p>
+          <div className="p-3 rounded bg-background border border-border">
+            <p className="text-sm text-text-primary line-clamp-3">
+              {deleteConfirm.content?.text || deleteConfirm.content || 'No content'}
+            </p>
+            <div className="flex items-center gap-2 mt-2">
+              <div
+                className="w-2 h-2 rounded-full"
+                style={{ backgroundColor: categoryColor(deleteConfirm.category) }}
+              />
+              <span className="text-xs text-text-tertiary capitalize">
+                {deleteConfirm.category}
+              </span>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

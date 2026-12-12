@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import toast from 'react-hot-toast';
 import {
   ensureOwnerKey,
@@ -6,6 +6,7 @@ import {
   fetchOwnerStatus,
   loginWithPassword,
 } from '../utils/owner';
+import { Modal } from './ui';
 
 const MESSAGES = {
   invalid: { password: 'Incorrect password', key: 'Invalid owner key' },
@@ -22,6 +23,7 @@ const OwnerGate = () => {
   const [passwordSet, setPasswordSet] = useState(false);
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
+  const inputRef = useRef(null);
 
   useEffect(() => {
     ensureOwnerKey();
@@ -67,35 +69,36 @@ const OwnerGate = () => {
     );
   };
 
-  if (!open) return null;
-
   const isPassword = mode === 'password';
 
   return (
-    <div className="fixed inset-0 bg-black/80 z-[200] flex items-center justify-center p-4">
-      <form
-        onSubmit={submit}
-        className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg w-full max-w-md p-6"
-      >
-        <h2 className="text-lg font-semibold text-[var(--color-text-primary)] mb-2">
-          {isPassword ? 'Owner sign-in' : 'Owner key required'}
-        </h2>
-        <p className="text-sm text-[var(--color-text-secondary)] mb-4">
-          {isPassword ? (
-            'Enter the owner password to sign this device in.'
-          ) : (
-            <>
-              Paste the contents of <code>data/.owner-key</code> from the server to unlock this
-              action.
-              {!passwordSet &&
-                ' To sign in from phones and other devices, set an owner password in Settings on the server machine.'}
-            </>
-          )}
-        </p>
+    <Modal
+      open={open}
+      onClose={() => setOpen(false)}
+      title={isPassword ? 'Owner sign-in' : 'Owner key required'}
+      description={
+        isPassword ? (
+          'Enter the owner password to sign this device in.'
+        ) : (
+          <>
+            Paste the contents of <code>data/.owner-key</code> from the server to unlock this
+            action.
+            {!passwordSet &&
+              ' To sign in from phones and other devices, set an owner password in Settings on the server machine.'}
+          </>
+        )
+      }
+      size="narrow"
+      initialFocusRef={inputRef}
+      closeOnBackdrop={false}
+      testId="owner-gate"
+    >
+      <form onSubmit={submit}>
         <input
+          ref={inputRef}
           type="password"
-          autoFocus
           autoComplete={isPassword ? 'current-password' : 'off'}
+          aria-label={isPassword ? 'Owner password' : 'Owner key'}
           className="form-input w-full mb-4"
           placeholder={isPassword ? 'Owner password' : 'Owner key'}
           value={value}
@@ -123,7 +126,7 @@ const OwnerGate = () => {
           </div>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 };
 

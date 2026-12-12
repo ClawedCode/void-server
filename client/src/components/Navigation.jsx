@@ -5,9 +5,7 @@ import {
   ChevronRight,
   ChevronLeft,
   ArrowUpCircle,
-  RefreshCw,
   Copy,
-  X,
   Terminal,
   Check,
   Search,
@@ -27,6 +25,7 @@ import { useFeatures } from '../hooks/useFeatures';
 import { useNavBadges } from '../hooks/useNavBadges';
 import NavIcon from './NavIcon';
 import { copyText } from '../utils/clipboard';
+import { Modal, Spinner } from './ui';
 
 // Count or short word beside a nav item (lib/navBadges.js). Collapsed, it shrinks to a dot on the icon.
 const NavBadge = ({ value, testId }) => (
@@ -189,6 +188,8 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [], onOpenPalette })
   }, [versionCheck, handleUpdate, isUpdating]);
 
   // Copy Docker command to clipboard
+  const closeDockerModal = () => setDockerModal({ show: false, command: '' });
+
   const copyDockerCommand = async () => {
     if (!(await copyText(dockerModal.command, { success: 'Command copied to clipboard' }))) return;
     setCopied(true);
@@ -480,11 +481,7 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [], onOpenPalette })
                       title={`Update to v${updateInfo.latestVersion}`}
                       disabled={isUpdating}
                     >
-                      {isUpdating ? (
-                        <RefreshCw size={12} className="animate-spin" />
-                      ) : (
-                        <ArrowUpCircle size={12} />
-                      )}
+                      {isUpdating ? <Spinner size={12} inline /> : <ArrowUpCircle size={12} />}
                       <span>v{updateInfo.latestVersion}</span>
                     </button>
                   )}
@@ -528,84 +525,20 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [], onOpenPalette })
 
       {/* Docker Update Modal */}
       {dockerModal.show && (
-        <div
-          className="fixed inset-0 bg-black/70 z-[100] flex items-center justify-center p-4"
-          onClick={() => setDockerModal({ show: false, command: '' })}
-        >
-          <div
-            className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg w-full max-w-lg shadow-2xl"
-            onClick={e => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div className="flex items-center justify-between p-4 border-b border-[var(--color-border)]">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-info/10 text-info">
-                  <Terminal size={20} />
-                </div>
-                <div>
-                  <h2 className="text-lg font-bold text-[var(--color-text-primary)]">
-                    Docker Update Required
-                  </h2>
-                  <p className="text-xs text-[var(--color-text-secondary)]">
-                    Run this command on your host machine
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setDockerModal({ show: false, command: '' })}
-                className="p-2 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors"
-              >
-                <X size={20} />
-              </button>
+        <Modal
+          open
+          onClose={closeDockerModal}
+          title="Docker Update Required"
+          description="Run this command on your host machine"
+          icon={
+            <div className="p-2 rounded-lg bg-info/10 text-info">
+              <Terminal size={20} />
             </div>
-
-            {/* Modal Content */}
-            <div className="p-4 space-y-4">
-              {dockerModal.watchtowerError && (
-                <div className="p-3 bg-warning/10 border border-warning/30 rounded-lg">
-                  <p className="text-sm text-warning">
-                    <strong>Automatic update unavailable:</strong> {dockerModal.watchtowerError}
-                  </p>
-                  <p className="text-xs text-warning/70 mt-1">
-                    Tip: Enable Watchtower in docker-compose.yml for automatic updates.
-                  </p>
-                </div>
-              )}
-
-              <p className="text-sm text-[var(--color-text-secondary)]">
-                Run the following command on your host machine to update:
-              </p>
-
-              {/* Command Box */}
-              <div className="relative">
-                <pre className="bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg p-4 pr-12 font-mono text-sm text-[var(--color-text-primary)] overflow-x-auto whitespace-pre-wrap break-all">
-                  {dockerModal.command}
-                </pre>
-                <button
-                  onClick={copyDockerCommand}
-                  className={`absolute top-2 right-2 p-2 rounded transition-colors ${
-                    copied
-                      ? 'bg-success/20 text-success'
-                      : 'bg-[var(--color-surface)] hover:bg-[var(--color-border)] text-[var(--color-text-secondary)]'
-                  }`}
-                  title="Copy to clipboard"
-                >
-                  {copied ? <Check size={16} /> : <Copy size={16} />}
-                </button>
-              </div>
-
-              <p className="text-xs text-[var(--color-text-tertiary)]">
-                This will stop the container, pull the latest image, and restart with the new
-                version.
-              </p>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="p-4 border-t border-[var(--color-border)] flex justify-end gap-3">
-              <button
-                onClick={() => setDockerModal({ show: false, command: '' })}
-                className="btn btn-secondary text-sm"
-              >
+          }
+          testId="docker-update-modal"
+          footer={
+            <>
+              <button onClick={closeDockerModal} className="btn btn-secondary text-sm">
                 Close
               </button>
               <button
@@ -615,9 +548,48 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [], onOpenPalette })
                 {copied ? <Check size={14} /> : <Copy size={14} />}
                 {copied ? 'Copied!' : 'Copy Command'}
               </button>
+            </>
+          }
+        >
+          <div className="space-y-4">
+            {dockerModal.watchtowerError && (
+              <div className="p-3 bg-warning/10 border border-warning/30 rounded-lg">
+                <p className="text-sm text-warning">
+                  <strong>Automatic update unavailable:</strong> {dockerModal.watchtowerError}
+                </p>
+                <p className="text-xs text-warning/70 mt-1">
+                  Tip: Enable Watchtower in docker-compose.yml for automatic updates.
+                </p>
+              </div>
+            )}
+
+            <p className="text-sm text-[var(--color-text-secondary)]">
+              Run the following command on your host machine to update:
+            </p>
+
+            {/* Command Box */}
+            <div className="relative">
+              <pre className="bg-[var(--color-background)] border border-[var(--color-border)] rounded-lg p-4 pr-12 font-mono text-sm text-[var(--color-text-primary)] overflow-x-auto whitespace-pre-wrap break-all">
+                {dockerModal.command}
+              </pre>
+              <button
+                onClick={copyDockerCommand}
+                className={`absolute top-2 right-2 p-2 rounded transition-colors ${
+                  copied
+                    ? 'bg-success/20 text-success'
+                    : 'bg-[var(--color-surface)] hover:bg-[var(--color-border)] text-[var(--color-text-secondary)]'
+                }`}
+                title="Copy to clipboard"
+              >
+                {copied ? <Check size={16} /> : <Copy size={16} />}
+              </button>
             </div>
+
+            <p className="text-xs text-[var(--color-text-tertiary)]">
+              This will stop the container, pull the latest image, and restart with the new version.
+            </p>
           </div>
-        </div>
+        </Modal>
       )}
     </>
   );

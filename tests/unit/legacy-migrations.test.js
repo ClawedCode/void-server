@@ -1,4 +1,4 @@
-// The core migrations that move pre-v0.8 data (config/, backups/, the old wallet plugin dir) into
+// The core migrations that move legacy data (config/, backups/, the old wallet plugin dir) into
 // the data directory: each is checked on a fixture of the old layout, on an already-current layout,
 // and when both exist (the data dir copy wins and the old copy stays where it was).
 const test = require('node:test')
@@ -55,7 +55,8 @@ test('the core migrations directory is valid and numbered in order', () => {
     '004-memories-to-data-dir',
     '005-prompts-to-data-dir',
     '006-wallets-to-data-dir',
-    '007-neo4j-config-to-data-dir'
+    '007-neo4j-config-to-data-dir',
+    '008-plugin-config-to-data-dir'
   ])
 })
 
@@ -310,7 +311,7 @@ test('007 moves config/neo4j.json into the data dir', async () => {
 
   assert.equal(read(path.join(dataDir, 'neo4j.json')), '{"uri":"bolt://db:7687"}')
   assert.equal(exists(path.join(appDir, 'config/neo4j.json')), false)
-  assert.equal(read(path.join(appDir, 'config/plugins.json')), '{}', 'config/plugins.json is current, not legacy')
+  assert.equal(read(path.join(appDir, 'config/plugins.json')), '{}', 'config/plugins.json is migration 008\'s')
   assert.deepEqual(lines, ['📦 Migrated neo4j.json from config/ to data/'])
 
   const after = snapshot(dataDir)
@@ -331,4 +332,71 @@ test('007 keeps data/neo4j.json when both exist', async () => {
 
   assert.equal(read(path.join(dataDir, 'neo4j.json')), 'new')
   assert.equal(read(path.join(appDir, 'config/neo4j.json')), 'old')
+})
+
+// --- 008 plugin config ----------------------------------------------------------------------------
+
+const PLUGIN_CONFIG = JSON.stringify({ 'void-plugin-mud': { enabled: false, mountPath: '/play', navConfig: { navTitle: 'Play' } } })
+const M008 = '008-plugin-config-to-data-dir'
+
+test('008 copies config/plugins.json to data/config/plugins.json and keeps the old file as a backup', async () => {
+  const { appDir, dataDir, ctx, lines } = setup()
+  write(path.join(appDir, 'config/plugins.json'), PLUGIN_CONFIG)
+  write(path.join(appDir, 'config/secrets-allowlist.json'), '[]')
+
+  await run(M008, ctx)
+
+  assert.equal(read(path.join(dataDir, 'config/plugins.json')), PLUGIN_CONFIG)
+  assert.equal(exists(path.join(appDir, 'config/plugins.json')), false)
+  assert.equal(read(path.join(appDir, 'config/plugins.migrated.json')), PLUGIN_CONFIG)
+  assert.equal(read(path.join(appDir, 'config/secrets-allowlist.json')), '[]', 'other config/ files stay')
+  assert.deepEqual(fs.readdirSync(path.join(dataDir, 'config')), ['plugins.json'], 'no temp file left behind')
+  assert.deepEqual(lines, ['📦 Migrated plugins.json from config/ to data/config/', '📦 Kept the old file as config/plugins.migrated.json'])
+
+  const after = { app: snapshot(appDir), data: snapshot(dataDir) }
+  await run(M008, ctx)
+  assert.deepEqual({ app: snapshot(appDir), data: snapshot(dataDir) }, after, 'a second run changes nothing')
+})
+
+test('008 is a no-op on the current layout and on a fresh install', async () => {
+  await assertNoOpOnCurrentLayout(M008, (dataDir) => write(path.join(dataDir, 'config/plugins.json'), PLUGIN_CONFIG))
+  await assertNoOpOnCurrentLayout(M008, () => {})
+})
+
+test('008 keeps data/config/plugins.json when both exist and sets the old file aside', async () => {
+  const { appDir, dataDir, ctx } = setup()
+  write(path.join(appDir, 'config/plugins.json'), 'old')
+  write(path.join(dataDir, 'config/plugins.json'), 'new')
+
+  await run(M008, ctx)
+
+  assert.equal(read(path.join(dataDir, 'config/plugins.json')), 'new')
+  assert.equal(read(path.join(appDir, 'config/plugins.migrated.json')), 'old')
+})
+
+test('008 never overwrites an earlier backup: the old file then stays where it is', async () => {
+  const { appDir, dataDir, ctx, lines } = setup()
+  write(path.join(appDir, 'config/plugins.json'), 'old')
+  write(path.join(appDir, 'config/plugins.migrated.json'), 'older')
+  write(path.join(dataDir, 'config/plugins.json'), 'new')
+
+  await run(M008, ctx)
+
+  assert.equal(read(path.join(dataDir, 'config/plugins.json')), 'new')
+  assert.equal(read(path.join(appDir, 'config/plugins.json')), 'old')
+  assert.equal(read(path.join(appDir, 'config/plugins.migrated.json')), 'older')
+  assert.match(lines.at(-1), /already exists; config\/plugins\.json is left where it is/)
+})
+
+test('008 still succeeds when config/ cannot be written (a read-only mount)', { skip: process.getuid?.() === 0 && 'root ignores directory permissions' }, async (t) => {
+  const { appDir, dataDir, ctx, lines } = setup()
+  write(path.join(appDir, 'config/plugins.json'), PLUGIN_CONFIG)
+  fs.chmodSync(path.join(appDir, 'config'), 0o555)
+  t.after(() => fs.chmodSync(path.join(appDir, 'config'), 0o755))
+
+  await run(M008, ctx)
+
+  assert.equal(read(path.join(dataDir, 'config/plugins.json')), PLUGIN_CONFIG)
+  assert.equal(read(path.join(appDir, 'config/plugins.json')), PLUGIN_CONFIG)
+  assert.match(lines.at(-1), /Could not rename config\/plugins\.json/)
 })

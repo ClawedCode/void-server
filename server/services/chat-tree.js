@@ -9,6 +9,7 @@
  */
 
 const crypto = require('crypto');
+const { HttpError } = require('../lib/http-error');
 
 const CURRENT_SCHEMA_VERSION = 2;
 const MAIN_BRANCH_ID = 'branch-main';
@@ -187,17 +188,18 @@ function getTreeStructure(chat) {
 // Changes to a chat (applied in place; the caller saves the chat when success is not false)
 // ============================================================================
 
-const branchNotFound = (branchId) => ({ success: false, error: `Branch "${branchId}" not found` });
+const branchNotFoundMessage = (branchId) => `Branch "${branchId}" not found`;
+const branchNotFound = (branchId) => ({ success: false, error: branchNotFoundMessage(branchId) });
 
 /**
- * Create a new branch forking from a specific message
+ * Create a new branch forking from a specific message (a missing fork point throws a 404 HttpError)
  */
 function createBranch(chat, options = {}) {
   const { forkPointMessageId, name } = options;
 
   // Validate fork point exists (unless creating from scratch)
   if (forkPointMessageId && !chat.messages[forkPointMessageId]) {
-    return { success: false, error: 'Fork point message not found' };
+    throw new HttpError(404, 'Fork point message not found');
   }
 
   const now = new Date().toISOString();
@@ -250,16 +252,16 @@ function updateBranch(chat, branchId, updates) {
 }
 
 /**
- * Delete a branch (and optionally its messages)
+ * Delete a branch (and optionally its messages). Throws an HttpError: 404 for an unknown branch, 400 for the main one.
  */
 function deleteBranch(chat, branchId, deleteMessages = false) {
   const branchIndex = chat.branches.findIndex(b => b.id === branchId);
-  if (branchIndex === -1) return branchNotFound(branchId);
+  if (branchIndex === -1) throw new HttpError(404, branchNotFoundMessage(branchId));
 
   const branch = chat.branches[branchIndex];
 
   if (branch.id === MAIN_BRANCH_ID) {
-    return { success: false, error: 'Cannot delete the main branch' };
+    throw new HttpError(400, 'Cannot delete the main branch');
   }
 
   // If deleting messages, remove all messages unique to this branch

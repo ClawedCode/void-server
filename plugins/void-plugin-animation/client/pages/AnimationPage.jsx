@@ -5,8 +5,8 @@ import { PageHeader, Spinner, confirm } from '@void/components/ui';
 import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import SourcePanel from '../components/SourcePanel.jsx';
 import CreationsPanel from '../components/CreationsPanel.jsx';
-import { request } from '../lib/request.js';
-import { DEFAULT_SETTINGS, anyRendering, createBody, defaultParams, previewBody, randomSeed } from '../lib/view.js';
+import { usePluginApi } from '@void/contexts/PluginContext';
+import { DEFAULT_SETTINGS, anyRendering, createBody, defaultParams, previewBody, randomSeed, requestError } from '../lib/view.js';
 
 const POLL_MS = 2000;
 
@@ -36,6 +36,7 @@ const PreviewPanel = ({ preview }) => {
 // Creations workspace: pick a skill (or import HTML), tweak params, seed and profile, preview a frame,
 // render a video, then review the creations (approve, reject, export to IPFS, delete).
 export default function AnimationPage() {
+  const { json, request } = usePluginApi();
   const [status, setStatus] = useState(null);
   const [skills, setSkills] = useState([]);
   const [skill, setSkill] = useState(null);
@@ -53,7 +54,7 @@ export default function AnimationPage() {
     const data = await request('/creations');
     setLoading(false);
     if (data) setCreations(data.creations);
-  }, []);
+  }, [request]);
 
   const loadStatus = useCallback(async () => {
     const [statusData, skillData] = await Promise.all([request('/status'), request('/skills')]);
@@ -62,7 +63,7 @@ export default function AnimationPage() {
       setSkills(skillData.skills);
       setSource(prev => (prev.skillId || !skillData.skills.length ? prev : { ...prev, skillId: skillData.skills[0].id }));
     }
-  }, []);
+  }, [request]);
 
   useEffect(() => {
     loadStatus();
@@ -81,7 +82,7 @@ export default function AnimationPage() {
     return () => {
       cancelled = true;
     };
-  }, [source.skillId]);
+  }, [request, source.skillId]);
 
   const rendering = anyRendering(creations);
   // Render progress lives on the creations, so they are re-read while one renders
@@ -104,7 +105,7 @@ export default function AnimationPage() {
 
   const checkImport = () =>
     run(async () => {
-      const data = await request('/import/check', { method: 'POST', body: { html: source.html }, quiet: true });
+      const data = await json('/import/check', { method: 'POST', body: { html: source.html } }).catch(requestError);
       setImportResult(data.error ? { error: data.error } : { ok: data });
       if (data.width) setSettings(prev => ({ ...prev, width: String(data.width), height: String(data.height) }));
     });
@@ -116,14 +117,14 @@ export default function AnimationPage() {
 
   const doPreview = () =>
     run(async () => {
-      const data = await request('/preview', { method: 'POST', body: previewBody(source, settings), quiet: true });
+      const data = await json('/preview', { method: 'POST', body: previewBody(source, settings) }).catch(requestError);
       if (data.error) return showError(data.error);
       setPreview(data);
     });
 
   const doRender = () =>
     run(async () => {
-      const data = await request('/creations', { method: 'POST', body: createBody(source, settings, title), quiet: true });
+      const data = await json('/creations', { method: 'POST', body: createBody(source, settings, title) }).catch(requestError);
       if (data.error) return showError(data.error);
       toast.success('Render started');
       setCreations(list => [data.creation, ...list]);

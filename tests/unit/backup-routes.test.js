@@ -6,6 +6,7 @@ const path = require('path')
 const express = require('express')
 const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-service')
 const backupRoutes = require('../../server/routes/backup')
+const { getBackupService } = require('../../server/services/backup-service')
 
 loadOrCreateKey(fs.mkdtempSync(path.join(os.tmpdir(), 'backup-routes-')))
 
@@ -66,7 +67,7 @@ test('POST /config with an invalid backup path -> 400', async (t) => {
 
 test('backup and restore answer 409 while another backup runs', async (t) => {
   const post = await startApp(t)
-  const { backupService } = backupRoutes
+  const backupService = getBackupService()
   backupService.isRunning = true
   t.after(() => { backupService.isRunning = false })
   const run = await post('/run', {})

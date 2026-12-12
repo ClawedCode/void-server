@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Globe, Download, Upload, RefreshCw, Radio, Music, Users, BarChart3 } from 'lucide-react';
+import { Download, Upload, RefreshCw, Radio, Users, BarChart3 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { copyText } from '../../utils/clipboard';
+import { Spinner } from '../ui';
 
 const Card = ({ title, icon, children, actions }) => {
   const IconComp = icon;
@@ -147,7 +148,7 @@ export default function AudioSharing() {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12 text-[var(--color-text-secondary)]">
-        <RefreshCw className="w-5 h-5 animate-spin mr-2" />
+        <Spinner size={20} inline className="mr-2" />
         Loading sync data...
       </div>
     );
@@ -216,11 +217,7 @@ export default function AudioSharing() {
               disabled={exporting}
               className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded border border-[var(--color-border)] text-[var(--color-text-primary)] hover:border-[var(--color-text-secondary)] disabled:opacity-50"
             >
-              {exporting ? (
-                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Upload className="w-3.5 h-3.5" />
-              )}
+              {exporting ? <Spinner size={14} inline /> : <Upload className="w-3.5 h-3.5" />}
               Export
             </button>
             {relayStatus?.connected && relayStatus?.authenticated && (
@@ -229,11 +226,7 @@ export default function AudioSharing() {
                 disabled={publishing}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded bg-highlight text-on-primary hover:opacity-90 disabled:opacity-50"
               >
-                {publishing ? (
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Radio className="w-3.5 h-3.5" />
-                )}
+                {publishing ? <Spinner size={14} inline /> : <Radio className="w-3.5 h-3.5" />}
                 Publish to Relay
               </button>
             )}
@@ -286,11 +279,7 @@ export default function AudioSharing() {
               disabled={importing || !importJson.trim()}
               className="flex items-center gap-1.5 px-3 py-1.5 text-sm rounded border border-[var(--color-border)] text-[var(--color-text-primary)] hover:border-[var(--color-text-secondary)] disabled:opacity-50"
             >
-              {importing ? (
-                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
+              {importing ? <Spinner size={14} inline /> : <Download className="w-3.5 h-3.5" />}
               {dryRun ? 'Preview' : 'Import'}
             </button>
           </div>
@@ -338,7 +327,7 @@ export default function AudioSharing() {
                     className="flex items-center gap-1 px-2 py-1 text-xs rounded border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-text-secondary)] disabled:opacity-50 flex-shrink-0"
                   >
                     {syncing === peer.serverId ? (
-                      <RefreshCw className="w-3 h-3 animate-spin" />
+                      <Spinner size={12} inline />
                     ) : (
                       <RefreshCw className="w-3 h-3" />
                     )}

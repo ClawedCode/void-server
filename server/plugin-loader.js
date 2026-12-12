@@ -17,7 +17,7 @@ const { runMigrations } = require('./lib/migrations');
 const { wrapUntrusted, detectInjection } = require('./lib/input-sanitizer');
 const { scrub, secretKinds } = require('./lib/scrub');
 const { parseJsonFromModel } = require('./lib/fenced-json');
-const { loadPluginManifest } = require('./lib/plugin-manifest');
+const { loadPluginManifest, resolveServerEntry, minServerVersionError } = require('./lib/plugin-manifest');
 const agentSafety = require('./lib/agent-safety');
 
 // ctx.lib.asyncRoute, kept for existing plugins. Core routes need no wrapper (lib/async-routes.js forwards a rejected
@@ -435,6 +435,13 @@ async function loadPlugin(app, core, pluginPath) {
     return null;
   }
 
+  const tooOld = minServerVersionError(manifest, core.appVersion);
+  if (tooOld) {
+    console.log(`❌ Skipping ${pluginName}: ${tooOld}`);
+    recordFailure(pluginPath, pluginName, tooOld);
+    return null;
+  }
+
   // Fallback defaults if no manifest
   const defaultMountPath = manifest?.defaultMountPath || `/${shortName(pluginName)}`;
   const defaultNavConfig = manifest?.nav || {
@@ -442,7 +449,6 @@ async function loadPlugin(app, core, pluginPath) {
     title: shortName(pluginName).replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
     icon: 'box'
   };
-  const clientRoutes = manifest?.client?.routes || [];
 
   const declared = Array.isArray(manifest?.capabilities) ? manifest.capabilities : [];
   const unknown = declared.filter(c => !CAPABILITIES.includes(c));
@@ -473,16 +479,25 @@ async function loadPlugin(app, core, pluginPath) {
     return null;
   }
 
+  // manifest server.entry, else package.json main or index.js; none: a client-only plugin (pages, nav, widgets)
+  const { entry, error: entryError, note: entryNote } = resolveServerEntry(pluginPath, manifest);
+  if (entryError) {
+    console.log(`❌ Failed to load ${pluginName}: ${entryError}`);
+    recordFailure(pluginPath, pluginName, `Failed to load: ${entryError}`);
+    return null;
+  }
+  if (entryNote) console.log(`⚠️ ${pluginName}: ${entryNote}`);
+
   // Load the plugin module (wrapped to prevent one bad plugin from crashing the server)
-  let plugin;
+  let plugin = null;
   try {
-    plugin = require(pluginPath);
+    plugin = entry && require(entry);
   } catch (err) {
     console.log(`❌ Failed to load ${pluginName}: ${err.message}`);
     recordFailure(pluginPath, pluginName, `Failed to load: ${err.message}`);
     return null;
   }
-  if (typeof plugin !== 'function') {
+  if (entry && typeof plugin !== 'function') {
     console.log(`⚠️ ${pluginName} found but does not export a function`);
     recordFailure(pluginPath, pluginName, 'Server entry does not export a function');
     return null;
@@ -495,18 +510,11 @@ async function loadPlugin(app, core, pluginPath) {
     navIcon: config.navConfig?.navIcon || defaultNavConfig.icon
   };
 
-  // Apply route overrides from instance config
-  const routeOverrides = config.routeOverrides || {};
-  const resolvedRoutes = clientRoutes.map(route => ({
-    ...route,
-    enabled: routeOverrides[route.path]?.enabled !== false
-  }));
-
   // Sync throws and async rejections both skip the plugin (and drop any MCP tools it registered first)
   toolRegistryOf(core).unregisterPlugin(pluginName);
   workerDefs.delete(pluginName);
   const initError = await Promise.resolve()
-    .then(() => plugin(app, buildPluginContext({ manifest, pluginName, mountPath, app, core })))
+    .then(() => plugin?.(app, buildPluginContext({ manifest, pluginName, mountPath, app, core })))
     .then(() => null, err => err);
   if (initError) {
     toolRegistryOf(core).unregisterPlugin(pluginName);
@@ -530,7 +538,7 @@ async function loadPlugin(app, core, pluginPath) {
     ? walkthroughsPath
     : undefined;
 
-  console.log(`✅ Loaded ${pluginName} at ${mountPath} with ${resolvedRoutes.length} client routes`);
+  console.log(`✅ Loaded ${pluginName} at ${mountPath}${entry ? '' : ' (client only)'}`);
 
   return {
     name: pluginName,
@@ -543,9 +551,6 @@ async function loadPlugin(app, core, pluginPath) {
     actions,
     widgets,
     capabilities,
-    clientRoutes: resolvedRoutes,
-    clientEntry: manifest?.client?.entry || null,
-    configurable: true,
     ...(bodyLimit && { bodyLimit }),
     ...(walkthroughsDir && { walkthroughsDir })
   };

@@ -82,3 +82,19 @@ test('listAvailablePlugins reuses an installed list instead of scanning again', 
   assert.deepEqual(plugins.listAvailablePlugins([]).map(p => p.name), catalog)
   assert.deepEqual(plugins.listAvailablePlugins(catalog.map(name => ({ name }))), [])
 })
+
+test('the plugin config is saved in data/config/plugins.json and an invalid saved mount path falls back to the default', (t) => {
+  const file = path.join(dataDir, 'config', 'plugins.json')
+  t.after(() => fs.rmSync(file, { force: true }))
+  const warn = t.mock.method(console, 'warn', () => {})
+
+  assert.equal(plugins.setPluginEnabled('void-plugin-mud', false).success, true)
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8'))['void-plugin-mud'].enabled, false)
+
+  fs.writeFileSync(file, JSON.stringify({ 'void-plugin-mud': { enabled: true, mountPath: '/settings' } }))
+  const mud = () => plugins.listInstalledPlugins().find(p => p.name === 'void-plugin-mud')
+  assert.equal(mud().mountPath, '/mud')
+  assert.equal(mud().enabled, true)
+  assert.equal(warn.mock.callCount(), 1, 'warned once, not on every read')
+  assert.match(warn.mock.calls[0].arguments[0], /"\/settings" of void-plugin-mud/)
+})

@@ -1,4 +1,5 @@
 import { AlertTriangle, Hammer, RotateCw } from 'lucide-react';
+import { Spinner } from '../ui';
 
 // Client-rebuild progress, or the restart prompt once changes are waiting for a restart
 const PluginStatusBanners = ({ rebuilding, pendingChanges, restarting, handleRestart }) => (
@@ -13,7 +14,7 @@ const PluginStatusBanners = ({ rebuilding, pendingChanges, restarting, handleRes
             Building plugin "{rebuilding}" into the client... This may take a minute.
           </p>
         </div>
-        <RotateCw className="w-5 h-5 text-info animate-spin ml-auto" />
+        <Spinner size={20} inline className="text-info ml-auto" />
       </div>
     )}
 

@@ -77,7 +77,6 @@ router.use(requireFederationAuth({ allowPaths: FEDERATION_PUBLIC_PATHS }));
 
 // GET /api/federation/manifest - Get this server's public manifest
 router.get('/manifest', (req, res) => {
-  console.log(`🌐 GET /api/federation/manifest`);
 
   const federation = getFederationService();
   const manifest = federation.getManifest();
@@ -90,7 +89,6 @@ router.get('/manifest', (req, res) => {
 
 // GET /api/federation/identity - Get server identity (public info only)
 router.get('/identity', (req, res) => {
-  console.log(`🌐 GET /api/federation/identity`);
 
   const federation = getFederationService();
 
@@ -106,7 +104,6 @@ router.get('/identity', (req, res) => {
 // PUT /api/federation/identity/name - Set custom server display name
 router.put('/identity/name', requireFederationRole('admin'), (req, res) => {
   const { name } = req.body;
-  console.log(`🌐 PUT /api/federation/identity/name name=${name || '(clear)'}`);
 
   const federation = getFederationService();
   const result = federation.setCustomName(name);
@@ -120,7 +117,6 @@ router.put('/identity/name', requireFederationRole('admin'), (req, res) => {
 
 // GET /api/federation/peers - List all known peers
 router.get('/peers', (req, res) => {
-  console.log(`🌐 GET /api/federation/peers`);
 
   const federation = getFederationService();
   const peers = federation.getAllPeers();
@@ -144,7 +140,6 @@ router.get('/peers', (req, res) => {
 // POST /api/federation/peers - Add a new peer
 router.post('/peers', requireFederationRole('admin'), async (req, res) => {
   const { endpoint } = req.body;
-  console.log(`🌐 POST /api/federation/peers endpoint=${endpoint}`);
 
   if (!endpoint) {
     return res.status(400).json({ success: false, error: 'endpoint required' });
@@ -204,7 +199,6 @@ router.post('/peers', requireFederationRole('admin'), async (req, res) => {
 // DELETE /api/federation/peers/:serverId - Remove a peer
 router.delete('/peers/:serverId', requireFederationRole('admin'), async (req, res) => {
   const { serverId } = req.params;
-  console.log(`🌐 DELETE /api/federation/peers/${serverId}`);
 
   const removed = getFederationService().removePeer(serverId);
   await reconciledPeerService();
@@ -219,7 +213,6 @@ router.delete('/peers/:serverId', requireFederationRole('admin'), async (req, re
 
 // POST /api/federation/verify/challenge - Generate a challenge for a peer
 router.post('/verify/challenge', (req, res) => {
-  console.log(`🌐 POST /api/federation/verify/challenge`);
 
   const federation = getFederationService();
   const { serverId } = req.body || {};
@@ -236,7 +229,6 @@ router.post('/verify/challenge', (req, res) => {
 // POST /api/federation/verify/respond - Respond to a challenge from another server
 router.post('/verify/respond', (req, res) => {
   const { challenge } = req.body;
-  console.log(`🌐 POST /api/federation/verify/respond`);
 
   if (!challenge) {
     return res.status(400).json({ success: false, error: 'challenge required' });
@@ -256,7 +248,6 @@ router.post('/verify/respond', (req, res) => {
 // POST /api/federation/verify/complete - Verify a peer's challenge response
 router.post('/verify/complete', (req, res) => {
   const { serverId, challenge, response } = req.body;
-  console.log(`🌐 POST /api/federation/verify/complete serverId=${serverId}`);
 
   if (!serverId || !challenge || !response) {
     return res.status(400).json({ success: false, error: 'serverId, challenge, and response required' });
@@ -294,7 +285,6 @@ router.post('/verify/complete', (req, res) => {
 // POST /api/federation/message - Receive an encrypted message from a peer
 router.post('/message', async (req, res) => {
   const { fromServerId, encrypted, signature } = req.body;
-  console.log(`🌐 POST /api/federation/message from=${fromServerId}`);
 
   if (!fromServerId || !encrypted || !signature) {
     return res.status(400).json({ success: false, error: 'fromServerId, encrypted, and signature required' });
@@ -340,7 +330,6 @@ router.post('/message', async (req, res) => {
 // POST /api/federation/ping - Simple health check from a peer
 router.post('/ping', (req, res) => {
   const { fromServerId } = req.body;
-  console.log(`🌐 POST /api/federation/ping from=${fromServerId || 'unknown'}`);
 
   const federation = getFederationService();
 
@@ -359,7 +348,6 @@ router.post('/ping', (req, res) => {
 // POST /api/federation/secure-message - Send a secure message to a peer
 router.post('/secure-message', requireFederationRole('admin'), async (req, res) => {
   const { serverId, message } = req.body;
-  console.log(`🌐 POST /api/federation/secure-message to=${serverId}`);
 
   if (!serverId || !message) {
     return res.status(400).json({ success: false, error: 'serverId and message required' });
@@ -378,7 +366,6 @@ router.post('/secure-message', requireFederationRole('admin'), async (req, res) 
 // POST /api/federation/verify-peer - Perform mutual verification with a peer
 router.post('/verify-peer', requireFederationRole('admin'), async (req, res) => {
   const { serverId } = req.body;
-  console.log(`🌐 POST /api/federation/verify-peer serverId=${serverId}`);
 
   if (!serverId) {
     return res.status(400).json({ success: false, error: 'serverId required' });
@@ -396,7 +383,6 @@ router.post('/verify-peer', requireFederationRole('admin'), async (req, res) => 
 
 // POST /api/federation/test-crypto - Test encryption/decryption (for debugging)
 router.post('/test-crypto', requireFederationRole('admin'), (req, res) => {
-  console.log(`🌐 POST /api/federation/test-crypto`);
 
   const federation = getFederationService();
 
@@ -470,7 +456,6 @@ function requireDHTMode(req, res, next) {
 
 // GET /api/federation/dht/status - Get DHT status (a disabled status outside DHT mode)
 router.get('/dht/status', (req, res) => {
-  console.log(`🌐 GET /api/federation/dht/status`);
 
   if (!isDHTMode()) {
     return res.json({
@@ -497,7 +482,6 @@ router.get('/dht/status', (req, res) => {
 
 // GET /api/federation/dht/nodes - Get all DHT nodes
 router.get('/dht/nodes', (req, res) => {
-  console.log(`🌐 GET /api/federation/dht/nodes`);
 
   const nodes = isDHTMode() ? ensureDHTInitialized().getNodes() : [];
 
@@ -511,7 +495,6 @@ router.get('/dht/nodes', (req, res) => {
 
 // POST /api/federation/dht/bootstrap - Bootstrap the DHT
 router.post('/dht/bootstrap', requireFederationRole('admin'), requireDHTMode, async (req, res) => {
-  console.log(`🌐 POST /api/federation/dht/bootstrap`);
 
   const dht = ensureDHTInitialized();
   const result = await dht.bootstrap();
@@ -525,18 +508,16 @@ const adminUnlessPeerAnnouncement = (req, res, next) =>
   (req.body?.nodeId ? next() : requireFederationRole('admin')(req, res, next));
 
 router.post('/dht/announce', adminUnlessPeerAnnouncement, requireDHTMode, async (req, res) => {
-  const { nodeId, endpoint, publicKey, serverId, signature } = req.body;
+  const { nodeId, endpoint, publicKey, signature } = req.body;
 
   // If called without body, announce ourselves
   if (!nodeId) {
-    console.log(`🌐 POST /api/federation/dht/announce (self)`);
     const dht = ensureDHTInitialized();
     const result = await dht.announce();
     return res.json(result);
   }
 
   // Otherwise, handle incoming announcement from peer
-  console.log(`🌐 POST /api/federation/dht/announce from=${serverId}`);
 
   if (!endpoint || !publicKey) {
     return res.status(400).json({ success: false, error: 'endpoint and publicKey required' });
@@ -578,7 +559,6 @@ router.post('/dht/announce', adminUnlessPeerAnnouncement, requireDHTMode, async 
 // POST /api/federation/dht/peer-push - Receive push notification of new peer
 router.post('/dht/peer-push', requireDHTMode, (req, res) => {
   const { nodeId, endpoint, publicKey, serverId, signature } = req.body;
-  console.log(`🌐 POST /api/federation/dht/peer-push from=${serverId}`);
 
   if (!nodeId || !endpoint || !publicKey || !serverId) {
     return res.status(400).json({ success: false, error: 'nodeId, endpoint, publicKey, and serverId required' });
@@ -619,7 +599,6 @@ router.post('/dht/peer-push', requireDHTMode, (req, res) => {
 // POST /api/federation/dht/find-node - Find nodes close to a target ID
 router.post('/dht/find-node', requireDHTMode, (req, res) => {
   const { targetId, fromNodeId, fromEndpoint, fromPublicKey, fromServerId } = req.body;
-  console.log(`🌐 POST /api/federation/dht/find-node target=${targetId?.slice(0, 16)}...`);
 
   if (!targetId) {
     return res.status(400).json({ success: false, error: 'targetId required' });
@@ -648,7 +627,6 @@ router.post('/dht/find-node', requireDHTMode, (req, res) => {
 // POST /api/federation/dht/bootstrap-nodes - Add a bootstrap node
 router.post('/dht/bootstrap-nodes', requireFederationRole('admin'), (req, res) => {
   const { endpoint, name } = req.body;
-  console.log(`🌐 POST /api/federation/dht/bootstrap-nodes endpoint=${endpoint}`);
 
   if (!endpoint) {
     return res.status(400).json({ success: false, error: 'endpoint required' });
@@ -671,7 +649,6 @@ router.post('/dht/bootstrap-nodes', requireFederationRole('admin'), (req, res) =
 
 // GET /api/federation/dht/bootstrap-nodes - Get bootstrap nodes
 router.get('/dht/bootstrap-nodes', (req, res) => {
-  console.log(`🌐 GET /api/federation/dht/bootstrap-nodes`);
 
   res.json({
     success: true,
@@ -683,7 +660,6 @@ router.get('/dht/bootstrap-nodes', (req, res) => {
 router.get('/dht/lookup/:nodeId', requireFederationRole('admin'), requireDHTMode, async (req, res) => {
   const { nodeId } = req.params;
   const allowPartial = req.query.partial !== 'false';
-  console.log(`🌐 GET /api/federation/dht/lookup/${nodeId.slice(0, 16)}... partial=${allowPartial}`);
 
   const dht = ensureDHTInitialized();
   const result = await dht.lookupNode(nodeId, allowPartial);
@@ -697,7 +673,6 @@ router.get('/dht/lookup/:nodeId', requireFederationRole('admin'), requireDHTMode
 // POST /api/federation/peers/connect-by-id - Connect to a peer by node ID
 router.post('/peers/connect-by-id', requireFederationRole('admin'), requireDHTMode, async (req, res) => {
   const { nodeId } = req.body;
-  console.log(`🌐 POST /api/federation/peers/connect-by-id nodeId=${nodeId?.slice(0, 16)}...`);
 
   if (!nodeId) {
     return res.status(400).json({ success: false, error: 'nodeId required' });
@@ -747,7 +722,6 @@ async function reconciledPeerService() {
 // trustLevel can raise an existing peer's trust or block it; PUT .../trust lowers it, .../unblock unblocks
 router.post('/peers/neo4j', requireFederationRole('admin'), async (req, res) => {
   const { serverId, publicKey, endpoint, version, capabilities, plugins, trustLevel = 'unknown' } = req.body;
-  console.log(`🌐 POST /api/federation/peers/neo4j serverId=${serverId}`);
 
   if (!serverId || !publicKey || !endpoint) {
     return res.status(400).json({ success: false, error: 'serverId, publicKey, and endpoint required' });
@@ -778,7 +752,6 @@ router.post('/peers/neo4j', requireFederationRole('admin'), async (req, res) => 
 // DELETE /api/federation/peers/neo4j/:serverId - Delete a peer
 router.delete('/peers/neo4j/:serverId', requireFederationRole('admin'), async (req, res) => {
   const { serverId } = req.params;
-  console.log(`🌐 DELETE /api/federation/peers/neo4j/${serverId}`);
 
   const deleted = getFederationService().removePeer(serverId);
   await reconciledPeerService();
@@ -796,7 +769,6 @@ router.delete('/peers/neo4j/:serverId', requireFederationRole('admin'), async (r
 
 // GET /api/federation/peers/neo4j - Get all peers
 router.get('/peers/neo4j', async (req, res) => {
-  console.log(`🌐 GET /api/federation/peers/neo4j`);
 
   await reconciledPeerService();
   const peers = getFederationService().listPeers({
@@ -812,7 +784,6 @@ router.get('/peers/neo4j', async (req, res) => {
 
 // GET /api/federation/peers/neo4j/healthy - Get healthy peers
 router.get('/peers/neo4j/healthy', async (req, res) => {
-  console.log(`🌐 GET /api/federation/peers/neo4j/healthy`);
 
   const minHealth = Math.max(0, Math.min(1, parseFloat(req.query.minHealth) || 0.5));
   await reconciledPeerService();
@@ -827,7 +798,6 @@ router.get('/peers/neo4j/healthy', async (req, res) => {
 
 // GET /api/federation/peers/neo4j/trusted - Get trusted peers
 router.get('/peers/neo4j/trusted', async (req, res) => {
-  console.log(`🌐 GET /api/federation/peers/neo4j/trusted`);
 
   await reconciledPeerService();
   const peers = getFederationService().listPeers({ trustLevel: 'trusted' });
@@ -841,7 +811,6 @@ router.get('/peers/neo4j/trusted', async (req, res) => {
 
 // GET /api/federation/peers/neo4j/stats - Get peer statistics
 router.get('/peers/neo4j/stats', async (req, res) => {
-  console.log(`🌐 GET /api/federation/peers/neo4j/stats`);
 
   const peerService = await reconciledPeerService();
   const stats = await peerService.getStats();
@@ -854,7 +823,6 @@ router.get('/peers/neo4j/stats', async (req, res) => {
 
 // GET /api/federation/peers/neo4j/graph - Get trust graph for visualization
 router.get('/peers/neo4j/graph', async (req, res) => {
-  console.log(`🌐 GET /api/federation/peers/neo4j/graph`);
 
   const peerService = await reconciledPeerService();
   const graph = await peerService.getTrustGraph();
@@ -868,7 +836,6 @@ router.get('/peers/neo4j/graph', async (req, res) => {
 // GET /api/federation/peers/neo4j/:serverId - Get a specific peer
 router.get('/peers/neo4j/:serverId', async (req, res) => {
   const { serverId } = req.params;
-  console.log(`🌐 GET /api/federation/peers/neo4j/${serverId}`);
 
   await reconciledPeerService();
   const peer = getFederationService().getPeer(serverId);
@@ -886,7 +853,6 @@ router.get('/peers/neo4j/:serverId', async (req, res) => {
 // GET /api/federation/peers/neo4j/:serverId/trust-score - Get peer trust score
 router.get('/peers/neo4j/:serverId/trust-score', async (req, res) => {
   const { serverId } = req.params;
-  console.log(`🌐 GET /api/federation/peers/neo4j/${serverId}/trust-score`);
 
   const peerService = await reconciledPeerService();
   const trustScore = await peerService.calculateTrustScore(serverId);
@@ -902,7 +868,6 @@ router.get('/peers/neo4j/:serverId/trust-score', async (req, res) => {
 router.put('/peers/neo4j/:serverId/trust', requireFederationRole('admin'), async (req, res) => {
   const { serverId } = req.params;
   const { trustLevel } = req.body;
-  console.log(`🌐 PUT /api/federation/peers/neo4j/${serverId}/trust level=${trustLevel}`);
 
   if (!trustLevel) {
     return res.status(400).json({ success: false, error: 'trustLevel required' });
@@ -933,7 +898,6 @@ router.put('/peers/neo4j/:serverId/trust', requireFederationRole('admin'), async
 router.post('/peers/neo4j/:serverId/block', requireFederationRole('admin'), async (req, res) => {
   const { serverId } = req.params;
   const { reason } = req.body || {};
-  console.log(`🌐 POST /api/federation/peers/neo4j/${serverId}/block`);
 
   const federation = getFederationService();
   const peer = federation.blockPeer(serverId, reason);
@@ -953,7 +917,6 @@ router.post('/peers/neo4j/:serverId/block', requireFederationRole('admin'), asyn
 // POST /api/federation/peers/neo4j/:serverId/unblock - Unblock a peer
 router.post('/peers/neo4j/:serverId/unblock', requireFederationRole('admin'), async (req, res) => {
   const { serverId } = req.params;
-  console.log(`🌐 POST /api/federation/peers/neo4j/${serverId}/unblock`);
 
   const federation = getFederationService();
   const peer = federation.unblockPeer(serverId);
@@ -974,7 +937,6 @@ router.post('/peers/neo4j/:serverId/unblock', requireFederationRole('admin'), as
 router.post('/peers/neo4j/:serverId/trust-relationship', requireFederationRole('admin'), async (req, res) => {
   const { serverId } = req.params;
   const { targetServerId } = req.body;
-  console.log(`🌐 POST /api/federation/peers/neo4j/${serverId}/trust-relationship -> ${targetServerId}`);
 
   if (!targetServerId) {
     return res.status(400).json({ success: false, error: 'targetServerId required' });
@@ -993,7 +955,6 @@ router.post('/peers/neo4j/:serverId/trust-relationship', requireFederationRole('
 
 // POST /api/federation/peers/neo4j/sync - Reconcile the Neo4j copy of the peers with the peer store
 router.post('/peers/neo4j/sync', requireFederationRole('admin'), async (req, res) => {
-  console.log(`🌐 POST /api/federation/peers/neo4j/sync`);
 
   const federation = getFederationService();
   const reconciled = await ensurePeerServiceInitialized().reconcile(federation);
@@ -1010,7 +971,6 @@ router.post('/peers/neo4j/sync', requireFederationRole('admin'), async (req, res
 
 // POST /api/federation/peers/neo4j/health-check - Run health checks
 router.post('/peers/neo4j/health-check', requireFederationRole('admin'), async (req, res) => {
-  console.log(`🌐 POST /api/federation/peers/neo4j/health-check`);
 
   const peerService = ensurePeerServiceInitialized();
   await peerService.runHealthChecks();
@@ -1025,7 +985,6 @@ router.post('/peers/neo4j/health-check', requireFederationRole('admin'), async (
 
 // POST /api/federation/peers/neo4j/cleanup - Clean up duplicate peers
 router.post('/peers/neo4j/cleanup', requireFederationRole('admin'), async (req, res) => {
-  console.log(`🌐 POST /api/federation/peers/neo4j/cleanup`);
 
   const federation = getFederationService();
   const peerService = ensurePeerServiceInitialized();
@@ -1045,7 +1004,6 @@ const tokenGate = require('../services/token-gate-service');
 
 // GET /api/federation/token-gate/config - Get token gate configuration
 router.get('/token-gate/config', (req, res) => {
-  console.log(`🌐 GET /api/federation/token-gate/config`);
   res.json({
     success: true,
     config: tokenGate.getConfig()
@@ -1055,7 +1013,6 @@ router.get('/token-gate/config', (req, res) => {
 // GET /api/federation/token-gate/check - Check wallet access level
 router.get('/token-gate/check', async (req, res) => {
   const { wallet, feature } = req.query;
-  console.log(`🌐 GET /api/federation/token-gate/check wallet=${wallet?.slice(0, 8)}... feature=${feature || 'none'}`);
 
   if (!wallet) {
     return res.status(400).json({ success: false, error: 'wallet query param required' });
@@ -1098,7 +1055,6 @@ router.post('/token-gate/challenge', async (req, res) => {
   if (!tokenGate.isValidWallet(wallet)) {
     return res.status(400).json({ success: false, error: 'Valid wallet address required' });
   }
-  console.log(`🌐 POST /api/federation/token-gate/challenge wallet=${wallet.slice(0, 8)}...`);
 
   const federation = getFederationService();
   res.json({ success: true, ...await tokenGate.createWalletChallenge(wallet, federation.identity.serverId) });
@@ -1107,7 +1063,6 @@ router.post('/token-gate/challenge', async (req, res) => {
 // POST /api/federation/token-gate/clear-cache - Clear balance cache
 router.post('/token-gate/clear-cache', requireFederationRole('admin'), (req, res) => {
   const { wallet } = req.body;
-  console.log(`🌐 POST /api/federation/token-gate/clear-cache wallet=${wallet || 'all'}`);
 
   tokenGate.clearCache(wallet);
 
@@ -1129,7 +1084,6 @@ async function ensureMarketplaceInitialized() {
 
 // GET /api/federation/marketplace/stats - Get marketplace statistics
 router.get('/marketplace/stats', async (req, res) => {
-  console.log(`🌐 GET /api/federation/marketplace/stats`);
 
   const marketplace = await ensureMarketplaceInitialized();
   const stats = await marketplace.getStats();
@@ -1143,7 +1097,6 @@ router.get('/marketplace/stats', async (req, res) => {
 // GET /api/federation/marketplace/top-memories - Get top quality memories
 router.get('/marketplace/top-memories', requireFederationRole('admin'), async (req, res) => {
   const { limit, category, minScore } = req.query;
-  console.log(`🌐 GET /api/federation/marketplace/top-memories`);
 
   const marketplace = await ensureMarketplaceInitialized();
   const memories = await marketplace.getTopMemories({
@@ -1162,7 +1115,6 @@ router.get('/marketplace/top-memories', requireFederationRole('admin'), async (r
 // GET /api/federation/marketplace/top-contributors - Get top contributors
 router.get('/marketplace/top-contributors', async (req, res) => {
   const { limit } = req.query;
-  console.log(`🌐 GET /api/federation/marketplace/top-contributors`);
 
   const marketplace = await ensureMarketplaceInitialized();
   const contributors = await marketplace.getTopContributors({
@@ -1179,7 +1131,6 @@ router.get('/marketplace/top-contributors', async (req, res) => {
 // GET /api/federation/marketplace/contributor/:serverId - Get contributor profile
 router.get('/marketplace/contributor/:serverId', async (req, res) => {
   const { serverId } = req.params;
-  console.log(`🌐 GET /api/federation/marketplace/contributor/${serverId}`);
 
   const marketplace = await ensureMarketplaceInitialized();
   const contributor = await marketplace.getContributor(serverId);
@@ -1198,7 +1149,6 @@ router.get('/marketplace/contributor/:serverId', async (req, res) => {
 router.post('/marketplace/contributor/:serverId', requireFederationRole('admin'), async (req, res) => {
   const { serverId } = req.params;
   const { endpoint, publicKey } = req.body;
-  console.log(`🌐 POST /api/federation/marketplace/contributor/${serverId}`);
 
   const marketplace = await ensureMarketplaceInitialized();
   const contributor = await marketplace.registerContributor(serverId, { endpoint, publicKey });
@@ -1212,7 +1162,6 @@ router.post('/marketplace/contributor/:serverId', requireFederationRole('admin')
 // GET /api/federation/marketplace/memory/:memoryId/quality - Get memory quality score
 router.get('/marketplace/memory/:memoryId/quality', requireFederationRole('admin'), async (req, res) => {
   const { memoryId } = req.params;
-  console.log(`🌐 GET /api/federation/marketplace/memory/${memoryId}/quality`);
 
   const marketplace = await ensureMarketplaceInitialized();
   const score = await marketplace.calculateQualityScore(memoryId);
@@ -1227,7 +1176,6 @@ router.get('/marketplace/memory/:memoryId/quality', requireFederationRole('admin
 // GET /api/federation/marketplace/memory/:memoryId/attribution - Get memory attribution chain
 router.get('/marketplace/memory/:memoryId/attribution', async (req, res) => {
   const { memoryId } = req.params;
-  console.log(`🌐 GET /api/federation/marketplace/memory/${memoryId}/attribution`);
 
   const marketplace = await ensureMarketplaceInitialized();
   const chain = await marketplace.getAttributionChain(memoryId);
@@ -1243,7 +1191,6 @@ router.get('/marketplace/memory/:memoryId/attribution', async (req, res) => {
 router.post('/marketplace/memory/:memoryId/view', requireFederationRole('admin'), async (req, res) => {
   const { memoryId } = req.params;
   const { viewerId } = req.body;
-  console.log(`🌐 POST /api/federation/marketplace/memory/${memoryId}/view`);
 
   const marketplace = await ensureMarketplaceInitialized();
   await marketplace.recordView(memoryId, viewerId);
@@ -1255,7 +1202,6 @@ router.post('/marketplace/memory/:memoryId/view', requireFederationRole('admin')
 router.post('/marketplace/memory/:memoryId/interaction', requireFederationRole('admin'), async (req, res) => {
   const { memoryId } = req.params;
   const { type, metadata } = req.body;
-  console.log(`🌐 POST /api/federation/marketplace/memory/${memoryId}/interaction type=${type}`);
 
   if (!type) {
     return res.status(400).json({ success: false, error: 'type required' });
@@ -1271,7 +1217,6 @@ router.post('/marketplace/memory/:memoryId/interaction', requireFederationRole('
 router.post('/marketplace/memory/:memoryId/vote', requireFederationRole('admin'), async (req, res) => {
   const { memoryId } = req.params;
   const { voterId, vote } = req.body;
-  console.log(`🌐 POST /api/federation/marketplace/memory/${memoryId}/vote vote=${vote}`);
 
   if (!voterId || vote === undefined) {
     return res.status(400).json({ success: false, error: 'voterId and vote required' });
@@ -1291,7 +1236,6 @@ router.post('/marketplace/memory/:memoryId/vote', requireFederationRole('admin')
 router.post('/marketplace/memory/:memoryId/cite', requireFederationRole('admin'), async (req, res) => {
   const { memoryId } = req.params;
   const { citingMemoryId } = req.body;
-  console.log(`🌐 POST /api/federation/marketplace/memory/${memoryId}/cite from=${citingMemoryId}`);
 
   if (!citingMemoryId) {
     return res.status(400).json({ success: false, error: 'citingMemoryId required' });
@@ -1309,7 +1253,6 @@ const memoryIpfs = require('../services/memory-ipfs-service');
 
 // GET /api/federation/ipfs/stats - Get memory IPFS statistics
 router.get('/ipfs/stats', async (req, res) => {
-  console.log('🌐 GET /api/federation/ipfs/stats');
   const stats = await memoryIpfs.getMemoryIpfsStats();
   res.json({ success: true, stats });
 });
@@ -1317,7 +1260,6 @@ router.get('/ipfs/stats', async (req, res) => {
 // GET /api/federation/ipfs/memories - List pinned memories
 router.get('/ipfs/memories', requireFederationRole('admin'), async (req, res) => {
   const { limit, category } = req.query;
-  console.log(`🌐 GET /api/federation/ipfs/memories category=${category || 'all'}`);
 
   const memories = await memoryIpfs.listPinnedMemories({
     limit: Math.min(parseInt(limit, 10) || 100, 1000),
@@ -1334,7 +1276,6 @@ router.get('/ipfs/memories', requireFederationRole('admin'), async (req, res) =>
 // POST /api/federation/ipfs/pin/:memoryId - Pin a specific memory to IPFS
 router.post('/ipfs/pin/:memoryId', requireFederationRole('admin'), async (req, res) => {
   const { memoryId } = req.params;
-  console.log(`🌐 POST /api/federation/ipfs/pin/${memoryId}`);
 
   // Get memory from Neo4j
   const neo4j = getNeo4jService();
@@ -1359,7 +1300,6 @@ router.post('/ipfs/pin/:memoryId', requireFederationRole('admin'), async (req, r
 // POST /api/federation/ipfs/pin-collection - Pin multiple memories as a collection
 router.post('/ipfs/pin-collection', requireFederationRole('admin'), async (req, res) => {
   const { memoryIds, name, description } = req.body;
-  console.log(`🌐 POST /api/federation/ipfs/pin-collection count=${memoryIds?.length || 0}`);
 
   if (!memoryIds || !Array.isArray(memoryIds) || memoryIds.length === 0) {
     return res.status(400).json({ success: false, error: 'memoryIds array required' });
@@ -1389,7 +1329,6 @@ router.post('/ipfs/pin-collection', requireFederationRole('admin'), async (req, 
 // DELETE /api/federation/ipfs/pin/:memoryId - Unpin a memory from IPFS
 router.delete('/ipfs/pin/:memoryId', requireFederationRole('admin'), async (req, res) => {
   const { memoryId } = req.params;
-  console.log(`🌐 DELETE /api/federation/ipfs/pin/${memoryId}`);
 
   const result = await memoryIpfs.unpinMemory(memoryId);
   if (!result.success) {
@@ -1401,7 +1340,6 @@ router.delete('/ipfs/pin/:memoryId', requireFederationRole('admin'), async (req,
 // POST /api/federation/ipfs/auto-pin - Auto-pin high quality memories
 router.post('/ipfs/auto-pin', requireFederationRole('admin'), async (req, res) => {
   const { threshold, limit } = req.body;
-  console.log(`🌐 POST /api/federation/ipfs/auto-pin threshold=${threshold || 'default'}`);
 
   const result = await memoryIpfs.autoPinHighQualityMemories({
     threshold: threshold ? Math.max(0, Math.min(1, parseFloat(threshold))) : undefined,
@@ -1414,7 +1352,6 @@ router.post('/ipfs/auto-pin', requireFederationRole('admin'), async (req, res) =
 // GET /api/federation/ipfs/memory/:cid - Get a memory by IPFS CID
 router.get('/ipfs/memory/:cid', requireFederationRole('admin'), async (req, res) => {
   const { cid } = req.params;
-  console.log(`🌐 GET /api/federation/ipfs/memory/${cid}`);
 
   const result = await memoryIpfs.getMemoryByCid(cid);
   res.json(result);
@@ -1424,7 +1361,6 @@ router.get('/ipfs/memory/:cid', requireFederationRole('admin'), async (req, res)
 router.post('/ipfs/import/:cid', requireFederationRole('admin'), async (req, res) => {
   const { cid } = req.params;
   const { dryRun, sourceServerId } = req.body;
-  console.log(`🌐 POST /api/federation/ipfs/import/${cid} dryRun=${dryRun || false}`);
 
   const result = await memoryIpfs.importMemoryFromCid(cid, { dryRun, sourceServerId });
   if (!result.success) {
@@ -1436,7 +1372,6 @@ router.post('/ipfs/import/:cid', requireFederationRole('admin'), async (req, res
 // POST /api/federation/ipfs/publish-pinata/:memoryId - Publish memory to Pinata
 router.post('/ipfs/publish-pinata/:memoryId', requireFederationRole('admin'), async (req, res) => {
   const { memoryId } = req.params;
-  console.log(`🌐 POST /api/federation/ipfs/publish-pinata/${memoryId}`);
 
   const result = await memoryIpfs.publishMemoryToPinata(memoryId);
   if (!result.success) {
@@ -1462,8 +1397,7 @@ router.post('/memories/export',
   requireFederationRole('peer'),
   requirePeerTrustLevel(['verified', 'trusted']),
   async (req, res) => {
-    const { category, stage, tags, minImportance, since, limit, requesterId } = req.body;
-    console.log(`🌐 POST /api/federation/memories/export requesterId=${requesterId || 'local'} trustLevel=${req.federationPeer?.trustLevel || 'local'}`);
+    const { category, stage, tags, minImportance, since, limit } = req.body;
 
     const syncService = ensureMemorySyncServiceInitialized();
     const exportData = await syncService.exportMemories({
@@ -1490,7 +1424,6 @@ router.post('/memories/import',
   requirePeerTrustLevel(['verified', 'trusted']),
   async (req, res) => {
     const { exportData, skipDuplicates, dryRun } = req.body;
-    console.log(`🌐 POST /api/federation/memories/import dryRun=${dryRun || false} trustLevel=${req.federationPeer?.trustLevel || 'local'}`);
 
     if (!exportData || !exportData.manifest || !exportData.memories) {
       return res.status(400).json({ success: false, error: 'exportData with manifest and memories required' });
@@ -1507,7 +1440,6 @@ router.post('/memories/import',
 
 // GET /api/federation/memories/sync/stats - Get memory sync statistics
 router.get('/memories/sync/stats', requireFederationRole('peer'), async (req, res) => {
-  console.log(`🌐 GET /api/federation/memories/sync/stats`);
 
   const syncService = ensureMemorySyncServiceInitialized();
   const stats = await syncService.getStats();
@@ -1520,7 +1452,6 @@ router.get('/memories/sync/stats', requireFederationRole('peer'), async (req, re
 
 // GET /api/federation/memories/sync/states - Get all sync states
 router.get('/memories/sync/states', requireFederationRole('peer'), async (req, res) => {
-  console.log(`🌐 GET /api/federation/memories/sync/states`);
 
   const syncService = ensureMemorySyncServiceInitialized();
   const states = await syncService.getAllSyncStates();
@@ -1534,7 +1465,6 @@ router.get('/memories/sync/states', requireFederationRole('peer'), async (req, r
 // GET /api/federation/memories/sync/:peerId - Get sync state for a specific peer
 router.get('/memories/sync/:peerId', requireFederationRole('peer'), async (req, res) => {
   const { peerId } = req.params;
-  console.log(`🌐 GET /api/federation/memories/sync/${peerId}`);
 
   const syncService = ensureMemorySyncServiceInitialized();
   const state = await syncService.getSyncState(peerId);
@@ -1552,7 +1482,6 @@ router.post('/memories/sync/:peerId',
   requireFederationRole('admin'),
   async (req, res) => {
     const { peerId } = req.params;
-    console.log(`🌐 POST /api/federation/memories/sync/${peerId}`);
 
     const syncService = ensureMemorySyncServiceInitialized();
     const federation = getFederationService();
@@ -1573,7 +1502,6 @@ router.post('/memories/sync/:peerId/preview',
   async (req, res) => {
     const { peerId } = req.params;
     const { category, stage, tags, minImportance } = req.body;
-    console.log(`🌐 POST /api/federation/memories/sync/${peerId}/preview`);
 
     const syncService = ensureMemorySyncServiceInitialized();
     const result = await syncService.previewImport(peerId, {
@@ -1590,7 +1518,6 @@ router.post('/memories/sync/:peerId/preview',
 
 // GET /api/federation/memories/bootstrap/status - Check bootstrap availability
 router.get('/memories/bootstrap/status', async (req, res) => {
-  console.log(`🌐 GET /api/federation/memories/bootstrap/status`);
 
   const syncService = ensureMemorySyncServiceInitialized();
   const status = await syncService.checkBootstrapStatus();
@@ -1601,7 +1528,6 @@ router.get('/memories/bootstrap/status', async (req, res) => {
 // POST /api/federation/memories/bootstrap/push - Push memories to void-mud (treasury only)
 router.post('/memories/bootstrap/push', requireFederationRole('admin'), async (req, res) => {
   const { category, stage, tags, minImportance, limit } = req.body;
-  console.log(`🌐 POST /api/federation/memories/bootstrap/push`);
 
   const syncService = ensureMemorySyncServiceInitialized();
   const result = await syncService.pushBootstrapMemories({
@@ -1622,7 +1548,6 @@ router.post('/memories/bootstrap/push', requireFederationRole('admin'), async (r
 // POST /api/federation/memories/bootstrap/fetch - Fetch memories from void-mud
 router.post('/memories/bootstrap/fetch', requireFederationRole('admin'), async (req, res) => {
   const { dryRun } = req.body;
-  console.log(`🌐 POST /api/federation/memories/bootstrap/fetch dryRun=${dryRun || false}`);
 
   const syncService = ensureMemorySyncServiceInitialized();
   const result = await syncService.fetchBootstrapMemories({
@@ -1646,8 +1571,7 @@ router.post('/audio/export',
   requireFederationRole('peer'),
   requirePeerTrustLevel(['verified', 'trusted']),
   async (req, res) => {
-    const { mood, since, limit, requesterId } = req.body;
-    console.log(`🌐 POST /api/federation/audio/export mood=${mood || 'all'} requesterId=${requesterId || 'local'}`);
+    const { mood, since, limit } = req.body;
 
     const exportData = await audioSyncService.exportTracks({ mood, since, limit });
 
@@ -1660,7 +1584,6 @@ router.post('/audio/export',
 // POST /api/federation/audio/import - Import audio tracks from a peer export
 router.post('/audio/import', requireFederationRole('admin'), async (req, res) => {
   const { exportData, skipDuplicates, dryRun } = req.body;
-  console.log(`🌐 POST /api/federation/audio/import dryRun=${dryRun || false}`);
 
   if (!exportData || !exportData.manifest || !exportData.tracks) {
     return res.status(400).json({ success: false, error: 'exportData with manifest and tracks required' });
@@ -1676,7 +1599,6 @@ router.post('/audio/import', requireFederationRole('admin'), async (req, res) =>
 
 // GET /api/federation/audio/sync/stats - Get audio sync statistics
 router.get('/audio/sync/stats', async (req, res) => {
-  console.log(`🌐 GET /api/federation/audio/sync/stats`);
 
   const stats = await audioSyncService.getStats();
 
@@ -1689,7 +1611,6 @@ router.get('/audio/sync/stats', async (req, res) => {
 // POST /api/federation/audio/sync/:peerId - Delta sync with a peer
 router.post('/audio/sync/:peerId', requireFederationRole('admin'), async (req, res) => {
   const { peerId } = req.params;
-  console.log(`🌐 POST /api/federation/audio/sync/${peerId}`);
 
   const federation = getFederationService();
   const peer = federation.getPeer(peerId);
@@ -1705,7 +1626,6 @@ router.post('/audio/sync/:peerId', requireFederationRole('admin'), async (req, r
 // POST /api/federation/audio/publish - Publish signed audio tracks via relay
 router.post('/audio/publish', requireFederationRole('admin'), async (req, res) => {
   const { limit, mood } = req.body;
-  console.log(`🌐 POST /api/federation/audio/publish mood=${mood || 'all'} limit=${limit || 'all'}`);
 
   const federation = getFederationService();
   const relayClient = federation.relayClient;
@@ -1732,7 +1652,6 @@ router.post('/gated/audio/export',
   tokenGate.requireTokens('federation:read_memories'),
   async (req, res) => {
     const { mood, since, limit } = req.body;
-    console.log(`🌐 POST /api/federation/gated/audio/export tier=${req.tokenGate.tier}`);
 
     const exportData = await audioSyncService.exportTracks({ mood, since, limit });
 
@@ -1749,7 +1668,6 @@ router.post('/gated/audio/import',
   tokenGate.requireTokens('federation:write_memories'),
   async (req, res) => {
     const { exportData, skipDuplicates, dryRun } = req.body;
-    console.log(`🌐 POST /api/federation/gated/audio/import tier=${req.tokenGate.tier}`);
 
     if (!exportData || !exportData.manifest || !exportData.tracks) {
       return res.status(400).json({ success: false, error: 'exportData with manifest and tracks required' });
@@ -1772,7 +1690,6 @@ router.post('/gated/audio/sync/:peerId',
   tokenGate.requireTokens('federation:sync_peers'),
   async (req, res) => {
     const { peerId } = req.params;
-    console.log(`🌐 POST /api/federation/gated/audio/sync/${peerId} tier=${req.tokenGate.tier}`);
 
     const federation = getFederationService();
     const peer = federation.getPeer(peerId);
@@ -1794,7 +1711,6 @@ router.post('/gated/audio/sync/:peerId',
 // POST /api/federation/memories/publish - Publish signed memories to void-mud relay
 router.post('/memories/publish', requireFederationRole('admin'), async (req, res) => {
   const { limit } = req.body;
-  console.log(`🌐 POST /api/federation/memories/publish limit=${limit || 'all'}`);
 
   const federation = getFederationService();
   const relayClient = federation.relayClient;
@@ -1828,7 +1744,6 @@ router.post('/gated/memories/export',
   tokenGate.requireTokens('federation:read_memories'),
   async (req, res) => {
     const { category, stage, tags, minImportance, since, limit } = req.body;
-    console.log(`🌐 POST /api/federation/gated/memories/export tier=${req.tokenGate.tier}`);
 
     const syncService = ensureMemorySyncServiceInitialized();
     const exportData = await syncService.exportMemories({
@@ -1853,7 +1768,6 @@ router.post('/gated/memories/import',
   tokenGate.requireTokens('federation:write_memories'),
   async (req, res) => {
     const { exportData, skipDuplicates, dryRun } = req.body;
-    console.log(`🌐 POST /api/federation/gated/memories/import tier=${req.tokenGate.tier}`);
 
     if (!exportData || !exportData.manifest || !exportData.memories) {
       return res.status(400).json({ success: false, error: 'exportData with manifest and memories required' });
@@ -1877,7 +1791,6 @@ router.post('/gated/memories/sync/:peerId',
   tokenGate.requireTokens('federation:sync_peers'),
   async (req, res) => {
     const { peerId } = req.params;
-    console.log(`🌐 POST /api/federation/gated/memories/sync/${peerId} tier=${req.tokenGate.tier}`);
 
     const syncService = ensureMemorySyncServiceInitialized();
     const federation = getFederationService();
@@ -1899,7 +1812,6 @@ router.post('/gated/memories/sync/:peerId',
 
 // GET /api/federation/relay/status - Get relay connection status
 router.get('/relay/status', async (req, res) => {
-  console.log(`🌐 GET /api/federation/relay/status`);
 
   const federation = getFederationService();
   const relayStatus = federation.getRelayStatus();
@@ -1925,7 +1837,6 @@ router.get('/relay/status', async (req, res) => {
 
 // POST /api/federation/relay/reconnect - Force re-authentication with relay
 router.post('/relay/reconnect', requireFederationRole('admin'), (req, res) => {
-  console.log(`🌐 POST /api/federation/relay/reconnect`);
 
   const federation = getFederationService();
   const relayClient = federation.relayClient;
@@ -1948,7 +1859,6 @@ router.post('/relay/reconnect', requireFederationRole('admin'), (req, res) => {
 // PUT /api/federation/relay/auth-wallet - Set the wallet for federation auth
 router.put('/relay/auth-wallet', requireFederationRole('admin'), async (req, res) => {
   const { publicKey } = req.body;
-  console.log(`🌐 PUT /api/federation/relay/auth-wallet publicKey=${publicKey?.slice(0, 8)}...`);
 
   if (!publicKey) {
     return res.status(400).json({ success: false, error: 'publicKey required' });
@@ -1998,7 +1908,6 @@ router.put('/relay/auth-wallet', requireFederationRole('admin'), async (req, res
 
 // GET /api/federation/status - Get federation status
 router.get('/status', async (req, res) => {
-  console.log(`🌐 GET /api/federation/status`);
 
   const federation = getFederationService();
   const peers = federation.getAllPeers();
