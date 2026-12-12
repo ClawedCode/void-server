@@ -12,6 +12,7 @@ const { dataPath } = require('../utils/data-dir');
 const https = require('https');
 const http = require('http');
 const { writeJsonAtomic } = require('../lib/atomic-json');
+const { coalesce } = require('../lib/coalesce');
 
 // Configuration paths
 const DATA_DIR = dataPath('ipfs');
@@ -50,9 +51,10 @@ const FILE_TYPE_MAP = {
 };
 
 /**
- * Initialize data directory and config
+ * Initialize data directory and config. Concurrent callers share one run, so none reads ipfs.json
+ * while another is still creating it.
  */
-async function initialize() {
+const initialize = coalesce(() => 'init', async () => {
   // Ensure data directory exists
   await fs.mkdir(DATA_DIR, { recursive: true });
 
@@ -61,7 +63,7 @@ async function initialize() {
   if (!configExists) {
     const templateExists = fsSync.existsSync(TEMPLATE_PATH);
     if (templateExists) {
-      await fs.copyFile(TEMPLATE_PATH, CONFIG_PATH);
+      await writeJsonAtomic(CONFIG_PATH, JSON.parse(await fs.readFile(TEMPLATE_PATH, 'utf8')));
       console.log('📋 IPFS config initialized from template');
     } else {
       await writeJsonAtomic(CONFIG_PATH, DEFAULT_CONFIG);
@@ -94,7 +96,7 @@ async function initialize() {
   if (!pinsExists) {
     await writeJsonAtomic(PINS_PATH, { pins: [], stats: { totalPinned: 0, lastPinned: null } });
   }
-}
+});
 
 /**
  * Load configuration
