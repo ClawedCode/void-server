@@ -58,7 +58,7 @@ export default function TrackLibrary() {
     const response = await fetch(`/api/audio/library/${trackId}`);
     if (response.ok) {
       const data = await response.json();
-      setSelectedTrack(data);
+      setSelectedTrack(data.track);
     }
   }, [trackId]);
 
@@ -95,9 +95,9 @@ export default function TrackLibrary() {
         if (!trackAudioCode[track.id]) {
           const response = await fetch(`/api/audio/library/${track.id}`);
           if (!response.ok) continue;
-          const data = await response.json();
-          if (data.audioCode) {
-            setTrackAudioCode(prev => ({ ...prev, [track.id]: data.audioCode }));
+          const { track: full } = await response.json();
+          if (full?.audioCode) {
+            setTrackAudioCode(prev => ({ ...prev, [track.id]: full.audioCode }));
           }
         }
       }
@@ -181,8 +181,8 @@ export default function TrackLibrary() {
 
     const response = await fetch(`/api/audio/library/${track.id}`);
     const data = await response.json();
-    if (data.audioCode) {
-      if (!(await copyText(data.audioCode, { success: 'Code copied' }))) return;
+    if (data.track?.audioCode) {
+      if (!(await copyText(data.track.audioCode, { success: 'Code copied' }))) return;
       setCopiedTrackId(track.id);
       setTimeout(() => setCopiedTrackId(null), 2000);
     } else {
