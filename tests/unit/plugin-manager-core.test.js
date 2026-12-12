@@ -10,7 +10,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-core-'))
 process.env.VOID_DATA_DIR = dataDir
 test.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
 
-const plugins = require('../../server/plugins')
+const plugins = require('../../server/services/plugin-manager')
 
 const corePluginNames = () => fs.readdirSync(plugins.CORE_PLUGINS_DIR, { withFileTypes: true })
   .filter(entry => entry.name.startsWith('void-plugin-'))
