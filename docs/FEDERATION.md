@@ -479,7 +479,7 @@ curl -X POST http://localhost:4420/api/federation/memories/sync/void-b2c3d4e5
 
 ## Sharing Audio
 
-An audio track is Tone.js code: playing one runs it in your browser. Tracks are exported and imported with `/audio/export`, `/audio/import` and `/audio/sync/:peerId` (Audio › Sharing in the UI), or arrive from a `verified` or `trusted` peer as an `audio_share` message. However a track arrives, the same rules apply before anything is stored:
+An audio track is Tone.js code: playing one runs it in your browser, in a sandboxed frame that cannot read the app's storage or call the API as you ([SECURITY.md](SECURITY.md#audio-preview)). Tracks are exported and imported with `/audio/export`, `/audio/import` and `/audio/sync/:peerId` (Audio › Sharing in the UI), or arrive from a `verified` or `trusted` peer as an `audio_share` message. However a track arrives, the same rules apply before anything is stored:
 
 - **The export** must carry a manifest signed by a known peer that is not blocked (or by this server, for your own export). With `FEDERATION_REQUIRE_VERIFIED_PEERS=true` the peer must be `verified` or `trusted`, as for memory imports.
 - **Each track** needs a plain id (`[A-Za-z0-9_-]`, at most 80 characters: the form library ids have), code of at most 200 KB, a mood that is a plain label, a SHA-256 content hash, and a valid wallet signature of that hash. `FEDERATION_REQUIRE_SIGNATURES=false` admits unsigned tracks, as it does unsigned memories. A track that fails a check is listed in the answer's `errors` or `signatureErrors` and the rest of the import goes on.

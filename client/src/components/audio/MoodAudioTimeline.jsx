@@ -1,7 +1,10 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { Music } from 'lucide-react';
-// eslint-disable-next-line no-restricted-imports -- reads the preview iframe's playback state, no requests
-import { startInterval } from '../../utils/interval.js';
+import {
+  findPreviewWindow,
+  postToPreview,
+  readPreviewMessage,
+} from '../../utils/audio-preview-frame.js';
 
 // Instrument lanes use the info color, effect lanes the highlight color
 const INFO = 'var(--color-info)';
@@ -20,74 +23,44 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
   const [mutedInstruments, setMutedInstruments] = useState(new Set());
   const [mutedEffects, setMutedEffects] = useState(new Set());
   const [instrumentVolumes, setInstrumentVolumes] = useState({});
-  const animationRef = useRef(null);
 
-  // Timeline animation - poll Tone.Transport for position updates and instrument volumes
+  // Follow the preview player's sandboxed frame: it reports the transport position and each
+  // instrument's volume while playing (see utils/audio-preview-frame.js)
   useEffect(() => {
-    if (!isPlaying) return;
+    const handleMessage = event => {
+      const message = readPreviewMessage(event, findPreviewWindow());
+      if (!message) return;
 
-    const updatePosition = () => {
-      // Find the audio preview iframe (offscreen)
-      const iframe = document.querySelector('.audio-preview-iframe');
-      if (iframe?.contentWindow?.Tone) {
-        const Tone = iframe.contentWindow.Tone;
-        if (Tone.Transport.state === 'started') {
-          const seconds = Tone.Transport.seconds;
-
-          // Loop back if we've reached the end
-          if (seconds >= duration) {
-            Tone.Transport.position = 0;
-            setCurrentTime(0);
-          } else {
-            setCurrentTime(seconds);
-          }
-
-          // Read real-time volume levels from instruments
-          const instruments = iframe.contentWindow.toneJsInstruments;
-          if (instruments) {
-            const volumes = {};
-            Object.entries(instruments).forEach(([name, instrument]) => {
-              if (instrument && instrument.volume) {
-                const dbValue = instrument.volume.value;
-                const normalized = Math.max(0, Math.min(1, (dbValue + 60) / 60));
-                volumes[name] = normalized;
-              }
-            });
-            setInstrumentVolumes(volumes);
-          }
-        } else {
-          setIsPlaying(false);
-        }
+      const stopped = message.type === 'stopped' || message.type === 'error';
+      if (stopped || (message.type === 'progress' && !message.started)) {
+        setIsPlaying(false);
+        setCurrentTime(0);
+        setInstrumentVolumes({});
       }
-      animationRef.current = requestAnimationFrame(updatePosition);
+      if (message.type !== 'progress' || !message.started) return;
+
+      setIsPlaying(true);
+      // Loop back if we've reached the end
+      if (message.currentTime >= duration) {
+        postToPreview(findPreviewWindow(), { type: 'rewind' });
+        setCurrentTime(0);
+      } else {
+        setCurrentTime(message.currentTime);
+      }
+      // dB to 0..1
+      setInstrumentVolumes(
+        Object.fromEntries(
+          Object.entries(message.volumes).map(([name, db]) => [
+            name,
+            Math.max(0, Math.min(1, (db + 60) / 60)),
+          ])
+        )
+      );
     };
 
-    animationRef.current = requestAnimationFrame(updatePosition);
-
-    return () => {
-      if (animationRef.current) {
-        cancelAnimationFrame(animationRef.current);
-      }
-    };
-  }, [isPlaying, duration]);
-
-  // Listen for play/stop events from iframe
-  useEffect(() => {
-    return startInterval(() => {
-      const iframe = document.querySelector('.audio-preview-iframe');
-      if (iframe?.contentWindow?.Tone) {
-        const Tone = iframe.contentWindow.Tone;
-        const playing = Tone.Transport.state === 'started';
-        if (playing !== isPlaying) {
-          setIsPlaying(playing);
-          if (!playing) {
-            setCurrentTime(0);
-            setInstrumentVolumes({});
-          }
-        }
-      }
-    }, 100);
-  }, [isPlaying]);
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [duration]);
 
   const toggleInstrumentMute = instrumentType => {
     setMutedInstruments(prev => {
@@ -100,17 +73,10 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
         newMuted.delete(instrumentType);
       }
 
-      // Send postMessage to iframe to mute/unmute
-      const iframe = document.querySelector('.audio-preview-iframe');
-      if (iframe && iframe.contentWindow) {
-        iframe.contentWindow.postMessage(
-          {
-            type: willMute ? 'mute-instrument' : 'unmute-instrument',
-            instrumentType: instrumentType,
-          },
-          '*'
-        );
-      }
+      postToPreview(findPreviewWindow(), {
+        type: willMute ? 'mute-instrument' : 'unmute-instrument',
+        instrumentType,
+      });
 
       return newMuted;
     });
@@ -127,17 +93,7 @@ export default function MoodAudioTimeline({ fingerprint, duration = 90 }) {
         newMuted.delete(effectType);
       }
 
-      // Send postMessage to iframe to mute/unmute effect
-      const iframe = document.querySelector('.audio-preview-iframe');
-      if (iframe && iframe.contentWindow) {
-        iframe.contentWindow.postMessage(
-          {
-            type: willMute ? 'mute-effect' : 'unmute-effect',
-            effectType: effectType,
-          },
-          '*'
-        );
-      }
+      // Marks the lane only: the preview frame keeps no handle on effects, so there is nothing to send
 
       return newMuted;
     });
