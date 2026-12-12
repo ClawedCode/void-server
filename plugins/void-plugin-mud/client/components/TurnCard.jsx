@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { RefreshCw, Code, X } from 'lucide-react';
-import { apiFetch } from '@void/utils/api';
-import { gameUrl } from '../hooks/useMudGame';
+import { usePluginApi } from '@void/contexts/PluginContext';
+import { gamePath } from '../hooks/useMudGame';
 import { withCardCsp } from '../lib/gameView';
 
 // Error message of a failed JSON response
@@ -12,11 +12,12 @@ const failure = async res => {
 
 /**
  * PNG of one turn card. Render routes need the owner key, so the image is fetched with
- * apiFetch and shown through an object URL (revoked on change/unmount). When the renderer
+ * the plugin API's fetch and shown through an object URL (revoked on change/unmount). When the renderer
  * is unavailable the error is shown and the saved HTML can be previewed in a sandboxed frame.
  * onStatus('loading' | 'loaded' | 'error') reports progress to the parent.
  */
 export default function TurnCard({ gameId, turn, version, onRerender, onStatus, large = false }) {
+  const api = usePluginApi();
   const [card, setCard] = useState({ url: null, error: null, status: 'loading' });
   const [html, setHtml] = useState(null);
 
@@ -24,7 +25,7 @@ export default function TurnCard({ gameId, turn, version, onRerender, onStatus, 
     let cancelled = false;
     let objectUrl = null;
     setCard({ url: null, error: null, status: 'loading' });
-    apiFetch(gameUrl(gameId, `/renders/turn-${turn}.png?v=${version}`))
+    api.fetch(gamePath(gameId, `/renders/turn-${turn}.png?v=${version}`))
       .then(async res => (res.ok ? res.blob() : Promise.reject(await failure(res))))
       .then(blob => {
         if (cancelled) return;
@@ -37,14 +38,14 @@ export default function TurnCard({ gameId, turn, version, onRerender, onStatus, 
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [gameId, turn, version]);
+  }, [api, gameId, turn, version]);
 
   useEffect(() => {
     onStatus?.(card.status);
   }, [card.status, onStatus]);
 
   const showHtml = async () => {
-    const res = await apiFetch(gameUrl(gameId, `/renders/turn-${turn}.html`));
+    const res = await api.fetch(gamePath(gameId, `/renders/turn-${turn}.html`));
     const text = res.ok ? await res.text() : null;
     setHtml(text === null ? { error: (await failure(res)).message } : { text });
   };

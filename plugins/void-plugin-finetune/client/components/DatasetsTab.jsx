@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Database, Filter, ListChecks, Download, Trash2, ShieldAlert, Files } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { apiFetch } from '@void/utils/api';
+import { usePluginApi } from '@void/contexts/PluginContext';
 import { CustomSelect, MultiSelect, ToggleSwitch, StatsCard, EmptyState, confirm } from '@void/components/ui';
-import { API, REASON_LABELS, droppedSummary, formatBytes } from '../lib/view.js';
-import { request } from '../lib/request.js';
+import { REASON_LABELS, droppedSummary, formatBytes } from '../lib/view.js';
 import { Section, NumberField } from './Section.jsx';
 
 const FORMAT_OPTIONS = [
@@ -43,8 +42,8 @@ const toSpec = (options, exclude) => ({
 const countOptions = counts =>
   Object.entries(counts || {}).map(([value, count]) => ({ value, label: `${value} (${count})` }));
 
-const download = async (id, file, name) => {
-  const res = await apiFetch(`${API}/datasets/${id}/files/${file}`);
+const download = async (api, id, file, name) => {
+  const res = await api.fetch(`/datasets/${id}/files/${file}`);
   if (!res.ok) {
     toast.error(`Download failed (${res.status})`);
     return;
@@ -356,6 +355,7 @@ const PreviewCard = ({ preview, exclude, onToggle }) => {
 };
 
 const DatasetList = ({ datasets, refreshDatasets }) => {
+  const api = usePluginApi();
   const remove = async dataset => {
     const yes = await confirm({
       title: `Delete ${dataset.name}?`,
@@ -364,7 +364,7 @@ const DatasetList = ({ datasets, refreshDatasets }) => {
       danger: true,
     });
     if (!yes) return;
-    if (await request(`/datasets/${dataset.id}`, { method: 'DELETE' })) {
+    if (await api.request(`/datasets/${dataset.id}`, { method: 'DELETE' })) {
       toast.success('Dataset deleted');
       refreshDatasets();
     }
@@ -395,7 +395,7 @@ const DatasetList = ({ datasets, refreshDatasets }) => {
                     key={file}
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    onClick={() => download(d.id, file, d.name)}
+                    onClick={() => download(api, d.id, file, d.name)}
                     data-testid={`finetune-download-${d.id}-${file}`}
                   >
                     <Download className="w-4 h-4" /> {file}
@@ -420,6 +420,7 @@ const DatasetList = ({ datasets, refreshDatasets }) => {
 };
 
 export default function DatasetsTab({ datasets, refreshDatasets }) {
+  const { request } = usePluginApi();
   const [sources, setSources] = useState(null);
   const [options, setOptions] = useState(DEFAULT_OPTIONS);
   const [exclude, setExclude] = useState(() => new Set());
@@ -432,7 +433,7 @@ export default function DatasetsTab({ datasets, refreshDatasets }) {
     request('/sources').then(data => {
       if (data) setSources(data);
     });
-  }, []);
+  }, [request]);
 
   const update = (group, patch) => setOptions(prev => ({ ...prev, [group]: { ...prev[group], ...patch } }));
 
@@ -443,7 +444,7 @@ export default function DatasetsTab({ datasets, refreshDatasets }) {
       setBusy(false);
       if (data) setPreview(data);
     },
-    [options]
+    [request, options]
   );
 
   const toggleItem = id => {

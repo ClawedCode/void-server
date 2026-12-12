@@ -1,24 +1,22 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import toast from 'react-hot-toast';
-import { apiFetch, apiJson } from '@void/utils/api';
+import { usePluginApi } from '@void/contexts/PluginContext';
 import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import { useWebSocket } from '@void/contexts/WebSocketContext';
 import { progressEffect, runOverAfterFetch, runFailure } from '../lib/backgroundRun';
 
-const BASE = '/api/mud/games';
 const PROGRESS_EVENT = 'mud:game:progress';
 
 const LIST_STAGES = new Set(['created', 'deleted', 'turn-saved', 'complete', 'stopped', 'turns-deleted']);
 
-export const gameUrl = (gameId, suffix = '') => `${BASE}/${encodeURIComponent(gameId)}${suffix}`;
-
-const send = (method, path, body) => apiJson(path, { method, body });
+// A game's path under the plugin API (usePluginApi)
+export const gamePath = (gameId, suffix = '') => `/games/${encodeURIComponent(gameId)}${suffix}`;
 
 // How often a background run is re-checked, in case its end event was missed
 const RUN_CHECK_MS = 10000;
 
 // The game with its `busy` flag; null when it no longer exists, undefined when the request failed
-const fetchGame = id => apiFetch(gameUrl(id)).then(
+const fetchGame = (api, id) => api.fetch(gamePath(id)).then(
   res => (res.status === 404 ? null : res.ok ? res.json() : undefined),
   () => undefined
 );
@@ -34,17 +32,15 @@ const useGameProgress = handler => {
 
 // Game list (metadata only) plus create and delete
 export function useMudGames() {
+  const { request } = usePluginApi();
   const [games, setGames] = useState([]);
   const [loading, setLoading] = useState(true);
 
   const reload = useCallback(async () => {
-    const data = await apiJson(BASE).catch(err => {
-      toast.error(`Failed to load games: ${err.message}`);
-      return null;
-    });
+    const data = await request('/games', { failure: 'Failed to load games' });
     if (data) setGames(data.games || []);
     setLoading(false);
-  }, []);
+  }, [request]);
 
   useEffect(() => {
     reload();
@@ -56,19 +52,13 @@ export function useMudGames() {
 
   // Resolves to { gameId, metadata } or null (failure toasted)
   const create = async body => {
-    const created = await send('POST', BASE, body).catch(err => {
-      toast.error(`Create failed: ${err.message}`);
-      return null;
-    });
+    const created = await request('/games', { method: 'POST', body, failure: 'Create failed' });
     if (created) await reload();
     return created;
   };
 
   const remove = async gameId => {
-    const result = await send('DELETE', gameUrl(gameId)).catch(err => {
-      toast.error(`Delete failed: ${err.message}`);
-      return null;
-    });
+    const result = await request(gamePath(gameId), { method: 'DELETE', failure: 'Delete failed' });
     if (result) {
       toast.success('Game deleted');
       await reload();
@@ -86,6 +76,7 @@ export function useMudGames() {
  * of the game whose auto-play run keeps status 'generating', even while another game is shown.
  */
 export default function useMudGame(gameId) {
+  const api = usePluginApi();
   const [game, setGameState] = useState(null);
   const [status, setStatusState] = useState('idle');
   const [stage, setStage] = useState(null);
@@ -101,16 +92,13 @@ export default function useMudGame(gameId) {
   const reload = useCallback(async () => {
     const id = live.current.gameId;
     if (!id) return null;
-    const data = await apiJson(gameUrl(id)).catch(err => {
-      toast.error(`Failed to load game: ${err.message}`);
-      return null;
-    });
+    const data = await api.request(gamePath(id), { failure: 'Failed to load game' });
     if (data && live.current.gameId === id) {
       live.current.game = data;
       setGameState(data);
     }
     return data;
-  }, []);
+  }, [api]);
 
   const finish = useCallback(async failure => {
     setCardVersion(version => version + 1);
@@ -131,9 +119,9 @@ export default function useMudGame(gameId) {
   const checkRun = useCallback(async () => {
     const run = live.current.background;
     if (!run || live.current.starting) return;
-    const data = await fetchGame(run);
+    const data = await fetchGame(api, run);
     if (live.current.background === run && runOverAfterFetch(run, data)) endRun(run, data?.metadata?.lastError || null);
-  }, [endRun]);
+  }, [api, endRun]);
 
   useEffect(() => {
     live.current.gameId = gameId;
@@ -165,18 +153,15 @@ export default function useMudGame(gameId) {
   }, [finish, setStatus]);
 
   // An edit that saves at once; resolves to the response or null (failure toasted)
-  const mutate = useCallback(async (failure, request, success) => {
-    const data = await request().catch(err => {
-      toast.error(`${failure}: ${err.message}`);
-      return null;
-    });
+  const mutate = useCallback(async (failure, method, path, body, success) => {
+    const data = await api.request(path, { method, body, failure });
     if (data) {
       if (success) toast.success(success);
       setCardVersion(version => version + 1);
       await reload();
     }
     return data;
-  }, [reload]);
+  }, [api, reload]);
 
   useGameProgress(useCallback(event => {
     const run = live.current.background;
@@ -184,18 +169,20 @@ export default function useMudGame(gameId) {
     if (effect.viewed) setStage(event.stage);
     if (effect.endsRun) {
       live.current.background = null; // a repeated end event is not handled twice
-      fetchGame(run).then(data => endRun(run, runFailure(event.stage, data)));
+      fetchGame(api, run).then(data => endRun(run, runFailure(event.stage, data)));
     } else if (effect.reload) {
       setCardVersion(version => version + 1);
       reload();
     }
-  }, [reload, endRun]));
+  }, [api, reload, endRun]));
 
-  const url = suffix => gameUrl(live.current.gameId, suffix);
+  const url = suffix => gamePath(live.current.gameId, suffix);
+  // AI requests reject, so generate() and autoPlay() can keep the failure as the game's error
+  const send = (method, path, body) => api.json(path, { method, body });
 
   // Next turn (turn 1 when the game has none yet); `id` targets a game the hook is about to show
   const nextTurn = (id = live.current.gameId) =>
-    generate('Turn generation failed', () => send('POST', gameUrl(id, '/next-turn')));
+    generate('Turn generation failed', () => send('POST', gamePath(id, '/next-turn')));
 
   // Background play until an ending or maxTurns; the run's end arrives as a progress event
   const autoPlay = async maxTurns => {
@@ -239,27 +226,27 @@ export default function useMudGame(gameId) {
       generate('Narration failed', () => send('POST', url('/turn/generate/narration'), { playerAction, turn })),
     rewriteAction: (action, instruction) =>
       generate('Rewrite failed', () => send('POST', url('/turn/rewrite-action'), { action, instruction })),
-    saveTurn: (turn, data) => mutate('Save failed', () => send('PUT', url(`/turn/${turn}`), data), `Turn ${turn} saved`),
-    deleteTurns: turn => mutate('Delete failed', () => send('DELETE', url(`/turn/${turn}`)), `Deleted turn ${turn} and later`),
+    saveTurn: (turn, data) => mutate('Save failed', 'PUT', url(`/turn/${turn}`), data, `Turn ${turn} saved`),
+    deleteTurns: turn => mutate('Delete failed', 'DELETE', url(`/turn/${turn}`), undefined, `Deleted turn ${turn} and later`),
     updateArea: (areaId, updates) =>
-      mutate('Area update failed', () => send('PUT', url(`/area/${encodeURIComponent(areaId)}`), updates), 'Area updated'),
-    setInvitation: text => mutate('Save failed', () => send('PUT', url('/invitation'), { text }), 'Invitation updated'),
+      mutate('Area update failed', 'PUT', url(`/area/${encodeURIComponent(areaId)}`), updates, 'Area updated'),
+    setInvitation: text => mutate('Save failed', 'PUT', url('/invitation'), { text }, 'Invitation updated'),
     setInvitationResponse: text =>
-      mutate('Save failed', () => send('PUT', url('/invitation/response'), { text }), 'Invitation response updated'),
+      mutate('Save failed', 'PUT', url('/invitation/response'), { text }, 'Invitation response updated'),
     deleteInvitationResponse: () =>
-      mutate('Delete failed', () => send('DELETE', url('/invitation/response')), 'Invitation response deleted'),
+      mutate('Delete failed', 'DELETE', url('/invitation/response'), undefined, 'Invitation response deleted'),
     setOpeningNarration: text =>
-      mutate('Save failed', () => send('PUT', url('/opening-narration'), { text }), 'Opening narration updated'),
+      mutate('Save failed', 'PUT', url('/opening-narration'), { text }, 'Opening narration updated'),
     deleteOpeningNarration: () =>
-      mutate('Delete failed', () => send('DELETE', url('/opening-narration')), 'Opening narration deleted'),
+      mutate('Delete failed', 'DELETE', url('/opening-narration'), undefined, 'Opening narration deleted'),
     renderTurn: async turn => {
-      const result = await mutate('Render failed', () => send('POST', url(`/renders/turn-${turn}`)));
+      const result = await mutate('Render failed', 'POST', url(`/renders/turn-${turn}`));
       if (result?.renderError) toast.error(result.renderError);
       else if (result) toast.success(`Turn ${turn} card rendered`);
       return result;
     },
     renderAll: async () => {
-      const result = await mutate('Render failed', () => send('POST', url('/renders/generate-all')));
+      const result = await mutate('Render failed', 'POST', url('/renders/generate-all'));
       if (result?.renderError) toast.error(result.renderError);
       else if (result) toast.success(`Rendered ${result.count} cards`);
       return result;

@@ -1,8 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { Swords, RefreshCw } from 'lucide-react';
-import toast from 'react-hot-toast';
-import { apiJson } from '@void/utils/api';
+import { usePluginApi } from '@void/contexts/PluginContext';
 import { useWalkthroughBridge } from '@void/walkthrough/useWalkthroughBridge';
 import useMudGame, { useMudGames } from '../../hooks/useMudGame';
 import { viewedTurnNumber } from '../../lib/gameView';
@@ -11,12 +10,11 @@ import GameList from './GameList';
 import GameView from './GameView';
 
 const usePlayers = () => {
+  const { request } = usePluginApi();
   const [players, setPlayers] = useState([]);
   useEffect(() => {
-    apiJson('/api/mud/players')
-      .then(data => setPlayers(data.players || []))
-      .catch(err => toast.error(`Failed to load players: ${err.message}`));
-  }, []);
+    request('/players', { failure: 'Failed to load players' }).then(data => data && setPlayers(data.players || []));
+  }, [request]);
   return players;
 };
 
