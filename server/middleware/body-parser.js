@@ -13,8 +13,10 @@ const MB = 1024 * 1024;
 const FEDERATION_MAX_BODY_SIZE = boundedBytes('FEDERATION_MAX_BODY_SIZE', 5 * MB, 1024, 100 * MB);
 const FEDERATION_MAX_MEMORY_IMPORT_SIZE = boundedBytes('FEDERATION_MAX_MEMORY_IMPORT_SIZE', 10 * MB, 1024, 100 * MB);
 
-// Core routes that take larger JSON bodies than express's 100 kB default
+// Core routes whose JSON body cap differs from express's 100 kB default
 const CORE_BODY_LIMITS = [
+  // The owner's dashboard layout: at most 100 short entries (server/services/dashboard-layout.js)
+  { prefix: '/api/dashboard/layout', limit: '16kb' },
   // Render requests carry up to 200 kB of code (server/lib/media-render/validate.js), JSON-escaped
   { prefix: '/api/media/renders', limit: '1mb' },
   // Tone.js code checks carry up to 200 kB of code (server/lib/audio-render/validate.js)

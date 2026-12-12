@@ -16,6 +16,7 @@ import AiSettings from '../components/ai/AiSettings';
 import OwnerAccessCard from '../components/OwnerAccessCard';
 import SecretsCard from '../components/SecretsCard';
 import JobsSettings from '../components/JobsSettings';
+import QueuesSettings from '../components/QueuesSettings';
 import McpCard from '../components/McpCard';
 import FeaturesSettings from '../components/FeaturesSettings';
 import PolicySettings from '../components/PolicySettings';
@@ -101,7 +102,7 @@ const SettingsPage = () => {
                     ].map(([label, color]) => (
                       <div
                         key={label}
-                        className="w-6 h-6 rounded-sm border border-white/20"
+                        className="w-6 h-6 rounded-sm border border-text-primary/20"
                         style={{ backgroundColor: color, boxShadow: `0 0 8px ${color}` }}
                         title={label}
                       />
@@ -140,7 +141,12 @@ const SettingsPage = () => {
 
       {activeTab === 'ai' && <AiSettings />}
 
-      {activeTab === 'jobs' && <JobsSettings />}
+      {activeTab === 'jobs' && (
+        <>
+          <JobsSettings />
+          <QueuesSettings />
+        </>
+      )}
 
       {activeTab === 'features' && <FeaturesSettings />}
 

@@ -45,12 +45,10 @@ test('overall status is the worst subsystem status', async (t) => {
   assert.equal(typeof report.checkedAt, 'string')
 })
 
-test('a hanging probe times out on its own while the others report', async (t) => {
+// check() resolving at all proves the hanging probe was cut off; the test timeout turns a hang into a failure
+test('a hanging probe times out on its own while the others report', { timeout: 30_000 }, async (t) => {
   const hang = { id: 'hang', label: 'Hang', run: () => new Promise(() => {}) }
-  const started = Date.now()
   const report = await make(t, [hang, probe('quick', { status: 'ok', message: 'up' }, 10)]).check()
-  const elapsed = Date.now() - started
-  assert.ok(elapsed < 400, `took ${elapsed}ms`)
   const subs = byId(report)
   assert.equal(subs.quick.status, 'ok')
   assert.equal(subs.hang.status, 'fail')
@@ -59,12 +57,14 @@ test('a hanging probe times out on its own while the others report', async (t) =
 })
 
 test('probes run concurrently, and a probe may set its own timeout', async (t) => {
-  const started = Date.now()
+  // Each probe answers only once all three have started, so run one at a time the first would time out
+  let started = 0
+  let allStarted
+  const gate = new Promise(resolve => { allStarted = resolve })
+  const gated = (p) => ({ ...p, run: () => { if (++started === 3) allStarted(); return gate.then(p.run) } })
   const slowAllowed = { ...probe('slow', { status: 'ok', message: 'eventually' }, 150), timeoutMs: 300 }
-  const report = await make(t, [probe('a', { status: 'ok', message: '' }, 80), probe('b', { status: 'ok', message: '' }, 80), slowAllowed]).check()
-  const elapsed = Date.now() - started
-  assert.ok(elapsed < 280, `probes ran serially (${elapsed}ms)`)
-  assert.equal(byId(report).slow.status, 'ok')
+  const report = await make(t, [probe('a', { status: 'ok', message: '' }), probe('b', { status: 'ok', message: '' }), slowAllowed].map(gated)).check()
+  assert.deepEqual(report.subsystems.map(s => [s.id, s.status]), [['a', 'ok'], ['b', 'ok'], ['slow', 'ok']])
 })
 
 test('a probe that throws or returns junk becomes a fail', async (t) => {

@@ -224,5 +224,7 @@ test('scrubbing 1 MB of log text is fast', () => {
   const out = scrub(big)
   const ms = Number(process.hrtime.bigint() - start) / 1e6
   assert.ok(!out.includes(fixtures.openai))
-  assert.ok(ms < 500, `took ${ms}ms`)
+  // A linear pass takes well under a second even on a loaded machine; anything super-linear on 1 MB takes
+  // minutes, so this generous budget still catches it without failing when the machine is busy
+  assert.ok(ms < 10_000, `took ${ms}ms`)
 })

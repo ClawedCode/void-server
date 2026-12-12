@@ -15,11 +15,11 @@ Code conventions and standards for void-server development.
 - **No direct `localStorage` / `sessionStorage`** - use `local` / `session` from `client/src/utils/storage.js` (see [Browser storage](#browser-storage))
 - **No shell commands** - run processes with `execFile`/`spawn` and an argument array, never `exec` with a built string or `shell: true`
 
-Lint enforces the color, alert/confirm, polling and shell rules (`client/eslint.config.js`, `eslint.config.js`). Files that predate the color rule are listed in `LEGACY_COLOR_FILES` and report warnings until they move to theme variables; don't add to that list.
+Lint enforces the color, alert/confirm, polling and shell rules (`client/eslint.config.js`, `eslint.config.js`). The color rule is an error in every client file; canvas and three.js code reads theme colors through `useThemeColors()` (see [THEME.md](THEME.md#canvas-svg-and-threejs)).
 
 ## UI Kit
 
-`client/src/components/ui/` holds the shared, accessible, theme-based components: Modal, ConfirmDialog (`confirm()`), Tabs, CustomSelect, MultiSelect, PageHeader, StatsCard, EmptyState, Spinner, DiffViewer, ErrorBoundary, ConnectionStatus, MobileDrawer, ProgressBar and ToggleSwitch. The catalog with every component's props is [client/src/components/ui/README.md](../client/src/components/ui/README.md).
+`client/src/components/ui/` holds the shared, accessible, theme-based components: Modal, ConfirmDialog (`confirm()`), Tabs, CustomSelect, MultiSelect, PageHeader, StatsCard, EmptyState, Spinner, DiffViewer, ErrorBoundary, ConnectionStatus, MobileDrawer, ProgressBar, ToggleSwitch and SlotQueueList. The catalog with every component's props is [client/src/components/ui/README.md](../client/src/components/ui/README.md).
 
 **Use the kit before writing a new one.** Import from the barrel (`import { Modal, confirm } from '../components/ui'`; plugins use `@void/components/ui`). If a page needs something the kit lacks and another page could use it too, add it to the kit with a README section; a unit test fails when a component in that folder is missing from `index.js` or the README.
 
@@ -64,6 +64,7 @@ Polling sites and what they use now:
 | Logs › Browser errors | 30 s poll | socket: `client-errors:recorded` |
 | Logs › Incidents | 60 s poll + socket | socket (`incident:opened`/`resolved`) + `useVisibleRefetch` 60 s for repeat counts |
 | Settings › Jobs | 3 s / 15 s poll | socket: `jobs:changed` + `useVisibleRefetch` 15 s for next-run times |
+| Settings › Jobs › Queues | (new) | `useVisibleRefetch` 15 s for the queue list and the open queue, plus a refetch after each change |
 | Audio render, Renders, Images (while running) | fallback poll + socket | socket, re-read on `connect` |
 | Update check (sidebar), update progress, AI cooldowns | `startInterval` | `useVisibleRefetch` |
 | Plugin pages (Discord status, fine-tune jobs, animation renders, MUD auto-play) | `startInterval` | `useVisibleRefetch` |
@@ -242,6 +243,7 @@ Reach for these in `server/lib/` (and `server/middleware/`) before writing the p
 | `middleware/error-handler.js` | `errorHandler` (500s say "Internal server error") and `verboseErrorHandler`, mounted at the end of a router whose page shows an unexpected error's scrubbed message; both keep a `CONFIG_CORRUPT` code and end a stream that already started |
 | `atomic-json.js` | `readJson`, `writeJsonAtomic`, `updateJson` (serialized read-modify-write) for files under `data/`; `writeFileAtomic` for bytes (an image) |
 | `safe-path.js` | `assertSafeId`, `resolveInside` for ids and paths taken from a request |
+| `slot-queue.js` | Pure time-slotted queue state (`enqueue`, `reorder`, `due`, `start`, `complete`, `fail` with exponential retry); plugins use it through the `queue` capability, which stores it with `services/slot-queue-store.js` |
 | `coalesce.js` | `coalesce(keyFn, fn)`: concurrent calls with the same key share one in-flight promise (probe runs, one-click launches) |
 | `ttl-cache.js` | `createTtlCache({ maxSize })` with `getOrSet(key, ttlMs, load)`, `delete`, `clear`: cached value or one shared load; failed loads are not kept, and `ttlMs` may be a function of the value (0 stores nothing) |
 | `safe-listener.js` | `safeListener(label, fn, { onError })` for an async EventEmitter or socket listener, so a rejection is logged instead of becoming an unhandled rejection |

@@ -99,6 +99,15 @@ The notification center (`server/services/notifications.js`, `data/notifications
 - **Plugins**: only plugins that declare the `notify` capability get `ctx.services.notify`. Their `source` is forced to `plugin:<name>` and their `dedupKey` is stored as `<name>:<key>`, so a plugin cannot pose as the core or fold another plugin's (or the core's) notifications. Each plugin may send 30 a minute (sliding window, kept across plugin reloads); calls past the limit are dropped and resolve to `null` rather than rejecting, so a noisy plugin cannot crash the server with an unawaited rejection.
 - **Storage**: 0600, written atomically, at most 500 items (read items are evicted first).
 
+## Plugin Queues
+
+Time-slotted queues (`server/lib/slot-queue.js`, stored by `server/services/slot-queue-store.js` in `data/queues/<owner>/<name>.json`) line up sequenced plugin work.
+
+- **Plugins**: only plugins that declare the `queue` capability get `ctx.services.queue` (`server/services/plugin-queue.js`). The owner of every queue it opens is the plugin itself, so a plugin cannot read, change or delete another plugin's queues. Errors passed to `fail()` go through `scrub()` before they are stored.
+- **Paths**: owner and queue names must match `^[A-Za-z0-9_-]{1,80}$` (`assertSafeId`) and the file path is built with `resolveInside`, so no name can leave `data/queues/`. Item ids follow the same rule.
+- **Limits**: payloads are JSON of at most 16 KiB, a queue holds at most 1000 items and keeps 50 done items; files are 0600 and written atomically, one read-modify-write at a time per file.
+- **Routes** (owner only: deny-by-default gate plus `requireOwner` in the router, under `/api/queues`; always mounted, not an optional feature): `GET /`, `GET /:owner/:name`, `POST /:owner/:name/reorder` (`{ ids }`), `POST /:owner/:name/items/:id/retry`, `DELETE /:owner/:name/items/:id`. Every name and id is checked with `assertSafeId` (400). Bodies use the core 100 kB JSON limit (a full reorder of 1000 ids fits). Reorder, retry and remove are audited as `queue.reorder` (item count), `queue.retry` and `queue.remove` (item id), with `<owner>/<name>` as the target; payloads are never logged or audited.
+
 ## Named Secrets
 
 `server/services/secrets-service.js` keeps named secrets (API tokens for plugins and integrations) in `data/secrets.json`, written atomically with mode 0600. Each record holds `name`, `description`, `createdAt`, `updatedAt` and `ciphertext`.
@@ -117,6 +126,11 @@ The MCP server ([MCP.md](MCP.md)) is off until the owner enables it in Settings 
 ## Optional Features
 
 Settings › Features (`GET /api/features`, `PUT /api/features/:id`, both owner-only) switches the wallet, federation, IPFS, audio, browser profiles, renders, walkthroughs and image generation on and off. `server/middleware/feature-gate.js` runs right after the owner gate and answers every API route of a feature that is off with `404 { success: false, error: 'Feature disabled' }`, so callers that are not the owner still get 401 and learn nothing about which features exist. A route under two features (IPFS or audio routes inside the federation API) needs both on. Turning a feature off never reads, moves or deletes its data: the wallet keeps its encrypted seeds in `data/wallets/` and they are usable again the moment it is back on. Switching federation off also drops the relay connection and suspends peer discovery, peer health checks and DHT refresh, so the node stops answering peers. On a bootstrap or lite node federation and the wallet are locked on (`PUT` answers 409). Every change is audited (`feature.enable`, `feature.disable`, `feature.reset`).
+
+## Dashboard Layout and Widgets
+
+- **Layout route**: `GET`, `PUT` and `DELETE /api/dashboard/layout` are owner-only (owner gate, and the router checks `requireOwner` again). `PUT` bodies are capped at 16 KB by the app-wide JSON parser (`CORE_BODY_LIMITS` in `server/plugin-loader.js`, 413 beyond) and validated strictly (`server/services/dashboard-layout.js`): at most 100 entries of `{ key, size, hidden }`, keys matching `core:<id>` or `void-plugin-<name>:<id>`, sizes `sm`/`md`/`lg`, no unknown fields or duplicate keys (400). Keys never become file paths; the layout is one file, `data/config/dashboard-layout.json`, written atomically. Layout changes are cosmetic and not audited.
+- **Plugin widgets**: a manifest widget's `component` must match `^[A-Z][A-Za-z0-9_]{0,63}$` and is looked up only among the plugin client entry's own `componentMap` keys and exports (`Object.hasOwn`, so `constructor` or `__proto__` never resolve), so a manifest cannot point the client at an arbitrary module or path. Malformed widgets are dropped at load with a logged warning. Widget code is plugin client code like its pages (same bundle, same trust); each widget renders inside its own error boundary.
 
 ## Soundtrack Analysis
 
@@ -448,6 +462,7 @@ data/audit/               0700, each YYYY-MM.jsonl 0600
 data/logs/                0700, client-errors*.jsonl 0600
 data/incidents/incidents.json 0600
 data/notifications/notifications.json 0600
+data/queues/<owner>/<name>.json 0600
 data/policy/               0700, rules.json and violations*.jsonl 0600
 data/void-plugin-discord/ settings.json, state.json, trust.json, archive*.jsonl 0600
 data/void-plugin-finetune/ datasets/<id>/ and jobs/<id>/ 0700, dataset files, job.json, config.yml, train.log, settings.json 0600
