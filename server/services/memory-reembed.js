@@ -2,12 +2,13 @@
  * Memory re-embedding
  *
  * After the embedding model changes size, memories embedded with the old model are left out of vector
- * search (memory-indexes.js counts them as reembedNeeded). This job embeds them again with the current
- * model, from Memories > Hygiene.
+ * search, and so are memories saved while the model was down, which have no embedding at all
+ * (memory-indexes.js counts both as reembedNeeded). This job embeds them with the current model, from
+ * Memories > Hygiene.
  *
  * - Batched: BATCH_SIZE memories per model request and per graph write, yielding to the event loop
  *   between batches.
- * - Resumable: each batch selects memories whose embedding is still not the model's size, so a run
+ * - Resumable: each batch selects memories that still have no embedding of the model's size, so a run
  *   that is cancelled, fails or is cut off by a restart keeps the batches it finished and the next run
  *   carries on with the rest.
  * - One at a time: starting while a run is active is refused (409).
@@ -21,7 +22,7 @@ const neo4j = require('neo4j-driver')
 const { HttpError } = require('../lib/http-error')
 const { getNeo4jService } = require('./neo4j-service')
 const { getEmbeddingService } = require('./embedding-service')
-const { getMemoryIndexes, countStale } = require('./memory-indexes')
+const { getMemoryIndexes, countStale, NEEDS_EMBEDDING } = require('./memory-indexes')
 const { broadcastToOwner } = require('../utils/broadcast')
 
 const BATCH_SIZE = 32
@@ -30,7 +31,7 @@ const UNREACHABLE = 'The embedding model is not reachable: start Ollama (or chec
 
 const STALE_BATCH = `
   MATCH (m:Memory)
-  WHERE m.embedding IS NOT NULL AND size(m.embedding) <> $dimension AND m.id > $after
+  WHERE ${NEEDS_EMBEDDING} AND m.id > $after
   RETURN m.id AS id, m.content AS content
   ORDER BY m.id
   LIMIT $limit`
@@ -38,7 +39,7 @@ const STALE_BATCH = `
 const WRITE_BATCH = `
   UNWIND $rows AS row
   MATCH (m:Memory {id: row.id})
-  WHERE m.content = row.content AND m.embedding IS NOT NULL AND size(m.embedding) <> $dimension
+  WHERE m.content = row.content AND ${NEEDS_EMBEDDING}
   SET m.embedding = row.embedding
   RETURN m.id AS id`
 
@@ -166,4 +167,4 @@ function getMemoryReembed() {
   return instance
 }
 
-module.exports = { EVENT, createMemoryReembed, getMemoryReembed }
+module.exports = { EVENT, STALE_BATCH, WRITE_BATCH, createMemoryReembed, getMemoryReembed }
