@@ -11,6 +11,7 @@ const libraryService = require('../services/audio-library-service');
 const soundtrackAnalysis = require('../services/soundtrack-analysis-service');
 const { extractAudioFingerprint } = require('../utils/audio-fingerprint');
 const { HttpError } = require('../lib/http-error');
+const audit = require('../services/audit-log');
 
 // Every answer is { success: true, ... }; a failure is { success: false, error } with its status
 // (an HttpError thrown here reaches the app's error handler).
@@ -156,6 +157,17 @@ router.post('/library/:trackId/update', async (req, res) => {
   if (favorite !== undefined) updates.favorite = favorite;
 
   const track = await libraryService.updateTrackMetadata(trackId, updates);
+
+  res.json({ success: true, track });
+});
+
+/**
+ * POST /api/audio/library/:trackId/approve - Approve a track received from a peer. Until then its code
+ * is shown but not played, rendered or exported (docs/FEDERATION.md, Sharing Audio)
+ */
+router.post('/library/:trackId/approve', async (req, res) => {
+  const track = await libraryService.approveTrack(req.params.trackId);
+  audit.record(req, 'audio.library.approve', track.id, { sourceServerId: track.provenance?.sourceServerId });
 
   res.json({ success: true, track });
 });

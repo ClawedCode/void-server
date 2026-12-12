@@ -88,6 +88,13 @@ function requireFederationAuth(options = {}) {
   return gate;
 }
 
+// True for a caller who administers this server (after requireFederationAuth ran): the owner, a local
+// caller, or the admin token once an auth mode is set. Also decides what the status routes show.
+function isFederationAdmin(req) {
+  const role = req.federationAuth?.role;
+  return role === 'admin' || role === 'local' || Boolean(req.federationAuth?.isLocal) || isOwner(req);
+}
+
 function requireFederationRole(role) {
   const gate = (req, res, next) => {
     const mode = process.env.FEDERATION_AUTH_MODE || 'off';
@@ -97,8 +104,7 @@ function requireFederationRole(role) {
     // publishing, pinning and importing) belong to this server's owner, so they need a local caller or
     // the owner even when federation auth is off (the admin token counts once a mode is set).
     if (role === 'admin') {
-      const allowed = currentRole === 'admin' || currentRole === 'local' || req.federationAuth?.isLocal || isOwner(req);
-      if (!allowed) return res.status(403).json({ success: false, error: 'Admin role required' });
+      if (!isFederationAdmin(req)) return res.status(403).json({ success: false, error: 'Admin role required' });
       return next();
     }
 
@@ -163,6 +169,7 @@ function requirePeerTrustLevel(requiredLevels, options = {}) {
 module.exports = {
   requireFederationAuth,
   requireFederationRole,
+  isFederationAdmin,
   requirePeerTrustLevel,
   peerHasTrust,
   isLoopbackAddress

@@ -46,6 +46,8 @@ data/
 ├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
 ├── void-plugin-animation/ # Animation workspace: creations/<id>.json per creation, plus its versions' code (see below)
 ├── void-plugin-cards/  # Cards plugin: renders/<id>.png and <id>.json per rendered card (see below)
+├── void-plugin-livecode/ # Live code plugin: state.json (session, pending suggestions, blocks) and keys.json (see below)
+├── void-plugin-devtools/ # Devtools plugin: sessions/<id>.json per agent console session (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── void-plugin-vocals/ # Vocals plugin: takes/<id>.json and <id>.wav, the Piper model setting (see below)
 ├── void-plugin-blender/ # Blender plugin: renders/<id>.json and <id>.png|.mp4, the Blender path setting (see below)
@@ -304,6 +306,23 @@ The video is never copied: it is the renderer's file in `data/media/renders/` (s
 
 Ids are `<base36 time>-<12 hex digits>`. At most 500 renders are kept; the page refuses new renders past that. Deleting a render from the page removes both files; deleting the directory forgets every render.
 
+### Live code plugin (`data/void-plugin-livecode/`)
+
+| File | Contents |
+|------|----------|
+| `state.json` | Written atomically (0600), one serialized change at a time. `session`: `null`, or `{ id, title, openedAt, submissions, obsToken, latest }` where `latest` is the last suggestion approved during this session (`{ id, text, name, approvedAt }`) and `obsToken` is the overlay token. `pending`: suggestions waiting for the operator, `{ id, text, name, signals, submitter, ipHash, at }` (text and name after cleaning, `signals` the injection check's codes, `submitter` the submitter id, `ipHash` a keyed 16-hex hash of the address, never the address). At most 200. `blocked`: `{ submitter, ipHash, at }`, at most 1000. |
+| `keys.json` | `{ submitterKey }`: the random key that signs submitter cookies and keys the address hashes (0600), created on first use. Deleting it invalidates every submitter cookie and makes existing blocks match by id only. |
+
+Approved suggestions are not kept here: they are items of the plugin's `approved` queue, `queues/void-plugin-livecode/approved.json` (see [Queues](#queues)), payload `{ text, name, signals, sessionId, edited, submittedAt, approvedAt }`. Closing a session clears `session` and keeps `pending` and `blocked`. Deleting the directory closes the session and forgets pending suggestions and blocks.
+
+### Devtools plugin (`data/void-plugin-devtools/`)
+
+| Path | Contents |
+|------|----------|
+| `sessions/<id>.json` | One agent console session (directory 0700, file 0600), written atomically when it starts and when it ends: `id`, `preset`, `presetName`, `harness`, `harnessLabel`, `prompt` (as typed), `timeoutMinutes`, `status` (`running`, `done`, `failed`, `timeout`, `cancelled`, `interrupted`), `startedAt`, `endedAt`, `exitCode`, `error`, `output` (stdout and stderr as they arrived, scrubbed of secrets, at most 256 KiB) and `outputTruncated`. |
+
+Ids are `<base36 time>-<6 hex digits>`. The newest 100 sessions are kept; older files are deleted when a session ends. A session still `running` when the server starts again is rewritten as `interrupted`. Deleting the directory forgets the history. The plugin keeps nothing else: processes and git state are read live.
+
 ### Image generation (`data/imagegen/`)
 
 | File | Contents |
@@ -398,6 +417,18 @@ The mood library (Audio › Moods) is `data/audio/moods/<slug>.md`: markdown wit
 ```
 
 `codeSha256` tells whether the WAV is stale: compare it with the hash of the current `.js`.
+
+A track's id is its file name, so the library accepts only plain ids (`[A-Za-z0-9_-]`, at most 80 characters) and answers `400 Invalid track id` for anything else. An index entry with another id (left by an import from before ids were checked) can still be deleted; only the entry is removed.
+
+A **track received from a peer** has the id `fed_<24 hex>` (a hash of the sending server's id and the track's id there; older imports are `fed_<server>_<remote id>`), `source: "federation"`, and two more fields:
+
+```json
+"provenance": { "sourceServerId": "void-b2c3d4e5", "originalId": "training-2026-02-02-abc123-000", "contentHash": "<sha256>",
+                "importedAt": "2026-12-11T10:00:00.000Z", "importedBy": "<this server's id>", "signer": "<wallet that signed it>" },
+"review": { "status": "pending" }
+```
+
+`review` becomes `{ "status": "approved", "approvedAt": "..." }` when you approve the track; until then (and for a `federation` track with no `review` at all) it is not played, rendered or exported. See [FEDERATION.md](FEDERATION.md#sharing-audio).
 
 A plugin with the `audio` capability can add **audio-only tracks** ([PLUGINS.md](PLUGINS.md#audio-library-audio-capability)): `<trackId>.wav` (written atomically) and `<trackId>.json`, with no `.js`. The id is `<plugin short name>-<yyyymmdd>-<6 hex>`, `source` is `plugin:<plugin name>`, and `render` has `file`, `format`, `size`, `sampleRate`, `channels`, `renderedAt` and `check` but no `codeSha256` or `renderMs`. They play and analyse like any rendered track; there is nothing to re-render, and federation export skips them (it only exports tracks with code). The issue codes and statistics are listed in [MEDIA.md](MEDIA.md#checks-of-the-result). Queued, running and failed renders live only in memory.
 

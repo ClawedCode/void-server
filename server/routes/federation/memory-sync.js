@@ -205,7 +205,9 @@ router.post('/memories/publish', requireFederationRole('admin'), async (req, res
 
 // ============ Token-Gated Memory Routes ============
 // These endpoints require $CLAWED token holdings for access, proven by a signed wallet challenge
-// (POST /token-gate/challenge); the same applies to the gated audio routes in audio-sync.js
+// (POST /token-gate/challenge); the same applies to the gated audio routes in audio-sync.js.
+// Holding tokens buys the read (export) only: the routes that write here or make this server sync are
+// owner actions like their ungated twins, so they need the admin role first.
 
 // POST /api/federation/gated/memories/export - Token-gated memory export
 router.post('/gated/memories/export',
@@ -231,8 +233,9 @@ router.post('/gated/memories/export',
   }
 );
 
-// POST /api/federation/gated/memories/import - Token-gated memory import
+// POST /api/federation/gated/memories/import - Token-gated memory import (owner action)
 router.post('/gated/memories/import',
+  requireFederationRole('admin'),
   tokenGate.requireTokens('federation:write_memories'),
   async (req, res) => {
     const { exportData, skipDuplicates, dryRun } = req.body;
@@ -254,8 +257,9 @@ router.post('/gated/memories/import',
   }
 );
 
-// POST /api/federation/gated/memories/sync/:peerId - Token-gated delta sync
+// POST /api/federation/gated/memories/sync/:peerId - Token-gated delta sync (owner action)
 router.post('/gated/memories/sync/:peerId',
+  requireFederationRole('admin'),
   tokenGate.requireTokens('federation:sync_peers'),
   async (req, res) => {
     const { peerId } = req.params;

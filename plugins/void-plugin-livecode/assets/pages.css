@@ -1,0 +1,23 @@
+/* Audience page and OBS overlay. System colors only (Canvas, CanvasText, ...): these pages are served
+   outside the app, without its theme, and must follow the viewer's light or dark preference. */
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+body { margin: 0; }
+[hidden] { display: none !important; }
+.hint { color: GrayText; font-size: 0.85rem; }
+
+.join { background: Canvas; color: CanvasText; }
+.join main { max-width: 32rem; margin: 0 auto; padding: 2rem 1rem; display: grid; gap: 0.75rem; }
+.join h1 { margin: 0; font-size: 1.5rem; }
+.join form { display: grid; gap: 0.5rem; }
+.join textarea, .join input { font: inherit; padding: 0.5rem; border: 1px solid GrayText; border-radius: 0.375rem; background: Field; color: FieldText; }
+.join button { font: inherit; padding: 0.5rem 1rem; border: 1px solid ButtonBorder; border-radius: 0.375rem; background: ButtonFace; color: ButtonText; cursor: pointer; justify-self: start; }
+.join button:disabled { cursor: default; color: GrayText; }
+
+/* OBS browser sources render a transparent page over the scene: only the panel is filled */
+.obs { color-scheme: dark; background: transparent; }
+.obs section { position: fixed; left: 2rem; right: 2rem; bottom: 2rem; padding: 1rem 1.25rem; border-radius: 0.75rem;
+  background: color-mix(in srgb, Canvas 82%, transparent); color: CanvasText; font-size: 1.5rem; }
+.obs .title { margin: 0; font-size: 1rem; text-transform: uppercase; letter-spacing: 0.08em; color: GrayText; }
+.obs blockquote { margin: 0.5rem 0 0; }
+.obs blockquote p { margin: 0; overflow-wrap: anywhere; }
+.obs footer { margin-top: 0.25rem; font-size: 1rem; color: GrayText; }

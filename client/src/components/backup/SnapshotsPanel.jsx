@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useId, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -71,19 +71,25 @@ const PathList = ({ title, paths, tone = 'text-text-secondary' }) => {
   );
 };
 
-const NumberField = ({ label, value, onChange, testId }) => (
-  <div>
-    <label className="block text-sm text-text-secondary mb-1">{label}</label>
-    <input
-      type="number"
-      min="0"
-      value={value}
-      onChange={e => onChange(e.target.value)}
-      className="form-input w-full"
-      data-testid={testId}
-    />
-  </div>
-);
+const NumberField = ({ label, value, onChange, testId }) => {
+  const id = useId();
+  return (
+    <div>
+      <label htmlFor={id} className="block text-sm text-text-secondary mb-1">
+        {label}
+      </label>
+      <input
+        id={id}
+        type="number"
+        min="0"
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        className="form-input w-full"
+        data-testid={testId}
+      />
+    </div>
+  );
+};
 
 const VerifiedBadge = ({ snapshot }) => {
   if (snapshot.error) return <span className="badge badge-danger">unreadable</span>;
@@ -324,10 +330,14 @@ export default function SnapshotsPanel() {
             Also delete files that are not in the snapshot
           </label>
           <div>
-            <label className="block text-sm text-text-secondary mb-1">
+            <label
+              htmlFor="snapshot-restore-confirm"
+              className="block text-sm text-text-secondary mb-1"
+            >
               Type <span className="font-mono text-text-primary">{snapshot.id}</span> to confirm
             </label>
             <input
+              id="snapshot-restore-confirm"
               type="text"
               value={confirmText}
               onChange={e => setConfirmText(e.target.value)}
@@ -567,10 +577,11 @@ export default function SnapshotsPanel() {
           recent day or week (UTC).
         </p>
         <div>
-          <label className="block text-sm text-text-secondary mb-1">
+          <label htmlFor="snapshot-path" className="block text-sm text-text-secondary mb-1">
             Snapshot directory (optional; defaults to beside the Neo4j backups)
           </label>
           <input
+            id="snapshot-path"
             type="text"
             value={form.snapshotPath}
             onChange={e => setField('snapshotPath')(e.target.value)}
@@ -580,10 +591,11 @@ export default function SnapshotsPanel() {
           />
         </div>
         <div>
-          <label className="block text-sm text-text-secondary mb-1">
+          <label htmlFor="snapshot-exclude" className="block text-sm text-text-secondary mb-1">
             Extra excludes (one pattern per line, e.g. video-downloads/ or *.bak)
           </label>
           <textarea
+            id="snapshot-exclude"
             value={form.exclude}
             onChange={e => setField('exclude')(e.target.value)}
             rows={3}
@@ -599,10 +611,11 @@ export default function SnapshotsPanel() {
           mirror never fails the snapshot.
         </p>
         <div>
-          <label className="block text-sm text-text-secondary mb-1">
+          <label htmlFor="snapshot-mirror-path" className="block text-sm text-text-secondary mb-1">
             Mirror directory (absolute; leave empty to turn off)
           </label>
           <input
+            id="snapshot-mirror-path"
             type="text"
             value={form.mirrorPath}
             onChange={e => setField('mirrorPath')(e.target.value)}

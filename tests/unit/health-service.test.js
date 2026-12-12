@@ -154,3 +154,11 @@ test('concurrent checks share one probe run; the next check runs the probes agai
   await health.check()
   assert.equal(runs, 2)
 })
+
+test('a publicRoutes function is read for each report, so plugin routes opened later show', async (t) => {
+  const routes = [{ methods: ['GET'], pattern: '^\\/api\\/version\\/?$' }]
+  const health = make(t, [probe('a', { status: 'ok', message: 'fine' })], { publicRoutes: () => routes })
+  assert.equal((await health.check()).publicRoutes.length, 1)
+  routes.push({ methods: ['POST'], pattern: '^\\/api\\/livecode\\/audience\\/suggestions\\/?$' })
+  assert.equal((await health.check()).publicRoutes.length, 2)
+})

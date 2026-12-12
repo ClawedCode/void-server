@@ -3,7 +3,7 @@
 const express = require('express');
 const { getFederationService } = require('../../services/federation/federation-service');
 const { getPeerService } = require('../../services/federation/peer-service');
-const { requireFederationRole } = require('../../middleware/federation-auth');
+const { requireFederationRole, isFederationAdmin } = require('../../middleware/federation-auth');
 const tokenGate = require('../../services/federation/token-gate-service');
 
 const router = express.Router();
@@ -20,16 +20,23 @@ async function discipleInfo(authWallet) {
   };
 }
 
-// GET /api/federation/relay/status - Get relay connection status
-router.get('/relay/status', async (req, res) => {
+// The relay status as `req`'s caller may see it. The wallets this server holds (addresses and labels) and
+// the one it signs in to the relay with are the owner's: any other caller gets the connection state and
+// the connected peers only.
+function relayStatusFor(req) {
+  const { authWallet, availableWallets, ...connection } = getFederationService().getRelayStatus();
+  return isFederationAdmin(req) ? { ...connection, authWallet, availableWallets } : connection;
+}
 
-  const federation = getFederationService();
-  const relayStatus = federation.getRelayStatus();
+// GET /api/federation/relay/status - Get relay connection status (wallets, balance and tier for admin callers only)
+router.get('/relay/status', async (req, res) => {
+  const relayStatus = relayStatusFor(req);
 
   res.json({
     success: true,
     ...relayStatus,
-    discipleInfo: await discipleInfo(relayStatus.authWallet)
+    // No balance lookup for a caller who is not shown the wallet
+    ...(isFederationAdmin(req) ? { discipleInfo: await discipleInfo(relayStatus.authWallet) } : {})
   });
 });
 
@@ -111,7 +118,7 @@ router.get('/status', async (req, res) => {
   }
 
   // Get relay status if initialized (default mode)
-  const relayStatus = federation.getRelayStatus();
+  const relayStatus = relayStatusFor(req);
 
   // Get Neo4j peer stats if available
   let neo4jPeerStats = null;

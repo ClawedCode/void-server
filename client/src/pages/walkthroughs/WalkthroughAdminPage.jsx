@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { ArrowLeft, Play, Pause, Square, RotateCcw, MonitorPlay } from 'lucide-react';
 import { apiJson } from '../../utils/api';
+import { PageHeader, ProgressBar } from '../../components/ui';
 import { useWalkthroughSession, totalSteps } from './useWalkthroughSession';
 
 const ACTIVE = ['booting', 'running', 'paused'];
@@ -38,10 +39,10 @@ const WalkthroughAdminPage = () => {
         <ArrowLeft className="w-4 h-4" /> Walkthroughs
       </Link>
 
-      <div>
-        <h1 className="text-2xl font-bold text-[var(--color-text-primary)]">{scenario.name}</h1>
-        <div className="text-sm text-[var(--color-text-secondary)] font-mono">{session.id}</div>
-      </div>
+      <PageHeader
+        title={scenario.name}
+        description={<span className="font-mono">{session.id}</span>}
+      />
 
       <div className="card space-y-3">
         <div className="flex items-center justify-between">
@@ -60,12 +61,7 @@ const WalkthroughAdminPage = () => {
             {session.completedSteps}/{total} steps
           </span>
         </div>
-        <div className="h-2 rounded bg-[var(--color-border)] overflow-hidden">
-          <div
-            className="h-full bg-[var(--color-primary)] transition-all"
-            style={{ width: `${percent}%` }}
-          />
-        </div>
+        <ProgressBar value={percent} label="Walkthrough progress" />
         {phase && (
           <div className="text-sm text-[var(--color-text-secondary)]">
             Phase {session.currentPhase + 1}: {phase.name}

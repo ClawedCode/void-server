@@ -1,6 +1,16 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { Library, Trash2, ChevronRight, Heart, Copy, Check, ArrowLeft, X } from 'lucide-react';
+import {
+  Library,
+  Trash2,
+  ChevronRight,
+  Heart,
+  Copy,
+  Check,
+  ArrowLeft,
+  X,
+  ShieldAlert,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 import { LoadError } from '../ui';
 import { apiJson } from '../../utils/api';
@@ -10,6 +20,10 @@ import SoundtrackAnalysis from './SoundtrackAnalysis';
 import TrackRender from './TrackRender';
 import { formatDate } from '../../utils/format';
 import { copyText } from '../../utils/clipboard';
+
+// A track received from a peer is code nobody here wrote: it is shown, but gets no player and no render
+// until the owner approves it (the server refuses to render or export it until then, too).
+const needsReview = track => track.source === 'federation' && track.review?.status !== 'approved';
 
 /**
  * TrackLibrary - Browse and manage saved audio tracks
@@ -99,7 +113,7 @@ export default function TrackLibrary() {
   useEffect(() => {
     const loadAudioCodeForTracks = async () => {
       for (const track of filteredTracks) {
-        if (!trackAudioCode[track.id]) {
+        if (!trackAudioCode[track.id] && !needsReview(track)) {
           // Tracks whose code cannot be read stay without a preview
           const data = await apiJson(`/api/audio/library/${track.id}`).catch(() => null);
           const full = data?.track;
@@ -157,8 +171,24 @@ export default function TrackLibrary() {
     setEditingMood(null);
   };
 
+  const handleApprove = async id => {
+    const data = await apiJson(`/api/audio/library/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
+    }).catch(err => {
+      toast.error(`Failed to approve track: ${err.message}`);
+      return null;
+    });
+    if (!data) return;
+
+    setTracks(tracks.map(t => (t.id === id ? data.track : t)));
+    toast.success('Track approved');
+    loadDetails();
+  };
+
   const handleDelete = async id => {
-    const deleted = await apiJson(`/api/audio/library/${id}`, { method: 'DELETE' }).catch(err => {
+    const deleted = await apiJson(`/api/audio/library/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }).catch(err => {
       toast.error(`Failed to delete track: ${err.message}`);
       return null;
     });
@@ -251,8 +281,60 @@ export default function TrackLibrary() {
             </div>
           </div>
 
+          {/* From a peer: where it came from, and the review it waits for */}
+          {selectedTrack.source === 'federation' && (
+            <div
+              className={`mb-4 p-3 rounded-lg border text-sm ${
+                needsReview(selectedTrack)
+                  ? 'bg-warning/10 border-warning/30'
+                  : 'border-[var(--color-border)]'
+              }`}
+              data-testid="track-provenance"
+            >
+              <div className="flex items-center gap-2 text-[var(--color-text-primary)]">
+                <ShieldAlert className="w-4 h-4 text-warning flex-shrink-0" />
+                <span>
+                  Received from{' '}
+                  {selectedTrack.provenance?.sourceServerId ? (
+                    <>
+                      peer{' '}
+                      <span className="font-mono">{selectedTrack.provenance.sourceServerId}</span>
+                    </>
+                  ) : (
+                    'a peer'
+                  )}
+                  {selectedTrack.provenance?.originalId && (
+                    <>
+                      {' '}
+                      (its track{' '}
+                      <span className="font-mono">{selectedTrack.provenance.originalId}</span>)
+                    </>
+                  )}
+                </span>
+              </div>
+              {needsReview(selectedTrack) && (
+                <>
+                  <p className="mt-2 text-[var(--color-text-secondary)]">
+                    This track is code written on another server. Playing it runs that code in your
+                    browser, so it is not played, rendered or shared until you approve it. Read the
+                    code below first; delete the track if you do not trust it.
+                  </p>
+                  <button
+                    onClick={() => handleApprove(selectedTrack.id)}
+                    className="btn btn-warning mt-3"
+                    data-testid="track-approve"
+                  >
+                    Approve this track
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
           {/* Player */}
-          {selectedTrack.audioCode && <AudioPreviewPlayer toneJsCode={selectedTrack.audioCode} />}
+          {selectedTrack.audioCode && !needsReview(selectedTrack) && (
+            <AudioPreviewPlayer toneJsCode={selectedTrack.audioCode} />
+          )}
 
           {/* Fingerprint */}
           {selectedTrack.fingerprint && (
@@ -290,7 +372,9 @@ export default function TrackLibrary() {
           )}
         </div>
 
-        <TrackRender key={selectedTrack.id} track={selectedTrack} onRendered={loadDetails} />
+        {!needsReview(selectedTrack) && (
+          <TrackRender key={selectedTrack.id} track={selectedTrack} onRendered={loadDetails} />
+        )}
 
         <SoundtrackAnalysis
           key={`${selectedTrack.id}-${selectedTrack.render?.renderedAt || ''}`}
@@ -341,10 +425,14 @@ export default function TrackLibrary() {
       <div className="p-4 border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)]">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
-            <label className="block text-xs text-[var(--color-text-tertiary)] mb-1">
+            <label
+              htmlFor="track-search"
+              className="block text-xs text-[var(--color-text-tertiary)] mb-1"
+            >
               Search Track ID
             </label>
             <input
+              id="track-search"
               type="text"
               value={filters.search}
               onChange={e => setFilters({ ...filters, search: e.target.value })}
@@ -354,8 +442,14 @@ export default function TrackLibrary() {
           </div>
 
           <div>
-            <label className="block text-xs text-[var(--color-text-tertiary)] mb-1">Mood</label>
+            <label
+              htmlFor="track-mood"
+              className="block text-xs text-[var(--color-text-tertiary)] mb-1"
+            >
+              Mood
+            </label>
             <select
+              id="track-mood"
               value={filters.mood}
               onChange={e => setFilters({ ...filters, mood: e.target.value })}
               className="w-full px-3 py-1.5 bg-[var(--color-background)] border border-[var(--color-border)] rounded text-sm text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-primary)]"
@@ -449,7 +543,15 @@ export default function TrackLibrary() {
                 >
                   {/* Play */}
                   <td className="px-3 py-2">
-                    {trackAudioCode[track.id] ? (
+                    {needsReview(track) ? (
+                      <Link
+                        to={`/audio/library/${track.id}`}
+                        className="badge badge-warning"
+                        title="Received from a peer: review its code before it can be played"
+                      >
+                        Review
+                      </Link>
+                    ) : trackAudioCode[track.id] ? (
                       <AudioPreviewPlayer
                         toneJsCode={trackAudioCode[track.id]}
                         compact={true}

@@ -12,7 +12,7 @@ import InstalledPluginsTab from '../components/plugins/InstalledPluginsTab';
 import AvailablePluginsTab from '../components/plugins/AvailablePluginsTab';
 import InstallUrlModal from '../components/plugins/InstallUrlModal';
 import PluginConfigModal from '../components/plugins/PluginConfigModal';
-import { confirm, Spinner } from '../components/ui';
+import { confirm, PageHeader, Spinner } from '../components/ui';
 
 // Install and update run a hidden-content scan of the plugin code; anything it flagged short of
 // refusing the install (binaries, invisible characters, encoded blobs) is worth a look.
@@ -359,25 +359,20 @@ const PluginManager = () => {
 
   return (
     <div className="max-w-4xl mx-auto">
-      {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <div className="flex items-center gap-3">
-          <Settings className="w-8 h-8 text-[var(--color-primary)]" />
-          <div>
-            <h1 className="text-2xl font-bold text-[var(--color-text-primary)]">Plugin Manager</h1>
-            <p className="text-sm text-[var(--color-text-secondary)]">
-              Install, configure, and manage plugins
-            </p>
-          </div>
-        </div>
-        <button
-          onClick={() => setShowInstallUrl(true)}
-          className="btn btn-primary flex items-center gap-2"
-        >
-          <PackagePlus className="w-4 h-4" />
-          Install from URL
-        </button>
-      </div>
+      <PageHeader
+        icon={Settings}
+        title="Plugin Manager"
+        description="Install, configure, and manage plugins"
+        actions={
+          <button
+            onClick={() => setShowInstallUrl(true)}
+            className="btn btn-primary flex items-center gap-2"
+          >
+            <PackagePlus className="w-4 h-4" />
+            Install from URL
+          </button>
+        }
+      />
 
       <PluginStatusBanners
         rebuilding={rebuilding}

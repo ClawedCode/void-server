@@ -1,0 +1,9 @@
+{
+  "name": "void-plugin-devtools",
+  "version": "0.1.0",
+  "description": "Owner-only process, git and agent console tools for void-server",
+  "main": "server/index.js",
+  "private": true,
+  "keywords": ["void-plugin", "devtools", "git", "processes"],
+  "license": "ISC"
+}

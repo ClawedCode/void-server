@@ -13,7 +13,7 @@ import {
   Inbox,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { Spinner, Tabs } from '../components/ui';
+import { PageHeader, Spinner, Tabs } from '../components/ui';
 import MemoriesTab from '../components/memories/MemoriesTab';
 import MaintenanceTab from '../components/memories/MaintenanceTab';
 import SettingsTab from '../components/memories/SettingsTab';
@@ -119,39 +119,38 @@ function MemoriesPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header with Status */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Brain size={28} className="text-primary" />
-          <div>
-            <h1 className="text-2xl font-bold text-text-primary">Memories</h1>
-            <p className="text-sm text-text-secondary">Neo4j-powered memory purrsistence</p>
-          </div>
-        </div>
+      <PageHeader
+        icon={Brain}
+        title="Memories"
+        description="Neo4j-powered memory purrsistence"
+        actions={
+          <>
+            {neo4jStatus.connected === true && (
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-success/10 border border-success/20">
+                <div className="w-2 h-2 rounded-full bg-success" />
+                <span className="text-sm text-success font-medium">Connected</span>
+                <span className="text-xs text-text-tertiary hidden sm:inline">
+                  {neo4jStatus.uri}
+                </span>
+              </div>
+            )}
 
-        {/* Compact Neo4j Status */}
-        {neo4jStatus.connected === true && (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-success/10 border border-success/20">
-            <div className="w-2 h-2 rounded-full bg-success" />
-            <span className="text-sm text-success font-medium">Connected</span>
-            <span className="text-xs text-text-tertiary hidden sm:inline">{neo4jStatus.uri}</span>
-          </div>
-        )}
+            {neo4jStatus.connected === false && (
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-error/10 border border-error/20">
+                <div className="w-2 h-2 rounded-full bg-error" />
+                <span className="text-sm text-error font-medium">Disconnected</span>
+              </div>
+            )}
 
-        {neo4jStatus.connected === false && (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-error/10 border border-error/20">
-            <div className="w-2 h-2 rounded-full bg-error" />
-            <span className="text-sm text-error font-medium">Disconnected</span>
-          </div>
-        )}
-
-        {neo4jStatus.connected === null && (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-border/50">
-            <Spinner size={12} inline className="text-text-tertiary" />
-            <span className="text-sm text-text-tertiary">Connecting...</span>
-          </div>
-        )}
-      </div>
+            {neo4jStatus.connected === null && (
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-border/50">
+                <Spinner size={12} inline className="text-text-tertiary" />
+                <span className="text-sm text-text-tertiary">Connecting...</span>
+              </div>
+            )}
+          </>
+        }
+      />
 
       {/* Error Details Banner (only when disconnected) */}
       {neo4jStatus.connected === false && neo4jStatus.error && (

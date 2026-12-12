@@ -26,7 +26,7 @@ import {
 import { useSessionState } from '../hooks/useSessionState';
 import { formatBytes, formatDate } from '../utils/format';
 import { copyText } from '../utils/clipboard';
-import { Tabs, Spinner, ToggleSwitch, LoadError } from '../components/ui';
+import { Tabs, Spinner, ToggleSwitch, LoadError, PageHeader } from '../components/ui';
 import { apiJson } from '../utils/api';
 import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
 
@@ -251,20 +251,17 @@ const IPFSPage = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <HardDrive className="w-8 h-8 text-primary" />
-          <div>
-            <h1 className="text-2xl font-bold text-text-primary">IPFS Management</h1>
-            <p className="text-secondary text-sm">Pin and manage decentralized content</p>
-          </div>
-        </div>
-        <button onClick={loadData} className="btn btn-secondary flex items-center gap-2">
-          <RefreshCw size={16} />
-          Refresh
-        </button>
-      </div>
+      <PageHeader
+        icon={HardDrive}
+        title="IPFS Management"
+        description="Pin and manage decentralized content"
+        actions={
+          <button onClick={loadData} className="btn btn-secondary flex items-center gap-2">
+            <RefreshCw size={16} />
+            Refresh
+          </button>
+        }
+      />
 
       {error && !loading && (
         <p className="text-sm text-error" role="alert">
@@ -419,7 +416,7 @@ const IPFSPage = () => {
             {/* Pinata Toggle */}
             <div className="flex items-center justify-between">
               <div>
-                <label className="text-text-primary font-medium">Enable Pinata</label>
+                <span className="text-text-primary font-medium">Enable Pinata</span>
                 <p className="text-xs text-secondary">Use Pinata for public content availability</p>
               </div>
               <ToggleSwitch
@@ -436,10 +433,16 @@ const IPFSPage = () => {
             {/* Pinata JWT */}
             {config?.pinata?.enabled && (
               <div>
-                <label className="text-text-primary font-medium block mb-2">Pinata JWT Token</label>
+                <label
+                  htmlFor="ipfs-pinata-jwt"
+                  className="text-text-primary font-medium block mb-2"
+                >
+                  Pinata JWT Token
+                </label>
                 <div className="flex gap-2">
                   <div className="relative flex-1">
                     <input
+                      id="ipfs-pinata-jwt"
                       type={showJwt ? 'text' : 'password'}
                       value={config?.pinata?.jwt || ''}
                       onChange={e =>
@@ -483,13 +486,13 @@ const IPFSPage = () => {
             {/* Gateway URLs */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-border">
               <div>
-                <label className="text-secondary text-sm">Local Gateway</label>
+                <span className="text-secondary text-sm">Local Gateway</span>
                 <p className="text-text-primary font-mono text-sm">
                   {config?.gateway || 'Not set'}
                 </p>
               </div>
               <div>
-                <label className="text-secondary text-sm">Public Gateway</label>
+                <span className="text-secondary text-sm">Public Gateway</span>
                 <p className="text-text-primary font-mono text-sm">
                   {config?.publicGateway || 'Not set'}
                 </p>
