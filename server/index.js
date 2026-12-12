@@ -348,7 +348,7 @@ if (!BOOTSTRAP_MODE && bootMigrations.ok) {
   require('./services/mood-loader').ensureMoods().catch(err => console.log(`❌ Mood seeding failed: ${err.message}`));
 
   // Register the automated-backup job from data/backup.json
-  backupRoutes.start().catch(err => console.log(`❌ Backup schedule failed to start: ${err.message}`));
+  require('./services/backup-service').start().catch(err => console.log(`❌ Backup schedule failed to start: ${err.message}`));
 }
 
 // Load plugins BEFORE defining the catch-all route (skip in bootstrap mode).
@@ -500,8 +500,7 @@ const gracefulShutdown = () => {
 
   // Remove the services' jobs and one-shot timers: backup schedule, federation bootstrap/relay,
   // peer health checks, DHT refresh
-  backupRoutes?.stop();
-  ['./services/federation-service', './services/peer-service', './services/dht-service']
+  ['./services/backup-service', './services/federation-service', './services/peer-service', './services/dht-service']
     .forEach(name => loadedModule(name)?.stop());
 
   // Close the Neo4j driver once running jobs (a backup, say) are done with it; exit waits for it

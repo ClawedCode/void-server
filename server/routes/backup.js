@@ -7,13 +7,13 @@
 
 const express = require('express');
 const router = express.Router();
-const BackupService = require('../services/backup-service');
+const { getBackupService } = require('../services/backup-service');
 const { assertSnapshotId } = require('../services/backup-snapshots');
 const { requireOwner } = require('../middleware/require-owner');
 const { verboseErrorHandler } = require('../middleware/error-handler');
 const audit = require('../services/audit-log');
 
-const backupService = new BackupService();
+const backupService = getBackupService();
 
 // GET /api/backup/status - Get backup service status
 router.get('/status', async (req, res) => {
@@ -164,9 +164,3 @@ router.delete('/snapshots/:id', requireOwner, async (req, res) => {
 router.use('/snapshots', verboseErrorHandler);
 
 module.exports = router;
-// The shared service instance (tests stub its Neo4j export).
-module.exports.backupService = backupService;
-// Boot hook: registers the backup job from backup.json with the scheduler.
-module.exports.start = () => backupService.startSchedule();
-// Shutdown hook: removes the backup job.
-module.exports.stop = () => backupService.stopSchedule();
