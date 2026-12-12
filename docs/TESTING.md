@@ -53,7 +53,7 @@ plugins/void-plugin-*/tests/   # Each core plugin's own tests (support/ holds it
 
 New tests go in `tests/unit/` unless they belong to one plugin. Use the helpers instead of a real Neo4j, model server or network, and write only to temp dirs (`helpers/tmp-dir.js`).
 
-Tests that need a tool CI does not have skip themselves when it is missing, with the reason in the output: Chrome for the renderer end-to-end tests, ffmpeg for video, and a speech engine (`say` or `espeak-ng`) for `plugins/void-plugin-vocals/tests/engines-real.test.js`. Everything else in the vocals plugin runs against a fake engine runner and synthetic signals.
+Tests that need a tool CI does not have skip themselves when it is missing, with the reason in the output: Chrome for the renderer end-to-end tests, ffmpeg for video, and a speech engine (`say` or `espeak-ng`) for `plugins/void-plugin-vocals/tests/engines-real.test.js`. Everything else in the vocals plugin runs against a fake engine runner and synthetic signals. `plugins/void-plugin-blender/tests/studio-real.test.js` needs Blender. It checks that the bundled Python validator decides like the JS one, that the studio script refuses bad job files, and that each scene renders; the MP4 part also needs ffmpeg. Everything else in that plugin runs against a fake Blender behind the runner.
 
 ### Unit coverage
 
