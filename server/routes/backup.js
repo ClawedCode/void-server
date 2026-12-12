@@ -91,8 +91,12 @@ router.post('/restore', requireOwner, async (req, res) => {
   res.status(statusOf(result)).json(result);
 });
 
+// A Neo4j export (memories with their embeddings) of tens of thousands of nodes. Parsed here, after
+// the owner check, rather than by the app-wide parser (middleware/body-parser.js skips this path).
+const RESTORE_UPLOAD_LIMIT = '64mb';
+
 // POST /api/backup/restore/upload - Restore from uploaded JSON
-router.post('/restore/upload', requireOwner, async (req, res) => {
+router.post('/restore/upload', requireOwner, express.json({ limit: RESTORE_UPLOAD_LIMIT }), async (req, res) => {
   console.log('📦 POST /api/backup/restore/upload');
 
   const backupData = req.body;

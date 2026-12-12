@@ -99,8 +99,6 @@ const harness = async (opts = {}) => {
   return h
 }
 
-const codes = (h) => h.events.map(e => e.code)
-
 // ---- what the bot never sees ----
 
 test('messages outside the allowlist (other channel, other guild, DM) are dropped before anything else', async () => {

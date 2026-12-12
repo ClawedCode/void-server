@@ -25,7 +25,7 @@ void-plugin-example/
 - **Server entry.** The loader calls `require()` on the plugin directory itself, so Node resolves the entry from `package.json` `"main"` (for example `server/index.js`) or, without one, `index.js` at the plugin root. There is no `server.entry` manifest field. The module must export a function `(app, ctx)`; the second argument is the `ctx` object, not a config object. A non-function export is recorded as a load failure (see System Health) and the rest of the server starts normally.
 - **Dependencies.** Installing a plugin never runs `npm install`. A plugin's server code can use what void-server already depends on (declare it under `peerDependencies`), and its client code can use the runtime dependencies listed at the end of this page. Do not rely on a per-plugin `node_modules`.
 - **Client rebuild.** Plugin pages are compiled into the client bundle, so a new, removed, enabled or disabled plugin needs a client rebuild. Installing or toggling a plugin from the Plugins page starts the rebuild in the background and the server also rebuilds at boot when it finds a user plugin missing from the bundle. A plugin you place in `data/plugins/` by hand needs `npm run build --prefix client`.
-- **Restart.** Server routes load at startup, so restart the server (`pm2 restart void-server`) after adding, removing or changing a plugin's server code. Settings (enabled, mount path, navigation) live in `config/plugins.json` and are edited on the Plugins page at `/plugins`.
+- **Restart.** Server routes load at startup, so restart the server (`pm2 restart void-server`) after adding, removing or changing a plugin's server code. Settings (enabled, mount path, navigation) live in `config/plugins.json` and are edited on the Plugins page at `/plugins`. A new mount path must be one segment (`/` then letters, digits, `-` or `_`) that no core page or API and no other plugin uses.
 
 ## manifest.json
 
@@ -207,6 +207,7 @@ Express 4 does not catch rejected promises: wrap async handlers in `ctx.lib.asyn
 | `ctx.services.datasets` | `{ listChats(), chatMessages(id), listMemories() }`, read-only bulk access to the owner's chats and memories, only with the `datasets` capability |
 | `ctx.services.media` | `{ render, still, get, file, remove, checkGlsl }` for the code-to-video renderer and its quality gates, only with the `media` capability |
 | `ctx.services.ipfs` | `{ status(), add(input, { name }) }` pins content on the owner's IPFS node, only with the `ipfs` capability |
+| `ctx.services.queue` | `{ open(name, options), list(), delete(name) }` for the plugin's own time-slotted queues, only with the `queue` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
 | `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `updateJson`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)) |
 | `ctx.audit(req, action, target, detail)` | Records an owner action in the audit log as `plugin.<short-name>.<action>`; `action` matches `^[a-z][a-z0-9_.-]{0,63}$`. Put ids and changed keys in `detail`, never secrets or message text |
@@ -225,7 +226,7 @@ Ids that arrive in a request must pass `ctx.lib.assertSafeId` (`^[A-Za-z0-9_-]{1
 Plugins declare what they need in `manifest.json`; unknown names are ignored with a warning.
 
 ```json
-{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets", "media", "ipfs"] }
+{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets", "media", "ipfs", "queue"] }
 ```
 
 | Capability | Effect |
@@ -244,6 +245,7 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 | `datasets` | Read-only bulk access to the owner's own chats and memories, for plugins that export them (the fine-tune plugin builds training data with it). `listChats()` resolves to chat metadata (`id`, `title`, `templateId`, `space`, `createdAt`, `updatedAt`, `messageCount`); `chatMessages(id)` to the active branch's user and assistant text turns (`role`, `content`, `timestamp`), or `null` for an unknown or unsafe id; `listMemories()` to every memory (up to 10000) as `id`, `text`, `context`, `category`, `scope`, `importance`, `tags`, `source`, `timestamp` and `untrusted` (true for federation and marketplace memories). Embeddings, wallets and secrets are never reachable. Leave untrusted memories out by default, and drop anything `ctx.lib.secretKinds` flags before it leaves the server. |
 | `media` | `ctx.services.media` renders GLSL, canvas or three.js code to video or a still with the shared renderer and runs its quality gates; see [Rendering media](#rendering-media-media-capability) below. |
 | `ipfs` | `ctx.services.ipfs` pins files or buffers on the owner's IPFS node; see [Pinning to IPFS](#pinning-to-ipfs-ipfs-capability) below. |
+| `queue` | `ctx.services.queue` keeps the plugin's own time-slotted queues of sequenced work (renders, imports), with retries and an owner view on the Jobs page; see [Time-slotted queues](#time-slotted-queues-queue-capability) below. |
 
 ### Images in plugin AI
 
@@ -407,6 +409,51 @@ A plugin can only reach jobs in its own namespace. Its jobs are removed when its
 
 Pass a trigger string, or `{ trigger, days, quietHours }`: `days` is a list of weekdays (`0` = Sunday) the job may run on, and a run that falls inside `quietHours: { start: 'HH:MM', end: 'HH:MM' }` waits until they end. A run missed while the server was down happens once, shortly after the next boot (runs are staggered). Each run holds a lock file in `data/scheduler/locks/`, so a restart mid-run never starts a second copy; a lock whose process is gone, or that is older than `maxRuntimeMs`, is taken over, and the next boot records the interrupted run. A failing run records its error and keeps its schedule.
 
+### Time-slotted queues (`queue` capability)
+
+A queue lines work up one slot at a time: each item gets a time to run, either its own or the next free slot, and the owner sees the line under **Settings → Jobs → Queues**, where they can drag untimed items into another order, retry failed items and remove items. The queue is only the line and its bookkeeping: your plugin runs the work, typically from a scheduled job (`schedule` capability) that asks for due items.
+
+```javascript
+module.exports = async (app, ctx) => {
+  const { queue, schedule } = ctx.services;
+  const renders = await queue.open('renders', { slotMs: 15 * 60 * 1000 });
+
+  await renders.enqueue({ id: 'scene-12', payload: { scene: 12 } });          // next free slot
+  await renders.enqueue({ id: 'premiere', scheduledFor: '2026-12-24T18:00:00Z', payload: { scene: 1 } });
+
+  schedule.register({
+    id: 'render-queue',
+    schedule: 'every 1m',
+    run: async () => {
+      for (const item of await renders.due()) {
+        await renders.start(item.id);
+        await renderScene(item.payload).then(
+          () => renders.complete(item.id),
+          (err) => renders.fail(item.id, err)
+        );
+      }
+    }
+  });
+};
+```
+
+| Method | Description |
+|--------|-------------|
+| `open(name, { slotMs, retry })` | Creates the queue, or applies new settings to an existing one (its items stay), and resolves to a handle. `name` matches `^[A-Za-z0-9_-]{1,80}$`. `slotMs` is the slot length, 1 s to 7 days. `retry` is optional: `{ baseMs = 60000, factor = 2, capMs = 3600000, maxAttempts = 5 }`. |
+| `list()` | Summaries of the plugin's queues: `owner`, `name`, `slotMs`, `counts` (`queued`, `running`, `done`, `failed`). |
+| `delete(name)` | Deletes the queue and its items; `true` if it existed. |
+| `handle.enqueue({ id, payload, scheduledFor })` | Adds an item and resolves to it. `id` is unique in the queue (`^[A-Za-z0-9_-]{1,80}$`, 409 when taken); `payload` is any JSON up to 16 KiB; `scheduledFor` (an ISO time or milliseconds) pins the item to that time, otherwise it takes the next free slot. |
+| `handle.due()` | Queued items whose slot has come and whose retry wait (if any) is over, in slot order. |
+| `handle.start(id)` | Marks the item `running` and counts the attempt (409 unless it is queued). |
+| `handle.complete(id)` | Marks a running item `done`. The queue keeps the 50 most recent done items. |
+| `handle.fail(id, error)` | Records the error (scrubbed of secrets, 500 characters). Below `maxAttempts` the item is queued again and waits `baseMs * factor^(attempt - 1)`, at most `capMs`; after that it is `failed` until the owner retries or removes it. |
+| `handle.retry(id)` | Puts a failed or running item back as queued with its attempts reset. |
+| `handle.remove(id)`, `handle.reorder(ids)`, `handle.get()` | Remove an item; set the order of the untimed queued items (`ids` must list each of them once); read the queue with every item. |
+
+**Slots.** An item with `scheduledFor` keeps that time. An item without one takes the first slot after the last untimed item still queued or running, never before the next slot boundary from now (slots line up on multiples of `slotMs`), and is moved past any queued or running item it would overlap. Reordering lays the untimed queued items out again in the new order from the earliest of their slots (or the next boundary, if that has passed). Statuses go `queued` → `running` → `done`, or back to `queued` on a failure that will be retried, or `failed`. An item left `running` by a restart stays so until your plugin fails or completes it, or the owner retries it.
+
+A queue holds at most 1000 items; enqueue answers 409 when it is full. Invalid input rejects with `HttpError(400)`, an unknown item with 404, a wrong state with 409. Queues are stored in `data/queues/<plugin-name>/<name>.json` ([DATA.md](DATA.md#queues)) and outlive the plugin being disabled; a plugin can never open another plugin's queue.
+
 ### Notifications (`notify` capability)
 
 Tell the owner about something that needs their attention later (a finished digest, a failed sync, an expiring token) without them watching your page. Items show under the bell in the header; new `high` and `critical` ones also raise a toast.
@@ -543,7 +590,7 @@ import { useWalkthroughBridge } from '@void/walkthrough/useWalkthroughBridge';
 
 ## Linting Plugin Client Code
 
-`npm run lint` in `client/` lints the core client and the in-tree plugin clients (`plugins/void-plugin-mud/client`, `plugins/void-plugin-discord/client`, `plugins/void-plugin-finetune/client`, `plugins/void-plugin-animation/client`) with the same React and react-hooks rules. The pre-commit hook runs it whenever staged files touch any of them.
+`npm run lint` in `client/` lints the core client and every in-tree plugin client (`plugins/void-plugin-*/client/`) with the same React and react-hooks rules. The pre-commit hook runs it whenever staged files touch any of them. `npm run lint:server` lints each in-tree plugin's `server/` and `tests/` with the server rules. In-tree plugins are the `void-plugin-*` directories that `.gitignore` allow-lists under `plugins/`; user-installed plugins live in `data/plugins/` and are not linted or tested.
 
 ## Plugin Locations
 

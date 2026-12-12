@@ -68,3 +68,15 @@ test('searchModeView explains a partial vector search after a model change', asy
   assert.equal(view.degraded, true)
   assert.match(view.notes[0], /re-embed/i)
 })
+
+test('reembedSummary describes each re-embed job state in one line', async () => {
+  const { reembedSummary } = await load()
+  const job = (over) => ({ status: 'running', total: 10, processed: 4, updated: 3, skipped: 1, error: null, ...over })
+  assert.equal(reembedSummary(null), '')
+  assert.equal(reembedSummary({ status: 'idle' }), '')
+  assert.match(reembedSummary(job({ total: null })), /Counting/)
+  assert.equal(reembedSummary(job()), '4 of 10 memories · 3 re-embedded, 1 skipped')
+  assert.equal(reembedSummary(job({ status: 'done', skipped: 0 })), 'Finished: 3 re-embedded')
+  assert.match(reembedSummary(job({ status: 'cancelled' })), /^Cancelled after 3 re-embedded, 1 skipped\. Start again/)
+  assert.equal(reembedSummary(job({ status: 'failed', error: 'model gone' })), 'Failed after 3 re-embedded, 1 skipped: model gone')
+})

@@ -81,7 +81,6 @@ function addVariationAreas(result, variations, gridSize, rng) {
   }
 
   const { poissonSample } = require('./area-placer');
-  const { randomInt } = require('../core/rng');
 
   // Convert base layout areas to rect format for overlap checking
   const existingAreas = result.areas.map(a => ({

@@ -51,7 +51,7 @@ test.beforeEach(() => { prompts.length = 0; extractedFrom.length = 0 })
 
 test('with no rules the reply is untouched and the model is called once', async () => {
   await getPolicyService().saveRules([])
-  const { chat } = chatService.createChat('chat', 'no policy')
+  const { chat } = await chatService.createChat('chat', 'no policy')
   const r = await executor.executeChat(chat.id, 'hello', {})
   assert.equal(r.success, true, r.error)
   assert.equal(r.content, 'Call 555-1234 now.')
@@ -61,7 +61,7 @@ test('with no rules the reply is untouched and the model is called once', async 
 
 test('a revise rule rewrites the reply with the chat provider before memories are extracted', async () => {
   await getPolicyService().saveRules([phoneRule('revise')])
-  const { chat } = chatService.createChat('chat', 'revise')
+  const { chat } = await chatService.createChat('chat', 'revise')
   const r = await executor.executeChat(chat.id, 'hello', {})
   assert.equal(r.content, 'Call the front desk.')
   assert.equal(prompts.length, 2)
@@ -69,14 +69,14 @@ test('a revise rule rewrites the reply with the chat provider before memories ar
   assert.match(prompts[1].prompt, /- No phone numbers/)
   assert.deepEqual(extractedFrom, ['Call the front desk.'])
   assert.deepEqual(r.policy, { outcome: 'revised', attempts: 1, rules: ['phone'] })
-  const stored = chatService.getMessages(chat.id).messages.at(-1)
+  const stored = (await chatService.getMessages(chat.id)).messages.at(-1)
   assert.equal(stored.content, 'Call the front desk.')
   assert.deepEqual(stored.policy, { outcome: 'revised', attempts: 1, rules: ['phone'] })
 })
 
 test('a block rule answers the refusal', async () => {
   await getPolicyService().saveRules([phoneRule('block')])
-  const { chat } = chatService.createChat('chat', 'block')
+  const { chat } = await chatService.createChat('chat', 'block')
   const r = await executor.executeChat(chat.id, 'hello', {})
   assert.equal(r.content, REFUSAL)
   assert.equal(prompts.length, 1)

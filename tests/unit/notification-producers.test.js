@@ -121,11 +121,23 @@ test('a plugin update is announced once per version', async (t) => {
   assert.equal(rec.calls[0].dedupKey, 'plugin-update:void-plugin-once')
 })
 
-test('the plugin update check route notifies for plugins with an update', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../../server/index.js'), 'utf8')
-  const route = source.slice(source.indexOf("app.get('/api/plugins/updates'"))
-  const body = route.slice(0, route.indexOf('});'))
-  assert.match(body, /updates\.filter\(u => u\.hasUpdate\)\.forEach\(u => coreNotice\('plugin-update', u\)\)/)
+test('the plugin update check route notifies for plugins with an update', async (t) => {
+  const rec = useRecorder(t)
+  const express = require('express')
+  const { createPluginRoutes } = require('../../server/routes/plugins')
+  const updates = [
+    { name: 'void-plugin-new', hasUpdate: true, currentVersion: '1.0.0', latestVersion: '1.2.0' },
+    { name: 'void-plugin-current', hasUpdate: false, currentVersion: '2.0.0', latestVersion: '2.0.0' }
+  ]
+  const app = express()
+  app.use('/api/plugins', createPluginRoutes({ pluginManager: { checkAllPluginUpdates: async () => updates }, versionService: {}, scheduler: null }))
+  const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
+  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) }))
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/api/plugins/updates`)
+  assert.deepEqual(await res.json(), { success: true, hasUpdates: true, plugins: updates })
+  await settle()
+  assert.equal(rec.calls.length, 1)
+  assert.equal(rec.calls[0].dedupKey, 'plugin-update:void-plugin-new')
 })
 
 // ---- backup and snapshot ----

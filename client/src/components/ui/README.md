@@ -159,6 +159,29 @@ A labelled figure in a `card`. With `onClick` it renders as a button.
 | `action`  | node      |         | e.g. a button              |
 | `compact` | bool      | `false` | Less padding, smaller icon |
 
+### SlotQueueList
+
+The items of a time-slotted queue (`ctx.services.queue`, see [PLUGINS.md](../../../../docs/PLUGINS.md#time-slotted-queues-queue-capability)) in slot order: id, status badge, slot time (local), a **fixed** badge for items with their own time, the attempt count, the next retry time and the last error. Untimed queued items can be reordered by dragging (native HTML5 drag and drop) or with the **Move earlier** / **Move later** buttons, which keep keyboard focus and announce the new position to screen readers. Timed, running and finished items do not move.
+
+```jsx
+<SlotQueueList
+  items={queue.items}
+  onReorder={ids => post(`/api/queues/${owner}/${name}/reorder`, { ids })}
+  onRetry={item => retry(item.id)}
+  onRemove={item => remove(item.id)}
+  busy={saving}
+/>
+```
+
+| Prop        | Type     | Default        | Notes                                                                    |
+| ----------- | -------- | -------------- | ------------------------------------------------------------------------ |
+| `items`     | array    |                | The queue's items as the API returns them (slot order)                   |
+| `onReorder` | fn(ids)  |                | New order of the untimed queued items' ids                               |
+| `onRetry`   | fn(item) |                | Optional; shows Retry on failed and running items                        |
+| `onRemove`  | fn(item) |                | Optional; shows Remove on every item (ask with `confirm()` first)        |
+| `busy`      | bool     | `false`        | Disables moving and the buttons while a change is saved                  |
+| `testId`    | string   | `'slot-queue'` | Rows are `<testId>-item-<id>`, buttons `<testId>-up-<id>`, `-down-`, ... |
+
 ### Spinner
 
 `role="status"` with a screen-reader label.
@@ -169,6 +192,16 @@ A labelled figure in a `card`. With `onClick` it renders as a button.
 | `label`     | string                 | `'Loading'` |                                                    |
 | `showLabel` | bool                   | `false`     | Show the label beside the icon                     |
 | `center`    | bool                   | `false`     | Centre in a block (page loads, Suspense fallbacks) |
+
+### ProgressBar
+
+Thin bar with `role="progressbar"` and `aria-valuenow` in percent. A `null` value (total not known yet) shows a full, pulsing bar and leaves `aria-valuenow` out.
+
+| Prop    | Type          | Default      | Notes                           |
+| ------- | ------------- | ------------ | ------------------------------- |
+| `value` | number / null |              | Done so far, clamped to 0-`max` |
+| `max`   | number        | `100`        |                                 |
+| `label` | string        | `'Progress'` | Accessible name                 |
 
 ### DiffViewer
 

@@ -31,9 +31,8 @@ const RATE_LIMIT_WINDOW_MS = boundedInt('FEDERATION_RATE_LIMIT_WINDOW_MS', 60000
 const RATE_LIMIT_MAX = boundedInt('FEDERATION_RATE_LIMIT_MAX', 60, 1, 1000); // 60 requests per window
 const RATE_LIMIT_MEMORY_MAX = boundedInt('FEDERATION_RATE_LIMIT_MEMORY_MAX', 10, 1, 100); // 10 memory ops per window
 
-// Body size limits (in bytes)
-const MAX_BODY_SIZE = boundedInt('FEDERATION_MAX_BODY_SIZE', 5 * 1024 * 1024, 1024, 100 * 1024 * 1024); // 5MB default
-const MAX_MEMORY_IMPORT_SIZE = boundedInt('FEDERATION_MAX_MEMORY_IMPORT_SIZE', 10 * 1024 * 1024, 1024, 100 * 1024 * 1024); // 10MB for imports
+// Body size limits (FEDERATION_MAX_BODY_SIZE, FEDERATION_MAX_MEMORY_IMPORT_SIZE) are enforced by the
+// app-wide JSON parser, which reads the body before this router runs: middleware/body-parser.js
 
 // General rate limiter for federation routes
 // Uses default IP-based key generator which handles IPv6 properly
@@ -68,23 +67,10 @@ const memoryOperationRateLimiter = rateLimit({
   }
 });
 
-// Body size limit middleware
-const bodyLimitMiddleware = (maxSize) => (req, res, next) => {
-  const contentLength = parseInt(req.headers['content-length'] || '0', 10);
-  if (contentLength > maxSize) {
-    return res.status(413).json({
-      success: false,
-      error: `Request body too large. Maximum size: ${Math.round(maxSize / 1024 / 1024)}MB`
-    });
-  }
-  next();
-};
-
 const FEDERATION_PUBLIC_PATHS = new Set(['/manifest', '/identity', '/ping']);
 
 // Apply rate limiting and auth middleware to all routes
 router.use(federationRateLimiter);
-router.use(bodyLimitMiddleware(MAX_BODY_SIZE));
 router.use(requireFederationAuth({ allowPaths: FEDERATION_PUBLIC_PATHS }));
 
 // GET /api/federation/manifest - Get this server's public manifest
@@ -510,7 +496,7 @@ const adminUnlessPeerAnnouncement = (req, res, next) =>
   (req.body?.nodeId ? next() : requireFederationRole('admin')(req, res, next));
 
 router.post('/dht/announce', adminUnlessPeerAnnouncement, async (req, res) => {
-  const { nodeId, endpoint, publicKey, serverId, capabilities, timestamp, signature } = req.body;
+  const { nodeId, endpoint, publicKey, serverId, signature } = req.body;
 
   // If called without body, announce ourselves
   if (!nodeId) {
@@ -562,7 +548,7 @@ router.post('/dht/announce', adminUnlessPeerAnnouncement, async (req, res) => {
 
 // POST /api/federation/dht/peer-push - Receive push notification of new peer
 router.post('/dht/peer-push', (req, res) => {
-  const { nodeId, endpoint, publicKey, serverId, capabilities, timestamp, signature } = req.body;
+  const { nodeId, endpoint, publicKey, serverId, signature } = req.body;
   console.log(`🌐 POST /api/federation/dht/peer-push from=${serverId}`);
 
   if (!nodeId || !endpoint || !publicKey || !serverId) {
@@ -1471,11 +1457,10 @@ router.post('/memories/export',
 // Applies stricter rate limiting for memory operations
 router.post('/memories/import',
   memoryOperationRateLimiter,
-  bodyLimitMiddleware(MAX_MEMORY_IMPORT_SIZE),
   requireFederationRole('peer'),
   requirePeerTrustLevel(['verified', 'trusted']),
   async (req, res) => {
-    const { exportData, skipDuplicates, dryRun, requesterId } = req.body;
+    const { exportData, skipDuplicates, dryRun } = req.body;
     console.log(`🌐 POST /api/federation/memories/import dryRun=${dryRun || false} trustLevel=${req.federationPeer?.trustLevel || 'local'}`);
 
     if (!exportData || !exportData.manifest || !exportData.memories) {
