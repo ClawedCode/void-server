@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { Save, X } from 'lucide-react';
 import { Modal } from '../ui';
 import { MEMORY_CATEGORIES } from './categoryColors';
-import { addTag, memoryForm } from './memoryForm';
+import { addTag, memoryBody, memoryForm } from './memoryForm';
 
 const labelClass = 'block text-sm font-medium text-text-secondary mb-1';
 
@@ -55,7 +55,8 @@ function TagInput({ id, tags, onChange }) {
 }
 
 // Create (memory null) or edit a memory. Mount it only while open: the form starts from the
-// memory each time. onSave receives the editable fields only; the parent closes the modal.
+// memory each time. onSave receives the editable fields only (content only when it is new or was
+// changed); the parent closes the modal.
 function MemoryEditorModal({ memory, defaultScope, onSave, onClose }) {
   const [formData, setFormData] = useState(() => memoryForm(memory, defaultScope));
   const id = useId();
@@ -86,7 +87,7 @@ function MemoryEditorModal({ memory, defaultScope, onSave, onClose }) {
             Cancel
           </button>
           <button
-            onClick={() => onSave(formData)}
+            onClick={() => onSave(memoryBody(formData, memory))}
             className="btn btn-primary flex items-center gap-2"
           >
             <Save size={16} />

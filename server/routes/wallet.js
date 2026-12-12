@@ -210,9 +210,7 @@ router.post('/api/wallet/sign-ritual', (req, res) => {
   }
 
   const signed = walletService.signMessage(publicKey, parsed.signMessage);
-  if (!signed.success) {
-    return res.status(400).json({ success: false, error: signed.error });
-  }
+  if (!signed.success) throw new HttpError(404, signed.error);
 
   const formatted = formatWitnessPost({
     payload: parsed.payload,

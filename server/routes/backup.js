@@ -72,12 +72,16 @@ router.get('/list', async (req, res) => {
 // A restore that ran is answered 200 even when some items failed: success is false and `errors` lists them
 const restoreStatus = (result) => refusedStatus(result) ?? 200;
 
-// POST /api/backup/restore - Restore from a backup file (404 when it does not exist)
+// POST /api/backup/restore - Restore from a backup file (400 for a missing, non-string or path-like fileName,
+// 404 when it does not exist)
 router.post('/restore', requireOwner, async (req, res) => {
-  const { fileName } = req.body;
+  const { fileName } = req.body || {};
 
   if (!fileName) {
     return res.status(400).json({ success: false, error: 'fileName is required' });
+  }
+  if (typeof fileName !== 'string') {
+    return res.status(400).json({ success: false, error: 'fileName must be a string' });
   }
 
   // Reject path traversal attempts at the route level
