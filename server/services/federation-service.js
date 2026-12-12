@@ -29,7 +29,9 @@ const { DATA_DIR } = require('../utils/data-dir');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
 const { getScheduler } = require('./scheduler');
 const { getBootstrapNodes, getFederationMode } = require('./federation/bootstrap-nodes');
+const { peerRequest } = require('./federation/peer-http');
 
+const ACCEPT_JSON = { 'Accept': 'application/json' };
 const BOOTSTRAP_JOB = 'federation-bootstrap';
 const BOOTSTRAP_INTERVAL = 5 * 60 * 1000; // 5 minutes
 const FEDERATION_DIR = path.join(DATA_DIR, 'federation');
@@ -354,63 +356,47 @@ class FederationService {
     let discovered = 0;
 
     for (const node of bootstrapNodes) {
-      try {
-        // Fetch the bootstrap node's own manifest
-        const baseUrl = node.endpoint.replace(/\/$/, '');
-        const manifestUrl = `${baseUrl}/api/federation/manifest`;
-        const response = await fetch(manifestUrl, {
-          headers: { 'Accept': 'application/json' },
-          signal: AbortSignal.timeout(10000)
+      const label = node.name || node.endpoint;
+
+      // Fetch the bootstrap node's own manifest
+      const response = await peerRequest(node.endpoint, '/api/federation/manifest', { headers: ACCEPT_JSON });
+      if (!response.ok) {
+        console.log(`🌐 Relay bootstrap: Failed to reach ${label}: ${response.error}`);
+        continue;
+      }
+
+      const manifest = response.data?.manifest || response.data || {};
+
+      if (manifest.serverId && manifest.serverId !== this.identity.serverId) {
+        // Trust and protection come from this server's own bootstrap config, never from the manifest
+        this.addPeer(manifest, node.endpoint, {
+          ...(node.trusted && { trustLevel: 'trusted' }),
+          ...(node.protected && { isProtected: true })
         });
+        discovered++;
+        console.log(`🌐 Relay bootstrap: Discovered ${manifest.serverId} at ${node.endpoint}`);
+      }
 
-        const contentType = response.headers.get('content-type') || '';
-        if (!response.ok || !contentType.includes('application/json')) continue;
+      // Also fetch this node's known peers to discover relay-connected peers.
+      // Best-effort: the list may require auth on some servers
+      const peersResponse = await peerRequest(node.endpoint, '/api/federation/peers', { headers: ACCEPT_JSON });
+      if (!peersResponse.ok) {
+        console.log(`🌐 Relay bootstrap: Could not fetch peer list from ${label}: ${peersResponse.error}`);
+        continue;
+      }
 
-        const data = await response.json();
-        const manifest = data.manifest || data;
+      const peers = Array.isArray(peersResponse.data?.peers) ? peersResponse.data.peers : [];
+      for (const peer of peers) {
+        if (!peer?.serverId || peer.serverId === this.identity.serverId) continue;
 
-        if (manifest.serverId && manifest.serverId !== this.identity.serverId) {
-          // Trust and protection come from this server's own bootstrap config, never from the manifest
-          this.addPeer(manifest, node.endpoint, {
-            ...(node.trusted && { trustLevel: 'trusted' }),
-            ...(node.protected && { isProtected: true })
-          });
+        const isNew = !this.peers.has(peer.serverId);
+        // Use the peer's reported endpoint, or fall back to relay://
+        const peerEndpoint = peer.endpoint || `relay://${peer.serverId}`;
+        this.addPeer(peer, peerEndpoint);
+        if (isNew) {
           discovered++;
-          console.log(`🌐 Relay bootstrap: Discovered ${manifest.serverId} at ${node.endpoint}`);
+          console.log(`🌐 Relay bootstrap: Discovered peer ${peer.serverId} via ${label}`);
         }
-
-        // Also fetch this node's known peers to discover relay-connected peers
-        try {
-          const peersUrl = `${baseUrl}/api/federation/peers`;
-          const peersResponse = await fetch(peersUrl, {
-            headers: { 'Accept': 'application/json' },
-            signal: AbortSignal.timeout(10000)
-          });
-
-          const peersContentType = peersResponse.headers.get('content-type') || '';
-          if (peersResponse.ok && peersContentType.includes('application/json')) {
-            const peersData = await peersResponse.json();
-            const peers = peersData.peers || [];
-
-            for (const peer of peers) {
-              if (!peer.serverId || peer.serverId === this.identity.serverId) continue;
-
-              const isNew = !this.peers.has(peer.serverId);
-              // Use the peer's reported endpoint, or fall back to relay://
-              const peerEndpoint = peer.endpoint || `relay://${peer.serverId}`;
-              this.addPeer(peer, peerEndpoint);
-              if (isNew) {
-                discovered++;
-                console.log(`🌐 Relay bootstrap: Discovered peer ${peer.serverId} via ${node.name || node.endpoint}`);
-              }
-            }
-          }
-        } catch (peerErr) {
-          // Peer list fetch is best-effort; may require auth on some servers
-          console.log(`🌐 Relay bootstrap: Could not fetch peer list from ${node.name || node.endpoint}: ${peerErr.message}`);
-        }
-      } catch (err) {
-        console.log(`🌐 Relay bootstrap: Failed to reach ${node.name || node.endpoint}: ${err.message}`);
       }
     }
 
@@ -968,25 +954,18 @@ class FederationService {
     const signature = this.sign(encrypted);
 
     // Send to peer
-    const url = `${peer.endpoint.replace(/\/$/, '')}/api/federation/message`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fromServerId: this.identity.serverId,
-        encrypted,
-        signature
-      }),
-      signal: AbortSignal.timeout(30000)
-    }).catch(err => ({ ok: false, error: err.message }));
+    const response = await peerRequest(peer.endpoint, '/api/federation/message', {
+      body: { fromServerId: this.identity.serverId, encrypted, signature },
+      timeout: 30000
+    });
 
     if (!response.ok) {
       this.updatePeerHealth(serverId, false);
-      return { success: false, error: response.error || response.statusText };
+      return { success: false, error: response.error };
     }
 
     this.updatePeerHealth(serverId, true);
-    return await response.json();
+    return response.data;
   }
 
   /**
@@ -1004,19 +983,13 @@ class FederationService {
     }
 
     // Step 1: Request a challenge from the peer
-    const challengeUrl = `${peer.endpoint.replace(/\/$/, '')}/api/federation/verify/challenge`;
-    const challengeResponse = await fetch(challengeUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-      signal: AbortSignal.timeout(10000)
-    }).catch(err => ({ ok: false, error: err.message }));
+    const challengeResponse = await peerRequest(peer.endpoint, '/api/federation/verify/challenge', { body: {} });
 
     if (!challengeResponse.ok) {
       return { success: false, error: 'Failed to get challenge from peer' };
     }
 
-    const { challenge, publicKey } = await challengeResponse.json();
+    const { challenge, publicKey } = challengeResponse.data || {};
 
     // Verify the public key matches what we have
     if (publicKey !== peer.publicKey) {
@@ -1027,18 +1000,15 @@ class FederationService {
     const ourResponse = this.answerChallenge(challenge);
 
     // Step 3: Send our response back for verification
-    const verifyUrl = `${peer.endpoint.replace(/\/$/, '')}/api/federation/verify/respond`;
-    const verifyResponse = await fetch(verifyUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const verifyResponse = await peerRequest(peer.endpoint, '/api/federation/verify/respond', {
+      body: {
         challenge,
         response: ourResponse,
         serverId: this.identity.serverId,
         publicKey: this.identity.publicKey
-      }),
-      signal: AbortSignal.timeout(10000)
-    }).catch(err => ({ ok: false, error: err.message }));
+      },
+      json: false
+    });
 
     if (!verifyResponse.ok) {
       return { success: false, error: 'Verification failed' };

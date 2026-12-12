@@ -18,6 +18,7 @@ const { getPeerService } = require('../services/peer-service');
 const { getNeo4jService } = require('../services/neo4j-service');
 const { requireFederationAuth, requireFederationRole, requirePeerTrustLevel } = require('../middleware/federation-auth');
 const { validateFederationEndpoint } = require('../utils/endpoint-validation');
+const { peerRequest } = require('../services/federation/peer-http');
 const audit = require('../services/audit-log');
 
 // Rate limiting configuration (can be overridden via environment variables)
@@ -155,24 +156,19 @@ router.post('/peers', requireFederationRole('admin'), async (req, res) => {
   }
 
   // Fetch manifest from peer
-  const manifestUrl = `${endpoint.replace(/\/$/, '')}/api/federation/manifest`;
-
-  const response = await fetch(manifestUrl, {
-    headers: { 'Accept': 'application/json' },
-    signal: AbortSignal.timeout(10000)
-  }).catch(err => ({ ok: false, error: err.message }));
+  const response = await peerRequest(endpoint, '/api/federation/manifest', { headers: { 'Accept': 'application/json' } });
 
   if (!response.ok) {
-    console.log(`❌ Failed to fetch peer manifest: ${response.error || response.statusText}`);
+    console.log(`❌ Failed to fetch peer manifest: ${response.error}`);
     return res.status(400).json({
       success: false,
       error: `Could not reach peer at ${endpoint}`
     });
   }
 
-  const data = await response.json();
+  const data = response.data;
 
-  if (!data.success || !data.manifest) {
+  if (!data?.success || !data.manifest) {
     return res.status(400).json({
       success: false,
       error: 'Invalid manifest response from peer'

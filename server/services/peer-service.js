@@ -12,6 +12,7 @@
 
 const { getNeo4jService } = require('./neo4j-service');
 const { getScheduler } = require('./scheduler');
+const { peerRequest } = require('./federation/peer-http');
 
 // Health check constants
 const HEALTH_CHECK_INTERVAL = 5 * 60 * 1000; // 5 minutes
@@ -562,15 +563,9 @@ class PeerService {
       return false; // Can't HTTP ping relay peers
     }
 
-    const url = `${endpoint.replace(/\/$/, '')}/api/federation/ping`;
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fromServerId: this.federationService?.identity?.serverId
-      }),
-      signal: AbortSignal.timeout(10000)
+    const response = await peerRequest(endpoint, '/api/federation/ping', {
+      body: { fromServerId: this.federationService?.identity?.serverId },
+      json: false
     });
 
     return response.ok;
