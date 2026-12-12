@@ -73,8 +73,8 @@ When('I delete the test memory', async function () {
   await memoryItem.locator('button[title="Delete"]').click();
 
   // Wait for confirmation modal and confirm deletion
-  await expect(this.page.locator('[data-testid="delete-confirm-modal"]')).toBeVisible({ timeout: 5000 });
-  await this.page.click('[data-testid="confirm-delete"]');
+  await expect(this.page.locator('[data-testid="confirm-dialog"]')).toBeVisible({ timeout: 5000 });
+  await this.page.click('[data-testid="confirm-dialog-confirm"]');
 });
 
 Then('the test memory should be removed', async function () {
