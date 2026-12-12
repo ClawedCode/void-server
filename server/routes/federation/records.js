@@ -6,7 +6,7 @@
 // GET  /api/federation/records/history/:root        the lineage of a root record: patches, withdrawal and annotations
 // POST /api/federation/records/patch/:memoryId      publish the memory's current text as a patch of its record (201; 200 when it re-points at the patch already published), body { note? }
 // POST /api/federation/records/withdraw/:root       withdraw a published record (201; 200 when already withdrawn), body { note? }
-// POST /api/federation/records/annotate/:cid        annotate any record with a note (201), body { note }
+// POST /api/federation/records/annotate/:cid        add a note to the root, an accepted version or the withdrawal of a record (201), body { note }
 
 const express = require('express');
 const { requireFederationRole } = require('../../middleware/federation-auth');
