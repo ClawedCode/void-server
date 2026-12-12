@@ -6,7 +6,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 
-const { createMemoryInbox, validateBulk, isInboxId, MAX_ITEMS, registerApprovalHook, isUntrustedSource } = require('../../server/services/memory-inbox')
+const { createMemoryInbox, validateBulk, isInboxId, MAX_ITEMS, registerApprovalHook, registerApprovalCheck, isUntrustedSource } = require('../../server/services/memory-inbox')
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -242,6 +242,44 @@ test('an item for a memory that no longer exists is 409 and stays; a scope edit 
   await assert.rejects(inbox.approve(item.id, { scope: 'space:work' }), (err) => err.status === 400)
   assert.deepEqual(updated, [])
   assert.deepEqual((await inbox.list()).items.map(i => i.id), [item.id])
+})
+
+test('only a record item changes an existing memory: a memoryId on any other kind is dropped', async (t) => {
+  const updated = []
+  const { inbox, created } = setup(t, { updateMemory: async (id) => { updated.push(id); return { id } }, memoryExists: async () => true })
+  const { held: [item] } = await inbox.propose([{ ...modelProposal('Ana likes cats'), source: { chatId: 'c', memoryId: 'mem_other' } }])
+  assert.deepEqual(item.source, { chatId: 'c' })
+  const out = await inbox.approve(item.id)
+  assert.equal(out.updated, undefined)
+  assert.equal(created.length, 1)
+  assert.deepEqual(updated, [])
+})
+
+test('a correction is deduped by the version it proposes, not by its text', async (t) => {
+  const { inbox } = setup(t, { memoryExists: async () => true, updateMemory: async (id, data) => ({ id, ...data }) })
+  const { held: [original] } = await inbox.propose([recordProposal('Same words')])
+  await inbox.approve(original.id)
+  const edit = (cid) => recordProposal('Same words', { memoryId: 'mem_1', cid }, { previous: { text: 'Same words' } })
+  const first = await inbox.propose([edit('bafkreipatch1')])
+  assert.equal(first.held.length, 1, 'the approved text does not block a correction that keeps it')
+  assert.deepEqual((await inbox.propose([edit('bafkreipatch1')])).skipped.map(s => s.reason), ['duplicate-pending'])
+  assert.equal((await inbox.propose([edit('bafkreipatch2')])).held.length, 1)
+})
+
+test('a kind\'s check before approving can refuse: the item stays and bulk reports it', async (t) => {
+  const { HttpError } = require('../../server/lib/http-error')
+  const checked = []
+  const { inbox, created } = setup(t, {
+    beforeApprove: { model: async (item) => { checked.push(item.id); throw new HttpError(409, 'Not any more') } }
+  })
+  const { held: [item] } = await inbox.propose([modelProposal('Ana likes cats')])
+  await assert.rejects(inbox.approve(item.id), (err) => err.status === 409 && err.message === 'Not any more')
+  const bulk = await inbox.bulk({ action: 'approve', ids: [item.id] })
+  assert.deepEqual(bulk.failed, [{ id: item.id, status: 409, error: 'Not any more' }])
+  assert.deepEqual(checked, [item.id, item.id])
+  assert.equal(created.length, 0)
+  assert.deepEqual((await inbox.list()).items.map(i => i.id), [item.id])
+  assert.doesNotThrow(() => registerApprovalCheck('record', async () => {}))
 })
 
 test('dismiss drops the item and keeps a hash tombstone that expires', async (t) => {

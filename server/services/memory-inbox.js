@@ -74,8 +74,9 @@ const normalizeState = (state) => ({
   tombstones: Array.isArray(state?.tombstones) ? state.tombstones : []
 })
 
-const cleanSource = (source) => Object.fromEntries(SOURCE_FIELDS
-  .filter(k => typeof source?.[k] === 'string' && source[k])
+// Only a record item may name a memory it changes (memoryId); any other kind always creates one
+const cleanSource = (kind, source) => Object.fromEntries(SOURCE_FIELDS
+  .filter(k => typeof source?.[k] === 'string' && source[k] && (k !== 'memoryId' || kind === 'record'))
   .map(k => [k, clip(source[k], MAX_SOURCE_VALUE)]))
 
 // The text a change to an existing memory replaces, kept so the review can show both; clipped like text
@@ -180,6 +181,8 @@ const memoryDataOf = (item, edits) => {
  *   changes an existing memory (`source.memoryId`); resolves the updated memory
  * @param {(id: string) => Promise<boolean>} deps.memoryExists
  * @param {() => Promise<boolean>} deps.isAvailable whether the graph can take writes
+ * @param {Record<string, (item: object) => Promise<void>>} [deps.beforeApprove] per kind: refuses an item that can
+ *   no longer be approved by throwing (the item stays)
  * @param {Record<string, (item: object, memory: object) => Promise<void>>} [deps.afterCreate] per kind
  * @param {(count: number) => void} [deps.notify]
  */
@@ -191,6 +194,7 @@ function createMemoryInbox({
   updateMemory,
   memoryExists,
   isAvailable,
+  beforeApprove = {},
   afterCreate = {},
   notify = () => {},
   cap = MAX_ITEMS,
@@ -241,7 +245,10 @@ function createMemoryInbox({
         if (!KINDS.includes(proposal?.kind)) return skipped.push({ index, reason: 'invalid-kind' })
         const { proposed, reason } = normalizeProposed(proposal.proposed)
         if (!proposed) return skipped.push({ index, reason })
-        const hash = hashText(proposed.text)
+        const source = cleanSource(proposal.kind, proposal.source)
+        // A change to an existing memory is one per version of its record: it may keep the text (only its tags or
+        // category change, or it goes back to earlier wording), so its text is not what makes it a repeat
+        const hash = source.memoryId ? hashText(`record-edit:${source.cid ?? ''}`) : hashText(proposed.text)
         if (pending.has(hash)) return skipped.push({ index, reason: 'duplicate-pending' })
         if (decided.has(hash)) return skipped.push({ index, reason: 'recently-decided' })
         if (state.items.length >= cap) return skipped.push({ index, reason: 'inbox-full' })
@@ -251,7 +258,7 @@ function createMemoryInbox({
           id: `inbox_${randomId()}`,
           kind: proposal.kind,
           reason: clip(String(proposal.reason || ''), MAX_REASON),
-          source: cleanSource(proposal.source),
+          source,
           proposed,
           ...(previous && { previous }),
           hash,
@@ -284,13 +291,14 @@ function createMemoryInbox({
     const edits = validateEdits(rawEdits)
     if (!await isAvailable()) throw new HttpError(503, 'Neo4j is not connected: approving a memory needs the graph database')
     const item = await findItem(id)
-    const target = item.source?.memoryId
+    const target = item.kind === 'record' ? item.source?.memoryId : undefined
     if (target) {
       if (edits.scope !== undefined) throw bad('the scope of an existing memory cannot be changed by approving a change to it')
       if (!await memoryExists(target)) throw new HttpError(409, 'The memory this change applies to no longer exists')
     } else if (item.proposed.id && await memoryExists(item.proposed.id)) {
       throw new HttpError(409, `A memory with id ${item.proposed.id} already exists`)
     }
+    await beforeApprove[item.kind]?.(item)
 
     // Claim the item first so two approvals cannot both write it; a failed write puts it back.
     const claimed = (await mutate((state) => {
@@ -386,6 +394,14 @@ const registerApprovalHook = (kind, fn) => {
   approvalHooks[kind] = fn
 }
 
+// Checks that an item of a kind can still be approved, run before it is claimed (record-import: record, whose
+// record may have been withdrawn since it was held). A throw refuses the approval and the item stays.
+const approvalChecks = {}
+const registerApprovalCheck = (kind, fn) => {
+  if (!KINDS.includes(kind) || typeof fn !== 'function') throw new Error(`Bad approval check for ${kind}`)
+  approvalChecks[kind] = fn
+}
+
 let instance = null
 
 // The shared inbox, wired to the memory services (looked up lazily: they pull in the Neo4j driver).
@@ -402,6 +418,7 @@ function getMemoryInbox() {
       },
       memoryExists: async (id) => Boolean(await memoryService().getMemory(id)),
       isAvailable: () => require('./neo4j-service').getNeo4jService().isAvailable(),
+      beforeApprove: approvalChecks,
       afterCreate: approvalHooks,
       notify: (count) => require('../utils/broadcast').broadcastToOwner('memory:inbox', { count })
     })
@@ -419,6 +436,8 @@ module.exports = {
   getMemoryInbox,
   registerApprovalHook,
   approvalHooks,
+  registerApprovalCheck,
+  approvalChecks,
   validateBulk,
   isInboxId
 }

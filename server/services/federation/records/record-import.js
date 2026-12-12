@@ -7,14 +7,18 @@
 // - patch of an imported memory: the new version is held as a change to that memory, with its current text
 // - invalidate of an imported memory: the memory is marked withdrawn (recall leaves it out) and the owner told
 // - annotate, or anything with no imported memory to act on: only stored
-// A patch or invalidate by anyone but the root's author is not accepted (the lineage rejects it).
+// A patch or invalidate by anyone but the root's author is not accepted (the lineage rejects it). Approving a
+// record item is checked again first (checkApprovable): a version since rejected, or a record since withdrawn,
+// cannot be approved.
 const { HttpError } = require('../../../lib/http-error')
 const { verifyRecord, isRecordCid } = require('./record-format')
 const { ORIGIN } = require('./record-store')
 const { getRecordService } = require('./record-service')
-const { registerApprovalHook } = require('../../memory-inbox')
+const { registerApprovalHook, registerApprovalCheck } = require('../../memory-inbox')
 
 const DEFAULT_MAX_RECORDS = 50
+const WITHDRAWN = 'This record was withdrawn by its author'
+const ROOT_UNAVAILABLE = 'The root record is not available on this server'
 
 // How an author is named in an inbox reason
 const shortAuthor = (author) => `${author.slice(0, 8)}…`
@@ -117,10 +121,14 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
     return held[0].id
   }
 
+  // The record item of this root waiting for review (other than the one for `except`), or undefined
+  const pendingFor = async (root, except = null) =>
+    (await inbox.list()).items.find((i) => i.kind === 'record' && i.source?.root === root && i.source?.cid !== except)
+
   // A record item of this root already waiting for review with another version: a second item would let the
   // owner approve two memories, or two corrections, of one record
   const assertNoOtherVersionPending = async (root, head) => {
-    const pending = (await inbox.list()).items.find((i) => i.kind === 'record' && i.source?.root === root && i.source?.cid !== head)
+    const pending = await pendingFor(root, head)
     if (pending) throw new HttpError(409, `Not held for review: another version of this record is waiting in the inbox (${pending.id})`)
   }
 
@@ -130,7 +138,7 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
 
     const { record, root } = await fetchWithDependencies(cid)
     const loaded = await records.lineageOf(root)
-    if (!loaded) throw new HttpError(409, 'The root record is not available on this server')
+    if (!loaded) throw new HttpError(409, ROOT_UNAVAILABLE)
     const { lineage } = loaded
     const rejected = lineage.rejected.find((r) => r.cid === cid)
     if (rejected) throw new HttpError(400, `This record is not accepted in its history: ${rejected.reason}`)
@@ -145,7 +153,13 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
 
     const [memory] = await graph.memoriesByRoot(root)
     if (kind === 'invalidate') {
-      if (!memory) return result('stored', 'The withdrawal is stored. No memory was imported from this record.')
+      if (!memory) {
+        // An item held for this record can no longer be approved (the record's approval check refuses it)
+        const pending = await pendingFor(root)
+        return result('stored', pending
+          ? `The withdrawal is stored. An item for this record is waiting in the inbox (${pending.id}); it can no longer be approved.`
+          : 'The withdrawal is stored. No memory was imported from this record.')
+      }
       const { withdrawn } = lineage
       await graph.markWithdrawn(root, withdrawn.createdAt)
       await notify({
@@ -161,7 +175,11 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
 
     const head = lineage.versions.find((v) => v.cid === lineage.head)
     const source = { cid: lineage.head, root, author: lineage.author }
-    if (lineage.withdrawn) throw new HttpError(409, 'This record was withdrawn by its author')
+    // A patch the imported memory already has needs nothing, withdrawn or not
+    if (kind === 'patch' && memory?.head === lineage.head) {
+      return result('stored', 'The imported memory already has the current version of this record.', { memoryId: memory.id })
+    }
+    if (lineage.withdrawn) throw new HttpError(409, WITHDRAWN)
 
     if (kind === 'publish' || !memory) {
       if (memory) throw new HttpError(409, `This record is already imported (memory ${memory.id})`)
@@ -175,10 +193,7 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
       return result('held', 'The record is waiting for your review in the memory inbox.', { inboxId })
     }
 
-    // A patch of a record a memory was imported from
-    if (memory.head === lineage.head) {
-      return result('stored', 'The imported memory already has the current version of this record.', { memoryId: memory.id })
-    }
+    // A patch of a record a memory was imported from, with a version the memory does not have yet
     await assertNoOtherVersionPending(root, lineage.head)
     const inboxId = await hold({
       kind: 'record',
@@ -197,6 +212,20 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
 const pointApproved = (records) => (item, memory) =>
   records.pointImported(memory.id, { root: item.source.root, head: item.source.cid })
 
+// Before the owner approves a record item: the version it proposes must still be readable and accepted, and the
+// record not withdrawn, so an approval never makes a memory without record pointers or of a withdrawn record
+const checkApprovable = (records) => async (item) => {
+  const { root, cid } = item.source ?? {}
+  const loaded = typeof root === 'string' ? await records.lineageOf(root) : null
+  if (!loaded) throw new HttpError(409, ROOT_UNAVAILABLE)
+  const { lineage } = loaded
+  if (lineage.withdrawn) throw new HttpError(409, WITHDRAWN)
+  const rejected = lineage.rejected.find((r) => r.cid === cid)
+  if (rejected) throw new HttpError(409, `This version is not accepted in its history: ${rejected.reason}`)
+  if (!lineage.versions.some((v) => v.cid === cid)) throw new HttpError(409, 'This version of the record is not available on this server')
+}
+
+registerApprovalCheck('record', (item) => checkApprovable(getRecordService())(item))
 registerApprovalHook('record', (item, memory) => pointApproved(getRecordService())(item, memory))
 
 let shared = null
@@ -221,4 +250,4 @@ const getRecordImporter = () => {
   return shared
 }
 
-module.exports = { createRecordImporter, getRecordImporter, pointApproved }
+module.exports = { createRecordImporter, getRecordImporter, pointApproved, checkApprovable }
