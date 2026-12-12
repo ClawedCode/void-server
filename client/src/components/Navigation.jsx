@@ -14,7 +14,7 @@ import toast from 'react-hot-toast';
 import { useWebSocket } from '../contexts/WebSocketContext';
 import { waitForServer } from '../utils/wait-for-server';
 import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
-import { apiFetch, apiJson } from '../utils/api.js';
+import { apiJson } from '../utils/api.js';
 import { getOwnerKey } from '../utils/owner.js';
 import UpdateProgress from './UpdateProgress';
 import { NAV_ITEMS } from '../config/navManifest';
@@ -75,11 +75,14 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [], onOpenPalette })
     toast.loading('Updating...', { id: 'update-progress' });
 
     // Docker: asks Watchtower. Native: starts the safe updater and answers with its run id.
-    const res = await apiFetch('/api/version/update', { method: 'POST' }).catch(err => ({
-      status: 0,
-      json: async () => ({ success: false, error: err.message }),
-    }));
-    const data = await res.json().catch(() => ({}));
+    // A refusal (409 while another update runs) carries the running update's status in its body.
+    const { status, data } = await apiJson('/api/version/update', { method: 'POST' }).then(
+      body => ({ status: 200, data: body ?? {} }),
+      err => ({
+        status: err.status ?? 0,
+        data: { ...err.data, success: false, error: err.message },
+      })
+    );
 
     if (data.success && data.mode === 'native') {
       toast.dismiss('update-progress');
@@ -96,7 +99,7 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [], onOpenPalette })
       return;
     }
 
-    if (res.status === 409) {
+    if (status === 409) {
       // Another update is already running: show its progress
       toast.dismiss('update-progress');
       toast.error(data.error || 'An update is already running');
@@ -127,8 +130,7 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [], onOpenPalette })
   useEffect(() => {
     const check = () => {
       if (!getOwnerKey()) return;
-      apiFetch('/api/version/update/status')
-        .then(res => (res.ok ? res.json() : null))
+      apiJson('/api/version/update/status')
         .then(data => {
           if (!data?.running) return;
           setIsUpdating(true);

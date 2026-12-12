@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import { AudioWaveform, CheckCircle, AlertTriangle } from 'lucide-react';
 import { Spinner } from '../ui';
 import { useSocketEvent } from '../../hooks/useSocketEvent';
+// eslint-disable-next-line no-restricted-imports -- loads the rendered audio as a blob
 import { apiFetch, apiJson } from '../../utils/api';
 
 const ACTIVE = ['queued', 'rendering', 'encoding'];

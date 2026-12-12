@@ -41,20 +41,26 @@ const VIEW_FILES = [
   'src/components/**/*.{js,jsx}',
   ...PLUGIN_CLIENT_FILES,
 ];
+const INTERVAL_IMPORT = { regex: '(^|/)utils/interval(\\.js)?$', message: POLL_MESSAGE };
 const viewRules = {
-  'no-restricted-imports': [
-    'error',
-    { patterns: [{ regex: '(^|/)utils/interval(\\.js)?$', message: POLL_MESSAGE }] },
-  ],
+  'no-restricted-imports': ['error', { patterns: [INTERVAL_IMPORT] }],
 };
 
 // Views call the API through apiJson (src/utils/api.js): object bodies as JSON, the owner key, and the
 // server's error message thrown on failure (requireSuccess for routes that answer a failure with a 200).
 // Streams, raw-body or FormData uploads, binary downloads and other calls that need the response itself
-// keep fetch, with `// eslint-disable-next-line no-restricted-globals -- <reason>`.
+// keep fetch, with `// eslint-disable-next-line no-restricted-globals -- <reason>`, or import apiFetch
+// (the same plain fetch), with `// eslint-disable-next-line no-restricted-imports -- <reason>`.
 const FETCH_MESSAGE = 'Call the API through apiJson (src/utils/api.js). For a stream, upload, binary download or other non-JSON call, keep fetch with an eslint-disable-next-line no-restricted-globals comment giving the reason.';
+const API_FETCH_IMPORT = {
+  regex: '(^|/)utils/api(\\.js)?$',
+  importNames: ['apiFetch'],
+  message: 'Call the API through apiJson. For a stream, upload, binary download or other non-JSON call, import apiFetch with an eslint-disable-next-line no-restricted-imports comment giving the reason.',
+};
 const API_VIEW_FILES = ['src/pages/**/*.{js,jsx}', 'src/components/**/*.{js,jsx}'];
 const apiViewRules = {
+  // Replaces the view rule above (flat config does not merge rule options), so it repeats its pattern.
+  'no-restricted-imports': ['error', { patterns: [INTERVAL_IMPORT, API_FETCH_IMPORT] }],
   'no-restricted-globals': [
     ...houseRules['no-restricted-globals'],
     { name: 'fetch', message: FETCH_MESSAGE },

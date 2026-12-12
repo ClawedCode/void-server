@@ -6,9 +6,11 @@ const load = () => import('../../client/src/utils/pluginApi.js')
 // fetch stub: records each call and answers with reply(path, opts)
 const setup = (t, reply) => {
   const calls = []
-  const saved = { fetch: globalThis.fetch, localStorage: globalThis.localStorage, window: globalThis.window }
+  const saved = { fetch: globalThis.fetch, localStorage: globalThis.localStorage, window: globalThis.window, location: globalThis.location }
   globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} }
   globalThis.window = new EventTarget()
+  // apiFetch goes through the fetch interceptor, which resolves request paths against the page origin
+  globalThis.location = new URL('http://localhost:4420/')
   globalThis.fetch = async (path, opts) => { calls.push({ path, opts }); return reply(path, opts) }
   t.after(() => {
     for (const [k, v] of Object.entries(saved)) {
