@@ -1,4 +1,4 @@
-@api
+@api @not-lite
 Feature: Backup System
   As an administrator
   I want to manage database backups

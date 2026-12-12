@@ -1,73 +1,75 @@
-# Dependencies (rebuilt in container)
-node_modules/
-client/node_modules/
-plugins/*/node_modules/
+# Docker build context filter.
+# Patterns are anchored at the context root: "*.png" matches only top-level files, "**/" makes a
+# pattern apply at every depth, and a later "!" line re-includes what an earlier line excluded.
 
-# Git
+# Dependencies (installed in the image)
+**/node_modules/
+
+# Version control, CI and local tooling
 .git/
 .gitignore
-.gitmodules
 .githooks/
-
-# Development
-.env
-.env.*
-*.log
-.DS_Store
-Thumbs.db
-
-# IDE
+.github/
+.changelog/
+.claude/
+.pm2/
+.playwright-mcp/
+.leakcheck.local
 .idea/
 .vscode/
-*.swp
-*.swo
+**/*.swp
+**/*.swo
+**/.DS_Store
+**/Thumbs.db
+
+# Environment and logs
+.env
+.env.*
+**/*.log
 
 # Runtime data (mounted as volumes)
 logs/
 backups/
 data/
-
-# Config (mounted as volume, user-specific)
 config/*.json
 
-# Build artifacts (rebuilt in container)
+# Build artifacts (rebuilt in the image)
 client/dist/
 
-# Documentation (not needed in container)
+# Documentation. Only top-level markdown: prompt templates, plugin skills and plugin prompts
+# below data_template/ and plugins/ are .md files the server reads at runtime
 docs/
 *.md
-!README.md
 
-# Scripts (dev/test scripts not needed in container)
+# Dev, setup and CI scripts. The server spawns scripts/migrate.js at boot to apply the core
+# data migrations in scripts/migrations/, and points MCP clients at scripts/mcp-stdio.js
 scripts/
+!scripts/migrate.js
+!scripts/migrations/
+!scripts/mcp-stdio.js
 setup.sh
 setup.ps1
 update.sh
 update.ps1
 run.sh
 run.ps1
-docker-start.sh
 
-# Test/CI files
-.github/
-tests/
-*.test.js
-*.spec.js
+# Tests, at any depth (root tests/ and each plugin's tests/)
+**/tests/
+**/__tests__/
+**/*.test.js
+**/*.spec.js
 coverage/
+test-data/
 cucumber.js
 
-# Playwright
-.playwright-mcp/
-
-# Docker compose files (not needed inside container)
+# Container and deploy config (not needed inside the image)
 docker-compose*.yml
 Dockerfile
+.dockerignore
+render.yaml
+eslint.config.js
 
-# Large assets not needed in container
+# Screenshots for READMEs (client/public images stay: the client build serves them)
 screenshot.png
-*.png
-*.jpg
-*.gif
-!client/**/*.png
-!client/**/*.jpg
-!client/**/*.gif
+plugins/*/screenshot.*

@@ -17,9 +17,7 @@ const {
 } = require('../core/graph-utils');
 const {
   findStartArea,
-  getAreaCenter,
   findClosestAreaPair,
-  findFarthestArea,
   findFarthestAreaByGraph
 } = require('../core/area-utils');
 

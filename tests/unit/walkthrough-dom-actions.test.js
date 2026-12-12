@@ -62,7 +62,7 @@ const harness = ({ origin = ORIGIN } = {}) => {
       Object.defineProperty(this, 'value', {
         configurable: true,
         get: () => this._value,
-        set: () => log.push(['own-setter'])
+        set: () => { log.push(['own-setter']) }
       })
     }
   }

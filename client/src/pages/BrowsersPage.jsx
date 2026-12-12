@@ -573,7 +573,7 @@ export default function BrowsersPage() {
                 onClick={() => setSelectedPlatform(key)}
                 className={`px-3 py-1 rounded text-sm ${
                   selectedPlatform === key
-                    ? 'bg-primary text-white'
+                    ? 'bg-primary text-on-primary'
                     : 'bg-surface text-secondary hover:text-text-primary'
                 }`}
               >

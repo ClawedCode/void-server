@@ -2,6 +2,7 @@
 // shell; host aliases, remote paths and model names are validated, and injection attempts are refused.
 const test = require('node:test')
 const assert = require('node:assert/strict')
+require('./support/core-lib')
 const {
   createRunner, parseSshHosts, checkHostAlias, checkRemoteDir, checkOllamaName, checkOllamaBase,
   localTrainCommand, remoteCommands, ollamaCreateCommand, detectEnvironment

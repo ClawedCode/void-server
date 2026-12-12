@@ -1,5 +1,6 @@
 // Animation plugin: server entry. Touches void-server only through ctx (media and ipfs capabilities).
 // Skills and assets are read once at load; invalid ones are listed by GET /status, never fatal.
+const { useCore } = require('./errors')
 const { loadAssetLibrary } = require('./assets')
 const { loadSkills } = require('./skills')
 const { createCreationStore } = require('./creations')
@@ -7,6 +8,7 @@ const { createWorkspace } = require('./workspace')
 const { createRouter } = require('./routes')
 
 module.exports = async function animationPlugin (app, ctx) {
+  useCore(ctx.lib)
   const { express, media, ipfs } = ctx.services
   if (!media || !ipfs) throw new Error('void-plugin-animation needs the media and ipfs capabilities')
 

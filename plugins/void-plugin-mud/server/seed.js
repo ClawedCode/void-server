@@ -1,6 +1,7 @@
 // One-time seeding: copy starter content into the data dir without touching user files.
 const fs = require('fs')
 const path = require('path')
+const { readJson, writeJsonAtomic } = require('./lib/json-store')
 
 const fsp = fs.promises
 
@@ -26,20 +27,7 @@ const copyIfAbsent = async (src, dest) => {
 const MARKER_FILE = '.starter-seeded.json'
 
 // Starter paths already handled on an earlier load (missing marker = none)
-const readMarker = async (file) => {
-  const text = await fsp.readFile(file, 'utf8').catch(err => {
-    if (err.code === 'ENOENT') return null
-    throw err
-  })
-  return text === null ? [] : JSON.parse(text).seeded
-}
-
-// Write-then-rename so a crash never leaves a half-written marker
-const writeMarker = async (file, seeded) => {
-  const tmp = `${file}.${process.pid}.tmp`
-  await fsp.writeFile(tmp, JSON.stringify({ seeded }, null, 2) + '\n')
-  await fsp.rename(tmp, file)
-}
+const readMarker = async (file) => (await readJson(file, { seeded: [] })).seeded
 
 /**
  * Copy each file under starterDir to the same relative path under dirs.root, once:
@@ -58,7 +46,8 @@ const seedIfEmpty = async (dirs, starterDir) => {
   for (const rel of pending) {
     if (await copyIfAbsent(path.join(starterDir, rel), path.join(dirs.root, rel))) copied.push(rel)
   }
-  await writeMarker(markerFile, [...seeded, ...pending])
+  // Atomic, so a crash never leaves a half-written marker
+  await writeJsonAtomic(markerFile, { seeded: [...seeded, ...pending] })
   return copied
 }
 

@@ -38,24 +38,24 @@ stub('memory-extractor.js', {
 const executor = require('../../server/services/prompt-executor')
 const chatService = require('../../server/services/chat-service')
 
-test('a chat stores its space; bad space ids are refused and null clears it', () => {
-  const { chat } = chatService.createChat('chat', 'spaced', null, 'work')
+test('a chat stores its space; bad space ids are refused and null clears it', async () => {
+  const { chat } = await chatService.createChat('chat', 'spaced', null, 'work')
   assert.equal(chat.space, 'work')
-  assert.equal(chatService.listChats().find(c => c.id === chat.id).space, 'work')
+  assert.equal((await chatService.listChats()).find(c => c.id === chat.id).space, 'work')
 
   for (const bad of ['', 'a b', 'space:work', 'x'.repeat(65), 7]) {
-    const r = chatService.updateChat(chat.id, { space: bad })
+    const r = await chatService.updateChat(chat.id, { space: bad })
     assert.equal(r.success, false, String(bad))
     assert.equal(r.status, 400)
   }
-  assert.equal(chatService.getChat(chat.id).space, 'work')
-  assert.equal(chatService.updateChat(chat.id, { space: 'home' }).chat.space, 'home')
-  assert.equal(chatService.updateChat(chat.id, { space: null }).chat.space, undefined)
-  assert.equal(chatService.createChat('chat', 'bad', null, 'no spaces').success, false)
+  assert.equal((await chatService.getChat(chat.id)).space, 'work')
+  assert.equal((await chatService.updateChat(chat.id, { space: 'home' })).chat.space, 'home')
+  assert.equal((await chatService.updateChat(chat.id, { space: null })).chat.space, undefined)
+  assert.equal((await chatService.createChat('chat', 'bad', null, 'no spaces')).success, false)
 })
 
 test('a chat with a space recalls shared plus its space and writes into its space', async () => {
-  const { chat } = chatService.createChat('chat', 'work chat', null, 'work')
+  const { chat } = await chatService.createChat('chat', 'work chat', null, 'work')
   const r = await executor.executeChat(chat.id, 'hello', {})
   assert.equal(r.success, true, r.error)
   assert.deepEqual(recalls.at(-1).scopes, ['shared', 'space:work'])
@@ -65,7 +65,7 @@ test('a chat with a space recalls shared plus its space and writes into its spac
 })
 
 test('a chat without a space recalls and writes shared memories only', async () => {
-  const { chat } = chatService.createChat('chat', 'plain chat')
+  const { chat } = await chatService.createChat('chat', 'plain chat')
   await executor.executeChat(chat.id, 'hello', {})
   assert.deepEqual(recalls.at(-1).scopes, ['shared'])
   assert.equal(extracted.at(-1).scope, 'shared')
@@ -81,7 +81,7 @@ test('PUT /api/chat/:id answers 400 for a bad space and 404 for an unknown chat'
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) }))
   const base = `http://127.0.0.1:${server.address().port}/api/chat`
   const put = (id, body) => fetch(`${base}/${id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) })
-  const { chat } = chatService.createChat('chat', 'route chat')
+  const { chat } = await chatService.createChat('chat', 'route chat')
   assert.equal((await put(chat.id, { space: 'not ok' })).status, 400)
   assert.equal((await put(chat.id, { space: 'work' })).status, 200)
   assert.equal((await put('chat-missing', { space: 'work' })).status, 404)

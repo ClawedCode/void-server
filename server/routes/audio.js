@@ -288,7 +288,7 @@ router.post('/training/generate-track', async (req, res) => {
  * POST /api/audio/training/save-track - Save generated track to library
  */
 router.post('/training/save-track', async (req, res) => {
-  const { moodSlug, trackId, audioCode, sessionId } = req.body;
+  const { moodSlug, trackId, audioCode } = req.body;
 
   if (!moodSlug || !trackId || !audioCode) {
     return res.status(400).json({ error: 'moodSlug, trackId, and audioCode are required' });
