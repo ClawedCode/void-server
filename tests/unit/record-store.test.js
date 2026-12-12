@@ -202,3 +202,62 @@ test('findOwnRootBySnapshot skips an own object that is missing or does not veri
     await assert.rejects(s.get(gone.cid), { code: 'ENOENT' })
   }
 })
+
+const objectReads = (mock) => mock.mock.calls.filter((c) => String(c.arguments[0]).includes(`${path.sep}objects${path.sep}`)).map((c) => path.basename(String(c.arguments[0]), '.json'))
+
+test('findOwnRootBySnapshot reads each own publish object at most once', async (t) => {
+  const { snapshotHash } = require('../../server/services/federation/records/record-format')
+  const dir = tmp()
+  const store = createRecordStore({ dir })
+  const a = buildRecord(sample({ memory: { ...sample().memory, text: 'First.' } }), sign)
+  const b = buildRecord(sample({ createdAt: '2026-12-11T00:00:01.000Z', memory: { ...sample().memory, text: 'Second.' } }), sign)
+  for (const r of [a, b]) await store.add({ ...r, origin: 'own' })
+  // a fresh store has not read any object yet
+  const fresh = createRecordStore({ dir })
+  const read = t.mock.method(fs.promises, 'readFile')
+  for (let i = 0; i < 3; i++) {
+    assert.equal(await fresh.findOwnRootBySnapshot(snapshotHash(a.record.memory)), a.cid)
+    assert.equal(await fresh.findOwnRootBySnapshot(snapshotHash(b.record.memory)), b.cid)
+  }
+  assert.deepEqual(objectReads(read).sort(), [a.cid, b.cid].sort())
+
+  const c = buildRecord(sample({ createdAt: '2026-12-11T00:00:02.000Z', memory: { ...sample().memory, text: 'Third.' } }), sign)
+  read.mock.resetCalls()
+  await fresh.add({ ...c, origin: 'own' })
+  assert.equal(await fresh.findOwnRootBySnapshot(snapshotHash(c.record.memory)), c.cid)
+  assert.equal(await fresh.findOwnRootBySnapshot(snapshotHash(a.record.memory)), a.cid)
+  assert.equal(objectReads(read).includes(a.cid), false)
+  assert.equal(objectReads(read).includes(b.cid), false)
+  assert.equal(objectReads(read).filter((id) => id === c.cid).length <= 1, true)
+})
+
+test('a failed log append does not glue the next line onto a fragment', async (t) => {
+  const dir = tmp()
+  const store = createRecordStore({ dir })
+  const first = buildRecord(sample(), sign)
+  const second = buildRecord(sample({ createdAt: '2026-12-11T00:00:01.000Z', memory: { ...sample().memory, text: 'Second.' } }), sign)
+  const third = buildRecord(sample({ createdAt: '2026-12-11T00:00:02.000Z', memory: { ...sample().memory, text: 'Third.' } }), sign)
+  await store.add({ ...first, origin: 'own' })
+  const real = fs.promises.appendFile
+  t.mock.method(fs.promises, 'appendFile', async (file, data, opts) => {
+    await real(file, String(data).slice(0, 30), opts)
+    throw new Error('disk full')
+  }, { times: 1 })
+  await assert.rejects(store.add({ ...second, origin: 'own' }), /disk full/)
+  assert.equal(await store.has(second.cid), false)
+  assert.deepEqual(await store.add({ ...third, origin: 'own' }), { added: true })
+  const again = createRecordStore({ dir })
+  assert.equal(await again.has(first.cid), true)
+  assert.equal(await again.has(third.cid), true)
+  assert.equal(await again.has(second.cid), false)
+})
+
+test('a load that fails can be retried', async (t) => {
+  const dir = tmp()
+  const store = createRecordStore({ dir })
+  t.mock.method(fs.promises, 'mkdir', async () => { throw new Error('transient') }, { times: 1 })
+  await assert.rejects(store.load(), /transient/)
+  await store.load()
+  const rec = buildRecord(sample(), sign)
+  assert.deepEqual(await store.add({ ...rec, origin: 'own' }), { added: true })
+})

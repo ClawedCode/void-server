@@ -8,6 +8,8 @@ const { LIMITS } = require('../../memory-inbox')
 
 const MAX_RECORD_BYTES = 65536
 const MAX_NOTE = 2000
+// No CID this server reads is longer; cidDigest refuses longer tokens before decoding them
+const MAX_CID_TOKEN = 128
 const KINDS = Object.freeze(['publish', 'patch', 'annotate', 'invalidate'])
 const FIELDS = ['type', 'v', 'kind', 'author', 'createdAt', 'prev', 'root', 'target', 'memory', 'note', 'sig']
 const SNAPSHOT_FIELDS = ['text', 'context', 'category', 'tags', 'importance', 'stage', 'timestamp']
@@ -159,6 +161,7 @@ const isCid = (token) => cidMultihash(token) !== null
 // The lower-case hex SHA-256 digest a CID token refers to, or null when it is not a CID with a sha2-256 multihash.
 // Every spelling of the same block (multibase, CID version, codec) gives the same digest.
 const cidDigest = (token) => {
+  if (typeof token === 'string' && token.length > MAX_CID_TOKEN) return null
   const multihash = cidMultihash(token)
   return multihash?.code === 0x12 && multihash.digest.length === 32 ? multihash.digest.toString('hex') : null
 }
@@ -175,7 +178,15 @@ const sortedTags = (tags) => (Array.isArray(tags) ? [...tags].sort() : tags)
 // The memory-service timestamp is the Neo4j driver's string (nine fractional digits, or none); the record
 // carries it as toISOString. Only a full date-time with a zone is converted, so no machine time zone and no
 // lenient parse decides the signed time; anything else stays as given so snapshotProblem names it.
-const isoTimestamp = (t) => (typeof t === 'string' && ISO_ZONED.test(t) && Number.isFinite(Date.parse(t)) ? new Date(t).toISOString() : t)
+// A date the written year, month and day name must exist (no 2026-02-30, which Date.parse would roll over).
+const isRealDate = (t) => {
+  const [year, month, day] = t.slice(0, 10).split('-').map(Number)
+  const d = new Date(0)
+  d.setUTCFullYear(year, month - 1, day)
+  return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day
+}
+
+const isoTimestamp = (t) => (typeof t === 'string' && ISO_ZONED.test(t) && isRealDate(t) && Number.isFinite(Date.parse(t)) ? new Date(t).toISOString() : t)
 
 function snapshotOf(memory) {
   return {
@@ -190,6 +201,12 @@ function snapshotOf(memory) {
 }
 
 const snapshotHash = (snapshot) => sha256(canonicalBytes(snapshot)).toString('hex')
+
+// The identity of what a memory says: the snapshot hash without its timestamp, so a re-stamped copy matches
+const contentHash = (snapshot) => {
+  const { timestamp, ...content } = snapshot
+  return snapshotHash(content)
+}
 
 const isIsoUtc = (s) => typeof s === 'string' && ISO_UTC.test(s) && Number.isFinite(Date.parse(s)) && new Date(s).toISOString() === s
 
@@ -319,6 +336,7 @@ module.exports = {
   signingMessage,
   snapshotOf,
   snapshotHash,
+  contentHash,
   snapshotProblem,
   buildRecord,
   verifyRecord
