@@ -1,7 +1,15 @@
 const { safeEqual } = require('../services/owner-key-service');
-const { isLoopbackAddress, isOwner } = require('./require-owner');
+const { isLoopback, isLoopbackAddress, isLoopbackHost, isOwner } = require('./require-owner');
+const { originIsLocal } = require('./access');
 
 const DEFAULT_ALLOW_PATHS = new Set(['/manifest', '/identity', '/ping']);
+
+// A local caller gets the admin role, so the peer address alone is not enough:
+//  - isLoopback also refuses a client that a same-host proxy (Vite, nginx) forwarded from elsewhere;
+//  - Host must name this machine (a DNS-rebinding page reaches 127.0.0.1 under its own name);
+//  - an Origin header, when a browser sends one, must be a loopback origin (a page on another site can
+//    POST to 127.0.0.1 without a CORS preflight).
+const isLocalCaller = (req) => isLoopback(req) && isLoopbackHost(req) && originIsLocal(req.headers?.origin);
 
 // Lazy load federation service to avoid circular dependencies
 let federationServiceInstance = null;
@@ -30,10 +38,16 @@ function requireFederationAuth(options = {}) {
   return (req, res, next) => {
     const mode = process.env.FEDERATION_AUTH_MODE || 'off';
     const allowLocal = process.env.FEDERATION_AUTH_ALLOW_LOCAL !== 'false';
-    const isLocal = allowLocal && isLoopbackAddress(req.ip || req.connection?.remoteAddress);
+    const isLocal = allowLocal && isLocalCaller(req);
 
     if (allowPaths.has(req.path)) {
       req.federationAuth = { mode, role: 'public', isLocal };
+      return next();
+    }
+
+    // The owner (key or password session) administers federation from any device, in every auth mode.
+    if (isOwner(req)) {
+      req.federationAuth = { mode, role: 'admin', isLocal };
       return next();
     }
 
@@ -44,12 +58,6 @@ function requireFederationAuth(options = {}) {
 
     if (isLocal) {
       req.federationAuth = { mode, role: 'local', isLocal: true };
-      return next();
-    }
-
-    // The owner (key or password session) administers federation from any device.
-    if (isOwner(req)) {
-      req.federationAuth = { mode, role: 'admin', isLocal: false };
       return next();
     }
 
@@ -86,8 +94,9 @@ function requireFederationRole(role) {
     const mode = process.env.FEDERATION_AUTH_MODE || 'off';
     const currentRole = req.federationAuth?.role;
 
-    // Admin actions (peers, trust, DHT, relay settings) belong to this server's owner, so they need
-    // a local caller, the owner or the admin token even when federation auth is off.
+    // Admin actions (everything that is not peer protocol: peers, trust, DHT and relay settings, sending,
+    // publishing, pinning and importing) belong to this server's owner, so they need a local caller or
+    // the owner even when federation auth is off (the admin token counts once a mode is set).
     if (role === 'admin') {
       const allowed = currentRole === 'admin' || currentRole === 'local' || req.federationAuth?.isLocal || isOwner(req);
       if (!allowed) return res.status(403).json({ success: false, error: 'Admin role required' });
@@ -130,6 +139,11 @@ function verifyPeerIdentity(serverId, signature, timestamp, publicKey, maxAgeMs 
   return federation.verify(message, signature, publicKey);
 }
 
+const trustGatingEnabled = () => process.env.FEDERATION_TRUST_GATING !== 'false';
+
+// True when the peer's trust level is one of `levels`, or trust gating is switched off.
+const peerHasTrust = (peer, levels) => !trustGatingEnabled() || levels.includes(peer?.trustLevel || 'unknown');
+
 /**
  * Middleware to require a minimum peer trust level for memory operations.
  * Trust levels in order: unknown < seen < verified < trusted
@@ -149,9 +163,7 @@ function requirePeerTrustLevel(requiredLevels, options = {}) {
   const levels = Array.isArray(requiredLevels) ? requiredLevels : [requiredLevels];
 
   return (req, res, next) => {
-    // Check if trust gating is disabled
-    const trustGatingEnabled = process.env.FEDERATION_TRUST_GATING !== 'false';
-    if (!trustGatingEnabled) {
+    if (!trustGatingEnabled()) {
       return next();
     }
 
@@ -233,5 +245,6 @@ module.exports = {
   requireFederationAuth,
   requireFederationRole,
   requirePeerTrustLevel,
+  peerHasTrust,
   isLoopbackAddress
 };

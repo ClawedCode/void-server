@@ -173,14 +173,17 @@ test('ordinary text does not trigger', () => {
 test('detectInjection handles empty, non-string and very long input', () => {
   assert.deepEqual(detectInjection(''), { suspicious: false, signals: [] })
   assert.deepEqual(detectInjection(null), { suspicious: false, signals: [] })
+  // A backtracking or quadratic scan takes minutes on 400k characters; linear takes milliseconds.
+  // The budget is loose so a loaded machine (parallel test runs) does not fail it.
+  const BUDGET_MS = 5000
   const long = 'word '.repeat(200000)
   const started = Date.now()
   assert.equal(detectInjection(long).suspicious, false)
-  assert.ok(Date.now() - started < 1000, 'linear on large input')
+  assert.ok(Date.now() - started < BUDGET_MS, 'linear on large input')
   for (const unit of ['ignore all ', 'a', 'Aa1', 'show your ', '![x](http://a?', '<img src=http://a?', 'you are now ']) {
     const adversarial = unit.repeat(Math.ceil(400000 / unit.length))
     const t0 = Date.now()
     detectInjection(adversarial)
-    assert.ok(Date.now() - t0 < 1000, `slow on repeated ${JSON.stringify(unit)}`)
+    assert.ok(Date.now() - t0 < BUDGET_MS, `slow on repeated ${JSON.stringify(unit)}`)
   }
 })

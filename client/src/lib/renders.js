@@ -82,9 +82,5 @@ export const qualitySummary = render => {
   return { score: quality.score?.score ?? null, flashSafe: render.flashSafe, issues };
 };
 
-export const formatBytes = bytes => {
-  if (!Number.isFinite(bytes)) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-};
+// formatBytes options for render sizes: one decimal, nothing above MB.
+export const RENDER_SIZE_FORMAT = { units: ['B', 'KB', 'MB'], fixed: 1, empty: '' };

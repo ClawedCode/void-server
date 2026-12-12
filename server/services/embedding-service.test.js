@@ -101,3 +101,26 @@ test('getDimension is null when the embedding model is unreachable', async () =>
   const svc = make({ fetchImpl: async () => { throw new Error('ECONNREFUSED'); } });
   assert.strictEqual(await svc.getDimension(), null);
 });
+
+test('generateEmbeddingsBatch lines results up with the input, by index', async () => {
+  const fetchImpl = async (url, { body } = {}) => {
+    if (url.endsWith('/models')) return { ok: true, json: async () => ({ data: [{ id: 'nomic-embed-text' }] }) };
+    const { input } = JSON.parse(body);
+    const data = input.map((text, index) => ({ index, embedding: [text.length] })).reverse();
+    return { ok: true, json: async () => ({ data }) };
+  };
+  const svc = make({ fetchImpl });
+  assert.deepStrictEqual(await svc.generateEmbeddingsBatch(['a', 'bb', 'ccc'], { batchSize: 2 }), [[1], [2], [3]]);
+});
+
+test('generateEmbeddingsBatch returns nulls for a batch the model did not answer', async () => {
+  let posts = 0;
+  const fetchImpl = async (url) => {
+    if (url.endsWith('/models')) return { ok: true, json: async () => ({ data: [{ id: 'nomic-embed-text' }] }) };
+    posts++;
+    if (posts === 2) throw new Error('ECONNREFUSED');
+    return { ok: true, json: async () => ({ data: [{ index: 0, embedding: [1] }] }) };
+  };
+  const svc = make({ fetchImpl });
+  assert.deepStrictEqual(await svc.generateEmbeddingsBatch(['a', 'b'], { batchSize: 1 }), [[1], null]);
+});

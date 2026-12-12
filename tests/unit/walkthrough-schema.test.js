@@ -67,3 +67,54 @@ test('validateScenario rejects bad ids, routes, actions and ranges', () => {
   assert.equal(result.ok, false)
   assert.equal(result.errors.length, 6)
 })
+
+const withSteps = (steps) => {
+  const s = minimal()
+  s.phases[0].steps = steps
+  return validateScenario(s)
+}
+
+test('validateScenario accepts built-in DOM actions', () => {
+  const result = withSteps([
+    { action: 'click', selector: '#go' },
+    { action: 'hover', selector: '.card:first-child', timeout: 2000 },
+    { action: 'type', selector: 'input[name="q"]', text: 'hello' },
+    { action: 'type', selector: 'textarea', text: '' },
+    { action: 'scroll', selector: '#footer' },
+    { action: 'scroll', to: 'top' },
+    { action: 'scroll', to: 'bottom', wait: { event: 'seen' } },
+    { action: 'scroll', to: { x: 0, y: 400 } }
+  ])
+  assert.deepEqual(result.errors, undefined)
+  assert.equal(result.ok, true)
+})
+
+test('validateScenario rejects malformed DOM steps with a clear error', () => {
+  const cases = [
+    [{ action: 'click' }, /selector is required/],
+    [{ action: 'hover', selector: '' }, /selector is required/],
+    [{ action: 'click', selector: 42 }, /selector is required/],
+    [{ action: 'click', selector: 'a'.repeat(501) }, /selector must be at most 500/],
+    [{ action: 'type', selector: '#q' }, /text must be a string/],
+    [{ action: 'type', selector: '#q', text: 'x'.repeat(501) }, /text must be at most 500/],
+    [{ action: 'type', selector: 'input[type=password]', text: 'x' }, /password or file/],
+    [{ action: 'type', selector: '#Password', text: 'x' }, /password or file/],
+    [{ action: 'type', selector: 'input[type="file"]', text: 'x' }, /password or file/],
+    [{ action: 'scroll' }, /scroll needs a selector or to/],
+    [{ action: 'scroll', selector: '#a', to: 'top' }, /scroll needs a selector or to/],
+    [{ action: 'scroll', to: 'middle' }, /to must be "top", "bottom" or/],
+    [{ action: 'scroll', to: { x: -1, y: 0 } }, /to must be "top", "bottom" or/],
+    [{ action: 'scroll', to: { x: 0 } }, /to must be "top", "bottom" or/],
+    [{ action: 'click', selector: '#a', text: 'x' }, /text is only for type/],
+    [{ action: 'click', selector: '#a', to: 'top' }, /to is only for scroll/],
+    [{ action: 'click', selector: '#a', args: {} }, /args is only for page actions/],
+    [{ action: 'mud.go', selector: '#a' }, /selector is only for click, type, scroll and hover/],
+    [{ action: 'drag', selector: '#a' }, /action must look like/],
+    [{ action: 'navigate', selector: '#a' }, /action must look like/]
+  ]
+  for (const [step, pattern] of cases) {
+    const result = withSteps([step])
+    assert.equal(result.ok, false, JSON.stringify(step))
+    assert.ok(result.errors.some(e => pattern.test(e)), `${JSON.stringify(step)} -> ${result.errors}`)
+  }
+})

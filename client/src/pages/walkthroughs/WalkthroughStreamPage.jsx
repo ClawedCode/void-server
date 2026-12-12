@@ -5,8 +5,9 @@ import { apiJson } from '../../utils/api';
 import { ensureOwnerKey } from '../../utils/owner';
 import { WebSocketProvider } from '../../contexts/WebSocketContext';
 import OwnerGate from '../../components/OwnerGate';
-import { createRunner } from '../../walkthrough/runner';
+import { createRunner, sleep } from '../../walkthrough/runner';
 import { createTransport } from '../../walkthrough/transport';
+import { runDomAction } from '../../walkthrough/dom-actions';
 import { createProgressReporter } from '../../walkthrough/progress-reporter';
 import BootOverlay from './BootOverlay';
 import { useWalkthroughSession, totalSteps } from './useWalkthroughSession';
@@ -21,7 +22,6 @@ const GRID = {
 };
 
 const frameSrc = (route, n) => `${route}${route.includes('?') ? '&' : '?'}walkthrough=1&frame=${n}`;
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 const StreamView = ({ sessionId }) => {
   const { session, scenario, error, update } = useWalkthroughSession(sessionId);
@@ -34,6 +34,7 @@ const StreamView = ({ sessionId }) => {
   const [runKey, setRunKey] = useState(0);
   const [pos, setPos] = useState(null);
   const [problem, setProblem] = useState(null);
+  const [betweenRuns, setBetweenRuns] = useState(false);
 
   const sessionUrl = `/api/walkthroughs/sessions/${sessionId}`;
   const frames = scenario?.target.frames;
@@ -68,8 +69,21 @@ const StreamView = ({ sessionId }) => {
     [sessionUrl, update]
   );
 
+  // Built-in DOM steps act on the frame's own document; contentDocument is null for anything not same-origin.
+  const runDom = useCallback(
+    (frame, step, signal) =>
+      runDomAction({
+        step,
+        signal,
+        sleep,
+        origin: window.location.origin,
+        getDocument: () => frameRefs.current[frame]?.contentDocument,
+      }),
+    []
+  );
+
   const launch = useCallback(
-    (fromPhase, fromStep) => {
+    (fromPhase, fromStep, { loop, loopPauseSec }) => {
       lifeRef.current = 'running';
       const transport = transportRef.current;
       const reporter = createProgressReporter({
@@ -83,9 +97,23 @@ const StreamView = ({ sessionId }) => {
         send: transport.send,
         waitForEvent: transport.waitForEvent,
         getState: transport.getState,
+        clearEvents: transport.clearEvents,
+        dom: runDom,
         sleep,
+        loop: Boolean(loop),
+        loopPauseMs: (loopPauseSec || 0) * 1000,
+        // Loop mode: report the finished run (the server counts it and rewinds), then start again.
+        onRunComplete: () => {
+          setBetweenRuns(true);
+          const reported = reporter.finish('completed');
+          reporter.reset();
+          return reported;
+        },
         onProgress: event => {
-          if (event.status === 'running') setPos({ phase: event.phase, step: event.step });
+          if (event.status === 'running') {
+            setBetweenRuns(false);
+            setPos({ phase: event.phase, step: event.step });
+          }
           reporter.onProgress(event);
         },
       });
@@ -101,7 +129,7 @@ const StreamView = ({ sessionId }) => {
         }
       );
     },
-    [scenario, postProgress]
+    [scenario, postProgress, runDom]
   );
 
   // Session status drives the lifecycle: created -> boot overlay -> start -> run; admin pause/stop/reset follow.
@@ -127,39 +155,56 @@ const StreamView = ({ sessionId }) => {
     } else if (status === 'running') {
       if (life === 'idle' || life === 'booting') {
         setPos({ phase: session.currentPhase, step: session.currentStep });
-        launch(session.currentPhase, session.currentStep);
+        launch(session.currentPhase, session.currentStep, session);
       } else if (life === 'running') {
         runnerRef.current?.resume();
       }
     } else if (status === 'paused') {
       if (life === 'running') runnerRef.current?.pause();
     } else if (TERMINAL.includes(status)) {
-      if (life === 'running') runnerRef.current?.stop();
+      if (life === 'running') {
+        runnerRef.current?.stop();
+        transportRef.current?.close();
+      }
       lifeRef.current = 'done';
       setOverlay(false);
+      setBetweenRuns(false);
     }
   }, [session, scenario, sessionUrl, update, launch]);
 
   const onBootDone = useCallback(async () => {
     setOverlay(false);
     await bootRef.current;
-    const data = await apiJson(`${sessionUrl}/start`, { method: 'POST' }).catch(err => ({ error: err.message }));
+    const data = await apiJson(`${sessionUrl}/start`, { method: 'POST' }).catch(err => ({
+      error: err.message,
+    }));
     if (data.error) setProblem(data.error);
     else update(data.session);
   }, [sessionUrl, update]);
 
-  if (error) return <div className="fixed inset-0 flex items-center justify-center text-[var(--color-error)]">{error}</div>;
+  if (error)
+    return (
+      <div className="fixed inset-0 flex items-center justify-center text-[var(--color-error)]">
+        {error}
+      </div>
+    );
   if (!session || !scenario) {
     return <div className="fixed inset-0 bg-[var(--color-background)]" />;
   }
 
   const total = totalSteps(scenario);
   const percent =
-    session.status === 'completed' ? 100 : total ? Math.min(100, Math.round((session.completedSteps / total) * 100)) : 0;
+    session.status === 'completed'
+      ? 100
+      : total
+        ? Math.min(100, Math.round((session.completedSteps / total) * 100))
+        : 0;
   const here = pos || { phase: session.currentPhase, step: session.currentStep };
   const phase = scenario.phases[here.phase];
   const step = phase?.steps[here.step];
-  const caption = [phase?.name, step?.description].filter(Boolean).join(' - ');
+  const caption = betweenRuns
+    ? `Run complete. Next run in ${session.loopPauseSec || 0} s`
+    : [phase?.name, step?.description].filter(Boolean).join(' - ');
   const shownError = problem || session.error;
 
   return (
@@ -182,20 +227,30 @@ const StreamView = ({ sessionId }) => {
         ))}
       </div>
 
-      <div data-testid="stream-hud" className="shrink-0 px-6 py-3 border-t border-[var(--color-border)] bg-[var(--color-surface-solid)]">
+      <div
+        data-testid="stream-hud"
+        className="shrink-0 px-6 py-3 border-t border-[var(--color-border)] bg-[var(--color-surface-solid)]"
+      >
         <div className="flex items-baseline justify-between gap-4">
           <div className="text-xl font-semibold truncate" data-testid="stream-caption">
             {caption || scenario.name}
           </div>
           <div className="text-sm font-mono text-[var(--color-primary)] shrink-0">
+            {session.loop && <span data-testid="stream-run">RUN {session.run || 1} · </span>}
             {session.status.toUpperCase()}
           </div>
         </div>
         <div className="mt-2 h-2 rounded bg-[var(--color-border)] overflow-hidden">
-          <div className="h-full bg-[var(--color-primary)] transition-all duration-500" style={{ width: `${percent}%` }} />
+          <div
+            className="h-full bg-[var(--color-primary)] transition-all duration-500"
+            style={{ width: `${percent}%` }}
+          />
         </div>
         {shownError && (
-          <div data-testid="stream-error" className="mt-2 text-sm text-[var(--color-error)] break-words">
+          <div
+            data-testid="stream-error"
+            className="mt-2 text-sm text-[var(--color-error)] break-words"
+          >
             {shownError}
           </div>
         )}

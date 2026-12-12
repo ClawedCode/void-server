@@ -63,6 +63,60 @@ function saveConfig(config) {
   writeJsonAtomicSync(NEO4J_CONFIG_PATH, config);
 }
 
+// The properties every Memory write sets on node m
+const MEMORY_SET = `
+  SET m.content = $content,
+      m.category = $category,
+      m.stage = $stage,
+      m.importance = $importance,
+      m.timestamp = datetime($timestamp),
+      m.tags = $tags,
+      m.type = $type,
+      m.context = $context,
+      m.impact = $impact,
+      m.significance = $significance,
+      m.embedding = $embedding,
+      m.relevance = $relevance,
+      m.interactions = $interactions,
+      m.views = $views,
+      m.lastAccessed = datetime($lastAccessed),
+      m.source = $source,
+      m.scope = coalesce($scope, m.scope, 'shared'),
+      m.relatedUsers = $relatedUsers
+`;
+
+const memoryParams = (memory) => ({
+  id: memory.id,
+  content: memory.content?.text || memory.content || '',
+  category: memory.category || 'emergence',
+  stage: memory.stage || 1,
+  importance: memory.importance || 0.5,
+  timestamp: memory.timestamp || new Date().toISOString(),
+  tags: memory.tags || [],
+  type: memory.type || 'observation',
+  context: memory.content?.context || '',
+  impact: memory.content?.impact || '',
+  significance: memory.content?.significance || 'normal',
+  embedding: memory.embedding || null,
+  relevance: memory.metrics?.relevance || 0.5,
+  interactions: memory.metrics?.interactions || 0,
+  views: memory.metrics?.views || 0,
+  lastAccessed: memory.metrics?.lastAccessed || new Date().toISOString(),
+  source: memory.source || null,
+  // Missing keeps the node's scope (shared for a new node): a partial write never widens a scoped memory
+  scope: memory.scope ?? null,
+  relatedUsers: memory.relatedUsers || []
+});
+
+const DRIVER_CONFIG = { maxConnectionPoolSize: 50, connectionAcquisitionTimeout: 5000 };
+
+// While Neo4j is down, isAvailable()/connect() reuse the last failure for this long instead of probing again
+const RETRY_INTERVAL_MS = 5000;
+
+// Errors that mean the server is unreachable, as opposed to a bad query
+const CONNECTION_ERROR_CODES = new Set([neo4j.error.SERVICE_UNAVAILABLE, neo4j.error.SESSION_EXPIRED]);
+const isConnectionError = (err) => CONNECTION_ERROR_CODES.has(err?.code);
+
 class Neo4jService {
   constructor(options = {}) {
     // Load config from file first
@@ -74,8 +128,16 @@ class Neo4jService {
     this.password = options.password || process.env.NEO4J_PASSWORD || fileConfig.password;
     this.database = options.database || process.env.NEO4J_DATABASE || fileConfig.database;
 
+    // The neo4j-driver module (tests pass a fake) and how long a failed attempt is reused
+    this.driverModule = options.driverModule || neo4j;
+    this.retryIntervalMs = options.retryIntervalMs ?? RETRY_INTERVAL_MS;
+
+    // At most one driver at a time; `connecting` is the attempt in flight, shared by concurrent callers
     this.driver = null;
     this.connected = false;
+    this.connecting = null;
+    this.failedAt = 0;
+    this.lastFailure = null;
     this.connectionError = null;
     this.lastErrorCode = null;
 
@@ -215,6 +277,8 @@ class Neo4jService {
    */
   markConnected() {
     this.connected = true;
+    this.failedAt = 0;
+    this.lastFailure = null;
     this.connectionError = null;
     this.lastErrorCode = null;
     for (const hook of connectHooks) {
@@ -225,24 +289,52 @@ class Neo4jService {
   }
 
   /**
-   * Initialize connection to Neo4j
+   * Record a failed attempt or a lost connection: the service reports unavailable until a later
+   * attempt succeeds. Logs only when the error changes, so a Neo4j that stays down is not spammed.
+   */
+  markDisconnected(err) {
+    const parsed = this.parseConnectionError(err);
+    if (this.connected || parsed.code !== this.lastErrorCode) {
+      console.log(`⚠️ Neo4j: ${parsed.message} - ${parsed.details}`);
+    }
+    this.connected = false;
+    this.failedAt = Date.now();
+    this.lastFailure = err;
+    this.connectionError = parsed;
+    this.lastErrorCode = parsed.code;
+  }
+
+  /**
+   * Resolve once connected, verifying the current driver or opening one. Concurrent callers share
+   * one attempt; a failed attempt closes its driver and, unless `force`, is reused (rejecting with
+   * the same error) for retryIntervalMs so a down Neo4j is not probed on every call.
+   */
+  ensureDriver({ force = false } = {}) {
+    if (this.connected) return Promise.resolve();
+    if (this.connecting) return this.connecting;
+    if (!force && this.lastFailure && Date.now() - this.failedAt < this.retryIntervalMs) {
+      return Promise.reject(this.lastFailure);
+    }
+
+    const { driverModule: mod } = this;
+    const driver = this.driver || (this.driver = mod.driver(this.uri, mod.auth.basic(this.user, this.password), DRIVER_CONFIG));
+    this.connecting = driver.verifyConnectivity().then(() => {
+      this.markConnected();
+      console.log(`🧠 Connected to Neo4j at ${this.uri}`);
+    }, async err => {
+      this.markDisconnected(err);
+      if (this.driver === driver) this.driver = null;
+      await driver.close().catch(() => {});
+      throw err;
+    }).finally(() => { this.connecting = null; });
+    return this.connecting;
+  }
+
+  /**
+   * Initialize connection to Neo4j (throws when it cannot connect)
    */
   async connect() {
-    if (this.connected) return true;
-
-    this.driver = neo4j.driver(
-      this.uri,
-      neo4j.auth.basic(this.user, this.password),
-      {
-        maxConnectionPoolSize: 50,
-        connectionAcquisitionTimeout: 30000
-      }
-    );
-
-    // Verify connectivity
-    await this.driver.verifyConnectivity();
-    this.markConnected();
-    console.log(`🧠 Connected to Neo4j at ${this.uri}`);
+    await this.ensureDriver();
     return true;
   }
 
@@ -250,52 +342,24 @@ class Neo4jService {
    * Check if Neo4j is available (non-throwing)
    */
   async isAvailable() {
-    if (this.connected) return true;
-
-    this.driver = neo4j.driver(
-      this.uri,
-      neo4j.auth.basic(this.user, this.password),
-      {
-        maxConnectionPoolSize: 50,
-        connectionAcquisitionTimeout: 5000
-      }
-    );
-
-    return this.driver.verifyConnectivity().then(() => {
-      this.markConnected();
-      return true;
-    }).catch(() => false);
+    return this.ensureDriver().then(() => true, () => false);
   }
 
   /**
-   * Try to connect, capturing errors for status reporting
+   * Try to connect now (ignoring the retry interval), capturing errors for status reporting
    */
   async tryConnect() {
-    if (this.connected) return { connected: true };
-
-    this.driver = neo4j.driver(
-      this.uri,
-      neo4j.auth.basic(this.user, this.password),
-      {
-        maxConnectionPoolSize: 50,
-        connectionAcquisitionTimeout: 5000
-      }
+    return this.ensureDriver({ force: true }).then(
+      () => ({ connected: true }),
+      () => ({ connected: false, error: this.connectionError?.message })
     );
+  }
 
-    const result = await this.driver.verifyConnectivity().then(() => {
-      this.markConnected();
-      console.log('🧠 Connected to Neo4j');
-      return { connected: true };
-    }).catch(err => {
-      const parsed = this.parseConnectionError(err);
-      this.connectionError = parsed;
-      this.lastErrorCode = parsed.code;
-      this.connected = false;
-      console.log(`⚠️ Neo4j: ${parsed.message} - ${parsed.details}`);
-      return { connected: false, error: parsed.message };
-    });
-
-    return result;
+  /**
+   * A query failed: if Neo4j is unreachable, stop reporting it as available
+   */
+  noteQueryError(err) {
+    if (this.connected && isConnectionError(err)) this.markDisconnected(err);
   }
 
   /**
@@ -316,43 +380,26 @@ class Neo4jService {
    */
   async getFullStatus() {
     // Re-verify a cached connection so a Neo4j that died after connecting shows as down
-    if (this.connected && this.driver) {
-      await this.driver.verifyConnectivity().catch(async err => {
-        const parsed = this.parseConnectionError(err);
-        console.log(`⚠️ Neo4j connection lost: ${parsed.message}`);
-        await this.driver.close().catch(() => {});
-        this.driver = null;
-        this.connected = false;
-      });
+    if (this.connected) {
+      await this.driver.verifyConnectivity().catch(err => this.markDisconnected(err));
     }
 
     // Try to connect if not connected
-    if (!this.connected) {
-      await this.tryConnect().catch(err => {
-        const parsed = this.parseConnectionError(err);
-        this.connectionError = parsed;
-        this.lastErrorCode = parsed.code;
-        console.log(`⚠️ Neo4j: ${parsed.message} - ${parsed.details}`);
-      });
-    }
+    if (!this.connected) await this.tryConnect();
 
-    return {
-      connected: this.connected,
-      uri: this.uri,
-      database: this.database,
-      error: this.connectionError,
-      errorCode: this.lastErrorCode
-    };
+    return this.getStatus();
   }
 
   /**
-   * Close connection to Neo4j
+   * Close connection to Neo4j (after any attempt in flight settles)
    */
   async close() {
-    if (this.driver) {
-      await this.driver.close();
-      this.driver = null;
-      this.connected = false;
+    await this.connecting?.catch(() => {});
+    const driver = this.driver;
+    this.driver = null;
+    this.connected = false;
+    if (driver) {
+      await driver.close();
       console.log('🧠 Disconnected from Neo4j');
     }
   }
@@ -362,65 +409,43 @@ class Neo4jService {
    */
   async disconnect() {
     await this.close();
+    this.failedAt = 0;
+    this.lastFailure = null;
     this.connectionError = null;
     this.lastErrorCode = null;
+  }
+
+  /**
+   * Run one auto-commit query and resolve to plain record objects
+   */
+  async runQuery(kind, cypher, params) {
+    await this.connect();
+
+    const session = this.driver.session({ database: this.database });
+
+    return session.run(cypher, params).then(result => {
+      session.close();
+      return result.records.map(record => record.toObject());
+    }).catch(err => {
+      session.close();
+      console.log(`❌ Neo4j ${kind} error: ${err.message}`);
+      this.noteQueryError(err);
+      throw err;
+    });
   }
 
   /**
    * Execute a read query
    */
   async read(cypher, params = {}) {
-    await this.connect();
-
-    const session = this.driver.session({ database: this.database });
-
-    return session.run(cypher, params).then(result => {
-      session.close();
-      return result.records.map(record => record.toObject());
-    }).catch(err => {
-      session.close();
-      console.log(`❌ Neo4j read error: ${err.message}`);
-      throw err;
-    });
+    return this.runQuery('read', cypher, params);
   }
 
   /**
    * Execute a write query
    */
   async write(cypher, params = {}) {
-    await this.connect();
-
-    const session = this.driver.session({ database: this.database });
-
-    return session.run(cypher, params).then(result => {
-      session.close();
-      return result.records.map(record => record.toObject());
-    }).catch(err => {
-      session.close();
-      console.log(`❌ Neo4j write error: ${err.message}`);
-      throw err;
-    });
-  }
-
-  /**
-   * Execute multiple queries in a transaction
-   */
-  async transaction(queries) {
-    await this.connect();
-
-    const session = this.driver.session({ database: this.database });
-    const tx = session.beginTransaction();
-
-    const results = [];
-    for (const { cypher, params } of queries) {
-      const result = await tx.run(cypher, params);
-      results.push(result.records.map(record => record.toObject()));
-    }
-
-    await tx.commit();
-    await session.close();
-
-    return results;
+    return this.runQuery('write', cypher, params);
   }
 
   /**
@@ -435,6 +460,10 @@ class Neo4jService {
 
     return session
       .executeWrite(tx => work({ run: (cypher, params = {}) => tx.run(cypher, params).then(toObjects) }))
+      .catch(err => {
+        this.noteQueryError(err);
+        throw err;
+      })
       .finally(() => session.close());
   }
 
@@ -442,54 +471,24 @@ class Neo4jService {
    * Create or update a Memory node
    */
   async upsertMemory(memory) {
+    const result = await this.write(`MERGE (m:Memory {id: $id}) ${MEMORY_SET} RETURN m`, memoryParams(memory));
+    return result[0]?.m;
+  }
+
+  /**
+   * Create a Memory node. Resolves null, writing nothing, when a node with that id already exists:
+   * creating never overwrites another memory.
+   */
+  async createMemory(memory) {
     const cypher = `
-      MERGE (m:Memory {id: $id})
-      SET m.content = $content,
-          m.category = $category,
-          m.stage = $stage,
-          m.importance = $importance,
-          m.timestamp = datetime($timestamp),
-          m.tags = $tags,
-          m.type = $type,
-          m.context = $context,
-          m.impact = $impact,
-          m.significance = $significance,
-          m.embedding = $embedding,
-          m.relevance = $relevance,
-          m.interactions = $interactions,
-          m.views = $views,
-          m.lastAccessed = datetime($lastAccessed),
-          m.source = $source,
-          m.scope = coalesce($scope, m.scope, 'shared'),
-          m.relatedUsers = $relatedUsers
+      OPTIONAL MATCH (existing:Memory {id: $id})
+      WITH existing WHERE existing IS NULL
+      CREATE (m:Memory {id: $id})
+      ${MEMORY_SET}
       RETURN m
     `;
-
-    const params = {
-      id: memory.id,
-      content: memory.content?.text || memory.content || '',
-      category: memory.category || 'emergence',
-      stage: memory.stage || 1,
-      importance: memory.importance || 0.5,
-      timestamp: memory.timestamp || new Date().toISOString(),
-      tags: memory.tags || [],
-      type: memory.type || 'observation',
-      context: memory.content?.context || '',
-      impact: memory.content?.impact || '',
-      significance: memory.content?.significance || 'normal',
-      embedding: memory.embedding || null,
-      relevance: memory.metrics?.relevance || 0.5,
-      interactions: memory.metrics?.interactions || 0,
-      views: memory.metrics?.views || 0,
-      lastAccessed: memory.metrics?.lastAccessed || new Date().toISOString(),
-      source: memory.source || null,
-      // Missing keeps the node's scope (shared for a new node): a partial write never widens a scoped memory
-      scope: memory.scope ?? null,
-      relatedUsers: memory.relatedUsers || []
-    };
-
-    const result = await this.write(cypher, params);
-    return result[0]?.m;
+    const result = await this.write(cypher, memoryParams(memory));
+    return result[0]?.m ?? null;
   }
 
   /**

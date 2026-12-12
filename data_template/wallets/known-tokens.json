@@ -5,14 +5,14 @@
       "name": "ClawedCode Token",
       "symbol": "CLAWED",
       "decimals": 6,
-      "logoURI": "/wallet/assets/clawed.jpg"
+      "logoURI": "/tokens/clawed.jpg"
     },
     "HUWmA5RJQGZf7xTvkj3XfJH34q4dm487UmWZ32EyvZxh": {
       "mint": "HUWmA5RJQGZf7xTvkj3XfJH34q4dm487UmWZ32EyvZxh",
       "name": "CatGPT Token",
       "symbol": "CATGPT",
       "decimals": 6,
-      "logoURI": "/wallet/assets/catgpt.png"
+      "logoURI": "/tokens/catgpt.png"
     }
   }
 }

@@ -106,31 +106,3 @@ export const describeSchedule = schedule => {
     parts.push(`paused ${schedule.quietHours.start}–${schedule.quietHours.end}`);
   return parts.join(', ');
 };
-
-export const formatDuration = ms => {
-  if (ms === null || ms === undefined) return '—';
-  if (ms < 1000) return `${ms} ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
-  if (ms < 3_600_000) {
-    const min = Math.floor(ms / 60_000);
-    const sec = Math.round((ms % 60_000) / 1000);
-    return sec ? `${min} min ${sec} s` : `${min} min`;
-  }
-  const hours = Math.floor(ms / 3_600_000);
-  const min = Math.round((ms % 3_600_000) / 60_000);
-  return min ? `${hours} h ${min} min` : `${hours} h`;
-};
-
-// "in 5 min", "3 h ago", "in 2 days"
-export const relativeTime = (iso, now = Date.now()) => {
-  if (!iso) return '—';
-  const diff = Date.parse(iso) - now;
-  const abs = Math.abs(diff);
-  if (abs < 60_000) return diff >= 0 ? 'in less than a minute' : 'just now';
-  const mins = Math.round(abs / 60_000);
-  const hours = Math.round(abs / 3_600_000);
-  const days = Math.round(abs / 86_400_000);
-  const amount =
-    mins < 60 ? `${mins} min` : hours < 48 ? `${hours} h` : `${days} day${days === 1 ? '' : 's'}`;
-  return diff >= 0 ? `in ${amount}` : `${amount} ago`;
-};

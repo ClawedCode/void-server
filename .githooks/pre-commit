@@ -6,7 +6,9 @@ set -e
 
 PROJECT_ROOT="$(git rev-parse --show-toplevel)"
 PATTERNS_FILE="$PROJECT_ROOT/scripts/lib/secret-patterns.txt"
-ALLOWLIST_FILE="$PROJECT_ROOT/config/secrets-allowlist.json"
+# Tracked, shared allowlist plus an optional untracked local override (both are merged)
+ALLOWLIST_FILE="$PROJECT_ROOT/.githooks/secrets-allowlist.json"
+LOCAL_ALLOWLIST_FILE="$PROJECT_ROOT/config/secrets-allowlist.json"
 
 # Colors
 RED='\033[0;31m'
@@ -23,20 +25,28 @@ load_allowlist() {
   ALLOWED_PATTERNS=""
   ALLOWED_FILES=""
 
-  if [[ -f "$ALLOWLIST_FILE" ]] && command -v node &>/dev/null; then
+  if command -v node &>/dev/null; then
     ALLOWED_PATTERNS=$(node -e "
       const fs = require('fs');
-      const data = JSON.parse(fs.readFileSync('$ALLOWLIST_FILE', 'utf8'));
-      const patterns = (data.patterns || []).map(p => p.pattern);
+      const patterns = [];
+      for (const file of process.argv.slice(1)) {
+        if (!fs.existsSync(file)) continue;
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        patterns.push(...(data.patterns || []).map(p => p.pattern));
+      }
       console.log(patterns.join('|'));
-    " 2>/dev/null) || ALLOWED_PATTERNS=""
+    " "$ALLOWLIST_FILE" "$LOCAL_ALLOWLIST_FILE" 2>/dev/null) || ALLOWED_PATTERNS=""
 
     ALLOWED_FILES=$(node -e "
       const fs = require('fs');
-      const data = JSON.parse(fs.readFileSync('$ALLOWLIST_FILE', 'utf8'));
-      const files = (data.files || []).map(f => f.path);
-      console.log(files.join('\n'));
-    " 2>/dev/null) || ALLOWED_FILES=""
+      const files = [];
+      for (const file of process.argv.slice(1)) {
+        if (!fs.existsSync(file)) continue;
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        files.push(...(data.files || []).map(f => f.path));
+      }
+      console.log(files.join('\\n'));
+    " "$ALLOWLIST_FILE" "$LOCAL_ALLOWLIST_FILE" 2>/dev/null) || ALLOWED_FILES=""
   fi
 }
 
@@ -170,7 +180,7 @@ format_client() {
 lint_client() {
   # Check if any client files are staged
   local client_files
-  client_files=$(git diff --cached --name-only --diff-filter=ACMR | grep -E "^(client/src/|plugins/void-plugin-(mud|discord|finetune|animation)/client/)" || true)
+  client_files=$(git diff --cached --name-only --diff-filter=ACMR | grep -E "^(client/src/|plugins/void-plugin-[^/]+/client/)" || true)
 
   if [[ -z "$client_files" ]]; then
     return 0
@@ -283,7 +293,7 @@ report_secrets() {
     echo ""
     echo "Options:"
     echo "  1. Remove the secrets from your code"
-    echo "  2. Add to allowlist: config/secrets-allowlist.json"
+    echo "  2. Add to allowlist: .githooks/secrets-allowlist.json (shared) or config/secrets-allowlist.json (local, untracked)"
     echo "  3. Bypass (NOT recommended): git commit --no-verify"
     echo ""
     echo -e "${RED}Commit blocked.${NC}"

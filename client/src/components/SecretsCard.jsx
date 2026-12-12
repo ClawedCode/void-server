@@ -3,10 +3,9 @@ import { Lock, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../utils/api';
 import { fetchOwnerStatus } from '../utils/owner';
+import { formatDate } from '../utils/format';
 
 const NAME_PATTERN = /^(void-plugin-[A-Za-z0-9_-]+\/)?[A-Za-z0-9_.-]{1,80}$/;
-
-const formatDate = iso => new Date(iso).toLocaleString();
 
 // Settings → General: encrypted named secrets. Values are write-only: the server never sends them back.
 const SecretsCard = () => {
