@@ -17,9 +17,9 @@ const federation = require('../../server/services/federation-service')
 const dht = require('../../server/services/dht-service')
 const { getScheduler } = require('../../server/services/scheduler')
 
-let mode = 'relay'
+// Only DHT mode reaches the service; the routes read the mode without creating it.
 federation.getFederationService = () => ({
-  getFederationMode: () => mode,
+  getFederationMode: bootstrap.getFederationMode,
   identity: { publicKey: 'unit-test-public-key', serverId: 'void-unittest' }
 })
 const routes = require('../../server/routes/federation')
@@ -49,13 +49,14 @@ test.before(async () => {
   }
 })
 test.after(() => {
+  delete process.env.FEDERATION_MODE
   dht.stop()
   fs.rmSync(process.env.VOID_DATA_DIR, { recursive: true, force: true })
   return new Promise(resolve => server.close(resolve))
 })
 test.beforeEach((t) => {
   t.mock.method(console, 'log', () => {})
-  mode = 'relay'
+  delete process.env.FEDERATION_MODE
 })
 
 test('loading drops persisted copies of the built-in node and repeats, and rewrites the file once', () => {
@@ -135,7 +136,7 @@ test('in relay mode the DHT routes report it disabled and never start the DHT', 
 })
 
 test('in DHT mode the status route starts the DHT and reports it enabled', async () => {
-  mode = 'dht'
+  process.env.FEDERATION_MODE = 'dht'
   dht.getDHTService().bootstrap = async () => {}
   const status = await call('GET', '/dht/status')
   assert.equal(status.body.enabled, true)

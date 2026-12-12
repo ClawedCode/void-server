@@ -28,7 +28,7 @@ function getPeerServiceLazy() {
 const { DATA_DIR } = require('../utils/data-dir');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
 const { getScheduler } = require('./scheduler');
-const { getBootstrapNodes } = require('./federation/bootstrap-nodes');
+const { getBootstrapNodes, getFederationMode } = require('./federation/bootstrap-nodes');
 
 const BOOTSTRAP_JOB = 'federation-bootstrap';
 const BOOTSTRAP_INTERVAL = 5 * 60 * 1000; // 5 minutes
@@ -219,7 +219,7 @@ class FederationService {
     console.log(`🌐 Federation service initialized: ${this.identity.serverId}`);
 
     // Initialize based on federation mode
-    const federationMode = process.env.FEDERATION_MODE || 'relay';
+    const federationMode = getFederationMode();
 
     this._initTimer = setTimeout(() => {
       if (federationMode === 'dht') {
@@ -484,7 +484,7 @@ class FederationService {
    * Get federation mode
    */
   getFederationMode() {
-    return process.env.FEDERATION_MODE || 'relay';
+    return getFederationMode();
   }
 
   /**

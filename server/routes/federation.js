@@ -13,7 +13,7 @@ const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const { getFederationService } = require('../services/federation-service');
 const { getDHTService, generateNodeId } = require('../services/dht-service');
-const { getBootstrapNodes, addBootstrapNode } = require('../services/federation/bootstrap-nodes');
+const { getBootstrapNodes, addBootstrapNode, getFederationMode } = require('../services/federation/bootstrap-nodes');
 const { getPeerService } = require('../services/peer-service');
 const { getNeo4jService } = require('../services/neo4j-service');
 const { requireFederationAuth, requireFederationRole, requirePeerTrustLevel } = require('../middleware/federation-auth');
@@ -443,7 +443,7 @@ router.post('/test-crypto', requireFederationRole('admin'), (req, res) => {
 
 // ============ DHT Routes ============
 
-const isDHTMode = () => getFederationService().getFederationMode() === 'dht';
+const isDHTMode = () => getFederationMode() === 'dht';
 
 /**
  * The DHT service, started on first use. Only call this in DHT mode: in relay mode the DHT stays
@@ -463,7 +463,7 @@ function requireDHTMode(req, res, next) {
   res.status(409).json({
     success: false,
     enabled: false,
-    mode: getFederationService().getFederationMode(),
+    mode: getFederationMode(),
     error: 'DHT is disabled (federation mode is not dht)'
   });
 }
@@ -476,7 +476,7 @@ router.get('/dht/status', (req, res) => {
     return res.json({
       success: true,
       enabled: false,
-      mode: getFederationService().getFederationMode(),
+      mode: getFederationMode(),
       nodeId: null,
       nodeCount: 0,
       bootstrapNodes: getBootstrapNodes().length,

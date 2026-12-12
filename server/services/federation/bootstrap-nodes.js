@@ -1,4 +1,4 @@
-// Federation network defaults and the bootstrap node list. The built-in relay/bootstrap node lives
+// Federation network defaults (mode, relay URL) and the bootstrap node list. The built-in relay/bootstrap node lives
 // here only; data/federation/bootstrap-nodes.json holds custom nodes and nothing else. Relay
 // discovery and the DHT both read the list through getBootstrapNodes().
 const fs = require('fs');
@@ -14,6 +14,9 @@ const DEFAULT_BOOTSTRAP_NODES = Object.freeze([
 ]);
 
 const getRelayUrl = () => process.env.RELAY_URL || DEFAULT_RELAY_URL;
+
+// 'relay' (default, NAT-friendly) or 'dht'. Reading it never creates the federation service.
+const getFederationMode = () => process.env.FEDERATION_MODE || 'relay';
 
 const endpointKey = (endpoint) => String(endpoint || '').trim().replace(/\/+$/, '').toLowerCase();
 const DEFAULT_KEYS = new Set(DEFAULT_BOOTSTRAP_NODES.map(n => endpointKey(n.endpoint)));
@@ -75,6 +78,7 @@ module.exports = {
   DEFAULT_BOOTSTRAP_NODES,
   BOOTSTRAP_PATH,
   getRelayUrl,
+  getFederationMode,
   getBootstrapNodes,
   loadCustomBootstrapNodes,
   addBootstrapNode
