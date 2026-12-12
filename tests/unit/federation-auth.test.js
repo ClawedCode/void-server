@@ -173,6 +173,17 @@ test('a loopback request under another Host or from another site is not local', 
   })
 })
 
+test('a browser request from another site or a sandboxed frame is not local, even without Origin', () => {
+  withEnv({ FEDERATION_AUTH_MODE: undefined, FEDERATION_AUTH_ALLOW_LOCAL: undefined, TRUST_PROXY: undefined }, () => {
+    for (const site of ['cross-site', 'same-site']) {
+      assert.equal(admin({ ip: '127.0.0.1', headers: { 'sec-fetch-site': site } }).nextCalled, false, site)
+    }
+    for (const site of ['same-origin', 'none']) {
+      assert.equal(admin({ ip: '127.0.0.1', headers: { 'sec-fetch-site': site } }).nextCalled, true, site)
+    }
+  })
+})
+
 test('the owner has the admin role with auth mode off, so the peer trust gate lets them through', () => {
   const { getKey } = require('../../server/services/owner-key-service')
   withEnv({ FEDERATION_AUTH_MODE: undefined }, () => {

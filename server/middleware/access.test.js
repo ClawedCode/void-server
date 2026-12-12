@@ -102,6 +102,25 @@ test('R32: the Vite dev proxy (changeOrigin, xfwd) keeps working', () => {
   for (const [name, mw] of Object.entries(GUARDS)) assert.strictEqual(run(mw, vite).nexted, true, name);
 });
 
+test('Sec-Fetch-Site: the app and the command line pass; other sites, ports and sandboxed frames do not', () => {
+  const sock = (headers) => ({ handshake: { address: '127.0.0.1', headers: { host: 'localhost:4420', ...headers } } });
+  const cases = [
+    [{}, true], // curl, the CLI
+    [{ 'sec-fetch-site': 'same-origin' }, true], // built app
+    [{ 'sec-fetch-site': 'same-origin', origin: 'http://localhost:4480' }, true], // Vite dev proxy
+    [{ 'sec-fetch-site': 'none' }, true], // typed address
+    [{ 'sec-fetch-site': 'same-site' }, false], // another port on localhost
+    [{ 'sec-fetch-site': 'cross-site' }, false], // another site, or the sandboxed audio preview frame
+    [{ 'sec-fetch-site': 'cross-site', origin: 'null' }, false]
+  ];
+  for (const [headers, local] of cases) {
+    for (const [name, mw] of Object.entries(GUARDS)) {
+      assert.strictEqual(run(mw, { ip: '127.0.0.1', xff: '127.0.0.1', headers }).nexted, local, `${name} ${JSON.stringify(headers)}`);
+    }
+    assert.strictEqual(isLoopbackSocket(sock(headers)), local, `socket ${JSON.stringify(headers)}`);
+  }
+});
+
 test('R32: hostHeaderName strips ports and keeps IPv6 brackets', () => {
   assert.strictEqual(hostHeaderName('localhost:4420'), 'localhost');
   assert.strictEqual(hostHeaderName('[::1]:4420'), '[::1]');

@@ -50,6 +50,17 @@ test('Host and Origin must name this machine (DNS rebinding, browser pages)', as
   assert.equal(checkMcpAccess(fakeReq({ key, headers: { origin: 'http://localhost:5173' } }), store), null)
 })
 
+test('Sec-Fetch-Site, when a browser sends it, must be same-origin or none', async () => {
+  const store = newStore()
+  const { key } = await store.updateConfig({ enabled: true })
+  for (const site of ['same-origin', 'none']) {
+    assert.equal(checkMcpAccess(fakeReq({ key, headers: { 'sec-fetch-site': site } }), store), null, site)
+  }
+  for (const site of ['same-site', 'cross-site']) {
+    assert.equal(checkMcpAccess(fakeReq({ key, headers: { 'sec-fetch-site': site } }), store).status, 403, site)
+  }
+})
+
 test('a missing, wrong or owner key is refused with 401', async () => {
   const store = newStore()
   const { key } = await store.updateConfig({ enabled: true })

@@ -1,17 +1,21 @@
 // "Is this request from this machine?" Every answer the server gives lives here, as named predicates.
 //
-// | Predicate                  | Peer address                              | X-Forwarded-For, Forwarded, X-Real-IP | Host     | Origin            |
-// |----------------------------|-------------------------------------------|---------------------------------------|----------|-------------------|
-// | isLoopbackAddress(ip)      | the given address                         | -                                     | -        | -                 |
-// | isLoopbackClient(req)      | socket; with TRUST_PROXY, req.ip instead  | every entry loopback (no TRUST_PROXY) | -        | -                 |
-// | isLocalClient(req)         | as isLoopbackClient                       | as isLoopbackClient                   | loopback | loopback, if sent |
-// | isLocalRequest(parts) etc. | socket only, never req.ip (strict)        | every entry loopback, always          | loopback | loopback, if sent |
+// | Predicate                  | Peer address                              | X-Forwarded-For, Forwarded, X-Real-IP | Host     | Origin            | Sec-Fetch-Site             |
+// |----------------------------|-------------------------------------------|---------------------------------------|----------|-------------------|----------------------------|
+// | isLoopbackAddress(ip)      | the given address                         | -                                     | -        | -                 | -                          |
+// | isLoopbackClient(req)      | socket; with TRUST_PROXY, req.ip instead  | every entry loopback (no TRUST_PROXY) | -        | -                 | -                          |
+// | isLocalClient(req)         | as isLoopbackClient                       | as isLoopbackClient                   | loopback | loopback, if sent | same-origin/none, if sent  |
+// | isLocalRequest(parts) etc. | socket only, never req.ip (strict)        | every entry loopback, always          | loopback | loopback, if sent | same-origin/none, if sent  |
 //
 // isLocalClient: the federation local role and the owner key auto-unlock (GET /api/owner/key). It follows
 // TRUST_PROXY so a same-host reverse proxy can be configured (docs/REMOTE-ACCESS.md).
 // isLocalRequest (via isLocalHttp, isLoopbackSocket): requireLoopback, requireLocalOrAdmin (which may also
 // take a private-range peer in Docker), the sign-in terminal socket and MCP over HTTP. TRUST_PROXY cannot
 // widen it: forwarding headers can only deny.
+// Sec-Fetch-Site: browsers send it on every request, including a GET without Origin. The app (built, behind
+// the Vite dev proxy, or its plugin pages) calls its own origin, so it sends same-origin; a typed URL sends
+// none. Another site, another port on localhost (same-site) or an opaque-origin frame (cross-site) is not
+// local. Clients that do not send it (curl, the CLI, MCP clients, older browsers) are judged as before.
 
 // Bare address in 127.0.0.0/8, ::1 or IPv4-mapped 127.0.0.0/8.
 const LOOPBACK = /^(127(\.\d{1,3}){3}|::1|::ffff:127(\.\d{1,3}){3})$/
@@ -85,6 +89,10 @@ function originIsLocal(origin) {
   return (url.protocol === 'http:' || url.protocol === 'https:') && LOOPBACK_HOSTNAMES.has(url.hostname)
 }
 
+// An absent Sec-Fetch-Site passes (not a browser, or an old one); a present one must be exactly one of these.
+const LOCAL_FETCH_SITES = new Set(['same-origin', 'none'])
+const fetchSiteIsLocal = (site) => site === undefined || LOCAL_FETCH_SITES.has(site)
+
 // Address only, no Host or Origin. With TRUST_PROXY, Express derives req.ip from the trusted proxy chain.
 // Without it, the peer must be loopback and any proxy-reported client must be loopback too: a same-host
 // proxy (Vite dev server, nginx) otherwise makes every LAN client look local.
@@ -95,8 +103,9 @@ const isLoopbackClient = (req) => {
 }
 
 // A browser or script on this machine: loopback client, loopback Host and, when sent, a loopback Origin
-// (a page on another site can POST to 127.0.0.1 without a CORS preflight).
-const isLocalClient = (req) => isLoopbackClient(req) && isLoopbackHost(req) && originIsLocal(req.headers?.origin)
+// (a page on another site can POST to 127.0.0.1 without a CORS preflight) and a local Sec-Fetch-Site.
+const isLocalClient = (req) => isLoopbackClient(req) && isLoopbackHost(req) &&
+  originIsLocal(req.headers?.origin) && fetchSiteIsLocal(req.headers?.['sec-fetch-site'])
 
 /**
  * Strict: a request is local only if ALL of these hold:
@@ -106,14 +115,16 @@ const isLocalClient = (req) => isLoopbackClient(req) && isLoopbackHost(req) && o
  *    forwards LAN clients from loopback);
  *  - the Host header names a loopback host (defeats DNS rebinding); the bare '::1' form is also taken;
  *  - an Origin header, when present, names a loopback host (defeats cross-site pages; CORS doesn't stop
- *    simple POSTs or WebSockets).
+ *    simple POSTs or WebSockets);
+ *  - a Sec-Fetch-Site header, when present, is same-origin or none (defeats a GET without Origin from
+ *    another site, another localhost port or an opaque-origin frame).
  */
 function isLocalRequest({ address, headers }, { allowPrivatePeer = false } = {}) {
   const h = headers ?? {}
   if (!isLoopbackAddress(address) && !(allowPrivatePeer && isPrivateAddress(address))) return false
   if (!forwardedAddresses(h).every(isLoopbackAddress)) return false
   if (h.host !== '::1' && !isLoopbackHostHeader(h.host)) return false
-  return originIsLocal(h.origin)
+  return originIsLocal(h.origin) && fetchSiteIsLocal(h['sec-fetch-site'])
 }
 
 const isLocalHttp = (req, options) => isLocalRequest({ address: req.socket?.remoteAddress, headers: req.headers }, options)

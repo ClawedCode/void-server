@@ -56,6 +56,20 @@ test('GET /key via the Vite proxy (xfwd, owner on this machine) returns the key'
   assert.deepEqual(res.body, { key: getKey() })
 })
 
+test('GET /key: the app (same-origin) and a typed address unlock; other sites and sandboxed frames do not', async (t) => {
+  const call = await startApp(t)
+  for (const site of ['same-origin', 'none']) {
+    const res = await call('GET', '/key', { 'sec-fetch-site': site })
+    assert.equal(res.status, 200, site)
+    assert.deepEqual(res.body, { key: getKey() })
+  }
+  for (const site of ['cross-site', 'same-site']) {
+    const res = await call('GET', '/key', { 'sec-fetch-site': site })
+    assert.equal(res.status, 403, site)
+    assert.equal(res.body.key, undefined)
+  }
+})
+
 test('GET /key from loopback with non-loopback X-Forwarded-For -> 403', async (t) => {
   const call = await startApp(t)
   for (const headers of [
