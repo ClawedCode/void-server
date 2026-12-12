@@ -11,11 +11,12 @@ Code conventions and standards for void-server development.
 - **Functional components** - prefer functions over classes
 - **Responsive design** - use Tailwind responsive prefixes (sm:, md:, lg:)
 - **Test IDs** - add `data-testid` attributes to interactive elements (see below)
+- **API calls through `apiJson`** - pages and components call the server with `apiJson` from `client/src/utils/api.js` (object bodies sent as JSON, the owner key attached, a non-2xx reply thrown as an `Error` with the server's message, `status` and parsed body as `data`; pass `requireSuccess: true` for a route that answers a failure with a 200 and `{ success: false }`). Show a failure with `toast.error(err.message)`, or `<LoadError>` from the UI kit where a load would otherwise spin forever. Streams, raw-body or FormData uploads, binary downloads and calls that need the response itself keep `fetch` with `// eslint-disable-next-line no-restricted-globals -- <reason>`
 - **No polling loops in views** - refresh on a socket event with `useSocketEvent`, or poll with `useVisibleRefetch` (see [Live data](#live-data-socket-events-and-polling)); never a raw `setInterval`
 - **No direct `localStorage` / `sessionStorage`** - use `local` / `session` from `client/src/utils/storage.js` (see [Browser storage](#browser-storage))
 - **No shell commands** - run processes with `execFile`/`spawn` and an argument array, never `exec` with a built string or `shell: true`
 
-Lint enforces the color, alert/confirm, polling and shell rules (`client/eslint.config.js`, `eslint.config.js`). The color rule is an error in every client file; canvas and three.js code reads theme colors through `useThemeColors()` (see [THEME.md](THEME.md#canvas-svg-and-threejs)).
+Lint enforces the color, alert/confirm, bare `fetch`, polling and shell rules (`client/eslint.config.js`, `eslint.config.js`). The color rule is an error in every client file; canvas and three.js code reads theme colors through `useThemeColors()` (see [THEME.md](THEME.md#canvas-svg-and-threejs)).
 
 ## UI Kit
 
