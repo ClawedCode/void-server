@@ -52,7 +52,7 @@ const viewRules = {
 const LEGACY_COLOR_FILES = [
   'src/components/chat/BranchTreeOverlay.jsx',
   'src/components/audio/MoodAudioTimeline.jsx',
-  'src/pages/FederationPage.jsx',
+  'src/components/federation/TrustGraph.jsx',
   'src/components/memories/categoryColors.js',
   'src/components/memories/MemoriesTab.jsx',
   'src/components/memories/VisualizationTab.jsx',
