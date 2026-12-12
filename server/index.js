@@ -42,7 +42,7 @@ const { requireOwner, authenticateOwnerSocket } = require('./middleware/require-
 const { parseTrustProxy } = require('./middleware/locality');
 const ownerRoutes = require('./routes/owner');
 const { createPm2Routes } = require('./routes/pm2');
-const { createSystemRoutes, createDefaultHealthService } = require('./routes/system');
+const { createSystemRoutes, createDefaultHealthService, createDefaultNetworkServices } = require('./routes/system');
 const { ownerGate } = require('./middleware/owner-gate');
 const { createDegradedGate } = require('./middleware/degraded-gate');
 const pm2Service = require('./services/pm2-service');
@@ -114,6 +114,8 @@ if (!BOOTSTRAP_MODE) {
 }
 
 const PORT = process.env.PORT || 4401;
+// Every interface: other devices on the LAN or tailnet can connect (GET /api/system/exposure reports what that reaches)
+const BIND_HOST = '0.0.0.0';
 
 const app = express();
 // Opt-in: only behind a reverse proxy should req.ip (and loopback checks) honor X-Forwarded-For.
@@ -319,6 +321,9 @@ if (!BOOTSTRAP_MODE) {
   // Media quality checks: GLSL static checks and video flash/quality analysis (owner only)
   app.use('/api/media/quality', require('./routes/media-quality').createMediaQualityRoutes());
 
+  // Media analysis: sampled frames and a soundtrack summary, one question to a vision-capable AI preset (owner only)
+  app.use('/api/media/analysis', require('./routes/media-analysis').createMediaAnalysisRoutes());
+
   // Rendered media: GLSL, canvas and three.js code to MP4/WebM/GIF/PNG (owner only; jobs in the background)
   app.use('/api/media/renders', require('./routes/media-renders').createMediaRenderRoutes());
 
@@ -388,10 +393,13 @@ app.post('/api/server/restart', requireOwner, (req, res) => {
 app.use('/api/pm2', createPm2Routes({ pm2: pm2Service }));
 
 // ============================================================================
-// System health API (owner-only): aggregate subsystem report + warning dismissals
+// System API (owner-only): health report + warning dismissals, network exposure and Tailscale HTTPS
 // ============================================================================
 
-app.use('/api/system', createSystemRoutes({ health: createDefaultHealthService({ bootstrap: BOOTSTRAP_MODE }) }));
+app.use('/api/system', createSystemRoutes({
+  health: createDefaultHealthService({ bootstrap: BOOTSTRAP_MODE }),
+  ...createDefaultNetworkServices({ listenAddress: () => server.address(), port: Number(PORT), bindHost: BIND_HOST })
+}));
 
 // ============================================================================
 // Static Files / Dev Proxy
@@ -433,7 +441,7 @@ const startHttp = () => {
   // Global async error handler - catches unhandled errors in async route handlers (messages scrubbed)
   app.use(errorHandler);
 
-  server.listen(PORT, '0.0.0.0', () => {
+  server.listen(PORT, BIND_HOST, () => {
     if (LITE_MODE) {
       console.log(`✨ Void Server Lite running on port ${PORT}`);
       console.log(`🔗 Federation relay: /api/federation/relay/status`);

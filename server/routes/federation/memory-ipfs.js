@@ -4,6 +4,7 @@ const express = require('express');
 const { getNeo4jService } = require('../../services/neo4j-service');
 const { requireFederationRole } = require('../../middleware/federation-auth');
 const memoryIpfs = require('../../services/memory-ipfs-service');
+const { listLimit } = require('./shared');
 
 const router = express.Router();
 
@@ -15,10 +16,11 @@ router.get('/ipfs/stats', async (req, res) => {
 
 // GET /api/federation/ipfs/memories - List pinned memories
 router.get('/ipfs/memories', requireFederationRole('admin'), async (req, res) => {
-  const { limit, category } = req.query;
+  const { category } = req.query;
+  const limit = listLimit(req.query.limit, 100);
 
   const memories = await memoryIpfs.listPinnedMemories({
-    limit: Math.min(parseInt(limit, 10) || 100, 1000),
+    limit,
     category: category || null
   });
 

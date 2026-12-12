@@ -563,31 +563,6 @@ class Neo4jService {
   }
 
   /**
-   * Get all memories with sorting
-   * @param {number} limit - Max memories to return
-   * @param {string} sort - Sort field: timestamp, importance, relevance, interactions
-   * @param {string} order - Sort order: DESC or ASC
-   */
-  async getAllMemories(limit = 100, sort = 'timestamp', order = 'DESC') {
-    // Validate sort field to prevent injection
-    const validSorts = ['timestamp', 'importance', 'relevance', 'interactions', 'category'];
-    const sortField = validSorts.includes(sort) ? sort : 'timestamp';
-    const sortOrder = order.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
-
-    // Use toString() for timestamp to normalize mixed datetime/string types
-    const sortExpr = sortField === 'timestamp' ? 'toString(m.timestamp)' : `m.${sortField}`;
-
-    const cypher = `
-      MATCH (m:Memory)
-      RETURN m
-      ORDER BY ${sortExpr} ${sortOrder}
-      LIMIT $limit
-    `;
-
-    return await this.read(cypher, { limit: neo4j.int(limit) });
-  }
-
-  /**
    * Get memory by ID
    */
   async getMemory(memoryId) {
@@ -632,69 +607,6 @@ class Neo4jService {
     `;
 
     return await this.write(cypher, { memoryId });
-  }
-
-  /**
-   * Get memories by category
-   */
-  async getMemoriesByCategory(category, limit = 10) {
-    const cypher = `
-      MATCH (m:Memory {category: $category})
-      RETURN m
-      ORDER BY m.importance DESC, m.timestamp DESC
-      LIMIT $limit
-    `;
-
-    return await this.read(cypher, { category, limit: neo4j.int(limit) });
-  }
-
-  /**
-   * Get memories by keywords (content or tags)
-   */
-  async getMemoriesByKeywords(keywords, limit = 5) {
-    if (!keywords || keywords.length === 0) return [];
-
-    const cypher = `
-      MATCH (m:Memory)
-      WHERE any(keyword IN $keywords WHERE
-        toLower(m.content) CONTAINS toLower(keyword)
-        OR any(tag IN m.tags WHERE toLower(tag) CONTAINS toLower(keyword))
-      )
-      RETURN m
-      ORDER BY m.importance DESC, m.timestamp DESC
-      LIMIT $limit
-    `;
-
-    return await this.read(cypher, { keywords, limit: neo4j.int(limit) });
-  }
-
-  /**
-   * Get recent high-importance memories
-   */
-  async getRecentMemories(limit = 5, minImportance = 0.7) {
-    const cypher = `
-      MATCH (m:Memory)
-      WHERE m.importance >= $minImportance
-      RETURN m
-      ORDER BY m.timestamp DESC
-      LIMIT $limit
-    `;
-
-    return await this.read(cypher, { limit: neo4j.int(limit), minImportance });
-  }
-
-  /**
-   * Get statistics
-   */
-  async getStatistics() {
-    const cypher = `
-      MATCH (m:Memory)
-      WITH m.category as category, count(m) as count
-      RETURN collect({category: category, count: count}) as byCategory
-    `;
-
-    const result = await this.read(cypher);
-    return result[0]?.byCategory || [];
   }
 
   /**

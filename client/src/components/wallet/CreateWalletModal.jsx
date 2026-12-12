@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import { Eye, EyeOff } from 'lucide-react';
 import { API_BASE, truncateKey } from './walletUtils';
 import { Modal } from '../ui';
+import { apiJson } from '../../utils/api';
 
 // Create Wallet Modal
 const CreateWalletModal = ({ onClose, onSuccess }) => {
@@ -17,20 +18,19 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
     if (!seedPhrase) return;
 
     setLoading(true);
-    const res = await fetch(`${API_BASE}/derive`, {
+    // The server cannot derive from an invalid phrase; a network failure says so instead
+    const data = await apiJson(`${API_BASE}/derive`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ seedPhrase, count: 10 }),
+      body: { seedPhrase, count: 10 },
+      requireSuccess: true,
+    }).catch(err => {
+      toast.error(err.status ? 'Invalid seed phrase' : err.message);
+      return null;
     });
-    const data = await res.json();
     setLoading(false);
-
-    if (data.success) {
-      setPreviewAddresses(data.addresses);
-      setSelectedIndices([0]);
-    } else {
-      toast.error('Invalid seed phrase');
-    }
+    if (!data) return;
+    setPreviewAddresses(data.addresses);
+    setSelectedIndices([0]);
   };
 
   const handleCreate = async () => {
@@ -40,24 +40,18 @@ const CreateWalletModal = ({ onClose, onSuccess }) => {
     }
 
     setLoading(true);
-    const res = await fetch(`${API_BASE}/create`, {
+    const data = await apiJson(`${API_BASE}/create`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name,
-        seedPhrase,
-        accountIndices: selectedIndices,
-      }),
+      body: { name, seedPhrase, accountIndices: selectedIndices },
+      requireSuccess: true,
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
     });
-    const data = await res.json();
     setLoading(false);
-
-    if (data.success) {
-      toast.success(`Imported ${data.addresses.length} address(es)`);
-      onSuccess();
-    } else {
-      toast.error(data.error);
-    }
+    if (!data) return;
+    toast.success(`Imported ${data.addresses.length} address(es)`);
+    onSuccess();
   };
 
   const toggleIndex = idx => {

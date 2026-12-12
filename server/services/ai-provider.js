@@ -140,20 +140,22 @@ function clearCooldown(presetId) {
   return cooldowns.clear(presetId);
 }
 
-// Generates with the chat assignment, for plugins (services/plugin-ai.js). Like chat, a missing or not-ready
-// preset is a failure; only the preset's own configured fallbacks are ever tried, after a retryable failure.
-// The caller's modelType (tier) wins over the assignment's tier.
+// Generates with the chat assignment (or options.preset when given), for plugins (services/plugin-ai.js) and media
+// analysis. Like chat, a missing or not-ready preset is a failure; only the preset's own configured fallbacks are
+// ever tried, after a retryable failure. The caller's modelType (tier) wins over the assignment's tier.
 async function generate(prompt, options = {}) {
-  const presetId = getAssignment('chat')?.preset;
+  const { preset, ...rest } = options;
+  const assignment = getAssignment('chat');
+  const presetId = preset || assignment?.preset;
   if (!presetId) return { success: false, error: 'No AI preset is assigned to chat. Choose one in Settings ▸ AI' };
   const readiness = await getReadiness(presetId);
   if (!readiness.ready) return { success: false, error: `Preset "${presetId}" is not ready: ${readiness.reason}` };
   const provider = providerFor(presetId);
   if (!provider) return { success: false, error: `Preset "${presetId}" is not available` };
   return provider.generate(prompt, {
-    ...options,
-    feature: options.feature || 'plugin',
-    modelType: options.modelType || getAssignment('chat').tier || 'medium',
+    ...rest,
+    feature: rest.feature || 'plugin',
+    modelType: rest.modelType || (presetId === assignment?.preset && assignment.tier) || 'medium',
   });
 }
 

@@ -9,7 +9,8 @@ import IdentityCard from '../components/federation/IdentityCard';
 import RelayCard from '../components/federation/RelayCard';
 import AddPeerCard from '../components/federation/AddPeerCard';
 import PeersCard from '../components/federation/PeersCard';
-import { confirm, Spinner } from '../components/ui';
+import { confirm, LoadError, Spinner } from '../components/ui';
+import { apiJson } from '../utils/api';
 
 const FederationPage = () => {
   const [manifest, setManifest] = useState(null);
@@ -17,7 +18,6 @@ const FederationPage = () => {
   const [relayStatus, setRelayStatus] = useState(null);
   const [neo4jPeers, setNeo4jPeers] = useState([]);
   const [trustGraph, setTrustGraph] = useState({ nodes: [], edges: [] });
-  const [loading, setLoading] = useState(true);
   const [addPeerEndpoint, setAddPeerEndpoint] = useState('');
   const [cryptoTest, setCryptoTest] = useState(null); // { loading, results }
   const [reconnecting, setReconnecting] = useState(false);
@@ -25,24 +25,23 @@ const FederationPage = () => {
   const [nameInput, setNameInput] = useState('');
 
   const loadData = useCallback(async signal => {
-    setLoading(true);
+    const get = path => apiJson(`/api/federation/${path}`, { signal });
     const [manifestRes, statusRes, relayRes, peersRes, graphRes] = await Promise.all([
-      fetch('/api/federation/manifest', { signal }).then(r => r.json()),
-      fetch('/api/federation/status', { signal }).then(r => r.json()),
-      fetch('/api/federation/relay/status', { signal }).then(r => r.json()),
-      fetch('/api/federation/peers/neo4j', { signal }).then(r => r.json()),
-      fetch('/api/federation/peers/neo4j/graph', { signal }).then(r => r.json()),
+      get('manifest'),
+      get('status'),
+      get('relay/status'),
+      get('peers/neo4j'),
+      get('peers/neo4j/graph'),
     ]);
     setManifest(manifestRes.manifest);
     setStatus(statusRes.status);
     setRelayStatus(relayRes);
     setNeo4jPeers(peersRes.peers || []);
     setTrustGraph(graphRes);
-    setLoading(false);
   }, []);
   // No timer: the server announces federation changes over the socket (here and below); 'connect'
   // catches up after a reconnect. Refetches wait while the tab is hidden.
-  const { refetch: fetchData } = useVisibleRefetch(loadData);
+  const { loading, error, refetch: fetchData } = useVisibleRefetch(loadData);
   useSocketEvent(
     [
       'federation:relay-registered',
@@ -77,100 +76,82 @@ const FederationPage = () => {
 
   const addPeer = async () => {
     if (!addPeerEndpoint) return;
-    const res = await fetch('/api/federation/peers', {
+    const data = await apiJson('/api/federation/peers', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ endpoint: addPeerEndpoint }),
+      body: { endpoint: addPeerEndpoint },
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
     });
-    const data = await res.json();
-    if (data.success) {
-      toast.success(`Added peer: ${data.peer.serverId}`);
-      setAddPeerEndpoint('');
-      fetchData();
-    } else {
-      toast.error(data.error || 'Failed to add peer');
-    }
+    if (!data) return;
+    toast.success(`Added peer: ${data.peer.serverId}`);
+    setAddPeerEndpoint('');
+    fetchData();
   };
 
   const reconnectRelay = async () => {
     setReconnecting(true);
-    const res = await fetch('/api/federation/relay/reconnect', { method: 'POST' });
-    const data = await res.json();
+    const data = await apiJson('/api/federation/relay/reconnect', { method: 'POST' }).catch(err => {
+      toast.error(err.message);
+      return null;
+    });
     setReconnecting(false);
-    if (data.success) {
-      toast.success('Reconnected to relay network');
-      fetchData();
-    } else {
-      toast.error(data.message || 'Failed to reconnect');
-    }
+    if (!data) return;
+    toast.success('Reconnected to relay network');
+    fetchData();
   };
 
   const changeTrustLevel = async (serverId, level) => {
-    const res = await fetch(`/api/federation/peers/neo4j/${serverId}/trust`, {
+    await apiJson(`/api/federation/peers/neo4j/${serverId}/trust`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ trustLevel: level }),
-    });
-    const data = await res.json();
-    if (data.success) {
-      toast.success(`Trust set to ${level}`);
-      fetchData();
-    } else {
-      toast.error(data.error || 'Failed to update trust level');
-    }
+      body: { trustLevel: level },
+    }).then(
+      () => {
+        toast.success(`Trust set to ${level}`);
+        fetchData();
+      },
+      err => toast.error(err.message)
+    );
   };
 
   const saveCustomName = async () => {
-    const res = await fetch('/api/federation/identity/name', {
+    const data = await apiJson('/api/federation/identity/name', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: nameInput }),
+      body: { name: nameInput },
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
     });
-    const data = await res.json();
-    if (data.success) {
-      toast.success(data.customName ? `Name set to "${data.customName}"` : 'Name cleared');
-      setEditingName(false);
-      fetchData();
-    } else {
-      toast.error(data.error || 'Failed to set name');
-    }
+    if (!data) return;
+    toast.success(data.customName ? `Name set to "${data.customName}"` : 'Name cleared');
+    setEditingName(false);
+    fetchData();
   };
 
   const changeAuthWallet = async publicKey => {
-    const res = await fetch('/api/federation/relay/auth-wallet', {
+    const data = await apiJson('/api/federation/relay/auth-wallet', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ publicKey }),
+      body: { publicKey },
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
     });
-    const data = await res.json();
-    if (data.success) {
-      toast.success('Wallet changed. Click Connect to authenticate.');
-      setRelayStatus(prev => ({ ...prev, ...data.status }));
-    } else {
-      toast.error(data.error || 'Failed to update auth wallet');
-    }
+    if (!data) return;
+    toast.success('Wallet changed. Click Connect to authenticate.');
+    setRelayStatus(prev => ({ ...prev, ...data.status }));
   };
 
   const testCrypto = async () => {
     setCryptoTest({ loading: true, results: null });
-    const res = await fetch('/api/federation/test-crypto', { method: 'POST' });
-    const data = await res.json();
-
-    if (data.success) {
-      setCryptoTest({
-        loading: false,
-        results: {
-          encryption: data.encryption.matches,
-          signing: data.signing.verified,
-          allPassed: data.encryption.matches && data.signing.verified,
-        },
-      });
-    } else {
-      setCryptoTest({
-        loading: false,
-        results: { error: data.error || 'Test failed', allPassed: false },
-      });
-    }
+    const results = await apiJson('/api/federation/test-crypto', { method: 'POST' }).then(
+      data => ({
+        encryption: data.encryption.matches,
+        signing: data.signing.verified,
+        allPassed: data.encryption.matches && data.signing.verified,
+      }),
+      err => ({ error: err.message, allPassed: false })
+    );
+    setCryptoTest({ loading: false, results });
   };
 
   const blockPeer = async ({ serverId }) => {
@@ -187,25 +168,26 @@ const FederationPage = () => {
     });
     if (!ok) return;
 
-    const res = await fetch(`/api/federation/peers/neo4j/${serverId}/block`, {
+    await apiJson(`/api/federation/peers/neo4j/${serverId}/block`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason: 'Blocked via UI' }),
-    });
-    if (res.ok) {
-      toast.success(`Blocked ${serverId}`);
-      fetchData();
-    }
+      body: { reason: 'Blocked via UI' },
+    }).then(
+      () => {
+        toast.success(`Blocked ${serverId}`);
+        fetchData();
+      },
+      err => toast.error(err.message)
+    );
   };
 
   const unblockPeer = async serverId => {
-    const res = await fetch(`/api/federation/peers/neo4j/${serverId}/unblock`, {
-      method: 'POST',
-    });
-    if (res.ok) {
-      toast.success(`Unblocked ${serverId}`);
-      fetchData();
-    }
+    await apiJson(`/api/federation/peers/neo4j/${serverId}/unblock`, { method: 'POST' }).then(
+      () => {
+        toast.success(`Unblocked ${serverId}`);
+        fetchData();
+      },
+      err => toast.error(err.message)
+    );
   };
 
   const deletePeer = async ({ serverId }) => {
@@ -222,16 +204,21 @@ const FederationPage = () => {
     });
     if (!ok) return;
 
-    const res = await fetch(`/api/federation/peers/neo4j/${serverId}`, {
-      method: 'DELETE',
-    });
-    if (res.ok) {
-      toast.success(`Deleted ${serverId}`);
-      fetchData();
-    }
+    await apiJson(`/api/federation/peers/neo4j/${serverId}`, { method: 'DELETE' }).then(
+      () => {
+        toast.success(`Deleted ${serverId}`);
+        fetchData();
+      },
+      err => toast.error(err.message)
+    );
   };
 
-  if (loading && !manifest) {
+  if (!manifest) {
+    if (error && !loading) {
+      return (
+        <LoadError title="Could not load federation status" error={error} onRetry={fetchData} />
+      );
+    }
     return (
       <div className="flex items-center justify-center h-64">
         <Spinner size={32} inline className="text-void-fg-muted" />
@@ -254,6 +241,12 @@ const FederationPage = () => {
           Refresh
         </button>
       </div>
+
+      {error && !loading && (
+        <p className="text-sm text-error" role="alert">
+          Refresh failed: {error.message}
+        </p>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         <IdentityCard

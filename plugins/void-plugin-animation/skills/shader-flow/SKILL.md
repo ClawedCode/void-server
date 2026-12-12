@@ -30,3 +30,10 @@ called **domain warping**, and it turns plain cloudy noise into folded, flowing 
   for software rendering.
 - Keep brightness changes slow and broad. Fast, high-contrast pulses fail the flash check.
 - For a seamless loop, drive time with `sin` and `cos` of `2 pi t / duration` instead of a straight line.
+
+## Checklist
+
+- The field looks like flowing, domain-warped noise (marbled or smoky), not plain blotches.
+- Colours come from one smooth palette, without banding or harsh jumps.
+- Motion is slow and continuous; brightness changes are broad, never pulsing.
+- Detail fills the whole frame; no flat or empty corners.

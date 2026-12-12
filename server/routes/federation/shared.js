@@ -2,6 +2,10 @@
 
 const { getFederationService } = require('../../services/federation-service');
 const { getPeerService } = require('../../services/peer-service');
+const { parseLimit } = require('../../lib/pagination');
+
+// ?limit= on federation lists: a limit above 1000 means 1000
+const listLimit = (raw, fallback) => parseLimit(raw, { fallback, max: 1000, clamp: true });
 
 /**
  * Ensure peer service is initialized
@@ -46,4 +50,4 @@ function connectedRelayClient(res) {
   return relayClient;
 }
 
-module.exports = { ensurePeerServiceInitialized, reconciledPeerService, connectedRelayClient };
+module.exports = { listLimit, ensurePeerServiceInitialized, reconciledPeerService, connectedRelayClient };

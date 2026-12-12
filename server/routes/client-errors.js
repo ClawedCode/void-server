@@ -7,9 +7,10 @@ const express = require('express')
 const rateLimit = require('express-rate-limit')
 const { requireOwner } = require('../middleware/require-owner')
 const { createClientErrorLog } = require('../services/client-errors')
+const { parseLimit } = require('../lib/pagination')
 
 const MAX_BODY_BYTES = 16 * 1024
-const INTEGER = /^\d{1,4}$/
+const MAX_LIST = 1000 // ?limit= above this means this many
 
 const createClientErrorRoutes = ({
   clientErrors = createClientErrorLog(),
@@ -45,11 +46,8 @@ const createClientErrorRoutes = ({
   })
 
   router.get('/', async (req, res) => {
-    const { limit } = req.query
-    if (limit !== undefined && (!INTEGER.test(String(limit)) || Number(limit) < 1)) {
-      return res.status(400).json({ success: false, error: 'limit must be a positive integer' })
-    }
-    res.json({ success: true, ...(await clientErrors.list(limit === undefined ? {} : { limit: Number(limit) })) })
+    const limit = parseLimit(req.query.limit, { fallback: undefined, max: MAX_LIST, clamp: true })
+    res.json({ success: true, ...(await clientErrors.list(limit === undefined ? {} : { limit })) })
   })
 
   // HttpError status (400) passes through; anything else is a 500 without internals.

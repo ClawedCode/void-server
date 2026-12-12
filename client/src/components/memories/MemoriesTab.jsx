@@ -15,7 +15,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { Modal, Spinner } from '../ui';
+import { LoadError, Modal, Spinner } from '../ui';
 import {
   filterByScope,
   isScope,
@@ -25,6 +25,7 @@ import {
   searchScopesParam,
 } from './memoryScope';
 import { apiJson } from '../../utils/api';
+import { appendPage, memoryListUrl, showingLabel } from './memoryList';
 import { MEMORY_CATEGORIES, categoryColor } from './categoryColors';
 import { formatDate } from '../../utils/format';
 
@@ -41,10 +42,16 @@ const importanceColor = importance =>
 function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
   void _fetchStatus; // Available for future use
   const [memories, setMemories] = useState([]);
+  // How many memories match the list's filters (null for search results, which have no total)
+  const [total, setTotal] = useState(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const loadingMoreRef = useRef(false);
+  const loadMoreRef = useRef(null);
+  // Counts over every memory (header cards), from the server
   const [statistics, setStatistics] = useState(null);
-  const [categories, setCategories] = useState({});
-  void categories; // Set by API for future filtering
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   // Each search embeds the query, so wait for typing to pause
   const debouncedQuery = useDebouncedValue(searchQuery, 300);
@@ -80,40 +87,90 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
       .catch(() => setScopesInUse([]));
   }, []);
 
-  // Fetch memories - no limit, get all
+  // A category filter takes precedence over the search box; both run on the server over every memory
+  const searching = !filterCategory && Boolean(debouncedQuery);
+  // Search returns shared memories plus the scopes it names
+  const searchScopes = searching ? searchScopesParam(filterScope, scopesInUse) : '';
+
+  // The first page of the list (filtered, sorted and counted by the server), or the search results
   const fetchMemories = useCallback(async () => {
-    // Only the newest request may update the list (an older, slower search must not overwrite it)
+    // Only the newest request may update the list (an older, slower one must not overwrite it)
     const requestId = ++latestRequest.current;
     setLoading(true);
 
-    // Parse sort params from sortBy state
-    const [sort, order] = sortBy.split('-');
+    const url = searching
+      ? `/api/memories/search?q=${encodeURIComponent(debouncedQuery)}${searchScopes ? `&scopes=${encodeURIComponent(searchScopes)}` : ''}`
+      : memoryListUrl({ sortBy, category: filterCategory, scope: filterScope });
 
-    let url;
-    if (filterCategory) {
-      url = `/api/memories/filter?category=${filterCategory}`;
-    } else if (debouncedQuery) {
-      // Search returns shared memories plus the scopes it names
-      const scopes = searchScopesParam(filterScope, scopesInUse);
-      url = `/api/memories/search?q=${encodeURIComponent(debouncedQuery)}${scopes ? `&scopes=${encodeURIComponent(scopes)}` : ''}`;
-    } else {
-      url = `/api/memories?limit=0&sort=${sort}&order=${order.toUpperCase()}`;
-    }
-
-    const response = await fetch(url);
-    const data = await response.json();
+    const { data, error } = await apiJson(url).then(
+      data => ({ data }),
+      error => ({ error })
+    );
     if (requestId !== latestRequest.current) return;
 
-    if (data.success) {
+    setListError(error ?? null);
+    if (error) setHasMore(false);
+    if (data) {
       setMemories(data.memories || []);
+      setTotal(searching ? null : (data.total ?? null));
+      setHasMore(!searching && Boolean(data.hasMore));
       if (data.statistics) setStatistics(data.statistics);
-      if (data.categories) setCategories(data.categories);
     }
 
     setLoading(false);
-  }, [filterCategory, debouncedQuery, sortBy, filterScope, scopesInUse]);
+  }, [searching, debouncedQuery, searchScopes, sortBy, filterCategory, filterScope]);
 
-  const visibleMemories = filterByScope(memories, filterScope);
+  // The next page, appended below what is shown (scroll position stays where it is)
+  const loadMore = useCallback(async () => {
+    if (loadingMoreRef.current || !hasMore || searching) return;
+    const requestId = latestRequest.current;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+
+    const data = await apiJson(
+      memoryListUrl({
+        sortBy,
+        category: filterCategory,
+        scope: filterScope,
+        offset: memories.length,
+      })
+    ).catch(err => {
+      toast.error(err.message || 'Failed to load more memories');
+      return null;
+    });
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
+    // Filters or sort changed while it loaded: the first page of the new list replaces it anyway
+    if (!data || requestId !== latestRequest.current) return;
+
+    setMemories(prev => appendPage(prev, data.memories || []));
+    setTotal(data.total ?? null);
+    setHasMore(Boolean(data.hasMore));
+    if (data.statistics) setStatistics(data.statistics);
+  }, [hasMore, searching, sortBy, filterCategory, filterScope, memories.length]);
+
+  // Load the next page when the end of the list scrolls into view
+  useEffect(() => {
+    const node = loadMoreRef.current;
+    if (!node || !hasMore || loading || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      entries => entries.some(e => e.isIntersecting) && loadMore(),
+      { rootMargin: '400px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, loading, loadMore]);
+
+  // The list is already filtered by scope on the server; search results are narrowed here
+  const visibleMemories = searching ? filterByScope(memories, filterScope) : memories;
+
+  // Header counts after an edit or delete, without reloading the list
+  const refreshStatistics = () =>
+    apiJson('/api/memories/stats')
+      .then(({ total, byCategory, byStage, byType }) =>
+        setStatistics({ total, byCategory, byStage, byType })
+      )
+      .catch(() => {});
 
   useEffect(() => {
     fetchMemories();
@@ -161,21 +218,22 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
     const url = isNew ? '/api/memories' : `/api/memories/${editingMemory.id}`;
     const method = isNew ? 'POST' : 'PUT';
 
-    const response = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(formData),
+    const data = await apiJson(url, { method, body: formData }).catch(err => {
+      toast.error(err.message || 'Failed to save memory');
+      return null;
     });
+    if (!data) return;
 
-    const data = await response.json();
-
-    if (data.success) {
+    if (isNew) {
+      // A new memory goes wherever the sort puts it: start the list again from the top
       await fetchMemories();
-      setShowModal(false);
-      toast.success(isNew ? 'Memory created' : 'Memory updated');
     } else {
-      toast.error(data.error || 'Failed to save memory');
+      // Update in place, so the list keeps its pages and scroll position
+      setMemories(prev => prev.map(m => (m.id === editingMemory.id ? data.memory : m)));
+      refreshStatistics();
     }
+    setShowModal(false);
+    toast.success(isNew ? 'Memory created' : 'Memory updated');
   };
 
   // Delete memory with confirmation and optimistic update
@@ -185,21 +243,24 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
 
     // Optimistic update - remove from UI immediately
     setMemories(prev => prev.filter(m => m.id !== id));
+    setTotal(prev => (typeof prev === 'number' ? Math.max(0, prev - 1) : prev));
     setDeleteConfirm(null);
 
-    const response = await fetch(`/api/memories/${id}`, {
-      method: 'DELETE',
-    });
-    const data = await response.json();
+    const error = await apiJson(`/api/memories/${id}`, { method: 'DELETE' }).then(
+      () => null,
+      err => err
+    );
 
-    if (data.success) {
+    if (!error) {
       toast.success('Memory deleted');
+      refreshStatistics();
     } else {
       // Restore on failure
       setMemories(prev =>
         [...prev, memoryToDelete].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
       );
-      toast.error(data.error || 'Failed to delete memory');
+      setTotal(prev => (typeof prev === 'number' ? prev + 1 : prev));
+      toast.error(error.message || 'Failed to delete memory');
     }
   };
 
@@ -339,7 +400,9 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
       </div>
 
       {/* Memory Count */}
-      <div className="text-sm text-text-secondary">Showing {visibleMemories.length} memories</div>
+      <div className="text-sm text-text-secondary" data-testid="memory-count">
+        {showingLabel(visibleMemories.length, total)}
+      </div>
 
       {/* Memories List */}
       <div data-testid="memories" className="space-y-3">
@@ -347,6 +410,10 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
           <div className="card text-center py-8">
             <Spinner size={24} className="mb-2" />
             <p className="text-text-secondary">Loading memories...</p>
+          </div>
+        ) : listError ? (
+          <div className="card">
+            <LoadError title="Could not load memories" error={listError} onRetry={fetchMemories} />
           </div>
         ) : visibleMemories.length === 0 ? (
           <div className="card text-center py-8">
@@ -519,6 +586,21 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
           ))
         )}
       </div>
+
+      {/* Further pages load as the end of the list scrolls into view; the button is the fallback */}
+      {!loading && hasMore && (
+        <div ref={loadMoreRef} className="flex justify-center">
+          <button
+            onClick={loadMore}
+            disabled={loadingMore}
+            className="btn btn-secondary flex items-center gap-2"
+            data-testid="load-more-memories"
+          >
+            {loadingMore && <Spinner size={14} inline />}
+            {loadingMore ? 'Loading...' : 'Load more'}
+          </button>
+        </div>
+      )}
 
       {/* Edit Modal */}
       {showModal && (

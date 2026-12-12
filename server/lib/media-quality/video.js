@@ -10,7 +10,6 @@ const { scoreFrames } = require('./score')
 
 // Frames are decoded at this size (aspect ratio is not kept: the checks work on area ratios)
 const DECODE_SIZE = 160
-const FRAME_BYTES = DECODE_SIZE * DECODE_SIZE * 3
 // Flash analysis decodes every frame, so longer videos are checked only up to this point
 const MAX_FLASH_SECONDS = 600
 
@@ -48,13 +47,17 @@ const probeVideo = async (videoPath) => {
   return { width: stream.width, height: stream.height, fps: fps.value, rate: fps.rate, duration: duration > 0 ? duration : null }
 }
 
-// Streams DECODE_SIZE x DECODE_SIZE frames to onFrame; resolves with the number of frames decoded
-const decodeFrames = async (videoPath, { filters = [], maxFrames, onFrame }) => {
+// Streams width x height frames (DECODE_SIZE square by default) to onFrame, from seekSec when given;
+// resolves with the number of frames decoded
+const decodeFrames = async (videoPath, { filters = [], maxFrames, onFrame, width = DECODE_SIZE, height = DECODE_SIZE, seekSec }) => {
   const file = target(videoPath)
   const bin = await ffmpeg.getFfmpegPath()
+  const frameBytes = width * height * 3
   const args = [
-    '-v', 'error', '-nostdin', '-protocol_whitelist', 'file', '-i', file.input, '-an', '-sn', '-dn',
-    '-vf', [...filters, `scale=${DECODE_SIZE}:${DECODE_SIZE}:flags=area`].join(','),
+    '-v', 'error', '-nostdin', '-protocol_whitelist', 'file',
+    ...(seekSec !== undefined ? ['-ss', String(seekSec)] : []),
+    '-i', file.input, '-an', '-sn', '-dn',
+    '-vf', [...filters, `scale=${width}:${height}:flags=area`].join(','),
     ...(maxFrames ? ['-frames:v', String(maxFrames)] : []),
     '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'
   ]
@@ -67,9 +70,9 @@ const decodeFrames = async (videoPath, { filters = [], maxFrames, onFrame }) => 
     proc.stdout.on('data', (chunk) => {
       if (failed) return
       pending = pending.length ? Buffer.concat([pending, chunk]) : chunk
-      while (pending.length >= FRAME_BYTES) {
-        const frame = { width: DECODE_SIZE, height: DECODE_SIZE, data: Buffer.from(pending.subarray(0, FRAME_BYTES)) }
-        pending = pending.subarray(FRAME_BYTES)
+      while (pending.length >= frameBytes) {
+        const frame = { width, height, data: Buffer.from(pending.subarray(0, frameBytes)) }
+        pending = pending.subarray(frameBytes)
         count++
         // A throwing consumer must not become an uncaught exception in this stream handler
         try {
@@ -114,6 +117,37 @@ const sampleVideoFrames = async (videoPath, { samples = 12 } = {}) => {
   return frames
 }
 
+// One frame at each time in `times` (seconds), width x height: [{ t, frame }]. A time past the last
+// decodable frame (a duration rounded up, say) gives no frame and is left out.
+const extractFrames = async (videoPath, times, { width, height }) => {
+  const out = []
+  for (const t of times) {
+    let frame = null
+    await decodeFrames(videoPath, { seekSec: t, maxFrames: 1, width, height, onFrame: f => { frame = f } })
+    if (frame) out.push({ t, frame })
+  }
+  if (!out.length) throw decodeError(`${target(videoPath).name} has no decodable frames`)
+  return out
+}
+
+const hasAudioStream = async (videoPath) => {
+  const file = target(videoPath)
+  const { stdout } = await ffmpeg.runFfprobe([
+    '-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'json', file.input
+  ]).catch((err) => { throw decodeError(`Could not read ${file.name}: ${lastLine(err.message, file)}`) })
+  return (JSON.parse(stdout).streams || []).length > 0
+}
+
+// The first audio stream as mono 16-bit WAV at `sampleRate`, at most maxSeconds long, written to outFile
+const extractAudioWav = async (videoPath, outFile, { sampleRate = 22050, maxSeconds = 330 } = {}) => {
+  const file = target(videoPath)
+  await ffmpeg.runFfmpeg([
+    '-v', 'error', '-nostdin', '-y', '-protocol_whitelist', 'file', '-i', file.input, '-t', String(maxSeconds),
+    '-map', '0:a:0', '-vn', '-ac', '1', '-ar', String(sampleRate), '-c:a', 'pcm_s16le', '-f', 'wav', outFile
+  ]).catch((err) => { throw decodeError(`ffmpeg could not decode the audio of ${file.name}: ${lastLine(err.message, file)}`) })
+  return outFile
+}
+
 const scoreVideo = async (videoPath, options) => scoreFrames(await sampleVideoFrames(videoPath, options))
 
 // Flash safety over every frame, plus the quality score and sequence checks over sampled frames
@@ -123,4 +157,4 @@ const analyzeVideo = async (videoPath) => {
   return { flash, score: scoreFrames(frames), sequence: assessFrameSequence(frames) }
 }
 
-module.exports = { probeVideo, analyzeVideoFlashSafety, sampleVideoFrames, scoreVideo, analyzeVideo }
+module.exports = { probeVideo, analyzeVideoFlashSafety, sampleVideoFrames, scoreVideo, analyzeVideo, extractFrames, hasAudioStream, extractAudioWav }

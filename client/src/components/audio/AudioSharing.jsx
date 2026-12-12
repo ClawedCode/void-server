@@ -2,7 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { Download, Upload, RefreshCw, Radio, Users, BarChart3 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { copyText } from '../../utils/clipboard';
-import { Spinner } from '../ui';
+import { LoadError, Spinner } from '../ui';
+import { apiJson } from '../../utils/api';
 
 const Card = ({ title, icon, children, actions }) => {
   const IconComp = icon;
@@ -32,6 +33,7 @@ export default function AudioSharing() {
   const [relayStatus, setRelayStatus] = useState(null);
   const [neo4jPeers, setNeo4jPeers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -43,15 +45,22 @@ export default function AudioSharing() {
   const [lastImport, setLastImport] = useState(null);
 
   const fetchData = useCallback(async () => {
-    const [statsRes, relayRes, peersRes] = await Promise.all([
-      fetch('/api/federation/audio/sync/stats').then(r => r.json()),
-      fetch('/api/federation/relay/status').then(r => r.json()),
-      fetch('/api/federation/peers/neo4j').then(r => r.json()),
-    ]);
-
-    if (statsRes.success) setStats(statsRes.stats);
-    if (relayRes.success) setRelayStatus(relayRes);
-    setNeo4jPeers(peersRes.peers || []);
+    // Relay status is optional: the page still works with federation relay off
+    const loaded = await Promise.all([
+      apiJson('/api/federation/audio/sync/stats', { requireSuccess: true }),
+      apiJson('/api/federation/relay/status', { requireSuccess: true }).catch(() => null),
+      apiJson('/api/federation/peers/neo4j'),
+    ]).catch(err => {
+      setLoadError(err);
+      return null;
+    });
+    if (loaded) {
+      const [statsRes, relayRes, peersRes] = loaded;
+      setLoadError(null);
+      setStats(statsRes.stats);
+      setRelayStatus(relayRes);
+      setNeo4jPeers(peersRes.peers || []);
+    }
     setLoading(false);
   }, []);
 
@@ -61,37 +70,37 @@ export default function AudioSharing() {
 
   const handleExport = async () => {
     setExporting(true);
-    const res = await fetch('/api/federation/audio/export', {
+    const res = await apiJson('/api/federation/audio/export', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mood: exportMood || undefined }),
-    }).then(r => r.json());
+      body: { mood: exportMood || undefined },
+      requireSuccess: true,
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
+    });
 
     setExporting(false);
+    if (!res) return;
 
-    if (res.success) {
-      setLastExport(res.data);
-      toast.success(`Exported ${res.data.manifest.count} tracks`);
-    } else {
-      toast.error(res.error || 'Export failed');
-    }
+    setLastExport(res.data);
+    toast.success(`Exported ${res.data.manifest.count} tracks`);
   };
 
   const handlePublish = async () => {
     setPublishing(true);
-    const res = await fetch('/api/federation/audio/publish', {
+    const res = await apiJson('/api/federation/audio/publish', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mood: exportMood || undefined }),
-    }).then(r => r.json());
+      body: { mood: exportMood || undefined },
+      requireSuccess: true,
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
+    });
 
     setPublishing(false);
+    if (!res) return;
 
-    if (res.success) {
-      toast.success(`Published ${res.stored} tracks to relay`);
-    } else {
-      toast.error(res.error || 'Publish failed');
-    }
+    toast.success(`Published ${res.stored} tracks to relay`);
   };
 
   const handleImport = async () => {
@@ -105,39 +114,41 @@ export default function AudioSharing() {
     exportData = parsed.data || parsed;
 
     setImporting(true);
-    const res = await fetch('/api/federation/audio/import', {
+    const res = await apiJson('/api/federation/audio/import', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ exportData, dryRun }),
-    }).then(r => r.json());
+      body: { exportData, dryRun },
+      requireSuccess: true,
+    }).catch(err => {
+      // A failed import can still report counts and per-track errors
+      if (err.data) setLastImport(err.data);
+      toast.error(err.message);
+      return null;
+    });
 
     setImporting(false);
-    setLastImport(res);
+    if (!res) return;
 
-    if (res.success) {
-      const action = dryRun ? 'Would import' : 'Imported';
-      toast.success(`${action} ${res.imported} tracks (${res.skipped} duplicates)`);
-      if (!dryRun) fetchData();
-    } else {
-      toast.error(res.error || 'Import failed');
-    }
+    setLastImport(res);
+    const action = dryRun ? 'Would import' : 'Imported';
+    toast.success(`${action} ${res.imported} tracks (${res.skipped} duplicates)`);
+    if (!dryRun) fetchData();
   };
 
   const handlePeerSync = async peerId => {
     setSyncing(peerId);
-    const res = await fetch(`/api/federation/audio/sync/${peerId}`, {
+    const res = await apiJson(`/api/federation/audio/sync/${peerId}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-    }).then(r => r.json());
+      requireSuccess: true,
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
+    });
 
     setSyncing(null);
+    if (!res) return;
 
-    if (res.success) {
-      toast.success(`Synced ${res.imported} tracks from peer (${res.skipped} duplicates)`);
-      fetchData();
-    } else {
-      toast.error(res.error || 'Sync failed');
-    }
+    toast.success(`Synced ${res.imported} tracks from peer (${res.skipped} duplicates)`);
+    fetchData();
   };
 
   const copyExport = () => {
@@ -151,6 +162,12 @@ export default function AudioSharing() {
         <Spinner size={20} inline className="mr-2" />
         Loading sync data...
       </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <LoadError title="Could not load audio sharing data" error={loadError} onRetry={fetchData} />
     );
   }
 

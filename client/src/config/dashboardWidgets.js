@@ -15,6 +15,12 @@ export const CORE_WIDGETS = [
     defaultSize: 'lg',
     description: 'Every subsystem, warnings and version',
   },
+  {
+    id: 'exposure',
+    title: 'Network exposure',
+    defaultSize: 'md',
+    description: 'Who can reach the server, HTTPS, sign-in and warnings',
+  },
   { id: 'ready', title: 'Ready to explore', defaultSize: 'md', description: 'Chat readiness' },
   { id: 'tips', title: 'Getting started', defaultSize: 'sm', description: 'Where to go first' },
 ];

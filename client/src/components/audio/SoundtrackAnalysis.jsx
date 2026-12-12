@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Activity } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { apiJson } from '../../utils/api';
 
 const HEIGHT = 132;
 const LEVEL_HEIGHT = 48;
@@ -90,15 +91,13 @@ export default function SoundtrackAnalysis({ trackId }) {
 
   const handleAnalyze = async () => {
     setLoading(true);
-    const response = await fetch(
-      `/api/audio/library/${encodeURIComponent(trackId)}/analysis`
-    ).finally(() => setLoading(false));
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      toast.error(data.error || 'Analysis failed');
-      return;
-    }
-    setAnalysis(data.analysis);
+    const data = await apiJson(`/api/audio/library/${encodeURIComponent(trackId)}/analysis`)
+      .catch(err => {
+        toast.error(err.message);
+        return null;
+      })
+      .finally(() => setLoading(false));
+    if (data) setAnalysis(data.analysis);
   };
 
   return (

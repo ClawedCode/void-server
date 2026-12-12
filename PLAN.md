@@ -124,7 +124,6 @@ Enhance the plugin system for community contributions.
 - [ ] Trust-store block listing: the agent-safety trust store has no method that lists block fingerprints, so the Discord plugin reads `trust.json` itself to show them (plugins/void-plugin-discord/server/runtime.js:188 `blocks`); add an `operator.listBlocks()` to `server/lib/agent-safety/trust-store.js` and use it there
 
 ### 4.2.1 Animation plugin follow-ups (phase 1 shipped: skills, assets, variations, creations, HTML import)
-- [ ] Visual review loop: sample frames of a finished render (`server/lib/media-quality` contact sheet), ask a vision-capable model (`ai` capability, frames as `images`) whether it matches the skill's intent, and on a fail rebuild the code with the skill's SKILL.md as context and render again, bounded attempts, owner approval still required (plugins/void-plugin-animation/server/workspace.js)
 - [ ] Shared owner-authed object-URL hook: the fetch-blob-to-object-URL effect is repeated in client/src/components/renders/RenderPreview.jsx:47, client/src/pages/ImagesPage.jsx, plugins/void-plugin-mud/client/hooks/useAvatarUrl.js and plugins/void-plugin-animation/client/components/CreationsPanel.jsx:10 (Player); extract one `useOwnerObjectUrl(path)` hook in client/src/hooks and use it everywhere (left out of the animation change to keep core pages untouched)
 - [ ] Tidy previews: show the composed code for a skill render, and let the owner edit a skill example before rendering (plugins/void-plugin-animation/client/components/SourcePanel.jsx)
 

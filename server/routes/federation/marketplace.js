@@ -3,6 +3,7 @@
 const express = require('express');
 const { requireFederationRole } = require('../../middleware/federation-auth');
 const { getMemoryMarketplaceService } = require('../../services/memory-marketplace-service');
+const { listLimit } = require('./shared');
 
 const router = express.Router();
 
@@ -29,11 +30,12 @@ router.get('/marketplace/stats', async (req, res) => {
 
 // GET /api/federation/marketplace/top-memories - Get top quality memories
 router.get('/marketplace/top-memories', requireFederationRole('admin'), async (req, res) => {
-  const { limit, category, minScore } = req.query;
+  const { category, minScore } = req.query;
+  const limit = listLimit(req.query.limit, 20);
 
   const marketplace = await ensureMarketplaceInitialized();
   const memories = await marketplace.getTopMemories({
-    limit: Math.min(parseInt(limit, 10) || 20, 1000),
+    limit,
     category: category || null,
     minScore: Math.max(0, parseFloat(minScore) || 0)
   });
@@ -47,11 +49,11 @@ router.get('/marketplace/top-memories', requireFederationRole('admin'), async (r
 
 // GET /api/federation/marketplace/top-contributors - Get top contributors
 router.get('/marketplace/top-contributors', async (req, res) => {
-  const { limit } = req.query;
+  const limit = listLimit(req.query.limit, 20);
 
   const marketplace = await ensureMarketplaceInitialized();
   const contributors = await marketplace.getTopContributors({
-    limit: Math.min(parseInt(limit, 10) || 20, 1000)
+    limit
   });
 
   res.json({

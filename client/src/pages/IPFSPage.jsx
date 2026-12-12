@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import toast from 'react-hot-toast';
 import {
   HardDrive,
@@ -26,7 +26,9 @@ import {
 import { useSessionState } from '../hooks/useSessionState';
 import { formatBytes, formatDate } from '../utils/format';
 import { copyText } from '../utils/clipboard';
-import { Tabs, Spinner, ToggleSwitch } from '../components/ui';
+import { Tabs, Spinner, ToggleSwitch, LoadError } from '../components/ui';
+import { apiJson } from '../utils/api';
+import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
 
 const PIN_TABS = [
   { id: 'upload', label: 'Upload File', icon: Upload },
@@ -36,7 +38,6 @@ const PIN_TABS = [
 const IPFSPage = () => {
   const [status, setStatus] = useState(null);
   const [pins, setPins] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useSessionState('ipfs:tab', 'upload');
   const [urlInput, setUrlInput] = useState('');
   const [isPinning, setIsPinning] = useState(false);
@@ -51,36 +52,25 @@ const IPFSPage = () => {
   const [savingConfig, setSavingConfig] = useState(false);
   const fileInputRef = useRef(null);
 
-  const loadData = useCallback(async () => {
-    const [statusRes, pinsRes, configRes] = await Promise.all([
-      fetch('/api/ipfs/status'),
-      fetch('/api/ipfs/pins'),
-      fetch('/api/ipfs/config'),
+  const fetchAll = useCallback(async signal => {
+    const get = path => apiJson(`/api/ipfs/${path}`, { signal });
+    const [statusData, pinsData, configData] = await Promise.all([
+      get('status'),
+      get('pins'),
+      get('config'),
     ]);
-
-    const statusData = await statusRes.json();
-    const pinsData = await pinsRes.json();
-    const configData = await configRes.json();
 
     setStatus(statusData);
     setPins(pinsData.pins || []);
     setConfig(configData.config);
 
-    // Check Pinata status if enabled
-    if (configData.config?.pinata?.enabled && configData.config?.pinata?.jwt) {
-      const pinataRes = await fetch('/api/ipfs/pinata/status');
-      const pinataData = await pinataRes.json();
-      setPinataStatus(pinataData);
-    } else {
-      setPinataStatus(null);
-    }
-
-    setLoading(false);
+    // Check Pinata status if enabled; when it cannot be checked, Pinata shows as not ready
+    const pinata = configData.config?.pinata;
+    setPinataStatus(
+      pinata?.enabled && pinata?.jwt ? await get('pinata/status').catch(() => null) : null
+    );
   }, []);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  const { loading, error, refetch: loadData } = useVisibleRefetch(fetchAll);
 
   const handleFileUpload = async files => {
     if (!files || files.length === 0) return;
@@ -94,6 +84,7 @@ const IPFSPage = () => {
     for (const file of files) {
       const toastId = toast.loading(`Pinning ${file.name}...`);
 
+      // eslint-disable-next-line no-restricted-globals -- raw file body upload
       const res = await fetch(`/api/ipfs/pin/file?filename=${encodeURIComponent(file.name)}`, {
         method: 'POST',
         body: file,
@@ -124,20 +115,14 @@ const IPFSPage = () => {
     setIsPinning(true);
     const toastId = toast.loading('Pinning URL...');
 
-    const res = await fetch('/api/ipfs/pin/url', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: urlInput }),
-    });
-    const data = await res.json();
-
-    if (data.success) {
-      toast.success(`Pinned: ${data.pin.name}`, { id: toastId });
-      setUrlInput('');
-      loadData();
-    } else {
-      toast.error(data.error || 'Failed to pin URL', { id: toastId });
-    }
+    await apiJson('/api/ipfs/pin/url', { method: 'POST', body: { url: urlInput } }).then(
+      data => {
+        toast.success(`Pinned: ${data.pin.name}`, { id: toastId });
+        setUrlInput('');
+        loadData();
+      },
+      err => toast.error(err.message, { id: toastId })
+    );
 
     setIsPinning(false);
   };
@@ -145,15 +130,13 @@ const IPFSPage = () => {
   const handleUnpin = async (cid, name) => {
     setDeletingCid(cid);
 
-    const res = await fetch(`/api/ipfs/pin/${cid}`, { method: 'DELETE' });
-    const data = await res.json();
-
-    if (data.success) {
-      toast.success(`Unpinned ${name}`);
-      loadData();
-    } else {
-      toast.error(data.error || 'Failed to unpin');
-    }
+    await apiJson(`/api/ipfs/pin/${cid}`, { method: 'DELETE' }).then(
+      () => {
+        toast.success(`Unpinned ${name}`);
+        loadData();
+      },
+      err => toast.error(err.message)
+    );
 
     setDeletingCid(null);
   };
@@ -167,19 +150,13 @@ const IPFSPage = () => {
     setPublishingCid(cid);
     const toastId = toast.loading(`Publishing ${name} to Pinata...`);
 
-    const res = await fetch(`/api/ipfs/pinata/pin/${cid}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
-    });
-    const data = await res.json();
-
-    if (data.success) {
-      toast.success(`Published to Pinata!`, { id: toastId });
-      loadData();
-    } else {
-      toast.error(data.error || 'Failed to publish', { id: toastId });
-    }
+    await apiJson(`/api/ipfs/pinata/pin/${cid}`, { method: 'POST', body: { name } }).then(
+      () => {
+        toast.success(`Published to Pinata!`, { id: toastId });
+        loadData();
+      },
+      err => toast.error(err.message, { id: toastId })
+    );
 
     setPublishingCid(null);
   };
@@ -187,20 +164,14 @@ const IPFSPage = () => {
   const handleSaveConfig = async newConfig => {
     setSavingConfig(true);
 
-    const res = await fetch('/api/ipfs/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newConfig),
-    });
-    const data = await res.json();
-
-    if (data.success) {
-      toast.success('Configuration saved');
-      setConfig(data.config);
-      loadData();
-    } else {
-      toast.error(data.error || 'Failed to save config');
-    }
+    await apiJson('/api/ipfs/config', { method: 'POST', body: newConfig }).then(
+      data => {
+        toast.success('Configuration saved');
+        setConfig(data.config);
+        loadData();
+      },
+      err => toast.error(err.message)
+    );
 
     setSavingConfig(false);
   };
@@ -267,7 +238,10 @@ const IPFSPage = () => {
   // Get unique types for filter
   const availableTypes = ['all', ...new Set(pins.map(p => p.type))];
 
-  if (loading) {
+  if (!status) {
+    if (error && !loading) {
+      return <LoadError title="Could not load IPFS status" error={error} onRetry={loadData} />;
+    }
     return (
       <div className="flex items-center justify-center h-64">
         <Spinner size={32} />
@@ -291,6 +265,12 @@ const IPFSPage = () => {
           Refresh
         </button>
       </div>
+
+      {error && !loading && (
+        <p className="text-sm text-error" role="alert">
+          Refresh failed: {error.message}
+        </p>
+      )}
 
       {/* Status Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

@@ -2,6 +2,8 @@
 // the UI) and an example file. Every skill is validated at load; one with problems is skipped and
 // listed with all of them in `invalid`, so a bad skill never stops the plugin.
 //
+// SKILL.md may end with a "## Checklist" bullet list: what the visual review checks a render against.
+//
 // skill.json: { id, name, kind: glsl|canvas|three, version: "x.y.z", description, tags: [],
 //   params: [{ name, type: float|int, min, max, default, role?: speed|density|size, label?, step? }],
 //   assets: ["id@N"], example: "example.glsl" }
@@ -24,6 +26,27 @@ const RESERVED = new Set(['PARAMS', 'SEED', 'render', 'setup', 'main', 'mainImag
 const MAX_PARAMS = 16
 const MAX_DOC_BYTES = 64 * 1024
 const MAX_CODE_BYTES = 200 * 1024
+
+const MAX_CHECKLIST = 12
+const MAX_CHECK_LENGTH = 200
+
+// The bullet items under a "## Checklist" heading of SKILL.md (what the visual review checks), a
+// continuation line joined to its item. -> [text]
+const checklistOf = (doc) => {
+  const items = []
+  let inside = false
+  for (const line of doc.split('\n')) {
+    if (/^#{1,6}\s/.test(line)) {
+      inside = /^##\s+checklist\s*$/i.test(line.trim())
+      continue
+    }
+    if (!inside || !line.trim()) continue
+    const bullet = line.match(/^\s*[-*]\s+(.*)$/)
+    if (bullet) items.push(bullet[1].trim())
+    else if (items.length) items[items.length - 1] += ` ${line.trim()}`
+  }
+  return items
+}
 
 // Runs fn -> { value } or { error }: the one place a thrown parse or expansion error becomes data
 const attempt = (fn) => {
@@ -114,6 +137,9 @@ const checkSkill = (parsed, dir, dirName, { library }) => {
   const doc = fs.existsSync(docFile) ? fs.readFileSync(docFile, 'utf8') : null
   if (!doc || !doc.trim()) errors.push('SKILL.md is missing or empty')
   else if (Buffer.byteLength(doc) > MAX_DOC_BYTES) errors.push(`SKILL.md must be at most ${MAX_DOC_BYTES / 1024} KB`)
+  const checklist = doc ? checklistOf(doc) : []
+  if (checklist.length > MAX_CHECKLIST) errors.push(`SKILL.md checklist must have at most ${MAX_CHECKLIST} items`)
+  if (checklist.some(item => item.length > MAX_CHECK_LENGTH)) errors.push(`SKILL.md checklist items must be at most ${MAX_CHECK_LENGTH} characters`)
   const exampleFile = typeof parsed?.example === 'string' && /^[A-Za-z0-9_.-]+$/.test(parsed.example) ? path.join(dir, parsed.example) : null
   const code = exampleFile && fs.existsSync(exampleFile) ? fs.readFileSync(exampleFile, 'utf8') : null
   if (exampleFile && code === null) errors.push(`example file ${parsed.example} is missing`)
@@ -136,6 +162,7 @@ const checkSkill = (parsed, dir, dirName, { library }) => {
       params: parsed.params.map(normaliseParam),
       assets: parsed.assets,
       example: parsed.example,
+      checklist,
       doc,
       code
     }
