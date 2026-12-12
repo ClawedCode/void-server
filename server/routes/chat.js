@@ -10,7 +10,7 @@ const promptExecutor = require('../services/prompt-executor');
 const chatSettings = require('../services/chat-settings');
 const chatFold = require('../services/chat-fold');
 const { getTreeStructure } = require('../services/chat-tree');
-const { asyncRoute } = require('../lib/async-route');
+const { verboseErrorHandler } = require('../middleware/error-handler');
 const { requireOwner } = require('../middleware/require-owner');
 
 // ============================================================================
@@ -21,10 +21,10 @@ const { requireOwner } = require('../middleware/require-owner');
  * GET /api/chat
  * List all chat sessions
  */
-router.get('/', asyncRoute(async (req, res) => {
+router.get('/', async (req, res) => {
   const chats = await chatService.listChats();
   res.json({ success: true, chats });
-}));
+});
 
 // ============================================================================
 // Settings Routes (before /:id so "settings" is not taken for a chat id)
@@ -56,7 +56,7 @@ router.put('/settings', (req, res) => {
  * GET /api/chat/:id
  * Get a chat session with messages
  */
-router.get('/:id', asyncRoute(async (req, res) => {
+router.get('/:id', async (req, res) => {
   const chat = await chatService.getChat(req.params.id);
 
   if (!chat) {
@@ -64,13 +64,13 @@ router.get('/:id', asyncRoute(async (req, res) => {
   }
 
   res.json({ success: true, chat });
-}));
+});
 
 /**
  * POST /api/chat
  * Create a new chat session
  */
-router.post('/', asyncRoute(async (req, res) => {
+router.post('/', async (req, res) => {
   const { templateId, title, providerOverride, space } = req.body;
 
   if (!templateId) {
@@ -84,13 +84,13 @@ router.post('/', asyncRoute(async (req, res) => {
   }
 
   res.status(201).json(result);
-}));
+});
 
 /**
  * PUT /api/chat/:id
  * Update chat metadata
  */
-router.put('/:id', asyncRoute(async (req, res) => {
+router.put('/:id', async (req, res) => {
   const result = await chatService.updateChat(req.params.id, req.body || {});
 
   if (!result.success) {
@@ -98,13 +98,13 @@ router.put('/:id', asyncRoute(async (req, res) => {
   }
 
   res.json(result);
-}));
+});
 
 /**
  * DELETE /api/chat/:id
  * Delete a chat session
  */
-router.delete('/:id', asyncRoute(async (req, res) => {
+router.delete('/:id', async (req, res) => {
   const result = await chatService.deleteChat(req.params.id);
 
   if (!result.success) {
@@ -112,7 +112,7 @@ router.delete('/:id', asyncRoute(async (req, res) => {
   }
 
   res.json(result);
-}));
+});
 
 // ============================================================================
 // Message Routes
@@ -122,7 +122,7 @@ router.delete('/:id', asyncRoute(async (req, res) => {
  * POST /api/chat/:id/message
  * Send a message and get a response
  */
-router.post('/:id/message', asyncRoute(async (req, res) => {
+router.post('/:id/message', async (req, res) => {
   const { content, providerOverride, modelType, maxHistory, debug, useMemory } = req.body;
 
   if (!content) {
@@ -145,13 +145,13 @@ router.post('/:id/message', asyncRoute(async (req, res) => {
   }
 
   res.json(result);
-}));
+});
 
 /**
  * GET /api/chat/:id/messages
  * Get messages with optional pagination
  */
-router.get('/:id/messages', asyncRoute(async (req, res) => {
+router.get('/:id/messages', async (req, res) => {
   const { limit, offset } = req.query;
 
   const result = await chatService.getMessages(req.params.id, {
@@ -164,26 +164,26 @@ router.get('/:id/messages', asyncRoute(async (req, res) => {
   }
 
   res.json(result);
-}));
+});
 
 /**
  * GET /api/chat/:id/fold?branchId=
  * The recollection and fold boundary the branch (default: active) uses, or null when not folded
  */
-router.get('/:id/fold', asyncRoute(async (req, res) => {
+router.get('/:id/fold', async (req, res) => {
   if (!(await chatService.getChat(req.params.id))) {
     return res.status(404).json({ success: false, error: 'Chat not found' });
   }
 
   const branchId = typeof req.query.branchId === 'string' ? req.query.branchId : null;
   res.json({ success: true, fold: await chatFold.getFoldView(req.params.id, branchId) });
-}));
+});
 
 /**
  * DELETE /api/chat/:id/messages
  * Clear all messages in a chat
  */
-router.delete('/:id/messages', asyncRoute(async (req, res) => {
+router.delete('/:id/messages', async (req, res) => {
   const result = await chatService.clearMessages(req.params.id);
 
   if (!result.success) {
@@ -191,7 +191,7 @@ router.delete('/:id/messages', asyncRoute(async (req, res) => {
   }
 
   res.json(result);
-}));
+});
 
 // ============================================================================
 // Branch Routes (Conversation Loom)
@@ -201,7 +201,7 @@ router.delete('/:id/messages', asyncRoute(async (req, res) => {
  * GET /api/chat/:id/branches
  * List all branches for a chat
  */
-router.get('/:id/branches', asyncRoute(async (req, res) => {
+router.get('/:id/branches', async (req, res) => {
   const result = await chatService.listBranches(req.params.id);
 
   if (!result.success) {
@@ -209,13 +209,13 @@ router.get('/:id/branches', asyncRoute(async (req, res) => {
   }
 
   res.json(result);
-}));
+});
 
 /**
  * GET /api/chat/:id/tree
  * Get tree structure for visualization
  */
-router.get('/:id/tree', asyncRoute(async (req, res) => {
+router.get('/:id/tree', async (req, res) => {
   const chat = await chatService.getChat(req.params.id);
 
   if (!chat) {
@@ -229,13 +229,13 @@ router.get('/:id/tree', asyncRoute(async (req, res) => {
     branches: chat.branches,
     activeBranchId: chat.activeBranchId
   });
-}));
+});
 
 /**
  * POST /api/chat/:id/branch
  * Create a new branch from a message
  */
-router.post('/:id/branch', asyncRoute(async (req, res) => {
+router.post('/:id/branch', async (req, res) => {
   const { forkPointMessageId, name } = req.body;
 
   const result = await chatService.createBranch(req.params.id, {
@@ -248,13 +248,13 @@ router.post('/:id/branch', asyncRoute(async (req, res) => {
   }
 
   res.status(201).json(result);
-}));
+});
 
 /**
  * GET /api/chat/:id/branch/:branchId/messages
  * Get messages for a specific branch
  */
-router.get('/:id/branch/:branchId/messages', asyncRoute(async (req, res) => {
+router.get('/:id/branch/:branchId/messages', async (req, res) => {
   const { limit, offset } = req.query;
 
   const result = await chatService.getMessages(req.params.id, {
@@ -268,13 +268,13 @@ router.get('/:id/branch/:branchId/messages', asyncRoute(async (req, res) => {
   }
 
   res.json(result);
-}));
+});
 
 /**
  * PUT /api/chat/:id/branch/:branchId
  * Update branch metadata or switch to branch
  */
-router.put('/:id/branch/:branchId', asyncRoute(async (req, res) => {
+router.put('/:id/branch/:branchId', async (req, res) => {
   const { name, setActive } = req.body;
 
   // If setActive is true, switch to this branch
@@ -294,13 +294,13 @@ router.put('/:id/branch/:branchId', asyncRoute(async (req, res) => {
   }
 
   res.json(result);
-}));
+});
 
 /**
  * DELETE /api/chat/:id/branch/:branchId
  * Delete a branch
  */
-router.delete('/:id/branch/:branchId', asyncRoute(async (req, res) => {
+router.delete('/:id/branch/:branchId', async (req, res) => {
   const deleteMessages = req.query.deleteMessages === 'true';
 
   const result = await chatService.deleteBranch(req.params.id, req.params.branchId, deleteMessages);
@@ -310,7 +310,7 @@ router.delete('/:id/branch/:branchId', asyncRoute(async (req, res) => {
   }
 
   res.json(result);
-}));
+});
 
 // ============================================================================
 // Turn Log Routes (debug info: what each turn sent to the AI and got back)
@@ -321,7 +321,7 @@ router.delete('/:id/branch/:branchId', asyncRoute(async (req, res) => {
  * The chat's logged turns, most recent first: { turns: [{ turn, updatedAt }], keep }
  * Owner only: a turn log holds the full compiled prompt, recalled memories included.
  */
-router.get('/:id/turns', requireOwner, asyncRoute(async (req, res) => {
+router.get('/:id/turns', requireOwner, async (req, res) => {
   if (!(await chatService.getChat(req.params.id))) {
     return res.status(404).json({ success: false, error: 'Chat not found' });
   }
@@ -331,13 +331,13 @@ router.get('/:id/turns', requireOwner, asyncRoute(async (req, res) => {
     turns: await chatService.listTurns(req.params.id),
     keep: chatSettings.getChatSettings().turnLogs.keep
   });
-}));
+});
 
 /**
  * GET /api/chat/:id/turns/:turn
  * One turn's log: { turn, logs: { request, response, memory } } with the parts that were written
  */
-router.get('/:id/turns/:turn', requireOwner, asyncRoute(async (req, res) => {
+router.get('/:id/turns/:turn', requireOwner, async (req, res) => {
   if (!/^[1-9]\d{0,8}$/.test(req.params.turn)) {
     return res.status(400).json({ success: false, error: 'turn must be a positive whole number' });
   }
@@ -350,7 +350,7 @@ router.get('/:id/turns/:turn', requireOwner, asyncRoute(async (req, res) => {
   }
 
   res.json({ success: true, turn, logs });
-}));
+});
 
 // ============================================================================
 // Export Routes
@@ -360,7 +360,7 @@ router.get('/:id/turns/:turn', requireOwner, asyncRoute(async (req, res) => {
  * GET /api/chat/:id/export
  * Export chat to different formats
  */
-router.get('/:id/export', asyncRoute(async (req, res) => {
+router.get('/:id/export', async (req, res) => {
   const { format, branchId } = req.query;
 
   const result = await chatService.exportChat(req.params.id, format || 'json', branchId);
@@ -379,6 +379,9 @@ router.get('/:id/export', asyncRoute(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Content-Disposition', `attachment; filename="chat-${req.params.id}.json"`);
   res.send(result.content);
-}));
+});
+
+// The chat page shows why a request failed, so unexpected errors keep their (scrubbed) message.
+router.use(verboseErrorHandler);
 
 module.exports = router;

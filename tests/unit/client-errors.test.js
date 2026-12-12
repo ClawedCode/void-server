@@ -6,15 +6,17 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const express = require('express')
+const { errorHandler } = require('../../server/middleware/error-handler')
 const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-service')
 const { ownerGate } = require('../../server/middleware/owner-gate')
 const { createClientErrorLog, pagePattern } = require('../../server/services/client-errors')
 const { createClientErrorRoutes } = require('../../server/routes/client-errors')
+const { tmpDir } = require('./helpers/tmp-dir')
 
 loadOrCreateKey(fs.mkdtempSync(path.join(os.tmpdir(), 'client-errors-key-')))
 
 const KEY = 'sk-proj-abcdefghijklmnop1234567890'
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'client-errors-'))
+const tmp = () => tmpDir('client-errors-')
 
 const recorder = () => {
   const calls = []
@@ -175,6 +177,7 @@ const startApp = async (t, options = {}) => {
   app.use(express.json())
   app.use(ownerGate)
   app.use('/api/client-errors', createClientErrorRoutes({ clientErrors, ...options }))
+  app.use(errorHandler)
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) }))
   t.mock.method(console, 'log', () => {})

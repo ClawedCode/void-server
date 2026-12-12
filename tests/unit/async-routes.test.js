@@ -3,17 +3,14 @@
 // With the patch loaded, the rejection goes to next(err) and the JSON error handler answers instead.
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const http = require('node:http')
 
 require('../../server/lib/async-routes')
 const express = require('express')
 const { errorHandler } = require('../../server/middleware/error-handler')
+const { listen: listenHttp } = require('./helpers/http-server')
 
 const listen = async (t, app) => {
-  const server = http.createServer(app)
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => server.close())
-  const base = `http://127.0.0.1:${server.address().port}`
+  const { url: base } = await listenHttp(app, t)
   return async (path) => {
     const res = await fetch(base + path)
     return { status: res.status, body: await res.json() }

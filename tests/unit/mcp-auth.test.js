@@ -2,14 +2,13 @@
 // the MCP bearer key, and a rate limit.
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const express = require('express')
 const { createMcpStore } = require('../../server/services/mcp/store')
 const { checkMcpAccess, createMcpGuard } = require('../../server/middleware/mcp-auth')
+const { tmpDir } = require('./helpers/tmp-dir')
 
-const newStore = () => createMcpStore({ dir: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-auth-')), 'mcp') })
+const newStore = () => createMcpStore({ dir: path.join(tmpDir('mcp-auth-'), 'mcp') })
 
 const fakeReq = ({ address = '127.0.0.1', headers = {}, key, ip } = {}) => ({
   socket: { remoteAddress: address },

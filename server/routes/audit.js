@@ -1,7 +1,7 @@
 // GET /api/audit?month=YYYY-MM&limit=&before=&action= : operator audit log, newest first (owner only).
 const express = require('express')
 const { requireOwner } = require('../middleware/require-owner')
-const { asyncRoute } = require('../lib/async-route')
+const { verboseErrorHandler } = require('../middleware/error-handler')
 const defaultAudit = require('../services/audit-log')
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/
@@ -12,7 +12,7 @@ const createAuditRoutes = ({ audit = defaultAudit } = {}) => {
   const router = express.Router()
   router.use(requireOwner)
 
-  router.get('/', asyncRoute(async (req, res) => {
+  router.get('/', async (req, res) => {
     const { month, limit, before, action = '' } = req.query
     const bad = (error) => res.status(400).json({ success: false, error })
     if (month !== undefined && !MONTH.test(String(month))) return bad('month must be YYYY-MM')
@@ -27,7 +27,9 @@ const createAuditRoutes = ({ audit = defaultAudit } = {}) => {
       action: String(action)
     })
     res.json({ success: true, ...page, months: await audit.months() })
-  }))
+  })
+
+  router.use(verboseErrorHandler) // the audit log viewer shows why loading failed
 
   return router
 }

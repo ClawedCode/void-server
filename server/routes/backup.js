@@ -10,7 +10,7 @@ const router = express.Router();
 const BackupService = require('../services/backup-service');
 const { assertSnapshotId } = require('../services/backup-snapshots');
 const { requireOwner } = require('../middleware/require-owner');
-const { errorBody } = require('../lib/async-route');
+const { verboseErrorHandler } = require('../middleware/error-handler');
 const audit = require('../services/audit-log');
 
 const backupService = new BackupService();
@@ -111,20 +111,14 @@ router.post('/restore/upload', requireOwner, express.json({ limit: RESTORE_UPLOA
 
 // ---- full snapshots ---------------------------------------------------------
 
-// Async handler whose errors answer with their HttpError status (400 bad id, 404, 409 busy, 422).
-const snapshotRoute = (fn) => (req, res) => Promise.resolve().then(() => fn(req, res)).catch((err) => {
-  console.log(`❌ ${req.method} ${req.originalUrl} failed: ${err.message}`);
-  if (!res.headersSent) res.status(err.status || 500).json(errorBody(err));
-});
-
 // GET /api/backup/snapshots - List snapshots with size, counts and verified state
-router.get('/snapshots', requireOwner, snapshotRoute(async (req, res) => {
+router.get('/snapshots', requireOwner, async (req, res) => {
   console.log('📋 GET /api/backup/snapshots');
   res.json(await backupService.listSnapshots());
-}));
+});
 
 // POST /api/backup/snapshots - Take a full snapshot now (data/ + Neo4j export)
-router.post('/snapshots', requireOwner, snapshotRoute(async (req, res) => {
+router.post('/snapshots', requireOwner, async (req, res) => {
   console.log('➕ POST /api/backup/snapshots');
   const result = await backupService.runSnapshot({ reason: 'manual' });
   audit.record(req, 'backup.snapshot.create', result.id || null, {
@@ -136,17 +130,17 @@ router.post('/snapshots', requireOwner, snapshotRoute(async (req, res) => {
     mirror: result.mirror ? result.mirror.ok === true : null
   });
   res.status(result.busy ? 409 : result.success ? 200 : 500).json(result);
-}));
+});
 
 // GET /api/backup/snapshots/:id/verify - Re-hash every file against the manifest
-router.get('/snapshots/:id/verify', requireOwner, snapshotRoute(async (req, res) => {
+router.get('/snapshots/:id/verify', requireOwner, async (req, res) => {
   const id = assertSnapshotId(req.params.id);
   console.log(`📋 GET /api/backup/snapshots/${id}/verify`);
   res.json({ success: true, ...await backupService.verifySnapshot(id) });
-}));
+});
 
 // POST /api/backup/snapshots/:id/restore - { dryRun = true, deleteExtra = false }
-router.post('/snapshots/:id/restore', requireOwner, snapshotRoute(async (req, res) => {
+router.post('/snapshots/:id/restore', requireOwner, async (req, res) => {
   const id = assertSnapshotId(req.params.id);
   const dryRun = req.body?.dryRun !== false;
   const deleteExtra = req.body?.deleteExtra === true;
@@ -168,16 +162,20 @@ router.post('/snapshots/:id/restore', requireOwner, snapshotRoute(async (req, re
       safetySnapshotId: result.safetySnapshotId
     });
   res.json(result);
-}));
+});
 
 // DELETE /api/backup/snapshots/:id - Delete one snapshot
-router.delete('/snapshots/:id', requireOwner, snapshotRoute(async (req, res) => {
+router.delete('/snapshots/:id', requireOwner, async (req, res) => {
   const id = assertSnapshotId(req.params.id);
   console.log(`🗑️ DELETE /api/backup/snapshots/${id}`);
   await backupService.deleteSnapshot(id);
   audit.record(req, 'backup.snapshot.delete', id, {});
   res.json({ success: true, id });
-}));
+});
+
+// Snapshot errors answer with their HttpError status (400 bad id, 404, 409 busy, 422) and message; the Snapshots
+// panel shows the message of an unexpected one too.
+router.use('/snapshots', verboseErrorHandler);
 
 module.exports = router;
 // The shared service instance (tests stub its Neo4j export).

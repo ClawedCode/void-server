@@ -2,16 +2,15 @@
 // incidents when it next succeeds, so individual jobs need no incident code of their own.
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { createScheduler } = require('../../server/services/scheduler')
 const { createIncidentStore } = require('../../server/services/incident-service')
 const { createFakeClock } = require('./helpers/fake-clock')
+const { tmpDir } = require('./helpers/tmp-dir')
 
 const MIN = 60 * 1000
 const START = Date.UTC(2026, 11, 10, 12)
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sched-incidents-'))
+const tmp = () => tmpDir('sched-incidents-')
 
 const makeScheduler = async (incidents) => {
   const clock = createFakeClock(START)
