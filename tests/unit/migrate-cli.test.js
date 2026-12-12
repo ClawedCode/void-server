@@ -1,12 +1,11 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { main, defaultOptions } = require('../../scripts/migrate')
 const { ledgerFile } = require('../../server/lib/migrations')
+const { tmpDir } = require('./helpers/tmp-dir')
 
-const tmpDir = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix))
 
 const writeMigration = (dir, id, body) => {
   fs.mkdirSync(dir, { recursive: true })

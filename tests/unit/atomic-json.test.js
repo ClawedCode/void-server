@@ -1,11 +1,11 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { readJson, readJsonSync, writeJsonAtomic, writeJsonAtomicSync, writeFileAtomic, updateJson } = require('../../server/lib/atomic-json')
+const { tmpDir } = require('./helpers/tmp-dir')
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'atomic-json-'))
+const tmp = () => tmpDir('atomic-json-')
 const leftovers = (dir) => fs.readdirSync(dir).filter(f => f.endsWith('.tmp'))
 
 test('writeJsonAtomic writes pretty JSON with a trailing newline, creating directories', async () => {
