@@ -30,7 +30,7 @@ const { execFileSync } = require('child_process')
 const ROOT = path.join(__dirname, '..')
 const LOCAL_FILE = '.leakcheck.local'
 const SCAN_PATHS = [
-  'plugins/void-plugin-mud/', 'plugins/void-plugin-discord/', 'plugins/void-plugin-finetune/', 'plugins/void-plugin-animation/', 'plugins/void-plugin-cards/', 'server/', 'client/src/', 'docs/', '.changelog/', 'scripts/',
+  'plugins/void-plugin-mud/', 'plugins/void-plugin-discord/', 'plugins/void-plugin-finetune/', 'plugins/void-plugin-animation/', 'plugins/void-plugin-cards/', 'plugins/void-plugin-ascii/', 'server/', 'client/src/', 'docs/', '.changelog/', 'scripts/',
   'README.md', 'CHANGELOG.md', 'PLAN.md', 'AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md'
 ]
 
