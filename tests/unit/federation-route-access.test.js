@@ -71,12 +71,16 @@ const OWNER_ACTIONS = [
   ['GET', '/ipfs/memory/bafy'],
   ['POST', '/ipfs/import/bafy'],
   ['POST', '/ipfs/publish-pinata/m1'],
+  ['GET', '/memories/sync/stats'],
+  ['GET', '/memories/sync/states'],
+  ['GET', '/memories/sync/void-peer'],
   ['POST', '/memories/sync/void-peer'],
   ['POST', '/memories/sync/void-peer/preview'],
   ['POST', '/memories/bootstrap/push'],
   ['POST', '/memories/bootstrap/fetch'],
   ['POST', '/memories/publish'],
   ['POST', '/audio/import'],
+  ['GET', '/audio/sync/stats'],
   ['POST', '/audio/sync/void-peer'],
   ['POST', '/audio/publish']
 ]

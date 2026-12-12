@@ -185,9 +185,9 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 | POST | `/ipfs/publish-pinata/:memoryId` | Admin |
 | POST | `/memories/export` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/memories/import` | Admin, or a peer at `verified` or `trusted` with a request proof |
-| GET | `/memories/sync/stats` | Anyone |
-| GET | `/memories/sync/states` | Anyone |
-| GET | `/memories/sync/:peerId` | Anyone |
+| GET | `/memories/sync/stats` | Admin |
+| GET | `/memories/sync/states` | Admin |
+| GET | `/memories/sync/:peerId` | Admin |
 | POST | `/memories/sync/:peerId` | Admin |
 | POST | `/memories/sync/:peerId/preview` | Admin |
 | GET | `/memories/bootstrap/status` | Anyone |
@@ -199,7 +199,7 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 | POST | `/gated/memories/sync/:peerId` | Admin, then a wallet proof at DISCIPLE (500,000 $CLAWED) |
 | POST | `/audio/export` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/audio/import` | Admin |
-| GET | `/audio/sync/stats` | Anyone |
+| GET | `/audio/sync/stats` | Admin |
 | POST | `/audio/sync/:peerId` | Admin |
 | POST | `/audio/publish` | Admin |
 | POST | `/gated/audio/export` | A wallet proof at DISCIPLE (500,000 $CLAWED) |
@@ -219,7 +219,7 @@ Some of the routes open to anyone check the caller themselves:
 - `POST /ping` answers anyone and records nothing about the caller.
 - `GET /token-gate/check` looks up the $CLAWED balance of the wallet it is given.
 
-The other routes open to anyone are reads: status, the peer list (endpoints, keys and trust levels), DHT nodes, marketplace and IPFS statistics and memory sync state. For a caller without the admin role, `/relay/status` and the `relay` part of `/status` leave out the wallets this server holds and the relay auth wallet with its balance and tier (no balance is looked up), and the peer reads under `/peers/neo4j` leave out `blockReason` (that a peer is blocked stays visible in its `trustLevel`).
+The other routes open to anyone are reads: status, the peer list (endpoints, keys and trust levels), DHT nodes, and marketplace and IPFS statistics. Memory and audio sync state (`/memories/sync/stats`, `/memories/sync/states`, `GET /memories/sync/:peerId`, `/audio/sync/stats`) says which peers this server has synced with, when and how much, so only the owner reads it. For a caller without the admin role, `/relay/status` and the `relay` part of `/status` leave out the wallets this server holds and the relay auth wallet with its balance and tier (no balance is looked up), and the peer reads under `/peers/neo4j` leave out `blockReason` (that a peer is blocked stays visible in its `trustLevel`).
 
 The `curl http://localhost:4420/...` examples in this guide for admin routes work as written on the machine that runs the server. From anywhere else add `-H "Authorization: Bearer <owner key>"`.
 
