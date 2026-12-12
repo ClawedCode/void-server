@@ -15,18 +15,23 @@ Every component takes an optional `testId` (sets `data-testid`) and most take `c
 
 Dialog with `aria-modal`, a focus trap (Tab / Shift+Tab cycle inside), Escape to close, focus restored to the opener on close, and page scroll locked. Nested overlays work: Escape closes the innermost one. Rendered in a portal.
 
-| Prop              | Type                           | Default         | Notes                                         |
-| ----------------- | ------------------------------ | --------------- | --------------------------------------------- |
-| `open`            | bool                           |                 | Renders nothing when false                    |
-| `onClose`         | fn                             |                 | Escape, backdrop and the close button call it |
-| `title`           | node                           |                 | Labels the dialog                             |
-| `description`     | node                           |                 | Under the title; describes the dialog         |
-| `children`        | node                           |                 | Scrollable body                               |
-| `footer`          | node                           |                 | Right-aligned button row                      |
-| `size`            | `'sm' \| 'md' \| 'lg' \| 'xl'` | `'md'`          | Max width                                     |
-| `initialFocusRef` | ref                            | first focusable | Element focused on open                       |
-| `closeOnBackdrop` | bool                           | `true`          |                                               |
-| `ariaLabel`       | string                         |                 | Label when there is no `title`                |
+| Prop              | Type                                                 | Default          | Notes                                                                                   |
+| ----------------- | ---------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------- |
+| `open`            | bool                                                 |                  | Renders nothing when false                                                              |
+| `onClose`         | fn                                                   |                  | Escape, backdrop and the close button call it                                           |
+| `title`           | node                                                 |                  | Labels the dialog                                                                       |
+| `description`     | node                                                 |                  | Under the title; describes the dialog                                                   |
+| `children`        | node                                                 |                  | Scrollable body                                                                         |
+| `footer`          | node                                                 |                  | Right-aligned button row                                                                |
+| `icon`            | node                                                 |                  | Shown left of the title (e.g. a tinted badge)                                           |
+| `size`            | `'sm' \| 'narrow' \| 'md' \| 'lg' \| 'wide' \| 'xl'` | `'md'`           | Max width: `sm` 24rem, `narrow` 28rem, `md` 32rem, `lg` 42rem, `wide` 48rem, `xl` 56rem |
+| `initialFocusRef` | ref                                                  | first focusable  | Element focused on open                                                                 |
+| `closeOnBackdrop` | bool                                                 | `true`           |                                                                                         |
+| `ariaLabel`       | string                                               |                  | Label when there is no `title`                                                          |
+| `closeLabel`      | string                                               | `'Close'`        | Close button tooltip and accessible name                                                |
+| `closeTestId`     | string                                               | `<testId>-close` | `data-testid` of the close button                                                       |
+
+The body has `p-4` padding; put a `space-y-4` wrapper inside for stacked fields. Mount it with `open` and render it conditionally (`{editing && <Modal open ...>}`) when its content needs data that only exists while it is shown.
 
 ### ConfirmDialog
 
@@ -118,12 +123,13 @@ Like CustomSelect with an `aria-multiselectable` listbox: Enter/Space/click togg
 
 On/off switch over a native checkbox (`role="switch"`).
 
-| Prop       | Type        | Default | Notes                                            |
-| ---------- | ----------- | ------- | ------------------------------------------------ |
-| `enabled`  | bool        |         |                                                  |
-| `onChange` | fn(checked) |         |                                                  |
-| `label`    | string      |         | Shown beside the switch, and its accessible name |
-| `disabled` | bool        | `false` |                                                  |
+| Prop        | Type        | Default | Notes                                            |
+| ----------- | ----------- | ------- | ------------------------------------------------ |
+| `enabled`   | bool        |         |                                                  |
+| `onChange`  | fn(checked) |         |                                                  |
+| `label`     | string      |         | Shown beside the switch, and its accessible name |
+| `ariaLabel` | string      |         | Accessible name when there is no visible `label` |
+| `disabled`  | bool        | `false` |                                                  |
 
 ## Display
 
@@ -163,12 +169,13 @@ A labelled figure in a `card`. With `onClick` it renders as a button.
 
 `role="status"` with a screen-reader label.
 
-| Prop        | Type                   | Default     | Notes                                              |
-| ----------- | ---------------------- | ----------- | -------------------------------------------------- |
-| `size`      | `'sm' \| 'md' \| 'lg'` | `'md'`      |                                                    |
-| `label`     | string                 | `'Loading'` |                                                    |
-| `showLabel` | bool                   | `false`     | Show the label beside the icon                     |
-| `center`    | bool                   | `false`     | Centre in a block (page loads, Suspense fallbacks) |
+| Prop        | Type                             | Default     | Notes                                              |
+| ----------- | -------------------------------- | ----------- | -------------------------------------------------- |
+| `size`      | `'sm' \| 'md' \| 'lg'` or number | `'md'`      | A number is a pixel size (`size={14}`)             |
+| `label`     | string                           | `'Loading'` |                                                    |
+| `showLabel` | bool                             | `false`     | Show the label beside the icon                     |
+| `center`    | bool                             | `false`     | Centre in a block (page loads, Suspense fallbacks) |
+| `inline`    | bool                             | `false`     | Take the surrounding text colour (buttons, badges) |
 
 ### ProgressBar
 
