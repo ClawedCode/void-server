@@ -1,4 +1,5 @@
-// Record service: publish a shared memory as a signed own record, with every outside dependency faked.
+// Record service: publish, patch, withdraw, annotate and read the history of own records, with every outside
+// dependency faked.
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
@@ -8,7 +9,7 @@ const nacl = require('tweetnacl')
 const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
 
-const { snapshotOf, snapshotHash, cidDigest } = require('../../server/services/federation/records/record-format')
+const { snapshotOf, snapshotHash, contentHash, cidDigest, buildRecord } = require('../../server/services/federation/records/record-format')
 const { createRecordStore } = require('../../server/services/federation/records/record-store')
 const { createRecordService } = require('../../server/services/federation/records/record-service')
 
@@ -29,21 +30,38 @@ const fakeMemory = (id, text) => ({
   record: null
 })
 
+// The record pointers a fresh publish or a patch writes for `snapshot`
+const pointersFor = (root, head, who, snapshot) => ({ root, head, author: who, hash: snapshotHash(snapshot), contentHash: contentHash(snapshot) })
+
 function setup() {
-  const store = createRecordStore({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'record-service-')) })
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'record-service-'))
+  const store = createRecordStore({ dir })
   const memories = new Map([['m1', fakeMemory('m1', 'The loom holds.')], ['m2', fakeMemory('m2', 'A second thought.')]])
   const pointers = new Map()
   const keys = { [author]: secretKey, [otherAuthor]: other.secretKey }
   const wallet = { author: () => author, sign: (a, m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), keys[a])) }
   const addCalls = []
   const ipfs = { addRecord: async (bytes, cid) => (addCalls.push(cid), cid) }
+  const withdrawnCalls = []
+  // Like the real graph: the pointers show up on the memory as `record`
   const graph = {
     getMemory: async (id) => memories.get(id) || null,
-    setRecordPointers: async (id, p) => { pointers.set(id, p) }
+    setRecordPointers: async (id, p) => {
+      pointers.set(id, p)
+      const memory = memories.get(id)
+      if (memory) memory.record = { root: p.root, head: p.head, author: p.author, hash: p.hash, withdrawnAt: memory.record?.withdrawnAt ?? null }
+    },
+    markWithdrawn: async (root, at) => {
+      withdrawnCalls.push([root, at])
+      for (const memory of memories.values()) if (memory.record?.root === root) memory.record.withdrawnAt = at
+    }
   }
   const features = { isEnabled: () => true }
-  const service = createRecordService({ store, wallet, ipfs, graph, features, now: () => new Date('2026-12-11T00:00:00.000Z') })
-  return { store, memories, pointers, wallet, ipfs, graph, features, service, addCalls }
+  // One second later on every call, so records sort by time
+  let tick = 0
+  const now = () => new Date(Date.UTC(2026, 11, 11, 0, 0, tick++))
+  const service = createRecordService({ store, wallet, ipfs, graph, features, now })
+  return { dir, store, memories, pointers, wallet, ipfs, graph, features, service, addCalls, withdrawnCalls }
 }
 
 test('publishing writes one verified own record and points the memory at it', async () => {
@@ -56,7 +74,7 @@ test('publishing writes one verified own record and points the memory at it', as
   assert.equal(record.createdAt, '2026-12-11T00:00:00.000Z')
   assert.deepEqual(record.memory, snapshotOf(memories.get('m1')))
   assert.equal(await store.isOwn(cid), true)
-  assert.deepEqual(pointers.get('m1'), { root: cid, head: cid, author, hash: snapshotHash(record.memory) })
+  assert.deepEqual(pointers.get('m1'), pointersFor(cid, cid, author, record.memory))
   assert.deepEqual((await service.listOwn()).map((e) => e.cid), [cid])
   assert.equal(await service.isOwnRecord(cid), true)
 })
@@ -86,14 +104,27 @@ test('the second record of an author links to the first', async () => {
 })
 
 test('publishing a memory that already has a record returns it and writes nothing', async () => {
-  const { service, store, memories, addCalls } = setup()
+  const { service, store, memories, pointers, addCalls } = setup()
   const first = await service.publishMemory('m1')
   memories.get('m1').record = { root: first.cid, head: first.cid, author }
+  pointers.clear()
   const again = await service.publishMemory('m1')
   assert.equal(again.cid, first.cid)
   assert.equal(again.reused, true)
   assert.equal((await store.list()).length, 1)
   assert.equal(addCalls.length, 1)
+  assert.deepEqual(pointers.get('m1'), pointersFor(first.cid, first.cid, author, first.record.memory))
+})
+
+test('publishing a patched memory again keeps the pointers on the current version', async () => {
+  const { service, memories, pointers } = setup()
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Corrected.'
+  const patch = await service.patchMemory('m1')
+  const again = await service.publishMemory('m1')
+  assert.equal(again.cid, first.cid)
+  assert.equal(again.reused, true)
+  assert.deepEqual(pointers.get('m1'), pointersFor(first.cid, patch.cid, author, patch.record.memory))
 })
 
 test('republishing an edited memory keeps the pointer hash of the stored record', async () => {
@@ -104,7 +135,7 @@ test('republishing an edited memory keeps the pointer hash of the stored record'
   const again = await service.publishMemory('m1')
   assert.equal(again.reused, true)
   assert.equal((await store.list()).length, 1)
-  assert.equal(pointers.get('m1').hash, snapshotHash(first.record.memory))
+  assert.deepEqual(pointers.get('m1'), pointersFor(first.cid, first.cid, author, first.record.memory))
   assert.notEqual(pointers.get('m1').hash, snapshotHash(snapshotOf(memories.get('m1'))))
 })
 
@@ -116,8 +147,7 @@ test('a retry after the graph write failed reuses the stored record', async () =
   const retry = await service.publishMemory('m1')
   assert.equal(retry.reused, true)
   assert.equal((await store.list()).length, 1)
-  assert.equal(pointers.get('m1').root, retry.cid)
-  assert.equal(pointers.get('m1').author, author)
+  assert.deepEqual(pointers.get('m1'), pointersFor(retry.cid, retry.cid, author, retry.record.memory))
   assert.equal(addCalls.length, 1)
 })
 
@@ -130,7 +160,7 @@ test('a retry with another wallet publishes a new record signed by it', async ()
   const retry = await service.publishMemory('m1')
   assert.equal(retry.reused, false)
   assert.equal(retry.record.author, otherAuthor)
-  assert.deepEqual(pointers.get('m1'), { root: retry.cid, head: retry.cid, author: otherAuthor, hash: pointers.get('m1').hash })
+  assert.deepEqual(pointers.get('m1'), pointersFor(retry.cid, retry.cid, otherAuthor, retry.record.memory))
   assert.equal((await store.list()).length, 2)
   assert.equal(addCalls.length, 2)
 })
@@ -179,4 +209,235 @@ test('availability names what is missing', () => {
   features.isEnabled = (id) => id !== 'wallet'
   wallet.author = () => { throw new Error('the wallet must not be asked while the feature is off') }
   assert.deepEqual(service.availability(), { available: false, reason: 'The wallet feature is off, so records cannot be signed.', author: null })
+})
+
+// A refusal with this status and message that adds nothing to the store, IPFS or the graph
+const refusesWithoutWriting = async (ctx, call, status, pattern) => {
+  const before = { records: (await ctx.store.list()).length, adds: ctx.addCalls.length, pointers: JSON.stringify([...ctx.pointers]), withdrawn: ctx.withdrawnCalls.length }
+  await assert.rejects(call(), (e) => e.status === status && pattern.test(e.message))
+  assert.equal((await ctx.store.list()).length, before.records)
+  assert.equal(ctx.addCalls.length, before.adds)
+  assert.equal(JSON.stringify([...ctx.pointers]), before.pointers)
+  assert.equal(ctx.withdrawnCalls.length, before.withdrawn)
+}
+
+test('patching an edited memory publishes a patch of the root and points the memory at it', async () => {
+  const { service, memories, pointers, addCalls } = setup()
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'The loom holds, mended.'
+  const { cid, record } = await service.patchMemory('m1', { note: 'Fixed a word.' })
+  assert.equal(record.kind, 'patch')
+  assert.equal(record.root, first.cid)
+  assert.equal(record.target, first.cid)
+  assert.equal(record.prev, first.cid)
+  assert.equal(record.note, 'Fixed a word.')
+  assert.deepEqual(record.memory, snapshotOf(memories.get('m1')))
+  assert.deepEqual(pointers.get('m1'), pointersFor(first.cid, cid, author, record.memory))
+  assert.equal(addCalls.length, 2)
+})
+
+test('a second patch targets the first', async () => {
+  const { service, memories, pointers } = setup()
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Second wording.'
+  const one = await service.patchMemory('m1')
+  memories.get('m1').content.text = 'Third wording.'
+  const two = await service.patchMemory('m1')
+  assert.equal(two.record.root, first.cid)
+  assert.equal(two.record.target, one.cid)
+  assert.equal(two.record.prev, one.cid)
+  assert.equal(two.record.note, null)
+  assert.equal(pointers.get('m1').head, two.cid)
+})
+
+test('patching refuses before writing anything', async () => {
+  const ctx = setup()
+  const { service, memories } = ctx
+  await service.publishMemory('m1')
+  await refusesWithoutWriting(ctx, () => service.patchMemory('m1'), 409, /Nothing has changed/)
+  memories.get('m1').timestamp = '2026-12-12T09:30:00.000Z'
+  await refusesWithoutWriting(ctx, () => service.patchMemory('m1'), 409, /Nothing has changed/)
+  await refusesWithoutWriting(ctx, () => service.patchMemory('m2'), 409, /no published record/)
+  await refusesWithoutWriting(ctx, () => service.patchMemory('missing'), 404, /not found/i)
+  memories.get('m1').content.text = 'Edited.'
+  await refusesWithoutWriting(ctx, () => service.patchMemory('m1', { note: 'x'.repeat(2001) }), 400, /note/)
+  await refusesWithoutWriting(ctx, () => service.patchMemory('m1', { note: 'half \ud800 a pair' }), 400, /note/)
+  await refusesWithoutWriting(ctx, () => service.patchMemory('m1', { note: '' }), 400, /note/)
+  memories.get('m1').content.text = 'x'.repeat(4001)
+  await refusesWithoutWriting(ctx, () => service.patchMemory('m1'), 400, /text/)
+  memories.get('m1').content.text = 'Edited.'
+  ctx.features.isEnabled = (id) => id !== 'ipfs'
+  await refusesWithoutWriting(ctx, () => service.patchMemory('m1'), 409, /IPFS/)
+  ctx.features.isEnabled = () => true
+  const patched = await service.patchMemory('m1', { note: 'x'.repeat(2000) })
+  assert.equal(patched.record.note.length, 2000)
+})
+
+test('a record published with another wallet cannot be patched or withdrawn', async () => {
+  const ctx = setup()
+  const { service, memories, wallet } = ctx
+  const { cid } = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  wallet.author = () => otherAuthor
+  await refusesWithoutWriting(ctx, () => service.patchMemory('m1'), 409, /another wallet/)
+  await refusesWithoutWriting(ctx, () => service.withdraw(cid), 409, /another wallet/)
+})
+
+test('a memory that is no longer shared cannot be patched, but its record can be withdrawn', async () => {
+  const ctx = setup()
+  const { service, memories, store } = ctx
+  const { cid } = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  memories.get('m1').scope = 'space:work'
+  await refusesWithoutWriting(ctx, () => service.patchMemory('m1'), 400, /Only shared memories can be patched/)
+  const withdrawn = await service.withdraw(cid)
+  assert.equal(withdrawn.record.kind, 'invalidate')
+  assert.equal(await store.isOwn(withdrawn.cid), true)
+})
+
+test('withdrawing publishes one invalidate of the root, marks the memories and converges on a retry', async () => {
+  const ctx = setup()
+  const { service, store, memories, withdrawnCalls } = ctx
+  const first = await service.publishMemory('m1')
+  const { cid, record, reused } = await service.withdraw(first.cid, { note: 'Published by mistake.' })
+  assert.equal(reused, false)
+  assert.equal(record.kind, 'invalidate')
+  assert.equal(record.root, first.cid)
+  assert.equal(record.target, first.cid)
+  assert.equal(record.prev, first.cid)
+  assert.equal(record.note, 'Published by mistake.')
+  assert.deepEqual(withdrawnCalls, [[first.cid, record.createdAt]])
+  assert.equal(memories.get('m1').record.withdrawnAt, record.createdAt)
+
+  const again = await service.withdraw(first.cid, { note: 'Another reason.' })
+  assert.equal(again.cid, cid)
+  assert.equal(again.reused, true)
+  assert.deepEqual(again.record, record)
+  assert.deepEqual(withdrawnCalls, [[first.cid, record.createdAt], [first.cid, record.createdAt]])
+  assert.equal((await store.list()).filter((e) => e.kind === 'invalidate').length, 1)
+
+  memories.get('m1').content.text = 'Edited after withdrawing.'
+  await refusesWithoutWriting(ctx, () => service.patchMemory('m1'), 409, /withdrawn/)
+})
+
+test('withdrawing works when the memory is gone from the graph', async () => {
+  const { service, memories, withdrawnCalls } = setup()
+  const first = await service.publishMemory('m1')
+  memories.delete('m1')
+  const { record } = await service.withdraw(first.cid)
+  assert.equal(record.note, null)
+  assert.deepEqual(withdrawnCalls, [[first.cid, record.createdAt]])
+})
+
+test('withdrawing refuses before writing anything', async () => {
+  const ctx = setup()
+  const { service, memories } = ctx
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  const patch = await service.patchMemory('m1')
+  await refusesWithoutWriting(ctx, () => service.withdraw('bafkreiunknown'), 404, /Record not found/)
+  await refusesWithoutWriting(ctx, () => service.withdraw(patch.cid), 404, /Record not found/)
+  await refusesWithoutWriting(ctx, () => service.withdraw(first.cid, { note: 'x'.repeat(2001) }), 400, /note/)
+  ctx.wallet.author = () => null
+  await refusesWithoutWriting(ctx, () => service.withdraw(first.cid), 409, /wallet/i)
+})
+
+test('a note on the root or on a patch belongs to the root', async () => {
+  const ctx = setup()
+  const { service, memories, pointers } = ctx
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  const patch = await service.patchMemory('m1')
+  const before = JSON.stringify([...pointers])
+  const onRoot = await service.annotate(first.cid, { note: 'Context for the first version.' })
+  const onPatch = await service.annotate(patch.cid, { note: 'Context for the correction.' })
+  assert.equal(onRoot.record.kind, 'annotate')
+  assert.deepEqual([onRoot.record.root, onRoot.record.target], [first.cid, first.cid])
+  assert.deepEqual([onPatch.record.root, onPatch.record.target], [first.cid, patch.cid])
+  assert.equal(onPatch.record.prev, onRoot.cid)
+  assert.equal(JSON.stringify([...pointers]), before)
+  await refusesWithoutWriting(ctx, () => service.annotate(first.cid, { note: '' }), 400, /note/)
+  await refusesWithoutWriting(ctx, () => service.annotate(first.cid, {}), 400, /note/)
+  await refusesWithoutWriting(ctx, () => service.annotate(first.cid, { note: 'x'.repeat(2001) }), 400, /note/)
+  await refusesWithoutWriting(ctx, () => service.annotate('bafkreiunknown', { note: 'Hello.' }), 404, /Record not found/)
+})
+
+test('the history shows every version, the notes and the withdrawal', async () => {
+  const { service, memories, wallet, features } = setup()
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  const patch = await service.patchMemory('m1', { note: 'Reworded.' })
+  const note = await service.annotate(patch.cid, { note: 'Why it changed.' })
+  const gone = await service.withdraw(first.cid, { note: 'No longer true.' })
+
+  const history = await service.history(first.cid)
+  assert.equal(history.root, first.cid)
+  assert.equal(history.author, author)
+  assert.equal(history.own, true)
+  assert.equal(history.head, patch.cid)
+  assert.deepEqual(history.withdrawn, { cid: gone.cid, note: 'No longer true.', createdAt: gone.record.createdAt })
+  const entry = ({ cid, record }) => ({ cid, kind: record.kind, author: record.author, createdAt: record.createdAt, note: record.note, memory: record.memory, target: record.target })
+  assert.deepEqual(history.versions, [{ ...entry(first), status: 'superseded' }, { ...entry(patch), status: 'current' }])
+  assert.deepEqual(history.annotations, [entry(note)])
+  assert.deepEqual(history.rejected, [])
+  assert.deepEqual(history.unavailable, [])
+
+  wallet.author = () => otherAuthor
+  assert.equal((await service.history(first.cid)).own, false)
+  features.isEnabled = (id) => id !== 'wallet'
+  wallet.author = () => { throw new Error('the wallet must not be asked while the feature is off') }
+  assert.equal((await service.history(first.cid)).own, false)
+})
+
+test('the history names records whose object is missing and still loads', async () => {
+  const { service, memories, dir } = setup()
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  const patch = await service.patchMemory('m1')
+  fs.unlinkSync(path.join(dir, 'objects', `${patch.cid}.json`))
+  const history = await service.history(first.cid)
+  assert.equal(history.head, first.cid)
+  assert.deepEqual(history.versions.map((v) => [v.cid, v.status]), [[first.cid, 'current']])
+  assert.deepEqual(history.unavailable, [patch.cid])
+
+  fs.unlinkSync(path.join(dir, 'objects', `${first.cid}.json`))
+  await assert.rejects(service.history(first.cid), (e) => e.status === 409 && /root record is not available/.test(e.message))
+  await assert.rejects(service.history('bafkreiunknown'), (e) => e.status === 404)
+  await assert.rejects(service.history(patch.cid), (e) => e.status === 404)
+})
+
+test('the history orders two patches of one version by the author chain, through records of other roots', async () => {
+  const { service, store } = setup()
+  const sign = (m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), secretKey))
+  const root = await service.publishMemory('m1')
+  const own = async (fields) => {
+    const built = buildRecord({ author, prev: await store.headOf(author), root: null, target: null, memory: null, note: null, ...fields }, sign)
+    await store.add({ cid: built.cid, bytes: built.bytes, record: built.record, origin: 'own' })
+    return built
+  }
+  const snapshot = (text) => ({ ...root.record.memory, text })
+  // Signed first with a clock ahead, then an unrelated publish, then a second patch of the root with the clock behind
+  const ahead = await own({ kind: 'patch', root: root.cid, target: root.cid, createdAt: '2026-12-11T09:00:00.000Z', memory: snapshot('Ahead.') })
+  await own({ kind: 'publish', createdAt: '2026-12-11T08:00:00.000Z', memory: snapshot('Unrelated.') })
+  const later = await own({ kind: 'patch', root: root.cid, target: root.cid, createdAt: '2026-12-11T07:00:00.000Z', memory: snapshot('Later in the chain.') })
+  const history = await service.history(root.cid)
+  assert.equal(history.head, later.cid)
+  assert.equal(history.versions.find((v) => v.cid === ahead.cid).status, 'superseded')
+})
+
+test('the writers share one queue with publishing', async () => {
+  const { service, memories, store } = setup()
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  const [patch, note, gone, again] = await Promise.all([
+    service.patchMemory('m1'),
+    service.annotate(first.cid, { note: 'One.' }),
+    service.withdraw(first.cid),
+    service.withdraw(first.cid)
+  ])
+  assert.equal(note.record.prev, patch.cid)
+  assert.equal(gone.record.prev, note.cid)
+  assert.equal(again.cid, gone.cid)
+  assert.equal(again.reused, true)
+  assert.equal((await store.list()).length, 4)
 })

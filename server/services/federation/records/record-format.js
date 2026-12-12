@@ -230,6 +230,14 @@ function snapshotProblem(s) {
   return null
 }
 
+// The problem with a record's note, or null; a null note is no note
+function noteProblem(note) {
+  if (note === null) return null
+  if (typeof note !== 'string' || note.length < 1 || note.length > MAX_NOTE) return `note must be null or 1-${MAX_NOTE} characters`
+  if (!isWellFormed(note)) return 'note must be well-formed Unicode (no lone surrogates)'
+  return null
+}
+
 // What each kind requires of root, target, memory and note: 'null', 'set', or 'opt' (optional)
 const KIND_RULES = {
   publish: { root: 'null', target: 'null', memory: 'set', note: 'null' },
@@ -272,7 +280,8 @@ function shapeProblem(r) {
       return `${f} must be null or a CIDv1 raw sha2-256 base32 CID`
     }
   }
-  if (r.note !== null && !(typeof r.note === 'string' && r.note.length >= 1 && r.note.length <= MAX_NOTE)) return `note must be null or 1-${MAX_NOTE} characters`
+  const note = noteProblem(r.note)
+  if (note) return note
   if (typeof r.sig !== 'string' || !r.sig) return 'sig must be a base58 signature'
   return r.memory === null ? null : snapshotProblem(r.memory)
 }
@@ -338,6 +347,7 @@ module.exports = {
   snapshotHash,
   contentHash,
   snapshotProblem,
+  noteProblem,
   buildRecord,
   verifyRecord
 }
