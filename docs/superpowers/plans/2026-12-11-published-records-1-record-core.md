@@ -27,7 +27,7 @@
 ## Review Focus
 
 1. **A memory outside the bounds** (empty text, text over 4,000 characters, 21 tags): publishing is refused with a 400 that names the field, and nothing is written. Tested in Task 1 (verify) and Task 3 (publish).
-2. **No wallet, or IPFS off or unreachable:** publishing answers 409 with a sentence that says which one, and nothing is written to the store, the log or the graph. Tested in Task 3.
+2. **No wallet, or IPFS off or unreachable:** with no wallet or IPFS off, publishing answers 409 with a sentence that says which one; with the IPFS node unreachable it answers 502. Either way nothing is written to the store, the log or the graph. Tested in Task 3.
 3. **The IPFS node returns a different CID than the computed one:** the publish fails loudly with a 502, and nothing is logged or pointed at. Tested in Task 3.
 4. **Publishing the same memory twice** (double click, or a retry after the graph write failed): one record exists; the second call returns the first record. Tested in Task 3.
 5. **A torn log** (the process died mid-append, leaving a half line, or an object file with no log line): the store starts, skips the half line, and still refuses to overwrite the existing object. Tested in Task 2.

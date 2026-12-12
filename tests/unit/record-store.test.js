@@ -183,3 +183,22 @@ test('isOwnDigest knows the digest of every own record, after a reload too, and 
     assert.equal(await s.isOwnDigest('00'.repeat(32)), false)
   }
 })
+
+test('findOwnRootBySnapshot skips an own object that is missing or does not verify; get stays strict', async () => {
+  const { snapshotHash } = require('../../server/services/federation/records/record-format')
+  const dir = tmp()
+  const store = createRecordStore({ dir })
+  const gone = buildRecord(sample(), sign)
+  const damaged = buildRecord(sample({ createdAt: '2026-12-11T00:00:01.000Z', memory: { ...sample().memory, text: 'Damaged.' } }), sign)
+  const kept = buildRecord(sample({ createdAt: '2026-12-11T00:00:02.000Z', memory: { ...sample().memory, text: 'Kept.' } }), sign)
+  for (const r of [gone, damaged, kept]) await store.add({ ...r, origin: 'own' })
+  fs.rmSync(path.join(dir, 'objects', `${gone.cid}.json`))
+  fs.writeFileSync(path.join(dir, 'objects', `${damaged.cid}.json`), damaged.bytes.toString().replace('Damaged.', 'Changed!'))
+
+  for (const s of [store, createRecordStore({ dir })]) {
+    assert.equal(await s.findOwnRootBySnapshot(snapshotHash(kept.record.memory)), kept.cid)
+    assert.equal(await s.findOwnRootBySnapshot(snapshotHash(gone.record.memory)), null)
+    assert.equal(await s.findOwnRootBySnapshot(snapshotHash(damaged.record.memory)), null)
+    await assert.rejects(s.get(gone.cid), { code: 'ENOENT' })
+  }
+})

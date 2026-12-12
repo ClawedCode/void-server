@@ -124,12 +124,14 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return headByAuthor.get(author) ?? null
   }
 
+  // An own object that is missing or does not verify is skipped, so one damaged file cannot stop every publish
   const findOwnRootBySnapshot = async (hash) => {
     await load()
     for (const entry of entries.values()) {
       if (entry.origin !== OWN || entry.kind !== 'publish') continue
-      const stored = await get(entry.cid)
-      if (snapshotHash(stored.record.memory) === hash) return entry.cid
+      const bytes = await fs.promises.readFile(objectFile(entry.cid)).catch(() => null)
+      const verified = bytes ? verifyRecord(bytes, entry.cid) : null
+      if (verified?.ok && snapshotHash(verified.record.memory) === hash) return entry.cid
     }
     return null
   }

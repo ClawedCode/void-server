@@ -9,7 +9,9 @@ const ROOT = path.join(__dirname, '../../..')
 const KNOWN = new Set([
   'server/services/ai/config-store.js -> server/services/ai/materialize.js -> server/services/ai/runtimes/ollama.js',
   'server/services/federation/audio-sync-service.js -> server/services/federation/federation-service.js -> server/services/federation/relay-client-service.js',
-  'server/services/federation/federation-service.js -> server/services/federation/relay-client-service.js -> server/services/federation/memory-sync-service.js'
+  'server/services/federation/federation-service.js -> server/services/federation/relay-client-service.js -> server/services/federation/memory-sync-service.js',
+  // Both sides lazy: getRecordService() wires ipfs-service in, and ipfs-service's unpin guard asks the record service
+  'server/services/federation/records/record-service.js -> server/services/ipfs-service.js'
 ])
 
 const jsFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

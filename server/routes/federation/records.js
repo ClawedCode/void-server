@@ -2,7 +2,7 @@
 //
 // GET  /api/federation/records/status               whether publishing is available, and why not
 // GET  /api/federation/records/own                  records this server published
-// POST /api/federation/records/publish/:memoryId    publish a shared memory (201; same memory unchanged reuses its record)
+// POST /api/federation/records/publish/:memoryId    publish a shared memory (201; 200 when it reuses the record already published)
 
 const express = require('express');
 const { requireFederationRole } = require('../../middleware/federation-auth');
@@ -26,7 +26,7 @@ router.post('/records/publish/:memoryId', requireFederationRole('admin'), async 
   const { memoryId } = req.params;
   const { cid, record, reused } = await getRecordService().publishMemory(memoryId);
   audit.record(req, 'federation.record.publish', memoryId, { cid, reused });
-  res.status(201).json({ success: true, cid, reused, record });
+  res.status(reused ? 200 : 201).json({ success: true, cid, reused, record });
 });
 
 module.exports = router;

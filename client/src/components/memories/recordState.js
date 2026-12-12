@@ -1,13 +1,15 @@
 // Pure helper: which published-record control a memory row shows.
-// Order: published record, legacy pin, shared and publishable, shared but not available, nothing.
+// Order: published record, legacy pin (Publish as record only when shared, as the server requires), shared and
+// publishable, shared but not available, nothing.
 import { SHARED, scopeOf } from './memoryScope.js';
 
 export const recordState = (memory, status) => {
   const available = Boolean(status?.available);
+  const shared = scopeOf(memory) === SHARED;
   if (memory?.record) return { kind: 'published', cid: memory.record.head };
-  if (memory?.legacyPin) return { kind: 'legacy', canPublish: available };
+  if (memory?.legacyPin) return { kind: 'legacy', canPublish: available && shared };
   // Status not loaded yet: show no publish action rather than a misleading disabled one
-  if (scopeOf(memory) === SHARED && status) {
+  if (shared && status) {
     return available
       ? { kind: 'publish', disabled: false }
       : {
@@ -18,3 +20,9 @@ export const recordState = (memory, status) => {
   }
   return { kind: 'none' };
 };
+
+// The status to show when GET /api/federation/records/status fails: not available, with the server's message
+export const statusAfterError = err => ({
+  available: false,
+  reason: err?.message || 'Could not check publishing',
+});

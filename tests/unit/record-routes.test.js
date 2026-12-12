@@ -13,16 +13,20 @@ const recordRoutes = require('../../server/routes/federation/records')
 const CID = 'bafkreitest'
 const SECRET = 'a private thought'
 
-const start = async (t, publish, anonymous = false) => {
+const OWN_ENTRY = { cid: CID, kind: 'publish', author: '0xabc', root: null, target: 'mem_1', at: '2026-01-01T00:00:00.000Z' }
+
+// role: the federation role the caller has (null for none)
+const start = async (t, publish, role = 'local') => {
   const records = getRecordService()
   const audits = []
   t.mock.method(audit, 'record', (req, action, target, detail) => { audits.push({ action, target, detail }) })
   t.mock.method(records, 'availability', () => ({ available: true, reason: null, author: '0xabc' }))
-  t.mock.method(records, 'listOwn', async () => [{ cid: CID, kind: 'publish', author: '0xabc', root: null, target: 'mem_1', at: '2026-01-01T00:00:00.000Z' }])
+  // The store's entry carries more than the route may show (origin, and anything added later)
+  t.mock.method(records, 'listOwn', async () => [{ ...OWN_ENTRY, origin: 'own', extra: SECRET }])
   t.mock.method(records, 'publishMemory', publish || (async () => ({ cid: CID, reused: false, record: { kind: 'publish', text: SECRET } })))
   const app = express()
   app.use(express.json())
-  app.use((req, res, next) => { if (!anonymous) req.federationAuth = { role: 'local', isLocal: true }; next() })
+  app.use((req, res, next) => { if (role) req.federationAuth = { role, isLocal: role === 'local' }; next() })
   app.use('/api/federation', recordRoutes)
   app.use(errorHandler)
   const { url } = await listen(app, t)
@@ -44,8 +48,7 @@ test('GET /records/own returns the own records with a count', async (t) => {
   const { call } = await start(t)
   const res = await call('GET', '/records/own')
   assert.equal(res.status, 200)
-  assert.equal(res.body.count, 1)
-  assert.equal(res.body.records[0].cid, CID)
+  assert.deepEqual(res.body, { success: true, count: 1, records: [OWN_ENTRY] })
 })
 
 test('POST /records/publish/:memoryId returns 201 and audits ids only', async (t) => {
@@ -60,6 +63,14 @@ test('POST /records/publish/:memoryId returns 201 and audits ids only', async (t
   assert.ok(!JSON.stringify(audits).includes(SECRET))
 })
 
+test('POST /records/publish/:memoryId answers 200 when it reuses the record already published', async (t) => {
+  const { call, audits } = await start(t, async () => ({ cid: CID, reused: true, record: { kind: 'publish' } }))
+  const res = await call('POST', '/records/publish/mem_1')
+  assert.equal(res.status, 200)
+  assert.equal(res.body.reused, true)
+  assert.deepEqual(audits, [{ action: 'federation.record.publish', target: 'mem_1', detail: { cid: CID, reused: true } }])
+})
+
 test('a service HttpError reaches the client with its status and writes no audit entry', async (t) => {
   const { call, audits } = await start(t, async () => { throw new HttpError(409, 'Memory is not shared') })
   const res = await call('POST', '/records/publish/mem_1')
@@ -69,8 +80,18 @@ test('a service HttpError reaches the client with its status and writes no audit
 })
 
 test('the routes refuse a caller that is not an admin', async (t) => {
-  const { call, records } = await start(t, undefined, true)
+  const { call, records } = await start(t, undefined, null)
   const res = await call('POST', '/records/publish/mem_1')
   assert.equal(res.status, 403)
   assert.equal(records.publishMemory.mock.calls.length, 0)
+})
+
+test('the routes refuse a federation peer', async (t) => {
+  const { call, records, audits } = await start(t, undefined, 'peer')
+  for (const [method, route] of [['POST', '/records/publish/mem_1'], ['GET', '/records/own'], ['GET', '/records/status']]) {
+    const res = await call(method, route)
+    assert.equal(res.status, 403, route)
+  }
+  assert.equal(records.publishMemory.mock.calls.length, 0)
+  assert.equal(audits.length, 0)
 })

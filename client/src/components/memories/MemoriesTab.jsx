@@ -16,6 +16,7 @@ import toast from 'react-hot-toast';
 import { LoadError, Spinner, confirm } from '../ui';
 import MemoryEditorModal from './MemoryEditorModal';
 import RecordBadge from './RecordBadge';
+import { statusAfterError } from './recordState.js';
 import {
   filterByScope,
   isScope,
@@ -90,12 +91,12 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
   // The open editor: { memory } to edit one, { memory: null } for a new one, null when closed
   const [editor, setEditor] = useState(null);
 
-  // Whether this install can publish records; a failed check means not available
+  // Whether this install can publish records; a failed check means not available, with the server's reason
   const [recordStatus, setRecordStatus] = useState(null);
   useEffect(() => {
     apiJson('/api/federation/records/status')
       .then(setRecordStatus)
-      .catch(() => setRecordStatus({ available: false, reason: 'Could not check publishing' }));
+      .catch(err => setRecordStatus(statusAfterError(err)));
   }, []);
 
   useEffect(() => {
