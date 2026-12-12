@@ -24,7 +24,7 @@ const start = async (t, publish, role = 'local') => {
   // The store's entry carries more than the route may show (origin, and anything added later)
   t.mock.method(records, 'listOwn', async () => [{ ...OWN_ENTRY, origin: 'own', extra: SECRET }])
   const result = (extra) => async () => ({ cid: CID, record: { kind: 'x', text: SECRET }, ...extra })
-  t.mock.method(records, 'patchMemory', result())
+  t.mock.method(records, 'patchMemory', result({ reused: false }))
   t.mock.method(records, 'withdraw', result({ reused: false }))
   t.mock.method(records, 'annotate', result())
   t.mock.method(records, 'history', async () => ({ root: CID, status: 'live', entries: [] }))
@@ -124,9 +124,19 @@ test('POST /records/patch/:memoryId returns 201 and audits ids and the note leng
   assert.equal(res.status, 201)
   assert.equal(res.body.success, true)
   assert.equal(res.body.cid, CID)
+  assert.equal(res.body.reused, false)
   assert.deepEqual(records.patchMemory.mock.calls[0].arguments, ['mem_1', { note: SECRET }])
-  assert.deepEqual(audits, [{ action: 'federation.record.patch', target: 'mem_1', detail: { cid: CID, noteLength: SECRET.length } }])
+  assert.deepEqual(audits, [{ action: 'federation.record.patch', target: 'mem_1', detail: { cid: CID, reused: false, noteLength: SECRET.length } }])
   assert.ok(!JSON.stringify(audits).includes(SECRET))
+})
+
+test('POST /records/patch/:memoryId answers 200 when it re-points the memory at the patch already published', async (t) => {
+  const { call, audits, records } = await start(t)
+  records.patchMemory.mock.mockImplementation(async () => ({ cid: CID, reused: true, record: { kind: 'patch' } }))
+  const res = await call('POST', '/records/patch/mem_1')
+  assert.equal(res.status, 200)
+  assert.equal(res.body.reused, true)
+  assert.deepEqual(audits, [{ action: 'federation.record.patch', target: 'mem_1', detail: { cid: CID, reused: true, noteLength: 0 } }])
 })
 
 test('POST /records/withdraw/:root answers 201, or 200 when reused, and audits ids and the note length only', async (t) => {

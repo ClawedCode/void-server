@@ -4,7 +4,7 @@
 // GET  /api/federation/records/own                  records this server published
 // POST /api/federation/records/publish/:memoryId    publish a shared memory (201; 200 when it reuses the record already published)
 // GET  /api/federation/records/history/:root        the lineage of a root record: patches, withdrawal and annotations
-// POST /api/federation/records/patch/:memoryId      publish the memory's current text as a patch of its record (201), body { note? }
+// POST /api/federation/records/patch/:memoryId      publish the memory's current text as a patch of its record (201; 200 when it re-points at the patch already published), body { note? }
 // POST /api/federation/records/withdraw/:root       withdraw a published record (201; 200 when already withdrawn), body { note? }
 // POST /api/federation/records/annotate/:cid        annotate any record with a note (201), body { note }
 
@@ -55,9 +55,9 @@ router.get('/records/history/:root', requireFederationRole('admin'), async (req,
 router.post('/records/patch/:memoryId', requireFederationRole('admin'), async (req, res) => {
   const { memoryId } = req.params;
   const note = optionalNote(req);
-  const { cid, record } = await getRecordService().patchMemory(memoryId, { note });
-  audit.record(req, 'federation.record.patch', memoryId, { cid, noteLength: note?.length ?? 0 });
-  res.status(201).json({ success: true, cid, record });
+  const { cid, record, reused } = await getRecordService().patchMemory(memoryId, { note });
+  audit.record(req, 'federation.record.patch', memoryId, { cid, reused, noteLength: note?.length ?? 0 });
+  res.status(reused ? 200 : 201).json({ success: true, cid, reused, record });
 });
 
 router.post('/records/withdraw/:root', requireFederationRole('admin'), async (req, res) => {

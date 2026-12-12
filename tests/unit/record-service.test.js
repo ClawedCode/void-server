@@ -9,7 +9,7 @@ const nacl = require('tweetnacl')
 const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
 
-const { snapshotOf, snapshotHash, contentHash, cidDigest, buildRecord } = require('../../server/services/federation/records/record-format')
+const { snapshotOf, snapshotHash, contentHash, cidDigest, cidOf, buildRecord } = require('../../server/services/federation/records/record-format')
 const { createRecordStore } = require('../../server/services/federation/records/record-store')
 const { createRecordService } = require('../../server/services/federation/records/record-service')
 
@@ -39,7 +39,8 @@ function setup() {
   const memories = new Map([['m1', fakeMemory('m1', 'The loom holds.')], ['m2', fakeMemory('m2', 'A second thought.')]])
   const pointers = new Map()
   const keys = { [author]: secretKey, [otherAuthor]: other.secretKey }
-  const wallet = { author: () => author, sign: (a, m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), keys[a])) }
+  const signCalls = []
+  const wallet = { author: () => author, sign: (a, m) => (signCalls.push(a), bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), keys[a]))) }
   const addCalls = []
   const ipfs = { addRecord: async (bytes, cid) => (addCalls.push(cid), cid) }
   const withdrawnCalls = []
@@ -54,14 +55,15 @@ function setup() {
     markWithdrawn: async (root, at) => {
       withdrawnCalls.push([root, at])
       for (const memory of memories.values()) if (memory.record?.root === root) memory.record.withdrawnAt = at
-    }
+    },
+    rootInUse: async (root, exceptId) => [...memories.values()].some((m) => m.id !== exceptId && m.record?.root === root)
   }
   const features = { isEnabled: () => true }
   // One second later on every call, so records sort by time
   let tick = 0
   const now = () => new Date(Date.UTC(2026, 11, 11, 0, 0, tick++))
   const service = createRecordService({ store, wallet, ipfs, graph, features, now })
-  return { dir, store, memories, pointers, wallet, ipfs, graph, features, service, addCalls, withdrawnCalls }
+  return { dir, store, memories, pointers, wallet, ipfs, graph, features, service, addCalls, withdrawnCalls, signCalls }
 }
 
 test('publishing writes one verified own record and points the memory at it', async () => {
@@ -213,8 +215,9 @@ test('availability names what is missing', () => {
 
 // A refusal with this status and message that adds nothing to the store, IPFS or the graph
 const refusesWithoutWriting = async (ctx, call, status, pattern) => {
-  const before = { records: (await ctx.store.list()).length, adds: ctx.addCalls.length, pointers: JSON.stringify([...ctx.pointers]), withdrawn: ctx.withdrawnCalls.length }
+  const before = { records: (await ctx.store.list()).length, adds: ctx.addCalls.length, pointers: JSON.stringify([...ctx.pointers]), withdrawn: ctx.withdrawnCalls.length, signs: ctx.signCalls.length }
   await assert.rejects(call(), (e) => e.status === status && pattern.test(e.message))
+  assert.equal(ctx.signCalls.length, before.signs)
   assert.equal((await ctx.store.list()).length, before.records)
   assert.equal(ctx.addCalls.length, before.adds)
   assert.equal(JSON.stringify([...ctx.pointers]), before.pointers)
@@ -225,7 +228,8 @@ test('patching an edited memory publishes a patch of the root and points the mem
   const { service, memories, pointers, addCalls } = setup()
   const first = await service.publishMemory('m1')
   memories.get('m1').content.text = 'The loom holds, mended.'
-  const { cid, record } = await service.patchMemory('m1', { note: 'Fixed a word.' })
+  const { cid, record, reused } = await service.patchMemory('m1', { note: 'Fixed a word.' })
+  assert.equal(reused, false)
   assert.equal(record.kind, 'patch')
   assert.equal(record.root, first.cid)
   assert.equal(record.target, first.cid)
@@ -440,4 +444,162 @@ test('the writers share one queue with publishing', async () => {
   assert.equal(again.cid, gone.cid)
   assert.equal(again.reused, true)
   assert.equal((await store.list()).length, 4)
+})
+
+// A record signed by `who` and held in the store as received from a peer, or as own
+const heldRecord = async (store, who, fields, origin = 'peer-1') => {
+  const keys = who === author ? secretKey : other.secretKey
+  const sign = (m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), keys))
+  const built = buildRecord({ author: who, prev: null, root: null, target: null, memory: null, note: null, createdAt: '2026-12-11T12:00:00.000Z', ...fields }, sign)
+  await store.add({ cid: built.cid, bytes: built.bytes, record: built.record, origin })
+  return built
+}
+
+test('a patch retried after its pointer write failed points the memory at it and writes nothing new', async () => {
+  const ctx = setup()
+  const { service, memories, graph, pointers, store, addCalls, signCalls } = ctx
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  const setPointers = graph.setRecordPointers
+  graph.setRecordPointers = async () => { throw new Error('neo4j down') }
+  await assert.rejects(service.patchMemory('m1'))
+  graph.setRecordPointers = setPointers
+  const records = (await store.list()).length
+  const adds = addCalls.length
+  const signs = signCalls.length
+
+  const retry = await service.patchMemory('m1')
+  assert.equal(retry.reused, true)
+  assert.equal(retry.record.kind, 'patch')
+  assert.equal(retry.record.target, first.cid)
+  assert.deepEqual(pointers.get('m1'), pointersFor(first.cid, retry.cid, author, retry.record.memory))
+  assert.equal((await store.list()).length, records)
+  assert.equal(addCalls.length, adds)
+  assert.equal(signCalls.length, signs)
+  // Now the pointers are current: nothing has changed
+  await refusesWithoutWriting(ctx, () => service.patchMemory('m1'), 409, /Nothing has changed/)
+})
+
+test('a patch with nothing changed but a stale content hash re-points the memory at the current version', async () => {
+  const ctx = setup()
+  const { service, memories, pointers, signCalls } = ctx
+  const first = await service.publishMemory('m1')
+  // Published before content hashes: the graph reports the memory edited although its content matches the record
+  memories.get('m1').record.edited = true
+  pointers.clear()
+  const signs = signCalls.length
+  const again = await service.patchMemory('m1')
+  assert.equal(again.reused, true)
+  assert.equal(again.cid, first.cid)
+  assert.deepEqual(pointers.get('m1'), pointersFor(first.cid, first.cid, author, first.record.memory))
+  assert.equal(signCalls.length, signs)
+})
+
+test('a note can only be added to the root, an accepted version or the withdrawal', async () => {
+  const ctx = setup()
+  const { service, memories, store } = ctx
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  const patch = await service.patchMemory('m1')
+  const note = await service.annotate(patch.cid, { note: 'A note.' })
+  const foreignPatch = await heldRecord(store, otherAuthor, { kind: 'patch', root: first.cid, target: first.cid, memory: { ...first.record.memory, text: 'Not theirs.' } })
+  const refusal = /Only a record in a published history can be annotated/
+  await refusesWithoutWriting(ctx, () => service.annotate(note.cid, { note: 'On a note.' }), 400, refusal)
+  await refusesWithoutWriting(ctx, () => service.annotate(foreignPatch.cid, { note: 'On a rejected patch.' }), 400, refusal)
+  const gone = await service.withdraw(first.cid)
+  const onWithdrawal = await service.annotate(gone.cid, { note: 'Why it was withdrawn.' })
+  assert.deepEqual([onWithdrawal.record.root, onWithdrawal.record.target], [first.cid, gone.cid])
+  assert.deepEqual((await service.history(first.cid)).annotations.map((a) => a.cid), [note.cid, onWithdrawal.cid])
+})
+
+test('a note on a record whose root is not available, or whose log entry has no root, is refused', async () => {
+  const ctx = setup()
+  const { service, memories, store, dir } = ctx
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  const patch = await service.patchMemory('m1')
+  // A held annotation of a root this server does not hold
+  const unheldRoot = cidOf(Buffer.from('a root held elsewhere'))
+  const stray = await heldRecord(store, otherAuthor, { kind: 'annotate', root: unheldRoot, target: unheldRoot, note: 'Elsewhere.' })
+  await refusesWithoutWriting(ctx, () => service.annotate(stray.cid, { note: 'Hi.' }), 409, /root record is not available/)
+  // A log line for a patch without a root (hand-edited log): refused, not a 500
+  const rootless = cidOf(Buffer.from('a patch logged without its root'))
+  fs.appendFileSync(path.join(dir, 'log.jsonl'), `${JSON.stringify({ at: '2026-12-12T00:00:00.000Z', cid: rootless, kind: 'patch', author, root: null, target: first.cid, origin: 'own' })}\n`)
+  const reloaded = createRecordService({ store: createRecordStore({ dir }), wallet: ctx.wallet, ipfs: ctx.ipfs, graph: ctx.graph, features: ctx.features })
+  await assert.rejects(reloaded.annotate(rootless, { note: 'Hi.' }), (e) => e.status === 409 && /root record is not available/.test(e.message))
+  fs.unlinkSync(path.join(dir, 'objects', `${first.cid}.json`))
+  await refusesWithoutWriting(ctx, () => service.annotate(patch.cid, { note: 'Hi.' }), 409, /root record is not available/)
+})
+
+test('a memory with the same snapshot as a root another memory uses, or a patched root, gets a fresh record', async () => {
+  const { service, memories, store } = setup()
+  const first = await service.publishMemory('m1')
+  memories.get('m2').content.text = 'The loom holds.'
+  const second = await service.publishMemory('m2')
+  assert.equal(second.reused, false)
+  assert.notEqual(second.cid, first.cid)
+
+  memories.get('m1').content.text = 'Edited.'
+  await service.patchMemory('m1')
+  memories.set('m3', fakeMemory('m3', 'The loom holds.'))
+  const third = await service.publishMemory('m3')
+  assert.equal(third.reused, false)
+  assert.equal((await store.list()).filter((e) => e.kind === 'publish').length, 3)
+})
+
+test('a memory with the same snapshot as a withdrawn root, or one with an unavailable record, gets a fresh record', async () => {
+  const { service, memories, dir, graph } = setup()
+  const setPointers = graph.setRecordPointers
+  const first = await service.publishMemory('m1')
+  await service.withdraw(first.cid)
+  memories.delete('m1')
+  memories.get('m2').content.text = 'The loom holds.'
+  const second = await service.publishMemory('m2')
+  assert.equal(second.reused, false)
+
+  // m3's first publish stores its record but the pointer write fails; then one of the root's records goes missing
+  memories.set('m3', fakeMemory('m3', 'A third thought.'))
+  graph.setRecordPointers = async () => { throw new Error('neo4j down') }
+  await assert.rejects(service.publishMemory('m3'))
+  graph.setRecordPointers = setPointers
+  const lost = (await service.listOwn()).find((e) => e.kind === 'publish' && e.cid !== first.cid && e.cid !== second.cid)
+  await service.annotate(lost.cid, { note: 'Context.' })
+  const annotation = (await service.listOwn()).find((e) => e.kind === 'annotate' && e.root === lost.cid)
+  fs.unlinkSync(path.join(dir, 'objects', `${annotation.cid}.json`))
+  const third = await service.publishMemory('m3')
+  assert.equal(third.reused, false)
+  assert.notEqual(third.cid, lost.cid)
+})
+
+test('patching or withdrawing refuses when a record of the history is missing', async () => {
+  const ctx = setup()
+  const { service, memories, dir } = ctx
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  const patch = await service.patchMemory('m1')
+  memories.get('m1').content.text = 'Edited again.'
+  fs.unlinkSync(path.join(dir, 'objects', `${patch.cid}.json`))
+  const refusal = /Some records in this history are not available on this server, so it cannot be changed/
+  await refusesWithoutWriting(ctx, () => service.patchMemory('m1'), 409, refusal)
+  await refusesWithoutWriting(ctx, () => service.withdraw(first.cid), 409, refusal)
+
+  const fresh = setup()
+  const root = await fresh.service.publishMemory('m1')
+  const gone = await fresh.service.withdraw(root.cid)
+  fs.unlinkSync(path.join(fresh.dir, 'objects', `${gone.cid}.json`))
+  fresh.memories.get('m1').content.text = 'Edited.'
+  await refusesWithoutWriting(fresh, () => fresh.service.patchMemory('m1'), 409, refusal)
+  await refusesWithoutWriting(fresh, () => fresh.service.withdraw(root.cid), 409, refusal)
+})
+
+test('publishing a withdrawn memory again marks it withdrawn', async () => {
+  const { service, memories, withdrawnCalls } = setup()
+  const first = await service.publishMemory('m1')
+  const gone = await service.withdraw(first.cid)
+  memories.get('m1').record.withdrawnAt = null
+  withdrawnCalls.length = 0
+  const again = await service.publishMemory('m1')
+  assert.equal(again.reused, true)
+  assert.deepEqual(withdrawnCalls, [[first.cid, gone.record.createdAt]])
+  assert.equal(memories.get('m1').record.withdrawnAt, gone.record.createdAt)
 })
