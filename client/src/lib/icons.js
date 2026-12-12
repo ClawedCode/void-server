@@ -1,10 +1,11 @@
 // Lucide icons by name, without bundling the whole icon set into the entry chunk.
 // Names are lucide's kebab-case names as the nav manifest, plugin manifests and the icon picker use
 // them; PascalCase names and lucide-react's export aliases (HomeIcon, LucideHome) resolve too.
-// Icons the app names up front are imported statically (here, and the picker's list via
-// registerIcons); any other name loads its own small chunk through lucide's dynamic import map on
-// first use. A name lucide doesn't know resolves to Box. Plain logic (no React) so it can be tested
-// under node; NavIcon.jsx renders it.
+// Icons the app names up front are imported statically (here, the nav icons of the plugins
+// discovered at build time via NavIcon.jsx, and the picker's list via registerIcons); any other
+// name loads its own small chunk through lucide's dynamic import map on first use. A name lucide
+// doesn't know resolves to Box. Plain logic (no React) so it can be tested under node; NavIcon.jsx
+// renders it.
 import {
   BoxIcon,
   BracesIcon,
@@ -27,18 +28,9 @@ import {
   ZapIcon,
 } from 'lucide-react';
 
-export const kebabToPascal = name =>
-  String(name)
-    .split('-')
-    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-    .join('');
+import { iconKey } from './iconName.js';
 
-// One key per icon: no lucide icon name starts with "lucide" or ends with "icon", so the alias
-// prefix and suffix can always be dropped.
-const iconKey = name =>
-  kebabToPascal(name)
-    .replace(/^Lucide(?=[A-Z0-9])/, '')
-    .replace(/(?<=.)Icon$/, '');
+export { kebabToPascal } from './iconName.js';
 
 const known = new Map();
 

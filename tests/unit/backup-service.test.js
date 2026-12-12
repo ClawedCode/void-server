@@ -341,5 +341,52 @@ test('restoreFromFile reads gzipped exports', async (t) => {
   const result = await service.restoreFromFile('backup_x.json.gz')
   assert.equal(result.success, true)
   assert.equal(result.stats.users, 1)
-  assert.equal((await service.restoreFromFile('backup_missing.json')).success, false)
+  await assert.rejects(service.restoreFromFile('backup_missing.json'), { status: 404, message: 'Backup file not found: backup_missing.json' })
+})
+
+test('restoreBackup with Neo4j down reports it as the error', async (t) => {
+  const { service } = await makeExporter(t, { available: false })
+  const result = await service.restoreBackup({ metadata: {} })
+  assert.equal(result.success, false)
+  assert.equal(result.error, BackupService.NEO4J_UNAVAILABLE)
+  assert.deepEqual(result.errors, [BackupService.NEO4J_UNAVAILABLE])
+})
+
+// ---- health check -----------------------------------------------------------
+
+// A graph that answers each count query from `counts` (keyed by a fragment of the query) or rejects
+const countingGraph = (counts, { fail = null } = {}) => ({
+  reads: [],
+  isAvailable: async () => true,
+  async read(cypher) {
+    this.reads.push(cypher)
+    if (fail && cypher.includes(fail)) throw new Error('count query timed out')
+    const [, count] = Object.entries(counts).find(([fragment]) => cypher.includes(fragment))
+    return [{ count: { toNumber: () => count } }]
+  }
+})
+
+test('runHealthCheck counts each relationship once with a directed match', async () => {
+  const { service } = makeService()
+  service.neo4j = countingGraph({ 'm:Memory': 5, 'u:User': 2, '[r]': 3 })
+  const result = await service.runHealthCheck()
+  assert.deepEqual(result, { success: true, healthy: true, stats: { memories: 5, users: 2, relationships: 3 } })
+  assert.ok(service.neo4j.reads.includes('MATCH ()-[r]->() RETURN count(r) as count'))
+})
+
+test('runHealthCheck reports a failed count query as unhealthy instead of a zero count', async () => {
+  const { service } = makeService()
+  service.neo4j = countingGraph({ 'm:Memory': 5, 'u:User': 2, '[r]': 3 }, { fail: '[r]' })
+  const result = await service.runHealthCheck()
+  assert.equal(result.success, false)
+  assert.equal(result.healthy, false)
+  assert.equal(result.error, 'count query timed out')
+  assert.match(result.message, /count query timed out/)
+  assert.equal(result.stats, undefined)
+})
+
+test('runHealthCheck with Neo4j down is unhealthy', async () => {
+  const { service } = makeService()
+  service.neo4j = { isAvailable: async () => false }
+  assert.deepEqual(await service.runHealthCheck(), { success: false, healthy: false, message: 'Neo4j is not available' })
 })
