@@ -391,15 +391,22 @@ function pluginMigrationOptions({ pluginName, pluginPath, manifest, dataRoot }) 
 }
 
 // Plugins the loader would load (valid name, not disabled) that ship a migrations/ directory.
+// A plugin that needs a newer server than appVersion is skipped (logged), as loadPlugin skips it.
 // A manifest.json that does not parse throws, naming the file.
-function findMigratablePlugins({ pluginDirs, pluginConfig = {} }) {
+function findMigratablePlugins({ pluginDirs, pluginConfig = {}, appVersion = null, log = console }) {
   return findPluginPaths(pluginDirs)
     .filter(pluginPath => fs.existsSync(path.join(pluginPath, 'migrations')))
     .flatMap(pluginPath => {
       const manifest = loadPluginManifest(pluginPath);
       const pluginName = manifest?.name || path.basename(pluginPath);
       const enabled = pluginConfig[pluginName]?.enabled !== false;
-      return isPluginName(pluginName) && enabled ? [{ pluginName, pluginPath, manifest }] : [];
+      if (!isPluginName(pluginName) || !enabled) return [];
+      const tooOld = minServerVersionError(manifest, appVersion);
+      if (tooOld) {
+        log.info(`⏭️ Skipping migrations for ${pluginName}: ${tooOld}`);
+        return [];
+      }
+      return [{ pluginName, pluginPath, manifest }];
     });
 }
 
