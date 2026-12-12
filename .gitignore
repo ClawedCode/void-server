@@ -33,6 +33,7 @@ Thumbs.db
 plugins/*
 !plugins/README.md
 !plugins/manifest.json
+!plugins/AGENTS.md
 !plugins/void-plugin-ascii/
 !plugins/void-plugin-verify/
 !plugins/void-plugin-mud/
@@ -62,6 +63,10 @@ data/*
 backups/*
 
 .playwright-mcp
+
+# Claude Code: repo skills in .claude/skills/ are tracked; worktrees and local settings are not
+.claude/worktrees/
+.claude/settings.local.json
 
 # Test reports and build outputs (generated artifacts)
 tests/e2e/reports/

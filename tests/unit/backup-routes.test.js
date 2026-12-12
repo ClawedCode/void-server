@@ -53,6 +53,12 @@ test('owner requests reach the route handlers', async (t) => {
   const missing = await post('/restore', {})
   assert.equal(missing.status, 400)
   assert.equal(missing.body.error, 'fileName is required')
+  // A non-string fileName is the caller's error, not a 500
+  for (const fileName of [42, ['backup_x.json'], { name: 'backup_x.json' }, true]) {
+    const res = await post('/restore', { fileName })
+    assert.equal(res.status, 400, JSON.stringify(fileName))
+    assert.deepEqual(res.body, { success: false, error: 'fileName must be a string' })
+  }
   const upload = await post('/restore/upload', {})
   assert.equal(upload.status, 400)
 })

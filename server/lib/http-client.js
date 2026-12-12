@@ -195,12 +195,6 @@ const del = (url, options = {}) =>
   request(url, { ...options, method: 'DELETE' });
 
 /**
- * Convenience method for JSON POST
- */
-const postJson = (url, body, options = {}) =>
-  post(url, { ...options, body });
-
-/**
  * Convenience method for fetching JSON data
  */
 const getJson = async (url, options = {}) => {
@@ -259,7 +253,6 @@ module.exports = {
   put,
   patch,
   delete: del,
-  postJson,
   getJson,
   BodyTooLargeError,
   readCapped,

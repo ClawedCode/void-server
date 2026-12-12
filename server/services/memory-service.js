@@ -4,21 +4,14 @@
  * Manages memory CRUD operations; Neo4j is the only store. Without it the calls answer 503.
  */
 
-const fs = require('fs').promises;
-const fsSync = require('fs');
-const path = require('path');
 const { randomUUID } = require('crypto');
 const { HttpError } = require('../lib/http-error');
-const { dataPath } = require('../utils/data-dir');
 const { getNeo4jService } = require('./neo4j-service');
 const { getEmbeddingService } = require('./embedding-service');
 const { getHybridSearch } = require('./memory-search');
 const { SHARED, activeScopes, parseScope, scopeOf } = require('./memory-scope');
 const { buildMemoryListQuery } = require('./memory-list-query');
 const { toNumber } = require('../lib/neo4j-number');
-
-const CONFIG_DIR = dataPath('memories');
-const MEMORIES_FILE = path.join(CONFIG_DIR, 'memories.json');
 
 // Category and stage configurations
 const CATEGORIES = {
@@ -160,17 +153,6 @@ async function requireNeo4j(action) {
   return neo4j;
 }
 
-/**
- * Load the memories.json file left by older installs (only syncToNeo4j reads it; nothing writes it)
- */
-async function loadFromFile() {
-  if (!fsSync.existsSync(MEMORIES_FILE)) {
-    return { version: '2.0', memories: [] };
-  }
-  const data = await fs.readFile(MEMORIES_FILE, 'utf8');
-  return JSON.parse(data);
-}
-
 // ============ Public API ============
 
 /** The most memories one list call returns (also what limit 0, "everything", means) */
@@ -276,8 +258,12 @@ async function createMemory(data) {
  * Update a memory. The write sets every property, so the stored embedding is carried over from the read
  * (and re-generated when the text changes): an `embedding` in `updates` is ignored, so a caller that
  * sends back a memory as the API returned it (without its embedding) can never clear or replace the vector.
+ * `id` is the only id written: an `id` in `updates` that names another memory is a 400, never a write to it.
  */
-async function updateMemory(id, { embedding: _ignored, ...updates }) {
+async function updateMemory(id, { embedding: _ignored, id: bodyId, ...updates }) {
+  if (bodyId !== undefined && bodyId !== id) {
+    throw new HttpError(400, `The body id ${bodyId} does not match the memory id ${id}`);
+  }
   if (updates.scope !== undefined) parseScope(updates.scope);
   const neo4j = getNeo4jService();
 
@@ -289,7 +275,8 @@ async function updateMemory(id, { embedding: _ignored, ...updates }) {
   const updated = {
     ...existing,
     ...updates,
-    content: { ...existing.content, ...(updates.content || {}) },
+    // A plain-string content (the older shape) is the text; spreading the string would scatter its characters
+    content: { ...existing.content, ...(typeof updates.content === 'string' ? { text: updates.content } : updates.content || {}) },
     metrics: {
       ...existing.metrics,
       ...(updates.metrics || {}),
@@ -516,28 +503,6 @@ function calculateSimilarity(mem1, mem2) {
 }
 
 /**
- * Sync file backup to Neo4j
- */
-async function syncToNeo4j() {
-  const neo4j = getNeo4jService();
-
-  if (!await neo4j.isAvailable()) {
-    return { success: false, error: 'Neo4j not available' };
-  }
-
-  const data = await loadFromFile();
-  let synced = 0;
-
-  for (const memory of data.memories) {
-    await neo4j.upsertMemory(memory);
-    synced++;
-  }
-
-  console.log(`🔄 Synced ${synced} memories to Neo4j`);
-  return { success: true, synced };
-}
-
-/**
  * Check Neo4j availability (catches errors)
  */
 async function isNeo4jAvailable() {
@@ -720,7 +685,6 @@ module.exports = {
   countMemories,
   getStatistics,
   listScopes,
-  syncToNeo4j,
   isNeo4jAvailable,
   getNeo4jStatus,
   getMaintenanceData,

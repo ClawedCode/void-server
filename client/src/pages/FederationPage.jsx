@@ -23,6 +23,7 @@ const FederationPage = () => {
   const [reconnecting, setReconnecting] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [nameInput, setNameInput] = useState('');
+  const [verifying, setVerifying] = useState(null); // serverId being verified
 
   const loadData = useCallback(async signal => {
     const get = path => apiJson(`/api/federation/${path}`, { signal });
@@ -112,6 +113,19 @@ const FederationPage = () => {
       },
       err => toast.error(err.message)
     );
+  };
+
+  // The server challenges the peer and checks its signature; a failure says why
+  const verifyPeer = async serverId => {
+    setVerifying(serverId);
+    await apiJson('/api/federation/verify-peer', { method: 'POST', body: { serverId } }).then(
+      data => {
+        toast.success(`${serverId} proved its key: trust is ${data.trustLevel}`);
+        fetchData();
+      },
+      err => toast.error(`${serverId} was not verified. ${err.message}`, { duration: 8000 })
+    );
+    setVerifying(null);
   };
 
   const saveCustomName = async () => {
@@ -286,6 +300,8 @@ const FederationPage = () => {
         status={status}
         relayStatus={relayStatus}
         changeTrustLevel={changeTrustLevel}
+        verifyPeer={verifyPeer}
+        verifying={verifying}
         unblockPeer={unblockPeer}
         blockPeer={blockPeer}
         deletePeer={deletePeer}

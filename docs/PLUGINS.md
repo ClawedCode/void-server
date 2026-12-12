@@ -202,7 +202,7 @@ module.exports = async function plugin(app, ctx) {
 };
 ```
 
-Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error handler answers `{ success: false, error }` with that status (an unexpected error is a 500 `Internal server error`). A rejected async handler reaches it without a wrapper when the router comes from `ctx.services.express`; `ctx.lib.asyncRoute(fn)` is kept for plugins that wrap their handlers or build routers from their own copy of express.
+Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error handler answers `{ success: false, error }` with that status (an unexpected error is a 500 `Internal server error`). A rejected async handler reaches it without a wrapper when the router comes from `ctx.services.express`; `ctx.lib.asyncRoute(fn)` is kept for plugins that wrap their handlers or build routers from their own copy of express. A router that needs more than `{ success: false, error }` (its own message for a 500, extra fields such as a line number) mounts `ctx.lib.createErrorHandler({ fallback, statusByCode, expose, fields })` last instead of a handwritten error handler; the options are described in `server/middleware/error-handler.js`.
 
 ### ctx reference
 
@@ -229,7 +229,7 @@ Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error ha
 | `ctx.services.queue` | `{ open(name, options), list(), delete(name) }` for the plugin's own time-slotted queues, only with the `queue` capability |
 | `ctx.services.audio` | `{ list, file, add, wav: { parse, encode } }` for the owner's audio library and the WAV codec, only with the `audio` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
-| `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `writeFileAtomic`, `updateJson`, `withLock`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)), and the paging helpers `parseLimit(raw, { fallback, max, clamp })`, `parsePage(query, { defaultLimit, maxLimit, clamp })` and `pageResult({ items, total }, { limit, offset })` for `?limit=` / `?offset=` (anything invalid throws a 400 `HttpError`) |
+| `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `createErrorHandler` (the core error handler with options, see above), `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `writeFileAtomic`, `updateJson`, `withLock`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)), and the paging helpers `parseLimit(raw, { fallback, max, clamp })`, `parsePage(query, { defaultLimit, maxLimit, clamp })` and `pageResult({ items, total }, { limit, offset })` for `?limit=` / `?offset=` (anything invalid throws a 400 `HttpError`) |
 | `ctx.audit(req, action, target, detail)` | Records an owner action in the audit log as `plugin.<short-name>.<action>`; `action` matches `^[a-z][a-z0-9_.-]{0,63}$`. Put ids and changed keys in `detail`, never secrets or message text |
 | `ctx.log` | `info`, `warn`, `error` loggers prefixed with the plugin's short name |
 
