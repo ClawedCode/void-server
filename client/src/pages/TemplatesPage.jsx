@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   FileCode,
   Plus,
@@ -14,17 +14,21 @@ import {
   History,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { Modal } from '../components/ui';
+import { LoadError, Modal } from '../components/ui';
 import HistoryDrawer from '../components/prompts/HistoryDrawer';
 import StagedPromptsPanel from '../components/prompts/StagedPromptsPanel';
 import { apiJson } from '../utils/api';
+import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
 import { isEmbeddingsOnly } from '../components/ai/presetFilters';
 
 function TemplatesPage() {
-  const [templates, setTemplates] = useState([]);
+  const {
+    data: templatesData,
+    error: templatesError,
+    refetch: fetchTemplates,
+  } = useVisibleRefetch(signal => apiJson('/api/prompts/templates', { signal }));
+  const templates = templatesData?.templates ?? [];
   const [providers, setProviders] = useState([]);
-  const [variables, setVariables] = useState([]);
-  void variables; // Set by API for template variable management
   const [editingTemplate, setEditingTemplate] = useState(null);
   const [showModal, setShowModal] = useState(false);
   const [historyFor, setHistoryFor] = useState(null);
@@ -43,38 +47,13 @@ function TemplatesPage() {
     settings: { temperature: 0.7, max_tokens: 2048 },
   });
 
-  // Fetch templates
-  const fetchTemplates = useCallback(async () => {
-    const response = await fetch('/api/prompts/templates');
-    const data = await response.json();
-    if (data.success) {
-      setTemplates(data.templates);
-    }
-  }, []);
-
-  // Fetch providers
-  const fetchProviders = useCallback(async () => {
-    const response = await fetch('/api/prompts/providers');
-    const data = await response.json();
-    if (data.success) {
-      setProviders(data.providers.filter(p => !isEmbeddingsOnly(p.key, p)));
-    }
-  }, []);
-
-  // Fetch variables
-  const fetchVariables = useCallback(async () => {
-    const response = await fetch('/api/prompts/variables');
-    const data = await response.json();
-    if (data.success) {
-      setVariables(data.variables);
-    }
-  }, []);
-
+  // Providers for the template's pinned preset
   useEffect(() => {
-    fetchTemplates();
-    fetchProviders();
-    fetchVariables();
-  }, [fetchTemplates, fetchProviders, fetchVariables]);
+    apiJson('/api/prompts/providers').then(
+      data => setProviders(data.providers.filter(p => !isEmbeddingsOnly(p.key, p))),
+      err => toast.error(`Failed to load providers: ${err.message}`)
+    );
+  }, []);
 
   // Open modal for new template
   const handleNew = () => {
@@ -132,71 +111,58 @@ function TemplatesPage() {
     const url = isNew ? '/api/prompts/templates' : `/api/prompts/templates/${editingTemplate.id}`;
     const method = isNew ? 'POST' : 'PUT';
 
-    const response = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(formData),
+    const data = await apiJson(url, { method, body: formData }).catch(err => {
+      toast.error(err.message);
+      return null;
     });
-
-    const data = await response.json();
-
-    if (data.success) {
-      await fetchTemplates();
-      setShowModal(false);
-      toast.success(isNew ? 'Template created' : 'Template updated');
-    } else {
-      toast.error(data.error || 'Failed to save template');
-    }
+    if (!data) return;
+    await fetchTemplates();
+    setShowModal(false);
+    toast.success(isNew ? 'Template created' : 'Template updated');
   };
 
   // Delete template
   const handleDelete = async id => {
-    const response = await fetch(`/api/prompts/templates/${id}`, {
-      method: 'DELETE',
+    const data = await apiJson(`/api/prompts/templates/${id}`, { method: 'DELETE' }).catch(err => {
+      toast.error(err.message);
+      return null;
     });
-    const data = await response.json();
-
-    if (data.success) {
-      await fetchTemplates();
-      toast.success('Template deleted');
-    } else {
-      toast.error(data.error || 'Failed to delete template');
-    }
+    if (!data) return;
+    await fetchTemplates();
+    toast.success('Template deleted');
   };
 
   // Reset core template to default
   const handleReset = async id => {
-    const response = await fetch(`/api/prompts/templates/${id}/reset`, {
-      method: 'POST',
-    });
-    const data = await response.json();
-
-    if (data.success) {
-      await fetchTemplates();
-      toast.success('Template reset to default');
-    } else {
-      toast.error(data.error || 'Failed to reset template');
-    }
+    const data = await apiJson(`/api/prompts/templates/${id}/reset`, { method: 'POST' }).catch(
+      err => {
+        toast.error(err.message);
+        return null;
+      }
+    );
+    if (!data) return;
+    await fetchTemplates();
+    toast.success('Template reset to default');
   };
 
   // Test template
   const handleTest = async () => {
-    const response = await fetch(`/api/prompts/templates/${formData.id || 'test'}/test`, {
+    // The test route answers a failed test with a 200 and { success: false, error }
+    const result = await apiJson(`/api/prompts/templates/${formData.id || 'test'}/test`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        values: { userMessage: 'Hello, this is a test message.' },
-      }),
-    });
-
-    const data = await response.json();
-    setTestResult(data);
-
-    if (data.success) {
-      toast.success('Template tested successfully');
-    } else {
-      toast.error(data.error || 'Test failed');
-    }
+      body: { values: { userMessage: 'Hello, this is a test message.' } },
+      requireSuccess: true,
+    }).then(
+      data => {
+        toast.success('Template tested successfully');
+        return data;
+      },
+      err => {
+        toast.error(err.message);
+        return err.data ?? { success: false, error: err.message };
+      }
+    );
+    setTestResult(result);
   };
 
   // Duplicate template
@@ -250,7 +216,15 @@ function TemplatesPage() {
 
       {/* Templates list */}
       <div data-testid="templates" className="space-y-3">
-        {templates.length === 0 ? (
+        {templatesError && !templatesData ? (
+          <div className="card">
+            <LoadError
+              title="Could not load templates"
+              error={templatesError}
+              onRetry={fetchTemplates}
+            />
+          </div>
+        ) : templates.length === 0 ? (
           <div className="card text-center py-8">
             <FileCode size={48} className="mx-auto mb-4 text-text-tertiary opacity-50" />
             <p className="text-text-secondary">No templates yet</p>

@@ -14,7 +14,7 @@ import toast from 'react-hot-toast';
 import { useWebSocket } from '../contexts/WebSocketContext';
 import { waitForServer } from '../utils/wait-for-server';
 import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
-import { apiFetch } from '../utils/api.js';
+import { apiFetch, apiJson } from '../utils/api.js';
 import { getOwnerKey } from '../utils/owner.js';
 import UpdateProgress from './UpdateProgress';
 import { NAV_ITEMS } from '../config/navManifest';
@@ -149,7 +149,7 @@ function Navigation({ sidebarOpen, toggleSidebar, plugins = [], onOpenPalette })
   // Check for updates every 30 minutes while the tab is visible (the server caches the release
   // lookup, so the check on returning to the tab is cheap), except during an update.
   const { data: versionCheck } = useVisibleRefetch(
-    signal => fetch('/api/version/check', { signal }).then(res => res.json()),
+    signal => apiJson('/api/version/check', { signal }),
     { intervalMs: UPDATE_CHECK_MS, enabled: !isUpdating }
   );
   useEffect(() => {
