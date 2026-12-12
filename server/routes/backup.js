@@ -7,17 +7,16 @@
 
 const express = require('express');
 const router = express.Router();
-const BackupService = require('../services/backup-service');
+const { getBackupService } = require('../services/backup-service');
 const { assertSnapshotId } = require('../services/backup-snapshots');
 const { requireOwner } = require('../middleware/require-owner');
 const { verboseErrorHandler } = require('../middleware/error-handler');
 const audit = require('../services/audit-log');
 
-const backupService = new BackupService();
+const backupService = getBackupService();
 
 // GET /api/backup/status - Get backup service status
 router.get('/status', async (req, res) => {
-  console.log('📦 GET /api/backup/status');
   const status = await backupService.getStatus();
   res.json(status);
 });
@@ -25,7 +24,6 @@ router.get('/status', async (req, res) => {
 // POST /api/backup/toggle - Enable/disable automated backups
 router.post('/toggle', requireOwner, async (req, res) => {
   const enabled = req.body?.enabled === true;
-  console.log(`📦 POST /api/backup/toggle enabled=${enabled}`);
   const result = await backupService.toggle(enabled);
   audit.record(req, 'config.backup.toggle', null, { enabled });
   res.json(result);
@@ -33,7 +31,6 @@ router.post('/toggle', requireOwner, async (req, res) => {
 
 // POST /api/backup/config - Update backup configuration
 router.post('/config', requireOwner, async (req, res) => {
-  console.log('📦 POST /api/backup/config');
   const result = await backupService.updateConfig(req.body);
   if (result.success) audit.record(req, 'config.backup', null, { fields: Object.keys(req.body || {}) });
   res.status(result.success ? 200 : 400).json(result);
@@ -44,7 +41,6 @@ const statusOf = (result) => (result?.busy ? 409 : 200);
 
 // POST /api/backup/run - Manually trigger a backup (409 while a backup, snapshot or restore runs)
 router.post('/run', requireOwner, async (req, res) => {
-  console.log('📦 POST /api/backup/run');
   const result = await backupService.runBackup();
   audit.record(req, 'backup.run', null, { success: result?.success === true });
   res.status(statusOf(result)).json(result);
@@ -53,29 +49,25 @@ router.post('/run', requireOwner, async (req, res) => {
 // GET /api/backup/history - Get backup history
 router.get('/history', async (req, res) => {
   const limit = parseInt(req.query.limit) || 10;
-  console.log(`📦 GET /api/backup/history limit=${limit}`);
   const history = await backupService.getBackupHistory(limit);
   res.json(history);
 });
 
 // GET /api/backup/health - Run Neo4j health check
 router.get('/health', async (req, res) => {
-  console.log('📦 GET /api/backup/health');
   const result = await backupService.runHealthCheck();
   res.json(result);
 });
 
 // GET /api/backup/list - List available backups
 router.get('/list', async (req, res) => {
-  console.log('📦 GET /api/backup/list');
   const result = await backupService.listBackups();
   res.json(result);
 });
 
 // POST /api/backup/restore - Restore from a backup file
 router.post('/restore', requireOwner, async (req, res) => {
-  const { fileName, clearExisting } = req.body;
-  console.log(`📦 POST /api/backup/restore fileName=${fileName} clearExisting=${clearExisting}`);
+  const { fileName } = req.body;
 
   if (!fileName) {
     return res.status(400).json({ success: false, error: 'fileName is required' });
@@ -97,7 +89,6 @@ const RESTORE_UPLOAD_LIMIT = '64mb';
 
 // POST /api/backup/restore/upload - Restore from uploaded JSON
 router.post('/restore/upload', requireOwner, express.json({ limit: RESTORE_UPLOAD_LIMIT }), async (req, res) => {
-  console.log('📦 POST /api/backup/restore/upload');
 
   const backupData = req.body;
   if (!backupData || !backupData.metadata) {
@@ -113,13 +104,11 @@ router.post('/restore/upload', requireOwner, express.json({ limit: RESTORE_UPLOA
 
 // GET /api/backup/snapshots - List snapshots with size, counts and verified state
 router.get('/snapshots', requireOwner, async (req, res) => {
-  console.log('📋 GET /api/backup/snapshots');
   res.json(await backupService.listSnapshots());
 });
 
 // POST /api/backup/snapshots - Take a full snapshot now (data/ + Neo4j export)
 router.post('/snapshots', requireOwner, async (req, res) => {
-  console.log('➕ POST /api/backup/snapshots');
   const result = await backupService.runSnapshot({ reason: 'manual' });
   audit.record(req, 'backup.snapshot.create', result.id || null, {
     success: result.success === true,
@@ -135,7 +124,6 @@ router.post('/snapshots', requireOwner, async (req, res) => {
 // GET /api/backup/snapshots/:id/verify - Re-hash every file against the manifest
 router.get('/snapshots/:id/verify', requireOwner, async (req, res) => {
   const id = assertSnapshotId(req.params.id);
-  console.log(`📋 GET /api/backup/snapshots/${id}/verify`);
   res.json({ success: true, ...await backupService.verifySnapshot(id) });
 });
 
@@ -144,7 +132,6 @@ router.post('/snapshots/:id/restore', requireOwner, async (req, res) => {
   const id = assertSnapshotId(req.params.id);
   const dryRun = req.body?.dryRun !== false;
   const deleteExtra = req.body?.deleteExtra === true;
-  console.log(`📥 POST /api/backup/snapshots/${id}/restore dryRun=${dryRun} deleteExtra=${deleteExtra}`);
   const result = await backupService.restoreSnapshot(id, { dryRun, deleteExtra }).catch((err) => {
     audit.record(req, 'backup.snapshot.restore', id, { dryRun, deleteExtra, success: false, error: err.message });
     throw err;
@@ -167,7 +154,6 @@ router.post('/snapshots/:id/restore', requireOwner, async (req, res) => {
 // DELETE /api/backup/snapshots/:id - Delete one snapshot
 router.delete('/snapshots/:id', requireOwner, async (req, res) => {
   const id = assertSnapshotId(req.params.id);
-  console.log(`🗑️ DELETE /api/backup/snapshots/${id}`);
   await backupService.deleteSnapshot(id);
   audit.record(req, 'backup.snapshot.delete', id, {});
   res.json({ success: true, id });
@@ -178,9 +164,3 @@ router.delete('/snapshots/:id', requireOwner, async (req, res) => {
 router.use('/snapshots', verboseErrorHandler);
 
 module.exports = router;
-// The shared service instance (tests stub its Neo4j export).
-module.exports.backupService = backupService;
-// Boot hook: registers the backup job from backup.json with the scheduler.
-module.exports.start = () => backupService.startSchedule();
-// Shutdown hook: removes the backup job.
-module.exports.stop = () => backupService.stopSchedule();

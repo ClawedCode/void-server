@@ -16,7 +16,6 @@ walletService.configure({});
 
 // Get wallet groups
 router.get('/api/wallet/groups', async (req, res) => {
-  console.log(`📋 GET /wallet/api/wallet/groups`);
   const groups = walletService.getWalletGroups();
   const addressCount = groups.reduce((sum, g) => sum + g.addresses.length, 0);
 
@@ -33,7 +32,6 @@ router.get('/api/wallet/groups', async (req, res) => {
 
 // Get known tokens (must be before /:id route)
 router.get('/api/wallet/known-tokens', (req, res) => {
-  console.log(`🪙 GET /wallet/api/wallet/known-tokens`);
   const tokens = walletService.loadKnownTokens();
   const tokenCount = Object.keys(tokens.tokens).length;
   console.log(`✅ Loaded ${tokenCount} known tokens`);
@@ -42,7 +40,6 @@ router.get('/api/wallet/known-tokens', (req, res) => {
 
 // Get settings (must be before /:id route)
 router.get('/api/wallet/settings', (req, res) => {
-  console.log(`⚙️ GET /wallet/api/wallet/settings`);
   const settings = walletService.getSettings();
   console.log(`✅ Settings retrieved`);
   res.json({ success: true, settings });
@@ -51,7 +48,6 @@ router.get('/api/wallet/settings', (req, res) => {
 // Save settings (must be before /:id route)
 router.post('/api/wallet/settings', (req, res) => {
   const { heliusApiKey, jupiterApiKey, rpcUrl } = req.body;
-  console.log(`⚙️ POST /wallet/api/wallet/settings`);
 
   const result = walletService.saveSettings({
     heliusApiKey: heliusApiKey || null,
@@ -70,7 +66,6 @@ router.post('/api/wallet/settings', (req, res) => {
 
 // Get wallet details with balances
 router.get('/api/wallet/:id', async (req, res) => {
-  console.log(`👛 GET /wallet/api/wallet/${req.params.id}`);
   const wallet = walletService.getWallet(req.params.id);
   if (!wallet) {
     console.log(`❌ Wallet not found: ${req.params.id}`);
@@ -87,7 +82,6 @@ router.get('/api/wallet/:id', async (req, res) => {
 // Preview addresses from seed
 router.post('/api/wallet/derive', (req, res) => {
   const { seedPhrase, count = 10 } = req.body;
-  console.log(`🔑 POST /wallet/api/wallet/derive count=${count}`);
   if (!seedPhrase) {
     console.log(`❌ Seed phrase required`);
     return res.status(400).json({ success: false, error: 'Seed phrase required' });
@@ -101,7 +95,6 @@ router.post('/api/wallet/derive', (req, res) => {
 // Create wallet
 router.post('/api/wallet/create', (req, res) => {
   const { name, seedPhrase, accountIndices = [0] } = req.body;
-  console.log(`➕ POST /wallet/api/wallet/create name="${name}" indices=[${accountIndices.join(',')}]`);
   if (!name || !seedPhrase) {
     console.log(`❌ Name and seed phrase required`);
     return res.status(400).json({ success: false, error: 'Name and seed phrase required' });
@@ -120,7 +113,6 @@ router.post('/api/wallet/create', (req, res) => {
 // Derive more addresses from existing wallet
 router.post('/api/wallet/:id/derive-more', (req, res) => {
   const { count = 20 } = req.body;
-  console.log(`🔄 POST /wallet/api/wallet/${req.params.id}/derive-more count=${count}`);
   const result = walletService.deriveMoreAddresses(req.params.id, count);
   if (result.success) {
     console.log(`✅ Derived ${result.wallets.length} addresses`);
@@ -132,7 +124,6 @@ router.post('/api/wallet/:id/derive-more', (req, res) => {
 
 // Get seed phrase for wallet group
 router.get('/api/wallet/:id/seed', (req, res) => {
-  console.log(`🔐 GET /wallet/api/wallet/${req.params.id}/seed`);
   const result = walletService.getSeedPhrase(req.params.id);
   if (result.success) {
     console.log(`✅ Seed phrase retrieved`);
@@ -146,7 +137,6 @@ router.get('/api/wallet/:id/seed', (req, res) => {
 // Import additional addresses
 router.post('/api/wallet/:id/import-addresses', (req, res) => {
   const { accountIndices, baseName } = req.body;
-  console.log(`📥 POST /wallet/api/wallet/${req.params.id}/import-addresses indices=[${accountIndices?.join(',') || ''}]`);
   if (!accountIndices || !Array.isArray(accountIndices)) {
     console.log(`❌ accountIndices array required`);
     return res.status(400).json({ success: false, error: 'accountIndices array required' });
@@ -167,7 +157,6 @@ router.post('/api/wallet/:id/import-addresses', (req, res) => {
 
 // Delete wallet
 router.delete('/api/wallet/:id', (req, res) => {
-  console.log(`🗑️ DELETE /wallet/api/wallet/${req.params.id}`);
   const result = walletService.deleteWallet(req.params.id);
   if (result.success) {
     console.log(`✅ Deleted: ${result.deleted}`);
@@ -181,7 +170,6 @@ router.delete('/api/wallet/:id', (req, res) => {
 // Update address label
 router.patch('/api/wallet/:id/label', (req, res) => {
   const { label } = req.body;
-  console.log(`✏️ PATCH /wallet/api/wallet/${req.params.id}/label label="${label}"`);
   if (!label) {
     console.log(`❌ Label required`);
     return res.status(400).json({ success: false, error: 'Label required' });
@@ -199,7 +187,6 @@ router.patch('/api/wallet/:id/label', (req, res) => {
 // Send transaction
 router.post('/api/wallet/:id/send', async (req, res) => {
   const { recipient, amount, tokenMint } = req.body;
-  console.log(`💸 POST /wallet/api/wallet/${req.params.id}/send to=${recipient?.slice(0, 8)}... amount=${amount} ${tokenMint ? 'token=' + tokenMint.slice(0, 8) + '...' : 'SOL'}`);
   if (!recipient || amount === undefined) {
     console.log(`❌ Recipient and amount required`);
     return res.status(400).json({ success: false, error: 'Recipient and amount required' });
@@ -223,7 +210,6 @@ router.post('/api/wallet/:id/send', async (req, res) => {
 // Sign message
 router.post('/api/wallet/sign', (req, res) => {
   const { publicKey, message } = req.body;
-  console.log(`✍️ POST /wallet/api/wallet/sign key=${publicKey?.slice(0, 8)}... msg="${message?.slice(0, 20)}..."`);
   if (!publicKey || !message) {
     console.log(`❌ Public key and message required`);
     return res.status(400).json({ success: false, error: 'Public key and message required' });
@@ -279,7 +265,6 @@ router.post('/api/wallet/sign-ritual', (req, res) => {
 // Buy token with SOL
 router.post('/api/wallet/:id/buy', async (req, res) => {
   const { tokenMint, solAmount } = req.body;
-  console.log(`🛒 POST /wallet/api/wallet/${req.params.id}/buy token=${tokenMint?.slice(0, 8)}... amount=${solAmount} SOL`);
   if (!tokenMint || solAmount === undefined) {
     console.log(`❌ Token mint and SOL amount required`);
     return res.status(400).json({ success: false, error: 'Token mint and SOL amount required' });

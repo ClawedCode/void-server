@@ -15,6 +15,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { dataPath } = require('../utils/data-dir');
 const { readJson, writeJsonAtomic, withLock } = require('../lib/atomic-json');
+const { HttpError } = require('../lib/http-error');
 const { isSpaceId } = require('./memory-scope');
 const chatTree = require('./chat-tree');
 const { getChatSettings } = require('./chat-settings');
@@ -45,7 +46,8 @@ const getTurnDir = (chatId, turnNumber) => path.join(getTurnsDir(chatId), String
 
 const exists = (file) => fsp.access(file).then(() => true, () => false);
 
-const notFound = (chatId) => ({ success: false, error: `Chat "${chatId}" not found` });
+const notFoundMessage = (chatId) => `Chat "${chatId}" not found`;
+const notFound = (chatId) => ({ success: false, error: notFoundMessage(chatId) });
 
 // ============================================================================
 // Loading and saving one chat
@@ -109,11 +111,13 @@ async function getChat(chatId) {
 
 /**
  * Change a chat: under its lock, load it, apply change(chat) and save. change returns the result;
- * { success: false } leaves the chat as it was.
+ * { success: false } or a throw leaves the chat as it was. A missing chat returns { success: false },
+ * or throws a 404 HttpError with { throwIfMissing: true }.
  */
-function mutateChat(chatId, change) {
+function mutateChat(chatId, change, { throwIfMissing = false } = {}) {
   return withChatLock(chatId, async () => {
     const chat = await loadChat(chatId);
+    if (!chat && throwIfMissing) throw new HttpError(404, notFoundMessage(chatId));
     if (!chat) return notFound(chatId);
 
     const result = change(chat);
@@ -433,10 +437,10 @@ async function exportChat(chatId, format = 'json', branchId = null) {
 // ============================================================================
 
 /**
- * Create a new branch forking from a specific message
+ * Create a new branch forking from a specific message. Throws a 404 HttpError for a missing chat or fork point.
  */
 function createBranch(chatId, options = {}) {
-  return mutateChat(chatId, chat => chatTree.createBranch(chat, options));
+  return mutateChat(chatId, chat => chatTree.createBranch(chat, options), { throwIfMissing: true });
 }
 
 /**
@@ -454,10 +458,11 @@ function updateBranch(chatId, branchId, updates) {
 }
 
 /**
- * Delete a branch (and optionally its messages)
+ * Delete a branch (and optionally its messages). Throws an HttpError: 404 for a missing chat or branch,
+ * 400 for the main branch.
  */
 function deleteBranch(chatId, branchId, deleteMessages = false) {
-  return mutateChat(chatId, chat => chatTree.deleteBranch(chat, branchId, deleteMessages));
+  return mutateChat(chatId, chat => chatTree.deleteBranch(chat, branchId, deleteMessages), { throwIfMissing: true });
 }
 
 /**
