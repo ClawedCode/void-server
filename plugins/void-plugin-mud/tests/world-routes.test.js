@@ -4,9 +4,10 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const express = require('express')
+const { listen } = require('../../../tests/unit/helpers/http-server')
 const { buildPluginContext } = require('../../../server/plugin-loader')
 const mudPlugin = require('../server')
-const { generate: fakeDress } = require('./support/fake-world-ai')
+const { generate: fakeDress } = require('../support/fake-world-ai')
 const { LIBRARY_MAP } = require('./support/world-fixture')
 
 // The plugin on a fresh app with a stand-in AI provider and audit log; the owner guard is bypassed
@@ -34,9 +35,8 @@ const startPlugin = async (t, { capabilities = ['ai'], reply = fakeDress, worker
   const app = express()
   await mudPlugin(app, ctx)
   app.use((err, req, res, next) => res.status(err.status || 500).json({ success: false, error: err.message }))
-  const server = app.listen(0)
-  t.after(() => server.close())
-  const base = `http://127.0.0.1:${server.address().port}/api/mud`
+  const { url } = await listen(app, t)
+  const base = `${url}/api/mud`
   const call = (method, route, body) => fetch(`${base}${route}`, {
     method,
     headers: body ? { 'content-type': 'application/json' } : {},
