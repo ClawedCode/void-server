@@ -1,5 +1,6 @@
 import React from 'react';
 import { Trash2 } from 'lucide-react';
+import { ProgressBar } from '../ui';
 import { ACTIVE_STATUSES, RENDER_SIZE_FORMAT } from '../../lib/renders';
 import { formatBytes } from '../../utils/format';
 
@@ -69,16 +70,7 @@ const RenderList = ({ renders, selectedId, onSelect, onDelete }) => (
             </button>
           </div>
           {active && (
-            <div
-              className="mt-2 h-1.5 rounded bg-surface-raised overflow-hidden"
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={percent}
-              aria-label={`Render ${render.status}`}
-            >
-              <div className="h-full bg-primary transition-all" style={{ width: `${percent}%` }} />
-            </div>
+            <ProgressBar value={percent} label={`Render ${render.status}`} className="mt-2" />
           )}
           {render.status === 'failed' && render.error && (
             <p className="mt-2 text-xs text-error font-mono whitespace-pre-wrap break-words">

@@ -13,7 +13,7 @@ import {
   History,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { LoadError, Modal } from '../components/ui';
+import { LoadError, Modal, PageHeader } from '../components/ui';
 import { apiJson } from '../utils/api';
 import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
 import HistoryDrawer from '../components/prompts/HistoryDrawer';
@@ -160,22 +160,17 @@ function VariablesPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Braces size={28} className="text-primary" />
-          <div>
-            <h1 className="text-2xl font-bold text-text-primary">Variables</h1>
-            <p className="text-sm text-text-secondary">
-              Reusable content blocks for prompt templates
-            </p>
-          </div>
-        </div>
-        <button onClick={handleNew} className="btn btn-primary flex items-center gap-2">
-          <Plus size={18} />
-          New Variable
-        </button>
-      </div>
+      <PageHeader
+        icon={Braces}
+        title="Variables"
+        description="Reusable content blocks for prompt templates"
+        actions={
+          <button onClick={handleNew} className="btn btn-primary flex items-center gap-2">
+            <Plus size={18} />
+            New Variable
+          </button>
+        }
+      />
 
       {/* Filters */}
       <div className="flex flex-wrap gap-3">

@@ -16,7 +16,7 @@ import {
 import toast from 'react-hot-toast';
 import { useSocketEvent } from '../hooks/useSocketEvent';
 import { copyText } from '../utils/clipboard';
-import { LoadError, Spinner } from '../components/ui';
+import { LoadError, PageHeader, Spinner } from '../components/ui';
 import { apiJson } from '../utils/api';
 import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
 
@@ -201,30 +201,25 @@ export default function BrowsersPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Globe className="w-8 h-8 text-primary" />
-          <div>
-            <h1 className="text-2xl font-bold text-text-primary">Browser Profiles</h1>
-            <p className="text-secondary text-sm">
-              Manage authenticated browser sessions for plugins
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <button onClick={loadBrowsers} className="btn btn-ghost p-2" title="Refresh">
-            <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
-          </button>
-          <button
-            onClick={() => setShowCreateForm(true)}
-            className="btn btn-primary flex items-center gap-2"
-          >
-            <Plus size={18} />
-            New Profile
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        icon={Globe}
+        title="Browser Profiles"
+        description="Manage authenticated browser sessions for plugins"
+        actions={
+          <>
+            <button onClick={loadBrowsers} className="btn btn-ghost p-2" title="Refresh">
+              <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
+            </button>
+            <button
+              onClick={() => setShowCreateForm(true)}
+              className="btn btn-primary flex items-center gap-2"
+            >
+              <Plus size={18} />
+              New Profile
+            </button>
+          </>
+        }
+      />
 
       {/* Create Form */}
       {showCreateForm && (

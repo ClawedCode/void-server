@@ -14,6 +14,7 @@ const SIZES = {
 };
 
 // Accessible dialog: focus trap, Escape and backdrop close, focus restore, scroll lock.
+// closeOnEscape={false} leaves Escape to the content (e.g. a terminal).
 function Modal({
   open,
   onClose,
@@ -25,6 +26,7 @@ function Modal({
   size = 'md',
   initialFocusRef,
   closeOnBackdrop = true,
+  closeOnEscape = true,
   ariaLabel,
   closeLabel = 'Close',
   closeTestId,
@@ -34,7 +36,7 @@ function Modal({
   const panelRef = useRef(null);
   const titleId = useId();
   const descriptionId = useId();
-  useOverlay(open, { containerRef: panelRef, onClose, initialFocusRef });
+  useOverlay(open, { containerRef: panelRef, onClose, initialFocusRef, closeOnEscape });
 
   if (!open) return null;
 

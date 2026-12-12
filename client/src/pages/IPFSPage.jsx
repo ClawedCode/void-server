@@ -26,7 +26,7 @@ import {
 import { useSessionState } from '../hooks/useSessionState';
 import { formatBytes, formatDate } from '../utils/format';
 import { copyText } from '../utils/clipboard';
-import { Tabs, Spinner, ToggleSwitch, LoadError } from '../components/ui';
+import { Tabs, Spinner, ToggleSwitch, LoadError, PageHeader } from '../components/ui';
 import { apiJson } from '../utils/api';
 import { useVisibleRefetch } from '../hooks/useVisibleRefetch';
 
@@ -251,20 +251,17 @@ const IPFSPage = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <HardDrive className="w-8 h-8 text-primary" />
-          <div>
-            <h1 className="text-2xl font-bold text-text-primary">IPFS Management</h1>
-            <p className="text-secondary text-sm">Pin and manage decentralized content</p>
-          </div>
-        </div>
-        <button onClick={loadData} className="btn btn-secondary flex items-center gap-2">
-          <RefreshCw size={16} />
-          Refresh
-        </button>
-      </div>
+      <PageHeader
+        icon={HardDrive}
+        title="IPFS Management"
+        description="Pin and manage decentralized content"
+        actions={
+          <button onClick={loadData} className="btn btn-secondary flex items-center gap-2">
+            <RefreshCw size={16} />
+            Refresh
+          </button>
+        }
+      />
 
       {error && !loading && (
         <p className="text-sm text-error" role="alert">

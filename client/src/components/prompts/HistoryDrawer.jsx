@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { History, X, RotateCcw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../../utils/api';
 import { confirm, DiffViewer, EmptyState, Spinner } from '../ui';
+import { useOverlay } from '../ui/useOverlay';
 import { formatDate } from '../../utils/format';
 
 const REASONS = {
@@ -16,7 +17,11 @@ const REASONS = {
 
 // Side drawer listing the saved versions of a template or variable. Selecting a version shows its
 // diff against the current item; restoring it (after a confirmation dialog) saves a new version.
+// A modal dialog: focus trap, Escape to close and focus restore come from the kit's useOverlay.
 const HistoryDrawer = ({ kind, id, name, onClose, onReverted }) => {
+  const panelRef = useRef(null);
+  const titleId = useId();
+  useOverlay(true, { containerRef: panelRef, onClose });
   const base = `/api/prompts/${kind}/${encodeURIComponent(id)}/history`;
   const [versions, setVersions] = useState(null);
   const [selected, setSelected] = useState(null);
@@ -72,20 +77,30 @@ const HistoryDrawer = ({ kind, id, name, onClose, onReverted }) => {
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" data-testid="prompt-history-drawer">
-      <div className="absolute inset-0 bg-background/70" onClick={onClose} />
-      <div className="relative w-full max-w-3xl h-full flex flex-col bg-surface-solid border-l border-border shadow-xl">
+      <div className="absolute inset-0 bg-background/70" aria-hidden="true" onClick={onClose} />
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="relative w-full max-w-3xl h-full flex flex-col bg-surface-solid border-l border-border shadow-xl outline-none"
+      >
         <div className="p-4 border-b border-border flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <History size={18} className="text-primary flex-shrink-0" />
-            <h2 className="font-semibold text-text-primary truncate">History: {name || id}</h2>
+            <h2 id={titleId} className="font-semibold text-text-primary truncate">
+              History: {name || id}
+            </h2>
           </div>
           <button
             onClick={onClose}
             className="p-1 rounded hover:bg-border/50 text-text-secondary"
             data-testid="prompt-history-close"
             title="Close"
+            aria-label="Close"
           >
-            <X size={18} />
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
 

@@ -13,7 +13,7 @@ import {
   Repeat,
 } from 'lucide-react';
 import { apiJson } from '../../utils/api';
-import { Modal } from '../../components/ui';
+import { Modal, PageHeader } from '../../components/ui';
 import { useWebSocket } from '../../contexts/WebSocketContext';
 
 const NEW_SCENARIO = {
@@ -162,15 +162,15 @@ const WalkthroughsPage = () => {
 
   return (
     <div className="space-y-8">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Clapperboard className="w-7 h-7 text-[var(--color-primary)]" />
-          <h1 className="text-2xl font-bold text-[var(--color-text-primary)]">Walkthroughs</h1>
-        </div>
-        <button className="btn btn-primary flex items-center gap-2" onClick={openNew}>
-          <Plus className="w-4 h-4" /> New scenario
-        </button>
-      </div>
+      <PageHeader
+        icon={Clapperboard}
+        title="Walkthroughs"
+        actions={
+          <button className="btn btn-primary flex items-center gap-2" onClick={openNew}>
+            <Plus className="w-4 h-4" /> New scenario
+          </button>
+        }
+      />
 
       <section>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
