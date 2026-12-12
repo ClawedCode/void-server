@@ -7,12 +7,13 @@
 const fs = require('fs').promises;
 const path = require('path');
 const { dataPath } = require('../utils/data-dir');
-const { writeJsonAtomic } = require('../lib/atomic-json');
+const { writeJsonAtomic, writeFileAtomic } = require('../lib/atomic-json');
 
 const LIBRARY_DIR = dataPath('audio', 'library');
 const INDEX_PATH = path.join(LIBRARY_DIR, 'index.json');
 // Rendered audio for a track sits next to its metadata as <trackId>.<ext>
 const AUDIO_EXTENSIONS = ['wav', 'flac', 'mp3', 'ogg', 'opus', 'm4a', 'aac'];
+const AUDIO_CONTENT_TYPES = { wav: 'audio/wav', flac: 'audio/flac', mp3: 'audio/mpeg', ogg: 'audio/ogg', opus: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac' };
 const TEMPLATE_DIR = path.join(__dirname, '../../data_template/audio/library');
 
 let bootstrapComplete = false;
@@ -317,22 +318,9 @@ async function deleteTrack(trackId) {
   console.log(`🗑️ Deleted track ${trackId}`);
 }
 
-/**
- * Add a new track to the library
- * @param {string} trackId - Track ID
- * @param {string} audioCode - Tone.js code
- * @param {object} metadata - Track metadata
- * @returns {Promise<object>} - Created track
- */
-async function addTrack(trackId, audioCode, metadata) {
-  const index = await loadIndex();
-
-  // Check for duplicate
-  if (index.tracks.find(t => t.id === trackId)) {
-    throw new Error(`Track ${trackId} already exists`);
-  }
-
-  const track = {
+// A new track's metadata, with the defaults for anything metadata leaves out
+function newTrack(trackId, metadata) {
+  return {
     id: trackId,
     mood: metadata.mood || 'content-aware',
     fingerprint: metadata.fingerprint || null,
@@ -351,12 +339,22 @@ async function addTrack(trackId, audioCode, metadata) {
     generatedAt: metadata.generatedAt || new Date().toISOString(),
     source: metadata.source || 'manual',
     favorite: metadata.favorite || false,
+    ...(metadata.render ? { render: metadata.render } : {}),
   };
+}
 
-  // Add to index
+// Adds the track to the index (refusing a duplicate id), counts it in its mood, then writes its own files
+// with writeFiles() and its metadata file
+async function insertTrack(track, writeFiles) {
+  const index = await loadIndex();
+  if (index.tracks.find(t => t.id === track.id)) {
+    throw new Error(`Track ${track.id} already exists`);
+  }
+
+  await fs.mkdir(LIBRARY_DIR, { recursive: true });
+  await writeFiles();
+
   index.tracks.push(track);
-
-  // Update mood stats
   if (!index.moods[track.mood]) {
     index.moods[track.mood] = {
       slug: track.mood,
@@ -368,16 +366,37 @@ async function addTrack(trackId, audioCode, metadata) {
   index.moods[track.mood].trackCount++;
 
   await saveIndex(index);
+  await writeJsonAtomic(path.join(LIBRARY_DIR, `${track.id}.json`), track);
+  return track;
+}
 
-  // Save files
-  const metaPath = path.join(LIBRARY_DIR, `${trackId}.json`);
-  const audioPath = path.join(LIBRARY_DIR, `${trackId}.js`);
-
-  await writeJsonAtomic(metaPath, track);
-  await fs.writeFile(audioPath, audioCode, 'utf-8');
-
+/**
+ * Add a new track to the library
+ * @param {string} trackId - Track ID
+ * @param {string} audioCode - Tone.js code
+ * @param {object} metadata - Track metadata
+ * @returns {Promise<object>} - Created track
+ */
+async function addTrack(trackId, audioCode, metadata) {
+  const track = await insertTrack(newTrack(trackId, metadata), () =>
+    fs.writeFile(path.join(LIBRARY_DIR, `${trackId}.js`), audioCode, 'utf-8')
+  );
   console.log(`✅ Added track ${trackId} to library`);
+  return track;
+}
 
+/**
+ * Add an audio-only track (no Tone.js code): the WAV is written atomically as <trackId>.wav
+ * @param {string} trackId - Track ID (already checked to be a safe id)
+ * @param {Buffer} wav - WAV bytes
+ * @param {object} metadata - Track metadata (source, render, ...)
+ * @returns {Promise<object>} - Created track
+ */
+async function addAudioTrack(trackId, wav, metadata) {
+  const track = await insertTrack(newTrack(trackId, metadata), () =>
+    writeFileAtomic(path.join(LIBRARY_DIR, `${trackId}.wav`), wav)
+  );
+  console.log(`✅ Added audio track ${trackId} to library (${wav.length} bytes)`);
   return track;
 }
 
@@ -408,8 +427,10 @@ module.exports = {
   updateTrackMetadata,
   deleteTrack,
   addTrack,
+  addAudioTrack,
   generateTrackId,
   generateSessionId,
   LIBRARY_DIR,
-  INDEX_PATH
+  INDEX_PATH,
+  AUDIO_CONTENT_TYPES,
 };
