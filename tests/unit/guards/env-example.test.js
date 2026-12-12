@@ -18,15 +18,22 @@ const jsFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e
   return /\.(c|m)?js$/.test(entry.name) && !entry.name.endsWith('.test.js') ? [full] : []
 })
 
+const codeFiles = () => [...CODE_DIRS.flatMap(d => jsFiles(path.join(ROOT, d))), ...CODE_FILES.map(f => path.join(ROOT, f))]
+
+// Helpers that read the variable named by their first parameter, such as
+// `const boundedBytes = (envVar, ...) => ... process.env[envVar]`: [{ fn, param }]
+const envHelpers = (text) => [...text.matchAll(/function\s+(\w+)\s*\(\s*(\w+)|(?:const|let)\s+(\w+)\s*=\s*(?:async\s*)?(?:\(\s*(\w+)|(\w+)\s*=>)/g)]
+  .map(m => ({ fn: m[1] || m[3], param: m[2] || m[4] || m[5] }))
+  .filter(({ param }) => new RegExp(`process\\.env\\[\\s*${param}\\s*\\]`).test(text))
+
+// The names a file reads: process.env.NAME, process.env['NAME'], env.NAME, and helper('NAME', ...)
+const varsIn = (text) => [
+  ...[...text.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)|process\.env\[['"]([A-Z][A-Z0-9_]*)['"]\]|\benv\.([A-Z][A-Z0-9_]{2,})\b/g)].map(m => m[1] || m[2] || m[3]),
+  ...envHelpers(text).flatMap(({ fn }) => [...text.matchAll(new RegExp(`\\b${fn}\\(\\s*['"]([A-Z][A-Z0-9_]*)['"]`, 'g'))].map(m => m[1]))
+]
+
 const readVars = () => {
-  const vars = new Set()
-  const files = [...CODE_DIRS.flatMap(d => jsFiles(path.join(ROOT, d))), ...CODE_FILES.map(f => path.join(ROOT, f))]
-  for (const file of files) {
-    const text = fs.readFileSync(file, 'utf8')
-    for (const m of text.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)|process\.env\[['"]([A-Z][A-Z0-9_]*)['"]\]|\benv\.([A-Z][A-Z0-9_]{2,})\b/g)) {
-      vars.add(m[1] || m[2] || m[3])
-    }
-  }
+  const vars = new Set(codeFiles().flatMap(file => varsIn(fs.readFileSync(file, 'utf8'))))
   for (const file of COMPOSE_FILES) {
     for (const m of fs.readFileSync(path.join(ROOT, file), 'utf8').matchAll(/\$\{([A-Z][A-Z0-9_]*)/g)) vars.add(m[1])
   }
@@ -46,4 +53,22 @@ test('.env.example lists only variables the code reads, once each', () => {
   const documented = documentedVars()
   assert.deepEqual(documented.filter(v => !read.has(v)), [])
   assert.deepEqual(documented.filter((v, i) => documented.indexOf(v) !== i), [])
+})
+
+// A computed read, process.env[key], hides its variable from the patterns above unless key is the
+// parameter of a helper they understand. The others are listed here with why they need no entry.
+const COMPUTED_READS = {
+  'scripts/smoke-boot.js': 'passes OS variables (PATH, TMPDIR, ...) through to the server it boots'
+}
+
+test('every computed process.env[...] read is one this guard can see through', () => {
+  const unexplained = codeFiles().flatMap((file) => {
+    const text = fs.readFileSync(file, 'utf8')
+    const params = new Set(envHelpers(text).map(h => h.param))
+    const rel = path.relative(ROOT, file).split(path.sep).join('/')
+    return [...text.matchAll(/process\.env\[\s*([^'"\s\]][^\]]*?)\s*\]/g)]
+      .filter(m => !params.has(m[1]) && !COMPUTED_READS[rel])
+      .map(m => `${rel}: process.env[${m[1]}]`)
+  })
+  assert.deepEqual(unexplained, [])
 })

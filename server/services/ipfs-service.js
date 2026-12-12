@@ -20,6 +20,9 @@ const CONFIG_PATH = dataPath('ipfs.json');
 const PINS_PATH = path.join(DATA_DIR, 'pins.json');
 const TEMPLATE_PATH = path.resolve(__dirname, '../../data_template/ipfs.json');
 
+// ipfs.json can hold a Pinata JWT: owner-only
+const writeConfig = (config) => writeJsonAtomic(CONFIG_PATH, config, { mode: 0o600 });
+
 // Default configuration
 const DEFAULT_CONFIG = {
   enabled: true,
@@ -63,10 +66,10 @@ const initialize = coalesce(() => 'init', async () => {
   if (!configExists) {
     const templateExists = fsSync.existsSync(TEMPLATE_PATH);
     if (templateExists) {
-      await writeJsonAtomic(CONFIG_PATH, JSON.parse(await fs.readFile(TEMPLATE_PATH, 'utf8')));
+      await writeConfig(JSON.parse(await fs.readFile(TEMPLATE_PATH, 'utf8')));
       console.log('📋 IPFS config initialized from template');
     } else {
-      await writeJsonAtomic(CONFIG_PATH, DEFAULT_CONFIG);
+      await writeConfig(DEFAULT_CONFIG);
       console.log('📋 IPFS config initialized with defaults');
     }
   } else {
@@ -86,7 +89,7 @@ const initialize = coalesce(() => 'init', async () => {
     }
 
     if (needsSave) {
-      await writeJsonAtomic(CONFIG_PATH, config);
+      await writeConfig(config);
       console.log('📋 IPFS config migrated to localhost (from Docker hostnames)');
     }
   }
@@ -114,7 +117,7 @@ async function loadConfig() {
  * Save configuration
  */
 async function saveConfig(config) {
-  await writeJsonAtomic(CONFIG_PATH, config);
+  await writeConfig(config);
 }
 
 /**

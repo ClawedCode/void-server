@@ -59,8 +59,9 @@ router.post('/memories/import',
     res.json(result);
   });
 
+// The sync-state reads say which peers this server has synced with, when and how much: owner only.
 // GET /api/federation/memories/sync/stats - Get memory sync statistics
-router.get('/memories/sync/stats', requireFederationRole('peer'), async (req, res) => {
+router.get('/memories/sync/stats', requireFederationRole('admin'), async (req, res) => {
 
   const syncService = getMemorySyncService();
   const stats = await syncService.getStats();
@@ -72,7 +73,7 @@ router.get('/memories/sync/stats', requireFederationRole('peer'), async (req, re
 });
 
 // GET /api/federation/memories/sync/states - Get all sync states
-router.get('/memories/sync/states', requireFederationRole('peer'), async (req, res) => {
+router.get('/memories/sync/states', requireFederationRole('admin'), async (req, res) => {
 
   const syncService = getMemorySyncService();
   const states = await syncService.getAllSyncStates();
@@ -84,7 +85,7 @@ router.get('/memories/sync/states', requireFederationRole('peer'), async (req, r
 });
 
 // GET /api/federation/memories/sync/:peerId - Get sync state for a specific peer
-router.get('/memories/sync/:peerId', requireFederationRole('peer'), async (req, res) => {
+router.get('/memories/sync/:peerId', requireFederationRole('admin'), async (req, res) => {
   const { peerId } = req.params;
 
   const syncService = getMemorySyncService();

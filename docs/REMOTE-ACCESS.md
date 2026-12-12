@@ -56,14 +56,14 @@ Once Tailscale is running on both your server and your device:
 
 2. Access Void Server from any device on your Tailnet:
    ```
-   http://100.x.y.z:4401
+   http://100.x.y.z:4420
    ```
 
 That's it! Your Void Server is now accessible from anywhere.
 
 ## HTTPS from Your Devices (Recommended)
 
-Plain `http://100.x.y.z:4401` over the tailnet is already encrypted by Tailscale, but an `https://` address gives browsers a secure context and one address to bookmark that is encrypted wherever you are (a LAN address such as `http://192.168.x.y:4401` is not). With MagicDNS and HTTPS Certificates enabled for your tailnet (admin console › DNS), open **Settings › General › Tailscale HTTPS** on the server and choose **Turn on HTTPS**. void-server runs `tailscale serve` for you and shows the address, `https://<machine>.<tailnet>.ts.net`. Only devices on your tailnet can open it. The Dashboard's **Network exposure** card shows what else can reach the server. Every state the card can show, and its next step, is in [TROUBLESHOOTING.md](TROUBLESHOOTING.md#network-exposure-and-tailscale-https).
+Plain `http://100.x.y.z:4420` over the tailnet is already encrypted by Tailscale, but an `https://` address gives browsers a secure context and one address to bookmark that is encrypted wherever you are (a LAN address such as `http://192.168.x.y:4420` is not). With MagicDNS and HTTPS Certificates enabled for your tailnet (admin console › DNS), open **Settings › General › Tailscale HTTPS** on the server and choose **Turn on HTTPS**. void-server runs `tailscale serve` for you and shows the address, `https://<machine>.<tailnet>.ts.net`. Only devices on your tailnet can open it. The Dashboard's **Network exposure** card shows what else can reach the server. Every state the card can show, and its next step, is in [TROUBLESHOOTING.md](TROUBLESHOOTING.md#network-exposure-and-tailscale-https).
 
 ## Using MagicDNS (Optional)
 
@@ -72,7 +72,7 @@ Tailscale can assign friendly hostnames to your devices:
 1. Enable MagicDNS in [Tailscale Admin Console](https://login.tailscale.com/admin/dns)
 2. Access your server by name:
    ```
-   http://your-server-name:4401
+   http://your-server-name:4420
    ```
 
 ## Docker Considerations
@@ -81,7 +81,7 @@ If running Void Server with Docker:
 
 ### Option A: Tailscale on Host (Recommended)
 
-Install Tailscale on the Docker host machine. Since Void Server binds to port 4401 on the host, it's automatically accessible via the host's Tailscale IP.
+Install Tailscale on the Docker host machine. The Docker image listens on port 4401 (map it to the host, `-p 4401:4401`), so it's automatically accessible via the host's Tailscale IP.
 
 ```bash
 # On the Docker host
@@ -130,7 +130,7 @@ volumes:
 
 Some actions (plugin install/enable, MUD plugin endpoints) require the owner key stored in `data/.owner-key`.
 
-- **On the server machine** (`http://localhost:4401`): the browser unlocks automatically.
+- **On the server machine** (`http://localhost:4420`): the browser unlocks automatically.
 - **From a remote browser with an owner password** (recommended for phones): on the server machine, open **Settings → Owner access** and set a password (8+ characters). On any other device, the first owner-only action (or **Settings → Owner access → Sign in**) shows an "Owner sign-in" dialog; enter the password. The device gets its own session token (valid 30 days, kept in that browser's localStorage); the owner key never leaves the server.
 - **From a remote browser without a password** (Tailscale, LAN): the dialog asks for the owner key instead. Paste the contents of `data/.owner-key` from the server. The key is kept in that browser's localStorage.
 - **Behind a reverse proxy on the same host**: the server only auto-unlocks genuine loopback requests. Make the proxy forward `X-Forwarded-For` and set `TRUST_PROXY=loopback` so remote clients are not mistaken for local ones. Never use `TRUST_PROXY=true` (it is rejected). Avoid hop counts such as `TRUST_PROXY=1` unless the server port is firewalled so only the proxy can reach it.
@@ -144,7 +144,7 @@ Some actions (plugin install/enable, MUD plugin endpoints) require the owner key
 
 1. Ensure Tailscale is running on both devices (check the icon/app)
 2. Verify both devices show as "Connected" in the Tailscale app
-3. Try the Tailscale IP directly: `http://100.x.y.z:4401`
+3. Try the Tailscale IP directly: `http://100.x.y.z:4420`
 
 ### Connection refused
 
@@ -170,7 +170,7 @@ Tailscale uses direct connections when possible. If traffic is being relayed:
 ## Mobile Tips
 
 - **Add to Home Screen** - In Safari/Chrome, tap Share > Add to Home Screen for app-like access
-- **Bookmark the Tailscale IP** - Save `http://100.x.y.z:4401` for quick access
+- **Bookmark the Tailscale IP** - Save `http://100.x.y.z:4420` for quick access
 - **Keep Tailscale running** - Enable "Always On VPN" in Tailscale settings for seamless access
 
 ## Resources

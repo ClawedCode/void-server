@@ -6,10 +6,13 @@ Security practices and controls for void-server.
 
 All sensitive data is stored in the `data/` directory, which is excluded from version control.
 
+Credential files are written owner-only (0600; directories that hold nothing else, 0700). `server/lib/secret-files.js` lists them: on every start the server makes any of them that group or others can read owner-only again (an older release, a hand copy or a restore can leave them 0644) and logs each one it changed, and `npm run doctor` reports them (**Secret files**). File modes are not used on Windows.
+
 | File | Purpose | Protection |
 |------|---------|------------|
 | `data/.secret-key` | AES-256-GCM master encryption key | gitignored, 0600 permissions |
-| `data/wallets/wallets.json` | Wallet seed phrases | gitignored + encrypted |
+| `data/wallets/wallets.json` | Wallet seed phrases | gitignored + encrypted, 0600 |
+| `data/wallets/settings.json` | Helius and Jupiter API keys, RPC URL | gitignored + keys encrypted, 0600 |
 | `data/secrets.json` | Named secrets (core and plugin) | gitignored + encrypted, 0600 |
 | `data/audit/` | Operator audit log | gitignored, 0700 / 0600 |
 | `data/mcp/.key` | MCP HTTP bearer key | gitignored, 0600 in a 0700 directory |
@@ -20,8 +23,12 @@ All sensitive data is stored in the `data/` directory, which is excluded from ve
 | `data/void-plugin-devtools/sessions/` | Agent console sessions: prompts and CLI output (scrubbed), which can quote repository files | gitignored, 0700 / 0600 |
 | `data/backups/snapshots/` | Full snapshots of `data/`, including the keys and wallets above | gitignored, 0700 / 0600 |
 | `data/models/id_ed25519` | SSH private key for model downloads | gitignored |
-| `data/federation-session.json` | Relay hub session token | gitignored |
-| `data/ai-providers.json` | API key configuration | gitignored |
+| `data/federation-session.json` | Relay hub session token | gitignored, 0600 |
+| `data/federation/identity.json` | Federation Ed25519 signing key | gitignored, 0600 |
+| `data/ai-providers.json` | API key configuration | gitignored, 0600 |
+| `data/neo4j.json` | Neo4j password | gitignored, 0600 |
+| `data/ipfs.json` | Pinata JWT | gitignored, 0600 |
+| `data/browsers/<id>/` | Browser profiles: cookies and sign-ins | gitignored, 0700 |
 
 ## Encryption
 
@@ -506,7 +513,7 @@ Image generation ([IMAGEGEN.md](IMAGEGEN.md)) calls a backend the owner configur
   - `POST /renders` takes `{ scene, params }` only. Every parameter is checked against `blender/schema.json`: its type (an integer, a finite number, a boolean, an allowed value, a `#rrggbb` colour, or 1-40 printable ASCII characters of title text) and its range (each side 64-1920 px and at most 1920 × 1080 pixels, 6-30 fps, 1-10 s). Unknown fields and prototype keys are refused.
   - The validated values go into a 0600 JSON job file in the render's own work directory. That file is the only thing that carries them to Blender.
   - The owner's other input is the Blender path in `PUT /settings`. It must be absolute, without control characters, and name an existing executable file. It is checked when saved and again before each use.
-- **Command execution** (`server/blender.js`):
+- **Command execution** (`plugins/void-plugin-blender/server/blender.js`):
   - Blender runs through `execFile` with the absolute program path, an argument array and `shell: false`. A relative program, non-string arguments or a `shell` option are refused.
   - The arguments are fixed: `-b --factory-startup -noaudio --disable-autoexec --python-exit-code 1 --python <plugin>/blender/studio.py -- <work>/<id>/job.json`, plus `--version` for detection.
   - `--factory-startup` loads no user preferences or add-ons, and `--disable-autoexec` keeps scripts embedded in `.blend` files from running. No `.blend` file is ever opened, and owner-uploaded `.blend` files are not accepted.

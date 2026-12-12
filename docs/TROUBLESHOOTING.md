@@ -32,7 +32,7 @@ Each check prints `OK`, `WARN` or `FAIL` with a one-line detail, and a hint for 
 | Client build | `client/dist/index.html` exists and no file in `client/src` (or `client/index.html`, the Vite config) is newer |
 | Data directory | `data/` (or `VOID_DATA_DIR`) has every top-level entry of `data_template/` |
 | Owner key file | `data/.owner-key` exists with mode `0600` |
-| Wallet file | `data/wallets/wallets.json`, when present, has mode `0600` |
+| Secret files | Every credential file under `data/` that exists (wallets, federation identity, relay session, API-key configs, secrets store, MCP key; the list is `server/lib/secret-files.js`) has mode `0600`, and browser profiles and `data/mcp/` are `0700`. The server repairs these modes when it starts. Not checked on Windows |
 | Docker | `docker version` answers (installed and running) |
 | Compose services | `docker compose ps --format json` shows every non-optional service in `docker-compose.yml` running and healthy |
 | Neo4j | The bolt port from `NEO4J_URI`, `data/neo4j.json` or the default accepts a TCP connection |

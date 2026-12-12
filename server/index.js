@@ -38,6 +38,7 @@ const { registerSigninTerminal } = require('./sockets/signin-terminal');
 // Owner key: guards plugin management, server restart and plugin APIs (all modes)
 const ownerKeyService = require('./services/owner-key-service');
 const ownerPasswordService = require('./services/owner-password-service');
+const { secureSecretFiles } = require('./lib/secret-files');
 const { requireOwner, authenticateOwnerSocket } = require('./middleware/require-owner');
 const { parseTrustProxy } = require('./middleware/locality');
 const ownerRoutes = require('./routes/owner');
@@ -113,6 +114,9 @@ if (!BOOTSTRAP_MODE) {
   audioRoutes = require('./routes/audio');
 }
 
+// Ports: 4420 under PM2 (npm start, the setup and run scripts: ecosystem.config.js sets PORT). 4401 in the
+// Docker image (env_production) and, as this fallback, when the server runs without PM2 and PORT is unset
+// (npm run start:lite, node server/index.js). Changing the fallback would move those installs.
 const PORT = process.env.PORT || 4401;
 // Every interface: other devices on the LAN or tailnet can connect (GET /api/system/exposure reports what that reaches)
 const BIND_HOST = '0.0.0.0';
@@ -155,6 +159,10 @@ console.log('🔑 Owner key ready: open void-server on this machine to unlock au
 // Optional owner password (data/.owner-password.json) lets other devices sign in as the owner
 ownerPasswordService.init(DATA_DIR);
 console.log(`🔑 Owner password ${ownerPasswordService.isPasswordSet() ? 'set: other devices can sign in with it' : 'not set (Settings → Owner access)'}`);
+// Credential files an older release (or a copy or restore) left readable by others become owner-only
+for (const fixed of secureSecretFiles(DATA_DIR)) {
+  console.log(`🔒 Made data/${fixed.path} owner-only (${fixed.what}): mode ${fixed.mode.toString(8).padStart(3, '0')} → ${fixed.wanted.toString(8)}`);
+}
 
 // Sockets that present the owner key join the owner room; others still connect as guests
 io.use(authenticateOwnerSocket);

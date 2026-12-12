@@ -41,7 +41,7 @@ npm install
 npm run start:lite
 ```
 
-Lite Mode connects to the `void-mud.onrender.com` federation relay and exposes the local wallet & Convergence Ritual Signer (`POST /wallet/api/wallet/sign-ritual` or `npm run sign:ritual -- --wallet <PUBKEY> --receipt "<CW1:...|serverProof>"`).
+Lite Mode listens on http://localhost:4401 (it runs without PM2; set `PORT` to change it) and connects to the `void-mud.onrender.com` federation relay and exposes the local wallet & Convergence Ritual Signer (`POST /wallet/api/wallet/sign-ritual` or `npm run sign:ritual -- --wallet <PUBKEY> --receipt "<CW1:...|serverProof>"`).
 
 ### 3. Access
 
@@ -87,7 +87,7 @@ OLLAMA_URL=http://127.0.0.1:11434
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PORT` | `4420` | Server port |
+| `PORT` | `4420` | Server port under PM2 (`npm start`, the setup and run scripts). The Docker image and `npm run start:lite` use `4401` |
 | `NEO4J_URI` | `bolt://localhost:7687` | Neo4j connection URI |
 | `NEO4J_USER` | `neo4j` | Neo4j username |
 | `NEO4J_PASSWORD` | `voidserver` | Neo4j database password |
@@ -281,7 +281,7 @@ Void Server uses a hybrid architecture: the application runs natively with PM2 w
 
 | Service | Port | Purpose |
 |---------|------|---------|
-| Void Server | 4420 | Main application (Express + React) |
+| Void Server | 4420 | Main application (Express + React); 4401 in Docker and Lite Mode |
 | Neo4j Browser | 7474 | Database admin UI |
 | Neo4j Bolt | 7687 | Database connection |
 | IPFS API | 5001 | IPFS node API |
