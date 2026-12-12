@@ -1,7 +1,7 @@
 // App-wide JSON body parser, registered before every route (federation auth reads the parsed body).
 // Core routes keep express's 100 kB default unless CORE_BODY_LIMITS lists them; requests under a
-// loaded plugin's apiPath use that plugin's manifest bodyLimit when it declares one.
-const { getLoadedPlugins } = require('../plugin-loader');
+// loaded plugin's apiPath use that plugin's manifest bodyLimit when it declares one (getPlugins lists
+// them: plugin-loader's getLoadedPlugins in the app).
 
 // Byte count from an env var, clamped to [min, max]; the default when unset or not a number
 const boundedBytes = (envVar, defaultVal, min, max) => {
@@ -38,7 +38,7 @@ const ROUTE_PARSED_PATHS = ['/api/ipfs/pin/file', '/api/backup/restore/upload'];
 // True when a lower-cased request path is the prefix itself or below it (express mounts match case-insensitively)
 const isUnderPrefix = (requestPath, prefix) => requestPath === prefix || requestPath.startsWith(`${prefix}/`);
 
-function createJsonBodyParser(expressModule, { getPlugins = getLoadedPlugins } = {}) {
+function createJsonBodyParser(expressModule, { getPlugins = () => [] } = {}) {
   const parsers = new Map();
   const parserFor = (limit) => {
     if (!parsers.has(limit)) parsers.set(limit, limit ? expressModule.json({ limit }) : expressModule.json());

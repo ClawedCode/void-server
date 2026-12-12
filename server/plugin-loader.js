@@ -31,6 +31,7 @@ const { createPluginIpfs } = require('./services/plugin-ipfs');
 const { createWorkerSupervisor } = require('./services/plugin-worker');
 const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-registry');
 const { getIncidents } = require('./services/incident-service');
+const { createJsonBodyParser: createCoreJsonBodyParser } = require('./middleware/body-parser');
 
 const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs'];
 const PLUGIN_PREFIX = 'void-plugin-';
@@ -533,11 +534,16 @@ function unloadPlugin(pluginName, core = {}) {
 const getLoadedPlugins = () => loadedPlugins;
 const getLoadFailures = () => loadFailures;
 
+// The app-wide JSON parser (middleware/body-parser.js), honouring the loaded plugins' bodyLimit
+const createJsonBodyParser = (expressModule, { getPlugins = getLoadedPlugins } = {}) =>
+  createCoreJsonBodyParser(expressModule, { getPlugins });
+
 module.exports = {
   CAPABILITIES,
   normalizeCapabilities,
   normalizeBodyLimit,
   normalizeActions,
+  createJsonBodyParser,
   loadPluginManifest,
   buildPluginContext,
   pluginMigrationOptions,
