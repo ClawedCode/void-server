@@ -82,7 +82,7 @@ const assertId = (id) => {
  * @param {Array<{id, label, run, timeoutMs?, timeoutHint?, errorHint?}>} options.probes
  * @param {string} options.dismissedFile data/health/dismissed.json
  * @param {Function} options.getVersion () => { version, commit, shortCommit, branch }
- * @param {Array} [options.publicRoutes] public (non-owner) API routes, for display
+ * @param {Array|Function} [options.publicRoutes] public (non-owner) API routes, for display (a function is read per report)
  * @param {number} [options.timeoutMs] default per-probe timeout
  * @param {{ isEnabled: Function }} [options.features] feature registry; probes may name a `feature`
  */
@@ -105,7 +105,7 @@ const createHealthService = ({ probes, dismissedFile, getVersion, publicRoutes =
       durationMs: run.durationMs,
       version: getVersion(),
       subsystems,
-      publicRoutes,
+      publicRoutes: typeof publicRoutes === 'function' ? publicRoutes() : publicRoutes,
       ...(dismissals.error && { dismissalsError: dismissals.error })
     }
   }

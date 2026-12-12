@@ -255,6 +255,7 @@ Reach for these in `server/lib/` (and `server/middleware/`) before writing the p
 | `atomic-json.js` | `readJson`, `writeJsonAtomic`, `updateJson` (serialized read-modify-write) for files under `data/`; `writeFileAtomic` for bytes (an image) |
 | `safe-path.js` | `assertSafeId`, `resolveInside` for ids and paths taken from a request |
 | `slot-queue.js` | Pure time-slotted queue state (`enqueue`, `reorder`, `due`, `start`, `complete`, `fail` with exponential retry); plugins use it through the `queue` capability, which stores it with `services/slot-queue-store.js` |
+| `escape-regex.js` | `escapeRegex(s)`: a string as a literal inside a `RegExp` source |
 | `coalesce.js` | `coalesce(keyFn, fn)`: concurrent calls with the same key share one in-flight promise (probe runs, one-click launches) |
 | `ttl-cache.js` | `createTtlCache({ maxSize })` with `getOrSet(key, ttlMs, load)`, `delete`, `clear`: cached value or one shared load; failed loads are not kept, and `ttlMs` may be a function of the value (0 stores nothing) |
 | `safe-listener.js` | `safeListener(label, fn, { onError })` for an async EventEmitter or socket listener, so a rejection is logged instead of becoming an unhandled rejection |

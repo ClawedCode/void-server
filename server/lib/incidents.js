@@ -6,12 +6,12 @@ const crypto = require('crypto')
 const os = require('os')
 const path = require('path')
 const { DATA_DIR } = require('../utils/data-dir')
+const { escapeRegex } = require('./escape-regex')
 
 const REPO_ROOT = path.join(__dirname, '../..')
 const MAX_MESSAGE = 300
 const MAX_FRAMES = 3
 
-const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const toSlashes = (p) => p.split(path.sep).join('/')
 
 // A path prefix and whatever path follows it, up to whitespace, a quote or punctuation.

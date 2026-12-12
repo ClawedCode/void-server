@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="robots" content="noindex">
+  <title>Live code overlay</title>
+  <link rel="stylesheet" href="{{mountPath}}/assets/pages.css">
+</head>
+<body class="obs" data-api="{{apiPath}}">
+  <section id="overlay" hidden>
+    <p id="title" class="title"></p>
+    <blockquote id="latest" hidden>
+      <p id="text"></p>
+      <footer id="name"></footer>
+    </blockquote>
+  </section>
+  <script src="{{mountPath}}/assets/obs.js"></script>
+</body>
+</html>
