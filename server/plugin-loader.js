@@ -19,6 +19,7 @@ const { scrub, secretKinds } = require('./lib/scrub');
 const { parseJsonFromModel } = require('./lib/fenced-json');
 const { loadPluginManifest, resolveServerEntry, minServerVersionError } = require('./lib/plugin-manifest');
 const agentSafety = require('./lib/agent-safety');
+const { parseLimit, parsePage, pageResult } = require('./lib/pagination');
 
 // ctx.lib.asyncRoute, kept for existing plugins. Core routes need no wrapper (lib/async-routes.js forwards a rejected
 // handler to the error handler), but a plugin may build its router from its own copy of express, which is not patched.
@@ -354,7 +355,8 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
       assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, rateLimit,
       readJson, writeJsonAtomic, writeFileAtomic, updateJson, withLock,
       wrapUntrusted, detectInjection, parseJsonFromModel, agentSafety: pluginAgentSafety(dataDir),
-      scrubSecrets: scrub, secretKinds
+      scrubSecrets: scrub, secretKinds,
+      parseLimit, parsePage, pageResult
     },
     audit: pluginAudit(core, short),
     log: {
