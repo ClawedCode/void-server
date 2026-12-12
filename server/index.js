@@ -62,6 +62,7 @@ const { createClientErrorRoutes } = require('./routes/client-errors');
 const { createIncidentRoutes } = require('./routes/incidents');
 const { createNotificationRoutes } = require('./routes/notifications');
 const { createPolicyRoutes } = require('./routes/policy');
+const { createDashboardRoutes } = require('./routes/dashboard');
 const { getFeatureRegistry } = require('./services/feature-registry');
 const { createFeatureRoutes } = require('./routes/features');
 const { createFeatureGate } = require('./middleware/feature-gate');
@@ -253,6 +254,9 @@ app.use('/api/notifications', createNotificationRoutes());
 
 // Output policy rules, test, stats and violations (owner only, all modes; rule changes audited)
 app.use('/api/policy', createPolicyRoutes());
+
+// Dashboard layout: widget order, sizes and hidden widgets (owner only, all modes)
+app.use('/api/dashboard', createDashboardRoutes());
 
 // Federation API (always mounted - core of bootstrap mode)
 app.use('/api/federation', federationRoutes);
