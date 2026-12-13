@@ -44,6 +44,8 @@ const MAX_RECORD_BYTES = 65536
 const MAX_HEADS = 8
 const MAX_BLOCKED = 1000
 const MAX_PENDING = 1000
+// Roots per graph query when asking which roots memories point at
+const ROOTS_PER_QUERY = 1000
 const MAX_ATTEMPTS = 10
 // Publish records proposed to the inbox per peer per run, retries included; the rest wait for a later run
 const MAX_PROPOSALS_PER_PEER = 20
@@ -219,8 +221,19 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, line
   const selectedPeers = (mode) => peers.list().filter((p) => TRUST_BY_MODE[mode].includes(p.trustLevel))
   const trustedIds = () => new Set(peers.list().filter((p) => p.trustLevel === 'trusted').map((p) => p.serverId))
 
-  // The roots of `roots` a memory on this server points at, or null when the graph cannot say
-  const usedRoots = (roots) => (roots.length ? rootsInUse(roots).catch(() => null) : Promise.resolve(new Set()))
+  // The roots of `roots` a memory on this server points at, asked ROOTS_PER_QUERY at a time, or null when the graph
+  // cannot say
+  const usedRoots = async (roots) => {
+    const used = new Set()
+    for (let i = 0; i < roots.length; i += ROOTS_PER_QUERY) {
+      const batch = await rootsInUse(roots.slice(i, i + ROOTS_PER_QUERY)).catch(() => null)
+      if (!batch) return null
+      for (const root of batch) used.add(root)
+    }
+    return used
+  }
+  // How many times addPending has pushed out a withdrawal in this process
+  let withdrawalsPushedOut = 0
 
   const pendingEntry = (cid, { kind, root, attempts = 0, from } = {}) =>
     ({ cid, since: now().toISOString(), attempts, ...(kind && { kind }), ...(root && { root }), ...(from && { from }) })
@@ -244,7 +257,10 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, line
     dropped.push(...state.pendingApply.filter((e) => !e.from && !isWithdrawal(e)).slice(0, over - dropped.length))
     const inUse = new Set(state.memoryRoots)
     const withdrawals = state.pendingApply.filter((e) => isWithdrawal(e) && !inUse.has(e.root)).slice(0, Math.max(0, over - dropped.length))
-    if (withdrawals.length) state.reconcileWithdrawals = true
+    if (withdrawals.length) {
+      state.reconcileWithdrawals = true
+      withdrawalsPushedOut++
+    }
     dropped.push(...withdrawals)
     if (!dropped.length) return
     const gone = new Set(dropped)
@@ -591,9 +607,11 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, line
 
   // While the graph answers: the held roots memories point at are saved, and after a withdrawal was pushed out of the
   // pending list, every mirrored withdrawal of such a root is queued again (applying one twice changes nothing)
+  // Only roots with a held correction or withdrawal are asked about: no other root has anything to apply.
   const refreshMemoryRoots = async (state) => {
+    const pushedOut = withdrawalsPushedOut
     const held = await store.list()
-    const used = await usedRoots([...new Set(held.map((e) => e.root ?? e.cid))])
+    const used = await usedRoots([...new Set(held.filter((e) => APPLICABLE.has(e.kind) && e.root).map((e) => e.root))])
     if (!used) return state
     const queued = state.reconcileWithdrawals
       ? held.filter((e) => e.kind === 'invalidate' && e.root && used.has(e.root) && e.origin?.startsWith(PEER_PREFIX)).map((e) => pendingEntry(e.cid, { kind: e.kind, root: e.root }))
@@ -601,9 +619,11 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, line
     if (state.reconcileWithdrawals) console.log(`🪞 Mirror: ${queued.length} withdrawals of roots memories point at queued again after the retry list was full`)
     return update((s) => {
       s.memoryRoots = [...used].sort()
+      // memoryRoots is exact now, so a withdrawal pushed out here is of a root no memory points at. One pushed out
+      // since the store was listed (an unblock) may not be in `queued`: the flag then stays for the next run.
+      const noneSince = withdrawalsPushedOut === pushedOut
       addPending(s, queued)
-      // memoryRoots is exact now: a withdrawal this pushed out is of a root no memory points at
-      s.reconcileWithdrawals = false
+      if (noneSince) s.reconcileWithdrawals = false
     })
   }
 

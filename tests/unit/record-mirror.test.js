@@ -1473,3 +1473,34 @@ test('during an outage a full retry list pushes out withdrawals of roots no memo
   assert.equal(ctx.state().reconcileWithdrawals, false)
   assert.deepEqual(ctx.state().memoryRoots, [k.cid, r.cid].sort())
 })
+
+test('a run asks the graph only about roots with a held correction or withdrawal', async (t) => {
+  const asked = []
+  const ctx = setup(t, { settings: { mode: 'off' }, mirror: { rootsInUse: async (roots) => { asked.push(...roots); return new Set() } } })
+  const p = make(alice, { kind: 'publish', memory: snapshot('p') })
+  const q = make(alice, { kind: 'publish', memory: snapshot('q'), prev: p.cid })
+  const w = make(alice, { kind: 'invalidate', root: q.cid, target: q.cid, prev: q.cid })
+  for (const r of [p, q, w]) await ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: 'peer:void-a' })
+  await ctx.mirror.runOnce()
+  assert.deepEqual(asked, [q.cid])
+})
+
+test('a withdrawal pushed out while the roots are refreshed keeps the reconcile mark for the next run', async (t) => {
+  let unblocked = false
+  let ctx = null
+  ctx = setup(t, { settings: { mode: 'off' }, mirror: { rootsInUse: async (roots) => {
+    // An unblock lands between the refresh's read and its write, and pushes a withdrawal out of a full list
+    if (!unblocked) {
+      unblocked = true
+      await ctx.mirror.unblockAuthor(alice.author)
+    }
+    return new Set(roots)
+  } } })
+  const p = make(alice, { kind: 'publish', memory: snapshot('p') })
+  const w = make(alice, { kind: 'invalidate', root: p.cid, target: p.cid, prev: p.cid })
+  for (const r of [p, w]) await ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: 'peer:void-a' })
+  const fakes = Array.from({ length: 1000 }, (_, i) => ({ cid: cidOf(Buffer.from(`withdrawal ${i}`)), since: '2026-12-13T00:00:00.000Z', attempts: 0, kind: 'invalidate', root: cidOf(Buffer.from(`root ${i}`)) }))
+  fs.writeFileSync(ctx.file, JSON.stringify({ settings: { mode: 'off' }, blockedAuthors: [alice.author], pendingApply: fakes, reconcileWithdrawals: true }))
+  await ctx.mirror.runOnce()
+  assert.equal(ctx.state().reconcileWithdrawals, true)
+})
