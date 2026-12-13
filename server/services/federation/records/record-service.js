@@ -4,7 +4,7 @@
 // dependency (wallet, IPFS, graph, feature registry) is injected; getRecordService() wires the real ones lazily.
 const { HttpError } = require('../../../lib/http-error')
 const { isShared } = require('../../memory-scope')
-const { buildRecord, verifyRecord, snapshotOf, snapshotHash, contentHash, snapshotProblem, noteProblem, cidDigest } = require('./record-format')
+const { buildRecord, verifyRecord, snapshotOf, snapshotHash, contentHash, snapshotProblem, noteProblem, cidDigest, MAX_RECORD_BYTES } = require('./record-format')
 const { resolveLineage } = require('./record-lineage')
 const { getRecordStore, ORIGIN } = require('./record-store')
 const { toNumber } = require('../../../lib/neo4j-number')
@@ -15,6 +15,10 @@ const RECORD_UNPIN_REFUSAL = 'This CID is a published record and cannot be unpin
 const OTHER_WALLET = 'This record was published by another wallet'
 const ROOT_UNAVAILABLE = 'The root record is not available on this server'
 const IMPORTED = "This memory was imported from another author's record and cannot be published as your own"
+// How long a missing own record file waits for the local IPFS node, and how many are fetched at once; a history
+// read waits on it
+const REFETCH_TIMEOUT_MS = 10000
+const REFETCH_CONCURRENCY = 8
 
 // A memory with the record source came from someone else's record, whether or not its pointers were written
 const refuseImported = (memory) => {
@@ -97,16 +101,41 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     return (cid) => records.get(cid) ?? null
   }
 
+  // An own record is pinned on the local IPFS node, so one whose file is missing is fetched from there again and its
+  // file put back. The store checks the bytes against the CID and never replaces a file with other bytes, so a
+  // damaged file stays as it is. null when the node does not give the record.
+  const refetchOwn = async (entry) => {
+    if (entry.origin !== 'own' || !features.isEnabled('ipfs')) return null
+    const bytes = await ipfs.getBlock(entry.cid, { maxBytes: MAX_RECORD_BYTES, timeout: REFETCH_TIMEOUT_MS }).catch(() => null)
+    const verified = bytes ? verifyRecord(bytes, entry.cid) : null
+    if (!verified?.ok) return null
+    const restored = await store.add({ cid: entry.cid, bytes, origin: 'own' }).catch((err) => {
+      console.error(`❌ Own record ${entry.cid} could not be put back from IPFS: ${err.code || err.message}`)
+      return null
+    })
+    if (!restored) return null
+    console.log(`♻️ Own record ${entry.cid} put back from the local IPFS node`)
+    return verified.record
+  }
+
   // The lineage of a held root from the records the log lists for it; the log entries of those that cannot be read
-  // are `unavailable`. null when the root itself cannot be read
-  const readLineage = async (root) => {
+  // (nor fetched again, for own records, unless `refetch` is false) are `unavailable`. null when the root itself
+  // cannot be read
+  const readLineage = async (root, { refetch = true } = {}) => {
+    const entries = await store.list({ root })
+    const records = await Promise.all(entries.map((entry) => readVerified(entry.cid)))
+    // A few at a time, so a lineage with many missing files does not flood the node
+    const missing = refetch ? entries.flatMap((entry, i) => (records[i] ? [] : [i])) : []
+    const fetchNext = async () => {
+      for (let i = missing.shift(); i !== undefined; i = missing.shift()) records[i] = await refetchOwn(entries[i])
+    }
+    await Promise.all(Array.from({ length: Math.min(REFETCH_CONCURRENCY, missing.length) }, fetchNext))
     const items = []
     const unavailable = []
-    for (const entry of await store.list({ root })) {
-      const record = await readVerified(entry.cid)
-      if (record) items.push({ cid: entry.cid, record })
+    entries.forEach((entry, i) => {
+      if (records[i]) items.push({ cid: entry.cid, record: records[i] })
       else unavailable.push(entry)
-    }
+    })
     const rootRecord = items.find((i) => i.cid === root)?.record
     if (rootRecord?.kind !== 'publish') return null
     const lineage = resolveLineage(root, items, await chainLookup(items, rootRecord.author))
@@ -117,18 +146,28 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     if (!loaded) throw new HttpError(409, ROOT_UNAVAILABLE)
     return loaded
   }
-  // A missing patch or withdrawal by the root's author could change the current version or end the lineage, so a
-  // patch is not built on a lineage with one; a missing note, or a record by another wallet, changes neither.
+  // A missing patch or withdrawal by the root's author could change the current version or end the lineage, so
+  // neither a patch nor a memory's pointers are built on a lineage with one (the pointers would move back to an
+  // older version or lose the withdrawal); a missing note, or a record by another wallet, changes neither.
   // Withdrawing needs only the root: a second withdrawal changes nothing the first one did not.
-  const loadPatchableLineage = async (root) => {
+  const loadWholeLineage = async (root, refused) => {
     const loaded = await loadLineage(root)
     const counts = (e) => e.author === loaded.lineage.author && (e.kind === 'patch' || e.kind === 'invalidate')
     if (loaded.unavailable.some(counts)) {
-      throw new HttpError(409, 'Some records in this history are not available on this server, so it cannot be changed')
+      throw new HttpError(409, `Some records in this history are not available on this server, so it cannot be ${refused}`)
     }
     return loaded
   }
   const recordIn = (items, cid) => items.find((i) => i.cid === cid).record
+
+  // A pin the IPFS node took for a record the store does not hold is removed again, so no pin is left that nothing
+  // refers to. The store did not list it, so it is not an own record and the unpin guard lets it through. A failed
+  // unpin is logged with the CID for the owner to remove by hand; the write still fails with its own error.
+  const unpinUnstored = async (cid) => {
+    await ipfs.removeRecord(cid).catch((err) => {
+      console.error(`❌ Record ${cid} is pinned on IPFS but was not stored, and unpinning it failed: ${err.message}`)
+    })
+  }
 
   // Build and sign a record, add it to IPFS and store it as own
   const emit = async ({ kind, author, root = null, target = null, memory = null, note = null }) => {
@@ -139,8 +178,14 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     const reported = await ipfs.addRecord(bytes, cid).catch((e) => {
       throw new HttpError(502, `IPFS did not accept the record: ${e.message}`)
     })
-    if (reported !== cid) throw new HttpError(502, `IPFS returned a different CID (${reported}) than the record's (${cid})`)
-    await store.add({ cid, bytes, record, origin: 'own' })
+    if (reported !== cid) {
+      await unpinUnstored(reported)
+      throw new HttpError(502, `IPFS returned a different CID (${reported}) than the record's (${cid})`)
+    }
+    await store.add({ cid, bytes, record, origin: 'own' }).catch(async (err) => {
+      if (!(await store.has(cid).catch(() => true))) await unpinUnstored(cid)
+      throw err
+    })
     return { cid, record }
   }
 
@@ -175,10 +220,13 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     if (problem) throw new HttpError(400, `Memory cannot be published: ${problem}`)
 
     const existing = memory.record?.root
-    if (existing && (await store.isOwn(existing))) return pointAt(id, existing, await loadLineage(existing))
-    const found = await store.findOwnRootBySnapshot(snapshotHash(snapshot))
-    const earlier = found ? await readLineage(found) : null
-    if (await isUnclaimedRoot(earlier, author, id)) return pointAt(id, found, earlier)
+    if (existing && (await store.isOwn(existing))) return pointAt(id, existing, await loadWholeLineage(existing, 'published again'))
+    // Another memory may use an earlier record of the same snapshot, so every one is a candidate. A candidate with a
+    // missing file is not reused anyway, so none is fetched again from IPFS here: each costs only local reads
+    for (const found of await store.findOwnRootsBySnapshot(snapshotHash(snapshot))) {
+      const earlier = await readLineage(found, { refetch: false })
+      if (await isUnclaimedRoot(earlier, author, id)) return pointAt(id, found, earlier)
+    }
 
     const { cid, record } = await emit({ kind: 'publish', author, memory: snapshot })
     await graph.setRecordPointers(id, pointersOf(cid, cid, author, snapshot))
@@ -199,7 +247,7 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     if (problem) throw new HttpError(400, `Memory cannot be patched: ${problem}`)
     const checkedNote = checkNote(note)
 
-    const { lineage, items } = await loadPatchableLineage(root.cid)
+    const { lineage, items } = await loadWholeLineage(root.cid, 'changed')
     if (lineage.withdrawn) throw new HttpError(409, 'This record was withdrawn')
     const head = recordIn(items, lineage.head)
     if (contentHash(snapshot) === contentHash(head.memory)) {
@@ -384,6 +432,7 @@ function getRecordService() {
   const walletService = require('../../wallet/wallet-service')
   const { defaultSigningWallet } = require('../memory-signing-service')
   const { getFeatureRegistry } = require('../../feature-registry')
+  const ipfsService = require('../../ipfs-service')
 
   shared = createRecordService({
     store: getRecordStore(),
@@ -397,7 +446,7 @@ function getRecordService() {
         return result.signature
       }
     },
-    ipfs: { addRecord: ipfsAddRecord },
+    ipfs: { addRecord: ipfsAddRecord, getBlock: ipfsService.getBlock, removeRecord: ipfsService.unpin },
     graph: neo4jGraph(),
     features: getFeatureRegistry()
   })

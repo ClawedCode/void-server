@@ -30,10 +30,10 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
   const sizes = new Map() // cid -> object file bytes, statted once, kept current by add and drop
   const ownDigests = new Set() // SHA-256 hex of every own record: any spelling of its CID names the same block
   const cidByDigest = new Map() // SHA-256 hex -> cid of every held record
-  const ownRootByHash = new Map() // snapshot hash -> CID of an own publish record, filled on first use
-  const hashed = new Set() // own publish CIDs whose object was read and verified into ownRootByHash
+  const ownRootsByHash = new Map() // snapshot hash -> CIDs of the own publish records with it, filled on first use
+  const hashed = new Set() // own publish CIDs whose object was read and verified into ownRootsByHash
   const links = new Map() // cid -> { prev, createdAt } read from its object (a CID's bytes never change)
-  let rootsScanned = false // the first findOwnRootBySnapshot pass has run; add keeps the map current from then on
+  let rootsScanned = false // the first findOwnRootsBySnapshot pass has run; add keeps the map current from then on
   let loading = null
   let needsNewline = false // the log ended in a half-written line
   let queue = Promise.resolve()
@@ -50,7 +50,7 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
 
   // Forget everything read from disk, so the next load reads it all again
   const clear = () => {
-    for (const held of [entries, headByAuthor, dropped, sizes, ownDigests, cidByDigest, ownRootByHash, hashed, links]) held.clear()
+    for (const held of [entries, headByAuthor, dropped, sizes, ownDigests, cidByDigest, ownRootsByHash, hashed, links]) held.clear()
     rootsScanned = false
   }
 
@@ -124,7 +124,8 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
   const rememberOwnRoot = (cid, memory) => {
     hashed.add(cid)
     const hash = snapshotHash(memory)
-    if (!ownRootByHash.has(hash)) ownRootByHash.set(hash, cid)
+    if (!ownRootsByHash.has(hash)) ownRootsByHash.set(hash, [])
+    ownRootsByHash.get(hash).push(cid)
   }
 
   // An object file is written only where there is none: for a new record, or to put back the missing file of a
@@ -276,9 +277,10 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return (await chainEnd((await list({ author })).map((e) => e.cid))) ?? headByAuthor.get(author)
   }
 
-  // Each own publish object is read once; one that is missing or does not verify is skipped and tried again on the
-  // next call, so one damaged file cannot stop every publish
-  const findOwnRootBySnapshot = async (hash) => {
+  // Every own publish record with this snapshot hash, in the order they were found. Each own publish object is read
+  // once; one that is missing or does not verify is skipped and tried again on the next call, so one damaged file
+  // cannot stop every publish
+  const findOwnRootsBySnapshot = async (hash) => {
     await load()
     for (const entry of entries.values()) {
       if (entry.origin !== OWN || entry.kind !== 'publish' || hashed.has(entry.cid)) continue
@@ -287,7 +289,7 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
       if (verified?.ok) rememberOwnRoot(entry.cid, verified.record.memory)
     }
     rootsScanned = true
-    return ownRootByHash.get(hash) ?? null
+    return [...(ownRootsByHash.get(hash) ?? [])]
   }
 
   // Per author of own records: the end of the chain of that author's own records (chainEnd). An author none of whose
@@ -306,7 +308,7 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return result
   }
 
-  return { load, reload, add, drop, wasDropped, get, has, isOwn, isOwnDigest, entryByDigest, list, usage, headOf, ownHeads, findOwnRootBySnapshot }
+  return { load, reload, add, drop, wasDropped, get, has, isOwn, isOwnDigest, entryByDigest, list, usage, headOf, ownHeads, findOwnRootsBySnapshot }
 }
 
 const linkOf = (record) => ({ prev: typeof record.prev === 'string' ? record.prev : null, createdAt: typeof record.createdAt === 'string' ? record.createdAt : '' })
