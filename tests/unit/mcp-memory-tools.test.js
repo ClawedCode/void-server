@@ -167,3 +167,22 @@ test('the whole response stays under the byte cap, dropping trailing items and s
   const light = await toolsFor(fakeMemory({ search: [memoryNode(1)] }))['memory_search'].handler({ query: 'x' })
   assert.equal(light.truncated, false)
 })
+
+test('withdrawn imported memories are left out of search, related and recall unless kept; get still returns one, marked', async () => {
+  const at = '2026-12-11T00:00:05.000Z'
+  const imported = (n, record) => memoryNode(n, { source: 'record', record: { root: 'bafkreiroot', head: 'bafkreiroot', author: 'a', withdrawnAt: at, imported: true, kept: false, ...record } })
+  const gone = imported(1)
+  const kept = imported(2, { kept: true })
+  const own = memoryNode(3, { record: { root: 'bafkreiown', head: 'bafkreiown', author: 'b', withdrawnAt: at, imported: false, kept: false } })
+  // Recall results come from the query service, which carries the raw marks
+  const recalledGone = { ...memoryNode(4), content: 'flat', source: 'record', recordWithdrawnAt: at }
+  const tools = toolsFor(fakeMemory({ search: [gone, kept, own], related: [gone, kept, own], recall: [recalledGone, kept], get: (id) => (id === 'mem_1' ? gone : kept) }))
+  assert.deepEqual((await tools['memory_search'].handler({ query: 'x' })).memories.map(m => m.id), ['mem_2', 'mem_3'])
+  assert.deepEqual((await tools['memory_related'].handler({ id: 'mem_2' })).memories.map(m => m.id), ['mem_2', 'mem_3'])
+  assert.deepEqual((await tools['memory_recall'].handler({ context: 'x' })).memories.map(m => m.id), ['mem_2'])
+  const got = await tools['memory_get'].handler({ id: 'mem_1' })
+  assert.equal(got.count, 1)
+  assert.equal(got.memories[0].withdrawn, true)
+  assert.equal(got.memories[0].provenance.untrusted, true)
+  assert.equal((await tools['memory_get'].handler({ id: 'mem_2' })).memories[0].withdrawn, undefined)
+})

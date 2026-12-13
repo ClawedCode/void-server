@@ -12,6 +12,7 @@ const { getHybridSearch } = require('./memory-search');
 const { SHARED, activeScopes, parseScope, scopeOf } = require('./memory-scope');
 const { buildMemoryListQuery } = require('./memory-list-query');
 const { toNumber } = require('../lib/neo4j-number');
+const { RECORD_SOURCE } = require('./memory-record-state');
 
 // Category and stage configurations
 const CATEGORIES = {
@@ -56,6 +57,20 @@ function neo4jDateToISO(date) {
   return null;
 }
 
+// Whether the memory now says something other than the record version its pointers name: by content hash, or for
+// a memory published before content hashes by the whole snapshot hash. A memory whose snapshot no longer fits the
+// record limits says something its record cannot, so it is reported as edited (patching it names the field).
+// Required here, not at the top: record-format -> memory-inbox -> memory-service.
+function editedSinceRecord(memory, props) {
+  const { snapshotOf, snapshotHash, contentHash, snapshotProblem } = require('./federation/records/record-format');
+  if (!props.recordContentHash && !props.recordHash) return false;
+  const snapshot = snapshotOf(memory);
+  if (snapshotProblem(snapshot)) return true;
+  return props.recordContentHash
+    ? contentHash(snapshot) !== props.recordContentHash
+    : snapshotHash(snapshot) !== props.recordHash;
+}
+
 /**
  * Format memory from Neo4j node
  */
@@ -64,7 +79,7 @@ function formatMemoryFromNeo4j(node) {
 
   const props = node.properties;
 
-  return {
+  const memory = {
     id: props.id,
     content: {
       text: props.content || '',
@@ -82,6 +97,8 @@ function formatMemoryFromNeo4j(node) {
     scope: scopeOf(props),
     relatedUsers: props.relatedUsers || [],
     embedding: props.embedding || null,
+    record: null,
+    legacyPin: props.recordRoot ? null : props.ipfsCid || null,
     metrics: {
       relevance: props.relevance || 0.5,
       interactions: typeof props.interactions === 'object' ? props.interactions.toNumber() : (props.interactions || 0),
@@ -89,6 +106,22 @@ function formatMemoryFromNeo4j(node) {
       lastAccessed: neo4jDateToISO(props.lastAccessed)
     }
   };
+  if (props.recordRoot) {
+    // An imported memory follows its author's record: the owner's own edits are not something to patch
+    const imported = props.source === RECORD_SOURCE;
+    memory.record = {
+      root: props.recordRoot,
+      head: props.recordHead || props.recordRoot,
+      author: props.recordAuthor || null,
+      hash: props.recordHash || null,
+      withdrawnAt: props.recordWithdrawnAt || null,
+      edited: imported ? false : editedSinceRecord(memory, props),
+      imported,
+      kept: Boolean(props.recordKeptAt),
+      keptAt: props.recordKeptAt || null
+    };
+  }
+  return memory;
 }
 
 /**

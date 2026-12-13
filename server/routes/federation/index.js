@@ -34,6 +34,7 @@ router.use(require('./peers'));
 router.use(require('./token-gate'));
 router.use(require('./marketplace'));
 router.use(require('./memory-ipfs'));
+router.use(require('./records'));
 router.use(require('./memory-sync'));
 router.use(require('./audio-sync'));
 router.use(require('./relay'));

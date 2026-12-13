@@ -444,6 +444,126 @@ test('a restore never rewrites or deletes the append-only audit log', async () =
   assert.ok(fs.existsSync(path.join(dataDir, 'audit/2026-12.jsonl')))
 })
 
+// ---- restore: published records ----------------------------------------------
+
+const RECORD_LOG = 'federation/records/log.jsonl'
+const recordObject = (name) => `federation/records/objects/${name}.json`
+const logLine = (name) => JSON.stringify({ at: `2026-12-11T00:00:0${name.length}.000Z`, event: 'created', cid: name })
+const logOf = (...names) => names.map(logLine).join('\n') + '\n'
+const readData = (dataDir, rel) => fs.readFileSync(path.join(dataDir, rel), 'utf8')
+
+test('a restore onto a data dir with no record store brings back the snapshot\'s records and log', async () => {
+  const { base, dataDir } = makeDataDir()
+  writeFiles(dataDir, { [recordObject('bafkreia')]: '{"record":"a"}', [RECORD_LOG]: logOf('a') })
+  const root = path.join(base, 'snapshots')
+  const { id } = await take(dataDir, root)
+  fs.rmSync(path.join(dataDir, 'federation'), { recursive: true })
+
+  const plan = await snaps.planRestore({ dataDir, root, id })
+  assert.deepEqual(plan.add.sort(), [RECORD_LOG, recordObject('bafkreia')])
+  assert.deepEqual(plan.merge, [])
+  await snaps.applyRestore({ dataDir, root, id, plan })
+  assert.equal(readData(dataDir, recordObject('bafkreia')), '{"record":"a"}')
+  assert.equal(readData(dataDir, RECORD_LOG), logOf('a'))
+})
+
+test('a record object and log line written after the snapshot survive a restore that deletes extra files', async () => {
+  const { base, dataDir } = makeDataDir()
+  writeFiles(dataDir, { [recordObject('bafkreia')]: '{"record":"a"}', [RECORD_LOG]: logOf('a') })
+  const root = path.join(base, 'snapshots')
+  const { id } = await take(dataDir, root)
+  writeFiles(dataDir, { [recordObject('bafkreib')]: '{"record":"b"}' })
+  fs.appendFileSync(path.join(dataDir, RECORD_LOG), logLine('bb'))
+  fs.appendFileSync(path.join(dataDir, RECORD_LOG), '\n')
+  writeFiles(dataDir, { 'chats/c2.json': '{}' })
+
+  const plan = await snaps.planRestore({ dataDir, root, id })
+  assert.deepEqual(plan.extra, ['chats/c2.json'], 'records are never listed for deletion')
+  assert.deepEqual(plan.update, [])
+  assert.deepEqual(plan.merge, [])
+  assert.deepEqual(plan.preserved, [RECORD_LOG], 'the longer log is left alone')
+  const summary = await snaps.applyRestore({ dataDir, root, id, plan, deleteExtra: true })
+  assert.equal(summary.deleted, 1)
+  assert.equal(readData(dataDir, recordObject('bafkreib')), '{"record":"b"}')
+  assert.equal(readData(dataDir, RECORD_LOG), logOf('a', 'bb'))
+
+  const handBuilt = { ...plan, add: [], update: [], extra: [recordObject('bafkreib'), RECORD_LOG] }
+  const forced = await snaps.applyRestore({ dataDir, root, id, plan: handBuilt, deleteExtra: true })
+  assert.equal(forced.deleted, 0, 'a plan built elsewhere cannot delete records either')
+  assert.equal(readData(dataDir, recordObject('bafkreib')), '{"record":"b"}')
+  assert.equal(readData(dataDir, RECORD_LOG), logOf('a', 'bb'))
+})
+
+test('a record object that differs on disk from the snapshot\'s copy is left as it is', async () => {
+  const { base, dataDir } = makeDataDir()
+  writeFiles(dataDir, { [recordObject('bafkreia')]: '{"record":"a"}', [recordObject('bafkreic')]: '{"record":"c"}' })
+  const root = path.join(base, 'snapshots')
+  const { id } = await take(dataDir, root)
+  fs.writeFileSync(path.join(dataDir, recordObject('bafkreia')), '{"record":"on disk"}')
+  fs.chmodSync(path.join(dataDir, recordObject('bafkreic')), 0o640)
+
+  const plan = await snaps.planRestore({ dataDir, root, id })
+  assert.deepEqual(plan.update, [])
+  assert.deepEqual(plan.preserved.sort(), [recordObject('bafkreia'), recordObject('bafkreic')])
+  const summary = await snaps.applyRestore({ dataDir, root, id, plan, deleteExtra: true })
+  assert.equal(summary.updated, 0)
+  assert.equal(readData(dataDir, recordObject('bafkreia')), '{"record":"on disk"}')
+  assert.equal(mode(path.join(dataDir, recordObject('bafkreic'))), 0o640)
+})
+
+test('a restore appends the snapshot\'s log lines the disk lacks, once', async () => {
+  const { base, dataDir } = makeDataDir()
+  writeFiles(dataDir, { [RECORD_LOG]: logOf('a', 'bb', 'dddd') })
+  const root = path.join(base, 'snapshots')
+  const { id } = await take(dataDir, root)
+  fs.writeFileSync(path.join(dataDir, RECORD_LOG), logOf('a', 'bb', 'ccc'))
+
+  const plan = await snaps.planRestore({ dataDir, root, id })
+  assert.deepEqual(plan.merge, [{ path: RECORD_LOG, lines: 1 }])
+  assert.deepEqual(plan.update, [])
+  assert.deepEqual(plan.preserved, [])
+  const summary = await snaps.applyRestore({ dataDir, root, id, plan, deleteExtra: true })
+  assert.equal(summary.merged, 1)
+  assert.deepEqual(summary.errors, [])
+  assert.equal(readData(dataDir, RECORD_LOG), logOf('a', 'bb', 'ccc', 'dddd'))
+
+  const again = await snaps.planRestore({ dataDir, root, id })
+  assert.deepEqual(again.merge, [])
+  assert.deepEqual(again.preserved, [RECORD_LOG])
+  const second = await snaps.applyRestore({ dataDir, root, id, plan: again, deleteExtra: true })
+  assert.equal(second.merged, 0)
+  assert.equal(readData(dataDir, RECORD_LOG), logOf('a', 'bb', 'ccc', 'dddd'))
+})
+
+test('merged log lines start on a fresh line when the disk log ends in a half line', async () => {
+  const { base, dataDir } = makeDataDir()
+  writeFiles(dataDir, { [RECORD_LOG]: logOf('a', 'bb', 'dddd', 'eeeee') })
+  const root = path.join(base, 'snapshots')
+  const { id } = await take(dataDir, root)
+  fs.writeFileSync(path.join(dataDir, RECORD_LOG), `${logOf('a', 'bb')}{"at":"2026`)
+
+  const plan = await snaps.planRestore({ dataDir, root, id })
+  assert.deepEqual(plan.merge, [{ path: RECORD_LOG, lines: 2 }])
+  await snaps.applyRestore({ dataDir, root, id, plan })
+  assert.equal(readData(dataDir, RECORD_LOG), `${logOf('a', 'bb')}{"at":"2026\n${logOf('dddd', 'eeeee')}`)
+})
+
+test('a record file written between the plan and the restore is not replaced', async () => {
+  const { base, dataDir } = makeDataDir()
+  writeFiles(dataDir, { [recordObject('bafkreia')]: '{"record":"a"}', [RECORD_LOG]: logOf('a') })
+  const root = path.join(base, 'snapshots')
+  const { id } = await take(dataDir, root)
+  fs.rmSync(path.join(dataDir, 'federation'), { recursive: true })
+  const plan = await snaps.planRestore({ dataDir, root, id })
+  writeFiles(dataDir, { [RECORD_LOG]: logOf('bb') })
+
+  const summary = await snaps.applyRestore({ dataDir, root, id, plan })
+  assert.deepEqual(summary.errors.map(e => e.path), [RECORD_LOG])
+  assert.equal(readData(dataDir, RECORD_LOG), logOf('bb'))
+  assert.equal(readData(dataDir, recordObject('bafkreia')), '{"record":"a"}')
+  assert.ok(!listFiles(dataDir).some(f => f.includes('.restore-')), 'no temp files left behind')
+})
+
 test('applyRestore never writes through a symlinked directory out of data/', async () => {
   const { base, dataDir } = makeDataDir()
   const root = path.join(base, 'snapshots')

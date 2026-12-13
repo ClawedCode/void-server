@@ -10,12 +10,15 @@
  *
  * Every source returns shared memories plus memories in the caller's active scopes (memory-scope.js):
  * the scope filter is in each query, and the merged list is checked again before it is returned.
+ * An imported memory whose record its author withdrew is left out unless the owner kept it
+ * (memory-record-state.isWithdrawnImport).
  */
 
 const { getNeo4jService } = require('./neo4j-service');
 const { getHybridSearch } = require('./memory-search');
 const { SHARED, activeScopes, isVisible, scopeFilter, scopeOf } = require('./memory-scope');
 const { isUntrustedSource } = require('./memory-inbox');
+const { isWithdrawnImport } = require('./memory-record-state');
 const { wrapUntrusted, neutralizeTemplateSyntax } = require('../lib/input-sanitizer');
 
 // Relevance bands used to merge the retrieval sources. Hybrid hits land in (8, 12] by fused score.
@@ -37,7 +40,10 @@ function formatMemory(memoryNode) {
     timestamp: props.timestamp,
     tags: props.tags || [],
     source: props.source,
-    scope: scopeOf(props)
+    scope: scopeOf(props),
+    // The record marks isWithdrawnImport reads, only when set
+    ...(props.recordWithdrawnAt && { recordWithdrawnAt: props.recordWithdrawnAt }),
+    ...(props.recordKeptAt && { recordKeptAt: props.recordKeptAt })
   };
 }
 
@@ -181,8 +187,10 @@ async function retrieveRelevantMemories(context, { db = getNeo4jService(), searc
   // 4. Recent significant memories
   allMemories.push(...tagged(await getRecentMemories(3, 0.7, db, scopes), RELEVANCE.recent, 'recent'));
 
-  // Deduplicate (first source wins) and rank; the scope check runs again on the merged list
-  const rankedMemories = rankMemories(deduplicateMemories(allMemories.filter(m => isVisible(m, scopes))));
+  // Deduplicate (first source wins) and rank; the scope check runs again on the merged list, and withdrawn
+  // imported memories are left out
+  const recallable = allMemories.filter(m => isVisible(m, scopes) && !isWithdrawnImport(m));
+  const rankedMemories = rankMemories(deduplicateMemories(recallable));
 
   return { memories: rankedMemories.slice(0, limit), search: searchMeta };
 }

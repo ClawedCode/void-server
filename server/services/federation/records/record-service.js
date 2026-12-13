@@ -1,0 +1,388 @@
+// Record service: publishes a shared memory as an immutable signed record, then patches, annotates and withdraws
+// it with further records and reads its history. It also points a memory imported from someone else's record at
+// the version the owner approved, and keeps an imported memory whose record was withdrawn. Every outside
+// dependency (wallet, IPFS, graph, feature registry) is injected; getRecordService() wires the real ones lazily.
+const { HttpError } = require('../../../lib/http-error')
+const { isShared } = require('../../memory-scope')
+const { buildRecord, verifyRecord, snapshotOf, snapshotHash, contentHash, snapshotProblem, noteProblem, cidDigest } = require('./record-format')
+const { resolveLineage } = require('./record-lineage')
+const { getRecordStore } = require('./record-store')
+const { toNumber } = require('../../../lib/neo4j-number')
+const { RECORD_SOURCE } = require('../../memory-record-state')
+
+// What every unpin path answers for an own record (ipfs-service's unpin and Pinata unpin, unpinMemory, the routes)
+const RECORD_UNPIN_REFUSAL = 'This CID is a published record and cannot be unpinned. Published records are permanent.'
+const OTHER_WALLET = 'This record was published by another wallet'
+const ROOT_UNAVAILABLE = 'The root record is not available on this server'
+const IMPORTED = "This memory was imported from another author's record and cannot be published as your own"
+
+// A memory with the record source came from someone else's record, whether or not its pointers were written
+const refuseImported = (memory) => {
+  if (memory.source === RECORD_SOURCE) throw new HttpError(409, IMPORTED)
+}
+
+// The record pointers a memory carries for the version of its record whose snapshot is `snapshot`, and when that
+// record was withdrawn (null when it is not)
+const pointersOf = (root, head, author, snapshot, withdrawnAt = null) => ({
+  root,
+  head,
+  author,
+  hash: snapshotHash(snapshot),
+  contentHash: contentHash(snapshot),
+  withdrawnAt
+})
+
+// A note given to patch, withdraw or annotate: undefined and null mean none
+const checkNote = (note) => {
+  const problem = noteProblem(note ?? null)
+  if (problem) throw new HttpError(400, `Invalid note: ${problem}`)
+  return note ?? null
+}
+
+// History entries: what the client shows of a record, without its signature
+const entryOf = ({ cid, record, status }) => ({
+  cid,
+  kind: record.kind,
+  author: record.author,
+  createdAt: record.createdAt,
+  note: record.note,
+  memory: record.memory,
+  target: record.target,
+  ...(status ? { status } : {})
+})
+
+function createRecordService({ store, wallet, ipfs, graph, features, now = () => new Date() }) {
+  const availability = () => {
+    const walletOn = features.isEnabled('wallet')
+    const author = walletOn ? wallet.author() : null
+    const missing = []
+    if (!walletOn) missing.push('The wallet feature is off, so records cannot be signed.')
+    else if (!author) missing.push('No wallet is set up, so records cannot be signed.')
+    if (!features.isEnabled('ipfs')) missing.push('The IPFS feature is off, so records cannot be stored.')
+    if (!features.isEnabled('federation')) missing.push('The federation feature is off.')
+    return missing.length ? { available: false, reason: missing.join(' '), author: author || null } : { available: true, reason: null, author }
+  }
+
+  const requireAvailable = () => {
+    const { available, reason, author } = availability()
+    if (!available) throw new HttpError(409, reason)
+    return author
+  }
+
+  // The store's log entry for a CID, or null; it carries kind, author, root and origin without reading the object
+  const logEntry = async (cid) => (typeof cid === 'string' ? (await store.list({ root: cid })).find((e) => e.cid === cid) ?? null : null)
+  const ownRoot = async (cid) => {
+    const entry = await logEntry(cid)
+    return entry?.origin === 'own' && entry.kind === 'publish' ? entry : null
+  }
+
+  // A held record read from disk and verified again, or null when its object is missing or damaged
+  const readVerified = async (cid) => {
+    const held = await store.get(cid).catch(() => null)
+    const verified = held ? verifyRecord(held.bytes, cid) : null
+    return verified?.ok ? verified.record : null
+  }
+
+  // Two patches of one version are ordered by the author's prev chain, which runs through the author's records of
+  // other roots: those are read only when there is such a fork
+  const chainLookup = async (items, author) => {
+    const records = new Map(items.map((i) => [i.cid, i.record]))
+    const targets = items.filter((i) => i.record.kind === 'patch').map((i) => i.record.target)
+    if (new Set(targets).size < targets.length) {
+      for (const { cid } of await store.list({ author })) {
+        const record = records.has(cid) ? null : await readVerified(cid)
+        if (record) records.set(cid, record)
+      }
+    }
+    return (cid) => records.get(cid) ?? null
+  }
+
+  // The lineage of a held root from the records the log lists for it; the log entries of those that cannot be read
+  // are `unavailable`. null when the root itself cannot be read
+  const readLineage = async (root) => {
+    const items = []
+    const unavailable = []
+    for (const entry of await store.list({ root })) {
+      const record = await readVerified(entry.cid)
+      if (record) items.push({ cid: entry.cid, record })
+      else unavailable.push(entry)
+    }
+    const rootRecord = items.find((i) => i.cid === root)?.record
+    if (rootRecord?.kind !== 'publish') return null
+    const lineage = resolveLineage(root, items, await chainLookup(items, rootRecord.author))
+    return { lineage, items, unavailable }
+  }
+  const loadLineage = async (root) => {
+    const loaded = await readLineage(root)
+    if (!loaded) throw new HttpError(409, ROOT_UNAVAILABLE)
+    return loaded
+  }
+  // A missing patch or withdrawal by the root's author could change the current version or end the lineage, so a
+  // patch is not built on a lineage with one; a missing note, or a record by another wallet, changes neither.
+  // Withdrawing needs only the root: a second withdrawal changes nothing the first one did not.
+  const loadPatchableLineage = async (root) => {
+    const loaded = await loadLineage(root)
+    const counts = (e) => e.author === loaded.lineage.author && (e.kind === 'patch' || e.kind === 'invalidate')
+    if (loaded.unavailable.some(counts)) {
+      throw new HttpError(409, 'Some records in this history are not available on this server, so it cannot be changed')
+    }
+    return loaded
+  }
+  const recordIn = (items, cid) => items.find((i) => i.cid === cid).record
+
+  // Build and sign a record, add it to IPFS and store it as own
+  const emit = async ({ kind, author, root = null, target = null, memory = null, note = null }) => {
+    const { record, bytes, cid } = buildRecord(
+      { kind, author, createdAt: now().toISOString(), prev: await store.headOf(author), root, target, memory, note },
+      (message) => wallet.sign(author, message)
+    )
+    const reported = await ipfs.addRecord(bytes, cid).catch((e) => {
+      throw new HttpError(502, `IPFS did not accept the record: ${e.message}`)
+    })
+    if (reported !== cid) throw new HttpError(502, `IPFS returned a different CID (${reported}) than the record's (${cid})`)
+    await store.add({ cid, bytes, record, origin: 'own' })
+    return { cid, record }
+  }
+
+  // Point the memory at a stored root and its current version, with the author and hashes of that version, and
+  // mark it withdrawn when the record is
+  const pointAt = async (id, root, { lineage, items }) => {
+    const record = recordIn(items, root)
+    const withdrawnAt = lineage.withdrawn?.createdAt ?? null
+    await graph.setRecordPointers(id, pointersOf(root, lineage.head, record.author, recordIn(items, lineage.head).memory, withdrawnAt))
+    if (lineage.withdrawn) await graph.markWithdrawn(root, lineage.withdrawn.createdAt)
+    return { cid: root, record, reused: true }
+  }
+
+  // A stored root with the memory's snapshot is this memory's own earlier publish (a retry after the pointer write
+  // failed) only when it is this author's, never patched or withdrawn, whole, and no other memory points at it.
+  // Anything else gets a fresh record, so two memories never share a lineage one of them could change.
+  const isUnclaimedRoot = async (loaded, author, id) => {
+    if (!loaded) return false
+    const { lineage, unavailable } = loaded
+    if (lineage.author !== author || lineage.head !== lineage.root || lineage.withdrawn || unavailable.length) return false
+    return !(await graph.rootInUse(lineage.root, id))
+  }
+
+  async function publish(id) {
+    const author = requireAvailable()
+    const memory = await graph.getMemory(id)
+    if (!memory) throw new HttpError(404, 'Memory not found')
+    refuseImported(memory)
+    if (!isShared(memory)) throw new HttpError(400, 'Only shared memories can be published')
+    const snapshot = snapshotOf(memory)
+    const problem = snapshotProblem(snapshot)
+    if (problem) throw new HttpError(400, `Memory cannot be published: ${problem}`)
+
+    const existing = memory.record?.root
+    if (existing && (await store.isOwn(existing))) return pointAt(id, existing, await loadLineage(existing))
+    const found = await store.findOwnRootBySnapshot(snapshotHash(snapshot))
+    const earlier = found ? await readLineage(found) : null
+    if (await isUnclaimedRoot(earlier, author, id)) return pointAt(id, found, earlier)
+
+    const { cid, record } = await emit({ kind: 'publish', author, memory: snapshot })
+    await graph.setRecordPointers(id, pointersOf(cid, cid, author, snapshot))
+    return { cid, record, reused: false }
+  }
+
+  async function patch(id, { note } = {}) {
+    const author = requireAvailable()
+    const memory = await graph.getMemory(id)
+    if (!memory) throw new HttpError(404, 'Memory not found')
+    refuseImported(memory)
+    const root = await ownRoot(memory.record?.root)
+    if (!root) throw new HttpError(409, 'This memory has no published record')
+    if (root.author !== author) throw new HttpError(409, OTHER_WALLET)
+    if (!isShared(memory)) throw new HttpError(400, 'Only shared memories can be patched; its record remains public')
+    const snapshot = snapshotOf(memory)
+    const problem = snapshotProblem(snapshot)
+    if (problem) throw new HttpError(400, `Memory cannot be patched: ${problem}`)
+    const checkedNote = checkNote(note)
+
+    const { lineage, items } = await loadPatchableLineage(root.cid)
+    if (lineage.withdrawn) throw new HttpError(409, 'This record was withdrawn')
+    const head = recordIn(items, lineage.head)
+    if (contentHash(snapshot) === contentHash(head.memory)) {
+      // The current version already says this; pointers left behind by a failed graph write are caught up
+      if (memory.record.head === lineage.head && !memory.record.edited) throw new HttpError(409, 'Nothing has changed since publishing')
+      await graph.setRecordPointers(id, pointersOf(root.cid, lineage.head, author, head.memory))
+      return { cid: lineage.head, record: head, reused: true }
+    }
+
+    const { cid, record } = await emit({ kind: 'patch', author, root: root.cid, target: lineage.head, memory: snapshot, note: checkedNote })
+    await graph.setRecordPointers(id, pointersOf(root.cid, cid, author, snapshot))
+    return { cid, record, reused: false }
+  }
+
+  async function withdrawRoot(rootCid, { note } = {}) {
+    const author = requireAvailable()
+    const root = await ownRoot(rootCid)
+    if (!root) throw new HttpError(404, 'Record not found')
+    if (root.author !== author) throw new HttpError(409, OTHER_WALLET)
+    const checkedNote = checkNote(note)
+
+    const { lineage, items } = await loadLineage(root.cid)
+    if (lineage.withdrawn) {
+      // Marking again lets a retry after a failed graph write converge
+      await graph.markWithdrawn(root.cid, lineage.withdrawn.createdAt)
+      return { cid: lineage.withdrawn.cid, record: recordIn(items, lineage.withdrawn.cid), reused: true }
+    }
+    const { cid, record } = await emit({ kind: 'invalidate', author, root: root.cid, target: root.cid, note: checkedNote })
+    await graph.markWithdrawn(root.cid, record.createdAt)
+    return { cid, record, reused: false }
+  }
+
+  async function annotateRecord(targetCid, { note } = {}) {
+    const author = requireAvailable()
+    const target = await logEntry(targetCid)
+    if (!target) throw new HttpError(404, 'Record not found')
+    if (note === undefined || note === null) throw new HttpError(400, 'A note is required')
+    // A note of only whitespace says nothing: it is refused like an empty one
+    const checkedNote = checkNote(typeof note === 'string' && !note.trim() ? '' : note)
+    const root = target.kind === 'publish' ? target.cid : target.root
+    if (!root) throw new HttpError(409, ROOT_UNAVAILABLE)
+    // A note on anything else (another note, a patch the lineage rejects) would be a permanent record that never counts
+    const { lineage } = await loadLineage(root)
+    const anchors = [lineage.root, ...lineage.versions.map((v) => v.cid), lineage.withdrawn?.cid]
+    if (!anchors.includes(target.cid)) throw new HttpError(400, 'Only a record in a published history can be annotated')
+    return emit({ kind: 'annotate', author, root, target: target.cid, note: checkedNote })
+  }
+
+  // Every writer runs one at a time, so the author's prev chain and the reuse checks see each other's records
+  let queue = Promise.resolve()
+  const serial = (work) => {
+    const run = queue.then(work)
+    queue = run.catch(() => {})
+    return run
+  }
+  const publishMemory = (id) => serial(() => publish(id))
+  const patchMemory = (id, options) => serial(() => patch(id, options))
+  const withdraw = (rootCid, options) => serial(() => withdrawRoot(rootCid, options))
+  const annotate = (targetCid, options) => serial(() => annotateRecord(targetCid, options))
+
+  async function history(rootCid) {
+    const root = await logEntry(rootCid)
+    if (root?.kind !== 'publish') throw new HttpError(404, 'Record not found')
+    const { lineage, unavailable } = await loadLineage(root.cid)
+    return {
+      root: lineage.root,
+      author: lineage.author,
+      own: lineage.author === availability().author,
+      head: lineage.head,
+      withdrawn: lineage.withdrawn,
+      versions: lineage.versions.map(entryOf),
+      annotations: lineage.annotations.map(entryOf),
+      rejected: lineage.rejected,
+      unavailable: unavailable.map((e) => e.cid)
+    }
+  }
+
+  // Point a memory imported from a record at one accepted version of it (the one the owner approved): the author
+  // is the root's, the hashes are that version's, and the withdrawal is the lineage's
+  async function pointImported(id, { root, head }) {
+    const loaded = await readLineage(root)
+    if (!loaded) throw new HttpError(409, ROOT_UNAVAILABLE)
+    const { lineage } = loaded
+    const version = lineage.versions.find((v) => v.cid === head)
+    if (!version) throw new HttpError(409, 'This version of the record is not available on this server')
+    await graph.setRecordPointers(id, pointersOf(root, head, lineage.author, version.record.memory, lineage.withdrawn?.createdAt ?? null))
+  }
+
+  // Keep anyway: an imported memory whose record was withdrawn goes back into recall. The withdrawn mark stays.
+  // Keeping a memory already kept answers its kept time and writes nothing.
+  async function keepImported(id) {
+    const memory = await graph.getMemory(id)
+    if (!memory) throw new HttpError(404, 'Memory not found')
+    if (!memory.record?.imported || !memory.record.withdrawnAt) {
+      throw new HttpError(409, 'Only an imported memory whose record was withdrawn can be kept')
+    }
+    if (memory.record.keptAt) return { id, keptAt: memory.record.keptAt }
+    const keptAt = now().toISOString()
+    await graph.setKept(id, keptAt)
+    return { id, keptAt }
+  }
+
+  const listOwn = () => store.list({ origin: 'own' })
+  // Any spelling of an own record's CID (multibase, CID version, codec) names the same block; a non-CID is not own
+  const isOwnRecord = async (token) => {
+    const digest = cidDigest(token)
+    return digest !== null && store.isOwnDigest(digest)
+  }
+
+  return { availability, publishMemory, patchMemory, withdraw, annotate, history, listOwn, isOwnRecord, lineageOf: readLineage, pointImported, keepImported }
+}
+
+// The graph writes and reads of records, on Neo4j (shared with the record importer)
+const neo4jGraph = () => {
+  const memoryService = require('../../memory-service')
+  const { getNeo4jService } = require('../../neo4j-service')
+  return {
+    getMemory: memoryService.getMemory,
+    setRecordPointers: async (id, { root, head, author, hash, contentHash, withdrawnAt }) => {
+      await getNeo4jService().write(
+        'MATCH (m:Memory {id: $id}) SET m.recordRoot = $root, m.recordHead = $head, m.recordAuthor = $author, m.recordHash = $hash, m.recordContentHash = $contentHash, m.recordWithdrawnAt = $withdrawnAt',
+        { id, root, head, author, hash, contentHash, withdrawnAt }
+      )
+    },
+    // Never clears a kept mark: Keep anyway outlasts a later withdrawal mark
+    markWithdrawn: async (root, at) => {
+      await getNeo4jService().write('MATCH (m:Memory {recordRoot: $root}) SET m.recordWithdrawnAt = $at', { root, at })
+    },
+    rootInUse: async (root, exceptId) => {
+      const [row] = await getNeo4jService().read('MATCH (m:Memory {recordRoot: $root}) WHERE m.id <> $id RETURN count(m) AS n', { root, id: exceptId })
+      return toNumber(row?.n, 0) > 0
+    },
+    // The memories imported from the record with this root: what a correction shows as their current fields, and
+    // their withdrawn and kept marks
+    memoriesByRoot: async (root) => {
+      const rows = await getNeo4jService().read(
+        'MATCH (m:Memory {recordRoot: $root}) WHERE m.source = $source RETURN m.id AS id, m.recordHead AS head, m.content AS text, m.context AS context, m.category AS category, m.tags AS tags, m.importance AS importance, m.recordWithdrawnAt AS withdrawnAt, m.recordKeptAt AS keptAt ORDER BY m.id',
+        { root, source: RECORD_SOURCE }
+      )
+      return rows.map((r) => ({
+        id: r.id,
+        head: r.head || root,
+        text: r.text || '',
+        context: r.context || '',
+        category: r.category || null,
+        tags: Array.isArray(r.tags) ? r.tags : [],
+        importance: toNumber(r.importance),
+        withdrawnAt: r.withdrawnAt || null,
+        keptAt: r.keptAt || null
+      }))
+    },
+    setKept: async (id, at) => {
+      await getNeo4jService().write('MATCH (m:Memory {id: $id}) SET m.recordKeptAt = $at', { id, at })
+    }
+  }
+}
+
+let shared = null
+function getRecordService() {
+  if (shared) return shared
+  const walletService = require('../../wallet/wallet-service')
+  const { defaultSigningWallet } = require('../memory-signing-service')
+  const ipfsService = require('../../ipfs-service')
+  const { getFeatureRegistry } = require('../../feature-registry')
+
+  shared = createRecordService({
+    store: getRecordStore(),
+    wallet: {
+      author: defaultSigningWallet,
+      sign: (author, message) => {
+        const result = walletService.signMessage(author, message)
+        if (!result.success) throw new HttpError(409, `The wallet could not sign the record: ${result.error}`)
+        return result.signature
+      }
+    },
+    ipfs: {
+      addRecord: async (bytes, cid) =>
+        (await ipfsService.pinBuffer(bytes, { name: `record-${cid}`, type: 'record', source: 'void-record' }, { cidV1Raw: true })).cid
+    },
+    graph: neo4jGraph(),
+    features: getFeatureRegistry()
+  })
+  return shared
+}
+
+module.exports = { createRecordService, getRecordService, neo4jGraph, RECORD_UNPIN_REFUSAL }

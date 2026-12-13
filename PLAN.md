@@ -17,6 +17,47 @@ Phases 1 (federation protocol), 2 (memory sharing network), 2.5 (federation secu
 
 ---
 
+## Published memory records
+
+Immutable, signed, content-addressed records of shared memories, addressed by CID and never changed. Design: [docs/superpowers/specs/2026-12-11-published-memory-records-design.md](docs/superpowers/specs/2026-12-11-published-memory-records-design.md). The record core (format, append-only store, publish, patch, withdraw, notes, history, unpin refusals, restore that keeps records) and import by CID are built; see [docs/MEMORIES.md](docs/MEMORIES.md#publishing-a-record).
+
+### Patch, annotate, withdraw (follow-ups)
+- [ ] A record write (publish, patch, withdraw or note: they share one write step) that fails after the IPFS add leaves a pinned record nothing refers to; sweep or reuse it
+- [ ] Restore: fall back to an exclusive copy where the filesystem has no hard links; report merged log lines in the restore result, the audit entry and the client's result line
+- [ ] A retry after a failed pointer write can create a duplicate publish record when another memory already uses the same-content root (record-service.js `publish`)
+- [ ] Re-publishing a memory whose newest patch file is missing moves its pointer back to an older version
+- [ ] The client line diff (client/src/components/memories/lineDiff.js) is a copy of the server's and has no tests
+- [ ] The history view (RecordHistory.jsx) has no stale-response guard: a slow answer for a closed or changed record can replace a newer one
+- [ ] Cap or memoise sibling resolution: each patch of one version walks the prev chain of every other, up to 10,000 steps each (record-lineage.js `currentOf`)
+- [ ] Re-fetch a missing own record file from the local IPFS node instead of only listing it as unavailable (record-service.js `readLineage`)
+- [ ] A withdrawn memory cannot yet be published again as a new record from the Memories page (its row only offers History)
+- [ ] Re-publishing (through the API) a withdrawn memory whose withdrawal record file is missing clears its Withdrawn mark; keep the mark when the author's withdrawal is listed but unreadable
+
+### Receiving and mirroring
+- [ ] The two peer routes, the mirror job with its limits, drop and block, the Records tab
+- [ ] An owner who imports their own record on a second machine gets an imported memory they cannot patch there (record-import.js)
+- [ ] A record first held as `cid-import` is not protected from unpinning if the same wallet later treats it as its own (record-store.js, ipfs-service.js)
+- [ ] When a pin fails partway through an import, the records already pinned stay pinned on the IPFS node though nothing is stored; when a damaged object file stops an import, the records stored before it stay stored (record-import.js `fetchWithDependencies`)
+- [ ] Re-importing a record does not fetch again a record it depends on whose object file is missing; only importing that record by its own CID restores it (record-import.js `collect`)
+- [ ] If the notification for a withdrawal fails, the memory is already marked and a retry does not notify (record-import.js)
+- [ ] Imports run one at a time, so one import waiting on IPFS holds up the others (record-import.js)
+- [ ] Withdrawn imported memories are filtered after each recall source's limit, so recall can return fewer memories; filter in the query instead (memory-query-service.js)
+- [ ] A withdrawal's prev-reach check looks only at the earliest withdrawal (record-lineage.js)
+- [ ] The client inbox item (MemoryInboxPanel.jsx) has no test: its import guard, text diff choice and field display are untested (the field changes it lists are tested through recordState.js)
+- [ ] A pointer write that fails after an imported record is approved leaves a memory with the `record` source and no record pointers (memory-inbox.js approval hook); it cannot be published or patched, and a re-import creates a second memory
+- [ ] A withdrawal of an own record signed by the same wallet on another machine is stored but answers "This is a record you published" and does not mark the own memory (record-import.js)
+- [ ] Imported shared memories, withdrawn ones included, are still sent to peers by the federation export
+- [ ] `PUT /api/memories/:id` can change an imported memory's source, which drops its untrusted label
+- [ ] `getBlock` and `pinCid` (ipfs-service.js) have no test against a stub daemon
+- [ ] Track an author's head by `prev` links, not arrival order: a mirror walks backwards from the head
+- [ ] Reload the store index after a snapshot restore, and re-pin own records that are in the store but not on the IPFS node (a restore onto a new machine)
+- [ ] Pin a record on a remote pinning service by its CID (the existing Pinata path re-uploads and gets another CID)
+
+### Docs
+- [ ] An ADR for the record layer with the pinned fixtures as test vectors; FEDERATION.md, SECURITY.md and PRD updates; a two-server test
+
+---
+
 ## Phase 3: AI Enhancements
 
 Improve memory retrieval, embedding quality, and model flexibility.

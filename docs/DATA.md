@@ -255,10 +255,10 @@ Memories waiting for review (see [MEMORIES.md](MEMORIES.md#memory-inbox)), writt
 }
 ```
 
-- `kind` is `model`, `federation` (`source` has `sourceServerId`, `originalId`, `contentHash`) or `marketplace` (an IPFS import; `source` has `cid`).
+- `kind` is `model`, `federation` (`source` has `sourceServerId`, `originalId`, `contentHash`), `marketplace` (an IPFS import; `source` has `cid`) or `record` (a published record imported by CID; `source` has `cid`, `root` and `author`). A `record` item that corrects an imported memory also has `source.memoryId` and `previous`, what the memory had when the item was held (`text`, `context`, `category`, `tags`, `importance`), and its `hash` is taken from the version's CID, not the text.
 - `signals` (only when present) lists prompt-injection signal codes found in the proposed text or context, such as `["ignore-instructions"]` (see [AI-SAFETY.md](AI-SAFETY.md#detectinjectiontext)).
 - At most 200 items; while full, new proposals are refused and logged.
-- `tombstones` keep only a hash of the text and when it was approved or dismissed (at most 500, for 30 days), so the same text is not held again in that time.
+- `tombstones` keep only a hash (of the text, or of the record CID for a correction) and when it was approved or dismissed (at most 500, for 30 days), so the same text is not held again in that time.
 - Nothing in the inbox is embedded or in Neo4j. Deleting the file drops every pending item and resets the setting to off.
 
 ### Federation peers (`data/federation/peers.json`)
@@ -266,6 +266,17 @@ Memories waiting for review (see [MEMORIES.md](MEMORIES.md#memory-inbox)), writt
 The authoritative list of federation peers (see [FEDERATION.md](FEDERATION.md#where-peers-are-stored)): a JSON array of peer records with `serverId`, `publicKey`, `endpoint`, `trustLevel` (`unknown`, `seen`, `verified`, `trusted` or `blocked`), `verifiedAt`, `healthScore`, `isProtected` and what the peer advertises about itself.
 
 A record may also carry `reverify`: `{ "reason": "legacy-verification", "at": "<when it was reset>", "verifiedAt": "<the old verification time, if any>" }`. Core migration `011` adds it when it puts a peer that a release up to 0.17.5 marked `verified` (without checking a signature) back to `seen`; the server adds it likewise to such a level it finds only in the Neo4j copy. The Federation page shows **Re-verify** on those peers, and verifying the peer or setting it to `verified` or `trusted` removes the field. The migration changes `trustLevel`, `verifiedAt` and `reverify` of `verified` peers only, rewrites the file only when there is such a peer, and touches no other file.
+
+### Published records (`data/federation/records/`)
+
+The record store for memories published as immutable signed records ([MEMORIES.md](MEMORIES.md#publishing-a-record)). It is append-only and holds files, not Neo4j, so snapshots copy it and a Neo4j restore leaves it alone.
+
+| File | Contents |
+|------|----------|
+| `objects/<cid>.json` | The canonical bytes of one record, named by its CID (`bafkrei...`). Written once (atomically, 0600) and never rewritten. When the file is missing but its log line is there, importing the record again writes it back from bytes that verify to the CID; a file with other bytes is left alone |
+| `log.jsonl` | One JSON line per event, appended only (0600): `{ at, event, cid, kind, author, root, target, origin }`. `event` is `created` and `origin` is `own` for a record this server published; `received` for a record imported by CID, with `origin` `cid-import` (a record received from a peer will carry `peer:<server id>`; an origin is `own`, `cid-import` or `peer:` and a server id of letters, digits and `_.:-`, anything else is refused) |
+
+The in-memory index is rebuilt from the log at startup, in the order of the lines' `at` times (lines with the same time keep their file order), so a merged log that has older lines after newer ones loads the same. Nothing deletes or rewrites a file here, a snapshot restore included: a restore adds the record files the disk lacks (a new machine gets its records back), never overwrites or deletes a record file that is on disk, with or without the delete option, and appends to `log.jsonl` the snapshot's lines it does not have (exact line match, in the snapshot's order, each once). Deleting the directory by hand drops the local copies, but a published record stays on IPFS wherever it was pinned or copied.
 
 ### Output policy (`data/policy/`)
 
@@ -487,7 +498,7 @@ The scheduled backup job (Settings → Jobs, configured under Memories → Maint
 - **Neo4j export:** `backup_<ts>.json` (format 1.2, `server/services/neo4j-export.js`) holds users, memories, conversations, federation peers, contributors, voters and memory sync state, with their `INTERACTED_WITH`, `MENTIONS`, `RELATES_TO`, `CITES`, `TRUSTS`, `SHARED` and `VOTED` relationships. A failed read fails the export instead of writing a partial file, and old exports are compressed and pruned only after a good one. Exports from earlier versions still restore. One backup, snapshot or restore runs at a time; another is refused with 409.
 - **Verification:** after every snapshot each file is re-hashed against the manifest (missing, changed and extra files are reported) before the snapshot becomes visible. **Verify** (`GET /api/backup/snapshots/:id/verify`) repeats the check on demand.
 - **Retention:** after each verified snapshot, snapshots outside `keepLast` (newest N), `keepDaily` (newest of each of the last N days) and `keepWeekly` (newest of each of the last N ISO weeks, UTC) are deleted. The newest snapshot and one being written are never deleted.
-- **Restore:** **Dry Run** lists the files a restore would add or update and those in `data/` the snapshot does not have. **Restore** (you type the snapshot id to confirm) verifies the snapshot, takes a `pre-restore` safety snapshot of the current `data/`, then copies files back with their recorded modes. Files not in the snapshot are kept unless you tick the delete option. The append-only audit log (`audit/`) is backed up but never rewritten or deleted by a restore. Neo4j is never restored from here: the response names the export taken with the snapshot, which you restore under Restore from Backup. Restart void-server afterwards so services reload the restored files.
+- **Restore:** **Dry Run** lists the files a restore would add or update and those in `data/` the snapshot does not have. **Restore** (you type the snapshot id to confirm) verifies the snapshot, takes a `pre-restore` safety snapshot of the current `data/`, then copies files back with their recorded modes. Files not in the snapshot are kept unless you tick the delete option. The append-only audit log (`audit/`) is backed up but never rewritten or deleted by a restore. Published records (`federation/records/`) are append-only too: a restore adds the record files `data/` lacks, never overwrites or deletes one that is there, and appends to `log.jsonl` the snapshot's lines it does not have; the dry run lists that log with the number of lines it would gain, and record files that differ from the snapshot's as left alone. Neo4j is never restored from here: the response names the export taken with the snapshot, which you restore under Restore from Backup. Restart void-server afterwards so services reload the restored files.
 - **Mirror:** with `mirror.path` set (an absolute, existing, writable directory outside `data/` and the snapshot root), each verified snapshot is copied there too, hard-linking unchanged files to the mirror's previous snapshot, with its own retention. A failed mirror is reported in the status and the manifest; the snapshot itself still counts as successful.
 
 `backup.json` settings (defaults shown; older files pick them up automatically):

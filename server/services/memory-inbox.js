@@ -6,6 +6,10 @@
  *   auto-approve for model memories)
  * - `federation`: received from a peer (sync, import, relay bootstrap); always held
  * - `marketplace`: imported from an IPFS CID; always held
+ * - `record`: imported from someone else's published record by its CID; always held. An item whose
+ *   `source.memoryId` is set is a correction of a memory imported earlier: approving it updates that memory
+ *   (its text, context, category, tags, importance and stage) instead of creating one, and it carries the
+ *   memory's text, context, category, tags and importance as `previous` so the review can show what changes
  *
  * Nothing is embedded or written to Neo4j while an item waits. Approve writes it through the normal create
  * path (memory-service.createMemory) with the proposed scope, after any edits the owner made to its text,
@@ -26,6 +30,7 @@ const { readJson, updateJson } = require('../lib/atomic-json')
 const { dataPath } = require('../utils/data-dir')
 const { SHARED, isScope, parseScope } = require('./memory-scope')
 const { detectInjection } = require('../lib/input-sanitizer')
+const { RECORD_SOURCE } = require('./memory-record-state')
 
 const MAX_ITEMS = 200
 const MAX_TOMBSTONES = 500
@@ -36,15 +41,16 @@ const MAX_CONTEXT = 1000
 const MAX_REASON = 300
 const MAX_TAGS = 20
 const MAX_TAG = 50
+const MAX_CATEGORY = 32
 const MAX_SOURCE_VALUE = 200
 
-const KINDS = ['model', 'federation', 'marketplace']
-const SOURCE_LABEL = { model: 'llm-extracted', federation: 'federation', marketplace: 'marketplace' }
+const KINDS = ['model', 'federation', 'marketplace', 'record']
+const SOURCE_LABEL = { model: 'llm-extracted', federation: 'federation', marketplace: 'marketplace', record: RECORD_SOURCE }
 // Memory sources written by someone other than the owner or the owner's own model: treated as untrusted data
 // when they reach a model (memory-query-service.formatMemoriesForPrompt, memory tool provenance).
-const UNTRUSTED_SOURCES = new Set([SOURCE_LABEL.federation, SOURCE_LABEL.marketplace])
+const UNTRUSTED_SOURCES = new Set([SOURCE_LABEL.federation, SOURCE_LABEL.marketplace, SOURCE_LABEL.record])
 const isUntrustedSource = (source) => UNTRUSTED_SOURCES.has(source)
-const SOURCE_FIELDS = ['chatId', 'templateId', 'sourceServerId', 'originalId', 'contentHash', 'cid']
+const SOURCE_FIELDS = ['chatId', 'templateId', 'sourceServerId', 'originalId', 'contentHash', 'cid', 'root', 'author', 'memoryId']
 const EDIT_FIELDS = ['content', 'category', 'scope']
 const INBOX_ID = /^inbox_[a-f0-9]{16}$/
 const CATEGORY = /^[a-z][a-z0-9_-]{0,31}$/
@@ -61,6 +67,10 @@ const hashText = (text) => crypto.createHash('sha256')
   .update(String(text).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim())
   .digest('hex')
 
+// A change to an existing memory is one per version of its record. Hashed from a string with a newline, which
+// normalised text never holds, so no memory text can collide with it.
+const hashCorrection = (cid) => crypto.createHash('sha256').update(`record-edit\n${cid}`).digest('hex')
+
 const normalizeState = (state) => ({
   ...emptyState(),
   ...(state && typeof state === 'object' ? state : {}),
@@ -69,13 +79,31 @@ const normalizeState = (state) => ({
   tombstones: Array.isArray(state?.tombstones) ? state.tombstones : []
 })
 
-const cleanSource = (source) => Object.fromEntries(SOURCE_FIELDS
-  .filter(k => typeof source?.[k] === 'string' && source[k])
+// Only a record item may name a memory it changes (memoryId); any other kind always creates one
+const cleanSource = (kind, source) => Object.fromEntries(SOURCE_FIELDS
+  .filter(k => typeof source?.[k] === 'string' && source[k] && (k !== 'memoryId' || kind === 'record'))
   .map(k => [k, clip(source[k], MAX_SOURCE_VALUE)]))
 
 const cleanImportance = (value) => {
   const n = Number(value)
   return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0.5
+}
+
+const cleanTags = (tags) => (Array.isArray(tags)
+  ? [...new Set(tags.filter(t => typeof t === 'string' && t.trim()).map(t => clip(t.trim(), MAX_TAG)))].slice(0, MAX_TAGS)
+  : [])
+
+// What an existing memory has now, kept with a change to it so the review can show both: its text, context,
+// category, tags and importance, each clipped like the proposed field (a field it lacks is left out)
+const cleanPrevious = (previous) => {
+  if (typeof previous?.text !== 'string') return null
+  return {
+    text: clip(previous.text, MAX_TEXT),
+    ...(typeof previous.context === 'string' && { context: clip(previous.context, MAX_CONTEXT) }),
+    ...(typeof previous.category === 'string' && { category: clip(previous.category, MAX_CATEGORY) }),
+    ...(Array.isArray(previous.tags) && { tags: cleanTags(previous.tags) }),
+    ...(previous.importance !== undefined && previous.importance !== null && { importance: cleanImportance(previous.importance) })
+  }
 }
 
 // A proposal -> { proposed } or { reason } when it cannot be held.
@@ -85,9 +113,7 @@ const normalizeProposed = (p = {}) => {
   const scope = p.scope === undefined || p.scope === null ? SHARED : p.scope
   if (!isScope(scope)) return { reason: 'invalid-scope' }
   const category = typeof p.category === 'string' && CATEGORY.test(p.category) ? p.category : DEFAULT_CATEGORY
-  const tags = Array.isArray(p.tags)
-    ? [...new Set(p.tags.filter(t => typeof t === 'string' && t.trim()).map(t => clip(t.trim(), MAX_TAG)))].slice(0, MAX_TAGS)
-    : []
+  const tags = cleanTags(p.tags)
   const stage = Number.isInteger(p.stage) && p.stage >= 1 && p.stage <= 5 ? p.stage : undefined
   return {
     proposed: {
@@ -102,6 +128,19 @@ const normalizeProposed = (p = {}) => {
       ...(typeof p.type === 'string' && /^[a-z_-]{1,32}$/.test(p.type) && { type: p.type }),
       ...(typeof p.timestamp === 'string' && !Number.isNaN(Date.parse(p.timestamp)) && { timestamp: p.timestamp })
     }
+  }
+}
+
+// What the update path receives for an approved change to an existing memory: its impact, significance, scope,
+// source and record pointers are kept
+const updateDataOf = (item, edits) => {
+  const p = item.proposed
+  return {
+    content: { text: edits.content ?? p.text, context: p.context || '' },
+    category: edits.category ?? p.category,
+    tags: p.tags,
+    importance: p.importance,
+    stage: p.stage || 1
   }
 }
 
@@ -155,8 +194,12 @@ const memoryDataOf = (item, edits) => {
  * @param {object} deps
  * @param {string} [deps.file] inbox JSON file
  * @param {(data: object) => Promise<object>} deps.createMemory the normal create path
+ * @param {(id: string, data: object) => Promise<object>} [deps.updateMemory] the update path for an item that
+ *   changes an existing memory (`source.memoryId`); resolves the updated memory
  * @param {(id: string) => Promise<boolean>} deps.memoryExists
  * @param {() => Promise<boolean>} deps.isAvailable whether the graph can take writes
+ * @param {Record<string, (item: object) => Promise<void>>} [deps.beforeApprove] per kind: refuses an item that can
+ *   no longer be approved by throwing (the item stays)
  * @param {Record<string, (item: object, memory: object) => Promise<void>>} [deps.afterCreate] per kind
  * @param {(count: number) => void} [deps.notify]
  */
@@ -165,8 +208,10 @@ function createMemoryInbox({
   now = () => new Date(),
   randomId = () => crypto.randomBytes(8).toString('hex'),
   createMemory,
+  updateMemory,
   memoryExists,
   isAvailable,
+  beforeApprove = {},
   afterCreate = {},
   notify = () => {},
   cap = MAX_ITEMS,
@@ -217,17 +262,22 @@ function createMemoryInbox({
         if (!KINDS.includes(proposal?.kind)) return skipped.push({ index, reason: 'invalid-kind' })
         const { proposed, reason } = normalizeProposed(proposal.proposed)
         if (!proposed) return skipped.push({ index, reason })
-        const hash = hashText(proposed.text)
+        const source = cleanSource(proposal.kind, proposal.source)
+        // A change to an existing memory is one per version of its record: it may keep the text (only its tags or
+        // category change, or it goes back to earlier wording), so its text is not what makes it a repeat
+        const hash = source.memoryId ? hashCorrection(source.cid ?? '') : hashText(proposed.text)
         if (pending.has(hash)) return skipped.push({ index, reason: 'duplicate-pending' })
         if (decided.has(hash)) return skipped.push({ index, reason: 'recently-decided' })
         if (state.items.length >= cap) return skipped.push({ index, reason: 'inbox-full' })
         const signals = detectInjection(`${proposed.text}\n${proposed.context}`).signals.map(s => s.code)
+        const previous = cleanPrevious(proposal.previous)
         const item = {
           id: `inbox_${randomId()}`,
           kind: proposal.kind,
           reason: clip(String(proposal.reason || ''), MAX_REASON),
-          source: cleanSource(proposal.source),
+          source,
           proposed,
+          ...(previous && { previous }),
           hash,
           createdAt: now().toISOString(),
           ...(signals.length && { signals })
@@ -258,9 +308,14 @@ function createMemoryInbox({
     const edits = validateEdits(rawEdits)
     if (!await isAvailable()) throw new HttpError(503, 'Neo4j is not connected: approving a memory needs the graph database')
     const item = await findItem(id)
-    if (item.proposed.id && await memoryExists(item.proposed.id)) {
+    const target = item.kind === 'record' ? item.source?.memoryId : undefined
+    if (target) {
+      if (edits.scope !== undefined) throw bad('the scope of an existing memory cannot be changed by approving a change to it')
+      if (!await memoryExists(target)) throw new HttpError(409, 'The memory this change applies to no longer exists')
+    } else if (item.proposed.id && await memoryExists(item.proposed.id)) {
       throw new HttpError(409, `A memory with id ${item.proposed.id} already exists`)
     }
+    await beforeApprove[item.kind]?.(item)
 
     // Claim the item first so two approvals cannot both write it; a failed write puts it back.
     const claimed = (await mutate((state) => {
@@ -269,14 +324,21 @@ function createMemoryInbox({
     })).result
     if (!claimed) throw notFound()
 
-    const memory = await createMemory(memoryDataOf(claimed, edits)).catch(async (err) => {
+    const write = () => (target ? updateMemory(target, updateDataOf(claimed, edits)) : createMemory(memoryDataOf(claimed, edits)))
+    const memory = await Promise.resolve().then(write).catch(async (err) => {
       await mutate((state) => { state.items.unshift(claimed) })
       throw err
     })
     await afterCreate[claimed.kind]?.(claimed, memory)
     const { count } = await mutate((state) => addTombstone(state, claimed.hash, 'approved'))
     return {
-      result: { id: claimed.id, kind: claimed.kind, memory: { id: memory.id, scope: memory.scope, category: memory.category }, edited: Object.keys(edits) },
+      result: {
+        id: claimed.id,
+        kind: claimed.kind,
+        memory: { id: memory.id, scope: memory.scope, category: memory.category },
+        edited: Object.keys(edits),
+        ...(target && { updated: true })
+      },
       count
     }
   }
@@ -340,12 +402,21 @@ function createMemoryInbox({
 }
 
 // Work to do after an approved item of a kind is written, registered by the services that import that kind
-// (memory-sync-service: federation, memory-ipfs-service: marketplace). Registering from their side keeps this
+// (memory-sync-service: federation, memory-ipfs-service: marketplace, record-import: record). For an item that
+// changes an existing memory the hook gets the updated memory. Registering from their side keeps this
 // module free of a require cycle with them.
 const approvalHooks = {}
 const registerApprovalHook = (kind, fn) => {
   if (!KINDS.includes(kind) || typeof fn !== 'function') throw new Error(`Bad approval hook for ${kind}`)
   approvalHooks[kind] = fn
+}
+
+// Checks that an item of a kind can still be approved, run before it is claimed (record-import: record, whose
+// record may have been withdrawn since it was held). A throw refuses the approval and the item stays.
+const approvalChecks = {}
+const registerApprovalCheck = (kind, fn) => {
+  if (!KINDS.includes(kind) || typeof fn !== 'function') throw new Error(`Bad approval check for ${kind}`)
+  approvalChecks[kind] = fn
 }
 
 let instance = null
@@ -356,8 +427,15 @@ function getMemoryInbox() {
     const memoryService = () => require('./memory-service')
     instance = createMemoryInbox({
       createMemory: (data) => memoryService().createMemory(data),
+      // updateMemory merges content, so the memory's impact and significance are kept
+      updateMemory: async (id, data) => {
+        const result = await memoryService().updateMemory(id, data)
+        if (!result.success) throw new HttpError(409, 'The memory this change applies to no longer exists')
+        return result.memory
+      },
       memoryExists: async (id) => Boolean(await memoryService().getMemory(id)),
       isAvailable: () => require('./neo4j-service').getNeo4jService().isAvailable(),
+      beforeApprove: approvalChecks,
       afterCreate: approvalHooks,
       notify: (count) => require('../utils/broadcast').broadcastToOwner('memory:inbox', { count })
     })
@@ -365,13 +443,18 @@ function getMemoryInbox() {
   return instance
 }
 
+const LIMITS = { MAX_TEXT, MAX_CONTEXT, MAX_TAGS, MAX_TAG, CATEGORY }
+
 module.exports = {
   MAX_ITEMS,
+  LIMITS,
   isUntrustedSource,
   createMemoryInbox,
   getMemoryInbox,
   registerApprovalHook,
   approvalHooks,
+  registerApprovalCheck,
+  approvalChecks,
   validateBulk,
   isInboxId
 }
