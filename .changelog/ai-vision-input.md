@@ -1,5 +1,0 @@
----
-section: Added
----
-- **Images in AI calls** - `generate(prompt, { images })` (and `ctx.services.ai.generate` for plugins) can send png, jpeg, webp or gif images, identified by magic bytes, at most 8 of 10 MiB each, with `path` inputs confined to the data directory. Each provider gets them in its own format (OpenAI-style `image_url` data URLs, Anthropic image blocks, Gemini `inline_data`, Ollama's `images` field); Claude Code takes them inline as stream-json, while Codex and OpenCode get files staged in a private per-call directory that is always removed. Antigravity can't take images and fails with the new `unsupported-input` error kind.
-- **Vision capability** - Backends declare whether their models see images (always, never or per model, with a per-preset "These models accept images" switch); Settings > AI shows a **vision** badge on capable presets. A call with images skips presets that can't see and tries their vision-capable fallbacks. The usage ledger records the image count, never the images.

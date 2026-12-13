@@ -1,4 +1,0 @@
----
-section: Added
----
-- **Animation AI review** - A rendered creation on the Animation page can be reviewed by a vision model against a brief and the skill's new `## Checklist` (in SKILL.md): it answers with a checked JSON verdict, and on a fail a coder preset revises the code, which renders again with the same settings, for at most 1-4 rounds (default 2). Every round is kept as a version with its verdict and can be played; a revision is offered for approval only once it renders flash safe, and approving stays the owner's click. Runs as a cancellable background job with progress over the owner socket; starting and cancelling are audited. `VOID_ANIMATION_FAKE_REVIEW=1` (off unless set) swaps in a test reviewer and coder for browser checks. The plugin now also declares the `ai` and `broadcast` capabilities

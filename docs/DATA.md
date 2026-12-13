@@ -113,7 +113,7 @@ Only features listed here are pinned; any other feature follows auto-detection o
 }
 ```
 
-- `key` is `core:<id>` for a core card (`hero`, `services`, `health`, `ready`, `tips`) or `<plugin name>:<id>` for a plugin widget ([PLUGINS.md](PLUGINS.md#dashboard-widgets)); `size` is `sm`, `md` or `lg`. Order is the dashboard order.
+- `key` is `core:<id>` for a core card (`hero`, `ready`, `tips`, `services`, `health`, `exposure`) or `<plugin name>:<id>` for a plugin widget ([PLUGINS.md](PLUGINS.md#dashboard-widgets)); `size` is `sm`, `md` or `lg`. Order is the dashboard order.
 - Widgets not listed (new core cards, a newly installed plugin) appear after the listed ones at their default size. Entries for widgets that are not loaded (a disabled plugin) are skipped on the dashboard and kept in the file, so the widget returns where it was.
 - API (owner only): `GET /api/dashboard/layout` answers `{ layout }` (`null` without a saved layout), `PUT /api/dashboard/layout` with `{ widgets }` replaces it (at most 100 entries, unknown fields, bad keys or sizes and duplicate keys answer 400; the body is capped at 16 KB), and `DELETE /api/dashboard/layout` (**Reset to default**) removes the file.
 - A file that does not parse or validate reads as the default layout and is replaced by the next save. Deleting it resets the dashboard.

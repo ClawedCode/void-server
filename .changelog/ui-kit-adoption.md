@@ -1,4 +1,0 @@
----
-section: Changed
----
-- **Dialogs, tabs and spinners use the UI kit** - The wallet, plugin, memory, template, variable, mood suggestion, preset editor, Docker update, update progress, owner sign-in and walkthrough dialogs are built on the kit `Modal`, so they all get `role="dialog"`, a focus trap, Escape to close, focus restored on close and the same backdrop. Wallet, plugin-uninstall and peer block/delete confirmations use `confirm()`. The Memories, Plugin Manager, Wallet, IPFS and mood tab bars use `Tabs` (arrow-key navigation, `role="tablist"`), loading indicators use `Spinner`, and the IPFS Pinata switch uses `ToggleSwitch`. `Modal` gains `icon`, `narrow`/`wide` sizes, `closeLabel` and `closeTestId`; `Spinner` takes a pixel `size` and `inline`; `ToggleSwitch` takes `ariaLabel`. A unit test now flags new hand-rolled `fixed inset-0` overlays.

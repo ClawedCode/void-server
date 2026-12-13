@@ -19,7 +19,7 @@ This guide will help you set up your own local "egregore" - an AI persona that r
 | Component | Purpose | Required |
 |-----------|---------|----------|
 | A chat preset (Splash, Ollama, API key or CLI) | Local or hosted LLM | Yes |
-| [Neo4j](https://neo4j.com/download/) | Memory graph database | For memories |
+| Neo4j (started in Docker by the setup script) | Memory graph database | For memories |
 | Void Server | This project | Yes |
 
 ---
@@ -50,45 +50,25 @@ Setup assigns the chat preset for you. You can change it any time under **Settin
 
 ---
 
-## Step 2: Install Neo4j (Optional but Recommended)
+## Step 2: Start Neo4j (Optional but Recommended)
 
 Neo4j enables the memory system - without it, chat works but doesn't remember previous conversations.
 
-### Option A: Neo4j Desktop (Easiest)
-
-1. Download [Neo4j Desktop](https://neo4j.com/download/)
-2. Create a new project
-3. Add a local DBMS with:
-   - Name: `void-memories`
-   - Password: `voidserver` (or your choice)
-4. Start the database
-
-### Option B: Homebrew (macOS)
+The setup script (`./setup.sh`, `.\setup.ps1`) and `./run.sh` already start it in Docker together with IPFS. To start it yourself:
 
 ```bash
-brew install neo4j
-neo4j start
+docker compose up -d
 ```
 
-Default credentials: `neo4j` / `neo4j` (you'll be prompted to change the password on first login)
+The Dashboard's **Getting Started** card and the **Memories** page show whether it is connected; the Memories page has a **Start Neo4j** button when it is not.
 
-### Option C: Docker
+### Using your own Neo4j instead
 
-```bash
-docker run -d \
-  --name neo4j-void \
-  -p 7474:7474 -p 7687:7687 \
-  -e NEO4J_AUTH=neo4j/voidserver \
-  neo4j:latest
-```
+Any Neo4j 5 works (Neo4j Desktop, `brew install neo4j && neo4j start`, or your own container). Point void-server at it with the variables in Step 3, or on the **Memories** page's **Settings** tab. The default password void-server expects is `voidserver`.
 
 ### Verify Neo4j is Running
 
-Open the Neo4j Browser in your web browser:
-- **Docker installation:** [http://localhost:4421](http://localhost:4421)
-- **Native installation:** [http://localhost:7474](http://localhost:7474)
-
-You should see the Neo4j Browser interface.
+Open the Neo4j Browser at [http://localhost:7474](http://localhost:7474). You should see the Neo4j Browser interface.
 
 ---
 
@@ -112,9 +92,11 @@ NEO4J_DATABASE=neo4j
 ### Open Settings
 
 1. Start Void Server: `./run.sh`
-2. Open [http://localhost:4480](http://localhost:4480)
+2. Open [http://localhost:4420](http://localhost:4420)
 3. Go to **Settings** (gear icon in nav footer), then **AI**
 4. Confirm the chat assignment points at a ready preset
+
+The Dashboard's **Getting Started** card shows the same steps with their current state.
 
 ---
 

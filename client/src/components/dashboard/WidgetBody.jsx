@@ -6,7 +6,7 @@ import { findPluginComponent } from '../../lib/pluginComponent';
 import { lazyWithReload } from '../../lib/lazyWithReload';
 import SystemHealthCard from '../health/SystemHealthCard';
 import NetworkExposureWidget from '../exposure/NetworkExposureWidget';
-import { HeroWidget, ReadyWidget, ServiceStatusWidget, TipsWidget } from './coreWidgets';
+import { FirstStepsWidget, HeroWidget, ReadyWidget, ServiceStatusWidget } from './coreWidgets';
 
 // One dashboard widget's content, contained: a widget whose code fails to load or throws while rendering
 // shows a small error card in its own cell, and the rest of the dashboard keeps working.
@@ -18,7 +18,7 @@ const CORE_WIDGET_COMPONENTS = {
   health: SystemHealthCard,
   exposure: NetworkExposureWidget,
   ready: ReadyWidget,
-  tips: TipsWidget,
+  tips: FirstStepsWidget,
 };
 
 const lazyWidgets = new Map(); // "<plugin>:<component>" -> lazy component, so re-renders never reload it

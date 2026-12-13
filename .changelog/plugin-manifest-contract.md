@@ -1,4 +1,0 @@
----
-section: Changed
----
-- **Plugin manifest is the source of truth** - The loader now requires the file `manifest.json` `server.entry` names, and a plugin with no server entry at all loads as a client-only plugin (its pages, navigation and widgets, nothing on the server), so the ASCII and Verify plugins no longer ship empty server entries. Plugins without `server.entry` still load from `package.json` `main` or a root `index.js`. `minServerVersion` is now enforced: on an older void-server the plugin is skipped and listed under System Health with both versions. The unread `client.routes` and `dependencies` manifest fields and the `defaultNav` client export were dropped from the core plugins and the docs (older manifests carrying them still load), and `GET /api/plugins` no longer returns the unused `clientRoutes`, `clientEntry` and `configurable` fields. `npm run doctor` checks plugins the same way

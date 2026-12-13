@@ -9,6 +9,7 @@ const path = require('path')
 const express = require('express')
 const { buildPluginContext } = require('../../../server/plugin-loader')
 const { errorHandler } = require('../../../server/middleware/error-handler')
+const { setFfmpegDeps, resetFfmpegDeps } = require('../../../server/services/ffmpeg-service')
 const { createFakeBlender } = require('./support/fake-blender')
 const plugin = require('../server')
 
@@ -56,6 +57,9 @@ const loadPlugin = async (root) => {
 }
 
 test.before(async () => {
+  // The quality gate decodes with the real ffmpeg service. Where ffmpeg is not installed (CI) it must refuse at
+  // once rather than try the pinned download, which a test may never start and which took seconds to fail.
+  setFfmpegDeps({ downloads: {} })
   dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'blender-routes-'))
   const loaded = await loadPlugin(dataRoot)
   server = await new Promise(resolve => { const s = loaded.app.listen(0, '127.0.0.1', () => resolve(s)) })
@@ -73,6 +77,7 @@ test.before(async () => {
 })
 
 test.after(async () => {
+  resetFfmpegDeps()
   await new Promise(resolve => server.close(resolve))
   fs.rmSync(dataRoot, { recursive: true, force: true })
 })

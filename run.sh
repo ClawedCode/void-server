@@ -38,7 +38,6 @@ echo ""
 echo "  App:     http://localhost:4420"
 echo "  Neo4j:   http://localhost:7474"
 echo "  IPFS:    http://localhost:5001"
-echo "  Ollama:  http://localhost:11434"
 echo ""
 
 open_browser "http://localhost:4420"

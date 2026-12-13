@@ -1,5 +1,0 @@
----
-section: Changed
----
-- **Chat storage no longer blocks the server** - Chats are read and written asynchronously, and changes to one chat are applied one at a time, so a reply that arrives while the chat is renamed, or two tabs sending to the same chat, no longer overwrite each other. The chat list is answered from a small index (`data/chat-index.json`) instead of reading every conversation; the index is a cache that is checked against the chat files on every listing and rebuilt where it is missing or out of date, so existing chats need no migration and deleting the index is harmless. A chat whose file cannot be read is left out of the list instead of failing the whole list
-- **Turn logs are capped and readable** - Each chat keeps the debug logs of its 50 most recent turns (`data/chats/<id>/turns/`) instead of growing without limit; set the number with `turnLogs.keep` in the chat settings (`PUT /api/chat/settings`, 0 to 1000, `0` writes none). Older logs are removed the next time the chat is used. The owner can read them with `GET /api/chat/<id>/turns` and `GET /api/chat/<id>/turns/<n>`. See docs/DATA.md
