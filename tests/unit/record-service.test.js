@@ -979,3 +979,41 @@ test('a damaged own record file is not replaced by the bytes the node holds', as
   assert.equal(errors.mock.callCount(), 1)
   assert.match(errors.mock.calls[0].arguments[0], new RegExp(patch.cid))
 })
+
+test('missing own record files are fetched again at most eight at a time', async () => {
+  const { service, dir, ipfs, serveBlocks } = setup()
+  const first = await service.publishMemory('m1')
+  const notes = []
+  for (let i = 0; i < 20; i++) notes.push(await service.annotate(first.cid, { note: `Note ${i}.` }))
+  for (const note of notes) fs.unlinkSync(path.join(dir, 'objects', `${note.cid}.json`))
+  let inFlight = 0
+  let most = 0
+  ipfs.getBlock = async (cid) => {
+    most = Math.max(most, ++inFlight)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    inFlight--
+    return serveBlocks(cid)
+  }
+  const history = await service.history(first.cid)
+  assert.deepEqual(history.unavailable, [])
+  assert.equal(history.annotations.length, 20)
+  assert.equal(most, 8)
+})
+
+test('publishing fetches no missing file of an earlier record of the same snapshot, and does not reuse it', async () => {
+  const { service, store, memories, graph, dir, ipfs, serveBlocks } = setup()
+  const setPointers = graph.setRecordPointers
+  graph.setRecordPointers = async () => { throw new Error('neo4j down') }
+  await assert.rejects(service.publishMemory('m1'))
+  graph.setRecordPointers = setPointers
+  const [lost] = await store.list()
+  const note = await service.annotate(lost.cid, { note: 'Context.' })
+  fs.unlinkSync(path.join(dir, 'objects', `${note.cid}.json`))
+  const fetched = []
+  ipfs.getBlock = async (cid) => (fetched.push(cid), serveBlocks(cid))
+  assert.equal(memories.get('m1').record, null)
+  const retry = await service.publishMemory('m1')
+  assert.equal(retry.reused, false)
+  assert.notEqual(retry.cid, lost.cid)
+  assert.deepEqual(fetched, [])
+})

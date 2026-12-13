@@ -15,8 +15,10 @@ const RECORD_UNPIN_REFUSAL = 'This CID is a published record and cannot be unpin
 const OTHER_WALLET = 'This record was published by another wallet'
 const ROOT_UNAVAILABLE = 'The root record is not available on this server'
 const IMPORTED = "This memory was imported from another author's record and cannot be published as your own"
-// How long a missing own record file waits for the local IPFS node; a history read waits on it
+// How long a missing own record file waits for the local IPFS node, and how many are fetched at once; a history
+// read waits on it
 const REFETCH_TIMEOUT_MS = 10000
+const REFETCH_CONCURRENCY = 8
 
 // A memory with the record source came from someone else's record, whether or not its pointers were written
 const refuseImported = (memory) => {
@@ -117,10 +119,17 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
   }
 
   // The lineage of a held root from the records the log lists for it; the log entries of those that cannot be read
-  // (nor fetched again, for own records) are `unavailable`. null when the root itself cannot be read
-  const readLineage = async (root) => {
+  // (nor fetched again, for own records, unless `refetch` is false) are `unavailable`. null when the root itself
+  // cannot be read
+  const readLineage = async (root, { refetch = true } = {}) => {
     const entries = await store.list({ root })
-    const records = await Promise.all(entries.map(async (entry) => (await readVerified(entry.cid)) ?? refetchOwn(entry)))
+    const records = await Promise.all(entries.map((entry) => readVerified(entry.cid)))
+    // A few at a time, so a lineage with many missing files does not flood the node
+    const missing = refetch ? entries.flatMap((entry, i) => (records[i] ? [] : [i])) : []
+    const fetchNext = async () => {
+      for (let i = missing.shift(); i !== undefined; i = missing.shift()) records[i] = await refetchOwn(entries[i])
+    }
+    await Promise.all(Array.from({ length: Math.min(REFETCH_CONCURRENCY, missing.length) }, fetchNext))
     const items = []
     const unavailable = []
     entries.forEach((entry, i) => {
@@ -212,9 +221,10 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
 
     const existing = memory.record?.root
     if (existing && (await store.isOwn(existing))) return pointAt(id, existing, await loadWholeLineage(existing, 'published again'))
-    // Another memory may use an earlier record of the same snapshot, so every one is a candidate
+    // Another memory may use an earlier record of the same snapshot, so every one is a candidate. A candidate with a
+    // missing file is not reused anyway, so none is fetched again from IPFS here: each costs only local reads
     for (const found of await store.findOwnRootsBySnapshot(snapshotHash(snapshot))) {
-      const earlier = await readLineage(found)
+      const earlier = await readLineage(found, { refetch: false })
       if (await isUnclaimedRoot(earlier, author, id)) return pointAt(id, found, earlier)
     }
 
