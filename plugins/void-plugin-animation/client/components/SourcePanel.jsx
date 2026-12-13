@@ -180,7 +180,8 @@ export default function SourcePanel({
               label="Skill"
               options={skills.map(s => ({ value: s.id, label: s.name, description: `${s.kind} · v${s.version}` }))}
               value={source.skillId}
-              onChange={value => setField('skillId', value)}
+              // An edited example belongs to the skill it was edited from: drop it at once, not when the new skill loads
+              onChange={value => setSource(prev => ({ ...prev, skillId: value, code: null }))}
               id="animation-skill"
             />
           </div>
