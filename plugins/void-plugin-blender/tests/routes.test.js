@@ -12,6 +12,7 @@ const { errorHandler } = require('../../../server/middleware/error-handler')
 const { setFfmpegDeps, resetFfmpegDeps } = require('../../../server/services/ffmpeg-service')
 const { createFakeBlender } = require('./support/fake-blender')
 const plugin = require('../server')
+const { until } = require('../../../tests/unit/helpers/until')
 
 const BLENDER = '/opt/blender/blender'
 let server = null
@@ -136,7 +137,8 @@ test('a PNG still renders, passes the frame check and downloads', async () => {
   assert.equal(file.buffer.subarray(1, 4).toString(), 'PNG')
   const download = await call('GET', `/renders/${render.id}/file?download=1`)
   assert.match(download.headers.get('content-disposition'), /^attachment; filename="render-\d{8}-[0-9a-f]{6}\.png"$/)
-  assert.ok(events.some(e => e.event === 'render' && e.payload.id === render.id && e.payload.status === 'done'))
+  // The broadcast follows the write that stores 'done' (renders.js setStatus), so a read can see 'done' first
+  await until(() => events.some(e => e.event === 'render' && e.payload.id === render.id && e.payload.status === 'done'), 'the done broadcast')
 })
 
 test('an MP4 that the flash check cannot clear is flagged and its file is not served', async () => {

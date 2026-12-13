@@ -6,7 +6,8 @@ const assert = require('node:assert/strict')
 const fs = require('fs')
 const path = require('path')
 const { spawnSync } = require('child_process')
-const { unitTestEnv, HANG_GUARD_ARGS } = require('../../scripts/test-unit')
+const { unitTestEnv, HANG_GUARD_ARGS, reporterArgs, checkFileReports } = require('../../scripts/test-unit')
+const { missingFileReports } = require('../../scripts/lib/test-file-reporter')
 const { tmpDir } = require('./helpers/tmp-dir')
 
 test('the unit runner environment points Neo4j, Ollama, IPFS and the relay hub at a refused port', () => {
@@ -48,4 +49,40 @@ test('a file left with an open server by a throwing after hook fails by name ins
   assert.equal(result.status, 1)
   assert.match(result.stdout, /cleanup that throws/)
   assert.match(result.stdout, /cleanup failed/)
+})
+
+// A file whose process exits before its tests are done, or that registers none, is counted by the runner as one
+// passing test and its own tests vanish from the totals; the unit runner must fail such a run and name the file.
+test('a run fails, naming the file, when a test file exits early or has no tests', (t) => {
+  const dir = tmpDir('unit-runner-count-', t)
+  const write = (name, lines) => { const file = path.join(dir, name); fs.writeFileSync(file, lines.join('\n')); return file }
+  const ok = write('ok.test.js', ["const test = require('node:test')", "test('one', () => {})", "test('two', async (t) => { await t.test('inner', () => {}) })"])
+  const exits = write('exits.test.js', [
+    "const test = require('node:test')",
+    "test('first', async () => { setTimeout(() => process.exit(0), 10); await new Promise(resolve => setTimeout(resolve, 200)) })",
+    "test('second', () => {})"
+  ])
+  const empty = write('empty.test.js', ['// nothing registered'])
+  const report = path.join(dir, 'files.jsonl')
+  const { NODE_TEST_CONTEXT: _context, ...env } = process.env
+  const run = (files) => {
+    const result = spawnSync(process.execPath, ['--test', ...HANG_GUARD_ARGS, ...reporterArgs(report), ...files], { env, encoding: 'utf8', timeout: 30000 })
+    const logged = []
+    return { runner: result.status, guarded: checkFileReports(files, report, result.status, line => logged.push(line)), logged: logged.join('\n') }
+  }
+
+  // The runner itself calls this a pass
+  const short = run([ok, exits, empty])
+  assert.equal(short.runner, 0, 'node --test passes a run that lost tests')
+  assert.equal(short.guarded, 1)
+  assert.match(short.logged, /2 test file\(s\) did not report/)
+  assert.deepEqual(missingFileReports([ok, exits, empty], fs.readFileSync(report, 'utf8')).map(m => path.basename(m.file)), ['exits.test.js', 'empty.test.js'])
+
+  assert.deepEqual(run([ok]), { runner: 0, guarded: 0, logged: '' })
+})
+
+test('missingFileReports: every file needs a summary with at least one test', () => {
+  const lines = [{ file: '/a.test.js', tests: 3 }, { file: '/b.test.js', tests: 0 }].map(l => JSON.stringify(l)).join('\n')
+  assert.deepEqual(missingFileReports(['/a.test.js', '/b.test.js', '/c.test.js'], lines).map(m => [m.file, /no tests|no results/.test(m.reason)]), [['/b.test.js', true], ['/c.test.js', true]])
+  assert.deepEqual(missingFileReports(['/a.test.js'], lines), [])
 })

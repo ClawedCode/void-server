@@ -11,6 +11,7 @@ const { buildPluginContext } = require('../../../server/plugin-loader')
 const { errorHandler } = require('../../../server/middleware/error-handler')
 const { parseWav, encodeWav } = require('../../../server/lib/audio/wav')
 const plugin = require('../server')
+const { until } = require('../../../tests/unit/helpers/until')
 
 const SR = 16000
 const SAY_LIST = 'Albert              en_US    # Hello! My name is Albert.\nEddy (English (UK)) en_GB    # Hello!\n'
@@ -202,6 +203,8 @@ test('a spoken take renders to a normalised WAV served for preview', async () =>
   // The text never reaches the audit log or the socket
   assert.deepEqual(audits.map(a => a.action), ['plugin.vocals.take.create'])
   assert.deepEqual(audits[0].detail, { engine: 'say', voice: 'Albert', carrier: 'none', textLength: 19 })
+  // The broadcast follows the write that stores 'done' (takes.js setStatus), so a read can see 'done' first
+  await until(() => events.some(e => e.payload.status === 'done'), 'the done broadcast')
   assert.deepEqual(events.map(e => e.payload.status), ['queued', 'rendering', 'done'])
   assert.ok(events.every(e => e.event === 'take' && Object.keys(e.payload).join() === 'id,status'))
 

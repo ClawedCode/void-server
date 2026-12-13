@@ -5,6 +5,7 @@ const os = require('os')
 const path = require('path')
 const { checkCleanTree } = require('./lib/clean-tree')
 const { withoutGitLocation } = require('./lib/git-env')
+const { missingFileReports } = require('./lib/test-file-reporter')
 
 const root = path.join(__dirname, '..')
 // Every in-tree plugin's tests/ directory (user-installed plugins live in data/plugins/, not here)
@@ -60,9 +61,25 @@ const COVERAGE_ARGS = [
   '--test-coverage-exclude=tests/**',
   '--test-coverage-exclude=plugins/*/tests/**',
   '--test-coverage-exclude=**/node_modules/**',
-  '--test-reporter=spec', '--test-reporter-destination=stdout',
   '--test-reporter=lcov', '--test-reporter-destination=coverage/unit/lcov.info'
 ]
+
+// The spec output on the terminal, plus scripts/lib/test-file-reporter.js writing one line per test file that
+// finished to reportFile. A file that registered no tests, or whose process exited before its tests were
+// done, is otherwise counted as one passing test and its own tests silently vanish from the totals.
+const reporterArgs = (reportFile) => [
+  '--test-reporter=spec', '--test-reporter-destination=stdout',
+  `--test-reporter=${path.join(__dirname, 'lib', 'test-file-reporter.js')}`, `--test-reporter-destination=${reportFile}`
+]
+
+// Fails the run (status 1) when a file did not report its tests; otherwise keeps the runner's status
+const checkFileReports = (files, reportFile, status, log = console.error) => {
+  const missing = missingFileReports(files, fs.existsSync(reportFile) ? fs.readFileSync(reportFile, 'utf8') : '')
+  if (!missing.length) return status
+  log(`\n❌ ${missing.length} test file(s) did not report their tests, so the totals above are short:`)
+  for (const { file, reason } of missing) log(`  ${path.relative(root, file)}: ${reason}`)
+  return 1
+}
 
 // A failure must never hang the run. --test-timeout fails a test that never settles, by name (on Node 22 the
 // limit applies to each file as a whole). --test-force-exit ends a file's process once its tests are done, even
@@ -75,9 +92,13 @@ const runTests = (files, env, { coverage = false } = {}) => {
     console.log(`Note: Node ${process.versions.node}'s test runner can fail a random file with "Unable to deserialize cloned data"; use Node 24.18+ or 26.2+ for reliable runs.\n`)
   }
   if (coverage) fs.mkdirSync(path.join(root, 'coverage', 'unit'), { recursive: true })
-  const args = ['--test', ...HANG_GUARD_ARGS, ...(coverage ? COVERAGE_ARGS : []), ...files]
+  const reportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'void-unit-report-'))
+  const reportFile = path.join(reportDir, 'files.jsonl')
+  const args = ['--test', ...HANG_GUARD_ARGS, ...reporterArgs(reportFile), ...(coverage ? COVERAGE_ARGS : []), ...files]
   const result = spawnSync(process.execPath, args, { stdio: 'inherit', cwd: root, env })
-  return result.status === null ? 1 : result.status
+  const status = checkFileReports(files, reportFile, result.status === null ? 1 : result.status)
+  fs.rmSync(reportDir, { recursive: true, force: true })
+  return status
 }
 
 const main = () => {
@@ -98,4 +119,4 @@ const main = () => {
 
 if (require.main === module) main()
 
-module.exports = { unitTestEnv, OFFLINE, HANG_GUARD_ARGS }
+module.exports = { unitTestEnv, OFFLINE, HANG_GUARD_ARGS, reporterArgs, checkFileReports }
