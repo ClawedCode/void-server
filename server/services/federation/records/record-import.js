@@ -13,7 +13,8 @@
 //
 // applyMirrored acts on a record the mirror already stored, never fetching: a patch or invalidate of a root a
 // memory was imported from gets what importing it would give (an inbox edit, or the withdrawn mark and one
-// notification); anything else is ignored, so mirroring never proposes a new memory.
+// notification); anything else, and any record by an author blocked here, is ignored, so mirroring never proposes
+// a new memory.
 //
 // Imports and mirrored records run one at a time and need the graph. Approving a record item is checked again
 // first (checkApprovable): a version since rejected, a record since withdrawn, or a second memory of one record
@@ -277,18 +278,20 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
     return result('edit-held', 'The correction is waiting for your review in the memory inbox.', { inboxId, memoryId: memory.id })
   }
 
-  // A record the mirror stored. Only a patch or invalidate its lineage accepts (so by the root's author), of a root
-  // this server did not publish and a memory was imported from, is acted on, exactly as importing it would. With
-  // the graph down the answer asks the mirror to retry; any failure but the ordinary refusals rejects.
+  // A record the mirror stored. Only a patch or invalidate its lineage accepts (so by the root's author), by an
+  // author not blocked here, of a root this server did not publish and a memory was imported from, is acted on,
+  // exactly as importing it would. The checks that need no graph come first, so only such a record asks the mirror
+  // to retry while the graph is down; any failure but the ordinary refusals rejects.
   const applyOne = async (cid) => {
     const ignored = { cid, outcome: 'ignored' }
-    if (!(await graph.isAvailable())) return { ...ignored, retry: true }
     const record = (await heldRecord(cid))?.record
     if (record?.kind !== 'patch' && record?.kind !== 'invalidate') return ignored
+    if (await isBlocked(record.author)) return ignored
     const { root } = record
     const loaded = await records.lineageOf(root)
     if (!loaded || loaded.lineage.rejected.some((r) => r.cid === cid)) return ignored
     if (await store.isOwn(root)) return ignored
+    if (!(await graph.isAvailable())) return { ...ignored, retry: true }
     const [memory] = await graph.memoriesByRoot(root)
     if (!memory) return ignored
     return act({ cid, record, root, lineage: loaded.lineage, memory }).catch((err) => {

@@ -195,10 +195,11 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return ownDigests.has(hexDigest)
   }
 
+  // A log line written by hand may lack an origin: it matches no origin filter
   const list = async ({ origin, originPrefix, author, root } = {}) => {
     await load()
     return [...entries.values()]
-      .filter((e) => (origin === undefined || e.origin === origin) && (originPrefix === undefined || e.origin.startsWith(originPrefix)) && (author === undefined || e.author === author) && (root === undefined || e.root === root || e.cid === root))
+      .filter((e) => (origin === undefined || e.origin === origin) && (originPrefix === undefined || (typeof e.origin === 'string' && e.origin.startsWith(originPrefix))) && (author === undefined || e.author === author) && (root === undefined || e.root === root || e.cid === root))
       .map((e) => ({ ...e }))
   }
 

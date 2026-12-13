@@ -438,3 +438,15 @@ test('usage follows an object file that went missing and was restored by add', a
   assert.deepEqual(await store.add({ ...rec, origin: peerOrigin('peer-1') }), { added: false, restored: true })
   assert.deepEqual(await store.usage({ originPrefix: 'peer:' }), { count: 1, bytes: rec.bytes.length })
 })
+
+test('a log line with no origin is not listed by origin prefix, and list and usage do not throw', async () => {
+  const dir = tmp()
+  const kept = peerRecord('Kept.')
+  const bare = peerRecord('No origin.', { createdAt: '2026-12-11T00:00:01.000Z' })
+  await createRecordStore({ dir }).add({ ...kept, origin: peerOrigin('peer-1') })
+  fs.appendFileSync(path.join(dir, 'log.jsonl'), `${JSON.stringify({ at: '2026-12-11T03:00:00.000Z', event: 'received', cid: bare.cid, kind: 'publish', author, root: null, target: null })}\n`)
+  const store = createRecordStore({ dir })
+  assert.deepEqual((await store.list({ originPrefix: 'peer:' })).map((e) => e.cid), [kept.cid])
+  assert.deepEqual(await store.usage({ originPrefix: 'peer:' }), { count: 1, bytes: kept.bytes.length })
+  assert.equal((await store.list()).length, 2)
+})

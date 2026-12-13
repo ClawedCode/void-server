@@ -160,7 +160,7 @@ test('new records on top of a held chain are fetched down to the held one', asyn
   assert.deepEqual(ctx.calls.get.map(([cid]) => cid), ctx.cids(more).reverse())
 })
 
-test('review focus 1: bytes that do not verify end that author\'s walk; nothing is stored; other peers still run', async (t) => {
+test('bytes that do not verify end that author\'s walk; nothing is stored; other peers still run', async (t) => {
   const good = chain(alice, 2)
   const junk = Buffer.from('{"not":"a record"}')
   const junkCid = cidOf(junk)
@@ -185,7 +185,7 @@ test('review focus 1: bytes that do not verify end that author\'s walk; nothing 
   assert.equal(ctx.state().peers['void-a'].error, a.error)
 })
 
-test('review focus 1: a record by another author than the head\'s ends the walk and is not stored', async (t) => {
+test('a record by another author than the head\'s ends the walk and is not stored', async (t) => {
   const bobs = chain(bob, 1)
   const alices = chain(alice, 1, bobs[0].cid) // alice's record names bob's as prev
   const ctx = setup(t)
@@ -200,7 +200,7 @@ test('review focus 1: a record by another author than the head\'s ends the walk 
   assert.equal(await ctx.store.has(bobs[0].cid), false)
 })
 
-test('review focus 1: a prev chain that loops ends the walk with an error', async (t) => {
+test('a prev chain that loops ends the walk with an error', async (t) => {
   // No real hash chain can loop, so verification is made to lie about r0's prev
   const records = chain(alice, 2)
   const verify = (bytes, cid) => {
@@ -219,7 +219,7 @@ test('review focus 1: a prev chain that loops ends the walk with an error', asyn
   assert.equal(b.result, 'ok')
 })
 
-test('review focus 2: a dropped record is not fetched again and the walk stops there', async (t) => {
+test('a dropped record is not fetched again and the walk stops there', async (t) => {
   const records = chain(alice, 3)
   const ctx = setup(t)
   ctx.serve('void-a', [head(alice, records)])
@@ -243,7 +243,7 @@ test('review focus 2: a dropped record is not fetched again and the walk stops t
   assert.deepEqual(await held(ctx.store, records), [true, false, false])
 })
 
-test('review focus 3: a walk cut by the per-peer limit resumes below the cut on later runs', async (t) => {
+test('a walk cut by the per-peer limit resumes below the cut on later runs', async (t) => {
   const records = chain(alice, 5)
   const ctx = setup(t, { settings: { maxPerPeer: 2 } })
   ctx.serve('void-a', [head(alice, records)])
@@ -264,7 +264,7 @@ test('review focus 3: a walk cut by the per-peer limit resumes below the cut on 
   assert.deepEqual(ctx.calls.applied, [records[3], records[4], records[1], records[2], records[0]].map((r) => r.cid))
 })
 
-test('review focus 3: the limit counts records across authors and the next author starts from its head next run', async (t) => {
+test('the limit counts records across authors and the next author starts from its head next run', async (t) => {
   const alices = chain(alice, 2)
   const bobs = chain(bob, 2)
   const ctx = setup(t, { settings: { maxPerPeer: 2 } })
@@ -277,7 +277,7 @@ test('review focus 3: the limit counts records across authors and the next autho
   assert.deepEqual(await held(ctx.store, [...alices, ...bobs]), [true, true, true, true])
 })
 
-test('review focus 4: a full budget stops the run before the record that would pass it, and notifies once', async (t) => {
+test('a full budget stops the run before the record that would pass it, and notifies once', async (t) => {
   const MiB = 1048576
   const records = chain(alice, 2)
   const bobs = chain(bob, 1)
@@ -325,7 +325,7 @@ test('review focus 4: a full budget stops the run before the record that would p
   assert.equal(ctx.calls.notified.length, 1)
 })
 
-test('review focus 5: after the first IPFS failure the peer\'s records come from its route, verified the same way', async (t) => {
+test('after the first IPFS failure the peer\'s records come from its route, verified the same way', async (t) => {
   const records = chain(alice, 3)
   const ctx = setup(t, { peers: [peer('void-a'), peer('void-b')] })
   ctx.serve('void-a', [head(alice, records)], records)
@@ -345,7 +345,7 @@ test('review focus 5: after the first IPFS failure the peer\'s records come from
   assert.equal(b.stored, 1)
 })
 
-test('review focus 5: route bytes that do not verify against the CID are not stored', async (t) => {
+test('route bytes that do not verify against the CID are not stored', async (t) => {
   const records = chain(alice, 2)
   const ctx = setup(t)
   ctx.serve('void-a', [head(alice, records)], records)
@@ -432,7 +432,7 @@ test('mode off and the ipfs feature off skip every peer and store nothing', asyn
 
   await ctx.mirror.updateSettings({ mode: 'off' })
   const off = await ctx.mirror.runOnce()
-  assert.deepEqual(off, { peers: [], stored: 0, stoppedForBudget: false })
+  assert.deepEqual(off, { peers: [], stored: 0, stoppedForBudget: false, retried: { applied: 0, acted: 0 } })
   assert.deepEqual(ctx.calls.fetch, [])
   assert.equal(await ctx.store.has(records[0].cid), false)
 })
@@ -864,4 +864,115 @@ test('mirrored and authors list peer-origin records only: newest first, grouped 
   const expected = [{ author: alice.author, count: 2, bytes: aBytes }, { author: bob.author, count: 1, bytes: b[0].bytes.length }]
   assert.deepEqual(await ctx.mirror.authors({ limit: 200 }), expected.sort((x, y) => y.bytes - x.bytes))
   assert.equal((await ctx.mirror.authors({ limit: 1 })).length, 1)
+})
+
+// A mirror whose applyMirrored is the real importer over the mirror's store, with a fake graph (up or down) that
+// holds the memories in `imported` (by root), an inbox that records proposals, and the mirror's own blocked list
+function withImporter(t, { imported = [] } = {}) {
+  const graphUp = { value: false }
+  const calls = { withdrawn: [], notified: [], proposed: [] }
+  let ctx = null
+  ctx = setup(t, { mirror: { applyMirrored: (cid) => ctx.importer.applyMirrored(cid) } })
+  const features = { isEnabled: () => true }
+  ctx.importer = createRecordImporter({
+    store: ctx.store,
+    ipfs: {},
+    records: createRecordService({ store: ctx.store, wallet: { author: () => null }, ipfs: {}, graph: {}, features }),
+    inbox: {
+      list: async () => ({ items: [] }),
+      propose: async (list) => {
+        calls.proposed.push(...list)
+        return { held: list.map((_, i) => ({ id: `inbox_${calls.proposed.length}_${i}` })), skipped: [] }
+      }
+    },
+    graph: {
+      isAvailable: async () => graphUp.value,
+      memoriesByRoot: async (root) => imported.filter((m) => m.root === root).map(({ root: _root, ...m }) => ({ withdrawnAt: null, keptAt: null, ...m })),
+      markWithdrawn: async (root, at) => { calls.withdrawn.push([root, at]) }
+    },
+    notify: async (n) => { calls.notified.push(n) },
+    features,
+    isBlocked: (author) => ctx.mirror.isBlocked(author)
+  })
+  return { ctx, graphUp, calls }
+}
+
+test('a correction pending while Neo4j was down is not applied once its author is blocked', async (t) => {
+  const p = make(alice, { kind: 'publish', memory: snapshot('Imported earlier') })
+  const a = make(alice, { kind: 'patch', root: p.cid, target: p.cid, prev: p.cid, memory: snapshot('Corrected') })
+  const { ctx, graphUp, calls } = withImporter(t, { imported: [{ id: 'mem_p', root: p.cid, head: p.cid, text: 'Imported earlier' }] })
+  await ctx.store.add({ cid: p.cid, bytes: p.bytes, origin: ORIGIN.CID_IMPORT })
+  ctx.serve('void-a', [head(alice, [p, a])])
+  ctx.inIpfs([a])
+
+  assert.equal((await ctx.mirror.runOnce()).stored, 1)
+  assert.deepEqual(ctx.state().pendingApply, [a.cid])
+
+  await ctx.mirror.blockAuthor(alice.author)
+  graphUp.value = true
+  const up = await ctx.mirror.runOnce()
+  assert.deepEqual(up.retried, { applied: 1, acted: 0 })
+  assert.deepEqual(calls.proposed, [])
+  assert.deepEqual(ctx.state().pendingApply, [])
+  await rejectsWith(ctx.importer.importByCid(a.cid), 409, /blocked/)
+})
+
+test('with Neo4j down only a correction or withdrawal of a held root that is not own is pended', async (t) => {
+  // alice: p was imported earlier; r1 and r2 are later publish records and w withdraws p
+  const p = make(alice, { kind: 'publish', memory: snapshot('Imported earlier') })
+  const r1 = make(alice, { kind: 'publish', memory: snapshot('r1'), prev: p.cid })
+  const r2 = make(alice, { kind: 'publish', memory: snapshot('r2'), prev: r1.cid })
+  const w = make(alice, { kind: 'invalidate', root: p.cid, target: p.cid, prev: r2.cid, note: 'Wrong.' })
+  // bob: o is this server's own record; a patch and a note of it come back from a peer
+  const o = make(bob, { kind: 'publish', memory: snapshot('own') })
+  const ao = make(bob, { kind: 'patch', root: o.cid, target: o.cid, prev: o.cid, memory: snapshot('own, corrected') })
+  const n = make(bob, { kind: 'annotate', root: o.cid, target: o.cid, prev: ao.cid, note: 'A note.' })
+  const { ctx } = withImporter(t, { imported: [{ id: 'mem_p', root: p.cid, head: p.cid, text: 'Imported earlier' }] })
+  await ctx.store.add({ cid: p.cid, bytes: p.bytes, origin: ORIGIN.CID_IMPORT })
+  await ctx.store.add({ cid: o.cid, bytes: o.bytes, origin: ORIGIN.OWN })
+  ctx.serve('void-a', [head(alice, [r1, r2, w]), head(bob, [ao, n])])
+  ctx.inIpfs([r1, r2, w, ao, n])
+
+  assert.equal((await ctx.mirror.runOnce()).stored, 5)
+  assert.deepEqual(ctx.state().pendingApply, [w.cid])
+})
+
+test('an aborted run applies nothing it stored; its corrections and withdrawals are pended for the next run', async (t) => {
+  const p = make(alice, { kind: 'publish', memory: snapshot('p') })
+  const w = make(alice, { kind: 'invalidate', root: p.cid, target: p.cid, prev: p.cid })
+  const q = make(alice, { kind: 'publish', memory: snapshot('q'), prev: w.cid })
+  const controller = new AbortController()
+  const ctx = setup(t)
+  ctx.serve('void-a', [head(alice, [p, w, q])])
+  ctx.inIpfs([p, w, q])
+  ctx.behaviour.onPin = (cid) => { if (cid === w.cid) controller.abort() }
+
+  const result = await ctx.mirror.runOnce({ signal: controller.signal })
+  assert.equal(result.stored, 2)
+  assert.deepEqual(ctx.calls.applied, [])
+  assert.deepEqual(ctx.state().pendingApply, [w.cid])
+
+  ctx.behaviour.onPin = null
+  await ctx.mirror.runOnce()
+  assert.deepEqual(ctx.calls.applied, [w.cid, p.cid])
+  assert.deepEqual(ctx.state().pendingApply, [])
+})
+
+test('pending records are applied when mirroring is off or the IPFS feature is off', async (t) => {
+  const records = chain(alice, 2)
+  const ctx = setup(t)
+  for (const r of records) await ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: 'peer:void-a' })
+
+  fs.writeFileSync(ctx.file, JSON.stringify({ settings: { mode: 'off' }, pendingApply: [records[0].cid] }))
+  const off = await ctx.mirror.runOnce()
+  assert.deepEqual(off.retried, { applied: 1, acted: 0 })
+  assert.deepEqual(ctx.calls.applied, [records[0].cid])
+  assert.deepEqual(ctx.state().pendingApply, [])
+
+  fs.writeFileSync(ctx.file, JSON.stringify({ pendingApply: [records[1].cid] }))
+  ctx.behaviour.featuresOff.add('ipfs')
+  await ctx.mirror.runOnce()
+  assert.deepEqual(ctx.calls.applied, [records[0].cid, records[1].cid])
+  assert.deepEqual(ctx.state().pendingApply, [])
+  assert.deepEqual(ctx.calls.fetch, [])
 })

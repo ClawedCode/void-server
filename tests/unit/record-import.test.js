@@ -805,3 +805,47 @@ test('an import of a record by a blocked author, or on a blocked author\'s root,
   assert.deepEqual(byNote.calls.pin, [])
   assert.deepEqual(await byNote.store.list(), [])
 })
+
+test('a mirrored correction or withdrawal by a blocked author is ignored and not retried, as importing it is refused', async (t) => {
+  const p = publish('Corrected later')
+  const a = patch(p.cid, p.cid, 'Corrected')
+  const q = publish('Withdrawn later')
+  const w = invalidate(q.cid, 'Not true.')
+  const blocked = { value: true }
+  const ctx = setupImport(t, [], { isBlocked: async (who) => blocked.value && who === author })
+  await mirrored(ctx, [p, a, q, w])
+  ctx.imported.push({ id: 'mem_p', root: p.cid, head: p.cid, text: 'Corrected later' }, { id: 'mem_q', root: q.cid, head: q.cid, text: 'Withdrawn later' })
+
+  for (const r of [a, w]) assert.deepEqual(await ctx.importer.applyMirrored(r.cid), { cid: r.cid, outcome: 'ignored' })
+  ctx.graph.isAvailable = async () => false
+  for (const r of [a, w]) assert.deepEqual(await ctx.importer.applyMirrored(r.cid), { cid: r.cid, outcome: 'ignored' })
+  ctx.graph.isAvailable = async () => true
+  await rejectsWith(ctx.importer.importByCid(a.cid), 409, 'This author is blocked on this server')
+  assert.equal(ctx.proposals.length, 0)
+  assert.deepEqual(ctx.calls.withdrawn, [])
+  assert.deepEqual(ctx.calls.notified, [])
+
+  blocked.value = false
+  assert.equal((await ctx.importer.applyMirrored(a.cid)).outcome, 'edit-held')
+  assert.equal((await ctx.importer.applyMirrored(w.cid)).outcome, 'withdrawn')
+})
+
+test('with Neo4j down only a correction or withdrawal of a held root that is not this server\'s asks to be retried', async (t) => {
+  const p = publish('Theirs')
+  const note = makeOther({ kind: 'annotate', root: p.cid, target: p.cid, note: 'A reader\'s note.' })
+  const foreign = makeOther({ kind: 'patch', root: p.cid, target: p.cid, memory: snapshot('Hijacked') })
+  const own = publish('Mine')
+  const ownPatch = patch(own.cid, own.cid, 'Mine, corrected')
+  const unheld = publish('Never here')
+  const unheldWithdrawal = invalidate(unheld.cid)
+  const w = invalidate(p.cid)
+  const ctx = setupImport(t)
+  await ctx.store.add({ cid: own.cid, bytes: own.bytes, origin: ORIGIN.OWN })
+  await mirrored(ctx, [p, note, foreign, ownPatch, unheldWithdrawal, w])
+  ctx.graph.isAvailable = async () => false
+
+  for (const r of [p, note, foreign, ownPatch, unheldWithdrawal]) {
+    assert.deepEqual(await ctx.importer.applyMirrored(r.cid), { cid: r.cid, outcome: 'ignored' }, r.record.kind)
+  }
+  assert.deepEqual(await ctx.importer.applyMirrored(w.cid), { cid: w.cid, outcome: 'ignored', retry: true })
+})
