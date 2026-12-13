@@ -185,6 +185,7 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 | POST | `/ipfs/publish-pinata/:memoryId` | Admin |
 | GET | `/records/status` | Admin |
 | GET | `/records/own` | Admin |
+| GET | `/records/head` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/records/publish/:memoryId` | Admin |
 | GET | `/records/history/:root` | Admin |
 | POST | `/records/patch/:memoryId` | Admin |
@@ -192,6 +193,14 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 | POST | `/records/annotate/:cid` | Admin |
 | POST | `/records/import/:cid` | Admin |
 | POST | `/records/keep/:memoryId` | Admin |
+| GET | `/records/mirror` | Admin |
+| PUT | `/records/mirror/settings` | Admin |
+| GET | `/records/mirrored` | Admin |
+| POST | `/records/drop/:cid` | Admin |
+| POST | `/records/drop-author/:author` | Admin |
+| POST | `/records/block/:author` | Admin |
+| DELETE | `/records/block/:author` | Admin |
+| GET | `/records/:cid` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/memories/export` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/memories/import` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | GET | `/memories/sync/stats` | Admin |
@@ -772,7 +781,25 @@ curl -X POST http://localhost:4420/api/federation/records/keep/MEMORY_ID
 curl -X POST http://localhost:4420/api/federation/ipfs/publish-pinata/MEMORY_ID
 ```
 
-Importing a record is owner-only and stays on this server: the record's block is fetched from your own IPFS node (so the node must be able to reach the network that has it), verified, stored in `data/federation/records/` and pinned, and the memory waits in the inbox. It does not use peers or trust levels. How it works, its limits and what each kind of record does: [MEMORIES.md](MEMORIES.md#importing-a-record).
+Importing a record is owner-only and stays on this server: the record's block is fetched from your own IPFS node (so the node must be able to reach the network that has it), verified, stored in `data/federation/records/` and pinned, and the memory waits in the inbox. Import by CID does not use peers or trust levels (mirroring, below, does). It refuses an author you blocked there (409). How it works, its limits and what each kind of record does: [MEMORIES.md](MEMORIES.md#importing-a-record).
+
+### Mirroring published records
+
+Mirroring stores and pins other authors' published records on this server, so a record outlives its author's node. It never writes to your memory graph and never puts a new memory in the inbox.
+
+- **When.** A scheduled job, `federation-record-mirror`, runs every 6 hours when federation starts. **Run now** on the Records tab starts one at once. With the mode `off` no peer is selected, and with the IPFS feature off each selected peer is only recorded as skipped, with the reason; either way a run still applies the corrections and withdrawals waiting in `pendingApply` (below).
+- **Which peers.** The mode setting: `trusted` (the default), `verified` (verified and trusted peers) or `off`. A blocked peer and a peer you know only through the relay (no direct address) are never mirrored.
+- **What it does per peer.** It asks the peer for the head of each author's record chain (`GET /api/federation/records/head`, answer `{ success: true, heads: [{ author, head, count }] }`; at most 8 heads are read). From each head it follows `prev` links back to a record it already holds, or one it dropped, or the start of the chain. Each record is checked against its CID and its author's signature, pinned and stored in `data/federation/records/` with the origin `peer:<server id>` ([DATA.md](DATA.md#published-records-datafederationrecords)). The bytes come from your own IPFS node first; when it cannot fetch one, the rest of that peer's run uses `GET /api/federation/records/:cid` on the peer (at most 64 KiB, signed like other peer requests).
+- **Limits.** All are settings (Records tab, or `PUT /api/federation/records/mirror/settings`): a storage budget for mirrored records (default 256 MiB, 1 MiB to 16 GiB), records per peer per run (default 500, 1 to 5000) and seconds per fetch (default 30, 1 to 120). When the budget is full the run stops and you get one notification, sent again only after a run that is neither stopped by the budget nor aborted.
+- **Resume points.** A walk that stops early (limit, budget, shutdown, a failure) saves a resume point for that author, and the next run continues from it before walking from the head again. When a resume point cannot be fetched, the walk from the peer's newest record still runs, and if that walk is itself cut, its cut point replaces the stuck one.
+- **What a peer says is not kept.** A peer's own error text never reaches the logs, the state file or the status answer; they hold only an HTTP status or a fixed phrase.
+- **Memories you imported.** A mirrored correction of a record you imported a memory from is held in the inbox as an edit, and a mirrored withdrawal marks that memory withdrawn with one notification, as importing them would ([MEMORIES.md](MEMORIES.md#mirrored-corrections-and-withdrawals)). Any other mirrored record is only stored. **Review** on the Records tab runs the import by CID for it.
+- **Drop.** `POST /api/federation/records/drop/:cid` drops one mirrored record and `POST /api/federation/records/drop-author/:author` all of an author's. A drop unpins the record, deletes its file and logs it; only a mirrored record can be dropped (409 for any other, 404 for one not held). The walk does not fetch a dropped record again, and stops at it. A dropped record is left out of its record's history on this server, so a dropped correction or withdrawal no longer shows there; importing it by its CID brings it back, unless its author is blocked.
+- **Block.** `POST /api/federation/records/block/:author` (at most 1000 authors) makes the mirror ignore that author's heads, keeps their mirrored corrections and withdrawals from acting on a memory you imported (also ones stored before the block), and makes import by CID refuse their records (409). It does not drop what you already hold; drop those separately. `DELETE` on the same path unblocks.
+- **The owner routes** (all owner-only): `GET /api/federation/records/mirror` (settings, usage, peers with their last run, your own records, mirrored authors, blocked authors, `pendingApply`), `PUT /api/federation/records/mirror/settings`, `GET /api/federation/records/mirrored` (newest first, at most 500, `?author=`), and the drop and block routes above.
+- **The peer routes** are open to `verified` and `trusted` peers with a request proof (see the table above). `head` lists this server's own records only; `:cid` answers only an own record (404 for any other CID), so a server cannot be used to read what it merely mirrors.
+- **Corrections that could not be applied.** Only mirrored corrections and withdrawals are kept in `pendingApply` (at most 1000, oldest first): one of a record held here that you did not publish, by an author you have not blocked, while the graph is down or when applying it fails, and any a run stored but did not apply because it was stopped (shutdown). Any other mirrored record is never kept there. The list is retried at the start of each run, before any peer is asked. The Records tab shows how many are waiting. A correction already waiting in the inbox, a patch of a withdrawn record, or a record by an author you blocked is not retried.
+
 
 ## Memory Marketplace
 

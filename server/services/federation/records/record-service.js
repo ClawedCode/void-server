@@ -309,7 +309,19 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     return digest !== null && store.isOwnDigest(digest)
   }
 
-  return { availability, publishMemory, patchMemory, withdraw, annotate, history, listOwn, isOwnRecord, lineageOf: readLineage, pointImported, keepImported }
+  const ownHeads = () => store.ownHeads()
+  // The canonical bytes of an own record, for a peer that cannot fetch them from IPFS; null for anything else
+  const ownBytes = async (cid) => {
+    if (!(await store.isOwn(cid))) return null
+    // An own record that cannot be read is a data problem the owner should see; the peer still just gets "not found"
+    const stored = await store.get(cid).catch((err) => {
+      console.error(`❌ Own record ${cid} could not be read: ${err.code || err.name}`)
+      return null
+    })
+    return stored?.bytes ?? null
+  }
+
+  return { availability, publishMemory, patchMemory, withdraw, annotate, history, listOwn, ownHeads, ownBytes, isOwnRecord, lineageOf: readLineage, pointImported, keepImported }
 }
 
 // The graph writes and reads of records, on Neo4j (shared with the record importer)
@@ -357,12 +369,16 @@ const neo4jGraph = () => {
   }
 }
 
+// Adds a record's bytes to the IPFS node as a CID v1 raw block and pins them; resolves the CID the node gave.
+// Shared by the record service (own records) and the mirror (records a peer served on its route).
+const ipfsAddRecord = async (bytes, cid) =>
+  (await require('../../ipfs-service').pinBuffer(bytes, { name: `record-${cid}`, type: 'record', source: 'void-record' }, { cidV1Raw: true })).cid
+
 let shared = null
 function getRecordService() {
   if (shared) return shared
   const walletService = require('../../wallet/wallet-service')
   const { defaultSigningWallet } = require('../memory-signing-service')
-  const ipfsService = require('../../ipfs-service')
   const { getFeatureRegistry } = require('../../feature-registry')
 
   shared = createRecordService({
@@ -375,14 +391,11 @@ function getRecordService() {
         return result.signature
       }
     },
-    ipfs: {
-      addRecord: async (bytes, cid) =>
-        (await ipfsService.pinBuffer(bytes, { name: `record-${cid}`, type: 'record', source: 'void-record' }, { cidV1Raw: true })).cid
-    },
+    ipfs: { addRecord: ipfsAddRecord },
     graph: neo4jGraph(),
     features: getFeatureRegistry()
   })
   return shared
 }
 
-module.exports = { createRecordService, getRecordService, neo4jGraph, RECORD_UNPIN_REFUSAL }
+module.exports = { createRecordService, getRecordService, neo4jGraph, ipfsAddRecord, RECORD_UNPIN_REFUSAL }

@@ -242,10 +242,14 @@ if (!bootMigrations.ok) {
 const features = getFeatureRegistry();
 app.use(createFeatureGate(features));
 const federationService = require('./services/federation/federation-service');
+const recordMirror = require('./services/federation/records/record-mirror');
 // Federation starts after listen() (and when switched on later), in the background: never in degraded
-// mode, while the feature is off or with FEDERATION_AUTOSTART=false (unit tests, the boot smoke test)
+// mode, while the feature is off or with FEDERATION_AUTOSTART=false (unit tests, the boot smoke test).
+// The record mirror job starts with it.
 const startFederation = () => {
-  if (bootMigrations.ok && features.isEnabled('federation') && federationService.autostartEnabled()) federationService.start();
+  if (!(bootMigrations.ok && features.isEnabled('federation') && federationService.autostartEnabled())) return;
+  federationService.start();
+  recordMirror.getRecordMirror().start();
 };
 features.subscribe(({ id, enabled }) => {
   if (id !== 'federation') return;
@@ -529,8 +533,8 @@ const gracefulShutdown = () => {
     .catch(error => console.log(`⚠️ Plugin worker stop failed: ${error.message}`));
 
   // Remove the services' jobs and one-shot timers: backup schedule, federation bootstrap/relay,
-  // peer health checks, DHT refresh
-  ['./services/backup-service', './services/federation/federation-service', './services/federation/peer-service', './services/federation/dht-service']
+  // peer health checks, record mirror, DHT refresh
+  ['./services/backup-service', './services/federation/federation-service', './services/federation/peer-service', './services/federation/records/record-mirror', './services/federation/dht-service']
     .forEach(name => loadedModule(name)?.stop());
 
   // Close the Neo4j driver once running jobs (a backup, say) are done with it; exit waits for it

@@ -2,6 +2,8 @@
 //
 // GET  /api/federation/records/status               whether publishing is available, and why not
 // GET  /api/federation/records/own                  records this server published
+// GET  /api/federation/records/head                 the head of each author's own record chain on this server (peers: verified or trusted)
+// GET  /api/federation/records/:cid                 the canonical bytes of an own record (peers: verified or trusted; 404 for any other CID)
 // POST /api/federation/records/publish/:memoryId    publish a shared memory (201; 200 when it reuses the record already published)
 // GET  /api/federation/records/history/:root        the lineage of a root record: patches, withdrawal and annotations
 // POST /api/federation/records/patch/:memoryId      publish the memory's current text as a patch of its record (201; 200 when it re-points at the patch already published), body { note? }
@@ -9,12 +11,21 @@
 // POST /api/federation/records/annotate/:cid        add a note to the root, an accepted version or the withdrawal of a record (201), body { note }
 // POST /api/federation/records/import/:cid          fetch, verify and import another author's record by CID (201 when held for review; 200 for a withdrawal or a stored annotation)
 // POST /api/federation/records/keep/:memoryId       keep an imported memory whose record was withdrawn
+// GET  /api/federation/records/mirror               the mirror's settings, usage, peers, own records and mirrored authors
+// PUT  /api/federation/records/mirror/settings      change the mirror settings, body any of { mode, maxBytes, maxPerPeer, fetchTimeoutMs }
+// GET  /api/federation/records/mirrored             the records mirrored from peers, newest first (at most 500), ?author= narrows them
+// POST /api/federation/records/drop/:cid            drop one mirrored record (404 when not held; 409 when not a mirrored record)
+// POST /api/federation/records/drop-author/:author  drop every mirrored record by an author
+// POST /api/federation/records/block/:author       stop mirroring an author
+// DELETE /api/federation/records/block/:author     mirror an author again
 
 const express = require('express');
-const { requireFederationRole } = require('../../middleware/federation-auth');
+const { requireFederationRole, requirePeerTrustLevel } = require('../../middleware/federation-auth');
 const { getRecordService } = require('../../services/federation/records/record-service');
 // Loaded at startup so the inbox approval hook for the record kind is registered before any item is approved
 const { getRecordImporter } = require('../../services/federation/records/record-import');
+const { getRecordMirror } = require('../../services/federation/records/record-mirror');
+const { isRecordCid } = require('../../services/federation/records/record-format');
 const audit = require('../../services/audit-log');
 const { HttpError } = require('../../lib/http-error');
 
@@ -29,6 +40,12 @@ router.get('/records/own', requireFederationRole('admin'), async (req, res) => {
   const entries = await getRecordService().listOwn();
   const records = entries.map(({ cid, kind, author, root, target, at }) => ({ cid, kind, author, root, target, at }));
   res.json({ success: true, count: records.length, records });
+});
+
+// Read by other servers that mirror this server's own records; read-only peer traffic, so no audit entry
+router.get('/records/head', requireFederationRole('peer'), requirePeerTrustLevel(['verified', 'trusted']), async (req, res) => {
+  const heads = await getRecordService().ownHeads();
+  res.json({ success: true, heads });
 });
 
 router.post('/records/publish/:memoryId', requireFederationRole('admin'), async (req, res) => {
@@ -93,6 +110,67 @@ router.post('/records/keep/:memoryId', requireFederationRole('admin'), async (re
   const { id, keptAt } = await getRecordService().keepImported(memoryId);
   audit.record(req, 'federation.record.keep', memoryId, {});
   res.json({ success: true, id, keptAt });
+});
+
+const MAX_MIRROR_AUTHORS = 200;
+const MAX_MIRRORED_LIST = 500;
+
+router.get('/records/mirror', requireFederationRole('admin'), async (req, res) => {
+  const mirror = getRecordMirror();
+  const status = await mirror.status();
+  const own = await getRecordService().listOwn();
+  const authors = (await mirror.authors({ limit: MAX_MIRROR_AUTHORS })).map((entry) => ({ ...entry, blocked: status.blockedAuthors.includes(entry.author) }));
+  const latest = own.reduce((newest, { at }) => (newest === null || at > newest ? at : newest), null);
+  res.json({ success: true, ...status, own: { count: own.length, latest }, authors });
+});
+
+router.put('/records/mirror/settings', requireFederationRole('admin'), async (req, res) => {
+  const settings = await getRecordMirror().updateSettings(req.body);
+  audit.record(req, 'federation.record.mirror.settings', 'mirror', settings);
+  res.json({ success: true, settings });
+});
+
+router.get('/records/mirrored', requireFederationRole('admin'), async (req, res) => {
+  const author = typeof req.query.author === 'string' && req.query.author ? req.query.author : undefined;
+  const entries = await getRecordMirror().mirrored({ author, limit: MAX_MIRRORED_LIST });
+  const records = entries.map(({ cid, kind, author, root, target, origin, at }) => ({ cid, kind, author, root, target, origin, at }));
+  res.json({ success: true, count: records.length, records });
+});
+
+router.post('/records/drop/:cid', requireFederationRole('admin'), async (req, res) => {
+  const { cid } = req.params;
+  const { bytes, unpinned } = await getRecordMirror().dropRecord(cid);
+  audit.record(req, 'federation.record.drop', cid, { bytes, unpinned });
+  res.json({ success: true, cid, bytes, unpinned });
+});
+
+router.post('/records/drop-author/:author', requireFederationRole('admin'), async (req, res) => {
+  const { author } = req.params;
+  const { count, bytes } = await getRecordMirror().dropAuthor(author);
+  audit.record(req, 'federation.record.drop-author', author, { count, bytes });
+  res.json({ success: true, count, bytes });
+});
+
+router.post('/records/block/:author', requireFederationRole('admin'), async (req, res) => {
+  const { author } = req.params;
+  const blockedAuthors = await getRecordMirror().blockAuthor(author);
+  audit.record(req, 'federation.record.block', author, {});
+  res.json({ success: true, blockedAuthors });
+});
+
+router.delete('/records/block/:author', requireFederationRole('admin'), async (req, res) => {
+  const { author } = req.params;
+  const blockedAuthors = await getRecordMirror().unblockAuthor(author);
+  audit.record(req, 'federation.record.unblock', author, {});
+  res.json({ success: true, blockedAuthors });
+});
+
+// The /records/:cid route must stay last among the /records/... GET routes: it matches any single segment
+router.get('/records/:cid', requireFederationRole('peer'), requirePeerTrustLevel(['verified', 'trusted']), async (req, res) => {
+  const { cid } = req.params;
+  const bytes = isRecordCid(cid) ? await getRecordService().ownBytes(cid) : null;
+  if (!bytes) return res.status(404).json({ success: false, error: 'Record not found' });
+  res.set('Cache-Control', 'no-store').type('application/json').send(bytes);
 });
 
 module.exports = router;

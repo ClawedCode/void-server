@@ -156,7 +156,7 @@ The old `POST /api/federation/ipfs/import/:cid` keeps accepting the old pin form
 **Mirroring** is how records gain redundancy. It stores and pins other authors' records without importing them into the graph.
 
 - Peer routes, behind the same trust gate as memory export (`verified` and `trusted` peers):
-  - `GET /api/federation/records/head` returns `{ author, head, count }` for this server's own records;
+  - `GET /api/federation/records/head` returns `{ success: true, heads: [{ author, head, count }] }`, one entry per author of this server's own records;
   - `GET /api/federation/records/:cid` returns the canonical bytes of an `own` record. This is the fallback for peers whose IPFS nodes cannot reach each other.
 - A scheduler job, `federation-record-mirror`, every 6 hours by default. For each peer the owner has chosen to mirror, it asks for the head, then walks `prev` links until it reaches a record it already holds, verifying and storing each record. Bytes come from IPFS first, then from the peer route.
 - Which peers: `trusted` peers by default; a setting widens it to `verified`, or turns mirroring off. `blocked` peers and blocked authors are never mirrored.
@@ -192,7 +192,7 @@ Four pull requests, each shippable alone:
 
 1. **Record core.** Canonical form, sign and verify, the file store and log, publish, the unpin refusals, the record pointers on memories, the Published and Legacy pin badges. Unit tests with fixture records and expected CIDs.
 2. **Patch, annotate, withdraw.** The three other kinds, authority rules, lineage resolution, drift detection, the History drawer and its actions.
-3. **Receiving**, delivered in two parts. 3a: import by CID with the `record` inbox kind. 3b (not built yet): the two peer routes, the mirror job and its settings, drop and block, the Records tab and Restore to graph.
+3. **Receiving**, delivered in two parts. 3a: import by CID with the `record` inbox kind. 3b: the two peer routes, the mirror job and its settings, drop and block, and the Records tab. Restore to graph is not built yet.
 4. **Docs.** The ADR, the doc updates and the `PLAN.md` reorganisation, plus a two-server test under `tests/unit/`: two record services with separate throwaway data roots, a shared in-memory block store standing in for IPFS and fake graphs, covering publish, patch, mirror, import on the second, and withdraw. The nightly API E2E job runs a lite-mode server with no Neo4j or IPFS, so it is not extended.
 
 ## Left to the builder

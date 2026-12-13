@@ -280,7 +280,14 @@ Another author's published record can be imported by its CID. In the Memory Inbo
 - **Withdrawn imports.** A memory whose record its author withdrew shows **Withdrawn by its author** and is left out of recall (chat context and the MCP memory tools); it stays on the Memories page, and the Memories page search still finds it. **Keep anyway** (confirm dialog "Keep this memory?": keeping it puts it back into recall on this server only, the record stays withdrawn for everyone else) calls `POST /api/federation/records/keep/:memoryId` (200 with `keptAt`; keeping a memory already kept answers its first `keptAt` and changes nothing; 409 unless the memory is an imported one whose record was withdrawn). The memory then shows **Withdrawn by its author · kept**. The withdrawn mark stays and the kept mark outlasts it: a later withdrawal mark never takes the memory out of recall again.
 - **Audit.** `federation.record.import` (the CID, the kind, the root and the outcome) and `federation.record.keep` (the memory id).
 
-Not built yet: mirroring records from peers, the two peer routes, dropping and blocking an author, the Records tab and Restore to graph.
+### Mirrored corrections and withdrawals
+
+Records mirrored from peers ([FEDERATION.md](FEDERATION.md#mirroring-published-records)) are stored and pinned without being imported, with one exception: a mirrored correction (`patch`) or withdrawal (`invalidate`) of a root that a memory on this server was imported from acts as if you had imported it by CID. The correction is held in the inbox as an edit of that memory (outcome `edit-held`); the withdrawal marks the memory withdrawn and raises one notification (outcome `withdrawn`). Nothing is deleted and no text changes without your approval. Every other mirrored record, a `publish` included, is only stored, so mirroring never proposes a new memory; **Review** on the Records tab runs the import above for it.
+
+- **Not applied right away.** If Neo4j is down or the apply fails, the record is remembered and applied again at the start of each mirror run, before any peer is asked; the Records tab shows how many wait. A correction that is already waiting in the inbox, and a patch of a withdrawn record, are ignored and not retried.
+- **Blocked authors.** Import by CID refuses a record by a blocked author, or on a blocked author's root, with 409 ("This author is blocked on this server"). A mirrored correction or withdrawal by a blocked author is not applied, also one stored before the block.
+
+Not built yet: Restore to graph, and the patch editor for a record with no memory.
 
 ## Memory Inbox
 

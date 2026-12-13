@@ -9,7 +9,8 @@ import IdentityCard from '../components/federation/IdentityCard';
 import RelayCard from '../components/federation/RelayCard';
 import AddPeerCard from '../components/federation/AddPeerCard';
 import PeersCard from '../components/federation/PeersCard';
-import { confirm, LoadError, Spinner } from '../components/ui';
+import RecordsPanel from '../components/federation/RecordsPanel';
+import { confirm, LoadError, Spinner, Tabs } from '../components/ui';
 import { apiJson } from '../utils/api';
 
 const FederationPage = () => {
@@ -262,50 +263,67 @@ const FederationPage = () => {
         </p>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-        <IdentityCard
-          manifest={manifest}
-          status={status}
-          editingName={editingName}
-          setEditingName={setEditingName}
-          nameInput={nameInput}
-          setNameInput={setNameInput}
-          saveCustomName={saveCustomName}
-          cryptoTest={cryptoTest}
-          testCrypto={testCrypto}
-        />
+      <Tabs
+        tabs={[
+          { id: 'network', label: 'Network' },
+          { id: 'records', label: 'Records' },
+        ]}
+        urlParam="tab"
+        label="Federation sections"
+      >
+        {active =>
+          active === 'records' ? (
+            <RecordsPanel />
+          ) : (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+                <IdentityCard
+                  manifest={manifest}
+                  status={status}
+                  editingName={editingName}
+                  setEditingName={setEditingName}
+                  nameInput={nameInput}
+                  setNameInput={setNameInput}
+                  saveCustomName={saveCustomName}
+                  cryptoTest={cryptoTest}
+                  testCrypto={testCrypto}
+                />
 
-        <RelayCard
-          relayStatus={relayStatus}
-          changeAuthWallet={changeAuthWallet}
-          reconnectRelay={reconnectRelay}
-          reconnecting={reconnecting}
-        />
+                <RelayCard
+                  relayStatus={relayStatus}
+                  changeAuthWallet={changeAuthWallet}
+                  reconnectRelay={reconnectRelay}
+                  reconnecting={reconnecting}
+                />
 
-        <AddPeerCard
-          relayConnected={relayStatus?.connected}
-          addPeerEndpoint={addPeerEndpoint}
-          setAddPeerEndpoint={setAddPeerEndpoint}
-          addPeer={addPeer}
-        />
+                <AddPeerCard
+                  relayConnected={relayStatus?.connected}
+                  addPeerEndpoint={addPeerEndpoint}
+                  setAddPeerEndpoint={setAddPeerEndpoint}
+                  addPeer={addPeer}
+                />
 
-        {/* Trust Graph */}
-        <FederationCard title="Trust Graph" icon={Shield}>
-          <TrustGraph nodes={trustGraph.nodes} edges={trustGraph.edges} />
-        </FederationCard>
-      </div>
+                {/* Trust Graph */}
+                <FederationCard title="Trust Graph" icon={Shield}>
+                  <TrustGraph nodes={trustGraph.nodes} edges={trustGraph.edges} />
+                </FederationCard>
+              </div>
 
-      <PeersCard
-        neo4jPeers={neo4jPeers}
-        status={status}
-        relayStatus={relayStatus}
-        changeTrustLevel={changeTrustLevel}
-        verifyPeer={verifyPeer}
-        verifying={verifying}
-        unblockPeer={unblockPeer}
-        blockPeer={blockPeer}
-        deletePeer={deletePeer}
-      />
+              <PeersCard
+                neo4jPeers={neo4jPeers}
+                status={status}
+                relayStatus={relayStatus}
+                changeTrustLevel={changeTrustLevel}
+                verifyPeer={verifyPeer}
+                verifying={verifying}
+                unblockPeer={unblockPeer}
+                blockPeer={blockPeer}
+                deletePeer={deletePeer}
+              />
+            </div>
+          )
+        }
+      </Tabs>
     </div>
   );
 };

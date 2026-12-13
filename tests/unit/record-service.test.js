@@ -10,7 +10,7 @@ const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
 
 const { snapshotOf, snapshotHash, contentHash, cidDigest, cidOf, buildRecord } = require('../../server/services/federation/records/record-format')
-const { createRecordStore } = require('../../server/services/federation/records/record-store')
+const { createRecordStore, ORIGIN, peerOrigin } = require('../../server/services/federation/records/record-store')
 const { createRecordService } = require('../../server/services/federation/records/record-service')
 
 const { publicKey, secretKey } = nacl.sign.keyPair.fromSeed(Buffer.alloc(32, 7))
@@ -746,4 +746,68 @@ test('lineageOf reads a held root, or null', async () => {
   assert.equal(loaded.lineage.head, first.cid)
   assert.deepEqual(loaded.unavailable, [])
   assert.equal(await service.lineageOf(cidOf(Buffer.from('nothing held'))), null)
+})
+
+// Records of each origin in a real temp-dir store, for the two peer-facing reads
+const storeWithOrigins = async () => {
+  const { store, service, dir } = setup()
+  const sign = (m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), secretKey))
+  const make = async (text, origin) => {
+    const memory = { text, context: '', category: 'emergence', tags: [], importance: 0.5, stage: 1, timestamp: '2026-12-10T00:00:00.000Z' }
+    const built = buildRecord({ kind: 'publish', author, createdAt: '2026-12-11T00:00:00.000Z', prev: null, root: null, target: null, memory, note: null }, sign)
+    await store.add({ ...built, origin })
+    return built
+  }
+  const own = await make('own text', ORIGIN.OWN)
+  const imported = await make('imported text', ORIGIN.CID_IMPORT)
+  const mirrored = await make('mirrored text', peerOrigin('peer-1'))
+  return { store, service, dir, own, imported, mirrored }
+}
+
+test('ownBytes returns the stored bytes of an own record and null for cid-import, peer-origin and unknown records', async () => {
+  const { service, own, imported, mirrored } = await storeWithOrigins()
+  assert.deepEqual(await service.ownBytes(own.cid), own.bytes)
+  assert.equal(await service.ownBytes(imported.cid), null)
+  assert.equal(await service.ownBytes(mirrored.cid), null)
+  assert.equal(await service.ownBytes(cidOf(Buffer.from('never stored'))), null)
+})
+
+test('ownBytes gives null and logs the CID and the error code for an own record whose file is gone, never its content', async (t) => {
+  const { service, dir, own } = await storeWithOrigins()
+  const lines = []
+  t.mock.method(console, 'error', (line) => lines.push(String(line)))
+  await service.ownBytes(own.cid) // loads the index
+  fs.rmSync(path.join(dir, 'objects', `${own.cid}.json`))
+  assert.equal(await service.ownBytes(own.cid), null)
+  assert.equal(lines.length, 1)
+  assert.ok(lines[0].includes(own.cid))
+  assert.ok(lines[0].includes('ENOENT'))
+  assert.ok(!lines[0].includes('own text'))
+})
+
+test('ownBytes gives null and logs once for an own record whose file is not valid JSON', async (t) => {
+  const { service, dir, own } = await storeWithOrigins()
+  const lines = []
+  t.mock.method(console, 'error', (line) => lines.push(String(line)))
+  fs.writeFileSync(path.join(dir, 'objects', `${own.cid}.json`), 'not json {')
+  assert.equal(await service.ownBytes(own.cid), null)
+  assert.equal(lines.length, 1)
+  assert.ok(lines[0].includes(own.cid))
+  assert.ok(lines[0].includes('SyntaxError'))
+  assert.ok(!lines[0].includes('not json'))
+})
+
+test('ownBytes does not log for a record that is simply not own', async (t) => {
+  const { service, imported } = await storeWithOrigins()
+  const lines = []
+  t.mock.method(console, 'error', (line) => lines.push(String(line)))
+  assert.equal(await service.ownBytes(imported.cid), null)
+  assert.deepEqual(lines, [])
+})
+
+test('ownHeads passes the store heads through', async () => {
+  const { store, service, own } = await storeWithOrigins()
+  const heads = await service.ownHeads()
+  assert.deepEqual(heads, await store.ownHeads())
+  assert.deepEqual(heads, [{ author, head: own.cid, count: 1 }])
 })
