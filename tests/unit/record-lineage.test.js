@@ -249,3 +249,45 @@ test('items listed twice count once, rejected ones included', () => {
   assert.deepEqual(resolve(root, [root, p1, w, p2, stray, root, p1, w, p2, stray]), once)
   assert.equal(once.rejected.length, 2)
 })
+
+test('a patch dated before every withdrawal but reaching a later one through prev is rejected', () => {
+  const root = publish()
+  const w1 = invalidate(root, root, 5)
+  const w2 = invalidate(root, root, 9)
+  // Signed on a machine whose clock ran behind, after w2 in the author's chain (but not after w1)
+  const sneaky = patch(root, root, 'sneaky', 3, { prev: w2.cid })
+  for (const items of permutations([root, w1, w2, sneaky])) {
+    const l = resolve(root, items)
+    assert.equal(l.head, root.cid)
+    assert.deepEqual(l.withdrawn, { cid: w1.cid, note: w1.record.note, createdAt: w1.record.createdAt })
+    assert.deepEqual(l.rejected, [{ cid: sneaky.cid, reason: 'signed after the withdrawal' }])
+  }
+})
+
+test('many patches of one version in a long author chain resolve with one walk of the chain, not one per pair', () => {
+  const root = publish()
+  const fillers = new Map()
+  let prev = root.cid
+  const siblings = []
+  // 60 patches of the root, each 200 records of other roots after the one before it in the author's chain
+  for (let i = 0; i < 60; i++) {
+    for (let j = 0; j < 200; j++) {
+      const cid = cidOf(Buffer.from(`filler ${i} ${j}`))
+      fillers.set(cid, { prev })
+      prev = cid
+    }
+    const sibling = patch(root, root, `v${i}`, 59 - i, { prev })
+    siblings.push(sibling)
+    prev = sibling.cid
+  }
+  const held = new Map([root, ...siblings].map((r) => [r.cid, r.record]))
+  let lookups = 0
+  const lookup = (cid) => {
+    lookups++
+    return held.get(cid) ?? fillers.get(cid) ?? null
+  }
+  const l = resolveLineage(root.cid, [root, ...siblings], lookup)
+  // The last in the chain wins although it has the earliest createdAt
+  assert.equal(l.head, siblings[59].cid)
+  assert.ok(lookups <= 2 * (fillers.size + siblings.length), `${lookups} lookups`)
+})

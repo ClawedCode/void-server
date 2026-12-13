@@ -100,7 +100,7 @@ A CID field (`prev`, `root`, `target`) is a CID version 1, raw codec, sha2-256, 
 - `patch` and `invalidate` count only when their `author` equals the author of their `root`. Anyone else's are rejected at verification.
 - `annotate` may be written by anyone about any record. It is always displayed with its own author.
 - A `patch` targets the record it replaces: the root or an earlier patch of the same root.
-- An `invalidate` targets the root and withdraws the whole lineage. It is final: later patches of that root are rejected. A patch is "after" the withdrawal when its `createdAt` is later than the withdrawal's, or when it reaches the withdrawal through `prev` links; the lineage resolver rejects it. To say something new, publish a new record.
+- An `invalidate` targets the root and withdraws the whole lineage. It is final: later patches of that root are rejected. A patch is "after" the withdrawal when its `createdAt` is later than the withdrawal's, or when it reaches the withdrawal, or any other withdrawal of the root by its author, through `prev` links; the lineage resolver rejects it. To say something new, publish a new record.
 
 **Current version of a lineage.** Start at the root and follow author patches. If two or more accepted patches target the current record (the author published from two machines), first drop every one of them that another of them reaches by following `prev` links (a bounded walk through the records held), because it was signed earlier in the author's chain; of those left, the latest `createdAt` wins, then the larger CID as text. The order in which the records arrive never changes the result. The losing patches stay in history. A lineage with an author `invalidate` is shown as withdrawn, with its history intact.
 

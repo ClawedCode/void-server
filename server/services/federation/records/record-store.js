@@ -1,6 +1,8 @@
 // Append-only store for published records: one immutable object file per CID plus a JSON-lines log.
 // Records are never rewritten; only a mirrored (peer) record can be dropped, which is logged and its object removed.
-// The log is the index rebuilt on load.
+// A held record that arrived another way (imported by CID, mirrored) can be claimed as own once its author is a
+// wallet on this server: a `claimed` line changes its origin to own, nothing else. The log is the index rebuilt on
+// load.
 const fs = require('fs')
 const path = require('path')
 const { writeFileAtomic } = require('../../../lib/atomic-json')
@@ -11,6 +13,10 @@ const ORIGIN = Object.freeze({ OWN: 'own', CID_IMPORT: 'cid-import' })
 const OWN = ORIGIN.OWN
 const SERVER_ID = /^[A-Za-z0-9_.:-]{1,200}$/
 const PEER_ORIGIN = /^peer:[A-Za-z0-9_.:-]{1,200}$/
+
+// The lock every path that pins records and then stores them takes (import by CID, the mirror), so a failed import
+// that takes its pins back never unpins a record another path has just stored
+const PIN_AND_STORE_LOCK = 'records:pin-and-store'
 
 // The origin of a record received from the server with this id
 const peerOrigin = (serverId) => {
@@ -70,7 +76,9 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     const loaded = new Map()
     const gone = new Map()
     for (const entry of lines.sort((a, b) => byTime(a.at, b.at))) {
-      if (entry.event === 'dropped') {
+      if (entry.event === 'claimed') {
+        if (loaded.has(entry.cid)) loaded.get(entry.cid).origin = OWN
+      } else if (entry.event === 'dropped') {
         loaded.delete(entry.cid)
         gone.set(entry.cid, droppedOf(entry))
       } else if (!loaded.has(entry.cid)) {
@@ -104,7 +112,7 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return run
   }
 
-  const appendLog = async (entry, event = entry.origin === OWN ? 'created' : 'received') => {
+  const writeLine = async (entry, event) => {
     const prefix = needsNewline ? '\n' : ''
     needsNewline = true // a failed append may leave a fragment: the next line starts on a new one
     await fs.promises.appendFile(logFile, `${prefix}${JSON.stringify({
@@ -118,6 +126,9 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
       origin: entry.origin
     })}\n`, { mode: 0o600 })
     needsNewline = false
+  }
+  const appendLog = async (entry, event = entry.origin === OWN ? 'created' : 'received') => {
+    await writeLine(entry, event)
     index(entry)
   }
 
@@ -191,6 +202,25 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
   const drop = async (cid) => {
     await load()
     const run = queue.then(() => dropNow(cid))
+    queue = run.catch(() => {})
+    return run
+  }
+
+  // The caller checks that the record's author is a wallet on this server. The entry keeps its first line's time.
+  const claimOwnNow = async (cid) => {
+    const entry = entries.get(cid)
+    if (!entry) throw Object.assign(new Error(`Record ${cid} is not held`), { code: 'RECORD_NOT_HELD' })
+    if (entry.origin === OWN) return { claimed: false }
+    await writeLine({ ...entry, origin: OWN, at: now().toISOString() }, 'claimed')
+    entries.set(cid, { ...entry, origin: OWN })
+    const digest = cidDigest(cid)
+    if (digest) ownDigests.add(digest)
+    return { claimed: true }
+  }
+
+  const claimOwn = async (cid) => {
+    await load()
+    const run = queue.then(() => claimOwnNow(cid))
     queue = run.catch(() => {})
     return run
   }
@@ -337,7 +367,7 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return new Set(names.filter((n) => n.endsWith('.json')).map((n) => cidDigest(n.slice(0, -5))).filter(Boolean))
   }
 
-  return { load, reload, add, drop, wasDropped, listDropped, get, has, isOwn, isOwnDigest, entryByDigest, list, usage, headOf, ownHeads, findOwnRootsBySnapshot, hasLog, objectDigests }
+  return { load, reload, add, drop, claimOwn, wasDropped, listDropped, get, has, isOwn, isOwnDigest, entryByDigest, list, usage, headOf, ownHeads, findOwnRootsBySnapshot, hasLog, objectDigests }
 }
 
 const linkOf = (record) => ({ prev: typeof record.prev === 'string' ? record.prev : null, createdAt: typeof record.createdAt === 'string' ? record.createdAt : '' })
@@ -363,4 +393,4 @@ const safeParse = (line) => {
 let shared = null
 const getRecordStore = () => (shared ||= createRecordStore())
 
-module.exports = { createRecordStore, getRecordStore, ORIGIN, peerOrigin }
+module.exports = { createRecordStore, getRecordStore, ORIGIN, peerOrigin, PIN_AND_STORE_LOCK }
