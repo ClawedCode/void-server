@@ -63,7 +63,7 @@ const federation = {
 test('federation export includes shared memories only', async () => {
   const sync = new MemorySyncService({
     federation,
-    memories: { getAllMemories: async () => ({ memories: [memory('mem_1'), memory('mem_2', 'space:work'), memory('mem_3', 'person:ana'), memory('mem_4', 'shared')] }) }
+    memories: { listMemories: async () => ({ memories: [memory('mem_1'), memory('mem_2', 'space:work'), memory('mem_3', 'person:ana'), memory('mem_4', 'shared')] }) }
   })
   const out = await sync.exportMemories({}, { sign: false })
   assert.deepEqual(out.memories.map(m => m.id), ['mem_1', 'mem_4'])
@@ -77,7 +77,7 @@ test('federation export never passes on a memory from someone else, imported fro
   const sync = new MemorySyncService({
     federation,
     memories: {
-      getAllMemories: async () => ({
+      listMemories: async () => ({
         memories: [
           from('mem_own', 'manual'),
           from('mem_rec', 'record', { record: { root: 'bafkreiroot', imported: true, withdrawnAt: null } }),
@@ -95,8 +95,40 @@ test('federation export never passes on a memory from someone else, imported fro
   assert.equal(out.manifest.count, 2)
 })
 
+test('federation export filters in the query, before its limit (#308)', async () => {
+  const asked = []
+  const sync = new MemorySyncService({
+    federation,
+    memories: { listMemories: async (filters, page) => { asked.push({ filters, page }); return { memories: [memory('mem_1')] } } }
+  })
+  await sync.exportMemories({ category: 'void', stage: 2, tags: ['alpha'], minImportance: 0.5, limit: 7 }, { sign: false })
+  assert.deepEqual(asked[0], {
+    filters: { scope: 'shared', ownOnly: true, category: 'void', stage: 2, anyTag: ['alpha'], minImportance: 0.5 },
+    page: { limit: 7 }
+  })
+  await sync.exportMemories({}, { sign: false })
+  assert.deepEqual(asked[1], { filters: { scope: 'shared', ownOnly: true }, page: { limit: 1000 } })
+})
+
+test('a delta export reads every match, checks since, then applies the limit', async () => {
+  const asked = []
+  const at = (id, timestamp) => ({ ...memory(id), timestamp })
+  const sync = new MemorySyncService({
+    federation,
+    memories: {
+      listMemories: async (filters, page) => {
+        asked.push(page)
+        return { memories: [at('new1', '2026-12-10T00:00:00.000Z'), at('old', '2026-11-01T00:00:00.000Z'), at('new2', '2026-12-09T00:00:00.000Z'), at('new3', '2026-12-08T00:00:00.000Z')] }
+      }
+    }
+  })
+  const out = await sync.exportMemories({ since: '2026-12-01T00:00:00.000Z', limit: 2 }, { sign: false })
+  assert.deepEqual(asked, [{ limit: 0 }], 'every match (up to the list cap), not the newest `limit`')
+  assert.deepEqual(out.memories.map(m => m.id), ['new1', 'new2'])
+})
+
 test('a relay publish and a bootstrap push use the same export, so they share memories only', async () => {
-  const sync = new MemorySyncService({ federation, memories: { getAllMemories: async () => ({ memories: [memory('mem_2', 'space:work')] }) } })
+  const sync = new MemorySyncService({ federation, memories: { listMemories: async () => ({ memories: [memory('mem_2', 'space:work')] }) } })
   const out = await sync.exportMemories({ limit: 5 }, { sign: false })
   assert.deepEqual(out.memories, [])
 })
@@ -162,6 +194,36 @@ test('pinning refuses a scoped memory before anything is written or pinned', asy
   assert.equal(collection.success, false)
   assert.match(collection.error, /mem_2/)
   assert.equal(calls.length, 0)
+})
+
+test('pinning refuses a memory from someone else (record, federation, marketplace) before anything is pinned', async (t) => {
+  const calls = fakeGraph(t)
+  patch(t, ipfsService, { pinFile: async () => assert.fail('pinned'), pinDirectory: async () => assert.fail('pinned'), initialize: async () => {} })
+  for (const source of ['record', 'federation', 'marketplace']) {
+    const single = await memoryIpfs.pinMemory({ id: `mem_${source}`, content: 'x', source })
+    assert.equal(single.success, false)
+    assert.match(single.error, /own memories/)
+  }
+  const collection = await memoryIpfs.pinMemoryCollection([{ id: 'mem_1', content: 'x', source: 'manual' }, { id: 'mem_rec', content: 'y', source: 'record' }])
+  assert.equal(collection.success, false)
+  assert.match(collection.error, /mem_rec/)
+  assert.equal(calls.length, 0)
+})
+
+test('auto-pin and the marketplace top list read own memories only, in the query', async (t) => {
+  const calls = fakeGraph(t)
+  await memoryIpfs.autoPinHighQualityMemories({ threshold: 1, limit: 5 })
+  await new MemoryMarketplaceService().getTopMemories({ limit: 5 })
+  assert.equal(calls.length, 2)
+  for (const c of calls) assert.match(c.cypher, /NOT coalesce\(m\.source, ''\) IN \['federation', 'marketplace', 'record'\]/)
+})
+
+test('publishing to a pinning service refuses a memory from someone else', async (t) => {
+  fakeGraph(t, (cypher) => (cypher.includes('RETURN m.ipfsCid') ? [{ cid: 'bafy', scope: 'shared', source: 'marketplace' }] : []))
+  patch(t, ipfsService, { pinByHashToPinata: async () => assert.fail('published') })
+  const out = await memoryIpfs.publishMemoryToPinata('mem_mkt')
+  assert.equal(out.success, false)
+  assert.match(out.error, /own memories/)
 })
 
 test('auto-pin and the pinned list only consider shared memories', async (t) => {

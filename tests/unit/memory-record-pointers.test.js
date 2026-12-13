@@ -96,3 +96,16 @@ test('isWithdrawnImport: an imported memory with a withdrawn mark and no kept ma
   assert.equal(isWithdrawnImport({ source: 'record', record: null, recordWithdrawnAt: at }), true)
   assert.equal(isWithdrawnImport(null), false)
 })
+
+test('related memories: withdrawn: false leaves withdrawn imports out in the query, before its LIMIT', async (t) => {
+  const { getNeo4jService } = require('../../server/services/neo4j-service')
+  const service = getNeo4jService()
+  const calls = []
+  t.mock.method(service, 'read', async (cypher, params) => { calls.push({ cypher, params }); return [] })
+  await service.getRelatedMemories('mem_1', 4, { withdrawn: false })
+  await service.getRelatedMemories('mem_1', 4)
+  assert.match(calls[0].cypher, /\(\$withdrawn OR NOT \(coalesce\(related\.source, ''\) = 'record' AND related\.recordWithdrawnAt IS NOT NULL AND related\.recordKeptAt IS NULL\)\)/)
+  assert.ok(calls[0].cypher.indexOf('$withdrawn') < calls[0].cypher.indexOf('LIMIT'))
+  assert.equal(calls[0].params.withdrawn, false)
+  assert.equal(calls[1].params.withdrawn, true, 'the owner\'s related list keeps them')
+})

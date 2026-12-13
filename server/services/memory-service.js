@@ -396,12 +396,12 @@ async function searchMemories(query, { limit = 10, scopes, withdrawn } = {}, dep
 }
 
 /**
- * Get related memories
+ * Get related memories; `withdrawn: false` leaves out withdrawn imported memories in the query
  */
-async function getRelatedMemories(memoryId, limit = 5) {
+async function getRelatedMemories(memoryId, limit = 5, { withdrawn } = {}) {
   const neo4j = await requireNeo4j('finding related memories');
 
-  const result = await neo4j.getRelatedMemories(memoryId, limit);
+  const result = await neo4j.getRelatedMemories(memoryId, limit, { withdrawn });
   return result.map(r => formatMemoryFromNeo4j(r.related));
 }
 

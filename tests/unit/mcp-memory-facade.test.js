@@ -36,7 +36,7 @@ test('get and related use getMemory and getRelatedMemories', async () => {
   assert.deepEqual(await defaultMemory.get('mem_1'), { id: 'mem_1' })
   assert.deepEqual(calls.at(-1), ['getMemory', 'mem_1'])
   await defaultMemory.related('mem_1', 4)
-  assert.deepEqual(calls.at(-1), ['getRelatedMemories', 'mem_1', 4])
+  assert.deepEqual(calls.at(-1), ['getRelatedMemories', 'mem_1', 4, { withdrawn: false }])
 })
 
 test('recall is the chat context retrieval: getRelevantMemories with the context as the message', async () => {

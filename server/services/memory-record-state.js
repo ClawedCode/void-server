@@ -24,14 +24,22 @@ const isWithdrawnImport = (m) => {
 }
 
 const CYPHER_VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/
+const checkVariable = (variable) => {
+  if (!CYPHER_VARIABLE.test(variable)) throw new Error(`Not a Cypher variable: ${variable}`)
+  return variable
+}
 
 // Cypher predicate true for a node that is not a withdrawn import (isWithdrawnImport in the query), so a recall
-// query leaves those out before its LIMIT. A node without a source is never one. Results are still checked with
+// query leaves those out where it filters. A node without a source is never one. Results are still checked with
 // isWithdrawnImport.
 const notWithdrawnImport = (variable) => {
-  if (!CYPHER_VARIABLE.test(variable)) throw new Error(`Not a Cypher variable: ${variable}`)
-  const v = variable
+  const v = checkVariable(variable)
   return `NOT (coalesce(${v}.source, '') = '${RECORD_SOURCE}' AND ${v}.recordWithdrawnAt IS NOT NULL AND ${v}.recordKeptAt IS NULL)`
 }
 
-module.exports = { RECORD_SOURCE, UNTRUSTED_SOURCES, isUntrustedSource, isWithdrawnImport, notWithdrawnImport }
+// Cypher predicate true for this server's own memory (no untrusted source): what may leave the server as its own
+// (federation export, IPFS pinning, the marketplace top list). A node without a source is an own memory.
+const OWN_SOURCE = (variable) =>
+  `NOT coalesce(${checkVariable(variable)}.source, '') IN [${[...UNTRUSTED_SOURCES].map(s => `'${s}'`).join(', ')}]`
+
+module.exports = { RECORD_SOURCE, UNTRUSTED_SOURCES, isUntrustedSource, isWithdrawnImport, notWithdrawnImport, OWN_SOURCE }

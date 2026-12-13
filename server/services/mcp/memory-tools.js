@@ -20,7 +20,7 @@ const defaultMemory = {
   // Withdrawn imports are left out in the search queries, so they do not cut the results short
   search: async (query, limit, scopes) => (await memoryService().searchMemories(query, { limit, scopes, withdrawn: false })).slice(0, limit),
   get: (id) => memoryService().getMemory(id),
-  related: (id, limit) => memoryService().getRelatedMemories(id, limit),
+  related: (id, limit) => memoryService().getRelatedMemories(id, limit, { withdrawn: false }),
   // The retrieval chat uses to build its memory context
   recall: (context, limit, scopes) => require('../memory-query-service').getRelevantMemories({ message: context, limit, scopes }),
   add: async ({ content, category, importance, scope }) => {

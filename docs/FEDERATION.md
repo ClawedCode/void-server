@@ -671,6 +671,8 @@ curl -X POST http://localhost:4420/api/federation/memories/export \
   -d '{"minImportance": 0.8}'
 ```
 
+An export holds the newest memories that match every filter, up to `limit` (1000 when it is not given): the filters are part of the query, so memories that do not match never use up the limit. With `since`, every match (up to 10000) is read, checked against `since`, and the newest `limit` of those are exported.
+
 ### Import Memories
 
 ```bash

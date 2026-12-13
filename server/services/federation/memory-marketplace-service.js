@@ -11,6 +11,7 @@
 const { integer } = require('neo4j-driver');
 const { getNeo4jService } = require('../neo4j-service');
 const { SHARED_ONLY } = require('../memory-scope');
+const { OWN_SOURCE } = require('../memory-record-state');
 
 // Quality scoring weights
 const QUALITY_WEIGHTS = {
@@ -243,7 +244,7 @@ class MemoryMarketplaceService {
 
     const result = await neo4j.read(`
       MATCH (m:Memory)
-      WHERE COALESCE(m.qualityScore, 0) >= $minScore AND ${SHARED_ONLY('m')} ${categoryFilter}
+      WHERE COALESCE(m.qualityScore, 0) >= $minScore AND ${SHARED_ONLY('m')} AND ${OWN_SOURCE('m')} ${categoryFilter}
       RETURN m
       ORDER BY m.qualityScore DESC
       LIMIT $limit
