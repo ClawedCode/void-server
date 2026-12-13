@@ -427,3 +427,14 @@ test('ownHeads returns the tail of each own author chain with its count', async 
   const heads = (await createRecordStore({ dir }).ownHeads()).sort((a, b) => a.count - b.count)
   assert.deepEqual(heads, [{ author: otherAuthor, head: theirs.cid, count: 1 }, { author, head: third.cid, count: 3 }])
 })
+
+test('usage follows an object file that went missing and was restored by add', async () => {
+  const dir = tmp()
+  const rec = peerRecord('Restored.')
+  await createRecordStore({ dir }).add({ ...rec, origin: peerOrigin('peer-1') })
+  fs.unlinkSync(path.join(dir, 'objects', `${rec.cid}.json`))
+  const store = createRecordStore({ dir }) // a fresh store has no cached size, so usage caches the missing file as 0
+  assert.deepEqual(await store.usage({ originPrefix: 'peer:' }), { count: 1, bytes: 0 })
+  assert.deepEqual(await store.add({ ...rec, origin: peerOrigin('peer-1') }), { added: false, restored: true })
+  assert.deepEqual(await store.usage({ originPrefix: 'peer:' }), { count: 1, bytes: rec.bytes.length })
+})

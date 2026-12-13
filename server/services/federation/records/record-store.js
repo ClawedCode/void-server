@@ -121,7 +121,10 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     if (existing && !existing.equals(bytes)) {
       throw Object.assign(new Error(`Record object ${cid} already exists with different content`), { code: 'RECORD_OBJECT_CONFLICT' })
     }
-    if (!existing) await writeFileAtomic(objectFile(cid), bytes, { mode: 0o600 })
+    if (!existing) {
+      await writeFileAtomic(objectFile(cid), bytes, { mode: 0o600 })
+      sizes.set(cid, bytes.length) // a restored file replaces a cached 0
+    }
     if (entries.has(cid)) return existing ? { added: false } : { added: false, restored: true }
     await appendLog({ cid, kind: record.kind, author: record.author, root: record.root ?? null, target: record.target ?? null, origin, at: now().toISOString() })
     sizes.set(cid, bytes.length)
