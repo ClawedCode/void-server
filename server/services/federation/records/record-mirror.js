@@ -34,6 +34,7 @@ const ACTED = new Set(['edit-held', 'withdrawn'])
 const APPLICABLE = new Set(['patch', 'invalidate'])
 const AUTHOR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
 const PEER_PREFIX = 'peer:'
+const IN_USE = 'A memory on this server depends on this record (it is the record, a version or the withdrawal of a memory you imported), so it is kept. Delete the memory first to drop it.'
 const HEAD_PATH = '/api/federation/records/head'
 const RECORD_PATH = '/api/federation/records/'
 const JOB_ID = 'federation-record-mirror'
@@ -90,7 +91,9 @@ const normalize = (raw) => {
   }
 }
 
-const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, notify, features, file = dataPath('federation', 'record-mirror.json'), now = () => new Date(), verify = verifyRecord }) => {
+// rootsInUse(roots) resolves the Set of those roots a memory on this server points at (it rejects when the graph
+// cannot say): the publish, patch and withdrawal records of such a root are not dropped.
+const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, notify, features, rootsInUse = async () => new Set(), file = dataPath('federation', 'record-mirror.json'), now = () => new Date(), verify = verifyRecord }) => {
   const read = async () => normalize(await readJson(file, {}))
   const update = (fn) => updateJson(file, {}, async (raw) => {
     const state = normalize(raw)
@@ -434,11 +437,24 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
     return { cid, bytes, unpinned }
   }
 
+  // The mirrored records of these entries a memory here depends on: the root, versions and withdrawal of a record a
+  // memory points at (a note is not depended on). Refuses when the graph cannot say.
+  const inUse = async (entries) => {
+    const rootOf = (e) => (e.kind === 'publish' ? e.cid : e.kind === 'annotate' ? null : e.root)
+    const roots = [...new Set(entries.map(rootOf).filter(Boolean))]
+    if (!roots.length) return new Set()
+    const used = await rootsInUse(roots).catch(() => {
+      throw new HttpError(503, 'The memory graph is not reachable, so it cannot be checked whether a memory depends on these records')
+    })
+    return new Set(entries.filter((e) => used.has(rootOf(e))).map((e) => e.cid))
+  }
+
   // Droppability is checked first, so a refused drop unpins nothing
   const dropRecord = async (cid) => {
     const entry = (await store.list()).find((e) => e.cid === cid)
     if (!entry) throw DROP_ERRORS.RECORD_NOT_HELD()
     if (typeof entry.origin !== 'string' || !entry.origin.startsWith(PEER_PREFIX)) throw DROP_ERRORS.RECORD_NOT_DROPPABLE()
+    if ((await inUse([entry])).size) throw new HttpError(409, IN_USE)
     const dropped = await unpinAndDrop(cid)
     await removePending([cid])
     console.log(`🪞 Dropped mirrored record ${cid} (${dropped.bytes} bytes)`)
@@ -449,13 +465,16 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
     assertAuthor(author)
     let bytes = 0
     const cids = []
-    for (const entry of await store.list({ originPrefix: PEER_PREFIX, author })) {
+    const held = await store.list({ originPrefix: PEER_PREFIX, author })
+    const kept = await inUse(held)
+    for (const entry of held) {
+      if (kept.has(entry.cid)) continue
       bytes += (await unpinAndDrop(entry.cid)).bytes
       cids.push(entry.cid)
     }
     await removePending(cids)
-    console.log(`🪞 Dropped ${cids.length} mirrored records by ${author} (${bytes} bytes)`)
-    return { count: cids.length, bytes }
+    console.log(`🪞 Dropped ${cids.length} mirrored records by ${author} (${bytes} bytes)${kept.size ? `, kept ${kept.size} a memory depends on` : ''}`)
+    return { count: cids.length, bytes, kept: kept.size }
   }
 
   // Mirrored records, newest first, optionally by one author
@@ -510,6 +529,7 @@ const getRecordMirror = () => {
     fetchPeer: (peer, path, options) => peerRequest(peer.endpoint, path, { ...options, signedBy: getFederationService(), audience: peer.serverId }),
     // Required here, not at load: the importer asks the mirror whether an author is blocked
     applyMirrored: (cid) => require('./record-import').getRecordImporter().applyMirrored(cid),
+    rootsInUse: async (roots) => new Set((await require('./record-service').neo4jGraph().memoriesOfRoots(roots)).keys()),
     notify: (notification) => getNotifications().notify(notification),
     features: getFeatureRegistry()
   })

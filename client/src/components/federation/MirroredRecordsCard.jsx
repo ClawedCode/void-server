@@ -56,7 +56,7 @@ const AuthorRecords = ({ author, onChanged }) => {
   const drop = async cid => {
     const ok = await confirm({
       title: 'Drop this record',
-      body: 'This server stops keeping this record and will not mirror it again. If it is a correction or a withdrawal, the history here will no longer show it. You can bring it back by importing its CID in the Memory Inbox, unless its author is blocked.',
+      body: 'This server stops keeping this record and will not mirror it again. Its history here shows it as dropped. A record a memory here depends on (the record, a correction or the withdrawal of a memory you imported) is kept. You can bring a dropped record back by importing its CID in the Memory Inbox, unless its author is blocked.',
       confirmLabel: 'Drop',
       danger: true,
     });
@@ -139,14 +139,17 @@ const MirroredRecordsCard = ({ mirror, job, refetch }) => {
   const dropAll = async author => {
     const ok = await confirm({
       title: 'Drop all records',
-      body: `Drop every record mirrored from ${shortId(author)}? This server stops keeping them and will not mirror them again. Corrections and withdrawals among them will no longer show in the history here. You can bring one back by importing its CID in the Memory Inbox, unless the author is blocked.`,
+      body: `Drop every record mirrored from ${shortId(author)}? This server stops keeping them and will not mirror them again. Their histories here show them as dropped. Records a memory here depends on (the record, a correction or the withdrawal of a memory you imported) are kept. You can bring one back by importing its CID in the Memory Inbox, unless the author is blocked.`,
       confirmLabel: 'Drop all',
       danger: true,
     });
     if (!ok) return;
     const answer = await api(`drop-author/${encodeURIComponent(author)}`);
     if (!answer) return;
-    toast.success(`Dropped ${answer.count} ${answer.count === 1 ? 'record' : 'records'}`);
+    const dropped = `Dropped ${answer.count} ${answer.count === 1 ? 'record' : 'records'}`;
+    toast.success(
+      answer.kept > 0 ? `${dropped}; kept ${answer.kept} that a memory here depends on` : dropped
+    );
     setOpenAuthor(null);
     refetch();
   };
@@ -154,7 +157,7 @@ const MirroredRecordsCard = ({ mirror, job, refetch }) => {
   const block = async author => {
     const ok = await confirm({
       title: 'Block this author',
-      body: `Stop mirroring records from ${shortId(author)}? Records already kept stay until you drop them.`,
+      body: `Stop mirroring records from ${shortId(author)}? Their corrections and withdrawals also stop reaching the memories you imported from them, including ones already stored here, and importing their records by CID is refused. Records already kept stay until you drop them.`,
       confirmLabel: 'Block',
       danger: true,
     });

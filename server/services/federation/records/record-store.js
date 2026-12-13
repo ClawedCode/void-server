@@ -26,7 +26,7 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
 
   const entries = new Map() // cid -> { cid, kind, author, root, target, origin, at }, loaded in time order, then in add order
   const headByAuthor = new Map()
-  const dropped = new Set() // cids whose latest log event is `dropped`
+  const dropped = new Map() // cid -> { cid, kind, author, root, target } for cids whose latest log event is `dropped`
   const sizes = new Map() // cid -> object file bytes, statted once, kept current by add and drop
   const ownDigests = new Set() // SHA-256 hex of every own record: any spelling of its CID names the same block
   const ownRootByHash = new Map() // snapshot hash -> CID of an own publish record, filled on first use
@@ -58,18 +58,18 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     // A restore merge can leave older lines after newer ones: apply events in time order (stable sort, so ties keep
     // file order). The last event per cid decides whether it is held or dropped; the first held line gives the entry.
     const loaded = new Map()
-    const gone = new Set()
+    const gone = new Map()
     for (const entry of lines.sort((a, b) => byTime(a.at, b.at))) {
       if (entry.event === 'dropped') {
         loaded.delete(entry.cid)
-        gone.add(entry.cid)
+        gone.set(entry.cid, droppedOf(entry))
       } else if (!loaded.has(entry.cid)) {
         gone.delete(entry.cid)
         loaded.set(entry.cid, { cid: entry.cid, kind: entry.kind, author: entry.author, root: entry.root ?? null, target: entry.target ?? null, origin: entry.origin, at: entry.at })
       }
     }
     for (const entry of loaded.values()) index(entry)
-    for (const cid of gone) dropped.add(cid)
+    for (const [cid, entry] of gone) dropped.set(cid, entry)
   }
 
   const load = () => {
@@ -147,7 +147,7 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     await fs.promises.rm(objectFile(cid), { force: true })
     await appendLog({ ...entry, at: now().toISOString() }, 'dropped')
     entries.delete(cid)
-    dropped.add(cid)
+    dropped.set(cid, droppedOf(entry))
     sizes.delete(cid)
     headByAuthor.delete(entry.author)
     for (const e of entries.values()) if (e.author === entry.author) headByAuthor.set(e.author, e.cid)
@@ -164,6 +164,12 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
   const wasDropped = async (cid) => {
     await load()
     return dropped.has(cid)
+  }
+
+  // The records dropped from this server whose root is `root` (or that are the root), as the drop logged them
+  const listDropped = async ({ root }) => {
+    await load()
+    return [...dropped.values()].filter((e) => e.root === root || e.cid === root).map((e) => ({ ...e }))
   }
 
   // A missing object file counts 0 bytes
@@ -252,7 +258,7 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return result
   }
 
-  return { load, add, drop, wasDropped, get, has, isOwn, isOwnDigest, list, usage, headOf, ownHeads, findOwnRootBySnapshot }
+  return { load, add, drop, wasDropped, listDropped, get, has, isOwn, isOwnDigest, list, usage, headOf, ownHeads, findOwnRootBySnapshot }
 }
 
 // ISO timestamps compare as strings; a line without one sorts first
@@ -261,6 +267,9 @@ const byTime = (a, b) => {
   const y = typeof b === 'string' ? b : ''
   return x < y ? -1 : x > y ? 1 : 0
 }
+
+// What is remembered of a dropped record: the fields its log line carries
+const droppedOf = (entry) => ({ cid: entry.cid, kind: entry.kind, author: entry.author, root: entry.root ?? null, target: entry.target ?? null })
 
 const safeParse = (line) => {
   try {
