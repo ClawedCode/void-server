@@ -7,8 +7,10 @@ const { spawnSync } = require('child_process')
 const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
+const { withoutGitLocation } = require('./git-env')
 
-const git = (root, args) => spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+// Always the checkout at `root`, even when a git hook's GIT_DIR or index is in the environment
+const git = (root, args) => spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: withoutGitLocation(process.env) })
 
 const isCheckoutRoot = (root) => {
   const top = git(root, ['rev-parse', '--show-toplevel'])
