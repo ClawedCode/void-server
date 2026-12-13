@@ -92,7 +92,7 @@ const ComposedCode = ({ source }) => {
     if (!open) return undefined;
     let cancelled = false;
     json('/compose', { method: 'POST', body: JSON.parse(settledKey) })
-      .then(data => ({ code: data.code, assets: data.assets }), err => requestError(err))
+      .then(data => ({ code: data.code, assets: data.assets }), requestError)
       .then(next => {
         if (!cancelled) setResult({ key: settledKey, ...next });
       });
