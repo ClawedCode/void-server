@@ -71,6 +71,30 @@ test('federation export includes shared memories only', async () => {
   assert.ok(!JSON.stringify(out).includes('space:work'))
 })
 
+test('federation export never passes on a memory from someone else, imported from a record (withdrawn or not), a peer or the marketplace', async () => {
+  const at = '2026-12-11T00:00:05.000Z'
+  const from = (id, source, extra = {}) => ({ ...memory(id), source, ...extra })
+  const sync = new MemorySyncService({
+    federation,
+    memories: {
+      getAllMemories: async () => ({
+        memories: [
+          from('mem_own', 'manual'),
+          from('mem_rec', 'record', { record: { root: 'bafkreiroot', imported: true, withdrawnAt: null } }),
+          from('mem_gone', 'record', { record: { root: 'bafkreigone', imported: true, withdrawnAt: at } }),
+          from('mem_kept', 'record', { record: { root: 'bafkreikept', imported: true, withdrawnAt: at, kept: true } }),
+          from('mem_fed', 'federation'),
+          from('mem_mkt', 'marketplace'),
+          from('mem_chat', 'chat')
+        ]
+      })
+    }
+  })
+  const out = await sync.exportMemories({}, { sign: false })
+  assert.deepEqual(out.memories.map(m => m.id), ['mem_own', 'mem_chat'])
+  assert.equal(out.manifest.count, 2)
+})
+
 test('a relay publish and a bootstrap push use the same export, so they share memories only', async () => {
   const sync = new MemorySyncService({ federation, memories: { getAllMemories: async () => ({ memories: [memory('mem_2', 'space:work')] }) } })
   const out = await sync.exportMemories({ limit: 5 }, { sign: false })

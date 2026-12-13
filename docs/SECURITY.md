@@ -307,6 +307,14 @@ A memory scoped to a space or a person (see [MEMORIES.md](MEMORIES.md#scopes)) n
 
 Within the server, scopes separate recall contexts (a chat's space, an MCP or plugin call naming a person); they are not an access-control boundary between callers the owner has already authorised.
 
+### Memories From Someone Else
+
+A memory whose source is `federation`, `marketplace` or `record` (written by a peer, the marketplace or another author's record) is untrusted data wherever it is used ([MEMORIES.md](MEMORIES.md#memories-from-someone-else)):
+
+- **The mark sticks.** `PUT /api/memories/:id` refuses (400, nothing written) a `source` that differs from such a memory's, including `null` and an empty string, so an edit cannot turn it into the owner's own text and lift it out of the untrusted block in chat. No update sets the source `record` on any memory and Hygiene → Backfill refuses it, since that source alone marks a memory as imported from a record.
+- **Not re-exported.** Federation export (`/memories/export`, delta sync, the gated export, relay publish and bootstrap push) leaves these memories out, withdrawn or kept ones included: an export is signed by this server's wallet and names this server as each item's source, so passing them on would vouch for someone else's text, or keep spreading a record its author withdrew.
+- **Withdrawn imports leave recall in the query.** Recall queries (chat context, `/api/memories/context`, the MCP search and recall tools) filter out withdrawn, unkept imports before their limit, and the results are checked again in the server.
+
 ### Imports Wait for Review
 
 Memories received from peers (import, delta sync, gated import, relay bootstrap) and from an IPFS CID are not written to the graph. They are held in the memory inbox (`data/memories/inbox.json`, capped at 200 pending items; new proposals are refused while it is full) and are neither embedded nor recalled until the owner approves them. Approving runs the normal create path; an id that already exists is refused (409) rather than overwritten.
@@ -384,7 +392,7 @@ Generated HTML shown in the client must go in `<iframe sandbox="allow-scripts">`
 
 Details in [AI-SAFETY.md](AI-SAFETY.md).
 
-- **Untrusted input**: memories from federation peers and the marketplace reach chat between per-call random markers (`crypto.randomBytes`) with an instruction that the text is data; marker characters inside the text are replaced so it cannot close the block early. Plugins pass outside text the same way with `untrusted`. Prompt-injection heuristics flag inbox items (`signals`) and plugin inputs; logs carry signal codes only.
+- **Untrusted input**: memories from federation peers, the marketplace and imported records reach chat between per-call random markers (`crypto.randomBytes`) with an instruction that the text is data; marker characters inside the text are replaced so it cannot close the block early. Plugins pass outside text the same way with `untrusted`. Prompt-injection heuristics flag inbox items (`signals`) and plugin inputs; logs carry signal codes only.
 - **Output policy**: `/api/policy/*` is owner-only (deny-by-default gate plus `requireOwner` in the router). Rule patterns are validated on save: compile check, 500-character cap, no empty match, a nested-quantifier check and a 100 ms probe against pathological strings run in a `vm` context with a timeout, so a catastrophic-backtracking pattern is refused rather than run on replies. `POST /api/policy/test` logs nothing. The violation log holds rule ids, surfaces, actions, a 16-hex sha256 prefix and the length of the checked text, never the text. Rule changes are audited (`policy.rules.update`).
 - **Agent-safety helpers**: tier changes live on a separate `operator` object that message-handling code is never given; a dry-run sender is built without the real send function; the safety log keeps only allowlisted numeric, boolean and enum fields. Plugins get them through `ctx.lib.agentSafety`, whose trust file is forced inside the plugin's data directory.
 

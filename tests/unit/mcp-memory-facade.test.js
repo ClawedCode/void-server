@@ -27,7 +27,8 @@ const { defaultMemory } = require('../../server/services/mcp/memory-tools')
 
 test('search uses the memory search and trims to the limit', async () => {
   const found = await defaultMemory.search('cats', 5, ['shared', 'space:work'])
-  assert.deepEqual(calls.at(-1), ['searchMemories', 'cats', { limit: 5, scopes: ['shared', 'space:work'] }])
+  // withdrawn: false leaves withdrawn imported memories out in the search queries, before the limit
+  assert.deepEqual(calls.at(-1), ['searchMemories', 'cats', { limit: 5, scopes: ['shared', 'space:work'], withdrawn: false }])
   assert.equal(found.length, 5)
 })
 

@@ -634,7 +634,7 @@ curl -X POST http://localhost:4420/api/federation/peers/neo4j/void-b2c3d4e5/unbl
 
 ## Sharing Memories
 
-Only `shared` memories are exported, pinned or listed in the marketplace; memories scoped to a space or a person never leave the server (see [MEMORIES.md](MEMORIES.md#scopes)). Imported memories are held in the memory review inbox (Memories → Inbox) until you approve them; nothing from a peer is written to the graph or recalled before that.
+Only `shared` memories are exported, pinned or listed in the marketplace; memories scoped to a space or a person never leave the server (see [MEMORIES.md](MEMORIES.md#scopes)). An export holds only this server's own memories: one that came from a peer, the marketplace or another author's record (source `federation`, `marketplace` or `record`, withdrawn or not) is never exported ([MEMORIES.md](MEMORIES.md#memories-from-someone-else)). Imported memories are held in the memory review inbox (Memories → Inbox) until you approve them; nothing from a peer is written to the graph or recalled before that.
 
 ### What an import checks
 

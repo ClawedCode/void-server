@@ -11,14 +11,14 @@
 // and recall; memory_get by id still returns it, marked `withdrawn: true`.
 const { LIMITS, clip, ToolError } = require('./limits')
 const { SHARED, MAX_ACTIVE_SCOPES, activeScopes, isScope, isVisible, scopeOf } = require('../memory-scope')
-const { isUntrustedSource } = require('../memory-inbox')
-const { isWithdrawnImport } = require('../memory-record-state')
+const { isUntrustedSource, isWithdrawnImport } = require('../memory-record-state')
 
 // Lazy: the memory services pull in the Neo4j driver, which the tests and the settings routes don't need.
 const memoryService = () => require('../memory-service')
 
 const defaultMemory = {
-  search: async (query, limit, scopes) => (await memoryService().searchMemories(query, { limit, scopes })).slice(0, limit),
+  // Withdrawn imports are left out in the search queries, so they do not cut the results short
+  search: async (query, limit, scopes) => (await memoryService().searchMemories(query, { limit, scopes, withdrawn: false })).slice(0, limit),
   get: (id) => memoryService().getMemory(id),
   related: (id, limit) => memoryService().getRelatedMemories(id, limit),
   // The retrieval chat uses to build its memory context
