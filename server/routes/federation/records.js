@@ -2,6 +2,8 @@
 //
 // GET  /api/federation/records/status               whether publishing is available, and why not
 // GET  /api/federation/records/own                  records this server published
+// GET  /api/federation/records/head                 the head of each author's own record chain on this server (peers: verified or trusted)
+// GET  /api/federation/records/:cid                 the canonical bytes of an own record (peers: verified or trusted; 404 for any other CID)
 // POST /api/federation/records/publish/:memoryId    publish a shared memory (201; 200 when it reuses the record already published)
 // GET  /api/federation/records/history/:root        the lineage of a root record: patches, withdrawal and annotations
 // POST /api/federation/records/patch/:memoryId      publish the memory's current text as a patch of its record (201; 200 when it re-points at the patch already published), body { note? }
@@ -11,10 +13,11 @@
 // POST /api/federation/records/keep/:memoryId       keep an imported memory whose record was withdrawn
 
 const express = require('express');
-const { requireFederationRole } = require('../../middleware/federation-auth');
+const { requireFederationRole, requirePeerTrustLevel } = require('../../middleware/federation-auth');
 const { getRecordService } = require('../../services/federation/records/record-service');
 // Loaded at startup so the inbox approval hook for the record kind is registered before any item is approved
 const { getRecordImporter } = require('../../services/federation/records/record-import');
+const { isRecordCid } = require('../../services/federation/records/record-format');
 const audit = require('../../services/audit-log');
 const { HttpError } = require('../../lib/http-error');
 
@@ -29,6 +32,12 @@ router.get('/records/own', requireFederationRole('admin'), async (req, res) => {
   const entries = await getRecordService().listOwn();
   const records = entries.map(({ cid, kind, author, root, target, at }) => ({ cid, kind, author, root, target, at }));
   res.json({ success: true, count: records.length, records });
+});
+
+// Read by other servers that mirror this server's own records; read-only peer traffic, so no audit entry
+router.get('/records/head', requireFederationRole('peer'), requirePeerTrustLevel(['verified', 'trusted']), async (req, res) => {
+  const heads = await getRecordService().ownHeads();
+  res.json({ success: true, heads });
 });
 
 router.post('/records/publish/:memoryId', requireFederationRole('admin'), async (req, res) => {
@@ -93,6 +102,14 @@ router.post('/records/keep/:memoryId', requireFederationRole('admin'), async (re
   const { id, keptAt } = await getRecordService().keepImported(memoryId);
   audit.record(req, 'federation.record.keep', memoryId, {});
   res.json({ success: true, id, keptAt });
+});
+
+// The /records/:cid route must stay last among the /records/... GET routes: it matches any single segment
+router.get('/records/:cid', requireFederationRole('peer'), requirePeerTrustLevel(['verified', 'trusted']), async (req, res) => {
+  const { cid } = req.params;
+  const bytes = isRecordCid(cid) ? await getRecordService().ownBytes(cid) : null;
+  if (!bytes) return res.status(404).json({ success: false, error: 'Record not found' });
+  res.set('Cache-Control', 'no-store').type('application/json').send(bytes);
 });
 
 module.exports = router;

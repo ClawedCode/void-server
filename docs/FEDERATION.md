@@ -185,6 +185,7 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 | POST | `/ipfs/publish-pinata/:memoryId` | Admin |
 | GET | `/records/status` | Admin |
 | GET | `/records/own` | Admin |
+| GET | `/records/head` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/records/publish/:memoryId` | Admin |
 | GET | `/records/history/:root` | Admin |
 | POST | `/records/patch/:memoryId` | Admin |
@@ -192,6 +193,7 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 | POST | `/records/annotate/:cid` | Admin |
 | POST | `/records/import/:cid` | Admin |
 | POST | `/records/keep/:memoryId` | Admin |
+| GET | `/records/:cid` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/memories/export` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/memories/import` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | GET | `/memories/sync/stats` | Admin |

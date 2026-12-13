@@ -309,7 +309,15 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     return digest !== null && store.isOwnDigest(digest)
   }
 
-  return { availability, publishMemory, patchMemory, withdraw, annotate, history, listOwn, isOwnRecord, lineageOf: readLineage, pointImported, keepImported }
+  const ownHeads = () => store.ownHeads()
+  // The canonical bytes of an own record, for a peer that cannot fetch them from IPFS; null for anything else
+  const ownBytes = async (cid) => {
+    if (!(await store.isOwn(cid))) return null
+    const stored = await store.get(cid).catch(() => null)
+    return stored?.bytes ?? null
+  }
+
+  return { availability, publishMemory, patchMemory, withdraw, annotate, history, listOwn, ownHeads, ownBytes, isOwnRecord, lineageOf: readLineage, pointImported, keepImported }
 }
 
 // The graph writes and reads of records, on Neo4j (shared with the record importer)

@@ -14,6 +14,9 @@ const { getRecordImporter } = require('../../server/services/federation/records/
 const CID = 'bafkreitest'
 const SECRET = 'a private thought'
 
+// A well-formed record CID (CID v1, raw, sha2-256, base32)
+const CID_V1 = 'bafkreibnoelefnzgwbcacyt4vh52ymxvzbjq7mmqhtcnwarfq4lzegsiqe'
+const OWN_BYTES = Buffer.from('{"kind":"publish","canonical":true}')
 const OWN_ENTRY = { cid: CID, kind: 'publish', author: '0xabc', root: null, target: 'mem_1', at: '2026-01-01T00:00:00.000Z' }
 
 // role: the federation role the caller has (null for none)
@@ -23,6 +26,8 @@ const start = async (t, publish, role = 'local') => {
   t.mock.method(audit, 'record', (req, action, target, detail) => { audits.push({ action, target, detail }) })
   t.mock.method(records, 'availability', () => ({ available: true, reason: null, author: '0xabc' }))
   // The store's entry carries more than the route may show (origin, and anything added later)
+  t.mock.method(records, 'ownHeads', async () => [{ author: '0xabc', head: CID, count: 2 }])
+  t.mock.method(records, 'ownBytes', async (cid) => (cid === CID ? OWN_BYTES : null))
   t.mock.method(records, 'listOwn', async () => [{ ...OWN_ENTRY, origin: 'own', extra: SECRET }])
   const result = (extra) => async () => ({ cid: CID, record: { kind: 'x', text: SECRET }, ...extra })
   t.mock.method(records, 'patchMemory', result({ reused: false }))
@@ -47,7 +52,11 @@ const start = async (t, publish, role = 'local') => {
     })
     return { status: res.status, body: await res.json() }
   }
-  return { call, audits, records, importer, importResult }
+  const raw = async (route) => {
+    const res = await fetch(`${url}/api/federation${route}`)
+    return { status: res.status, headers: res.headers, bytes: Buffer.from(await res.arrayBuffer()) }
+  }
+  return { raw, call, audits, records, importer, importResult }
 }
 
 test('GET /records/status returns the availability', async (t) => {
@@ -282,4 +291,57 @@ test('import and keep refuse a caller that is not an admin', async (t) => {
     assert.equal(records.keepImported.mock.calls.length, 0)
     assert.equal(audits.length, 0)
   }
+})
+
+test('GET /records/head answers an admin with the own heads and audits nothing', async (t) => {
+  const { call, audits } = await start(t)
+  const res = await call('GET', '/records/head')
+  assert.equal(res.status, 200)
+  assert.deepEqual(res.body, { success: true, heads: [{ author: '0xabc', head: CID, count: 2 }] })
+  assert.equal(audits.length, 0)
+})
+
+test('GET /records/head answers a peer that passes the trust gate and refuses one that does not', async (t) => {
+  const trusted = await start(t, undefined, 'peer')
+  // The trust gate lets a local caller through; a bare peer carries no signed proof
+  const refused = await trusted.call('GET', '/records/head')
+  assert.ok([400, 401, 403].includes(refused.status), String(refused.status))
+  assert.equal(trusted.records.ownHeads.mock.calls.length, 0)
+  const passes = await start(t, undefined, 'peer')
+  passes.records.ownHeads.mock.mockImplementation(async () => [])
+  const app = express()
+  app.use((req, res, next) => { req.federationAuth = { role: 'peer', isLocal: true }; next() })
+  app.use('/api/federation', recordRoutes)
+  const { url } = await listen(app, t)
+  const res = await fetch(`${url}/api/federation/records/head`)
+  assert.equal(res.status, 200)
+  assert.deepEqual(await res.json(), { success: true, heads: [] })
+})
+
+test('GET /records/:cid returns exactly the stored bytes of an own record', async (t) => {
+  const { raw, records } = await start(t)
+  records.ownBytes.mock.mockImplementation(async (cid) => (cid === CID_V1 ? OWN_BYTES : null))
+  const ok = await raw(`/records/${CID_V1}`)
+  assert.equal(ok.status, 200)
+  assert.deepEqual(ok.bytes, OWN_BYTES)
+  assert.match(ok.headers.get('content-type'), /^application\/json/)
+  assert.equal(ok.headers.get('cache-control'), 'no-store')
+  assert.equal(records.ownBytes.mock.calls[0].arguments[0], CID_V1)
+})
+
+test('GET /records/:cid answers 404 for a record that is not own and for non-CIDs', async (t) => {
+  const { raw, call, records } = await start(t)
+  records.ownBytes.mock.mockImplementation(async () => null)
+  const missing = await call('GET', `/records/${CID_V1}`)
+  assert.equal(missing.status, 404)
+  assert.deepEqual(missing.body, { success: false, error: 'Record not found' })
+  const before = records.ownBytes.mock.calls.length
+  for (const token of ['nothing', 'mirror', 'mirrored']) assert.equal((await raw(`/records/${token}`)).status, 404, token)
+  assert.equal(records.ownBytes.mock.calls.length, before)
+})
+
+test('GET /records/status and /records/own still answer as before', async (t) => {
+  const { call } = await start(t)
+  assert.equal((await call('GET', '/records/status')).body.available, true)
+  assert.equal((await call('GET', '/records/own')).body.count, 1)
 })
