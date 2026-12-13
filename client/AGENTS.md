@@ -12,7 +12,7 @@ React 19 frontend (Vite, Tailwind, ES modules). The root [AGENTS.md](../AGENTS.m
 | `src/components/ui/` | The UI kit; catalog in [src/components/ui/README.md](src/components/ui/README.md) |
 | `src/pages/`, `src/components/<area>/` | Pages and their components |
 | `src/lib/` | Plain logic without React (nav, palette, refetch, feature store), unit-tested under Node |
-| `src/hooks/` | `useVisibleRefetch`, `useSocketEvent`, `useFeatures`, `useSessionState`, `useThemeColors` |
+| `src/hooks/` | `useVisibleRefetch`, `useSocketEvent`, `useFeatures`, `useSessionState`, `useThemeColors`, `useOwnerObjectUrl` (an owner-only file as an object URL for an `<img>`/`<video>` src) |
 | `src/utils/` | `api.js` (`apiJson`, `apiFetch`), `storage.js`, `fetch-auth.js` (owner credential on every `/api` call), `clipboard.js` |
 | `src/contexts/` | `PluginContext` (`usePluginApi`), `WebSocketContext`, `ThemeContext` |
 | `src/index.css`, `src/theme/themes.js` | Theme variables and utilities such as `touch-target`; see [docs/THEME.md](../docs/THEME.md) |
