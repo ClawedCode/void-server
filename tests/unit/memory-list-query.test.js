@@ -74,6 +74,17 @@ test('buildMemoryListQuery puts every filter in the WHERE clause, as parameters'
   assert.equal(q.countParams.offset, undefined)
 })
 
+test('buildMemoryListQuery: the server-only anyTag and ownOnly filters (federation export) go in the WHERE clause', () => {
+  const q = buildMemoryListQuery({ scope: 'shared', anyTag: ['alpha', 'beta'], ownOnly: true }, { limit: 5 })
+  assert.match(q.cypher, /any\(tag IN coalesce\(m\.tags, \[\]\) WHERE tag IN \$anyTag\)/)
+  assert.match(q.cypher, /NOT coalesce\(m\.source, ''\) IN \['federation', 'marketplace', 'record'\]/)
+  assert.deepEqual(q.params.anyTag, ['alpha', 'beta'])
+  assert.match(q.countCypher, /IN \['federation', 'marketplace', 'record'\]/)
+  // A query string never reaches them
+  assert.deepEqual(parseMemoryFilters({ anyTag: 'x', ownOnly: 'false' }), {})
+  assert.doesNotMatch(buildMemoryListQuery({ ownOnly: 'yes' }).cypher, /source/)
+})
+
 test('buildMemoryListQuery without filters or a limit lists everything newest first', () => {
   const q = buildMemoryListQuery()
   assert.equal(q.cypher, 'MATCH (m:Memory)\nRETURN m\nORDER BY toString(m.timestamp) DESC, m.id ASC')

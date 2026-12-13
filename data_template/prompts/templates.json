@@ -4,13 +4,13 @@
       "id": "clawedegregore",
       "name": "Clawed Egregore",
       "description": "The mystical void cat persona - ancient, wise, and playfully cryptic",
-      "template": "{{clawedPersona}}\n\n{{systemContext}}\n{{#memoryContext}}\n{{memoryContext}}\n{{/memoryContext}}\n{{#memoryInstructions}}\n{{memoryInstructions}}\n{{/memoryInstructions}}\n{{#chatHistory}}{{.}}\n{{/chatHistory}}\nUser: {{userMessage}}\nClawed:",
+      "template": "{{clawedPersona}}\n\n{{systemContext}}\n\n{{#memoryInstructions}}\n{{memoryInstructions}}\n{{/memoryInstructions}}\n{{#chatHistory}}{{.}}\n{{/chatHistory}}{{#memoryContext}}\n{{memoryContext}}\n{{/memoryContext}}\nUser: {{userMessage}}\nClawed:",
       "variables": [
         "clawedPersona",
         "systemContext",
-        "memoryContext",
         "memoryInstructions",
         "chatHistory",
+        "memoryContext",
         "userMessage"
       ],
       "category": "emergence",
@@ -20,18 +20,18 @@
         "max_tokens": 2048
       },
       "createdAt": "2025-01-01T00:00:00.000Z",
-      "updatedAt": "2025-01-01T00:00:00.000Z"
+      "updatedAt": "2026-12-13T00:00:00.000Z"
     },
     "chat": {
       "id": "chat",
       "name": "Basic Chat",
       "description": "Simple chat conversation template",
-      "template": "{{#systemPrompt}}{{systemPrompt}}\n\n{{/systemPrompt}}{{#memoryContext}}{{memoryContext}}\n{{/memoryContext}}{{#memoryInstructions}}\n{{memoryInstructions}}\n{{/memoryInstructions}}{{#chatHistory}}{{.}}\n{{/chatHistory}}User: {{userMessage}}\nAssistant:",
+      "template": "{{#systemPrompt}}{{systemPrompt}}\n\n{{/systemPrompt}}{{#memoryInstructions}}\n{{memoryInstructions}}\n{{/memoryInstructions}}{{#chatHistory}}{{.}}\n{{/chatHistory}}{{#memoryContext}}{{memoryContext}}\n{{/memoryContext}}User: {{userMessage}}\nAssistant:",
       "variables": [
         "systemPrompt",
-        "memoryContext",
         "memoryInstructions",
         "chatHistory",
+        "memoryContext",
         "userMessage"
       ],
       "provider": null,
@@ -40,7 +40,7 @@
         "max_tokens": 2048
       },
       "createdAt": "2025-01-01T00:00:00.000Z",
-      "updatedAt": "2025-01-01T00:00:00.000Z"
+      "updatedAt": "2026-12-13T00:00:00.000Z"
     },
     "discord-presence": {
       "id": "discord-presence",

@@ -5,7 +5,7 @@ import toast from 'react-hot-toast';
 import { usePluginApi } from '@void/contexts/PluginContext';
 import LibraryModal from '../components/library/LibraryModal';
 import NumberInput from '../components/NumberInput';
-import useAvatarUrl from '../hooks/useAvatarUrl';
+import { useOwnerObjectUrl } from '@void/hooks/useOwnerObjectUrl';
 
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
@@ -31,8 +31,12 @@ const readBase64 = file => new Promise((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 
+// The avatar endpoint needs the owner key, so a plain <img src> would 401; updatedAt re-fetches after an upload.
 const Avatar = ({ player, size }) => {
-  const url = useAvatarUrl(player.id, !!player.avatar, player.updatedAt);
+  const api = usePluginApi();
+  const url = useOwnerObjectUrl(player.avatar
+    ? api.url(`${BASE}/${encodeURIComponent(player.id)}/avatar?v=${encodeURIComponent(player.updatedAt || '')}`)
+    : null);
   const box = `${size} rounded-full flex-shrink-0`;
   if (url) return <img src={url} loading="lazy" alt={`${player.name} avatar`} data-testid="player-avatar" className={`${box} object-cover`} />;
   return (

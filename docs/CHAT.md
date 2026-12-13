@@ -114,7 +114,7 @@ The Dashboard's **Getting Started** card shows the same steps with their current
 ### Memory Integration
 
 When Neo4j is connected:
-- Relevant memories are automatically injected into conversations
+- Relevant memories are automatically injected into conversations, after the chat history (see the note under [Create a Prompt Template](#2-create-a-prompt-template))
 - New memories can be created from significant exchanges
 - The memory graph grows with each interaction
 
@@ -211,16 +211,17 @@ Name: My Egregore
 Template:
 {{myPersona}}
 
+{{#chatHistory}}{{.}}
+{{/chatHistory}}
 {{#memoryContext}}
 Relevant memories:
 {{memoryContext}}
 {{/memoryContext}}
-
-{{#chatHistory}}{{.}}
-{{/chatHistory}}
 User: {{userMessage}}
 [Your persona name]:
 ```
+
+Put `{{memoryContext}}` after `{{chatHistory}}`: the memories change every turn, while the history only grows (long chats are folded in steps, so the history stays the same between folds). With the memories last, everything up to the end of the history is the same as on the previous turn, and providers that cache prompt prefixes can reuse it. The shipped **Clawed Egregore** and **Basic Chat** templates do this; an install whose copies were never edited is upgraded at startup, and a template you changed is left as it is (move the memory block yourself to get the same benefit).
 
 ### 3. Configure Settings
 

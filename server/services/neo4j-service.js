@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { DATA_DIR } = require('../utils/data-dir');
 const { writeJsonAtomicSync } = require('../lib/atomic-json');
+const { notWithdrawnImport } = require('./memory-record-state');
 
 const CONFIG_DIR = DATA_DIR;
 const TEMPLATE_DIR = path.resolve(__dirname, '../../data_template');
@@ -525,19 +526,20 @@ class Neo4jService {
   }
 
   /**
-   * Get related memories using graph traversal
+   * Get related memories using graph traversal. `withdrawn: false` leaves out imported memories whose record was
+   * withdrawn (memory-record-state.isWithdrawnImport) before the LIMIT.
    */
-  async getRelatedMemories(memoryId, limit = 5) {
+  async getRelatedMemories(memoryId, limit = 5, { withdrawn = true } = {}) {
     const cypher = `
       MATCH (m:Memory {id: $memoryId})
       MATCH (m)-[:RELATES_TO*1..2]-(related:Memory)
-      WHERE related.id <> $memoryId
+      WHERE related.id <> $memoryId AND ($withdrawn OR ${notWithdrawnImport('related')})
       RETURN DISTINCT related
       ORDER BY related.importance DESC
       LIMIT $limit
     `;
 
-    return await this.read(cypher, { memoryId, limit: neo4j.int(limit) });
+    return await this.read(cypher, { memoryId, limit: neo4j.int(limit), withdrawn: withdrawn !== false });
   }
 
   /**

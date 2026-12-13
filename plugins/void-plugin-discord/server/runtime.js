@@ -185,11 +185,6 @@ async function createRuntime ({
     }).sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0))
   }
 
-  const blocks = async () => {
-    const raw = await lib.readJson(lib.resolveInside(dataDir, 'trust.json'), { blocks: {} })
-    return Object.entries(raw?.blocks || {}).map(([hash, b]) => ({ hash, kind: b.kind, note: b.note, createdAt: b.createdAt }))
-  }
-
   return {
     dataDir,
     start,
@@ -206,7 +201,7 @@ async function createRuntime ({
     archive,
     people,
     setPerson: (id, { tier, note = '' }) => operator.setTier(id, tier, { note }),
-    blocks,
+    blocks: () => operator.listBlocks(),
     unblock: (hash) => operator.unblockText(hash)
   }
 }

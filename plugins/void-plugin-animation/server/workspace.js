@@ -5,7 +5,7 @@
 // whose job is gone.
 const crypto = require('crypto')
 const { composeCode } = require('./compose')
-const { importHtml } = require('./html-import')
+const { importHtml, MAX_HTML_BYTES } = require('./html-import')
 const { deriveParams, resolveParams, assertSeed, assertProfile, PROFILES, DEFAULT_PROFILE } = require('./variation')
 const { applyRender, assertTransition, transition, newCreationId, versionsOf, interruptReview, ACTIVE_REVIEW } = require('./creations')
 const { bad, notFound } = require('./errors')
@@ -14,10 +14,18 @@ const VIDEO_FORMATS = ['mp4', 'webm', 'gif']
 const DEFAULTS = { width: 480, height: 270, fps: 30, durationSec: 4, format: 'mp4', atSec: 1, seed: 1 }
 const MAX_TITLE = 80
 // What to render; preview and create each take their own extra fields
-const SOURCE_FIELDS = new Set(['skillId', 'html', 'params', 'seed', 'profile', 'width', 'height'])
+const SOURCE_FIELDS = new Set(['skillId', 'code', 'html', 'params', 'seed', 'profile', 'width', 'height'])
 const ORIGIN_LABELS = { code: 'the skill code', generated: 'the generated prelude', import: 'the imported script' }
+// An edited skill example has the same cap as imported HTML
+const MAX_CODE_BYTES = MAX_HTML_BYTES
 
 const originLabel = (origin) => ORIGIN_LABELS[origin] || `asset ${origin}`
+
+const assertCode = (code) => {
+  if (typeof code !== 'string' || !code.trim()) throw bad('code must be the example code as a non-empty string')
+  if (Buffer.byteLength(code, 'utf8') > MAX_CODE_BYTES) throw bad(`code must be at most ${MAX_CODE_BYTES / 1024} KB`)
+  return code
+}
 
 // A renderer error whose line counts lines of the composed code, rewritten to point at the skill
 // code, an asset or the imported script
@@ -54,7 +62,7 @@ const createWorkspace = ({ media, ipfs, store, skills, invalidSkills = [], libra
     if ((body.skillId === undefined) === (body.html === undefined)) throw bad('Send either skillId or html')
 
     if (body.html !== undefined) {
-      if (body.params !== undefined || body.profile !== undefined) throw bad('params and profile apply to skills, not imported HTML')
+      if (body.params !== undefined || body.profile !== undefined || body.code !== undefined) throw bad('params, profile and code apply to skills, not imported HTML')
       const imported = importHtml(body.html)
       const mapLine = (line) => (line > imported.preludeLines ? { origin: 'import', line: line - imported.preludeLines } : { origin: 'generated', line: null })
       return {
@@ -69,10 +77,12 @@ const createWorkspace = ({ media, ipfs, store, skills, invalidSkills = [], libra
     const profile = body.profile === undefined ? null : assertProfile(body.profile)
     const params = resolveParams(skill, body.params ?? {})
     const types = Object.fromEntries(skill.params.map(p => [p.name, p.type]))
-    const composed = composeCode({ kind: skill.kind, code: skill.code, params, seed, library, types })
+    // code: the owner's edit of the skill's example, composed with the skill's params and assets like the original
+    const code = body.code === undefined ? skill.code : assertCode(body.code)
+    const composed = composeCode({ kind: skill.kind, code, params, seed, library, types })
     return {
       input: { kind: skill.kind, code: composed.code, width: body.width ?? DEFAULTS.width, height: body.height ?? DEFAULTS.height, seed },
-      source: { source: 'skill', skillId: skill.id, skillVersion: skill.version, params, profile, assets: composed.used },
+      source: { source: 'skill', skillId: skill.id, skillVersion: skill.version, exampleEdited: code !== skill.code, params, profile, assets: composed.used },
       title: `${skill.name} #${seed}`,
       mapLine: composed.mapLine
     }
@@ -105,6 +115,12 @@ const createWorkspace = ({ media, ipfs, store, skills, invalidSkills = [], libra
     assetErrors: () => library.errors,
 
     vary: ({ skillId, seed, profile = DEFAULT_PROFILE } = {}) => ({ params: deriveParams(skillOrThrow(skillId), { seed, profile }), profile }),
+
+    // The code the renderer would run for this source, without rendering: { code, kind, assets, params }
+    compose: (body = {}) => {
+      const { input, source } = prepare(body)
+      return { code: input.code, kind: input.kind, assets: source.assets, params: source.params }
+    },
 
     // One PNG frame at atSec: { image (data: URL), check, params, width, height }
     preview: async (body = {}) => {

@@ -183,7 +183,7 @@ It returns two objects, so the split is structural:
 | Object | Methods | For |
 |--------|---------|-----|
 | `trust` | `get(id)`, `tierOf(id)`, `recordInteraction(id, { ok })`, `suggestTier(id)`, `list()`, `isBlocked(text)` | Code that handles messages. It has no method that changes a tier; whatever a message contains, `recordInteraction` only adds to the history |
-| `operator` | `setTier(id, tier, { note })`, `blockText(text, { kind, note })`, `unblockText(hash)` | The owner's own actions. Records `setBy: 'operator'` |
+| `operator` | `setTier(id, tier, { note })`, `blockText(text, { kind, note })`, `unblockText(hash)`, `listBlocks()` | The owner's own actions. Records `setBy: 'operator'`; `listBlocks()` returns `{ hash, kind, note, createdAt }` for each block, newest first |
 
 **Ramp.** `suggestTier(id)` returns `known` for an `unknown` id whose run of good interactions is at least `ramp.minGood` long (default 5) and spans at least `ramp.minDays` days (default 3); a bad interaction restarts the run. A suggestion changes nothing. With `autoPromote: true` (off by default) the store applies it itself, as `setBy: 'auto-ramp'`; nothing ever promotes to `trusted` or lifts `blocked` except `operator.setTier`.
 

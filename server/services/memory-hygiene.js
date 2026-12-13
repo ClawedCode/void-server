@@ -6,7 +6,7 @@
  * - Merge: keeps one memory, moves the others' relationships and higher importance onto it,
  *   records their ids in `mergedFrom` and deletes them, all in one write transaction.
  * - Missing source: memories with no `source` property (and no federation origin). Backfill sets a
- *   source label the owner chooses, only on memories that still have none.
+ *   source label the owner chooses (never `record`), only on memories that still have none.
  */
 
 const neo4j = require('neo4j-driver')
@@ -16,6 +16,7 @@ const { getEmbeddingService } = require('./embedding-service')
 const { getMemoryIndexes, VECTOR_INDEX_NAME } = require('./memory-indexes')
 const { toNumber } = require('../lib/neo4j-number')
 const { scoreToCosine } = require('./memory-search')
+const { RECORD_SOURCE } = require('./memory-record-state')
 
 const DEFAULT_THRESHOLD = 0.95
 const MIN_THRESHOLD = 0.5
@@ -68,6 +69,8 @@ const validateBackfill = (body) => {
   if (!SOURCE_LABEL.test(label)) {
     throw bad('source must be 1-64 letters, digits, spaces or . _ : - (for example "manual" or "imported")')
   }
+  // Only importing a record makes a memory an imported one (memory-record-state.js)
+  if (label === RECORD_SOURCE) throw bad(`source "${RECORD_SOURCE}" is set only by importing a record`)
   return { ids: [...new Set(ids)], source: label }
 }
 
