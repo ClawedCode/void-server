@@ -1,11 +1,11 @@
 ---
 name: ship
-description: Use before committing a finished change in void-server and before opening a pull request. The full local check list that mirrors PR Checks (unit tests, zero-warning server lint, boot smoke, client lint and build, changelog fragment, leak check, hidden-content scan), plus Node version and ffmpeg-less CI notes, commit and PR conventions, and the maintainer release steps.
+description: Use before committing a finished change in void-server and before opening a pull request. The full local check list that mirrors PR Checks (unit tests, zero-warning server lint, boot smoke, client lint and build, leak check, hidden-content scan), plus Node version and ffmpeg-less CI notes, commit, PR and merge conventions, and the release steps.
 ---
 
 # Ship a change
 
-CI (`.github/workflows/pr-checks.yml`, on every PR to `main`) runs three jobs: **lint** (client lint, `npm run lint:server`, the hidden-content scan of the PR diff, the changelog fragment check), **build** (client build) and **test** (`npm run test:unit` with `VOID_IN_CONTAINER=1`, then `npm run smoke`). There is no CI on direct pushes to `main`, so run everything below locally first.
+CI (`.github/workflows/pr-checks.yml`, on every PR to `main`) runs three jobs: **lint** (client lint, `npm run lint:server`, the hidden-content scan of the PR diff), **build** (client build) and **test** (`npm run test:unit` with `VOID_IN_CONTAINER=1`, then `npm run smoke`). There is no CI on direct pushes to `main`, so run everything below locally first.
 
 ## 1. Sync
 
@@ -20,32 +20,20 @@ npm run test:unit                                  # node:test: tests/unit, serv
 npm run lint:server                                # --max-warnings 0 over server, scripts, tests/unit, plugins
 npm run smoke                                      # boot smoke: lite mode, temp data dir, random port
 cd client && npx eslint . && npm run build && cd ..   # or: npm run lint --prefix client (also lints plugin clients)
-npm run changelog:check                            # fragments parse and use a known section
 node scripts/leak-check.js                         # private literals, home paths, identity
 git add -A && git commit ...                       # see Commits below
 node scripts/scan-diff.js origin/main...HEAD       # hidden-content scan of what the branch adds (run after committing)
 ```
 
 - `npm run lint:server` fails on any warning, not only errors.
-- The unit tests also run the guard tests in `tests/unit/guards/` (docs links, `.env.example`, route prefixes, import cycles, theme variables, prompt lint) and `tests/unit/changelog-fragments.test.js`. Docs-only changes still need `npm run test:unit`: `tests/unit/guards/docs-links.test.js` checks every relative link in tracked markdown (stage new `.md` files first, it reads `git ls-files`).
+- The unit tests also run the guard tests in `tests/unit/guards/` (docs links, `.env.example`, route prefixes, import cycles, theme variables, prompt lint). Docs-only changes still need `npm run test:unit`: `tests/unit/guards/docs-links.test.js` checks every relative link in tracked markdown (stage new `.md` files first, it reads `git ls-files`).
 - UI changes: also `npm run smoke:client` after the build (every route at 1280 px and 390 px; local only, not in CI). See [docs/TESTING.md](../../../docs/TESTING.md).
 - Server code changes: restart a throwaway server rather than the live one. Never point tests at a real `data/` directory.
 
-## 3. Changelog fragment
+## 3. Issues and upgrade notes
 
-Don't edit `CHANGELOG.md`. Add one file under `.changelog/` ([.changelog/README.md](../../../.changelog/README.md)):
-
-```markdown
----
-section: Fixes
----
-- **Short title** - What changed and why, written for someone upgrading
-```
-
-- `section` is one of `Breaking Changes`, `Added`, `Changed`, `Security`, `Fixes`, `Removed`, `Documentation`, `CI and tooling`.
-- File name: anything unique ending in `.md` (the topic or branch name).
-- CI requires a fragment unless the PR touches only `docs/`, `.github/`, test files or markdown. Add one for docs changes anyway when users or contributors should hear about them (section `Documentation`).
-- `Breaking Changes` entries make the self-updater refuse the update and ask for a manual one (see [docs/TROUBLESHOOTING.md](../../../docs/TROUBLESHOOTING.md)); use that section only when an upgrade really needs manual steps.
+- There is no plan file and no changelog fragment. Open work is in [GitHub issues](https://github.com/ClawedCode/void-server/issues); a follow-up you leave behind becomes an issue, not a note in a doc.
+- A change that needs manual steps on upgrade adds an entry to [UPGRADING.md](../../../UPGRADING.md): a `### Breaking Changes` heading under the coming version's heading, one bullet per change. The self-updater then refuses the automatic update and asks for a manual one (see [docs/TROUBLESHOOTING.md](../../../docs/TROUBLESHOOTING.md)); add an entry only when an upgrade really needs manual steps.
 
 ## 4. Docs
 
@@ -76,14 +64,15 @@ Before the final commit, read your own diff: reuse helpers in `server/lib/` and 
 - Branch from `main`: `feat/...`, `fix/...`, `refactor/...`, `docs/...`, `chore/...`.
 - Conventional commit subjects with a scope: `feat(server): ...`, `fix(client): ...`, `refactor(federation): ...`, `docs: ...`, `test(e2e): ...`, `chore: ...`.
 - Commit with the identity the leak check expects (`identity:` lines in `.leakcheck.local`); the `commit-msg` and `pre-push` hooks check messages and every pushed commit. Install the hooks once with `npm run hooks:install`.
-- Don't push automatically: commit, then let the maintainer review. PRs go to `main` and are merged with a merge commit.
+- The codebase is worked on autonomously: push the branch, open a PR to `main`, and merge it with a merge commit (`gh pr merge --merge`) once PR Checks pass. No review is needed first.
+- Write the PR title and description for someone upgrading: GitHub builds the release notes from them. Put `Closes #N` in the description for each issue the PR resolves, and file anything left over as a new issue.
 - The pre-commit hook formats and lints staged client files, scans for secrets and runs the leak check; never bypass it.
 
-## 8. Releases (maintainer only)
+## 8. Releases
 
 ```bash
-node scripts/changelog.js --release 0.x.x     # fold .changelog/ fragments into CHANGELOG.md
+npm version 0.x.x --no-git-tag-version       # bump package.json and package-lock.json
 git commit -am "Release v0.x.x" && git tag v0.x.x && git push origin main --tags
 ```
 
-The tag runs `.github/workflows/docker.yml`: unit and boot smoke tests, then the Docker image build, smoke test, push and GitHub release. To exercise the image build without publishing, run that workflow manually (its `dry_run` input defaults to on).
+The tag runs `.github/workflows/docker.yml`: unit and boot smoke tests, then the Docker image build, smoke test, push and a GitHub release whose notes GitHub generates from the PRs merged since the last tag. When `UPGRADING.md` gained an entry, make the tag annotated with a `BREAKING:` line (`git tag -a v0.x.x -m "BREAKING: ..."`) so older installs refuse the automatic update too. To exercise the image build without publishing, run that workflow manually (its `dry_run` input defaults to on).

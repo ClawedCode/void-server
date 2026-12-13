@@ -161,23 +161,11 @@ jobs:
         id: version
         run: echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
 
-      - name: Extract changelog for version
-        id: changelog
-        run: |
-          # Extract the changelog section for this version
-          VERSION="${{ steps.version.outputs.version }}"
-          VERSION_NUM="${VERSION#v}"
-
-          # This version's section of CHANGELOG.md, shortened when it is too long for a release body
-          node scripts/changelog.js --notes "$VERSION_NUM" \
-            "https://github.com/${{ github.repository }}/blob/${VERSION}/CHANGELOG.md" > /tmp/changelog.txt
-
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ steps.version.outputs.version }}
           name: ${{ steps.version.outputs.version }}
-          body_path: /tmp/changelog.txt
           draft: false
           prerelease: ${{ contains(steps.version.outputs.version, '-') }}
-          generate_release_notes: false
+          generate_release_notes: true

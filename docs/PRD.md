@@ -1,6 +1,6 @@
 # Product Requirements
 
-What void-server is, who it is for, what it must do, and what it must never do. It describes the product as built; active work is in [PLAN.md](../PLAN.md) and the reasons behind the shape are in [decisions/](decisions/README.md).
+What void-server is, who it is for, what it must do, and what it must never do. It describes the product as built; active work is in [GitHub issues](https://github.com/ClawedCode/void-server/issues) and the reasons behind the shape are in [decisions/](decisions/README.md).
 
 ## What it is
 

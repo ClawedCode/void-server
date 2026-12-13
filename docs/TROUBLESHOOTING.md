@@ -155,7 +155,7 @@ The updater runs as its own detached process, so it keeps going while it restart
 | `remote-unreachable`, `branch-not-on-remote`, `fetch-failed` | `git ls-remote` / `git fetch` failed | Check the network and `git remote -v` |
 | `not-fast-forward` | The branch has local commits | Move them to another branch, or rebase them yourself |
 | `major-version` | The new version's major number is higher | Manual update required: read the release notes, then update by hand |
-| `breaking-change` | The new release lists entries under **Breaking Changes** in `CHANGELOG.md` or in a `.changelog/` fragment that your checkout does not have, or an annotated release tag between your version and the new one has a line starting with `BREAKING:` or `MANUAL UPDATE:` | Manual update required: read those entries, then update by hand |
+| `breaking-change` | The new release lists entries under **Breaking Changes** in `UPGRADING.md` that your checkout does not have, or an annotated release tag between your version and the new one has a line starting with `BREAKING:` or `MANUAL UPDATE:` | Manual update required: read those entries, then update by hand |
 
 A manual update of a git checkout is the same sequence the updater runs, done by hand after reading the notes:
 

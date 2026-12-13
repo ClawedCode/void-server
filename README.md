@@ -209,7 +209,7 @@ The update is careful rather than forceful. It refuses, changing nothing, when:
 - the working tree has local changes (tracked or untracked outside ignored paths); nothing is ever stashed
 - HEAD is detached or on a branch other than `main` (set `VOID_UPDATE_BRANCH` or pass `--branch` to follow another)
 - the remote cannot be reached
-- the new version is a major version, or its changelog, changelog fragments or release tag mark it as breaking: these need a manual update after reading the release notes
+- the new version is a major version, or `UPGRADING.md` or its release tag mark it as breaking: these need a manual update after reading the release notes
 - the branch has local commits, so it cannot be fast-forwarded (it never rebases or creates merge commits)
 
 Otherwise it fast-forwards, runs `npm ci` only where a lockfile changed, applies data migrations, builds the client, restarts void-server with PM2 and waits for it to report healthy. Docker containers keep running; they are updated with `docker compose up -d` only when `docker-compose.yml` changed. The in-app button shows each step; the log is in `data/update/update.log`. If the server is not healthy afterwards it restarts it once more, then reports the previous commit and the exact rollback command (see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#update-failures)). Docker installs update through Watchtower as before.

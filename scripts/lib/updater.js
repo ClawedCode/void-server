@@ -54,8 +54,8 @@ const parseJson = (text) => {
 
 const normalizeEntry = (line) => line.replace(/^\s*-\s+/, '').replace(/\s+/g, ' ').trim()
 
-/** Bullet lines under every "### Breaking" / "### Breaking Changes" heading of a changelog. */
-const breakingFromChangelog = (text) => {
+/** Bullet lines under every "### Breaking" / "### Breaking Changes" heading of UPGRADING.md. */
+const breakingFromUpgrading = (text) => {
   const entries = []
   let inBreaking = false
   for (const line of String(text ?? '').split(/\r?\n/)) {
@@ -66,13 +66,6 @@ const breakingFromChangelog = (text) => {
     if (inBreaking && /^- /.test(line)) entries.push(normalizeEntry(line))
   }
   return entries
-}
-
-/** Bullet lines of a .changelog/ fragment whose section is Breaking Changes. */
-const breakingFromFragment = (text) => {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(String(text ?? ''))
-  if (!match || !/^section:\s*Breaking Changes\s*$/m.test(match[1])) return []
-  return match[2].split(/\r?\n/).filter(line => /^- /.test(line)).map(normalizeEntry)
 }
 
 /** Breaking entries the target has that the current checkout does not. */
@@ -224,13 +217,7 @@ function createUpdater(deps) {
   const showFile = (ref, file) => git(['show', `${ref}:${file}`], { quiet: true })
     .then(result => (result.code === 0 ? result.stdout : null))
 
-  const breakingAt = async (ref) => {
-    const entries = breakingFromChangelog(await showFile(ref, 'CHANGELOG.md'))
-    const listing = await gitOut(['ls-tree', '--name-only', ref, '.changelog/'])
-    const fragments = (listing || '').split('\n').filter(name => name.endsWith('.md') && !name.endsWith('/README.md'))
-    for (const name of fragments) entries.push(...breakingFromFragment(await showFile(ref, name)))
-    return entries
-  }
+  const breakingAt = async (ref) => breakingFromUpgrading(await showFile(ref, 'UPGRADING.md'))
 
   // Annotated tags reachable from the target but not from HEAD, with their messages.
   const tagNotesBetween = async (target) => {
@@ -508,8 +495,7 @@ function createUpdater(deps) {
 module.exports = {
   createUpdater,
   parseVersion,
-  breakingFromChangelog,
-  breakingFromFragment,
+  breakingFromUpgrading,
   newBreakingEntries,
   assessTarget,
   installPlan,

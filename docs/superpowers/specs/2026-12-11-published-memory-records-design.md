@@ -44,7 +44,7 @@ This design adds a **published record**: a small signed document, addressed by i
 
 ## Constraints
 
-- House rules in `AGENTS.md`: no shell strings, user data only under `data/`, no try/catch where avoidable, theme variables for colour, toasts not alerts, one changelog fragment per change.
+- House rules in `AGENTS.md`: no shell strings, user data only under `data/`, no try/catch where avoidable, theme variables for colour, toasts not alerts.
 - Owner gate: every new `/api/*` route is owner-only unless it is a federation peer route, which goes through the existing trust gate.
 - Publishing needs three optional features switched on: wallet (to sign), IPFS (to store) and federation. With any of them off, the publish actions are hidden. With the federation feature off the whole federation API is gated, so the record routes answer the standard feature-off 404 ([ADR 0006](../../decisions/0006-optional-feature-switches.md)). With the wallet or IPFS feature off, or no signing wallet set up, the publish API answers 409 with a sentence that says which.
 - Unit tests must run with no IPFS daemon, no Neo4j and no wallet on disk: every outside dependency of the record service is injected, as `importMemoryFromCid` already does with `inbox` and `fetchByCid`.
@@ -136,7 +136,7 @@ A memory is **own** when it has a record and is not imported, and **imported** w
 
 **Annotate.** Writes an `annotate` on any record this server holds, own or mirrored.
 
-**Unpinning.** `unpinMemory`, `DELETE /api/ipfs/pin/:cid` and the Pinata unpin refuse a CID that is an `own` record, with a message that says why. The refusal is in the IPFS service's `unpin` and `unpinFromPinata`, so no caller can skip it, and it compares SHA-256 digests, not strings: the same block named in another multibase, as CID version 0 or with another codec is refused too. An unpin takes only one CID token that the server can decode; anything else is refused with 400 before any request. Publishing a record to Pinata is not offered in this version: the existing Pinata path downloads and re-uploads the content, and Pinata then assigns its own CID, which would not be the record's. Pinning a record on a remote service by its CID is a follow-up to list in `PLAN.md`.
+**Unpinning.** `unpinMemory`, `DELETE /api/ipfs/pin/:cid` and the Pinata unpin refuse a CID that is an `own` record, with a message that says why. The refusal is in the IPFS service's `unpin` and `unpinFromPinata`, so no caller can skip it, and it compares SHA-256 digests, not strings: the same block named in another multibase, as CID version 0 or with another codec is refused too. An unpin takes only one CID token that the server can decode; anything else is refused with 400 before any request. Publishing a record to Pinata is not offered in this version: the existing Pinata path downloads and re-uploads the content, and Pinata then assigns its own CID, which would not be the record's. Pinning a record on a remote service by its CID is a follow-up (issue #281).
 
 **Existing pins.** A memory with an `ipfsCid` and no record is shown as a "legacy pin" and keeps working, unpin included. The owner can publish it as a record; nothing does so automatically, because publishing is an owner act that signs with their wallet.
 
@@ -182,9 +182,9 @@ Federation page, a new **Records** tab: own records (count, latest, a list); mir
 
 ## Documentation and decisions
 
-- A new ADR, `docs/decisions/0013-published-memory-records.md`: the record layer, why files and not Neo4j, the authority rules, and the honest limit on permanence.
+- A new ADR, `docs/decisions/0014-published-memory-records.md`: the record layer, why files and not Neo4j, the authority rules, and the honest limit on permanence.
 - `docs/FEDERATION.md` gains "Published records"; `docs/MEMORIES.md`, `docs/DATA.md`, `docs/SECURITY.md` and the PRD's capability table and "must not" list are updated ("must not alter or delete a published record").
-- `PLAN.md` is reorganised into two tracks. The **network track** follows the manifesto's phases (the manifesto is published on the project site, not in this repository): 1 local void servers; 2 immutable storage (content-addressed permanence, redundant storage, cross-instance synchronisation), which is this work; 3 token economics (burn to publish, burns for patches and invalidations); 4 governance (a canonical set of records, selective subscription). The **platform track** keeps the current Phase 3 to 6 content (AI, plugins, UI, media) under their existing headings, renumbered so the two tracks cannot be confused.
+- `PLAN.md` was retired in favour of GitHub issues (ADR 0013), so the two tracks are issue labels and roadmap issues, not sections of a file. The **network track** follows the manifesto's phases (the manifesto is published on the project site, not in this repository): 1 local void servers; 2 immutable storage (content-addressed permanence, redundant storage, cross-instance synchronisation), which is this work; 3 token economics (burn to publish, burns for patches and invalidations); 4 governance (a canonical set of records, selective subscription). The **platform track** keeps the current Phase 3 to 6 content (AI, plugins, UI, media) under their existing headings, renumbered so the two tracks cannot be confused.
 
 ## Delivery
 
@@ -193,7 +193,7 @@ Four pull requests, each shippable alone:
 1. **Record core.** Canonical form, sign and verify, the file store and log, publish, the unpin refusals, the record pointers on memories, the Published and Legacy pin badges. Unit tests with fixture records and expected CIDs.
 2. **Patch, annotate, withdraw.** The three other kinds, authority rules, lineage resolution, drift detection, the History drawer and its actions.
 3. **Receiving**, delivered in two parts. 3a: import by CID with the `record` inbox kind. 3b: the two peer routes, the mirror job and its settings, drop and block, and the Records tab. Restore to graph is not built yet.
-4. **Docs.** The ADR, the doc updates and the `PLAN.md` reorganisation, plus a two-server test under `tests/unit/`: two record services with separate throwaway data roots, a shared in-memory block store standing in for IPFS and fake graphs, covering publish, patch, mirror, import on the second, and withdraw. The nightly API E2E job runs a lite-mode server with no Neo4j or IPFS, so it is not extended.
+4. **Docs.** The ADR and the doc updates (issue #283), plus a two-server test under `tests/unit/`: two record services with separate throwaway data roots, a shared in-memory block store standing in for IPFS and fake graphs, covering publish, patch, mirror, import on the second, and withdraw. The nightly API E2E job runs a lite-mode server with no Neo4j or IPFS, so it is not extended.
 
 ## Left to the builder
 
@@ -218,4 +218,4 @@ These were not discussed; each is open to correction.
 - Imported memories cannot be republished as the owner's own in this version.
 - No Pinata publishing for records in this version.
 - Own records can be patched, withdrawn and restored from the Records tab when their memory is gone.
-- `PLAN.md` splits into a network track (manifesto phases) and a platform track.
+- Open work is tracked as GitHub issues; `PLAN.md` was retired (ADR 0013).

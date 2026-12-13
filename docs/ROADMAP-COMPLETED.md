@@ -1,6 +1,6 @@
 # Roadmap: Completed Milestones
 
-This file captures completed roadmap items moved out of `PLAN.md` to keep the active plan focused.
+This file captures completed roadmap items from the former `PLAN.md`. Open work is in [GitHub issues](https://github.com/ClawedCode/void-server/issues).
 
 ## Phase 1: Federation Protocol Foundation (Complete)
 - Server Identity & Discovery

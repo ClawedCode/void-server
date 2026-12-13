@@ -10,7 +10,7 @@ const { DATA_DIR } = require('../server/utils/data-dir')
 const { createUpdateState, logFile, newRunId, initialStatus } = require('../server/lib/update-state')
 const { createPm2Service } = require('../server/services/pm2-service')
 const {
-  createUpdater, assessTarget, breakingFromChangelog, breakingFromFragment, newBreakingEntries
+  createUpdater, assessTarget, breakingFromUpgrading, newBreakingEntries
 } = require('./lib/updater')
 
 const ROOT = path.join(__dirname, '..')
@@ -174,13 +174,7 @@ const createRunners = ({ root = ROOT, log, env = process.env, pm2Service = creat
 
 const readText = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null)
 
-const breakingInTree = (dir) => {
-  const entries = breakingFromChangelog(readText(path.join(dir, 'CHANGELOG.md')))
-  const fragmentDir = path.join(dir, '.changelog')
-  const fragments = fs.existsSync(fragmentDir) ? fs.readdirSync(fragmentDir).filter(f => f.endsWith('.md') && f !== 'README.md') : []
-  for (const file of fragments) entries.push(...breakingFromFragment(readText(path.join(fragmentDir, file))))
-  return entries
-}
+const breakingInTree = (dir) => breakingFromUpgrading(readText(path.join(dir, 'UPGRADING.md')))
 
 const versionInTree = (dir) => {
   const text = readText(path.join(dir, 'package.json'))

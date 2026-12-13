@@ -1,4 +1,0 @@
----
-section: Added
----
-- **Mirroring of published records** - This server can now store and pin the signed published records of peers you choose (`trusted` peers by default, or `verified` ones, or off) so a record outlives its author's node. A job runs every 6 hours within a storage budget (256 MiB by default, 500 records per peer per run, 30 seconds per fetch), checks every record against its CID and signature, and never writes to your graph or proposes new memories. A mirrored correction or withdrawal of a record you imported a memory from reaches that memory (an inbox edit, or the withdrawn mark with a notification). The new Records tab on the Federation page shows your own and mirrored records, lets you review, drop or block authors and change the settings, and peers at `verified` or `trusted` can read your own records through `GET /api/federation/records/head` and `GET /api/federation/records/:cid`.

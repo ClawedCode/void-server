@@ -214,7 +214,7 @@ git commit --no-verify
 
 | Hook | Check |
 |------|-------|
-| `pre-commit` | Tracked files under `plugins/`, `server/`, `client/src/`, `docs/`, `scripts/`, `.changelog/` and `.claude/skills/`, the root docs (`README.md`, `CHANGELOG.md`, `PLAN.md`, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`) and `client/AGENTS.md`, plus the git identity |
+| `pre-commit` | Tracked files under `plugins/`, `server/`, `client/src/`, `docs/`, `scripts/` and `.claude/skills/`, the root docs (`README.md`, `CHANGELOG.md`, `UPGRADING.md`, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`) and `client/AGENTS.md`, plus the git identity |
 | `commit-msg` | The commit message (git comment lines ignored) |
 | `pre-push` | Every pushed commit: message, author/committer names and emails, and added diff lines; plus the git identity and the push remote URL |
 

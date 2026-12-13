@@ -3,7 +3,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const {
-  createUpdater, assessTarget, breakingFromChangelog, breakingFromFragment, newBreakingEntries,
+  createUpdater, assessTarget, breakingFromUpgrading, newBreakingEntries,
   installPlan, rollbackFor, parseVersion, errorLine
 } = require('../../scripts/lib/updater')
 
@@ -13,8 +13,8 @@ const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const exit = (code, stderr = '', stdout = '') => ({ code, stdout, stderr })
 const pkg = (version) => JSON.stringify({ name: 'void-server', version })
 
-const CHANGELOG_OLD = [
-  '# Changelog', '', '## [Unreleased]', '', '## [0.18.0]', '', '### Breaking', '',
+const UPGRADING_OLD = [
+  '# Upgrading', '', '## 0.18.0', '', '### Breaking', '',
   '- **Old break** - already installed', '', '### Added', '', '- **Thing** - added'
 ].join('\n')
 
@@ -38,10 +38,8 @@ const fakeGit = (o = {}) => {
     [`diff --name-only ${FROM} ${TO}`]: () => ok((o.changed || ['server/index.js']).join('\n')),
     'show HEAD:package.json': () => ok(pkg(o.fromVersion || '0.18.0')),
     [`show ${TO}:package.json`]: () => ok(pkg(o.toVersion || '0.19.0')),
-    'show HEAD:CHANGELOG.md': () => ok(o.fromChangelog ?? CHANGELOG_OLD),
-    [`show ${TO}:CHANGELOG.md`]: () => ok(o.toChangelog ?? CHANGELOG_OLD),
-    'ls-tree --name-only HEAD .changelog/': () => ok(Object.keys(o.fromFragments || {}).join('\n')),
-    [`ls-tree --name-only ${TO} .changelog/`]: () => ok(Object.keys(o.toFragments || {}).join('\n'))
+    'show HEAD:UPGRADING.md': () => ok(o.fromUpgrading ?? UPGRADING_OLD),
+    [`show ${TO}:UPGRADING.md`]: () => ok(o.toUpgrading ?? UPGRADING_OLD)
   }
   const git = async (args, opts = {}) => {
     const key = args.join(' ')
@@ -50,11 +48,6 @@ const fakeGit = (o = {}) => {
     if (args[0] === 'ls-remote') return o.lsRemote || ok(`${TO}\t${args[3]}\n`)
     if (key.startsWith('rev-parse --verify ')) return ok(`${TO}\n`)
     if (answers[key]) return answers[key]()
-    const show = /^show (\S+?):(\.changelog\/.+)$/.exec(key)
-    if (show) {
-      const fragments = show[1] === 'HEAD' ? o.fromFragments : o.toFragments
-      return fragments?.[show[2]] !== undefined ? ok(fragments[show[2]]) : exit(128, 'no such path')
-    }
     throw new Error(`fake git: unexpected command "git ${key}"`)
   }
   return { git, calls, keys: () => calls.map(c => c.key) }
@@ -235,9 +228,9 @@ test('refuses a major version update: manual update required', async () => {
   assert.ok(w.lines.some(line => /Manual update required/.test(line)))
 })
 
-test('refuses a release whose changelog adds a breaking change', async () => {
-  const toChangelog = CHANGELOG_OLD.replace('## [0.18.0]', '## [0.19.0]\n\n### Breaking Changes\n\n- **Config moved** - data/x.json is now data/y/x.json\n\n## [0.18.0]')
-  const w = setup({ git: { toChangelog } })
+test('refuses a release whose UPGRADING.md adds a breaking change', async () => {
+  const toUpgrading = UPGRADING_OLD.replace('## 0.18.0', '## 0.19.0\n\n### Breaking Changes\n\n- **Config moved** - data/x.json is now data/y/x.json\n\n## 0.18.0')
+  const w = setup({ git: { toUpgrading } })
   const status = await w.updater.run()
   assertRefused(w, status, 'breaking-change')
   assert.equal(status.result.manualUpdateRequired, true)
@@ -245,18 +238,10 @@ test('refuses a release whose changelog adds a breaking change', async () => {
   assert.doesNotMatch(status.result.message, /Old break/)
 })
 
-test('breaking entries already in the current changelog do not block', async () => {
+test('breaking entries already in the current UPGRADING.md do not block', async () => {
   const w = setup()
   const status = await w.updater.run()
   assert.equal(status.state, 'succeeded')
-})
-
-test('refuses a target whose changelog fragments add a breaking change', async () => {
-  const fragment = '---\nsection: Breaking Changes\n---\n- **Plugin API v2** - plugins must export init()\n'
-  const w = setup({ git: { toFragments: { '.changelog/plugin-api.md': fragment, '.changelog/README.md': 'readme' } } })
-  const status = await w.updater.run()
-  assertRefused(w, status, 'breaking-change')
-  assert.match(status.result.message, /Plugin API v2/)
 })
 
 test('refuses when a release tag annotation is marked breaking', async () => {
@@ -467,11 +452,9 @@ test('parseVersion and assessTarget', () => {
   assert.equal(assessTarget({ fromVersion: '1.0.0', toVersion: '1.1.0', tagNotes: [{ tag: 'v1.1.0', message: 'Fixes only; nothing breaking here' }] }), null)
 })
 
-test('breaking entries come from Breaking headings and Breaking Changes fragments only', () => {
+test('breaking entries come from Breaking headings only', () => {
   const text = '## [1.0.0]\n### Breaking Changes\n- **A** - one\n  - nested detail\n- **B** -   two\n### Added\n- **C** - not breaking\n## [0.9.0]\n### Breaking\n- **D** - four'
-  assert.deepEqual(breakingFromChangelog(text), ['**A** - one', '**B** - two', '**D** - four'])
-  assert.deepEqual(breakingFromFragment('---\nsection: Breaking Changes\n---\n- **E** - five\n'), ['**E** - five'])
-  assert.deepEqual(breakingFromFragment('---\nsection: Added\n---\n- **F** - six\n'), [])
+  assert.deepEqual(breakingFromUpgrading(text), ['**A** - one', '**B** - two', '**D** - four'])
   assert.deepEqual(newBreakingEntries(['a', 'b'], ['b', 'c', 'c']), ['c'])
 })
 

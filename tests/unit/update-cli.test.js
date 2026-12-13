@@ -96,12 +96,12 @@ const tree = (files) => {
 }
 
 test('checkArchive applies the same version checks to an unpacked release', () => {
-  const current = tree({ 'package.json': '{"version":"0.18.0"}', 'CHANGELOG.md': '### Breaking\n- **Old** - x\n' })
-  assert.equal(checkArchive(current, tree({ 'package.json': '{"version":"0.19.0"}', 'CHANGELOG.md': '### Breaking\n- **Old** - x\n' })), null)
+  const current = tree({ 'package.json': '{"version":"0.18.0"}', 'UPGRADING.md': '### Breaking\n- **Old** - x\n' })
+  assert.equal(checkArchive(current, tree({ 'package.json': '{"version":"0.19.0"}', 'UPGRADING.md': '### Breaking\n- **Old** - x\n' })), null)
   assert.equal(checkArchive(current, tree({ 'package.json': '{"version":"1.0.0"}' })).code, 'major-version')
   assert.equal(checkArchive(current, tree({
     'package.json': '{"version":"0.19.0"}',
-    '.changelog/x.md': '---\nsection: Breaking Changes\n---\n- **New** - y\n'
+    'UPGRADING.md': '### Breaking\n- **Old** - x\n\n### Breaking Changes\n- **New** - y\n'
   })).code, 'breaking-change')
 })
 

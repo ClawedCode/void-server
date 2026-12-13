@@ -70,4 +70,4 @@ npm run smoke:client        # every route at 1280 px and 390 px: console errors,
 ## 6. Finish
 
 - [ ] Document the page in the matching doc under `docs/` (and `docs/SECURITY.md` for any new route).
-- [ ] Add a `.changelog/` fragment (section `Added`), then follow the ship skill.
+- [ ] Follow the ship skill.

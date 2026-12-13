@@ -10,7 +10,6 @@
 .gitignore
 .githooks/
 .github/
-.changelog/
 .claude/
 .pm2/
 .playwright-mcp/
