@@ -1096,6 +1096,7 @@ test('claimOwnRecords with one cid claims only that record', async (t) => {
   assert.equal(await service.claimOwnRecords({ cid: patchRecord.cid }), 1)
   assert.equal(await store.isOwn(patchRecord.cid), true)
   assert.equal(await store.isOwn(root.cid), false)
+})
 
 test('a damaged own record file is fetched from IPFS once, and again only after the file is gone', async (t) => {
   const { service, memories, dir, ipfs, serveBlocks } = setup()
