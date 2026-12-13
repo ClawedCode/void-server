@@ -432,3 +432,21 @@ test('an own record item is approved as an ordinary memory of the owner; own is 
   await inbox.approve(item.id)
   assert.equal(created[0].source, 'manual')
 })
+
+test('a proposed id in the prefix reserved for restored records is dropped, so the memory gets a fresh id', async (t) => {
+  const { inbox, created, file } = setup(t)
+  const reserved = 'mem_rec_bafkreiroot'
+  const proposal = (text, id) => ({ kind: 'federation', reason: 'r', source: { sourceServerId: 'void-peer', contentHash: text }, proposed: { id, text } })
+  const { held: [item] } = await inbox.propose([proposal('peer memory', reserved)])
+  assert.equal(item.proposed.id, undefined)
+  await inbox.approve(item.id)
+  assert.equal(created[0].id, undefined)
+
+  // An item held before the prefix was reserved has the id in the file; approving it does not use it
+  const { held: [old] } = await inbox.propose([proposal('older peer memory', 'fed_peer_1')])
+  const state = JSON.parse(fs.readFileSync(file, 'utf8'))
+  state.items.find((i) => i.id === old.id).proposed.id = reserved
+  fs.writeFileSync(file, JSON.stringify(state))
+  await inbox.approve(old.id)
+  assert.equal(created[1].id, undefined)
+})

@@ -13,6 +13,9 @@ const badgeClass = 'text-xs px-2 py-1 rounded border bg-success/10 text-success 
 const PATCH_BODY =
   'This publishes the memory as it is now as a new permanent record that replaces the previous version. The previous version stays in the history.';
 
+const REPUBLISH_BODY =
+  'This publishes the memory as it is now as a new permanent record with its own history. The withdrawn record stays withdrawn and keeps its history. The new record is signed with your wallet and stored on IPFS, and other nodes may keep copies.';
+
 const KEEP_BODY =
   'The author withdrew this record. Keeping this memory puts it back into recall on this server only; the record stays withdrawn for everyone else.';
 
@@ -70,6 +73,18 @@ const RecordBadge = ({ memory, status, onPublished, className = '' }) => {
       // A patch that only caught the memory's pointers up answers reused
       success: answer => (answer?.reused ? 'Record is already up to date' : 'Patch published'),
       failure: 'Could not publish the patch',
+    });
+
+  const republish = () =>
+    run({
+      dialog: {
+        title: 'Publish this memory again?',
+        body: REPUBLISH_BODY,
+        confirmLabel: 'Publish again',
+      },
+      path: 'republish',
+      success: 'Published as a new record',
+      failure: 'Could not publish',
     });
 
   const keep = () =>
@@ -158,6 +173,17 @@ const RecordBadge = ({ memory, status, onPublished, className = '' }) => {
         <span className="text-xs text-text-secondary">
           {formatDate(state.at, { style: 'short' })}
         </span>
+        {state.canRepublish && (
+          <button
+            type="button"
+            onClick={republish}
+            disabled={busy}
+            className={buttonClass}
+            data-testid={`republish-memory-${memory.id}`}
+          >
+            Publish again
+          </button>
+        )}
         {historyButton}
         {history}
       </span>

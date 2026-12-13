@@ -115,7 +115,10 @@ const MirrorSettingsCard = ({ settings, onSaved }) => {
           </button>
           <p className="text-xs text-void-fg-muted">
             How often the mirror runs is set in{' '}
-            <Link to="/settings/jobs" className="text-void-accent underline">
+            <Link
+              to="/settings/jobs"
+              className="inline-flex items-center min-h-11 sm:min-h-0 text-void-accent underline"
+            >
               Settings, Jobs
             </Link>
             .

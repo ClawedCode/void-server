@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { useVisibleRefetch } from '../../hooks/useVisibleRefetch';
 import { LoadError, Spinner } from '../ui';
 import { apiJson } from '../../utils/api';
+import { statusAfterError } from '../memories/recordState.js';
 import OwnRecordsCard from './OwnRecordsCard';
 import MirroredRecordsCard from './MirroredRecordsCard';
 import MirrorSettingsCard from './MirrorSettingsCard';
@@ -14,14 +15,16 @@ const RecordsPanel = () => {
   const [running, setRunning] = useState(false);
   const load = useCallback(async signal => {
     const get = path => apiJson(path, { signal });
-    const [mirror, own, jobs] = await Promise.all([
+    const [mirror, own, jobs, status] = await Promise.all([
       get('/api/federation/records/mirror'),
       get('/api/federation/records/own'),
       get('/api/jobs'),
+      // Whether records can be published here; a failed check means not available, with the server's reason
+      get('/api/federation/records/status').catch(statusAfterError),
     ]);
     const job = (jobs.jobs || []).find(j => j.id === MIRROR_JOB);
     setRunning(Boolean(job?.running));
-    return { mirror, own, job };
+    return { mirror, own, job, status };
   }, []);
   // Polls only while the mirror job runs, so the page shows when it finishes
   const { data, error, loading, refetch } = useVisibleRefetch(load, {
@@ -46,7 +49,7 @@ const RecordsPanel = () => {
           Refresh failed: {error.message}
         </p>
       )}
-      <OwnRecordsCard own={data.own} />
+      <OwnRecordsCard own={data.own} status={data.status} onChanged={refetch} />
       <MirroredRecordsCard mirror={data.mirror} job={data.job} refetch={refetch} />
       <MirrorSettingsCard
         key={JSON.stringify(data.mirror.settings)}

@@ -1,6 +1,8 @@
 // Line diff for prompt history: the longest common subsequence of lines, reported as
 // { type: 'same' | 'del' | 'add', text } in order. Deletions come before additions within a change.
 // Inputs past MAX_CELLS (lines(a) * lines(b)) are reported as a whole replacement instead.
+// The record history's client copy (client/src/components/memories/lineDiff.js) must give the same lines:
+// tests/unit/client-line-diff.test.js compares the two.
 const MAX_CELLS = 4_000_000
 
 function lineDiff(a, b) {

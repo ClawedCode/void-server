@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Check, Inbox, RefreshCw, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import ToggleSwitch from '../ui/ToggleSwitch';
@@ -6,8 +6,8 @@ import { apiJson } from '../../utils/api';
 import { useWebSocket } from '../../contexts/WebSocketContext';
 import { inboxKindLabel, isScope, scopeBadgeClass, scopeLabel } from './memoryScope';
 import { DiffViewer, Spinner } from '../ui';
-import { lineDiff } from './lineDiff.js';
-import { correctionChanges, fieldText } from './recordState.js';
+import { singleFlight } from '../../lib/requestGuards.js';
+import { correctionChanges, correctionLines, importCidOf, recordFields } from './recordState.js';
 
 const CATEGORY = /^[a-z][a-z0-9_-]{0,31}$/;
 
@@ -24,27 +24,27 @@ const sourceText = source => {
 function ImportRecordForm({ onImported }) {
   const [cid, setCid] = useState('');
   const [busy, setBusy] = useState(false);
-  // Set synchronously so a fast double click cannot send two requests
-  const inFlight = useRef(false);
+  // One import at a time: a fast double click cannot send two requests
+  const [requests] = useState(singleFlight);
 
-  const submit = async e => {
+  const submit = e => {
     e.preventDefault();
-    const value = cid.trim();
-    if (!value || inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
-    const answer = await apiJson(`/api/federation/records/import/${encodeURIComponent(value)}`, {
-      method: 'POST',
-    }).catch(err => {
-      toast.error(err.message || 'Could not import the record');
-      return null;
+    const value = importCidOf(cid);
+    if (!value) return;
+    requests.run(async () => {
+      setBusy(true);
+      const answer = await apiJson(`/api/federation/records/import/${encodeURIComponent(value)}`, {
+        method: 'POST',
+      }).catch(err => {
+        toast.error(err.message || 'Could not import the record');
+        return null;
+      });
+      setBusy(false);
+      if (!answer) return;
+      toast.success(answer.message || 'Record imported');
+      setCid('');
+      onImported();
     });
-    inFlight.current = false;
-    setBusy(false);
-    if (!answer) return;
-    toast.success(answer.message || 'Record imported');
-    setCid('');
-    onImported();
   };
 
   return (
@@ -104,7 +104,6 @@ function InboxItem({ item, selected, onSelect, onDone }) {
         importance: item.proposed.importance,
       })
     : [];
-  const textUnchanged = (item.previous?.text ?? '') === text.trim();
 
   const act = async action => {
     setBusy(true);
@@ -163,7 +162,7 @@ function InboxItem({ item, selected, onSelect, onDone }) {
             Correction to an imported memory
           </h3>
           <DiffViewer
-            lines={textUnchanged ? [] : lineDiff(item.previous?.text, text.trim())}
+            lines={correctionLines(item.previous?.text, text)}
             label="Changes to the imported memory"
             emptyLabel="No changes to the text."
             className="rounded border border-border bg-surface-raised py-1 max-w-full overflow-x-auto"
@@ -196,20 +195,11 @@ function InboxItem({ item, selected, onSelect, onDone }) {
           className="text-xs text-text-secondary space-y-1"
           data-testid={`inbox-fields-${item.id}`}
         >
-          {item.proposed.context && (
-            <p className="break-words whitespace-pre-wrap">
-              <span className="font-semibold text-text-primary">Context:</span>{' '}
-              {item.proposed.context}
+          {recordFields(item.proposed).map(field => (
+            <p key={field.key} className="break-words whitespace-pre-wrap">
+              <span className="font-semibold text-text-primary">{field.label}:</span> {field.text}
             </p>
-          )}
-          <p className="break-words">
-            <span className="font-semibold text-text-primary">Tags:</span>{' '}
-            {fieldText(item.proposed.tags)}
-          </p>
-          <p>
-            <span className="font-semibold text-text-primary">Importance:</span>{' '}
-            {fieldText(item.proposed.importance)}
-          </p>
+          ))}
         </div>
       )}
       <div className="flex flex-wrap items-end gap-3">

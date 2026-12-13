@@ -10,7 +10,8 @@ const bs58 = bs58Pkg.default || bs58Pkg
 const { tmpDir } = require('./helpers/tmp-dir')
 
 const { buildRecord, cidOf, verifyRecord } = require('../../server/services/federation/records/record-format')
-const { createRecordStore, ORIGIN } = require('../../server/services/federation/records/record-store')
+const { createRecordStore, ORIGIN, PIN_AND_STORE_LOCK } = require('../../server/services/federation/records/record-store')
+const { withLock } = require('../../server/lib/atomic-json')
 const { createRecordMirror } = require('../../server/services/federation/records/record-mirror')
 const { createRecordImporter } = require('../../server/services/federation/records/record-import')
 const { createRecordService } = require('../../server/services/federation/records/record-service')
@@ -541,10 +542,83 @@ test('dropAuthor drops every mirrored record by that author and leaves own and c
   await ctx.store.add({ cid: bobs[0].cid, bytes: bobs[0].bytes, origin: 'peer:void-a' })
 
   const result = await ctx.mirror.dropAuthor(alice.author)
-  assert.deepEqual(result, { count: 2, bytes: mirrored[0].bytes.length + mirrored[1].bytes.length })
+  assert.deepEqual(result, { count: 2, bytes: mirrored[0].bytes.length + mirrored[1].bytes.length, kept: 0 })
   assert.deepEqual(await held(ctx.store, [...mirrored, imported, own, ...bobs]), [false, false, true, true, true])
   assert.deepEqual(ctx.calls.unpin.sort(), ctx.cids(mirrored).sort())
   await rejectsWith(ctx.mirror.dropAuthor('not base58!'), 400)
+})
+
+// Alice's record that a memory here was imported from, a correction and a withdrawal of it, a note on it by Bob,
+// and an unrelated record of hers, all mirrored
+const inUseFixture = async (t, rootsInUse) => {
+  const root = make(alice, { kind: 'publish', memory: snapshot('imported') })
+  const patch = make(alice, { kind: 'patch', prev: root.cid, root: root.cid, target: root.cid, memory: snapshot('corrected') })
+  const gone = make(alice, { kind: 'invalidate', prev: patch.cid, root: root.cid, target: root.cid })
+  const note = make(bob, { kind: 'annotate', root: root.cid, target: root.cid, note: 'A note.' })
+  // Bob's patch and withdrawal of Alice's root: the lineage never counts them
+  const bobPatch = make(bob, { kind: 'patch', root: root.cid, target: root.cid, memory: snapshot('not hers') })
+  const bobGone = make(bob, { kind: 'invalidate', prev: bobPatch.cid, root: root.cid, target: root.cid })
+  const unrelated = make(alice, { kind: 'publish', prev: gone.cid, memory: snapshot('other') })
+  const asked = []
+  const ctx = setup(t, { mirror: { rootsInUse: async (roots) => { asked.push(roots); return rootsInUse(roots) } } })
+  for (const r of [root, patch, gone, note, bobPatch, bobGone, unrelated]) await ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: 'peer:void-a' })
+  return { ctx, root, patch, gone, note, bobPatch, bobGone, unrelated, asked }
+}
+
+test('dropRecord keeps the root, versions and withdrawal of a record a memory depends on, and drops a note or another author\'s records on it', async (t) => {
+  const { ctx, root, patch, gone, note, bobPatch, bobGone } = await inUseFixture(t, async (roots) => new Set(roots))
+  for (const r of [root, patch, gone]) await rejectsWith(ctx.mirror.dropRecord(r.cid), 409, /A memory on this server depends on this record/)
+  assert.deepEqual(ctx.calls.unpin, [])
+  assert.deepEqual(await held(ctx.store, [root, patch, gone]), [true, true, true])
+  assert.equal((await ctx.mirror.dropRecord(note.cid)).cid, note.cid)
+  assert.equal((await ctx.mirror.dropRecord(bobPatch.cid)).cid, bobPatch.cid)
+  assert.equal((await ctx.mirror.dropRecord(bobGone.cid)).cid, bobGone.cid)
+})
+
+test('dropAuthor drops another author\'s patches and withdrawals of a root a memory depends on', async (t) => {
+  const { ctx, root, bobPatch, bobGone, note } = await inUseFixture(t, async (roots) => new Set(roots))
+  assert.deepEqual(await ctx.mirror.dropAuthor(bob.author), { count: 3, bytes: note.bytes.length + bobPatch.bytes.length + bobGone.bytes.length, kept: 0 })
+  assert.deepEqual(await held(ctx.store, [root, bobPatch, bobGone, note]), [true, false, false, false])
+})
+
+test('a correction by the root\'s author stays protected after the root itself was dropped', async (t) => {
+  const { ctx, root, patch } = await inUseFixture(t, async (roots) => new Set(roots))
+  await ctx.store.drop(root.cid)
+  await rejectsWith(ctx.mirror.dropRecord(patch.cid), 409, /depends on this record/)
+})
+
+test('a drop waits for an approval holding the pin-and-store lock and then sees the memory it pointed', async (t) => {
+  const pointed = new Set()
+  const { ctx, root, unrelated } = await inUseFixture(t, async (roots) => new Set(roots.filter((r) => pointed.has(r))))
+  let release
+  // An inbox approval of the root: it holds the lock while it points its new memory at the root
+  const approval = withLock(PIN_AND_STORE_LOCK, () => new Promise((resolve) => { release = resolve }).then(() => pointed.add(root.cid)))
+  const drop = ctx.mirror.dropRecord(root.cid)
+  const dropAll = ctx.mirror.dropAuthor(alice.author)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(ctx.calls.unpin, [], 'nothing dropped while the approval holds the lock')
+  release()
+  await approval
+  await rejectsWith(drop, 409, /depends on this record/)
+  const result = await dropAll
+  assert.equal(result.kept, 3)
+  assert.deepEqual(await held(ctx.store, [root, unrelated]), [true, false])
+})
+
+test('dropRecord refuses with 503 and unpins nothing when the graph cannot say', async (t) => {
+  const { ctx, root, note } = await inUseFixture(t, async () => { throw new Error('graph down') })
+  await rejectsWith(ctx.mirror.dropRecord(root.cid), 503, /memory graph is not reachable/)
+  assert.deepEqual(ctx.calls.unpin, [])
+  // A note is not depended on: the graph is not asked
+  assert.equal((await ctx.mirror.dropRecord(note.cid)).cid, note.cid)
+})
+
+test('dropAuthor drops the rest of the author\'s records and counts the ones a memory depends on as kept', async (t) => {
+  const { ctx, root, patch, gone, unrelated, note, asked } = await inUseFixture(t, async (roots) => new Set(roots.filter((r) => r !== roots.at(-1))))
+  const result = await ctx.mirror.dropAuthor(alice.author)
+  assert.deepEqual(asked, [[root.cid, unrelated.cid]])
+  assert.deepEqual(result, { count: 1, bytes: unrelated.bytes.length, kept: 3 })
+  assert.deepEqual(await held(ctx.store, [root, patch, gone, unrelated, note]), [true, true, true, false, true])
 })
 
 test('settings: defaults, bounds and unknown keys', async (t) => {

@@ -1,11 +1,14 @@
 // Published records: status, own list and publishing a shared memory as an immutable signed record
 //
 // GET  /api/federation/records/status               whether publishing is available, and why not
-// GET  /api/federation/records/own                  records this server published
+// GET  /api/federation/records/own                  records this server published; a publish record carries memoryId (null when no memory points at it)
 // GET  /api/federation/records/head                 the head of each author's own record chain on this server (peers: verified or trusted)
 // GET  /api/federation/records/:cid                 the canonical bytes of an own record (peers: verified or trusted; 404 for any other CID)
 // POST /api/federation/records/publish/:memoryId    publish a shared memory (201; 200 when it reuses the record already published)
-// GET  /api/federation/records/history/:root        the lineage of a root record: patches, withdrawal and annotations
+// POST /api/federation/records/republish/:memoryId  publish a memory whose record was withdrawn again, as a new root record (201; 200 when a retry reuses it)
+// GET  /api/federation/records/history/:root        the lineage of a root record: patches, withdrawal, annotations, unavailable and dropped records
+// POST /api/federation/records/restore/:root        restore an own record no memory points at to the graph as a shared memory (201)
+// POST /api/federation/records/patch-record/:root   patch an own record no memory points at from its current version (201), body { memory: { text?, context?, category?, tags?, importance? }, note? }
 // POST /api/federation/records/patch/:memoryId      publish the memory's current text as a patch of its record (201; 200 when it re-points at the patch already published), body { note? }
 // POST /api/federation/records/withdraw/:root       withdraw a published record (201; 200 when already withdrawn), body { note? }
 // POST /api/federation/records/annotate/:cid        add a note to the root, an accepted version or the withdrawal of a record (201), body { note }
@@ -14,8 +17,8 @@
 // GET  /api/federation/records/mirror               the mirror's settings, usage, peers, own records and mirrored authors
 // PUT  /api/federation/records/mirror/settings      change the mirror settings, body any of { mode, maxBytes, maxPerPeer, fetchTimeoutMs }
 // GET  /api/federation/records/mirrored             the records mirrored from peers, newest first (at most 500), ?author= narrows them
-// POST /api/federation/records/drop/:cid            drop one mirrored record (404 when not held; 409 when not a mirrored record)
-// POST /api/federation/records/drop-author/:author  drop every mirrored record by an author
+// POST /api/federation/records/drop/:cid            drop one mirrored record (404 when not held; 409 when not a mirrored record or a memory depends on it)
+// POST /api/federation/records/drop-author/:author  drop every mirrored record by an author but those a memory depends on (kept counts them)
 // POST /api/federation/records/block/:author       stop mirroring an author
 // DELETE /api/federation/records/block/:author     mirror an author again
 
@@ -37,8 +40,14 @@ router.get('/records/status', requireFederationRole('admin'), (req, res) => {
 });
 
 router.get('/records/own', requireFederationRole('admin'), async (req, res) => {
-  const entries = await getRecordService().listOwn();
-  const records = entries.map(({ cid, kind, author, root, target, at }) => ({ cid, kind, author, root, target, at }));
+  const service = getRecordService();
+  const entries = await service.listOwn();
+  // Which roots a memory points at; left out when the graph cannot say
+  const memories = await service.ownRootMemories(entries.filter((e) => e.kind === 'publish').map((e) => e.cid));
+  const records = entries.map(({ cid, kind, author, root, target, at }) => ({
+    cid, kind, author, root, target, at,
+    ...(kind === 'publish' && memories ? { memoryId: memories.get(cid) ?? null } : {})
+  }));
   res.json({ success: true, count: records.length, records });
 });
 
@@ -68,9 +77,34 @@ const optionalNote = (req) => {
   return note === undefined || !note.trim() ? null : note;
 };
 
+router.post('/records/republish/:memoryId', requireFederationRole('admin'), async (req, res) => {
+  const { memoryId } = req.params;
+  const { cid, record, reused } = await getRecordService().republishMemory(memoryId);
+  audit.record(req, 'federation.record.republish', memoryId, { cid, reused });
+  res.status(reused ? 200 : 201).json({ success: true, cid, reused, record });
+});
+
 router.get('/records/history/:root', requireFederationRole('admin'), async (req, res) => {
-  const history = await getRecordService().history(req.params.root);
-  res.json({ success: true, ...history });
+  const service = getRecordService();
+  const history = await service.history(req.params.root);
+  // For an own root: the memory that points at it (null: none, so it can be restored or patched from the record)
+  const own = await service.ownRootMemory(history.root);
+  res.json({ success: true, ...history, ...(own?.memoryId !== undefined ? { memoryId: own.memoryId } : {}) });
+});
+
+router.post('/records/restore/:root', requireFederationRole('admin'), async (req, res) => {
+  const { root } = req.params;
+  const { id, head } = await getRecordService().restore(root);
+  audit.record(req, 'federation.record.restore', root, { memoryId: id, head });
+  res.status(201).json({ success: true, id, root, head });
+});
+
+router.post('/records/patch-record/:root', requireFederationRole('admin'), async (req, res) => {
+  const { root } = req.params;
+  const note = optionalNote(req);
+  const { cid, record } = await getRecordService().patchRecord(root, { fields: req.body?.memory, note });
+  audit.record(req, 'federation.record.patch-record', root, { cid, noteLength: note?.length ?? 0 });
+  res.status(201).json({ success: true, cid, record });
 });
 
 router.post('/records/patch/:memoryId', requireFederationRole('admin'), async (req, res) => {
@@ -146,9 +180,9 @@ router.post('/records/drop/:cid', requireFederationRole('admin'), async (req, re
 
 router.post('/records/drop-author/:author', requireFederationRole('admin'), async (req, res) => {
   const { author } = req.params;
-  const { count, bytes } = await getRecordMirror().dropAuthor(author);
-  audit.record(req, 'federation.record.drop-author', author, { count, bytes });
-  res.json({ success: true, count, bytes });
+  const { count, bytes, kept } = await getRecordMirror().dropAuthor(author);
+  audit.record(req, 'federation.record.drop-author', author, { count, bytes, kept });
+  res.json({ success: true, count, bytes, kept });
 });
 
 router.post('/records/block/:author', requireFederationRole('admin'), async (req, res) => {

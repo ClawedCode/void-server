@@ -1,6 +1,7 @@
 // Line diff for the record history: [{ type: 'same' | 'del' | 'add', text }] in the shape DiffViewer renders.
-// Same algorithm as server/lib/line-diff.js; inputs too large for the table are shown as a whole replacement.
-const MAX_CELLS = 1_000_000;
+// Same algorithm and output as server/lib/line-diff.js (tests/unit/client-line-diff.test.js pins the two together).
+// The cap is lower than the server's to spare the browser: past it the changed lines are a whole replacement.
+export const MAX_CELLS = 1_000_000;
 
 export const lineDiff = (before, after) => {
   const left = String(before ?? '').split('\n');

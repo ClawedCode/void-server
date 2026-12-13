@@ -28,7 +28,17 @@ test('an edited memory that is no longer shared cannot be patched', async () => 
 test('a withdrawn record beats edited and published', async () => {
   const { recordState } = await load()
   const record = { root: 'r', head: 'h', edited: true, withdrawnAt: '2026-12-01T10:00:00.000Z' }
-  assert.deepEqual(recordState({ record }, ON), { kind: 'withdrawn', cid: 'h', at: '2026-12-01T10:00:00.000Z' })
+  assert.deepEqual(recordState({ record }, ON), { kind: 'withdrawn', cid: 'h', at: '2026-12-01T10:00:00.000Z', canRepublish: true })
+})
+
+test('a withdrawn own record can be published again only while shared and publishing is available', async () => {
+  const { recordState } = await load()
+  const memory = { scope: 'shared', record: { root: 'r', head: 'h', withdrawnAt: '2026-12-01T10:00:00.000Z' } }
+  assert.equal(recordState(memory, ON).canRepublish, true)
+  assert.equal(recordState(memory, OFF).canRepublish, false)
+  assert.equal(recordState(memory, null).canRepublish, false)
+  assert.equal(recordState({ ...memory, scope: 'space:home' }, ON).canRepublish, false)
+  assert.equal(recordState({ record: { ...memory.record, imported: true } }, ON).canRepublish, undefined)
 })
 
 test('a legacy pin offers Publish as record only for a shared memory while publishing is available', async () => {

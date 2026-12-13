@@ -447,7 +447,9 @@ const importerGraph = () => {
 }
 
 registerApprovalCheck('record', (item) => checkApprovable(getRecordService(), importerGraph())(item))
-registerApprovalHook('record', (item, memory) => pointApproved(getRecordService())(item, memory))
+// Under the pin-and-store lock, which a mirror drop holds too: the version is read and the pointers written with no
+// drop in between, and a version or root dropped before is refused, so the new memory is removed again (memory-inbox)
+registerApprovalHook('record', (item, memory) => withLock(PIN_AND_STORE_LOCK, () => pointApproved(getRecordService())(item, memory)))
 
 let shared = null
 const getRecordImporter = () => {
