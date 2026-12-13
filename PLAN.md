@@ -36,7 +36,7 @@ Immutable, signed, content-addressed records of shared memories, addressed by CI
 ### Receiving and mirroring
 - [ ] Restore to graph, and the patch editor for a record with no memory
 - [ ] A setting to propose mirrored `publish` records to the inbox automatically
-- [ ] A record reviewed from the mirror keeps its `peer:` origin and can still be dropped: dropping a mirrored correction, withdrawal or the root of an imported memory removes it from the history here, so a later mirrored withdrawal for that root is not applied
+- [ ] A record reviewed from the mirror keeps its `peer:` origin and can still be dropped: dropping a mirrored correction, withdrawal or the root of an imported memory removes it from the history here, and once the root is dropped a later mirrored withdrawal for that root is not applied
 - [ ] Show dropped records in a root's history as unavailable instead of leaving them out
 - [ ] A resume point that stays unfetchable costs one IPFS timeout per run and moves that peer to the peer route for that run; records below a replaced resume point are not retried from that peer
 - [ ] A mirrored record that keeps being refused for another reason (another version waiting, a full inbox) stays in the pending list until accepted or pushed out by the 1000 cap

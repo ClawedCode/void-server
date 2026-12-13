@@ -56,7 +56,7 @@ const AuthorRecords = ({ author, onChanged }) => {
   const drop = async cid => {
     const ok = await confirm({
       title: 'Drop this record',
-      body: 'This server stops keeping this record and will not mirror it again. If it is a correction or a withdrawal, the history here will no longer show it. You can bring it back by importing its CID in the Memory Inbox.',
+      body: 'This server stops keeping this record and will not mirror it again. If it is a correction or a withdrawal, the history here will no longer show it. You can bring it back by importing its CID in the Memory Inbox, unless its author is blocked.',
       confirmLabel: 'Drop',
       danger: true,
     });
@@ -139,7 +139,7 @@ const MirroredRecordsCard = ({ mirror, job, refetch }) => {
   const dropAll = async author => {
     const ok = await confirm({
       title: 'Drop all records',
-      body: `Drop every record mirrored from ${shortId(author)}? This server stops keeping them and will not mirror them again. Corrections and withdrawals among them will no longer show in the history here. You can bring one back by importing its CID in the Memory Inbox.`,
+      body: `Drop every record mirrored from ${shortId(author)}? This server stops keeping them and will not mirror them again. Corrections and withdrawals among them will no longer show in the history here. You can bring one back by importing its CID in the Memory Inbox, unless the author is blocked.`,
       confirmLabel: 'Drop all',
       danger: true,
     });
