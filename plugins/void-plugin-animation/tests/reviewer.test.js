@@ -75,7 +75,7 @@ const fakeAi = (replies = []) => {
   return ai
 }
 
-const setup = async (t, { media = fakeMedia(), ai = fakeAi(), creation = {}, code = 'function render (ctx) { /* v1 */ }' } = {}) => {
+const setup = async (t, { media = fakeMedia(), ai = fakeAi(), creation = {}, code = 'function render (ctx) { /* v1 */ }', onEvent = () => {} } = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'animation-reviewer-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const store = createCreationStore({ dir, lib })
@@ -87,7 +87,10 @@ const setup = async (t, { media = fakeMedia(), ai = fakeAi(), creation = {}, cod
     skills: new Map([[SKILL.id, SKILL]]),
     parseJson: parseJsonFromModel,
     withLock: lib.withLock,
-    broadcast: (event, payload) => events.push({ event, ...payload }),
+    broadcast: (event, payload) => {
+      events.push({ event, ...payload })
+      onEvent({ event, ...payload })
+    },
     now: () => NOW,
     pollMs: 1,
     log: { info: () => {}, warn: () => {}, error: () => {} }
@@ -246,6 +249,46 @@ test('cancel stops the job, cancels a render in progress and frees the creation'
   assert.deepEqual(media.removed, [c.versions[1].renderId])
   assert.equal(reviewer.isRunning(id), false)
   assert.equal(await statusOf(reviewer.cancel(id)), 409)
+})
+
+test('a cancel that arrives as the review finishes answers 409 and leaves the result alone', async (t) => {
+  // The final status has been written and broadcast: the job must already be off the running list
+  let lateCancel = null
+  const onEvent = (e) => {
+    if (e.status === 'passed' && !lateCancel) lateCancel = statusOf(reviewer.cancel(id))
+  }
+  const { reviewer, store, id } = await setup(t, { onEvent })
+  await reviewer.start(id, {})
+  await reviewer.done(id)
+  assert.equal(await lateCancel, 409)
+  assert.equal(reviewer.isRunning(id), false)
+  assert.equal((await store.get(id)).review.status, 'passed')
+})
+
+test('a cancel waiting on the lock while the final status is written answers 409, never overwriting it', async (t) => {
+  const { reviewer, store, id } = await setup(t)
+  // Hold the final write mid-save, start a cancel (it finds the job and queues on the lock), then let it go
+  const save = store.save
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  let saving
+  const reached = new Promise(resolve => { saving = resolve })
+  store.save = async (creation) => {
+    if (creation.review?.status === 'passed') {
+      saving()
+      await held
+    }
+    return save(creation)
+  }
+  await reviewer.start(id, {})
+  await reached
+  assert.equal(reviewer.isRunning(id), true)
+  const cancel = statusOf(reviewer.cancel(id))
+  release()
+  assert.equal(await cancel, 409)
+  await reviewer.done(id)
+  assert.equal(reviewer.isRunning(id), false)
+  assert.equal((await store.get(id)).review.status, 'passed')
 })
 
 test('start refuses what it cannot review, with the reason', async (t) => {

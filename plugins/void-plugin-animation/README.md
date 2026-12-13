@@ -59,7 +59,7 @@ rendering. Progress arrives over the owner socket as `animation:review:progress`
 |-------|------|----------|
 | `GET /api/animation/review/presets` | | `{ vision: [{ id, name, chat }], coder: [{ id, name, vision, chat }] }` |
 | `POST /api/animation/creations/:id/review` | `{ rounds?, brief?, reviewPreset?, coderPreset? }` | `202 { creation }`; 400 bad options, 404, 409 (not rendered, already running, no vision preset, made before reviews kept code), 422 unknown preset |
-| `POST /api/animation/creations/:id/review/cancel` | | `{ creation }`; 409 when none runs |
+| `POST /api/animation/creations/:id/review/cancel` | | `{ creation }`; 409 when none runs, including one that finished before the cancel took effect |
 | `GET /api/animation/creations/:id/file?version=n` | | The render of version `n` |
 
 Starting and cancelling are audited (`plugin.animation.creation.review.start` with the rounds and
