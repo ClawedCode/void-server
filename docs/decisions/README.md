@@ -17,6 +17,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0011](0011-token-gated-federation-access.md) | Token-gated access to shared memories | Accepted |
 | [0012](0012-no-shell-strings.md) | Processes run with argument arrays, never shell strings | Accepted |
 | [0013](0013-issues-and-release-notes.md) | GitHub issues and release notes instead of PLAN.md and changelog fragments | Accepted |
+| [0014](0014-published-memory-records.md) | Published memory records: signed, content-addressed and append-only | Accepted |
 
 ## Writing a new record
 

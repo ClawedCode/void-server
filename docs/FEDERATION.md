@@ -9,6 +9,7 @@ Federation enables multiple void-server instances to:
 - Share memories across the network
 - Build trust relationships between peers
 - Pin memories to IPFS for decentralized storage
+- Publish memories as signed, permanent records that peers mirror ([Published Records](#published-records))
 
 ## Connection Methods
 
@@ -751,7 +752,7 @@ Holding tokens opens the reads only (`/gated/memories/export`, `/gated/audio/exp
 
 ## IPFS Memory Distribution
 
-Pin memories to IPFS for permanent, decentralized storage:
+Pin memories to IPFS for decentralized storage. A pin is not a published record: it carries no signature, its CID changes each time the memory is pinned, and it can be unpinned. To publish a memory permanently, see [Published Records](#published-records).
 
 ```bash
 # Get IPFS stats
@@ -774,6 +775,19 @@ curl -X POST http://localhost:4420/api/federation/ipfs/auto-pin \
 curl -X POST http://localhost:4420/api/federation/ipfs/import/QmXYZ... \
   -H "Content-Type: application/json"
 
+# Publish to Pinata for wider distribution
+curl -X POST http://localhost:4420/api/federation/ipfs/publish-pinata/MEMORY_ID
+```
+
+## Published Records
+
+A shared memory can be published as a record: a small JSON document, signed by this server's wallet and addressed by its CID, that is never changed ([ADR 0014](decisions/0014-published-memory-records.md)). Corrections (`patch`), withdrawals (`invalidate`) and notes (`annotate`) are new records that point at the old one, so the history only grows. Publishing, patching, withdrawing and the History view are described in [MEMORIES.md](MEMORIES.md#publishing-a-record); the files are in [DATA.md](DATA.md#published-records-datafederationrecords).
+
+- **Who can change a record.** Only the wallet that signed the `publish` record can patch or withdraw it; a patch or withdrawal signed by anyone else is stored but not counted. Anyone can add a note, shown with its author. A withdrawal is final.
+- **Where records come from.** Each held record has an origin: `own` (published here, or signed by a wallet on this server and claimed), `cid-import` (you imported it by CID) or `peer:<server id>` (mirrored). Only own records can be patched or withdrawn here, and they cannot be unpinned or dropped.
+- **How long a record lasts.** This app never deletes or changes a record it published. Permanence across the network comes from other servers holding copies: a record that only its publisher's node holds is gone if that node and its `data/` are lost. Mirroring (below) is how peers keep copies.
+
+```bash
 # Import another author's published record by its CID (held in the inbox for review;
 # 201 with outcome held or edit-held, 200 for a withdrawal or a note; see docs/MEMORIES.md)
 curl -X POST http://localhost:4420/api/federation/records/import/bafkrei... \
@@ -781,9 +795,6 @@ curl -X POST http://localhost:4420/api/federation/records/import/bafkrei... \
 
 # Keep an imported memory whose record its author withdrew
 curl -X POST http://localhost:4420/api/federation/records/keep/MEMORY_ID
-
-# Publish to Pinata for wider distribution
-curl -X POST http://localhost:4420/api/federation/ipfs/publish-pinata/MEMORY_ID
 ```
 
 Importing a record is owner-only and stays on this server: the record's block is fetched from your own IPFS node (so the node must be able to reach the network that has it), verified, stored in `data/federation/records/` and pinned, and the memory waits in the inbox. Import by CID does not use peers or trust levels (mirroring, below, does). It refuses an author you blocked there (409). How it works, its limits and what each kind of record does: [MEMORIES.md](MEMORIES.md#importing-a-record).
