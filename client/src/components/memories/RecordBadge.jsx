@@ -7,14 +7,14 @@ import RecordHistory from './RecordHistory';
 import { recordState, shortAuthor } from './recordState.js';
 
 const PUBLISH_BODY =
-  'A published record is permanent. It is signed with your wallet and stored on IPFS, and this app will never delete or change it. Later corrections are published as new records. Other nodes may keep copies.';
+  'This server will never change or delete a published record. It is signed with your wallet and stored on IPFS, and it stays available as long as some node keeps a copy. Later corrections are published as new records.';
 
 const badgeClass = 'text-xs px-2 py-1 rounded border bg-success/10 text-success border-success/30';
 const PATCH_BODY =
-  'This publishes the memory as it is now as a new permanent record that replaces the previous version. The previous version stays in the history.';
+  'This publishes the memory as it is now as a new record that replaces the previous version. The previous version stays in the history.';
 
 const REPUBLISH_BODY =
-  'This publishes the memory as it is now as a new permanent record with its own history. The withdrawn record stays withdrawn and keeps its history. The new record is signed with your wallet and stored on IPFS, and other nodes may keep copies.';
+  'This publishes the memory as it is now as a new record with its own history. The withdrawn record stays withdrawn and keeps its history. The new record is signed with your wallet and stored on IPFS, and other nodes may keep copies.';
 
 const KEEP_BODY =
   'The author withdrew this record. Keeping this memory puts it back into recall on this server only; the record stays withdrawn for everyone else.';
