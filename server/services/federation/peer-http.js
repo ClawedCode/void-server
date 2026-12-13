@@ -3,7 +3,7 @@
 // signed identity headers, the timeout, the status and JSON check and the cap on how much of an
 // answer is read.
 const { FEDERATION_MAX_BODY_SIZE } = require('../../middleware/body-parser');
-const { readCappedText: readCapped, parseJson } = require('../../lib/http-client');
+const { readCapped, readCappedText, BodyTooLargeError, parseJson } = require('../../lib/http-client');
 const { validateFederationEndpoint } = require('../../utils/endpoint-validation');
 const { getRelayUrl } = require('./bootstrap-nodes');
 const { signRequest, legacyPeersAllowed } = require('./peer-trust');
@@ -38,7 +38,7 @@ function signedIdentityHeaders(federation, { audience, method, path }) {
   };
 }
 
-async function send(origin, path, { body, headers, signedBy, audience, timeout, maxBytes, json }) {
+async function send(origin, path, { body, headers, signedBy, audience, timeout, maxBytes, json, raw }) {
   const hasBody = body !== undefined;
   const method = hasBody ? 'POST' : 'GET';
   const response = await fetch(`${origin}${path}`, {
@@ -59,12 +59,16 @@ async function send(origin, path, { body, headers, signedBy, audience, timeout, 
     await response.body?.cancel();
     return { ok: false, status, error: `HTTP ${status}: redirects are not followed` };
   }
+  if (response.ok && raw) {
+    const bytes = await readCapped(response, maxBytes).catch(err => (err instanceof BodyTooLargeError ? null : Promise.reject(err)));
+    return bytes ? { ok: true, status, bytes } : { ok: false, status, error: `Answer is larger than ${maxBytes} bytes` };
+  }
   if (response.ok && !json) {
     await response.body?.cancel();
     return { ok: true, status };
   }
 
-  const text = await readCapped(response, maxBytes);
+  const text = await readCappedText(response, maxBytes);
   if (!response.ok) {
     return { ok: false, status, error: `HTTP ${status}${response.statusText ? ` ${response.statusText}` : ''}`, text: text || '' };
   }
@@ -79,7 +83,8 @@ async function send(origin, path, { body, headers, signedBy, audience, timeout, 
  * peer or an address the endpoint check refuses (utils/endpoint-validation.js): the check runs here,
  * on every request, so it also covers an endpoint that was stored before it was made. The request
  * goes to the endpoint's origin and a redirect is not followed.
- * Resolves { ok: true, status, data } for a 2xx answer that is JSON within the size cap, otherwise
+ * Resolves { ok: true, status, data } for a 2xx answer that is JSON within the size cap (with `raw`,
+ * { ok: true, status, bytes } for any 2xx answer within the cap), otherwise
  * { ok: false, status, error } (status 0 when the request was refused, the server was not reached
  * or it timed out), with the answer's `text` when it was an HTTP error.
  * @param {string} endpoint - The server's base URL
@@ -92,6 +97,7 @@ async function send(origin, path, { body, headers, signedBy, audience, timeout, 
  * @param {number} [options.timeout] - Milliseconds for the whole exchange (default 10 s)
  * @param {number} [options.maxBytes] - Largest answer to read (default FEDERATION_MAX_BODY_SIZE)
  * @param {boolean} [options.json] - false when only reachability matters: any 2xx is ok, the body is not read
+ * @param {boolean} [options.raw] - true for the answer's bytes (a Buffer), read up to maxBytes and not parsed
  */
 function peerRequest(endpoint, path, options = {}) {
   if (isRelayOnly(endpoint)) return Promise.resolve({ ok: false, status: 0, error: relayOnlyError('a direct request') });

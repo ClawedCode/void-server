@@ -184,6 +184,21 @@ test('an answer over the size cap is not read to the end', async (t) => {
   assert.equal((await peerRequest(peer.base, '/declared', { maxBytes: big.length })).ok, true)
 })
 
+test('raw answers the bytes unparsed, within the size cap', async (t) => {
+  const bytes = Buffer.from('{"b":1,"a":"x"}')
+  const peer = await startFakeServer(t, (request, res) => {
+    if (request.path === '/missing') return sendJson(res, 404, { success: false })
+    res.writeHead(200, { 'content-type': JSON_TYPE })
+    res.end(request.path === '/big' ? Buffer.alloc(2048, 0x20) : bytes)
+  })
+
+  const answer = await peerRequest(peer.base, '/record', { raw: true, maxBytes: 1024 })
+  assert.deepEqual(answer, { ok: true, status: 200, bytes })
+  assert.ok(Buffer.isBuffer(answer.bytes))
+  assert.deepEqual(await peerRequest(peer.base, '/big', { raw: true, maxBytes: 1024 }), { ok: false, status: 200, error: 'Answer is larger than 1024 bytes' })
+  assert.equal((await peerRequest(peer.base, '/missing', { raw: true })).status, 404)
+})
+
 test('a peer that does not answer in time resolves ok: false', async (t) => {
   const peer = await startFakeServer(t, () => {})
   const started = Date.now()

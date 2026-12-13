@@ -1,4 +1,4 @@
-// The federation feature: its three background jobs carry feature 'federation' (so the scheduler
+// The federation feature: its four background jobs carry feature 'federation' (so the scheduler
 // suspends them while it is off), and the service can drop and restore its relay connection live.
 // The shared scheduler is never started here, so registering arms no timers and writes nothing; no
 // relay, peer or Neo4j is contacted.
@@ -8,14 +8,17 @@ const { getScheduler } = require('../../server/services/scheduler')
 
 const job = (id) => getScheduler().get(id)
 
-test('peer health checks, DHT refresh and peer discovery are federation jobs', () => {
+test('peer health checks, DHT refresh, peer discovery and the record mirror are federation jobs', () => {
   const peer = require('../../server/services/federation/peer-service')
   const dht = require('../../server/services/federation/dht-service')
   const federation = require('../../server/services/federation/federation-service')
+  const recordMirror = require('../../server/services/federation/records/record-mirror')
   peer.stop()
   dht.stop()
+  recordMirror.stop()
 
   peer.getPeerService().startHealthChecks()
+  recordMirror.getRecordMirror().start()
   const dhtService = dht.getDHTService()
   dhtService.bootstrap = async () => {}
   dhtService.startRefreshLoop()
@@ -23,11 +26,12 @@ test('peer health checks, DHT refresh and peer discovery are federation jobs', (
   service.bootstrapFromKnownNodes = async () => {}
   service.startBootstrapDiscovery()
 
-  for (const id of ['peer-health', 'dht-refresh', 'federation-bootstrap']) {
+  for (const id of ['peer-health', 'dht-refresh', 'federation-bootstrap', 'federation-record-mirror']) {
     assert.equal(job(id).feature, 'federation', id)
   }
   peer.stop()
   dht.stop()
+  recordMirror.stop()
   service.stop()
 })
 

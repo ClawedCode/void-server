@@ -24,6 +24,18 @@ test('peer health checks run as a 5-minute scheduler job that stop removes', () 
   assert.equal(job('peer-health'), null)
 })
 
+test('the record mirror runs as a 6-hour scheduler job that stop removes', () => {
+  const recordMirror = require('../../server/services/federation/records/record-mirror')
+  recordMirror.stop()
+  const mirror = recordMirror.getRecordMirror()
+  mirror.start()
+  mirror.start()
+  assert.equal(job('federation-record-mirror').trigger, 'every 6h')
+  assert.equal(job('federation-record-mirror').owner, 'core')
+  recordMirror.stop()
+  assert.equal(job('federation-record-mirror'), null)
+})
+
 test('dht refresh runs as an hourly scheduler job; stop removes it and the initial bootstrap timer', () => {
   const dht = require('../../server/services/federation/dht-service')
   dht.stop()

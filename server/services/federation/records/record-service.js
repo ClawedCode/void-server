@@ -369,12 +369,16 @@ const neo4jGraph = () => {
   }
 }
 
+// Adds a record's bytes to the IPFS node as a CID v1 raw block and pins them; resolves the CID the node gave.
+// Shared by the record service (own records) and the mirror (records a peer served on its route).
+const ipfsAddRecord = async (bytes, cid) =>
+  (await require('../../ipfs-service').pinBuffer(bytes, { name: `record-${cid}`, type: 'record', source: 'void-record' }, { cidV1Raw: true })).cid
+
 let shared = null
 function getRecordService() {
   if (shared) return shared
   const walletService = require('../../wallet/wallet-service')
   const { defaultSigningWallet } = require('../memory-signing-service')
-  const ipfsService = require('../../ipfs-service')
   const { getFeatureRegistry } = require('../../feature-registry')
 
   shared = createRecordService({
@@ -387,14 +391,11 @@ function getRecordService() {
         return result.signature
       }
     },
-    ipfs: {
-      addRecord: async (bytes, cid) =>
-        (await ipfsService.pinBuffer(bytes, { name: `record-${cid}`, type: 'record', source: 'void-record' }, { cidV1Raw: true })).cid
-    },
+    ipfs: { addRecord: ipfsAddRecord },
     graph: neo4jGraph(),
     features: getFeatureRegistry()
   })
   return shared
 }
 
-module.exports = { createRecordService, getRecordService, neo4jGraph, RECORD_UNPIN_REFUSAL }
+module.exports = { createRecordService, getRecordService, neo4jGraph, ipfsAddRecord, RECORD_UNPIN_REFUSAL }
