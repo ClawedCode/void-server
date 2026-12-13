@@ -138,7 +138,7 @@ test.after(async () => {
 })
 
 test('every route needs the owner credential', async () => {
-  for (const [method, route] of [['GET', '/status'], ['GET', '/skills'], ['POST', '/preview'], ['GET', '/creations'], ['POST', '/creations'], ['DELETE', '/creations/c-1'],
+  for (const [method, route] of [['GET', '/status'], ['GET', '/skills'], ['POST', '/preview'], ['POST', '/compose'], ['GET', '/creations'], ['POST', '/creations'], ['DELETE', '/creations/c-1'],
     ['GET', '/review/presets'], ['POST', '/creations/c-1/review'], ['POST', '/creations/c-1/review/cancel']]) {
     const res = await call(method, route, method === 'GET' || method === 'DELETE' ? undefined : {}, { auth: false })
     assert.equal(res.status, 401, `${method} ${route}`)
@@ -210,6 +210,55 @@ test('a code error in the preview points at the line of the skill code, not the 
   assert.equal(res.body.line, skillLine)
   assert.equal(res.body.origin, 'code')
   assert.match(res.body.error, new RegExp(`line ${skillLine} of the skill code`))
+})
+
+test('POST /compose returns the code the renderer would run, without rendering', async () => {
+  const stills = media.lastStill
+  const res = await call('POST', '/compose', { skillId: 'shader-flow', seed: 70000, params: { speed: 0.3 } })
+  assert.equal(res.status, 200)
+  assert.equal(res.body.kind, 'glsl')
+  assert.match(res.body.code, /const float speed = 0\.3;/)
+  assert.match(res.body.code, /const float SEED = 4464\.0;/)
+  assert.match(res.body.code, /float fbm\(vec2 p\)/)
+  assert.ok(res.body.assets.includes('noise@1'))
+  assert.equal(res.body.params.speed, 0.3)
+  assert.equal(media.lastStill, stills)
+  const imported = await call('POST', '/compose', { html: '<canvas></canvas><script>function draw (t) {}</script>' })
+  assert.equal(imported.body.kind, 'canvas')
+  assert.match(imported.body.code, /draw\(info\.t\)/)
+  assert.equal((await call('POST', '/compose', { skillId: 'nope' })).status, 404)
+  assert.equal((await call('POST', '/compose', { skillId: 'shader-flow', fps: 30 })).status, 400)
+})
+
+test('an edited skill example is composed with the skill params and assets, previewed and rendered', async () => {
+  const code = '// @use prng@1\nfunction render (ctx, { width, height }) {\n  ctx.fillRect(0, 0, width * PARAMS.shapes / 10, height)\n}\n'
+  const composed = await call('POST', '/compose', { skillId: 'hand-drawn', params: { shapes: 5 }, code })
+  assert.equal(composed.status, 200)
+  assert.match(composed.body.code, /^const PARAMS = Object\.freeze\(\{.*"shapes":5/)
+  assert.match(composed.body.code, /function createPrng/)
+  assert.match(composed.body.code, /PARAMS\.shapes \/ 10/)
+  assert.deepEqual(composed.body.assets, ['prng@1'])
+
+  assert.equal((await call('POST', '/preview', { skillId: 'hand-drawn', code })).status, 200)
+  assert.match(media.lastStill.code, /PARAMS\.shapes \/ 10/)
+
+  const edited = (await call('POST', '/creations', { skillId: 'hand-drawn', code, durationSec: 2 })).body.creation
+  assert.equal(edited.exampleEdited, true)
+  assert.equal(edited.source, 'skill')
+  assert.match(media.renders.get(edited.renderId).input.code, /PARAMS\.shapes \/ 10/)
+  const skill = (await call('GET', '/skills/hand-drawn')).body.skill
+  const unedited = (await call('POST', '/creations', { skillId: 'hand-drawn', code: skill.code, durationSec: 2 })).body.creation
+  assert.equal(unedited.exampleEdited, false)
+  assert.equal((await call('POST', '/creations', { skillId: 'hand-drawn', durationSec: 2 })).body.creation.exampleEdited, false)
+
+  for (const body of [
+    { skillId: 'hand-drawn', code: '   ' },
+    { skillId: 'hand-drawn', code: 42 },
+    { skillId: 'hand-drawn', code: 'x'.repeat(200 * 1024 + 1) },
+    { html: '<canvas></canvas><script>function draw (t) {}</script>', code: 'function render () {}' }
+  ]) assert.equal((await call('POST', '/compose', body)).status, 400, JSON.stringify(body).slice(0, 80))
+  const unknownAsset = await call('POST', '/compose', { skillId: 'hand-drawn', code: '// @use nope@1\nfunction render () {}' })
+  assert.equal(unknownAsset.status, 422)
 })
 
 test('HTML import: check explains refusals, and an accepted sketch previews and renders', async () => {

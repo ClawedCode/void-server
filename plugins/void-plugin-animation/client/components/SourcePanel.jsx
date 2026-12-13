@@ -1,7 +1,10 @@
-import React from 'react';
-import { Dices, Eye, Film, Shuffle, RotateCcw, FileCode } from 'lucide-react';
-import { CustomSelect, Tabs } from '@void/components/ui';
-import { FORMAT_OPTIONS, paramStep } from '../lib/view.js';
+import React, { useEffect, useState } from 'react';
+import { Dices, Eye, Film, Shuffle, RotateCcw, FileCode, Copy } from 'lucide-react';
+import { CustomSelect, Spinner, Tabs } from '@void/components/ui';
+import { usePluginApi } from '@void/contexts/PluginContext';
+import { useDebouncedValue } from '@void/hooks/useDebouncedValue';
+import { copyText } from '@void/utils/clipboard';
+import { FORMAT_OPTIONS, exampleEdited, paramStep, requestError, sourceBody } from '../lib/view.js';
 
 const MODES = [
   { id: 'skill', label: 'Skill' },
@@ -41,6 +44,98 @@ const NumberField = ({ label, value, onChange, testId, ...rest }) => (
     />
   </label>
 );
+
+// The skill's example, editable before a preview or render; Restore goes back to the skill's own
+const ExampleEditor = ({ source, skill, setField }) => {
+  const edited = exampleEdited(source, skill);
+  return (
+    <details className="text-sm" data-testid="animation-example">
+      <summary className="cursor-pointer py-3 sm:py-1 text-text-secondary">
+        Example code{edited && <span className="badge badge-warning ml-2">Edited</span>}
+      </summary>
+      <div className="mt-2 space-y-2">
+        <p className="text-xs text-text-secondary">
+          Previews and renders use this code with the params, seed and <code className="font-mono">// @use</code> assets
+          filled in. Your edit is kept until you pick another skill.
+        </p>
+        <textarea
+          className="form-input w-full font-mono text-xs h-64"
+          value={source.code ?? skill.code}
+          onChange={e => setField('code', e.target.value)}
+          spellCheck={false}
+          aria-label="Example code"
+          data-testid="animation-example-code"
+        />
+        <button
+          type="button"
+          className="btn btn-secondary flex items-center gap-1"
+          onClick={() => setField('code', null)}
+          disabled={!edited}
+          data-testid="animation-example-restore"
+        >
+          <RotateCcw className="w-4 h-4" aria-hidden="true" /> Restore the skill's example
+        </button>
+      </div>
+    </details>
+  );
+};
+
+// The code the renderer will run (params, seed and assets filled in), fetched while open and after edits settle
+const ComposedCode = ({ source }) => {
+  const { json } = usePluginApi();
+  const [open, setOpen] = useState(false);
+  const [result, setResult] = useState(null);
+  const key = JSON.stringify(sourceBody(source));
+  const settledKey = useDebouncedValue(key, 400);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    let cancelled = false;
+    json('/compose', { method: 'POST', body: JSON.parse(settledKey) })
+      .then(data => ({ code: data.code, assets: data.assets }), err => requestError(err))
+      .then(next => {
+        if (!cancelled) setResult({ key: settledKey, ...next });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [json, open, settledKey]);
+
+  return (
+    <details className="text-sm" onToggle={e => setOpen(e.currentTarget.open)} data-testid="animation-composed">
+      <summary className="cursor-pointer py-3 sm:py-1 text-text-secondary">Composed code</summary>
+      <div className="mt-2 space-y-2">
+        {!result && <Spinner label="Composing" showLabel />}
+        {result?.error && (
+          <p className="text-xs text-error" role="alert" data-testid="animation-composed-error">
+            {result.error.message}
+          </p>
+        )}
+        {result?.code && (
+          <>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
+              <span>{result.assets.length ? `Assets: ${result.assets.join(', ')}` : 'No assets'}</span>
+              {result.key !== key && <span>Updating…</span>}
+              <button
+                type="button"
+                className="btn btn-secondary flex items-center gap-1 ml-auto"
+                onClick={() => copyText(result.code, { success: 'Composed code copied' })}
+              >
+                <Copy className="w-4 h-4" aria-hidden="true" /> Copy
+              </button>
+            </div>
+            <pre
+              className="max-h-80 overflow-auto rounded border border-border bg-background p-2 font-mono text-xs text-text-primary"
+              data-testid="animation-composed-code"
+            >
+              {result.code}
+            </pre>
+          </>
+        )}
+      </div>
+    </details>
+  );
+};
 
 // Left column: what to render (a skill with params, seed and profile, or pasted HTML), the video
 // settings, and the Preview / Render buttons.
@@ -140,11 +235,13 @@ export default function SourcePanel({
                 </button>
               </div>
               <details className="text-sm">
-                <summary className="cursor-pointer text-text-secondary">Technique guide</summary>
+                <summary className="cursor-pointer py-3 sm:py-1 text-text-secondary">Technique guide</summary>
                 <pre className="mt-2 whitespace-pre-wrap font-mono text-xs text-text-secondary" data-testid="animation-guide">
                   {skill.doc}
                 </pre>
               </details>
+              <ExampleEditor source={source} skill={skill} setField={setField} />
+              <ComposedCode source={source} />
             </>
           )}
         </div>
