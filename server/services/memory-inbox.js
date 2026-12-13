@@ -35,7 +35,7 @@ const { readJson, updateJson } = require('../lib/atomic-json')
 const { dataPath } = require('../utils/data-dir')
 const { SHARED, isScope, parseScope } = require('./memory-scope')
 const { detectInjection } = require('../lib/input-sanitizer')
-const { RECORD_SOURCE, isUntrustedSource } = require('./memory-record-state')
+const { RECORD_SOURCE, isUntrustedSource, isRestoredId } = require('./memory-record-state')
 
 const MAX_ITEMS = 200
 const MAX_TOMBSTONES = 500
@@ -128,7 +128,8 @@ const normalizeProposed = (p = {}) => {
   const stage = Number.isInteger(p.stage) && p.stage >= 1 && p.stage <= 5 ? p.stage : undefined
   return {
     proposed: {
-      ...(typeof p.id === 'string' && MEMORY_ID.test(p.id) && { id: p.id }),
+      // An id in the prefix reserved for restored records is dropped: the memory gets a fresh one
+      ...(typeof p.id === 'string' && MEMORY_ID.test(p.id) && !isRestoredId(p.id) && { id: p.id }),
       text,
       context: typeof p.context === 'string' ? clip(p.context, MAX_CONTEXT) : '',
       category,
@@ -188,7 +189,7 @@ const validateBulk = (body) => {
 const memoryDataOf = (item, edits) => {
   const p = item.proposed
   return {
-    ...(p.id && { id: p.id }),
+    ...(p.id && !isRestoredId(p.id) && { id: p.id }),
     content: { text: edits.content ?? p.text, context: p.context || '', impact: '', significance: 'normal' },
     category: edits.category ?? p.category,
     importance: p.importance,

@@ -10,7 +10,8 @@ const bs58 = bs58Pkg.default || bs58Pkg
 const { tmpDir } = require('./helpers/tmp-dir')
 
 const { buildRecord, cidOf, verifyRecord } = require('../../server/services/federation/records/record-format')
-const { createRecordStore, ORIGIN } = require('../../server/services/federation/records/record-store')
+const { createRecordStore, ORIGIN, PIN_AND_STORE_LOCK } = require('../../server/services/federation/records/record-store')
+const { withLock } = require('../../server/lib/atomic-json')
 const { createRecordMirror } = require('../../server/services/federation/records/record-mirror')
 const { createRecordImporter } = require('../../server/services/federation/records/record-import')
 const { createRecordService } = require('../../server/services/federation/records/record-service')
@@ -584,6 +585,24 @@ test('a correction by the root\'s author stays protected after the root itself w
   const { ctx, root, patch } = await inUseFixture(t, async (roots) => new Set(roots))
   await ctx.store.drop(root.cid)
   await rejectsWith(ctx.mirror.dropRecord(patch.cid), 409, /depends on this record/)
+})
+
+test('a drop waits for an approval holding the pin-and-store lock and then sees the memory it pointed', async (t) => {
+  const pointed = new Set()
+  const { ctx, root, unrelated } = await inUseFixture(t, async (roots) => new Set(roots.filter((r) => pointed.has(r))))
+  let release
+  // An inbox approval of the root: it holds the lock while it points its new memory at the root
+  const approval = withLock(PIN_AND_STORE_LOCK, () => new Promise((resolve) => { release = resolve }).then(() => pointed.add(root.cid)))
+  const drop = ctx.mirror.dropRecord(root.cid)
+  const dropAll = ctx.mirror.dropAuthor(alice.author)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(ctx.calls.unpin, [], 'nothing dropped while the approval holds the lock')
+  release()
+  await approval
+  await rejectsWith(drop, 409, /depends on this record/)
+  const result = await dropAll
+  assert.equal(result.kept, 3)
+  assert.deepEqual(await held(ctx.store, [root, unrelated]), [true, false])
 })
 
 test('dropRecord refuses with 503 and unpins nothing when the graph cannot say', async (t) => {

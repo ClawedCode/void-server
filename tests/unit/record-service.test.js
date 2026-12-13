@@ -1456,3 +1456,41 @@ test('a retry of Restore to graph after a failed write finishes the same memory'
   assert.equal(pointers.get(restored.id).root, first.cid)
   await assert.rejects(service.restore(first.cid), (e) => e.status === 409)
 })
+
+test('Restore to graph refuses a memory with the restored id that is not an earlier restore of this record', async () => {
+  const { service, memories, pointers } = setup()
+  const first = await service.publishMemory('m1')
+  const snapshot = first.record.memory
+  memories.delete('m1')
+  const id = `mem_rec_${first.cid}`
+  const clash = (memory) => memories.set(id, { ...fakeMemory(id, snapshot.text), ...memory })
+  for (const memory of [
+    { source: 'federation' },
+    { content: { text: 'Something else.', context: '', impact: '', significance: 'normal' } },
+    { record: { root: 'bafkreiotherroot', head: 'bafkreiotherroot' } }
+  ]) {
+    clash(memory)
+    const before = JSON.stringify(memories.get(id))
+    await assert.rejects(service.restore(first.cid), (e) => e.status === 409 && /not an earlier restore of this record/.test(e.message))
+    assert.equal(JSON.stringify(memories.get(id)), before, 'left as it was')
+    assert.equal(pointers.has(id), false)
+  }
+
+  // What a failed restore of this root leaves is taken over
+  clash({ source: 'manual', tags: ['auto'] })
+  const restored = await service.restore(first.cid)
+  assert.equal(restored.id, id)
+  assert.deepEqual(memories.get(id).tags, snapshot.tags)
+  assert.equal(pointers.get(id).root, first.cid)
+})
+
+test('pointImported refuses a version or root dropped from the mirror, so an approval racing a drop is undone', async () => {
+  const { service, store, pointers } = setup()
+  const root = await mirroredRecord(store, { kind: 'publish', memory: snapshotOf(fakeMemory('x', 'Theirs.')) })
+  const fix = await mirroredRecord(store, { kind: 'patch', root: root.cid, target: root.cid, prev: root.cid, memory: snapshotOf(fakeMemory('x', 'Theirs, fixed.')) })
+  await store.drop(fix.cid)
+  await assert.rejects(service.pointImported('m1', { root: root.cid, head: fix.cid }), (e) => e.status === 409)
+  await store.drop(root.cid)
+  await assert.rejects(service.pointImported('m1', { root: root.cid, head: root.cid }), (e) => e.status === 409)
+  assert.equal(pointers.has('m1'), false)
+})

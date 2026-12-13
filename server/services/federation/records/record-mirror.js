@@ -467,8 +467,10 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
     return new Set(entries.filter((e) => used.has(rootOf.get(e.cid))).map((e) => e.cid))
   }
 
-  // Droppability is checked first, so a refused drop unpins nothing
-  const dropRecord = async (cid) => {
+  // Droppability is checked first, so a refused drop unpins nothing. The check and the drop hold the pin-and-store
+  // lock, which an inbox approval of a record also holds while it points the new memory at it (record-import), so
+  // a drop never lands between an approval's check and its pointer write.
+  const dropRecord = (cid) => withLock(PIN_AND_STORE_LOCK, async () => {
     const entry = (await store.list()).find((e) => e.cid === cid)
     if (!entry) throw DROP_ERRORS.RECORD_NOT_HELD()
     if (typeof entry.origin !== 'string' || !entry.origin.startsWith(PEER_PREFIX)) throw DROP_ERRORS.RECORD_NOT_DROPPABLE()
@@ -477,10 +479,13 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
     await removePending([cid])
     console.log(`🪞 Dropped mirrored record ${cid} (${dropped.bytes} bytes)`)
     return dropped
-  }
+  })
 
   const dropAuthor = async (author) => {
     assertAuthor(author)
+    return withLock(PIN_AND_STORE_LOCK, () => dropAuthorNow(author))
+  }
+  const dropAuthorNow = async (author) => {
     let bytes = 0
     const cids = []
     const held = await store.list({ originPrefix: PEER_PREFIX, author })

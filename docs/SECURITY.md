@@ -318,7 +318,7 @@ A memory whose source is `federation`, `marketplace` or `record` (written by a p
 
 ### Imports Wait for Review
 
-Memories received from peers (import, delta sync, gated import, relay bootstrap) and from an IPFS CID are not written to the graph. They are held in the memory inbox (`data/memories/inbox.json`, capped at 200 pending items; new proposals are refused while it is full) and are neither embedded nor recalled until the owner approves them. Approving runs the normal create path; an id that already exists is refused (409) rather than overwritten.
+Memories received from peers (import, delta sync, gated import, relay bootstrap) and from an IPFS CID are not written to the graph. They are held in the memory inbox (`data/memories/inbox.json`, capped at 200 pending items; new proposals are refused while it is full) and are neither embedded nor recalled until the owner approves them. Approving runs the normal create path; an id that already exists is refused (409) rather than overwritten, and a proposed id in the prefix reserved for restored records (`mem_rec_`) is dropped, so a peer cannot pre-empt the memory a record restore writes.
 
 ### Mirrored Records
 

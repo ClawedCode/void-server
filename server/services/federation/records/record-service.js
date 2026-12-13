@@ -8,7 +8,7 @@ const { buildRecord, verifyRecord, snapshotOf, snapshotHash, contentHash, snapsh
 const { resolveLineage } = require('./record-lineage')
 const { getRecordStore, ORIGIN } = require('./record-store')
 const { toNumber } = require('../../../lib/neo4j-number')
-const { RECORD_SOURCE } = require('../../memory-record-state')
+const { RECORD_SOURCE, RESTORED_ID_PREFIX } = require('../../memory-record-state')
 
 // What every unpin path answers for an own record (ipfs-service's unpin and Pinata unpin, unpinMemory, the routes)
 const RECORD_UNPIN_REFUSAL = 'This CID is a published record and cannot be unpinned. Published records are permanent.'
@@ -42,7 +42,18 @@ const pointersOf = (root, head, author, snapshot, withdrawnAt = null) => ({
 })
 
 // The id of the memory Restore to graph writes for an own root: one per root, so a retry finds it
-const restoredMemoryId = (root) => `mem_rec_${root}`
+const restoredMemoryId = (root) => `${RESTORED_ID_PREFIX}${root}`
+
+// The source of a memory the owner wrote (memory-service's default), which a restored memory has
+const MANUAL_SOURCE = 'manual'
+
+// A memory with the restored id is taken over only when it is what a failed restore of this root left: the owner's
+// own source, no record pointers or this root's, and the snapshot's text and context. Anything else is refused.
+const isEarlierRestore = (memory, root, snapshot) =>
+  (memory.source ?? MANUAL_SOURCE) === MANUAL_SOURCE &&
+  (!memory.record || memory.record.root === root) &&
+  memory.content?.text === snapshot.text &&
+  (memory.content?.context ?? '') === snapshot.context
 
 // A note given to patch, withdraw or annotate: undefined and null mean none
 const checkNote = (note) => {
@@ -387,6 +398,10 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     await refuseWithMemory(root.cid)
     const head = recordIn(items, lineage.head)
     const id = restoredMemoryId(root.cid)
+    const existing = await graph.getMemory(id)
+    if (existing && !isEarlierRestore(existing, root.cid, head.memory)) {
+      throw new HttpError(409, `A memory with the id ${id} already exists and is not an earlier restore of this record, so it is not changed`)
+    }
     await graph.restoreMemory(id, head.memory)
     await graph.setRecordPointers(id, pointersOf(root.cid, lineage.head, root.author, head.memory, lineage.withdrawn?.createdAt ?? null))
     return { id, root: root.cid, head: lineage.head }
