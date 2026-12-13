@@ -603,12 +603,29 @@ const ensureRealDir = async (base, dir) => {
 
 let restoreCounter = 0;
 
+// Puts a published record's temp file (complete, with its mode and mtime, beside target) at target
+// only where there is none: a hard link, which fails when target exists. Where the filesystem has no
+// hard links, the temp file is renamed into place after checking target is still absent, so a crash
+// never leaves a half-written record (only the short gap between check and rename is unguarded).
+const placeRecord = async (tmp, target) => {
+  const linked = await fsp.link(tmp, target).then(() => true, (err) => {
+    if (err.code === 'EEXIST') throw err;
+    return false;
+  });
+  if (linked) return fsp.rm(tmp);
+  if (await fsp.lstat(target).then(() => true, missingOk)) {
+    throw Object.assign(new Error(`EEXIST: file already exists, ${target}`), { code: 'EEXIST' });
+  }
+  await fsp.rename(tmp, target);
+};
+
 /**
  * Copies the planned files from snapshot id back into dataDir with their recorded modes and
- * mtimes. Each file is written to a temp file beside its target and renamed over it. Logs to
- * merge gain the snapshot's lines they lack, appended (worked out again here, so a line written
- * since the plan is not duplicated). Extra files are deleted only with deleteExtra. Per-file
- * failures are collected in errors.
+ * mtimes. Each file is written to a temp file beside its target and renamed over it; a published
+ * record is linked (or, without hard links, renamed after a check) instead, so it never replaces one. Logs to merge gain
+ * the snapshot's lines they lack, appended (worked out again here, so a line written since the
+ * plan is not duplicated); mergedLines counts them. Extra files are deleted only with deleteExtra.
+ * Per-file failures are collected in errors.
  */
 const applyRestore = async ({ dataDir, root, id, plan, deleteExtra = false }) => {
   const dir = await existingSnapshot(root, id);
@@ -631,9 +648,8 @@ const applyRestore = async ({ dataDir, root, id, plan, deleteExtra = false }) =>
       await fsp.chmod(tmp, parseMode(entry.mode));
       if (Number.isFinite(entry.mtimeMs)) await fsp.utimes(tmp, entry.mtimeMs / 1000, entry.mtimeMs / 1000);
       if (!isRecordPath(rel)) return fsp.rename(tmp, target);
-      // A published record that appeared since the plan is never replaced: link fails if it exists
-      await fsp.link(tmp, target);
-      await fsp.rm(tmp);
+      // A published record that appeared since the plan is never replaced
+      await placeRecord(tmp, target);
     };
     return write().then(() => true, async (err) => {
       await fsp.rm(tmp, { force: true }).catch(() => {});
@@ -643,6 +659,7 @@ const applyRestore = async ({ dataDir, root, id, plan, deleteExtra = false }) =>
   };
 
   // Appends the snapshot's missing lines to the log on disk, each on its own line; never rewrites it.
+  // Resolves how many lines it appended.
   const mergeLog = async (rel) => {
     const append = async () => {
       if (rel !== RECORDS_LOG) throw new Error('Only the published-records log can be merged');
@@ -652,24 +669,29 @@ const applyRestore = async ({ dataDir, root, id, plan, deleteExtra = false }) =>
       if (!stats || !stats.isFile()) throw new Error('Not a regular file');
       const diskText = await readText(target);
       const lines = missingLogLines(await readText(resolveInside(dir, 'data', ...toNative(rel))), diskText);
-      if (lines.length === 0) return false;
+      if (lines.length === 0) return 0;
       const lead = diskText && !diskText.endsWith('\n') ? '\n' : '';
       await fsp.appendFile(target, `${lead}${lines.join('\n')}\n`);
-      return true;
+      return lines.length;
     };
     return append().catch((err) => {
       errors.push({ path: rel, error: err.message });
-      return false;
+      return 0;
     });
   };
 
   let added = 0;
   let updated = 0;
   let merged = 0;
+  let mergedLines = 0;
   let deleted = 0;
   for (const rel of plan.add) if (await restoreFile(rel)) added++;
   for (const rel of plan.update) if (await restoreFile(rel)) updated++;
-  for (const { path: rel } of plan.merge || []) if (await mergeLog(rel)) merged++;
+  for (const { path: rel } of plan.merge || []) {
+    const lines = await mergeLog(rel);
+    if (lines > 0) merged++;
+    mergedLines += lines;
+  }
 
   if (deleteExtra) {
     // planRestore never lists published records as extra; a plan built elsewhere cannot delete them either
@@ -689,6 +711,7 @@ const applyRestore = async ({ dataDir, root, id, plan, deleteExtra = false }) =>
     added,
     updated,
     merged,
+    mergedLines,
     unchanged: plan.unchanged,
     preserved: plan.preserved?.length || 0,
     deleted,
