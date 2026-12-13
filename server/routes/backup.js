@@ -159,6 +159,8 @@ router.post('/snapshots/:id/restore', requireOwner, async (req, res) => {
       added: result.added,
       updated: result.updated,
       deleted: result.deleted,
+      merged: result.merged,
+      mergedLines: result.mergedLines,
       errors: result.errors.length,
       safetySnapshotId: result.safetySnapshotId
     });

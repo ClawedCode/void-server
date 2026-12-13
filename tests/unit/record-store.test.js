@@ -465,3 +465,96 @@ test('a log line with no origin is not listed by origin prefix, and list and usa
   assert.deepEqual(await store.usage({ originPrefix: 'peer:' }), { count: 1, bytes: kept.bytes.length })
   assert.equal((await store.list()).length, 2)
 })
+
+// ---- the end of an author's chain, the digest lookup and reload ----------------------------------------------
+
+const chainOf = (...texts) => texts.reduce((made, text, i) => [...made, peerRecord(text, { createdAt: `2026-12-11T00:00:0${i}.000Z`, prev: made.at(-1)?.cid ?? null })], [])
+
+test('headOf follows prev links: a record that arrived out of order does not move the head', async () => {
+  const dir = tmp()
+  const store = createRecordStore({ dir })
+  const [first, second, third] = chainOf('One.', 'Two.', 'Three.')
+  // The end of the chain arrives before the record in the middle
+  await store.add({ ...first, origin: ORIGIN.CID_IMPORT })
+  await store.add({ ...third, origin: ORIGIN.CID_IMPORT })
+  await store.add({ ...second, origin: ORIGIN.CID_IMPORT })
+  assert.equal(await store.headOf(author), third.cid)
+  assert.equal(await createRecordStore({ dir }).headOf(author), third.cid, 'and after a reload')
+})
+
+test('headOf counts every origin, and with a gap in the chain takes the latest createdAt', async () => {
+  const store = createRecordStore({ dir: tmp() })
+  const [first, second, third] = chainOf('One.', 'Two.', 'Three.')
+  await store.add({ ...third, origin: peerOrigin('peer-1') })
+  await store.add({ ...first, origin: ORIGIN.OWN })
+  // second is not held: first and third both end a chain; third is the later one
+  assert.equal(await store.headOf(author), third.cid)
+  assert.equal(second.record.prev, first.cid)
+})
+
+test('headOf skips an object it cannot read, and with none readable answers the latest arrival', async () => {
+  const dir = tmp()
+  const [first, second] = chainOf('One.', 'Two.')
+  const writer = createRecordStore({ dir })
+  await writer.add({ ...first, origin: ORIGIN.OWN })
+  await writer.add({ ...second, origin: ORIGIN.OWN })
+  fs.unlinkSync(path.join(dir, 'objects', `${second.cid}.json`))
+  assert.equal(await createRecordStore({ dir }).headOf(author), first.cid)
+  fs.unlinkSync(path.join(dir, 'objects', `${first.cid}.json`))
+  assert.equal(await createRecordStore({ dir }).headOf(author), second.cid)
+})
+
+test('ownHeads takes the latest createdAt when two own records end a chain', async () => {
+  const store = createRecordStore({ dir: tmp() })
+  const later = peerRecord('Later.', { createdAt: '2026-12-11T00:00:05.000Z' })
+  const earlier = peerRecord('Earlier.', { createdAt: '2026-12-11T00:00:01.000Z' })
+  await store.add({ ...later, origin: ORIGIN.OWN })
+  await store.add({ ...earlier, origin: ORIGIN.OWN })
+  assert.deepEqual(await store.ownHeads(), [{ author, head: later.cid, count: 2 }])
+})
+
+test('entryByDigest finds a held record of any origin by its digest, and forgets a dropped one', async () => {
+  const { cidDigest } = require('../../server/services/federation/records/record-format')
+  const dir = tmp()
+  const store = createRecordStore({ dir })
+  const imported = peerRecord('Imported.')
+  const mirrored = peerRecord('Mirrored.', { createdAt: '2026-12-11T00:00:01.000Z' })
+  await store.add({ ...imported, origin: ORIGIN.CID_IMPORT })
+  await store.add({ ...mirrored, origin: peerOrigin('peer-1') })
+  assert.equal((await store.entryByDigest(cidDigest(imported.cid))).origin, ORIGIN.CID_IMPORT)
+  assert.equal((await createRecordStore({ dir }).entryByDigest(cidDigest(mirrored.cid))).cid, mirrored.cid)
+  assert.equal(await store.entryByDigest('00'.repeat(32)), null)
+  await store.drop(mirrored.cid)
+  assert.equal(await store.entryByDigest(cidDigest(mirrored.cid)), null)
+})
+
+test('reload reads the files again: records a restore put on disk are held, and the index is rebuilt', async () => {
+  const dir = tmp()
+  const elsewhere = tmp()
+  const [first, second] = chainOf('One.', 'Two.')
+  const store = createRecordStore({ dir })
+  await store.add({ ...first, origin: ORIGIN.OWN })
+  // Another copy of the store (a snapshot) gained a record this one does not have
+  fs.cpSync(dir, elsewhere, { recursive: true })
+  await createRecordStore({ dir: elsewhere }).add({ ...second, origin: ORIGIN.OWN })
+  fs.copyFileSync(path.join(elsewhere, 'objects', `${second.cid}.json`), path.join(dir, 'objects', `${second.cid}.json`))
+  fs.appendFileSync(path.join(dir, 'log.jsonl'), readLog(elsewhere).slice(1).map((l) => `${JSON.stringify(l)}\n`).join(''))
+
+  assert.equal(await store.has(second.cid), false, 'the index is stale until reload')
+  await store.reload()
+  assert.equal(await store.has(second.cid), true)
+  assert.equal(await store.isOwn(second.cid), true)
+  assert.equal(await store.headOf(author), second.cid)
+  assert.deepEqual(await store.ownHeads(), [{ author, head: second.cid, count: 2 }])
+})
+
+test('reload waits for an add in progress', async () => {
+  const dir = tmp()
+  const store = createRecordStore({ dir })
+  const [first] = chainOf('One.')
+  const adding = store.add({ ...first, origin: ORIGIN.OWN })
+  await store.reload()
+  await adding
+  assert.equal(await store.has(first.cid), true)
+  assert.equal(readLog(dir).length, 1)
+})

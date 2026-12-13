@@ -20,10 +20,16 @@ const fakeScheduler = (state = {}) => ({
   unregister: () => true
 })
 
-const makeService = async (t, { scheduler = fakeScheduler() } = {}) => {
+// A fake for what runs on the published records after a restore: counts its calls
+const fakeRecords = (afterRestore = async () => ({ own: 0, repin: 'none' })) => {
+  const records = { calls: 0, afterRestore: () => (records.calls++, afterRestore()) }
+  return records
+}
+
+const makeService = async (t, { scheduler = fakeScheduler(), records = fakeRecords() } = {}) => {
   t.mock.method(console, 'log', () => {})
   const { base, dataDir } = makeDataDir()
-  const service = new BackupService({ dataDir, scheduler })
+  const service = new BackupService({ dataDir, scheduler, records })
   service.runBackup = neo4jDown
   await service.initialize()
   return { base, dataDir, service, root: service.snapshotRoot() }
@@ -229,6 +235,28 @@ test('a restore takes a safety snapshot of the current data first, then restores
   assert.equal(fs.readFileSync(path.join(dataDir, '.owner-key'), 'utf8'), KEPT['.owner-key'])
   assert.equal(mode(path.join(dataDir, '.owner-key')), 0o600)
   assert.ok(fs.existsSync(path.join(dataDir, 'chats/c2.json')), 'files not in the snapshot are kept')
+})
+
+test('a restore reloads the published records and reports it; a dry run does not', async (t) => {
+  const records = fakeRecords(async () => ({ own: 3, repin: 'started' }))
+  const { service } = await makeService(t, { records })
+  const { id } = await service.runSnapshot()
+  await service.restoreSnapshot(id, { dryRun: true })
+  assert.equal(records.calls, 0)
+  const result = await service.restoreSnapshot(id, { dryRun: false })
+  assert.equal(records.calls, 1)
+  assert.deepEqual(result.records, { own: 3, repin: 'started' })
+  assert.equal(result.mergedLines, 0)
+})
+
+test('a records step that throws is reported and the restore still succeeds', async (t) => {
+  const records = fakeRecords(async () => { throw new Error('log unreadable') })
+  const { service } = await makeService(t, { records })
+  const { id } = await service.runSnapshot()
+  const result = await service.restoreSnapshot(id, { dryRun: false })
+  assert.equal(result.success, true)
+  assert.deepEqual(result.records, { error: 'log unreadable' })
+  assert.equal(service.restoring, false)
 })
 
 test('a restore deletes files missing from the snapshot only when asked', async (t) => {

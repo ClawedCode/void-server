@@ -524,6 +524,7 @@ test('a restore appends the snapshot\'s log lines the disk lacks, once', async (
   assert.deepEqual(plan.preserved, [])
   const summary = await snaps.applyRestore({ dataDir, root, id, plan, deleteExtra: true })
   assert.equal(summary.merged, 1)
+  assert.equal(summary.mergedLines, 1)
   assert.deepEqual(summary.errors, [])
   assert.equal(readData(dataDir, RECORD_LOG), logOf('a', 'bb', 'ccc', 'dddd'))
 
@@ -532,6 +533,7 @@ test('a restore appends the snapshot\'s log lines the disk lacks, once', async (
   assert.deepEqual(again.preserved, [RECORD_LOG])
   const second = await snaps.applyRestore({ dataDir, root, id, plan: again, deleteExtra: true })
   assert.equal(second.merged, 0)
+  assert.equal(second.mergedLines, 0)
   assert.equal(readData(dataDir, RECORD_LOG), logOf('a', 'bb', 'ccc', 'dddd'))
 })
 
@@ -544,7 +546,9 @@ test('merged log lines start on a fresh line when the disk log ends in a half li
 
   const plan = await snaps.planRestore({ dataDir, root, id })
   assert.deepEqual(plan.merge, [{ path: RECORD_LOG, lines: 2 }])
-  await snaps.applyRestore({ dataDir, root, id, plan })
+  const summary = await snaps.applyRestore({ dataDir, root, id, plan })
+  assert.equal(summary.merged, 1)
+  assert.equal(summary.mergedLines, 2)
   assert.equal(readData(dataDir, RECORD_LOG), `${logOf('a', 'bb')}{"at":"2026\n${logOf('dddd', 'eeeee')}`)
 })
 
@@ -659,4 +663,45 @@ test('the snapshot root follows the backup location unless snapshots.path is set
   assert.equal(snaps.resolveSnapshotRoot({ backupPath: '/srv/void/backups/neo4j' }), '/srv/void/backups/snapshots')
   assert.equal(snaps.resolveSnapshotRoot({ backupPath: '/mnt/exports' }), '/mnt/exports/snapshots')
   assert.equal(snaps.resolveSnapshotRoot({ backupPath: '/mnt/exports', snapshots: { path: '/mnt/snaps' } }), '/mnt/snaps')
+})
+
+// A filesystem without hard links (some network and FAT-style volumes) refuses link(); the tests put it in place
+// of fs.promises.link
+const noLinks = async () => { throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }) }
+
+test('without hard links a record is renamed into place with its mode and mtime', async (t) => {
+  const { base, dataDir } = makeDataDir()
+  writeFiles(dataDir, { [recordObject('bafkreia')]: '{"record":"a"}', [RECORD_LOG]: logOf('a') })
+  fs.chmodSync(path.join(dataDir, recordObject('bafkreia')), 0o600)
+  const root = path.join(base, 'snapshots')
+  const { id } = await take(dataDir, root)
+  const { mtimeMs } = fs.statSync(path.join(dataDir, recordObject('bafkreia')))
+  fs.rmSync(path.join(dataDir, 'federation'), { recursive: true })
+
+  const plan = await snaps.planRestore({ dataDir, root, id })
+  t.mock.method(fs.promises, 'link', noLinks)
+  const summary = await snaps.applyRestore({ dataDir, root, id, plan })
+  assert.deepEqual(summary.errors, [])
+  assert.equal(summary.added, 2)
+  assert.equal(readData(dataDir, recordObject('bafkreia')), '{"record":"a"}')
+  assert.equal(readData(dataDir, RECORD_LOG), logOf('a'))
+  assert.equal(mode(path.join(dataDir, recordObject('bafkreia'))), 0o600)
+  assert.equal(Math.round(fs.statSync(path.join(dataDir, recordObject('bafkreia'))).mtimeMs / 1000), Math.round(mtimeMs / 1000))
+  assert.ok(!listFiles(dataDir).some(f => f.includes('.restore-')), 'no temp files left behind')
+})
+
+test('without hard links a record file written between the plan and the restore is still not replaced', async (t) => {
+  const { base, dataDir } = makeDataDir()
+  writeFiles(dataDir, { [recordObject('bafkreia')]: '{"record":"a"}' })
+  const root = path.join(base, 'snapshots')
+  const { id } = await take(dataDir, root)
+  fs.rmSync(path.join(dataDir, 'federation'), { recursive: true })
+  const plan = await snaps.planRestore({ dataDir, root, id })
+  writeFiles(dataDir, { [recordObject('bafkreia')]: '{"record":"newer"}' })
+
+  t.mock.method(fs.promises, 'link', noLinks)
+  const summary = await snaps.applyRestore({ dataDir, root, id, plan })
+  assert.deepEqual(summary.errors.map(e => e.path), [recordObject('bafkreia')])
+  assert.equal(readData(dataDir, recordObject('bafkreia')), '{"record":"newer"}')
+  assert.ok(!listFiles(dataDir).some(f => f.includes('.restore-')), 'no temp files left behind')
 })
