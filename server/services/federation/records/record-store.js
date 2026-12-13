@@ -262,7 +262,22 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return result
   }
 
-  return { load, add, drop, wasDropped, get, has, isOwn, isOwnDigest, list, usage, headOf, ownHeads, findOwnRootsBySnapshot }
+  // Whether the log file is on disk: an index loaded without one is empty, which says nothing about what was published
+  const hasLog = () => fs.promises.access(logFile).then(() => true, (err) => {
+    if (err.code === 'ENOENT') return false
+    throw err
+  })
+
+  // SHA-256 hex of every object file on disk whose name is a CID, listed in the log or not
+  const objectDigests = async () => {
+    const names = await fs.promises.readdir(objectsDir).catch((err) => {
+      if (err.code === 'ENOENT') return []
+      throw err
+    })
+    return new Set(names.filter((n) => n.endsWith('.json')).map((n) => cidDigest(n.slice(0, -5))).filter(Boolean))
+  }
+
+  return { load, add, drop, wasDropped, get, has, isOwn, isOwnDigest, list, usage, headOf, ownHeads, findOwnRootsBySnapshot, hasLog, objectDigests }
 }
 
 // ISO timestamps compare as strings; a line without one sorts first

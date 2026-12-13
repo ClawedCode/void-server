@@ -323,20 +323,33 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
   // A write that stopped between the IPFS add and the store write (the server was killed) leaves a record pin that
   // no stored record refers to. Unpins every such pin: of type record, from this server's own adds (never a pin of
   // any other source), added before `before` (this process's start, so no write still in progress is touched), whose
-  // CID the store holds in no spelling and no origin. Each is checked against the store again right before its unpin,
-  // and the IPFS service's unpin still refuses an own record. Stops at the first unpin that fails (the node is likely
-  // down); the next start tries again.
+  // CID the store holds in no spelling and no origin, with no object file on disk in any spelling, and that no other
+  // pin registry entry names (an unpin removes the block's pin, whoever asked for it). The store must have its log:
+  // without one, or with no record at all while record pins exist, the index says nothing about what was published
+  // (a lost or partly restored records directory, a fresh data directory), so nothing is unpinned. Each pin is
+  // checked against the store again right before its unpin, and the IPFS service's unpin still refuses an own
+  // record. Stops at the first unpin that fails (the node is likely down); the next start tries again.
   const sweepUnstoredPins = ({ before }) => serial(async () => {
-    if (!features.isEnabled('ipfs')) return { unpinned: [], failed: null }
-    const heldDigests = async () => new Set((await store.list()).map((e) => cidDigest(e.cid)))
-    const held = await heldDigests()
-    const orphans = (await ipfs.listPins()).filter((pin) => {
-      const digest = typeof pin?.cid === 'string' ? cidDigest(pin.cid) : null
-      return pin.source === RECORD_PIN_SOURCE && pin.type === 'record' && digest !== null && !held.has(digest) && Date.parse(pin.pinnedAt) < before.getTime()
+    const none = { unpinned: [], failed: null }
+    if (!features.isEnabled('ipfs')) return none
+    const pins = await ipfs.listPins()
+    const digestOf = (pin) => (typeof pin?.cid === 'string' ? cidDigest(pin.cid) : null)
+    const recordPins = pins.filter((pin) => pin?.source === RECORD_PIN_SOURCE && pin.type === 'record' && digestOf(pin) !== null)
+    if (!recordPins.length) return none
+    const entries = await store.list()
+    if (!(await store.hasLog()) || !entries.length) {
+      console.log(`⚠️ Record pin sweep skipped: the record log is ${entries.length ? 'missing' : 'empty or missing'}, so no pin can be told apart from a published record`)
+      return none
+    }
+    const kept = new Set([...entries.map((e) => cidDigest(e.cid)), ...(await store.objectDigests())])
+    const otherPins = new Set(pins.filter((pin) => !recordPins.includes(pin)).map(digestOf))
+    const orphans = recordPins.filter((pin) => {
+      const digest = digestOf(pin)
+      return !kept.has(digest) && !otherPins.has(digest) && Date.parse(pin.pinnedAt) < before.getTime()
     })
     const unpinned = []
     for (const { cid } of orphans) {
-      if ((await heldDigests()).has(cidDigest(cid))) continue
+      if ((await store.has(cid)) || (await store.isOwnDigest(cidDigest(cid)))) continue
       const ok = await ipfs.removeRecord(cid).then(() => true, (err) => {
         console.error(`❌ Record pin ${cid} is not stored, and unpinning it failed: ${err.message}`)
         return false
