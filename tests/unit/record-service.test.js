@@ -42,7 +42,19 @@ function setup() {
   const signCalls = []
   const wallet = { author: () => author, sign: (a, m) => (signCalls.push(a), bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), keys[a]))) }
   const addCalls = []
-  const ipfs = { addRecord: async (bytes, cid) => (addCalls.push(cid), cid) }
+  const removeCalls = []
+  // What the fake node pins; by default it serves none of it back, like a node that lost the blocks (a test that
+  // needs the node to hold them sets getBlock to serveBlocks)
+  const blocks = new Map()
+  const serveBlocks = async (cid) => {
+    if (!blocks.has(cid)) throw new Error('block not found')
+    return blocks.get(cid)
+  }
+  const ipfs = {
+    addRecord: async (bytes, cid) => (addCalls.push(cid), blocks.set(cid, bytes), cid),
+    getBlock: async () => { throw new Error('block not found') },
+    removeRecord: async (cid) => { removeCalls.push(cid) }
+  }
   const withdrawnCalls = []
   const keptCalls = []
   // Like the real graph: the pointers show up on the memory as `record`
@@ -65,7 +77,7 @@ function setup() {
   let tick = 0
   const now = () => new Date(Date.UTC(2026, 11, 11, 0, 0, tick++))
   const service = createRecordService({ store, wallet, ipfs, graph, features, now })
-  return { dir, store, memories, pointers, wallet, ipfs, graph, features, service, addCalls, withdrawnCalls, signCalls, keptCalls }
+  return { dir, store, memories, pointers, wallet, ipfs, graph, features, service, addCalls, removeCalls, blocks, serveBlocks, withdrawnCalls, signCalls, keptCalls }
 }
 
 test('publishing writes one verified own record and points the memory at it', async () => {
@@ -810,4 +822,198 @@ test('ownHeads passes the store heads through', async () => {
   const heads = await service.ownHeads()
   assert.deepEqual(heads, await store.ownHeads())
   assert.deepEqual(heads, [{ author, head: own.cid, count: 1 }])
+})
+
+test('a record IPFS took but the store could not keep is unpinned again, and a retry writes one record', async (t) => {
+  const { service, store, pointers, addCalls, removeCalls } = setup()
+  const errors = t.mock.method(console, 'error', () => {})
+  const add = store.add
+  store.add = async () => { throw new Error('disk full') }
+  await assert.rejects(service.publishMemory('m1'), /disk full/)
+  assert.equal(addCalls.length, 1)
+  assert.deepEqual(removeCalls, [addCalls[0]])
+  assert.equal(pointers.size, 0)
+  assert.equal(errors.mock.callCount(), 0)
+
+  store.add = add
+  const retry = await service.publishMemory('m1')
+  assert.equal(retry.reused, false)
+  assert.deepEqual((await store.list()).map((e) => e.cid), [retry.cid])
+  assert.deepEqual(removeCalls, [addCalls[0]])
+})
+
+test('a CID IPFS reports that is not the record\'s is unpinned, and a failed unpin is logged with the CID', async (t) => {
+  const { service, store, ipfs, removeCalls } = setup()
+  const errors = t.mock.method(console, 'error', () => {})
+  ipfs.addRecord = async () => 'bafkreiother'
+  await assert.rejects(service.publishMemory('m1'), (e) => e.status === 502 && /different CID/.test(e.message))
+  assert.deepEqual(removeCalls, ['bafkreiother'])
+  assert.equal(errors.mock.callCount(), 0)
+
+  ipfs.removeRecord = async () => { throw new Error('IPFS API timeout') }
+  await assert.rejects(service.publishMemory('m1'), (e) => e.status === 502)
+  assert.equal(errors.mock.callCount(), 1)
+  assert.match(errors.mock.calls[0].arguments[0], /bafkreiother/)
+  assert.match(errors.mock.calls[0].arguments[0], /IPFS API timeout/)
+  assert.equal((await store.list()).length, 0)
+})
+
+test('a failed IPFS add unpins nothing, and a patch, withdrawal or note the store could not keep is unpinned too', async (t) => {
+  const { service, store, ipfs, memories, removeCalls, addCalls } = setup()
+  t.mock.method(console, 'error', () => {})
+  const first = await service.publishMemory('m1')
+  const addRecord = ipfs.addRecord
+  ipfs.addRecord = async () => { throw new Error('ECONNREFUSED') }
+  memories.get('m1').content.text = 'Edited.'
+  await assert.rejects(service.patchMemory('m1'), (e) => e.status === 502)
+  assert.deepEqual(removeCalls, [])
+
+  ipfs.addRecord = addRecord
+  const add = store.add
+  store.add = async () => { throw new Error('disk full') }
+  await assert.rejects(service.patchMemory('m1'), /disk full/)
+  await assert.rejects(service.withdraw(first.cid), /disk full/)
+  await assert.rejects(service.annotate(first.cid, { note: 'Context.' }), /disk full/)
+  store.add = add
+  assert.deepEqual(removeCalls, addCalls.slice(1))
+  assert.equal(removeCalls.length, 3)
+})
+
+test('a retry after a failed pointer write reuses its own record when another memory uses an earlier record of the same snapshot', async () => {
+  const { service, store, memories, graph, pointers } = setup()
+  memories.get('m2').content.text = 'The loom holds.'
+  const taken = await service.publishMemory('m2')
+  const setPointers = graph.setRecordPointers
+  graph.setRecordPointers = async () => { throw new Error('neo4j down') }
+  await assert.rejects(service.publishMemory('m1'))
+  graph.setRecordPointers = setPointers
+  const lost = (await store.list()).find((e) => e.cid !== taken.cid)
+
+  const retry = await service.publishMemory('m1')
+  assert.equal(retry.reused, true)
+  assert.equal(retry.cid, lost.cid)
+  assert.equal((await store.list()).length, 2)
+  assert.deepEqual(pointers.get('m1'), pointersFor(lost.cid, lost.cid, author, retry.record.memory))
+})
+
+test('publishing again refuses when a patch of the author is missing, and keeps the pointer on the newest version', async () => {
+  const ctx = setup()
+  const { service, memories, pointers, dir } = ctx
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  const patch = await service.patchMemory('m1')
+  fs.unlinkSync(path.join(dir, 'objects', `${patch.cid}.json`))
+  await refusesWithoutWriting(ctx, () => service.publishMemory('m1'), 409, /Some records in this history are not available on this server, so it cannot be published again/)
+  assert.deepEqual(pointers.get('m1'), pointersFor(first.cid, patch.cid, author, patch.record.memory))
+})
+
+test('publishing again refuses when the author\'s withdrawal is missing, and the Withdrawn mark stays', async () => {
+  const ctx = setup()
+  const { service, memories, dir } = ctx
+  const first = await service.publishMemory('m1')
+  const gone = await service.withdraw(first.cid)
+  fs.unlinkSync(path.join(dir, 'objects', `${gone.cid}.json`))
+  await refusesWithoutWriting(ctx, () => service.publishMemory('m1'), 409, /cannot be published again/)
+  assert.equal(memories.get('m1').record.withdrawnAt, gone.record.createdAt)
+})
+
+test('a missing own record file is fetched again from the local IPFS node and put back', async () => {
+  const ctx = setup()
+  const { service, memories, pointers, dir, ipfs, serveBlocks, store } = ctx
+  ipfs.getBlock = serveBlocks
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  const patch = await service.patchMemory('m1')
+  const gone = await service.withdraw(first.cid)
+  for (const cid of [first.cid, patch.cid, gone.cid]) fs.unlinkSync(path.join(dir, 'objects', `${cid}.json`))
+
+  const history = await service.history(first.cid)
+  assert.equal(history.head, patch.cid)
+  assert.equal(history.withdrawn.cid, gone.cid)
+  assert.deepEqual(history.unavailable, [])
+  for (const cid of [first.cid, patch.cid, gone.cid]) assert.equal((await store.get(cid)).bytes.equals(ctx.blocks.get(cid)), true)
+
+  // Publishing again keeps the pointer on the newest version and the withdrawal
+  fs.unlinkSync(path.join(dir, 'objects', `${patch.cid}.json`))
+  fs.unlinkSync(path.join(dir, 'objects', `${gone.cid}.json`))
+  const again = await service.publishMemory('m1')
+  assert.equal(again.reused, true)
+  assert.deepEqual(pointers.get('m1'), pointersFor(first.cid, patch.cid, author, patch.record.memory, gone.record.createdAt))
+})
+
+test('a record is not fetched again when the node gives other bytes, the IPFS feature is off, or it is not own', async () => {
+  const ctx = setup()
+  const { service, memories, dir, ipfs, store, features, blocks, serveBlocks } = ctx
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  const patch = await service.patchMemory('m1')
+  const foreign = await heldRecord(store, otherAuthor, { kind: 'annotate', root: first.cid, target: first.cid, note: 'Theirs.' })
+  blocks.set(foreign.cid, foreign.bytes)
+  const fetched = []
+  ipfs.getBlock = async (cid) => (fetched.push(cid), serveBlocks(cid))
+  fs.unlinkSync(path.join(dir, 'objects', `${foreign.cid}.json`))
+  fs.unlinkSync(path.join(dir, 'objects', `${patch.cid}.json`))
+
+  features.isEnabled = (id) => id !== 'ipfs'
+  assert.deepEqual((await service.lineageOf(first.cid)).unavailable.map((e) => e.cid).sort(), [patch.cid, foreign.cid].sort())
+  assert.deepEqual(fetched, [])
+  features.isEnabled = () => true
+
+  blocks.set(patch.cid, Buffer.from('{"not":"the record"}'))
+  assert.deepEqual((await service.history(first.cid)).unavailable.sort(), [patch.cid, foreign.cid].sort())
+  assert.deepEqual(fetched, [patch.cid])
+  assert.equal(fs.existsSync(path.join(dir, 'objects', `${patch.cid}.json`)), false)
+})
+
+test('a damaged own record file is not replaced by the bytes the node holds', async (t) => {
+  const { service, memories, dir, ipfs, serveBlocks } = setup()
+  const errors = t.mock.method(console, 'error', () => {})
+  ipfs.getBlock = serveBlocks
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  const patch = await service.patchMemory('m1')
+  const file = path.join(dir, 'objects', `${patch.cid}.json`)
+  fs.writeFileSync(file, 'damaged')
+  assert.deepEqual((await service.history(first.cid)).unavailable, [patch.cid])
+  assert.equal(fs.readFileSync(file, 'utf8'), 'damaged')
+  assert.equal(errors.mock.callCount(), 1)
+  assert.match(errors.mock.calls[0].arguments[0], new RegExp(patch.cid))
+})
+
+test('missing own record files are fetched again at most eight at a time', async () => {
+  const { service, dir, ipfs, serveBlocks } = setup()
+  const first = await service.publishMemory('m1')
+  const notes = []
+  for (let i = 0; i < 20; i++) notes.push(await service.annotate(first.cid, { note: `Note ${i}.` }))
+  for (const note of notes) fs.unlinkSync(path.join(dir, 'objects', `${note.cid}.json`))
+  let inFlight = 0
+  let most = 0
+  ipfs.getBlock = async (cid) => {
+    most = Math.max(most, ++inFlight)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    inFlight--
+    return serveBlocks(cid)
+  }
+  const history = await service.history(first.cid)
+  assert.deepEqual(history.unavailable, [])
+  assert.equal(history.annotations.length, 20)
+  assert.equal(most, 8)
+})
+
+test('publishing fetches no missing file of an earlier record of the same snapshot, and does not reuse it', async () => {
+  const { service, store, memories, graph, dir, ipfs, serveBlocks } = setup()
+  const setPointers = graph.setRecordPointers
+  graph.setRecordPointers = async () => { throw new Error('neo4j down') }
+  await assert.rejects(service.publishMemory('m1'))
+  graph.setRecordPointers = setPointers
+  const [lost] = await store.list()
+  const note = await service.annotate(lost.cid, { note: 'Context.' })
+  fs.unlinkSync(path.join(dir, 'objects', `${note.cid}.json`))
+  const fetched = []
+  ipfs.getBlock = async (cid) => (fetched.push(cid), serveBlocks(cid))
+  assert.equal(memories.get('m1').record, null)
+  const retry = await service.publishMemory('m1')
+  assert.equal(retry.reused, false)
+  assert.notEqual(retry.cid, lost.cid)
+  assert.deepEqual(fetched, [])
 })
