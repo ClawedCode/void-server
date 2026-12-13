@@ -19,7 +19,7 @@ Phases 1 (federation protocol), 2 (memory sharing network), 2.5 (federation secu
 
 ## Published memory records
 
-Immutable, signed, content-addressed records of shared memories, addressed by CID and never changed. Design: [docs/superpowers/specs/2026-12-11-published-memory-records-design.md](docs/superpowers/specs/2026-12-11-published-memory-records-design.md). The record core (format, append-only store, publish, patch, withdraw, notes, history, unpin refusals, restore that keeps records) import by CID and mirroring of peers' records (peer routes, scheduled job, drop and block, Records tab) are built; see [docs/MEMORIES.md](docs/MEMORIES.md#publishing-a-record).
+Immutable, signed, content-addressed records of shared memories, addressed by CID and never changed. Design: [docs/superpowers/specs/2026-12-11-published-memory-records-design.md](docs/superpowers/specs/2026-12-11-published-memory-records-design.md). The record core (format, append-only store, publish, patch, withdraw, notes, history, unpin refusals, restore that keeps records), import by CID and mirroring of peers' records (peer routes, scheduled job, drop and block, Records tab) are built; see [docs/MEMORIES.md](docs/MEMORIES.md#publishing-a-record).
 
 ### Patch, annotate, withdraw (follow-ups)
 - [ ] A record write (publish, patch, withdraw or note: they share one write step) that fails after the IPFS add leaves a pinned record nothing refers to; sweep or reuse it
@@ -36,7 +36,8 @@ Immutable, signed, content-addressed records of shared memories, addressed by CI
 ### Receiving and mirroring
 - [ ] Restore to graph, and the patch editor for a record with no memory
 - [ ] A setting to propose mirrored `publish` records to the inbox automatically
-- [ ] A record reviewed from the mirror keeps its `peer:` origin and can still be dropped
+- [ ] A record reviewed from the mirror keeps its `peer:` origin and can still be dropped: dropping a mirrored correction, withdrawal or the root of an imported memory removes it from the history here, so a later mirrored withdrawal for that root is not applied
+- [ ] Show dropped records in a root's history as unavailable instead of leaving them out
 - [ ] A resume point that stays unfetchable costs one IPFS timeout per run and moves that peer to the peer route for that run; records below a replaced resume point are not retried from that peer
 - [ ] A mirrored record that keeps being refused for another reason (another version waiting, a full inbox) stays in the pending list until accepted or pushed out by the 1000 cap
 - [ ] The per-author list on the Records tab scans all mirrored records once per author; make it one pass if the mirror grows large
