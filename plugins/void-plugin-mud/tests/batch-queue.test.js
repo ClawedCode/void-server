@@ -163,10 +163,11 @@ test('batch queue: the pending count agrees with the entries after every write (
   const mismatches = []
   const check = async (label) => {
     const expected = (await inner.list()).filter(e => e.status === 'queued' || e.status === 'running').length
-    seen.push(`${label}:${expected}`)
     const { pending } = await queue.status()
     // Recorded, not asserted here: the queue's own error handling would swallow a throw from a store write
     if (pending !== expected) mismatches.push(`${label}: reported ${pending}, entries say ${expected}`)
+    // Last, so a check counted as seen has also recorded any mismatch
+    seen.push(`${label}:${expected}`)
   }
   const store = {
     ...inner,
