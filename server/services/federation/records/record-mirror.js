@@ -15,18 +15,19 @@
 // given up after MAX_RESUME_FAILURES failures in a row; a new cut is added beside it, never in its place.
 // running: when the peer's current run started, cleared when its result is saved. A run that finds it set (the
 // process stopped mid-run) queues the records stored since then that could act, so their apply is not lost.
-// pendingApply: [{ cid, since, attempts, from? }], oldest first, at most MAX_PENDING: stored records whose apply
-// asked to be retried (the graph was down) or failed, the ones a stopped run did not apply, and the ones of an
-// unblocked author. `from` marks a publish record to propose, with the peer it came from. Every run applies them
-// again before asking any peer, with mirroring or IPFS off too, so a withdrawal stored meanwhile is not lost. An
-// entry is given up after MAX_ATTEMPTS failed applies or MAX_PENDING_AGE_MS.
+// pendingApply: [{ cid, kind, root?, since, attempts, from? }], oldest first: stored records whose apply asked to be
+// retried (the graph was down) or failed, the ones a stopped run did not apply, and the ones of an unblocked author.
+// `from` marks a publish record to propose, with the peer it came from. Every run applies them again before asking
+// any peer, with mirroring or IPFS off too, so a withdrawal stored meanwhile is not lost. A withdrawal (one per root)
+// is never given up or pushed out; any other entry is given up after MAX_ATTEMPTS failed applies (a graph that is
+// down does not count), and over MAX_PENDING proposals are pushed out first, then corrections.
 const { HttpError } = require('../../../lib/http-error')
-const { readJson, updateJson } = require('../../../lib/atomic-json')
+const { readJson, updateJson, withLock } = require('../../../lib/atomic-json')
 const { dataPath } = require('../../../utils/data-dir')
 const { getScheduler } = require('../../scheduler')
 const { isRelayOnly } = require('../peer-http')
 const { verifyRecord, isRecordCid } = require('./record-format')
-const { peerOrigin } = require('./record-store')
+const { peerOrigin, PIN_AND_STORE_LOCK } = require('./record-store')
 
 const DEFAULTS = Object.freeze({ mode: 'trusted', maxBytes: 268435456, maxPerPeer: 500, fetchTimeoutMs: 30000, autoPropose: false })
 const MODES = ['trusted', 'verified', 'off']
@@ -38,7 +39,8 @@ const MAX_HEADS = 8
 const MAX_BLOCKED = 1000
 const MAX_PENDING = 1000
 const MAX_ATTEMPTS = 10
-const MAX_PENDING_AGE_MS = 30 * 86400000
+// Publish records proposed to the inbox per peer per run, retries included; the rest wait for a later run
+const MAX_PROPOSALS_PER_PEER = 20
 const MAX_RESUME_POINTS = 4
 const MAX_RESUME_FAILURES = 5
 // The applyMirrored outcomes that did something for the owner
@@ -102,7 +104,8 @@ const peerStates = (raw) => {
   return peers
 }
 
-// The pending list, oldest first: one entry per CID. A bare CID (as an earlier version saved it) starts its age now.
+// The pending list, oldest first: one entry per CID. A bare CID (as an earlier version saved it) starts its age now;
+// its kind is filled in from the store before the next run retries it.
 const pendingEntries = (raw, nowIso) => {
   if (!Array.isArray(raw)) return []
   const entries = new Map()
@@ -113,11 +116,14 @@ const pendingEntries = (raw, nowIso) => {
       cid: entry.cid,
       since: isTime(entry.since) ? entry.since : nowIso,
       attempts: Number.isInteger(entry.attempts) && entry.attempts > 0 ? entry.attempts : 0,
+      ...(typeof entry.kind === 'string' && /^[a-z]{1,20}$/.test(entry.kind) && { kind: entry.kind }),
+      ...(isRecordCid(entry.root) && { root: entry.root }),
       ...(typeof entry.from === 'string' && entry.from && entry.from.length <= 200 && { from: entry.from })
     })
   }
-  return [...entries.values()].slice(-MAX_PENDING)
+  return [...entries.values()]
 }
+const isWithdrawal = (entry) => entry.kind === 'invalidate'
 
 // What a failed peer answer is called in an error: only the HTTP status or a fixed phrase, never text the peer
 // wrote (its JSON `error`, its HTTP reason phrase), which would reach the logs, the state file and status()
@@ -141,7 +147,7 @@ const normalize = (raw, nowIso) => {
   }
 }
 
-const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, notify, features, file = dataPath('federation', 'record-mirror.json'), now = () => new Date(), verify = verifyRecord }) => {
+const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, lineageOf, notify, features, claimOwn = async () => {}, file = dataPath('federation', 'record-mirror.json'), now = () => new Date(), verify = verifyRecord }) => {
   const read = async () => normalize(await readJson(file, {}), now().toISOString())
   const update = (fn) => updateJson(file, {}, async (raw) => {
     const state = normalize(raw, now().toISOString())
@@ -175,19 +181,23 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
     return state.blockedAuthors
   }
 
-  // The author's mirrored corrections and withdrawals were ignored while the author was blocked: one per record
-  // (its withdrawal, else its latest correction) is queued, so the next run applies them
+  // The author's mirrored corrections and withdrawals were ignored while the author was blocked: per record, its
+  // withdrawal, else its current version when that is a correction, is queued, so the next run applies them
   const unblockAuthor = async (author) => {
     assertAuthor(author)
-    const byRoot = new Map()
-    for (const entry of await store.list({ originPrefix: PEER_PREFIX, author })) {
-      if (!APPLICABLE.has(entry.kind) || !entry.root || byRoot.get(entry.root)?.kind === 'invalidate') continue
-      byRoot.set(entry.root, entry)
+    if (!(await isBlocked(author))) return blockedAuthors()
+    const roots = new Set()
+    for (const entry of await store.list({ originPrefix: PEER_PREFIX, author })) if (APPLICABLE.has(entry.kind) && entry.root) roots.add(entry.root)
+    const queued = []
+    for (const root of roots) {
+      const lineage = (await lineageOf(root))?.lineage
+      if (lineage?.withdrawn) queued.push(pendingEntry(lineage.withdrawn.cid, { kind: 'invalidate', root }))
+      else if (lineage && lineage.head !== root) queued.push(pendingEntry(lineage.head, { kind: 'patch', root }))
     }
     const state = await update((s) => {
       if (!s.blockedAuthors.includes(author)) return
       s.blockedAuthors = s.blockedAuthors.filter((a) => a !== author)
-      addPending(s, [...byRoot.values()].map((entry) => pendingEntry(entry.cid)))
+      addPending(s, queued)
     })
     return state.blockedAuthors
   }
@@ -196,23 +206,29 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
   const selectedPeers = (mode) => peers.list().filter((p) => TRUST_BY_MODE[mode].includes(p.trustLevel))
   const trustedIds = () => new Set(peers.list().filter((p) => p.trustLevel === 'trusted').map((p) => p.serverId))
 
-  const pendingEntry = (cid, { attempts = 0, from } = {}) => ({ cid, since: now().toISOString(), attempts, ...(from && { from }) })
+  const pendingEntry = (cid, { kind, root, attempts = 0, from } = {}) =>
+    ({ cid, since: now().toISOString(), attempts, ...(kind && { kind }), ...(root && { root }), ...(from && { from }) })
 
-  // Appends to the pending list, oldest first. Over MAX_PENDING, the oldest proposals go first, then the oldest
-  // others, so publish records to propose cannot push out a withdrawal.
+  // Appends to the pending list, oldest first, with one withdrawal per root. Over MAX_PENDING, the oldest proposals
+  // are pushed out first, then the oldest corrections; a withdrawal never is, so the list can only pass MAX_PENDING
+  // by withdrawals of distinct records.
   const addPending = (state, entries) => {
     const held = new Set(state.pendingApply.map((e) => e.cid))
+    const withdrawn = new Set(state.pendingApply.filter(isWithdrawal).map((e) => e.root))
     for (const entry of entries) {
-      if (held.has(entry.cid)) continue
+      if (held.has(entry.cid) || (isWithdrawal(entry) && entry.root && withdrawn.has(entry.root))) continue
       held.add(entry.cid)
+      if (isWithdrawal(entry)) withdrawn.add(entry.root)
       state.pendingApply.push(entry)
     }
     const over = state.pendingApply.length - MAX_PENDING
     if (over <= 0) return
-    const dropped = new Set(state.pendingApply.filter((e) => e.from).slice(0, over))
-    for (const entry of state.pendingApply) if (dropped.size < over) dropped.add(entry)
-    state.pendingApply = state.pendingApply.filter((e) => !dropped.has(e))
-    console.log(`⚠️ Mirror: ${over} records dropped from the retry list (at most ${MAX_PENDING})`)
+    const dropped = state.pendingApply.filter((e) => e.from).slice(0, over)
+    dropped.push(...state.pendingApply.filter((e) => !e.from && !isWithdrawal(e)).slice(0, over - dropped.length))
+    if (!dropped.length) return
+    const gone = new Set(dropped)
+    state.pendingApply = state.pendingApply.filter((e) => !gone.has(e))
+    console.log(`⚠️ Mirror: ${dropped.length} records dropped from the retry list (at most ${MAX_PENDING}): ${dropped.map((e) => e.cid).join(', ')}`)
   }
   const removePending = (cids) => update((s) => { s.pendingApply = s.pendingApply.filter((e) => !cids.includes(e.cid)) })
 
@@ -229,13 +245,23 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
       return null
     })
 
-  const expired = (entry) => entry.attempts >= MAX_ATTEMPTS || now().getTime() - Date.parse(entry.since) >= MAX_PENDING_AGE_MS
+  // The proposals a run may still make for a peer: MAX_PROPOSALS_PER_PEER, counted across retries and walks
+  const proposalBudget = () => {
+    const made = new Map()
+    return (serverId) => {
+      const count = made.get(serverId) ?? 0
+      if (count >= MAX_PROPOSALS_PER_PEER) return false
+      made.set(serverId, count + 1)
+      return true
+    }
+  }
 
   // The pending list, applied again in order before any peer is asked. A record that answers (without retry), or
   // that the store no longer holds, leaves the list; a retry answer means the graph is still down, so the rest wait.
-  // A rejected apply counts an attempt; an entry with MAX_ATTEMPTS of them, or older than MAX_PENDING_AGE_MS, is
-  // given up. A publish to propose is dropped once autoPropose is off or its peer is no longer trusted.
-  const retryPending = async ({ state, signal }) => {
+  // A rejected apply counts an attempt; any entry but a withdrawal is given up after MAX_ATTEMPTS of them. A publish
+  // to propose is dropped once autoPropose is off or its peer is no longer trusted, and waits for a later run when
+  // the run's proposals for its peer are used up.
+  const retryPending = async ({ state, signal, mayPropose }) => {
     const trusted = trustedIds()
     const done = []
     const failed = []
@@ -249,19 +275,16 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
         done.push(cid)
         continue
       }
-      if (expired(entry)) {
-        givenUp.push(cid)
-        continue
-      }
       const propose = Boolean(from) && state.settings.autoPropose && trusted.has(from)
       if (from && !propose) {
         done.push(cid)
         continue
       }
+      if (propose && !mayPropose(from)) continue
       const answer = await apply(cid, 'retry', { propose })
       if (!answer) {
         failed.push(cid)
-        if (entry.attempts + 1 >= MAX_ATTEMPTS) givenUp.push(cid)
+        if (!isWithdrawal(entry) && entry.attempts + 1 >= MAX_ATTEMPTS) givenUp.push(cid)
         continue
       }
       if (answer.retry) break
@@ -275,35 +298,44 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
         s.pendingApply = s.pendingApply.filter((e) => !gone.has(e.cid))
         for (const e of s.pendingApply) if (failed.includes(e.cid)) e.attempts++
       })
-      if (givenUp.length) console.log(`⚠️ Mirror: ${givenUp.length} records given up after ${MAX_ATTEMPTS} failed applies or ${MAX_PENDING_AGE_MS / 86400000} days on the retry list`)
+      if (givenUp.length) console.log(`⚠️ Mirror: given up after ${MAX_ATTEMPTS} failed applies: ${givenUp.join(', ')}`)
       console.log(`🪞 Mirror: ${applied} pending records applied, ${acted} acted, ${state.pendingApply.length - done.length - givenUp.length} still pending`)
     }
     return { applied, acted }
   }
 
   // Before a run: the records a stopped run stored and never applied are queued (its `running` mark is still set),
-  // and the saved state of peers no longer in the peer list (removed, not merely blocked) is pruned
+  // the kind of pending entries saved without one is filled in from the store, and the saved state of peers no
+  // longer in the peer list (removed, not merely blocked) is pruned
   const prepare = async (state) => {
     const known = new Set(peers.known())
     const interrupted = Object.entries(state.peers).filter(([, saved]) => saved.running)
     const removed = Object.keys(state.peers).filter((serverId) => !known.has(serverId))
-    if (!interrupted.length && !removed.length) return state
+    const untyped = state.pendingApply.some((e) => !e.kind)
+    if (!interrupted.length && !removed.length && !untyped) return state
     const trusted = trustedIds()
     const queued = []
     for (const [serverId, { running }] of interrupted) {
       const propose = state.settings.autoPropose && trusted.has(serverId)
       const before = queued.length
-      for (const entry of await store.list({ origin: `${PEER_PREFIX}${serverId}` })) {
-        if (entry.at < running) continue
-        if (APPLICABLE.has(entry.kind)) queued.push(pendingEntry(entry.cid))
-        else if (propose && entry.kind === 'publish') queued.push(pendingEntry(entry.cid, { from: serverId }))
+      for (const { cid, kind, root, at } of await store.list({ origin: `${PEER_PREFIX}${serverId}` })) {
+        if (at < running) continue
+        if (APPLICABLE.has(kind)) queued.push(pendingEntry(cid, { kind, root }))
+        else if (propose && kind === 'publish') queued.push(pendingEntry(cid, { kind, from: serverId }))
       }
       console.log(`🪞 Mirror ${serverId}: the last run stopped before it finished; ${queued.length - before} stored records queued to apply`)
     }
     if (removed.length) console.log(`🪞 Mirror: saved state of ${removed.length} removed peers pruned`)
+    const held = untyped ? new Map((await store.list()).map((e) => [e.cid, e])) : new Map()
     return update((s) => {
       for (const [serverId] of interrupted) if (s.peers[serverId]) delete s.peers[serverId].running
       for (const serverId of removed) delete s.peers[serverId]
+      for (const e of s.pendingApply) {
+        const entry = e.kind ? null : held.get(e.cid)
+        if (!entry) continue
+        e.kind = entry.kind
+        if (entry.root) e.root = entry.root
+      }
       addPending(s, queued)
     })
   }
@@ -320,7 +352,7 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
     // Publish records from a trusted peer are proposed to the inbox only with autoPropose on
     const propose = settings.autoPropose && peer.trustLevel === 'trusted'
     const walks = [] // the CIDs stored by each walk, newest first
-    const applicable = new Map() // the stored CIDs applyMirrored can act on -> the peer to note for a proposal
+    const storedInfo = new Map() // every stored CID -> { kind, root, from }: from names this peer on a publish to propose
     let count = 0
     let error = null
     let useRoute = false // set by the first IPFS failure for this peer in this run
@@ -345,13 +377,16 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
       return { bytes: answer.bytes, fromRoute: true }
     }
 
-    // Pins (or adds) and stores one verified record; resolves an error message, or null when it is stored. A pin
-    // whose store write fails is removed again, so no pin is left without its record entry.
-    const keep = async (cid, bytes, fromRoute) => {
+    // Pins (or adds) and stores one verified record, under the lock a failed import takes its pins back in; resolves
+    // an error message, or null when it is stored. A failure is logged with its cause. When the store write fails,
+    // the pin is taken back only if this call added it (the pin registry did not list it before) and the store still
+    // does not hold the record, so a pin something else needs is never removed.
+    const keep = (cid, bytes, fromRoute) => withLock(PIN_AND_STORE_LOCK, async () => {
       const failure = (message, err) => {
         console.log(`⚠️ Mirror ${serverId}: ${message} (${causeOf(err)})`)
         return message
       }
+      const pinnedBefore = await ipfs.pinnedCids().then((cids) => cids.includes(cid), () => null)
       if (fromRoute) {
         const added = await ipfs.addRecord(bytes, cid).catch((err) => {
           failure(`Could not add ${cid} to IPFS`, err)
@@ -363,10 +398,18 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
         if (pinError) return failure(`Could not pin ${cid}`, pinError)
       }
       const storeError = await store.add({ cid, bytes, origin }).then(() => null, (err) => err ?? new Error('unknown'))
-      if (!storeError) return null
-      await ipfs.unpin(cid).catch((err) => console.log(`⚠️ Mirror ${serverId}: could not unpin ${cid} after the failed store (${causeOf(err)})`))
-      return failure(`Could not store ${cid}`, storeError)
-    }
+      if (storeError) {
+        if (pinnedBefore === false && !(await store.has(cid))) {
+          await ipfs.unpin(cid).catch((err) => console.log(`⚠️ Mirror ${serverId}: could not unpin ${cid} after the failed store (${causeOf(err)})`))
+        }
+        return failure(`Could not store ${cid}`, storeError)
+      }
+      // A record by a wallet on this server is own from the moment it is stored, so it is never unpinned or dropped
+      return claimOwn(cid).then(() => null, (err) => {
+        console.log(`⚠️ Could not claim record ${cid} as own: ${err.message}`)
+        return null
+      })
+    })
 
     // One walk down `author`'s chain, from a resume point or (point null) from the head. Resolves { at, failed }:
     // at is undefined when the walk reached a held or dropped record or the chain's start; otherwise where a later
@@ -413,8 +456,7 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
         run.usedBytes += fetched.bytes.length
         stored.push(cid)
         const { kind } = verified.record
-        if (APPLICABLE.has(kind)) applicable.set(cid, undefined)
-        else if (propose && kind === 'publish') applicable.set(cid, serverId)
+        storedInfo.set(cid, { kind, root: verified.record.root ?? undefined, from: propose && kind === 'publish' ? serverId : undefined })
         count++
         cid = verified.record.prev
       }
@@ -471,15 +513,17 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
     let acted = 0
     const pending = []
     for (const cid of storedCids) {
-      const from = applicable.get(cid)
-      // A stopped run (shutdown) applies nothing more: what could act is applied at the start of the next run
-      if (run.signal?.aborted) {
-        if (applicable.has(cid)) pending.push(pendingEntry(cid, { from }))
+      const entry = storedInfo.get(cid)
+      const canAct = APPLICABLE.has(entry.kind) || Boolean(entry.from)
+      // A stopped run (shutdown) applies nothing more, and a proposal over this run's budget waits: what could act
+      // is applied at the start of a later run
+      if (run.signal?.aborted || (entry.from && !run.mayPropose(serverId))) {
+        if (canAct) pending.push(pendingEntry(cid, entry))
         continue
       }
-      const answer = await apply(cid, serverId, { propose: Boolean(from) })
-      if (!answer) pending.push(pendingEntry(cid, { attempts: 1, from }))
-      else if (answer.retry) pending.push(pendingEntry(cid, { from }))
+      const answer = await apply(cid, serverId, { propose: Boolean(entry.from) })
+      if (!answer) pending.push(pendingEntry(cid, { ...entry, attempts: 1 }))
+      else if (answer.retry) pending.push(pendingEntry(cid, entry))
       else if (ACTED.has(answer.outcome)) acted++
     }
 
@@ -522,8 +566,9 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
   const runOnce = async ({ signal } = {}) => {
     const state = await prepare(await read())
     const { settings } = state
+    const mayPropose = proposalBudget()
     // Applying needs neither the mode nor IPFS, so the pending list is retried in every run
-    const retried = await retryPending({ state, signal })
+    const retried = await retryPending({ state, signal, mayPropose })
     const selected = selectedPeers(settings.mode)
     const off = settings.mode === 'off' ? 'Mirroring is off' : !features.isEnabled('ipfs') ? 'The IPFS feature is off' : null
     if (off) {
@@ -534,6 +579,7 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
 
     const run = {
       state,
+      mayPropose,
       settings,
       signal,
       blocked: new Set(state.blockedAuthors),
@@ -675,7 +721,13 @@ const getRecordMirror = () => {
   const { getFeatureRegistry } = require('../../feature-registry')
   shared = createRecordMirror({
     store: getRecordStore(),
-    ipfs: { getBlock: ipfsService.getBlock, pinCid: ipfsService.pinCid, unpin: ipfsService.unpin, addRecord: ipfsAddRecord },
+    ipfs: {
+      getBlock: ipfsService.getBlock,
+      pinCid: ipfsService.pinCid,
+      unpin: ipfsService.unpin,
+      addRecord: ipfsAddRecord,
+      pinnedCids: async () => (await ipfsService.listPins()).map((p) => p.cid)
+    },
     peers: {
       list: () => getFederationService().listPeers(),
       // Every peer still in the peer list, blocked ones included: saved state of any other is pruned
@@ -684,8 +736,10 @@ const getRecordMirror = () => {
     fetchPeer: (peer, path, options) => peerRequest(peer.endpoint, path, { ...options, signedBy: getFederationService(), audience: peer.serverId }),
     // Required here, not at load: the importer asks the mirror whether an author is blocked
     applyMirrored: (cid, options) => require('./record-import').getRecordImporter().applyMirrored(cid, options),
+    lineageOf: (root) => require('./record-service').getRecordService().lineageOf(root),
     notify: (notification) => getNotifications().notify(notification),
-    features: getFeatureRegistry()
+    features: getFeatureRegistry(),
+    claimOwn: (cid) => require('./record-service').getRecordService().claimOwnRecords({ cid })
   })
   return shared
 }

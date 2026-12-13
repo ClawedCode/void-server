@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { RefreshCw, Code, X } from 'lucide-react';
 import { usePluginApi } from '@void/contexts/PluginContext';
+import { useOwnerObject } from '@void/hooks/useOwnerObjectUrl';
 import { gamePath } from '../hooks/useMudGame';
 import { withCardCsp } from '../lib/gameView';
 
@@ -10,35 +11,20 @@ const failure = async res => {
   return new Error(data?.error || `Card unavailable (${res.status})`);
 };
 
+// The same message for a failed image load (the server's error, else the status, else the network error)
+const errorMessage = error => error.data?.error || (error.status ? `Card unavailable (${error.status})` : error.message);
+
 /**
  * PNG of one turn card. Render routes need the owner key, so the image is fetched with
- * the plugin API's fetch and shown through an object URL (revoked on change/unmount). When the renderer
+ * the owner credential and shown through an object URL (useOwnerObject; revoked on change/unmount). When the renderer
  * is unavailable the error is shown and the saved HTML can be previewed in a sandboxed frame.
  * onStatus('loading' | 'loaded' | 'error') reports progress to the parent.
  */
 export default function TurnCard({ gameId, turn, version, onRerender, onStatus, large = false }) {
   const api = usePluginApi();
-  const [card, setCard] = useState({ url: null, error: null, status: 'loading' });
+  const loaded = useOwnerObject(api.url(gamePath(gameId, `/renders/turn-${turn}.png?v=${version}`)));
+  const card = { url: loaded.url, status: loaded.status, error: loaded.error && errorMessage(loaded.error) };
   const [html, setHtml] = useState(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    let objectUrl = null;
-    setCard({ url: null, error: null, status: 'loading' });
-    api.fetch(gamePath(gameId, `/renders/turn-${turn}.png?v=${version}`))
-      .then(async res => (res.ok ? res.blob() : Promise.reject(await failure(res))))
-      .then(blob => {
-        if (cancelled) return;
-        objectUrl = URL.createObjectURL(blob);
-        setCard({ url: objectUrl, error: null, status: 'loaded' });
-      }, err => {
-        if (!cancelled) setCard({ url: null, error: err.message, status: 'error' });
-      });
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [api, gameId, turn, version]);
 
   useEffect(() => {
     onStatus?.(card.status);

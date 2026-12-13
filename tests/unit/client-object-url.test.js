@@ -45,6 +45,17 @@ test('loadObjectUrl reports a failed answer with its status', async () => {
   assert.equal(errors[0].status, 404)
 })
 
+test('loadObjectUrl keeps the server\'s JSON error message and body', async () => {
+  const { loadObjectUrl } = await load()
+  const errors = []
+  const answer = new Response(JSON.stringify({ success: false, error: 'Renderer unavailable' }), { status: 503, headers: { 'content-type': 'application/json' } })
+  loadObjectUrl('/api/x', { fetch: async () => answer, onUrl: () => assert.fail('no url'), onError: (e) => errors.push(e), urls: fakeUrls() })
+  await settle()
+  assert.equal(errors[0].message, 'Renderer unavailable')
+  assert.equal(errors[0].status, 503)
+  assert.equal(errors[0].data.error, 'Renderer unavailable')
+})
+
 test('loadObjectUrl stays silent and creates nothing once cleaned up before the file arrives', async () => {
   const { loadObjectUrl } = await load()
   const urls = fakeUrls()

@@ -46,7 +46,7 @@ function setup(t, { peers = [peer('void-a')], settings, storeNow, mirror: overri
   const ipfsBlocks = new Map()
   const served = new Map() // serverId -> { heads, blocks }
   const calls = { get: [], pin: [], add: [], unpin: [], fetch: [], applied: [], notified: [] }
-  const behaviour = { unpinError: null, pinError: null, addResult: null, onPin: null, headFails: new Set(), headAnswer: new Map(), apply: async (cid) => ({ cid, outcome: 'ignored' }), featuresOff: new Set() }
+  const behaviour = { pinnedBefore: new Set(), unpinError: null, pinError: null, addResult: null, onPin: null, headFails: new Set(), headAnswer: new Map(), apply: async (cid) => ({ cid, outcome: 'ignored' }), featuresOff: new Set() }
   const ipfs = {
     getBlock: async (cid, options) => {
       calls.get.push([cid, options])
@@ -65,7 +65,8 @@ function setup(t, { peers = [peer('void-a')], settings, storeNow, mirror: overri
     unpin: async (cid) => {
       calls.unpin.push(cid)
       if (behaviour.unpinError) throw behaviour.unpinError
-    }
+    },
+    pinnedCids: async () => [...behaviour.pinnedBefore]
   }
   const fetchPeer = async (target, requestPath, options) => {
     calls.fetch.push([target.serverId, requestPath, options])
@@ -90,6 +91,7 @@ function setup(t, { peers = [peer('void-a')], settings, storeNow, mirror: overri
       calls.applied.push(cid)
       return behaviour.apply(cid, options)
     },
+    lineageOf: (root) => createRecordService({ store, wallet: { author: () => null }, ipfs: {}, graph: {}, features: { isEnabled: () => true } }).lineageOf(root),
     notify: async (notification) => { calls.notified.push(notification) },
     features: { isEnabled: (id) => !behaviour.featuresOff.has(id) },
     file,
@@ -1101,32 +1103,79 @@ test('over 1000 pending, proposals are dropped before corrections and withdrawal
   assert.deepEqual(pending.slice(-2).map((e) => e.cid), [records[1].cid, records[2].cid])
 })
 
-test('a pending record refused every time is given up after 10 failed applies; one older than 30 days is given up unapplied', async (t) => {
-  const records = chain(alice, 2)
+test('a pending correction refused every time is given up after 10 failed applies, named in the log; Neo4j down does not count', async (t) => {
+  const records = chain(alice, 1)
   const ctx = setup(t)
   for (const r of records) await ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: 'peer:void-a' })
-  fs.writeFileSync(ctx.file, JSON.stringify({
-    settings: { mode: 'off' },
-    pendingApply: [
-      { cid: records[0].cid, since: '2026-12-12T00:00:00.000Z', attempts: 8 },
-      { cid: records[1].cid, since: '2026-11-13T12:00:00.000Z', attempts: 0 }
-    ]
-  }))
-  ctx.behaviour.apply = async () => { throw Object.assign(new Error('another version waits'), { status: 409 }) }
+  const entry = { cid: records[0].cid, kind: 'patch', since: '2026-01-01T00:00:00.000Z', attempts: 8 }
+  fs.writeFileSync(ctx.file, JSON.stringify({ settings: { mode: 'off' }, pendingApply: [entry] }))
 
-  await ctx.mirror.runOnce()
-  // The old one is dropped without an apply; the refused one counts its ninth attempt
-  assert.deepEqual(ctx.calls.applied, [records[0].cid])
-  assert.deepEqual(ctx.state().pendingApply, [{ cid: records[0].cid, since: '2026-12-12T00:00:00.000Z', attempts: 9 }])
-  await ctx.mirror.runOnce()
-  assert.deepEqual(ctx.state().pendingApply, [])
-  assert.ok(ctx.logLines().some((line) => /1 records given up after 10 failed applies or 30 days/.test(line)))
-
-  // A retry answer (Neo4j down) does not count as a failed apply
-  fs.writeFileSync(ctx.file, JSON.stringify({ settings: { mode: 'off' }, pendingApply: [{ cid: records[0].cid, since: '2026-12-13T00:00:00.000Z', attempts: 9 }] }))
+  // Waiting for Neo4j, however long, counts nothing
   ctx.behaviour.apply = async (cid) => ({ cid, outcome: 'ignored', retry: true })
   await ctx.mirror.runOnce()
-  assert.deepEqual(ctx.state().pendingApply, [{ cid: records[0].cid, since: '2026-12-13T00:00:00.000Z', attempts: 9 }])
+  assert.deepEqual(ctx.state().pendingApply, [entry])
+
+  ctx.behaviour.apply = async () => { throw Object.assign(new Error('another version waits'), { status: 409 }) }
+  await ctx.mirror.runOnce()
+  assert.deepEqual(ctx.state().pendingApply, [{ ...entry, attempts: 9 }])
+  await ctx.mirror.runOnce()
+  assert.deepEqual(ctx.state().pendingApply, [])
+  assert.ok(ctx.logLines().some((line) => line.includes(`given up after 10 failed applies: ${records[0].cid}`)))
+})
+
+test('a pending withdrawal is never given up, nor pushed out by a full list; one per record is kept', async (t) => {
+  const p = make(alice, { kind: 'publish', memory: snapshot('p') })
+  const w = make(alice, { kind: 'invalidate', root: p.cid, target: p.cid, prev: p.cid })
+  const w2 = make(alice, { kind: 'invalidate', root: p.cid, target: p.cid, prev: w.cid, note: 'again' })
+  const ctx = setup(t)
+  for (const r of [w, w2]) await ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: 'peer:void-a' })
+  fs.writeFileSync(ctx.file, JSON.stringify({ settings: { mode: 'off' }, pendingApply: [{ cid: w.cid, kind: 'invalidate', root: p.cid, since: '2026-01-01T00:00:00.000Z', attempts: 50 }] }))
+  ctx.behaviour.apply = async () => { throw new Error('notifications down') }
+  await ctx.mirror.runOnce()
+  assert.deepEqual(ctx.state().pendingApply.map((e) => [e.cid, e.attempts]), [[w.cid, 51]])
+
+  // A second withdrawal of the same record is not queued beside it
+  const corrections = Array.from({ length: 999 }, (_, i) => ({ cid: cidOf(Buffer.from(`fix ${i}`)), kind: 'patch', since: '2026-12-13T00:00:00.000Z', attempts: 0 }))
+  fs.writeFileSync(ctx.file, JSON.stringify({ settings: { mode: 'off' }, pendingApply: [ctx.state().pendingApply[0], ...corrections] }))
+  ctx.behaviour.apply = async (cid) => ({ cid, outcome: 'ignored', retry: true })
+  const records = chain(bob, 2)
+  ctx.serve('void-a', [head(bob, records)])
+  ctx.inIpfs(records)
+  await ctx.mirror.updateSettings({ mode: 'trusted' })
+  await ctx.mirror.runOnce()
+  const pending = ctx.state().pendingApply
+  assert.equal(pending.length, 1000)
+  assert.equal(pending[0].cid, w.cid, 'the withdrawal stays at the front')
+  assert.equal(pending.filter((e) => e.kind === 'invalidate').length, 1)
+  assert.ok(ctx.logLines().some((line) => line.includes(`2 records dropped from the retry list (at most 1000): ${corrections[0].cid}, ${corrections[1].cid}`)))
+})
+
+test('pending entries saved without a kind get it from the store, so a withdrawal among them is kept', async (t) => {
+  const p = make(alice, { kind: 'publish', memory: snapshot('p') })
+  const w = make(alice, { kind: 'invalidate', root: p.cid, target: p.cid, prev: p.cid })
+  const ctx = setup(t, { settings: { mode: 'off' } })
+  await ctx.store.add({ cid: w.cid, bytes: w.bytes, origin: 'peer:void-a' })
+  fs.writeFileSync(ctx.file, JSON.stringify({ settings: { mode: 'off' }, pendingApply: [w.cid] }))
+  ctx.behaviour.apply = async (cid) => ({ cid, outcome: 'ignored', retry: true })
+  await ctx.mirror.runOnce()
+  assert.deepEqual(ctx.state().pendingApply, [{ cid: w.cid, since: '2026-12-13T12:00:00.000Z', attempts: 0, kind: 'invalidate', root: p.cid }])
+})
+
+test('at most 20 publish records per peer are proposed in a run; the rest wait on the list for later runs', async (t) => {
+  const records = chain(alice, 25)
+  const ctx = setup(t, { settings: { autoPropose: true } })
+  ctx.serve('void-a', [head(alice, records)])
+  ctx.inIpfs(records)
+  ctx.behaviour.apply = async (cid, options) => ({ cid, outcome: options?.propose ? 'held' : 'ignored' })
+  const [a] = (await ctx.mirror.runOnce()).peers
+  assert.equal(a.stored, 25)
+  assert.equal(a.acted, 20)
+  assert.deepEqual(ctx.state().pendingApply.map((e) => [e.cid, e.from, e.kind]), records.slice(20).map((r) => [r.cid, 'void-a', 'publish']))
+
+  ctx.calls.applied.length = 0
+  const next = await ctx.mirror.runOnce()
+  assert.deepEqual(next.retried, { applied: 5, acted: 5 })
+  assert.deepEqual(ctx.pendingCids(), [])
 })
 
 test('a pending list saved as bare CIDs still reads, each starting its age now', async (t) => {
@@ -1148,7 +1197,8 @@ test('unblocking an author queues their mirrored corrections and withdrawals, on
     imported: [{ id: 'mem_p', root: p.cid, head: p.cid, text: 'Imported earlier' }, { id: 'mem_q', root: q.cid, head: q.cid, text: 'Also imported' }]
   })
   for (const r of [p, q]) await ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: ORIGIN.CID_IMPORT })
-  for (const r of [a1, a2, w, aq]) await ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: 'peer:void-a' })
+  // The latest correction arrives first: the record's current version, not the arrival order, decides what is queued
+  for (const r of [a2, a1, w, aq]) await ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: 'peer:void-a' })
   graphUp.value = true
   await ctx.mirror.blockAuthor(alice.author)
   // While blocked, a retry of the withdrawal is ignored and leaves the list
@@ -1223,6 +1273,14 @@ test('a store write that fails after the pin removes the pin and logs the cause;
   assert.deepEqual(ctx.calls.unpin, [records[0].cid])
   assert.ok(ctx.logLines().some((line) => line.includes(`IPFS could not fetch ${records[0].cid} (IPFS API timeout)`)))
 
+  // A pin that was there before this run (another feature's) is never taken back
+  ctx.calls.unpin.length = 0
+  ctx.behaviour.pinnedBefore.add(records[0].cid)
+  ctx.inIpfs(records)
+  await ctx.mirror.runOnce()
+  assert.deepEqual(ctx.calls.unpin, [])
+  ctx.behaviour.pinnedBefore.clear()
+
   ctx.behaviour.pinError = Object.assign(new Error('pin refused'), { code: 'EPIN' })
   ctx.inIpfs(records)
   await ctx.mirror.runOnce()
@@ -1248,4 +1306,22 @@ test('authors() reads the store once, not once per author', async (t) => {
   assert.equal((await ctx.mirror.authors({ limit: 200 })).length, 2)
   assert.equal(byAuthor.mock.callCount(), 1)
   assert.equal(list.mock.callCount() + usage.mock.callCount(), 0)
+})
+
+test('each stored record is offered to be claimed as own, after it is stored; a claim that fails stores it anyway', async (t) => {
+  const records = chain(alice, 2)
+  const claimed = []
+  const ctx = setup(t, { mirror: { claimOwn: async (cid) => { claimed.push([cid, await ctxStore().has(cid)]) } } })
+  const ctxStore = () => ctx.store
+  ctx.serve('void-a', [head(alice, records)])
+  ctx.inIpfs(records)
+  assert.equal((await ctx.mirror.runOnce()).stored, 2)
+  assert.deepEqual(claimed.sort(), ctx.cids(records).map((cid) => [cid, true]).sort())
+
+  const more = chain(bob, 1)
+  const failing = setup(t, { mirror: { claimOwn: async () => { throw new Error('wallet file unreadable') } } })
+  failing.serve('void-a', [head(bob, more)])
+  failing.inIpfs(more)
+  assert.equal((await failing.mirror.runOnce()).stored, 1)
+  assert.deepEqual(await held(failing.store, more), [true])
 })
