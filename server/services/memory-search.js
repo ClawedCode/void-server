@@ -9,7 +9,8 @@
  * Every result carries its provenance: which lists it came from, its rank and score in each, and
  * the fused score. The search as a whole reports a `mode` and `notes` so callers can tell when it
  * ran degraded:
- * - no embedding (embedding model unreachable): full-text only, note `embedding-unavailable`
+ * - no embedding (embedding model unreachable, or no answer within QUERY_EMBEDDING_TIMEOUT_MS): full-text
+ *   only, note `embedding-unavailable`
  * - query embedding size differs from the index: full-text only, note `vector-dimension-mismatch`;
  *   the index is rebuilt for the new size in the background
  * - Neo4j without vector indexes: in-process cosine similarity over stored embeddings (fallback
@@ -137,15 +138,38 @@ const modeOf = (vectorUsed, inProcess, textUsed) => {
   return textUsed ? 'fulltext-only' : 'none'
 }
 
+// How long a search waits for the query embedding before it goes on with full-text only. A model server
+// that is loading the model, or busy with another one, can take minutes to answer.
+const QUERY_EMBEDDING_TIMEOUT_MS = 10000
+
 /**
  * @param {object} deps
  * @param {{read: Function}} deps.db
  * @param {{isAvailable: Function, generateEmbedding: Function, cosineSimilarity: Function}} deps.embedding
  * @param {{ready: Function, status: Function, ensureVectorDimension: Function}} deps.indexes
  * @param {number} [deps.k] RRF constant
+ * @param {number} [deps.queryEmbeddingTimeoutMs] how long a search waits for its query embedding
  */
-function createHybridSearch({ db, embedding, indexes, k = DEFAULT_RRF_K, log = console.log }) {
+function createHybridSearch({ db, embedding, indexes, k = DEFAULT_RRF_K, queryEmbeddingTimeoutMs = QUERY_EMBEDDING_TIMEOUT_MS, log = console.log }) {
   let warnedInProcess = false
+
+  // The query's embedding, or null when the model is unreachable, fails or is too slow. A slow request
+  // is left to finish: it loads the model for the next search.
+  const embedQuery = async (text) => {
+    if (!await embedding.isAvailable()) return null
+    let timer
+    const timedOut = new Promise((resolve) => {
+      timer = setTimeout(() => {
+        log(`⚠️ Embedding model did not answer within ${queryEmbeddingTimeoutMs}ms: searching memories by text only`)
+        resolve(null)
+      }, queryEmbeddingTimeoutMs)
+    })
+    const embedded = embedding.generateEmbedding(text).catch((err) => {
+      log(`⚠️ Query embedding failed (${err.message}): searching memories by text only`)
+      return null
+    })
+    return Promise.race([embedded, timedOut]).finally(() => clearTimeout(timer))
+  }
 
   const rebuildFor = (dimension) => {
     indexes.ensureVectorDimension(dimension)
@@ -168,7 +192,7 @@ function createHybridSearch({ db, embedding, indexes, k = DEFAULT_RRF_K, log = c
   }
 
   const vectorHits = async (text, candidates, status, scopes) => {
-    const queryVector = (await embedding.isAvailable()) ? await embedding.generateEmbedding(text) : null
+    const queryVector = await embedQuery(text)
     if (!queryVector) return { hits: [], note: 'embedding-unavailable' }
 
     if (status.vectorSupported === false) {

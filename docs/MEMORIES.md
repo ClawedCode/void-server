@@ -194,12 +194,12 @@ Duplicates are removed, the list is ranked and the top memories are injected int
 
 ### Indexes and Fallbacks
 
-The indexes are created when Neo4j connects (`CREATE ... INDEX ... IF NOT EXISTS`, so this is safe to repeat). The vector index is sized to the embedding model: the server embeds a probe text to learn the dimension, or, when Ollama is down, uses the most common size among stored embeddings. If neither is available the vector index waits until the first search with an embedding.
+The indexes are created when Neo4j connects (`CREATE ... INDEX ... IF NOT EXISTS`, so this is safe to repeat). The vector index is sized to the embedding model: the server embeds a probe text to learn the dimension, or, when Ollama is down or does not answer the probe within 10 seconds, uses the most common size among stored embeddings. If neither is available the vector index waits until the first search with an embedding.
 
 | Situation | What search does | Reported as |
 |-----------|------------------|-------------|
 | Normal | Vector + full-text, fused | mode `hybrid` |
-| Ollama unreachable | Full-text only | `fulltext-only`, note `embedding-unavailable` |
+| Ollama unreachable, or the query embedding fails or takes longer than 10 seconds (model loading, or busy with another model) | Full-text only | `fulltext-only`, note `embedding-unavailable` |
 | Embedding model changed size | The vector index is dropped and re-created for the new size; memories embedded with the old model are left out of vector search until re-embedded (count shown on the Hygiene tab and logged) | note `vector-dimension-mismatch` while rebuilding, then `reembed-needed` |
 | Neo4j older than 5.11 (no vector indexes) | Cosine similarity computed in the server over every stored embedding (slow on large graphs; logged as a warning) | `hybrid-in-process-vector`, note `vector-index-unsupported` |
 | Neo4j offline | Nothing is searched; the call answers 503 (as does listing, reading or creating a memory) | none |

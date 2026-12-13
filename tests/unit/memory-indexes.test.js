@@ -117,6 +117,26 @@ test('with Ollama down the dimension comes from a stored embedding', async () =>
   assert.equal(idx.status().dimensionSource, 'stored-embedding')
 })
 
+test('a model that is slow to report its dimension does not hold up the setup', async () => {
+  const logs = []
+  const db = fakeDb({ storedDimension: 384 })
+  const idx = createMemoryIndexes({ db, embedding: { getDimension: () => new Promise(() => {}) }, probeTimeoutMs: 20, log: (m) => logs.push(m) })
+  await idx.ensure()
+  assert.ok(db.writes.includes(vectorIndexStatement(384)))
+  assert.equal(idx.status().dimensionSource, 'stored-embedding')
+  assert.ok(logs.some(l => l.includes('⚠️') && l.includes('20ms')))
+})
+
+test('a failing dimension probe is treated like an unreachable model', async () => {
+  const logs = []
+  const db = fakeDb()
+  const idx = createMemoryIndexes({ db, embedding: { getDimension: async () => { throw new Error('fetch failed') } }, log: (m) => logs.push(m) })
+  await idx.ensure()
+  assert.equal(idx.status().checked, true)
+  assert.equal(idx.status().vectorDimension, null)
+  assert.ok(logs.some(l => l.includes('fetch failed')))
+})
+
 test('with no dimension known the vector index is deferred, not guessed', async () => {
   const logs = []
   const db = fakeDb()

@@ -49,7 +49,7 @@ const MODE_TEXT = {
 };
 
 const NOTE_TEXT = {
-  'embedding-unavailable': 'Embedding model unreachable: vector search skipped',
+  'embedding-unavailable': 'Embedding model unreachable or too slow: vector search skipped',
   'vector-dimension-mismatch':
     'Query embedding dimension differs from the vector index: vector search skipped while the index is rebuilt',
   'vector-index-pending': 'Vector index not built yet: vector search skipped',
