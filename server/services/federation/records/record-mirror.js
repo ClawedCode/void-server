@@ -384,12 +384,14 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, line
     // an error message, or null when it is stored. A failure is logged with its cause. When the store write fails,
     // the pin is taken back only if this call added it (the pin registry did not list it before) and the store still
     // does not hold the record, so a pin something else needs is never removed.
+    let pinned // the pin registry, read once per peer run and kept current as this run pins; null when unreadable
     const keep = (cid, bytes, fromRoute) => withLock(PIN_AND_STORE_LOCK, async () => {
       const failure = (message, err) => {
         console.log(`⚠️ Mirror ${serverId}: ${message} (${causeOf(err)})`)
         return message
       }
-      const pinnedBefore = await ipfs.pinnedCids().then((cids) => cids.includes(cid), () => null)
+      pinned ??= await ipfs.pinnedCids().then((cids) => new Set(cids), () => null)
+      const pinnedBefore = pinned ? pinned.has(cid) : null
       if (fromRoute) {
         const added = await ipfs.addRecord(bytes, cid).catch((err) => {
           failure(`Could not add ${cid} to IPFS`, err)
@@ -407,6 +409,7 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, line
         }
         return failure(`Could not store ${cid}`, storeError)
       }
+      pinned?.add(cid)
       // A record by a wallet on this server is own from the moment it is stored, so it is never unpinned or dropped
       return claimOwn(cid).then(() => null, (err) => {
         console.log(`⚠️ Could not claim record ${cid} as own: ${err.message}`)

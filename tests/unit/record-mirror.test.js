@@ -67,7 +67,10 @@ function setup(t, { peers = [peer('void-a')], settings, storeNow, mirror: overri
       calls.unpin.push(cid)
       if (behaviour.unpinError) throw behaviour.unpinError
     },
-    pinnedCids: async () => [...behaviour.pinnedBefore]
+    pinnedCids: async () => {
+      calls.pinnedReads = (calls.pinnedReads ?? 0) + 1
+      return [...behaviour.pinnedBefore]
+    }
   }
   const fetchPeer = async (target, requestPath, options) => {
     calls.fetch.push([target.serverId, requestPath, options])
@@ -119,6 +122,8 @@ test('a three-record chain is stored with the peer origin and pinned', async (t)
   ctx.inIpfs(records)
 
   const result = await ctx.mirror.runOnce()
+  // The pin registry is read once for the peer's run, not once per record
+  assert.equal(ctx.calls.pinnedReads, 1)
   assert.equal(result.stored, 3)
   assert.equal(result.stoppedForBudget, false)
   assert.deepEqual(result.peers, [{ serverId: 'void-a', result: 'ok', stored: 3, acted: 0 }])
