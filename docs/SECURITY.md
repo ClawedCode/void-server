@@ -307,6 +307,18 @@ A memory scoped to a space or a person (see [MEMORIES.md](MEMORIES.md#scopes)) n
 
 Within the server, scopes separate recall contexts (a chat's space, an MCP or plugin call naming a person); they are not an access-control boundary between callers the owner has already authorised.
 
+### Published Records
+
+A shared memory can be published as a signed, content-addressed record ([ADR 0014](decisions/0014-published-memory-records.md), [MEMORIES.md](MEMORIES.md#publishing-a-record)).
+
+- **Owner only.** Publishing, publishing again, patching, withdrawing, notes, restoring to the graph, import by CID and keeping a withdrawn import are owner routes (`requireFederationRole('admin')`). With the federation feature off they answer the feature-off 404; with the wallet or IPFS feature off, or no wallet, publishing answers 409 saying which.
+- **What a record holds.** Only a `shared` memory is published, and a record carries only its text, context, category, tags, importance, stage and timestamp, with the author's key, time, links to other records and an optional note: no memory ids, embeddings, chat ids or paths.
+- **Signatures and verification.** A record is signed by the default signing wallet over `void-record:v1:` and the SHA-256 of its canonical bytes. Every record, own or received, is checked before it is pinned or stored: at most 64 KiB, the exact fields of its kind, canonical bytes, an Ed25519 signature of exactly 64 bytes with S below the group order (one byte form per signed record), an author key that is not a small-order point, and bytes that hash to the CID asked for.
+- **Authority.** Only the root's author can patch or withdraw a record; a patch or withdrawal by any other key, or a patch signed after the withdrawal, is stored but not counted. A note counts from anyone and is shown with its author.
+- **Nothing is changed or deleted.** The record store only writes new object files and appends to its log; an own record has no drop path, and every unpin path (the IPFS service's `unpin` and Pinata unpin, the memory unpin, `DELETE /api/ipfs/pin/:cid`) refuses its block in any CID spelling (409). A snapshot restore never replaces a record file ([Snapshots](#snapshots)). The owner can still delete files by hand: permanence across the network comes from other servers' copies.
+- **Imported records are untrusted.** A record from someone else waits in the memory inbox, keeps the source `record`, reaches models only as untrusted data, and cannot be published as the owner's own (409) ([Memories From Someone Else](#memories-from-someone-else)).
+- **Audit.** `federation.record.publish`, `republish`, `patch`, `patch-record`, `withdraw`, `annotate`, `restore`, `import` and `keep`, with ids, CIDs, outcomes and a note's length, never its text.
+
 ### Memories From Someone Else
 
 A memory whose source is `federation`, `marketplace` or `record` (written by a peer, the marketplace or another author's record) is untrusted data wherever it is used ([MEMORIES.md](MEMORIES.md#memories-from-someone-else)):
@@ -318,7 +330,7 @@ A memory whose source is `federation`, `marketplace` or `record` (written by a p
 
 ### Imports Wait for Review
 
-Memories received from peers (import, delta sync, gated import, relay bootstrap) and from an IPFS CID are not written to the graph. They are held in the memory inbox (`data/memories/inbox.json`, capped at 200 pending items; new proposals are refused while it is full) and are neither embedded nor recalled until the owner approves them. Approving runs the normal create path; an id that already exists is refused (409) rather than overwritten, and a proposed id in the prefix reserved for restored records (`mem_rec_`) is dropped, so a peer cannot pre-empt the memory a record restore writes.
+Memories received from peers (import, delta sync, gated import, relay bootstrap), from an IPFS CID and from a published record (import by CID, or the record mirror with proposals on) are not written to the graph. They are held in the memory inbox (`data/memories/inbox.json`, capped at 200 pending items; new proposals are refused while it is full) and are neither embedded nor recalled until the owner approves them. Approving runs the normal create path; an id that already exists is refused (409) rather than overwritten, and a proposed id in the prefix reserved for restored records (`mem_rec_`) is dropped, so a peer cannot pre-empt the memory a record restore writes.
 
 ### Mirrored Records
 

@@ -9,6 +9,7 @@ Federation enables multiple void-server instances to:
 - Share memories across the network
 - Build trust relationships between peers
 - Pin memories to IPFS for decentralized storage
+- Publish memories as signed, permanent records that peers mirror ([Published Records](#published-records))
 
 ## Connection Methods
 
@@ -751,7 +752,7 @@ Holding tokens opens the reads only (`/gated/memories/export`, `/gated/audio/exp
 
 ## IPFS Memory Distribution
 
-Pin memories to IPFS for permanent, decentralized storage:
+Pin memories to IPFS for decentralized storage. A pin is not a published record: it carries no signature, its CID changes each time the memory is pinned, and it can be unpinned. To publish a memory permanently, see [Published Records](#published-records).
 
 ```bash
 # Get IPFS stats
@@ -774,6 +775,19 @@ curl -X POST http://localhost:4420/api/federation/ipfs/auto-pin \
 curl -X POST http://localhost:4420/api/federation/ipfs/import/QmXYZ... \
   -H "Content-Type: application/json"
 
+# Publish to Pinata for wider distribution
+curl -X POST http://localhost:4420/api/federation/ipfs/publish-pinata/MEMORY_ID
+```
+
+## Published Records
+
+A shared memory can be published as a record: a small JSON document, signed by this server's wallet and addressed by its CID, that is never changed ([ADR 0014](decisions/0014-published-memory-records.md)). Corrections (`patch`), withdrawals (`invalidate`) and notes (`annotate`) are new records that point at the old one, so the history only grows. Publishing, patching, withdrawing and the History view are described in [MEMORIES.md](MEMORIES.md#publishing-a-record); the files are in [DATA.md](DATA.md#published-records-datafederationrecords).
+
+- **Who can change a record.** Only the wallet that signed the `publish` record can patch or withdraw it; a patch or withdrawal signed by anyone else is stored but not counted. Anyone can add a note, shown with its author. A withdrawal is final.
+- **Where records come from.** Each held record has an origin: `own` (published here, or signed by a wallet on this server and claimed), `cid-import` (you imported it by CID) or `peer:<server id>` (mirrored). Only own records can be patched or withdrawn here, and they cannot be unpinned or dropped.
+- **How long a record lasts.** This app never deletes or changes a record it published. Permanence across the network comes from other servers holding copies: a record that only its publisher's node holds is gone if that node and its `data/` are lost. Mirroring (below) is how peers keep copies.
+
+```bash
 # Import another author's published record by its CID (held in the inbox for review;
 # 201 with outcome held or edit-held, 200 for a withdrawal or a note; see docs/MEMORIES.md)
 curl -X POST http://localhost:4420/api/federation/records/import/bafkrei... \
@@ -781,9 +795,6 @@ curl -X POST http://localhost:4420/api/federation/records/import/bafkrei... \
 
 # Keep an imported memory whose record its author withdrew
 curl -X POST http://localhost:4420/api/federation/records/keep/MEMORY_ID
-
-# Publish to Pinata for wider distribution
-curl -X POST http://localhost:4420/api/federation/ipfs/publish-pinata/MEMORY_ID
 ```
 
 Importing a record is owner-only and stays on this server: the record's block is fetched from your own IPFS node (so the node must be able to reach the network that has it), verified, stored in `data/federation/records/` and pinned, and the memory waits in the inbox. Import by CID does not use peers or trust levels (mirroring, below, does). It refuses an author you blocked there (409). How it works, its limits and what each kind of record does: [MEMORIES.md](MEMORIES.md#importing-a-record).
@@ -807,7 +818,7 @@ Mirroring stores and pins other authors' published records on this server, so a 
 - **Block.** `POST /api/federation/records/block/:author` (at most 1000 authors) makes the mirror ignore that author's heads, keeps their mirrored corrections and withdrawals from acting on a memory you imported (also ones stored before the block), and makes import by CID refuse their records (409). It does not drop what you already hold; drop those separately. `DELETE` on the same path unblocks, and queues that author's mirrored corrections and withdrawals (one per record: its withdrawal, else its current version when that is a correction) in `pendingApply`, so the next run applies what was ignored while they were blocked.
 - **The owner routes** (all owner-only): `GET /api/federation/records/mirror` (settings, usage, peers with their last run, your own records, mirrored authors, blocked authors, `pendingApply`), `PUT /api/federation/records/mirror/settings`, `GET /api/federation/records/mirrored` (newest first, at most 500, `?author=`), and the drop and block routes above.
 - **The peer routes** are open to `verified` and `trusted` peers with a request proof (see the table above). `head` lists this server's own records only; `:cid` answers only an own record (404 for any other CID), so a server cannot be used to read what it merely mirrors.
-- **Records that could not be applied.** Mirrored corrections and withdrawals, and with **Propose new records** on the publish records to propose, are kept in `pendingApply` (oldest first; over 1000, the oldest proposals are dropped, then the oldest corrections, each named in the log; a withdrawal, kept once per record, is never dropped): one of a record held here that you did not publish, by an author you have not blocked, while the graph is down or when applying it fails (another version waiting in the inbox, a full inbox), any a run stored but did not apply because it was stopped (shutdown or a crash), and those of an author you unblocked. The list is retried at the start of each run, before any peer is asked. The Records tab shows how many are waiting. A correction already waiting in the inbox, a version you approved or dismissed in the last 30 days, a patch of a withdrawn record, or a record by an author you blocked is not retried. A correction or proposal is given up, named in the log, after 10 failed applies (waiting for Neo4j does not count); a withdrawal is retried until it applies. Rolling back to a release before this one reads only the bare CIDs of an older list, so entries added since are dropped on rollback.
+- **Records that could not be applied.** Mirrored corrections and withdrawals, and with **Propose new records** on the publish records to propose, are kept in `pendingApply` (oldest first, a withdrawal once per record; over 1000, the oldest proposals are dropped, then the oldest corrections, then the oldest withdrawals of records no memory pointed at when Neo4j last answered, each named in the log; a withdrawal of a record a memory points at is never dropped, and after one was dropped the next run Neo4j answers queues again every mirrored withdrawal of a record a memory points at, so none is lost to a memory made just before an outage): one of a record held here that you did not publish, by an author you have not blocked, while the graph is down or when applying it fails (another version waiting in the inbox, a full inbox), any a run stored but did not apply because it was stopped (shutdown or a crash), and those of an author you unblocked. While Neo4j answers, a correction or withdrawal of a record no memory on this server points at is not queued at all. The list is retried at the start of each run, before any peer is asked. The Records tab shows how many are waiting. A correction already waiting in the inbox, a version you approved or dismissed in the last 30 days, a patch of a withdrawn record, or a record by an author you blocked is not retried. A correction or proposal is given up, named in the log, after 10 failed applies (waiting for Neo4j does not count); a withdrawal is retried until it applies. Rolling back to a release before this one reads only the bare CIDs of an older list, so entries added since are dropped on rollback.
 
 
 ## Memory Marketplace

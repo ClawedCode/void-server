@@ -10,7 +10,7 @@ import { patchFieldsOf, patchFormOf } from './recordPatch.js';
 const NOTE_MAX = 2000;
 const KIND_LABEL = { publish: 'Published', patch: 'Patch' };
 const WITHDRAW_BODY =
-  'This publishes a permanent notice that the record is withdrawn. The record and its history stay; nothing is deleted. A withdrawn record cannot be patched.';
+  'This publishes a notice that the record is withdrawn, which cannot be undone. The record and its history stay; nothing is deleted. A withdrawn record cannot be patched.';
 
 const buttonClass =
   'text-xs px-2 py-1 rounded border border-border text-text-secondary hover:bg-border/50 disabled:opacity-50 disabled:cursor-not-allowed touch-target min-h-11 sm:min-h-0';
