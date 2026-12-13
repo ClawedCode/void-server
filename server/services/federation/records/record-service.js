@@ -6,7 +6,7 @@ const { HttpError } = require('../../../lib/http-error')
 const { isShared } = require('../../memory-scope')
 const { buildRecord, verifyRecord, snapshotOf, snapshotHash, contentHash, snapshotProblem, noteProblem, cidDigest } = require('./record-format')
 const { resolveLineage } = require('./record-lineage')
-const { getRecordStore } = require('./record-store')
+const { getRecordStore, ORIGIN } = require('./record-store')
 const { toNumber } = require('../../../lib/neo4j-number')
 const { RECORD_SOURCE } = require('../../memory-record-state')
 
@@ -303,10 +303,14 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
   }
 
   const listOwn = () => store.list({ origin: 'own' })
-  // Any spelling of an own record's CID (multibase, CID version, codec) names the same block; a non-CID is not own
+  // Any spelling of an own record's CID (multibase, CID version, codec) names the same block; a non-CID is not own.
+  // A record first imported by CID is own too once its author is a wallet on this server (imported or created later).
   const isOwnRecord = async (token) => {
     const digest = cidDigest(token)
-    return digest !== null && store.isOwnDigest(digest)
+    if (digest === null) return false
+    if (await store.isOwnDigest(digest)) return true
+    const held = await store.entryByDigest(digest)
+    return held?.origin === ORIGIN.CID_IMPORT && wallet.holds(held.author)
   }
 
   const ownHeads = () => store.ownHeads()
@@ -385,6 +389,8 @@ function getRecordService() {
     store: getRecordStore(),
     wallet: {
       author: defaultSigningWallet,
+      // An address of any wallet on this server
+      holds: (address) => walletService.getWalletGroups().some((group) => group.addresses.some((a) => a.publicKey === address)),
       sign: (author, message) => {
         const result = walletService.signMessage(author, message)
         if (!result.success) throw new HttpError(409, `The wallet could not sign the record: ${result.error}`)

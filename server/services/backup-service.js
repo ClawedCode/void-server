@@ -117,10 +117,12 @@ function sanitizeConfigUpdate(input) {
 
 class BackupService extends EventEmitter {
   // neo4j: the graph service to use (tests pass a fake); defaults to the shared one.
-  constructor({ scheduler, dataDir, neo4j } = {}) {
+  // records: what runs on the published records after a snapshot restore (tests pass a fake).
+  constructor({ scheduler, dataDir, neo4j, records } = {}) {
     super();
     this.scheduler = scheduler || getScheduler();
     this.neo4j = neo4j || null;
+    this.records = records || null;
 
     this.dataDir = dataDir || DATA_DIR;
     this.configDir = this.dataDir;
@@ -749,8 +751,9 @@ class BackupService extends EventEmitter {
     if (!safety.verification.ok) throw new HttpError(500, `Safety snapshot ${safety.id} failed verification; restore refused`);
 
     const summary = await snaps.applyRestore({ dataDir: this.dataDir, root, id, plan, deleteExtra });
-    this.log(`Restored snapshot ${id}: ${summary.added} added, ${summary.updated} updated, ${summary.deleted} deleted, ${summary.errors.length} errors (safety snapshot ${safety.id})`,
+    this.log(`Restored snapshot ${id}: ${summary.added} added, ${summary.updated} updated, ${summary.deleted} deleted, ${summary.mergedLines} record log lines merged, ${summary.errors.length} errors (safety snapshot ${safety.id})`,
       summary.errors.length ? 'warning' : 'success');
+    const records = await this.restoreRecords();
 
     // backup.json may have come back with the rest
     this.config = await this.loadConfig();
@@ -762,9 +765,25 @@ class BackupService extends EventEmitter {
       snapshotId: id,
       safetySnapshotId: safety.id,
       ...summary,
+      records,
       neo4jExport,
       restartRecommended: true
     };
+  }
+
+  // The record store reads the restored files again and own records are pinned again on the IPFS node.
+  // A failure here is reported in the result; the files are restored either way.
+  async restoreRecords() {
+    const records = this.records || require('./federation/records/record-restore').getRecordRestore();
+    const result = await records.afterRestore().catch(err => ({ error: err.message }));
+    if (result.error) this.log(`Published records were not reloaded after the restore: ${result.error}`, 'warning');
+    else if (result.own > 0) {
+      this.log(result.skipped
+        ? `Own published records were not pinned again: ${result.skipped}`
+        : `Own published records pinned again: ${result.repinned} of ${result.own}${result.failed ? ` (${result.failed} failed)` : ''}`,
+      result.skipped || result.failed ? 'warning' : 'success');
+    }
+    return result;
   }
 
   // The scheduler job for the current config; enabled and schedule come from backup.json.

@@ -40,7 +40,8 @@ function setup() {
   const pointers = new Map()
   const keys = { [author]: secretKey, [otherAuthor]: other.secretKey }
   const signCalls = []
-  const wallet = { author: () => author, sign: (a, m) => (signCalls.push(a), bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), keys[a]))) }
+  const held = new Set([author])
+  const wallet = { author: () => author, holds: (a) => held.has(a), sign: (a, m) => (signCalls.push(a), bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), keys[a]))) }
   const addCalls = []
   const ipfs = { addRecord: async (bytes, cid) => (addCalls.push(cid), cid) }
   const withdrawnCalls = []
@@ -65,7 +66,7 @@ function setup() {
   let tick = 0
   const now = () => new Date(Date.UTC(2026, 11, 11, 0, 0, tick++))
   const service = createRecordService({ store, wallet, ipfs, graph, features, now })
-  return { dir, store, memories, pointers, wallet, ipfs, graph, features, service, addCalls, withdrawnCalls, signCalls, keptCalls }
+  return { dir, store, memories, pointers, wallet, held, ipfs, graph, features, service, addCalls, withdrawnCalls, signCalls, keptCalls }
 }
 
 test('publishing writes one verified own record and points the memory at it', async () => {
@@ -98,6 +99,22 @@ test('isOwnRecord matches an own record in any CID spelling, and nothing that is
   }
   const { cid: otherCid } = await setup().service.publishMemory('m2')
   assert.equal(await service.isOwnRecord(otherCid), false)
+})
+
+test('isOwnRecord counts a record imported by CID once its author is a wallet on this server, in any spelling', async () => {
+  const { service, store, held } = setup()
+  const otherSign = (m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), other.secretKey))
+  const memory = snapshotOf(fakeMemory('x', 'Imported before the wallet came.'))
+  const imported = buildRecord({ kind: 'publish', author: otherAuthor, createdAt: '2026-12-11T00:00:00.000Z', prev: null, root: null, target: null, memory, note: null }, otherSign)
+  const mirrored = buildRecord({ kind: 'publish', author: otherAuthor, createdAt: '2026-12-11T00:00:01.000Z', prev: null, root: null, target: null, memory: { ...memory, text: 'Mirrored.' }, note: null }, otherSign)
+  await store.add({ ...imported, origin: ORIGIN.CID_IMPORT })
+  await store.add({ ...mirrored, origin: peerOrigin('peer-1') })
+  assert.equal(await service.isOwnRecord(imported.cid), false, 'not while the author is someone else')
+  held.add(otherAuthor)
+  assert.equal(await service.isOwnRecord(imported.cid), true)
+  assert.equal(await service.isOwnRecord(`B${imported.cid.slice(1).toUpperCase()}`), true)
+  assert.equal(await service.isOwnRecord(bs58.encode(Buffer.from(`1220${cidDigest(imported.cid)}`, 'hex'))), true)
+  assert.equal(await service.isOwnRecord(mirrored.cid), false, 'a mirrored record stays droppable')
 })
 
 test('the second record of an author links to the first', async () => {

@@ -102,6 +102,16 @@ const VerifiedBadge = ({ snapshot }) => {
   );
 };
 
+// What a restore did with the published records: reloaded, and own ones pinned again on IPFS
+const recordsNote = records => {
+  if (!records) return null;
+  if (records.error) return `Published records were not reloaded: ${records.error}`;
+  if (!records.own) return null;
+  if (records.skipped) return `Own published records were not pinned again: ${records.skipped}.`;
+  const failed = records.failed ? ` (${records.failed} failed)` : '';
+  return `Own published records pinned again on IPFS: ${records.repinned} of ${records.own}${failed}.`;
+};
+
 const Neo4jNote = ({ neo4j }) =>
   neo4j?.status === 'ok' ? (
     <span className="text-text-tertiary">Neo4j: {neo4j.fileName}</span>
@@ -381,11 +391,15 @@ export default function SnapshotsPanel() {
             <p
               className={`text-sm font-semibold ${result.success ? 'text-success' : 'text-error'}`}
             >
-              Added {result.added}, updated {result.updated}, deleted {result.deleted}; kept{' '}
-              {result.keptExtra} file(s) not in the snapshot
+              Added {result.added}, updated {result.updated}, deleted {result.deleted}, merged{' '}
+              {result.mergedLines ?? 0} record log line(s); kept {result.keptExtra} file(s) not in
+              the snapshot
             </p>
             {close}
           </div>
+          {recordsNote(result.records) && (
+            <p className="text-xs text-text-secondary">{recordsNote(result.records)}</p>
+          )}
           <p className="text-xs text-text-secondary">
             Safety snapshot of the previous data/:{' '}
             <span className="font-mono">{result.safetySnapshotId}</span>. Restart void-server to
