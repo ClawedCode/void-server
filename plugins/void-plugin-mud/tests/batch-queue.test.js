@@ -163,10 +163,11 @@ test('batch queue: the pending count agrees with the entries after every write (
   const mismatches = []
   const check = async (label) => {
     const expected = (await inner.list()).filter(e => e.status === 'queued' || e.status === 'running').length
-    seen.push(`${label}:${expected}`)
     const { pending } = await queue.status()
     // Recorded, not asserted here: the queue's own error handling would swallow a throw from a store write
     if (pending !== expected) mismatches.push(`${label}: reported ${pending}, entries say ${expected}`)
+    // Last, so a check counted as seen has also recorded any mismatch
+    seen.push(`${label}:${expected}`)
   }
   const store = {
     ...inner,
@@ -193,7 +194,10 @@ test('batch queue: the pending count agrees with the entries after every write (
   const ids = [stale.id, ...added.map(e => e.id)]
   await queue.start()
   const statuses = async () => Promise.all(ids.map(async id => (await inner.get(id)).status))
-  await until(async () => (await statuses()).every(status => status === 'ready' || status === 'failed'), 'all three finished')
+  // Wait for the checks of the three finishing writes, not for the statuses: a status turns ready inside
+  // inner.saveResult, before the wrapper's check of that write has run and been recorded
+  const finished = () => seen.filter(s => s.startsWith('ready:') || s.startsWith('update failed:')).length
+  await until(async () => finished() === 3, 'all three finished and checked')
   // Which entry runs first depends on ids made in the same millisecond; exactly the first call fails
   assert.deepEqual((await statuses()).sort(), ['failed', 'ready', 'ready'])
   assert.deepEqual(mismatches, [])
