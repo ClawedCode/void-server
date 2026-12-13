@@ -81,7 +81,7 @@ const engines = (t, { platform = 'darwin', installed = ['say', 'espeak-ng', 'pip
 const fakeExecFile = () => {
   const calls = []
   const execFile = (file, args, options, callback) => {
-    const stdin = { written: null, end (data) { this.written = data ?? '' } }
+    const stdin = { written: null, on () { return this }, end (data) { this.written = data ?? '' } }
     calls.push({ file, args, options, stdin })
     setImmediate(() => callback(null, 'out', ''))
     return { stdin }
@@ -120,7 +120,7 @@ test('the runner reports a failing or timed-out command instead of rejecting', a
   const run = createRunner({
     execFile: (file, args, options, callback) => {
       setImmediate(() => callback(Object.assign(new Error('killed'), { killed: true, signal: 'SIGTERM' }), '', 'partial'))
-      return { stdin: { end () {} } }
+      return { stdin: { on () { return this }, end () {} } }
     }
   })
   const result = await run('/usr/bin/say', [])
@@ -268,4 +268,14 @@ test('a failing engine is a 502 naming the engine; temp files are removed either
 
   const slow = engines(t, { fail: 'ETIMEDOUT' })
   await assert.rejects(slow.api.synthesize({ engine: 'say', voice: 'Albert', text: 'hi' }), { status: 502, message: /timed out/ })
+})
+
+// An engine that exits without reading its stdin (say and espeak read a temp file; a crashing piper) closes
+// the pipe; writing the input then fails with EPIPE. That must not escape as an uncaught error: the program's
+// own exit is the result.
+test('the runner reports a program that exits without reading its input instead of crashing on EPIPE', async () => {
+  const run = createRunner()
+  const result = await run(process.execPath, ['-e', 'process.exit(3)'], { input: 'x'.repeat(4 * 1024 * 1024) })
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 3)
 })

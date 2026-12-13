@@ -35,6 +35,9 @@ const createRunner = ({ execFile = childProcess.execFile } = {}) => (file, args,
     const code = !error ? 0 : error.killed ? 'ETIMEDOUT' : (error.code ?? 1)
     resolve({ ok: !error, code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') })
   })
+  // A program that exits without reading its stdin closes the pipe and the write fails with EPIPE; its exit,
+  // reported through the callback above, is the result, so the stream error is not an error of its own
+  child.stdin?.on('error', () => {})
   child.stdin?.end(input ?? '')
 })
 
