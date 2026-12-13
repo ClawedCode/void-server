@@ -30,7 +30,7 @@ const { readJson, updateJson } = require('../lib/atomic-json')
 const { dataPath } = require('../utils/data-dir')
 const { SHARED, isScope, parseScope } = require('./memory-scope')
 const { detectInjection } = require('../lib/input-sanitizer')
-const { RECORD_SOURCE } = require('./memory-record-state')
+const { RECORD_SOURCE, isUntrustedSource } = require('./memory-record-state')
 
 const MAX_ITEMS = 200
 const MAX_TOMBSTONES = 500
@@ -45,11 +45,8 @@ const MAX_CATEGORY = 32
 const MAX_SOURCE_VALUE = 200
 
 const KINDS = ['model', 'federation', 'marketplace', 'record']
+// The memory source each kind writes; every kind but model is an untrusted source (memory-record-state.js)
 const SOURCE_LABEL = { model: 'llm-extracted', federation: 'federation', marketplace: 'marketplace', record: RECORD_SOURCE }
-// Memory sources written by someone other than the owner or the owner's own model: treated as untrusted data
-// when they reach a model (memory-query-service.formatMemoriesForPrompt, memory tool provenance).
-const UNTRUSTED_SOURCES = new Set([SOURCE_LABEL.federation, SOURCE_LABEL.marketplace, SOURCE_LABEL.record])
-const isUntrustedSource = (source) => UNTRUSTED_SOURCES.has(source)
 const SOURCE_FIELDS = ['chatId', 'templateId', 'sourceServerId', 'originalId', 'contentHash', 'cid', 'root', 'author', 'memoryId']
 const EDIT_FIELDS = ['content', 'category', 'scope']
 const INBOX_ID = /^inbox_[a-f0-9]{16}$/
@@ -448,6 +445,7 @@ const LIMITS = { MAX_TEXT, MAX_CONTEXT, MAX_TAGS, MAX_TAG, CATEGORY }
 module.exports = {
   MAX_ITEMS,
   LIMITS,
+  SOURCE_LABEL,
   isUntrustedSource,
   createMemoryInbox,
   getMemoryInbox,

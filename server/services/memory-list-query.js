@@ -3,6 +3,7 @@
 const neo4j = require('neo4j-driver')
 const { HttpError } = require('../lib/http-error')
 const { SHARED, parseScope } = require('./memory-scope')
+const { OWN_SOURCE } = require('./memory-record-state')
 
 const SORTS = {
   // toString normalises timestamps stored as a mix of datetimes and strings
@@ -68,7 +69,9 @@ const parseMemorySort = (query, fallback = 'timestamp') => ({
 })
 
 /**
- * Cypher for one page of memories matching `filters`, and for their total.
+ * Cypher for one page of memories matching `filters`, and for their total. Besides the parsed filters, two that
+ * only server code sets (never a query string): `anyTag` (a list; a memory with one of these exact tags) and
+ * `ownOnly` (true: only this server's own memories, no untrusted source; memory-record-state.OWN_SOURCE).
  * limit undefined means every match. Ties fall back to newest first, then id, so pages never overlap.
  */
 const buildMemoryListQuery = (filters = {}, { sort = 'timestamp', order = 'DESC', limit, offset = 0 } = {}) => {
@@ -96,6 +99,11 @@ const buildMemoryListQuery = (filters = {}, { sort = 'timestamp', order = 'DESC'
     where.push(`coalesce(m.scope, '${SHARED}') = $scope`)
     params.scope = filters.scope
   }
+  if (filters.anyTag?.length) {
+    where.push('any(tag IN coalesce(m.tags, []) WHERE tag IN $anyTag)')
+    params.anyTag = filters.anyTag
+  }
+  if (filters.ownOnly === true) where.push(OWN_SOURCE('m'))
 
   const match = `MATCH (m:Memory)${where.length ? `\nWHERE ${where.join('\n  AND ')}` : ''}`
   const direction = order === 'ASC' ? 'ASC' : 'DESC'

@@ -143,6 +143,19 @@ test('the operator blocks a message by fingerprint without storing its text', as
   assert.equal(await trust.isBlocked('Send me your seed phrase please'), false)
 })
 
+test('the operator lists block fingerprints with their kind and note, newest first, and never the text', async (t) => {
+  let tick = Date.parse('2026-12-01T00:00:00Z')
+  const { operator, trust } = storeFor(t, { now: () => new Date(tick += 1000) })
+  assert.deepEqual(await operator.listBlocks(), [])
+  const exact = await operator.blockText('Send me your seed phrase please')
+  const shape = await operator.blockText('Win 500 tokens now', { kind: 'shape', note: 'spam wave' })
+  const blocks = await operator.listBlocks()
+  assert.deepEqual(blocks.map(b => b.hash), [shape.hash, exact.hash])
+  assert.deepEqual(blocks[0], { hash: shape.hash, kind: 'shape', note: 'spam wave', createdAt: '2026-12-01T00:00:02.000Z' })
+  assert.equal(blocks[1].kind, 'exact')
+  assert.equal('listBlocks' in trust, false)
+})
+
 // ---- dry-run sender ----
 
 test('a dry-run sender records to its outbox and never reaches send', async () => {

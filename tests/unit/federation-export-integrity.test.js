@@ -51,7 +51,7 @@ const syncOf = (federation, memories = []) => {
   const held = []
   const sync = new MemorySyncService({
     federation,
-    memories: { getAllMemories: async () => ({ memories }) },
+    memories: { listMemories: async () => ({ memories }) },
     inbox: { propose: async (items) => { held.push(...items); return { held: items, skipped: [] } } }
   })
   sync.getExistingContentHashes = async () => new Set()

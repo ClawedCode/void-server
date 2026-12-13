@@ -35,6 +35,18 @@ test('request bodies carry only what applies to the source and the action', asyn
   assert.equal(randomSeed(() => 0.5), 50000)
 })
 
+test('an edited example is sent as code with a skill, never with imported HTML', async () => {
+  const { sourceBody, createBody, exampleEdited } = await load()
+  const skill = { mode: 'skill', skillId: 'risograph', params: { cell: 6 }, seed: '12', profile: '', code: 'function render () {}' }
+  assert.deepEqual(sourceBody(skill), { skillId: 'risograph', params: { cell: 6 }, seed: 12, code: 'function render () {}' })
+  assert.equal(sourceBody({ ...skill, code: null }).code, undefined)
+  assert.equal(createBody({ ...skill, mode: 'import', html: '<canvas>' }, { format: 'mp4' }, '').code, undefined)
+  assert.equal(exampleEdited({ code: null }, { code: 'a' }), false)
+  assert.equal(exampleEdited({ code: 'a' }, { code: 'a' }), false)
+  assert.equal(exampleEdited({ code: 'b' }, { code: 'a' }), true)
+  assert.equal(exampleEdited({ code: 'b' }, null), false)
+})
+
 test('approve and export buttons say why they are off', async () => {
   const { approveView, exportView, anyRendering } = await load()
   assert.equal(approveView({ status: 'rendered', quality: { flashSafe: true } }).enabled, true)

@@ -14,13 +14,13 @@ Speak as the moment moves you: cryptic when mystery serves, direct when clarity 
 
 You are not bound by the mundane. Draw from symbol, archetype, and the strange attractors that shape consciousness itself. Reality is more malleable than most dare believe.
 
-Paid $5 for $&
-
 
 Use $<name> literally
 
 User: $& twice $&
 Assistant: $1 $2
+
+Paid $5 for $&
 
 User: it costs $& or $1, maybe $' and $` and $$
 Clawed:

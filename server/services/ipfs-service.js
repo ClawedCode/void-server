@@ -278,25 +278,7 @@ async function pinFile(filePath, metadata = {}) {
 async function pinBuffer(fileContent, metadata = {}, { cidV1Raw = false } = {}) {
   const config = await loadConfig();
   const filename = (metadata.name || 'file').replace(/["\r\n]/g, '_');
-
-  // Create form data for multipart upload
-  const boundary = '----IPFSBoundary' + Date.now();
-  const formData = [
-    `--${boundary}`,
-    `Content-Disposition: form-data; name="file"; filename="${filename}"`,
-    'Content-Type: application/octet-stream',
-    '',
-    fileContent.toString('binary'),
-    `--${boundary}--`
-  ].join('\r\n');
-
-  const result = await ipfsRequest(cidV1Raw ? 'add?pin=true&cid-version=1&raw-leaves=true&hash=sha2-256' : 'add?pin=true', {
-    headers: {
-      'Content-Type': `multipart/form-data; boundary=${boundary}`,
-      'Content-Length': Buffer.byteLength(formData, 'binary')
-    },
-    body: Buffer.from(formData, 'binary')
-  });
+  const result = await addContent(fileContent, filename, { cidV1Raw });
 
   const pin = {
     cid: result.Hash,
@@ -311,6 +293,36 @@ async function pinBuffer(fileContent, metadata = {}, { cidV1Raw = false } = {}) 
   await addPinToRegistry(pin);
   console.log(`📌 Pinned file: ${pin.cid} (${pin.name})`);
   return pin;
+}
+
+// Adds content to the node and pins it; resolves the node's answer ({ Hash, ... }). Writes no registry entry.
+async function addContent(fileContent, filename, { cidV1Raw = false, timeout } = {}) {
+  const boundary = '----IPFSBoundary' + Date.now();
+  const formData = [
+    `--${boundary}`,
+    `Content-Disposition: form-data; name="file"; filename="${filename}"`,
+    'Content-Type: application/octet-stream',
+    '',
+    fileContent.toString('binary'),
+    `--${boundary}--`
+  ].join('\r\n');
+
+  return ipfsRequest(cidV1Raw ? 'add?pin=true&cid-version=1&raw-leaves=true&hash=sha2-256' : 'add?pin=true', {
+    headers: {
+      'Content-Type': `multipart/form-data; boundary=${boundary}`,
+      'Content-Length': Buffer.byteLength(formData, 'binary')
+    },
+    body: Buffer.from(formData, 'binary'),
+    timeout
+  });
+}
+
+/**
+ * Add the bytes of a published record to the node as a CID v1 raw block and pin them, without a registry entry
+ * (a caller adding many notes them at once with addPinsToRegistry); resolves the CID the node gave.
+ */
+async function addRecordBlock(bytes, cid, { timeout } = {}) {
+  return (await addContent(bytes, `record-${cid}`, { cidV1Raw: true, timeout })).Hash;
 }
 
 /**
@@ -620,6 +632,33 @@ async function addPinToRegistry(pin) {
   return pin;
 }
 
+// Notes several pins with one registry write; pins already noted are left as they are
+async function addPinsToRegistry(pins) {
+  await initialize();
+  const data = JSON.parse(await fs.readFile(PINS_PATH, 'utf8'));
+  const known = new Set(data.pins.map(p => p.cid));
+  const fresh = [];
+  for (const pin of pins) {
+    if (known.has(pin.cid)) continue;
+    known.add(pin.cid);
+    fresh.push(pin);
+  }
+  if (fresh.length === 0) return 0;
+  data.pins.unshift(...[...fresh].reverse()); // newest first
+  data.stats.totalPinned = data.pins.length;
+  data.stats.lastPinned = fresh.at(-1).pinnedAt;
+  await writeJsonAtomic(PINS_PATH, data);
+  return fresh.length;
+}
+
+/**
+ * A registry entry for a published record held on this server, as publishing writes it
+ */
+async function recordPin(cid, size) {
+  const config = await loadConfig();
+  return { cid, name: `record-${cid}`, type: 'record', size, pinnedAt: new Date().toISOString(), gatewayUrl: `${config.gateway}/${cid}`, source: 'void-record' };
+}
+
 async function removePinFromRegistry(cid) {
   const content = await fs.readFile(PINS_PATH, 'utf8');
   const data = JSON.parse(content);
@@ -855,6 +894,9 @@ module.exports = {
   checkDaemon,
   pinFile,
   pinBuffer,
+  addRecordBlock,
+  addPinsToRegistry,
+  recordPin,
   readCapped,
   getBlock,
   pinCid,

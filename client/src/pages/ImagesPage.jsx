@@ -14,9 +14,9 @@ import {
 import { PageHeader, EmptyState, Spinner, CustomSelect, confirm } from '../components/ui';
 import ParamFields from '../components/imagegen/ParamFields';
 import HealthBadge from '../components/imagegen/HealthBadge';
-// eslint-disable-next-line no-restricted-imports -- loads image files as blobs
-import { apiJson, apiFetch } from '../utils/api';
+import { apiJson } from '../utils/api';
 import { useSocketEvent } from '../hooks/useSocketEvent';
+import { useOwnerObjectUrl } from '../hooks/useOwnerObjectUrl';
 import { buildRequest, imageParams, paramsToValues, supports } from '../lib/imagegen';
 import { copyText } from '../utils/clipboard';
 
@@ -31,30 +31,9 @@ const readAsDataUrl = file =>
     reader.readAsDataURL(file);
   });
 
-// Image files are owner-only, so they are fetched with the credential and shown through an object URL.
-const useImageUrl = id => {
-  const [url, setUrl] = useState(null);
-  useEffect(() => {
-    let objectUrl = null;
-    let cancelled = false;
-    apiFetch(`/api/imagegen/images/${encodeURIComponent(id)}/file`)
-      .then(res => (res.ok ? res.blob() : null))
-      .then(blob => {
-        if (!blob || cancelled) return;
-        objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
-      })
-      .catch(() => setUrl(null));
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [id]);
-  return url;
-};
-
 const ImageCard = ({ image, onDelete, onReuse }) => {
-  const url = useImageUrl(image.id);
+  // Image files are owner-only, so they are fetched with the credential and shown through an object URL.
+  const url = useOwnerObjectUrl(`/api/imagegen/images/${encodeURIComponent(image.id)}/file`);
   const { width, height } = image.params || {};
 
   const copyParams = () =>
