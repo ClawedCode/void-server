@@ -39,7 +39,6 @@ Immutable, signed, content-addressed records of shared memories, addressed by CI
 - [ ] A record reviewed from the mirror keeps its `peer:` origin and can still be dropped
 - [ ] A resume point that stays unfetchable costs one IPFS timeout per run and moves that peer to the peer route for that run; records below a replaced resume point are not retried from that peer
 - [ ] A mirrored record that keeps being refused for another reason (another version waiting, a full inbox) stays in the pending list until accepted or pushed out by the 1000 cap
-- [ ] If marking a memory withdrawn succeeds but its notification fails, the retry does not notify
 - [ ] The per-author list on the Records tab scans all mirrored records once per author; make it one pass if the mirror grows large
 - [ ] A failed pin-then-store leaves a pin with no record entry; the cause of an IPFS or store failure is not logged (record-mirror.js)
 - [ ] Saved run state for peers that were removed is never pruned (record-mirror.json)
@@ -57,7 +56,7 @@ Immutable, signed, content-addressed records of shared memories, addressed by CI
 - [ ] Imported shared memories, withdrawn ones included, are still sent to peers by the federation export
 - [ ] `PUT /api/memories/:id` can change an imported memory's source, which drops its untrusted label
 - [ ] `getBlock` and `pinCid` (ipfs-service.js) have no test against a stub daemon
-- [ ] Track an author's head by `prev` links, not arrival order: a mirror walks backwards from the head
+- [ ] The `prev` a new record gets comes from the store's `headOf`, which is the author's latest arrival, not the end of the `prev` chain (`ownHeads`, which the head route answers, already follows the links); a record that arrives out of order can leave `headOf` pointing at the wrong record
 - [ ] Reload the store index after a snapshot restore, and re-pin own records that are in the store but not on the IPFS node (a restore onto a new machine)
 - [ ] Pin a record on a remote pinning service by its CID (the existing Pinata path re-uploads and gets another CID)
 

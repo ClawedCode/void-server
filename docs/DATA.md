@@ -284,9 +284,9 @@ The settings and state of the job that mirrors peers' published records ([FEDERA
 
 - `settings`: `mode` (`trusted`, `verified` or `off`; default `trusted`), `maxBytes` (storage budget for mirrored records, default 268435456, 1048576 to 17179869184), `maxPerPeer` (records per peer per run, default 500, 1 to 5000) and `fetchTimeoutMs` (default 30000, 1000 to 120000). A missing or out-of-range value reads as its default.
 - `blockedAuthors`: base58 author keys (at most 1000) the mirror ignores and import by CID refuses.
-- `peers`: by server id, the last run of each peer: `lastRun`, `result` (`ok`, `error` or `skipped`), `stored`, `error` (an HTTP status or a fixed phrase, never text the peer wrote) and `resume` (by author, the CID where an early-stopped walk continues).
-- `pendingApply`: CIDs (at most 1000, oldest first) of stored corrections and withdrawals that could not be applied to an imported memory and are retried at the start of each run. Entries for peers you removed are never pruned.
-- `budgetNotified`: whether the storage-budget notification was sent; it is cleared by a run that the budget did not stop.
+- `peers`: by server id, the last run of each peer: `lastRun`, `result` (`ok`, `error` or `skipped`), `stored`, `error` (an HTTP status or a fixed phrase, never text the peer wrote) and `resume` (by author, the CID where an early-stopped walk continues). Entries for peers you removed are never pruned.
+- `pendingApply`: CIDs (at most 1000, oldest first) of stored corrections and withdrawals that could not be applied to an imported memory and are retried at the start of each run.
+- `budgetNotified`: whether the storage-budget notification was sent; it is cleared by a run that was neither stopped by the budget nor aborted.
 
 ### Output policy (`data/policy/`)
 
