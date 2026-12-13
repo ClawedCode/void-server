@@ -111,6 +111,13 @@ test('a passing run that dirtied the tree fails with a list of the files', (t) =
   assert.match(report, /leak\.json \(created\)/)
 })
 
+test('an async run is checked once it has finished', async (t) => {
+  const dir = repo(t)
+  const status = checkCleanTree(dir, async () => { await new Promise(resolve => setTimeout(resolve, 10)); write(dir, 'late.json', '{}'); return 0 }, { log: () => {} })
+  assert.equal(typeof status.then, 'function')
+  assert.equal(await status, 1)
+})
+
 test('a failing run that also dirtied the tree keeps its own exit status', (t) => {
   const dir = repo(t)
   assert.equal(checkCleanTree(dir, () => { write(dir, 'a.txt', 'x'); return 7 }, { log: () => {} }), 7)

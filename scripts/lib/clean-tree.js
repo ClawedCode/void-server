@@ -70,19 +70,22 @@ const diffSnapshots = (before, after) => {
 }
 
 /**
- * Run `run` (returns an exit status) and fail it if it changed the working tree.
- * @returns {number} the run's status, or 1 when a passing run left the tree changed
+ * Run `run` (returns an exit status, or a promise of one) and fail it if it changed the working tree.
+ * @returns {number|Promise<number>} the run's status, or 1 when a passing run left the tree changed
  */
 const checkCleanTree = (root, run, { log = console.error, label = 'test run' } = {}) => {
   const before = snapshotTree(root)
+  const finish = (status) => {
+    const after = before && snapshotTree(root)
+    if (!after) return status
+    const changes = diffSnapshots(before, after)
+    if (!changes.length) return status
+    log(`❌ The ${label} changed ${changes.length} file(s) in the working tree. Tests must write only to temp dirs or ignored paths:`)
+    for (const c of changes) log(`   ${c.status} ${c.file} (${c.change})`)
+    return status || 1
+  }
   const status = run()
-  const after = before && snapshotTree(root)
-  if (!after) return status
-  const changes = diffSnapshots(before, after)
-  if (!changes.length) return status
-  log(`❌ The ${label} changed ${changes.length} file(s) in the working tree. Tests must write only to temp dirs or ignored paths:`)
-  for (const c of changes) log(`   ${c.status} ${c.file} (${c.change})`)
-  return status || 1
+  return typeof status?.then === 'function' ? status.then(finish) : finish(status)
 }
 
 module.exports = { snapshotTree, diffSnapshots, checkCleanTree }

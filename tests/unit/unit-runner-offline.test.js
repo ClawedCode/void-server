@@ -6,8 +6,8 @@ const assert = require('node:assert/strict')
 const fs = require('fs')
 const path = require('path')
 const { spawnSync } = require('child_process')
-const { unitTestEnv, HANG_GUARD_ARGS, reporterArgs, checkFileReports } = require('../../scripts/test-unit')
-const { missingFileReports } = require('../../scripts/lib/test-file-reporter')
+const { unitTestEnv, HANG_GUARD_ARGS, reporterArgs, checkFileReports, runGuarded } = require('../../scripts/test-unit')
+const { missingFileReports, stalledFiles } = require('../../scripts/lib/test-file-reporter')
 const { tmpDir } = require('./helpers/tmp-dir')
 
 test('the unit runner environment points Neo4j, Ollama, IPFS and the relay hub at a refused port', () => {
@@ -31,8 +31,24 @@ test('the unit runner environment drops a git hook\'s repository, index and work
   assert.equal(env.PATH, '/bin')
 })
 
-test('a file left with an open server by a throwing after hook fails by name instead of hanging the run', (t) => {
-  const file = path.join(tmpDir('unit-runner-hang-', t), 'leak.test.js')
+// Unset, so a nested runner reports to its own output instead of to this test process
+const { NODE_TEST_CONTEXT: _context, ...nestedEnv } = process.env
+
+// Runs files the way scripts/test-unit.js does, with a short stall limit -> { status, output, logged }
+const guardedRun = async (dir, files, { stallMs = 120000 } = {}) => {
+  const report = path.join(dir, 'files.jsonl')
+  const outFile = path.join(dir, 'out.txt')
+  const out = fs.openSync(outFile, 'w')
+  const logged = []
+  const log = line => logged.push(line)
+  const ran = await runGuarded(['--test', ...HANG_GUARD_ARGS, ...reporterArgs(report), ...files], { reportFile: report, env: nestedEnv, stdio: ['ignore', out, out], stallMs, pollMs: 100, log })
+  fs.closeSync(out)
+  return { status: checkFileReports(files, report, ran, log), output: fs.readFileSync(outFile, 'utf8'), logged: logged.join('\n') }
+}
+
+test('a file left with an open server by a throwing after hook stops the run by name instead of hanging it', async (t) => {
+  const dir = tmpDir('unit-runner-hang-', t)
+  const file = path.join(dir, 'leak.test.js')
   fs.writeFileSync(file, [
     "const test = require('node:test')",
     "const http = require('http')",
@@ -42,13 +58,33 @@ test('a file left with an open server by a throwing after hook fails by name ins
     '  t.after(() => server.close()) // skipped: the hook before it threw',
     '})'
   ].join('\n'))
-  // Unset, so the nested runner reports to stdout instead of to this test process
-  const { NODE_TEST_CONTEXT: _context, ...env } = process.env
-  const result = spawnSync(process.execPath, ['--test', '--test-reporter=spec', ...HANG_GUARD_ARGS, file], { env, encoding: 'utf8', timeout: 30000 })
-  assert.equal(result.signal, null, 'the run ended by itself')
-  assert.equal(result.status, 1)
-  assert.match(result.stdout, /cleanup that throws/)
-  assert.match(result.stdout, /cleanup failed/)
+  const started = Date.now()
+  const { status, output, logged } = await guardedRun(dir, [file], { stallMs: 1500 })
+  assert.ok(Date.now() - started < 20000, 'the run was stopped')
+  assert.equal(status, 1)
+  assert.match(logged, /Stopping the run: 1 test file\(s\) sent nothing for \d+s/)
+  assert.match(logged, /leak\.test\.js/)
+  assert.match(output, /cleanup that throws/)
+})
+
+// --test-force-exit ended each file's process before its last test events reached the runner, so a large run
+// lost the results and summaries of a few files (#326). Without it, every file of a busy run reports in full.
+test('a busy run loses no file\'s results', async (t) => {
+  assert.ok(!HANG_GUARD_ARGS.includes('--test-force-exit'))
+  const dir = tmpDir('unit-runner-busy-', t)
+  const files = Array.from({ length: 16 }, (_, i) => {
+    const file = path.join(dir, `busy-${i}.test.js`)
+    fs.writeFileSync(file, [
+      "const test = require('node:test')",
+      `for (let i = 0; i < 300; i++) test(\`case \${i} \${'x'.repeat(200)}\`, () => {})`
+    ].join('\n'))
+    return file
+  })
+  const { status, logged } = await guardedRun(dir, files)
+  assert.equal(logged, '')
+  assert.equal(status, 0)
+  const summaries = fs.readFileSync(path.join(dir, 'files.jsonl'), 'utf8').split('\n').filter(line => line.includes('"summary"'))
+  assert.deepEqual(summaries.map(line => JSON.parse(line).tests), files.map(() => 300))
 })
 
 // A file whose process exits before its tests are done, or that registers none, is counted by the runner as one
@@ -64,9 +100,8 @@ test('a run fails, naming the file, when a test file exits early or has no tests
   ])
   const empty = write('empty.test.js', ['// nothing registered'])
   const report = path.join(dir, 'files.jsonl')
-  const { NODE_TEST_CONTEXT: _context, ...env } = process.env
   const run = (files) => {
-    const result = spawnSync(process.execPath, ['--test', ...HANG_GUARD_ARGS, ...reporterArgs(report), ...files], { env, encoding: 'utf8', timeout: 30000 })
+    const result = spawnSync(process.execPath, ['--test', ...HANG_GUARD_ARGS, ...reporterArgs(report), ...files], { env: nestedEnv, encoding: 'utf8', timeout: 30000 })
     const logged = []
     return { runner: result.status, guarded: checkFileReports(files, report, result.status, line => logged.push(line)), logged: logged.join('\n') }
   }
@@ -81,8 +116,25 @@ test('a run fails, naming the file, when a test file exits early or has no tests
   assert.deepEqual(run([ok]), { runner: 0, guarded: 0, logged: '' })
 })
 
+const lines = (...entries) => entries.map(e => `${JSON.stringify(e)}\n`).join('')
+
 test('missingFileReports: every file needs a summary with at least one test', () => {
-  const lines = [{ file: '/a.test.js', tests: 3 }, { file: '/b.test.js', tests: 0 }].map(l => JSON.stringify(l)).join('\n')
-  assert.deepEqual(missingFileReports(['/a.test.js', '/b.test.js', '/c.test.js'], lines).map(m => [m.file, /no tests|no results/.test(m.reason)]), [['/b.test.js', true], ['/c.test.js', true]])
-  assert.deepEqual(missingFileReports(['/a.test.js'], lines), [])
+  const report = lines({ type: 'summary', file: '/a.test.js', tests: 3 }, { type: 'summary', file: '/b.test.js', tests: 0 }, { type: 'exit', file: '/c.test.js' })
+  assert.deepEqual(missingFileReports(['/a.test.js', '/b.test.js', '/c.test.js'], report).map(m => [m.file, /no tests|no results/.test(m.reason)]), [['/b.test.js', true], ['/c.test.js', true]])
+  assert.deepEqual(missingFileReports(['/a.test.js'], report), [])
+  // A line still being written is not read yet
+  assert.equal(missingFileReports(['/a.test.js'], '{"type":"summ').length, 1)
+})
+
+test('stalledFiles: a running file that has sent nothing for too long, never one that exited', () => {
+  const report = lines(
+    { type: 'active', file: '/quiet.test.js', at: 1000 },
+    { type: 'active', file: '/busy.test.js', at: 1000 },
+    { type: 'active', file: '/busy.test.js', at: 9000 },
+    { type: 'active', file: '/done.test.js', at: 1000 },
+    { type: 'exit', file: '/done.test.js' },
+    { type: 'active', file: '/done.test.js', at: 1100 }
+  )
+  assert.deepEqual(stalledFiles(report, 10000, 5000), ['/quiet.test.js'])
+  assert.deepEqual(stalledFiles(report, 10000, 9500), [])
 })
