@@ -4,6 +4,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { checkCleanTree } = require('./lib/clean-tree')
+const { withoutGitLocation } = require('./lib/git-env')
 
 const root = path.join(__dirname, '..')
 // Every in-tree plugin's tests/ directory (user-installed plugins live in data/plugins/, not here)
@@ -25,8 +26,10 @@ const OFFLINE = {
 
 // Tests never write to the real data/ directory (it holds the owner key, wallets and the audit log):
 // unless VOID_DATA_DIR is already set, every test process gets <tmpRoot>/data.
+// Tests never inherit a git hook's GIT_DIR, index or work tree either: with those set, a fixture's `git init`
+// or `git config` in a temporary directory would act on this repository.
 const unitTestEnv = (baseEnv, tmpRoot) => ({
-  ...baseEnv,
+  ...withoutGitLocation(baseEnv),
   ...(tmpRoot ? { VOID_DATA_DIR: path.join(tmpRoot, 'data') } : {}),
   ...OFFLINE
 })

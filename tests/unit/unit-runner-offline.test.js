@@ -23,6 +23,13 @@ test('an explicit VOID_DATA_DIR is kept; the endpoints are still forced offline'
   assert.match(env.NEO4J_URI, /127\.0\.0\.1:9$/)
 })
 
+test('the unit runner environment drops a git hook\'s repository, index and work tree', () => {
+  const env = unitTestEnv({ PATH: '/bin', GIT_DIR: '/repo/.git', GIT_WORK_TREE: '/repo', GIT_INDEX_FILE: '/repo/.git/index', GIT_COMMON_DIR: '/repo/.git', GIT_PREFIX: 'sub/', GIT_AUTHOR_NAME: 'kept' }, '/tmp/x')
+  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_PREFIX']) assert.equal(name in env, false, name)
+  assert.equal(env.GIT_AUTHOR_NAME, 'kept')
+  assert.equal(env.PATH, '/bin')
+})
+
 test('a file left with an open server by a throwing after hook fails by name instead of hanging the run', (t) => {
   const file = path.join(tmpDir('unit-runner-hang-', t), 'leak.test.js')
   fs.writeFileSync(file, [
