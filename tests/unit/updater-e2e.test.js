@@ -28,7 +28,7 @@ const write = (dir, file, text) => {
 }
 
 const pkg = (version) => `${JSON.stringify({ name: 'void-server', version }, null, 2)}\n`
-const CHANGELOG = '# Changelog\n\n## [Unreleased]\n\n## [0.18.0]\n\n### Breaking\n\n- **Old break** - shipped long ago\n'
+const UPGRADING = '# Upgrading\n\n## 0.18.0\n\n### Breaking\n\n- **Old break** - shipped long ago\n'
 
 // remote.git (bare) <- seed (where "upstream" commits are made) ; clone = the install being updated
 const makeRepos = (t) => {
@@ -45,7 +45,7 @@ const makeRepos = (t) => {
   write(seed, 'package.json', pkg('0.18.0'))
   write(seed, 'package-lock.json', '{"lockfileVersion":3,"v":1}\n')
   write(seed, 'client/package-lock.json', '{"lockfileVersion":3,"v":1}\n')
-  write(seed, 'CHANGELOG.md', CHANGELOG)
+  write(seed, 'UPGRADING.md', UPGRADING)
   write(seed, 'docker-compose.yml', 'services: {}\n')
   write(seed, 'server/index.js', '// v0.18.0\n')
   git(seed, 'add', '-A')
@@ -214,27 +214,19 @@ test('e2e: refuses a major version and leaves the checkout alone', async (t) => 
   assert.notEqual(git(clone, 'rev-parse', 'origin/main'), before)
 })
 
-test('e2e: refuses a release whose changelog adds a breaking change', async (t) => {
+test('e2e: refuses a release whose UPGRADING.md adds a breaking change', async (t) => {
   const { seed, clone } = makeRepos(t)
   const before = head(clone)
   publish(seed, {
     files: {
       'package.json': pkg('0.19.0'),
-      'CHANGELOG.md': CHANGELOG.replace('## [0.18.0]', '## [0.19.0]\n\n### Breaking Changes\n\n- **Data layout** - memories moved\n\n## [0.18.0]')
+      'UPGRADING.md': UPGRADING.replace('## 0.18.0', '## 0.19.0\n\n### Breaking Changes\n\n- **Data layout** - memories moved\n\n## 0.18.0')
     }
   })
   const run = await update(clone)
   assert.equal(run.status.result.code, 'breaking-change')
   assert.match(run.status.result.message, /Data layout/)
   assert.equal(head(clone), before)
-})
-
-test('e2e: refuses when a breaking changelog fragment arrives', async (t) => {
-  const { seed, clone } = makeRepos(t)
-  publish(seed, { files: { '.changelog/new-api.md': '---\nsection: Breaking Changes\n---\n- **New API** - plugins need init()\n' } })
-  const run = await update(clone)
-  assert.equal(run.status.result.code, 'breaking-change')
-  assert.match(run.status.result.message, /New API/)
 })
 
 test('e2e: refuses when a new annotated release tag is marked breaking; older tags are ignored', async (t) => {

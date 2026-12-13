@@ -31,7 +31,7 @@ jobs:
             package-lock.json
             client/package-lock.json
 
-      # Client lint and server lint both use client/node_modules; scan-diff and the changelog check use only Node built-ins
+      # Client lint and server lint both use client/node_modules; scan-diff uses only Node built-ins
       - name: Install client dependencies
         run: npm ci --prefix client
 
@@ -51,28 +51,6 @@ jobs:
             node scripts/scan-diff.js --tracked
           fi
 
-      - name: Changelog fragment present
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          if [ -z "$BASE_REF" ]; then
-            echo "Not a pull request, skipping"
-            exit 0
-          fi
-          files=$(git diff --name-only "origin/$BASE_REF...HEAD")
-          if echo "$files" | grep -Ev '^\.changelog/README\.md$' | grep -Eq '^\.changelog/.+\.md$'; then
-            node scripts/changelog.js --check
-            exit 0
-          fi
-          # Docs, CI, tests and markdown need no fragment
-          code=$(echo "$files" | grep -Ev '(^docs/|^\.github/|(^|/)tests?/|(^|/)__tests__/|\.test\.[cm]?[jt]sx?$|\.md$)' || true)
-          if [ -z "$code" ]; then
-            echo "Docs/CI/tests-only change, no fragment needed"
-            exit 0
-          fi
-          echo "::error::Add a fragment under .changelog/ (see .changelog/README.md). Files needing one:"
-          echo "$code"
-          exit 1
 
   build:
     runs-on: ubuntu-latest

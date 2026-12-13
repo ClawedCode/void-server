@@ -10,7 +10,6 @@ Command-line tools behind the `npm run` scripts in `package.json` (CommonJS, Nod
 | `smoke-boot.js` | `smoke` | Boots the server in lite mode with a temp data dir on a random port |
 | `smoke-client.js` (+ `lib/client-smoke.js`) | `smoke:client` | Every built client route in headless Chrome at desktop and mobile size |
 | `test-e2e.js`, `test-e2e-api.js`, `test-env.sh`, `test-coverage.sh`, `seed-test-data.js` | `test:e2e*`, `test:docker*`, `test:env:*`, `test:coverage`, `test:seed` | E2E and coverage ([docs/TESTING.md](../docs/TESTING.md)) |
-| `changelog.js` | `changelog`, `changelog:check` | Fragment preview, validation, `--write`, `--release`, `--notes` (a version's section for the GitHub release) |
 | `leak-check.js` | `leak-check` | Private literals, home paths, git identity and remote ([docs/SECURITY.md](../docs/SECURITY.md#leak-check-public-boundary)) |
 | `scan-diff.js` | `scan` | Hidden-content scan of a diff, a tree or every tracked file |
 | `doctor.js` | `doctor` | Read-only install diagnostics ([docs/TROUBLESHOOTING.md](../docs/TROUBLESHOOTING.md)) |
@@ -27,4 +26,4 @@ Command-line tools behind the `npm run` scripts in `package.json` (CommonJS, Nod
 
 ## Tests
 
-`tests/unit/doctor.test.js`, `leak-check.test.js`, `scan-diff.test.js`, `changelog-fragments.test.js`, `client-smoke.test.js`, `clean-tree.test.js`, `unit-runner-offline.test.js`, `update-cli.test.js`, `updater.test.js`, `migrate-cli.test.js`, `test-neo4j-guard.test.js` (all in `tests/unit/`).
+`tests/unit/doctor.test.js`, `leak-check.test.js`, `scan-diff.test.js`, `client-smoke.test.js`, `clean-tree.test.js`, `unit-runner-offline.test.js`, `update-cli.test.js`, `updater.test.js`, `migrate-cli.test.js`, `test-neo4j-guard.test.js` (all in `tests/unit/`).

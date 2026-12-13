@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+This file is the history up to 0.18.0 and is no longer edited. Notes for later releases are on the [GitHub releases page](https://github.com/ClawedCode/void-server/releases); releases that need manual steps are listed in [UPGRADING.md](UPGRADING.md).
 
 ## [0.18.0] - 2026-12-12
 

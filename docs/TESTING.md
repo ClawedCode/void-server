@@ -234,7 +234,7 @@ tests/e2e/
 
 ## CI
 
-- **PR Checks** (`.github/workflows/pr-checks.yml`, every PR to `main`): client and server lint, the hidden-content scan, the changelog fragment check, the client build, `npm run test:unit` and `npm run smoke`.
+- **PR Checks** (`.github/workflows/pr-checks.yml`, every PR to `main`): client and server lint, the hidden-content scan, the client build, `npm run test:unit` and `npm run smoke`.
 - **Release** (`.github/workflows/docker.yml`, `v*` tags): unit and boot smoke tests, then the Docker image build and an image smoke test before it is pushed.
 - **E2E API (nightly)** (`.github/workflows/e2e-api.yml`): `npm run test:e2e:api`, see above.
 - The full E2E suite and E2E coverage run locally only; pushing a version tag runs `npm run test:e2e` from the pre-push hook.

@@ -1,6 +1,6 @@
 # Architecture decisions
 
-Decisions the project has already made, with the reasons and what follows from them. Active work and open questions stay in [PLAN.md](../../PLAN.md).
+Decisions the project has already made, with the reasons and what follows from them. Active work and open questions are [GitHub issues](https://github.com/ClawedCode/void-server/issues).
 
 | # | Decision | Status |
 |---|----------|--------|
@@ -8,7 +8,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0002](0002-data-directory-single-source-of-truth.md) | `data/` is the single source of truth for user data | Accepted |
 | [0003](0003-owner-key-and-password-sessions.md) | Owner key and password sessions, deny-by-default API | Accepted |
 | [0004](0004-plugin-capabilities.md) | Plugins get declared capabilities, not raw access | Accepted |
-| [0005](0005-changelog-fragments.md) | Changelog fragments instead of editing CHANGELOG.md | Accepted |
+| [0005](0005-changelog-fragments.md) | Changelog fragments instead of editing CHANGELOG.md | Superseded by 0013 |
 | [0006](0006-optional-feature-switches.md) | Optional features are switches that never delete data | Accepted |
 | [0007](0007-neo4j-memory-and-federation-store.md) | Neo4j is the memory and federation store | Accepted |
 | [0008](0008-federation-shares-memories-not-chat.md) | Federation shares memories between servers, not chat | Accepted |
@@ -16,6 +16,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0010](0010-ollama-only-embeddings.md) | Embeddings come from Ollama only | Accepted |
 | [0011](0011-token-gated-federation-access.md) | Token-gated access to shared memories | Accepted |
 | [0012](0012-no-shell-strings.md) | Processes run with argument arrays, never shell strings | Accepted |
+| [0013](0013-issues-and-release-notes.md) | GitHub issues and release notes instead of PLAN.md and changelog fragments | Accepted |
 
 ## Writing a new record
 

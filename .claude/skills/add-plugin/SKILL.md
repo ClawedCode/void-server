@@ -69,13 +69,12 @@ To add a new capability:
 - [ ] Export the widget's loader from `componentMap`; it gets one prop, `plugin`. Build API paths with `pluginApiPath(plugin.mountPath)` from `@void/utils/pluginApi` and poll with `useVisibleRefetch`.
 - [ ] Covered by `tests/unit/plugin-widgets.test.js` (loader) and the contract test (your manifest).
 
-## 7. Docs and changelog
+## 7. Docs
 
 - [ ] `plugins/void-plugin-<name>/README.md`: what it does, its routes, its data.
 - [ ] `docs/SECURITY.md`: a section with its routes (owner-only), limits, what is audited and what is never stored.
 - [ ] `docs/DATA.md`: its `data/void-plugin-<name>/` entry in the tree and a section for its files.
 - [ ] `docs/PLUGINS.md` only if you changed the plugin API.
-- [ ] `.changelog/<branch-or-topic>.md` with section `Added`.
 
 ## 8. Check
 

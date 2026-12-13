@@ -1,6 +1,6 @@
 # 0005. Changelog fragments instead of editing CHANGELOG.md
 
-**Status:** Accepted
+**Status:** Superseded by [0013](0013-issues-and-release-notes.md)
 
 ## Context
 
@@ -17,4 +17,4 @@ Every branch edited the `[Unreleased]` section of `CHANGELOG.md`, so parallel br
 - No changelog merge conflicts; the release commit is the only one that edits `CHANGELOG.md`.
 - The self-updater reads `Breaking Changes` from fragments as well as `CHANGELOG.md`, so a breaking fragment makes it refuse an automatic update.
 
-Sources: [.changelog/README.md](../../.changelog/README.md), `.github/workflows/pr-checks.yml`, [TROUBLESHOOTING.md](../TROUBLESHOOTING.md#refusals-nothing-was-changed).
+Sources: `.changelog/README.md` (removed), `.github/workflows/pr-checks.yml`, [TROUBLESHOOTING.md](../TROUBLESHOOTING.md#refusals-nothing-was-changed).
