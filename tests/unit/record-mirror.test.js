@@ -989,7 +989,12 @@ function withImporter(t, { imported = [], settings, peers, pendingItems = [] } =
   const graphUp = { value: false }
   const calls = { withdrawn: [], notified: [], proposed: [] }
   let ctx = null
-  ctx = setup(t, { settings, peers, mirror: { applyMirrored: (cid, options) => ctx.importer.applyMirrored(cid, options) } })
+  // Like the real graph: it says which roots the imported memories point at, and nothing while it is down
+  const rootsInUse = async (roots) => {
+    if (!graphUp.value) throw new Error('Neo4j is not connected')
+    return new Set(roots.filter((root) => imported.some((m) => m.root === root)))
+  }
+  ctx = setup(t, { settings, peers, mirror: { applyMirrored: (cid, options) => ctx.importer.applyMirrored(cid, options), rootsInUse } })
   const features = { isEnabled: () => true }
   ctx.importer = createRecordImporter({
     store: ctx.store,
@@ -1304,7 +1309,7 @@ test('records stored by a run that stopped before saving its result are queued b
   const w = make(alice, { kind: 'invalidate', root: p.cid, target: p.cid, prev: p.cid })
   const earlier = make(bob, { kind: 'invalidate', root: p.cid, target: p.cid, prev: null })
   const clock = { now: new Date('2026-12-13T10:00:00.000Z') }
-  const ctx = setup(t, { settings: { mode: 'off' }, storeNow: () => clock.now })
+  const ctx = setup(t, { settings: { mode: 'off' }, storeNow: () => clock.now, mirror: { rootsInUse: async (roots) => new Set(roots) } })
   await ctx.store.add({ cid: earlier.cid, bytes: earlier.bytes, origin: 'peer:void-a' })
   // The crash: the run's mark is saved, then p and w are stored, and nothing else is written
   fs.writeFileSync(ctx.file, JSON.stringify({ settings: { mode: 'off' }, peers: { 'void-a': { lastRun: null, resume: {}, running: '2026-12-13T11:00:00.000Z' } } }))
@@ -1403,4 +1408,99 @@ test('each stored record is offered to be claimed as own, after it is stored; a 
   failing.inIpfs(more)
   assert.equal((await failing.mirror.runOnce()).stored, 1)
   assert.deepEqual(await held(failing.store, more), [true])
+})
+
+test('with the graph up, unblocking queues no correction or withdrawal of a root no memory points at', async (t) => {
+  const p = make(alice, { kind: 'publish', memory: snapshot('Never imported') })
+  const w = make(alice, { kind: 'invalidate', root: p.cid, target: p.cid, prev: p.cid })
+  const { ctx, graphUp } = withImporter(t, { imported: [] })
+  for (const r of [p, w]) await ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: 'peer:void-a' })
+  await ctx.mirror.blockAuthor(alice.author)
+  graphUp.value = true
+  await ctx.mirror.unblockAuthor(alice.author)
+  assert.deepEqual(ctx.pendingCids(), [])
+  // While the graph is down it cannot say, so the withdrawal is queued
+  await ctx.mirror.blockAuthor(alice.author)
+  graphUp.value = false
+  await ctx.mirror.unblockAuthor(alice.author)
+  assert.deepEqual(ctx.pendingCids(), [w.cid])
+})
+
+test('during an outage a full retry list pushes out withdrawals of roots no memory pointed at, never of one that did, and reconciles them once the graph is back', async (t) => {
+  const graphUp = { value: false }
+  const inUse = new Set()
+  const ctx = setup(t, { mirror: { rootsInUse: async (roots) => {
+    if (!graphUp.value) throw new Error('Neo4j is not connected')
+    return new Set(roots.filter((root) => inUse.has(root)))
+  } } })
+  const k = make(alice, { kind: 'publish', memory: snapshot('Imported, known') })
+  const wKeep = make(alice, { kind: 'invalidate', root: k.cid, target: k.cid, prev: k.cid })
+  const r = make(alice, { kind: 'publish', memory: snapshot('Imported just before the outage'), prev: wKeep.cid })
+  const wLate = make(alice, { kind: 'invalidate', root: r.cid, target: r.cid, prev: r.cid })
+  for (const rec of [k, wKeep, r, wLate]) await ctx.store.add({ cid: rec.cid, bytes: rec.bytes, origin: 'peer:void-a' })
+  const entry = (cid, root) => ({ cid, since: '2026-12-13T00:00:00.000Z', attempts: 0, kind: 'invalidate', root })
+  const fakes = Array.from({ length: 998 }, (_, i) => entry(cidOf(Buffer.from(`withdrawal ${i}`)), cidOf(Buffer.from(`root ${i}`))))
+  // memoryRoots was saved before r's memory was made
+  fs.writeFileSync(ctx.file, JSON.stringify({ pendingApply: [entry(wKeep.cid, k.cid), entry(wLate.cid, r.cid), ...fakes], memoryRoots: [k.cid] }))
+  const q1 = make(bob, { kind: 'publish', memory: snapshot('q1') })
+  const wq1 = make(bob, { kind: 'invalidate', root: q1.cid, target: q1.cid, prev: q1.cid })
+  const q2 = make(bob, { kind: 'publish', memory: snapshot('q2'), prev: wq1.cid })
+  const wq2 = make(bob, { kind: 'invalidate', root: q2.cid, target: q2.cid, prev: q2.cid })
+  ctx.serve('void-a', [head(bob, [q1, wq1, q2, wq2])])
+  ctx.inIpfs([q1, wq1, q2, wq2])
+  ctx.behaviour.apply = async (cid) => (graphUp.value
+    ? { cid, outcome: cid === wKeep.cid || cid === wLate.cid ? 'withdrawn' : 'ignored' }
+    : { cid, outcome: 'ignored', retry: true })
+
+  await ctx.mirror.runOnce()
+  const pending = ctx.state().pendingApply.map((e) => e.cid)
+  assert.equal(pending.length, 1000)
+  assert.ok(pending.includes(wKeep.cid), 'a withdrawal of a root a memory points at is never pushed out')
+  assert.ok(!pending.includes(wLate.cid) && !pending.includes(fakes[0].cid), 'the oldest of the others are')
+  assert.ok(pending.includes(wq1.cid) && pending.includes(wq2.cid))
+  assert.equal(ctx.state().reconcileWithdrawals, true)
+
+  // The graph is back: r's memory exists, so its withdrawal is queued again and applied
+  inUse.add(k.cid)
+  inUse.add(r.cid)
+  graphUp.value = true
+  ctx.calls.applied.length = 0
+  const result = await ctx.mirror.runOnce()
+  assert.ok(ctx.calls.applied.includes(wLate.cid))
+  assert.ok(ctx.calls.applied.includes(wKeep.cid))
+  assert.equal(result.retried.acted, 2)
+  assert.deepEqual(ctx.state().pendingApply, [])
+  assert.equal(ctx.state().reconcileWithdrawals, false)
+  assert.deepEqual(ctx.state().memoryRoots, [k.cid, r.cid].sort())
+})
+
+test('a run asks the graph only about roots with a held correction or withdrawal', async (t) => {
+  const asked = []
+  const ctx = setup(t, { settings: { mode: 'off' }, mirror: { rootsInUse: async (roots) => { asked.push(...roots); return new Set() } } })
+  const p = make(alice, { kind: 'publish', memory: snapshot('p') })
+  const q = make(alice, { kind: 'publish', memory: snapshot('q'), prev: p.cid })
+  const w = make(alice, { kind: 'invalidate', root: q.cid, target: q.cid, prev: q.cid })
+  for (const r of [p, q, w]) await ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: 'peer:void-a' })
+  await ctx.mirror.runOnce()
+  assert.deepEqual(asked, [q.cid])
+})
+
+test('a withdrawal pushed out while the roots are refreshed keeps the reconcile mark for the next run', async (t) => {
+  let unblocked = false
+  let ctx = null
+  ctx = setup(t, { settings: { mode: 'off' }, mirror: { rootsInUse: async (roots) => {
+    // An unblock lands between the refresh's read and its write, and pushes a withdrawal out of a full list
+    if (!unblocked) {
+      unblocked = true
+      await ctx.mirror.unblockAuthor(alice.author)
+    }
+    return new Set(roots)
+  } } })
+  const p = make(alice, { kind: 'publish', memory: snapshot('p') })
+  const w = make(alice, { kind: 'invalidate', root: p.cid, target: p.cid, prev: p.cid })
+  for (const r of [p, w]) await ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: 'peer:void-a' })
+  const fakes = Array.from({ length: 1000 }, (_, i) => ({ cid: cidOf(Buffer.from(`withdrawal ${i}`)), since: '2026-12-13T00:00:00.000Z', attempts: 0, kind: 'invalidate', root: cidOf(Buffer.from(`root ${i}`)) }))
+  fs.writeFileSync(ctx.file, JSON.stringify({ settings: { mode: 'off' }, blockedAuthors: [alice.author], pendingApply: fakes, reconcileWithdrawals: true }))
+  await ctx.mirror.runOnce()
+  assert.equal(ctx.state().reconcileWithdrawals, true)
 })

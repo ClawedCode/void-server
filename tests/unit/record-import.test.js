@@ -1126,3 +1126,32 @@ test('a proposal is ignored, not retried, while the inbox is half full or full; 
   ctx.imported.push({ id: 'mem_q', root: q.cid, head: q.cid, text: 'First wording' })
   await rejectsWith(ctx.importer.applyMirrored(a.cid), 409, 'The memory inbox is full; approve or dismiss items first')
 })
+
+test('a mirrored withdrawal of an own record signed on another machine marks the owner\'s memory, with no notification', async (t) => {
+  const p = publish('Published here, withdrawn on my laptop')
+  const a = patch(p.cid, p.cid, 'Corrected on my laptop')
+  const w = invalidate(p.cid, 'Withdrawn from my laptop.')
+  const ctx = setupImport(t, [], { wallet: author })
+  await ctx.store.add({ cid: p.cid, bytes: p.bytes, origin: ORIGIN.OWN })
+  await mirrored(ctx, [w])
+  ctx.owned.push({ id: 'mem_here', root: p.cid })
+
+  ctx.graph.isAvailable = async () => false
+  assert.deepEqual(await ctx.importer.applyMirrored(w.cid), { cid: w.cid, outcome: 'ignored', retry: true })
+  ctx.graph.isAvailable = async () => true
+  const out = await ctx.importer.applyMirrored(w.cid)
+  assert.equal(out.outcome, 'withdrawn')
+  assert.equal(out.memoryId, 'mem_here')
+  assert.deepEqual(ctx.calls.withdrawn, [[p.cid, w.record.createdAt]])
+  assert.deepEqual(ctx.calls.notified, [])
+
+  // With no memory of the owner pointing at the root it is ignored; an own patch is ignored as before
+  const q = publish('Not here')
+  const wq = invalidate(q.cid)
+  const none = setupImport(t, [], { wallet: author })
+  await none.store.add({ cid: q.cid, bytes: q.bytes, origin: ORIGIN.OWN })
+  await mirrored(none, [wq])
+  assert.deepEqual(await none.importer.applyMirrored(wq.cid), { cid: wq.cid, outcome: 'ignored' })
+  await ctx.store.add({ cid: a.cid, bytes: a.bytes, origin: ORIGIN.OWN })
+  assert.deepEqual(await ctx.importer.applyMirrored(a.cid), { cid: a.cid, outcome: 'ignored' })
+})

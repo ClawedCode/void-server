@@ -7,7 +7,7 @@
 //
 // Settings, blocked authors and per-peer run state live in data/federation/record-mirror.json:
 // { settings, blockedAuthors, peers: { [serverId]: { lastRun, result, stored, error, resume, running? } },
-//   pendingApply, budgetNotified }.
+//   pendingApply, budgetNotified, memoryRoots, reconcileWithdrawals }.
 // resume: { [author]: [{ cid, failures }] }, oldest first, at most MAX_RESUME_POINTS. A resume point is where a walk
 // was cut (by the per-peer limit, the budget, an abort or a failure) and is only ever a CID a verified record of that
 // author named as prev, so a peer's unsigned head answer cannot plant one. The next run walks from each point before
@@ -19,8 +19,14 @@
 // retried (the graph was down) or failed, the ones a stopped run did not apply, and the ones of an unblocked author.
 // `from` marks a publish record to propose, with the peer it came from. Every run applies them again before asking
 // any peer, with mirroring or IPFS off too, so a withdrawal stored meanwhile is not lost. A withdrawal (one per root)
-// is never given up or pushed out; any other entry is given up after MAX_ATTEMPTS failed applies (a graph that is
-// down does not count), and over MAX_PENDING proposals are pushed out first, then corrections.
+// is never given up; any other entry is given up after MAX_ATTEMPTS failed applies (a graph that is down does not
+// count). Over MAX_PENDING, proposals are pushed out first, then corrections, then withdrawals of roots not in
+// memoryRoots; a withdrawal of a root in memoryRoots never is.
+// memoryRoots: the held roots a memory on this server pointed at when the graph last answered, refreshed at the start
+// of every run it answers. reconcileWithdrawals: a withdrawal was pushed out; the next run the graph answers queues
+// again every mirrored withdrawal of a root a memory points at, so one pushed out during an outage (a memory may
+// have been made after the last refresh) is still applied. Once the graph answers, a correction or withdrawal of a
+// root no memory points at is not queued at all.
 const { HttpError } = require('../../../lib/http-error')
 const { readJson, updateJson, withLock } = require('../../../lib/atomic-json')
 const { dataPath } = require('../../../utils/data-dir')
@@ -38,6 +44,8 @@ const MAX_RECORD_BYTES = 65536
 const MAX_HEADS = 8
 const MAX_BLOCKED = 1000
 const MAX_PENDING = 1000
+// Roots per graph query when asking which roots memories point at
+const ROOTS_PER_QUERY = 1000
 const MAX_ATTEMPTS = 10
 // Publish records proposed to the inbox per peer per run, retries included; the rest wait for a later run
 const MAX_PROPOSALS_PER_PEER = 20
@@ -144,7 +152,9 @@ const normalize = (raw, nowIso) => {
     blockedAuthors: Array.isArray(state.blockedAuthors) ? state.blockedAuthors.filter(isAuthor) : [],
     peers: peerStates(state.peers),
     pendingApply: pendingEntries(state.pendingApply, nowIso),
-    budgetNotified: state.budgetNotified === true
+    budgetNotified: state.budgetNotified === true,
+    memoryRoots: Array.isArray(state.memoryRoots) ? [...new Set(state.memoryRoots.filter(isRecordCid))] : [],
+    reconcileWithdrawals: state.reconcileWithdrawals === true
   }
 }
 
@@ -192,7 +202,9 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, line
     const roots = new Set()
     for (const entry of await store.list({ originPrefix: PEER_PREFIX, author })) if (APPLICABLE.has(entry.kind) && entry.root) roots.add(entry.root)
     const queued = []
+    const used = await usedRoots([...roots])
     for (const root of roots) {
+      if (used && !used.has(root)) continue
       const lineage = (await lineageOf(root))?.lineage
       if (lineage?.withdrawn) queued.push(pendingEntry(lineage.withdrawn.cid, { kind: 'invalidate', root }))
       else if (lineage && lineage.head !== root) queued.push(pendingEntry(lineage.head, { kind: 'patch', root }))
@@ -209,12 +221,27 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, line
   const selectedPeers = (mode) => peers.list().filter((p) => TRUST_BY_MODE[mode].includes(p.trustLevel))
   const trustedIds = () => new Set(peers.list().filter((p) => p.trustLevel === 'trusted').map((p) => p.serverId))
 
+  // The roots of `roots` a memory on this server points at, asked ROOTS_PER_QUERY at a time, or null when the graph
+  // cannot say
+  const usedRoots = async (roots) => {
+    const used = new Set()
+    for (let i = 0; i < roots.length; i += ROOTS_PER_QUERY) {
+      const batch = await rootsInUse(roots.slice(i, i + ROOTS_PER_QUERY)).catch(() => null)
+      if (!batch) return null
+      for (const root of batch) used.add(root)
+    }
+    return used
+  }
+  // How many times addPending has pushed out a withdrawal in this process
+  let withdrawalsPushedOut = 0
+
   const pendingEntry = (cid, { kind, root, attempts = 0, from } = {}) =>
     ({ cid, since: now().toISOString(), attempts, ...(kind && { kind }), ...(root && { root }), ...(from && { from }) })
 
   // Appends to the pending list, oldest first, with one withdrawal per root. Over MAX_PENDING, the oldest proposals
-  // are pushed out first, then the oldest corrections; a withdrawal never is, so the list can only pass MAX_PENDING
-  // by withdrawals of distinct records.
+  // are pushed out first, then the oldest corrections, then the oldest withdrawals of roots not in memoryRoots (and
+  // the next run the graph answers reconciles withdrawals); a withdrawal of a root in memoryRoots never is, so the
+  // list can only pass MAX_PENDING by withdrawals of roots memories point at.
   const addPending = (state, entries) => {
     const held = new Set(state.pendingApply.map((e) => e.cid))
     const withdrawn = new Set(state.pendingApply.filter(isWithdrawal).map((e) => e.root))
@@ -228,6 +255,13 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, line
     if (over <= 0) return
     const dropped = state.pendingApply.filter((e) => e.from).slice(0, over)
     dropped.push(...state.pendingApply.filter((e) => !e.from && !isWithdrawal(e)).slice(0, over - dropped.length))
+    const inUse = new Set(state.memoryRoots)
+    const withdrawals = state.pendingApply.filter((e) => isWithdrawal(e) && !inUse.has(e.root)).slice(0, Math.max(0, over - dropped.length))
+    if (withdrawals.length) {
+      state.reconcileWithdrawals = true
+      withdrawalsPushedOut++
+    }
+    dropped.push(...withdrawals)
     if (!dropped.length) return
     const gone = new Set(dropped)
     state.pendingApply = state.pendingApply.filter((e) => !gone.has(e))
@@ -329,6 +363,8 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, line
       console.log(`🪞 Mirror ${serverId}: the last run stopped before it finished; ${queued.length - before} stored records queued to apply`)
     }
     if (removed.length) console.log(`🪞 Mirror: saved state of ${removed.length} removed peers pruned`)
+    const used = await usedRoots([...new Set(queued.filter((e) => e.root).map((e) => e.root))])
+    if (used) queued.splice(0, queued.length, ...queued.filter((e) => !e.root || used.has(e.root)))
     const held = untyped ? new Map((await store.list()).map((e) => [e.cid, e])) : new Map()
     return update((s) => {
       for (const [serverId] of interrupted) if (s.peers[serverId]) delete s.peers[serverId].running
@@ -569,8 +605,30 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, line
     if (sent) await update((s) => { s.budgetNotified = true })
   }
 
+  // While the graph answers: the held roots memories point at are saved, and after a withdrawal was pushed out of the
+  // pending list, every mirrored withdrawal of such a root is queued again (applying one twice changes nothing)
+  // Only roots with a held correction or withdrawal are asked about: no other root has anything to apply.
+  const refreshMemoryRoots = async (state) => {
+    const pushedOut = withdrawalsPushedOut
+    const held = await store.list()
+    const used = await usedRoots([...new Set(held.filter((e) => APPLICABLE.has(e.kind) && e.root).map((e) => e.root))])
+    if (!used) return state
+    const queued = state.reconcileWithdrawals
+      ? held.filter((e) => e.kind === 'invalidate' && e.root && used.has(e.root) && e.origin?.startsWith(PEER_PREFIX)).map((e) => pendingEntry(e.cid, { kind: e.kind, root: e.root }))
+      : []
+    if (state.reconcileWithdrawals) console.log(`🪞 Mirror: ${queued.length} withdrawals of roots memories point at queued again after the retry list was full`)
+    return update((s) => {
+      s.memoryRoots = [...used].sort()
+      // memoryRoots is exact now, so a withdrawal pushed out here is of a root no memory points at. One pushed out
+      // since the store was listed (an unblock) may not be in `queued`: the flag then stays for the next run.
+      const noneSince = withdrawalsPushedOut === pushedOut
+      addPending(s, queued)
+      if (noneSince) s.reconcileWithdrawals = false
+    })
+  }
+
   const runOnce = async ({ signal } = {}) => {
-    const state = await prepare(await read())
+    const state = await prepare(await refreshMemoryRoots(await read()))
     const { settings } = state
     const mayPropose = proposalBudget()
     // Applying needs neither the mode nor IPFS, so the pending list is retried in every run
