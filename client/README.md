@@ -17,7 +17,7 @@ npm run build --prefix client
 | `components/ui/` | The UI kit, see below |
 | `lib/` | Pure logic without React or the DOM (nav, palette, icons, feature store, refetch); unit-tested under Node, so imports carry `.js` extensions |
 | `utils/` | Browser helpers: `api.js`, `fetch-auth.js`, `storage.js`, `sse.js`, `clipboard.js`, `format.js`, `interval.js` |
-| `hooks/` | `useVisibleRefetch`, `useSocketEvent`, `useFeatures`, `useSessionState`, `useThemeColors` and friends |
+| `hooks/` | `useVisibleRefetch`, `useSocketEvent`, `useFeatures`, `useSessionState`, `useThemeColors`, `useOwnerObjectUrl` and friends |
 | `contexts/` | `ThemeContext`, `WebSocketContext`, `PluginContext` |
 | `config/` | `navManifest.js` (the one list of nav items and redirects), `icons.js`, `dashboardWidgets.js` |
 | `shortcuts/`, `walkthrough/` | Keyboard shortcut registry; the walkthrough runner and page bridge ([docs/WALKTHROUGHS.md](../docs/WALKTHROUGHS.md)) |

@@ -39,18 +39,22 @@ export const defaultParams = skill =>
 
 export const randomSeed = (random = Math.random) => Math.floor(random() * 100000);
 
-const toNumber = value => (String(value).trim() === '' ? undefined : Number(value));
+const toNumber = value => (value == null || String(value).trim() === '' ? undefined : Number(value));
 
-// The "what to render" part of a request: a skill with params, seed and profile, or imported HTML
-export const sourceBody = ({ mode, skillId, params, seed, profile, html, width, height }) => {
+// The "what to render" part of a request: a skill with params, seed, profile and the owner's edit of its
+// example (code; null while unedited), or imported HTML
+export const sourceBody = ({ mode, skillId, params, seed, profile, code, html, width, height }) => {
   const body =
     mode === 'import'
       ? { html, seed: toNumber(seed) }
-      : { skillId, params, seed: toNumber(seed), profile: profile || undefined };
+      : { skillId, params, seed: toNumber(seed), profile: profile || undefined, code: code ?? undefined };
   body.width = toNumber(width);
   body.height = toNumber(height);
   return Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined));
 };
+
+// True when the example in the editor differs from the skill's own
+export const exampleEdited = (source, skill) => Boolean(skill) && source.code != null && source.code !== skill.code;
 
 export const previewBody = (source, settings) => ({
   ...sourceBody({ ...source, width: settings.width, height: settings.height }),

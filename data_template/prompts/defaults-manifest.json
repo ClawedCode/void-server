@@ -4,17 +4,19 @@
   "note": "Content hashes of the shipped prompt defaults and of their earlier shipped versions. Regenerate, do not edit.",
   "templates": {
     "chat": {
-      "current": "24e53dba34687ead764f1416ff2188e533bf038567b3faddafb95b905520853d",
+      "current": "9bf90bfd1d25549b11127d6688d1c02e5166f52114259ae22799124a4a6a2c51",
       "previous": [
         "afeb5923fe3722be5fb0d88c6407d4ee2449141be8913c1eb2e4894a10edf626",
-        "c9cbcc85c71360bae6960a3cb2f0051129e0fe6beaaaae1d4857c890ae1f63db"
+        "c9cbcc85c71360bae6960a3cb2f0051129e0fe6beaaaae1d4857c890ae1f63db",
+        "24e53dba34687ead764f1416ff2188e533bf038567b3faddafb95b905520853d"
       ]
     },
     "clawedegregore": {
-      "current": "488445d89391ddfcee6c3a1105a54a3ef66a1826979a63f7eb12a8cdc7a0fa56",
+      "current": "d1d7a57def980e844dec96e277964163045a855486ba0030c36bbab354de689e",
       "previous": [
         "99fab3c79ceb16f5aa1acaa2cf71576431f4674b7b7fc4118ecf490203b40267",
-        "7e6b9cac24c29cc02b8c3a5acd06638e841d057d5ee4f73e288cf3da602f4d6d"
+        "7e6b9cac24c29cc02b8c3a5acd06638e841d057d5ee4f73e288cf3da602f4d6d",
+        "488445d89391ddfcee6c3a1105a54a3ef66a1826979a63f7eb12a8cdc7a0fa56"
       ]
     },
     "discord-presence": {

@@ -42,7 +42,7 @@ export default function AnimationPage() {
   const [status, setStatus] = useState(null);
   const [skills, setSkills] = useState([]);
   const [skill, setSkill] = useState(null);
-  const [source, setSource] = useState({ mode: 'skill', skillId: '', params: {}, seed: '1', profile: '', html: '' });
+  const [source, setSource] = useState({ mode: 'skill', skillId: '', params: {}, seed: '1', profile: '', code: null, html: '' });
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [title, setTitle] = useState('');
   const [preview, setPreview] = useState(null);
@@ -76,14 +76,15 @@ export default function AnimationPage() {
     loadCreations();
   }, [loadStatus, loadCreations]);
 
-  // The selected skill's guide, example and params; params reset to the skill's defaults
+  // The selected skill's guide, example and params; params reset to the skill's defaults and an edited example
+  // to the skill's own
   useEffect(() => {
     if (!source.skillId) return undefined;
     let cancelled = false;
     request(`/skills/${source.skillId}`).then(data => {
       if (cancelled || !data) return;
       setSkill(data.skill);
-      setSource(prev => ({ ...prev, params: defaultParams(data.skill) }));
+      setSource(prev => ({ ...prev, params: defaultParams(data.skill), code: null }));
     });
     return () => {
       cancelled = true;
