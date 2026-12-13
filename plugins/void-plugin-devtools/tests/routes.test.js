@@ -12,6 +12,7 @@ const express = require('express')
 const { buildPluginContext } = require('../../../server/plugin-loader')
 const { errorHandler } = require('../../../server/middleware/error-handler')
 const { tmpDir } = require('../../../tests/unit/helpers/tmp-dir')
+const { until } = require('../../../tests/unit/helpers/until')
 const { createRouter } = require('../server/routes')
 const plugin = require('..')
 
@@ -218,6 +219,10 @@ test('the agent console lists presets, runs one session at a time, streams, canc
   assert.equal(ended.at(-1).session.status, 'cancelled')
   const got = await call('GET', `/agent/sessions/${second.body.session.id}`)
   assert.equal(got.body.session.status, 'cancelled')
+  // The stream and the GET answer from memory as soon as the run ends, before its final state is stored
+  // (sessions.js); wait for that write, or the file's process can exit and remove the data directory under it
+  const stored = path.join(dataRoot, 'void-plugin-devtools', 'sessions', `${second.body.session.id}.json`)
+  await until(() => JSON.parse(fs.readFileSync(stored, 'utf8')).status === 'cancelled', 'the cancelled session to be stored')
 
   const history = await call('GET', '/agent/sessions')
   assert.deepEqual(history.body.sessions.map(s => s.prompt), ['to cancel', 'Summarise the repo'])
