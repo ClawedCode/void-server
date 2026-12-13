@@ -68,7 +68,7 @@ const ExampleEditor = ({ source, skill, setField }) => {
         />
         <button
           type="button"
-          className="btn btn-secondary flex items-center gap-1"
+          className="btn btn-secondary touch-target flex items-center gap-1"
           onClick={() => setField('code', null)}
           disabled={!edited}
           data-testid="animation-example-restore"
@@ -118,7 +118,7 @@ const ComposedCode = ({ source }) => {
               {result.key !== key && <span>Updating…</span>}
               <button
                 type="button"
-                className="btn btn-secondary flex items-center gap-1 ml-auto"
+                className="btn btn-secondary touch-target flex items-center gap-1 ml-auto"
                 onClick={() => copyText(result.code, { success: 'Composed code copied' })}
               >
                 <Copy className="w-4 h-4" aria-hidden="true" /> Copy
