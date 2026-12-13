@@ -771,18 +771,14 @@ class BackupService extends EventEmitter {
     };
   }
 
-  // The record store reads the restored files again and own records are pinned again on the IPFS node.
-  // A failure here is reported in the result; the files are restored either way.
+  // The record store reads the restored files again; own records are pinned again on the IPFS node in the
+  // background, after the restore has answered. A failure here is reported in the result; the files are
+  // restored either way.
   async restoreRecords() {
     const records = this.records || require('./federation/records/record-restore').getRecordRestore();
     const result = await records.afterRestore().catch(err => ({ error: err.message }));
     if (result.error) this.log(`Published records were not reloaded after the restore: ${result.error}`, 'warning');
-    else if (result.own > 0) {
-      this.log(result.skipped
-        ? `Own published records were not pinned again: ${result.skipped}`
-        : `Own published records pinned again: ${result.repinned} of ${result.own}${result.failed ? ` (${result.failed} failed)` : ''}`,
-      result.skipped || result.failed ? 'warning' : 'success');
-    }
+    else if (result.repin === 'skipped') this.log(`Own published records were not pinned again: ${result.reason}`, 'warning');
     return result;
   }
 

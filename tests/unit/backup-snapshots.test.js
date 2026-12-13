@@ -669,7 +669,7 @@ test('the snapshot root follows the backup location unless snapshots.path is set
 // of fs.promises.link
 const noLinks = async () => { throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }) }
 
-test('without hard links a record is restored by an exclusive copy with its mode and mtime', async (t) => {
+test('without hard links a record is renamed into place with its mode and mtime', async (t) => {
   const { base, dataDir } = makeDataDir()
   writeFiles(dataDir, { [recordObject('bafkreia')]: '{"record":"a"}', [RECORD_LOG]: logOf('a') })
   fs.chmodSync(path.join(dataDir, recordObject('bafkreia')), 0o600)

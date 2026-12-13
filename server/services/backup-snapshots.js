@@ -603,30 +603,26 @@ const ensureRealDir = async (base, dir) => {
 
 let restoreCounter = 0;
 
-// Puts a published record's temp file at target only where there is none: a hard link, or where the
-// filesystem has none, an exclusive copy (mode and mtime set again, since a copy may not keep them).
-// A copy that fails part way is removed, so no half-written record is left behind.
-const placeRecord = async (tmp, target, entry) => {
+// Puts a published record's temp file (complete, with its mode and mtime, beside target) at target
+// only where there is none: a hard link, which fails when target exists. Where the filesystem has no
+// hard links, the temp file is renamed into place after checking target is still absent, so a crash
+// never leaves a half-written record (only the short gap between check and rename is unguarded).
+const placeRecord = async (tmp, target) => {
   const linked = await fsp.link(tmp, target).then(() => true, (err) => {
     if (err.code === 'EEXIST') throw err;
     return false;
   });
-  if (linked) return;
-  const copy = async () => {
-    await fsp.copyFile(tmp, target, fs.constants.COPYFILE_EXCL);
-    await fsp.chmod(target, parseMode(entry.mode));
-    if (Number.isFinite(entry.mtimeMs)) await fsp.utimes(target, entry.mtimeMs / 1000, entry.mtimeMs / 1000);
-  };
-  await copy().catch(async (err) => {
-    if (err.code !== 'EEXIST') await fsp.rm(target, { force: true });
-    throw err;
-  });
+  if (linked) return fsp.rm(tmp);
+  if (await fsp.lstat(target).then(() => true, missingOk)) {
+    throw Object.assign(new Error(`EEXIST: file already exists, ${target}`), { code: 'EEXIST' });
+  }
+  await fsp.rename(tmp, target);
 };
 
 /**
  * Copies the planned files from snapshot id back into dataDir with their recorded modes and
  * mtimes. Each file is written to a temp file beside its target and renamed over it; a published
- * record is linked (or copied exclusively) instead, so it never replaces one. Logs to merge gain
+ * record is linked (or, without hard links, renamed after a check) instead, so it never replaces one. Logs to merge gain
  * the snapshot's lines they lack, appended (worked out again here, so a line written since the
  * plan is not duplicated); mergedLines counts them. Extra files are deleted only with deleteExtra.
  * Per-file failures are collected in errors.
@@ -653,8 +649,7 @@ const applyRestore = async ({ dataDir, root, id, plan, deleteExtra = false }) =>
       if (Number.isFinite(entry.mtimeMs)) await fsp.utimes(tmp, entry.mtimeMs / 1000, entry.mtimeMs / 1000);
       if (!isRecordPath(rel)) return fsp.rename(tmp, target);
       // A published record that appeared since the plan is never replaced
-      await placeRecord(tmp, target, entry);
-      await fsp.rm(tmp);
+      await placeRecord(tmp, target);
     };
     return write().then(() => true, async (err) => {
       await fsp.rm(tmp, { force: true }).catch(() => {});

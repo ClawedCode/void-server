@@ -21,7 +21,7 @@ const fakeScheduler = (state = {}) => ({
 })
 
 // A fake for what runs on the published records after a restore: counts its calls
-const fakeRecords = (afterRestore = async () => ({ own: 0, repinned: 0, failed: 0, skipped: null })) => {
+const fakeRecords = (afterRestore = async () => ({ own: 0, repin: 'none' })) => {
   const records = { calls: 0, afterRestore: () => (records.calls++, afterRestore()) }
   return records
 }
@@ -238,14 +238,14 @@ test('a restore takes a safety snapshot of the current data first, then restores
 })
 
 test('a restore reloads the published records and reports it; a dry run does not', async (t) => {
-  const records = fakeRecords(async () => ({ own: 3, repinned: 2, failed: 1, skipped: null }))
+  const records = fakeRecords(async () => ({ own: 3, repin: 'started' }))
   const { service } = await makeService(t, { records })
   const { id } = await service.runSnapshot()
   await service.restoreSnapshot(id, { dryRun: true })
   assert.equal(records.calls, 0)
   const result = await service.restoreSnapshot(id, { dryRun: false })
   assert.equal(records.calls, 1)
-  assert.deepEqual(result.records, { own: 3, repinned: 2, failed: 1, skipped: null })
+  assert.deepEqual(result.records, { own: 3, repin: 'started' })
   assert.equal(result.mergedLines, 0)
 })
 

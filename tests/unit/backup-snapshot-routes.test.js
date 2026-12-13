@@ -104,7 +104,7 @@ test('take, list, verify, dry-run restore, restore and delete a snapshot', async
   assert.equal(events[1].detail.safetySnapshotId, real.body.safetySnapshotId)
   assert.equal(events[1].detail.merged, 0)
   assert.equal(events[1].detail.mergedLines, 0)
-  assert.deepEqual(real.body.records, { own: 0, repinned: 0, failed: 0, skipped: null }, 'the record store was reloaded')
+  assert.deepEqual(real.body.records, { own: 0, repin: 'none' }, 'the record store was reloaded')
   assert.equal(events[2].detail.dryRun, true)
   const raw = auditText()
   for (const secret of [KEPT['.owner-key'], KEPT['wallets/wallets.json'], 'not-a-real-seed', 'newer']) assert.ok(!raw.includes(secret), secret)

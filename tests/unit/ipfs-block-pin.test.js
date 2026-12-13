@@ -100,3 +100,27 @@ test('pinCid rejects and notes nothing when the daemon refuses the pin', async (
   await assert.rejects(ipfs.pinCid(other), /IPFS API error: 500/)
   assert.equal(registry().some((p) => p.cid === other), false)
 })
+
+test('addRecordBlock adds a CID v1 raw block, resolves the node\'s CID and writes no registry entry', async () => {
+  const cid = 'bafkreiaddrecordblockaddrecordblockaddrecordblockaddrecordbl'
+  answer = (req, res) => res.end(JSON.stringify({ Hash: cid, Name: `record-${cid}` }))
+  assert.equal(await ipfs.addRecordBlock(Buffer.from('{"record":1}'), cid), cid)
+  assert.deepEqual(requests, [{ method: 'POST', url: '/api/v0/add?pin=true&cid-version=1&raw-leaves=true&hash=sha2-256' }])
+  assert.equal(registry().some((p) => p.cid === cid), false)
+})
+
+test('addRecordBlock gives up after its timeout', async () => {
+  answer = () => {} // never answers
+  await assert.rejects(ipfs.addRecordBlock(Buffer.from('x'), CID, { timeout: 100 }), /IPFS API timeout/)
+})
+
+test('addPinsToRegistry notes new pins newest first with one write and skips ones already noted', async () => {
+  const pins = await Promise.all(['bafkreibulkone', 'bafkreibulktwo', CID].map((cid, i) => ipfs.recordPin(cid, i + 1)))
+  assert.equal(await ipfs.addPinsToRegistry([...pins, pins[0]]), 2, CID + ' is already noted')
+  const all = registry()
+  assert.deepEqual(all.slice(0, 2).map((p) => p.cid), ['bafkreibulktwo', 'bafkreibulkone'])
+  assert.equal(all.filter((p) => p.cid === CID).length, 1)
+  assert.equal(all[0].source, 'void-record')
+  assert.equal(all[0].type, 'record')
+  assert.equal(await ipfs.addPinsToRegistry(pins), 0)
+})

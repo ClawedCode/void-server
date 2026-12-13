@@ -102,14 +102,15 @@ const VerifiedBadge = ({ snapshot }) => {
   );
 };
 
-// What a restore did with the published records: reloaded, and own ones pinned again on IPFS
+// What a restore did with the published records: reloaded, and own ones being pinned again on IPFS
 const recordsNote = records => {
   if (!records) return null;
   if (records.error) return `Published records were not reloaded: ${records.error}`;
-  if (!records.own) return null;
-  if (records.skipped) return `Own published records were not pinned again: ${records.skipped}.`;
-  const failed = records.failed ? ` (${records.failed} failed)` : '';
-  return `Own published records pinned again on IPFS: ${records.repinned} of ${records.own}${failed}.`;
+  if (records.repin === 'skipped')
+    return `Own published records were not pinned again: ${records.reason}.`;
+  if (records.repin === 'started')
+    return `Pinning ${records.own} own published record(s) again on IPFS in the background; the server log shows the outcome.`;
+  return null;
 };
 
 const Neo4jNote = ({ neo4j }) =>
