@@ -20,6 +20,22 @@ const shipped = {
   variables: readJson(path.join(TEMPLATE_DIR, 'variables.json')).variables
 }
 
+// The shipped chat templates before the memory context moved after the history (so provider prompt
+// caches can hit on the history); every older shipped version below is built from these.
+const BEFORE_MEMORY_MOVE = {
+  chat: {
+    template: '{{#systemPrompt}}{{systemPrompt}}\n\n{{/systemPrompt}}{{#memoryContext}}{{memoryContext}}\n{{/memoryContext}}{{#memoryInstructions}}\n{{memoryInstructions}}\n{{/memoryInstructions}}{{#chatHistory}}{{.}}\n{{/chatHistory}}User: {{userMessage}}\nAssistant:',
+    variables: ['systemPrompt', 'memoryContext', 'memoryInstructions', 'chatHistory', 'userMessage']
+  },
+  clawedegregore: {
+    template: '{{clawedPersona}}\n\n{{systemContext}}\n{{#memoryContext}}\n{{memoryContext}}\n{{/memoryContext}}\n{{#memoryInstructions}}\n{{memoryInstructions}}\n{{/memoryInstructions}}\n{{#chatHistory}}{{.}}\n{{/chatHistory}}\nUser: {{userMessage}}\nClawed:',
+    variables: ['clawedPersona', 'systemContext', 'memoryContext', 'memoryInstructions', 'chatHistory', 'userMessage']
+  }
+}
+const beforeMemoryMove = (id) => ({ ...shipped.templates[id], ...BEFORE_MEMORY_MOVE[id] })
+// Before the AI preset rework the shipped chat templates also pinned a provider
+const pinnedVersion = (id) => ({ ...beforeMemoryMove(id), provider: { key: 'lmstudio', modelType: 'medium' } })
+
 // --- hashing --------------------------------------------------------------------------------------
 
 test('hashItem ignores key order, formatting and timestamps, and nothing else', () => {
@@ -99,10 +115,9 @@ test('buildManifest moves a changed hash into previous and keeps older ones', ()
 
 test('the manifest knows earlier shipped versions recovered from git history', () => {
   const manifest = defaults.loadManifest()
-  // Before the AI preset rework the shipped chat templates pinned a provider; nothing else changed.
   for (const id of ['chat', 'clawedegregore']) {
-    const pinned = { ...shipped.templates[id], provider: { key: 'lmstudio', modelType: 'medium' } }
-    assert.ok(manifest.templates[id].previous.includes(defaults.hashItem(pinned)), `${id}: old pinned version is known`)
+    assert.ok(manifest.templates[id].previous.includes(defaults.hashItem(pinnedVersion(id))), `${id}: old pinned version is known`)
+    assert.ok(manifest.templates[id].previous.includes(defaults.hashItem(beforeMemoryMove(id))), `${id}: the version before the memory move is known`)
   }
   // and the first release's templates, from before memory instructions were added to them
   for (const id of ['chat', 'clawedegregore']) assert.ok(manifest.templates[id].previous.length >= 2, id)
@@ -111,11 +126,12 @@ test('the manifest knows earlier shipped versions recovered from git history', (
 // --- at startup ---------------------------------------------------------------------------------------
 
 test('loading prompts upgrades untouched old defaults, records a version, and leaves customised ones', () => {
-  const pinnedChat = { ...shipped.templates.chat, provider: { key: 'lmstudio', modelType: 'medium' } }
-  const customEgregore = { ...shipped.templates.clawedegregore, provider: { key: 'lmstudio', modelType: 'medium' }, template: 'my own template' }
+  // An install that still has the version shipped before the memory move, untouched
+  const oldChat = beforeMemoryMove('chat')
+  const customEgregore = { ...pinnedVersion('clawedegregore'), template: 'my own template' }
   fs.mkdirSync(PROMPTS, { recursive: true })
   fs.writeFileSync(path.join(PROMPTS, 'templates.json'), JSON.stringify({
-    templates: { chat: pinnedChat, clawedegregore: customEgregore, mine: { id: 'mine', name: 'Mine', template: 'x', variables: [] } }
+    templates: { chat: oldChat, clawedegregore: customEgregore, mine: { id: 'mine', name: 'Mine', template: 'x', variables: [] } }
   }))
 
   const promptService = require('../../server/services/prompt-service')
@@ -130,7 +146,7 @@ test('loading prompts upgrades untouched old defaults, records a version, and le
 
   const versions = history.listVersions('templates', 'chat')
   assert.deepEqual(versions.map(v => v.reason), ['default-upgrade', 'baseline'])
-  assert.deepEqual(history.getVersion('templates', 'chat', versions[1].version).item.provider, { key: 'lmstudio', modelType: 'medium' })
+  assert.equal(history.getVersion('templates', 'chat', versions[1].version).item.template, oldChat.template)
   assert.deepEqual(history.listVersions('templates', 'clawedegregore'), [])
 
   // idempotent: loading again changes nothing and records nothing
