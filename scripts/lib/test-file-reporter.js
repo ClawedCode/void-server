@@ -1,36 +1,20 @@
 // A node --test reporter for scripts/test-unit.js. It writes one JSON line per fact the runner needs:
-//   { type: 'summary', file, tests }  a test file's process ran to the end and sent its per-file summary
-//   { type: 'exit', file }            a test file's process has exited (the runner's own entry for the file ended)
-//   { type: 'active', file, at }      a test file is running and just sent an event (at most once a second per file)
+//   { type: 'active', file, at }  a test file is running and just sent an event (at most once a second per file)
+//   { type: 'exit', file }        a test file's process has exited (the runner's own entry for the file ended)
+// and, once the run is over, one line per file:
+//   { type: 'file', file, tests, results, unfinished, passed }
+//     tests       the count in the file's per-file summary, or null when no summary arrived
+//     results     how many of its tests and suites reported a result
+//     unfinished  how many of them started but never reported one
+//     passed      whether the runner passed the file itself (its process exited 0 and no test failed)
 // A file that registered no tests, or whose process exited before its tests were done (a process.exit in the
-// code under test, a killed child), sends no summary, while the parent still counts the file itself as one
-// passing test: missingFileReports compares the summaries with the files the run was given. stalledFiles names
-// the files that are still running but have sent nothing for a while, so the runner can stop a run that hangs.
+// code under test, a killed child), is still counted by the parent as one passing test: missingFileReports
+// compares these lines with the files the run was given. stalledFiles names the files that are still running
+// but have sent nothing for a while, so the runner can stop a run that hangs.
 const fs = require('fs')
 const path = require('path')
 
 const ACTIVE_EVERY_MS = 1000
-
-// The runner's own entry for a whole file is named after the file's path, as it was passed on the command line
-const isFileEntry = (data) => data.nesting === 0 && typeof data.name === 'string' && typeof data.file === 'string' &&
-  path.resolve(data.name) === path.resolve(data.file)
-
-async function * testFileReporter (source) {
-  const lastActive = new Map()
-  for await (const { type, data } of source) {
-    if (!data?.file) continue
-    if (type === 'test:summary') {
-      yield `${JSON.stringify({ type: 'summary', file: data.file, tests: data.counts?.tests ?? 0 })}\n`
-    } else if (type === 'test:complete' && isFileEntry(data)) {
-      yield `${JSON.stringify({ type: 'exit', file: data.file })}\n`
-    } else {
-      const at = Date.now()
-      if (at - (lastActive.get(data.file) ?? -Infinity) < ACTIVE_EVERY_MS) continue
-      lastActive.set(data.file, at)
-      yield `${JSON.stringify({ type: 'active', file: data.file, at })}\n`
-    }
-  }
-}
 
 // One key per file: a test's own events can name the file by its real path (say /private/var/... on macOS)
 // while the runner's entry for the file keeps the path it was given (/var/...)
@@ -40,21 +24,59 @@ const fileKey = (file) => {
   return keys.get(file)
 }
 
+// The runner's own entry for a whole file is named after the file's path, as it was passed on the command line
+const isFileEntry = (data) => data.nesting === 0 && typeof data.name === 'string' && path.resolve(data.name) === path.resolve(data.file)
+
+async function * testFileReporter (source) {
+  const files = new Map()
+  const fileOf = (file) => {
+    const key = fileKey(file)
+    if (!files.has(key)) files.set(key, { file: key, tests: null, results: 0, started: 0, passed: false })
+    return files.get(key)
+  }
+  for await (const { type, data } of source) {
+    if (typeof data?.file !== 'string') continue
+    const record = fileOf(data.file)
+    if (type === 'test:summary') record.tests = (record.tests ?? 0) + (data.counts?.tests ?? 0)
+    else if (isFileEntry(data)) {
+      if (type === 'test:complete') {
+        record.passed = data.details?.passed === true
+        yield `${JSON.stringify({ type: 'exit', file: data.file })}\n`
+        continue
+      }
+    } else if (type === 'test:dequeue') record.started++
+    else if (type === 'test:complete') record.results++
+    const at = Date.now()
+    if (at - (record.activeAt ?? -Infinity) < ACTIVE_EVERY_MS) continue
+    record.activeAt = at
+    yield `${JSON.stringify({ type: 'active', file: data.file, at })}\n`
+  }
+  for (const { started, activeAt: _activeAt, ...record } of files.values()) {
+    yield `${JSON.stringify({ type: 'file', ...record, unfinished: Math.max(0, started - record.results) })}\n`
+  }
+}
+
 // Every complete line: each one ends with a newline, so a line still being written is left out
 const entries = (reportText) => String(reportText).split('\n').slice(0, -1).filter(line => line.trim()).map(line => JSON.parse(line))
 
-// -> [{ file, reason }] for each file that sent no summary or counted no tests. reportText is the
+// Why a file's tests are missing from the totals, or null when they are all there. A file whose summary did
+// not arrive still counts when every test it started reported a result and the runner passed it: a summary
+// is the file's last event, the one most likely to be lost on the way, and its results are already counted.
+const missingReason = (record) => {
+  if (!record || (record.tests === null && record.results === 0)) return 'sent no results: it registered no tests, or its process exited before its tests finished'
+  if (record.tests === 0) return 'ran no tests'
+  if (record.tests > 0) return null
+  if (record.unfinished > 0) return `exited before its tests finished: ${record.unfinished} test(s) started and never reported a result`
+  return record.passed ? null : 'failed before sending its summary'
+}
+
+// -> [{ file, reason }] for each file whose tests are missing from the totals. reportText is the
 // reporter's output; files are the paths the run was given.
 const missingFileReports = (files, reportText) => {
-  const counts = new Map()
-  for (const { type, file, tests } of entries(reportText)) {
-    if (type === 'summary') counts.set(fileKey(file), (counts.get(fileKey(file)) || 0) + tests)
-  }
+  const records = new Map(entries(reportText).filter(e => e.type === 'file').map(e => [fileKey(e.file), e]))
   return files.flatMap((file) => {
-    const tests = counts.get(fileKey(file))
-    if (tests === undefined) return [{ file, reason: 'sent no results: it registered no tests, or its process exited before its tests finished' }]
-    if (tests === 0) return [{ file, reason: 'ran no tests' }]
-    return []
+    const reason = missingReason(records.get(fileKey(file)))
+    return reason ? [{ file, reason }] : []
   })
 }
 

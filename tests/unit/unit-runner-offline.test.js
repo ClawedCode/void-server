@@ -83,8 +83,8 @@ test('a busy run loses no file\'s results', async (t) => {
   const { status, logged } = await guardedRun(dir, files)
   assert.equal(logged, '')
   assert.equal(status, 0)
-  const summaries = fs.readFileSync(path.join(dir, 'files.jsonl'), 'utf8').split('\n').filter(line => line.includes('"summary"'))
-  assert.deepEqual(summaries.map(line => JSON.parse(line).tests), files.map(() => 300))
+  const records = fs.readFileSync(path.join(dir, 'files.jsonl'), 'utf8').split('\n').filter(line => line.includes('"type":"file"')).map(line => JSON.parse(line))
+  assert.deepEqual(records.map(r => [r.tests, r.results, r.unfinished, r.passed]), files.map(() => [300, 300, 0, true]))
 })
 
 // A file whose process exits before its tests are done, or that registers none, is counted by the runner as one
@@ -118,12 +118,29 @@ test('a run fails, naming the file, when a test file exits early or has no tests
 
 const lines = (...entries) => entries.map(e => `${JSON.stringify(e)}\n`).join('')
 
-test('missingFileReports: every file needs a summary with at least one test', () => {
-  const report = lines({ type: 'summary', file: '/a.test.js', tests: 3 }, { type: 'summary', file: '/b.test.js', tests: 0 }, { type: 'exit', file: '/c.test.js' })
-  assert.deepEqual(missingFileReports(['/a.test.js', '/b.test.js', '/c.test.js'], report).map(m => [m.file, /no tests|no results/.test(m.reason)]), [['/b.test.js', true], ['/c.test.js', true]])
-  assert.deepEqual(missingFileReports(['/a.test.js'], report), [])
+test('missingFileReports: a file counts when it sent its summary, or every result it started and passed', () => {
+  const file = (name, record) => ({ type: 'file', file: `/${name}.test.js`, tests: null, results: 0, unfinished: 0, passed: true, ...record })
+  const report = lines(
+    file('summary', { tests: 3, results: 3 }),
+    // Its summary was lost on the way, but all its results arrived and the runner passed it
+    file('lost-summary', { results: 5 }),
+    file('zero', { tests: 0 }),
+    file('empty'),
+    file('cut-short', { results: 2, unfinished: 1 }),
+    file('crashed', { results: 2, passed: false }),
+    { type: 'exit', file: '/unlisted.test.js' }
+  )
+  const names = ['summary', 'lost-summary', 'zero', 'empty', 'cut-short', 'crashed', 'unlisted'].map(name => `/${name}.test.js`)
+  assert.deepEqual(missingFileReports(names, report).map(m => [path.basename(m.file, '.test.js'), m.reason]), [
+    ['zero', 'ran no tests'],
+    ['empty', 'sent no results: it registered no tests, or its process exited before its tests finished'],
+    ['cut-short', 'exited before its tests finished: 1 test(s) started and never reported a result'],
+    ['crashed', 'failed before sending its summary'],
+    ['unlisted', 'sent no results: it registered no tests, or its process exited before its tests finished']
+  ])
   // A line still being written is not read yet
-  assert.equal(missingFileReports(['/a.test.js'], '{"type":"summ').length, 1)
+  assert.equal(missingFileReports(['/summary.test.js'], report.slice(0, -10)).length, 0)
+  assert.equal(missingFileReports(['/summary.test.js'], '{"type":"fi').length, 1)
 })
 
 test('stalledFiles: a running file that has sent nothing for too long, never one that exited', () => {
