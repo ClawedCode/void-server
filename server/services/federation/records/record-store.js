@@ -127,7 +127,15 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
       sizes.set(cid, bytes.length) // a restored file replaces a cached 0
     }
     if (entries.has(cid)) return existing ? { added: false } : { added: false, restored: true }
-    await appendLog({ cid, kind: record.kind, author: record.author, root: record.root ?? null, target: record.target ?? null, origin, at: now().toISOString() })
+    // A file this call wrote for a record the log never listed is removed again when the append fails, so no object
+    // file is left that no log line names; a file that was already there stays
+    await appendLog({ cid, kind: record.kind, author: record.author, root: record.root ?? null, target: record.target ?? null, origin, at: now().toISOString() }).catch(async (err) => {
+      if (!existing) {
+        await fs.promises.rm(objectFile(cid), { force: true })
+        sizes.delete(cid)
+      }
+      throw err
+    })
     sizes.set(cid, bytes.length)
     if (rootsScanned && origin === OWN && record.kind === 'publish') rememberOwnRoot(cid, record.memory)
     return { added: true }

@@ -296,6 +296,26 @@ test('a failed log append does not glue the next line onto a fragment', async (t
   assert.equal(await again.has(second.cid), false)
 })
 
+test('a failed log append removes the object file it wrote, and never one that was already there', async (t) => {
+  const dir = tmp()
+  const store = createRecordStore({ dir })
+  const first = buildRecord(sample(), sign)
+  const second = buildRecord(sample({ createdAt: '2026-12-11T00:00:01.000Z', memory: { ...sample().memory, text: 'Second.' } }), sign)
+  const file = (cid) => path.join(dir, 'objects', `${cid}.json`)
+  t.mock.method(fs.promises, 'appendFile', async () => { throw new Error('disk full') }, { times: 1 })
+  await assert.rejects(store.add({ ...first, origin: 'own' }), /disk full/)
+  assert.equal(fs.existsSync(file(first.cid)), false)
+  assert.equal(await store.has(first.cid), false)
+
+  // A file already on disk without a log line (copied in by hand) stays when the append fails
+  fs.writeFileSync(file(second.cid), second.bytes)
+  t.mock.method(fs.promises, 'appendFile', async () => { throw new Error('disk full') }, { times: 1 })
+  await assert.rejects(store.add({ ...second, origin: 'own' }), /disk full/)
+  assert.equal(fs.existsSync(file(second.cid)), true)
+  assert.deepEqual(await store.add({ ...first, origin: 'own' }), { added: true })
+  assert.deepEqual(await store.usage({ author }), { count: 1, bytes: first.bytes.length })
+})
+
 test('a load that fails can be retried', async (t) => {
   const dir = tmp()
   const store = createRecordStore({ dir })
