@@ -56,9 +56,21 @@ Given('I am on the chat page', async function () {
   await this.page.waitForLoadState('load', { timeout: NAV_TIMEOUT });
 });
 
+// The page is a chunk of its own that loads and renders after the document's load event, so the step waits until
+// the Memories section is showing (its tab selected, its search box there) instead of assuming it. A page that never
+// gets there fails here, saying what it shows instead.
 Given('I am on the memories page', async function () {
   await this.page.goto(`${this.config.appUrl}/memories`, { timeout: NAV_TIMEOUT });
   await this.page.waitForLoadState('load', { timeout: NAV_TIMEOUT });
+  const sections = this.page.getByRole('tablist', { name: 'Memory sections' });
+  const ready = async () => {
+    await expect(sections.getByRole('tab', { name: /^Memories/ })).toHaveAttribute('aria-selected', 'true', { timeout: NAV_TIMEOUT });
+    await expect(this.page.getByTestId('search')).toBeVisible({ timeout: NAV_TIMEOUT });
+  };
+  await ready().catch(async (err) => {
+    const shown = await this.page.locator('main').innerText({ timeout: 1000 }).catch(() => '(no main element)');
+    throw new Error(`The Memories page did not show its Memories section at ${this.page.url()}; the page shows: ${shown.slice(0, 300)}\n${err.message}`);
+  });
 });
 
 Given('I am on the plugin manager page', async function () {

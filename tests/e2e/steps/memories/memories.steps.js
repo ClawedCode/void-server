@@ -17,7 +17,8 @@ Given('I have memories in the system', async function () {
       importance: 0.5,
     },
   });
-  this.testData.seededMemoryId = response.ok() ? (await response.json()).memory?.id : null;
+  expect(response.ok(), `Seeding a memory answered HTTP ${response.status()}`).toBe(true);
+  this.testData.seededMemoryId = (await response.json()).memory?.id ?? null;
 });
 
 // Remove the seeded memory so runs don't pile them up in the graph
@@ -55,15 +56,23 @@ Then('the memory should appear in the list', async function () {
   await expect(this.page.locator(`.memory-item:has-text("${this.testData.memoryContent}")`).first()).toBeVisible({ timeout: 5000 });
 });
 
+// The search box is on the Memories section, which the memories page step waited for. The list shows the results
+// once the search request for this query has answered.
 When('I search for {string}', async function (query) {
-  await this.page.fill('input[placeholder*="Search"], [data-testid="search"]', query, { timeout: 5000 });
-  await this.page.keyboard.press('Enter');
-  // Wait a moment for search results
-  await this.page.waitForTimeout(500);
+  const answered = this.page.waitForResponse(
+    (res) => res.url().includes('/api/memories/search?') && new URL(res.url()).searchParams.get('q') === query,
+    { timeout: 10000 }
+  );
+  await this.page.getByTestId('search').fill(query);
+  await this.page.getByTestId('search').press('Enter');
+  await answered;
 });
 
 Then('I should see matching memories', async function () {
-  await expect(this.page.locator('.memory-item, [data-testid^="memory-"]').first()).toBeVisible();
+  const match = this.testData.seededMemoryId
+    ? this.page.getByTestId(`memory-${this.testData.seededMemoryId}`)
+    : this.page.locator('.memory-item').first();
+  await expect(match).toBeVisible({ timeout: 5000 });
 });
 
 When('I click the {string} tab', async function (tabName) {
