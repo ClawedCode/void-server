@@ -4,7 +4,14 @@ import toast from 'react-hot-toast';
 import FederationCard from './FederationCard';
 import { confirm, CopyButton, EmptyState, ProgressBar, Spinner } from '../ui';
 import { apiJson } from '../../utils/api';
-import { budgetUse, formatBytes, formatDate, peerRunLine, shortId } from './recordsView';
+import {
+  budgetUse,
+  formatBytes,
+  formatDate,
+  peerRunLine,
+  runNowState,
+  shortId,
+} from './recordsView';
 
 const BTN = 'btn btn-secondary min-h-[44px] sm:min-h-0';
 const api = (path, method = 'POST') =>
@@ -17,6 +24,7 @@ const api = (path, method = 'POST') =>
 const AuthorRecords = ({ author, onChanged }) => {
   const [records, setRecords] = useState(null);
   const [failed, setFailed] = useState(null);
+  const [reviewing, setReviewing] = useState(() => new Set());
 
   const load = useCallback(async () => {
     setFailed(null);
@@ -32,15 +40,23 @@ const AuthorRecords = ({ author, onChanged }) => {
     load();
   }, [load]);
 
+  // One request per record at a time: its button is disabled until the answer comes
   const review = async cid => {
+    if (reviewing.has(cid)) return;
+    setReviewing(current => new Set(current).add(cid));
     const answer = await api(`import/${encodeURIComponent(cid)}`);
+    setReviewing(current => {
+      const next = new Set(current);
+      next.delete(cid);
+      return next;
+    });
     if (answer) toast.success(answer.message || 'Record reviewed');
   };
 
   const drop = async cid => {
     const ok = await confirm({
       title: 'Drop this record',
-      body: 'This server stops keeping the record. Its history on this server will list it as unavailable.',
+      body: 'This server stops keeping this record and will not mirror it again. If it is a correction or a withdrawal, the history here will no longer show it. You can bring it back by importing its CID in the Memory Inbox.',
       confirmLabel: 'Drop',
       danger: true,
     });
@@ -56,7 +72,7 @@ const AuthorRecords = ({ author, onChanged }) => {
     return (
       <p className="text-sm text-error py-2" role="alert">
         Could not load this author's records: {failed}{' '}
-        <button type="button" className="underline" onClick={load}>
+        <button type="button" className="underline min-h-[44px] sm:min-h-0" onClick={load}>
           Retry
         </button>
       </p>
@@ -82,8 +98,13 @@ const AuthorRecords = ({ author, onChanged }) => {
             className="shrink-0 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center"
           />
           <span className="text-xs text-void-fg-muted shrink-0">{formatDate(record.at)}</span>
-          <button type="button" className={BTN} onClick={() => review(record.cid)}>
-            Review
+          <button
+            type="button"
+            className={BTN}
+            disabled={reviewing.has(record.cid)}
+            onClick={() => review(record.cid)}
+          >
+            {reviewing.has(record.cid) ? 'Reviewing...' : 'Review'}
           </button>
           <button type="button" className={BTN} onClick={() => drop(record.cid)}>
             Drop
@@ -100,9 +121,9 @@ const MirroredRecordsCard = ({ mirror, job, refetch }) => {
   const [starting, setStarting] = useState(false);
   const { settings, usage, peers, authors, pendingApply } = mirror;
   const budget = budgetUse(usage, settings.maxBytes);
-  const running = starting || Boolean(job?.running);
+  const runNow = runNowState({ job, starting });
 
-  const runNow = async () => {
+  const startRun = async () => {
     setStarting(true);
     const answer = await apiJson('/api/jobs/federation-record-mirror/run', {
       method: 'POST',
@@ -118,7 +139,7 @@ const MirroredRecordsCard = ({ mirror, job, refetch }) => {
   const dropAll = async author => {
     const ok = await confirm({
       title: 'Drop all records',
-      body: `Drop every record mirrored from ${shortId(author)}? Their history on this server will list them as unavailable. You can mirror them again later unless you block this author.`,
+      body: `Drop every record mirrored from ${shortId(author)}? This server stops keeping them and will not mirror them again. Corrections and withdrawals among them will no longer show in the history here. You can bring one back by importing its CID in the Memory Inbox.`,
       confirmLabel: 'Drop all',
       danger: true,
     });
@@ -159,15 +180,21 @@ const MirroredRecordsCard = ({ mirror, job, refetch }) => {
         <button
           type="button"
           className={BTN}
-          disabled={running}
-          onClick={runNow}
+          disabled={runNow.disabled}
+          onClick={startRun}
+          aria-describedby={runNow.reason ? 'records-run-now-reason' : undefined}
           data-testid="records-run-now"
         >
-          {running ? 'Running...' : 'Run now'}
+          {runNow.label}
         </button>
       }
     >
       <div className="space-y-4">
+        {runNow.reason && (
+          <p id="records-run-now-reason" className="text-sm text-void-fg-muted">
+            {runNow.reason}
+          </p>
+        )}
         <div>
           <ProgressBar
             value={budget.fraction}

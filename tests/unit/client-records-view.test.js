@@ -66,3 +66,22 @@ test('settingsProblem accepts the bounds and rejects one past them', async () =>
   }
   assert.equal(typeof settingsProblem(null), 'string')
 })
+
+test('formatBytes rolls over to the next unit when rounding reaches 1024', async () => {
+  const { formatBytes } = await load()
+  assert.equal(formatBytes(1048575), '1 MiB')
+  assert.equal(formatBytes(GIB - 1), '1 GiB')
+  assert.equal(formatBytes(1024 * 1023.94), '1023.9 KiB')
+  assert.equal(formatBytes(1024 * 1023.96), '1 MiB')
+  assert.equal(formatBytes(1023.6), '1 KiB')
+})
+
+test('runNowState disables Run now while starting or running, and says why when the job is not registered', async () => {
+  const { runNowState } = await load()
+  assert.deepEqual(runNowState({ job: { id: 'federation-record-mirror', running: false }, starting: false }), { disabled: false, label: 'Run now', reason: null })
+  assert.deepEqual(runNowState({ job: { id: 'federation-record-mirror', running: true }, starting: false }), { disabled: true, label: 'Running...', reason: null })
+  assert.deepEqual(runNowState({ job: { id: 'federation-record-mirror' }, starting: true }), { disabled: true, label: 'Running...', reason: null })
+  for (const job of [undefined, null]) {
+    assert.deepEqual(runNowState({ job, starting: false }), { disabled: true, label: 'Run now', reason: 'Mirroring runs once federation has started.' })
+  }
+})

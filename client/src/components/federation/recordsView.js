@@ -1,5 +1,5 @@
-// Pure helpers behind the Federation Records tab: sizes, the storage budget, a peer's last run and
-// the mirror settings check. No React here so node --test can import it.
+// Pure helpers behind the Federation Records tab: sizes, the storage budget, a peer's last run,
+// the Run now button and the mirror settings check. No React here so node --test can import it.
 
 export const MIB = 1024 * 1024;
 export const MODES = ['trusted', 'verified', 'off'];
@@ -11,17 +11,19 @@ export const SETTING_BOUNDS = {
 
 const UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
 
-// 0 B, 1023 B, 1 KiB, 1.5 KiB, 256 MiB
+// The value as shown in a unit: whole bytes, else one decimal
+const rounded = (value, unit) => (unit === 0 ? Math.round(value) : Number(value.toFixed(1)));
+
+// 0 B, 1023 B, 1 KiB, 1.5 KiB, 256 MiB; a value that rounds to 1024 shows as 1 of the next unit
 export const formatBytes = n => {
   if (!Number.isFinite(n) || n <= 0) return '0 B';
   let value = n;
   let unit = 0;
-  while (value >= 1024 && unit < UNITS.length - 1) {
+  while (rounded(value, unit) >= 1024 && unit < UNITS.length - 1) {
     value /= 1024;
     unit += 1;
   }
-  const text = unit === 0 ? String(Math.round(value)) : String(Number(value.toFixed(1)));
-  return `${text} ${UNITS[unit]}`;
+  return `${rounded(value, unit)} ${UNITS[unit]}`;
 };
 
 // How much of the storage budget the mirrored records use; fraction is 0..1
@@ -38,6 +40,19 @@ export const peerRunLine = peer => {
   if (peer.result === 'ok') return `OK · ${peer.stored ?? 0} stored · ${when}`;
   if (peer.result === 'skipped') return peer.error ? `Skipped: ${peer.error}` : 'Skipped';
   return `Error: ${peer.error || 'unknown'} · ${when}`;
+};
+
+// The Run now button: `job` is the mirror job from GET /api/jobs, missing until federation has started it
+export const runNowState = ({ job, starting }) => {
+  if (!job) {
+    return {
+      disabled: true,
+      label: 'Run now',
+      reason: 'Mirroring runs once federation has started.',
+    };
+  }
+  const running = Boolean(starting || job.running);
+  return { disabled: running, label: running ? 'Running...' : 'Run now', reason: null };
 };
 
 const isIntIn = (value, [min, max]) => Number.isInteger(value) && value >= min && value <= max;

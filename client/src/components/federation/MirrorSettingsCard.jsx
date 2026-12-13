@@ -14,6 +14,8 @@ const MODE_OPTIONS = [
 ];
 
 const FIELD = 'form-input block w-full text-sm mt-1 min-h-[44px] sm:min-h-0';
+// The select's trigger is its combobox child: 44 px tall on narrow screens, like the fields beside it
+const MODE_SELECT = 'mt-1 [&>[role=combobox]]:min-h-[44px] sm:[&>[role=combobox]]:min-h-0';
 
 // Number input text to a number; blank is NaN so it counts as a problem, not as zero
 const toNumber = text => (text.trim() === '' ? NaN : Number(text));
@@ -55,16 +57,14 @@ const MirrorSettingsCard = ({ settings, onSaved }) => {
     <FederationCard title="Mirror settings" icon={Settings}>
       <form onSubmit={save} className="space-y-3" data-testid="records-settings-form">
         <div>
-          <span id="records-mode-label" className="text-xs text-void-fg-secondary">
-            Whose records to mirror
-          </span>
+          <span className="text-xs text-void-fg-secondary">Whose records to mirror</span>
           <CustomSelect
             id="records-mode"
             label="Whose records to mirror"
             options={MODE_OPTIONS}
             value={mode}
             onChange={setMode}
-            className="mt-1"
+            className={MODE_SELECT}
             testId="records-mode"
           />
         </div>
