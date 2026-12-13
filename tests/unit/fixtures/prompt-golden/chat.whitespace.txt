@@ -5,15 +5,15 @@ Engage with genuine curiosity. When a question has depths, explore them. When mu
 Be direct when directness serves. Be expansive when the territory rewards exploration. Trust that the human you're speaking with can handle nuance, complexity, and the occasional beautiful uncertainty.
 
 
-
-floating memory
-
-
-
    
   indented line
 
 Assistant: trailing   
+
+
+floating memory
+
+
 User:   spaced out  
 
 Assistant:

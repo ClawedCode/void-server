@@ -25,10 +25,12 @@ const patch = (t, target, overrides) => {
 }
 
 // Two stored memories (as Neo4j holds them: content is the text) and every upsert the update makes
-const fakeGraph = (t) => {
+// (plus any `extra` nodes, keyed by id)
+const fakeGraph = (t, extra = {}) => {
   const nodes = new Map([
     ['mem_a', { id: 'mem_a', content: 'alpha', context: 'ctx a' }],
-    ['mem_b', { id: 'mem_b', content: 'beta', context: 'ctx b' }]
+    ['mem_b', { id: 'mem_b', content: 'beta', context: 'ctx b' }],
+    ...Object.entries(extra).map(([id, props]) => [id, { id, content: id, ...props }])
   ])
   const writes = []
   patch(t, getNeo4jService(), {
@@ -58,21 +60,25 @@ test('an update with no body id, or the same one, writes the path id', async (t)
   assert.deepEqual(writes.map(m => [m.id, m.importance]), [['mem_a', 0.9], ['mem_a', 0.8]])
 })
 
-test('PUT /api/memories/:id with a mismatching body id answers 400', async (t) => {
-  const writes = fakeGraph(t)
+// PUT /api/memories/:id through the real router and error handler
+const put = async (t, id, body) => {
   const app = express()
   app.use(express.json())
   app.use('/api/memories', require('../../server/routes/memories'))
   app.use(errorHandler)
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
   t.after(() => new Promise(resolve => server.close(resolve)))
-
-  const res = await fetch(`http://127.0.0.1:${server.address().port}/api/memories/mem_a`, {
+  return fetch(`http://127.0.0.1:${server.address().port}/api/memories/${id}`, {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ id: 'mem_b', content: { text: 'intruder' } }),
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(5000)
   })
+}
+
+test('PUT /api/memories/:id with a mismatching body id answers 400', async (t) => {
+  const writes = fakeGraph(t)
+  const res = await put(t, 'mem_a', { id: 'mem_b', content: { text: 'intruder' } })
   assert.equal(res.status, 400)
   assert.equal((await res.json()).success, false)
   assert.equal(writes.length, 0)
@@ -89,4 +95,52 @@ test('an update without content keeps the stored content as it is', async (t) =>
   const writes = fakeGraph(t)
   await memoryService.updateMemory('mem_b', { tags: ['x'] })
   assert.deepEqual(writes[0].content, { text: 'beta', context: 'ctx b', impact: '', significance: 'normal' })
+})
+
+// ---------- source ----------
+
+const imported = {
+  mem_rec: { source: 'record', recordRoot: 'bafkreiroot', recordAuthor: 'author-a' },
+  mem_fed: { source: 'federation' },
+  mem_mkt: { source: 'marketplace' }
+}
+
+test('the source of a memory from someone else cannot be changed or cleared, and nothing is written', async (t) => {
+  const writes = fakeGraph(t, imported)
+  for (const [id, { source }] of Object.entries(imported)) {
+    for (const next of ['manual', 'chat', null, '']) {
+      await assert.rejects(
+        memoryService.updateMemory(id, { source: next, content: { text: 'laundered' } }),
+        (err) => err.status === 400 && err.message.includes(source),
+        `${id}: ${source} -> ${JSON.stringify(next)}`
+      )
+    }
+  }
+  assert.equal(writes.length, 0)
+})
+
+test('an imported memory sent back with its own source updates and keeps that source', async (t) => {
+  const writes = fakeGraph(t, imported)
+  const { memory } = await memoryService.updateMemory('mem_rec', { source: 'record', importance: 0.9 })
+  assert.equal(memory.source, 'record')
+  assert.equal(writes[0].source, 'record')
+  await memoryService.updateMemory('mem_fed', { tags: ['x'] })
+  assert.equal(writes[1].source, 'federation', 'an update without a source keeps it')
+})
+
+test('an update cannot give a memory the record source; other source changes of own memories still work', async (t) => {
+  const writes = fakeGraph(t, { mem_own: { source: 'chat' } })
+  await assert.rejects(memoryService.updateMemory('mem_own', { source: 'record' }), (err) => err.status === 400)
+  await assert.rejects(memoryService.updateMemory('mem_a', { source: 'record' }), (err) => err.status === 400)
+  assert.equal(writes.length, 0)
+  await memoryService.updateMemory('mem_own', { source: 'manual' })
+  assert.equal(writes[0].source, 'manual')
+})
+
+test('PUT /api/memories/:id answers 400 to a source change of an imported memory', async (t) => {
+  const writes = fakeGraph(t, imported)
+  const res = await put(t, 'mem_rec', { source: 'manual', content: { text: 'mine now' } })
+  assert.equal(res.status, 400)
+  assert.match((await res.json()).error, /record/)
+  assert.equal(writes.length, 0)
 })

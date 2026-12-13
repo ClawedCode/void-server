@@ -104,3 +104,33 @@ test('a withdrawn imported memory is left out of recall unless it was kept; an o
   const out = await retrieveRelevantMemories({ message: 'x', userHandle: '@ana', category: 'void', limit: 10 }, { db, search })
   assert.deepEqual(out.memories.map(m => m.id).sort(), ['kept', 'own', 'r'])
 })
+
+// Behaves like Neo4j for the recall sources: when a query carries the withdrawn-import predicate it drops those
+// nodes, then applies the query's LIMIT. Without the predicate the limit takes the first rows, withdrawn or not.
+const WITHDRAWN_PREDICATE = /NOT \(coalesce\(m\.source, ''\) = 'record' AND m\.recordWithdrawnAt IS NOT NULL AND m\.recordKeptAt IS NULL\)/
+const limitingDb = (sources) => ({
+  isAvailable: async () => true,
+  read: async (cypher) => {
+    const key = cypher.includes(':MENTIONS]') ? 'user' : cypher.includes('{category: $category}') ? 'category' : 'recent'
+    const limit = Number(/LIMIT (\d+)/.exec(cypher)[1])
+    const rows = (sources[key] || []).map(node)
+    const kept = WITHDRAWN_PREDICATE.test(cypher)
+      ? rows.filter(r => !(r.properties.source === 'record' && r.properties.recordWithdrawnAt && !r.properties.recordKeptAt))
+      : rows
+    return kept.slice(0, limit).map(m => ({ m }))
+  }
+})
+
+test('withdrawn imported memories are left out inside each recall query, so they do not use up its limit', async () => {
+  const at = '2026-12-11T00:00:05.000Z'
+  const gone = (id) => mem(id, { source: 'record', recordRoot: `bafkrei${id}`, recordWithdrawnAt: at })
+  const db = limitingDb({
+    user: [gone('u1'), gone('u2'), gone('u3'), 'u4'],
+    category: [gone('c1'), gone('c2'), gone('c3'), 'c4', 'c5'],
+    recent: [gone('r1'), gone('r2'), gone('r3'), 'r4', 'r5', 'r6']
+  })
+  const search = fakeSearch([])
+  const out = await retrieveRelevantMemories({ message: 'x', userHandle: '@ana', category: 'void', limit: 10 }, { db, search })
+  assert.deepEqual(out.memories.map(m => m.id).sort(), ['c4', 'c5', 'r4', 'r5', 'r6', 'u4'])
+  assert.equal(search.calls[0].opts.withdrawn, false, 'the hybrid search leaves them out in its queries too')
+})

@@ -71,6 +71,7 @@ test('validateBackfill needs ids and a plain source label', () => {
   status400(() => validateBackfill({ ids: ['a'] }))
   status400(() => validateBackfill({ ids: ['a'], source: '' }))
   status400(() => validateBackfill({ ids: ['a'], source: '<script>' }))
+  status400(() => validateBackfill({ ids: ['a'], source: 'record' })) // only importing a record sets it
   status400(() => validateBackfill({ ids: ['a'], source: 'x'.repeat(65) }))
   status400(() => validateBackfill({ ids: Array.from({ length: 501 }, (_, i) => `m${i}`), source: 'manual' }))
 })

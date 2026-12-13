@@ -42,6 +42,9 @@ function createRouter ({ express, workspace, reviewer, reviewPresets, fakeReview
     res.json({ success: true, ...(await workspace.preview(req.body || {})) })
   }))
 
+  // The composed code (params, seed and assets filled in) for a skill, an edited example or imported HTML
+  router.post('/compose', (req, res) => res.json({ success: true, ...workspace.compose(req.body || {}) }))
+
   router.post('/import/check', (req, res) => {
     const { code, width, height, pattern, notes } = importHtml(req.body?.html)
     res.json({ success: true, code, width, height, pattern, notes })

@@ -90,7 +90,9 @@ test('hybrid search through the service passes the active scopes, shared only by
   const db = { isAvailable: async () => true }
   await memoryService.searchMemoriesWithProvenance('x', { limit: 3 }, { db, search })
   await memoryService.searchMemoriesWithProvenance('x', { limit: 3, scopes: ['shared', 'person:ana'] }, { db, search })
-  assert.deepEqual(seen, [{ limit: 3, scopes: ['shared'] }, { limit: 3, scopes: ['shared', 'person:ana'] }])
+  assert.deepEqual(seen, [{ limit: 3, scopes: ['shared'], withdrawn: true }, { limit: 3, scopes: ['shared', 'person:ana'], withdrawn: true }])
+  await memoryService.searchMemoriesWithProvenance('x', { limit: 3, withdrawn: false }, { db, search })
+  assert.equal(seen[2].withdrawn, false)
 })
 
 test('search with Neo4j down answers 503 instead of an empty result', async () => {

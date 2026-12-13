@@ -14,10 +14,19 @@ const memory = (id, content, source, extra = {}) => ({
   id, content, source, category: 'social', timestamp: '2026-12-01T00:00:00.000Z', ...extra
 })
 
-test('isUntrustedSource names federation and marketplace sources only', () => {
+test('isUntrustedSource names federation, marketplace and record sources only', () => {
   assert.equal(isUntrustedSource('federation'), true)
   assert.equal(isUntrustedSource('marketplace'), true)
+  assert.equal(isUntrustedSource('record'), true)
   for (const s of ['manual', 'chat', 'llm-extracted', 'mcp', 'chat-fold', undefined, null]) assert.equal(isUntrustedSource(s), false)
+})
+
+test('every inbox kind but model writes an untrusted source', () => {
+  const { SOURCE_LABEL } = require('../../server/services/memory-inbox')
+  const { UNTRUSTED_SOURCES } = require('../../server/services/memory-record-state')
+  const { model, ...others } = SOURCE_LABEL
+  assert.equal(isUntrustedSource(model), false)
+  assert.deepEqual(new Set(Object.values(others)), UNTRUSTED_SOURCES)
 })
 
 test('owner memories format exactly as before', () => {

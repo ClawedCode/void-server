@@ -102,3 +102,53 @@ test('search rejects invalid scopes before querying', async () => {
   await assert.rejects(search.search('x', { scopes: ['space:work', 'DROP'] }), (err) => err.status === 400)
   assert.equal(db.calls.length, 0)
 })
+
+// ---------- withdrawn imported memories ----------
+
+const WITHDRAWN_PREDICATE = /\(\$withdrawn OR NOT \(coalesce\((node|m)\.source, ''\) = 'record' AND (node|m)\.recordWithdrawnAt IS NOT NULL AND (node|m)\.recordKeptAt IS NULL\)\)/
+const at = '2026-12-11T00:00:05.000Z'
+const goneProps = { source: 'record', recordWithdrawnAt: at }
+
+// Answers every path with a withdrawn import and an own memory; with `honour` it applies the predicate the way
+// Neo4j would (dropping the withdrawn import when $withdrawn is false).
+const withdrawnDb = ({ honour = true } = {}) => {
+  const calls = []
+  const rowsFor = (cypher, params) => {
+    const all = [{ id: 'gone', ...goneProps }, { id: 'kept', ...goneProps, recordKeptAt: at }, { id: 'own' }]
+    return honour && WITHDRAWN_PREDICATE.test(cypher) && params.withdrawn === false
+      ? all.filter(p => p.id !== 'gone')
+      : all
+  }
+  const read = async (cypher, params) => {
+    calls.push({ cypher, params })
+    const rows = rowsFor(cypher, params)
+    if (cypher.includes('m.embedding IS NOT NULL')) return rows.map(p => ({ m: { properties: { ...p, embedding: [1, 0, 0] } } }))
+    return rows.map((p, i) => ({ m: { properties: p }, score: 0.9 - i / 10 }))
+  }
+  return { calls, read, write: read }
+}
+
+for (const [path, state, marker] of [
+  ['vector', { fulltext: false }, 'db.index.vector.queryNodes'],
+  ['full-text', {}, 'db.index.fulltext.queryNodes'],
+  ['in-process', { fulltext: false, vectorSupported: false }, 'm.embedding IS NOT NULL']
+]) {
+  test(`${path} path: withdrawn: false leaves withdrawn imports out in the query; the default keeps them`, async () => {
+    const emb = path === 'full-text' ? { ...embedding, isAvailable: async () => false } : embedding
+    const db = withdrawnDb()
+    const recall = await createHybridSearch({ db, embedding: emb, indexes: indexes(state), log: silent }).search('x', { withdrawn: false })
+    const call = db.calls.find(c => c.cypher.includes(marker))
+    assert.match(call.cypher, WITHDRAWN_PREDICATE)
+    assert.equal(call.params.withdrawn, false)
+    assert.deepEqual(idsOf(recall), ['kept', 'own'])
+
+    const all = await createHybridSearch({ db: withdrawnDb(), embedding: emb, indexes: indexes(state), log: silent }).search('x')
+    assert.deepEqual(idsOf(all), ['gone', 'kept', 'own'], 'the owner\'s search still finds them')
+  })
+}
+
+test('a withdrawn import that a query returns anyway is dropped when withdrawn: false', async () => {
+  const out = await createHybridSearch({ db: withdrawnDb({ honour: false }), embedding, indexes: indexes(), log: silent })
+    .search('x', { withdrawn: false })
+  assert.deepEqual(idsOf(out), ['kept', 'own'])
+})

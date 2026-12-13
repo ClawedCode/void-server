@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import toast from 'react-hot-toast';
+import React, { useState } from 'react';
 import { Check, X, Trash2, UploadCloud, Play, Clapperboard, ScanEye, Square } from 'lucide-react';
 import { CustomSelect, EmptyState, Spinner } from '@void/components/ui';
 import { usePluginApi } from '@void/contexts/PluginContext';
+import { useOwnerObjectUrl } from '@void/hooks/useOwnerObjectUrl';
 import {
   REVIEW_ROUNDS,
   approveView,
@@ -19,33 +19,10 @@ import {
 // an object URL (a <video src> pointing at the API could not send the Authorization header).
 const Player = ({ creation, version }) => {
   const api = usePluginApi();
-  const [url, setUrl] = useState(null);
-  const id = creation?.id;
   const ready = Boolean(creation) && (Boolean(version) || !['rendering', 'failed'].includes(creation.status));
-
-  useEffect(() => {
-    if (!ready) return undefined;
-    let cancelled = false;
-    let objectUrl = null;
-    api.fetch(`/creations/${id}/file${version ? `?version=${version}` : ''}`)
-      .then(res => {
-        if (!res.ok) throw new Error(`Could not load the video (${res.status})`);
-        return res.blob();
-      })
-      .then(blob => {
-        if (cancelled) return;
-        objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
-      })
-      .catch(err => {
-        if (!cancelled) toast.error(err.message);
-      });
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      setUrl(null);
-    };
-  }, [api, id, ready, version]);
+  const url = useOwnerObjectUrl(ready ? api.url(`/creations/${creation.id}/file${version ? `?version=${version}` : ''}`) : null, {
+    failure: 'Could not load the video'
+  });
 
   if (!creation) return null;
   if (!ready) return null;

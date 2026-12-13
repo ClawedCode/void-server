@@ -25,7 +25,8 @@ test('searchMemoriesWithProvenance formats hits and reports the search mode', as
     }
   }
   const out = await memoryService.searchMemoriesWithProvenance('cats', { limit: 7 }, { db: { isAvailable: async () => true }, search })
-  assert.deepEqual(calls, [{ text: 'cats', opts: { limit: 7, scopes: ['shared'] } }])
+  // The owner's search keeps withdrawn imported memories (shown with their mark)
+  assert.deepEqual(calls, [{ text: 'cats', opts: { limit: 7, scopes: ['shared'], withdrawn: true } }])
   assert.equal(out.memories[0].id, 'm1')
   assert.equal(out.memories[0].content.text, 'void cats')
   assert.deepEqual(out.memories[0].provenance, prov)

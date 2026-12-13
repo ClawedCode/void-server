@@ -12,7 +12,7 @@ const { getHybridSearch } = require('./memory-search');
 const { SHARED, activeScopes, parseScope, scopeOf } = require('./memory-scope');
 const { buildMemoryListQuery } = require('./memory-list-query');
 const { toNumber } = require('../lib/neo4j-number');
-const { RECORD_SOURCE } = require('./memory-record-state');
+const { RECORD_SOURCE, isUntrustedSource } = require('./memory-record-state');
 
 // Category and stage configurations
 const CATEGORIES = {
@@ -288,10 +288,27 @@ async function createMemory(data) {
 }
 
 /**
+ * A new source for an existing memory: refused (400) when the memory's source is untrusted and would change,
+ * or when it would become the record source. Sending back the source the memory has is always fine.
+ */
+function assertSourceKept(existing, source) {
+  if (source === existing.source) return;
+  if (isUntrustedSource(existing.source)) {
+    throw new HttpError(400, `The source of a memory from someone else (${existing.source}) cannot be changed`);
+  }
+  if (source === RECORD_SOURCE) {
+    throw new HttpError(400, `Only importing a record gives a memory the source "${RECORD_SOURCE}"`);
+  }
+}
+
+/**
  * Update a memory. The write sets every property, so the stored embedding is carried over from the read
  * (and re-generated when the text changes): an `embedding` in `updates` is ignored, so a caller that
  * sends back a memory as the API returned it (without its embedding) can never clear or replace the vector.
  * `id` is the only id written: an `id` in `updates` that names another memory is a 400, never a write to it.
+ * The source of a memory from someone else (an untrusted source: federation, marketplace, record) cannot be
+ * changed, and no update sets the record source (only importing a record does): either is a 400, so an imported
+ * memory keeps its untrusted marking and its record state. See assertSourceKept.
  */
 async function updateMemory(id, { embedding: _ignored, id: bodyId, ...updates }) {
   if (bodyId !== undefined && bodyId !== id) {
@@ -304,6 +321,7 @@ async function updateMemory(id, { embedding: _ignored, id: bodyId, ...updates })
   if (!existing) {
     return { success: false, error: `Memory ${id} not found` };
   }
+  if (Object.hasOwn(updates, 'source')) assertSourceKept(existing, updates.source);
 
   const updated = {
     ...existing,
@@ -354,15 +372,16 @@ async function deleteMemory(id) {
 
 /**
  * Hybrid search (vector + full-text, rank-fused). Each memory carries `provenance`; `search`
- * reports the mode and any fallback notes. Returns shared memories plus those in `scopes`.
+ * reports the mode and any fallback notes. Returns shared memories plus those in `scopes`;
+ * `withdrawn: false` leaves out imported memories whose record was withdrawn (the owner's search shows them).
  */
-async function searchMemoriesWithProvenance(query, { limit = 20, scopes: requested } = {}, { db = getNeo4jService(), search = getHybridSearch() } = {}) {
+async function searchMemoriesWithProvenance(query, { limit = 20, scopes: requested, withdrawn = true } = {}, { db = getNeo4jService(), search = getHybridSearch() } = {}) {
   const scopes = activeScopes(requested);
   if (!await db.isAvailable()) {
     throw new HttpError(503, 'Neo4j is not connected: searching memories needs the graph database');
   }
 
-  const found = await search.search(query, { limit, scopes });
+  const found = await search.search(query, { limit, scopes, withdrawn });
   return {
     memories: found.results.map(({ memory, provenance }) => ({ ...formatMemoryFromNeo4j(memory), provenance })),
     search: { mode: found.mode, notes: found.notes, k: found.k }
@@ -372,17 +391,17 @@ async function searchMemoriesWithProvenance(query, { limit = 20, scopes: request
 /**
  * Hybrid search returning only the memories (each still carries `provenance`)
  */
-async function searchMemories(query, { limit = 10, scopes } = {}, deps) {
-  return (await searchMemoriesWithProvenance(query, { limit, scopes }, deps)).memories;
+async function searchMemories(query, { limit = 10, scopes, withdrawn } = {}, deps) {
+  return (await searchMemoriesWithProvenance(query, { limit, scopes, withdrawn }, deps)).memories;
 }
 
 /**
- * Get related memories
+ * Get related memories; `withdrawn: false` leaves out withdrawn imported memories in the query
  */
-async function getRelatedMemories(memoryId, limit = 5) {
+async function getRelatedMemories(memoryId, limit = 5, { withdrawn } = {}) {
   const neo4j = await requireNeo4j('finding related memories');
 
-  const result = await neo4j.getRelatedMemories(memoryId, limit);
+  const result = await neo4j.getRelatedMemories(memoryId, limit, { withdrawn });
   return result.map(r => formatMemoryFromNeo4j(r.related));
 }
 

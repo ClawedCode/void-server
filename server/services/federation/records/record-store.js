@@ -25,12 +25,14 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
   const objectFile = (cid) => path.join(objectsDir, `${cid}.json`)
 
   const entries = new Map() // cid -> { cid, kind, author, root, target, origin, at }, loaded in time order, then in add order
-  const headByAuthor = new Map()
+  const headByAuthor = new Map() // author -> the cid that arrived last
   const dropped = new Set() // cids whose latest log event is `dropped`
   const sizes = new Map() // cid -> object file bytes, statted once, kept current by add and drop
   const ownDigests = new Set() // SHA-256 hex of every own record: any spelling of its CID names the same block
+  const cidByDigest = new Map() // SHA-256 hex -> cid of every held record
   const ownRootsByHash = new Map() // snapshot hash -> CIDs of the own publish records with it, filled on first use
   const hashed = new Set() // own publish CIDs whose object was read and verified into ownRootsByHash
+  const links = new Map() // cid -> { prev, createdAt } read from its object (a CID's bytes never change)
   let rootsScanned = false // the first findOwnRootsBySnapshot pass has run; add keeps the map current from then on
   let loading = null
   let needsNewline = false // the log ended in a half-written line
@@ -40,8 +42,16 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     entries.set(entry.cid, entry)
     dropped.delete(entry.cid)
     headByAuthor.set(entry.author, entry.cid)
-    const digest = entry.origin === OWN ? cidDigest(entry.cid) : null
-    if (digest) ownDigests.add(digest)
+    const digest = cidDigest(entry.cid)
+    if (!digest) return
+    cidByDigest.set(digest, entry.cid)
+    if (entry.origin === OWN) ownDigests.add(digest)
+  }
+
+  // Forget everything read from disk, so the next load reads it all again
+  const clear = () => {
+    for (const held of [entries, headByAuthor, dropped, sizes, ownDigests, cidByDigest, ownRootsByHash, hashed, links]) held.clear()
+    rootsScanned = false
   }
 
   const readLog = async () => {
@@ -68,6 +78,7 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
         loaded.set(entry.cid, { cid: entry.cid, kind: entry.kind, author: entry.author, root: entry.root ?? null, target: entry.target ?? null, origin: entry.origin, at: entry.at })
       }
     }
+    clear() // from here on synchronous, so no reader sees a half-built index
     for (const entry of loaded.values()) index(entry)
     for (const cid of gone) dropped.add(cid)
   }
@@ -81,6 +92,16 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
       throw err
     })
     return loading
+  }
+
+  // Read the log again, after something else (a snapshot restore) changed the files: queued behind any add or drop
+  const reload = () => {
+    const run = queue.then(() => {
+      loading = null
+      return load()
+    })
+    queue = run.catch(() => {})
+    return run
   }
 
   const appendLog = async (entry, event = entry.origin === OWN ? 'created' : 'received') => {
@@ -127,8 +148,17 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
       sizes.set(cid, bytes.length) // a restored file replaces a cached 0
     }
     if (entries.has(cid)) return existing ? { added: false } : { added: false, restored: true }
-    await appendLog({ cid, kind: record.kind, author: record.author, root: record.root ?? null, target: record.target ?? null, origin, at: now().toISOString() })
+    // A file this call wrote for a record the log never listed is removed again when the append fails, so no object
+    // file is left that no log line names; a file that was already there stays
+    await appendLog({ cid, kind: record.kind, author: record.author, root: record.root ?? null, target: record.target ?? null, origin, at: now().toISOString() }).catch(async (err) => {
+      if (!existing) {
+        await fs.promises.rm(objectFile(cid), { force: true })
+        sizes.delete(cid)
+      }
+      throw err
+    })
     sizes.set(cid, bytes.length)
+    links.set(cid, linkOf(record))
     if (rootsScanned && origin === OWN && record.kind === 'publish') rememberOwnRoot(cid, record.memory)
     return { added: true }
   }
@@ -150,6 +180,9 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     entries.delete(cid)
     dropped.add(cid)
     sizes.delete(cid)
+    links.delete(cid)
+    const digest = cidDigest(cid)
+    if (cidByDigest.get(digest) === cid) cidByDigest.delete(digest)
     headByAuthor.delete(entry.author)
     for (const e of entries.values()) if (e.author === entry.author) headByAuthor.set(e.author, e.cid)
     return { dropped: true, bytes }
@@ -196,6 +229,13 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return ownDigests.has(hexDigest)
   }
 
+  // The log entry of the held record whose CID has this SHA-256 digest (in any spelling), or null
+  const entryByDigest = async (hexDigest) => {
+    await load()
+    const entry = entries.get(cidByDigest.get(hexDigest))
+    return entry ? { ...entry } : null
+  }
+
   // A log line written by hand may lack an origin: it matches no origin filter
   const list = async ({ origin, originPrefix, author, root } = {}) => {
     await load()
@@ -223,9 +263,38 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return totals
   }
 
+  // The prev and createdAt of a held record, read from its object once; null while the object cannot be read
+  const linkAt = async (cid) => {
+    if (!links.has(cid)) {
+      const bytes = await fs.promises.readFile(objectFile(cid)).catch(() => null)
+      const record = bytes ? safeParse(bytes.toString('utf8')) : null
+      if (!record || typeof record !== 'object') return null
+      links.set(cid, linkOf(record))
+    }
+    return links.get(cid)
+  }
+
+  // The end of a chain of records: the one no other names as prev. Where several qualify (a fork, or a gap left by a
+  // record that is not held) the latest createdAt wins, then the latest in the index. Records whose object cannot be
+  // read are skipped; null when none can be read.
+  const chainEnd = async (cids) => {
+    const read = []
+    for (const cid of cids) {
+      const link = await linkAt(cid)
+      if (link) read.push({ cid, ...link })
+    }
+    const named = new Set(read.map((r) => r.prev))
+    let end = null
+    for (const r of read) if (!named.has(r.cid) && (!end || byTime(end.createdAt, r.createdAt) <= 0)) end = r
+    return end?.cid ?? null
+  }
+
+  // The record a new one by this author names as prev: the end of the author's chain across every held record, so
+  // records that arrived out of order do not move it. When no object of the author's can be read, the latest arrival.
   const headOf = async (author) => {
     await load()
-    return headByAuthor.get(author) ?? null
+    if (!headByAuthor.has(author)) return null
+    return (await chainEnd((await list({ author })).map((e) => e.cid))) ?? headByAuthor.get(author)
   }
 
   // Every own publish record with this snapshot hash, in the order they were found. Each own publish object is read
@@ -243,8 +312,8 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return [...(ownRootsByHash.get(hash) ?? [])]
   }
 
-  // Per author of own records: the record no other own record by that author names as prev (the latest in the index
-  // when several qualify). An unreadable object file is skipped.
+  // Per author of own records: the end of the chain of that author's own records (chainEnd). An author none of whose
+  // own objects can be read is left out.
   const ownHeads = async () => {
     const byAuthor = new Map()
     for (const e of await list({ origin: OWN })) {
@@ -253,21 +322,31 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     }
     const result = []
     for (const [author, cids] of byAuthor) {
-      const prevOf = new Map()
-      for (const cid of cids) {
-        const bytes = await fs.promises.readFile(objectFile(cid)).catch(() => null)
-        const record = bytes ? safeParse(bytes.toString('utf8')) : null
-        if (record) prevOf.set(cid, record.prev ?? null)
-      }
-      const named = new Set(prevOf.values())
-      const head = cids.filter((cid) => prevOf.has(cid) && !named.has(cid)).at(-1)
+      const head = await chainEnd(cids)
       if (head) result.push({ author, head, count: cids.length })
     }
     return result
   }
 
-  return { load, add, drop, wasDropped, get, has, isOwn, isOwnDigest, list, usage, usageByAuthor, headOf, ownHeads, findOwnRootsBySnapshot }
+  // Whether the log file is on disk: an index loaded without one is empty, which says nothing about what was published
+  const hasLog = () => fs.promises.access(logFile).then(() => true, (err) => {
+    if (err.code === 'ENOENT') return false
+    throw err
+  })
+
+  // SHA-256 hex of every object file on disk whose name is a CID, listed in the log or not
+  const objectDigests = async () => {
+    const names = await fs.promises.readdir(objectsDir).catch((err) => {
+      if (err.code === 'ENOENT') return []
+      throw err
+    })
+    return new Set(names.filter((n) => n.endsWith('.json')).map((n) => cidDigest(n.slice(0, -5))).filter(Boolean))
+  }
+
+  return { load, reload, add, drop, wasDropped, get, has, isOwn, isOwnDigest, entryByDigest, list, usage, usageByAuthor, headOf, ownHeads, findOwnRootsBySnapshot, hasLog, objectDigests }
 }
+
+const linkOf = (record) => ({ prev: typeof record.prev === 'string' ? record.prev : null, createdAt: typeof record.createdAt === 'string' ? record.createdAt : '' })
 
 // ISO timestamps compare as strings; a line without one sorts first
 const byTime = (a, b) => {
