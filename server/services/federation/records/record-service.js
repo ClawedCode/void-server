@@ -19,6 +19,9 @@ const IMPORTED = "This memory was imported from another author's record and cann
 // read waits on it
 const REFETCH_TIMEOUT_MS = 10000
 const REFETCH_CONCURRENCY = 8
+// The pin registry source of every record this server adds to IPFS itself: its own records, and the mirror's records
+// a peer served on its route
+const RECORD_PIN_SOURCE = 'void-record'
 
 // A memory with the record source came from someone else's record, whether or not its pointers were written
 const refuseImported = (memory) => {
@@ -101,15 +104,24 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     return (cid) => records.get(cid) ?? null
   }
 
+  // Own records whose damaged file the store refused to replace: not fetched again while that file is there
+  const damaged = new Set()
+  const fileGone = (cid) => store.get(cid).then(() => false, (err) => err.code === 'ENOENT')
+
   // An own record is pinned on the local IPFS node, so one whose file is missing is fetched from there again and its
   // file put back. The store checks the bytes against the CID and never replaces a file with other bytes, so a
-  // damaged file stays as it is. null when the node does not give the record.
+  // damaged file stays as it is (and is logged once). null when the node does not give the record.
   const refetchOwn = async (entry) => {
     if (entry.origin !== 'own' || !features.isEnabled('ipfs')) return null
+    if (damaged.has(entry.cid)) {
+      if (!(await fileGone(entry.cid))) return null
+      damaged.delete(entry.cid)
+    }
     const bytes = await ipfs.getBlock(entry.cid, { maxBytes: MAX_RECORD_BYTES, timeout: REFETCH_TIMEOUT_MS }).catch(() => null)
     const verified = bytes ? verifyRecord(bytes, entry.cid) : null
     if (!verified?.ok) return null
     const restored = await store.add({ cid: entry.cid, bytes, origin: 'own' }).catch((err) => {
+      if (err.code === 'RECORD_OBJECT_CONFLICT') damaged.add(entry.cid)
       console.error(`❌ Own record ${entry.cid} could not be put back from IPFS: ${err.code || err.message}`)
       return null
     })
@@ -308,6 +320,47 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
   const withdraw = (rootCid, options) => serial(() => withdrawRoot(rootCid, options))
   const annotate = (targetCid, options) => serial(() => annotateRecord(targetCid, options))
 
+  // A write that stopped between the IPFS add and the store write (the server was killed) leaves a record pin that
+  // no stored record refers to. Unpins every such pin: of type record, from this server's own adds (never a pin of
+  // any other source), added before `before` (this process's start, so no write still in progress is touched), whose
+  // CID the store holds in no spelling and no origin, with no object file on disk in any spelling, and that no other
+  // pin registry entry names (an unpin removes the block's pin, whoever asked for it). The store must have its log:
+  // without one, or with no record at all while record pins exist, the index says nothing about what was published
+  // (a lost or partly restored records directory, a fresh data directory), so nothing is unpinned. Each pin is
+  // checked against the store again right before its unpin, and the IPFS service's unpin still refuses an own
+  // record. Stops at the first unpin that fails (the node is likely down); the next start tries again.
+  const sweepUnstoredPins = ({ before }) => serial(async () => {
+    const none = { unpinned: [], failed: null }
+    if (!features.isEnabled('ipfs')) return none
+    const pins = await ipfs.listPins()
+    const digestOf = (pin) => (typeof pin?.cid === 'string' ? cidDigest(pin.cid) : null)
+    const recordPins = pins.filter((pin) => pin?.source === RECORD_PIN_SOURCE && pin.type === 'record' && digestOf(pin) !== null)
+    if (!recordPins.length) return none
+    const entries = await store.list()
+    if (!(await store.hasLog()) || !entries.length) {
+      console.log(`⚠️ Record pin sweep skipped: the record log is ${entries.length ? 'missing' : 'empty or missing'}, so no pin can be told apart from a published record`)
+      return none
+    }
+    const kept = new Set([...entries.map((e) => cidDigest(e.cid)), ...(await store.objectDigests())])
+    const otherPins = new Set(pins.filter((pin) => !recordPins.includes(pin)).map(digestOf))
+    const orphans = recordPins.filter((pin) => {
+      const digest = digestOf(pin)
+      return !kept.has(digest) && !otherPins.has(digest) && Date.parse(pin.pinnedAt) < before.getTime()
+    })
+    const unpinned = []
+    for (const { cid } of orphans) {
+      if ((await store.has(cid)) || (await store.isOwnDigest(cidDigest(cid)))) continue
+      const ok = await ipfs.removeRecord(cid).then(() => true, (err) => {
+        console.error(`❌ Record pin ${cid} is not stored, and unpinning it failed: ${err.message}`)
+        return false
+      })
+      if (!ok) return { unpinned, failed: cid }
+      unpinned.push(cid)
+    }
+    if (unpinned.length) console.log(`🧹 Unpinned ${unpinned.length} record pin(s) no stored record refers to`)
+    return { unpinned, failed: null }
+  })
+
   async function history(rootCid) {
     const root = await logEntry(rootCid)
     if (root?.kind !== 'publish') throw new HttpError(404, 'Record not found')
@@ -373,7 +426,7 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     return stored?.bytes ?? null
   }
 
-  return { availability, publishMemory, patchMemory, withdraw, annotate, history, listOwn, ownHeads, ownBytes, isOwnRecord, lineageOf: readLineage, pointImported, keepImported }
+  return { availability, publishMemory, patchMemory, withdraw, annotate, history, listOwn, ownHeads, ownBytes, isOwnRecord, lineageOf: readLineage, pointImported, keepImported, sweepUnstoredPins }
 }
 
 // The graph writes and reads of records, on Neo4j (shared with the record importer)
@@ -424,7 +477,7 @@ const neo4jGraph = () => {
 // Adds a record's bytes to the IPFS node as a CID v1 raw block and pins them; resolves the CID the node gave.
 // Shared by the record service (own records) and the mirror (records a peer served on its route).
 const ipfsAddRecord = async (bytes, cid) =>
-  (await require('../../ipfs-service').pinBuffer(bytes, { name: `record-${cid}`, type: 'record', source: 'void-record' }, { cidV1Raw: true })).cid
+  (await require('../../ipfs-service').pinBuffer(bytes, { name: `record-${cid}`, type: 'record', source: RECORD_PIN_SOURCE }, { cidV1Raw: true })).cid
 
 let shared = null
 function getRecordService() {
@@ -446,11 +499,19 @@ function getRecordService() {
         return result.signature
       }
     },
-    ipfs: { addRecord: ipfsAddRecord, getBlock: ipfsService.getBlock, removeRecord: ipfsService.unpin },
+    ipfs: { addRecord: ipfsAddRecord, getBlock: ipfsService.getBlock, removeRecord: ipfsService.unpin, listPins: ipfsService.listPins },
     graph: neo4jGraph(),
     features: getFeatureRegistry()
   })
   return shared
 }
 
-module.exports = { createRecordService, getRecordService, neo4jGraph, ipfsAddRecord, RECORD_UNPIN_REFUSAL }
+// When this process started: a record pin added before it cannot belong to a write still in progress
+const PROCESS_START = new Date(Date.now() - process.uptime() * 1000)
+let startSweep = null
+// The sweep of record pins no stored record refers to, once per process; it never rejects
+const sweepUnstoredPinsOnce = () => (startSweep ||= getRecordService().sweepUnstoredPins({ before: PROCESS_START }).catch((err) => {
+  console.error(`❌ Record pin sweep failed: ${err.message}`)
+}))
+
+module.exports = { createRecordService, getRecordService, sweepUnstoredPinsOnce, neo4jGraph, ipfsAddRecord, RECORD_UNPIN_REFUSAL }

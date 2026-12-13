@@ -54,7 +54,8 @@ function setup() {
   const ipfs = {
     addRecord: async (bytes, cid) => (addCalls.push(cid), blocks.set(cid, bytes), cid),
     getBlock: async () => { throw new Error('block not found') },
-    removeRecord: async (cid) => { removeCalls.push(cid) }
+    removeRecord: async (cid) => { removeCalls.push(cid) },
+    listPins: async () => []
   }
   const withdrawnCalls = []
   const keptCalls = []
@@ -1033,4 +1034,135 @@ test('publishing fetches no missing file of an earlier record of the same snapsh
   assert.equal(retry.reused, false)
   assert.notEqual(retry.cid, lost.cid)
   assert.deepEqual(fetched, [])
+})
+
+test('a damaged own record file is fetched from IPFS once, and again only after the file is gone', async (t) => {
+  const { service, memories, dir, ipfs, serveBlocks } = setup()
+  const errors = t.mock.method(console, 'error', () => {})
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Edited.'
+  const patch = await service.patchMemory('m1')
+  const fetched = []
+  ipfs.getBlock = async (cid) => (fetched.push(cid), serveBlocks(cid))
+  const file = path.join(dir, 'objects', `${patch.cid}.json`)
+  fs.writeFileSync(file, 'damaged')
+  for (let i = 0; i < 3; i++) assert.deepEqual((await service.history(first.cid)).unavailable, [patch.cid])
+  assert.deepEqual(fetched, [patch.cid])
+  assert.equal(errors.mock.callCount(), 1)
+
+  fs.unlinkSync(file)
+  assert.deepEqual((await service.history(first.cid)).unavailable, [])
+  assert.deepEqual(fetched, [patch.cid, patch.cid])
+})
+
+// A pin registry entry as the IPFS service keeps it
+const pinOf = (cid, fields = {}) => ({ cid, name: `record-${cid}`, type: 'record', size: 1, pinnedAt: '2026-12-10T00:00:00.000Z', source: 'void-record', ...fields })
+const START = new Date('2026-12-11T00:00:00.000Z')
+
+test('the pin sweep unpins only record pins of its own adds, from before the start, that no stored record refers to', async (t) => {
+  const { service, store, ipfs, removeCalls } = setup()
+  t.mock.method(console, 'log', () => {})
+  const own = await service.publishMemory('m1')
+  const mirrored = await heldRecord(store, otherAuthor, { kind: 'publish', memory: snapshotOf(fakeMemory('x', 'Theirs.')) })
+  const imported = await heldRecord(store, otherAuthor, { kind: 'publish', memory: snapshotOf(fakeMemory('y', 'Imported.')), createdAt: '2026-12-11T13:00:00.000Z' }, 'cid-import')
+  const orphan = cidOf(Buffer.from('a record whose store write never happened'))
+  const otherOrphan = cidOf(Buffer.from('another one'))
+  const ownV0 = bs58.encode(Buffer.from(`1220${cidDigest(own.cid)}`, 'hex')) // the own record's CID v0 spelling
+  ipfs.listPins = async () => [
+    pinOf(orphan),
+    pinOf(own.cid),
+    pinOf(ownV0),
+    pinOf(mirrored.cid),
+    pinOf(imported.cid, { source: 'void-record-import' }),
+    pinOf(cidOf(Buffer.from('a memory pin')), { type: 'memory', source: 'void-record' }),
+    pinOf(cidOf(Buffer.from('an upload')), { type: 'file', source: 'upload' }),
+    pinOf(cidOf(Buffer.from('a pin of a record import')), { source: 'void-record-import' }),
+    pinOf(cidOf(Buffer.from('added during this run')), { pinnedAt: '2026-12-11T00:00:01.000Z' }),
+    pinOf(cidOf(Buffer.from('no time')), { pinnedAt: undefined }),
+    pinOf('not-a-cid'),
+    pinOf(otherOrphan)
+  ]
+  assert.deepEqual(await service.sweepUnstoredPins({ before: START }), { unpinned: [orphan, otherOrphan], failed: null })
+  assert.deepEqual(removeCalls, [orphan, otherOrphan])
+})
+
+test('the pin sweep stops at the first failed unpin, skips a record stored meanwhile, and does nothing with IPFS off', async (t) => {
+  const { service, store, ipfs, features, removeCalls } = setup()
+  const errors = t.mock.method(console, 'error', () => {})
+  const a = cidOf(Buffer.from('orphan a'))
+  const b = cidOf(Buffer.from('orphan b'))
+  const listed = await heldRecord(store, otherAuthor, { kind: 'publish', memory: snapshotOf(fakeMemory('x', 'Theirs.')) })
+  const pins = [pinOf(a), pinOf(b)]
+  ipfs.listPins = async () => pins
+  ipfs.removeRecord = async (cid) => { throw new Error(`IPFS API error: 500 for ${cid}`) }
+  assert.deepEqual(await service.sweepUnstoredPins({ before: START }), { unpinned: [], failed: a })
+  assert.equal(errors.mock.callCount(), 1)
+  assert.match(errors.mock.calls[0].arguments[0], new RegExp(a))
+
+  features.isEnabled = (id) => id !== 'ipfs'
+  ipfs.listPins = async () => { throw new Error('must not be read with IPFS off') }
+  assert.deepEqual(await service.sweepUnstoredPins({ before: START }), { unpinned: [], failed: null })
+  features.isEnabled = () => true
+
+  // The store gains `late` after the listing: the check right before the unpin sees it
+  const late = cidOf(Buffer.from('stored late'))
+  ipfs.listPins = async () => [pinOf(late), pinOf(listed.cid)]
+  const has = store.has
+  store.has = async (cid) => cid === late || has(cid)
+  ipfs.removeRecord = async (cid) => { removeCalls.push(cid) }
+  assert.deepEqual(await service.sweepUnstoredPins({ before: START }), { unpinned: [], failed: null })
+  assert.deepEqual(removeCalls, [])
+})
+
+test('the pin sweep waits for a write in progress', async (t) => {
+  const { service, store, ipfs, addCalls, removeCalls } = setup()
+  t.mock.method(console, 'log', () => {})
+  let release = null
+  const add = store.add
+  store.add = async (input) => { await new Promise((resolve) => { release = resolve }); return add(input) }
+  const publishing = service.publishMemory('m1')
+  while (!release) await new Promise((resolve) => setImmediate(resolve))
+  // The record is pinned but not stored yet; even listed as pinned before the start, it is not swept
+  ipfs.listPins = async () => [pinOf(addCalls[0])]
+  const sweeping = service.sweepUnstoredPins({ before: START })
+  release()
+  const published = await publishing
+  assert.deepEqual(await sweeping, { unpinned: [], failed: null })
+  assert.equal(await store.has(published.cid), true)
+  assert.deepEqual(removeCalls, [])
+})
+
+test('the pin sweep unpins nothing when the record log is missing, even with object files on disk', async (t) => {
+  const { service, dir, ipfs, removeCalls } = setup()
+  const logs = t.mock.method(console, 'log', () => {})
+  const own = await service.publishMemory('m1')
+  const orphan = cidOf(Buffer.from('an orphan'))
+  ipfs.listPins = async () => [pinOf(own.cid), pinOf(orphan)]
+  fs.rmSync(path.join(dir, 'log.jsonl'))
+  const reloaded = createRecordService({ store: createRecordStore({ dir }), wallet: setup().wallet, ipfs, graph: setup().graph, features: { isEnabled: () => true } })
+  assert.deepEqual(await reloaded.sweepUnstoredPins({ before: START }), { unpinned: [], failed: null })
+  assert.deepEqual(removeCalls, [])
+  assert.match(logs.mock.calls.map((c) => c.arguments[0]).join('\n'), /sweep skipped/)
+})
+
+test('the pin sweep unpins nothing in an empty data directory with a populated pin registry', async (t) => {
+  const { service, ipfs, removeCalls } = setup()
+  t.mock.method(console, 'log', () => {})
+  ipfs.listPins = async () => [pinOf(cidOf(Buffer.from('published elsewhere'))), pinOf(cidOf(Buffer.from('published too')))]
+  assert.deepEqual(await service.sweepUnstoredPins({ before: START }), { unpinned: [], failed: null })
+  assert.deepEqual(removeCalls, [])
+})
+
+test('the pin sweep keeps a pin whose object file is on disk in any spelling, or that another pin names', async (t) => {
+  const { service, dir, ipfs, removeCalls } = setup()
+  t.mock.method(console, 'log', () => {})
+  await service.publishMemory('m1')
+  const unlisted = buildRecord({ kind: 'publish', author, createdAt: '2026-12-01T00:00:00.000Z', prev: null, root: null, target: null, memory: snapshotOf(fakeMemory('z', 'On disk only.')), note: null }, (m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), secretKey)))
+  fs.writeFileSync(path.join(dir, 'objects', `${unlisted.cid}.json`), unlisted.bytes)
+  const unlistedV0 = bs58.encode(Buffer.from(`1220${cidDigest(unlisted.cid)}`, 'hex'))
+  const shared = cidOf(Buffer.from('the same bytes as an upload'))
+  const orphan = cidOf(Buffer.from('a real orphan'))
+  ipfs.listPins = async () => [pinOf(unlistedV0), pinOf(shared), pinOf(shared, { type: 'file', source: 'upload', name: 'upload.txt' }), pinOf(orphan)]
+  assert.deepEqual(await service.sweepUnstoredPins({ before: START }), { unpinned: [orphan], failed: null })
+  assert.deepEqual(removeCalls, [orphan])
 })

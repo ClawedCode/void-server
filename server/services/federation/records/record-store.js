@@ -148,7 +148,15 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
       sizes.set(cid, bytes.length) // a restored file replaces a cached 0
     }
     if (entries.has(cid)) return existing ? { added: false } : { added: false, restored: true }
-    await appendLog({ cid, kind: record.kind, author: record.author, root: record.root ?? null, target: record.target ?? null, origin, at: now().toISOString() })
+    // A file this call wrote for a record the log never listed is removed again when the append fails, so no object
+    // file is left that no log line names; a file that was already there stays
+    await appendLog({ cid, kind: record.kind, author: record.author, root: record.root ?? null, target: record.target ?? null, origin, at: now().toISOString() }).catch(async (err) => {
+      if (!existing) {
+        await fs.promises.rm(objectFile(cid), { force: true })
+        sizes.delete(cid)
+      }
+      throw err
+    })
     sizes.set(cid, bytes.length)
     links.set(cid, linkOf(record))
     if (rootsScanned && origin === OWN && record.kind === 'publish') rememberOwnRoot(cid, record.memory)
@@ -308,7 +316,22 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return result
   }
 
-  return { load, reload, add, drop, wasDropped, get, has, isOwn, isOwnDigest, entryByDigest, list, usage, headOf, ownHeads, findOwnRootsBySnapshot }
+  // Whether the log file is on disk: an index loaded without one is empty, which says nothing about what was published
+  const hasLog = () => fs.promises.access(logFile).then(() => true, (err) => {
+    if (err.code === 'ENOENT') return false
+    throw err
+  })
+
+  // SHA-256 hex of every object file on disk whose name is a CID, listed in the log or not
+  const objectDigests = async () => {
+    const names = await fs.promises.readdir(objectsDir).catch((err) => {
+      if (err.code === 'ENOENT') return []
+      throw err
+    })
+    return new Set(names.filter((n) => n.endsWith('.json')).map((n) => cidDigest(n.slice(0, -5))).filter(Boolean))
+  }
+
+  return { load, reload, add, drop, wasDropped, get, has, isOwn, isOwnDigest, entryByDigest, list, usage, headOf, ownHeads, findOwnRootsBySnapshot, hasLog, objectDigests }
 }
 
 const linkOf = (record) => ({ prev: typeof record.prev === 'string' ? record.prev : null, createdAt: typeof record.createdAt === 'string' ? record.createdAt : '' })
