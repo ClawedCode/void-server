@@ -12,12 +12,12 @@
 // POST /api/federation/records/import/:cid          fetch, verify and import another author's record by CID (201 when held for review; 200 for a withdrawal or a stored annotation)
 // POST /api/federation/records/keep/:memoryId       keep an imported memory whose record was withdrawn
 // GET  /api/federation/records/mirror               the mirror's settings, usage, peers, own records and mirrored authors
-// PUT  /api/federation/records/mirror/settings      change the mirror settings, body any of { mode, maxBytes, maxPerPeer, fetchTimeoutMs }
+// PUT  /api/federation/records/mirror/settings      change the mirror settings, body any of { mode, maxBytes, maxPerPeer, fetchTimeoutMs, autoPropose }
 // GET  /api/federation/records/mirrored             the records mirrored from peers, newest first (at most 500), ?author= narrows them
 // POST /api/federation/records/drop/:cid            drop one mirrored record (404 when not held; 409 when not a mirrored record)
 // POST /api/federation/records/drop-author/:author  drop every mirrored record by an author
 // POST /api/federation/records/block/:author       stop mirroring an author
-// DELETE /api/federation/records/block/:author     mirror an author again
+// DELETE /api/federation/records/block/:author     mirror an author again; their mirrored corrections and withdrawals are applied by the next run
 
 const express = require('express');
 const { requireFederationRole, requirePeerTrustLevel } = require('../../middleware/federation-auth');

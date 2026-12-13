@@ -210,6 +210,18 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return { count: held.length, bytes }
   }
 
+  // Count and bytes per author of the matching records, in one pass
+  const usageByAuthor = async ({ originPrefix }) => {
+    const totals = new Map()
+    for (const e of await list({ originPrefix })) {
+      const total = totals.get(e.author) ?? { count: 0, bytes: 0 }
+      total.count++
+      total.bytes += await sizeOf(e.cid)
+      totals.set(e.author, total)
+    }
+    return totals
+  }
+
   const headOf = async (author) => {
     await load()
     return headByAuthor.get(author) ?? null
@@ -252,7 +264,7 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return result
   }
 
-  return { load, add, drop, wasDropped, get, has, isOwn, isOwnDigest, list, usage, headOf, ownHeads, findOwnRootBySnapshot }
+  return { load, add, drop, wasDropped, get, has, isOwn, isOwnDigest, list, usage, usageByAuthor, headOf, ownHeads, findOwnRootBySnapshot }
 }
 
 // ISO timestamps compare as strings; a line without one sorts first

@@ -26,6 +26,7 @@ const MirrorSettingsCard = ({ settings, onSaved }) => {
   const [budgetMiB, setBudgetMiB] = useState(String(settings.maxBytes / MIB));
   const [perPeer, setPerPeer] = useState(String(settings.maxPerPeer));
   const [timeoutSeconds, setTimeoutSeconds] = useState(String(settings.fetchTimeoutMs / 1000));
+  const [autoPropose, setAutoPropose] = useState(settings.autoPropose === true);
   const [saving, setSaving] = useState(false);
 
   const draft = {
@@ -33,6 +34,7 @@ const MirrorSettingsCard = ({ settings, onSaved }) => {
     maxBytes: toNumber(budgetMiB) * MIB,
     maxPerPeer: toNumber(perPeer),
     fetchTimeoutMs: toNumber(timeoutSeconds) * 1000,
+    autoPropose,
   };
   const problem = settingsProblem(draft);
 
@@ -100,6 +102,22 @@ const MirrorSettingsCard = ({ settings, onSaved }) => {
             />
           </label>
         </div>
+        <label className="flex items-start gap-2 text-sm text-void-fg-primary min-h-[44px] sm:min-h-0 cursor-pointer">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={autoPropose}
+            onChange={e => setAutoPropose(e.target.checked)}
+            data-testid="records-auto-propose"
+          />
+          <span>
+            Propose new records from trusted peers to the memory inbox
+            <span className="block text-xs text-void-fg-muted">
+              Each one waits there for your review as untrusted text; nothing is added to your
+              memories without approval.
+            </span>
+          </span>
+        </label>
         {problem && (
           <p className="text-sm text-error" role="alert" data-testid="records-settings-problem">
             {problem}

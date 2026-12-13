@@ -408,6 +408,21 @@ test('usage sums object file sizes by origin prefix and falls after a drop', asy
   assert.deepEqual(await createRecordStore({ dir }).usage({ originPrefix: 'peer:' }), { count: 1, bytes: 0 })
 })
 
+test('usageByAuthor gives each author\'s count and bytes of the matching records', async () => {
+  const dir = tmp()
+  const store = createRecordStore({ dir })
+  const a = peerRecord('One.')
+  const b = peerRecord('Two, a little longer.', { createdAt: '2026-12-11T00:00:01.000Z' })
+  const own = peerRecord('Mine.', { createdAt: '2026-12-11T00:00:02.000Z' })
+  assert.deepEqual(await store.usageByAuthor({ originPrefix: 'peer:' }), new Map())
+  await store.add({ ...a, origin: peerOrigin('peer-1') })
+  await store.add({ ...b, origin: peerOrigin('peer-2') })
+  await store.add({ ...own, origin: 'own' })
+  const { author } = JSON.parse(a.bytes.toString('utf8'))
+  assert.deepEqual(await store.usageByAuthor({ originPrefix: 'peer:' }), new Map([[author, { count: 2, bytes: a.bytes.length + b.bytes.length }]]))
+  assert.deepEqual(await store.usageByAuthor({ originPrefix: 'peer:' }), new Map([[author, await store.usage({ originPrefix: 'peer:', author })]]))
+})
+
 test('ownHeads returns the tail of each own author chain with its count', async () => {
   const dir = tmp()
   const store = createRecordStore({ dir })

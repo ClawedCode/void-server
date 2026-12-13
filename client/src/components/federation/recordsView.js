@@ -70,6 +70,7 @@ export const settingsProblem = draft => {
   if (!isIntIn(draft.fetchTimeoutMs, SETTING_BOUNDS.fetchTimeoutMs)) {
     return 'Fetch timeout must be a whole number of seconds from 1 to 120.';
   }
+  if (typeof draft.autoPropose !== 'boolean') return 'Choose whether to propose new records.';
   return null;
 };
 
