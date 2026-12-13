@@ -243,15 +243,18 @@ const features = getFeatureRegistry();
 app.use(createFeatureGate(features));
 const federationService = require('./services/federation/federation-service');
 const recordMirror = require('./services/federation/records/record-mirror');
+const { sweepUnstoredPinsOnce, getRecordService } = require('./services/federation/records/record-service');
 // Federation starts after listen() (and when switched on later), in the background: never in degraded
 // mode, while the feature is off or with FEDERATION_AUTOSTART=false (unit tests, the boot smoke test).
-// The record mirror job starts with it.
+// The record mirror job starts with it, after records signed by a wallet on this server that arrived another way are
+// claimed as own (so the mirror cannot drop them) and after the once-per-process sweep of record pins left by a write
+// that stopped halfway (so the sweep never races the mirror's own adds).
 const startFederation = async () => {
   if (!(bootMigrations.ok && features.isEnabled('federation') && federationService.autostartEnabled())) return;
   federationService.start();
-  // Records signed by a wallet on this server that arrived another way become own before the mirror can drop them
-  await require('./services/federation/records/record-service').getRecordService().claimOwnRecords()
+  await getRecordService().claimOwnRecords()
     .catch((err) => console.log(`⚠️ Could not claim own records: ${err.message}`));
+  await sweepUnstoredPinsOnce();
   recordMirror.getRecordMirror().start();
 };
 features.subscribe(({ id, enabled }) => {

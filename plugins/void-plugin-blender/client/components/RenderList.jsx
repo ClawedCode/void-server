@@ -1,38 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Download, Film, Square, Trash2 } from 'lucide-react';
-import toast from 'react-hot-toast';
 import { EmptyState, ProgressBar, Spinner, confirm } from '@void/components/ui';
 import { usePluginApi } from '@void/contexts/PluginContext';
+import { useOwnerObjectUrl } from '@void/hooks/useOwnerObjectUrl';
 import { formatDate, formatDuration } from '@void/utils/format';
 import { isActive, renderSummary, statusBadge } from '../lib/studio.js';
 
 // The finished file, fetched with the owner credential and shown through an object URL (an <img> or
 // <video> src pointing at the API could not send the Authorization header), with a download link
 const Preview = ({ render }) => {
-  const { fetch } = usePluginApi();
-  const [url, setUrl] = useState(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    let objectUrl = null;
-    fetch(`/renders/${render.id}/file`)
-      .then(res => {
-        if (!res.ok) throw new Error(`Could not load the render (${res.status})`);
-        return res.blob();
-      })
-      .then(blob => {
-        if (cancelled) return;
-        objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
-      })
-      .catch(err => {
-        if (!cancelled) toast.error(err.message);
-      });
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [fetch, render.id]);
+  const api = usePluginApi();
+  const url = useOwnerObjectUrl(api.url(`/renders/${render.id}/file`), { failure: 'Could not load the render' });
 
   if (!url) return <Spinner size="sm" />;
   const video = render.contentType === 'video/mp4';
