@@ -372,3 +372,63 @@ test('auto-approve of model memories is off by default and only takes true or fa
   await assert.rejects(inbox.updateSettings({ autoApproveModel: 'yes' }), (err) => err.status === 400)
   await assert.rejects(inbox.updateSettings({}), (err) => err.status === 400)
 })
+
+test('a hook that fails after creating a memory removes the memory and puts the item back', async (t) => {
+  const deleted = []
+  const calls = { hook: 0 }
+  const { inbox, created } = setup(t, {
+    deleteMemory: async (id) => { deleted.push(id) },
+    afterCreate: { record: async () => { if (++calls.hook === 1) throw new Error('pointer write failed') } }
+  })
+  const { held: [item] } = await inbox.propose([recordProposal('Half linked')])
+  await assert.rejects(inbox.approve(item.id), /pointer write failed/)
+  assert.deepEqual(deleted, ['mem_1'])
+  assert.deepEqual((await inbox.list()).items.map((i) => i.id), [item.id])
+
+  // Approving again finishes the work, with one memory
+  const out = await inbox.approve(item.id)
+  assert.equal(out.memory.id, 'mem_2')
+  assert.equal(created.length, 2)
+  assert.deepEqual(deleted, ['mem_1'])
+  assert.equal((await inbox.list()).count, 0)
+})
+
+test('a created memory that cannot be removed after its hook failed keeps the item out of the inbox', async (t) => {
+  const { inbox } = setup(t, {
+    deleteMemory: async () => { throw new Error('graph down') },
+    afterCreate: { record: async () => { throw new Error('pointer write failed') } }
+  })
+  const { held: [item] } = await inbox.propose([recordProposal('Stuck')])
+  await assert.rejects(inbox.approve(item.id), /pointer write failed/)
+  assert.equal((await inbox.list()).count, 0, 'approving again cannot make a second memory')
+})
+
+test('a hook that fails after a change to an existing memory puts the item back to be approved again', async (t) => {
+  const updated = []
+  const calls = { hook: 0 }
+  const deleted = []
+  const { inbox } = setup(t, {
+    updateMemory: async (id, data) => { updated.push(id); return { id, ...data } },
+    deleteMemory: async (id) => { deleted.push(id) },
+    memoryExists: async (id) => id === 'mem_imported',
+    afterCreate: { record: async () => { if (++calls.hook === 1) throw new Error('pointer write failed') } }
+  })
+  const { held: [item] } = await inbox.propose([recordProposal('Corrected', { memoryId: 'mem_imported', cid: 'bafkreipatch' }, { previous: { text: 'old' } })])
+  await assert.rejects(inbox.approve(item.id), /pointer write failed/)
+  assert.deepEqual(deleted, [], 'an existing memory is never removed')
+  assert.equal((await inbox.list()).count, 1)
+  assert.equal((await inbox.approve(item.id)).updated, true)
+  assert.deepEqual(updated, ['mem_imported', 'mem_imported'])
+})
+
+test('an own record item is approved as an ordinary memory of the owner; own is kept only on a record item', async (t) => {
+  const { inbox, created } = setup(t)
+  const { held: [item, model] } = await inbox.propose([
+    recordProposal('My own record', { own: true }),
+    { ...modelProposal('Not a record'), source: { chatId: 'c', own: true } }
+  ])
+  assert.equal(item.source.own, true)
+  assert.equal(model.source.own, undefined)
+  await inbox.approve(item.id)
+  assert.equal(created[0].source, 'manual')
+})

@@ -78,7 +78,28 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
 
   // The store's log entry for a CID, or null; it carries kind, author, root and origin without reading the object
   const logEntry = async (cid) => (typeof cid === 'string' ? (await store.list({ root: cid })).find((e) => e.cid === cid) ?? null : null)
+
+  // A held record that arrived another way (imported by CID, perhaps while the wallet feature was off, or mirrored
+  // from a peer) is own once its author is any wallet address on this server: its origin becomes own, so patching,
+  // withdrawing, the unpin refusal and the mirror's drop refusal all follow from that one origin. `filter` is a store
+  // list filter (a root, an author) or one `cid`; resolves how many were claimed.
+  const claimOwnRecords = async ({ cid, ...filter } = {}) => {
+    const holds = new Map()
+    const held = (author) => {
+      if (!holds.has(author)) holds.set(author, Boolean(wallet.holds?.(author)))
+      return holds.get(author)
+    }
+    let claimed = 0
+    for (const entry of await store.list(cid ? { root: cid } : filter)) {
+      if ((cid && entry.cid !== cid) || entry.origin === ORIGIN.OWN || !held(entry.author)) continue
+      if ((await store.claimOwn(entry.cid)).claimed) claimed++
+    }
+    if (claimed) console.log(`🔑 Claimed ${claimed} record(s) signed by a wallet on this server as own`)
+    return claimed
+  }
+
   const ownRoot = async (cid) => {
+    if (typeof cid === 'string') await claimOwnRecords({ root: cid })
     const entry = await logEntry(cid)
     return entry?.origin === 'own' && entry.kind === 'publish' ? entry : null
   }
@@ -405,7 +426,8 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
 
   const listOwn = () => store.list({ origin: 'own' })
   // Any spelling of an own record's CID (multibase, CID version, codec) names the same block; a non-CID is not own.
-  // A record first imported by CID is own too once its author is a wallet on this server (imported or created later).
+  // A record first imported by CID is own too once its author is a wallet on this server (imported or created later),
+  // even before it is claimed; a mirrored one is own once claimed (claimOwnRecords).
   const isOwnRecord = async (token) => {
     const digest = cidDigest(token)
     if (digest === null) return false
@@ -426,7 +448,7 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     return stored?.bytes ?? null
   }
 
-  return { availability, publishMemory, patchMemory, withdraw, annotate, history, listOwn, ownHeads, ownBytes, isOwnRecord, lineageOf: readLineage, pointImported, keepImported, sweepUnstoredPins }
+  return { availability, publishMemory, patchMemory, withdraw, annotate, history, listOwn, ownHeads, ownBytes, isOwnRecord, lineageOf: readLineage, pointImported, keepImported, sweepUnstoredPins, claimOwnRecords }
 }
 
 // The graph writes and reads of records, on Neo4j (shared with the record importer)

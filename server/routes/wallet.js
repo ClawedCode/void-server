@@ -17,6 +17,13 @@ const router = express.Router();
 // Initialize wallet service on module load
 walletService.configure({});
 
+// After addresses are added: published records they signed that are held here as imported or mirrored become own
+// (required here, not at load: the record service wires in this wallet service)
+const claimOwnRecords = () => {
+  require('../services/federation/records/record-service').getRecordService().claimOwnRecords()
+    .catch((err) => console.log(`⚠️ Could not claim own records: ${err.message}`));
+};
+
 // Get wallet groups
 router.get('/api/wallet/groups', async (req, res) => {
   const groups = walletService.getWalletGroups();
@@ -102,6 +109,7 @@ router.post('/api/wallet/create', (req, res) => {
   const result = walletService.createWallet(name, seedPhrase, accountIndices);
   console.log(`✅ Created wallet "${name}" with ${result.addresses.length} addresses`);
   audit.record(req, 'wallet.create', name, { addresses: result.addresses.length });
+  claimOwnRecords();
   res.json(result);
 });
 
@@ -110,6 +118,7 @@ router.post('/api/wallet/:id/derive-more', (req, res) => {
   const { count = 20 } = req.body;
   const result = walletService.deriveMoreAddresses(req.params.id, count);
   console.log(`✅ Derived ${result.wallets.length} addresses`);
+  claimOwnRecords();
   res.json(result);
 });
 
@@ -135,6 +144,7 @@ router.post('/api/wallet/:id/import-addresses', (req, res) => {
     baseName || 'Wallet'
   );
   console.log(`✅ Imported ${result.addresses.length} addresses`);
+  claimOwnRecords();
   res.json(result);
 });
 

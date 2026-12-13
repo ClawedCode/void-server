@@ -13,12 +13,12 @@
 // corrections and withdrawals a stopped run stored without applying, oldest first: every run applies them again
 // before asking any peer, with mirroring or IPFS off too, so a withdrawal stored meanwhile is not lost.
 const { HttpError } = require('../../../lib/http-error')
-const { readJson, updateJson } = require('../../../lib/atomic-json')
+const { readJson, updateJson, withLock } = require('../../../lib/atomic-json')
 const { dataPath } = require('../../../utils/data-dir')
 const { getScheduler } = require('../../scheduler')
 const { isRelayOnly } = require('../peer-http')
 const { verifyRecord, isRecordCid } = require('./record-format')
-const { peerOrigin } = require('./record-store')
+const { peerOrigin, PIN_AND_STORE_LOCK } = require('./record-store')
 
 const DEFAULTS = Object.freeze({ mode: 'trusted', maxBytes: 268435456, maxPerPeer: 500, fetchTimeoutMs: 30000 })
 const MODES = ['trusted', 'verified', 'off']
@@ -90,7 +90,7 @@ const normalize = (raw) => {
   }
 }
 
-const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, notify, features, file = dataPath('federation', 'record-mirror.json'), now = () => new Date(), verify = verifyRecord }) => {
+const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, notify, features, claimOwn = async () => {}, file = dataPath('federation', 'record-mirror.json'), now = () => new Date(), verify = verifyRecord }) => {
   const read = async () => normalize(await readJson(file, {}))
   const update = (fn) => updateJson(file, {}, async (raw) => {
     const state = normalize(raw)
@@ -208,16 +208,21 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
       return { bytes: answer.bytes, fromRoute: true }
     }
 
-    // Pins (or adds) and stores one verified record; resolves an error message, or null when it is stored
-    const keep = async (cid, bytes, fromRoute) => {
+    // Pins (or adds) and stores one verified record, under the lock a failed import takes its pins back in; resolves
+    // an error message, or null when it is stored
+    const keep = (cid, bytes, fromRoute) => withLock(PIN_AND_STORE_LOCK, async () => {
       if (fromRoute) {
         const added = await ipfs.addRecord(bytes, cid).catch(() => null)
         if (added !== cid) return added ? `IPFS added ${cid} as ${added}` : `Could not add ${cid} to IPFS`
       } else if (!(await ipfs.pinCid(cid, { name: cid, size: bytes.length }).then(() => true, () => false))) {
         return `Could not pin ${cid}`
       }
-      return store.add({ cid, bytes, origin }).then(() => null, () => `Could not store ${cid}`)
-    }
+      // A record by a wallet on this server is own from the moment it is stored, so it is never unpinned or dropped
+      return store.add({ cid, bytes, origin }).then(() => claimOwn(cid).then(() => null, (err) => {
+        console.log(`⚠️ Could not claim record ${cid} as own: ${err.message}`)
+        return null
+      }), () => `Could not store ${cid}`)
+    })
 
     // One walk down `author`'s chain. Resolves undefined when it reached a held or dropped record or the chain's
     // start; otherwise where a later run should resume, or null when there is no such point: a loop, or a cut at
@@ -511,7 +516,8 @@ const getRecordMirror = () => {
     // Required here, not at load: the importer asks the mirror whether an author is blocked
     applyMirrored: (cid) => require('./record-import').getRecordImporter().applyMirrored(cid),
     notify: (notification) => getNotifications().notify(notification),
-    features: getFeatureRegistry()
+    features: getFeatureRegistry(),
+    claimOwn: (cid) => require('./record-service').getRecordService().claimOwnRecords({ cid })
   })
   return shared
 }

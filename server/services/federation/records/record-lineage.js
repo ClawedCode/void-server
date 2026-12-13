@@ -9,21 +9,48 @@ const byTimeThenCid = (a, b) => {
   return a.cid < b.cid ? -1 : 1
 }
 
-// True when `targetCid` is reachable from `from` by following prev links, within MAX_PREV_STEPS steps
-function reaches(from, targetCid, lookup) {
-  let current = from.record.prev
-  for (let steps = 0; current && steps < MAX_PREV_STEPS; steps++) {
-    if (current === targetCid) return true
-    current = lookup(current)?.prev ?? null
+// Which of the lineage's own records (the author's patches and withdrawals of this root) each of them reaches by
+// following prev links. Each record's prev chain is walked once, at most MAX_PREV_STEPS steps, and only as far as
+// the first lineage record on it, whose own answer it then takes: the author's chain is walked about once in all,
+// not once for every pair of records. A loop in the chain (only a lookup with cyclic data has one) ends a walk.
+function prevReach(lineageItems, lookup) {
+  const byCid = new Map(lineageItems.map((item) => [item.cid, item]))
+  const below = new Map() // cid -> the first lineage record its prev chain reaches, or null
+  const firstBelow = (item) => {
+    if (below.has(item.cid)) return below.get(item.cid)
+    const seen = new Set([item.cid])
+    let current = item.record.prev
+    for (let steps = 0; current && steps < MAX_PREV_STEPS && !seen.has(current); steps++) {
+      if (byCid.has(current)) break
+      seen.add(current)
+      current = lookup(current)?.prev ?? null
+    }
+    const found = current && byCid.has(current) ? current : null
+    below.set(item.cid, found)
+    return found
   }
-  return false
+  // The lineage records `item` reaches, nearest first
+  return (item) => {
+    const reached = []
+    const seen = new Set([item.cid])
+    for (let cid = firstBelow(item); cid && !seen.has(cid); cid = firstBelow(byCid.get(cid))) {
+      seen.add(cid)
+      reached.push(cid)
+    }
+    return reached
+  }
 }
 
 // The current one of the patches of one target: a patch that another of them reaches through prev was signed before
 // it and drops out; of those left, the latest createdAt, then the larger CID. When every patch is reached (only a
 // lookup with cyclic data can do that) all of them are compared by time. Any order of the patches gives the same one.
-function currentOf(siblings, lookup) {
-  const left = siblings.filter((s) => !siblings.some((other) => other !== s && reaches(other, s.cid, lookup)))
+function currentOf(siblings, reach) {
+  const cids = new Set(siblings.map((s) => s.cid))
+  const reached = new Set()
+  for (const sibling of siblings) {
+    for (const cid of reach(sibling)) if (cid !== sibling.cid && cids.has(cid)) reached.add(cid)
+  }
+  const left = siblings.filter((s) => !reached.has(s.cid))
   return (left.length ? left : siblings).reduce((a, b) => (byTimeThenCid(a, b) < 0 ? b : a))
 }
 
@@ -67,11 +94,16 @@ function resolveLineage(rootCid, allItems, lookup) {
 
   const held = new Map(items.map((i) => [i.cid, i.record]))
   const find = (cid) => lookup(cid) ?? held.get(cid) ?? null
+  const reach = prevReach([...patchCandidates, ...invalidates], find)
 
-  // The withdrawal is the earliest invalidate of the root by its author; a patch signed after it is not taken
-  const withdrawal = invalidates.filter((item) => item.record.target === rootCid).sort(byTimeThenCid)[0]
+  // The withdrawal is the earliest invalidate of the root by its author. A patch is signed after the withdrawal, and
+  // not taken, when it is dated later than that one or reaches any of the author's withdrawals of the root through
+  // prev: each of them was signed before it in the author's chain.
+  const rootWithdrawals = invalidates.filter((item) => item.record.target === rootCid).sort(byTimeThenCid)
+  const withdrawal = rootWithdrawals[0]
+  const withdrawalCids = new Set(rootWithdrawals.map((w) => w.cid))
   const afterWithdrawal = (item) => withdrawal
-    && (item.record.createdAt > withdrawal.record.createdAt || reaches(item, withdrawal.cid, find))
+    && (item.record.createdAt > withdrawal.record.createdAt || reach(item).some((cid) => withdrawalCids.has(cid)))
   const livePatches = patchCandidates.filter((item) => {
     if (!afterWithdrawal(item)) return true
     reject(item, 'signed after the withdrawal')
@@ -104,7 +136,7 @@ function resolveLineage(rootCid, allItems, lookup) {
     children.set(patch.record.target, siblings)
   }
   let head = rootItem
-  while (children.has(head.cid)) head = currentOf(children.get(head.cid), find)
+  while (children.has(head.cid)) head = currentOf(children.get(head.cid), reach)
 
   const versions = [rootItem, ...patches].sort((a, b) => (a === rootItem ? -1 : b === rootItem ? 1 : byTimeThenCid(a, b)))
     .map(({ cid, record }) => ({ cid, record, status: cid === head.cid ? 'current' : 'superseded' }))
