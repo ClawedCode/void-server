@@ -89,6 +89,8 @@ const checkFileReports = (files, reportFile, status, log = console.error) => {
 // the file's last test events have all reached the runner, so under load their results and the file's summary
 // are lost now and then (#326). Instead runGuarded watches the reporter's output and stops
 // the run, naming the files, when a running file has sent nothing for longer than any single test may take.
+// Without force-exit a file's process can still end itself early: a test registered after a clean
+// process.exit(0) (say, from a timer) is never reported and goes uncounted, as with node --test itself.
 const TEST_TIMEOUT_MS = 120000
 const HANG_GUARD_ARGS = [`--test-timeout=${TEST_TIMEOUT_MS}`]
 const STALL_MS = TEST_TIMEOUT_MS + 30000

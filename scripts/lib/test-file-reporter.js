@@ -1,5 +1,6 @@
 // A node --test reporter for scripts/test-unit.js. It writes one JSON line per fact the runner needs:
-//   { type: 'active', file, at }  a test file is running and just sent an event (at most once a second per file)
+//   { type: 'active', file, at }  a running test file made progress: its process or one of its tests started or
+//                                 finished (at most one line a second per file)
 //   { type: 'exit', file }        a test file's process has exited (the runner's own entry for the file ended)
 // and, once the run is over, one line per file:
 //   { type: 'file', file, tests, results, unfinished, passed }
@@ -27,6 +28,10 @@ const fileKey = (file) => {
 // The runner's own entry for a whole file is named after the file's path, as it was passed on the command line
 const isFileEntry = (data) => data.nesting === 0 && typeof data.name === 'string' && path.resolve(data.name) === path.resolve(data.file)
 
+// The events that show a file's tests moving. Output (test:stdout, test:stderr) does not: a timer left running
+// that keeps printing would otherwise keep a hung file looking busy forever.
+const PROGRESS = new Set(['test:dequeue', 'test:start', 'test:pass', 'test:fail', 'test:complete', 'test:summary'])
+
 async function * testFileReporter (source) {
   const files = new Map()
   const fileOf = (file) => {
@@ -35,16 +40,17 @@ async function * testFileReporter (source) {
     return files.get(key)
   }
   for await (const { type, data } of source) {
-    if (typeof data?.file !== 'string') continue
+    if (typeof data?.file !== 'string' || !PROGRESS.has(type)) continue
     const record = fileOf(data.file)
-    if (type === 'test:summary') record.tests = (record.tests ?? 0) + (data.counts?.tests ?? 0)
-    else if (isFileEntry(data)) {
+    if (isFileEntry(data)) {
+      // Every file is queued at the start of the run; it is running only once its own process starts (dequeue)
       if (type === 'test:complete') {
         record.passed = data.details?.passed === true
         yield `${JSON.stringify({ type: 'exit', file: data.file })}\n`
-        continue
       }
-    } else if (type === 'test:dequeue') record.started++
+      if (type !== 'test:dequeue') continue
+    } else if (type === 'test:summary') record.tests = (record.tests ?? 0) + (data.counts?.tests ?? 0)
+    else if (type === 'test:dequeue') record.started++
     else if (type === 'test:complete') record.results++
     const at = Date.now()
     if (at - (record.activeAt ?? -Infinity) < ACTIVE_EVERY_MS) continue

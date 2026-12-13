@@ -35,13 +35,13 @@ test('the unit runner environment drops a git hook\'s repository, index and work
 const { NODE_TEST_CONTEXT: _context, ...nestedEnv } = process.env
 
 // Runs files the way scripts/test-unit.js does, with a short stall limit -> { status, output, logged }
-const guardedRun = async (dir, files, { stallMs = 120000 } = {}) => {
+const guardedRun = async (dir, files, { stallMs = 120000, args = [] } = {}) => {
   const report = path.join(dir, 'files.jsonl')
   const outFile = path.join(dir, 'out.txt')
   const out = fs.openSync(outFile, 'w')
   const logged = []
   const log = line => logged.push(line)
-  const ran = await runGuarded(['--test', ...HANG_GUARD_ARGS, ...reporterArgs(report), ...files], { reportFile: report, env: nestedEnv, stdio: ['ignore', out, out], stallMs, pollMs: 100, log })
+  const ran = await runGuarded(['--test', ...HANG_GUARD_ARGS, ...args, ...reporterArgs(report), ...files], { reportFile: report, env: nestedEnv, stdio: ['ignore', out, out], stallMs, pollMs: 100, log })
   fs.closeSync(out)
   return { status: checkFileReports(files, report, ran, log), output: fs.readFileSync(outFile, 'utf8'), logged: logged.join('\n') }
 }
@@ -65,6 +65,33 @@ test('a file left with an open server by a throwing after hook stops the run by 
   assert.match(logged, /Stopping the run: 1 test file\(s\) sent nothing for \d+s/)
   assert.match(logged, /leak\.test\.js/)
   assert.match(output, /cleanup that throws/)
+})
+
+test('a hung file that keeps printing is still stopped: output is not progress', async (t) => {
+  const dir = tmpDir('unit-runner-chatty-', t)
+  const file = path.join(dir, 'chatty.test.js')
+  fs.writeFileSync(file, [
+    "const test = require('node:test')",
+    "test('leaves a timer printing', () => { setInterval(() => console.log('tick'), 100) })"
+  ].join('\n'))
+  const { status, logged } = await guardedRun(dir, [file], { stallMs: 1500 })
+  assert.equal(status, 1)
+  assert.match(logged, /Stopping the run: 1 test file\(s\)/)
+  assert.match(logged, /chatty\.test\.js/)
+})
+
+test('a file waiting for its turn is not taken for a stalled one', async (t) => {
+  const dir = tmpDir('unit-runner-queued-', t)
+  const write = (name, lines) => { const file = path.join(dir, name); fs.writeFileSync(file, lines.join('\n')); return file }
+  const slow = write('a-slow.test.js', [
+    "const test = require('node:test')",
+    'for (let i = 0; i < 8; i++) test(`step ${i}`, () => new Promise(resolve => setTimeout(resolve, 500)))'
+  ])
+  const quick = write('b-quick.test.js', ["const test = require('node:test')", "test('quick', () => {})"])
+  // One file at a time, in name order: b-quick.test.js waits about 4 s for a-slow.test.js, longer than the stall limit
+  const { status, logged } = await guardedRun(dir, [slow, quick], { stallMs: 1500, args: ['--test-concurrency=1'] })
+  assert.equal(logged, '')
+  assert.equal(status, 0)
 })
 
 // --test-force-exit ended each file's process before its last test events reached the runner, so a large run
