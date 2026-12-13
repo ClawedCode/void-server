@@ -6,7 +6,7 @@ const load = () => import('../../client/src/components/federation/recordsView.js
 
 const MIB = 1024 * 1024
 const GIB = 1024 * MIB
-const ok = { mode: 'trusted', maxBytes: 256 * MIB, maxPerPeer: 500, fetchTimeoutMs: 30000 }
+const ok = { mode: 'trusted', maxBytes: 256 * MIB, maxPerPeer: 500, fetchTimeoutMs: 30000, autoPropose: false }
 
 test('formatBytes uses binary units and drops a trailing .0', async () => {
   const { formatBytes } = await load()
@@ -65,6 +65,8 @@ test('settingsProblem accepts the bounds and rejects one past them', async () =>
     assert.equal(typeof settingsProblem({ ...ok, [key]: '5' }), 'string', `${key} string`)
   }
   assert.equal(typeof settingsProblem(null), 'string')
+  assert.equal(settingsProblem({ ...ok, autoPropose: true }), null)
+  for (const autoPropose of [undefined, 'true', 1]) assert.equal(typeof settingsProblem({ ...ok, autoPropose }), 'string', `autoPropose ${autoPropose}`)
 })
 
 test('formatBytes rolls over to the next unit when rounding reaches 1024', async () => {

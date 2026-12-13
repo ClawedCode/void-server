@@ -208,9 +208,8 @@ const MirroredRecordsCard = ({ mirror, job, refetch }) => {
           <p className="text-xs text-void-fg-secondary mt-1">{budget.label}</p>
           {pendingApply > 0 && (
             <p className="text-xs text-void-fg-muted mt-1" data-testid="records-pending-apply">
-              {pendingApply}{' '}
-              {pendingApply === 1 ? 'correction or withdrawal' : 'corrections or withdrawals'} could
-              not be applied yet and will be retried on the next run.
+              {pendingApply} {pendingApply === 1 ? 'mirrored record' : 'mirrored records'} could not
+              be applied yet and will be retried on the next run.
             </p>
           )}
         </div>

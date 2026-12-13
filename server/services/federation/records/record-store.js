@@ -287,6 +287,18 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return { count: held.length, bytes }
   }
 
+  // Count and bytes per author of the matching records, in one pass
+  const usageByAuthor = async ({ originPrefix }) => {
+    const totals = new Map()
+    for (const e of await list({ originPrefix })) {
+      const total = totals.get(e.author) ?? { count: 0, bytes: 0 }
+      total.count++
+      total.bytes += await sizeOf(e.cid)
+      totals.set(e.author, total)
+    }
+    return totals
+  }
+
   // The prev and createdAt of a held record, read from its object once; null while the object cannot be read
   const linkAt = async (cid) => {
     if (!links.has(cid)) {
@@ -367,7 +379,7 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
     return new Set(names.filter((n) => n.endsWith('.json')).map((n) => cidDigest(n.slice(0, -5))).filter(Boolean))
   }
 
-  return { load, reload, add, drop, claimOwn, wasDropped, listDropped, get, has, isOwn, isOwnDigest, entryByDigest, list, usage, headOf, ownHeads, findOwnRootsBySnapshot, hasLog, objectDigests }
+  return { load, reload, add, drop, claimOwn, wasDropped, listDropped, get, has, isOwn, isOwnDigest, entryByDigest, list, usage, usageByAuthor, headOf, ownHeads, findOwnRootsBySnapshot, hasLog, objectDigests }
 }
 
 const linkOf = (record) => ({ prev: typeof record.prev === 'string' ? record.prev : null, createdAt: typeof record.createdAt === 'string' ? record.createdAt : '' })

@@ -23,8 +23,8 @@
 //
 // applyMirrored acts on a record the mirror already stored, never fetching: a patch or invalidate of a root a
 // memory was imported from gets what importing it would give (an inbox edit, or the withdrawn mark and one
-// notification); anything else, and any record by an author blocked here, is ignored, so mirroring never proposes
-// a new memory.
+// notification). A publish is held in the inbox as importing it would, only when the mirror asks (`propose`, its
+// autoPropose setting). Anything else, and any record by an author blocked here, is ignored.
 //
 // Imports fetch side by side. Pinning and storing take the store's pin-and-store lock, which the mirror takes too;
 // acting on what was stored runs one at a time, with mirrored records, so the check that no other version is pending and the hold that follows cannot interleave. Both need the
@@ -34,17 +34,21 @@ const { HttpError } = require('../../../lib/http-error')
 const { verifyRecord, isRecordCid } = require('./record-format')
 const { ORIGIN, PIN_AND_STORE_LOCK } = require('./record-store')
 const { getRecordService } = require('./record-service')
-const { registerApprovalHook, registerApprovalCheck } = require('../../memory-inbox')
+const { registerApprovalHook, registerApprovalCheck, MAX_ITEMS } = require('../../memory-inbox')
 const { RECORD_SOURCE } = require('../../memory-record-state')
 const { withLock } = require('../../../lib/atomic-json')
 
 const DEFAULT_MAX_RECORDS = 50
 const WITHDRAWN = 'This record was withdrawn by its author'
-// The two refusals a mirrored record meets in the ordinary course, by code: its correction is already waiting in
-// the inbox, or its record was withdrawn. applyMirrored answers them as ignored instead of failing.
+// The refusals a mirrored record meets in the ordinary course, by code: its correction is already waiting in the
+// inbox, the owner decided that version in the last 30 days, or its record was withdrawn. applyMirrored answers them
+// as ignored instead of failing, so the mirror does not retry them.
 const ALREADY_WAITING = 'RECORD_ALREADY_WAITING'
+const RECENTLY_DECIDED = 'RECORD_RECENTLY_DECIDED'
 const RECORD_WITHDRAWN = 'RECORD_WITHDRAWN'
-const ORDINARY_REFUSALS = new Set([ALREADY_WAITING, RECORD_WITHDRAWN])
+const ORDINARY_REFUSALS = new Set([ALREADY_WAITING, RECENTLY_DECIDED, RECORD_WITHDRAWN])
+// A full inbox: a correction is retried later, a proposal is not
+const INBOX_FULL = 'RECORD_INBOX_FULL'
 const refusal = (message, code) => Object.assign(new HttpError(409, message), { code })
 const ROOT_UNAVAILABLE = 'The root record is not available on this server'
 const OWN_RECORD = 'This is a record you published'
@@ -231,7 +235,9 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
     if (held.length) return held[0].id
     const reason = skipped[0]?.reason ?? 'not held'
     const message = NOT_HELD[reason] ?? `Not held for review: ${reason}`
-    throw reason === 'duplicate-pending' ? refusal(message, ALREADY_WAITING) : new HttpError(409, message)
+    if (reason === 'duplicate-pending') throw refusal(message, ALREADY_WAITING)
+    if (reason === 'inbox-full') throw refusal(message, INBOX_FULL)
+    throw reason === 'recently-decided' ? refusal(message, RECENTLY_DECIDED) : new HttpError(409, message)
   }
 
   // The record item of this root waiting for review (other than the one for `except`), or undefined
@@ -247,8 +253,8 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
 
   // One at a time, so the check that no other version is pending and the hold that follows cannot interleave
   let queue = Promise.resolve()
-  const serially = (fn) => (cid) => {
-    const run = queue.then(() => fn(cid))
+  const serially = (fn) => (...args) => {
+    const run = queue.then(() => fn(...args))
     queue = run.catch(() => {})
     return run
   }
@@ -378,22 +384,29 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
 
   // A record the mirror stored. Only a patch or invalidate its lineage accepts (so by the root's author), by an
   // author not blocked here, of a root this server did not publish and a memory was imported from, is acted on,
-  // exactly as importing it would. The checks that need no graph come first, so only such a record asks the mirror
-  // to retry while the graph is down; any failure but the ordinary refusals rejects.
-  const applyOne = async (cid) => {
+  // exactly as importing it would. With `propose`, so is a publish no memory was imported from and of which no
+  // version waits in the inbox, while the inbox is less than half full (a full one ignores it too): proposals never
+  // crowd out the owner's other items. The checks that need no graph come first, so only such a record asks the
+  // mirror to retry while the graph is down; any failure but the ordinary refusals rejects.
+  const inboxBusy = async () => {
+    const { items, cap } = await inbox.list()
+    return items.length >= (cap ?? MAX_ITEMS) / 2
+  }
+  const applyOne = async (cid, { propose = false } = {}) => {
     const ignored = { cid, outcome: 'ignored' }
     const record = (await heldRecord(cid))?.record
-    if (record?.kind !== 'patch' && record?.kind !== 'invalidate') return ignored
+    const proposing = propose && record?.kind === 'publish'
+    if (!proposing && record?.kind !== 'patch' && record?.kind !== 'invalidate') return ignored
     if (await isBlocked(record.author)) return ignored
-    const { root } = record
+    const root = record.root ?? cid
     const loaded = await records.lineageOf(root)
     if (!loaded || loaded.lineage.rejected.some((r) => r.cid === cid)) return ignored
     if (await store.isOwn(root)) return ignored
     if (!(await graph.isAvailable())) return { ...ignored, retry: true }
     const [memory] = await graph.memoriesByRoot(root)
-    if (!memory) return ignored
+    if (proposing ? memory || (await pendingFor(root)) || (await inboxBusy()) : !memory) return ignored
     return act({ cid, record, root, lineage: loaded.lineage, memory }).catch((err) => {
-      if (ORDINARY_REFUSALS.has(err?.code)) return ignored
+      if (ORDINARY_REFUSALS.has(err?.code) || (proposing && err?.code === INBOX_FULL)) return ignored
       throw err
     })
   }

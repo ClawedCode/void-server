@@ -1038,3 +1038,91 @@ test('with Neo4j down only a correction or withdrawal of a held root that is not
   }
   assert.deepEqual(await ctx.importer.applyMirrored(w.cid), { cid: w.cid, outcome: 'ignored', retry: true })
 })
+
+test('with propose, a mirrored publish is held as the same untrusted record item an import gives, at its current version', async (t) => {
+  const p = publish('A mirrored thought')
+  const a = patch(p.cid, p.cid, 'A mirrored thought, corrected')
+
+  // Importing the patch by CID holds the record's current version, as nothing was imported from it yet
+  const viaImport = setupImport(t, [p, a])
+  await viaImport.importer.importByCid(a.cid)
+
+  const viaMirror = setupImport(t)
+  await mirrored(viaMirror, [p, a])
+  // Without propose it is only stored
+  assert.deepEqual(await viaMirror.importer.applyMirrored(p.cid), { cid: p.cid, outcome: 'ignored' })
+  const out = await viaMirror.importer.applyMirrored(p.cid, { propose: true })
+  assert.equal(out.outcome, 'held')
+  assert.match(out.inboxId, /^inbox_/)
+  assert.deepEqual(viaMirror.proposals, viaImport.proposals)
+  const [held] = (await viaMirror.inbox.list()).items
+  assert.equal(held.kind, 'record')
+  assert.deepEqual(held.source, { cid: a.cid, root: p.cid, author })
+  assert.equal(held.proposed.text, 'A mirrored thought, corrected')
+  assert.deepEqual(viaMirror.calls.get, [], 'nothing is fetched')
+
+  // Proposed again: one of its versions already waits, so it is ignored, not refused
+  assert.deepEqual(await viaMirror.importer.applyMirrored(p.cid, { propose: true }), { cid: p.cid, outcome: 'ignored' })
+  assert.equal((await viaMirror.inbox.list()).items.length, 1)
+  // propose acts on a publish only: a patch with no imported memory is still ignored
+  assert.deepEqual(await viaMirror.importer.applyMirrored(a.cid, { propose: true }), { cid: a.cid, outcome: 'ignored' })
+})
+
+test('a mirrored publish is not proposed when imported, withdrawn, by a blocked author or own; with Neo4j down it is retried', async (t) => {
+  const p = publish('Imported already')
+  const ctx = setupImport(t)
+  await mirrored(ctx, [p])
+  ctx.imported.push({ id: 'mem_i', root: p.cid, head: p.cid, text: 'Imported already' })
+  assert.deepEqual(await ctx.importer.applyMirrored(p.cid, { propose: true }), { cid: p.cid, outcome: 'ignored' })
+
+  const q = publish('Withdrawn')
+  const w = invalidate(q.cid)
+  await mirrored(ctx, [q, w])
+  assert.deepEqual(await ctx.importer.applyMirrored(q.cid, { propose: true }), { cid: q.cid, outcome: 'ignored' })
+
+  const r = publish('Blocked')
+  const blocked = setupImport(t, [], { isBlocked: async (who) => who === author })
+  await mirrored(blocked, [r])
+  assert.deepEqual(await blocked.importer.applyMirrored(r.cid, { propose: true }), { cid: r.cid, outcome: 'ignored' })
+
+  const o = publish('Own')
+  await ctx.store.add({ cid: o.cid, bytes: o.bytes, origin: ORIGIN.OWN })
+  assert.deepEqual(await ctx.importer.applyMirrored(o.cid, { propose: true }), { cid: o.cid, outcome: 'ignored' })
+
+  const d = publish('Graph down')
+  await mirrored(ctx, [d])
+  ctx.graph.isAvailable = async () => false
+  assert.deepEqual(await ctx.importer.applyMirrored(d.cid, { propose: true }), { cid: d.cid, outcome: 'ignored', retry: true })
+  assert.equal(ctx.proposals.length + blocked.proposals.length, 0)
+})
+
+test('a version the owner decided in the last 30 days is an ordinary refusal for a mirrored record; import still says why', async (t) => {
+  const p = publish('First wording')
+  const a = patch(p.cid, p.cid, 'Second wording')
+  const ctx = setupImport(t, [p, a])
+  await mirrored(ctx, [p])
+  ctx.imported.push({ id: 'mem_r', root: p.cid, head: p.cid, text: 'First wording' })
+  ctx.recording.propose = async () => ({ held: [], skipped: [{ index: 0, reason: 'recently-decided' }] })
+  await rejectsWith(ctx.importer.importByCid(a.cid), 409, 'This record was approved or dismissed in the last 30 days')
+  assert.deepEqual(await ctx.importer.applyMirrored(a.cid), { cid: a.cid, outcome: 'ignored' })
+})
+
+test('a proposal is ignored, not retried, while the inbox is half full or full; a correction meeting a full inbox still rejects', async (t) => {
+  const p = publish('Waits for room')
+  const ctx = setupImport(t)
+  await mirrored(ctx, [p])
+  const list = ctx.recording.list
+  ctx.recording.list = async () => ({ items: Array.from({ length: 100 }, (_, i) => ({ id: `inbox_${i}`, kind: 'model' })), cap: 200 })
+  assert.deepEqual(await ctx.importer.applyMirrored(p.cid, { propose: true }), { cid: p.cid, outcome: 'ignored' })
+  assert.equal(ctx.proposals.length, 0)
+
+  ctx.recording.list = list
+  ctx.recording.propose = async () => ({ held: [], skipped: [{ index: 0, reason: 'inbox-full' }] })
+  assert.deepEqual(await ctx.importer.applyMirrored(p.cid, { propose: true }), { cid: p.cid, outcome: 'ignored' })
+
+  const q = publish('First wording')
+  const a = patch(q.cid, q.cid, 'Second wording')
+  await mirrored(ctx, [q, a])
+  ctx.imported.push({ id: 'mem_q', root: q.cid, head: q.cid, text: 'First wording' })
+  await rejectsWith(ctx.importer.applyMirrored(a.cid), 409, 'The memory inbox is full; approve or dismiss items first')
+})
