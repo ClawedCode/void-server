@@ -38,9 +38,34 @@ const assertAuthor = (author) => {
 }
 const settingProblem = (key, value) => {
   if (key === 'mode') return MODES.includes(value) ? null : `mode must be one of ${MODES.join(', ')}`
-  if (!BOUNDS[key]) return `Unknown setting: ${key}`
+  if (!Object.hasOwn(BOUNDS, key)) return `Unknown setting: ${key}`
   const [min, max] = BOUNDS[key]
   return Number.isInteger(value) && value >= min && value <= max ? null : `${key} must be an integer from ${min} to ${max}`
+}
+
+// Peer state keyed by server id and resume points keyed by author, in objects without a prototype: a server id
+// such as `__proto__` or `constructor` is a key like any other. Resume points that are not a valid author and
+// record CID are dropped.
+const peerStates = (raw) => {
+  const peers = Object.create(null)
+  if (!isPlainObject(raw)) return peers
+  for (const [serverId, entry] of Object.entries(raw)) {
+    if (!isPlainObject(entry)) continue
+    const resume = Object.create(null)
+    if (isPlainObject(entry.resume)) {
+      for (const [author, cid] of Object.entries(entry.resume)) if (isAuthor(author) && isRecordCid(cid)) resume[author] = cid
+    }
+    peers[serverId] = { ...entry, resume }
+  }
+  return peers
+}
+
+// What a failed peer answer is called in an error: only the HTTP status or a fixed phrase, never text the peer
+// wrote (its JSON `error`, its HTTP reason phrase), which would reach the logs, the state file and status()
+const answerProblem = (answer) => {
+  const status = answer?.status
+  if (!Number.isInteger(status) || status === 0) return 'peer not reached'
+  return status >= 300 ? `HTTP ${status}` : 'not a valid answer'
 }
 
 // The state file as stored, with defaults for anything missing or out of bounds
@@ -51,7 +76,7 @@ const normalize = (raw) => {
   return {
     settings,
     blockedAuthors: Array.isArray(state.blockedAuthors) ? state.blockedAuthors.filter(isAuthor) : [],
-    peers: isPlainObject(state.peers) ? state.peers : {},
+    peers: peerStates(state.peers),
     budgetNotified: state.budgetNotified === true
   }
 }
@@ -107,7 +132,7 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
     const { serverId } = peer
     const { settings } = run
     const timeout = settings.fetchTimeoutMs
-    const resume = { ...(run.state.peers[serverId]?.resume ?? {}) }
+    const resume = Object.assign(Object.create(null), run.state.peers[serverId]?.resume)
     const origin = peerOrigin(serverId)
     const walks = [] // the CIDs stored by each walk, newest first
     let count = 0
@@ -122,7 +147,7 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
         useRoute = true
       }
       const answer = await fetchPeer(peer, `${RECORD_PATH}${cid}`, { raw: true, maxBytes: MAX_RECORD_BYTES, timeout })
-      if (!answer?.ok || !Buffer.isBuffer(answer.bytes)) throw new Error(`Could not fetch ${cid}: ${answer?.error || 'no bytes'}`)
+      if (!answer?.ok || !Buffer.isBuffer(answer.bytes)) throw new Error(`Could not fetch ${cid}: ${answerProblem(answer)}`)
       return { bytes: answer.bytes, fromRoute: true }
     }
 
@@ -137,26 +162,25 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
       return store.add({ cid, bytes, origin }).then(() => null, () => `Could not store ${cid}`)
     }
 
-    // One walk down `author`'s chain. `named` is true when `start` was named as prev by a verified record (a
-    // saved resume point), so a cut there may be saved as the resume point; the head answer's CID is not.
+    // One walk down `author`'s chain. Resolves undefined when it reached a held or dropped record or the chain's
+    // start; otherwise where a later run should resume, or null when there is no such point: a loop, or a cut at
+    // `start` when `named` is false (the head answer's CID, which no verified record named as prev).
     const walk = async (author, start, named) => {
       const stored = []
       walks.push(stored)
       const seen = new Set()
       const cut = (cid, message) => {
         if (message) error ||= message
-        if (named || stored.length) resume[author] = cid
-        return false
+        return named || stored.length ? cid : null
       }
       let cid = start
       while (cid) {
         if (seen.has(cid)) {
-          delete resume[author]
           error ||= `Record ${cid} repeats in its chain`
-          return false
+          return null
         }
         seen.add(cid)
-        if ((await store.has(cid)) || (await store.wasDropped(cid))) break
+        if ((await store.has(cid)) || (await store.wasDropped(cid))) return undefined
         if (count >= settings.maxPerPeer) {
           peerStopped = true
           return cut(cid)
@@ -184,26 +208,33 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
         count++
         cid = verified.record.prev
       }
-      delete resume[author]
-      return true
+      return undefined
     }
 
     const stopped = () => peerStopped || run.aborted || run.stoppedForBudget
 
     const headAnswer = await fetchPeer(peer, HEAD_PATH, { timeout, maxBytes: MAX_RECORD_BYTES })
-    if (!headAnswer?.ok || !headAnswer.data?.success || !Array.isArray(headAnswer.data.heads)) {
-      error = `Head request failed: ${headAnswer?.error || headAnswer?.data?.error || 'not a head answer'}`
+    if (!headAnswer?.ok) {
+      error = `Head request failed: ${answerProblem(headAnswer)}`
+    } else if (headAnswer.data?.success !== true || !Array.isArray(headAnswer.data.heads)) {
+      error = 'Head request failed: not a head answer'
     } else {
       const heads = headAnswer.data.heads.slice(0, MAX_HEADS)
         .filter((h) => isPlainObject(h) && isAuthor(h.author) && isRecordCid(h.head) && !run.blocked.has(h.author))
       for (const { author, head } of heads) {
         if (stopped()) break
+        // From the resume point first. One that keeps failing (a record the peer no longer serves) stays pending,
+        // and the head walk still runs, so the author's new records are not held up behind it.
         const from = resume[author]
-        if (from && (await store.has(from))) delete resume[author]
-        // A walk from the resume point that ends early leaves the head for a later run
-        else if (from && !(await walk(author, from, true))) continue
+        const resumeAt = from && !(await store.has(from)) ? await walk(author, from, true) : undefined
+        if (resumeAt) resume[author] = resumeAt
+        else delete resume[author]
         if (stopped()) break
-        await walk(author, head, false)
+        const headAt = await walk(author, head, false)
+        // One resume point per author: a cut in the head walk (records this peer serves) replaces a stuck one,
+        // or the records between that cut and the held ones would never be fetched
+        if (headAt) resume[author] = headAt
+        else if (!resumeAt) delete resume[author]
       }
     }
 
@@ -225,10 +256,18 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
     return { serverId, result, stored: storedCids.length, acted, ...(error && { error }) }
   }
 
+  // A server id that cannot name a record origin is not logged, saved or mirrored: it may hold anything the peer chose
+  const validServerId = (serverId) => Promise.resolve(serverId).then(peerOrigin).then(() => true, () => false)
+  const BAD_SERVER_ID = 'server id cannot name a record origin'
+
+  // A peer not mirrored this run: the reason is saved for status(), with its resume points kept
   const skip = async (peer, state, reason) => {
-    const resume = state.peers[peer.serverId]?.resume ?? {}
-    await savePeer(peer.serverId, { lastRun: now().toISOString(), result: 'skipped', stored: 0, error: reason, resume })
-    return { serverId: peer.serverId, result: 'skipped', stored: 0, acted: 0, error: reason }
+    const valid = await validServerId(peer.serverId)
+    if (valid) {
+      const resume = state.peers[peer.serverId]?.resume ?? {}
+      await savePeer(peer.serverId, { lastRun: now().toISOString(), result: 'skipped', stored: 0, error: reason, resume })
+    }
+    return { serverId: peer.serverId, result: 'skipped', stored: 0, acted: 0, error: valid ? reason : BAD_SERVER_ID }
   }
 
   const notifyBudgetFull = async (run) => {
@@ -274,11 +313,15 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
         run.aborted = true
         break
       }
+      if (!(await validServerId(peer.serverId))) {
+        results.push(await skip(peer, state, BAD_SERVER_ID))
+        continue
+      }
       if (isRelayOnly(peer.endpoint)) {
         results.push(await skip(peer, state, 'no direct address'))
         continue
       }
-      // One peer's unexpected failure (its server id cannot name an origin, a state write fails) leaves the rest to run
+      // One peer's unexpected failure (a state or store write that fails) leaves the rest to run
       results.push(await mirrorPeer(peer, run).catch((err) => {
         console.log(`❌ Mirror ${peer.serverId}: ${err.message}`)
         return { serverId: peer.serverId, result: 'error', stored: 0, acted: 0, error: err.message }
@@ -323,7 +366,7 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
       return false
     })
     const { bytes } = await store.drop(cid).catch((err) => {
-      throw DROP_ERRORS[err?.code]?.() ?? err
+      throw Object.hasOwn(DROP_ERRORS, err?.code ?? '') ? DROP_ERRORS[err.code]() : err
     })
     return { cid, bytes, unpinned }
   }

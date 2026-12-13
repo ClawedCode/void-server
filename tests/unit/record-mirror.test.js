@@ -36,7 +36,7 @@ const peer = (serverId, trustLevel = 'trusted', endpoint = `https://${serverId}.
 
 // A mirror over a temp store. Each peer serves `heads` and the bytes of `records` on its route; IPFS holds `ipfs`.
 function setup(t, { peers = [peer('void-a')], settings, mirror: overrides = {} } = {}) {
-  t.mock.method(console, 'log', () => {})
+  const logged = t.mock.method(console, 'log', () => {})
   const dir = tmpDir('record-mirror-', t)
   const store = createRecordStore({ dir: path.join(dir, 'records') })
   const file = path.join(dir, 'record-mirror.json')
@@ -44,7 +44,7 @@ function setup(t, { peers = [peer('void-a')], settings, mirror: overrides = {} }
   const ipfsBlocks = new Map()
   const served = new Map() // serverId -> { heads, blocks }
   const calls = { get: [], pin: [], add: [], unpin: [], fetch: [], applied: [], notified: [] }
-  const behaviour = { unpinError: null, pinError: null, addResult: null, onPin: null, headFails: new Set(), apply: async (cid) => ({ cid, outcome: 'ignored' }), featuresOff: new Set() }
+  const behaviour = { unpinError: null, pinError: null, addResult: null, onPin: null, headFails: new Set(), headAnswer: new Map(), apply: async (cid) => ({ cid, outcome: 'ignored' }), featuresOff: new Set() }
   const ipfs = {
     getBlock: async (cid, options) => {
       calls.get.push([cid, options])
@@ -68,7 +68,9 @@ function setup(t, { peers = [peer('void-a')], settings, mirror: overrides = {} }
   const fetchPeer = async (target, requestPath, options) => {
     calls.fetch.push([target.serverId, requestPath, options])
     const peerServes = served.get(target.serverId) ?? { heads: [], blocks: new Map() }
-    if (requestPath === HEAD_PATH && behaviour.headFails.has(target.serverId)) return { ok: false, status: 403, error: 'HTTP 403 Forbidden' }
+    // A peer's HTTP reason phrase is its own text: peerRequest passes it on in `error`
+    if (requestPath === HEAD_PATH && behaviour.headFails.has(target.serverId)) return { ok: false, status: 403, error: 'HTTP 403 \u001b[2Jforged\nline', text: '' }
+    if (requestPath === HEAD_PATH && behaviour.headAnswer.has(target.serverId)) return { ok: true, status: 200, data: behaviour.headAnswer.get(target.serverId) }
     if (requestPath === HEAD_PATH) return { ok: true, status: 200, data: { success: true, heads: peerServes.heads } }
     const bytes = peerServes.blocks.get(requestPath.slice(ROUTE.length))
     return bytes ? { ok: true, status: 200, bytes } : { ok: false, status: 404, error: 'HTTP 404 Not Found' }
@@ -96,7 +98,8 @@ function setup(t, { peers = [peer('void-a')], settings, mirror: overrides = {} }
   const cids = (records) => records.map((r) => r.cid)
   const blockFetches = () => calls.fetch.filter(([, p]) => p !== HEAD_PATH).map(([, p]) => p.slice(ROUTE.length))
   const routeBlocks = (serverId) => served.get(serverId).blocks
-  return { store, file, mirror, calls, behaviour, serve, inIpfs, state, cids, blockFetches, ipfsBlocks, routeBlocks }
+  const logLines = () => logged.mock.calls.map((c) => c.arguments.join(' '))
+  return { logLines, store, file, mirror, calls, behaviour, serve, inIpfs, state, cids, blockFetches, ipfsBlocks, routeBlocks }
 }
 
 const head = (who, records) => ({ author: who.author, head: records.at(-1).cid, count: records.length })
@@ -389,7 +392,7 @@ test('a head request that fails is the peer\'s error; other peers run', async (t
   ctx.behaviour.headFails.add('void-a')
 
   const [a, b] = (await ctx.mirror.runOnce()).peers
-  assert.deepEqual(a, { serverId: 'void-a', result: 'error', stored: 0, acted: 0, error: 'Head request failed: HTTP 403 Forbidden' })
+  assert.deepEqual(a, { serverId: 'void-a', result: 'error', stored: 0, acted: 0, error: 'Head request failed: HTTP 403' })
   assert.equal(b.stored, 1)
 })
 
@@ -562,6 +565,9 @@ test('settings: defaults, bounds and unknown keys', async (t) => {
     [{ fetchTimeoutMs: 999 }, /fetchTimeoutMs/],
     [{ fetchTimeoutMs: 120001 }, /fetchTimeoutMs/],
     [{ budget: 5 }, /budget/],
+    [{ constructor: 5 }, /constructor/],
+    [{ toString: 5 }, /toString/],
+    [JSON.parse('{"__proto__": 5}'), /__proto__/],
     [null, /settings/],
     [[], /settings/]
   ]
@@ -601,4 +607,79 @@ test('start and stop register and remove the 6-hour federation job', async (t) =
   assert.equal(job.name, 'Mirror peers\' published records')
   ctx.mirror.stop()
   assert.equal(getScheduler().get('federation-record-mirror'), null)
+})
+
+test('a resume point the peer never serves does not stop the head walk; the limit counts both walks', async (t) => {
+  const records = chain(alice, 3)
+  const ctx = setup(t, { settings: { maxPerPeer: 1 } })
+  ctx.serve('void-a', [head(alice, records)])
+  ctx.inIpfs([records[2]]) // r1 and r0 are lost on the peer: neither IPFS nor its route serves them
+  assert.equal((await ctx.mirror.runOnce()).stored, 1)
+  assert.deepEqual(ctx.state().peers['void-a'].resume, { [alice.author]: records[1].cid })
+
+  // After the first IPFS failure the rest comes from the peer's route, which serves everything but the lost ones
+  const newer = chain(alice, 2, records[2].cid)
+  ctx.serve('void-a', [head(alice, newer)], newer)
+  await ctx.mirror.updateSettings({ maxPerPeer: 2 })
+  const [a] = (await ctx.mirror.runOnce()).peers
+  // The resume walk fails, the head walk still runs, and the head is stored
+  assert.equal(a.result, 'error')
+  assert.equal(a.error, `Could not fetch ${records[1].cid}: HTTP 404`)
+  assert.equal(a.stored, 2)
+  assert.deepEqual(await held(ctx.store, newer), [true, true])
+  // The head walk reached a held record: the pending resume point stays
+  assert.deepEqual(ctx.state().peers['void-a'].resume, { [alice.author]: records[1].cid })
+
+  // Limit 1 shared by both walks: the stuck resume walk stores nothing, the head walk stores one and is cut
+  const more = chain(alice, 2, newer[1].cid)
+  ctx.serve('void-a', [head(alice, more)], more)
+  await ctx.mirror.updateSettings({ maxPerPeer: 1 })
+  const [b] = (await ctx.mirror.runOnce()).peers
+  assert.equal(b.stored, 1)
+  assert.deepEqual(await held(ctx.store, more), [false, true])
+  // Only one resume point fits per author: the head walk's cut (a record the peer serves) replaces the stuck one
+  assert.deepEqual(ctx.state().peers['void-a'].resume, { [alice.author]: more[0].cid })
+  assert.equal((await ctx.mirror.runOnce()).stored, 1)
+  assert.deepEqual(await held(ctx.store, more), [true, true])
+})
+
+test('text a peer writes never reaches the error, the state file, status() or a log line', async (t) => {
+  const forged = 'boom\n\u001b[31m🪞 Mirror void-z: 999 stored\u001b[0m'
+  const badId = 'void\n\u001b[31mbad'
+  const ctx = setup(t, { peers: [peer('void-a'), peer('void-b'), peer('void-c'), peer(badId)] })
+  ctx.behaviour.headAnswer.set('void-a', { success: false, error: forged })
+  ctx.behaviour.headFails.add('void-b')
+  const records = chain(alice, 1)
+  ctx.serve('void-c', [head(alice, records), { author: `${forged}`, head: forged }])
+
+  const result = await ctx.mirror.runOnce()
+  const byId = Object.fromEntries(result.peers.map((p) => [p.serverId, p]))
+  assert.equal(byId['void-a'].error, 'Head request failed: not a head answer')
+  assert.equal(byId['void-b'].error, 'Head request failed: HTTP 403')
+  assert.equal(byId['void-c'].error, `Could not fetch ${records[0].cid}: HTTP 404`)
+  assert.equal(byId[badId].result, 'skipped')
+  assert.equal(byId[badId].error, 'server id cannot name a record origin')
+
+  const saved = fs.readFileSync(ctx.file, 'utf8')
+  const logs = ctx.logLines().join('\n')
+  for (const text of [saved, logs]) assert.doesNotMatch(text, /boom|\u001b|999 stored|bad/)
+  // status() lists the peers from the peer list (the bad id among them, as the Network tab does); no head text
+  const status = await ctx.mirror.status()
+  assert.doesNotMatch(JSON.stringify(status.peers.map((p) => p.error)), /boom|\u001b|999 stored/)
+  assert.deepEqual(Object.keys(ctx.state().peers).sort(), ['void-a', 'void-b', 'void-c'])
+})
+
+test('a peer whose server id is a prototype name gets its own state entry', async (t) => {
+  const records = chain(alice, 1)
+  const ctx = setup(t, { peers: [peer('__proto__'), peer('constructor')] })
+  ctx.serve('__proto__', [head(alice, records)])
+  ctx.inIpfs(records)
+
+  const result = await ctx.mirror.runOnce()
+  assert.deepEqual(result.peers.map((p) => [p.serverId, p.result, p.stored]), [['__proto__', 'ok', 1], ['constructor', 'ok', 0]])
+  const saved = ctx.state().peers
+  assert.equal(Object.hasOwn(saved, '__proto__'), true)
+  assert.equal(saved['__proto__'].stored, 1)
+  const status = await ctx.mirror.status()
+  assert.deepEqual(status.peers.map((p) => [p.serverId, p.stored]), [['__proto__', 1], ['constructor', 0]])
 })
