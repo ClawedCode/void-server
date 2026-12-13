@@ -1034,3 +1034,53 @@ test('publishing fetches no missing file of an earlier record of the same snapsh
   assert.notEqual(retry.cid, lost.cid)
   assert.deepEqual(fetched, [])
 })
+
+// A publish by this server's wallet, signed elsewhere and held here with another origin
+const heldElsewhere = async (store, memory, origin) => {
+  const sign = (m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), secretKey))
+  const root = buildRecord({ kind: 'publish', author, createdAt: '2026-12-10T00:00:00.000Z', prev: null, root: null, target: null, memory: snapshotOf(memory), note: null }, sign)
+  await store.add({ ...root, origin })
+  memory.record = { root: root.cid, head: root.cid, author }
+  return root
+}
+
+for (const [label, origin] of [
+  ['mirrored from a peer', peerOrigin('laptop')],
+  ['imported by CID while the wallet feature was off, or before own records were claimed', ORIGIN.CID_IMPORT]
+]) {
+  test(`a memory whose own-wallet root is held as ${label} can be patched and withdrawn here`, async (t) => {
+    const { service, store, memories, dir } = setup()
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const root = await heldElsewhere(store, memories.get('m1'), origin)
+    memories.get('m1').content.text = 'Edited on this machine.'
+    const patched = await service.patchMemory('m1')
+    assert.equal(patched.record.root, root.cid)
+    assert.equal(await store.isOwn(root.cid), true, 'claimed as own')
+    await assert.rejects(store.drop(root.cid), (e) => e.code === 'RECORD_NOT_DROPPABLE')
+    assert.deepEqual((await service.listOwn()).map((e) => e.cid).sort(), [root.cid, patched.cid].sort())
+    const withdrawn = await service.withdraw(root.cid)
+    assert.equal(withdrawn.record.kind, 'invalidate')
+  })
+}
+
+test('claimOwnRecords claims every record of a wallet on this server once, and the claim outlasts a reload', async (t) => {
+  const { service, store, memories, held, dir } = setup()
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const mine = await heldElsewhere(store, memories.get('m1'), peerOrigin('laptop'))
+  const otherSign = (m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), other.secretKey))
+  const theirs = buildRecord({ kind: 'publish', author: otherAuthor, createdAt: '2026-12-10T00:00:01.000Z', prev: null, root: null, target: null, memory: snapshotOf(memories.get('m2')), note: null }, otherSign)
+  await store.add({ ...theirs, origin: ORIGIN.CID_IMPORT })
+  assert.equal(await service.claimOwnRecords(), 1)
+  assert.equal(await service.claimOwnRecords(), 0)
+  assert.equal(await store.isOwn(theirs.cid), false)
+
+  // Later the other wallet is added on this server
+  held.add(otherAuthor)
+  assert.equal(await service.claimOwnRecords(), 1)
+  const reloaded = createRecordStore({ dir })
+  for (const cid of [mine.cid, theirs.cid]) assert.equal(await reloaded.isOwn(cid), true)
+  const entry = (await reloaded.list()).find((e) => e.cid === mine.cid)
+  assert.equal(entry.origin, 'own')
+  const lines = fs.readFileSync(path.join(dir, 'log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+  assert.deepEqual(lines.filter((l) => l.event === 'claimed').map((l) => l.cid).sort(), [mine.cid, theirs.cid].sort())
+})

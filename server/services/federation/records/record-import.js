@@ -1,9 +1,10 @@
 // Imports a published record by its CID: fetches the block and the records it depends on (its root and target)
 // from IPFS, verifies each, checks they belong together, and only then pins and stores them, dependencies first.
 //
-// A fetched record signed by this server's wallet (published from another machine with the same wallet) is stored
-// as own, like a record signed here. Nothing is pinned when a record cannot be stored (its object file is damaged),
-// and a pin or store that fails takes back the pins the import added for records it did not store.
+// The import then claims as own every record of the root whose author is a wallet on this server (published from
+// another machine with the same wallet, or held before as `cid-import` or mirrored), so it is own like a record
+// signed here. Nothing is pinned when a record cannot be stored (its object file is damaged), and a pin or store
+// that fails takes back the pins the import added for records it did not store.
 //
 // importByCid then acts on what it imported, by kind, never writing a memory itself:
 // - publish (or a patch of a record not imported yet): the current version is held in the memory inbox as a
@@ -15,7 +16,7 @@
 // A patch or invalidate by anyone but the root's author is not accepted (the lineage rejects it). A record by a
 // blocked author, or on a blocked author's root, is refused before anything is pinned or stored.
 //
-// A record of an own root (published here, or signed by this server's wallet) is the owner's: with no memory
+// A record of an own root (its origin is own: published here, or claimed) is the owner's: with no memory
 // pointing at the root its current version is held as an own record item, which approving makes an ordinary memory
 // of the owner's (not an imported one) with record pointers, so it can be patched here; a withdrawal marks the memory
 // that points at the root withdrawn, with no notification. With such a memory, a publish or patch is refused.
@@ -25,16 +26,17 @@
 // notification); anything else, and any record by an author blocked here, is ignored, so mirroring never proposes
 // a new memory.
 //
-// Imports fetch side by side; storing what they fetched, and acting on it, run one at a time, with mirrored
-// records, so the check that no other version is pending and the hold that follows cannot interleave. Both need the
+// Imports fetch side by side. Pinning and storing take the store's pin-and-store lock, which the mirror takes too;
+// acting on what was stored runs one at a time, with mirrored records, so the check that no other version is pending and the hold that follows cannot interleave. Both need the
 // graph. Approving a record item is checked again first (checkApprovable): a version since rejected, a record since
 // withdrawn, or a second memory of one record cannot be approved.
 const { HttpError } = require('../../../lib/http-error')
 const { verifyRecord, isRecordCid } = require('./record-format')
-const { ORIGIN } = require('./record-store')
+const { ORIGIN, PIN_AND_STORE_LOCK } = require('./record-store')
 const { getRecordService } = require('./record-service')
 const { registerApprovalHook, registerApprovalCheck } = require('../../memory-inbox')
 const { RECORD_SOURCE } = require('../../memory-record-state')
+const { withLock } = require('../../../lib/atomic-json')
 
 const DEFAULT_MAX_RECORDS = 50
 const WITHDRAWN = 'This record was withdrawn by its author'
@@ -85,9 +87,6 @@ const FEATURE_OFF = {
 }
 
 const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, records, inbox, graph, notify, features, isBlocked = () => false, now = () => new Date() }) => {
-  // The author this server signs records with, or null
-  const ownAuthor = () => records?.availability?.().author ?? null
-
   // What the store has for a CID: the record when its object file reads and verifies; `damaged` when the file is
   // there but holds something else or cannot be read (the store never replaces it); null when it has no file
   const readHeld = async (cid) => {
@@ -177,7 +176,6 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
   const pinAndStore = async (fresh) => {
     const damaged = fresh.find((e) => e.damaged)
     if (damaged) throw damagedFile(damaged.cid)
-    const own = ownAuthor()
     const before = await pinnedNow()
     const pinned = []
     const undo = async (err) => {
@@ -200,8 +198,7 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
       }
       const added = []
       for (const entry of fresh) {
-        const origin = own && entry.record.author === own ? ORIGIN.OWN : ORIGIN.CID_IMPORT
-        const result = await store.add({ cid: entry.cid, bytes: entry.bytes, origin }).catch((err) => {
+        const result = await store.add({ cid: entry.cid, bytes: entry.bytes, origin: ORIGIN.CID_IMPORT }).catch((err) => {
           // The store never overwrites an object file that holds other bytes (one damaged since the check above)
           if (err?.code === 'RECORD_OBJECT_CONFLICT') throw damagedFile(entry.cid)
           throw err
@@ -213,23 +210,17 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
     return run().catch(undo)
   }
 
-  // Fetching runs beside other imports; pinning and storing run one at a time, so one import never takes back a pin
-  // another one has just stored a record for
-  let storing = Promise.resolve()
-  const inTurnToStore = (work) => {
-    const run = storing.then(work)
-    storing = run.catch(() => {})
-    return run
-  }
-
   const fetchWithDependencies = async (cid) => {
     if (!isRecordCid(cid)) throw new HttpError(400, 'Not a record CID')
     const entries = await collect(cid)
     assertConsistent(entries)
     await assertNotBlocked(entries, cid)
 
-    const added = await inTurnToStore(() => pinAndStore([...entries.values()].filter((e) => !e.held)))
+    // Fetching runs beside other imports; pinning and storing run one at a time with every path that pins and
+    // stores records, so one never takes back a pin another has just stored a record for
+    const added = await withLock(PIN_AND_STORE_LOCK, () => pinAndStore([...entries.values()].filter((e) => !e.held)))
     const target = entries.get(cid)
+    await records?.claimOwnRecords?.({ root: rootOf(target) })
     console.log(`📥 Imported record ${cid}: ${added.length} new of ${entries.size}`)
     return { cid, record: target.record, root: rootOf(target), added }
   }
@@ -287,10 +278,9 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
     if (rejected) throw new HttpError(400, `This record is not accepted in its history: ${rejected.reason}`)
 
     if (record.kind === 'annotate') return resultOf(cid, record.kind, root)('stored', 'The note is stored with the record it belongs to.')
-    // A memory imported from the root before its author was this server's wallet keeps following it as imported
+    // A memory imported from the root before its author was a wallet on this server keeps following it as imported
     const [memory] = await graph.memoriesByRoot(root)
-    const author = ownAuthor()
-    if (!memory && ((await store.isOwn(root)) || (author && lineage.author === author))) {
+    if (!memory && (await store.isOwn(root))) {
       return actOwn({ cid, record, root, lineage })
     }
     return act({ cid, record, root, lineage, memory })
@@ -304,8 +294,8 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
     return decideInTurn(await fetchWithDependencies(cid))
   }
 
-  // A held record its lineage accepts, of an own root (published here, or signed by this server's wallet) that no
-  // memory was imported from, by kind. The owner's memory of the root, if any, is the one that points at it.
+  // A held record its lineage accepts, of an own root (published here, or claimed) that no memory was imported from,
+  // by kind. The owner's memory of the root, if any, is the one that points at it.
   const actOwn = async ({ cid, record, root, lineage }) => {
     const { kind } = record
     const result = resultOf(cid, kind, root)

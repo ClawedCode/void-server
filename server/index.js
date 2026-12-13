@@ -249,6 +249,9 @@ const recordMirror = require('./services/federation/records/record-mirror');
 const startFederation = () => {
   if (!(bootMigrations.ok && features.isEnabled('federation') && federationService.autostartEnabled())) return;
   federationService.start();
+  // Records signed by a wallet on this server that arrived another way become own before the mirror can drop them
+  require('./services/federation/records/record-service').getRecordService().claimOwnRecords()
+    .catch((err) => console.log(`⚠️ Could not claim own records: ${err.message}`));
   recordMirror.getRecordMirror().start();
 };
 features.subscribe(({ id, enabled }) => {

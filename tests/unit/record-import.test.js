@@ -203,7 +203,7 @@ function setupImport(t, records = [], { isBlocked, wallet = null } = {}) {
   t.after(() => cleanup(ctx))
   const features = { isEnabled: () => true }
   const pointers = new Map()
-  const records_ = createRecordService({ store: ctx.store, wallet: { author: () => wallet }, ipfs: {}, graph: { setRecordPointers: async (id, p) => { pointers.set(id, p) } }, features })
+  const records_ = createRecordService({ store: ctx.store, wallet: { author: () => wallet, holds: (a) => a === wallet }, ipfs: {}, graph: { setRecordPointers: async (id, p) => { pointers.set(id, p) } }, features })
   const proposals = []
   const written = { created: [], updated: [] }
   // Approving writes through these fakes; the record kind's check and hook are the real ones
@@ -410,6 +410,20 @@ test('a record signed by this server\'s wallet on another machine is stored as o
   assert.equal((await theirs.importer.importByCid(q.cid)).outcome, 'held')
   assert.equal(await theirs.store.isOwn(q.cid), false)
   assert.equal(theirs.proposals[0].source.own, undefined)
+})
+
+test('an own-wallet root held before as mirrored or imported is claimed as own when a record of it is imported', async (t) => {
+  for (const origin of [peerOrigin('laptop'), ORIGIN.CID_IMPORT]) {
+    const p = publish('Held before the wallet was here')
+    const a = patch(p.cid, p.cid, 'Corrected elsewhere')
+    const ctx = setupImport(t, [p, a], { wallet: author })
+    await ctx.store.add({ cid: p.cid, bytes: p.bytes, origin })
+    const out = await ctx.importer.importByCid(a.cid)
+    assert.equal(out.outcome, 'held', origin)
+    assert.equal(ctx.proposals[0].source.own, true)
+    for (const r of [p, a]) assert.equal(await ctx.store.isOwn(r.cid), true, origin)
+    await assert.rejects(ctx.store.drop(p.cid), (e) => e.code === 'RECORD_NOT_DROPPABLE')
+  }
 })
 
 test('an own record item is not approved while a memory of the owner points at its record', async (t) => {
