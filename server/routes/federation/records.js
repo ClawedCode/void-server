@@ -5,7 +5,7 @@
 // GET  /api/federation/records/head                 the head of each author's own record chain on this server (peers: verified or trusted)
 // GET  /api/federation/records/:cid                 the canonical bytes of an own record (peers: verified or trusted; 404 for any other CID)
 // POST /api/federation/records/publish/:memoryId    publish a shared memory (201; 200 when it reuses the record already published)
-// POST /api/federation/records/republish/:memoryId  publish a memory whose record was withdrawn again, as a new root record (201)
+// POST /api/federation/records/republish/:memoryId  publish a memory whose record was withdrawn again, as a new root record (201; 200 when a retry reuses it)
 // GET  /api/federation/records/history/:root        the lineage of a root record: patches, withdrawal, annotations, unavailable and dropped records
 // POST /api/federation/records/restore/:root        restore an own record no memory points at to the graph as a shared memory (201)
 // POST /api/federation/records/patch-record/:root   patch an own record no memory points at from its current version (201), body { memory: { text?, context?, category?, tags?, importance? }, note? }
@@ -79,9 +79,9 @@ const optionalNote = (req) => {
 
 router.post('/records/republish/:memoryId', requireFederationRole('admin'), async (req, res) => {
   const { memoryId } = req.params;
-  const { cid, record } = await getRecordService().republishMemory(memoryId);
-  audit.record(req, 'federation.record.republish', memoryId, { cid });
-  res.status(201).json({ success: true, cid, record });
+  const { cid, record, reused } = await getRecordService().republishMemory(memoryId);
+  audit.record(req, 'federation.record.republish', memoryId, { cid, reused });
+  res.status(reused ? 200 : 201).json({ success: true, cid, reused, record });
 });
 
 router.get('/records/history/:root', requireFederationRole('admin'), async (req, res) => {

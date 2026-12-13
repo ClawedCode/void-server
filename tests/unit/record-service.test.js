@@ -75,11 +75,10 @@ function setup() {
     setKept: async (id, at) => { keptCalls.push([id, at]) },
     memoryOfRoot: async (root) => [...memories.values()].find((m) => m.record?.root === root)?.id ?? null,
     memoriesOfRoots: async (roots) => new Map([...memories.values()].filter((m) => roots.includes(m.record?.root)).map((m) => [m.record.root, m.id])),
-    // Like the real one: a shared memory with the snapshot's fields and no record pointers yet
-    restoreMemory: async (snapshot) => {
-      const id = `restored${memories.size + 1}`
-      memories.set(id, { id, content: { text: snapshot.text, context: snapshot.context, impact: '', significance: 'normal' }, category: snapshot.category, stage: snapshot.stage, importance: snapshot.importance, timestamp: snapshot.timestamp, tags: snapshot.tags, scope: 'shared', record: null })
-      return id
+    // Like the real one: creates the memory, or keeps one a failed restore left with that id, with the snapshot's fields
+    restoreMemory: async (id, snapshot) => {
+      const kept = memories.get(id)
+      memories.set(id, { id, content: { text: snapshot.text, context: snapshot.context, impact: '', significance: 'normal' }, category: snapshot.category, stage: snapshot.stage, importance: snapshot.importance, timestamp: snapshot.timestamp, tags: snapshot.tags, scope: 'shared', record: kept?.record ?? null })
     }
   }
   const features = { isEnabled: () => true }
@@ -1347,4 +1346,51 @@ test('the pin sweep keeps a pin whose object file is on disk in any spelling, or
   ipfs.listPins = async () => [pinOf(unlistedV0), pinOf(shared), pinOf(shared, { type: 'file', source: 'upload', name: 'upload.txt' }), pinOf(orphan)]
   assert.deepEqual(await service.sweepUnstoredPins({ before: START }), { unpinned: [orphan], failed: null })
   assert.deepEqual(removeCalls, [orphan])
+})
+
+test('a retry of Publish again after the pointer write failed reuses the root it signed', async () => {
+  const { service, store, memories, graph, pointers } = setup()
+  const first = await service.publishMemory('m1')
+  await service.withdraw(first.cid)
+  memories.get('m1').content.text = 'Said again.'
+  const setPointers = graph.setRecordPointers
+  graph.setRecordPointers = async () => { throw new Error('neo4j down') }
+  await assert.rejects(service.republishMemory('m1'), /neo4j down/)
+  graph.setRecordPointers = setPointers
+  const publishes = async () => (await store.list()).filter((e) => e.kind === 'publish').map((e) => e.cid)
+  const signed = (await publishes()).filter((cid) => cid !== first.cid)
+  assert.equal(signed.length, 1)
+
+  const retry = await service.republishMemory('m1')
+  assert.equal(retry.reused, true)
+  assert.equal(retry.cid, signed[0])
+  assert.deepEqual(await publishes(), [first.cid, signed[0]])
+  assert.equal(pointers.get('m1').root, signed[0])
+})
+
+test('Publish again of an unchanged memory never reuses the withdrawn root', async () => {
+  const { service, memories } = setup()
+  const first = await service.publishMemory('m1')
+  await service.withdraw(first.cid)
+  const again = await service.republishMemory('m1')
+  assert.notEqual(again.cid, first.cid)
+  assert.equal(again.reused, false)
+  assert.equal(memories.get('m1').record.root, again.cid)
+})
+
+test('a retry of Restore to graph after a failed write finishes the same memory', async () => {
+  const { service, memories, graph, pointers } = setup()
+  const first = await service.publishMemory('m1')
+  memories.delete('m1')
+  const setPointers = graph.setRecordPointers
+  graph.setRecordPointers = async () => { throw new Error('neo4j down') }
+  await assert.rejects(service.restore(first.cid), /neo4j down/)
+  graph.setRecordPointers = setPointers
+  assert.equal(memories.size, 2)
+
+  const restored = await service.restore(first.cid)
+  assert.equal(restored.id, `mem_rec_${first.cid}`)
+  assert.equal(memories.size, 2, 'no second memory')
+  assert.equal(pointers.get(restored.id).root, first.cid)
+  await assert.rejects(service.restore(first.cid), (e) => e.status === 409)
 })

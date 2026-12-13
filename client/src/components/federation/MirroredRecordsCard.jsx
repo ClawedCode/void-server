@@ -56,7 +56,7 @@ const AuthorRecords = ({ author, onChanged }) => {
   const drop = async cid => {
     const ok = await confirm({
       title: 'Drop this record',
-      body: 'This server stops keeping this record and will not mirror it again. Its history here shows it as dropped. A record a memory here depends on (the record, a correction or the withdrawal of a memory you imported) is kept. You can bring a dropped record back by importing its CID in the Memory Inbox, unless its author is blocked.',
+      body: 'This server stops keeping this record and will not mirror it again. Its history here shows it as dropped. A record a memory here depends on (the record a memory you imported came from, or a correction or withdrawal of it by its author) is kept. You can bring a dropped record back by importing its CID in the Memory Inbox, unless its author is blocked.',
       confirmLabel: 'Drop',
       danger: true,
     });
@@ -139,7 +139,7 @@ const MirroredRecordsCard = ({ mirror, job, refetch }) => {
   const dropAll = async author => {
     const ok = await confirm({
       title: 'Drop all records',
-      body: `Drop every record mirrored from ${shortId(author)}? This server stops keeping them and will not mirror them again. Their histories here show them as dropped. Records a memory here depends on (the record, a correction or the withdrawal of a memory you imported) are kept. You can bring one back by importing its CID in the Memory Inbox, unless the author is blocked.`,
+      body: `Drop every record mirrored from ${shortId(author)}? This server stops keeping them and will not mirror them again. Their histories here show them as dropped. Records a memory here depends on (the record a memory you imported came from, or a correction or withdrawal of it by its author) are kept. You can bring one back by importing its CID in the Memory Inbox, unless the author is blocked.`,
       confirmLabel: 'Drop all',
       danger: true,
     });

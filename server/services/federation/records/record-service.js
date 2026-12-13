@@ -41,6 +41,9 @@ const pointersOf = (root, head, author, snapshot, withdrawnAt = null) => ({
   withdrawnAt
 })
 
+// The id of the memory Restore to graph writes for an own root: one per root, so a retry finds it
+const restoredMemoryId = (root) => `mem_rec_${root}`
+
 // A note given to patch, withdraw or annotate: undefined and null mean none
 const checkNote = (note) => {
   const problem = noteProblem(note ?? null)
@@ -326,9 +329,16 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     const snapshot = snapshotOf(memory)
     const problem = snapshotProblem(snapshot)
     if (problem) throw new HttpError(400, `Memory cannot be published: ${problem}`)
+    // A retry after the pointer write failed finds the new root it already signed, as publishing does; never the
+    // withdrawn root
+    for (const found of await store.findOwnRootsBySnapshot(snapshotHash(snapshot))) {
+      if (found === root) continue
+      const earlier = await readLineage(found, { refetch: false })
+      if (await isUnclaimedRoot(earlier, author, id)) return pointAt(id, found, earlier)
+    }
     const { cid, record } = await emit({ kind: 'publish', author, memory: snapshot })
     await graph.setRecordPointers(id, pointersOf(cid, cid, author, snapshot))
-    return { cid, record }
+    return { cid, record, reused: false }
   }
 
   // The memory that points at an own root: its id, null when there is none, undefined when the graph cannot say.
@@ -347,14 +357,16 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
   }
 
   // Restore to graph: an own record whose memory is gone becomes a shared memory again, saying what the current
-  // version says and pointing at it (marked withdrawn when the record is). No record is written.
+  // version says and pointing at it (marked withdrawn when the record is). No record is written. The memory's id
+  // comes from the root, so a retry after a failed write finishes the same memory instead of making another.
   async function restoreRoot(rootCid) {
     const root = await ownRoot(rootCid)
     if (!root) throw new HttpError(404, 'Record not found')
     const { lineage, items } = await loadWholeLineage(root.cid, 'restored')
     await refuseWithMemory(root.cid)
     const head = recordIn(items, lineage.head)
-    const id = await graph.restoreMemory(head.memory)
+    const id = restoredMemoryId(root.cid)
+    await graph.restoreMemory(id, head.memory)
     await graph.setRecordPointers(id, pointersOf(root.cid, lineage.head, root.author, head.memory, lineage.withdrawn?.createdAt ?? null))
     return { id, root: root.cid, head: lineage.head }
   }
@@ -568,20 +580,26 @@ const neo4jGraph = () => {
       const rows = await getNeo4jService().read('MATCH (m:Memory) WHERE m.recordRoot IN $roots RETURN m.recordRoot AS root, min(m.id) AS id', { roots })
       return new Map(rows.map((r) => [r.root, r.id]))
     },
-    // A shared memory saying what a record version's snapshot says. createMemory fills an empty tag list, a stage of
-    // null and an importance of 0 with defaults, so those are written again as the snapshot has them.
-    restoreMemory: async (snapshot) => {
+    // The shared memory `id` saying what a record version's snapshot says: created, or, when a failed restore left
+    // it behind (createMemory answers 409 for a taken id), kept. createMemory fills an empty tag list, a stage of
+    // null and an importance of 0 with defaults, so the snapshot's fields are written again either way.
+    restoreMemory: async (id, snapshot) => {
       const { text, context, category, tags, importance, stage, timestamp } = snapshot
-      const memory = await memoryService.createMemory({
+      await memoryService.createMemory({
+        id,
         content: { text, context, impact: '', significance: 'normal' },
         category,
         tags,
         importance,
         timestamp,
         scope: 'shared'
+      }).catch((err) => {
+        if (err?.status !== 409) throw err
       })
-      await getNeo4jService().write('MATCH (m:Memory {id: $id}) SET m.tags = $tags, m.importance = $importance, m.stage = $stage', { id: memory.id, tags, importance, stage })
-      return memory.id
+      await getNeo4jService().write(
+        'MATCH (m:Memory {id: $id}) SET m.content = $text, m.context = $context, m.category = $category, m.tags = $tags, m.importance = $importance, m.stage = $stage',
+        { id, text, context, category, tags, importance, stage }
+      )
     }
   }
 }

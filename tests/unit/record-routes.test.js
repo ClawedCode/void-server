@@ -53,7 +53,7 @@ const start = async (t, publish, role = 'local') => {
   t.mock.method(records, 'history', async () => ({ root: CID, status: 'live', entries: [] }))
   t.mock.method(records, 'ownRootMemories', async () => null)
   t.mock.method(records, 'ownRootMemory', async () => null)
-  t.mock.method(records, 'republishMemory', result())
+  t.mock.method(records, 'republishMemory', result({ reused: false }))
   t.mock.method(records, 'restore', async (root) => ({ id: 'mem_9', root, head: 'bafkhead' }))
   t.mock.method(records, 'patchRecord', result())
   t.mock.method(records, 'publishMemory', publish || (async () => ({ cid: CID, reused: false, record: { kind: 'publish', text: SECRET } })))
@@ -514,7 +514,9 @@ test('POST /records/republish/:memoryId returns 201 and audits ids only', async 
   assert.equal(res.status, 201)
   assert.equal(res.body.cid, CID)
   assert.deepEqual(records.republishMemory.mock.calls[0].arguments, ['mem_1'])
-  assert.deepEqual(audits, [{ action: 'federation.record.republish', target: 'mem_1', detail: { cid: CID } }])
+  assert.deepEqual(audits, [{ action: 'federation.record.republish', target: 'mem_1', detail: { cid: CID, reused: false } }])
+  records.republishMemory.mock.mockImplementation(async () => ({ cid: CID, record: {}, reused: true }))
+  assert.equal((await call('POST', '/records/republish/mem_1')).status, 200)
 })
 
 test('POST /records/restore/:root returns 201 with the new memory and audits ids only', async (t) => {

@@ -554,19 +554,36 @@ const inUseFixture = async (t, rootsInUse) => {
   const patch = make(alice, { kind: 'patch', prev: root.cid, root: root.cid, target: root.cid, memory: snapshot('corrected') })
   const gone = make(alice, { kind: 'invalidate', prev: patch.cid, root: root.cid, target: root.cid })
   const note = make(bob, { kind: 'annotate', root: root.cid, target: root.cid, note: 'A note.' })
+  // Bob's patch and withdrawal of Alice's root: the lineage never counts them
+  const bobPatch = make(bob, { kind: 'patch', root: root.cid, target: root.cid, memory: snapshot('not hers') })
+  const bobGone = make(bob, { kind: 'invalidate', prev: bobPatch.cid, root: root.cid, target: root.cid })
   const unrelated = make(alice, { kind: 'publish', prev: gone.cid, memory: snapshot('other') })
   const asked = []
   const ctx = setup(t, { mirror: { rootsInUse: async (roots) => { asked.push(roots); return rootsInUse(roots) } } })
-  for (const r of [root, patch, gone, note, unrelated]) await ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: 'peer:void-a' })
-  return { ctx, root, patch, gone, note, unrelated, asked }
+  for (const r of [root, patch, gone, note, bobPatch, bobGone, unrelated]) await ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: 'peer:void-a' })
+  return { ctx, root, patch, gone, note, bobPatch, bobGone, unrelated, asked }
 }
 
-test('dropRecord keeps the root, versions and withdrawal of a record a memory depends on, and drops a note on it', async (t) => {
-  const { ctx, root, patch, gone, note } = await inUseFixture(t, async (roots) => new Set(roots))
+test('dropRecord keeps the root, versions and withdrawal of a record a memory depends on, and drops a note or another author\'s records on it', async (t) => {
+  const { ctx, root, patch, gone, note, bobPatch, bobGone } = await inUseFixture(t, async (roots) => new Set(roots))
   for (const r of [root, patch, gone]) await rejectsWith(ctx.mirror.dropRecord(r.cid), 409, /A memory on this server depends on this record/)
   assert.deepEqual(ctx.calls.unpin, [])
   assert.deepEqual(await held(ctx.store, [root, patch, gone]), [true, true, true])
   assert.equal((await ctx.mirror.dropRecord(note.cid)).cid, note.cid)
+  assert.equal((await ctx.mirror.dropRecord(bobPatch.cid)).cid, bobPatch.cid)
+  assert.equal((await ctx.mirror.dropRecord(bobGone.cid)).cid, bobGone.cid)
+})
+
+test('dropAuthor drops another author\'s patches and withdrawals of a root a memory depends on', async (t) => {
+  const { ctx, root, bobPatch, bobGone, note } = await inUseFixture(t, async (roots) => new Set(roots))
+  assert.deepEqual(await ctx.mirror.dropAuthor(bob.author), { count: 3, bytes: note.bytes.length + bobPatch.bytes.length + bobGone.bytes.length, kept: 0 })
+  assert.deepEqual(await held(ctx.store, [root, bobPatch, bobGone, note]), [true, false, false, false])
+})
+
+test('a correction by the root\'s author stays protected after the root itself was dropped', async (t) => {
+  const { ctx, root, patch } = await inUseFixture(t, async (roots) => new Set(roots))
+  await ctx.store.drop(root.cid)
+  await rejectsWith(ctx.mirror.dropRecord(patch.cid), 409, /depends on this record/)
 })
 
 test('dropRecord refuses with 503 and unpins nothing when the graph cannot say', async (t) => {
