@@ -32,8 +32,9 @@ function setup(records = []) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'record-import-'))
   const store = createRecordStore({ dir })
   const blocks = new Map(records.map((r) => [r.cid, r.bytes]))
-  const calls = { get: [], pin: [] }
+  const calls = { get: [], pin: [], unpin: [] }
   const behaviour = { getError: null }
+  const pins = new Set() // what the node has pinned
   const ipfs = {
     getBlock: async (cid) => {
       calls.get.push(cid)
@@ -41,10 +42,18 @@ function setup(records = []) {
       if (!blocks.has(cid)) throw new Error('not found')
       return blocks.get(cid)
     },
-    pinCid: async (cid) => { calls.pin.push(cid) }
+    pinCid: async (cid) => {
+      calls.pin.push(cid)
+      pins.add(cid)
+    },
+    unpin: async (cid) => {
+      calls.unpin.push(cid)
+      pins.delete(cid)
+    },
+    pinnedCids: async () => [...pins]
   }
   const importer = createRecordImporter({ store, ipfs })
-  return { dir, store, blocks, calls, behaviour, importer, ipfs }
+  return { dir, store, blocks, calls, behaviour, importer, ipfs, pins }
 }
 
 const cleanup = (ctx) => fs.rmSync(ctx.dir, { recursive: true, force: true })
@@ -189,12 +198,12 @@ test('a pin failure is 502', async (t) => {
 
 // The importer wired as importByCid uses it: a real store, record service and inbox (in a temp dir), with a fake
 // graph and notify recording their calls
-function setupImport(t, records = [], { isBlocked } = {}) {
+function setupImport(t, records = [], { isBlocked, wallet = null } = {}) {
   const ctx = setup(records)
   t.after(() => cleanup(ctx))
   const features = { isEnabled: () => true }
   const pointers = new Map()
-  const records_ = createRecordService({ store: ctx.store, wallet: { author: () => null }, ipfs: {}, graph: { setRecordPointers: async (id, p) => { pointers.set(id, p) } }, features })
+  const records_ = createRecordService({ store: ctx.store, wallet: { author: () => wallet }, ipfs: {}, graph: { setRecordPointers: async (id, p) => { pointers.set(id, p) } }, features })
   const proposals = []
   const written = { created: [], updated: [] }
   // Approving writes through these fakes; the record kind's check and hook are the real ones
@@ -209,19 +218,21 @@ function setupImport(t, records = [], { isBlocked } = {}) {
   })
   const recording = { ...inbox, propose: async (list) => { proposals.push(...list); return inbox.propose(list) } }
   const imported = [] // { id, root, head, text, context, category, tags, importance, withdrawnAt, keptAt }
+  const owned = [] // the owner's memories that point at a record: { id, root, withdrawnAt }
   const calls = { withdrawn: [], notified: [] }
   const graph = {
     isAvailable: async () => true,
     memoriesByRoot: async (root) => imported.filter((m) => m.root === root).map(({ root: _root, ...m }) => ({ withdrawnAt: null, keptAt: null, ...m })),
+    ownMemoriesByRoot: async (root) => owned.filter((m) => m.root === root).map(({ id, withdrawnAt = null }) => ({ id, withdrawnAt })),
     markWithdrawn: async (root, at) => {
       calls.withdrawn.push([root, at])
-      for (const m of imported) if (m.root === root) m.withdrawnAt = at
+      for (const m of [...imported, ...owned]) if (m.root === root) m.withdrawnAt = at
     }
   }
   const notify = async (n) => { calls.notified.push(n) }
   const clock = { now: new Date('2026-12-12T00:00:00.000Z') }
   const importer = createRecordImporter({ store: ctx.store, ipfs: ctx.ipfs, records: records_, inbox: recording, graph, notify, features, now: () => clock.now, isBlocked })
-  return { ...ctx, importer, inbox, recording, proposals, imported, written, pointers, graph, clock, records: records_, calls: { ...ctx.calls, ...calls }, features }
+  return { ...ctx, importer, inbox, recording, proposals, imported, owned, written, pointers, graph, clock, records: records_, calls: { ...ctx.calls, ...calls }, features }
 }
 
 const short = (who) => `${who.slice(0, 8)}…`
@@ -364,12 +375,72 @@ test('a note by another key is stored', async (t) => {
   assert.equal(ctx.proposals.length, 0)
 })
 
-test('a record whose root this server published is refused', async (t) => {
+test('a record whose root this server published is refused while a memory of the owner points at it', async (t) => {
   const p = publish('Mine')
   const ctx = setupImport(t, [p])
   await ctx.store.add({ cid: p.cid, bytes: p.bytes, origin: ORIGIN.OWN })
-  await rejectsWith(ctx.importer.importByCid(p.cid), 409, 'This is a record you published')
+  ctx.owned.push({ id: 'mem_mine', root: p.cid })
+  await rejectsWith(ctx.importer.importByCid(p.cid), 409, 'This is a record you published (memory mem_mine)')
   assert.equal(ctx.proposals.length, 0)
+})
+
+test('a record signed by this server\'s wallet on another machine is stored as own and approved as the owner\'s memory', async (t) => {
+  const p = publish('Written on my laptop')
+  const a = patch(p.cid, p.cid, 'Corrected on my laptop')
+  const ctx = setupImport(t, [p, a], { wallet: author })
+  const out = await ctx.importer.importByCid(a.cid)
+  assert.equal(out.outcome, 'held')
+  for (const r of [p, a]) assert.equal(await ctx.store.isOwn(r.cid), true, 'stored as own, so it can be patched here')
+  const [proposal] = ctx.proposals
+  assert.equal(proposal.reason, 'Your own published record')
+  assert.deepEqual(proposal.source, { cid: a.cid, root: p.cid, author, own: true })
+  assert.equal(proposal.proposed.text, 'Corrected on my laptop')
+
+  const approved = await ctx.inbox.approve(out.inboxId)
+  const [created] = ctx.written.created
+  assert.equal(created.source, 'manual', 'an ordinary memory of the owner, not an imported one')
+  assert.equal(ctx.pointers.get(approved.memory.id).root, p.cid)
+  assert.equal(ctx.pointers.get(approved.memory.id).head, a.cid)
+  ctx.owned.push({ id: approved.memory.id, root: p.cid })
+  await rejectsWith(ctx.importer.importByCid(p.cid), 409, `This is a record you published (memory ${approved.memory.id})`)
+
+  // Another author's record is still imported as before
+  const q = makeOther({ kind: 'publish', memory: snapshot('Theirs') })
+  const theirs = setupImport(t, [q], { wallet: author })
+  assert.equal((await theirs.importer.importByCid(q.cid)).outcome, 'held')
+  assert.equal(await theirs.store.isOwn(q.cid), false)
+  assert.equal(theirs.proposals[0].source.own, undefined)
+})
+
+test('an own record item is not approved while a memory of the owner points at its record', async (t) => {
+  const p = publish('Mine twice')
+  const ctx = setupImport(t, [p], { wallet: author })
+  const { inboxId } = await ctx.importer.importByCid(p.cid)
+  ctx.owned.push({ id: 'mem_restored', root: p.cid })
+  await rejectsWith(ctx.inbox.approve(inboxId), 409, 'This is a record you published (memory mem_restored)')
+  assert.deepEqual(ctx.written.created, [])
+})
+
+test('a withdrawal of an own record signed on another machine marks the owner\'s memory, with no notification', async (t) => {
+  const p = publish('Published here')
+  const w = invalidate(p.cid, 'Withdrawn from my laptop.')
+  const ctx = setupImport(t, [w], { wallet: author })
+  await ctx.store.add({ cid: p.cid, bytes: p.bytes, origin: ORIGIN.OWN })
+  ctx.owned.push({ id: 'mem_here', root: p.cid })
+  const out = await ctx.importer.importByCid(w.cid)
+  assert.equal(out.outcome, 'withdrawn')
+  assert.equal(out.memoryId, 'mem_here')
+  assert.deepEqual(ctx.calls.withdrawn, [[p.cid, w.record.createdAt]])
+  assert.deepEqual(ctx.calls.notified, [])
+  assert.equal(await ctx.store.isOwn(w.cid), true)
+
+  // With no memory of the owner pointing at it, the withdrawal is only stored
+  const q = publish('Not here')
+  const wq = invalidate(q.cid)
+  const none = setupImport(t, [q, wq], { wallet: author })
+  const stored = await none.importer.importByCid(wq.cid)
+  assert.equal(stored.outcome, 'stored')
+  assert.deepEqual(none.calls.withdrawn, [])
 })
 
 test('the ipfs or federation feature off is 409 before any fetch', async (t) => {
@@ -601,6 +672,89 @@ test('a withdrawal imported again does not notify again; a kept memory is said t
   assert.deepEqual(kept.calls.notified, [])
 })
 
+test('a withdrawal whose notification fails leaves the memory unmarked, so importing it again notifies and marks it', async (t) => {
+  const p = publish('Withdrawn, told late')
+  const w = invalidate(p.cid, 'Wrong.')
+  const ctx = setupImport(t, [p, w])
+  ctx.imported.push({ id: 'mem_late', root: p.cid, head: p.cid, text: 'Withdrawn, told late' })
+  const failing = createRecordImporter({ store: ctx.store, ipfs: ctx.ipfs, records: ctx.records, inbox: ctx.recording, graph: ctx.graph, notify: async () => { throw new Error('notifications down') }, features: ctx.features })
+  await assert.rejects(failing.importByCid(w.cid), /notifications down/)
+  assert.deepEqual(ctx.calls.withdrawn, [])
+  const out = await ctx.importer.importByCid(w.cid)
+  assert.equal(out.outcome, 'withdrawn')
+  assert.equal(ctx.calls.notified.length, 1)
+  assert.deepEqual(ctx.calls.withdrawn, [[p.cid, w.record.createdAt]])
+})
+
+test('a dependency whose object file is missing is fetched again when a record that needs it is imported again', async (t) => {
+  const p = publish('Root file lost')
+  const a = patch(p.cid, p.cid, 'Patch kept')
+  const ctx = setup([p, a])
+  t.after(() => cleanup(ctx))
+  await ctx.importer.fetchWithDependencies(a.cid)
+  const file = path.join(ctx.dir, 'objects', `${p.cid}.json`)
+  fs.rmSync(file)
+  ctx.calls.get.length = 0
+  const again = await ctx.importer.fetchWithDependencies(a.cid)
+  assert.deepEqual(again.added, [])
+  assert.deepEqual(ctx.calls.get, [p.cid])
+  assert.equal(fs.readFileSync(file).equals(p.bytes), true)
+
+  // A damaged one is left as it is: the store would not replace it
+  fs.writeFileSync(file, '{not json')
+  ctx.calls.get.length = 0
+  await ctx.importer.fetchWithDependencies(a.cid)
+  assert.deepEqual(ctx.calls.get, [])
+})
+
+test('a pin that fails partway takes back the pins the import added, and leaves earlier pins', async (t) => {
+  const p = publish('Root')
+  const a = patch(p.cid, p.cid, 'Two')
+  const b = patch(p.cid, a.cid, 'Three')
+  const ctx = setup([p, a, b])
+  t.after(() => cleanup(ctx))
+  ctx.pins.add(p.cid) // pinned before, for another reason
+  const pinCid = ctx.ipfs.pinCid
+  ctx.ipfs.pinCid = async (cid) => {
+    if (cid === b.cid) throw new Error('down')
+    return pinCid(cid)
+  }
+  await rejectsWith(ctx.importer.fetchWithDependencies(b.cid), 502, `Could not pin ${b.cid}`)
+  assert.deepEqual(ctx.calls.unpin, [a.cid])
+  assert.deepEqual([...ctx.pins], [p.cid])
+  assert.deepEqual(await ctx.store.list(), [])
+})
+
+test('a store that fails partway takes back the pins of the records not stored', async (t) => {
+  const p = publish('Root')
+  const a = patch(p.cid, p.cid, 'Two')
+  const ctx = setup([p, a])
+  t.after(() => cleanup(ctx))
+  const add = ctx.store.add
+  ctx.store.add = async (input) => {
+    if (input.cid === a.cid) throw new Error('disk full')
+    return add(input)
+  }
+  await assert.rejects(ctx.importer.fetchWithDependencies(a.cid), /disk full/)
+  assert.deepEqual(ctx.calls.unpin, [a.cid])
+  assert.deepEqual([...ctx.pins], [p.cid], 'the stored root keeps its pin')
+  assert.equal(await ctx.store.has(p.cid), true)
+})
+
+test('a damaged object file refuses the import before anything is pinned or stored', async (t) => {
+  const p = publish('Root')
+  const a = patch(p.cid, p.cid, 'Two')
+  const b = patch(p.cid, a.cid, 'Three')
+  const ctx = setup([p, a, b])
+  t.after(() => cleanup(ctx))
+  await ctx.store.add({ cid: a.cid, bytes: a.bytes, origin: ORIGIN.CID_IMPORT })
+  fs.writeFileSync(path.join(ctx.dir, 'objects', `${a.cid}.json`), '{"damaged": true}')
+  await rejectsWith(ctx.importer.fetchWithDependencies(b.cid), 409, `The stored file of record ${a.cid} is damaged and is not replaced`)
+  assert.deepEqual(ctx.calls.pin, [])
+  assert.equal(await ctx.store.has(p.cid), false)
+  assert.equal(await ctx.store.has(b.cid), false)
+})
+
 test('a held record whose object file is missing or unreadable is fetched again and its file put back', async (t) => {
   const p = publish('Lost file')
   const ctx = setupImport(t, [p])
@@ -755,7 +909,7 @@ test('a mirrored correction already waiting, or a patch of a withdrawn record, i
   await assert.rejects(silent.importer.applyMirrored(wr.cid), /notifications down/)
 })
 
-test('a mirrored record waits for an import running beside it', async (t) => {
+test('a mirrored record waits for an import that is acting beside it', async (t) => {
   const q = publish('Imported now')
   const p = publish('Withdrawn by mirror')
   const w = invalidate(p.cid)
@@ -763,16 +917,37 @@ test('a mirrored record waits for an import running beside it', async (t) => {
   await mirrored(ctx, [p, w])
   ctx.imported.push({ id: 'mem_m', root: p.cid, head: p.cid, text: 'Withdrawn by mirror' })
   const order = []
+  let applied = null
   const propose = ctx.recording.propose
   ctx.recording.propose = async (list) => {
+    // The mirror applies while the import is holding its record
+    applied = ctx.importer.applyMirrored(w.cid).then((out) => order.push(out.outcome))
     await new Promise((resolve) => setTimeout(resolve, 50))
-    return propose(list)
+    const held = await propose(list)
+    order.push('hold done')
+    return held
   }
-  await Promise.all([
-    ctx.importer.importByCid(q.cid).then((out) => order.push(out.outcome)),
-    ctx.importer.applyMirrored(w.cid).then((out) => order.push(out.outcome))
-  ])
-  assert.deepEqual(order, ['held', 'withdrawn'])
+  order.push((await ctx.importer.importByCid(q.cid)).outcome)
+  await applied
+  assert.deepEqual(order, ['hold done', 'held', 'withdrawn'])
+})
+
+test('an import waiting on IPFS does not hold up another', async (t) => {
+  const slow = publish('Slow to fetch')
+  const fast = publish('Fast to fetch')
+  const ctx = setupImport(t, [slow, fast])
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const getBlock = ctx.ipfs.getBlock
+  ctx.ipfs.getBlock = async (cid) => {
+    if (cid === slow.cid) await gate
+    return getBlock(cid)
+  }
+  const waiting = ctx.importer.importByCid(slow.cid)
+  assert.equal((await ctx.importer.importByCid(fast.cid)).outcome, 'held')
+  release()
+  assert.equal((await waiting).outcome, 'held')
+  assert.equal((await ctx.inbox.list()).items.length, 2)
 })
 
 test('an import of a record by a blocked author, or on a blocked author\'s root, is 409 and nothing is pinned or stored', async (t) => {

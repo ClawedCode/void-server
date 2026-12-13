@@ -9,11 +9,16 @@
  * - `record`: imported from someone else's published record by its CID; always held. An item whose
  *   `source.memoryId` is set is a correction of a memory imported earlier: approving it updates that memory
  *   (its text, context, category, tags, importance and stage) instead of creating one, and it carries the
- *   memory's text, context, category, tags and importance as `previous` so the review can show what changes
+ *   memory's text, context, category, tags and importance as `previous` so the review can show what changes.
+ *   An item whose `source.own` is true carries a record of the owner's own (published here, or signed by this
+ *   server's wallet on another machine): approving it creates an ordinary memory of the owner's, not an imported one
  *
  * Nothing is embedded or written to Neo4j while an item waits. Approve writes it through the normal create
  * path (memory-service.createMemory) with the proposed scope, after any edits the owner made to its text,
- * category or scope. Dismiss drops it and keeps a tombstone (a hash of the normalised text, never the text)
+ * category or scope, then runs its kind's approval hook. Approving is all or nothing: when the write or the hook
+ * fails the item goes back into the inbox, and a memory the approval created is removed again, so it is never left
+ * without what its hook adds (record pointers, a federation or IPFS origin) and approving again does not make a
+ * second one. Dismiss drops it and keeps a tombstone (a hash of the normalised text, never the text)
  * so the same proposal is not held again for a while; approved text is remembered the same way, so a model
  * repeating itself does not refill the inbox. The inbox is capped: while it is full new proposals are
  * refused (and reported), so nothing pending is pushed out unseen.
@@ -46,6 +51,8 @@ const MAX_SOURCE_VALUE = 200
 
 const KINDS = ['model', 'federation', 'marketplace', 'record']
 const SOURCE_LABEL = { model: 'llm-extracted', federation: 'federation', marketplace: 'marketplace', record: RECORD_SOURCE }
+// The source of a memory the owner wrote (memory-service's default)
+const OWN_SOURCE = 'manual'
 // Memory sources written by someone other than the owner or the owner's own model: treated as untrusted data
 // when they reach a model (memory-query-service.formatMemoriesForPrompt, memory tool provenance).
 const UNTRUSTED_SOURCES = new Set([SOURCE_LABEL.federation, SOURCE_LABEL.marketplace, SOURCE_LABEL.record])
@@ -79,10 +86,17 @@ const normalizeState = (state) => ({
   tombstones: Array.isArray(state?.tombstones) ? state.tombstones : []
 })
 
-// Only a record item may name a memory it changes (memoryId); any other kind always creates one
-const cleanSource = (kind, source) => Object.fromEntries(SOURCE_FIELDS
-  .filter(k => typeof source?.[k] === 'string' && source[k] && (k !== 'memoryId' || kind === 'record'))
-  .map(k => [k, clip(source[k], MAX_SOURCE_VALUE)]))
+// Only a record item may name a memory it changes (memoryId), or be the owner's own record (own); any other kind
+// always creates a memory with its kind's source
+const cleanSource = (kind, source) => ({
+  ...Object.fromEntries(SOURCE_FIELDS
+    .filter(k => typeof source?.[k] === 'string' && source[k] && (k !== 'memoryId' || kind === 'record'))
+    .map(k => [k, clip(source[k], MAX_SOURCE_VALUE)])),
+  ...(kind === 'record' && source?.own === true && { own: true })
+})
+
+// The memory source an approved item is created with: the owner's own record makes an ordinary memory
+const sourceLabelOf = (item) => (item.kind === 'record' && item.source?.own === true ? OWN_SOURCE : SOURCE_LABEL[item.kind])
 
 const cleanImportance = (value) => {
   const n = Number(value)
@@ -185,7 +199,7 @@ const memoryDataOf = (item, edits) => {
     scope: edits.scope ?? p.scope,
     stage: p.stage || 1,
     type: p.type || 'observation',
-    source: SOURCE_LABEL[item.kind],
+    source: sourceLabelOf(item),
     ...(p.timestamp && { timestamp: p.timestamp })
   }
 }
@@ -196,6 +210,8 @@ const memoryDataOf = (item, edits) => {
  * @param {(data: object) => Promise<object>} deps.createMemory the normal create path
  * @param {(id: string, data: object) => Promise<object>} [deps.updateMemory] the update path for an item that
  *   changes an existing memory (`source.memoryId`); resolves the updated memory
+ * @param {(id: string) => Promise<void>} [deps.deleteMemory] removes a memory an approval created when its approval
+ *   hook fails; rejects when it cannot
  * @param {(id: string) => Promise<boolean>} deps.memoryExists
  * @param {() => Promise<boolean>} deps.isAvailable whether the graph can take writes
  * @param {Record<string, (item: object) => Promise<void>>} [deps.beforeApprove] per kind: refuses an item that can
@@ -209,6 +225,7 @@ function createMemoryInbox({
   randomId = () => crypto.randomBytes(8).toString('hex'),
   createMemory,
   updateMemory,
+  deleteMemory,
   memoryExists,
   isAvailable,
   beforeApprove = {},
@@ -324,12 +341,25 @@ function createMemoryInbox({
     })).result
     if (!claimed) throw notFound()
 
+    const putBack = () => mutate((state) => { state.items.unshift(claimed) })
     const write = () => (target ? updateMemory(target, updateDataOf(claimed, edits)) : createMemory(memoryDataOf(claimed, edits)))
     const memory = await Promise.resolve().then(write).catch(async (err) => {
-      await mutate((state) => { state.items.unshift(claimed) })
+      await putBack()
       throw err
     })
-    await afterCreate[claimed.kind]?.(claimed, memory)
+    // A hook that fails undoes the approval: a created memory is removed and the item put back, so approving again
+    // finishes the work. A change to an existing memory stays written and its item goes back, so approving it again
+    // writes the same change and runs the hook again. A created memory that cannot be removed keeps the item out of
+    // the inbox, so approving it again cannot make a second memory.
+    await Promise.resolve().then(() => afterCreate[claimed.kind]?.(claimed, memory)).catch(async (err) => {
+      console.log(`❌ Memory inbox: the ${claimed.kind} hook for ${claimed.id} failed: ${err.message}`)
+      const removed = target ? true : await Promise.resolve().then(() => deleteMemory(memory.id)).then(() => true, (e) => {
+        console.log(`❌ Memory inbox: memory ${memory.id} from ${claimed.id} could not be removed after its hook failed: ${e.message}`)
+        return false
+      })
+      if (removed) await putBack()
+      throw err
+    })
     const { count } = await mutate((state) => addTombstone(state, claimed.hash, 'approved'))
     return {
       result: {
@@ -432,6 +462,10 @@ function getMemoryInbox() {
         const result = await memoryService().updateMemory(id, data)
         if (!result.success) throw new HttpError(409, 'The memory this change applies to no longer exists')
         return result.memory
+      },
+      deleteMemory: async (id) => {
+        const result = await memoryService().deleteMemory(id)
+        if (!result.success) throw new Error(result.error)
       },
       memoryExists: async (id) => Boolean(await memoryService().getMemory(id)),
       isAvailable: () => require('./neo4j-service').getNeo4jService().isAvailable(),
