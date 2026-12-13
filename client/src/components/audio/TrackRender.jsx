@@ -3,8 +3,8 @@ import toast from 'react-hot-toast';
 import { AudioWaveform, CheckCircle, AlertTriangle } from 'lucide-react';
 import { ProgressBar, Spinner } from '../ui';
 import { useSocketEvent } from '../../hooks/useSocketEvent';
-// eslint-disable-next-line no-restricted-imports -- loads the rendered audio as a blob
-import { apiFetch, apiJson } from '../../utils/api';
+import { useOwnerObjectUrl } from '../../hooks/useOwnerObjectUrl';
+import { apiJson } from '../../utils/api';
 
 const ACTIVE = ['queued', 'rendering', 'encoding'];
 
@@ -12,31 +12,12 @@ const formatDb = value => (value === null || value === undefined ? '–' : `${va
 
 // The rendered WAV, fetched with the owner credential and played through an object URL
 // (an <audio src> to the API could not send the Authorization header).
+// ?v= refetches after a new render of the same track.
 const RenderedAudio = ({ trackId, version }) => {
-  const [url, setUrl] = useState(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    let objectUrl = null;
-    apiFetch(`/api/audio/library/${encodeURIComponent(trackId)}/audio`)
-      .then(res => {
-        if (!res.ok) throw new Error(`Could not load the rendered audio (${res.status})`);
-        return res.blob();
-      })
-      .then(blob => {
-        if (cancelled) return;
-        objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
-      })
-      .catch(err => {
-        if (!cancelled) toast.error(err.message);
-      });
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      setUrl(null);
-    };
-  }, [trackId, version]);
+  const url = useOwnerObjectUrl(
+    `/api/audio/library/${encodeURIComponent(trackId)}/audio?v=${encodeURIComponent(version ?? '')}`,
+    { failure: 'Could not load the rendered audio' }
+  );
 
   if (!url) return <Spinner size="sm" />;
   return (

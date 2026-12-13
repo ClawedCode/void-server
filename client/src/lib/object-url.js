@@ -3,16 +3,20 @@
 // useOwnerObjectUrl (src/hooks) wires it to a component.
 //
 // fetch(path) must answer a Response. onUrl(url) gets the object URL once loaded; onError(error) gets a
-// failure (a non-2xx answer carries error.status). Neither is called after the returned cleanup has run,
+// failure: a non-2xx answer carries error.status and its parsed JSON body as error.data (null when it was
+// not JSON), with the body's `error` as the message when there is one, like apiJson. Neither is called after the returned cleanup has run,
 // and the cleanup revokes the URL it created.
 export const loadObjectUrl = (path, { fetch, onUrl, onError, urls = URL }) => {
   let cancelled = false;
   let objectUrl = null;
   fetch(path)
-    .then(res => {
-      if (!res.ok)
-        throw Object.assign(new Error(`Request failed (${res.status})`), { status: res.status });
-      return res.blob();
+    .then(async res => {
+      if (res.ok) return res.blob();
+      const data = await res.json().catch(() => null);
+      throw Object.assign(new Error(data?.error || `Request failed (${res.status})`), {
+        status: res.status,
+        data,
+      });
     })
     .then(blob => {
       if (cancelled) return;

@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import { Download, ImageIcon, LayoutTemplate, Trash2 } from 'lucide-react';
 import { CustomSelect, EmptyState, PageHeader, Spinner, confirm } from '@void/components/ui';
 import { usePluginApi } from '@void/contexts/PluginContext';
+import { useOwnerObjectUrl } from '@void/hooks/useOwnerObjectUrl';
 import { useDebouncedValue } from '@void/hooks/useDebouncedValue';
 import { previewScale, renderLabel, samplesFor } from '../lib/cards.js';
 
@@ -47,30 +48,7 @@ const CardPreview = ({ html, width, height }) => {
 // One saved render: the PNG (fetched with the owner key into an object URL), download and delete
 const RenderItem = ({ render, onDelete }) => {
   const api = usePluginApi();
-  const [url, setUrl] = useState(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    let objectUrl = null;
-    api
-      .fetch(`/renders/${render.id}/png`)
-      .then(res => {
-        if (!res.ok) throw new Error(`Could not load the card (${res.status})`);
-        return res.blob();
-      })
-      .then(blob => {
-        if (cancelled) return;
-        objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
-      })
-      .catch(err => {
-        if (!cancelled) toast.error(err.message);
-      });
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [api, render.id]);
+  const url = useOwnerObjectUrl(api.url(`/renders/${render.id}/png`), { failure: 'Could not load the card' });
 
   return (
     <li className="space-y-2" data-testid="cards-render">

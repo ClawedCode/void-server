@@ -1,39 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Library, ListMusic, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { EmptyState, Spinner, confirm } from '@void/components/ui';
 import { usePluginApi } from '@void/contexts/PluginContext';
+import { useOwnerObjectUrl } from '@void/hooks/useOwnerObjectUrl';
 import { formatDate } from '@void/utils/format';
 import { ACTIVE, carrierSummary, formatSeconds, statusBadge } from '../lib/view.js';
 
 // The take's WAV, fetched with the owner credential and played through an object URL
 // (an <audio src> to the API could not send the Authorization header)
 const TakeAudio = ({ id }) => {
-  const { fetch } = usePluginApi();
-  const [url, setUrl] = useState(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    let objectUrl = null;
-    fetch(`/takes/${id}/audio`)
-      .then(res => {
-        if (!res.ok) throw new Error(`Could not load the take (${res.status})`);
-        return res.blob();
-      })
-      .then(blob => {
-        if (cancelled) return;
-        objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
-      })
-      .catch(err => {
-        if (!cancelled) toast.error(err.message);
-      });
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [fetch, id]);
+  const api = usePluginApi();
+  const url = useOwnerObjectUrl(api.url(`/takes/${id}/audio`), { failure: 'Could not load the take' });
 
   if (!url) return <Spinner size="sm" />;
   return (
