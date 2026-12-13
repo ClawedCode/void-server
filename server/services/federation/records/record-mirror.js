@@ -431,10 +431,7 @@ const getRecordMirror = () => {
     peers: { list: () => getFederationService().listPeers() },
     fetchPeer: (peer, path, options) => peerRequest(peer.endpoint, path, { ...options, signedBy: getFederationService(), audience: peer.serverId }),
     // Required here, not at load: the importer asks the mirror whether an author is blocked
-    applyMirrored: (cid) => {
-      const importer = require('./record-import').getRecordImporter()
-      return importer.applyMirrored ? importer.applyMirrored(cid) : { cid, outcome: 'ignored' }
-    },
+    applyMirrored: (cid) => require('./record-import').getRecordImporter().applyMirrored(cid),
     notify: (notification) => getNotifications().notify(notification),
     features: getFeatureRegistry()
   })

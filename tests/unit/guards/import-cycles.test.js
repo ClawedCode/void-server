@@ -14,7 +14,10 @@ const KNOWN = new Set([
   'server/services/federation/records/record-service.js -> server/services/ipfs-service.js',
   // Lazy on two sides: memory-service requires record-format inside editedSinceRecord, and memory-inbox requires
   // memory-service inside getMemoryInbox(); record-format needs only memory-inbox's LIMITS at load time
-  'server/services/federation/records/record-format.js -> server/services/memory-inbox.js -> server/services/memory-service.js'
+  'server/services/federation/records/record-format.js -> server/services/memory-inbox.js -> server/services/memory-service.js',
+  // Both sides lazy, inside the shared instances: the mirror applies what it stores through the importer, and the
+  // importer asks the mirror whether an author is blocked
+  'server/services/federation/records/record-import.js -> server/services/federation/records/record-mirror.js'
 ])
 
 const jsFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

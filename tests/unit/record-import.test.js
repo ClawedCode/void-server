@@ -9,7 +9,7 @@ const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
 
 const { buildRecord, cidOf } = require('../../server/services/federation/records/record-format')
-const { createRecordStore, ORIGIN } = require('../../server/services/federation/records/record-store')
+const { createRecordStore, ORIGIN, peerOrigin } = require('../../server/services/federation/records/record-store')
 const { createRecordImporter, pointApproved, checkApprovable } = require('../../server/services/federation/records/record-import')
 const { createRecordService } = require('../../server/services/federation/records/record-service')
 const { createMemoryInbox } = require('../../server/services/memory-inbox')
@@ -189,7 +189,7 @@ test('a pin failure is 502', async (t) => {
 
 // The importer wired as importByCid uses it: a real store, record service and inbox (in a temp dir), with a fake
 // graph and notify recording their calls
-function setupImport(t, records = []) {
+function setupImport(t, records = [], { isBlocked } = {}) {
   const ctx = setup(records)
   t.after(() => cleanup(ctx))
   const features = { isEnabled: () => true }
@@ -220,7 +220,7 @@ function setupImport(t, records = []) {
   }
   const notify = async (n) => { calls.notified.push(n) }
   const clock = { now: new Date('2026-12-12T00:00:00.000Z') }
-  const importer = createRecordImporter({ store: ctx.store, ipfs: ctx.ipfs, records: records_, inbox: recording, graph, notify, features, now: () => clock.now })
+  const importer = createRecordImporter({ store: ctx.store, ipfs: ctx.ipfs, records: records_, inbox: recording, graph, notify, features, now: () => clock.now, isBlocked })
   return { ...ctx, importer, inbox, recording, proposals, imported, written, pointers, graph, clock, records: records_, calls: { ...ctx.calls, ...calls }, features }
 }
 
@@ -620,4 +620,148 @@ test('a held record whose object file is missing or unreadable is fetched again 
   await assert.rejects(damaged.importer.importByCid(q.cid), (e) => e.status === 409 && e.message.includes(q.cid))
   assert.equal(fs.readFileSync(path.join(damaged.dir, 'objects', `${q.cid}.json`), 'utf8'), '{not json')
   assert.equal(damaged.proposals.length, 0)
+})
+
+// Records the mirror stored, held here with a peer origin; applyMirrored acts on them without fetching
+const mirrored = (ctx, records) => records.reduce((q, r) => q.then(() => ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: peerOrigin('peer-1') })), Promise.resolve())
+const withoutIds = ({ id: _id, createdAt: _createdAt, ...item }) => item
+
+test('a mirrored patch of an imported memory is held as the same edit an imported patch is', async (t) => {
+  const p = publish('First wording')
+  const a = patch(p.cid, p.cid, 'Second wording')
+  const memory = { id: 'mem_imp', root: p.cid, head: p.cid, text: 'First wording, owner-edited', context: 'owner context', category: 'social', tags: ['mine'], importance: 0.9 }
+
+  const viaImport = setupImport(t, [p, a])
+  viaImport.imported.push({ ...memory })
+  await viaImport.importer.importByCid(a.cid)
+
+  const viaMirror = setupImport(t)
+  await mirrored(viaMirror, [p, a])
+  viaMirror.imported.push({ ...memory })
+  const out = await viaMirror.importer.applyMirrored(a.cid)
+  assert.equal(out.outcome, 'edit-held')
+  assert.equal(out.cid, a.cid)
+  assert.equal(out.kind, 'patch')
+  assert.equal(out.root, p.cid)
+  assert.equal(out.memoryId, 'mem_imp')
+  assert.match(out.inboxId, /^inbox_/)
+  assert.deepEqual(viaMirror.proposals, viaImport.proposals)
+  const [held] = (await viaMirror.inbox.list()).items
+  const [imported] = (await viaImport.inbox.list()).items
+  assert.deepEqual(withoutIds(held), withoutIds(imported))
+  assert.deepEqual(viaMirror.calls.get, [], 'nothing is fetched')
+  assert.deepEqual(viaMirror.calls.pin, [])
+})
+
+test('a mirrored withdrawal of an imported memory marks it and notifies once, however often it is applied', async (t) => {
+  const p = publish('To be withdrawn')
+  const w = invalidate(p.cid, 'No longer true.')
+  const ctx = setupImport(t)
+  await mirrored(ctx, [p, w])
+  ctx.imported.push({ id: 'mem_w', root: p.cid, head: p.cid, text: 'To be withdrawn' })
+  const out = await ctx.importer.applyMirrored(w.cid)
+  assert.equal(out.outcome, 'withdrawn')
+  assert.equal(out.memoryId, 'mem_w')
+  assert.deepEqual(ctx.calls.withdrawn, [[p.cid, w.record.createdAt]])
+  assert.equal(ctx.calls.notified.length, 1)
+  assert.equal(ctx.calls.notified[0].dedupKey, `record-withdrawn:${p.cid}`)
+  assert.equal(ctx.calls.notified[0].body, 'No longer true.')
+
+  const again = await ctx.importer.applyMirrored(w.cid)
+  assert.equal(again.outcome, 'withdrawn')
+  assert.equal(ctx.calls.notified.length, 1)
+  assert.equal(ctx.proposals.length, 0)
+})
+
+test('a mirrored publish, note, patch with no imported memory or patch by another key is ignored', async (t) => {
+  const p = publish('Theirs')
+  const note = makeOther({ kind: 'annotate', root: p.cid, target: p.cid, note: 'A reader\'s note.' })
+  const foreign = makeOther({ kind: 'patch', root: p.cid, target: p.cid, memory: snapshot('Hijacked') })
+  const ctx = setupImport(t)
+  await mirrored(ctx, [p, note, foreign])
+  ctx.imported.push({ id: 'mem_p', root: p.cid, head: p.cid, text: 'Theirs' })
+  for (const r of [p, note, foreign]) assert.deepEqual(await ctx.importer.applyMirrored(r.cid), { cid: r.cid, outcome: 'ignored' })
+
+  const q = publish('Never imported')
+  const a = patch(q.cid, q.cid, 'Corrected')
+  const wq = invalidate(q.cid)
+  await mirrored(ctx, [q, a, wq])
+  for (const r of [a, wq]) assert.deepEqual(await ctx.importer.applyMirrored(r.cid), { cid: r.cid, outcome: 'ignored' })
+
+  assert.equal(ctx.proposals.length, 0)
+  assert.equal((await ctx.inbox.list()).items.length, 0)
+  assert.deepEqual(ctx.calls.withdrawn, [])
+  assert.deepEqual(ctx.calls.notified, [])
+  assert.deepEqual(ctx.calls.get, [])
+})
+
+test('a mirrored record is ignored when it is not held, its root is not, or its root is this server\'s own', async (t) => {
+  const p = publish('Mine')
+  const a = patch(p.cid, p.cid, 'Mine, corrected')
+  const ctx = setupImport(t, [p, a])
+  assert.deepEqual(await ctx.importer.applyMirrored(a.cid), { cid: a.cid, outcome: 'ignored' })
+  await mirrored(ctx, [a])
+  assert.deepEqual(await ctx.importer.applyMirrored(a.cid), { cid: a.cid, outcome: 'ignored' })
+  await ctx.store.add({ cid: p.cid, bytes: p.bytes, origin: ORIGIN.OWN })
+  ctx.imported.push({ id: 'mem_own', root: p.cid, head: p.cid, text: 'Mine' })
+  assert.deepEqual(await ctx.importer.applyMirrored(a.cid), { cid: a.cid, outcome: 'ignored' })
+  assert.equal(ctx.proposals.length, 0)
+  assert.deepEqual(ctx.calls.get, [])
+})
+
+test('with Neo4j down a mirrored record is ignored', async (t) => {
+  const p = publish('Down')
+  const w = invalidate(p.cid)
+  const ctx = setupImport(t)
+  await mirrored(ctx, [p, w])
+  ctx.imported.push({ id: 'mem_d', root: p.cid, head: p.cid, text: 'Down' })
+  ctx.graph.isAvailable = async () => false
+  assert.deepEqual(await ctx.importer.applyMirrored(w.cid), { cid: w.cid, outcome: 'ignored' })
+  assert.deepEqual(ctx.calls.withdrawn, [])
+  assert.deepEqual(ctx.calls.notified, [])
+})
+
+test('a mirrored record waits for an import running beside it', async (t) => {
+  const q = publish('Imported now')
+  const p = publish('Withdrawn by mirror')
+  const w = invalidate(p.cid)
+  const ctx = setupImport(t, [q])
+  await mirrored(ctx, [p, w])
+  ctx.imported.push({ id: 'mem_m', root: p.cid, head: p.cid, text: 'Withdrawn by mirror' })
+  const order = []
+  const propose = ctx.recording.propose
+  ctx.recording.propose = async (list) => {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    return propose(list)
+  }
+  await Promise.all([
+    ctx.importer.importByCid(q.cid).then((out) => order.push(out.outcome)),
+    ctx.importer.applyMirrored(w.cid).then((out) => order.push(out.outcome))
+  ])
+  assert.deepEqual(order, ['held', 'withdrawn'])
+})
+
+test('an import of a record by a blocked author, or on a blocked author\'s root, is 409 and nothing is pinned or stored', async (t) => {
+  const p = publish('Blocked')
+  const a = patch(p.cid, p.cid, 'Blocked, corrected')
+  const ctx = setupImport(t, [p, a], { isBlocked: async (who) => who === author })
+  for (const r of [p, a]) await rejectsWith(ctx.importer.importByCid(r.cid), 409, 'This author is blocked on this server')
+  assert.deepEqual(ctx.calls.pin, [])
+  assert.deepEqual(await ctx.store.list(), [])
+  assert.equal(ctx.proposals.length, 0)
+
+  const note = makeOther({ kind: 'annotate', root: p.cid, target: p.cid, note: 'On a blocked root.' })
+  const onRoot = setupImport(t, [p, note], { isBlocked: async (who) => who === author })
+  await rejectsWith(onRoot.importer.importByCid(note.cid), 409, 'This author is blocked on this server')
+  assert.deepEqual(onRoot.calls.pin, [])
+  assert.deepEqual(await onRoot.store.list(), [])
+
+  // The root already held (imported before its author was blocked): a note by an unblocked key on it is refused
+  const held = setupImport(t, [p, note], { isBlocked: async (who) => who === author })
+  await held.store.add({ cid: p.cid, bytes: p.bytes, origin: ORIGIN.CID_IMPORT })
+  await rejectsWith(held.importer.importByCid(note.cid), 409, 'This author is blocked on this server')
+  assert.equal(await held.store.has(note.cid), false)
+
+  const other = setupImport(t, [p], { isBlocked: async (who) => who === otherAuthor })
+  assert.equal((await other.importer.importByCid(p.cid)).outcome, 'held')
 })

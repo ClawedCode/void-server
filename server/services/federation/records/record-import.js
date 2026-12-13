@@ -8,9 +8,16 @@
 // - invalidate of an imported memory: the memory is marked withdrawn (recall leaves it out unless the owner kept
 //   it) and the owner told, once
 // - annotate, or anything with no imported memory to act on: only stored
-// A patch or invalidate by anyone but the root's author is not accepted (the lineage rejects it). Imports run one
-// at a time and need the graph. Approving a record item is checked again first (checkApprovable): a version since
-// rejected, a record since withdrawn, or a second memory of one record cannot be approved.
+// A patch or invalidate by anyone but the root's author is not accepted (the lineage rejects it). A record by a
+// blocked author, or on a blocked author's root, is refused before anything is pinned or stored.
+//
+// applyMirrored acts on a record the mirror already stored, never fetching: a patch or invalidate of a root a
+// memory was imported from gets what importing it would give (an inbox edit, or the withdrawn mark and one
+// notification); anything else is ignored, so mirroring never proposes a new memory.
+//
+// Imports and mirrored records run one at a time and need the graph. Approving a record item is checked again
+// first (checkApprovable): a version since rejected, a record since withdrawn, or a second memory of one record
+// cannot be approved.
 const { HttpError } = require('../../../lib/http-error')
 const { verifyRecord, isRecordCid } = require('./record-format')
 const { ORIGIN } = require('./record-store')
@@ -58,15 +65,21 @@ const FEATURE_OFF = {
   federation: 'The federation feature is off.'
 }
 
-const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, records, inbox, graph, notify, features, now = () => new Date() }) => {
+const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, records, inbox, graph, notify, features, isBlocked = () => false, now = () => new Date() }) => {
+  // A held record whose object file reads and verifies, or null
+  const heldRecord = async (cid) => {
+    const held = await store.get(cid).catch(() => null)
+    const stored = held ? verifyRecord(held.bytes, cid) : null
+    return stored?.ok ? { cid, record: stored.record, bytes: held.bytes, held: true } : null
+  }
+
   // One record: from the store when held, else fetched and verified. Nothing is written here.
   // beforeFetch runs just before a block is fetched (the import limit counts only those).
   // A held record whose object file is missing or damaged counts as not held: it is fetched again, and storing
   // it puts a missing file back.
   const load = async (cid, beforeFetch) => {
-    const held = await store.get(cid).catch(() => null)
-    const stored = held ? verifyRecord(held.bytes, cid) : null
-    if (stored?.ok) return { cid, record: stored.record, bytes: held.bytes, held: true }
+    const held = await heldRecord(cid)
+    if (held) return held
     beforeFetch()
     const bytes = await ipfs.getBlock(cid).catch((err) => {
       if (err?.code === 'TOO_LARGE') throw new HttpError(400, `Not a valid record: ${cid}`)
@@ -112,10 +125,21 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
     }
   }
 
+  // The record's author and its root's author (from the store when the walk did not reach the held root)
+  const assertNotBlocked = async (entries, cid) => {
+    const target = entries.get(cid)
+    const root = rootOf(target)
+    const rootRecord = entries.get(root)?.record ?? (await heldRecord(root))?.record
+    for (const author of new Set([target.record.author, rootRecord?.author])) {
+      if (author && await isBlocked(author)) throw new HttpError(409, 'This author is blocked on this server')
+    }
+  }
+
   const fetchWithDependencies = async (cid) => {
     if (!isRecordCid(cid)) throw new HttpError(400, 'Not a record CID')
     const entries = await collect(cid)
     assertConsistent(entries)
+    await assertNotBlocked(entries, cid)
 
     const fresh = [...entries.values()].filter((e) => !e.held)
     for (const entry of fresh) {
@@ -158,6 +182,12 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
     if (pending) throw new HttpError(409, `Not held for review: another version of this record is waiting in the inbox (${pending.id})`)
   }
 
+  // What an import answers, logged with ids only
+  const resultOf = (cid, kind, root) => (outcome, message, extra = {}) => {
+    console.log(`📥 Record ${cid} (${kind}, root ${root}): ${outcome}${extra.inboxId ? ` as ${extra.inboxId}` : ''}${extra.memoryId ? ` for ${extra.memoryId}` : ''}`)
+    return { cid, kind, root, outcome, ...extra, message }
+  }
+
   const importOne = async (cid) => {
     const off = Object.keys(FEATURE_OFF).filter((id) => !features.isEnabled(id))
     if (off.length) throw new HttpError(409, off.map((id) => FEATURE_OFF[id]).join(' '))
@@ -170,15 +200,18 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
     const rejected = lineage.rejected.find((r) => r.cid === cid)
     if (rejected) throw new HttpError(400, `This record is not accepted in its history: ${rejected.reason}`)
 
-    const { kind } = record
-    const result = (outcome, message, extra = {}) => {
-      console.log(`📥 Record ${cid} (${kind}, root ${root}): ${outcome}${extra.inboxId ? ` as ${extra.inboxId}` : ''}${extra.memoryId ? ` for ${extra.memoryId}` : ''}`)
-      return { cid, kind, root, outcome, ...extra, message }
-    }
-    if (kind === 'annotate') return result('stored', 'The note is stored with the record it belongs to.')
+    if (record.kind === 'annotate') return resultOf(cid, record.kind, root)('stored', 'The note is stored with the record it belongs to.')
     if (await store.isOwn(root)) throw new HttpError(409, 'This is a record you published')
 
     const [memory] = await graph.memoriesByRoot(root)
+    return act({ cid, record, root, lineage, memory })
+  }
+
+  // A held record its lineage accepts, of a root this server did not publish, by kind: what importing it does.
+  // `memory` is the one imported from the root, if any.
+  const act = async ({ cid, record, root, lineage, memory }) => {
+    const { kind } = record
+    const result = resultOf(cid, kind, root)
     if (kind === 'invalidate') {
       if (!memory) {
         // An item held for this record can no longer be approved (the record's approval check refuses it)
@@ -237,15 +270,33 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
     return result('edit-held', 'The correction is waiting for your review in the memory inbox.', { inboxId, memoryId: memory.id })
   }
 
-  // One import at a time, so the check that no other version is pending and the hold that follows cannot interleave
+  // A record the mirror stored. Only a patch or invalidate its lineage accepts (so by the root's author), of a root
+  // this server did not publish and a memory was imported from, is acted on, exactly as importing it would.
+  const applyOne = async (cid) => {
+    const ignored = { cid, outcome: 'ignored' }
+    if (!(await graph.isAvailable())) return ignored
+    const record = (await heldRecord(cid))?.record
+    if (record?.kind !== 'patch' && record?.kind !== 'invalidate') return ignored
+    const { root } = record
+    const loaded = await records.lineageOf(root)
+    if (!loaded || loaded.lineage.rejected.some((r) => r.cid === cid)) return ignored
+    if (await store.isOwn(root)) return ignored
+    const [memory] = await graph.memoriesByRoot(root)
+    if (!memory) return ignored
+    return act({ cid, record, root, lineage: loaded.lineage, memory })
+  }
+
+  // One at a time, so the check that no other version is pending and the hold that follows cannot interleave
   let queue = Promise.resolve()
-  const importByCid = (cid) => {
-    const run = queue.then(() => importOne(cid))
+  const serially = (fn) => (cid) => {
+    const run = queue.then(() => fn(cid))
     queue = run.catch(() => {})
     return run
   }
+  const importByCid = serially(importOne)
+  const applyMirrored = serially(applyOne)
 
-  return { fetchWithDependencies, importByCid }
+  return { fetchWithDependencies, importByCid, applyMirrored }
 }
 
 // After the owner approves a record item: point the memory at the version that was proposed
@@ -291,7 +342,9 @@ const getRecordImporter = () => {
     inbox: getMemoryInbox(),
     graph: { isAvailable: () => getNeo4jService().isAvailable(), memoriesByRoot: graph.memoriesByRoot, markWithdrawn: graph.markWithdrawn },
     notify: (notification) => getNotifications().notify(notification),
-    features: getFeatureRegistry()
+    features: getFeatureRegistry(),
+    // Required here, not at load: the mirror applies what it stores through this importer
+    isBlocked: (author) => require('./record-mirror').getRecordMirror().isBlocked(author)
   })
   return shared
 }
