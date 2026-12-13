@@ -8,8 +8,10 @@
  * - Delta sync support (only new/modified memories)
  * - Import with collision detection
  *
- * Only shared memories are exported (scoped memories never leave the server, see memory-scope.js), and
- * imported memories are held in the review inbox (memory-inbox.js) until the owner approves them.
+ * Only this server's own shared memories are exported: scoped memories never leave the server (see
+ * memory-scope.js), and a memory from someone else (source federation, marketplace or record, withdrawn or not;
+ * memory-record-state.isUntrustedSource) is never passed on as this server's own. Imported memories are held in
+ * the review inbox (memory-inbox.js) until the owner approves them.
  */
 
 const crypto = require('crypto');
@@ -20,6 +22,7 @@ const walletService = require('../wallet/wallet-service');
 const memorySigningService = require('./memory-signing-service');
 const { isHash, itemDigest, sinceFilter, limitFilter, definedFilters, manifestBinding, itemMismatch } = require('./export-integrity');
 const { isShared, SHARED } = require('../memory-scope');
+const { isUntrustedSource } = require('../memory-record-state');
 const { getMemoryInbox, registerApprovalHook } = require('../memory-inbox');
 
 const { peerRequest, relayRequest } = require('./peer-http');
@@ -195,11 +198,22 @@ class MemorySyncService {
     const federation = this.federationService();
     const sourceServerId = federation.identity.serverId;
 
-    // Get all memories with filters; scoped memories are never exported
-    const data = await this.memories().getAllMemories(options.limit || 1000);
-    let memories = (data.memories || []).filter(isShared);
+    // The filters are in the query, before its limit, so the newest memories that do not match (scoped ones,
+    // memories from someone else, other categories) never take the place of ones that do. Only `since` is
+    // checked here (timestamps may be stored as datetimes or strings): with it the query reads every match (up
+    // to 10000) and the limit is applied after.
+    const limit = options.limit || 1000;
+    const { memories: matching } = await this.memories().listMemories({
+      scope: SHARED,
+      ownOnly: true,
+      ...(options.category && { category: options.category }),
+      ...(options.stage && { stage: options.stage }),
+      ...(options.tags?.length && { anyTag: options.tags }),
+      ...(options.minImportance !== undefined && { minImportance: options.minImportance })
+    }, { limit: options.since ? 0 : limit });
 
-    // Apply filters
+    // The same filters again on what came back: scoped memories and memories from someone else are never exported
+    let memories = (matching || []).filter(m => isShared(m) && !isUntrustedSource(m.source));
     if (options.category) {
       memories = memories.filter(m => m.category === options.category);
     }
@@ -228,7 +242,7 @@ class MemorySyncService {
     }
 
     // Normalize for export
-    let exportedMemories = memories.map(m => normalizeForExport(m, sourceServerId));
+    let exportedMemories = memories.slice(0, limit).map(m => normalizeForExport(m, sourceServerId));
 
     // Sign memories with the default wallet, if there is one
     const signingWallet = sign ? memorySigningService.defaultSigningWallet() : null;

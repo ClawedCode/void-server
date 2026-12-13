@@ -13,13 +13,18 @@ owner-only under `/api/animation`; the page is **Animation** in the sidebar.
 1. **Skill**: choose a kit. Its technique guide is under *Technique guide*.
 2. **Params**: drag the sliders, or set a **seed** and a **profile** and press **Vary** to derive all
    params from them. The same skill, seed and profile always give the same params.
-3. **Preview frame** renders one PNG at 1 s and runs the frame check (black, blank, low contrast).
-4. **Render video** starts a job (MP4, WebM or GIF; default 480×270, 30 fps, 4 s). The creation
+3. **Example code** (optional) opens the skill's example in an editor: change it before previewing or
+   rendering. The edit is composed like the original (params, seed and `// @use` assets filled in) and
+   kept until you pick another skill; **Restore the skill's example** undoes it. A creation made from an
+   edited example records `exampleEdited: true`. **Composed code** shows the code the renderer will run
+   for the current skill, params, seed and example (`POST /api/animation/compose`), with a Copy button.
+4. **Preview frame** renders one PNG at 1 s and runs the frame check (black, blank, low contrast).
+5. **Render video** starts a job (MP4, WebM or GIF; default 480×270, 30 fps, 4 s). The creation
    appears in the list with its progress, then its quality score and flash-safety badge.
-5. **Approve** is only possible when the video passed the flash check. **Export to IPFS** pins an
+6. **Approve** is only possible when the video passed the flash check. **Export to IPFS** pins an
    approved video and shows its CID; when IPFS is off or unreachable the button says why.
-6. **Delete** removes the creation and its render (an IPFS pin stays pinned).
-7. **AI review** (optional) has a vision model check the render and a coder model revise it; see below.
+7. **Delete** removes the creation and its render (an IPFS pin stays pinned).
+8. **AI review** (optional) has a vision model check the render and a coder model revise it; see below.
 
 ## AI review
 

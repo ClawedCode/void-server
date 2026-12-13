@@ -7,7 +7,7 @@
 // createTrustStore returns two objects so the split is structural, not a convention:
 //   trust     for code that handles messages: read tiers, record interactions, ask for a suggestion, check
 //             a message against the operator's blocks. It has no method that changes a tier.
-//   operator  for the owner's own actions (a settings route, a CLI): setTier, blockText, unblockText.
+//   operator  for the owner's own actions (a settings route, a CLI): setTier, blockText, unblockText, listBlocks.
 // The ramp only ever suggests `known` for an `unknown` id after `minGood` good interactions in a row spanning
 // `minDays`; a bad interaction restarts the streak. With autoPromote (off by default) that suggestion is
 // applied as setBy 'auto-ramp'; nothing ever promotes to `trusted` or lifts `blocked` except the operator.
@@ -134,9 +134,14 @@ function createTrustStore ({ file = dataPath('agent-safety', 'trust.json'), now 
     })
   }
 
+  // The fingerprints only (the text was never stored), newest first.
+  const listBlocks = async () => Object.entries((await read()).blocks)
+    .map(([hash, b]) => ({ hash, kind: b?.kind ?? null, note: b?.note ?? '', createdAt: b?.createdAt ?? null }))
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+
   return {
     trust: { get, tierOf, recordInteraction, suggestTier, list, isBlocked },
-    operator: { setTier, blockText, unblockText }
+    operator: { setTier, blockText, unblockText, listBlocks }
   }
 }
 

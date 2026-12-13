@@ -71,3 +71,20 @@ test('every golden file belongs to a shipped template and scenario', () => {
   const stray = fs.readdirSync(GOLDEN_DIR).filter(f => !expected.has(f))
   assert.deepEqual(stray, [])
 })
+
+// The memory context changes every turn, so a template that sends it before the history changes the prompt
+// prefix every turn and provider prompt caches never hit on the history (stable between folds, see
+// server/services/chat-fold.js). Two turns with the same history and different memories must agree on
+// everything up to the end of the history.
+test('shipped chat templates send the memory context after the history', () => {
+  const chatTemplates = Object.values(SHIPPED).filter(t => t.variables.includes('chatHistory') && t.variables.includes('memoryContext'))
+  assert.ok(chatTemplates.length >= 2)
+  for (const { id } of chatTemplates) {
+    const turn = (memoryContext) => promptService.buildPrompt(id, { userMessage: 'And honey?', chatHistory: HISTORY, memoryContext, memoryInstructions: INSTRUCTIONS }).prompt
+    const first = turn('- The user keeps bees on a rooftop.')
+    const second = turn('- They prefer short answers.')
+    const historyEnd = first.indexOf(HISTORY.at(-1)) + HISTORY.at(-1).length
+    assert.ok(historyEnd > HISTORY.at(-1).length, `${id}: the history is in the prompt`)
+    assert.equal(second.slice(0, historyEnd), first.slice(0, historyEnd), `${id}: the prompt up to the end of the history must not depend on the memory context`)
+  }
+})

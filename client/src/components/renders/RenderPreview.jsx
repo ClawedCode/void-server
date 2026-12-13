@@ -1,9 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import toast from 'react-hot-toast';
+import React from 'react';
 import { Download } from 'lucide-react';
 import { Spinner } from '../ui';
-// eslint-disable-next-line no-restricted-imports -- loads the render file as a blob
-import { apiFetch } from '../../utils/api';
+import { useOwnerObjectUrl } from '../../hooks/useOwnerObjectUrl';
 import { RENDER_SIZE_FORMAT, qualitySummary } from '../../lib/renders';
 import { formatBytes } from '../../utils/format';
 
@@ -46,33 +44,10 @@ const QualityPanel = ({ render }) => {
 // The selected finished render, fetched with the owner credential and shown through an object URL
 // (a <video src> to the API could not send the Authorization header).
 const RenderPreview = ({ render }) => {
-  const [url, setUrl] = useState(null);
-  const id = render?.id;
   const ready = render?.status === 'done';
-
-  useEffect(() => {
-    if (!ready) return undefined;
-    let cancelled = false;
-    let objectUrl = null;
-    apiFetch(`/api/media/renders/${id}/file`)
-      .then(res => {
-        if (!res.ok) throw new Error(`Could not load the render (${res.status})`);
-        return res.blob();
-      })
-      .then(blob => {
-        if (cancelled) return;
-        objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
-      })
-      .catch(err => {
-        if (!cancelled) toast.error(err.message);
-      });
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      setUrl(null);
-    };
-  }, [id, ready]);
+  const url = useOwnerObjectUrl(ready ? `/api/media/renders/${render.id}/file` : null, {
+    failure: 'Could not load the render',
+  });
 
   if (!render) return null;
   const isVideo = render.format === 'mp4' || render.format === 'webm';
