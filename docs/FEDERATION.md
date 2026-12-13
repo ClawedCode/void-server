@@ -193,6 +193,13 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 | POST | `/records/annotate/:cid` | Admin |
 | POST | `/records/import/:cid` | Admin |
 | POST | `/records/keep/:memoryId` | Admin |
+| GET | `/records/mirror` | Admin |
+| PUT | `/records/mirror/settings` | Admin |
+| GET | `/records/mirrored` | Admin |
+| POST | `/records/drop/:cid` | Admin |
+| POST | `/records/drop-author/:author` | Admin |
+| POST | `/records/block/:author` | Admin |
+| DELETE | `/records/block/:author` | Admin |
 | GET | `/records/:cid` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/memories/export` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/memories/import` | Admin, or a peer at `verified` or `trusted` with a request proof |

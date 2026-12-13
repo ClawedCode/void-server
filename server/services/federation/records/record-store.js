@@ -202,8 +202,8 @@ const createRecordStore = ({ dir = dataPath('federation', 'records'), now = () =
       .map((e) => ({ ...e }))
   }
 
-  const usage = async ({ originPrefix }) => {
-    const held = await list({ originPrefix })
+  const usage = async ({ originPrefix, author }) => {
+    const held = await list({ originPrefix, author })
     let bytes = 0
     for (const e of held) bytes += await sizeOf(e.cid)
     return { count: held.length, bytes }

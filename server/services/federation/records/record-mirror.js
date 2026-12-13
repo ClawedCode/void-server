@@ -447,6 +447,20 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
     return { count: cids.length, bytes }
   }
 
+  // Mirrored records, newest first, optionally by one author
+  const mirrored = async ({ author, limit }) => (await store.list({ originPrefix: PEER_PREFIX, author }))
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .slice(0, limit)
+
+  // Mirrored records grouped by author, largest first
+  const authors = async ({ limit }) => {
+    const counts = new Map()
+    for (const { author } of await store.list({ originPrefix: PEER_PREFIX })) counts.set(author, (counts.get(author) ?? 0) + 1)
+    const grouped = []
+    for (const [author, count] of counts) grouped.push({ author, count, bytes: (await store.usage({ originPrefix: PEER_PREFIX, author })).bytes })
+    return grouped.sort((a, b) => b.bytes - a.bytes || b.count - a.count || a.author.localeCompare(b.author)).slice(0, limit)
+  }
+
   let jobId = null
   const start = () => {
     if (jobId) return
@@ -465,7 +479,7 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
     jobId = null
   }
 
-  return { getSettings, updateSettings, blockedAuthors, isBlocked, blockAuthor, unblockAuthor, runOnce, status, dropRecord, dropAuthor, start, stop }
+  return { getSettings, updateSettings, blockedAuthors, isBlocked, blockAuthor, unblockAuthor, runOnce, status, dropRecord, dropAuthor, mirrored, authors, start, stop }
 }
 
 let shared = null

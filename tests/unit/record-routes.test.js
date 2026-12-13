@@ -10,6 +10,7 @@ const audit = require('../../server/services/audit-log')
 const { getRecordService } = require('../../server/services/federation/records/record-service')
 const recordRoutes = require('../../server/routes/federation/records')
 const { getRecordImporter } = require('../../server/services/federation/records/record-import')
+const { getRecordMirror } = require('../../server/services/federation/records/record-mirror')
 
 const CID = 'bafkreitest'
 const SECRET = 'a private thought'
@@ -34,6 +35,18 @@ const start = async (t, publish, role = 'local') => {
   t.mock.method(records, 'withdraw', result({ reused: false }))
   t.mock.method(records, 'annotate', result())
   t.mock.method(records, 'keepImported', async (id) => ({ id, keptAt: '2026-02-02T00:00:00.000Z' }))
+  const mirror = getRecordMirror()
+  const settings = { mode: 'trusted', maxBytes: 1048576, maxPerPeer: 100, fetchTimeoutMs: 5000 }
+  const mirroredEntry = { cid: 'bafkm', kind: 'publish', author: 'authorB', root: null, target: null, origin: 'peer:void-a', at: '2026-02-01T00:00:00.000Z' }
+  t.mock.method(mirror, 'status', async () => ({ settings, usage: { count: 1, bytes: 10 }, blockedAuthors: ['authorC'], peers: [], pendingApply: 2 }))
+  t.mock.method(mirror, 'blockedAuthors', async () => ['authorC'])
+  t.mock.method(mirror, 'updateSettings', async (patch) => ({ ...settings, ...patch }))
+  t.mock.method(mirror, 'authors', async () => [{ author: 'authorB', count: 1, bytes: 10 }, { author: 'authorC', count: 1, bytes: 5 }])
+  t.mock.method(mirror, 'mirrored', async () => [{ ...mirroredEntry, extra: SECRET }])
+  t.mock.method(mirror, 'dropRecord', async (cid) => ({ cid, bytes: 10, unpinned: true }))
+  t.mock.method(mirror, 'dropAuthor', async () => ({ count: 2, bytes: 20 }))
+  t.mock.method(mirror, 'blockAuthor', async () => ['authorC', 'authorD'])
+  t.mock.method(mirror, 'unblockAuthor', async () => [])
   const importer = getRecordImporter()
   const importResult = { cid: CID, kind: 'publish', root: 'root1', outcome: 'held', inboxId: 'inb_1', message: SECRET }
   t.mock.method(importer, 'importByCid', async () => importResult)
@@ -56,7 +69,7 @@ const start = async (t, publish, role = 'local') => {
     const res = await fetch(`${url}/api/federation${route}`)
     return { status: res.status, headers: res.headers, bytes: Buffer.from(await res.arrayBuffer()) }
   }
-  return { raw, call, audits, records, importer, importResult }
+  return { raw, call, audits, records, importer, importResult, mirror, settings, mirroredEntry }
 }
 
 test('GET /records/status returns the availability', async (t) => {
@@ -336,7 +349,7 @@ test('GET /records/:cid answers 404 for a record that is not own and for non-CID
   assert.equal(missing.status, 404)
   assert.deepEqual(missing.body, { success: false, error: 'Record not found' })
   const before = records.ownBytes.mock.calls.length
-  for (const token of ['nothing', 'mirror', 'mirrored']) assert.equal((await raw(`/records/${token}`)).status, 404, token)
+  for (const token of ['nothing', 'status2']) assert.equal((await raw(`/records/${token}`)).status, 404, token)
   assert.equal(records.ownBytes.mock.calls.length, before)
 })
 
@@ -344,4 +357,124 @@ test('GET /records/status and /records/own still answer as before', async (t) =>
   const { call } = await start(t)
   assert.equal((await call('GET', '/records/status')).body.available, true)
   assert.equal((await call('GET', '/records/own')).body.count, 1)
+})
+
+test('GET /records/mirror answers the status with the own count and latest and the authors with their blocked flag', async (t) => {
+  const { call, audits, settings, records } = await start(t)
+  records.listOwn.mock.mockImplementation(async () => [{ ...OWN_ENTRY, at: '2026-01-01T00:00:00.000Z' }, { ...OWN_ENTRY, cid: 'x', at: '2026-03-01T00:00:00.000Z' }])
+  const res = await call('GET', '/records/mirror')
+  assert.equal(res.status, 200)
+  assert.deepEqual(res.body, {
+    success: true,
+    settings,
+    usage: { count: 1, bytes: 10 },
+    blockedAuthors: ['authorC'],
+    peers: [],
+    pendingApply: 2,
+    own: { count: 2, latest: '2026-03-01T00:00:00.000Z' },
+    authors: [{ author: 'authorB', count: 1, bytes: 10, blocked: false }, { author: 'authorC', count: 1, bytes: 5, blocked: true }]
+  })
+  assert.equal(audits.length, 0)
+})
+
+test('GET /records/mirror reports no latest when nothing was published', async (t) => {
+  const { call, records } = await start(t)
+  records.listOwn.mock.mockImplementation(async () => [])
+  const res = await call('GET', '/records/mirror')
+  assert.deepEqual(res.body.own, { count: 0, latest: null })
+})
+
+test('GET /records/mirror and /records/mirrored are owner routes that /records/:cid does not swallow', async (t) => {
+  const { call } = await start(t, undefined, 'peer')
+  assert.equal((await call('GET', '/records/mirror')).status, 403)
+  assert.equal((await call('GET', '/records/mirrored')).status, 403)
+  const admin = await start(t)
+  assert.equal((await admin.call('GET', '/records/mirror')).body.success, true)
+  const listed = await admin.call('GET', '/records/mirrored')
+  assert.equal(listed.status, 200)
+  assert.equal(listed.body.success, true)
+})
+
+test('PUT /records/mirror/settings returns the new settings and audits them', async (t) => {
+  const { call, audits, mirror } = await start(t)
+  const res = await call('PUT', '/records/mirror/settings', { mode: 'verified', maxPerPeer: 7 })
+  assert.equal(res.status, 200)
+  assert.deepEqual(res.body.settings, { mode: 'verified', maxBytes: 1048576, maxPerPeer: 7, fetchTimeoutMs: 5000 })
+  assert.deepEqual(mirror.updateSettings.mock.calls[0].arguments, [{ mode: 'verified', maxPerPeer: 7 }])
+  assert.deepEqual(audits, [{ action: 'federation.record.mirror.settings', target: 'mirror', detail: res.body.settings }])
+})
+
+test('PUT /records/mirror/settings answers a service 400 and audits nothing', async (t) => {
+  const { call, audits, mirror } = await start(t)
+  mirror.updateSettings.mock.mockImplementation(async () => { throw new HttpError(400, 'maxBytes must be an integer from 1 to 2') })
+  const res = await call('PUT', '/records/mirror/settings', { maxBytes: 1.5 })
+  assert.equal(res.status, 400)
+  assert.match(res.body.error, /maxBytes/)
+  assert.equal(audits.length, 0)
+})
+
+test('GET /records/mirrored lists the mirrored records, optionally by author, without extra fields', async (t) => {
+  const { call, mirror, mirroredEntry } = await start(t)
+  const res = await call('GET', '/records/mirrored?author=authorB')
+  assert.equal(res.status, 200)
+  assert.deepEqual(res.body, { success: true, count: 1, records: [mirroredEntry] })
+  assert.deepEqual(mirror.mirrored.mock.calls[0].arguments, [{ author: 'authorB', limit: 500 }])
+  await call('GET', '/records/mirrored')
+  assert.deepEqual(mirror.mirrored.mock.calls[1].arguments, [{ author: undefined, limit: 500 }])
+})
+
+test('POST /records/drop/:cid answers the drop and audits bytes and unpinned', async (t) => {
+  const { call, audits, mirror } = await start(t)
+  const res = await call('POST', '/records/drop/bafkm')
+  assert.equal(res.status, 200)
+  assert.deepEqual(res.body, { success: true, cid: 'bafkm', bytes: 10, unpinned: true })
+  assert.deepEqual(mirror.dropRecord.mock.calls[0].arguments, ['bafkm'])
+  assert.deepEqual(audits, [{ action: 'federation.record.drop', target: 'bafkm', detail: { bytes: 10, unpinned: true } }])
+})
+
+test('POST /records/drop/:cid answers 404 for a record not held and 409 for one that is not mirrored', async (t) => {
+  const { call, audits, mirror } = await start(t)
+  mirror.dropRecord.mock.mockImplementation(async () => { throw new HttpError(404, 'Record not found') })
+  assert.equal((await call('POST', '/records/drop/nope')).status, 404)
+  mirror.dropRecord.mock.mockImplementation(async () => { throw new HttpError(409, 'Only a mirrored record can be dropped') })
+  const res = await call('POST', '/records/drop/own1')
+  assert.equal(res.status, 409)
+  assert.equal(res.body.error, 'Only a mirrored record can be dropped')
+  assert.equal(audits.length, 0)
+})
+
+test('POST /records/drop-author/:author answers the totals and audits them', async (t) => {
+  const { call, audits, mirror } = await start(t)
+  const res = await call('POST', '/records/drop-author/authorB')
+  assert.deepEqual(res.body, { success: true, count: 2, bytes: 20 })
+  assert.deepEqual(mirror.dropAuthor.mock.calls[0].arguments, ['authorB'])
+  assert.deepEqual(audits, [{ action: 'federation.record.drop-author', target: 'authorB', detail: { count: 2, bytes: 20 } }])
+  mirror.dropAuthor.mock.mockImplementation(async () => { throw new HttpError(400, 'bad author') })
+  assert.equal((await call('POST', '/records/drop-author/x')).status, 400)
+  assert.equal(audits.length, 1)
+})
+
+test('POST and DELETE /records/block/:author block and unblock and audit the author', async (t) => {
+  const { call, audits, mirror } = await start(t)
+  const blocked = await call('POST', '/records/block/authorD')
+  assert.deepEqual(blocked.body, { success: true, blockedAuthors: ['authorC', 'authorD'] })
+  assert.deepEqual(mirror.blockAuthor.mock.calls[0].arguments, ['authorD'])
+  const unblocked = await call('DELETE', '/records/block/authorD')
+  assert.deepEqual(unblocked.body, { success: true, blockedAuthors: [] })
+  assert.deepEqual(mirror.unblockAuthor.mock.calls[0].arguments, ['authorD'])
+  assert.deepEqual(audits, [
+    { action: 'federation.record.block', target: 'authorD', detail: {} },
+    { action: 'federation.record.unblock', target: 'authorD', detail: {} }
+  ])
+  mirror.blockAuthor.mock.mockImplementation(async () => { throw new HttpError(409, 'Too many blocked authors') })
+  assert.equal((await call('POST', '/records/block/authorE')).status, 409)
+  assert.equal(audits.length, 2)
+})
+
+test('the mirror owner routes refuse a federation peer and touch nothing', async (t) => {
+  const { call, mirror, audits } = await start(t, undefined, 'peer')
+  const routes = [['PUT', '/records/mirror/settings'], ['POST', '/records/drop/c'], ['POST', '/records/drop-author/a'], ['POST', '/records/block/a'], ['DELETE', '/records/block/a']]
+  for (const [method, route] of routes) assert.equal((await call(method, route, method === 'PUT' ? { mode: 'off' } : undefined)).status, 403, route)
+  for (const name of ['updateSettings', 'dropRecord', 'dropAuthor', 'blockAuthor', 'unblockAuthor']) assert.equal(mirror[name].mock.calls.length, 0, name)
+  assert.equal(audits.length, 0)
 })

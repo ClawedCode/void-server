@@ -843,3 +843,25 @@ test('a pending record that is dropped, or no longer held, leaves the list', asy
   assert.deepEqual(ctx.calls.applied, [records[0].cid])
   assert.deepEqual(ctx.state().pendingApply, [])
 })
+
+test('mirrored and authors list peer-origin records only: newest first, grouped by author, largest first, limited', async (t) => {
+  const ctx = setup(t)
+  const a = chain(alice, 2)
+  const b = chain(bob, 1)
+  const own = make(alice, { kind: 'publish', memory: snapshot('own') })
+  const imported = make(bob, { kind: 'publish', memory: snapshot('imported') })
+  for (const r of [...a, ...b]) await ctx.store.add({ cid: r.cid, bytes: r.bytes, origin: 'peer:void-a' })
+  await ctx.store.add({ cid: own.cid, bytes: own.bytes, origin: ORIGIN.OWN })
+  await ctx.store.add({ cid: imported.cid, bytes: imported.bytes, origin: ORIGIN.CID_IMPORT })
+
+  const all = await ctx.mirror.mirrored({ limit: 500 })
+  assert.deepEqual(all.map((e) => e.cid).sort(), [...ctx.cids(a), ...ctx.cids(b)].sort())
+  assert.ok(all.every((e, i) => i === 0 || all[i - 1].at >= e.at))
+  assert.deepEqual((await ctx.mirror.mirrored({ author: bob.author, limit: 500 })).map((e) => e.cid), ctx.cids(b))
+  assert.equal((await ctx.mirror.mirrored({ limit: 1 })).length, 1)
+
+  const aBytes = a[0].bytes.length + a[1].bytes.length
+  const expected = [{ author: alice.author, count: 2, bytes: aBytes }, { author: bob.author, count: 1, bytes: b[0].bytes.length }]
+  assert.deepEqual(await ctx.mirror.authors({ limit: 200 }), expected.sort((x, y) => y.bytes - x.bytes))
+  assert.equal((await ctx.mirror.authors({ limit: 1 })).length, 1)
+})
