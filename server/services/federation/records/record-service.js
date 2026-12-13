@@ -313,7 +313,11 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
   // The canonical bytes of an own record, for a peer that cannot fetch them from IPFS; null for anything else
   const ownBytes = async (cid) => {
     if (!(await store.isOwn(cid))) return null
-    const stored = await store.get(cid).catch(() => null)
+    // An own record that cannot be read is a data problem the owner should see; the peer still just gets "not found"
+    const stored = await store.get(cid).catch((err) => {
+      console.error(`❌ Own record ${cid} could not be read: ${err.code || err.name}`)
+      return null
+    })
     return stored?.bytes ?? null
   }
 
