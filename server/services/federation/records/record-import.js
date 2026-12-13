@@ -23,8 +23,10 @@
 //
 // applyMirrored acts on a record the mirror already stored, never fetching: a patch or invalidate of a root a
 // memory was imported from gets what importing it would give (an inbox edit, or the withdrawn mark and one
-// notification). A publish is held in the inbox as importing it would, only when the mirror asks (`propose`, its
-// autoPropose setting). Anything else, and any record by an author blocked here, is ignored.
+// notification), and a withdrawal of an own root (signed with this server's wallet on another machine) marks the
+// owner's memory of it, as importing it would. A publish is held in the inbox as importing it would, only when the
+// mirror asks (`propose`, its autoPropose setting). Anything else, and any record by an author blocked here, is
+// ignored.
 //
 // Imports fetch side by side. Pinning and storing take the store's pin-and-store lock, which the mirror takes too;
 // acting on what was stored runs one at a time, with mirrored records, so the check that no other version is pending and the hold that follows cannot interleave. Both need the
@@ -384,7 +386,7 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
 
   // A record the mirror stored. Only a patch or invalidate its lineage accepts (so by the root's author), by an
   // author not blocked here, of a root this server did not publish and a memory was imported from, is acted on,
-  // exactly as importing it would. With `propose`, so is a publish no memory was imported from and of which no
+  // exactly as importing it would; so is an invalidate of an own root a memory of the owner points at. With `propose`, so is a publish no memory was imported from and of which no
   // version waits in the inbox, while the inbox is less than half full (a full one ignores it too): proposals never
   // crowd out the owner's other items. The checks that need no graph come first, so only such a record asks the
   // mirror to retry while the graph is down; any failure but the ordinary refusals rejects.
@@ -401,9 +403,15 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
     const root = record.root ?? cid
     const loaded = await records.lineageOf(root)
     if (!loaded || loaded.lineage.rejected.some((r) => r.cid === cid)) return ignored
-    if (await store.isOwn(root)) return ignored
+    const own = await store.isOwn(root)
+    if (own && record.kind !== 'invalidate') return ignored
     if (!(await graph.isAvailable())) return { ...ignored, retry: true }
     const [memory] = await graph.memoriesByRoot(root)
+    if (own && !memory) {
+      // Withdrawn with the same wallet on another machine: the owner's memory is marked, as withdrawing it here would
+      const [ownMemory] = await graph.ownMemoriesByRoot(root)
+      return ownMemory ? actOwn({ cid, record, root, lineage: loaded.lineage }) : ignored
+    }
     if (proposing ? memory || (await pendingFor(root)) || (await inboxBusy()) : !memory) return ignored
     return act({ cid, record, root, lineage: loaded.lineage, memory }).catch((err) => {
       if (ORDINARY_REFUSALS.has(err?.code) || (proposing && err?.code === INBOX_FULL)) return ignored
