@@ -976,3 +976,21 @@ test('pending records are applied when mirroring is off or the IPFS feature is o
   assert.deepEqual(ctx.state().pendingApply, [])
   assert.deepEqual(ctx.calls.fetch, [])
 })
+
+test('each stored record is offered to be claimed as own, after it is stored; a claim that fails stores it anyway', async (t) => {
+  const records = chain(alice, 2)
+  const claimed = []
+  const ctx = setup(t, { mirror: { claimOwn: async (cid) => { claimed.push([cid, await ctxStore().has(cid)]) } } })
+  const ctxStore = () => ctx.store
+  ctx.serve('void-a', [head(alice, records)])
+  ctx.inIpfs(records)
+  assert.equal((await ctx.mirror.runOnce()).stored, 2)
+  assert.deepEqual(claimed.sort(), ctx.cids(records).map((cid) => [cid, true]).sort())
+
+  const more = chain(bob, 1)
+  const failing = setup(t, { mirror: { claimOwn: async () => { throw new Error('wallet file unreadable') } } })
+  failing.serve('void-a', [head(bob, more)])
+  failing.inIpfs(more)
+  assert.equal((await failing.mirror.runOnce()).stored, 1)
+  assert.deepEqual(await held(failing.store, more), [true])
+})

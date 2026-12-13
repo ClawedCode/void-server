@@ -246,18 +246,18 @@ const recordMirror = require('./services/federation/records/record-mirror');
 // Federation starts after listen() (and when switched on later), in the background: never in degraded
 // mode, while the feature is off or with FEDERATION_AUTOSTART=false (unit tests, the boot smoke test).
 // The record mirror job starts with it.
-const startFederation = () => {
+const startFederation = async () => {
   if (!(bootMigrations.ok && features.isEnabled('federation') && federationService.autostartEnabled())) return;
   federationService.start();
   // Records signed by a wallet on this server that arrived another way become own before the mirror can drop them
-  require('./services/federation/records/record-service').getRecordService().claimOwnRecords()
+  await require('./services/federation/records/record-service').getRecordService().claimOwnRecords()
     .catch((err) => console.log(`⚠️ Could not claim own records: ${err.message}`));
   recordMirror.getRecordMirror().start();
 };
 features.subscribe(({ id, enabled }) => {
   if (id !== 'federation') return;
   federationService.setActive(enabled);
-  startFederation();
+  startFederation().catch((err) => console.log(`❌ Federation did not start: ${err.message}`));
 });
 const featuresOff = features.list().filter(f => !f.enabled).map(f => f.id);
 if (featuresOff.length) console.log(`🔌 Features turned off: ${featuresOff.join(', ')} (Settings › Features)`);
@@ -501,7 +501,7 @@ const startHttp = () => {
     }
 
     // Relay connection, peer discovery and health checks (DHT in DHT mode); never holds up the boot
-    startFederation();
+    startFederation().catch((err) => console.log(`❌ Federation did not start: ${err.message}`));
 
     // Send ready signal to PM2
     if (process.send) {

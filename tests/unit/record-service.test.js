@@ -1084,3 +1084,15 @@ test('claimOwnRecords claims every record of a wallet on this server once, and t
   const lines = fs.readFileSync(path.join(dir, 'log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
   assert.deepEqual(lines.filter((l) => l.event === 'claimed').map((l) => l.cid).sort(), [mine.cid, theirs.cid].sort())
 })
+
+test('claimOwnRecords with one cid claims only that record', async (t) => {
+  const { service, store, memories, dir } = setup()
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const root = await heldElsewhere(store, memories.get('m1'), peerOrigin('laptop'))
+  const sign = (m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), secretKey))
+  const patchRecord = buildRecord({ kind: 'patch', author, createdAt: '2026-12-10T00:00:05.000Z', prev: root.cid, root: root.cid, target: root.cid, memory: snapshotOf(memories.get('m2')), note: null }, sign)
+  await store.add({ ...patchRecord, origin: peerOrigin('laptop') })
+  assert.equal(await service.claimOwnRecords({ cid: patchRecord.cid }), 1)
+  assert.equal(await store.isOwn(patchRecord.cid), true)
+  assert.equal(await store.isOwn(root.cid), false)
+})

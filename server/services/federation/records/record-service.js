@@ -79,16 +79,16 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
   // A held record that arrived another way (imported by CID, perhaps while the wallet feature was off, or mirrored
   // from a peer) is own once its author is any wallet address on this server: its origin becomes own, so patching,
   // withdrawing, the unpin refusal and the mirror's drop refusal all follow from that one origin. `filter` is a store
-  // list filter (a root, an author); resolves how many were claimed.
-  const claimOwnRecords = async (filter = {}) => {
+  // list filter (a root, an author) or one `cid`; resolves how many were claimed.
+  const claimOwnRecords = async ({ cid, ...filter } = {}) => {
     const holds = new Map()
     const held = (author) => {
       if (!holds.has(author)) holds.set(author, Boolean(wallet.holds?.(author)))
       return holds.get(author)
     }
     let claimed = 0
-    for (const entry of await store.list(filter)) {
-      if (entry.origin === ORIGIN.OWN || !held(entry.author)) continue
+    for (const entry of await store.list(cid ? { root: cid } : filter)) {
+      if ((cid && entry.cid !== cid) || entry.origin === ORIGIN.OWN || !held(entry.author)) continue
       if ((await store.claimOwn(entry.cid)).claimed) claimed++
     }
     if (claimed) console.log(`🔑 Claimed ${claimed} record(s) signed by a wallet on this server as own`)

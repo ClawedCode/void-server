@@ -90,7 +90,7 @@ const normalize = (raw) => {
   }
 }
 
-const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, notify, features, file = dataPath('federation', 'record-mirror.json'), now = () => new Date(), verify = verifyRecord }) => {
+const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, notify, features, claimOwn = async () => {}, file = dataPath('federation', 'record-mirror.json'), now = () => new Date(), verify = verifyRecord }) => {
   const read = async () => normalize(await readJson(file, {}))
   const update = (fn) => updateJson(file, {}, async (raw) => {
     const state = normalize(raw)
@@ -217,7 +217,11 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
       } else if (!(await ipfs.pinCid(cid, { name: cid, size: bytes.length }).then(() => true, () => false))) {
         return `Could not pin ${cid}`
       }
-      return store.add({ cid, bytes, origin }).then(() => null, () => `Could not store ${cid}`)
+      // A record by a wallet on this server is own from the moment it is stored, so it is never unpinned or dropped
+      return store.add({ cid, bytes, origin }).then(() => claimOwn(cid).then(() => null, (err) => {
+        console.log(`⚠️ Could not claim record ${cid} as own: ${err.message}`)
+        return null
+      }), () => `Could not store ${cid}`)
     })
 
     // One walk down `author`'s chain. Resolves undefined when it reached a held or dropped record or the chain's
@@ -512,7 +516,8 @@ const getRecordMirror = () => {
     // Required here, not at load: the importer asks the mirror whether an author is blocked
     applyMirrored: (cid) => require('./record-import').getRecordImporter().applyMirrored(cid),
     notify: (notification) => getNotifications().notify(notification),
-    features: getFeatureRegistry()
+    features: getFeatureRegistry(),
+    claimOwn: (cid) => require('./record-service').getRecordService().claimOwnRecords({ cid })
   })
   return shared
 }
