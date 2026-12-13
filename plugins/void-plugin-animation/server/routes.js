@@ -113,7 +113,12 @@ function createRouter ({ express, workspace, reviewer, reviewPresets, fakeReview
 
   router.delete('/creations/:id', asyncRoute(async (req, res) => {
     const id = assertSafeId(req.params.id)
-    if (reviewer.isRunning(id)) await reviewer.cancel(id)
+    // A review that finishes while the cancel waits answers 409; the delete goes ahead either way
+    if (reviewer.isRunning(id)) {
+      await reviewer.cancel(id).catch((err) => {
+        if (err.status !== 409) throw err
+      })
+    }
     const creation = await workspace.remove(id)
     audit(req, 'creation.delete', creation.id, { renderId: creation.renderId })
     res.json({ success: true })

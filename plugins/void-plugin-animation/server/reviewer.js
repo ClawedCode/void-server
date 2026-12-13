@@ -5,7 +5,9 @@
 // Every round is a version on the creation with its verdict (creations.js). A revision becomes the one
 // offered for approval only once it renders flash safe; the loop never approves, rejects or exports.
 // Progress goes out as review:progress over the owner socket. Cancel stops the job, cancels a render in
-// progress and records the review as cancelled; a deleted creation ends the job quietly.
+// progress and records the review as cancelled; a deleted creation ends the job quietly. The job leaves
+// the running list under the same lock as its final write, and cancel checks the stored status under that
+// lock, so a review that has finished can never be cancelled (or have its result overwritten).
 const crypto = require('crypto')
 const { checkReviewOptions, reviewQuestion, parseVerdict, gateVerdict, revisionPrompt, extractCode } = require('./review')
 const { versionsOf, addVersion, settleVersion, qualityOf, interruptReview, ACTIVE_REVIEW } = require('./creations')
@@ -13,6 +15,7 @@ const { conflict, notFound, unprocessable } = require('./errors')
 
 const REVIEW_FRAMES = 6
 const REVIEWABLE = ['rendered', 'rejected']
+const NOT_RUNNING = 'No AI review is running for this creation'
 const NO_VISION = 'No AI preset can see images, so renders cannot be reviewed. In Settings › AI, enable a preset with the vision badge.'
 // Thrown inside a job to stop it without writing anything more
 const ABORTED = Object.freeze({ stop: 'aborted' })
@@ -37,12 +40,14 @@ const createReviewer = ({
 
   const emit = (c) => broadcast('review:progress', { creationId: c.id, status: c.review.status, stage: c.review.stage, round: c.review.round })
 
-  // Read-modify-write of one creation (fn may be async), serialised with cancel; skipped once the job is cancelled
-  const write = (id, fn, signal = null) => withLock(`animation-review:${id}`, async () => {
+  // Read-modify-write of one creation (fn may be async), serialised with cancel; skipped once the job is
+  // cancelled. onSaved runs under the lock once the write is stored.
+  const write = (id, fn, signal = null, onSaved = null) => withLock(`animation-review:${id}`, async () => {
     if (signal?.aborted) throw ABORTED
     const current = await store.get(id)
     if (!current) throw GONE
     const next = await store.save({ ...(await fn(current)), updatedAt: now() })
+    onSaved?.()
     emit(next)
     return next
   })
@@ -142,13 +147,19 @@ const createReviewer = ({
     return verdict.pass ? 'passed' : 'exhausted'
   }
 
-  const finish = (id, signal, patch) => write(id, c => ({ ...c, review: { ...c.review, ...patch, stage: null, finishedAt: now() } }), signal)
+  // Removes the job from the running list, unless a newer review has taken its place
+  const release = (id, job) => {
+    if (jobs.get(id) === job) jobs.delete(id)
+  }
 
-  const run = (id, options, code, signal) => loop(id, options, code, signal)
-    .then(status => finish(id, signal, { status }), (err) => {
+  // The final status and leaving the running list happen under one lock, so no cancel can slip in between
+  const finish = (id, job, patch) => write(id, c => ({ ...c, review: { ...c.review, ...patch, stage: null, finishedAt: now() } }), job.controller.signal, () => release(id, job))
+
+  const run = (id, options, code, job) => loop(id, options, code, job.controller.signal)
+    .then(status => finish(id, job, { status }), (err) => {
       if (err === ABORTED || err === GONE) return null
       if (!err?.status) log.error(`❌ Review of ${id} failed: ${err?.message || err}`)
-      return finish(id, signal, { status: 'failed', error: err?.status ? err.message : 'The review failed unexpectedly' })
+      return finish(id, job, { status: 'failed', error: err?.status ? err.message : 'The review failed unexpectedly' })
     })
     .catch((err) => {
       if (err !== ABORTED && err !== GONE) log.error(`❌ Review of ${id} could not be saved: ${err?.message || err}`)
@@ -180,23 +191,27 @@ const createReviewer = ({
       jobs.delete(id)
       throw err
     })
-    job.promise = run(id, options, code, job.controller.signal).finally(() => jobs.delete(id))
+    job.promise = run(id, options, code, job).finally(() => release(id, job))
     log.info(`🔎 Review of ${id} started: up to ${options.rounds} revision(s)`)
     return saved
   }
 
-  // -> the creation with its review cancelled (null if it was deleted meanwhile)
+  // -> the creation with its review cancelled (null if it was deleted meanwhile); 409 when no review is
+  // running, including one that finished while this request waited for the lock
   const cancel = async (id) => {
     const job = jobs.get(id)
-    if (!job) throw conflict('No AI review is running for this creation')
+    if (!job) throw conflict(NOT_RUNNING)
     job.controller.abort()
     const rendering = versionsOf((await store.get(id)) || { versions: [] }).filter(v => v.status === 'rendering')
     await Promise.all(rendering.map(v => media.remove(v.renderId)))
-    return write(id, c => ({
-      ...c,
-      versions: versionsOf(c).map(v => (v.status === 'rendering' ? { ...v, status: 'cancelled' } : v)),
-      review: { ...c.review, status: 'cancelled', stage: null, finishedAt: now() }
-    })).catch((err) => {
+    return write(id, (c) => {
+      if (c.review?.status !== ACTIVE_REVIEW) throw conflict(NOT_RUNNING)
+      return {
+        ...c,
+        versions: versionsOf(c).map(v => (v.status === 'rendering' ? { ...v, status: 'cancelled' } : v)),
+        review: { ...c.review, status: 'cancelled', stage: null, finishedAt: now() }
+      }
+    }).catch((err) => {
       if (err === GONE) return null
       throw err
     })
