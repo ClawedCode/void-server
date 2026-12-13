@@ -709,16 +709,50 @@ test('a mirrored record is ignored when it is not held, its root is not, or its 
   assert.deepEqual(ctx.calls.get, [])
 })
 
-test('with Neo4j down a mirrored record is ignored', async (t) => {
+test('with Neo4j down a mirrored record is ignored, to be retried', async (t) => {
   const p = publish('Down')
   const w = invalidate(p.cid)
   const ctx = setupImport(t)
   await mirrored(ctx, [p, w])
   ctx.imported.push({ id: 'mem_d', root: p.cid, head: p.cid, text: 'Down' })
   ctx.graph.isAvailable = async () => false
-  assert.deepEqual(await ctx.importer.applyMirrored(w.cid), { cid: w.cid, outcome: 'ignored' })
+  assert.deepEqual(await ctx.importer.applyMirrored(w.cid), { cid: w.cid, outcome: 'ignored', retry: true })
   assert.deepEqual(ctx.calls.withdrawn, [])
   assert.deepEqual(ctx.calls.notified, [])
+})
+
+test('a mirrored correction already waiting, or a patch of a withdrawn record, is ignored; other failures reject', async (t) => {
+  const p = publish('First wording')
+  const a = patch(p.cid, p.cid, 'Second wording')
+  const ctx = setupImport(t)
+  await mirrored(ctx, [p, a])
+  ctx.imported.push({ id: 'mem_a', root: p.cid, head: p.cid, text: 'First wording' })
+  assert.equal((await ctx.importer.applyMirrored(a.cid)).outcome, 'edit-held')
+  assert.deepEqual(await ctx.importer.applyMirrored(a.cid), { cid: a.cid, outcome: 'ignored' })
+  assert.equal((await ctx.inbox.list()).items.length, 1)
+
+  const q = publish('Before')
+  const b = patch(q.cid, q.cid, 'After')
+  const w = invalidate(q.cid)
+  const gone = setupImport(t)
+  await mirrored(gone, [q, b, w])
+  gone.imported.push({ id: 'mem_q', root: q.cid, head: q.cid, text: 'Before' })
+  assert.deepEqual(await gone.importer.applyMirrored(b.cid), { cid: b.cid, outcome: 'ignored' })
+  assert.equal(gone.proposals.length, 0)
+
+  // A full inbox, or a notification that fails, is not an ordinary refusal: it rejects, so the mirror retries it
+  const full = setupImport(t)
+  await mirrored(full, [p, a])
+  full.imported.push({ id: 'mem_f', root: p.cid, head: p.cid, text: 'First wording' })
+  full.recording.propose = async () => ({ held: [], skipped: [{ index: 0, reason: 'inbox-full' }] })
+  await rejectsWith(full.importer.applyMirrored(a.cid), 409, 'The memory inbox is full; approve or dismiss items first')
+  const r = publish('Withdrawn, unheard')
+  const wr = invalidate(r.cid)
+  const silent = setupImport(t)
+  await mirrored(silent, [r, wr])
+  silent.imported.push({ id: 'mem_s', root: r.cid, head: r.cid, text: 'Withdrawn, unheard' })
+  silent.importer = createRecordImporter({ store: silent.store, ipfs: silent.ipfs, records: silent.records, inbox: silent.recording, graph: silent.graph, notify: async () => { throw new Error('notifications down') }, features: silent.features })
+  await assert.rejects(silent.importer.applyMirrored(wr.cid), /notifications down/)
 })
 
 test('a mirrored record waits for an import running beside it', async (t) => {
@@ -764,4 +798,10 @@ test('an import of a record by a blocked author, or on a blocked author\'s root,
 
   const other = setupImport(t, [p], { isBlocked: async (who) => who === otherAuthor })
   assert.equal((await other.importer.importByCid(p.cid)).outcome, 'held')
+
+  // Only the note's author is blocked, not the root's
+  const byNote = setupImport(t, [p, note], { isBlocked: async (who) => who === otherAuthor })
+  await rejectsWith(byNote.importer.importByCid(note.cid), 409, 'This author is blocked on this server')
+  assert.deepEqual(byNote.calls.pin, [])
+  assert.deepEqual(await byNote.store.list(), [])
 })

@@ -6,9 +6,11 @@
 //
 // Settings, blocked authors and per-peer run state live in data/federation/record-mirror.json:
 // { settings, blockedAuthors, peers: { [serverId]: { lastRun, result, stored, error, resume: { [author]: cid } } },
-//   budgetNotified }. A resume point is where a walk was cut (by the per-peer limit, the budget, an abort or a
-// failure) and is only ever a CID a verified record of that author named as prev, so a peer's unsigned head
-// answer cannot plant one. The next run walks from it before walking from the head.
+//   pendingApply, budgetNotified }. A resume point is where a walk was cut (by the per-peer limit, the budget, an
+// abort or a failure) and is only ever a CID a verified record of that author named as prev, so a peer's unsigned
+// head answer cannot plant one. The next run walks from it before walking from the head.
+// pendingApply lists stored records whose applyMirrored asked to be retried (the graph was down) or failed, oldest
+// first: every run applies them again before asking any peer, so a withdrawal stored meanwhile is not lost.
 const { HttpError } = require('../../../lib/http-error')
 const { readJson, updateJson } = require('../../../lib/atomic-json')
 const { dataPath } = require('../../../utils/data-dir')
@@ -24,6 +26,9 @@ const BOUNDS = { maxBytes: [1048576, 17179869184], maxPerPeer: [1, 5000], fetchT
 const MAX_RECORD_BYTES = 65536
 const MAX_HEADS = 8
 const MAX_BLOCKED = 1000
+const MAX_PENDING = 1000
+// The applyMirrored outcomes that did something for the owner
+const ACTED = new Set(['edit-held', 'withdrawn'])
 const AUTHOR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
 const PEER_PREFIX = 'peer:'
 const HEAD_PATH = '/api/federation/records/head'
@@ -77,6 +82,7 @@ const normalize = (raw) => {
     settings,
     blockedAuthors: Array.isArray(state.blockedAuthors) ? state.blockedAuthors.filter(isAuthor) : [],
     peers: peerStates(state.peers),
+    pendingApply: Array.isArray(state.pendingApply) ? [...new Set(state.pendingApply.filter(isRecordCid))].slice(-MAX_PENDING) : [],
     budgetNotified: state.budgetNotified === true
   }
 }
@@ -124,7 +130,54 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
   // The peers the mode selects, in the order the peer list gives them
   const selectedPeers = (mode) => peers.list().filter((p) => TRUST_BY_MODE[mode].includes(p.trustLevel))
 
-  const savePeer = (serverId, entry) => update((s) => { s.peers[serverId] = entry })
+  // Appends to the pending list, oldest first, keeping the newest MAX_PENDING
+  const addPending = (state, cids) => {
+    state.pendingApply = [...new Set([...state.pendingApply, ...cids])]
+    const over = state.pendingApply.length - MAX_PENDING
+    if (over <= 0) return
+    state.pendingApply = state.pendingApply.slice(over)
+    console.log(`⚠️ Mirror: ${over} records dropped from the retry list (at most ${MAX_PENDING})`)
+  }
+  const removePending = (cids) => update((s) => { s.pendingApply = s.pendingApply.filter((cid) => !cids.includes(cid)) })
+
+  const savePeer = (serverId, entry, pending = []) => update((s) => {
+    s.peers[serverId] = entry
+    addPending(s, pending)
+  })
+
+  // One record's applyMirrored answer, or null when it rejected (logged with the CID and the error's kind only)
+  const apply = (cid, label) => Promise.resolve()
+    .then(() => applyMirrored(cid))
+    .catch((err) => {
+      console.log(`⚠️ Mirror ${label}: record ${cid} could not be applied (${err?.status || err?.code || err?.name})`)
+      return null
+    })
+
+  // The pending list, applied again in order before any peer is asked. A record that answers (without retry), or
+  // that the store no longer holds, leaves the list; a retry answer means the graph is still down, so the rest wait.
+  const retryPending = async (run) => {
+    const done = []
+    let applied = 0
+    let acted = 0
+    for (const cid of run.state.pendingApply) {
+      if (run.signal?.aborted) break
+      if (!(await store.has(cid))) {
+        done.push(cid)
+        continue
+      }
+      const answer = await apply(cid, 'retry')
+      if (!answer) continue
+      if (answer.retry) break
+      done.push(cid)
+      applied++
+      if (ACTED.has(answer.outcome)) acted++
+    }
+    if (run.state.pendingApply.length) {
+      await removePending(done)
+      console.log(`🪞 Mirror: ${applied} pending records applied, ${acted} acted, ${run.state.pendingApply.length - done.length} still pending`)
+    }
+    return { applied, acted }
+  }
 
   // One peer: its head answer, then one walk per accepted head (from the resume point first), then applyMirrored
   // for what was stored. Resolves the peer's result; `run` carries the run-wide budget, signal and stop flags.
@@ -240,18 +293,15 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
 
     const storedCids = walks.flatMap((stored) => [...stored].reverse())
     let acted = 0
+    const pending = []
     for (const cid of storedCids) {
-      const answer = await Promise.resolve()
-        .then(() => applyMirrored(cid))
-        .catch(() => {
-          console.log(`⚠️ Mirror ${serverId}: record ${cid} could not be applied`)
-          return null
-        })
-      if (answer && answer.outcome !== 'ignored') acted++
+      const answer = await apply(cid, serverId)
+      if (!answer || answer.retry) pending.push(cid)
+      else if (ACTED.has(answer.outcome)) acted++
     }
 
     const result = error ? 'error' : 'ok'
-    await savePeer(serverId, { lastRun: now().toISOString(), result, stored: storedCids.length, error, resume })
+    await savePeer(serverId, { lastRun: now().toISOString(), result, stored: storedCids.length, error, resume }, pending)
     console.log(`🪞 Mirror ${serverId}: ${storedCids.length} stored, ${acted} acted${error ? `, error: ${error}` : ''}`)
     return { serverId, result, stored: storedCids.length, acted, ...(error && { error }) }
   }
@@ -306,6 +356,7 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
       aborted: false,
       stoppedForBudget: false
     }
+    const retried = await retryPending(run)
     const results = []
     for (const peer of selected) {
       if (run.aborted || run.stoppedForBudget) break
@@ -330,7 +381,7 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
 
     if (run.stoppedForBudget) await notifyBudgetFull(run)
     else if (!run.aborted && state.budgetNotified) await update((s) => { s.budgetNotified = false })
-    return { peers: results, stored: results.reduce((sum, p) => sum + p.stored, 0), stoppedForBudget: run.stoppedForBudget }
+    return { peers: results, stored: results.reduce((sum, p) => sum + p.stored, 0), stoppedForBudget: run.stoppedForBudget, retried }
   }
 
   const status = async () => {
@@ -340,6 +391,7 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
       settings: state.settings,
       usage,
       blockedAuthors: state.blockedAuthors,
+      pendingApply: state.pendingApply.length,
       peers: selectedPeers(state.settings.mode).map((peer) => {
         const saved = state.peers[peer.serverId] ?? {}
         return {
@@ -377,21 +429,22 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, noti
     if (!entry) throw DROP_ERRORS.RECORD_NOT_HELD()
     if (!entry.origin.startsWith(PEER_PREFIX)) throw DROP_ERRORS.RECORD_NOT_DROPPABLE()
     const dropped = await unpinAndDrop(cid)
+    await removePending([cid])
     console.log(`🪞 Dropped mirrored record ${cid} (${dropped.bytes} bytes)`)
     return dropped
   }
 
   const dropAuthor = async (author) => {
     assertAuthor(author)
-    let count = 0
     let bytes = 0
+    const cids = []
     for (const entry of await store.list({ originPrefix: PEER_PREFIX, author })) {
-      const dropped = await unpinAndDrop(entry.cid)
-      count++
-      bytes += dropped.bytes
+      bytes += (await unpinAndDrop(entry.cid)).bytes
+      cids.push(entry.cid)
     }
-    console.log(`🪞 Dropped ${count} mirrored records by ${author} (${bytes} bytes)`)
-    return { count, bytes }
+    await removePending(cids)
+    console.log(`🪞 Dropped ${cids.length} mirrored records by ${author} (${bytes} bytes)`)
+    return { count: cids.length, bytes }
   }
 
   let jobId = null

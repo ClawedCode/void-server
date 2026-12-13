@@ -12,6 +12,8 @@ const { tmpDir } = require('./helpers/tmp-dir')
 const { buildRecord, cidOf, verifyRecord } = require('../../server/services/federation/records/record-format')
 const { createRecordStore, ORIGIN } = require('../../server/services/federation/records/record-store')
 const { createRecordMirror } = require('../../server/services/federation/records/record-mirror')
+const { createRecordImporter } = require('../../server/services/federation/records/record-import')
+const { createRecordService } = require('../../server/services/federation/records/record-service')
 const { getScheduler } = require('../../server/services/scheduler')
 
 const keyPair = (seed) => {
@@ -461,7 +463,7 @@ test('a verified peer is mirrored only in mode verified; blocked and relay-only 
   assert.deepEqual(status.blockedAuthors, [])
 })
 
-test('applyMirrored runs oldest first after the walks; answers other than ignored count as acted; a rejection does not fail the run', async (t) => {
+test('applyMirrored runs oldest first after the walks; edit-held and withdrawn count as acted; a rejection does not fail the run', async (t) => {
   const records = chain(alice, 3)
   const ctx = setup(t)
   ctx.serve('void-a', [head(alice, records)])
@@ -682,4 +684,162 @@ test('a peer whose server id is a prototype name gets its own state entry', asyn
   assert.equal(saved['__proto__'].stored, 1)
   const status = await ctx.mirror.status()
   assert.deepEqual(status.peers.map((p) => [p.serverId, p.stored]), [['__proto__', 1], ['constructor', 0]])
+})
+
+test('a withdrawal mirrored while Neo4j is down is retried by a later run: marked and notified once, then off the list', async (t) => {
+  const p = make(alice, { kind: 'publish', memory: snapshot('Imported earlier') })
+  const w = make(alice, { kind: 'invalidate', root: p.cid, target: p.cid, prev: p.cid, note: 'Wrong.' })
+  // The real importer over the mirror's store, with a fake graph that holds the memory imported from p
+  let ctx
+  const graphUp = { value: false }
+  const imported = [{ id: 'mem_p', withdrawnAt: null, keptAt: null, head: p.cid, text: 'Imported earlier' }]
+  const calls = { withdrawn: [], notified: [] }
+  const importer = () => ctx.importer
+  ctx = setup(t, { mirror: { applyMirrored: (cid) => importer().applyMirrored(cid) } })
+  const features = { isEnabled: () => true }
+  ctx.importer = createRecordImporter({
+    store: ctx.store,
+    ipfs: {},
+    records: createRecordService({ store: ctx.store, wallet: { author: () => null }, ipfs: {}, graph: {}, features }),
+    inbox: { list: async () => ({ items: [] }), propose: async () => ({ held: [], skipped: [] }) },
+    graph: {
+      isAvailable: async () => graphUp.value,
+      memoriesByRoot: async (root) => (root === p.cid ? imported.map((m) => ({ ...m })) : []),
+      markWithdrawn: async (root, at) => {
+        calls.withdrawn.push([root, at])
+        imported[0].withdrawnAt = at
+      }
+    },
+    notify: async (n) => { calls.notified.push(n) },
+    features
+  })
+  await ctx.store.add({ cid: p.cid, bytes: p.bytes, origin: ORIGIN.CID_IMPORT })
+  ctx.serve('void-a', [head(alice, [p, w])])
+  ctx.inIpfs([w])
+
+  const down = await ctx.mirror.runOnce()
+  assert.equal(down.stored, 1)
+  assert.equal(down.peers[0].acted, 0)
+  assert.equal((await ctx.store.get(w.cid)).origin, 'peer:void-a')
+  assert.deepEqual(ctx.state().pendingApply, [w.cid])
+  assert.equal((await ctx.mirror.status()).pendingApply, 1)
+  assert.deepEqual(calls.withdrawn, [])
+
+  graphUp.value = true
+  const up = await ctx.mirror.runOnce()
+  assert.equal(up.stored, 0)
+  assert.deepEqual(up.retried, { applied: 1, acted: 1 })
+  assert.deepEqual(calls.withdrawn, [[p.cid, w.record.createdAt]])
+  assert.equal(calls.notified.length, 1)
+  assert.deepEqual(ctx.state().pendingApply, [])
+  assert.equal((await ctx.mirror.status()).pendingApply, 0)
+
+  const again = await ctx.mirror.runOnce()
+  assert.deepEqual(again.retried, { applied: 0, acted: 0 })
+  assert.equal(calls.notified.length, 1)
+})
+
+test('a rejected apply is retried next run before any peer is asked; the log names the cid and error kind only', async (t) => {
+  const records = chain(alice, 2)
+  const ctx = setup(t)
+  ctx.serve('void-a', [head(alice, records)])
+  ctx.inIpfs(records)
+  ctx.behaviour.apply = async (cid) => {
+    if (cid === records[0].cid) throw Object.assign(new Error('secret memory text'), { status: 409 })
+    if (cid === records[1].cid) throw new TypeError('more secret text')
+    return { cid, outcome: 'ignored' }
+  }
+  await ctx.mirror.runOnce()
+  assert.deepEqual(ctx.state().pendingApply, ctx.cids(records))
+  const logs = ctx.logLines().join('\n')
+  assert.match(logs, new RegExp(`record ${records[0].cid} could not be applied \\(409\\)`))
+  assert.match(logs, new RegExp(`record ${records[1].cid} could not be applied \\(TypeError\\)`))
+  assert.doesNotMatch(logs, /secret/)
+
+  ctx.calls.applied.length = 0
+  ctx.calls.fetch.length = 0
+  const order = []
+  ctx.behaviour.apply = async (cid) => {
+    order.push(['apply', ctx.calls.fetch.length])
+    return { cid, outcome: cid === records[0].cid ? 'withdrawn' : 'stored' }
+  }
+  const result = await ctx.mirror.runOnce()
+  assert.deepEqual(ctx.calls.applied, ctx.cids(records))
+  assert.deepEqual(order, [['apply', 0], ['apply', 0]], 'retried before the head request')
+  // stored did nothing for the owner, so it is not counted as acted
+  assert.deepEqual(result.retried, { applied: 2, acted: 1 })
+  assert.deepEqual(ctx.state().pendingApply, [])
+})
+
+test('ignored answers are not pending; a retry answer stops the retries for that run; acted counts edit-held and withdrawn only', async (t) => {
+  const records = chain(alice, 4)
+  const ctx = setup(t)
+  ctx.serve('void-a', [head(alice, records)])
+  ctx.inIpfs(records)
+  const answers = { [records[0].cid]: 'edit-held', [records[1].cid]: 'stored', [records[2].cid]: 'ignored', [records[3].cid]: 'withdrawn' }
+  ctx.behaviour.apply = async (cid) => ({ cid, outcome: answers[cid] })
+  const [a] = (await ctx.mirror.runOnce()).peers
+  assert.equal(a.acted, 2)
+  assert.deepEqual(ctx.state().pendingApply, [])
+
+  // Three pending; the first answers retry again (the graph is still down): the others are not tried this run
+  const more = chain(alice, 3, records[3].cid)
+  ctx.serve('void-a', [head(alice, more)])
+  ctx.inIpfs(more)
+  ctx.behaviour.apply = async (cid) => ({ cid, outcome: 'ignored', retry: true })
+  await ctx.mirror.runOnce()
+  assert.deepEqual(ctx.state().pendingApply, ctx.cids(more))
+  ctx.calls.applied.length = 0
+  const result = await ctx.mirror.runOnce()
+  assert.deepEqual(ctx.calls.applied, [more[0].cid])
+  assert.deepEqual(result.retried, { applied: 0, acted: 0 })
+  assert.deepEqual(ctx.state().pendingApply, ctx.cids(more))
+})
+
+test('the pending list keeps the newest 1000 and logs how many were dropped; bad saved values are dropped on read', async (t) => {
+  const records = chain(alice, 3)
+  const ctx = setup(t)
+  await ctx.store.add({ cid: records[0].cid, bytes: records[0].bytes, origin: 'peer:void-a' })
+  const filler = Array.from({ length: 999 }, (_, i) => cidOf(Buffer.from(`not held ${i}`)))
+  fs.writeFileSync(ctx.file, JSON.stringify({ pendingApply: [records[0].cid, ...filler] }))
+  ctx.serve('void-a', [head(alice, records)])
+  ctx.inIpfs(records)
+  // The held first one answers retry, so the 999 behind it are not looked at this run
+  ctx.behaviour.apply = async (cid) => ({ cid, outcome: 'ignored', retry: true })
+  await ctx.mirror.runOnce()
+  const pending = ctx.state().pendingApply
+  assert.equal(pending.length, 1000)
+  assert.deepEqual(pending.slice(-2), [records[1].cid, records[2].cid])
+  assert.deepEqual(pending.slice(0, 2), filler.slice(1, 3))
+  assert.ok(ctx.logLines().some((line) => /2 records dropped from the retry list/.test(line)))
+
+  fs.writeFileSync(ctx.file, JSON.stringify({ pendingApply: [42, 'not-a-cid', records[1].cid, records[1].cid, null] }))
+  assert.equal((await ctx.mirror.status()).pendingApply, 1)
+  fs.writeFileSync(ctx.file, JSON.stringify({ pendingApply: 'nope' }))
+  assert.equal((await ctx.mirror.status()).pendingApply, 0)
+})
+
+test('a pending record that is dropped, or no longer held, leaves the list', async (t) => {
+  const records = chain(alice, 2)
+  const bobs = chain(bob, 1)
+  const ctx = setup(t)
+  ctx.serve('void-a', [head(alice, records), head(bob, bobs)])
+  ctx.inIpfs([...records, ...bobs])
+  ctx.behaviour.apply = async (cid) => ({ cid, outcome: 'ignored', retry: true })
+  await ctx.mirror.runOnce()
+  assert.deepEqual(ctx.state().pendingApply, [...ctx.cids(records), bobs[0].cid])
+
+  await ctx.mirror.dropRecord(records[1].cid)
+  assert.deepEqual(ctx.state().pendingApply, [records[0].cid, bobs[0].cid])
+  await ctx.mirror.dropAuthor(bob.author)
+  assert.deepEqual(ctx.state().pendingApply, [records[0].cid])
+
+  // A CID the store does not hold leaves the list on the next run without being applied
+  const unheld = cidOf(Buffer.from('never held'))
+  fs.writeFileSync(ctx.file, JSON.stringify({ ...ctx.state(), pendingApply: [unheld, records[0].cid] }))
+  ctx.calls.applied.length = 0
+  ctx.behaviour.apply = async (cid) => ({ cid, outcome: 'ignored' })
+  await ctx.mirror.runOnce()
+  assert.deepEqual(ctx.calls.applied, [records[0].cid])
+  assert.deepEqual(ctx.state().pendingApply, [])
 })

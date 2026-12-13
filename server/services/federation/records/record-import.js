@@ -26,6 +26,12 @@ const { registerApprovalHook, registerApprovalCheck } = require('../../memory-in
 
 const DEFAULT_MAX_RECORDS = 50
 const WITHDRAWN = 'This record was withdrawn by its author'
+// The two refusals a mirrored record meets in the ordinary course, by code: its correction is already waiting in
+// the inbox, or its record was withdrawn. applyMirrored answers them as ignored instead of failing.
+const ALREADY_WAITING = 'RECORD_ALREADY_WAITING'
+const RECORD_WITHDRAWN = 'RECORD_WITHDRAWN'
+const ORDINARY_REFUSALS = new Set([ALREADY_WAITING, RECORD_WITHDRAWN])
+const refusal = (message, code) => Object.assign(new HttpError(409, message), { code })
 const ROOT_UNAVAILABLE = 'The root record is not available on this server'
 
 // How an author is named in an inbox reason
@@ -168,7 +174,8 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
     const { held, skipped } = await inbox.propose([proposal])
     if (held.length) return held[0].id
     const reason = skipped[0]?.reason ?? 'not held'
-    throw new HttpError(409, NOT_HELD[reason] ?? `Not held for review: ${reason}`)
+    const message = NOT_HELD[reason] ?? `Not held for review: ${reason}`
+    throw reason === 'duplicate-pending' ? refusal(message, ALREADY_WAITING) : new HttpError(409, message)
   }
 
   // The record item of this root waiting for review (other than the one for `except`), or undefined
@@ -244,7 +251,7 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
     if (kind === 'patch' && memory?.head === lineage.head) {
       return result('stored', 'The imported memory already has the current version of this record.', { memoryId: memory.id })
     }
-    if (lineage.withdrawn) throw new HttpError(409, WITHDRAWN)
+    if (lineage.withdrawn) throw refusal(WITHDRAWN, RECORD_WITHDRAWN)
 
     if (kind === 'publish' || !memory) {
       if (memory) throw new HttpError(409, `This record is already imported (memory ${memory.id})`)
@@ -271,10 +278,11 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
   }
 
   // A record the mirror stored. Only a patch or invalidate its lineage accepts (so by the root's author), of a root
-  // this server did not publish and a memory was imported from, is acted on, exactly as importing it would.
+  // this server did not publish and a memory was imported from, is acted on, exactly as importing it would. With
+  // the graph down the answer asks the mirror to retry; any failure but the ordinary refusals rejects.
   const applyOne = async (cid) => {
     const ignored = { cid, outcome: 'ignored' }
-    if (!(await graph.isAvailable())) return ignored
+    if (!(await graph.isAvailable())) return { ...ignored, retry: true }
     const record = (await heldRecord(cid))?.record
     if (record?.kind !== 'patch' && record?.kind !== 'invalidate') return ignored
     const { root } = record
@@ -283,7 +291,10 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
     if (await store.isOwn(root)) return ignored
     const [memory] = await graph.memoriesByRoot(root)
     if (!memory) return ignored
-    return act({ cid, record, root, lineage: loaded.lineage, memory })
+    return act({ cid, record, root, lineage: loaded.lineage, memory }).catch((err) => {
+      if (ORDINARY_REFUSALS.has(err?.code)) return ignored
+      throw err
+    })
   }
 
   // One at a time, so the check that no other version is pending and the hold that follows cannot interleave
