@@ -19,7 +19,7 @@ Phases 1 (federation protocol), 2 (memory sharing network), 2.5 (federation secu
 
 ## Published memory records
 
-Immutable, signed, content-addressed records of shared memories, addressed by CID and never changed. Design: [docs/superpowers/specs/2026-12-11-published-memory-records-design.md](docs/superpowers/specs/2026-12-11-published-memory-records-design.md). The record core (format, append-only store, publish, patch, withdraw, notes, history, unpin refusals, restore that keeps records) and import by CID are built; see [docs/MEMORIES.md](docs/MEMORIES.md#publishing-a-record).
+Immutable, signed, content-addressed records of shared memories, addressed by CID and never changed. Design: [docs/superpowers/specs/2026-12-11-published-memory-records-design.md](docs/superpowers/specs/2026-12-11-published-memory-records-design.md). The record core (format, append-only store, publish, patch, withdraw, notes, history, unpin refusals, restore that keeps records) import by CID and mirroring of peers' records (peer routes, scheduled job, drop and block, Records tab) are built; see [docs/MEMORIES.md](docs/MEMORIES.md#publishing-a-record).
 
 ### Patch, annotate, withdraw (follow-ups)
 - [ ] A record write (publish, patch, withdraw or note: they share one write step) that fails after the IPFS add leaves a pinned record nothing refers to; sweep or reuse it
@@ -34,7 +34,15 @@ Immutable, signed, content-addressed records of shared memories, addressed by CI
 - [ ] Re-publishing (through the API) a withdrawn memory whose withdrawal record file is missing clears its Withdrawn mark; keep the mark when the author's withdrawal is listed but unreadable
 
 ### Receiving and mirroring
-- [ ] The two peer routes, the mirror job with its limits, drop and block, the Records tab
+- [ ] Restore to graph, and the patch editor for a record with no memory
+- [ ] A setting to propose mirrored `publish` records to the inbox automatically
+- [ ] A record reviewed from the mirror keeps its `peer:` origin and can still be dropped
+- [ ] A resume point that stays unfetchable costs one IPFS timeout per run and moves that peer to the peer route for that run; records below a replaced resume point are not retried from that peer
+- [ ] A mirrored record that keeps being refused for another reason (another version waiting, a full inbox) stays in the pending list until accepted or pushed out by the 1000 cap
+- [ ] If marking a memory withdrawn succeeds but its notification fails, the retry does not notify
+- [ ] The per-author list on the Records tab scans all mirrored records once per author; make it one pass if the mirror grows large
+- [ ] A failed pin-then-store leaves a pin with no record entry; the cause of an IPFS or store failure is not logged (record-mirror.js)
+- [ ] Saved run state for peers that were removed is never pruned (record-mirror.json)
 - [ ] An owner who imports their own record on a second machine gets an imported memory they cannot patch there (record-import.js)
 - [ ] A record first held as `cid-import` is not protected from unpinning if the same wallet later treats it as its own (record-store.js, ipfs-service.js)
 - [ ] When a pin fails partway through an import, the records already pinned stay pinned on the IPFS node though nothing is stored; when a damaged object file stops an import, the records stored before it stay stored (record-import.js `fetchWithDependencies`)
