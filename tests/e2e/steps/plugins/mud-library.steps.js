@@ -6,9 +6,12 @@ const NAV_TIMEOUT = 15000;
 
 const rowFor = (world, name) => world.page.locator('[data-testid="library-table"] tbody tr').filter({ hasText: name });
 
+// The form's own dialog: the closed notification panel is a dialog too and stays in the page
 const saveForm = async (world) => {
-  await world.page.getByRole('button', { name: 'Save' }).click();
-  await expect(world.page.getByRole('dialog')).toBeHidden();
+  const save = world.page.getByRole('button', { name: 'Save' });
+  const form = world.page.getByRole('dialog').filter({ has: save });
+  await save.click();
+  await expect(form).toBeHidden();
 };
 
 Given('I am on the MUD items library', async function () {

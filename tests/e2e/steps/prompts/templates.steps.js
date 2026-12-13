@@ -27,7 +27,7 @@ When('I fill in the template form', async function () {
 When('I save the template', async function () {
   await this.page.click('button:has-text("Save")');
   // Wait for modal to close
-  await this.page.waitForSelector('.fixed.inset-0', { state: 'hidden', timeout: 5000 });
+  await expect(this.page.getByTestId('template-edit-modal')).toBeHidden({ timeout: 5000 });
 });
 
 Then('I should see the new template in the list', async function () {

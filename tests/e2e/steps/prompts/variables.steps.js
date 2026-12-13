@@ -20,7 +20,7 @@ When('I fill in the variable form', async function () {
 When('I save the variable', async function () {
   await this.page.click('button:has-text("Save")');
   // Wait for modal to close
-  await this.page.waitForSelector('.fixed.inset-0', { state: 'hidden', timeout: 5000 });
+  await expect(this.page.getByTestId('variable-edit-modal')).toBeHidden({ timeout: 5000 });
 });
 
 Then('I should see the new variable in the list', async function () {

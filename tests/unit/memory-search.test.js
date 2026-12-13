@@ -176,6 +176,30 @@ test('with no embedding (Ollama down) search is full-text only and says so', asy
   assert.ok(!db.calls.some(c => c.cypher.includes('db.index.vector')))
 })
 
+test('a query embedding that does not arrive in time gives a full-text search instead of a hang', async () => {
+  const logs = []
+  const db = fakeDb({ vector: [['a', 0.9]], fulltext: [['c', 2]] })
+  const stuck = { ...fakeEmbedding([1, 0, 0]), generateEmbedding: () => new Promise(() => {}) }
+  const search = createHybridSearch({ db, embedding: stuck, indexes: fakeIndexes(), queryEmbeddingTimeoutMs: 20, log: (m) => logs.push(m) })
+  const out = await search.search('cats')
+  assert.equal(out.mode, 'fulltext-only')
+  assert.deepEqual(out.notes, ['embedding-unavailable'])
+  assert.deepEqual(out.results.map(r => r.memory.properties.id), ['c'])
+  assert.ok(!db.calls.some(c => c.cypher.includes('db.index.vector')))
+  assert.ok(logs.some(l => l.includes('⚠️') && l.includes('20ms')))
+})
+
+test('a failing query embedding gives a full-text search, not an error', async () => {
+  const logs = []
+  const db = fakeDb({ fulltext: [['c', 2]] })
+  const failing = { ...fakeEmbedding([1, 0, 0]), generateEmbedding: async () => { throw new Error('fetch failed') } }
+  const search = createHybridSearch({ db, embedding: failing, indexes: fakeIndexes(), log: (m) => logs.push(m) })
+  const out = await search.search('cats')
+  assert.equal(out.mode, 'fulltext-only')
+  assert.deepEqual(out.notes, ['embedding-unavailable'])
+  assert.ok(logs.some(l => l.includes('fetch failed')))
+})
+
 test('without vector index support search falls back to in-process cosine, with a warning', async () => {
   const logs = []
   const db = fakeDb({ fulltext: [['b', 1]], cosine: [['a', [1, 0, 0]], ['b', [0, 1, 0]]] })

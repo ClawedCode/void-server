@@ -45,7 +45,7 @@ Then('the MUD map preview should show at least {int} area(s)', async function (m
 When('I save the generated MUD map as {string}', async function (name) {
   await this.page.locator('#generated-map-name').fill(name);
   await this.page.getByRole('button', { name: 'Save to Library' }).click();
-  await expect(this.page.getByRole('dialog')).toBeHidden({ timeout: NAV_TIMEOUT });
+  await expect(this.page.getByRole('dialog', { name: 'Generated Map' })).toBeHidden({ timeout: NAV_TIMEOUT });
 });
 
 Then('the MUD map list should show {string}', async function (name) {

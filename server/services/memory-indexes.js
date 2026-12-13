@@ -70,6 +70,11 @@ const countStale = async (db, dimension) => {
   return toNumber(row?.stale) || 0
 }
 
+// How long the index setup waits for the embedding model to report its dimension. A model server that
+// is loading the model, or busy with another one, can take minutes; the index is then sized from the
+// stored embeddings, or by the first search that gets an embedding.
+const DIMENSION_PROBE_TIMEOUT_MS = 10000
+
 const initialState = () => ({
   checked: false,
   neo4jVersion: null,
@@ -84,12 +89,30 @@ const initialState = () => ({
  * @param {object} deps
  * @param {{read: Function, write: Function}} deps.db  Neo4j access (neo4j-service shape)
  * @param {{getDimension: Function}} deps.embedding     returns the model's dimension or null
+ * @param {number} [deps.probeTimeoutMs]               how long the setup waits for the model's dimension
  * @param {Function} [deps.log]
  */
-function createMemoryIndexes({ db, embedding, log = console.log }) {
+function createMemoryIndexes({ db, embedding, probeTimeoutMs = DIMENSION_PROBE_TIMEOUT_MS, log = console.log }) {
   let state = initialState()
   let running = null
   const rebuilds = new Map()
+
+  // The model's dimension, or null when the model is unreachable, fails or is too slow. Searches wait
+  // for this setup, so it must not wait on a model that is still loading.
+  const modelDimensionSoon = () => {
+    let timer
+    const timedOut = new Promise((resolve) => {
+      timer = setTimeout(() => {
+        log(`⚠️ Embedding model did not answer within ${probeTimeoutMs}ms: sizing the memory vector index without it`)
+        resolve(null)
+      }, probeTimeoutMs)
+    })
+    const probed = embedding.getDimension().catch((err) => {
+      log(`⚠️ Embedding dimension probe failed (${err.message}): sizing the memory vector index without it`)
+      return null
+    })
+    return Promise.race([probed, timedOut]).finally(() => clearTimeout(timer))
+  }
 
   const readVectorIndex = async () => {
     const rows = await db.read(SHOW_VECTOR_INDEX, { name: VECTOR_INDEX_NAME })
@@ -162,7 +185,7 @@ function createMemoryIndexes({ db, embedding, log = console.log }) {
     }
     state.vectorSupported = true
 
-    const modelDimension = await embedding.getDimension()
+    const modelDimension = await modelDimensionSoon()
     const dimension = modelDimension || await storedDimension()
     if (!dimension) {
       log('📊 Memory vector index deferred: no embedding model reachable and no stored embeddings to size it')

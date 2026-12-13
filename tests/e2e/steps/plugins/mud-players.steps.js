@@ -7,9 +7,12 @@ const NAV_TIMEOUT = 15000;
 const PLAYER_NAME = 'E2E Hero';
 const AVATAR_FIXTURE = path.join(__dirname, '../../fixtures/avatar.png');
 
+// The form's own dialog: the closed notification panel is a dialog too and stays in the page
 const saveForm = async (world) => {
-  await world.page.getByRole('button', { name: 'Save' }).click();
-  await expect(world.page.getByRole('dialog')).toBeHidden();
+  const save = world.page.getByRole('button', { name: 'Save' });
+  const form = world.page.getByRole('dialog').filter({ has: save });
+  await save.click();
+  await expect(form).toBeHidden();
 };
 
 Given('I am on the MUD players page', async function () {

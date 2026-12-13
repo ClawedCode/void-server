@@ -108,7 +108,7 @@ Then('I should see the {string} heading', async function (heading) {
 
 Then('I should see a success toast', async function () {
   await expect(
-    this.page.locator('[class*="react-hot-toast"], [role="status"]')
+    this.page.locator('[data-rht-toaster] [role="status"]').first()
   ).toBeVisible({ timeout: 5000 });
 });
 
