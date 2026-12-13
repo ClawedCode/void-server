@@ -8,13 +8,15 @@ const { buildRecord, verifyRecord, snapshotOf, snapshotHash, contentHash, snapsh
 const { resolveLineage } = require('./record-lineage')
 const { getRecordStore, ORIGIN } = require('./record-store')
 const { toNumber } = require('../../../lib/neo4j-number')
-const { RECORD_SOURCE } = require('../../memory-record-state')
+const { RECORD_SOURCE, RESTORED_ID_PREFIX } = require('../../memory-record-state')
 
 // What every unpin path answers for an own record (ipfs-service's unpin and Pinata unpin, unpinMemory, the routes)
 const RECORD_UNPIN_REFUSAL = 'This CID is a published record and cannot be unpinned. Published records are permanent.'
 const OTHER_WALLET = 'This record was published by another wallet'
 const ROOT_UNAVAILABLE = 'The root record is not available on this server'
 const IMPORTED = "This memory was imported from another author's record and cannot be published as your own"
+const ROOT_DROPPED = 'This record was dropped from this server. Import it by its CID in the Memory Inbox to see its history again.'
+const HAS_MEMORY = 'A memory already points at this record'
 // How long a missing own record file waits for the local IPFS node, and how many are fetched at once; a history
 // read waits on it
 const REFETCH_TIMEOUT_MS = 10000
@@ -38,6 +40,20 @@ const pointersOf = (root, head, author, snapshot, withdrawnAt = null) => ({
   contentHash: contentHash(snapshot),
   withdrawnAt
 })
+
+// The id of the memory Restore to graph writes for an own root: one per root, so a retry finds it
+const restoredMemoryId = (root) => `${RESTORED_ID_PREFIX}${root}`
+
+// The source of a memory the owner wrote (memory-service's default), which a restored memory has
+const MANUAL_SOURCE = 'manual'
+
+// A memory with the restored id is taken over only when it is what a failed restore of this root left: the owner's
+// own source, no record pointers or this root's, and the snapshot's text and context. Anything else is refused.
+const isEarlierRestore = (memory, root, snapshot) =>
+  (memory.source ?? MANUAL_SOURCE) === MANUAL_SOURCE &&
+  (!memory.record || memory.record.root === root) &&
+  memory.content?.text === snapshot.text &&
+  (memory.content?.context ?? '') === snapshot.context
 
 // A note given to patch, withdraw or annotate: undefined and null mean none
 const checkNote = (note) => {
@@ -152,8 +168,8 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
   }
 
   // The lineage of a held root from the records the log lists for it; the log entries of those that cannot be read
-  // (nor fetched again, for own records, unless `refetch` is false) are `unavailable`. null when the root itself
-  // cannot be read
+  // (nor fetched again, for own records, unless `refetch` is false) are `unavailable`, and so are those of the records
+  // of this root dropped from the mirror (with `dropped: true`). null when the root itself cannot be read
   const readLineage = async (root, { refetch = true } = {}) => {
     const entries = await store.list({ root })
     const records = await Promise.all(entries.map((entry) => readVerified(entry.cid)))
@@ -169,6 +185,7 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
       if (records[i]) items.push({ cid: entry.cid, record: records[i] })
       else unavailable.push(entry)
     })
+    for (const entry of await store.listDropped({ root })) unavailable.push({ ...entry, dropped: true })
     const rootRecord = items.find((i) => i.cid === root)?.record
     if (rootRecord?.kind !== 'publish') return null
     const lineage = resolveLineage(root, items, await chainLookup(items, rootRecord.author))
@@ -329,6 +346,96 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     return emit({ kind: 'annotate', author, root, target: target.cid, note: checkedNote })
   }
 
+  // Publish again: a memory whose own record was withdrawn gets a new root record of what it says now. The withdrawn
+  // record and its history stay as they are; the memory's pointers move to the new root.
+  async function republish(id) {
+    const author = requireAvailable()
+    const memory = await graph.getMemory(id)
+    if (!memory) throw new HttpError(404, 'Memory not found')
+    refuseImported(memory)
+    const root = memory.record?.root
+    if (!root) throw new HttpError(409, 'This memory has no published record: publish it instead')
+    const withdrawn = Boolean(memory.record.withdrawnAt) || Boolean((await readLineage(root))?.lineage.withdrawn)
+    if (!withdrawn) throw new HttpError(409, 'Only a memory whose record was withdrawn can be published again')
+    if (!isShared(memory)) throw new HttpError(400, 'Only shared memories can be published')
+    const snapshot = snapshotOf(memory)
+    const problem = snapshotProblem(snapshot)
+    if (problem) throw new HttpError(400, `Memory cannot be published: ${problem}`)
+    // A retry after the pointer write failed finds the new root it already signed, as publishing does; never the
+    // withdrawn root
+    for (const found of await store.findOwnRootsBySnapshot(snapshotHash(snapshot))) {
+      if (found === root) continue
+      const earlier = await readLineage(found, { refetch: false })
+      if (await isUnclaimedRoot(earlier, author, id)) return pointAt(id, found, earlier)
+    }
+    const { cid, record } = await emit({ kind: 'publish', author, memory: snapshot })
+    await graph.setRecordPointers(id, pointersOf(cid, cid, author, snapshot))
+    return { cid, record, reused: false }
+  }
+
+  // The memory that points at an own root: its id, null when there is none, undefined when the graph cannot say.
+  // null for a CID that is not an own root (nothing to restore or patch from here).
+  const ownRootMemory = async (rootCid) => {
+    if (!(await ownRoot(rootCid))) return null
+    return { memoryId: await graph.memoryOfRoot(rootCid).catch(() => undefined) }
+  }
+
+  // Of these own roots, the ones a memory points at (root -> memory id); null when the graph cannot say
+  const ownRootMemories = (roots) => Promise.resolve().then(() => graph.memoriesOfRoots(roots)).catch(() => null)
+
+  const refuseWithMemory = async (rootCid, hint = '') => {
+    const id = await graph.memoryOfRoot(rootCid)
+    if (id) throw new HttpError(409, `${HAS_MEMORY} (${id})${hint}`)
+  }
+
+  // Restore to graph: an own record whose memory is gone becomes a shared memory again, saying what the current
+  // version says and pointing at it (marked withdrawn when the record is). No record is written. The memory's id
+  // comes from the root, so a retry after a failed write finishes the same memory instead of making another.
+  async function restoreRoot(rootCid) {
+    const root = await ownRoot(rootCid)
+    if (!root) throw new HttpError(404, 'Record not found')
+    const { lineage, items } = await loadWholeLineage(root.cid, 'restored')
+    await refuseWithMemory(root.cid)
+    const head = recordIn(items, lineage.head)
+    const id = restoredMemoryId(root.cid)
+    const existing = await graph.getMemory(id)
+    if (existing && !isEarlierRestore(existing, root.cid, head.memory)) {
+      throw new HttpError(409, `A memory with the id ${id} already exists and is not an earlier restore of this record, so it is not changed`)
+    }
+    await graph.restoreMemory(id, head.memory)
+    await graph.setRecordPointers(id, pointersOf(root.cid, lineage.head, root.author, head.memory, lineage.withdrawn?.createdAt ?? null))
+    return { id, root: root.cid, head: lineage.head }
+  }
+
+  // A patch from the record alone, for an own record no memory points at: the current version with the given
+  // fields (any of text, context, category, tags, importance) changed. Stage and timestamp stay the version's.
+  async function patchRecordFields(rootCid, { fields, note } = {}) {
+    const author = requireAvailable()
+    const root = await ownRoot(rootCid)
+    if (!root) throw new HttpError(404, 'Record not found')
+    if (root.author !== author) throw new HttpError(409, OTHER_WALLET)
+    if (fields === null || typeof fields !== 'object' || Array.isArray(fields)) throw new HttpError(400, 'memory must be an object')
+    if (fields.tags !== undefined && !Array.isArray(fields.tags)) throw new HttpError(400, 'tags must be a list')
+    const checkedNote = checkNote(note)
+    const { lineage, items } = await loadWholeLineage(root.cid, 'changed')
+    if (lineage.withdrawn) throw new HttpError(409, 'This record was withdrawn')
+    await refuseWithMemory(root.cid, ': edit that memory and publish the patch from it')
+    const current = recordIn(items, lineage.head).memory
+    const pick = (key) => (fields[key] === undefined ? current[key] : fields[key])
+    const snapshot = snapshotOf({
+      content: { text: pick('text'), context: pick('context') },
+      category: pick('category'),
+      tags: pick('tags'),
+      importance: pick('importance'),
+      stage: current.stage,
+      timestamp: current.timestamp
+    })
+    const problem = snapshotProblem(snapshot)
+    if (problem) throw new HttpError(400, `Record cannot be patched: ${problem}`)
+    if (contentHash(snapshot) === contentHash(current)) throw new HttpError(409, 'Nothing has changed from the current version')
+    return emit({ kind: 'patch', author, root: root.cid, target: lineage.head, memory: snapshot, note: checkedNote })
+  }
+
   // Every writer runs one at a time, so the author's prev chain and the reuse checks see each other's records
   let queue = Promise.resolve()
   const serial = (work) => {
@@ -340,6 +447,9 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
   const patchMemory = (id, options) => serial(() => patch(id, options))
   const withdraw = (rootCid, options) => serial(() => withdrawRoot(rootCid, options))
   const annotate = (targetCid, options) => serial(() => annotateRecord(targetCid, options))
+  const republishMemory = (id) => serial(() => republish(id))
+  const restore = (rootCid) => serial(() => restoreRoot(rootCid))
+  const patchRecord = (rootCid, options) => serial(() => patchRecordFields(rootCid, options))
 
   // A write that stopped between the IPFS add and the store write (the server was killed) leaves a record pin that
   // no stored record refers to. Unpins every such pin: of type record, from this server's own adds (never a pin of
@@ -384,7 +494,10 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
 
   async function history(rootCid) {
     const root = await logEntry(rootCid)
-    if (root?.kind !== 'publish') throw new HttpError(404, 'Record not found')
+    if (root?.kind !== 'publish') {
+      if (typeof rootCid === 'string' && (await store.wasDropped(rootCid))) throw new HttpError(404, ROOT_DROPPED)
+      throw new HttpError(404, 'Record not found')
+    }
     const { lineage, unavailable } = await loadLineage(root.cid)
     return {
       root: lineage.root,
@@ -395,7 +508,8 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
       versions: lineage.versions.map(entryOf),
       annotations: lineage.annotations.map(entryOf),
       rejected: lineage.rejected,
-      unavailable: unavailable.map((e) => e.cid)
+      unavailable: unavailable.map((e) => e.cid),
+      dropped: unavailable.filter((e) => e.dropped).map((e) => e.cid)
     }
   }
 
@@ -448,7 +562,7 @@ function createRecordService({ store, wallet, ipfs, graph, features, now = () =>
     return stored?.bytes ?? null
   }
 
-  return { availability, publishMemory, patchMemory, withdraw, annotate, history, listOwn, ownHeads, ownBytes, isOwnRecord, lineageOf: readLineage, pointImported, keepImported, sweepUnstoredPins, claimOwnRecords }
+  return { availability, publishMemory, patchMemory, withdraw, annotate, history, listOwn, ownHeads, ownBytes, isOwnRecord, lineageOf: readLineage, pointImported, keepImported, sweepUnstoredPins, claimOwnRecords, republishMemory, restore, patchRecord, ownRootMemory, ownRootMemories }
 }
 
 // The graph writes and reads of records, on Neo4j (shared with the record importer)
@@ -492,6 +606,37 @@ const neo4jGraph = () => {
     },
     setKept: async (id, at) => {
       await getNeo4jService().write('MATCH (m:Memory {id: $id}) SET m.recordKeptAt = $at', { id, at })
+    },
+    // The id of a memory that points at this root, or null
+    memoryOfRoot: async (root) => {
+      const [row] = await getNeo4jService().read('MATCH (m:Memory {recordRoot: $root}) RETURN m.id AS id ORDER BY m.id LIMIT 1', { root })
+      return row?.id ?? null
+    },
+    // Of these roots, the ones a memory points at: root -> memory id
+    memoriesOfRoots: async (roots) => {
+      const rows = await getNeo4jService().read('MATCH (m:Memory) WHERE m.recordRoot IN $roots RETURN m.recordRoot AS root, min(m.id) AS id', { roots })
+      return new Map(rows.map((r) => [r.root, r.id]))
+    },
+    // The shared memory `id` saying what a record version's snapshot says: created, or, when a failed restore left
+    // it behind (createMemory answers 409 for a taken id), kept. createMemory fills an empty tag list, a stage of
+    // null and an importance of 0 with defaults, so the snapshot's fields are written again either way.
+    restoreMemory: async (id, snapshot) => {
+      const { text, context, category, tags, importance, stage, timestamp } = snapshot
+      await memoryService.createMemory({
+        id,
+        content: { text, context, impact: '', significance: 'normal' },
+        category,
+        tags,
+        importance,
+        timestamp,
+        scope: 'shared'
+      }).catch((err) => {
+        if (err?.status !== 409) throw err
+      })
+      await getNeo4jService().write(
+        'MATCH (m:Memory {id: $id}) SET m.content = $text, m.context = $context, m.category = $category, m.tags = $tags, m.importance = $importance, m.stage = $stage',
+        { id, text, context, category, tags, importance, stage }
+      )
     }
   }
 }

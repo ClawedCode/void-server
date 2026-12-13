@@ -3,7 +3,9 @@ import toast from 'react-hot-toast';
 import { CopyButton, DiffViewer, LoadError, Modal, Spinner } from '../ui';
 import { apiJson } from '../../utils/api';
 import { formatDate } from '../../utils/format';
+import { latestOnly, singleFlight } from '../../lib/requestGuards.js';
 import { lineDiff } from './lineDiff.js';
+import { patchFieldsOf, patchFormOf } from './recordPatch.js';
 
 const NOTE_MAX = 2000;
 const KIND_LABEL = { publish: 'Published', patch: 'Patch' };
@@ -46,75 +48,194 @@ const Person = ({ author, me }) => (
   <span title={author}>{author === me ? 'you' : shortKey(author)}</span>
 );
 
-// History of a published record: versions, notes, withdrawal, and the note and withdraw actions.
+// A labelled field of the patch editor
+const Field = ({ id, label, children }) => (
+  <div className="space-y-1 min-w-0">
+    <label htmlFor={id} className="text-sm text-text-secondary">
+      {label}
+    </label>
+    {children}
+  </div>
+);
+
+// Edit the current version of an own record no memory points at, and publish the changes as a patch
+const RecordPatchEditor = ({ root, current, busy, onPublish, onCancel }) => {
+  const [form, setForm] = useState(() => patchFormOf(current));
+  const [note, setNote] = useState('');
+  const { memory, problem } = patchFieldsOf(current, form);
+  const set = key => e => setForm(previous => ({ ...previous, [key]: e.target.value }));
+  const id = key => `record-patch-${key}-${root}`;
+  return (
+    <div className="space-y-3" data-testid="record-patch-editor">
+      <Field id={id('text')} label="Text">
+        <textarea
+          id={id('text')}
+          value={form.text}
+          onChange={set('text')}
+          rows={4}
+          className={inputClass}
+        />
+      </Field>
+      <Field id={id('context')} label="Context">
+        <textarea
+          id={id('context')}
+          value={form.context}
+          onChange={set('context')}
+          rows={2}
+          className={inputClass}
+        />
+      </Field>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <Field id={id('category')} label="Category">
+          <input
+            id={id('category')}
+            value={form.category}
+            onChange={set('category')}
+            className={inputClass}
+          />
+        </Field>
+        <Field id={id('tags')} label="Tags (comma separated)">
+          <input id={id('tags')} value={form.tags} onChange={set('tags')} className={inputClass} />
+        </Field>
+        <Field id={id('importance')} label="Importance (0 to 1)">
+          <input
+            id={id('importance')}
+            type="number"
+            min="0"
+            max="1"
+            step="0.05"
+            value={form.importance}
+            onChange={set('importance')}
+            className={inputClass}
+          />
+        </Field>
+      </div>
+      <NoteField
+        id={id('note')}
+        value={note}
+        onChange={setNote}
+        label="Note (optional)"
+        placeholder="Why it changed"
+      />
+      {problem && (
+        <p className="text-xs text-text-secondary" data-testid="record-patch-problem">
+          {problem}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => onPublish({ memory, note: note.trim() })}
+          disabled={busy || Boolean(problem)}
+          className={buttonClass}
+          data-testid="record-patch-publish"
+        >
+          Publish patch
+        </button>
+        <button type="button" onClick={onCancel} disabled={busy} className={buttonClass}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+};
+
+// History of a published record: versions, notes, withdrawal, and the note and withdraw actions. For an own record
+// no memory points at (`memoryId` null in the answer) also Restore to graph and a patch editor.
 // `status` is the body of GET /api/federation/records/status; `onChanged` runs after any action succeeds.
 const RecordHistory = ({ root, open, onClose, onChanged, status }) => {
   const [history, setHistory] = useState(null);
   const [error, setError] = useState(null);
   const [note, setNote] = useState('');
   const [withdrawing, setWithdrawing] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
-  // Set synchronously so a fast double click cannot send two requests
-  const inFlight = useRef(false);
+  // One action at a time: a fast double click cannot send two requests
+  const [actions] = useState(singleFlight);
+  // Only the answer for the record shown now counts: a slow one for a closed or other record is ignored
+  const [requests] = useState(latestOnly);
   const reasonRef = useRef(null);
 
   const load = useCallback(async () => {
+    const token = requests.begin();
     setError(null);
-    const body = await apiJson(`/api/federation/records/history/${encodeURIComponent(root)}`).catch(
-      err => {
-        setError(err);
-        return null;
-      }
+    const answer = await apiJson(
+      `/api/federation/records/history/${encodeURIComponent(root)}`
+    ).then(
+      body => ({ body }),
+      err => ({ err })
     );
-    if (body) setHistory(body);
-  }, [root]);
+    if (!requests.isCurrent(token)) return;
+    if (answer.err) setError(answer.err);
+    else setHistory(answer.body);
+  }, [root, requests]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      requests.invalidate();
+      return;
+    }
     setHistory(null);
     setNote('');
     setReason('');
     setWithdrawing(false);
+    setEditing(false);
     load();
-  }, [open, load]);
+  }, [open, load, requests]);
 
-  const act = async (path, text, success, after) => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
-    const failure = await apiJson(`/api/federation/records/${path}`, {
-      method: 'POST',
-      body: text ? { note: text } : {},
-    }).then(
-      () => null,
-      err => err
-    );
-    inFlight.current = false;
-    setBusy(false);
-    if (failure) {
-      toast.error(failure.message || 'Could not publish');
-      return;
-    }
-    toast.success(success);
-    after();
-    await load();
-    onChanged?.();
-  };
+  // `body` is the JSON body; `success` the toast text, or a function of the answer
+  const act = (path, body, success, after) =>
+    actions.run(async () => {
+      setBusy(true);
+      const { answer, failure } = await apiJson(`/api/federation/records/${path}`, {
+        method: 'POST',
+        body,
+      }).then(
+        result => ({ answer: result }),
+        err => ({ failure: err })
+      );
+      setBusy(false);
+      if (failure) {
+        toast.error(failure.message || 'Could not publish');
+        return;
+      }
+      toast.success(typeof success === 'function' ? success(answer) : success);
+      after?.();
+      await load();
+      onChanged?.();
+    });
 
+  const noteBody = text => (text ? { note: text } : {});
   const addNote = () =>
-    act(`annotate/${encodeURIComponent(history.head)}`, note.trim(), 'Note published', () =>
-      setNote('')
+    act(
+      `annotate/${encodeURIComponent(history.head)}`,
+      noteBody(note.trim()),
+      'Note published',
+      () => setNote('')
     );
   const withdraw = () =>
-    act(`withdraw/${encodeURIComponent(root)}`, reason.trim(), 'Record withdrawn', () => {
+    act(`withdraw/${encodeURIComponent(root)}`, noteBody(reason.trim()), 'Record withdrawn', () => {
       setWithdrawing(false);
       setReason('');
     });
+  const restore = () =>
+    act(`restore/${encodeURIComponent(root)}`, {}, answer => `Restored as memory ${answer.id}`);
+  const publishPatch = ({ memory, note: patchNote }) =>
+    act(
+      `patch-record/${encodeURIComponent(root)}`,
+      { memory, ...noteBody(patchNote) },
+      'Patch published',
+      () => setEditing(false)
+    );
 
   const canAct = Boolean(status?.available) && history;
   const me = status?.author;
   const textOf = cid => history.versions.find(v => v.cid === cid)?.memory?.text ?? '';
+  const dropped = new Set(history?.dropped ?? []);
+  // An own record whose memory is gone from the graph
+  const orphan = history?.memoryId === null;
+  const canPatchRecord = canAct && history.own && orphan && !history.withdrawn;
 
   const body = () => {
     if (error) {
@@ -214,14 +335,68 @@ const RecordHistory = ({ root, open, onClose, onChanged, status }) => {
         )}
 
         {history.unavailable?.length > 0 && (
-          <div className="text-xs text-text-tertiary space-y-1">
-            <p>Some records in this history are not available on this server.</p>
-            <ul className="font-mono break-all">
+          <div className="text-xs text-text-tertiary space-y-1" data-testid="record-unavailable">
+            <p>
+              Some records in this history are not available on this server. A dropped record was
+              removed from the mirror; importing its CID in the Memory Inbox brings it back.
+            </p>
+            <ul className="space-y-1">
               {history.unavailable.map(cid => (
-                <li key={cid}>{cid}</li>
+                <li key={cid} className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="font-mono break-all min-w-0">{cid}</span>
+                  <span className={`${tagClass} bg-surface text-text-secondary border-border`}>
+                    {dropped.has(cid) ? 'Dropped' : 'Missing'}
+                  </span>
+                </li>
               ))}
             </ul>
           </div>
+        )}
+
+        {orphan && (
+          <section
+            className="space-y-3 border-t border-border pt-3"
+            aria-label="No memory"
+            data-testid="record-orphan"
+          >
+            <p className="text-sm text-text-secondary">
+              No memory on this server points at this record. Restore it to the graph as a shared
+              memory saying what the current version says
+              {history.own && !history.withdrawn ? ', or edit the record and publish a patch' : ''}.
+            </p>
+            {editing ? (
+              <RecordPatchEditor
+                root={root}
+                current={history.versions.find(v => v.cid === history.head)?.memory}
+                busy={busy}
+                onPublish={publishPatch}
+                onCancel={() => setEditing(false)}
+              />
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={restore}
+                  disabled={busy}
+                  className={buttonClass}
+                  data-testid="record-restore"
+                >
+                  Restore to graph
+                </button>
+                {canPatchRecord && (
+                  <button
+                    type="button"
+                    onClick={() => setEditing(true)}
+                    disabled={busy}
+                    className={buttonClass}
+                    data-testid="record-patch-edit"
+                  >
+                    Edit and publish a patch
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
         )}
 
         {canAct && (

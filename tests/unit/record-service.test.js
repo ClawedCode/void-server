@@ -72,7 +72,14 @@ function setup() {
       for (const memory of memories.values()) if (memory.record?.root === root) memory.record.withdrawnAt = at
     },
     rootInUse: async (root, exceptId) => [...memories.values()].some((m) => m.id !== exceptId && m.record?.root === root),
-    setKept: async (id, at) => { keptCalls.push([id, at]) }
+    setKept: async (id, at) => { keptCalls.push([id, at]) },
+    memoryOfRoot: async (root) => [...memories.values()].find((m) => m.record?.root === root)?.id ?? null,
+    memoriesOfRoots: async (roots) => new Map([...memories.values()].filter((m) => roots.includes(m.record?.root)).map((m) => [m.record.root, m.id])),
+    // Like the real one: creates the memory, or keeps one a failed restore left with that id, with the snapshot's fields
+    restoreMemory: async (id, snapshot) => {
+      const kept = memories.get(id)
+      memories.set(id, { id, content: { text: snapshot.text, context: snapshot.context, impact: '', significance: 'normal' }, category: snapshot.category, stage: snapshot.stage, importance: snapshot.importance, timestamp: snapshot.timestamp, tags: snapshot.tags, scope: 'shared', record: kept?.record ?? null })
+    }
   }
   const features = { isEnabled: () => true }
   // One second later on every call, so records sort by time
@@ -842,6 +849,180 @@ test('ownHeads passes the store heads through', async () => {
   assert.deepEqual(heads, [{ author, head: own.cid, count: 1 }])
 })
 
+// Another author's record, stored as mirrored from a peer
+const signOther = (message) => bs58.encode(nacl.sign.detached(Buffer.from(message, 'utf-8'), other.secretKey))
+let otherTick = 0
+const mirroredRecord = async (store, fields) => {
+  const built = buildRecord({ author: otherAuthor, createdAt: new Date(Date.UTC(2026, 11, 1, 0, 0, otherTick++)).toISOString(), prev: null, root: null, target: null, memory: null, note: null, ...fields }, signOther)
+  await store.add({ cid: built.cid, bytes: built.bytes, origin: peerOrigin('void-a') })
+  return built
+}
+
+test('a record dropped from the mirror shows in its history as unavailable and dropped', async () => {
+  const { service, store } = setup()
+  const root = await mirroredRecord(store, { kind: 'publish', memory: snapshotOf(fakeMemory('x', 'Theirs.')) })
+  const patch = await mirroredRecord(store, { kind: 'patch', root: root.cid, target: root.cid, prev: root.cid, memory: snapshotOf(fakeMemory('x', 'Theirs, corrected.')) })
+  const gone = await mirroredRecord(store, { kind: 'invalidate', root: root.cid, target: root.cid, prev: patch.cid })
+  assert.equal((await service.history(root.cid)).head, patch.cid)
+
+  await store.drop(patch.cid)
+  await store.drop(gone.cid)
+  const history = await service.history(root.cid)
+  assert.equal(history.head, root.cid)
+  assert.equal(history.withdrawn, null)
+  assert.deepEqual(history.unavailable.sort(), [patch.cid, gone.cid].sort())
+  assert.deepEqual(history.dropped.sort(), [patch.cid, gone.cid].sort())
+
+  await store.drop(root.cid)
+  await assert.rejects(service.history(root.cid), (e) => e.status === 404 && /dropped from this server/.test(e.message))
+})
+
+test('the dropped records of a root survive a reload of the store log', async () => {
+  const { dir, store } = setup()
+  const root = await mirroredRecord(store, { kind: 'publish', memory: snapshotOf(fakeMemory('x', 'Theirs.')) })
+  const patch = await mirroredRecord(store, { kind: 'patch', root: root.cid, target: root.cid, prev: root.cid, memory: snapshotOf(fakeMemory('x', 'Again.')) })
+  await store.drop(patch.cid)
+  const reloaded = createRecordStore({ dir })
+  assert.deepEqual(await reloaded.listDropped({ root: root.cid }), [{ cid: patch.cid, kind: 'patch', author: otherAuthor, root: root.cid, target: root.cid }])
+  assert.deepEqual(await reloaded.listDropped({ root: 'bafkreiother' }), [])
+  // Held again: no longer dropped
+  await reloaded.add({ cid: patch.cid, bytes: patch.bytes, origin: peerOrigin('void-a') })
+  assert.deepEqual(await reloaded.listDropped({ root: root.cid }), [])
+})
+
+test('a dropped patch by the root author blocks patching like a missing one', async () => {
+  const ctx = setup()
+  const { service, store, memories } = ctx
+  const first = await service.publishMemory('m1')
+  // The same author's patch signed on another machine, mirrored here, then dropped
+  const theirs = buildRecord({ kind: 'patch', author, createdAt: '2026-12-11T01:00:00.000Z', prev: first.cid, root: first.cid, target: first.cid, memory: snapshotOf(fakeMemory('x', 'Elsewhere.')), note: null }, (m) => ctx.wallet.sign(author, m))
+  await store.add({ cid: theirs.cid, bytes: theirs.bytes, origin: peerOrigin('void-b') })
+  await store.drop(theirs.cid)
+  memories.get('m1').content.text = 'Edited here.'
+  await refusesWithoutWriting(ctx, () => service.patchMemory('m1'), 409, /not available on this server/)
+})
+
+test('publishing again gives a withdrawn memory a new root and leaves the old record withdrawn', async () => {
+  const ctx = setup()
+  const { service, memories, pointers } = ctx
+  const first = await service.publishMemory('m1')
+  await refusesWithoutWriting(ctx, () => service.republishMemory('m1'), 409, /Only a memory whose record was withdrawn/)
+  const gone = await service.withdraw(first.cid)
+  memories.get('m1').content.text = 'Said again, better.'
+
+  const again = await service.republishMemory('m1')
+  assert.notEqual(again.cid, first.cid)
+  assert.equal(again.record.kind, 'publish')
+  assert.equal(again.record.prev, gone.cid)
+  assert.equal(again.record.memory.text, 'Said again, better.')
+  assert.deepEqual(pointers.get('m1'), pointersFor(again.cid, again.cid, author, snapshotOf(memories.get('m1'))))
+  assert.equal((await service.history(first.cid)).withdrawn.cid, gone.cid)
+  assert.equal((await service.history(again.cid)).withdrawn, null)
+})
+
+test('publishing again is refused for an imported, unpublished, unshared or missing memory', async () => {
+  const ctx = setup()
+  const { service, memories } = ctx
+  await refusesWithoutWriting(ctx, () => service.republishMemory('nope'), 404, /Memory not found/)
+  await refusesWithoutWriting(ctx, () => service.republishMemory('m2'), 409, /has no published record/)
+  const first = await service.publishMemory('m1')
+  await service.withdraw(first.cid)
+  memories.get('m1').scope = 'private'
+  await refusesWithoutWriting(ctx, () => service.republishMemory('m1'), 400, /Only shared memories/)
+  memories.set('m3', { ...fakeMemory('m3', 'Theirs.'), source: 'record', record: { root: first.cid, head: first.cid, withdrawnAt: '2026-01-01T00:00:00.000Z' } })
+  await refusesWithoutWriting(ctx, () => service.republishMemory('m3'), 409, /imported from another author/)
+})
+
+test('restoring an own record whose memory is gone writes a shared memory pointing at the current version', async () => {
+  const ctx = setup()
+  const { service, memories, pointers } = ctx
+  const first = await service.publishMemory('m1')
+  memories.get('m1').content.text = 'Corrected.'
+  const patch = await service.patchMemory('m1')
+  assert.deepEqual(await service.ownRootMemory(first.cid), { memoryId: 'm1' })
+  await assert.rejects(service.restore(first.cid), (e) => e.status === 409 && /A memory already points at this record \(m1\)/.test(e.message))
+
+  memories.delete('m1')
+  assert.deepEqual(await service.ownRootMemory(first.cid), { memoryId: null })
+  const signed = ctx.signCalls.length
+  const restored = await service.restore(first.cid)
+  assert.equal(ctx.signCalls.length, signed, 'restoring writes no record')
+  assert.deepEqual(restored, { id: restored.id, root: first.cid, head: patch.cid })
+  const memory = memories.get(restored.id)
+  assert.equal(memory.content.text, 'Corrected.')
+  assert.equal(memory.scope, 'shared')
+  assert.deepEqual(pointers.get(restored.id), pointersFor(first.cid, patch.cid, author, patch.record.memory))
+  assert.deepEqual(snapshotOf(memory), patch.record.memory)
+})
+
+test('restoring a withdrawn record marks the memory withdrawn; other CIDs are not restored', async () => {
+  const { service, memories, pointers, store } = setup()
+  const first = await service.publishMemory('m1')
+  const gone = await service.withdraw(first.cid)
+  memories.delete('m1')
+  const restored = await service.restore(first.cid)
+  assert.equal(pointers.get(restored.id).withdrawnAt, gone.record.createdAt)
+
+  await assert.rejects(service.restore(gone.cid), (e) => e.status === 404)
+  await assert.rejects(service.restore('bafkreiunknown'), (e) => e.status === 404)
+  const theirs = await mirroredRecord(store, { kind: 'publish', memory: snapshotOf(fakeMemory('x', 'Theirs.')) })
+  await assert.rejects(service.restore(theirs.cid), (e) => e.status === 404)
+  assert.equal(await service.ownRootMemory(theirs.cid), null)
+})
+
+test('patching from the record alone changes the given fields of the current version', async () => {
+  const ctx = setup()
+  const { service, memories } = ctx
+  const first = await service.publishMemory('m1')
+  await assert.rejects(service.patchRecord(first.cid, { fields: { text: 'x' } }), (e) => e.status === 409 && /edit that memory/.test(e.message))
+  memories.delete('m1')
+
+  const { cid, record } = await service.patchRecord(first.cid, { fields: { text: 'From the record.', tags: ['z', 'a', 'z'] }, note: 'Reworded.' })
+  assert.equal(record.kind, 'patch')
+  assert.equal(record.target, first.cid)
+  assert.equal(record.root, first.cid)
+  assert.equal(record.note, 'Reworded.')
+  assert.deepEqual(record.memory, { ...first.record.memory, text: 'From the record.', tags: ['a', 'z'] })
+  const history = await service.history(first.cid)
+  assert.equal(history.head, cid)
+
+  // The next one targets the patch
+  const second = await service.patchRecord(first.cid, { fields: { importance: 0.9 } })
+  assert.equal(second.record.target, cid)
+  assert.equal(second.record.memory.importance, 0.9)
+})
+
+test('patching from the record refuses before writing anything', async () => {
+  const ctx = setup()
+  const { service, memories, store } = ctx
+  const first = await service.publishMemory('m1')
+  memories.delete('m1')
+  await refusesWithoutWriting(ctx, () => service.patchRecord(first.cid, { fields: {} }), 409, /Nothing has changed/)
+  await refusesWithoutWriting(ctx, () => service.patchRecord(first.cid, { fields: { text: first.record.memory.text } }), 409, /Nothing has changed/)
+  await refusesWithoutWriting(ctx, () => service.patchRecord(first.cid, {}), 400, /memory must be an object/)
+  await refusesWithoutWriting(ctx, () => service.patchRecord(first.cid, { fields: { tags: 'a,b' } }), 400, /tags must be a list/)
+  await refusesWithoutWriting(ctx, () => service.patchRecord(first.cid, { fields: { text: '' } }), 400, /text must be/)
+  await refusesWithoutWriting(ctx, () => service.patchRecord(first.cid, { fields: { category: 'Not A Label' } }), 400, /category/)
+  await refusesWithoutWriting(ctx, () => service.patchRecord('bafkreiunknown', { fields: { text: 'x' } }), 404, /Record not found/)
+  const theirs = await mirroredRecord(store, { kind: 'publish', memory: snapshotOf(fakeMemory('x', 'Theirs.')) })
+  await refusesWithoutWriting(ctx, () => service.patchRecord(theirs.cid, { fields: { text: 'x' } }), 404, /Record not found/)
+  ctx.wallet.author = () => otherAuthor
+  await refusesWithoutWriting(ctx, () => service.patchRecord(first.cid, { fields: { text: 'x' } }), 409, /another wallet/)
+  ctx.wallet.author = () => author
+  await service.withdraw(first.cid)
+  await refusesWithoutWriting(ctx, () => service.patchRecord(first.cid, { fields: { text: 'x' } }), 409, /withdrawn/)
+})
+
+test('ownRootMemories maps the roots a memory points at, and is null when the graph cannot say', async () => {
+  const { service, graph } = setup()
+  const first = await service.publishMemory('m1')
+  assert.deepEqual(await service.ownRootMemories([first.cid, 'bafkreinone']), new Map([[first.cid, 'm1']]))
+  graph.memoriesOfRoots = async () => { throw new Error('graph down') }
+  assert.equal(await service.ownRootMemories([first.cid]), null)
+  graph.memoryOfRoot = async () => { throw new Error('graph down') }
+  assert.deepEqual(await service.ownRootMemory(first.cid), { memoryId: undefined })
+})
+
 test('a record IPFS took but the store could not keep is unpinned again, and a retry writes one record', async (t) => {
   const { service, store, pointers, addCalls, removeCalls } = setup()
   const errors = t.mock.method(console, 'error', () => {})
@@ -1227,4 +1408,89 @@ test('the pin sweep keeps a pin whose object file is on disk in any spelling, or
   ipfs.listPins = async () => [pinOf(unlistedV0), pinOf(shared), pinOf(shared, { type: 'file', source: 'upload', name: 'upload.txt' }), pinOf(orphan)]
   assert.deepEqual(await service.sweepUnstoredPins({ before: START }), { unpinned: [orphan], failed: null })
   assert.deepEqual(removeCalls, [orphan])
+})
+
+test('a retry of Publish again after the pointer write failed reuses the root it signed', async () => {
+  const { service, store, memories, graph, pointers } = setup()
+  const first = await service.publishMemory('m1')
+  await service.withdraw(first.cid)
+  memories.get('m1').content.text = 'Said again.'
+  const setPointers = graph.setRecordPointers
+  graph.setRecordPointers = async () => { throw new Error('neo4j down') }
+  await assert.rejects(service.republishMemory('m1'), /neo4j down/)
+  graph.setRecordPointers = setPointers
+  const publishes = async () => (await store.list()).filter((e) => e.kind === 'publish').map((e) => e.cid)
+  const signed = (await publishes()).filter((cid) => cid !== first.cid)
+  assert.equal(signed.length, 1)
+
+  const retry = await service.republishMemory('m1')
+  assert.equal(retry.reused, true)
+  assert.equal(retry.cid, signed[0])
+  assert.deepEqual(await publishes(), [first.cid, signed[0]])
+  assert.equal(pointers.get('m1').root, signed[0])
+})
+
+test('Publish again of an unchanged memory never reuses the withdrawn root', async () => {
+  const { service, memories } = setup()
+  const first = await service.publishMemory('m1')
+  await service.withdraw(first.cid)
+  const again = await service.republishMemory('m1')
+  assert.notEqual(again.cid, first.cid)
+  assert.equal(again.reused, false)
+  assert.equal(memories.get('m1').record.root, again.cid)
+})
+
+test('a retry of Restore to graph after a failed write finishes the same memory', async () => {
+  const { service, memories, graph, pointers } = setup()
+  const first = await service.publishMemory('m1')
+  memories.delete('m1')
+  const setPointers = graph.setRecordPointers
+  graph.setRecordPointers = async () => { throw new Error('neo4j down') }
+  await assert.rejects(service.restore(first.cid), /neo4j down/)
+  graph.setRecordPointers = setPointers
+  assert.equal(memories.size, 2)
+
+  const restored = await service.restore(first.cid)
+  assert.equal(restored.id, `mem_rec_${first.cid}`)
+  assert.equal(memories.size, 2, 'no second memory')
+  assert.equal(pointers.get(restored.id).root, first.cid)
+  await assert.rejects(service.restore(first.cid), (e) => e.status === 409)
+})
+
+test('Restore to graph refuses a memory with the restored id that is not an earlier restore of this record', async () => {
+  const { service, memories, pointers } = setup()
+  const first = await service.publishMemory('m1')
+  const snapshot = first.record.memory
+  memories.delete('m1')
+  const id = `mem_rec_${first.cid}`
+  const clash = (memory) => memories.set(id, { ...fakeMemory(id, snapshot.text), ...memory })
+  for (const memory of [
+    { source: 'federation' },
+    { content: { text: 'Something else.', context: '', impact: '', significance: 'normal' } },
+    { record: { root: 'bafkreiotherroot', head: 'bafkreiotherroot' } }
+  ]) {
+    clash(memory)
+    const before = JSON.stringify(memories.get(id))
+    await assert.rejects(service.restore(first.cid), (e) => e.status === 409 && /not an earlier restore of this record/.test(e.message))
+    assert.equal(JSON.stringify(memories.get(id)), before, 'left as it was')
+    assert.equal(pointers.has(id), false)
+  }
+
+  // What a failed restore of this root leaves is taken over
+  clash({ source: 'manual', tags: ['auto'] })
+  const restored = await service.restore(first.cid)
+  assert.equal(restored.id, id)
+  assert.deepEqual(memories.get(id).tags, snapshot.tags)
+  assert.equal(pointers.get(id).root, first.cid)
+})
+
+test('pointImported refuses a version or root dropped from the mirror, so an approval racing a drop is undone', async () => {
+  const { service, store, pointers } = setup()
+  const root = await mirroredRecord(store, { kind: 'publish', memory: snapshotOf(fakeMemory('x', 'Theirs.')) })
+  const fix = await mirroredRecord(store, { kind: 'patch', root: root.cid, target: root.cid, prev: root.cid, memory: snapshotOf(fakeMemory('x', 'Theirs, fixed.')) })
+  await store.drop(fix.cid)
+  await assert.rejects(service.pointImported('m1', { root: root.cid, head: fix.cid }), (e) => e.status === 409)
+  await store.drop(root.cid)
+  await assert.rejects(service.pointImported('m1', { root: root.cid, head: root.cid }), (e) => e.status === 409)
+  assert.equal(pointers.has('m1'), false)
 })

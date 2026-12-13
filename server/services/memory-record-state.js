@@ -23,6 +23,11 @@ const isWithdrawnImport = (m) => {
   return Boolean(withdrawnAt) && !kept
 }
 
+// The id prefix of a memory Restore to graph writes for an own record (`mem_rec_<root CID>`, record-service). It is
+// reserved: a proposed memory never keeps an id with it (memory-inbox), so a restore can tell its own memory apart.
+const RESTORED_ID_PREFIX = 'mem_rec_'
+const isRestoredId = (id) => typeof id === 'string' && id.startsWith(RESTORED_ID_PREFIX)
+
 const CYPHER_VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/
 const checkVariable = (variable) => {
   if (!CYPHER_VARIABLE.test(variable)) throw new Error(`Not a Cypher variable: ${variable}`)
@@ -42,4 +47,4 @@ const notWithdrawnImport = (variable) => {
 const OWN_SOURCE = (variable) =>
   `NOT coalesce(${checkVariable(variable)}.source, '') IN [${[...UNTRUSTED_SOURCES].map(s => `'${s}'`).join(', ')}]`
 
-module.exports = { RECORD_SOURCE, UNTRUSTED_SOURCES, isUntrustedSource, isWithdrawnImport, notWithdrawnImport, OWN_SOURCE }
+module.exports = { RECORD_SOURCE, UNTRUSTED_SOURCES, isUntrustedSource, isWithdrawnImport, notWithdrawnImport, OWN_SOURCE, RESTORED_ID_PREFIX, isRestoredId }

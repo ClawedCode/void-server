@@ -249,8 +249,9 @@ const FederationPage = () => {
           <h1 className="text-xl font-semibold text-void-fg-primary">Federation</h1>
         </div>
         <button
+          type="button"
           onClick={fetchData}
-          className="flex items-center gap-2 px-3 py-1.5 text-sm bg-void-bg-tertiary hover:bg-void-bg-elevated rounded-lg border border-void-border transition-colors"
+          className="flex items-center gap-2 px-3 py-1.5 min-h-11 sm:min-h-0 text-sm bg-void-bg-tertiary hover:bg-void-bg-elevated rounded-lg border border-void-border transition-colors"
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           Refresh
