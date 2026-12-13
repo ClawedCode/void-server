@@ -1,6 +1,6 @@
 {
   "name": "void-server",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "Void Server",
   "main": "server/index.js",
   "engines": {
