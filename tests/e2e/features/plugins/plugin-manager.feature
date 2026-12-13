@@ -16,7 +16,7 @@ Feature: Plugin Manager
   Scenario: View installed plugins
     Then I should see "void-plugin-ascii" in the list
     And I should see "void-plugin-verify" in the list
-    And I should see "void-plugin-videodownload" in the list
+    And I should see "void-plugin-mud" in the list
 
   Scenario: Built-in plugins have badge
     Then the "void-plugin-ascii" should have a "built-in" badge

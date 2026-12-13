@@ -208,12 +208,17 @@ Tests can be filtered using Cucumber tags:
 | `@requires-ipfs` | Requires IPFS daemon |
 | `@requires-docker` | Requires Docker environment |
 | `@not-lite` | Uses routes lite mode doesn't mount (left out of `test:e2e:api`) |
+| `@federation` | Calls `/api/federation` routes: paced to the federation rate limit (below) |
 
 Run tagged tests:
 ```bash
 npm run test:e2e -- --tags "@api"
 npm run test:e2e -- --tags "not @requires-neo4j"
 ```
+
+### Federation rate limit
+
+Every `/api/federation` route counts against one limit per client address (60 calls a minute by default, [FEDERATION.md](FEDERATION.md)), and the federation scenarios make more calls than that. A `Before` hook for `@federation` scenarios (`tests/e2e/support/hooks.js`) notes the `RateLimit-Remaining` and `RateLimit-Reset` headers of each federation response and, before a scenario that would start with fewer than 15 calls left, waits for the window to reset. With the default limit a full run waits once, for up to a minute. Tag a new feature that calls federation routes `@federation`; the server needs no test setting.
 
 ## E2E Test Structure
 

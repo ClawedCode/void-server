@@ -1,4 +1,4 @@
-@api
+@api @federation
 Feature: Federation System
   As a void-server operator
   I want to federate with other void-server instances
@@ -141,6 +141,7 @@ Feature: Federation System
 
   @smoke @requires-neo4j
   Scenario: Memory export endpoint
+    Given a shared memory exists to export
     When I POST to "/api/federation/memories/export" with limit 5
     Then the response should be successful
     And the response should contain memory export manifest

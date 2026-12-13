@@ -1,4 +1,4 @@
-const { Given, When, Then } = require('@cucumber/cucumber');
+const { Given, When, Then, After } = require('@cucumber/cucumber');
 const { expect } = require('@playwright/test');
 
 Given('Neo4j is running and configured', async function () {
@@ -10,13 +10,21 @@ Given('Neo4j is running and configured', async function () {
 });
 
 Given('I have memories in the system', async function () {
-  await this.request.post(`${this.config.appUrl}/api/memories`, {
+  const response = await this.request.post(`${this.config.appUrl}/api/memories`, {
     data: {
       content: { text: 'Test memory for e2e' },
       category: 'General',
       importance: 0.5,
     },
   });
+  this.testData.seededMemoryId = response.ok() ? (await response.json()).memory?.id : null;
+});
+
+// Remove the seeded memory so runs don't pile them up in the graph
+After(async function () {
+  if (this.testData.seededMemoryId) {
+    await this.request.delete(`${this.config.appUrl}/api/memories/${this.testData.seededMemoryId}`);
+  }
 });
 
 Then('I should see the memory list or empty state', async function () {
@@ -39,7 +47,7 @@ When('I fill in the memory form', async function () {
 When('I save the memory', async function () {
   await this.page.click('button:has-text("Save")');
   // Wait for modal to close and memory list to update
-  await this.page.waitForSelector('.fixed.inset-0', { state: 'hidden', timeout: 5000 });
+  await expect(this.page.getByTestId('memory-edit-modal')).toBeHidden({ timeout: 5000 });
 });
 
 Then('the memory should appear in the list', async function () {

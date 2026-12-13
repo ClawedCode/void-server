@@ -1,4 +1,4 @@
-const { When, Then } = require('@cucumber/cucumber');
+const { Given, When, Then, After } = require('@cucumber/cucumber');
 const { expect } = require('@playwright/test');
 const crypto = require('crypto');
 
@@ -198,6 +198,21 @@ Then('the response should contain successful crypto test', async function () {
 });
 
 // Memory Sync Steps
+
+// The export only has something to hash when the graph holds a shared memory: create one, delete it after
+Given('a shared memory exists to export', async function () {
+  const response = await this.request.post(`${this.config.appUrl}/api/memories`, {
+    data: { content: { text: `E2E federation export memory ${Date.now()}` }, category: 'emergence', importance: 0.5 },
+  });
+  expect(response.status()).toBe(201);
+  this.testData.exportMemoryId = (await response.json()).memory.id;
+});
+
+After(async function () {
+  if (this.testData.exportMemoryId) {
+    await this.request.delete(`${this.config.appUrl}/api/memories/${this.testData.exportMemoryId}`);
+  }
+});
 
 When('I POST to {string} with limit {int}', async function (endpoint, limit) {
   const response = await this.request.post(`${this.config.appUrl}${endpoint}`, {

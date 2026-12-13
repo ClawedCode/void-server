@@ -111,6 +111,13 @@ BeforeAll(async function () {
   console.log(`Configured preset ${MOCK_PRESET_ID} to use mock at ${MOCK_URL} (created=${mockPresetCreated})`);
 });
 
+// Memory search and chat embed their query, and the first embedding after the model server has been idle
+// waits for the model to load. One search here starts that load before any scenario depends on it.
+// Without a graph or an embedding service the search answers at once.
+BeforeAll(async function () {
+  await apiContext.get('/api/memories/search?q=warm-up').catch(() => null);
+});
+
 AfterAll(async function () {
   // Restore the previous chat assignment, then remove the mock preset
   if (apiContext && mockPresetCreated && fs.existsSync(STATE_FILE)) {
@@ -192,6 +199,44 @@ Before({ tags: '@requires-neo4j' }, async function () {
   if (!status.neo4j?.connected) {
     return 'skipped';
   }
+});
+
+// Every /api/federation route counts against one limit per client address (60 a minute by default,
+// docs/FEDERATION.md), and the federation scenarios make more calls than that. The limiter reports its
+// state in RateLimit headers: note them on every federation response and, before a scenario that would
+// start with the window nearly used up, wait for the window to reset. A server without the limiter or
+// the route sends no such headers, so nothing waits.
+const FEDERATION_CALLS_PER_SCENARIO = 15; // more than any federation scenario makes
+const MAX_RATE_LIMIT_WAIT_MS = 120000;
+let federationLimit = null; // { limit, remaining, resetAt } from the latest federation response
+
+const noteFederationLimit = (response) => {
+  const header = (name) => parseInt(response.headers()[name], 10);
+  const [limit, remaining, reset] = [header('ratelimit-limit'), header('ratelimit-remaining'), header('ratelimit-reset')];
+  if ([limit, remaining, reset].some(Number.isNaN)) return;
+  federationLimit = { limit, remaining, resetAt: Date.now() + (reset + 1) * 1000 };
+};
+
+Before({ tags: '@federation', timeout: MAX_RATE_LIMIT_WAIT_MS + 30000 }, async function () {
+  for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
+    const send = this.request[method].bind(this.request);
+    this.request[method] = async (url, options) => {
+      const response = await send(url, options);
+      if (String(url).includes('/api/federation/')) noteFederationLimit(response);
+      return response;
+    };
+  }
+
+  // Nothing noted yet (first federation scenario of the run): ask the public manifest route
+  if (!federationLimit) await this.request.get(`${this.config.appUrl}/api/federation/manifest`);
+  if (!federationLimit) return;
+
+  const { limit, remaining, resetAt } = federationLimit;
+  const wait = Math.min(resetAt - Date.now(), MAX_RATE_LIMIT_WAIT_MS);
+  if (wait <= 0 || remaining >= Math.min(FEDERATION_CALLS_PER_SCENARIO, Math.floor(limit / 2))) return;
+  console.log(`Federation rate limit: ${remaining} of ${limit} calls left, waiting ${Math.ceil(wait / 1000)}s for the window to reset`);
+  await new Promise(resolve => setTimeout(resolve, wait));
+  federationLimit = null;
 });
 
 Before({ tags: '@ui' }, async function () {
