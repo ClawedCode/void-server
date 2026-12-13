@@ -634,7 +634,7 @@ curl -X POST http://localhost:4420/api/federation/peers/neo4j/void-b2c3d4e5/unbl
 
 ## Sharing Memories
 
-Only `shared` memories are exported, pinned or listed in the marketplace; memories scoped to a space or a person never leave the server (see [MEMORIES.md](MEMORIES.md#scopes)). Imported memories are held in the memory review inbox (Memories → Inbox) until you approve them; nothing from a peer is written to the graph or recalled before that.
+Only `shared` memories are exported, pinned or listed in the marketplace; memories scoped to a space or a person never leave the server (see [MEMORIES.md](MEMORIES.md#scopes)). An export holds only this server's own memories: one that came from a peer, the marketplace or another author's record (source `federation`, `marketplace` or `record`, withdrawn or not) is never exported ([MEMORIES.md](MEMORIES.md#memories-from-someone-else)). Imported memories are held in the memory review inbox (Memories → Inbox) until you approve them; nothing from a peer is written to the graph or recalled before that.
 
 ### What an import checks
 
@@ -670,6 +670,8 @@ curl -X POST http://localhost:4420/api/federation/memories/export \
   -H "Content-Type: application/json" \
   -d '{"minImportance": 0.8}'
 ```
+
+An export holds the newest memories that match every filter, up to `limit` (1000 when it is not given): the filters are part of the query, so memories that do not match never use up the limit. With `since`, every match (up to 10000) is read, checked against `since`, and the newest `limit` of those are exported.
 
 ### Import Memories
 

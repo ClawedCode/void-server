@@ -11,14 +11,15 @@
  * Every source returns shared memories plus memories in the caller's active scopes (memory-scope.js):
  * the scope filter is in each query, and the merged list is checked again before it is returned.
  * An imported memory whose record its author withdrew is left out unless the owner kept it
- * (memory-record-state.isWithdrawnImport).
+ * (memory-record-state.isWithdrawnImport). Like the scope filter, that check is in each query, before its
+ * LIMIT, so a withdrawn memory never takes the place of one that can be recalled; the merged list is checked
+ * again.
  */
 
 const { getNeo4jService } = require('./neo4j-service');
 const { getHybridSearch } = require('./memory-search');
 const { SHARED, activeScopes, isVisible, scopeFilter, scopeOf } = require('./memory-scope');
-const { isUntrustedSource } = require('./memory-inbox');
-const { isWithdrawnImport } = require('./memory-record-state');
+const { isUntrustedSource, isWithdrawnImport, notWithdrawnImport } = require('./memory-record-state');
 const { wrapUntrusted, neutralizeTemplateSyntax } = require('../lib/input-sanitizer');
 
 // Relevance bands used to merge the retrieval sources. Hybrid hits land in (8, 12] by fused score.
@@ -83,7 +84,7 @@ async function getMemoriesAboutUser(userHandle, limit = 3, neo4j = getNeo4jServi
 
   const result = await neo4j.read(`
     MATCH (m:Memory)-[:MENTIONS]->(u:User {handle: $userHandle})
-    WHERE ${scopeFilter('m')}
+    WHERE ${scopeFilter('m')} AND ${notWithdrawnImport('m')}
     RETURN m
     ORDER BY m.timestamp DESC
     LIMIT ${limitInt}
@@ -100,7 +101,7 @@ async function getMemoriesByCategory(category, limit = 3, neo4j = getNeo4jServic
 
   const result = await neo4j.read(`
     MATCH (m:Memory {category: $category})
-    WHERE ${scopeFilter('m')}
+    WHERE ${scopeFilter('m')} AND ${notWithdrawnImport('m')}
     RETURN m
     ORDER BY m.importance DESC, m.timestamp DESC
     LIMIT ${limitInt}
@@ -117,7 +118,7 @@ async function getRecentMemories(limit = 3, minImportance = 0.7, neo4j = getNeo4
 
   const result = await neo4j.read(`
     MATCH (m:Memory)
-    WHERE m.importance >= $minImportance AND ${scopeFilter('m')}
+    WHERE m.importance >= $minImportance AND ${scopeFilter('m')} AND ${notWithdrawnImport('m')}
     RETURN m
     ORDER BY m.timestamp DESC
     LIMIT ${limitInt}
@@ -159,7 +160,7 @@ async function retrieveRelevantMemories(context, { db = getNeo4jService(), searc
   // 1. Hybrid search on what is being said (relevance 8-12, by fused rank)
   const searchText = message || keywords.join(' ');
   if (searchText) {
-    const found = await search.search(searchText, { limit: HYBRID_CANDIDATES, scopes });
+    const found = await search.search(searchText, { limit: HYBRID_CANDIDATES, scopes, withdrawn: false });
     searchMeta = { mode: found.mode, notes: found.notes, k: found.k };
     const maxFused = 2 / (found.k + 1); // rank 1 in both lists
     allMemories.push(...found.results.map(({ memory, provenance }) => ({
@@ -187,8 +188,7 @@ async function retrieveRelevantMemories(context, { db = getNeo4jService(), searc
   // 4. Recent significant memories
   allMemories.push(...tagged(await getRecentMemories(3, 0.7, db, scopes), RELEVANCE.recent, 'recent'));
 
-  // Deduplicate (first source wins) and rank; the scope check runs again on the merged list, and withdrawn
-  // imported memories are left out
+  // Deduplicate (first source wins) and rank; the scope and withdrawn checks run again on the merged list
   const recallable = allMemories.filter(m => isVisible(m, scopes) && !isWithdrawnImport(m));
   const rankedMemories = rankMemories(deduplicateMemories(recallable));
 

@@ -7,8 +7,10 @@
  * - Retrieve memories from IPFS by CID
  * - Batch pinning for memory collections
  *
- * Only shared memories are pinned or published (scoped memories never leave the server, see
- * memory-scope.js). Imports from a CID are held in the review inbox until the owner approves them.
+ * Only this server's own shared memories are pinned or published: scoped memories never leave the server (see
+ * memory-scope.js), and a memory from someone else (source federation, marketplace or record;
+ * memory-record-state.isUntrustedSource) is never pinned as this server's own. Imports from a CID are held in the
+ * review inbox until the owner approves them.
  */
 
 const ipfsService = require('../ipfs-service');
@@ -19,12 +21,18 @@ const fs = require('fs').promises;
 const path = require('path');
 const { dataPath } = require('../../utils/data-dir');
 const { SHARED, SHARED_ONLY, isShared } = require('../memory-scope');
+const { OWN_SOURCE, isUntrustedSource } = require('../memory-record-state');
 const { getRecordService, RECORD_UNPIN_REFUSAL } = require('./records/record-service');
 const { getMemoryInbox, registerApprovalHook } = require('../memory-inbox');
 
 const notShared = (ids) => ({
   success: false,
   error: `Only shared memories can be pinned or published; scoped: ${ids.slice(0, 10).join(', ')}`
+});
+
+const notOwn = (ids) => ({
+  success: false,
+  error: `Only this server's own memories can be pinned or published; from someone else: ${ids.slice(0, 10).join(', ')}`
 });
 
 // Quality threshold for auto-pinning
@@ -91,6 +99,7 @@ function serializeMemory(memory) {
  */
 async function pinMemory(memory, options = {}) {
   if (!isShared(memory)) return notShared([memory.id]);
+  if (isUntrustedSource(memory.source)) return notOwn([memory.id]);
   if (memory.recordRoot) return { success: false, error: 'This memory is already published as a record.' };
   await initialize();
 
@@ -156,6 +165,8 @@ async function pinMemory(memory, options = {}) {
 async function pinMemoryCollection(memories, metadata = {}) {
   const scoped = memories.filter(m => !isShared(m)).map(m => m.id);
   if (scoped.length) return notShared(scoped);
+  const others = memories.filter(m => isUntrustedSource(m.source)).map(m => m.id);
+  if (others.length) return notOwn(others);
   await initialize();
 
   const collectionDir = path.join(TEMP_DIR, `collection-${Date.now()}`);
@@ -271,6 +282,7 @@ async function autoPinHighQualityMemories(options = {}) {
     WHERE COALESCE(m.qualityScore, 0) >= $threshold
       AND m.ipfsCid IS NULL
       AND ${SHARED_ONLY('m')}
+      AND ${OWN_SOURCE('m')}
     RETURN m
     ORDER BY m.qualityScore DESC
     LIMIT $limit
@@ -440,10 +452,11 @@ async function publishMemoryToPinata(memoryId) {
   // Get memory CID
   const result = await neo4j.read(`
     MATCH (m:Memory {id: $memoryId})
-    RETURN m.ipfsCid as cid, m.content as content, m.scope as scope
+    RETURN m.ipfsCid as cid, m.content as content, m.scope as scope, m.source as source
   `, { memoryId });
 
   if (result[0] && !isShared(result[0])) return notShared([memoryId]);
+  if (result[0] && isUntrustedSource(result[0].source)) return notOwn([memoryId]);
   const cid = result[0]?.cid;
   if (!cid) {
     return { success: false, error: 'Memory not pinned to local IPFS' };

@@ -4,12 +4,13 @@
 //   listChats()        chat metadata: id, title, templateId, space, createdAt, updatedAt, messageCount
 //   chatMessages(id)   the active branch's user and assistant text turns ({ role, content, timestamp }), or null
 //   listMemories()     every memory (up to 10000): id, text, context, category, scope, importance, tags, source,
-//                      timestamp and `untrusted` (true for federation and marketplace memories); never embeddings
+//                      timestamp and `untrusted` (true for federation, marketplace and imported record memories); never
+//                      embeddings
 //
 // Nothing here writes, and wallets, secrets and keys are out of reach. The chat store and memory service are
 // injectable (tests); the defaults load lazily so the Neo4j driver is only pulled in when a plugin reads memories.
 const { isSafeId } = require('../../lib/safe-path')
-const { isUntrustedSource } = require('../memory-inbox')
+const { isUntrustedSource } = require('../memory-record-state')
 const { scopeOf } = require('../memory-scope')
 
 const MAX_MEMORIES = 10000
