@@ -2,6 +2,8 @@
 // its CSP and sandbox script keep track code off the network. WebRTC constructors are gone and cannot be
 // put back, fetch and XHR reach no host, forms cannot submit and <base> cannot be set. Skipped cleanly when
 // Chrome/Chromium is missing.
+// page.evaluate bodies run in the page
+/* global window, document, XMLHttpRequest */
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { findChrome } = require('../../server/services/chrome-finder')
