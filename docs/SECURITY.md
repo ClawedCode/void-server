@@ -297,7 +297,7 @@ Federation is described in full, as the code stands, in [FEDERATION.md](FEDERATI
 - **Signed Announcements**: DHT announcements need the node's Ed25519 signature (unless `DHT_REQUIRE_SIGNED_ANNOUNCEMENTS=false`); an unsigned description of a node can add it, never change it
 - **Node ID Verification**: `nodeId` must equal `sha256(publicKey)` to prevent spoofing
 - **Timestamp Validation**: an announcement is refused when more than 5 minutes old or a minute ahead. Within that window the same announcement can be delivered again; it only repeats what the node said
-- **SSRF Protection**: every request to a peer goes through one endpoint check at the point of use: loopback, private, link-local, unique-local and unspecified addresses (IPv4 and IPv6, in every notation), local names and URLs with credentials are refused, and redirects are not followed. Names are not resolved, so DNS rebinding is a documented residual risk ([FEDERATION.md](./FEDERATION.md#ssrf-protection))
+- **SSRF Protection**: every request to a peer goes through one endpoint check at the point of use: loopback, private, link-local, unique-local and unspecified addresses (IPv4 and IPv6, in every notation), local names and URLs with credentials are refused, and redirects are not followed. A name is resolved when the connection is made: a request is refused when any address the name resolves to is not public, and the connection uses only the addresses that were checked, so DNS rebinding cannot swap in a private one ([FEDERATION.md](./FEDERATION.md#ssrf-protection))
 - **Routing table and peer addresses**: an unsigned description of a node (a `find-node` answer, a requester) can add a node and never changes or removes one; a known peer's address changes only by the owner or by an announcement signed with the key on record ([FEDERATION.md](./FEDERATION.md#address-changes))
 
 ### Rate Limiting & DoS Protection
@@ -374,7 +374,7 @@ Memories and audio tracks shared via federation are signed twice:
 
 ### Residual Risks
 
-Not covered, as the code stands ([FEDERATION.md](FEDERATION.md#residual-risks) has the details): DNS rebinding of peer endpoints; the record of accepted proofs lives in memory, so a proof captured in the 5 minutes before a restart can be used once more; request bodies are not signed, so servers should talk over HTTPS; export manifests name neither the server they were made for nor a time limit, so an older export of a peer stays importable where that peer is the expected source; the relay hub's word for senders and new peers' keys; and the built-in bootstrap node (the relay hub's origin) is `trusted` by default.
+Not covered, as the code stands ([FEDERATION.md](FEDERATION.md#residual-risks) has the details): the record of accepted proofs lives in memory, so a proof captured in the 5 minutes before a restart can be used once more; request bodies are not signed, so servers should talk over HTTPS; export manifests name neither the server they were made for nor a time limit, so an older export of a peer stays importable where that peer is the expected source; the relay hub's word for senders and new peers' keys; and the built-in bootstrap node (the relay hub's origin) is `trusted` by default.
 
 ### Security Configuration
 

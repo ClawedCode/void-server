@@ -1,21 +1,12 @@
 // Outbound HTTP to another server: a peer, a bootstrap node or the relay hub's REST API. Every such
 // request goes through peerRequest(), the one place for the check on where the request may go, the
 // signed identity headers, the timeout, the status and JSON check and the cap on how much of an
-// answer is read.
+// answer is read. The request itself is @clawedcode/federation-bootstrap's requestChecked().
+const { requestChecked, isRelayOnly, parseJson } = require('@clawedcode/federation-bootstrap');
 const { FEDERATION_MAX_BODY_SIZE } = require('../../middleware/body-parser');
-const { readCapped, readCappedText, BodyTooLargeError, parseJson } = require('../../lib/http-client');
 const { validateFederationEndpoint } = require('../../utils/endpoint-validation');
 const { getRelayUrl } = require('./bootstrap-nodes');
 const { signRequest, legacyPeersAllowed } = require('./peer-trust');
-
-const DEFAULT_TIMEOUT_MS = 10000;
-
-/**
- * True for a peer known only through the relay hub (endpoint `relay://<serverId>`). Such a peer has
- * no address this server can open a connection to, and nothing is requested from it through the hub:
- * see "Relay-only peers" in docs/FEDERATION.md.
- */
-const isRelayOnly = (endpoint) => /^relay:\/\//i.test(String(endpoint || '').trim());
 
 /** What the owner is told when `action` ('direct sync', 'verification'...) is tried on a relay-only peer. */
 const relayOnlyError = (action) => `This peer is reachable only through the relay; ${action} needs a reachable address`;
@@ -36,46 +27,6 @@ function signedIdentityHeaders(federation, { audience, method, path }) {
     'x-federation-proof': proof,
     ...(legacyPeersAllowed() && { 'x-federation-signature': federation.sign({ serverId, timestamp }) })
   };
-}
-
-async function send(origin, path, { body, headers, signedBy, audience, timeout, maxBytes, json, raw }) {
-  const hasBody = body !== undefined;
-  const method = hasBody ? 'POST' : 'GET';
-  const response = await fetch(`${origin}${path}`, {
-    method,
-    headers: {
-      ...(hasBody && { 'Content-Type': 'application/json' }),
-      ...(signedBy && signedIdentityHeaders(signedBy, { audience, method, path })),
-      ...headers
-    },
-    ...(hasBody && { body: JSON.stringify(body) }),
-    // A redirect would send the request on to an address nothing has checked
-    redirect: 'manual',
-    signal: AbortSignal.timeout(timeout)
-  });
-  const { status } = response;
-
-  if (status >= 300 && status < 400) {
-    await response.body?.cancel();
-    return { ok: false, status, error: `HTTP ${status}: redirects are not followed` };
-  }
-  if (response.ok && raw) {
-    const bytes = await readCapped(response, maxBytes).catch(err => (err instanceof BodyTooLargeError ? null : Promise.reject(err)));
-    return bytes ? { ok: true, status, bytes } : { ok: false, status, error: `Answer is larger than ${maxBytes} bytes` };
-  }
-  if (response.ok && !json) {
-    await response.body?.cancel();
-    return { ok: true, status };
-  }
-
-  const text = await readCappedText(response, maxBytes);
-  if (!response.ok) {
-    return { ok: false, status, error: `HTTP ${status}${response.statusText ? ` ${response.statusText}` : ''}`, text: text || '' };
-  }
-  if (text === null) return { ok: false, status, error: `Answer is larger than ${maxBytes} bytes` };
-
-  const parsed = parseJson(text);
-  return parsed ? { ok: true, status, data: parsed.value } : { ok: false, status, error: 'Answer is not JSON' };
 }
 
 /**
@@ -114,11 +65,16 @@ function relayRequest(path, options = {}) {
   return checkedRequest(validateFederationEndpoint(getRelayUrl(), { allowPrivate: true }), path, options);
 }
 
-function checkedRequest(target, path, options) {
-  if (!target.ok) return Promise.resolve({ ok: false, status: 0, error: `Request refused: ${target.reason}` });
-
-  const { timeout = DEFAULT_TIMEOUT_MS, maxBytes = FEDERATION_MAX_BODY_SIZE, json = true } = options;
-  return send(target.origin, path, { ...options, timeout, maxBytes, json })
+// The request with this server's defaults: the federation body cap, and signed identity headers for
+// `signedBy` (made only for a target the endpoint check let through; a failure to sign resolves as an error)
+function checkedRequest(target, path, { signedBy, audience, headers, ...options }) {
+  const method = options.body === undefined ? 'GET' : 'POST';
+  return Promise.resolve()
+    .then(() => requestChecked(target, path, {
+      ...options,
+      maxBytes: options.maxBytes ?? FEDERATION_MAX_BODY_SIZE,
+      headers: { ...(target.ok && signedBy && signedIdentityHeaders(signedBy, { audience, method, path })), ...headers }
+    }))
     .catch(err => ({ ok: false, status: 0, error: err.message }));
 }
 
