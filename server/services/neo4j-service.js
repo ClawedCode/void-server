@@ -591,7 +591,9 @@ class Neo4jService {
       RETURN m.id AS id, m.category AS category, m.stage AS stage, m.timestamp AS timestamp, m.tags AS tags,
              m.importance AS importance, m.source AS source, m.recordRoot IS NOT NULL AS recorded,
              m.recordWithdrawnAt IS NOT NULL AS withdrawn, size(coalesce(m.mergedFrom, [])) AS merged,
-             EXISTS { MATCH (:Memory)-[s:SUPERSEDES]->(m) WHERE s.revokedAt IS NULL } AS superseded,
+             EXISTS {
+               MATCH (n:Memory)-[s:SUPERSEDES]->(m) WHERE s.revokedAt IS NULL AND ${notWithdrawnImport('n')}
+             } AS superseded,
              left(coalesce(m.content, ''), $previewLength) AS contentPreview, relationships
       ORDER BY timestamp DESC
     `;

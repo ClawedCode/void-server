@@ -17,7 +17,8 @@ const edgeCode = (edge, target) => {
 /**
  * Index the graph API answer: nodes in the server's order, a Map from id to index, memory, user and entity index
  * lists, edges as a Uint32Array of index pairs (an edge to an unknown node is dropped) with their kinds (EDGE) and
- * whether the owner revoked them, each node's neighbours over live edges, and the live pairs the layout pulls on.
+ * whether the owner revoked them, each node's neighbours over live edges and, apart, over revoked ones, and the live
+ * pairs the layout pulls on.
  */
 export const indexGraph = ({ nodes = [], edges = [] } = {}) => {
   const indexById = new Map(nodes.map((n, i) => [n.id, i]));
@@ -32,6 +33,7 @@ export const indexGraph = ({ nodes = [], edges = [] } = {}) => {
   const revoked = [];
   const live = [];
   const neighbors = nodes.map(() => []);
+  const revokedNeighbors = nodes.map(() => []);
   for (const edge of edges) {
     const a = indexById.get(edge.source);
     const b = indexById.get(edge.target);
@@ -39,7 +41,11 @@ export const indexGraph = ({ nodes = [], edges = [] } = {}) => {
     pairs.push(a, b);
     types.push(edgeCode(edge, nodes[b]));
     revoked.push(edge.revoked ? 1 : 0);
-    if (edge.revoked) continue;
+    if (edge.revoked) {
+      revokedNeighbors[a].push(b);
+      revokedNeighbors[b].push(a);
+      continue;
+    }
     live.push(a, b);
     neighbors[a].push(b);
     neighbors[b].push(a);
@@ -55,8 +61,20 @@ export const indexGraph = ({ nodes = [], edges = [] } = {}) => {
     edgeRevoked: Uint8Array.from(revoked),
     layoutPairs: Uint32Array.from(live),
     neighbors,
+    revokedNeighbors,
   };
 };
+
+/** A node's neighbours over the links that show: live ones, and revoked ones too with `showRevoked` */
+export const linkedTo = (graph, i, showRevoked = false) =>
+  showRevoked ? [...graph.neighbors[i], ...graph.revokedNeighbors[i]] : graph.neighbors[i];
+
+/**
+ * The users or entities (`indices`) worth listing: those a link that shows reaches. One named only by links the
+ * owner revoked is left out until revoked links show.
+ */
+export const listedNodes = (graph, indices, { showRevoked = false } = {}) =>
+  indices.filter(i => linkedTo(graph, i, showRevoked).length > 0);
 
 /** Which edges show (1): revoked ones only with `showRevoked` (both ends must show as well; the 3D view checks) */
 export const edgeMask = (graph, { showRevoked = false } = {}) =>
@@ -111,7 +129,8 @@ export const layoutGroups = (nodes, mode, clusters) => {
  * Which nodes show (1) or hide (0): categories switched off, users or entities hidden, the search text, the time
  * cutoff (memories created after it are hidden; users and entities stay while one of their memories shows) and one
  * entity's neighbourhood (`entityFocus`, a node index: only the memories that name it, and the entity). Search
- * matches the text preview, tags, category, a username or an entity name.
+ * matches the text preview, tags, category, a username or an entity name. A user or entity shows only beside a link
+ * that shows: links the owner revoked count only with `showRevoked`.
  */
 export const visibilityMask = (
   graph,
@@ -122,13 +141,15 @@ export const visibilityMask = (
     search = '',
     until = null,
     entityFocus = null,
+    showRevoked = false,
   }
 ) => {
-  const { nodes, neighbors } = graph;
+  const { nodes } = graph;
   const mask = new Uint8Array(nodes.length);
   const term = search.trim().toLowerCase();
   const cutoff = until === null ? null : Number(until);
-  const naming = entityFocus === null ? null : new Set(neighbors[entityFocus] || []);
+  const links = i => linkedTo(graph, i, showRevoked);
+  const naming = entityFocus === null ? null : new Set(links(entityFocus));
   nodes.forEach((node, i) => {
     if (node.type !== 'memory') return;
     if (naming && !naming.has(i)) return;
@@ -147,8 +168,9 @@ export const visibilityMask = (
   if (showUsers) {
     nodes.forEach((node, i) => {
       if (node.type !== 'user') return;
-      const named = term && node.username?.toLowerCase().includes(term);
-      const linked = neighbors[i].some(j => mask[j] === 1);
+      const reachable = links(i);
+      const named = term && reachable.length > 0 && node.username?.toLowerCase().includes(term);
+      const linked = reachable.some(j => mask[j] === 1);
       if (named || linked) mask[i] = 1;
     });
   }
@@ -159,8 +181,9 @@ export const visibilityMask = (
       return;
     }
     if (!showEntities || naming) return;
-    const named = term && node.name?.toLowerCase().includes(term);
-    const linked = neighbors[i].some(j => mask[j] === 1 && nodes[j].type === 'memory');
+    const reachable = links(i);
+    const named = term && reachable.length > 0 && node.name?.toLowerCase().includes(term);
+    const linked = reachable.some(j => mask[j] === 1 && nodes[j].type === 'memory');
     if (named || linked) mask[i] = 1;
   });
   return mask;

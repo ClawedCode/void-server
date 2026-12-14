@@ -441,6 +441,25 @@ async function recordAccess(memoryId) {
 /** How many memories the graph view gets by default and at most (the newest); `truncated` says when there are more */
 const DEFAULT_GRAPH_MEMORIES = 2000;
 const MAX_GRAPH_MEMORIES = 5000;
+// The most entity nodes the graph carries: the most named ones (by live links, then by any); `entitiesLeftOut` counts
+// the rest
+const MAX_GRAPH_ENTITIES = 500;
+
+// The entity ids to keep of the ones the records link to, at most MAX_GRAPH_ENTITIES, most named first
+function keptEntities(records) {
+  const named = new Map(); // id -> { live, all }
+  for (const record of records) {
+    for (const rel of record.relationships || []) {
+      if (!rel.entity || !rel.target) continue;
+      const count = named.get(rel.target) || { live: 0, all: 0 };
+      count.all++;
+      if (!rel.revoked) count.live++;
+      named.set(rel.target, count);
+    }
+  }
+  const ranked = [...named].sort(([a, x], [b, y]) => y.live - x.live || y.all - x.all || (a < b ? -1 : 1));
+  return { kept: new Set(ranked.slice(0, MAX_GRAPH_ENTITIES).map(([id]) => id)), total: ranked.length };
+}
 
 /**
  * Graph data for visualization: { nodes, edges, truncated, total, limit, scope }: the newest `limit` memories of the
@@ -451,7 +470,9 @@ const MAX_GRAPH_MEMORIES = 5000;
  * and username; entity nodes (ADR 0021) id, name and entityKind. Edges carry source, target, type (relates_to,
  * mentions, supersedes or contradicts; a supersedes edge runs from the newer memory to the older), kind (supports or
  * elaborates on a typed relation) and revoked (the owner revoked it: kept as history, hidden by default). An edge to a
- * memory beyond the cap is left out. 503 while Neo4j is offline.
+ * memory beyond the cap is left out, and so are entities past the most named 500 (`entitiesLeftOut` counts them).
+ * A memory counts as superseded only by a live link from a memory that is not a withdrawn import, as in recall.
+ * 503 while Neo4j is offline.
  */
 async function getGraphData({ limit = DEFAULT_GRAPH_MEMORIES, scope = null } = {}) {
   const neo4j = await requireNeo4j('the memory graph');
@@ -481,6 +502,7 @@ async function getGraphData({ limit = DEFAULT_GRAPH_MEMORIES, scope = null } = {
     contentPreview: r.contentPreview || ''
   }));
   const memoryIds = new Set(nodes.map(n => n.id));
+  const entities = keptEntities(records);
   const others = new Set();
   const edges = [];
 
@@ -488,6 +510,7 @@ async function getGraphData({ limit = DEFAULT_GRAPH_MEMORIES, scope = null } = {
     for (const rel of record.relationships || []) {
       const outside = rel.user || rel.entity;
       if (!rel.target || (!outside && !memoryIds.has(rel.target))) continue;
+      if (rel.entity && !entities.kept.has(rel.target)) continue;
       edges.push({
         source: record.id,
         target: rel.target,
@@ -503,7 +526,15 @@ async function getGraphData({ limit = DEFAULT_GRAPH_MEMORIES, scope = null } = {
     }
   }
 
-  return { nodes, edges, truncated, total, limit, scope: scope ?? { category: null, from: null, to: null } };
+  return {
+    nodes,
+    edges,
+    truncated,
+    total,
+    limit,
+    entitiesLeftOut: entities.total - entities.kept.size,
+    scope: scope ?? { category: null, from: null, to: null }
+  };
 }
 
 /**

@@ -30,6 +30,8 @@ import {
   edgeColorKey,
   edgeMask,
   indexGraph,
+  linkedTo,
+  listedNodes,
   isGraphScoped,
   layoutGroups,
   mixColors,
@@ -300,14 +302,21 @@ function NodeListPanel({
   indices,
   mask,
   activeId,
+  showRevoked,
   onPick,
   onClose,
 }) {
+  // Live links first; revoked ones are counted apart (the panel lists a node reached only by those while they show)
   const rows = useMemo(
     () =>
       indices
-        .map(i => ({ i, node: graph.nodes[i], links: graph.neighbors[i].length }))
-        .sort((a, b) => b.links - a.links),
+        .map(i => ({
+          i,
+          node: graph.nodes[i],
+          links: graph.neighbors[i].length,
+          revoked: graph.revokedNeighbors[i].length,
+        }))
+        .sort((a, b) => b.links - a.links || b.revoked - a.revoked),
     [graph, indices]
   );
   return (
@@ -330,7 +339,7 @@ function NodeListPanel({
         <p className="p-3 text-sm text-text-tertiary">{empty}</p>
       ) : (
         <ul className="max-h-96 overflow-y-auto">
-          {rows.map(({ i, node, links }) => (
+          {rows.map(({ i, node, links, revoked }) => (
             <li key={node.id}>
               <button
                 type="button"
@@ -353,6 +362,7 @@ function NodeListPanel({
                   {node.type === 'user'
                     ? `${links} mention${links === 1 ? '' : 's'}`
                     : `${links} memor${links === 1 ? 'y' : 'ies'}`}
+                  {showRevoked && revoked > 0 && ` · ${revoked} revoked`}
                 </span>
               </button>
             </li>
@@ -418,8 +428,18 @@ function GraphExplorer({
         search,
         until,
         entityFocus,
+        showRevoked,
       }),
-    [graph, hiddenCategories, showUsers, showEntities, search, until, entityFocus]
+    [graph, hiddenCategories, showUsers, showEntities, search, until, entityFocus, showRevoked]
+  );
+  // Users and entities a shown link reaches: one named only by revoked links is listed while those show
+  const listedUsers = useMemo(
+    () => listedNodes(graph, graph.userIdx, { showRevoked }),
+    [graph, showRevoked]
+  );
+  const listedEntities = useMemo(
+    () => listedNodes(graph, graph.entityIdx, { showRevoked }),
+    [graph, showRevoked]
   );
   const shownEdges = useMemo(() => edgeMask(graph, { showRevoked }), [graph, showRevoked]);
   const revokedCount = useMemo(() => graph.edgeRevoked.reduce((n, r) => n + r, 0), [graph]);
@@ -428,8 +448,8 @@ function GraphExplorer({
   const highlight = useMemo(() => {
     if (pathShown.nodes.size) return pathShown.nodes;
     if (selected === null) return null;
-    return new Set([selected, ...graph.neighbors[selected]]);
-  }, [pathShown, selected, graph]);
+    return new Set([selected, ...linkedTo(graph, selected, showRevoked)]);
+  }, [pathShown, selected, graph, showRevoked]);
 
   const colorOf = useMemo(() => {
     const context = {
@@ -649,7 +669,7 @@ function GraphExplorer({
             label="Show users"
           >
             <Users size={16} aria-hidden="true" />
-            Users ({graph.userIdx.length})
+            Users ({listedUsers.length})
           </Toggle>
           <Toggle
             pressed={showEntitiesPanel}
@@ -657,9 +677,16 @@ function GraphExplorer({
             label="Show entities"
           >
             <Tag size={16} aria-hidden="true" />
-            Entities ({graph.entityIdx.length})
+            Entities ({listedEntities.length})
           </Toggle>
         </div>
+        {graphData.entitiesLeftOut > 0 && (
+          <p className="text-xs text-text-tertiary" data-testid="graph-entities-cut">
+            Showing the {listedEntities.length.toLocaleString()} most named entities;{' '}
+            {graphData.entitiesLeftOut.toLocaleString()} more are named by these memories but left
+            out of the graph. The History tab lists every entity.
+          </p>
+        )}
         {entityFocus !== null && (
           <div
             className="flex flex-wrap items-center gap-2 text-sm"
@@ -896,7 +923,8 @@ function GraphExplorer({
                 testId="graph-entities"
                 empty="No memory in the graph names an entity. Add people, projects and places on the History tab."
                 graph={graph}
-                indices={graph.entityIdx}
+                indices={listedEntities}
+                showRevoked={showRevoked}
                 mask={mask}
                 activeId={entityFocusId}
                 onPick={i => {
@@ -913,7 +941,8 @@ function GraphExplorer({
                 testId="graph-users"
                 empty="No memory in the graph mentions a user."
                 graph={graph}
-                indices={graph.userIdx}
+                indices={listedUsers}
+                showRevoked={showRevoked}
                 mask={mask}
                 onPick={focusOn}
                 onClose={() => setShowUsersPanel(false)}
@@ -970,6 +999,7 @@ function VisualizationTab() {
         truncated: data.truncated,
         total: data.total ?? 0,
         limit: data.limit,
+        entitiesLeftOut: data.entitiesLeftOut ?? 0,
         scope: data.scope ?? null,
       });
     } else {

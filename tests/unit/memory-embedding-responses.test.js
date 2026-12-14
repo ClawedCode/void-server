@@ -300,7 +300,9 @@ test('the graph carries entities, supersession, contradictions, typed relations 
   const graph = await memoryService.getGraphData({ limit: 10 })
   assert.match(reads[0], /\[r:RELATES_TO\|MENTIONS\|SUPERSEDES\|CONTRADICTS\]->\(target\)/)
   assert.match(reads[0], /revoked: r\.revokedAt IS NOT NULL/)
-  assert.match(reads[0], /EXISTS \{ MATCH \(:Memory\)-\[s:SUPERSEDES\]->\(m\) WHERE s\.revokedAt IS NULL \} AS superseded/)
+  assert.match(reads[0], /MATCH \(n:Memory\)-\[s:SUPERSEDES\]->\(m\) WHERE s\.revokedAt IS NULL AND NOT \(coalesce\(n\.source, ''\) = 'record' AND n\.recordWithdrawnAt IS NOT NULL/,
+    'a withdrawn import does not mark what it supersedes, as in recall')
+  assert.equal(graph.entitiesLeftOut, 0)
   assert.deepEqual(graph.nodes.filter(n => n.type === 'entity'), [{ id: 'ent_000000000001', type: 'entity', name: 'Ada', entityKind: 'person' }], 'one node per entity')
   assert.equal(graph.nodes.find(n => n.id === 'old').superseded, true)
   assert.deepEqual(graph.edges, [
@@ -310,6 +312,24 @@ test('the graph carries entities, supersession, contradictions, typed relations 
     { source: 'new', target: 'ent_000000000001', type: 'mentions' },
     { source: 'old', target: 'ent_000000000001', type: 'mentions', revoked: true }
   ])
+})
+
+test('the graph keeps the 500 most named entities and says how many it left out', async (t) => {
+  const mention = (n, revoked = false) => ({ type: 'mentions', target: `ent_${String(n).padStart(12, '0')}`, user: false, entity: { name: `E${n}`, kind: 'thing' }, revoked })
+  // Entity 0 is named by both memories, 1-599 once; 600 only by a revoked link
+  const rows = [
+    { id: 'a', category: 'void', stage: 1, timestamp: '2026-03-01T00:00:00Z', tags: [], relationships: [mention(0), ...Array.from({ length: 599 }, (_, i) => mention(i + 1)), mention(600, true)] },
+    { id: 'b', category: 'void', stage: 1, timestamp: '2026-02-01T00:00:00Z', tags: [], relationships: [mention(0)] }
+  ]
+  patch(t, getNeo4jService(), { isAvailable: async () => true, read: async (cypher, params) => rows.slice(0, num(params.limit)) })
+  const graph = await memoryService.getGraphData({ limit: 10 })
+  const entities = graph.nodes.filter(n => n.type === 'entity')
+  assert.equal(entities.length, 500)
+  assert.equal(graph.entitiesLeftOut, 101)
+  assert.ok(entities.some(n => n.name === 'E0'), 'the most named is kept')
+  assert.ok(!entities.some(n => n.name === 'E600'), 'one named only by a revoked link goes first')
+  const kept = new Set(entities.map(n => n.id))
+  assert.ok(graph.edges.every(e => e.type !== 'mentions' || kept.has(e.target)), 'no edge to an entity left out')
 })
 
 test('the graph answers 503 while Neo4j is offline instead of an empty graph', async (t) => {

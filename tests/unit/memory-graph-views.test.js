@@ -449,9 +449,11 @@ test('the overview service aggregates in Cypher, moves to years when months do n
     return { key: `${year}-${String((i % 12) + 1).padStart(2, '0')}`, count: 1, first: `${year}-01-05T00:00:00Z[UTC]`, last: `${year}-12-05T00:00:00Z[UTC]` }
   })
   let relationships = 2
+  let revoked = 0
+  let lastRevoked = null
   const db = stubDb({
     reads: {
-      'count(r) AS count': () => [{ count: neo4jDriver.int(relationships) }],
+      'AS count, count(r.revokedAt) AS revoked': () => [{ count: neo4jDriver.int(relationships), revoked: neo4jDriver.int(revoked), lastRevoked }],
       'left(toString(at), 7) AS key': () => [...months, { key: null, count: 3, first: null, last: null }],
       '$keyLength': (params) => {
         assert.equal(num(params.keyLength), 4)
@@ -462,7 +464,7 @@ test('the overview service aggregates in Cypher, moves to years when months do n
     }
   })
   const views = createMemoryGraphViews({ db })
-  const linkReads = () => db.calls.filter((c) => /\(a:Memory\)-\[:RELATES_TO\]/.test(c.cypher)).length
+  const linkReads = () => db.calls.filter((c) => /\(a:Memory\)-\[r:RELATES_TO\]->\(b:Memory\) WHERE r\.revokedAt IS NULL/.test(c.cypher)).length
   const periods = await views.overview({ by: 'period' })
   assert.equal(periods.unit, 'year')
   assert.equal(periods.groups.length, 11)
@@ -475,7 +477,7 @@ test('the overview service aggregates in Cypher, moves to years when months do n
   assert.deepEqual(categories.groups.map((g) => [g.id, g.internal]), [['void', 1]])
   for (const { cypher, params } of db.calls) {
     assert.doesNotMatch(cypher, /embedding|RETURN m(?![.\w])|datetime\(toString/)
-    if (/\(a:Memory\)-\[:RELATES_TO\]/.test(cypher)) assert.equal(num(params.maxRows), 20000)
+    if (/\(a:Memory\)-\[r:RELATES_TO\]/.test(cypher)) assert.equal(num(params.maxRows), 20000)
   }
 
   // Unchanged groups and relationship count: the links are not counted again
@@ -483,8 +485,14 @@ test('the overview service aggregates in Cypher, moves to years when months do n
   assert.equal(await views.overview({ by: 'period' }), periods)
   assert.equal(linkReads(), 2)
   relationships = 3
-  assert.notEqual(await views.overview({ by: 'period' }), periods)
+  const recounted = await views.overview({ by: 'period' })
+  assert.notEqual(recounted, periods)
   assert.equal(linkReads(), 3)
+  // A revocation counts again, even when a new link keeps the live count where it was
+  revoked = 1
+  lastRevoked = '2026-12-14T00:00:00Z'
+  assert.notEqual(await views.overview({ by: 'period' }), recounted)
+  assert.equal(linkReads(), 4)
 
   // Callers at the same time share one run
   const [a, b] = await Promise.all([views.overview({ by: 'category' }), views.overview({ by: 'category' })])

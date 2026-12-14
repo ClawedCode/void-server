@@ -277,3 +277,30 @@ test('link colors and fades: kinds apart, supersession fades toward the older me
   assert.deepEqual(nodeColorSpec({ type: 'entity' }, 'age', {}), { key: 'secondary' })
   assert.equal(nodeScale({ type: 'entity' }), 1.3)
 })
+
+test('a user or entity named only by revoked links is left out until revoked links show, then shows with them', async () => {
+  const { indexGraph, visibilityMask, listedNodes, linkedTo } = await loadGraph()
+  const g = indexGraph({
+    nodes: [
+      { id: 'm1', type: 'memory', category: 'void', timestamp: '2026-01-01T00:00:00Z', contentPreview: 'one' },
+      { id: 'ent_gone', type: 'entity', name: 'Ghost', entityKind: 'person' },
+      { id: '@old', type: 'user', username: 'old' },
+      { id: 'ent_live', type: 'entity', name: 'Ada', entityKind: 'person' }
+    ],
+    edges: [
+      { source: 'm1', target: 'ent_gone', type: 'mentions', revoked: true },
+      { source: 'm1', target: '@old', type: 'mentions', revoked: true },
+      { source: 'm1', target: 'ent_live', type: 'mentions' }
+    ]
+  })
+  assert.deepEqual(g.revokedNeighbors[1], [0])
+  assert.deepEqual(listedNodes(g, g.entityIdx), [3], 'Ghost is not listed with "0 memories"')
+  assert.deepEqual(listedNodes(g, g.userIdx), [])
+  assert.deepEqual(listedNodes(g, g.entityIdx, { showRevoked: true }), [1, 3])
+  assert.deepEqual([...visibilityMask(g, {})], [1, 0, 0, 1])
+  assert.deepEqual([...visibilityMask(g, { search: 'ghost' })], [0, 0, 0, 0], 'no lone node by name')
+  assert.deepEqual([...visibilityMask(g, { showRevoked: true })], [1, 1, 1, 1], 'drawable with its faded link')
+  assert.deepEqual([...visibilityMask(g, { showRevoked: true, entityFocus: 1 })], [1, 1, 1, 0], 'its memories by the revoked link (users beside them stay, other entities go)')
+  assert.deepEqual(linkedTo(g, 1), [])
+  assert.deepEqual(linkedTo(g, 1, true), [0])
+})
