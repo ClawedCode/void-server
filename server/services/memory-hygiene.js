@@ -2,7 +2,9 @@
  * Memory hygiene
  *
  * - Duplicates: groups of memories that are near-identical, either by embedding similarity
- *   (neighbours from the vector index) or by identical normalised text.
+ *   (neighbours from the vector index) or by identical normalised text. Only embeddings from the current
+ *   model are compared (memory-indexes.sameModel): vectors of two models are not comparable, so memories
+ *   left to re-embed are matched by text only (note `reembed-needed`).
  * - Merge: keeps one memory, moves the others' relationships and higher importance onto it,
  *   records their ids in `mergedFrom` and deletes them, all in one write transaction.
  * - Missing source: memories with no `source` property (and no federation origin). Backfill sets a
@@ -13,7 +15,7 @@ const neo4j = require('neo4j-driver')
 const { HttpError } = require('../lib/http-error')
 const { getNeo4jService } = require('./neo4j-service')
 const { getEmbeddingService } = require('./embedding-service')
-const { getMemoryIndexes, VECTOR_INDEX_NAME } = require('./memory-indexes')
+const { getMemoryIndexes, VECTOR_INDEX_NAME, sameModel, modelParams } = require('./memory-indexes')
 const { toNumber } = require('../lib/neo4j-number')
 const { scoreToCosine } = require('./memory-search')
 const { RECORD_SOURCE } = require('./memory-record-state')
@@ -125,17 +127,17 @@ const TEXTS_QUERY = 'MATCH (m:Memory) RETURN m.id AS id, m.content AS content'
 
 const VECTOR_PAIRS_QUERY = `
   MATCH (m:Memory)
-  WHERE m.embedding IS NOT NULL AND size(m.embedding) = $dimension
+  WHERE m.embedding IS NOT NULL AND size(m.embedding) = $dimension AND ${sameModel('m')}
   CALL db.index.vector.queryNodes($indexName, $neighbours, m.embedding) YIELD node, score
   WITH m, node, score
-  WHERE node <> m AND m.id < node.id AND score >= $minScore
+  WHERE node <> m AND m.id < node.id AND score >= $minScore AND ${sameModel('node')}
   RETURN m.id AS a, node.id AS b, score
   ORDER BY score DESC
   LIMIT $maxPairs`
 
 const EMBEDDINGS_QUERY = `
   MATCH (m:Memory)
-  WHERE m.embedding IS NOT NULL AND size(m.embedding) = $dimension
+  WHERE m.embedding IS NOT NULL AND size(m.embedding) = $dimension AND ${sameModel('m')}
   RETURN m.id AS id, m.embedding AS embedding
   LIMIT $max`
 
@@ -220,8 +222,9 @@ function createMemoryHygiene({ db, embedding, indexes, log = console.log }) {
       .flatMap(([first, ...rest]) => rest.map(id => ({ a: first, b: id, similarity: 1, reason: 'text' })))
   }
 
-  const vectorIndexPairs = async (threshold, dimension) => {
+  const vectorIndexPairs = async (threshold, dimension, status) => {
     const rows = await db.read(VECTOR_PAIRS_QUERY, {
+      ...modelParams(embedding, status),
       indexName: VECTOR_INDEX_NAME,
       dimension,
       neighbours: neo4j.int(VECTOR_NEIGHBOURS),
@@ -231,9 +234,9 @@ function createMemoryHygiene({ db, embedding, indexes, log = console.log }) {
     return rows.map(({ a, b, score }) => ({ a, b, similarity: scoreToCosine(score), reason: 'vector' }))
   }
 
-  const inProcessPairs = async (threshold, dimension, notes) => {
+  const inProcessPairs = async (threshold, dimension, notes, status) => {
     log('⚠️ Neo4j has no usable vector index: comparing memory embeddings in-process for duplicates')
-    const rows = await db.read(EMBEDDINGS_QUERY, { dimension, max: neo4j.int(MAX_IN_PROCESS_MEMORIES + 1) })
+    const rows = await db.read(EMBEDDINGS_QUERY, { ...modelParams(embedding, status), dimension, max: neo4j.int(MAX_IN_PROCESS_MEMORIES + 1) })
     if (rows.length > MAX_IN_PROCESS_MEMORIES) notes.push(`in-process-limited-to-${MAX_IN_PROCESS_MEMORIES}`)
     const list = rows.slice(0, MAX_IN_PROCESS_MEMORIES)
     const pairs = []
@@ -258,18 +261,21 @@ function createMemoryHygiene({ db, embedding, indexes, log = console.log }) {
       notes.push('vector-index-unsupported')
       if (dimension) {
         method = 'in-process'
-        similarPairs = await inProcessPairs(threshold, dimension, notes)
+        similarPairs = await inProcessPairs(threshold, dimension, notes, status)
       } else {
         method = 'text-only'
         notes.push('embedding-unavailable')
       }
     } else if (status.vectorDimension) {
       method = 'vector-index'
-      similarPairs = await vectorIndexPairs(threshold, status.vectorDimension)
+      similarPairs = await vectorIndexPairs(threshold, status.vectorDimension, status)
     } else {
       method = 'text-only'
       notes.push('vector-index-pending')
     }
+
+    // Memories left to re-embed were compared by text only
+    if (method !== 'text-only' && status.reembedNeeded) notes.push('reembed-needed')
 
     const groups = groupDuplicatePairs([...await textPairs(), ...similarPairs]).slice(0, MAX_GROUPS)
     const ids = [...new Set(groups.flatMap(g => g.ids))]

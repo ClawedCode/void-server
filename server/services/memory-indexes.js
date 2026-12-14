@@ -74,7 +74,21 @@ const STORED_DIMENSION = `
   RETURN size(m.embedding) AS dimension, count(*) AS n
   ORDER BY n DESC LIMIT 1`
 // The model an embedding is from: the recorded one, else the legacy model (null when neither is known)
-const EMBEDDED_BY = 'coalesce(m.embeddingModel, $legacyModel)'
+const embeddedBy = (alias) => `coalesce(${alias}.embeddingModel, $legacyModel)`
+const EMBEDDED_BY = embeddedBy('m')
+
+// A memory whose embedding may be compared with the current model's vectors ($model): one from that model, or
+// one whose model is not known at all. Search and duplicate detection leave the others out until they are
+// re-embedded: vectors of two models are not comparable, even at the same size.
+const sameModel = (alias) =>
+  `($model IS NULL OR ${embeddedBy(alias)} IS NULL OR ${embeddedBy(alias)} = $model)`
+
+// The $model and $legacyModel parameters of sameModel: the model the query vectors come from, and the index
+// status' legacy model
+const modelParams = (embedding, status) => ({
+  model: embedding.modelKey?.() || status?.embeddingModel || null,
+  legacyModel: status?.legacyModel || null
+})
 // A memory that needs (re-)embedding: one with no embedding (written while the model was down, or by a
 // bulk import that embeds afterwards), with an embedding of another size than $dimension, or with one
 // from another model than $model ($model null: the model is not checked). A memory with no text and no
@@ -362,6 +376,8 @@ module.exports = {
   STALE_COUNT,
   STALE_BREAKDOWN,
   LEGACY_MODEL,
+  sameModel,
+  modelParams,
   countStale,
   staleBreakdown,
   createMemoryIndexes,

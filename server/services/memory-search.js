@@ -15,8 +15,9 @@
  *   the index is rebuilt for the new size in the background
  * - Neo4j without vector indexes: in-process cosine similarity over stored embeddings (fallback
  *   only; it loads every embedding), note `vector-index-unsupported`
- * - some stored embeddings have another size (model changed): the vector list only covers memories
- *   embedded with the current model, note `reembed-needed`
+ * - some stored embeddings have another size or come from another model (model changed): the vector list
+ *   only covers memories embedded with the current model (memory-indexes.sameModel; another size is not in the
+ *   index at all), the rest are found by text only until they are re-embedded, note `reembed-needed`
  *
  * Scoped recall (memory-scope.js): every path returns only `shared` memories and memories whose scope is in
  * the call's active scopes. The filter is part of each Cypher query (vector, full-text and the in-process
@@ -38,7 +39,7 @@
 const neo4j = require('neo4j-driver')
 const { getNeo4jService } = require('./neo4j-service')
 const { getEmbeddingService } = require('./embedding-service')
-const { getMemoryIndexes, VECTOR_INDEX_NAME, FULLTEXT_INDEX_NAME } = require('./memory-indexes')
+const { getMemoryIndexes, VECTOR_INDEX_NAME, FULLTEXT_INDEX_NAME, sameModel, modelParams } = require('./memory-indexes')
 const { activeScopes, isVisible, scopeFilter } = require('./memory-scope')
 const { isWithdrawnImport, notWithdrawnImport } = require('./memory-record-state')
 const { getRetrievalSettings } = require('./memory-retrieval-settings')
@@ -128,7 +129,7 @@ function reciprocalRankFusion({ vector = [], fulltext = [], graph = [] } = {}, {
 
 const VECTOR_QUERY = `
   CALL db.index.vector.queryNodes($indexName, $candidates, $embedding) YIELD node, score
-  WHERE ${scopeFilter('node')} AND ($withdrawn OR ${notWithdrawnImport('node')})
+  WHERE ${scopeFilter('node')} AND ($withdrawn OR ${notWithdrawnImport('node')}) AND ${sameModel('node')}
   RETURN node { .*, embedding: null } AS m, score`
 
 const FULLTEXT_QUERY = `
@@ -141,7 +142,7 @@ const FULLTEXT_QUERY = `
 const IN_PROCESS_QUERY = `
   MATCH (m:Memory)
   WHERE m.embedding IS NOT NULL AND size(m.embedding) = $dimension AND ${scopeFilter('m')}
-    AND ($withdrawn OR ${notWithdrawnImport('m')})
+    AND ($withdrawn OR ${notWithdrawnImport('m')}) AND ${sameModel('m')}
   RETURN m`
 
 // Memory-to-memory relationships search follows, and the weight of an edge without a score of its own (smart
@@ -267,7 +268,7 @@ function createHybridSearch({
       log('⚠️ Neo4j has no usable vector index: ranking memories by in-process cosine similarity over every stored embedding (slow on large graphs)')
       warnedInProcess = true
     }
-    const rows = await db.read(IN_PROCESS_QUERY, { dimension: queryVector.length, scopes, withdrawn })
+    const rows = await db.read(IN_PROCESS_QUERY, { dimension: queryVector.length, scopes, withdrawn, ...modelParams(embedding, indexes.status()) })
     return rows
       .map((row) => {
         const { embedding: vector, ...props } = propsOf(row.m)
@@ -298,9 +299,10 @@ function createHybridSearch({
       indexName: VECTOR_INDEX_NAME,
       candidates: neo4j.int(candidates * VECTOR_OVERSAMPLE),
       embedding: queryVector,
-      ...filter
+      ...filter,
+      ...modelParams(embedding, status)
     })
-    // Memories embedded at another size are not in the index until re-embedded: say the vector list is partial.
+    // Memories embedded at another size or by another model are left out until re-embedded: the vector list is partial.
     const note = status.reembedNeeded ? 'reembed-needed' : undefined
     const hits = rows.map((row) => toHit(row, scoreToCosine(row.score))).filter(visibleTo(filter)).slice(0, candidates)
     return { hits, used: true, inProcess: false, note }
