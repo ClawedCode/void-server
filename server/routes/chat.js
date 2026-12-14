@@ -175,6 +175,30 @@ router.put('/:id/messages/:messageId/rating', async (req, res) => {
 });
 
 /**
+ * POST /api/chat/:id/messages/:messageId/retry
+ * Try again: a new reply to the question an AI reply answered, on a new branch forked at the question;
+ * { providerOverride, modelType } pick the preset and model for this reply only. Records the replaced reply as re-asked.
+ */
+router.post('/:id/messages/:messageId/retry', async (req, res) => {
+  const { providerOverride, modelType, debug, useMemory } = req.body || {};
+
+  // 404 for a missing chat or message, 400 for a message that is not an AI reply or an unknown preset
+  const result = await promptExecutor.retryReply(req.params.id, req.params.messageId, {
+    providerOverride: typeof providerOverride === 'string' && providerOverride ? providerOverride : undefined,
+    modelType,
+    debug: debug === true,
+    useMemory: useMemory !== false
+  });
+
+  if (!result.success) {
+    const notReady = result.code === 'PRESET_NOT_READY' || result.code === 'NO_PRESET_ASSIGNED';
+    return res.status(notReady ? 409 : 500).json(result);
+  }
+
+  res.status(201).json(result);
+});
+
+/**
  * GET /api/chat/:id/fold?branchId=
  * The recollection and fold boundary the branch (default: active) uses, or null when not folded
  */

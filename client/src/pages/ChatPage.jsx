@@ -11,7 +11,15 @@ import { ChatHeader, ChatSettingsPanel } from '../components/chat/ChatHeader';
 import ChatMessageList from '../components/chat/ChatMessageList';
 import ChatComposer from '../components/chat/ChatComposer';
 import ChatEmptyState from '../components/chat/ChatEmptyState';
+import VoiceSettings from '../components/chat/VoiceSettings';
+import { useVoiceSettings, useSpeech, useDictation } from '../components/chat/useVoice';
 import { apiJson } from '../utils/api';
+import { local } from '../utils/storage';
+
+// Below Tailwind's md breakpoint the chat list would squeeze the chat to a sliver: it starts closed there
+const isNarrow = () =>
+  typeof window !== 'undefined' && window.matchMedia?.('(max-width: 767px)').matches;
+const THINKING_KEY = 'chat.thinking.expanded';
 
 function ChatPage() {
   const { id: chatId } = useParams();
@@ -25,7 +33,7 @@ function ChatPage() {
   const [neo4jStatus, setNeo4jStatus] = useState({ available: null });
 
   // UI state
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrow());
   const [branchSidebarOpen, setBranchSidebarOpen] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState('clawedegregore');
@@ -34,6 +42,17 @@ function ChatPage() {
   const [modelTypeOverride, setModelTypeOverride] = useState('');
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [pendingLabel, setPendingLabel] = useState('Thinking...');
+  // What the not-ready banner's retry button repeats: a failed try again, else sending the message box
+  const [notReadyAction, setNotReadyAction] = useState(null);
+  const [showVoiceSettings, setShowVoiceSettings] = useState(false);
+  // Show every reply's reasoning unfolded (this browser's choice)
+  const [expandThinking, setExpandThinking] = useState(
+    () => local.get(THINKING_KEY, false) === true
+  );
+  const [voiceSettings, updateVoiceSettings] = useVoiceSettings();
+  const speech = useSpeech(voiceSettings);
+  const dictation = useDictation(voiceSettings);
 
   // Branch state
   const [branches, setBranches] = useState([]);
@@ -138,10 +157,12 @@ function ChatPage() {
     }
   }, [activeChat?.id, activeBranchId, fetchBranchMessages]);
 
-  // Auto-scroll to bottom
+  // Auto-scroll the message list to the bottom. Only the list scrolls: scrollIntoView would also scroll the
+  // page's own (overflow-hidden) containers while the list is briefly taller, and leave the page shifted.
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [branchMessages]);
+    const list = messagesEndRef.current?.parentElement;
+    list?.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
+  }, [branchMessages, isLoading]);
 
   // Create a new branch from a message
   const handleFork = async messageId => {
@@ -175,6 +196,53 @@ function ChatPage() {
     if (data) setRatings(r => ({ ...r, [messageId]: data.message.rating ?? 'none' }));
   };
 
+  // Try again: a new reply to the same message on a new branch, with the chosen preset (null: the chat's own,
+  // or the header's override). The reply it replaces is counted as re-asked in Settings > AI > Quality.
+  const handleRetry = async (messageId, preset) => {
+    if (!activeChat || isLoading) return;
+    const presetKey = preset || providerOverride || undefined;
+    const presetName = providers.find(p => p.key === presetKey)?.name;
+    setNotReady(null);
+    setPendingLabel(presetName ? `Trying again with ${presetName}...` : 'Trying again...');
+    setIsLoading(true);
+    const { data, error } = await apiJson(
+      `/api/chat/${activeChat.id}/messages/${encodeURIComponent(messageId)}/retry`,
+      {
+        method: 'POST',
+        body: {
+          providerOverride: presetKey,
+          modelType: modelTypeOverride || undefined,
+          debug: true,
+        },
+      }
+    ).then(
+      data => ({ data }),
+      error => ({ error })
+    );
+    setIsLoading(false);
+    setPendingLabel('Thinking...');
+    if (data) {
+      setActiveChat(data.chat);
+      setBranches(data.chat.branches);
+      setActiveBranchId(data.chat.activeBranchId);
+      fetchBranchMessages(activeChat.id, data.chat.activeBranchId);
+      fetchChats();
+      toast.success(`New reply on "${data.branch.name}"`);
+      return;
+    }
+    if (error.data?.code) {
+      setNotReady(error.data);
+      setNotReadyAction(() => () => handleRetry(messageId, preset));
+    } else toast.error(error.message);
+  };
+
+  const toggleThinking = () => {
+    setExpandThinking(prev => {
+      local.set(THINKING_KEY, !prev);
+      return !prev;
+    });
+  };
+
   // Switch to a different branch
   const handleSwitchBranch = async branchId => {
     if (!activeChat) return;
@@ -186,6 +254,7 @@ function ChatPage() {
       data => {
         setActiveBranchId(branchId);
         setBranches(data.chat.branches);
+        setActiveChat(data.chat);
       },
       err => toast.error(err.message)
     );
@@ -292,6 +361,7 @@ function ChatPage() {
     if (error.data?.code) {
       // PRESET_NOT_READY / NO_PRESET_ASSIGNED: show the one-click fix and keep the text for the retry.
       setNotReady(error.data);
+      setNotReadyAction(null);
       setInputValue(message);
     } else {
       toast.error(error.message);
@@ -360,6 +430,9 @@ function ChatPage() {
   };
 
   const hasProviders = providers.length > 0;
+  const hasThinking = branchMessages.some(
+    m => m.role === 'assistant' && (m.thinking || m.content?.includes('<think>'))
+  );
   const controls = {
     templates,
     providers,
@@ -399,7 +472,10 @@ function ChatPage() {
           onToggle={() => setSidebarOpen(!sidebarOpen)}
           hasProviders={hasProviders}
           onNewChat={handleNewChat}
-          onSelect={id => navigate(`/chat/${id}`)}
+          onSelect={id => {
+            if (isNarrow()) setSidebarOpen(false);
+            navigate(`/chat/${id}`);
+          }}
           onDelete={handleDeleteChat}
         />
 
@@ -419,12 +495,28 @@ function ChatPage() {
                 onToggleFoldSettings={() => setShowFoldSettings(!showFoldSettings)}
                 showSettings={showSettings}
                 onToggleSettings={() => setShowSettings(!showSettings)}
+                showVoiceSettings={showVoiceSettings}
+                onToggleVoiceSettings={() => setShowVoiceSettings(!showVoiceSettings)}
+                hasThinking={hasThinking}
+                expandThinking={expandThinking}
+                onToggleThinking={toggleThinking}
                 onExport={() => handleExport('markdown')}
                 onClear={handleClearMessages}
               />
 
               {/* Settings panel - mobile only */}
               {showSettings && <ChatSettingsPanel controls={controls} />}
+
+              {showVoiceSettings && (
+                <div className="p-3 border-b border-border bg-background/50">
+                  <VoiceSettings
+                    settings={voiceSettings}
+                    onChange={updateVoiceSettings}
+                    speech={speech}
+                    dictation={dictation}
+                  />
+                </div>
+              )}
 
               {showFoldSettings && (
                 <div className="p-3 border-b border-border bg-background/50">
@@ -434,11 +526,20 @@ function ChatPage() {
 
               <ChatMessageList
                 messages={branchMessages}
+                chat={activeChat}
                 fold={fold}
                 isLoading={isLoading}
-                onFork={handleFork}
-                onRate={handleRate}
-                ratings={ratings}
+                pendingLabel={pendingLabel}
+                expandThinking={expandThinking}
+                actions={{
+                  onFork: handleFork,
+                  onRate: handleRate,
+                  ratings,
+                  onRetry: handleRetry,
+                  providers,
+                  onSwitchBranch: handleSwitchBranch,
+                  speech,
+                }}
                 messagesEndRef={messagesEndRef}
               />
 
@@ -447,9 +548,12 @@ function ChatPage() {
                 value={inputValue}
                 onChange={setInputValue}
                 onSend={handleSend}
+                onNotReadyRetry={notReadyAction || handleSend}
                 isLoading={isLoading}
                 notReady={notReady}
                 onNotReadyFixed={() => setNotReady(null)}
+                dictation={dictation}
+                onOpenVoiceSettings={() => setShowVoiceSettings(true)}
               />
             </>
           ) : (
