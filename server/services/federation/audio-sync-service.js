@@ -28,6 +28,8 @@ const { peerRequest } = require('./peer-http');
 const { isSafeId } = require('../../lib/safe-path');
 const { LIMITS } = require('../../lib/audio-render/validate');
 const sampleShare = require('./audio-sample-share');
+const { getAudioSamples } = require('../audio-samples-service');
+const { withLock } = require('../../lib/atomic-json');
 
 const SYNC_STATE_PATH = dataPath('audio', 'sync-state.json');
 // Tracks from peers that may wait for review at once; further ones are refused, never pushed out unseen
@@ -247,9 +249,11 @@ async function exportTracks(filters = {}) {
 
   // Load full track data and normalize
   const exportedTracks = [];
+  const fullTracks = [];
   for (const track of tracks) {
     const full = await libraryService.getTrackById(track.id);
     if (!full?.audioCode || libraryService.needsReview(full)) continue;
+    fullTracks.push(full);
     exportedTracks.push(normalizeTrackForExport(full, full.audioCode, sourceServerId));
   }
 
@@ -267,7 +271,7 @@ async function exportTracks(filters = {}) {
   }
 
   // The sample files the tracks use, by hash: peers fetch the ones they lack (audio-sample-share.js)
-  const samples = await sampleShare.exportSampleRefs(exportedTracks);
+  const samples = await sampleShare.exportSampleRefs(fullTracks);
 
   // Create manifest
   const manifest = {
@@ -318,7 +322,7 @@ async function exportableSample(hash) {
 // no address to fetch from) -> { bytes } or { error }
 function sampleFetcher(federation, sourceServerId, isSelfImport) {
   if (isSelfImport) return async () => ({ error: 'This server no longer has the file' });
-  return async (hash) => {
+  return async (hash, { timeout = 60000 } = {}) => {
     const peer = federation.getPeer(sourceServerId);
     if (!peer?.endpoint) return { error: 'The peer has no address to fetch sample files from' };
     const res = await peerRequest(peer.endpoint, `/api/federation/audio/samples/${hash}`, {
@@ -326,7 +330,7 @@ function sampleFetcher(federation, sourceServerId, isSelfImport) {
       audience: sourceServerId,
       raw: true,
       maxBytes: sampleShare.MAX_SAMPLE_FILE_BYTES,
-      timeout: 60000
+      timeout
     });
     return res.ok ? { bytes: res.bytes } : { error: res.error || 'Not received' };
   };
@@ -340,7 +344,7 @@ function sampleFetcher(federation, sourceServerId, isSelfImport) {
  * must carry a valid wallet signature of that digest, as imported memories must. Imported tracks wait for
  * the owner's review.
  */
-async function importTracks(exportData, options = {}) {
+async function importTracksNow(exportData, options = {}) {
   const federation = getFederationService();
   const { manifest, signature, tracks } = exportData || {};
   if (typeof manifest?.sourceServerId !== 'string' || !Array.isArray(tracks)) {
@@ -384,7 +388,9 @@ async function importTracks(exportData, options = {}) {
   const results = { imported: 0, skipped: 0, duplicates: [], errors: [], signatureErrors: [] };
   // Sample files: fetched by hash from the exporter (options.fetchSample in tests), within one budget
   const fetchSample = options.fetchSample || sampleFetcher(federation, sourceServerId, isSelfImport);
-  const sampleBudget = { bytes: sampleShare.MAX_IMPORT_SAMPLE_BYTES };
+  const sampleBudget = sampleShare.importBudget({
+    pendingPeerBytes: sampleShare.pendingSampleBytes(library, sourceServerId, libraryService.needsReview)
+  });
 
   for (const track of tracks) {
     const problem = trackProblem(track);
@@ -408,6 +414,14 @@ async function importTracks(exportData, options = {}) {
     if (existingHashes.has(contentHash) || existingIds.has(localId)) {
       results.skipped++;
       results.duplicates.push({ id: track.id, contentHash, reason: 'Content already exists' });
+      continue;
+    }
+
+    // A Strudel track may name only the sample files the signed manifest lists for it: any other reference
+    // would play whatever file of that name is here
+    const unlisted = engineOf(track) === 'strudel' && sampleShare.unlistedSamples(track.audioCode, sampleShare.manifestSampleRefs(manifest, track.id));
+    if (unlisted) {
+      results.errors.push({ id: track.id, error: unlisted });
       continue;
     }
 
@@ -436,15 +450,23 @@ async function importTracks(exportData, options = {}) {
     });
     // The sample files the code uses come along; the code then names them where they were kept
     let code = track.audioCode;
+    let addedSamples = [];
     const sampleRefs = sampleShare.manifestSampleRefs(manifest, track.id);
     if (sampleRefs.length && !options.dryRun) {
       const received = await sampleShare.receiveSamples(code, sampleRefs, { fetchBytes: fetchSample, budget: sampleBudget });
+      if (received.refused) {
+        results.errors.push({ id: track.id, error: received.refused });
+        await getAudioSamples().removeUnused(received.added);
+        continue;
+      }
       code = received.code;
+      addedSamples = received.added;
       if (received.samples.length) metadata.provenance.samples = received.samples;
     }
 
-    const stored = options.dryRun || await libraryService.addTrack(localId, code, metadata).catch(err => {
+    const stored = options.dryRun || await libraryService.addTrack(localId, code, metadata).catch(async err => {
       results.errors.push({ id: track.id, error: err.message });
+      await getAudioSamples().removeUnused(addedSamples);
       return null;
     });
 
@@ -474,6 +496,10 @@ async function importTracks(exportData, options = {}) {
     signatureErrors: results.signatureErrors.length > 0 ? results.signatureErrors : undefined
   };
 }
+
+// Imports run one at a time, however they arrive (sync, relayed push, upload): a peer cannot make this
+// server fetch for many imports at once, and the review-queue and sample quotas are counted once each
+const importTracks = (exportData, options) => withLock('federation:audio-import', () => importTracksNow(exportData, options));
 
 /**
  * Delta sync with a specific peer

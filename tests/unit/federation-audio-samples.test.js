@@ -28,9 +28,11 @@ writeIndex([])
 const federationModule = require('../../server/services/federation/federation-service')
 const { getPeerService } = require('../../server/services/federation/peer-service')
 const audioSyncService = require('../../server/services/federation/audio-sync-service')
-const { contentName, rewriteSampleRefs } = require('../../server/services/federation/audio-sample-share')
+const { contentName, rewriteSampleRefs, receiveSamples, importBudget } = require('../../server/services/federation/audio-sample-share')
+const { createAudioSamples } = require('../../server/services/audio-samples-service')
 const library = require('../../server/services/audio-library-service')
 const { encodeWav } = require('../../server/lib/audio/wav')
+const { sampleNamesIn } = require('../../server/lib/audio-render/strudel/validate')
 const federationRoutes = require('../../server/routes/federation')
 
 const federation = federationModule.getFederationService()
@@ -171,7 +173,7 @@ test('an imported track brings its files: kept under content names, the code rew
 
   // Another peer track with the same files fetches nothing: the bytes are known by their hash
   const again = peerFiles(KICK, HAT)
-  const second = await audioSyncService.importTracks(exportWith(remote, [strudelTrack('pattern-2', `${CODE}// two\n`)], [ref('pattern-2', 'kick.wav', KICK)]), { fetchSample: again.fetchSample })
+  const second = await audioSyncService.importTracks(exportWith(remote, [strudelTrack('pattern-2', `${CODE}// two\n`)], [ref('pattern-2', 'kick.wav', KICK), ref('pattern-2', 'hat.wav', HAT)]), { fetchSample: again.fetchSample })
   assert.equal(second.imported, 1)
   assert.deepEqual(again.calls, [])
 })
@@ -231,23 +233,177 @@ test('the manifest cannot place other files: only names the code uses, well form
   const refs = [
     ref('q', 'hat.wav', HAT), // not in the code
     { ...ref('q', '../escape.wav', KICK) },
-    { ...ref('q', 'kick.wav', KICK), size: 999999999 },
-    ref('other-track', 'kick.wav', KICK)
+    ref('other-track', 'kick.wav', KICK),
+    ref('q', 'kick.wav', KICK)
   ]
   const result = await audioSyncService.importTracks(exportWith(remote, [strudelTrack('q', code)], refs), peer)
+  assert.deepEqual([result.imported, result.errors], [1, []])
+  assert.deepEqual(peer.calls, [sha256(KICK)])
+  assert.deepEqual(fs.readdirSync(SAMPLES), [contentName('kick.wav', sha256(KICK))])
+})
+
+test('a track naming a file the manifest does not list for it is refused, so it can never play the owner\'s', async (t) => {
+  fresh(t)
+  const remote = known(remoteServer('void-remote01'))
+  fs.mkdirSync(SAMPLES, { recursive: true })
+  fs.writeFileSync(path.join(SAMPLES, 'kick.wav'), OWNER_KICK)
+  const code = "samples({ kick: 'samples/kick.wav' })\n$: s(\"kick\")"
+  const cases = {
+    'no samples list at all': undefined,
+    'an entry past the size cap': [{ ...ref('q', 'kick.wav', KICK), size: 999999999 }],
+    'an entry for another track': [ref('other-track', 'kick.wav', KICK)]
+  }
+  for (const [label, refs] of Object.entries(cases)) {
+    const peer = peerFiles(KICK)
+    const exported = signedExport('audio', remote, [strudelTrack('q', code)], { wallet, manifest: refs ? { samples: refs } : {} })
+    const result = await audioSyncService.importTracks(exported, peer)
+    assert.equal(result.imported, 0, label)
+    assert.match(result.errors[0].error, /Names sample files the export does not list: kick\.wav/, label)
+    assert.deepEqual(peer.calls, [], label)
+  }
+  assert.deepEqual(fs.readdirSync(SAMPLES), ['kick.wav'])
+})
+
+test('an escaped reference is rewritten where the renderer reads it, and refused when unlisted', async (t) => {
+  fresh(t)
+  const remote = known(remoteServer('void-remote01'))
+  fs.mkdirSync(SAMPLES, { recursive: true })
+  fs.writeFileSync(path.join(SAMPLES, 'kick.wav'), OWNER_KICK)
+  // JavaScript reads 'samples/ki\ck.wav' as samples/kick.wav; so do the checks and the renderer
+  const code = "samples({ kick: 'samples/ki\\ck.wav', k2: `samples/kick.wav` })\n$: s(\"kick k2\")"
+  const peer = peerFiles(KICK)
+  const result = await audioSyncService.importTracks(exportWith(remote, [strudelTrack('esc', code)], [ref('esc', 'kick.wav', KICK)]), peer)
+  assert.deepEqual([result.imported, result.errors], [1, []])
+  const kickName = contentName('kick.wav', sha256(KICK))
+  const stored = await storedPeerTrack()
+  assert.equal(stored.audioCode, `samples({ kick: 'samples/${kickName}', k2: \`samples/${kickName}\` })\n$: s("kick k2")`)
+  assert.deepEqual([...sampleNamesIn(stored.audioCode)], [kickName])
+
+  fresh(t)
+  known(remote)
+  fs.mkdirSync(SAMPLES, { recursive: true })
+  fs.writeFileSync(path.join(SAMPLES, 'kick.wav'), OWNER_KICK)
+  const unlisted = await audioSyncService.importTracks(exportWith(remote, [strudelTrack('esc', code)], [ref('esc', 'hat.wav', HAT)]), peerFiles(HAT))
+  assert.equal(unlisted.imported, 0)
+  assert.match(unlisted.errors[0].error, /does not list: kick\.wav/)
+})
+
+test('an approved peer track shares only the files it brought, never other files of the owner\'s', async (t) => {
+  fresh(t)
+  fs.mkdirSync(SAMPLES, { recursive: true })
+  const kickName = contentName('kick.wav', sha256(KICK))
+  fs.writeFileSync(path.join(SAMPLES, kickName), KICK)
+  fs.writeFileSync(path.join(SAMPLES, 'private.wav'), OWNER_KICK)
+  fs.writeFileSync(path.join(SAMPLES, 'hat.wav'), HAT)
+  // Its code names the owner's private.wav (edited after approval, say): that file is not the track's to share
+  writeLocalTrack('fed_ok', `samples({ k: 'samples/${kickName}', p: 'samples/private.wav' })\n$: s("k p")`, {
+    source: 'federation',
+    review: { status: 'approved' },
+    provenance: { sourceServerId: 'void-remote01', samples: [{ name: 'kick.wav', sha256: sha256(KICK), size: KICK.length, storedAs: kickName, error: null }] }
+  })
+  // One whose recorded file was replaced since by other bytes shares nothing
+  writeLocalTrack('fed_swapped', "samples({ h: 'samples/hat.wav' })\n$: s(\"h\")", {
+    source: 'federation',
+    review: { status: 'approved' },
+    provenance: { sourceServerId: 'void-remote01', samples: [{ name: 'hat.wav', sha256: sha256(KICK), size: KICK.length, storedAs: 'hat.wav', error: null }] }
+  })
+  const exported = await audioSyncService.exportTracks({})
+  assert.deepEqual(exported.manifest.samples, [{ track: 'fed_ok', name: kickName, sha256: sha256(KICK), size: KICK.length }])
+
+  const app = express()
+  app.use('/api/federation', federationRoutes)
+  const { url } = await listen(app, t)
+  const get = (hash) => fetch(`${url}/api/federation/audio/samples/${hash}`)
+  assert.equal((await get(sha256(KICK))).status, 200)
+  assert.equal((await get(sha256(OWNER_KICK))).status, 404)
+  assert.equal((await get(sha256(HAT))).status, 404)
+})
+
+test('looking a hash up reads no file twice: hashes are kept by size and mtime', async (t) => {
+  fresh(t)
+  fs.mkdirSync(SAMPLES, { recursive: true })
+  fs.writeFileSync(path.join(SAMPLES, 'kick.wav'), KICK)
+  writeLocalTrack('strudel-a', "samples({ k: 'samples/kick.wav' })\n$: s(\"k\")")
+  assert.equal((await audioSyncService.exportableSample(sha256(KICK))).name, 'kick.wav')
+  const reads = []
+  const readFile = fs.promises.readFile
+  t.mock.method(fs.promises, 'readFile', (file, ...rest) => { reads.push(String(file)); return readFile(file, ...rest) })
+  assert.equal(await audioSyncService.exportableSample('0'.repeat(64)), null)
+  assert.deepEqual(reads.filter(f => f.startsWith(SAMPLES)), [])
+  // A changed file is hashed again
+  fs.writeFileSync(path.join(SAMPLES, 'kick.wav'), HAT)
+  assert.equal((await audioSyncService.exportableSample(sha256(HAT))).name, 'kick.wav')
+  assert.equal(await audioSyncService.exportableSample(sha256(KICK)), null)
+})
+
+test('one peer\'s tracks waiting for review hold at most a quota of sample data', async (t) => {
+  fresh(t)
+  const remote = known(remoteServer('void-remote01'))
+  // Pending tracks from this peer already hold nearly the quota
+  writeLocalTrack('fed_big', "$: s('bd')", {
+    source: 'federation',
+    review: { status: 'pending' },
+    provenance: { sourceServerId: 'void-remote01', samples: [{ name: 'big.wav', sha256: 'a'.repeat(64), size: 256 * 1024 * 1024 - 10, storedAs: `big-${'a'.repeat(12)}.wav` }] }
+  })
+  const code = "samples({ kick: 'samples/kick.wav' })\n$: s(\"kick\")"
+  const peer = peerFiles(KICK)
+  const result = await audioSyncService.importTracks(exportWith(remote, [strudelTrack('over', code)], [ref('over', 'kick.wav', KICK)]), peer)
   assert.equal(result.imported, 1)
   assert.deepEqual(peer.calls, [])
-  const stored = await storedPeerTrack()
-  assert.equal(stored.audioCode, code)
-  assert.equal(stored.provenance.samples, undefined)
-  assert.equal(fs.existsSync(SAMPLES), false)
+  const stored = (await library.getAllTracks()).find(tr => tr.id !== 'fed_big')
+  assert.match(stored.provenance.samples[0].error, /as much sample data as one peer may/)
+})
+
+test('fetching stops at the import\'s deadline, and each fetch is given what is left of it', async (t) => {
+  const dir = tmpDir('audio-samples-deadline-')
+  const samples = createAudioSamples({ dir, tracks: async () => [], trackCode: async () => '' })
+  const code = "samples({ kick: 'samples/kick.wav', hat: 'samples/hat.wav' })"
+  const timeouts = []
+  const fetchBytes = async (hash, { timeout }) => {
+    timeouts.push(timeout)
+    budget.deadline = Date.now() - 1 // the first fetch spends the rest
+    return { bytes: KICK }
+  }
+  const budget = importBudget()
+  const out = await receiveSamples(code, [{ name: 'kick.wav', sha256: sha256(KICK), size: KICK.length }, { name: 'hat.wav', sha256: sha256(HAT), size: HAT.length }], { fetchBytes, budget, samples })
+  assert.equal(timeouts.length, 1)
+  assert.ok(timeouts[0] > 0 && timeouts[0] <= 60000)
+  assert.deepEqual(out.samples.map(s => s.error), [null, 'The import ran out of time for sample files'])
+  assert.equal(out.refused, null)
+})
+
+test('deleting a peer track, or failing to store it, removes the files it brought that no other track uses', async (t) => {
+  fresh(t)
+  const remote = known(remoteServer('void-remote01'))
+  const code = "samples({ kick: 'samples/kick.wav' })\n$: s(\"kick\")"
+  const kickName = contentName('kick.wav', sha256(KICK))
+  // addTrack fails: the file fetched for it goes
+  t.mock.method(library, 'addTrack', async () => { throw new Error('Disk full') })
+  const failed = await audioSyncService.importTracks(exportWith(remote, [strudelTrack('f', code)], [ref('f', 'kick.wav', KICK)]), peerFiles(KICK))
+  assert.equal(failed.imported, 0)
+  assert.equal(failed.errors[0].error, 'Disk full')
+  assert.deepEqual(fs.readdirSync(SAMPLES), [])
+  library.addTrack.mock.restore()
+
+  // Two peer tracks share a file: deleting one keeps it, deleting both removes it
+  await audioSyncService.importTracks(exportWith(remote, [strudelTrack('a', code), strudelTrack('b', `${code}// b\n`)], [ref('a', 'kick.wav', KICK), ref('b', 'kick.wav', KICK)]), peerFiles(KICK))
+  const ids = (await library.getAllTracks()).map(tr => tr.id)
+  assert.equal(ids.length, 2)
+  const app = express()
+  app.use('/api/audio', require('../../server/routes/audio'))
+  const { url } = await listen(app, t)
+  const del = (id) => fetch(`${url}/api/audio/library/${id}`, { method: 'DELETE' }).then(r => r.json())
+  assert.deepEqual((await del(ids[0])).removedSamples, [])
+  assert.deepEqual(fs.readdirSync(SAMPLES), [kickName])
+  assert.deepEqual((await del(ids[1])).removedSamples, [kickName])
+  assert.deepEqual(fs.readdirSync(SAMPLES), [])
 })
 
 test('a dry run fetches nothing; without an address the files are reported missing', async (t) => {
   fresh(t)
   const remote = known(remoteServer('void-remote01'))
   const peer = peerFiles(KICK)
-  const exported = exportWith(remote, [strudelTrack('d')], [ref('d', 'kick.wav', KICK)])
+  const exported = exportWith(remote, [strudelTrack('d', "samples({ kick: 'samples/kick.wav' })\n$: s(\"kick\")")], [ref('d', 'kick.wav', KICK)])
   const dry = await audioSyncService.importTracks(exported, { ...peer, dryRun: true })
   assert.equal(dry.imported, 1)
   assert.deepEqual(peer.calls, [])
@@ -259,9 +415,9 @@ test('a dry run fetches nothing; without an address the files are reported missi
   assert.match((await storedPeerTrack()).provenance.samples[0].error, /no address to fetch sample files from/)
 })
 
-test('rewriting touches only quoted sample references', () => {
-  const code = "samples({ a: 'samples/kick.wav', b: \"samples/kick.wav\" }) // samples/kick.wav\n$: s('samples/kick.wavx')"
+test('rewriting touches only the sample references the renderer reads, at their positions', () => {
+  const code = "samples({ a: 'samples/kick.wav', b: \"samples/ki\\ck.wav\", c: `samples/kick.wav` }) // samples/kick.wav\n$: s('samples/kick.wavx')"
   assert.equal(rewriteSampleRefs(code, { 'kick.wav': 'kick-0123456789ab.wav' }),
-    "samples({ a: 'samples/kick-0123456789ab.wav', b: \"samples/kick-0123456789ab.wav\" }) // samples/kick.wav\n$: s('samples/kick.wavx')")
+    "samples({ a: 'samples/kick-0123456789ab.wav', b: \"samples/kick-0123456789ab.wav\", c: `samples/kick-0123456789ab.wav` }) // samples/kick.wav\n$: s('samples/kick.wavx')")
   assert.equal(contentName(`${'a'.repeat(123)}.wav`, 'f'.repeat(64)).length, 127)
 })
