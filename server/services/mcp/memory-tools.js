@@ -23,6 +23,8 @@ const defaultMemory = {
   related: (id, limit) => memoryService().getRelatedMemories(id, limit, { withdrawn: false }),
   // The retrieval chat uses to build its memory context
   recall: (context, limit, scopes) => require('../memory-query-service').getRelevantMemories({ message: context, limit, scopes }),
+  // Matching memories in the order recorded, each with its supersession state (memory-timeline.js)
+  timeline: (query, limit, scopes) => require('../memory-timeline').getMemoryTimeline().topic(query, { scopes, limit, withdrawn: false }),
   add: async ({ content, category, importance, scope }) => {
     const service = memoryService()
     // createMemory throws when Neo4j is down; say why in a tool error the agent can read
@@ -191,6 +193,36 @@ const createMemoryTools = ({ memory = defaultMemory } = {}) => {
       const limit = limitOf(args)
       const scopes = scopesOf(args)
       return toResult(await memory.recall(context, limit, scopes), limit, scopes)
+    }
+  },
+  {
+    name: 'memory_timeline',
+    description: 'Answer "when did I learn X?": the memories about a topic in the order they were recorded, oldest first, with when it was first and last recorded. A memory a newer one superseded says so (supersededBy); current lists the ones nothing supersedes.',
+    inputSchema: {
+      type: 'object',
+      properties: { query: { type: 'string', description: 'The topic' }, limit: limitSchema, scopes: scopesSchema },
+      required: ['query']
+    },
+    handler: async (args) => {
+      const query = requireText(args, 'query', LIMITS.MAX_QUERY_CHARS)
+      const limit = limitOf(args)
+      const scopes = scopesOf(args)
+      const found = await memory.timeline(query, limit, scopes)
+      const list = Array.isArray(found?.memories) ? found.memories : []
+      const result = toResult(list, limit, scopes)
+      const byId = new Map(list.map(m => [String(m.id), m]))
+      const shown = new Set(result.memories.map(m => m.id))
+      const point = (p) => (p && shown.has(String(p.id)) ? { id: String(p.id), timestamp: stringOrNull(p.timestamp) } : null)
+      return {
+        ...result,
+        first: point(found?.first),
+        latest: point(found?.latest),
+        current: (Array.isArray(found?.current) ? found.current : []).map(String).filter(id => shown.has(id)),
+        memories: result.memories.map(m => {
+          const by = (byId.get(m.id)?.supersededBy || []).map(s => String(s.id)).filter(id => shown.has(id))
+          return by.length ? { ...m, supersededBy: by } : m
+        })
+      }
     }
   },
   {

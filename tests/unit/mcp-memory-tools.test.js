@@ -38,9 +38,9 @@ const fakeMemory = (answers = {}) => {
 
 const toolsFor = (memory) => Object.fromEntries(createMemoryTools({ memory }).map(t => [t.name, t]))
 
-test('the five memory tools are defined with object input schemas; only memory_add writes', () => {
+test('the six memory tools are defined with object input schemas; only memory_add writes', () => {
   const tools = createMemoryTools({ memory: fakeMemory() })
-  assert.deepEqual(tools.map(t => t.name), ['memory_search', 'memory_get', 'memory_related', 'memory_recall', 'memory_add'])
+  assert.deepEqual(tools.map(t => t.name), ['memory_search', 'memory_get', 'memory_related', 'memory_recall', 'memory_timeline', 'memory_add'])
   for (const tool of tools) {
     assert.equal(tool.inputSchema.type, 'object', tool.name)
     assert.ok(tool.description.length > 20, tool.name)

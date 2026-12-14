@@ -73,7 +73,7 @@ test('initialize, tools/list and tools/call over stdio, with stdout kept clean',
   client.send(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }))
 
   const list = await client.request('tools/list')
-  assert.deepEqual(list.result.tools.map(tool => tool.name), ['memory_search', 'memory_get', 'memory_related', 'memory_recall'])
+  assert.deepEqual(list.result.tools.map(tool => tool.name), ['memory_search', 'memory_get', 'memory_related', 'memory_recall', 'memory_timeline'])
 
   const search = await client.request('tools/call', { name: 'memory_search', arguments: { query: SECRET_QUERY } })
   assert.equal(search.result.isError, false)

@@ -19,7 +19,7 @@ data/
 ├── prompts/            # Prompt templates and variables (templates.json, variables.json)
 │   ├── history/        # Saved versions: <templates|variables>/<id>/<timestamp>.json
 │   └── stages/         # Your staged prompts: <name>/stage-config.json + <stage>.md (see PROMPTS.md)
-├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review, retrieval.json the recall settings (see below)
+├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review, retrieval.json the recall settings, graph-review.json the local model's graph proposals, reasoning.json its settings (see below)
 ├── wallets/            # Wallet plugin data
 ├── audio/              # moods/: mood files (<slug>.md, see Moods below); library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav from the audio renderer; audio-only tracks from plugins have <id>.json and <id>.wav, no .js); samples/: sample files Strudel tracks name as 'samples/<file>'; analysis/: soundtrack analysis cache; supercollider.json: SuperCollider render settings
 ├── vendor/             # Opt-in programs the owner installs, never part of Void Server: strudel/<version>/ (see Audio engines below)
@@ -280,6 +280,39 @@ Memories waiting for review (see [MEMORIES.md](MEMORIES.md#memory-inbox)), writt
 - At most 200 items; while full, new proposals are refused and logged.
 - `tombstones` keep only a hash (of the text, or of the record CID for a correction) and when it was approved or dismissed (at most 500, for 30 days), so the same text is not held again in that time.
 - Nothing in the inbox is embedded or in Neo4j. Deleting the file drops every pending item and resets the setting to off.
+
+### Memory graph review (`data/memories/graph-review.json`)
+
+What the local model proposes about the memory graph, waiting for the owner ([MEMORIES.md](MEMORIES.md#graph-review)), written atomically:
+
+```json
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "review_0123456789abcdef",
+      "kind": "contradiction",
+      "origin": "scan",
+      "model": "Ollama (light)",
+      "reason": "One says tea, the newer one coffee",
+      "a": "mem_1", "b": "mem_2", "suggestion": "supersedes", "newer": "mem_2", "older": "mem_1",
+      "hash": "pair:mem_1|mem_2",
+      "createdAt": "2026-12-10T09:00:00.000Z"
+    }
+  ],
+  "tombstones": [{ "hash": "entity:ada lovelace", "at": "2026-12-10T09:05:00.000Z", "outcome": "dismissed" }],
+  "judged": [{ "hash": "pair:mem_3|mem_7", "at": "2026-12-10T09:06:00.000Z" }]
+}
+```
+
+- `kind` is `contradiction` (`a`, `b`, `suggestion` `supersedes` or `contradicts`, `newer`, `older`), `relation` (`from`, `to`, `relation` `supports` or `elaborates`) or `entity` (`entity: { name, kind }`, `memoryIds`). `origin` is `chat`, `analyze` or `scan`.
+- No memory text is stored here: the review reads the memories from the graph when it lists them. `reason` is the model's one-line reason (at most 300 characters).
+- At most 200 items; while full, new proposals are refused. `tombstones` keep the decided pair of memory ids or the normalised entity name (at most 5000, no expiry), so a decision is not asked again. `judged` keeps the pairs a contradiction scan sent to the model, whatever it answered (at most 10,000, apart from the decisions so they never push one out), so the next scan does not send them again; a judged pair can still be proposed by a later analysis.
+- Deleting the file drops the pending proposals and forgets the decisions; nothing in the graph changes.
+
+### Memory reasoning settings (`data/memories/reasoning.json`)
+
+`{ "analyzeChat": true, "preset": null, "tier": "light" }`: whether memories saved from chat are analysed, the local preset to use (`null` picks one: the chat preset when it is local, else the first enabled local preset) and its model tier. Written by `PUT /api/memories/reasoning/settings`; absent until the first change; a missing or bad value reads as its default.
 
 ### Federation peers (`data/federation/peers.json`)
 

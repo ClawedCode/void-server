@@ -11,6 +11,7 @@ import {
   reembedReasons,
   reembedSummary,
 } from './memoryView';
+import ReasoningPanel from './ReasoningPanel';
 
 const SOURCE_SUGGESTIONS = ['manual', 'imported', 'legacy', 'chat'];
 const REEMBED_URL = '/api/memories/hygiene/reembed';
@@ -520,7 +521,7 @@ function MissingSource({ refreshKey }) {
   );
 }
 
-// Memories → Hygiene: index health, duplicate merging and source backfill.
+// Memories → Hygiene: index health, duplicate merging, links and contradictions (local model) and source backfill.
 export default function MemoryHygienePanel() {
   const [status, setStatus] = useState(null);
   const [merges, setMerges] = useState(0);
@@ -541,6 +542,7 @@ export default function MemoryHygienePanel() {
     <div className="space-y-4" data-testid="hygiene-panel">
       <IndexStatus status={status} onReembedFinished={loadStatus} />
       <Duplicates onMerged={() => setMerges(n => n + 1)} />
+      <ReasoningPanel />
       <MissingSource refreshKey={merges} />
     </div>
   );

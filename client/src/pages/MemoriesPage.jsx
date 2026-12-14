@@ -11,6 +11,7 @@ import {
   Play,
   Sparkles,
   Inbox,
+  History,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { PageHeader, Spinner, Tabs } from '../components/ui';
@@ -19,6 +20,8 @@ import MaintenanceTab from '../components/memories/MaintenanceTab';
 import SettingsTab from '../components/memories/SettingsTab';
 import MemoryHygienePanel from '../components/memories/MemoryHygienePanel';
 import MemoryInboxPanel from '../components/memories/MemoryInboxPanel';
+import GraphReviewPanel from '../components/memories/GraphReviewPanel';
+import HistoryTab from '../components/memories/HistoryTab';
 import { useWebSocket } from '../contexts/WebSocketContext';
 import { apiJson } from '../utils/api';
 import { lazyWithReload } from '../lib/lazyWithReload';
@@ -30,6 +33,7 @@ const VisualizationTab = lazyWithReload(() => import('../components/memories/Vis
 const TABS = [
   { id: 'memories', label: 'Memories', icon: List },
   { id: 'inbox', label: 'Inbox', icon: Inbox },
+  { id: 'history', label: 'History', icon: History },
   { id: 'maintenance', label: 'Maintenance', icon: Wrench },
   { id: 'hygiene', label: 'Hygiene', icon: Sparkles },
   { id: 'visualization', label: 'Visualization', icon: Share2 },
@@ -47,17 +51,28 @@ function MemoriesPage() {
   const [neo4jAction, setNeo4jAction] = useState(null); // 'starting' | 'retrying' | null
   const [startFailure, setStartFailure] = useState(null);
   const [inboxCount, setInboxCount] = useState(0);
+  const [reviewCount, setReviewCount] = useState(0);
   const { on, off } = useWebSocket();
 
-  // Pending inbox count for the tab badge; the server pushes changes as memory:inbox
+  // Pending inbox and graph review counts for the tab badge; the server pushes changes as memory:inbox and
+  // memory:review
   useEffect(() => {
     apiJson('/api/memories/inbox')
       .then(data => setInboxCount(data.count || 0))
       .catch(() => setInboxCount(0));
+    apiJson('/api/memories/review')
+      .then(data => setReviewCount(data.count || 0))
+      .catch(() => setReviewCount(0));
     const update = payload => setInboxCount(payload?.count || 0);
+    const updateReview = payload => setReviewCount(payload?.count || 0);
     on('memory:inbox', update);
-    return () => off('memory:inbox', update);
+    on('memory:review', updateReview);
+    return () => {
+      off('memory:inbox', update);
+      off('memory:review', updateReview);
+    };
   }, [on, off]);
+  const pending = inboxCount + reviewCount;
 
   // Handle tab change
   const setActiveTab = useCallback(
@@ -214,7 +229,7 @@ function MemoriesPage() {
       {/* Tabs */}
       <Tabs
         tabs={TABS.map(t =>
-          t.id === 'inbox' && inboxCount > 0
+          t.id === 'inbox' && pending > 0
             ? {
                 ...t,
                 label: (
@@ -224,7 +239,7 @@ function MemoriesPage() {
                       className="ml-1 px-1.5 min-w-5 text-center rounded-full text-xs bg-primary text-background"
                       data-testid="inbox-count-badge"
                     >
-                      {inboxCount}
+                      {pending}
                     </span>
                   </>
                 ),
@@ -240,7 +255,13 @@ function MemoriesPage() {
       {activeTab === 'memories' && (
         <MemoriesTab neo4jStatus={neo4jStatus} fetchStatus={fetchStatus} />
       )}
-      {activeTab === 'inbox' && <MemoryInboxPanel onCount={setInboxCount} />}
+      {activeTab === 'inbox' && (
+        <div className="space-y-6">
+          <MemoryInboxPanel onCount={setInboxCount} />
+          <GraphReviewPanel onCount={setReviewCount} />
+        </div>
+      )}
+      {activeTab === 'history' && <HistoryTab />}
       {activeTab === 'maintenance' && <MaintenanceTab />}
       {activeTab === 'hygiene' && <MemoryHygienePanel />}
       {activeTab === 'visualization' && (
