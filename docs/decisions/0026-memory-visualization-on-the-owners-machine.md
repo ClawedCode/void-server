@@ -1,4 +1,4 @@
-# 0020. Memory visualization is computed on the owner's machine, bounded, and read-only
+# 0026. Memory visualization is computed on the owner's machine, bounded, and read-only
 
 **Status:** Accepted
 
