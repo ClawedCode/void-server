@@ -46,12 +46,13 @@ const RELAY_STATUS = {
   authWallet: WALLETS[0],
   availableWallets: WALLETS
 }
+const CHECKED_AT = '2026-12-13T12:00:00.000Z'
 const { authWallet: _authWallet, availableWallets: _availableWallets, ...CONNECTION } = RELAY_STATUS
 
 const startApp = async (t) => {
   for (const method of ['log', 'error']) t.mock.method(console, method, () => {})
   t.mock.method(federation, 'getRelayStatus', () => structuredClone(RELAY_STATUS))
-  const balanceLookups = t.mock.method(tokenGate, 'getClawedBalance', async () => 2_000_000)
+  const balanceLookups = t.mock.method(tokenGate, 'readClawedBalance', async () => ({ balance: 2_000_000, at: CHECKED_AT, stale: false }))
   const app = express()
   app.use(express.json())
   app.use('/api/federation', federationRoutes)
@@ -101,7 +102,7 @@ test('the relay status shows wallets, balance and tier to admin callers only', a
   assert.deepEqual(local.body, {
     success: true,
     ...RELAY_STATUS,
-    discipleInfo: { balance: 2_000_000, tier: tokenGate.getTierForBalance(2_000_000), isDisciple: true }
+    discipleInfo: { balance: 2_000_000, tier: tokenGate.getTierForBalance(2_000_000), isDisciple: true, stale: false, checkedAt: CHECKED_AT }
   })
   assert.deepEqual((await get('/status')).body.status.relay, RELAY_STATUS)
   assert.equal(balanceLookups.mock.callCount(), 2)
