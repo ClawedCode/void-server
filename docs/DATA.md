@@ -51,7 +51,7 @@ data/
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── void-plugin-vocals/ # Vocals plugin: takes/<id>.json and <id>.wav, the Piper model setting (see below)
 ├── void-plugin-blender/ # Blender plugin: renders/<id>.json and <id>.png|.mp4, the Blender path setting (see below)
-├── ai-providers.json   # AI provider configuration, including API keys (0600)
+├── ai-providers.json   # AI provider configuration, including API keys, and the vector size per embedding model (embeddingModels) (0600)
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget, turn logs kept per chat
 ├── chat-index.json     # Cache of the chat list (title, dates, counts per chat); rebuilt from data/chats/ (see below)
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
@@ -62,6 +62,10 @@ data/
     ├── state.json      # Per job: owner toggles and schedule edits, last run, result, error, next run
     └── locks/          # <job id>.lock while a run is in progress (pid + start time)
 ```
+
+`ai-providers.json` keeps, besides presets, assignments and runtimes, `embeddingModels`: `{ "<model>": { "dimensions": 256 } }`, the shorter vector size chosen for an embedding model (Settings › AI › Setup; see [MEMORIES.md](MEMORIES.md#embedding-models)). A model without an entry, or with a size it was not trained for (a hand edit), is used at its native size. Files without the key need no migration.
+
+Memories in Neo4j record the embedding model on each node (`embeddingModel`). Memories embedded before that have none; nothing is migrated by a numbered migration (those run before Neo4j is reachable). When Neo4j connects and the model answers, every such memory whose vector has the model's size is recorded as that model's, and the rest count as needing re-embedding on the Hygiene tab as before.
 
 `data/logs/client-errors.jsonl` holds browser error reports (Logs → Browser), one JSON line each: `time`, `fingerprint`, `errorClass`, `message`, `stack`, `source`, `line`, `col`, `url` (page path only), `userAgent`, `clientTime` and `repeats` (occurrences of the same fingerprint folded into this line by the one-minute dedupe). Every field is scrubbed and stripped of URL query strings before it is written. When the file would pass 1 MiB it is renamed to `client-errors.1.jsonl` (replacing the previous one) and a new file starts. Deleting either file only clears the Browser tab.
 

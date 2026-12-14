@@ -14,6 +14,6 @@ Semantic memory search needs embeddings for every memory. Hosted embedding APIs 
 ## Consequences
 
 - Memories stay local; Ollama must be installed for semantic search (chat works without it). `npm run doctor` and System Health check that Ollama answers and the model is pulled.
-- A model with a new vector size re-creates the vector index; Memories › Hygiene re-embeds existing memories in batches.
+- A model with a new vector size re-creates the vector index; Memories › Hygiene re-embeds existing memories in batches. Memories also record which model embedded them, so a switch to a model of the same size is caught too ([0016](0016-embedding-model-versioning.md)).
 
 Sources: `PLAN.md` (former "Decisions Made": embeddings), [AI-PROVIDERS.md](../AI-PROVIDERS.md).
