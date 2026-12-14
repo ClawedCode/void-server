@@ -6,7 +6,8 @@ const { requireFederationRole } = require('../../middleware/federation-auth');
 const { validateFederationEndpoint } = require('../../utils/endpoint-validation');
 const { peerRequest } = require('../../services/federation/peer-http');
 const audit = require('../../services/audit-log');
-const { reconciledPeerService } = require('./shared');
+const { protocol } = require('@clawedcode/federation-bootstrap');
+const { reconciledPeerService, sendAnswer } = require('./shared');
 
 const router = express.Router();
 
@@ -24,16 +25,7 @@ router.get('/manifest', (req, res) => {
 
 // GET /api/federation/identity - Get server identity (public info only)
 router.get('/identity', (req, res) => {
-
-  const federation = getFederationService();
-
-  res.json({
-    success: true,
-    serverId: federation.identity.serverId,
-    publicKey: federation.identity.publicKey,
-    customName: federation.identity.customName || null,
-    createdAt: federation.identity.createdAt
-  });
+  sendAnswer(res, protocol.identityResponse({ identity: getFederationService().identity }));
 });
 
 // PUT /api/federation/identity/name - Set custom server display name
