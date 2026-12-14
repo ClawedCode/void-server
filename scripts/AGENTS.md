@@ -6,7 +6,7 @@ Command-line tools behind the `npm run` scripts in `package.json` (CommonJS, Nod
 
 | Script | npm script | What |
 |--------|-----------|------|
-| `test-unit.js` | `test:unit` | One parallel `node --test` over `tests/unit`, `server` and every `plugins/void-plugin-*/tests`, offline endpoints, throwaway data dir, clean-tree guard |
+| `test-unit.js` | `test:unit` | One parallel `node --test` over `tests/unit`, `server`, every `plugins/void-plugin-*/tests` and every `packages/*/tests`, offline endpoints, throwaway data dir, clean-tree guard |
 | `smoke-boot.js` | `smoke` | Boots the server in lite mode with a temp data dir on a random port |
 | `smoke-client.js` (+ `lib/client-smoke.js`) | `smoke:client` | Every built client route in headless Chrome at desktop and mobile size |
 | `test-e2e.js`, `test-e2e-api.js`, `test-env.sh`, `test-coverage.sh`, `seed-test-data.js` | `test:e2e*`, `test:docker*`, `test:env:*`, `test:coverage`, `test:seed` | E2E and coverage ([docs/TESTING.md](../docs/TESTING.md)) |

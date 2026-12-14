@@ -2,16 +2,29 @@
  * Federation Service
  *
  * Manages server identity and peer-to-peer communication for the void-server federation.
- * Uses Ed25519 keypairs for cryptographic identity and TweetNaCl for message signing/encryption.
+ * Identity, signatures and peer verification come from @clawedcode/federation-bootstrap (Ed25519 keys,
+ * base58); this file adds the peer store, trust, discovery and encrypted messages.
  */
 
 const nacl = require('tweetnacl');
-const bs58Pkg = require('bs58');
-const bs58 = bs58Pkg.default || bs58Pkg; // v6+ exposes .default in CJS
+const {
+  bs58,
+  loadOrCreateIdentity,
+  saveIdentity,
+  signMessage,
+  verifySignature,
+  VERIFY_PROTOCOL,
+  generateChallenge,
+  verificationProof,
+  isChallengeField,
+  answerChallenge,
+  verificationAnswerError,
+  relayOnlyEndpoint,
+  protocol: { buildManifest }
+} = require('@clawedcode/federation-bootstrap');
 const ed2curve = require('ed2curve');
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const { isDeepStrictEqual } = require('util');
 const { broadcast } = require('../../utils/broadcast');
 const { coreNotice } = require('../core-notices');
@@ -93,72 +106,13 @@ function ensureFederationDir() {
 }
 
 /**
- * Generate a new Ed25519 keypair for server identity
- */
-function generateIdentity() {
-  const keypair = nacl.sign.keyPair();
-  return {
-    publicKey: bs58.encode(keypair.publicKey),
-    secretKey: bs58.encode(keypair.secretKey),
-    createdAt: new Date().toISOString()
-  };
-}
-
-/**
  * Load or create server identity
  */
 function loadIdentity() {
   ensureFederationDir();
-
-  if (fs.existsSync(IDENTITY_PATH)) {
-    const identity = JSON.parse(fs.readFileSync(IDENTITY_PATH, 'utf8'));
-    console.log(`🌐 Loaded server identity: ${identity.publicKey.slice(0, 8)}...`);
-    return identity;
-  }
-
-  const identity = generateIdentity();
-  identity.serverId = generateServerId(identity.publicKey);
-  writeJsonAtomicSync(IDENTITY_PATH, identity, { mode: 0o600 }); // holds the signing key: owner-only
-  console.log(`🌐 Generated new server identity: ${identity.publicKey.slice(0, 8)}...`);
+  const { identity, created } = loadOrCreateIdentity(IDENTITY_PATH); // a new one is written owner-only
+  console.log(`🌐 ${created ? 'Generated new' : 'Loaded'} server identity: ${identity.publicKey.slice(0, 8)}...`);
   return identity;
-}
-
-/**
- * Generate a short, human-friendly server ID from public key
- */
-function generateServerId(publicKey) {
-  const hash = crypto.createHash('sha256').update(publicKey).digest('hex');
-  return `void-${hash.slice(0, 8)}`;
-}
-
-/**
- * Sign a message with the server's secret key
- */
-function signMessage(message, secretKeyBase58) {
-  const secretKey = bs58.decode(secretKeyBase58);
-  const messageBytes = Buffer.from(JSON.stringify(message));
-  const signature = nacl.sign.detached(messageBytes, secretKey);
-  return bs58.encode(signature);
-}
-
-// A base58 value of exactly `length` bytes, or null. Signatures and keys arrive from other servers.
-const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{1,128}$/;
-function decodeBase58(value, length) {
-  if (typeof value !== 'string' || !BASE58.test(value)) return null;
-  const bytes = bs58.decode(value);
-  return bytes.length === length ? bytes : null;
-}
-
-/**
- * Verify a signed message from another server. False, never a throw, for a signature or key that
- * is not base58 of the right size.
- */
-function verifySignature(message, signatureBase58, publicKeyBase58) {
-  const signature = decodeBase58(signatureBase58, nacl.sign.signatureLength);
-  const publicKey = decodeBase58(publicKeyBase58, nacl.sign.publicKeyLength);
-  if (!signature || !publicKey) return false;
-  const messageBytes = Buffer.from(JSON.stringify(message));
-  return nacl.sign.detached.verify(messageBytes, signature, publicKey);
 }
 
 /**
@@ -216,20 +170,8 @@ function decryptFromPeer(encryptedData, peerPublicKeyBase58, ourSecretKeyBase58)
 }
 
 // Peer verification: the owner's server sends a peer a challenge and the peer signs it with its
-// server key. The challenge is random, made for one request and never stored: it is gone when that
-// request is answered, fails or times out. What the peer signs names the challenge and both servers,
-// so the signature answers this verifier's challenge to this peer and nothing else.
-const VERIFY_PROTOCOL = 2; // 1 (0.17.5 and older) signed {challenge, timestamp} and kept the timestamp to itself
-const VERIFY_PURPOSE = 'void-federation-peer-verification';
-const MAX_CHALLENGE_FIELD = 128;
-
-const generateChallenge = () => bs58.encode(nacl.randomBytes(32));
-
-const verificationProof = (challenge, verifierId, responderId) =>
-  ({ purpose: VERIFY_PURPOSE, challenge, verifier: verifierId, responder: responderId });
-
-/** True for a challenge or server ID this server will sign as part of a verification proof */
-const isChallengeField = (value) => typeof value === 'string' && value.length > 0 && value.length <= MAX_CHALLENGE_FIELD;
+// server key (see verification.js in @clawedcode/federation-bootstrap). The challenge is random, made
+// for one request and never stored: it is gone when that request is answered, fails or times out.
 
 class FederationService {
   constructor() {
@@ -404,7 +346,7 @@ class FederationService {
 
         // The node's word for where another server is. It gives a peer that is new here its address,
         // if that is one this server may contact (relay:// otherwise), and never moves a known peer.
-        const reported = validateFederationEndpoint(peer.endpoint).ok ? peer.endpoint : `relay://${peer.serverId}`;
+        const reported = validateFederationEndpoint(peer.endpoint).ok ? peer.endpoint : relayOnlyEndpoint(peer.serverId);
         if (record(peer, reported)) {
           discovered++;
           console.log(`🌐 Relay bootstrap: Discovered peer ${peer.serverId} via ${label}`);
@@ -452,19 +394,12 @@ class FederationService {
    * Get server manifest for federation
    */
   getManifest() {
-    const manifest = {
-      serverId: this.identity.serverId,
-      publicKey: this.identity.publicKey,
+    return buildManifest({
+      identity: this.identity,
       version: this.getVersion(),
       capabilities: this.capabilities,
-      plugins: this.getPluginList(),
-      uptime: process.uptime(),
-      timestamp: new Date().toISOString()
-    };
-    if (this.identity.customName) {
-      manifest.customName = this.identity.customName;
-    }
-    return manifest;
+      plugins: this.getPluginList()
+    });
   }
 
   /**
@@ -476,7 +411,7 @@ class FederationService {
       return { success: false, error: 'Name may only contain letters, numbers, spaces, hyphens, dots, underscores, and colons' };
     }
     this.identity.customName = trimmed || undefined;
-    writeJsonAtomicSync(IDENTITY_PATH, this.identity, { mode: 0o600 });
+    saveIdentity(IDENTITY_PATH, this.identity);
     console.log(`🌐 Server custom name set: ${trimmed || '(cleared)'}`);
     return { success: true, customName: trimmed || null };
   }
@@ -712,7 +647,7 @@ class FederationService {
       console.log(`⚠️ Peer ${serverId} not recorded: ${checked.reason}`);
       return unchanged;
     }
-    const address = relayOnly ? `relay://${serverId}` : checked.origin;
+    const address = relayOnly ? relayOnlyEndpoint(serverId) : checked.origin;
 
     const keyChanged = this.hasKeyConflict(manifest);
     if (keyChanged) {
@@ -1005,7 +940,7 @@ class FederationService {
    * challenge and both server IDs (see verificationProof)
    */
   answerChallenge(challenge, verifierId) {
-    return this.sign(verificationProof(challenge, verifierId, this.identity.serverId));
+    return answerChallenge(this.identity, challenge, verifierId);
   }
 
   /**
@@ -1108,17 +1043,7 @@ class FederationService {
       return 'The peer changed while it was being verified: try again';
     }
 
-    const { serverId, publicKey, protocol, response } = answer.data || {};
-    if (serverId !== peer.serverId || publicKey !== peer.publicKey) {
-      return 'A different server answered at this peer\'s address: its server ID or public key is not the one on record';
-    }
-    if (protocol !== VERIFY_PROTOCOL) {
-      return 'The peer runs an older release whose answer cannot be checked. Verify it again once it is updated';
-    }
-    if (!this.verify(verificationProof(challenge, this.identity.serverId, peer.serverId), response, peer.publicKey)) {
-      return 'The peer did not prove it holds the key on record: the signature on its answer does not match';
-    }
-    return null;
+    return verificationAnswerError(answer.data, { challenge, verifierId: this.identity.serverId, expected: peer });
   }
 }
 
