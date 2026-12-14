@@ -20,9 +20,31 @@ timeout -s KILL "$left" sclang /opt/void/build-score.scd /work/in/piece.scd "$wo
 test -s "$work/score.osc"
 
 # Nothing the code started may outlive it: this script is PID 1, so kill -1 reaches every other process.
-# Then a fresh random marker opens the audio stream: anything a process wrote to the pipe while the code ran
+# kill only queues the signal, and a process already inside write() finishes that write, so the script
+# waits until every other process has exited (a zombie holds no descriptors) before it goes on.
+# Sets $alive to the processes other than this script that have not exited. Builtins only, so the check
+# starts no process of its own. The state follows the last ") " of /proc/<pid>/stat: the name before it
+# is the process's own and may hold anything.
+others() {
+  alive=
+  for p in /proc/[0-9]*; do
+    [ "${p#/proc/}" = "$$" ] && continue
+    read -r stat 2>/dev/null < "$p/stat" || continue
+    state=${stat##*") "}
+    [ "${state%% *}" = Z ] || alive="$alive ${p#/proc/}"
+  done
+}
+tries=0
+while :; do
+  kill -KILL -1 2>/dev/null || true
+  others
+  [ -z "$alive" ] && break
+  tries=$((tries + 1))
+  if [ "$tries" -ge 50 ]; then echo "VOID-EVENT|error|A process the code started did not stop, so the render was refused" >&2; exit 1; fi
+  sleep 0.1
+done
+# A fresh random marker opens the audio stream: anything a process wrote to the pipe while the code ran
 # (through /proc/1/fd/3) comes before it, and the server refuses the render.
-for _ in 1 2 3 4 5; do kill -KILL -1 2>/dev/null || true; done
 marker=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
 echo "VOID-EVENT|audio|$marker"
 printf '%s' "$marker" >&3
