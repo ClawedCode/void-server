@@ -12,6 +12,8 @@ const soundtrackAnalysis = require('../services/soundtrack-analysis-service');
 const { extractAudioFingerprint } = require('../utils/audio-fingerprint');
 const { HttpError } = require('../lib/http-error');
 const audit = require('../services/audit-log');
+const { getAudioSamples } = require('../services/audio-samples-service');
+const { broughtFiles } = require('../services/federation/audio-sample-share');
 
 // Every answer is { success: true, ... }; a failure is { success: false, error } with its status
 // (an HttpError thrown here reaches the app's error handler).
@@ -199,9 +201,12 @@ router.post('/library/:trackId/approve', async (req, res) => {
 router.delete('/library/:trackId', async (req, res) => {
   const { trackId } = req.params;
 
-  await libraryService.deleteTrack(trackId);
+  const track = await libraryService.deleteTrack(trackId);
+  // Sample files a peer's track brought go with it, unless another track uses them
+  const removedSamples = await getAudioSamples().removeUnused(broughtFiles(track));
+  if (removedSamples.length) console.log(`🗑️ Removed ${removedSamples.length} sample files track ${trackId} brought`);
 
-  res.json({ success: true });
+  res.json({ success: true, removedSamples });
 });
 
 // ============================================================================

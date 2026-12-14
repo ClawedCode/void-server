@@ -49,6 +49,42 @@ const EngineBadge = ({ track, engines }) => {
   );
 };
 
+// The sample files a peer's track came with (provenance.samples): where each was kept, or why it was not.
+// A file kept under another name than the code had is named in the code that way now.
+const PeerSamples = ({ samples }) => {
+  if (!samples?.length) return null;
+  return (
+    <div
+      className="mt-2 text-xs text-[var(--color-text-secondary)]"
+      data-testid="track-peer-samples"
+    >
+      <p>Sample files that came with it:</p>
+      <ul className="mt-1 space-y-1">
+        {samples.map(sample => (
+          <li key={sample.name} className="break-words">
+            <span className="font-mono break-all">{sample.name}</span>
+            {sample.storedAs ? (
+              sample.storedAs === sample.name ? (
+                ' (the same file is already here)'
+              ) : (
+                <>
+                  {' '}
+                  kept as{' '}
+                  <Link to="/audio/samples" className="font-mono underline break-all">
+                    {sample.storedAs}
+                  </Link>
+                </>
+              )
+            ) : (
+              <span className="text-warning"> not received: {sample.error}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+};
+
 // A track received from a peer is code nobody here wrote: it is shown, but gets no player and no render
 // until the owner approves it (the server refuses to render or export it until then, too).
 const needsReview = track => track.source === 'federation' && track.review?.status !== 'approved';
@@ -371,6 +407,7 @@ export default function TrackLibrary() {
                   )}
                 </span>
               </div>
+              <PeerSamples samples={selectedTrack.provenance?.samples} />
               {needsReview(selectedTrack) && (
                 <>
                   <p className="mt-2 text-[var(--color-text-secondary)]">
