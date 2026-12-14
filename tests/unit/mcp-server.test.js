@@ -74,10 +74,10 @@ test('malformed messages and unknown methods are JSON-RPC errors', async () => {
 test('tools/list hides memory_add without the write grant and shows it with it', async () => {
   const ctx = setup()
   const names = (await ctx.request('tools/list')).result.tools.map(t => t.name)
-  assert.deepEqual(names, ['memory_search', 'memory_get', 'memory_related', 'memory_recall'])
+  assert.deepEqual(names, ['memory_search', 'memory_get', 'memory_related', 'memory_recall', 'memory_timeline'])
   ctx.state.allowWrite = true
   const tools = (await ctx.request('tools/list')).result.tools
-  assert.deepEqual(tools.map(t => t.name), ['memory_search', 'memory_get', 'memory_related', 'memory_recall', 'memory_add'])
+  assert.deepEqual(tools.map(t => t.name), ['memory_search', 'memory_get', 'memory_related', 'memory_recall', 'memory_timeline', 'memory_add'])
   for (const tool of tools) {
     assert.deepEqual(Object.keys(tool).sort(), ['description', 'inputSchema', 'name'])
   }
