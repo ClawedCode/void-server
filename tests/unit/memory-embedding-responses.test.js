@@ -300,7 +300,7 @@ test('the graph carries entities, supersession, contradictions, typed relations 
   const graph = await memoryService.getGraphData({ limit: 10 })
   assert.match(reads[0], /\[r:RELATES_TO\|MENTIONS\|SUPERSEDES\|CONTRADICTS\]->\(target\)/)
   assert.match(reads[0], /revoked: r\.revokedAt IS NOT NULL/)
-  assert.match(reads[0], /MATCH \(n:Memory\)-\[s:SUPERSEDES\]->\(m\) WHERE s\.revokedAt IS NULL AND NOT \(coalesce\(n\.source, ''\) = 'record' AND n\.recordWithdrawnAt IS NOT NULL/,
+  assert.match(reads[0], /MATCH \(n:Memory\)-\[s:SUPERSEDES\]->\(m\) WHERE s\.revokedAt IS NULL AND NOT \(coalesce\(n\.source, ''\) = 'record' AND \(\(n\.recordWithdrawnAt IS NOT NULL AND n\.recordKeptAt IS NULL\) OR \(n\.canonRemovedAt IS NOT NULL/,
     'a withdrawn import does not mark what it supersedes, as in recall')
   assert.equal(graph.entitiesLeftOut, 0)
   assert.deepEqual(graph.nodes.filter(n => n.type === 'entity'), [{ id: 'ent_000000000001', type: 'entity', name: 'Ada', entityKind: 'person' }], 'one node per entity')
