@@ -169,6 +169,12 @@ const MERGE_STATEMENTS = {
   relationshipTypes: `
     MATCH (d:Memory)-[r]-(x) WHERE d.id IN $duplicateIds
     RETURN DISTINCT type(r) AS type, startNode(r) = d AS outgoing`,
+  // A live supersession chain that comes back to the survivor: moving links can close one (the survivor supersedes a
+  // memory that, through a duplicate, superseded it)
+  supersessionLoop: `
+    MATCH p = (s:Memory {id: $survivorId})-[:SUPERSEDES*1..10]->(s)
+    WHERE all(l IN relationships(p) WHERE l.revokedAt IS NULL)
+    RETURN count(p) > 0 AS loop`,
   finish: `
     MATCH (s:Memory {id: $survivorId})
     MATCH (d:Memory) WHERE d.id IN $duplicateIds
@@ -185,11 +191,14 @@ const MERGE_STATEMENTS = {
 
 // Copy one relationship type (one direction) from the duplicates onto the survivor. Relationships
 // among the merged memories are dropped rather than turned into self-loops.
+// Moves one type of relationship from the duplicates to the survivor, one link per neighbour. The links that meet
+// on a neighbour (the survivor's own and the duplicates') are folded into one: properties are copied over, and the
+// link stays live if any of them was live, so a revoked link (ADR 0021) never revokes a live one by being moved.
 const moveStatement = (type, outgoing) => {
   if (!RELATIONSHIP_TYPE.test(type)) throw new Error(`Cannot merge: unexpected relationship type "${type}"`)
-  const [match, merge] = outgoing
-    ? [`MATCH (d)-[r:\`${type}\`]->(x)`, `MERGE (s)-[n:\`${type}\`]->(x)`]
-    : [`MATCH (x)-[r:\`${type}\`]->(d)`, `MERGE (x)-[n:\`${type}\`]->(s)`]
+  const [match, existing, merge] = outgoing
+    ? [`MATCH (d)-[r:\`${type}\`]->(x)`, `OPTIONAL MATCH (s)-[e:\`${type}\`]->(x)`, `MERGE (s)-[n:\`${type}\`]->(x)`]
+    : [`MATCH (x)-[r:\`${type}\`]->(d)`, `OPTIONAL MATCH (x)-[e:\`${type}\`]->(s)`, `MERGE (x)-[n:\`${type}\`]->(s)`]
   return `
     MATCH (s:Memory {id: $survivorId})
     MATCH (d:Memory) WHERE d.id IN $duplicateIds
@@ -197,9 +206,14 @@ const moveStatement = (type, outgoing) => {
     UNWIND dups AS d
     ${match}
     WHERE x <> s AND NOT x IN dups
+    WITH s, x, collect(r) AS moving
+    ${existing}
+    WITH s, x, moving, collect(e) AS own
+    WITH s, x, moving, any(l IN moving + own WHERE l.revokedAt IS NULL) AS live
     ${merge}
-    SET n += properties(r)
-    RETURN count(n) AS moved`
+    FOREACH (r IN moving | SET n += properties(r))
+    SET n.revokedAt = CASE WHEN live THEN null ELSE n.revokedAt END
+    RETURN sum(size(moving)) AS moved`
 }
 
 /**
@@ -307,6 +321,9 @@ function createMemoryHygiene({ db, embedding, indexes, log = console.log }) {
       const [row] = await tx.run(moveStatement(type, outgoing), params)
       movedRelationships += toNumber(row?.moved) || 0
     }
+    // Throwing rolls the whole merge back
+    const [loop] = await tx.run(MERGE_STATEMENTS.supersessionLoop, { survivorId })
+    if (loop?.loop) throw new HttpError(409, 'Merging these memories would make a supersession loop: revoke one of the supersession links first')
 
     const [result] = await tx.run(MERGE_STATEMENTS.finish, params)
     console.log(`🧹 Merged ${duplicateIds.length} duplicate memories into ${survivorId} (${movedRelationships} relationships moved)`)

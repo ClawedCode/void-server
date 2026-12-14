@@ -29,12 +29,27 @@ const { estimateTokens } = require('../lib/token-estimate');
 const { SHARED, CANON_PREFIX, activeScopes, isVisible, scopeFilter, scopeOf } = require('./memory-scope');
 const { isUntrustedSource, isWithdrawnImport, notWithdrawnImport } = require('./memory-record-state');
 const { wrapUntrusted, neutralizeTemplateSyntax } = require('../lib/input-sanitizer');
+const { createMemoryLinks } = require('./memory-links');
 
 // Match levels of the retrieval sources, in [0, 1]. A hybrid hit lands in (2/3, 1] by its fused score.
 const MATCH = { hybridBase: 2 / 3, hybridSpan: 1 / 3, user: 5 / 6, category: 1 / 2, recent: 5 / 12 };
 const HYBRID_CANDIDATES = 5;
 // The most memories a budgeted recall searches for: more than fit, so the budget has a choice
 const MAX_BUDGET_CANDIDATES = 50;
+// A superseded memory keeps this share of its score: still recalled (marked) when nothing better fits, so the
+// model can tell how an understanding changed, but below a memory of the same match that is still current
+const SUPERSEDED_WEIGHT = 0.5;
+
+// Mark the memories a newer one supersedes (memory-links.js): `supersededBy` [{ id, timestamp }], counting only newer
+// memories in the active scopes that are not withdrawn imports. Recall goes on unmarked if the lookup fails.
+async function markSuperseded(memories, db, scopes) {
+  if (!memories.length) return memories;
+  const newer = await createMemoryLinks({ db, log: () => {} }).supersededBy(memories.map(m => m.id), { scopes }).catch(err => {
+    console.log(`⚠️ Memory recall: supersession lookup failed (${err.message}); recalling without it`);
+    return new Map();
+  });
+  return memories.map(m => (newer.get(m.id)?.length ? { ...m, supersededBy: newer.get(m.id) } : m));
+}
 
 // A Neo4j DateTime (or an ISO string) as an ISO string; what cannot be read is passed on as it was
 const isoOf = (value) => {
@@ -234,9 +249,11 @@ async function retrieveRelevantMemories(context, { db = getNeo4jService(), searc
 
   // Deduplicate (first source wins), score and rank; the scope and withdrawn checks run again on the merged list
   const recallable = allMemories.filter(m => isVisible(m, scopes) && !isWithdrawnImport(m));
-  const scored = preferLocalLayer(deduplicateMemories(recallable)).map(({ match, ...m }) => {
+  const marked = await markSuperseded(preferLocalLayer(deduplicateMemories(recallable)), db, scopes);
+  const scored = marked.map(({ match, ...m }) => {
     const { score, ...scoring } = scoreMemory(m, match, settings.recency, now);
-    return { ...m, relevanceScore: score, scoring };
+    if (!m.supersededBy) return { ...m, relevanceScore: score, scoring };
+    return { ...m, relevanceScore: score * SUPERSEDED_WEIGHT, scoring: { ...scoring, superseded: SUPERSEDED_WEIGHT } };
   });
   const rankedMemories = rankMemories(scored);
 
@@ -295,7 +312,12 @@ const memoryLine = (memory) => {
   const labelled = Boolean(memory.label);
   const text = (value) => (labelled ? neutralizeLabels(value) : value);
   const label = labelled ? `[${memory.label}] ` : '';
-  return `- ${label}[${memory.category || 'general'}] ${text(memory.content)}${memory.context ? ` (${text(memory.context)})` : ''} [${day}]\n`;
+  // A superseded memory says so, with the date of the newest memory that replaced it
+  const newer = memory.supersededBy?.[0]?.timestamp;
+  const superseded = memory.supersededBy?.length
+    ? ` (superseded${typeof newer === 'string' && /^\d{4}-\d{2}-\d{2}/.test(newer) ? ` on ${newer.slice(0, 10)}` : ''} by newer understanding)`
+    : '';
+  return `- ${label}[${memory.category || 'general'}] ${text(memory.content)}${memory.context ? ` (${text(memory.context)})` : ''} [${day}]${superseded}\n`;
 };
 
 // A memory's estimated tokens in the prompt, label included (sized for a two-digit label)

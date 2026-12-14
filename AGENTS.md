@@ -9,7 +9,7 @@ docker compose up -d                       # Neo4j and IPFS (Ollama: native on m
 npm install && npm install --prefix client
 npm run build --prefix client
 pm2 start ecosystem.config.js              # the server runs natively under PM2
-pm2 restart void-server                    # apply server changes (PM2 also watches server/ and plugins/)
+pm2 restart void-server                    # apply server changes (PM2 also watches server/, plugins/ and packages/)
 pm2 logs
 ```
 
@@ -26,10 +26,11 @@ All pm2 entry points (CLI, `npm start`, setup/update scripts) share PM2's defaul
 | `server/plugin-loader.js`, `server/services/plugin-manager/` | Plugin loading and the capability-scoped `ctx`; install, update and catalog |
 | `client/src/` | React app: pages, the UI kit in `components/ui/`, `lib/`, `hooks/` ([client/AGENTS.md](client/AGENTS.md), [client/README.md](client/README.md)) |
 | `plugins/` | Core plugins, one `void-plugin-<name>/` each ([plugins/AGENTS.md](plugins/AGENTS.md)) |
+| `packages/` | npm workspace packages the server depends on: `federation-bootstrap/` is the federation protocol (identity, DHT, routes) as `@clawedcode/federation-bootstrap` ([README](packages/federation-bootstrap/README.md), [ADR 0024](docs/decisions/0024-federation-bootstrap-package.md)) |
 | `data/` | All user data, git-ignored; user-installed plugins in `data/plugins/` ([docs/DATA.md](docs/DATA.md)) |
 | `data_template/` | Shipped defaults copied into or read beside `data/` (prompts, moods, walkthroughs) |
 | `scripts/`, `scripts/migrations/` | CLI tools behind `npm run` ([scripts/AGENTS.md](scripts/AGENTS.md)); numbered core data migrations |
-| `tests/unit/`, `tests/unit/guards/` | `node:test` unit tests (plugins keep theirs in `plugins/<name>/tests/`); repo-wide rule checks |
+| `tests/unit/`, `tests/unit/guards/` | `node:test` unit tests (plugins keep theirs in `plugins/<name>/tests/`, packages in `packages/<name>/tests/`); repo-wide rule checks |
 | `tests/e2e/` | Cucumber features, steps and mocks ([docs/TESTING.md](docs/TESTING.md)) |
 | `UPGRADING.md` | Releases that need manual steps; the self-updater reads it |
 | `.github/workflows/` | `pr-checks.yml`, `docker.yml` (release), `e2e-api.yml` (nightly) |

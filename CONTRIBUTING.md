@@ -42,7 +42,7 @@ npm start
 ### Running checks manually
 ```bash
 npm run test:unit               # unit tests and guards (tests/unit, server, plugins/*/tests)
-npm run lint:server             # server, scripts, unit tests and plugin servers; fails on any warning
+npm run lint:server             # server, scripts, unit tests, plugin servers and packages/; fails on any warning
 npm run lint --prefix client    # client and plugin clients
 npm run build --prefix client
 npm run smoke                   # boots the server in lite mode against a temp data dir

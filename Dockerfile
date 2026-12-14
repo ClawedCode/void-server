@@ -11,8 +11,10 @@ FROM node:24-bookworm-slim AS builder
 
 WORKDIR /app
 
-# Copy package files for dependency installation (better layer caching)
+# Copy package files for dependency installation (better layer caching). The workspace packages
+# (packages/*, see package.json "workspaces") come along whole: npm ci links them into node_modules.
 COPY package*.json ./
+COPY packages/ ./packages/
 COPY client/package*.json ./client/
 
 # Install dependencies
@@ -69,8 +71,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Copy package files and install server production deps
+# Copy package files and the workspace packages (node_modules/@clawedcode/* link to them), then
+# install server production deps
 COPY package*.json ./
+COPY packages/ ./packages/
 RUN npm ci --omit=dev
 
 # Install Playwright's bundled Chromium for browser profile management

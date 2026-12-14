@@ -1,12 +1,13 @@
-import { Download, Package } from 'lucide-react';
+import { Download, Network, Package } from 'lucide-react';
 import { Tabs } from '../ui';
 
-// Installed / Available tabs
+// Installed / Available / Connections tabs
 const PluginTabs = ({ activeTab, setActiveTab, installedCount, availableCount }) => (
   <Tabs
     tabs={[
       { id: 'installed', label: `Installed (${installedCount})`, icon: Package },
       { id: 'available', label: `Available (${availableCount})`, icon: Download },
+      { id: 'connections', label: 'Connections', icon: Network },
     ]}
     value={activeTab}
     onChange={setActiveTab}

@@ -13,11 +13,15 @@ const GRAPH = {
     FederationPeer: [{ serverId: 'p1', trustLevel: 'trusted' }, { serverId: 'p2' }],
     Contributor: [{ serverId: 'p1', reputation: 3 }],
     Voter: [{ serverId: 'p2' }],
-    MemorySyncState: [{ peerId: 'p1', lastSync: '2026-12-01T00:00:00.000Z' }]
+    MemorySyncState: [{ peerId: 'p1', lastSync: '2026-12-01T00:00:00.000Z' }],
+    Entity: [{ id: 'ent_0123456789ab', name: 'Ada', kind: 'person', aliases: [], keys: ['ada'] }]
   },
   rels: {
     INTERACTED_WITH: [['alice', 'void', { count: 2 }]],
-    MENTIONS: [['m1', 'alice', {}]],
+    'MENTIONS>User': [['m1', 'alice', {}]],
+    'MENTIONS>Entity': [['m2', 'ent_0123456789ab', { by: 'match' }]],
+    SUPERSEDES: [['m2', 'm1', { by: 'owner', note: 'changed my mind' }]],
+    CONTRADICTS: [['m1', 'm2', { by: 'model', revokedAt: '2026-12-02T00:00:00.000Z' }]],
     RELATES_TO: [['m1', 'm2', { strength: 1 }]],
     CITES: [['m2', 'm1', {}]],
     TRUSTS: [['p1', 'p2', {}]],
@@ -39,7 +43,7 @@ const LEGACY_EXPORT = {
 
 test('exportGraph exports every node label and relationship type', async () => {
   const data = await exportGraph(fakeNeo4j(GRAPH))
-  assert.equal(data.metadata.version, '1.2')
+  assert.equal(data.metadata.version, '1.3')
   assert.deepEqual(data.federationPeers, GRAPH.nodes.FederationPeer)
   assert.deepEqual(data.contributors, GRAPH.nodes.Contributor)
   assert.deepEqual(data.voters, GRAPH.nodes.Voter)
@@ -48,13 +52,19 @@ test('exportGraph exports every node label and relationship type', async () => {
   assert.deepEqual(data.shares, [{ sharedBy: 'p1', serverId: 'p1', memoryId: 'm1' }])
   assert.deepEqual(data.votes, [{ value: 1, voterId: 'p2', memoryId: 'm1' }])
   assert.deepEqual(data.citations, [{ fromId: 'm2', toId: 'm1' }])
+  assert.deepEqual(data.entities, GRAPH.nodes.Entity)
+  assert.deepEqual(data.entityMentions, [{ by: 'match', memoryId: 'm2', entityId: 'ent_0123456789ab' }])
+  assert.deepEqual(data.supersessions, [{ by: 'owner', note: 'changed my mind', fromId: 'm2', toId: 'm1' }])
+  // a revoked link is history too: it is exported with its mark
+  assert.deepEqual(data.contradictions, [{ by: 'model', revokedAt: '2026-12-02T00:00:00.000Z', fromId: 'm1', toId: 'm2' }])
   // the original sections keep their field names, so older versions can still read new exports
   assert.deepEqual(data.interactions, [{ count: 2, from: 'alice', to: 'void' }])
   assert.deepEqual(data.mentions, [{ memoryId: 'm1', userHandle: 'alice' }])
   assert.deepEqual(data.relations, [{ strength: 1, fromId: 'm1', toId: 'm2' }])
   assert.deepEqual(countSections(data), {
-    users: 2, memories: 2, conversations: 1, federationPeers: 2, contributors: 1, voters: 1, memorySyncStates: 1,
-    interactions: 1, mentions: 1, relations: 1, citations: 1, trusts: 1, shares: 1, votes: 1
+    users: 2, memories: 2, conversations: 1, federationPeers: 2, contributors: 1, voters: 1, memorySyncStates: 1, entities: 1,
+    interactions: 1, mentions: 1, relations: 1, citations: 1, trusts: 1, shares: 1, votes: 1,
+    entityMentions: 1, supersessions: 1, contradictions: 1
   })
 })
 

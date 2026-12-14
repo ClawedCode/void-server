@@ -218,6 +218,7 @@ const memoryDataOf = (item, edits) => {
  *   no longer be approved by throwing (the item stays)
  * @param {Record<string, (item: object, memory: object) => Promise<void>>} [deps.afterCreate] per kind
  * @param {(count: number) => void} [deps.notify]
+ * @param {(item: object, memory: object) => void} [deps.onApproved] after an approval is complete; must not throw
  */
 function createMemoryInbox({
   file = dataPath('memories', 'inbox.json'),
@@ -232,6 +233,7 @@ function createMemoryInbox({
   afterCreate = {},
   embedPending = async () => {},
   notify = () => {},
+  onApproved = () => {},
   cap = MAX_ITEMS,
   maxTombstones = MAX_TOMBSTONES,
   tombstoneTtlMs = TOMBSTONE_TTL_MS
@@ -365,6 +367,7 @@ function createMemoryInbox({
       throw err
     })
     const { count } = await mutate((state) => addTombstone(state, claimed.hash, 'approved'))
+    onApproved(claimed, memory)
     return {
       result: {
         id: claimed.id,
@@ -480,7 +483,11 @@ function getMemoryInbox() {
       beforeApprove: approvalChecks,
       afterCreate: approvalHooks,
       embedPending: () => require('./memory-reembed').getMemoryReembed().backfill(),
-      notify: (count) => require('../utils/broadcast').broadcastToOwner('memory:inbox', { count })
+      notify: (count) => require('../utils/broadcast').broadcastToOwner('memory:inbox', { count }),
+      // A model proposal is a memory from chat: queue it for the local model's link and contradiction analysis
+      onApproved: (item, memory) => {
+        if (item.kind === 'model') require('./memory-reasoning').getMemoryReasoning().enqueue(memory.id, 'chat')
+      }
     })
   }
   return instance

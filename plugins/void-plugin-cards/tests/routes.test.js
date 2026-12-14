@@ -72,9 +72,9 @@ test.after(async () => {
 
 const quote = { template: 'quote', theme: 'dark', size: 'portrait', fields: { quote: 'Measure twice. {{@ascii.decorate style=bold text="Cut"}} once.', author: 'Workshop rule' } }
 
-test('the manifest asks for render and tools and mounts at /cards', () => {
+test('the manifest asks for render, tools and bus and mounts at /cards', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8'))
-  assert.deepEqual(manifest.capabilities, ['render', 'tools'])
+  assert.deepEqual(manifest.capabilities, ['render', 'tools', 'bus'])
   assert.equal(manifest.defaultMountPath, '/cards')
   assert.equal(manifest.server.entry, 'server/index.js')
 })
