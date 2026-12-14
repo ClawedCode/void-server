@@ -13,6 +13,7 @@ Memories are stored as nodes in a Neo4j graph database, enabling:
 - **Hybrid search** - Find relevant memories by meaning (vector index), by words (full-text index) and by their links to those (graph), fused by rank
 - **Relationship traversal** - Discover connected memories
 - **Explainable recall** - Every recalled memory says which signals found it and how its relevance was scored; chat replies cite the memories they drew on
+- **Entities, supersession and timelines** - Memories link to the people, projects and places they name; a newer memory can supersede an older one without either being deleted; "when did I learn X?" has an answer ([Entities, links and timelines](#entities-links-and-timelines))
 - **Category organization** - Group memories by type
 
 ---
@@ -113,7 +114,12 @@ Tools for managing your memory graph.
 
 ### Inbox Tab
 
-Memories the server did not get from you wait here for review; see [Memory Inbox](#memory-inbox). The tab shows the pending count as a badge, updated live.
+Memories the server did not get from you wait here for review; see [Memory Inbox](#memory-inbox). Below them, the **Graph review** lists what the local model proposes about the graph: new entities, links and contradictions ([Graph review](#graph-review)). The tab's badge counts both, updated live.
+
+### Timeline Tab
+
+- **When did I learn…** - Type a topic: the memories about it in the order they were recorded, with when it was first and most recently recorded, and which memories a newer one superseded ([Timelines](#timelines))
+- **Entities** - The people, projects, places and ideas your memories name, with how many memories name each. Pick one for its timeline; rename it, give it other names, unlink a memory (kept as history, with **Link again**) or delete the entity (no memory changes). **Add entity** creates one and links every memory that names it
 
 ### Hygiene Tab
 
@@ -122,6 +128,7 @@ Keeps the graph clean. Merges and backfills are recorded in the audit log.
 - **Search indexes** - Whether the full-text and vector indexes are ready, the vector dimension, the embedding model, and how many memories need re-embedding and why: embedded by another model (named, even at the same vector size), at another size, or saved with no embedding (while the model was down, or by a bulk approval still being embedded)
 - **Re-embed** - Shown when memories need re-embedding: embeds them with the current model, 32 at a time, records the model on each, with a progress bar (live over the socket) and a Cancel button. Each memory is saved with a whole vector of the right size or not at all, so stopping, a failure or a restart never leaves a memory half-done; the next run carries on with the memories still to do. A batch the model does not answer stops the run (the model is down); a single memory the model refuses (the rest of its batch is retried one by one) is counted as "could not embed" and tried again by the next run. A switch to another model or size during a run stops it, so no vector is recorded under the wrong model. If the embedding model is not reachable it says so and changes nothing. Only one run at a time
 - **Duplicates** - Groups memories with identical text (after folding case, punctuation and whitespace) or near-identical embeddings (cosine similarity at or above the threshold, 0.95 by default). Pick the memory to keep and merge: the others' relationships and the highest importance move onto it, their ids are added to its `mergedFrom` list, and they are deleted, all in one transaction
+- **Links and contradictions** - The local model that reads memories for links and contradictions (chosen automatically or picked here, with its tier), **Analyse memories saved from chat** (on by default) with counts of what was analysed, proposed and failed, and **Scan for contradictions** over the whole graph with a progress bar and Cancel ([Finding links and contradictions](#finding-links-and-contradictions))
 - **Memories without a source** - Memories with no `source` property (federated memories record their origin and are not listed). Select some, choose a label such as `manual` or `imported`, and backfill; memories that already have a source are never overwritten, and `record` is refused (400): only importing a record sets it
 
 **Scope filter:** the Memories tab has a scope selector (all scopes, shared, or each space and person in use with its count), and the edit dialog has a Scope field. Searching with a scope selected searches shared memories plus that scope.
@@ -177,7 +184,7 @@ Memory search runs two queries, follows the graph from the best of their results
 
 1. **Vector search** - the message is embedded (Ollama) and the Neo4j vector index `memory_embedding_vector` returns the memories with the most similar embeddings (cosine)
 2. **Full-text search** - the Neo4j full-text index `memory_text_fulltext` (over `content`, `context` and `impact`) matches the words. Query-syntax characters are escaped, so a message is always searched as plain words
-3. **Graph** - the best results of the first two (5 by default) are followed one step (or two) along `RELATES_TO` and `CITES` relationships, in either direction. Each linked memory scores the seed's share of the best fused score times the path's edge scores (a `RELATES_TO` edge's own `score`, 0.5 when it has none; 1 for `CITES`; a two-step path multiplies both), and they are ranked by that score. Each step keeps only the 20 best neighbours of a seed (several links to one memory count once, by the best) and a second step starts from those alone, so a memory with thousands of links costs one pass over them, not one per pair. A memory can come in through the graph alone, even when neither index found it. Every memory on a path must pass the same scope and withdrawn filters as a result, so a memory recall would leave out never links two others
+3. **Graph** - the best results of the first two (5 by default) are followed one step (or two) along `RELATES_TO`, `CITES`, `SUPERSEDES` and `CONTRADICTS` relationships, in either direction, leaving out links you revoked. Each linked memory scores the seed's share of the best fused score times the path's edge scores (a `RELATES_TO` edge's own `score`, 0.5 when it has none; 1 for `CITES` and `SUPERSEDES`; 0.5 for `CONTRADICTS`; a two-step path multiplies both). A match on an old understanding so brings in the memory that superseded it, and they are ranked by that score. Each step keeps only the 20 best neighbours of a seed (several links to one memory count once, by the best) and a second step starts from those alone, so a memory with thousands of links costs one pass over them, not one per pair. A memory can come in through the graph alone, even when neither index found it. Every memory on a path must pass the same scope and withdrawn filters as a result, so a memory recall would leave out never links two others
 4. **Weighted reciprocal rank fusion** - each memory scores `weight / (k + rank)` for every list it appears in (rank 1 is best), and the sums decide the order. Vector and text weigh 1; the graph list weighs 0.5 by default, so a memory linked to the best result ranks below one an index found directly. `k` is 60 by default; set `MEMORY_RRF_K` to change it (a larger k flattens the difference between top and lower ranks)
 
 Every result records where it matched: `provenance: { sources, vectorRank, vectorScore, textRank, textScore, graphRank, graphScore, graphVia, fusedScore }`. `vectorScore` is the cosine similarity; `textScore` is the full-text relevance score; `graphVia` is `{ id, hops, relations }`, the seed the memory was reached from and the relationship types along the way. The search also reports its `weights` and `graph: { hops, seeds, neighbours }` (null with the graph off). The Memories page search shows these as badges under each result (hover the graph badge for the link).
@@ -193,7 +200,7 @@ When you send a message in chat, the system gathers:
 | Same category as the template | 0.5 | |
 | Recent important memories | 0.42 | importance ≥ 0.7 |
 
-Duplicates are removed and each memory gets a **relevance score** from 0 to 1: its match, less what recency decay takes.
+Duplicates are removed and each memory gets a **relevance score** from 0 to 1: its match, less what recency decay takes. A memory a newer one [supersedes](#supersession-and-contradictions) keeps half its score (`scoring.superseded: 0.5`) and its line in the prompt ends with `(superseded on DATE by newer understanding)`: it is still there to show how the understanding changed, below a current memory of the same match. Each line carries the day it was recorded, so the model can answer questions about when.
 
 **Recency decay.** `recency = 0.5 ^ (age in days / half-life)` (1 today, 0.5 one half-life ago; the half-life is 180 days by default) and `score = match × (1 − strength × (1 − recency) × (1 − importance))`. Importance shields a memory from decay: a memory of importance 1 never fades, and one of importance 0 loses at most `strength` (0.3 by default) of its match, however old. Nothing is ever dropped for being old, only outranked by a fresher memory of the same match and importance. A memory without a readable timestamp does not decay. Each memory carries the parts as `scoring: { match, importance, ageDays, recency, decay }`.
 
@@ -403,6 +410,56 @@ A memory whose source is `federation`, `marketplace` or `record` was written by 
 - **It cannot be adopted.** There is no way to turn an imported memory into one of your own and share it: its source is fixed, and publishing it as a record is refused ([Importing a record](#importing-a-record)). To share the same thought as yours, write a new memory with `POST /api/memories` (or **New Memory** on the Memories page); that is your own memory from then on, with no link to the record.
 - **A withdrawn import is not recalled.** An imported memory whose record its author withdrew (and that you did not keep) is left out inside each recall query, so it does not take the place of a memory that can be recalled: chat context, `GET /api/memories/context` and the MCP `memory_search`, `memory_related` and `memory_recall` tools. The same-user, same-category, recent-important and related queries and the full-text and in-process vector search filter before their limit. The vector index query picks its nearest neighbours before any filter runs (it is asked for twice the candidates to leave room), so when many withdrawn imports sit closest to a query its vector list can still come back short. Results are checked again in the server. The Memories page search and related list still show withdrawn imports ([Importing a record](#importing-a-record)).
 
+## Entities, links and timelines
+
+How the graph keeps who and what memories are about, how understanding changed, and when it was learned ([ADR 0021](decisions/0021-memory-graph-reasoning.md)). Nothing here deletes a memory, and nothing a model proposes is written before you approve it.
+
+### Entities
+
+An entity is a person, project, place, organization, concept or thing (`Entity` nodes: `id` `ent_` + 12 hex digits, `name`, `kind`, `aliases`, `source` `owner` or `model`). A memory that names an entity, or one of its other names, as a whole word (case, accents of compatibility forms and spacing ignored; at least two characters) is linked to it with a `MENTIONS` relationship when the memory is created or its text changes, and when the entity is created or renamed. The link records who made it (`by`): `match` (the name appeared), `model` (a proposal you approved) or `owner` (linked by hand).
+
+- **Unlink** marks the link `revokedAt`; it is kept, listed under **Unlinked**, and matching never makes it again. **Link again** makes it yours and active.
+- Two entities cannot share a name or alias (409).
+- **Delete** removes the entity and its links. No memory changes.
+
+### Supersession and contradictions
+
+Links between memories record how understanding changed:
+
+| Link | Means | Made by |
+|------|-------|---------|
+| `(newer)-[:SUPERSEDES]->(older)` | The newer memory replaces the older one; both are kept | **Mark superseded** in the memory editor, or approving a proposal |
+| `(a)-[:CONTRADICTS]->(b)` | They disagree and both stand, with your note | Approving a contradiction as **Both stand** |
+| `(a)-[:RELATES_TO {kind}]->(b)` | `supports` or `elaborates` | Approving a relation proposal |
+
+Each link records `by` (`owner`, or `model` for a proposal you approved), `at`, your note and the model's reason. **Revoke** (memory editor) marks a link `revokedAt`: recall, search and timelines ignore it from then on, and it stays in the graph and in backups as history. A supersession that would close a loop is refused (409). The memory editor's **Graph** section shows a memory's entities and links, and has **Find links with the local model**.
+
+### Timelines
+
+`GET /api/memories/timeline?q=` answers "when did I learn X?": hybrid search for the topic, kept to memories an index found directly (vector or full text, not the graph alone) scoring at least 0.35 of the best match, put in the order they were recorded. It returns `first` and `latest` (id and timestamp), `current` (the memories nothing supersedes) and each memory with `supersededBy`, `supersedes` and `contradicts`. An entity's timeline (`GET /api/memories/entities/:id`) is every memory linked to it, oldest first, with revoked links apart. The MCP tool `memory_timeline` returns the same for coding agents ([MCP.md](MCP.md)). Timestamps are when a memory entered the graph.
+
+### Finding links and contradictions
+
+A model on this computer reads a memory next to its five closest memories (hybrid search, same scope or shared, pairs not decided before) and proposes how they relate: the later one **supersedes** the earlier, they **contradict**, one **supports** or **elaborates** on the other, or nothing. It also names the entities the memory mentions that no entity covers yet. Only an enabled preset whose backend runs locally (Ollama or Splash) is used, never a cloud model and never a fallback: the one picked on the Hygiene tab, else the chat preset when it is local, else the first local preset. Without one, analysis says so and does nothing; entities, links and timelines work without a model.
+
+- **From chat** - a memory saved from chat (an approved model proposal, or one saved straight away with auto-approve on) is queued for analysis, one model call each, one at a time. Turn it off with **Analyse memories saved from chat**.
+- **Any memory** - **Find links with the local model** in the memory editor (`POST /api/memories/reasoning/analyze/:id`).
+- **Scan for contradictions** - on the Hygiene tab: pairs of memories whose embeddings are close (cosine 0.7 to 0.95; closer is a duplicate) with no supersession, contradiction or typed relation between them, at most 40 pairs a run, judged grouped by memory. Only supersessions and contradictions are proposed. Needs the vector index. Progress arrives as the `memory:reasoning` socket event; one run at a time.
+
+The memory texts are wrapped as untrusted data in the prompt. The reply must be JSON; unknown labels and relations are dropped, and an entity is proposed only when its name appears in the memory's text. Settings live in `data/memories/reasoning.json` ([DATA.md](DATA.md#memory-graph-review-datamemoriesgraph-reviewjson)).
+
+### Graph review
+
+What the model proposes waits in `data/memories/graph-review.json` (at most 200 items; while full, new proposals are refused) and is shown in the Inbox under **Graph review**:
+
+| Proposal | Your choices |
+|----------|--------------|
+| New entity | Edit its name, kind and other names, then **Add entity** (an entity that already has that name is linked instead), or **Dismiss** |
+| Relation | **Link them** or **Dismiss** |
+| Contradiction | **Newer replaces older**, **Older one stands** (the older supersedes), **Both stand** (with a note), or **Not a contradiction** |
+
+Each item shows the memories as they are now, the model's reason, where it came from (chat, an analysis you asked for, or a scan) and the model. An item whose memory is gone is marked and can only be dismissed. A decided pair or entity name is remembered (the ids or the name's key, no text) and never proposed again. Approvals and dismissals are audited with ids and kinds only. The pending count is pushed as `memory:review` (`{ count }`).
+
 ## API Endpoints
 
 The memory system exposes a REST API:
@@ -439,7 +496,30 @@ PUT    /api/memories/inbox/settings            # { autoApproveModel: true|false 
 POST   /api/memories/inbox/:id/approve         # { content?, category?, scope? } edits, then save
 POST   /api/memories/inbox/:id/dismiss         # Drop it (hash tombstone)
 POST   /api/memories/inbox/bulk                # { action: "approve"|"dismiss", ids: [...] } (at most 100)
+
+GET    /api/memories/entities                  # Entities with mention counts
+POST   /api/memories/entities                  # { name, kind?, aliases? }; links every memory that names it (201; 409 on a taken name)
+GET    /api/memories/entities/:id              # The entity and its timeline (revoked links apart)
+PUT    /api/memories/entities/:id              # { name?, kind?, aliases? }
+DELETE /api/memories/entities/:id              # The entity and its links; no memory changes
+POST   /api/memories/entities/:id/link         # { memoryId } link by hand (undoes an unlink)
+POST   /api/memories/entities/:id/unlink       # { memoryId } mark the link revoked
+GET    /api/memories/timeline?q=&scopes=&limit= # When a topic was learned (at most 30 memories)
+GET    /api/memories/:id/links                 # A memory's supersessions, contradictions, typed relations and entities
+POST   /api/memories/:id/supersede             # { olderId, note? } this memory supersedes the older one (409 on a loop)
+POST   /api/memories/:id/contradicts           # { otherId, note? } both stand
+POST   /api/memories/links/revoke              # { type: SUPERSEDES|CONTRADICTS|RELATES_TO, fromId, toId }
+GET    /api/memories/review                    # The model's pending proposals, with the memories they name
+POST   /api/memories/review/:id/approve        # entity { name?, kind?, aliases? }; contradiction { resolution: supersede|both-stand, newerId?, note? }
+POST   /api/memories/review/:id/dismiss        # Not proposed again
+GET    /api/memories/reasoning                 # Settings, the local model in use, the queue, the scan, the local presets
+PUT    /api/memories/reasoning/settings        # { analyzeChat?, preset? (null = automatic), tier? }
+POST   /api/memories/reasoning/analyze/:id     # Queue one memory (202; 503 without a local model)
+POST   /api/memories/reasoning/scan            # { limit? 1-200, default 40 } (202; 409 while running or without the vector index)
+POST   /api/memories/reasoning/scan/cancel     # Stop after the current group
 ```
+
+Entity ids are `ent_` followed by 12 hex digits and review ids `review_` followed by 16; anything else answers 400. The graph routes answer 503 while Neo4j is offline.
 
 Inbox ids are `inbox_` followed by 16 hex digits; anything else answers 400. Approving answers 503 while Neo4j is offline.
 

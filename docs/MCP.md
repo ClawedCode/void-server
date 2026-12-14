@@ -77,6 +77,7 @@ For HTTP, point the client at `http://127.0.0.1:<port>/api/mcp` and have it send
 | `memory_get` | `id`, `scopes?` | One memory by id |
 | `memory_related` | `id`, `limit?`, `scopes?` | Memories linked to that memory in the graph (up to two hops), most important first |
 | `memory_recall` | `context`, `limit?`, `scopes?` | The memories chat would pull in as context for that text: hybrid search, memories about the user and recent important memories, ranked; each says how it matched (`match`, plus `score`, the cosine similarity, when it matched by vector) |
+| `memory_timeline` | `query`, `limit?`, `scopes?` | When something was learned: the memories about a topic in the order they were recorded, with `first` and `latest` (id and timestamp), `current` (the ones nothing supersedes) and each superseded memory's `supersededBy` ids. Only memories within the scopes are named |
 | `memory_add` | `content`, `category?`, `importance?`, `scope?` | Stores a new memory (`source: "mcp"`, scope `shared` unless given). Only with write access, see below |
 
 ### Scopes
