@@ -51,6 +51,7 @@ const storedMemory = (id, extra = {}) => ({
   scope: 'shared',
   relatedUsers: [],
   embedding: VECTOR,
+  embeddingModel: 'nomic-embed-text',
   relevance: 0.5,
   interactions: neo4jDriver.int(0),
   views: neo4jDriver.int(0),
@@ -83,7 +84,7 @@ const fakeGraph = (t, memories, { vector = null } = {}) => {
       return [{ m: node(nodes.get(id)) }]
     }
   })
-  patch(t, getEmbeddingService(), { generateEmbedding: async () => vector })
+  patch(t, getEmbeddingService(), { generateEmbedding: async () => vector, embed: async () => (vector ? { embedding: vector, model: 'nomic-embed-text' } : null) })
   return graph
 }
 
@@ -129,13 +130,15 @@ test('an edit round trip keeps the stored vector when the text is unchanged or t
   assert.equal(graph.writes.length, 1)
   assert.deepEqual(graph.writes[0].params.embedding, VECTOR, 'the write sets the vector it read')
   assert.deepEqual(graph.nodes.get('mem_a').embedding, VECTOR)
+  assert.equal(graph.nodes.get('mem_a').embeddingModel, 'nomic-embed-text', 'the model that made it is kept with it')
   assert.equal(graph.nodes.get('mem_a').content, 'edited text')
   assert.deepEqual(graph.nodes.get('mem_a').tags, ['kept'])
 
-  // A body that names an embedding can neither clear nor replace the vector
+  // A body that names an embedding or its model can neither clear nor replace them
   for (const embedding of [null, [], [9, 9, 9, 9]]) {
-    assert.equal((await call('PUT', '/mem_a', { embedding, importance: 0.9 })).status, 200)
+    assert.equal((await call('PUT', '/mem_a', { embedding, embeddingModel: 'forged', importance: 0.9 })).status, 200)
     assert.deepEqual(graph.nodes.get('mem_a').embedding, VECTOR, `embedding ${JSON.stringify(embedding)} ignored`)
+    assert.equal(graph.nodes.get('mem_a').embeddingModel, 'nomic-embed-text')
   }
 })
 
@@ -145,8 +148,28 @@ test('an edit that changes the text while the model is up stores the new vector'
   const result = await memoryService.updateMemory('mem_a', { content: { text: 'new text' } })
   assert.equal(result.success, true)
   assert.deepEqual(graph.nodes.get('mem_a').embedding, fresh)
+  assert.equal(graph.nodes.get('mem_a').embeddingModel, 'nomic-embed-text')
   // The service result keeps the vector for callers in the server; only the HTTP layer drops it
   assert.deepEqual(result.memory.embedding, fresh)
+})
+
+test('an update left for the batch backfill clears the old vector instead of keeping it under new text', async (t) => {
+  const graph = fakeGraph(t, [storedMemory('mem_a')], { vector: [0.9, 0.8, 0.7, 0.6] })
+  await memoryService.updateMemory('mem_a', { importance: 0.7 }, { embed: false })
+  assert.deepEqual(graph.nodes.get('mem_a').embedding, VECTOR, 'unchanged text keeps its vector')
+  await memoryService.updateMemory('mem_a', { content: { text: 'new text' } }, { embed: false })
+  assert.equal(graph.nodes.get('mem_a').embedding, null)
+  assert.equal(graph.nodes.get('mem_a').embeddingModel, null)
+})
+
+test('createMemory records the embedding model, and saves no embedding when the import embeds later', async (t) => {
+  const graph = fakeGraph(t, [], { vector: VECTOR })
+  const now = await memoryService.createMemory({ content: { text: 'embedded now' } })
+  assert.deepEqual(graph.nodes.get(now.id).embedding, VECTOR)
+  assert.equal(graph.nodes.get(now.id).embeddingModel, 'nomic-embed-text')
+  const later = await memoryService.createMemory({ content: { text: 'embedded later' } }, { embed: false })
+  assert.equal(graph.nodes.get(later.id).embedding, null)
+  assert.equal(graph.nodes.get(later.id).embeddingModel, null)
 })
 
 test('list, filter, get, related, create, update and maintenance responses carry no embedding', async (t) => {

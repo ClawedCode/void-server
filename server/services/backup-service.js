@@ -368,6 +368,12 @@ class BackupService extends EventEmitter {
     this.log(`Restore complete: ${stats.users} users, ${stats.memories} memories, ${stats.mentions} mentions, ${stats.relations} relations, ${stats.federationPeers} peers`);
     if (errors.length > 0) this.log(`   ${errors.length} errors occurred`, 'warning');
 
+    // Restored memories may carry embeddings of another model, or none: count again what needs re-embedding
+    if (stats.memories > 0) {
+      await require('./memory-indexes').getMemoryIndexes().recount()
+        .catch(err => this.log(`Could not count the memories to re-embed: ${err.message}`, 'warning'));
+    }
+
     broadcast('restore:completed', result);
     return result;
   }

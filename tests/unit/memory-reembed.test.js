@@ -20,18 +20,20 @@ const fakeGraph = (count, { content = (i) => `memory number ${i}`, embedding = (
     const id = `m${String(i).padStart(2, '0')}`
     memories.set(id, { id, content: content(i), embedding: embedding(i) })
   }
-  const stale = (m, dimension) => (m.embedding == null ? m.content.trim() !== '' : m.embedding.length !== dimension)
+  const stale = (m, dimension, model) => (m.embedding == null
+    ? m.content.trim() !== ''
+    : m.embedding.length !== dimension || Boolean(model && m.embeddingModel && m.embeddingModel !== model))
   const db = {
     memories,
     writes: 0,
     onRead: null,
     read: async (cypher, params) => {
       const dimension = num(params.dimension)
-      if (cypher.includes('AS stale')) return [{ stale: [...memories.values()].filter(m => stale(m, dimension)).length }]
+      if (cypher.includes('AS stale')) return [{ stale: [...memories.values()].filter(m => stale(m, dimension, params.model)).length }]
       if (cypher.includes('m.id > $after')) {
         await db.onRead?.()
         return [...memories.values()]
-          .filter(m => stale(m, dimension) && m.id > params.after)
+          .filter(m => stale(m, dimension, params.model) && m.id > params.after)
           .sort((a, b) => a.id.localeCompare(b.id))
           .slice(0, num(params.limit))
           .map(({ id, content }) => ({ id, content }))
@@ -44,8 +46,9 @@ const fakeGraph = (count, { content = (i) => `memory number ${i}`, embedding = (
       const dimension = num(params.dimension)
       return params.rows.flatMap(row => {
         const m = memories.get(row.id)
-        if (!m || m.content !== row.content || !stale(m, dimension)) return []
+        if (!m || m.content !== row.content || !stale(m, dimension, params.model)) return []
         m.embedding = row.embedding
+        m.embeddingModel = params.model
         return [{ id: m.id }]
       })
     }
@@ -56,9 +59,10 @@ const fakeGraph = (count, { content = (i) => `memory number ${i}`, embedding = (
 // A real EmbeddingService over the fake Ollama; `fail()` makes the model stop answering embeddings.
 const fakeEmbedding = ({ dimension = DIM } = {}) => {
   const ollama = fakeOllamaFetch({ dimension })
-  const control = { down: false, dimension }
+  const control = { down: false, dimension, refuse: [] }
   const fetchImpl = async (url, opts = {}) => {
     if (control.down) throw new Error('ECONNREFUSED')
+    if (opts.body && [].concat(JSON.parse(opts.body).input).some(t => control.refuse.includes(t))) return { ok: false, status: 500 }
     if ((opts.method || 'GET') === 'POST' && control.dimension !== dimension) {
       const { input } = JSON.parse(opts.body)
       return { ok: true, json: async () => ({ data: [].concat(input).map((t, index) => ({ index, embedding: fakeEmbed(t, control.dimension) })) }) }
@@ -79,6 +83,7 @@ const fakeIndexes = () => ({
 const setup = ({ count = 5, batchSize = 2, graph, dimension } = {}) => {
   const db = graph || fakeGraph(count)
   const { service, control } = fakeEmbedding({ dimension })
+  service.listeners.clear()
   const indexes = fakeIndexes()
   const events = []
   const waiters = []
@@ -91,7 +96,7 @@ const setup = ({ count = 5, batchSize = 2, graph, dimension } = {}) => {
   const ended = () => new Promise(resolve => {
     for (const status of ['done', 'failed', 'cancelled']) waiters.push({ status, resolve })
   })
-  return { db, job, control, indexes, events, ended }
+  return { db, job, control, indexes, events, ended, service }
 }
 
 const embeddedNow = (db) => [...db.memories.values()].filter(m => m.embedding?.length === DIM).map(m => m.id)
@@ -241,4 +246,68 @@ test('the job yields to the event loop between batches', async () => {
   setImmediate(tick)
   await ended()
   assert.ok(ticks >= 3, `other work ran during the job (${ticks} ticks)`)
+})
+
+test('memories embedded by another model of the same size are re-embedded, and every write records the model', async () => {
+  const graph = fakeGraph(3, { embedding: () => fakeEmbed('old', DIM) })
+  graph.memories.get('m01').embeddingModel = 'mxbai-embed-large'
+  graph.memories.get('m02').embeddingModel = 'nomic-embed-text'
+  // m03 has no recorded model (embedded before models were recorded): judged by its size only
+  const { db, job, ended } = setup({ graph, batchSize: 10 })
+  const started = await job.start()
+  assert.equal(started.model, 'nomic-embed-text')
+  const done = await ended()
+  assert.equal(done.total, 1)
+  assert.equal(done.updated, 1)
+  assert.deepEqual(db.memories.get('m01').embedding, fakeEmbed('memory number 1', DIM))
+  assert.equal(db.memories.get('m01').embeddingModel, 'nomic-embed-text')
+  assert.deepEqual(db.memories.get('m03').embedding, fakeEmbed('old', DIM))
+})
+
+test('a model switch mid-run stops the job before a vector is recorded under the wrong model', async () => {
+  const { db, job, ended, service } = setup({ count: 4, batchSize: 2 })
+  let reads = 0
+  db.onRead = async () => { if (++reads === 2) service.setModel('embeddinggemma') }
+  await job.start()
+  const failed = await ended()
+  assert.equal(failed.status, 'failed')
+  assert.match(failed.error, /changed from nomic-embed-text to embeddinggemma/)
+  assert.deepEqual(embeddedNow(db), ['m01', 'm02'])
+  assert.ok(['m03', 'm04'].every(id => db.memories.get(id).embeddingModel === undefined))
+})
+
+test('a memory the model refuses on its own is counted as failed; the rest of its batch is written', async () => {
+  const { db, job, control, ended } = setup({ count: 3, batchSize: 3 })
+  control.refuse = ['memory number 2']
+  await job.start()
+  const done = await ended()
+  assert.equal(done.status, 'done')
+  assert.equal(done.updated, 2)
+  assert.equal(done.failed, 1)
+  assert.deepEqual(embeddedNow(db), ['m01', 'm03'])
+})
+
+test('backfill starts a run, and joining a running one makes it go over the graph again for late memories', async () => {
+  const { db, job, ended } = setup({ count: 4, batchSize: 2 })
+  let reads = 0
+  db.onRead = async () => {
+    if (++reads !== 2) return
+    // A bulk import lands during the run with an id that sorts before the cursor
+    db.memories.set('m00', { id: 'm00', content: 'imported late', embedding: null })
+    assert.equal(await job.backfill(), 'joined')
+  }
+  assert.equal(await job.backfill(), 'started')
+  const done = await ended()
+  assert.equal(done.status, 'done')
+  assert.equal(done.updated, 5)
+  assert.equal(done.total, 5)
+  assert.deepEqual(embeddedNow(db), ['m01', 'm02', 'm03', 'm04', 'm00'])
+})
+
+test('backfill with the model down leaves the memories for later and never throws', async () => {
+  const { db, job, control } = setup({ count: 2 })
+  control.down = true
+  assert.equal(await job.backfill(), 'unavailable')
+  assert.equal(db.writes, 0)
+  assert.equal(job.isRunning(), false)
 })

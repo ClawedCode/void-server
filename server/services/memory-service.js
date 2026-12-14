@@ -97,6 +97,7 @@ function formatMemoryFromNeo4j(node) {
     scope: scopeOf(props),
     relatedUsers: props.relatedUsers || [],
     embedding: props.embedding || null,
+    embeddingModel: props.embeddingModel || null,
     record: null,
     legacyPin: props.recordRoot ? null : props.ipfsCid || null,
     metrics: {
@@ -240,9 +241,10 @@ async function getMemory(id) {
 }
 
 /**
- * Create a new memory
+ * Create a new memory. `embed: false` saves it without an embedding, for a bulk import that embeds its
+ * memories afterwards in batches (memory-reembed backfill); a memory without one is counted as needing it.
  */
-async function createMemory(data) {
+async function createMemory(data, { embed = true } = {}) {
   // Validate before any I/O: a bad scope is the caller's error (400)
   const scope = parseScope(data.scope);
   const neo4j = await requireNeo4j('creating a memory');
@@ -271,11 +273,12 @@ async function createMemory(data) {
     }
   };
 
-  // Generate embedding if available
+  // Generate embedding if available, recording the model that made it
   const contentText = memory.content.text || memory.content;
-  const memoryEmbedding = await embedding.generateEmbedding(contentText);
-  if (memoryEmbedding) {
-    memory.embedding = memoryEmbedding;
+  const embedded = embed ? await embedding.embed(contentText) : null;
+  if (embedded) {
+    memory.embedding = embedded.embedding;
+    memory.embeddingModel = embedded.model;
   }
 
   // Create, never overwrite: a caller-supplied id that is taken is a conflict
@@ -309,8 +312,10 @@ function assertSourceKept(existing, source) {
  * The source of a memory from someone else (an untrusted source: federation, marketplace, record) cannot be
  * changed, and no update sets the record source (only importing a record does): either is a 400, so an imported
  * memory keeps its untrusted marking and its record state. See assertSourceKept.
+ * `embed: false` (bulk import) does not embed changed text: the old embedding is cleared instead, so the memory
+ * counts as needing one and the batch backfill embeds it.
  */
-async function updateMemory(id, { embedding: _ignored, id: bodyId, ...updates }) {
+async function updateMemory(id, { embedding: _ignored, embeddingModel: _ignoredModel, id: bodyId, ...updates }, { embed = true } = {}) {
   if (bodyId !== undefined && bodyId !== id) {
     throw new HttpError(400, `The body id ${bodyId} does not match the memory id ${id}`);
   }
@@ -335,13 +340,17 @@ async function updateMemory(id, { embedding: _ignored, id: bodyId, ...updates })
     }
   };
 
-  // Re-generate embedding if content changed
+  // Re-generate embedding if content changed (an embedding of the old text is never kept under the new one
+  // when the text is left for the backfill)
   if (updates.content) {
-    const embedding = getEmbeddingService();
     const contentText = updated.content.text || updated.content;
-    const newEmbedding = await embedding.generateEmbedding(contentText);
-    if (newEmbedding) {
-      updated.embedding = newEmbedding;
+    const embedded = embed ? await getEmbeddingService().embed(contentText) : null;
+    if (embedded) {
+      updated.embedding = embedded.embedding;
+      updated.embeddingModel = embedded.model;
+    } else if (!embed) {
+      updated.embedding = null;
+      updated.embeddingModel = null;
     }
   }
 

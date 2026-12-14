@@ -8,7 +8,7 @@ Business logic behind the Express routes in `server/routes/`. Shared helpers liv
 | Prompts | `prompt-service.js`, `prompt-executor.js`, `prompt-stages.js`, `prompt-history.js` |
 | Output policy | `policy-service.js` |
 | Chat | `chat-service.js`, `chat-tree.js`, `chat-fold.js`, `chat-settings.js` |
-| Memory graph (Neo4j) | `memory-*.js`, `embedding-service.js`, `neo4j-service.js`, `neo4j-launcher.js`, `neo4j-export.js` |
+| Memory graph (Neo4j) | `memory-*.js`, `embedding-service.js`, `embedding-models.js`, `neo4j-service.js`, `neo4j-launcher.js`, `neo4j-export.js` |
 | MCP server | `mcp/` |
 | Federation (identity, peers, DHT, relay, memory and audio sync, marketplace, token gate) | `federation/` |
 | IPFS | `ipfs-service.js` (memory pinning: `federation/memory-ipfs-service.js`) |
