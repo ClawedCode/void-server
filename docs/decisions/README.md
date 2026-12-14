@@ -19,6 +19,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0013](0013-issues-and-release-notes.md) | GitHub issues and release notes instead of PLAN.md and changelog fragments | Accepted |
 | [0014](0014-published-memory-records.md) | Published memory records: signed, content-addressed and append-only | Accepted |
 | [0015](0015-audio-engines.md) | Audio engines: Tone.js built in, copyleft engines installed by the owner | Accepted |
+| [0017](0017-embedding-model-versioning.md) | Every memory records the model that embedded it | Accepted |
 
 ## Writing a new record
 

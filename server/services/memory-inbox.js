@@ -205,9 +205,11 @@ const memoryDataOf = (item, edits) => {
 /**
  * @param {object} deps
  * @param {string} [deps.file] inbox JSON file
- * @param {(data: object) => Promise<object>} deps.createMemory the normal create path
- * @param {(id: string, data: object) => Promise<object>} [deps.updateMemory] the update path for an item that
- *   changes an existing memory (`source.memoryId`); resolves the updated memory
+ * @param {(data: object, options?: {embed?: boolean}) => Promise<object>} deps.createMemory the normal create path
+ * @param {(id: string, data: object, options?: {embed?: boolean}) => Promise<object>} [deps.updateMemory] the update
+ *   path for an item that changes an existing memory (`source.memoryId`); resolves the updated memory
+ * @param {() => Promise<unknown>} [deps.embedPending] embeds, in batches, the memories a bulk approval saved without
+ *   an embedding (`embed: false`); must not throw
  * @param {(id: string) => Promise<void>} [deps.deleteMemory] removes a memory an approval created when its approval
  *   hook fails; rejects when it cannot
  * @param {(id: string) => Promise<boolean>} deps.memoryExists
@@ -228,6 +230,7 @@ function createMemoryInbox({
   isAvailable,
   beforeApprove = {},
   afterCreate = {},
+  embedPending = async () => {},
   notify = () => {},
   cap = MAX_ITEMS,
   maxTombstones = MAX_TOMBSTONES,
@@ -319,7 +322,8 @@ function createMemoryInbox({
     return item
   }
 
-  const approveOne = async (id, rawEdits) => {
+  // embed: false leaves the embedding to embedPending (bulk approval)
+  const approveOne = async (id, rawEdits, { embed = true } = {}) => {
     const edits = validateEdits(rawEdits)
     if (!await isAvailable()) throw new HttpError(503, 'Neo4j is not connected: approving a memory needs the graph database')
     const item = await findItem(id)
@@ -340,7 +344,9 @@ function createMemoryInbox({
     if (!claimed) throw notFound()
 
     const putBack = () => mutate((state) => { state.items.unshift(claimed) })
-    const write = () => (target ? updateMemory(target, updateDataOf(claimed, edits)) : createMemory(memoryDataOf(claimed, edits)))
+    const write = () => (target
+      ? updateMemory(target, updateDataOf(claimed, edits), { embed })
+      : createMemory(memoryDataOf(claimed, edits), { embed }))
     const memory = await Promise.resolve().then(write).catch(async (err) => {
       await putBack()
       throw err
@@ -395,10 +401,11 @@ function createMemoryInbox({
     return result
   }
 
-  // Each id in turn; one failure does not stop the rest.
+  // Each id in turn; one failure does not stop the rest. Approved memories are saved first and embedded afterwards in
+  // batches (one model request per batch instead of one per memory), without the caller waiting.
   const bulk = async (body) => {
     const { action, ids } = validateBulk(body)
-    const run = action === 'approve' ? (id) => approveOne(id, {}) : dismissOne
+    const run = action === 'approve' ? (id) => approveOne(id, {}, { embed: false }) : dismissOne
     const done = []
     const failed = []
     for (const id of ids) {
@@ -412,6 +419,9 @@ function createMemoryInbox({
       }
     }
     if (done.length) notify((await read()).items.length)
+    if (action === 'approve' && done.length) {
+      Promise.resolve().then(embedPending).catch(err => console.log(`⚠️ Memory inbox: embedding the approved memories failed: ${err.message}`))
+    }
     return { action, done, failed }
   }
 
@@ -454,10 +464,10 @@ function getMemoryInbox() {
   if (!instance) {
     const memoryService = () => require('./memory-service')
     instance = createMemoryInbox({
-      createMemory: (data) => memoryService().createMemory(data),
+      createMemory: (data, options) => memoryService().createMemory(data, options),
       // updateMemory merges content, so the memory's impact and significance are kept
-      updateMemory: async (id, data) => {
-        const result = await memoryService().updateMemory(id, data)
+      updateMemory: async (id, data, options) => {
+        const result = await memoryService().updateMemory(id, data, options)
         if (!result.success) throw new HttpError(409, 'The memory this change applies to no longer exists')
         return result.memory
       },
@@ -469,6 +479,7 @@ function getMemoryInbox() {
       isAvailable: () => require('./neo4j-service').getNeo4jService().isAvailable(),
       beforeApprove: approvalChecks,
       afterCreate: approvalHooks,
+      embedPending: () => require('./memory-reembed').getMemoryReembed().backfill(),
       notify: (count) => require('../utils/broadcast').broadcastToOwner('memory:inbox', { count })
     })
   }
