@@ -108,8 +108,9 @@ function getAssignment(feature) {
   return getAssignments()[feature] || null;
 }
 
-function getProvider(presetId) {
-  return providerFor(presetId);
+// ctx: { feature, fallback: false } (only this preset, e.g. a caller that must stay on a local model)
+function getProvider(presetId, ctx) {
+  return providerFor(presetId, ctx);
 }
 
 async function getReadiness(presetId) {

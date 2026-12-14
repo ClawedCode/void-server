@@ -11,6 +11,13 @@
 
 const { getNeo4jService } = require('./neo4j-service');
 const { getMemoryInbox } = require('./memory-inbox');
+const { getMemoryReasoning } = require('./memory-reasoning');
+
+// Memories saved from chat are analysed by the local model for links and contradictions (memory-reasoning.js),
+// unless the owner turned that off; what it finds waits for review
+const analyzeSaved = (memories) => {
+  for (const memory of memories) getMemoryReasoning().enqueue(memory.id, 'chat');
+};
 
 /**
  * Parse memory tags from LLM response
@@ -119,14 +126,16 @@ async function saveExtractedMemories(memories, metadata = {}) {
  * auto-approve for model memories, in which case they are saved straight away.
  * memoriesExtracted counts memories saved to the graph, memoriesProposed those held for review.
  */
-async function processResponse(response, metadata = {}, { inbox = getMemoryInbox(), save = saveExtractedMemories } = {}) {
+async function processResponse(response, metadata = {}, { inbox = getMemoryInbox(), save = saveExtractedMemories, analyze = analyzeSaved } = {}) {
   const { memories, cleanedResponse } = extractMemories(response);
   const result = { response: cleanedResponse, memoriesExtracted: 0, memoriesProposed: 0 };
   if (memories.length === 0) return result;
 
   console.log(`🧠 Extracted ${memories.length} memories from response`);
   if ((await inbox.getSettings()).autoApproveModel) {
-    result.memoriesExtracted = (await save(memories, metadata)).saved;
+    const saved = await save(memories, metadata);
+    result.memoriesExtracted = saved.saved;
+    analyze(saved.memories || []);
     return result;
   }
 
