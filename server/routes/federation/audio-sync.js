@@ -6,6 +6,7 @@ const { requireFederationRole, requirePeerTrustLevel } = require('../../middlewa
 const tokenGate = require('../../services/federation/token-gate-service');
 const audioSyncService = require('../../services/federation/audio-sync-service');
 const { connectedRelayClient } = require('./shared');
+const { audioSampleRateLimiter } = require('./rate-limits');
 
 const router = express.Router();
 
@@ -23,6 +24,19 @@ router.post('/audio/export',
       success: true,
       data: exportData
     });
+  });
+
+// GET /api/federation/audio/samples/:sha256 - A sample file a track this server exports may share, by its hash
+// Same peers as the export: the importer fetches the files the signed manifest lists (audio-sample-share.js)
+router.get('/audio/samples/:sha256',
+  requireFederationRole('peer'),
+  requirePeerTrustLevel(['verified', 'trusted']),
+  audioSampleRateLimiter,
+  async (req, res) => {
+    const sample = await audioSyncService.exportableSample(req.params.sha256);
+    if (!sample) return res.status(404).json({ success: false, error: 'No such sample file' });
+    res.set({ 'Content-Type': 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+    res.send(sample.bytes);
   });
 
 // POST /api/federation/audio/import - Import audio tracks from a peer export

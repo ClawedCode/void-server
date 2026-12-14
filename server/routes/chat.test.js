@@ -14,7 +14,8 @@ const { HttpError } = require('../lib/http-error');
 let next = null;
 const answer = async () => { if (next instanceof Error) throw next; return next; };
 stub('../services/prompt-executor.js', { executeChat: answer });
-stub('../services/chat-service.js', { createBranch: answer, deleteBranch: answer });
+let rated = null;
+stub('../services/chat-service.js', { createBranch: answer, deleteBranch: answer, rateMessage: (...args) => { rated = args; return answer(); } });
 const router = require('./chat');
 
 const call = (method, url, body = {}) => new Promise((resolve) => {
@@ -72,4 +73,15 @@ test('branch create and delete answer with the status the service throws', async
   next = { success: true, branch: { id: 'b1' } };
   assert.equal((await call('POST', '/c1/branch')).statusCode, 201);
   assert.equal((await call('DELETE', '/c1/branch/b1')).statusCode, 200);
+});
+
+test('rating a reply forwards the chat, message and rating, and answers with the status the service throws', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  next = { success: true, message: { id: 'm1', rating: 'up' } };
+  const res = await call('PUT', '/c1/messages/m1/rating', { rating: 'up' });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(rated, ['c1', 'm1', 'up']);
+  assert.deepEqual(res.body, next);
+  next = new HttpError(400, 'Only AI replies can be rated');
+  assert.equal((await call('PUT', '/c1/messages/m0/rating', { rating: 'up' })).statusCode, 400);
 });
