@@ -1,4 +1,4 @@
-# 0018. Shared Strudel tracks carry their sample files by hash
+# 0020. Shared Strudel tracks carry their sample files by hash
 
 **Status:** Accepted
 
