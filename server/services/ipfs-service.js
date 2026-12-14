@@ -717,14 +717,22 @@ async function pinataRequest(endpoint, options = {}) {
       res.on('data', chunk => data += chunk);
       res.on('end', () => {
         if (res.statusCode >= 200 && res.statusCode < 300) {
-          resolve(JSON.parse(data));
+          // Parsed here, inside the stream callback: a body that is not JSON must reject, not throw out of it
+          let parsed;
+          try {
+            parsed = JSON.parse(data);
+          } catch {
+            return reject(new HttpError(502, `Pinata API answered ${res.statusCode} with a body that is not JSON`));
+          }
+          resolve(parsed);
         } else {
           reject(new HttpError(502, `Pinata API error: ${res.statusCode} - ${data.slice(0, 500)}`));
         }
       });
     });
 
-    req.on('error', reject);
+    // No answer at all (DNS, refused, reset) is an upstream failure too
+    req.on('error', (err) => reject(new HttpError(502, `Pinata API request failed: ${err.code || err.message}`)));
     req.on('timeout', () => {
       req.destroy();
       reject(new HttpError(502, 'Pinata API timeout'));
@@ -881,11 +889,15 @@ async function unpinFromPinata(cid) {
 const PINATA_PIN_LIST_LIMIT = 1000;
 
 /**
- * List pins from Pinata: the pinned ones only, newest first, at most PINATA_PIN_LIST_LIMIT
+ * List pins from Pinata: the pinned ones only, newest first, at most PINATA_PIN_LIST_LIMIT. Resolves
+ * { pins, total, truncated }: total is Pinata's count of pinned files (the length of pins when it gives none), and
+ * truncated says the account holds more than the list shows.
  */
 async function listPinataFiles() {
-  const result = await pinataRequest(`/data/pinList?status=pinned&pageLimit=${PINATA_PIN_LIST_LIMIT}`, { method: 'GET' });
-  return result.rows || [];
+  const result = await pinataRequest(`/data/pinList?status=pinned&pageLimit=${PINATA_PIN_LIST_LIMIT}&includeCount=true`, { method: 'GET' });
+  const pins = Array.isArray(result?.rows) ? result.rows : [];
+  const total = Number.isInteger(result?.count) && result.count >= pins.length ? result.count : pins.length;
+  return { pins, total, truncated: total > pins.length };
 }
 
 /**
