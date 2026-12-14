@@ -94,7 +94,9 @@ const startFrame = async (t, { evalFails = false, blocked = false } = {}) => {
     transpiler: (code) => code,
     getAudioContext: () => context,
     getSuperdoughAudioController: () => ({ output: { destinationGain: { gain } } }),
-    webaudioRepl: ({ onEvalError }) => ({
+    webaudioRepl: ({ onEvalError, audioContext }) => ({
+      // Strudel 1.4.0 closes the current context when handed it: the frame must pass a new one
+      audioContext: (assert.ok(audioContext && audioContext !== context, 'webaudioRepl gets a new AudioContext'), audioContext),
       scheduler,
       evaluate: async (code, autoplay) => {
         evaluated.push([code, autoplay])
@@ -114,6 +116,7 @@ const startFrame = async (t, { evalFails = false, blocked = false } = {}) => {
   }
   const sandbox = {
     window: win,
+    AudioContext: class AudioContext {},
     Math: Object.create(Math),
     atob: (b) => Buffer.from(b, 'base64').toString('latin1'),
     Response: class { constructor (body) { this.body = body } },

@@ -3,14 +3,13 @@
 
 export const DEFAULT_ENGINE = 'tone';
 
-export const ENGINE_LABELS = {
+const ENGINE_LABELS = {
   tone: 'Tone.js',
   strudel: 'Strudel',
   supercollider: 'SuperCollider',
 };
 
 // Where an opt-in engine is installed from
-export const INSTALL_PLACE = 'Settings › AI › Software';
 export const INSTALL_PATH = '/settings/ai?view=software';
 
 export const engineOf = track => track?.engine || DEFAULT_ENGINE;
@@ -43,17 +42,8 @@ export const engineProblem = (engines, id) => {
 export const engineNeeds = (engines, id) =>
   engines && !engineEntry(engines, id).available ? `Needs ${engineLabel(id)}` : null;
 
-// The engines a new track can be written for: every listed one, unavailable ones disabled with a reason
-export const engineOptions = engines =>
-  (engines || [{ id: DEFAULT_ENGINE, name: ENGINE_LABELS.tone, available: true }]).map(entry => ({
-    value: entry.id,
-    label: entry.license ? `${entry.name} (${entry.license})` : entry.name,
-    description: entry.available ? undefined : entry.reason || 'Not available here',
-  }));
-
 // What the Strudel card in Software shows: [tone, label] for its pill
 export const installPill = entry => {
-  if (!entry) return ['muted', 'Loading'];
   if (entry.state === 'installed') return ['success', `Installed ${entry.version || ''}`.trim()];
   if (entry.state === 'damaged') return ['error', 'Damaged'];
   if (entry.state === 'outdated') return ['warning', 'Other version'];

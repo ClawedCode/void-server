@@ -15,7 +15,7 @@ export const STRUDEL_PREVIEW_CSP =
 
 // The offline render page's seed (server/lib/audio-render/strudel/harness.js), so the player sounds like
 // the render
-export const PREVIEW_SEED = 1;
+const PREVIEW_SEED = 1;
 // How long the frame waits for its AudioContext to run before it reports 'blocked'
 const START_GRACE_MS = 500;
 
@@ -23,7 +23,7 @@ const START_GRACE_MS = 500;
 const inlineJson = value => JSON.stringify(value).replace(/</g, '\\u003c');
 
 // UTF-8 text -> base64 (btoa alone takes Latin-1 only)
-export const utf8ToBase64 = text => {
+const utf8ToBase64 = text => {
   const bytes = new TextEncoder().encode(text);
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) {
@@ -73,8 +73,14 @@ const frameScript = (parentOrigin, durationSec) => `
     await S.evalScope(S);
     await S.registerSynthSounds();
     S.miniAllStrings();
+    // webaudioRepl makes the context it is given the current one, closing the current one first: given
+    // the current context itself (its default), it closes it. So it gets a new one, before initAudio.
+    repl = S.webaudioRepl({
+      audioContext: new AudioContext(),
+      transpiler: S.transpiler,
+      onEvalError: (err) => { evalError = err; },
+    });
     await S.initAudio({});
-    repl = S.webaudioRepl({ transpiler: S.transpiler, onEvalError: (err) => { evalError = err; } });
     // .play() marks a pattern to be heard, as a $: block does (as in the render)
     S.Pattern.prototype.play = function () { return this.p('$'); };
   })();

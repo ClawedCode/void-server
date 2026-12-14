@@ -5,7 +5,6 @@ import { AudioWaveform, CheckCircle, AlertTriangle } from 'lucide-react';
 import { ProgressBar, Spinner } from '../ui';
 import {
   INSTALL_PATH,
-  INSTALL_PLACE,
   engineEntry,
   engineLabel,
   engineOf,
@@ -91,7 +90,7 @@ const EngineMissing = ({ engines, engine }) => {
         <>
           {' '}
           <Link to={INSTALL_PATH} className="underline">
-            Open {INSTALL_PLACE}
+            Open Software settings
           </Link>
         </>
       )}

@@ -42,7 +42,7 @@ const EngineCard = ({ entry, onChanged }) => {
 
   return (
     <li data-testid={`audio-engine-${entry.id}`} className="card flex flex-wrap items-center gap-3">
-      <div className="min-w-0 flex-1 space-y-1">
+      <div className="min-w-[16rem] flex-1 space-y-1">
         <div className="font-medium text-[var(--color-text-primary)]">
           {entry.name}{' '}
           <span className="text-xs text-[var(--color-text-secondary)]">audio engine</span>

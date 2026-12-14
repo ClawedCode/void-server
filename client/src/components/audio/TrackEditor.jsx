@@ -8,12 +8,14 @@ import AudioPreviewPlayer from './AudioPreviewPlayer';
 import {
   DEFAULT_ENGINE,
   INSTALL_PATH,
-  INSTALL_PLACE,
   STARTER_CODE,
   engineEntry,
   engineLabel,
   engineProblem,
 } from '../../lib/audioEngines.js';
+
+// The mood the generator uses when none is chosen
+const DEFAULT_MOOD = 'content-aware';
 
 const fieldClass =
   'w-full px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded text-sm text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-primary)]';
@@ -78,7 +80,11 @@ const CheckList = ({ result }) => {
 export default function TrackEditor({ open, onClose, track = null, engines, moods = [], onSaved }) {
   const [engine, setEngine] = useState(track?.engine || DEFAULT_ENGINE);
   const [code, setCode] = useState(track?.audioCode ?? STARTER_CODE[DEFAULT_ENGINE]);
-  const [mood, setMood] = useState(track?.mood || moods[0]?.value || 'content-aware');
+  const [mood, setMood] = useState(
+    track?.mood ||
+      (moods.some(m => m.value === DEFAULT_MOOD) ? DEFAULT_MOOD : moods[0]?.value) ||
+      DEFAULT_MOOD
+  );
   const [check, setCheck] = useState(null);
   const [busy, setBusy] = useState(false);
   const entry = engineEntry(engines, engine);
@@ -217,7 +223,7 @@ export default function TrackEditor({ open, onClose, track = null, engines, mood
             {unavailable}. Checks work now; playing and rendering need {engineLabel(engine)}.{' '}
             {entry.state && (
               <Link to={INSTALL_PATH} className="underline">
-                Open {INSTALL_PLACE}
+                Open Software settings
               </Link>
             )}
           </p>

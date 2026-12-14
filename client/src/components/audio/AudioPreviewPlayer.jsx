@@ -281,7 +281,7 @@ export default function AudioPreviewPlayer({
               onClick={handlePlay}
               disabled={isLoading || !!unavailable}
               aria-label={isPlaying ? 'Stop' : unavailable || 'Play'}
-              className={`flex items-center justify-center w-12 h-12 rounded-full transition-colors ${
+              className={`flex items-center justify-center w-12 h-12 rounded-full transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                 isPlaying
                   ? 'bg-error/20 text-error hover:bg-error/30'
                   : 'bg-[var(--color-primary)]/20 text-[var(--color-primary)] hover:bg-[var(--color-primary)]/30'

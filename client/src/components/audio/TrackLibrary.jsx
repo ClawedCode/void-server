@@ -495,19 +495,19 @@ export default function TrackLibrary() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-bold text-[var(--color-text-primary)] flex items-center gap-2">
           <Library className="w-6 h-6 text-[var(--color-primary)]" />
           Track Library
         </h2>
         <div className="flex items-center gap-3">
-          <span className="text-sm text-[var(--color-text-secondary)]">
+          <span className="text-sm text-[var(--color-text-secondary)] whitespace-nowrap">
             {filteredTracks.length} of {tracks.length} tracks
           </span>
           <button
             type="button"
             onClick={() => setEditor({ track: null })}
-            className="btn btn-primary flex items-center gap-1"
+            className="btn btn-primary flex items-center gap-1 whitespace-nowrap"
             data-testid="track-new"
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
