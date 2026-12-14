@@ -338,7 +338,8 @@ test('weighted RRF counts the graph list at its weight and records where a graph
 test('graphQuery bounds each step per seed and filters every memory on the path', () => {
   const one = graphQuery(1)
   assert.match(one, /UNWIND \$seedIds AS seedId\s+CALL \{\s+WITH seedId/, 'one subquery per seed')
-  assert.match(one, /-\[r:RELATES_TO\|CITES\]-/, 'single steps, no variable-length path to enumerate')
+  assert.match(one, /-\[r:RELATES_TO\|CITES\|SUPERSEDES\|CONTRADICTS\]-/, 'single steps, no variable-length path to enumerate')
+  assert.match(one, /r\.revokedAt IS NULL/, 'a revoked link is not followed')
   assert.doesNotMatch(one, /\*1\.\./)
   assert.equal(one.match(/LIMIT \$perSeed/g).length, 2, 'the first step and the result are capped per seed')
   assert.doesNotMatch(one, /MATCH \(mid\)/, 'one hop: no second step')
@@ -349,7 +350,7 @@ test('graphQuery bounds each step per seed and filters every memory on the path'
   assert.match(one, /embedding: null/)
 
   const two = graphQuery(2)
-  assert.match(two, /UNWIND near AS x[\s\S]*MATCH \(mid\)-\[r:RELATES_TO\|CITES\]-\(n:Memory\)/, 'the second step starts from the kept first-step neighbours only')
+  assert.match(two, /UNWIND near AS x[\s\S]*MATCH \(mid\)-\[r:RELATES_TO\|CITES\|SUPERSEDES\|CONTRADICTS\]-\(n:Memory\)/, 'the second step starts from the kept first-step neighbours only')
   assert.equal(two.match(/LIMIT \$perSeed/g).length, 3)
   for (const bad of [0, 3, 1.5, '1']) assert.throws(() => graphQuery(bad), RangeError)
 })

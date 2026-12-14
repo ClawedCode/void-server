@@ -529,14 +529,15 @@ class Neo4jService {
   }
 
   /**
-   * Get related memories using graph traversal. `withdrawn: false` leaves out imported memories whose record was
+   * Get related memories using graph traversal (a RELATES_TO link the owner revoked is not followed). `withdrawn: false` leaves out imported memories whose record was
    * withdrawn (memory-record-state.isWithdrawnImport) before the LIMIT.
    */
   async getRelatedMemories(memoryId, limit = 5, { withdrawn = true } = {}) {
     const cypher = `
       MATCH (m:Memory {id: $memoryId})
-      MATCH (m)-[:RELATES_TO*1..2]-(related:Memory)
-      WHERE related.id <> $memoryId AND ($withdrawn OR ${notWithdrawnImport('related')})
+      MATCH p = (m)-[:RELATES_TO*1..2]-(related:Memory)
+      WHERE related.id <> $memoryId AND all(r IN relationships(p) WHERE r.revokedAt IS NULL)
+        AND ($withdrawn OR ${notWithdrawnImport('related')})
       RETURN DISTINCT related
       ORDER BY related.importance DESC
       LIMIT $limit
