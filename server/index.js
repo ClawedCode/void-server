@@ -346,6 +346,9 @@ if (!BOOTSTRAP_MODE) {
   // Offline audio rendering: library track code to WAV, plus code checks (owner only; jobs in the background)
   app.use('/api/audio', require('./routes/audio-render').createAudioRenderRoutes());
 
+  // Sample files for Strudel tracks in data/audio/samples (owner only)
+  app.use('/api/audio', require('./routes/audio-samples').createAudioSampleRoutes());
+
   // Media quality checks: GLSL static checks and video flash/quality analysis (owner only)
   app.use('/api/media/quality', require('./routes/media-quality').createMediaQualityRoutes());
 

@@ -21,13 +21,53 @@ function installSampleFetch (win, samples) {
   }
 }
 
+// The events of the first durationSec seconds, in time order, with the tempo followed as Strudel's
+// scheduler (cyclist) follows it in the live player: the pattern is queried cycle by cycle at the tempo in
+// effect, and an event whose value carries `cps` (the cps control, e.g. .cps("<0.5 1>")) changes the tempo
+// from its onset on. An event's seconds are counted from the last change: (cycle - changeCycle) / cps +
+// changeSeconds. Throws when there are more than maxEvents events or maxCycles cycles, or the tempo is not a
+// positive number. -> [{ hap, cycle, time, cps }], cps being the tempo the event plays at.
+function planStrudelEvents (pattern, { cps: startCps, durationSec, maxEvents, maxCycles }) {
+  const assertTempo = (value, cycle) => {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value
+    throw new Error(`The tempo must be a positive number of cycles per second, not ${String(value).slice(0, 40)}${cycle === null ? '' : ` (at cycle ${cycle})`}`)
+  }
+  const tempoOf = (hap) => (hap.value !== null && typeof hap.value === 'object' ? hap.value.cps : undefined)
+  const begin = (hap) => hap.whole.begin.valueOf()
+  // At one onset a tempo change goes first, as in the scheduler
+  const order = (a, b) => (begin(a) - begin(b)) || ((tempoOf(a) === undefined) - (tempoOf(b) === undefined))
+
+  let cps = assertTempo(startCps, null)
+  let since = { cycle: 0, seconds: 0 }
+  const timeOf = (cycle) => (cycle - since.cycle) / cps + since.seconds
+  const events = []
+  for (let cycle = 0; timeOf(cycle) < durationSec; cycle++) {
+    if (cycle >= maxCycles) throw new Error(`The pattern runs more than ${maxCycles} cycles in ${durationSec} s; at most ${maxCycles} can be rendered`)
+    const haps = pattern.queryArc(cycle, cycle + 1, { _cps: cps }).filter(hap => hap.hasOnset()).sort(order)
+    for (const hap of haps) {
+      const at = begin(hap)
+      const time = timeOf(at)
+      if (time >= durationSec) break
+      const next = tempoOf(hap)
+      if (events.push({ hap, cycle: at, time, cps: next === undefined ? cps : assertTempo(next, at) }) > maxEvents) {
+        throw new Error(`The pattern has more than ${maxEvents} events in ${durationSec} s; at most ${maxEvents} can be rendered`)
+      }
+      if (next !== undefined && next !== cps) {
+        since = { cycle: at, seconds: time }
+        cps = next
+      }
+    }
+  }
+  return events
+}
+
 // Evaluates the Strudel code the way the Strudel REPL does (transpiler, `$:` blocks, setcps, .play())
 // and exposes window.__audioHarness with the same protocol as the Tone.js page: render() schedules every
-// event of the first durationSec seconds on an OfflineAudioContext through superdough and resolves
+// event of the first durationSec seconds (planEvents: planStrudelEvents) on an OfflineAudioContext through superdough and resolves
 // { ok, length, sampleRate, channels, pageErrors } or { ok: false, error }; progress() is 0..1;
 // chunk(channel, start, count) is base64 of that slice's Float32 bytes. Resolves { ok: true } once the
 // code has been evaluated to a pattern, or { ok: false, error }.
-function runStrudelHarness (config, code, S) {
+function runStrudelHarness (config, code, S, planEvents) {
   const { durationSec, sampleRate, channels, maxEvents } = config
   const pageErrors = []
   const seen = new Set()
@@ -85,18 +125,14 @@ function runStrudelHarness (config, code, S) {
 
   window.__audioHarness = {
     render: async () => {
-      const cps = repl.scheduler.cps
-      const haps = pattern.queryArc(0, durationSec * cps, { _cps: cps })
-        .filter(hap => hap.hasOnset() && hap.whole.begin.valueOf() / cps < durationSec)
-        .sort((a, b) => a.whole.begin.valueOf() - b.whole.begin.valueOf())
-      if (haps.length > maxEvents) return fail(new Error(`The pattern has ${haps.length} events in ${durationSec} s; at most ${maxEvents} can be rendered`))
-      for (let i = 0; i < haps.length; i++) {
-        const hap = haps[i]
-        const time = hap.whole.begin.valueOf() / cps
+      const events = planEvents(pattern, { cps: repl.scheduler.cps, durationSec, maxEvents, maxCycles: maxEvents })
+      for (let i = 0; i < events.length; i++) {
+        const { hap, cycle, time, cps } = events[i]
+        // As the live player schedules it: duration in seconds at the event's tempo, then the cycle
         await Promise.resolve()
-          .then(() => { hap.ensureObjectValue(); return S.superdough(hap.value, time, hap.duration / cps, cps, time) })
+          .then(() => { hap.ensureObjectValue(); return S.superdough(hap.value, time, hap.duration / cps, cps, cycle) })
           .catch((err) => note(describe(err).message))
-        scheduled = (i + 1) / haps.length
+        scheduled = (i + 1) / events.length
       }
       scheduled = 1
       started = true
@@ -120,4 +156,4 @@ function runStrudelHarness (config, code, S) {
   return ready
 }
 
-module.exports = { installSampleFetch, runStrudelHarness }
+module.exports = { installSampleFetch, planStrudelEvents, runStrudelHarness }

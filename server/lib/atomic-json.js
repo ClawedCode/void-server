@@ -35,15 +35,21 @@ const readJsonSync = (file, fallback) => {
   return JSON.parse(fs.readFileSync(file, 'utf8'))
 }
 
-// Writes bytes or text through a temp file, fsync and rename.
+// Writes bytes or text through a temp file, fsync and rename. A failed write removes the temp file.
 const writeRaw = async (file, contents, { mode } = {}) => {
   await fsp.mkdir(path.dirname(file), { recursive: true })
   const tmp = tempName(file)
-  await fsp.writeFile(tmp, contents, { mode: mode ?? 0o644 })
-  const handle = await fsp.open(tmp, 'r+')
-  await handle.sync().finally(() => handle.close())
-  if (mode !== undefined) await fsp.chmod(tmp, mode) // writeFile's mode is masked by umask
-  await fsp.rename(tmp, file)
+  const write = async () => {
+    await fsp.writeFile(tmp, contents, { mode: mode ?? 0o644 })
+    const handle = await fsp.open(tmp, 'r+')
+    await handle.sync().finally(() => handle.close())
+    if (mode !== undefined) await fsp.chmod(tmp, mode) // writeFile's mode is masked by umask
+    await fsp.rename(tmp, file)
+  }
+  await write().catch(async (err) => {
+    await fsp.rm(tmp, { force: true })
+    throw err
+  })
 }
 
 // serialize throws (e.g. circular data) before anything touches disk

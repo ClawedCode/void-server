@@ -467,7 +467,7 @@ Where a track's code came from decides whether native SuperCollider runs it ([SE
 
 ### Audio samples (`data/audio/samples/`)
 
-Sample files for Strudel tracks: a track names `'samples/<file>'` (letters, digits, `.`, `_`, `-`, no subdirectories) and the renderer and the live player send the file with the page. Put files here by hand; deleting one makes the tracks that use it fail their checks with `sample-missing`. See [MEDIA.md](MEDIA.md#strudel).
+Sample files for Strudel tracks: a track names `'samples/<file>'` (letters, digits, `.`, `_`, `-`, starting with a letter or digit, at most 127 characters, an audio extension, no subdirectories) and the renderer and the live player send the file with the page. **Audio › Samples** uploads, lists and deletes them ([MEDIA.md](MEDIA.md#samples)); files can also be copied in by hand, and the panel says when a name or a file's content keeps tracks from using it. Each file is the audio as uploaded (at most 16 MiB), with no metadata file beside it: which tracks use a file is read from their code when the list is shown. An upload never replaces a file of the same name, compared without case; hidden files (starting with `.`) and leftover `*.tmp` files are left out of the list. Deleting a file makes the tracks that use it fail their checks with `sample-missing` until a file of that name is back.
 
 ### Audio engines (`data/vendor/`)
 

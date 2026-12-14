@@ -238,6 +238,19 @@ export default function TrackEditor({ open, onClose, track = null, engines, mood
 
         <EngineLicense entry={entry} />
         <SandboxNote entry={entry} />
+        {engine === 'strudel' && (
+          <p
+            className="text-xs text-[var(--color-text-tertiary)]"
+            data-testid="track-editor-samples"
+          >
+            Sample files: upload them in {/* A new tab, so the code being edited here stays */}
+            <Link to="/audio/samples" target="_blank" rel="noreferrer" className="underline">
+              Audio › Samples
+            </Link>{' '}
+            and load them with{' '}
+            <code>samples(&#123; kick: &apos;samples/kick.wav&apos; &#125;)</code>.
+          </p>
+        )}
         {unavailable && (
           <p className="text-xs text-warning" data-testid="track-editor-engine-missing">
             {unavailable}. Checks work now; playing and rendering need {engineLabel(engine)}.{' '}
