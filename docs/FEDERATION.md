@@ -349,7 +349,7 @@ The same limits cap what this server reads back from another server (`server/ser
 
 ### SSRF Protection
 
-A peer's endpoint is an address this server sends requests to, and most endpoints come from other servers (a bootstrap node's peer list, a DHT announcement or lookup answer). One check (`server/utils/endpoint-validation.js`) decides whether an endpoint may be contacted. It runs when an endpoint is taken in and again inside the one helper that sends every request to a peer, a bootstrap node or the relay hub (`server/services/federation/peer-http.js`), so an endpoint that is already in `peers.json`, `bootstrap-nodes.json` or the DHT routing table is checked on each use as well.
+A peer's endpoint is an address this server sends requests to, and most endpoints come from other servers (a bootstrap node's peer list, a DHT announcement or lookup answer). One check (`server/utils/endpoint-validation.js`, the package's `validateEndpoint` with the settings below) decides whether an endpoint may be contacted. It runs when an endpoint is taken in and again inside the one helper that sends every request to a peer, a bootstrap node or the relay hub (`server/services/federation/peer-http.js`), so an endpoint that is already in `peers.json`, `bootstrap-nodes.json` or the DHT routing table is checked on each use as well.
 
 Refused:
 
@@ -428,6 +428,8 @@ Bootstrap nodes are the entry points to the DHT network. They help new nodes dis
 
 ### Deploy Your Own Bootstrap Node
 
+Any Node.js server can be a bootstrap node with the [federation bootstrap package](#federation-bootstrap-package), without the rest of void-server. To run void-server itself as one:
+
 Deploy a lightweight bootstrap node with one click:
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/ClawedCode/void-server)
@@ -460,6 +462,26 @@ The file holds only your custom nodes; the built-in node is always added in code
 A discovery cycle (every 5 minutes in relay mode) saves the peer list once, and only when something changed: a known peer that a node lists again keeps its record, health included.
 
 `BOOTSTRAP_MODE`, `PUBLIC_URL` and `PORT` are in [Environment Variables](#environment-variables).
+
+## Federation Bootstrap Package
+
+The federation protocol is a package of its own, `@clawedcode/federation-bootstrap`, in [`packages/federation-bootstrap/`](../packages/federation-bootstrap/README.md) (an npm workspace of this repository). It holds the identity (the Ed25519 key in `data/federation/identity.json`), signatures, peer verification, the endpoint check, the bootstrap node list, the Kademlia DHT and the answers to `/manifest`, `/identity`, `/ping`, `/verify/respond` and the `/dht/*` requests. void-server runs on it: the DHT service is the package's DHT with this server's peer list, scheduler and settings plugged in, and the routes above call the package's handlers ([ADR 0024](decisions/0024-federation-bootstrap-package.md)). A package node and a void-server are therefore the same protocol, and `tests/unit/federation-bootstrap-package-interop.test.js` runs them on one network.
+
+Another Node.js server takes part in the DHT with a few lines:
+
+```javascript
+const { createFederationBootstrap } = require('@clawedcode/federation-bootstrap')
+
+const federation = createFederationBootstrap({
+  dataDir: './data/federation',
+  publicUrl: 'https://node.example.com',
+  capabilities: ['dht-bootstrap']
+})
+app.use('/api/federation', federation.routes)
+federation.start()
+```
+
+Such a node answers other servers' pings, lookups and verification challenges, keeps a routing table, bootstraps from the relay hub's address and any nodes you give it, and announces itself (signed) when it has a public URL. It does not hold memories or connect to the relay hub. Add it to a void-server like any peer, by its URL or as a bootstrap node; nothing about it is trusted more than another server. Its options, events, the protocol reference and the manual publishing steps are in the [package README](../packages/federation-bootstrap/README.md). The package is not on npm until its owner publishes it; install it from a checkout until then.
 
 ## Getting Your Connection Info
 

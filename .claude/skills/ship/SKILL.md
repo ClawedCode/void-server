@@ -16,8 +16,8 @@ git fetch -q origin && git merge origin/main     # resolve conflicts keeping bot
 ## 2. Checks (all must pass)
 
 ```bash
-npm run test:unit                                  # node:test: tests/unit, server/**/*.test.js, plugins/*/tests
-npm run lint:server                                # --max-warnings 0 over server, scripts, tests/unit, plugins
+npm run test:unit                                  # node:test: tests/unit, server/**/*.test.js, plugins/*/tests, packages/*/tests
+npm run lint:server                                # --max-warnings 0 over server, scripts, tests/unit, plugins, packages
 npm run smoke                                      # boot smoke: lite mode, temp data dir, random port
 cd client && npx eslint . && npm run build && cd ..   # or: npm run lint --prefix client (also lints plugin clients)
 node scripts/leak-check.js                         # private literals, home paths, identity

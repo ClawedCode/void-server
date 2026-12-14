@@ -22,6 +22,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0016](0016-records-remote-pin-by-cid.md) | Records are pinned remotely by their CID, never re-uploaded | Accepted |
 | [0017](0017-embedding-model-versioning.md) | Every memory records the model that embedded it | Accepted |
 | [0019](0019-explainable-memory-recall.md) | Memory recall is explainable: graph in the fusion, decay shielded by importance, budgeted context, cited replies | Accepted |
+| [0024](0024-federation-bootstrap-package.md) | The federation protocol is one package (`@clawedcode/federation-bootstrap`), and void-server runs on it | Accepted |
 
 ## Writing a new record
 
