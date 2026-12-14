@@ -1,5 +1,5 @@
 // Every AI generation goes through call(): it is the single place that
-//  - strips reasoning blocks from the output,
+//  - strips reasoning blocks from the output (returned apart as `reasoning`),
 //  - classifies failures ({ kind, retryable, waitMs }),
 //  - retries transient failures on the same preset with exponential backoff and jitter,
 //  - skips presets cooling down after a rate or usage limit, and walks the preset's explicit fallback chain,
@@ -7,7 +7,7 @@
 //  - writes exactly one usage-ledger line per call.
 // Fallbacks only ever come from the preset's own `fallbacks` list, and every hop is logged and returned
 // to the caller (`servedBy`, `fallbackFrom`).
-const { stripThinking } = require('./think-strip');
+const { splitThinking } = require('./think-strip');
 const { classifyFailure, RETRYABLE_KINDS, FALLBACK_KINDS, TRUNCATED_STOP } = require('./errors');
 const { buildUsageLine } = require('./usage-ledger');
 const { DEFAULT_COOLDOWN_MS } = require('./cooldowns');
@@ -72,12 +72,13 @@ const createCallChain = ({
   // Provider reply (or thrown error) -> result with reasoning stripped and any failure classified.
   const settle = (raw) => {
     if (raw?.success) {
-      const content = stripThinking(raw.content);
+      const { content, reasoning } = splitThinking(raw.content);
       if (typeof raw.content === 'string' && raw.content.trim() && !String(content ?? '').trim()) {
         const { content: _dropped, ...rest } = raw;
         return { ...rest, success: false, error: 'The model returned only reasoning and no answer', kind: 'truncated', retryable: false };
       }
-      const out = { ...raw, content };
+      // The reasoning travels beside the answer; only chat keeps it (on the reply, never in its text)
+      const out = { ...raw, content, ...(reasoning && { reasoning }) };
       if (typeof raw.stopReason === 'string' && TRUNCATED_STOP.test(raw.stopReason)) out.truncated = true;
       return out;
     }
