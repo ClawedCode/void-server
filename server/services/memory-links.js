@@ -13,6 +13,8 @@
 
 const { HttpError } = require('../lib/http-error')
 const { getNeo4jService } = require('./neo4j-service')
+const { scopeFilter } = require('./memory-scope')
+const { notWithdrawnImport } = require('./memory-record-state')
 
 const RELATION_KINDS = ['supports', 'elaborates']
 const LINK_TYPES = ['SUPERSEDES', 'CONTRADICTS', 'RELATES_TO']
@@ -85,6 +87,13 @@ const STATEMENTS = {
   supersededBy: `
     MATCH (n:Memory)-[s:SUPERSEDES]->(o:Memory)
     WHERE o.id IN $ids AND s.revokedAt IS NULL
+    WITH o, n ORDER BY n.timestamp DESC
+    RETURN o.id AS id, collect({ id: n.id, timestamp: toString(n.timestamp) }) AS by`,
+  // The same for recall: only newer memories recall could show itself (in the active scopes, not a withdrawn import),
+  // so a memory is never marked superseded by one the caller cannot see
+  supersededByVisible: `
+    MATCH (n:Memory)-[s:SUPERSEDES]->(o:Memory)
+    WHERE o.id IN $ids AND s.revokedAt IS NULL AND ${scopeFilter('n')} AND ${notWithdrawnImport('n')}
     WITH o, n ORDER BY n.timestamp DESC
     RETURN o.id AS id, collect({ id: n.id, timestamp: toString(n.timestamp) }) AS by`,
   // For each id: the active memories it supersedes
@@ -213,9 +222,10 @@ function createMemoryLinks({ db, log = console.log }) {
     return out
   }
 
-  // For recall: Map id -> the active memories that supersede it ([{ id, timestamp }], newest first). One query.
-  const supersededBy = async (ids) => (ids.length
-    ? new Map((await db.read(STATEMENTS.supersededBy, { ids })).map(r => [r.id, r.by]))
+  // For recall: Map id -> the active memories that supersede it ([{ id, timestamp }], newest first), only those in
+  // `scopes` and not withdrawn imports. One query.
+  const supersededBy = async (ids, { scopes }) => (ids.length
+    ? new Map((await db.read(STATEMENTS.supersededByVisible, { ids, scopes })).map(r => [r.id, r.by]))
     : new Map())
 
   // Ids among `others` that already have a decided link with `id`

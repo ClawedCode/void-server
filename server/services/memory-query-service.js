@@ -40,11 +40,11 @@ const MAX_BUDGET_CANDIDATES = 50;
 // model can tell how an understanding changed, but below a memory of the same match that is still current
 const SUPERSEDED_WEIGHT = 0.5;
 
-// Mark the memories a newer one supersedes (memory-links.js): `supersededBy` [{ id, timestamp }]. Recall goes on
-// unmarked if the lookup fails.
-async function markSuperseded(memories, db) {
+// Mark the memories a newer one supersedes (memory-links.js): `supersededBy` [{ id, timestamp }], counting only newer
+// memories in the active scopes that are not withdrawn imports. Recall goes on unmarked if the lookup fails.
+async function markSuperseded(memories, db, scopes) {
   if (!memories.length) return memories;
-  const newer = await createMemoryLinks({ db, log: () => {} }).supersededBy(memories.map(m => m.id)).catch(err => {
+  const newer = await createMemoryLinks({ db, log: () => {} }).supersededBy(memories.map(m => m.id), { scopes }).catch(err => {
     console.log(`⚠️ Memory recall: supersession lookup failed (${err.message}); recalling without it`);
     return new Map();
   });
@@ -228,7 +228,7 @@ async function retrieveRelevantMemories(context, { db = getNeo4jService(), searc
 
   // Deduplicate (first source wins), score and rank; the scope and withdrawn checks run again on the merged list
   const recallable = allMemories.filter(m => isVisible(m, scopes) && !isWithdrawnImport(m));
-  const marked = await markSuperseded(deduplicateMemories(recallable), db);
+  const marked = await markSuperseded(deduplicateMemories(recallable), db, scopes);
   const scored = marked.map(({ match, ...m }) => {
     const { score, ...scoring } = scoreMemory(m, match, settings.recency, now);
     if (!m.supersededBy) return { ...m, relevanceScore: score, scoring };

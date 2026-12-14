@@ -29,8 +29,8 @@ test('review items say what they propose; a contradiction pair is ordered newer 
   assert.equal(reviewTitle({ kind: 'relation', relation: 'supports' }), 'One memory supports another')
   assert.equal(reviewTitle({ kind: 'contradiction', suggestion: 'supersedes' }), 'A newer memory may replace an older one')
   assert.equal(reviewTitle({ kind: 'contradiction', suggestion: 'contradicts' }), 'Two memories may contradict each other')
-  assert.deepEqual(contradictionPair({ a: 'm1', b: 'm2', newer: 'm2' }), { newer: 'm2', older: 'm1' })
-  assert.deepEqual(contradictionPair({ a: 'm1', b: 'm2', newer: 'm1' }), { newer: 'm1', older: 'm2' })
+  assert.deepEqual(contradictionPair({ a: 'm1', b: 'm2', newer: 'm2' }), { newer: 'm2', older: 'm1', peerOverOwn: false })
+  assert.deepEqual(contradictionPair({ a: 'm1', b: 'm2', newer: 'm1' }), { newer: 'm1', older: 'm2', peerOverOwn: false })
   assert.equal(reviewOriginLabel('scan'), 'contradiction scan')
 })
 
@@ -50,4 +50,24 @@ test('scan progress and aliases', async () => {
   assert.equal(scanPercent({ total: 0 }), null)
   assert.equal(scanPercent({ total: 3, processed: 1 }), 33)
   assert.deepEqual(parseAliases(' Ada L,  ada  lovelace , ,Ada L'), ['Ada L', 'ada lovelace'])
+})
+
+test('a memory from someone else is dated by when it was received, and never replaces the owner\'s by default', async () => {
+  const { contradictionPair, isImported, importedLabel, learnedAt } = await load()
+  const own = { id: 'own', source: 'manual', timestamp: '2026-03-01T00:00:00Z' }
+  const peer = { id: 'peer', source: 'federation', timestamp: '2099-01-01T00:00:00Z', receivedAt: '2026-02-01T00:00:00Z' }
+  assert.equal(isImported(peer), true)
+  assert.equal(isImported(own), false)
+  assert.equal(importedLabel({ source: 'record' }), 'from a record')
+  assert.equal(learnedAt(peer), Date.parse('2026-02-01T00:00:00Z'), 'the date it carries is the sender\'s claim')
+  assert.equal(learnedAt({ ...peer, receivedAt: undefined }), 0)
+
+  // The proposer said the peer memory (dated 2099) is newer; it was received before the owner wrote theirs
+  const item = { a: 'own', b: 'peer', newer: 'peer' }
+  assert.deepEqual(contradictionPair(item, { own, peer }), { newer: 'own', older: 'peer', peerOverOwn: false })
+  // Received after: newer, but replacing the owner's memory is flagged so the UI asks for an explicit choice
+  const later = { ...peer, receivedAt: '2026-04-01T00:00:00Z' }
+  assert.deepEqual(contradictionPair(item, { own, peer: later }), { newer: 'peer', older: 'own', peerOverOwn: true })
+  // Two imports, or an own memory replacing an import: no flag
+  assert.equal(contradictionPair(item, { own: { ...later, id: 'own' }, peer: later }).peerOverOwn, false)
 })

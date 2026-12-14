@@ -6,9 +6,10 @@
  *   supports it or elaborates on it
  * - the named entities it mentions that no entity covers yet
  *
- * Only a model on this machine is asked: a preset whose backend is local (Ollama or Splash), never a cloud API,
- * and never a fallback (the call chain runs with fallback: false). Without one the analysis is unavailable and
- * says why; the rest of the graph (entity matching, links, timelines) works without a model.
+ * Only a model on this machine or the LAN is asked: a preset whose backend is local (Ollama or Splash) and whose
+ * endpoint is a loopback or private address, never a cloud API, and never a fallback (the call chain runs with
+ * fallback: false). Without one the analysis is unavailable and says why; the rest of the graph (entity matching,
+ * links, timelines) works without a model.
  *
  * Two ways in:
  * - Analyze: a memory is queued, one model call each, one at a time. Memories saved from chat (approved model
@@ -28,10 +29,11 @@ const neo4j = require('neo4j-driver')
 const { HttpError } = require('../lib/http-error')
 const { readJsonSync, writeJsonAtomicSync } = require('../lib/atomic-json')
 const { wrapUntrusted } = require('../lib/input-sanitizer')
+const { isPrivateHost } = require('../utils/endpoint-validation')
 const { parseJsonFromModel } = require('../lib/fenced-json')
 const { dataPath } = require('../utils/data-dir')
 const { activeScopes, scopeOf } = require('./memory-scope')
-const { notWithdrawnImport } = require('./memory-record-state')
+const { notWithdrawnImport, isUntrustedSource } = require('./memory-record-state')
 const { VECTOR_INDEX_NAME, sameModel, modelParams, vectorCandidates } = require('./memory-indexes')
 const { ENTITY_KINDS, normalizeKey, findMentions } = require('./memory-entities')
 const { pairHash } = require('./memory-graph-review')
@@ -61,6 +63,12 @@ const timeOf = (timestamp) => {
   const t = Date.parse(timestamp)
   return Number.isFinite(t) ? t : 0
 }
+// When this server learned a memory: its timestamp for the owner's own; for one from a peer, the marketplace or a
+// record, when it was received here (its own timestamp is whatever the sender wrote, 2099 included). An import
+// written before receivedAt was recorded has no known date, so it never counts as the newer of two memories.
+const learnedAt = (m) => (isUntrustedSource(m.source) ? m.receivedAt || null : m.timestamp)
+// Skipped, not failed: chat analysis while no local model is set up
+const SKIPPED = Symbol('skipped')
 
 // ---------- settings ----------
 
@@ -94,12 +102,18 @@ function validateSettingsPatch(patch) {
  * the first enabled local preset. Pure: takes the presets ({ id: preset }), the chat assignment and a
  * backend -> family lookup. -> { presetId, tier, label } or { reason }.
  */
-function chooseLocalPreset({ presets, chatPreset, settings, familyOf }) {
-  const isLocal = (id) => Boolean(presets[id]?.enabled) && familyOf(presets[id].backend) === 'local'
+// Local means on this machine or the LAN: a local backend (Ollama or Splash) at a loopback or private address. A
+// local backend pointed at a public host is a remote model and is never used.
+const isPrivateEndpoint = (endpoint) => typeof endpoint === 'string' && URL.canParse(endpoint) && isPrivateHost(new URL(endpoint).hostname)
+const isLocalPreset = (preset, { familyOf, endpointOf }) =>
+  Boolean(preset?.enabled) && familyOf(preset.backend) === 'local' && isPrivateEndpoint(endpointOf(preset))
+
+function chooseLocalPreset({ presets, chatPreset, settings, familyOf, endpointOf }) {
+  const isLocal = (id) => isLocalPreset(presets[id], { familyOf, endpointOf })
   const label = (id) => `${presets[id].name || id} (${settings.tier})`
   if (settings.preset) {
     if (!Object.hasOwn(presets, settings.preset)) return { reason: `The chosen preset "${settings.preset}" no longer exists` }
-    if (!isLocal(settings.preset)) return { reason: `The chosen preset "${settings.preset}" is not an enabled local model` }
+    if (!isLocal(settings.preset)) return { reason: `The chosen preset "${settings.preset}" is not an enabled local model (Ollama or Splash at a private address)` }
     return { presetId: settings.preset, tier: settings.tier, label: label(settings.preset) }
   }
   if (chatPreset && Object.hasOwn(presets, chatPreset) && isLocal(chatPreset)) {
@@ -107,19 +121,22 @@ function chooseLocalPreset({ presets, chatPreset, settings, familyOf }) {
   }
   const first = Object.keys(presets).sort().find(isLocal)
   if (first) return { presetId: first, tier: settings.tier, label: label(first) }
-  return { reason: 'No local model is enabled: enable an Ollama or Splash preset in Settings > AI' }
+  return { reason: 'No local model is enabled: enable an Ollama or Splash preset on this machine or the LAN in Settings > AI' }
 }
 
 // The presets the settings may choose from: enabled local ones
-function localPresetsOf({ presets, familyOf }) {
+function localPresetsOf({ presets, familyOf, endpointOf }) {
   return Object.entries(presets)
-    .filter(([, p]) => p?.enabled && familyOf(p.backend) === 'local')
+    .filter(([, p]) => isLocalPreset(p, { familyOf, endpointOf }))
     .map(([id, p]) => ({ id, name: p.name || id }))
 }
 
 // ---------- prompt and reply ----------
 
-const memoryLine = (ref, m) => `${ref} [${dayOf(m.timestamp)}]: ${clip(String(m.content || '').replace(/\s+/g, ' ').trim(), MAX_TEXT)}`
+const memoryLine = (ref, m) => {
+  const when = isUntrustedSource(m.source) ? `received ${dayOf(learnedAt(m))}, from someone else` : dayOf(m.timestamp)
+  return `${ref} [${when}]: ${clip(String(m.content || '').replace(/\s+/g, ' ').trim(), MAX_TEXT)}`
+}
 
 /**
  * The prompt for one memory and its candidates (labelled C1, C2, ...). With `entities`, the model also lists the
@@ -193,7 +210,7 @@ function toProposals(focus, candidates, judgement, { origin, model, onlyContradi
   for (const { candidate, relation, reason } of judgement.relations) {
     const other = candidates[candidate]
     if (relation === 'supersedes' || relation === 'contradicts') {
-      const newer = timeOf(other.timestamp) > timeOf(focus.timestamp) ? other.id : focus.id
+      const newer = timeOf(learnedAt(other)) > timeOf(learnedAt(focus)) ? other.id : focus.id
       proposals.push({ kind: 'contradiction', origin, model, reason, a: focus.id, b: other.id, suggestion: relation, newer })
     } else if (!onlyContradictions) {
       proposals.push({ kind: 'relation', origin, model, reason, from: focus.id, to: other.id, relation })
@@ -209,7 +226,8 @@ function toProposals(focus, candidates, judgement, { origin, model, onlyContradi
 
 const LOAD = `
   MATCH (m:Memory) WHERE m.id IN $ids
-  RETURN m.id AS id, m.content AS content, toString(m.timestamp) AS timestamp, m.scope AS scope, m.source AS source,
+  RETURN m.id AS id, m.content AS content, toString(m.timestamp) AS timestamp, toString(m.receivedAt) AS receivedAt,
+         m.scope AS scope, m.source AS source,
          m.recordWithdrawnAt AS recordWithdrawnAt, m.recordKeptAt AS recordKeptAt`
 
 const sameOrShared = `(coalesce(m.scope, 'shared') = coalesce(node.scope, 'shared') OR coalesce(m.scope, 'shared') = 'shared' OR coalesce(node.scope, 'shared') = 'shared')`
@@ -225,6 +243,7 @@ const SCAN_PAIRS = `
     AND ${sameOrShared}
     AND NOT EXISTS { MATCH (m)-[:SUPERSEDES|CONTRADICTS]-(node) }
     AND NOT EXISTS { MATCH (m)-[r:RELATES_TO]-(node) WHERE r.kind IS NOT NULL }
+    AND NOT ('pair:' + m.id + '|' + node.id) IN $known AND NOT ('pair:' + node.id + '|' + m.id) IN $known
   RETURN m.id AS a, node.id AS b, score
   ORDER BY score DESC
   LIMIT $maxPairs`
@@ -240,7 +259,7 @@ const idleScan = () => ({
  * @param {object} deps
  * @param {{read: Function, isAvailable: Function}} deps.db
  * @param {{search: Function}} deps.search hybrid search (memory-search.js)
- * @param {{propose: Function, knownHashes: Function}} deps.review
+ * @param {{propose: Function, remember: Function, knownHashes: Function}} deps.review
  * @param {{decidedWith: Function}} deps.links
  * @param {{findByName: Function}} deps.entities
  * @param {() => Promise<{presetId?: string, tier?: string, label?: string, reason?: string}>} deps.resolveModel
@@ -255,7 +274,7 @@ function createMemoryReasoning({
   const queue = []
   const queued = new Set()
   let working = null
-  const counters = { analyzed: 0, proposed: 0, failed: 0, lastError: null }
+  const counters = { analyzed: 0, proposed: 0, failed: 0, skipped: 0, lastError: null }
   let scan = idleScan()
   let scanCancel = false
   let scanRun = null
@@ -297,6 +316,7 @@ function createMemoryReasoning({
 
   const analyzeOne = async (memoryId, origin) => {
     const model = await resolveModel()
+    if (!model.presetId && origin === 'chat') return SKIPPED
     if (!model.presetId) throw new HttpError(503, model.reason)
     const focus = (await load([memoryId])).get(memoryId)
     if (!focus) return 0
@@ -318,7 +338,8 @@ function createMemoryReasoning({
         log(`⚠️ Memory analysis of ${memoryId} failed: ${err.message}`)
         return null
       })
-      if (held !== null) {
+      if (held === SKIPPED) counters.skipped++
+      else if (held !== null) {
         counters.analyzed++
         counters.proposed += held
       }
@@ -362,6 +383,7 @@ function createMemoryReasoning({
     if (!status.vectorDimension) {
       throw new HttpError(409, 'The scan needs the vector index: check the embedding model on the Hygiene tab and re-embed if asked')
     }
+    const known = await review.knownHashes()
     const rows = await db.read(SCAN_PAIRS, {
       // Vectors of two embedding models are not comparable: only the current model's are paired
       ...modelParams({}, status),
@@ -370,9 +392,10 @@ function createMemoryReasoning({
       neighbours: neo4j.int(vectorCandidates(SCAN_NEIGHBOURS, status)),
       minScore: cosineToScore(SCAN_MIN_COSINE),
       maxScore: cosineToScore(SCAN_MAX_COSINE),
-      maxPairs: neo4j.int(maxPairs * 3)
+      // Pairs decided, judged or pending are left out before the LIMIT, so each run reaches new pairs
+      known: [...known],
+      maxPairs: neo4j.int(maxPairs)
     })
-    const known = await review.knownHashes()
     return rows.filter(r => !known.has(pairHash(r.a, r.b))).slice(0, maxPairs)
   }
 
@@ -390,11 +413,17 @@ function createMemoryReasoning({
       const focus = rows.get(a)
       const candidates = others.map(id => rows.get(id)).filter(Boolean)
       if (focus && candidates.length) {
-        const held = await judge(model, focus, candidates, { origin: 'scan', withEntities: false, onlyContradictions: true }).catch((err) => {
-          scan.failed += others.length
-          scan.error = err.message
-          return 0
-        })
+        const held = await judge(model, focus, candidates, { origin: 'scan', withEntities: false, onlyContradictions: true })
+          .then(async (n) => {
+            // Judged pairs are not sent again, whatever the model made of them
+            await review.remember(candidates.map(c => pairHash(focus.id, c.id)))
+            return n
+          })
+          .catch((err) => {
+            scan.failed += others.length
+            scan.error = err.message
+            return 0
+          })
         scan.proposed += held
       }
       scan.processed += others.length
@@ -451,15 +480,25 @@ function createMemoryReasoning({
   return { enqueue, analyze, startScan, cancelScan, status, idle }
 }
 
+// The live preset lookups: backend family and the endpoint a preset resolves to (materialize, as calls use it)
+const presetLookups = () => {
+  const { getConfig } = require('./ai/config-store')
+  const { backendById } = require('./ai/backends')
+  const { materialize } = require('./ai/materialize')
+  const config = getConfig()
+  return {
+    presets: config.presets,
+    familyOf: (backend) => backendById(backend)?.family,
+    endpointOf: (preset) => materialize(preset, { runtimes: config.runtimes || {} }).resolved?.endpoint ?? null
+  }
+}
+
 let instance = null
 
 function getMemoryReasoning() {
   if (!instance) {
     const db = require('./neo4j-service').getNeo4jService()
     const aiProvider = require('./ai-provider')
-    const { getConfig } = require('./ai/config-store')
-    const { backendById } = require('./ai/backends')
-    const familyOf = (backend) => backendById(backend)?.family
     instance = createMemoryReasoning({
       db,
       search: require('./memory-search').getHybridSearch(),
@@ -469,10 +508,9 @@ function getMemoryReasoning() {
       indexes: require('./memory-indexes').getMemoryIndexes(),
       resolveModel: async () => {
         const chosen = chooseLocalPreset({
-          presets: getConfig().presets,
+          ...presetLookups(),
           chatPreset: aiProvider.getAssignment('chat')?.preset,
-          settings: getReasoningSettings(),
-          familyOf
+          settings: getReasoningSettings()
         })
         if (!chosen.presetId) return chosen
         const readiness = await aiProvider.getReadiness(chosen.presetId)
@@ -500,9 +538,7 @@ function updateReasoningSettings(patch, file = settingsPath()) {
 
 // The local presets the settings can choose from
 function listLocalPresets() {
-  const { getConfig } = require('./ai/config-store')
-  const { backendById } = require('./ai/backends')
-  return localPresetsOf({ presets: getConfig().presets, familyOf: (b) => backendById(b)?.family })
+  return localPresetsOf(presetLookups())
 }
 
 module.exports = {
@@ -510,6 +546,7 @@ module.exports = {
   updateReasoningSettings,
   validateSettingsPatch,
   chooseLocalPreset,
+  localPresetsOf,
   listLocalPresets,
   buildPrompt,
   parseJudgement,

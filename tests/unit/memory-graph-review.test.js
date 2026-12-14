@@ -140,3 +140,23 @@ test('the list carries the memories as they are now; one that is gone makes its 
   assert.equal(offline.items[0].stale, undefined, 'nothing is called stale while the graph is down')
   await assert.rejects(down.review.approve(offline.items[0].id, { resolution: 'both-stand' }), (err) => err.status === 503)
 })
+
+test('judged pairs are remembered apart from decisions, so they never push an owner decision out', async (t) => {
+  const { review } = setup(t, { maxTombstones: 2, maxJudged: 3 })
+  const held = (await review.propose([contradiction('m1', 'm2')])).held[0]
+  await review.dismiss(held.id)
+  const pending = (await review.propose([contradiction('m3', 'm4')])).held[0]
+
+  // Already decided or pending pairs are left as they are; the rest are recorded once
+  assert.equal(await review.remember(['pair:m1|m2', pending.hash, 'pair:a|b', 'pair:a|b', 'pair:c|d']), 2)
+  for (const hash of ['pair:e|f', 'pair:g|h']) await review.remember([hash])
+  const known = await review.knownHashes()
+  assert.ok(known.has('pair:m1|m2'), 'the owner decision is kept, however many pairs were judged')
+  assert.ok(known.has(pending.hash))
+  assert.ok(!known.has('pair:a|b'), 'judged pairs are capped on their own')
+  for (const hash of ['pair:c|d', 'pair:e|f', 'pair:g|h']) assert.ok(known.has(hash))
+
+  // A judged pair is not an owner decision: a later proposal about it is still held
+  assert.equal((await review.propose([contradiction('e', 'f')])).held.length, 1)
+  assert.equal((await review.list()).count, 2)
+})

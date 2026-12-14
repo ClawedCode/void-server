@@ -28,6 +28,8 @@ const { RELATION_KINDS, isMemoryId } = require('./memory-links')
 
 const MAX_ITEMS = 200
 const MAX_TOMBSTONES = 5000
+// Pairs the model judged with nothing to propose: kept apart so they never push an owner decision out
+const MAX_JUDGED = 10000
 const MAX_REASON = 300
 const MAX_MEMORY_IDS = 20
 const KINDS = ['entity', 'relation', 'contradiction']
@@ -39,12 +41,13 @@ const REVIEW_ID = /^review_[a-f0-9]{16}$/
 const bad = (message) => new HttpError(400, message)
 const isReviewId = (id) => typeof id === 'string' && REVIEW_ID.test(id)
 const clip = (text, max) => (text.length > max ? text.slice(0, max) : text)
-const emptyState = () => ({ version: 1, items: [], tombstones: [] })
+const emptyState = () => ({ version: 1, items: [], tombstones: [], judged: [] })
 
 const normalizeState = (state) => ({
   ...emptyState(),
   items: Array.isArray(state?.items) ? state.items : [],
-  tombstones: Array.isArray(state?.tombstones) ? state.tombstones : []
+  tombstones: Array.isArray(state?.tombstones) ? state.tombstones : [],
+  judged: Array.isArray(state?.judged) ? state.judged : []
 })
 
 // A pair is decided once, whatever was proposed about it; an entity once per name
@@ -101,7 +104,8 @@ const validateResolution = (item, body = {}) => {
  * @param {string} [deps.file]
  * @param {object} deps.entities memory-entities (create, findByName, linkMemories)
  * @param {object} deps.links memory-links (supersede, contradict, relate)
- * @param {(ids: string[]) => Promise<Map<string, object>>} deps.describeMemories id -> { id, content, timestamp, category }
+ * @param {(ids: string[]) => Promise<Map<string, object>>} deps.describeMemories id -> { id, content, timestamp,
+ *   receivedAt, category, scope, source }
  * @param {() => Promise<boolean>} deps.isAvailable
  * @param {(count: number) => void} [deps.notify]
  */
@@ -116,6 +120,7 @@ function createGraphReview({
   randomId = () => crypto.randomBytes(8).toString('hex'),
   cap = MAX_ITEMS,
   maxTombstones = MAX_TOMBSTONES,
+  maxJudged = MAX_JUDGED,
   log = console.log
 }) {
   const read = async () => normalizeState(await readJson(file, emptyState()))
@@ -239,15 +244,31 @@ function createGraphReview({
     return result
   }
 
-  // Hashes already decided or pending: the reasoning job skips these pairs before asking the model
+  /**
+   * Record pairs the model judged without proposing anything (unrelated, or a supports/elaborates a scan does not
+   * propose), so a later scan does not send them again. Hashes already decided or pending are left as they are.
+   */
+  const remember = async (hashes) => {
+    if (!hashes.length) return 0
+    const { result } = await mutate((state) => {
+      const known = new Set([...state.tombstones, ...state.judged, ...state.items].map(t => t.hash))
+      const fresh = [...new Set(hashes)].filter(h => typeof h === 'string' && !known.has(h))
+      const at = now().toISOString()
+      state.judged = [...state.judged, ...fresh.map(hash => ({ hash, at }))].slice(-maxJudged)
+      return fresh.length
+    })
+    return result
+  }
+
+  // Hashes decided, judged or pending: the reasoning job skips these pairs before asking the model
   const knownHashes = async () => {
     const state = await read()
-    return new Set([...state.tombstones.map(t => t.hash), ...state.items.map(i => i.hash)])
+    return new Set([...state.tombstones, ...state.judged, ...state.items].map(t => t.hash))
   }
 
   const count = async () => (await read()).items.length
 
-  return { list, propose, approve, dismiss, knownHashes, count }
+  return { list, propose, approve, dismiss, remember, knownHashes, count }
 }
 
 let instance = null
@@ -255,7 +276,7 @@ let instance = null
 const DESCRIBE = `
   MATCH (m:Memory) WHERE m.id IN $ids
   RETURN m.id AS id, left(coalesce(m.content, ''), 600) AS content, m.category AS category, m.scope AS scope,
-         m.source AS source, toString(m.timestamp) AS timestamp`
+         m.source AS source, toString(m.timestamp) AS timestamp, toString(m.receivedAt) AS receivedAt`
 
 function getGraphReview() {
   if (!instance) {

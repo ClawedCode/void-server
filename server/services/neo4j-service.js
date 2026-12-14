@@ -495,6 +495,8 @@ class Neo4jService {
       WITH existing WHERE existing IS NULL
       CREATE (m:Memory {id: $id})
       ${MEMORY_SET}
+      // When this server wrote it: for a memory from someone else, its timestamp is the sender's claim (ADR 0021)
+      SET m.receivedAt = datetime()
       RETURN m
     `;
     const result = await this.write(cypher, memoryParams(memory));
@@ -572,7 +574,7 @@ class Neo4jService {
     const cypher = `
       MATCH (m:Memory)
       WITH m ORDER BY m.timestamp DESC LIMIT $limit
-      OPTIONAL MATCH (m)-[r:RELATES_TO|MENTIONS]->(target)
+      OPTIONAL MATCH (m)-[r:RELATES_TO|MENTIONS]->(target) WHERE r.revokedAt IS NULL
       WITH m, collect(CASE WHEN target:Memory OR target:User THEN {
                type: toLower(type(r)),
                target: CASE WHEN target:Memory THEN target.id ELSE target.handle END,

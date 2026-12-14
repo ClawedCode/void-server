@@ -55,9 +55,13 @@ test('an entity timeline lists linked memories oldest first and revoked links ap
 
 // ---------- recall ----------
 
-const recallDb = (supersededBy) => ({
+const recallDb = (supersededBy, reads = []) => ({
   isAvailable: async () => true,
-  read: async (cypher) => (cypher.includes(':SUPERSEDES]') ? supersededBy : [])
+  read: async (cypher, params) => {
+    if (!cypher.includes(':SUPERSEDES]')) return []
+    reads.push({ cypher, params })
+    return supersededBy
+  }
 })
 
 test('recall keeps a superseded memory, ranked lower and marked in the prompt', async () => {
@@ -70,8 +74,13 @@ test('recall keeps a superseded memory, ranked lower and marked in the prompt', 
       mode: 'hybrid', notes: [], k: 60
     })
   }
-  const db = recallDb([{ id: 'old', by: [{ id: 'new', timestamp: '2026-01-01T00:00:00Z' }] }])
-  const { memories } = await retrieveRelevantMemories({ message: 'coffee or tea?', limit: 5 }, { db, search, now: Date.parse('2026-02-01') })
+  const reads = []
+  const db = recallDb([{ id: 'old', by: [{ id: 'new', timestamp: '2026-01-01T00:00:00Z' }] }], reads)
+  const { memories } = await retrieveRelevantMemories({ message: 'coffee or tea?', limit: 5, scopes: ['space:work'] }, { db, search, now: Date.parse('2026-02-01') })
+  // Only newer memories the caller could recall count: in the active scopes, not withdrawn imports
+  assert.deepEqual(reads[0].params.scopes, ['shared', 'space:work'])
+  assert.match(reads[0].cypher, /coalesce\(n\.scope, 'shared'\) IN \$scopes/)
+  assert.match(reads[0].cypher, /n\.recordWithdrawnAt IS NOT NULL/)
   assert.deepEqual(memories.map(m => m.id), ['new', 'old'], 'the superseded memory drops below the newer one')
   assert.equal(memories[1].scoring.superseded, 0.5)
   const prompt = formatMemoriesForPrompt(memories)

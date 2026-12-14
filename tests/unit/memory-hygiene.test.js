@@ -154,7 +154,7 @@ test('with no vector index yet duplicates fall back to text only, and say so', a
 
 // ---------- merge ----------
 
-const fakeTxDb = ({ existing = ['keep', 'd1', 'd2'], relTypes = [['MENTIONS', true], ['RELATES_TO', false]] } = {}) => {
+const fakeTxDb = ({ existing = ['keep', 'd1', 'd2'], relTypes = [['MENTIONS', true], ['RELATES_TO', false]], loop = false } = {}) => {
   const statements = []
   let committed = false
   return {
@@ -167,6 +167,7 @@ const fakeTxDb = ({ existing = ['keep', 'd1', 'd2'], relTypes = [['MENTIONS', tr
           if (cypher === MERGE_STATEMENTS.check) return existing.filter(id => params.ids.includes(id)).map(id => ({ id }))
           if (cypher === MERGE_STATEMENTS.relationshipTypes) return relTypes.map(([type, outgoing]) => ({ type, outgoing }))
           if (cypher.includes('MERGE (s)-[n:') || cypher.includes('MERGE (x)-[n:')) return [{ moved: neo4jDriver.int(2) }]
+          if (cypher === MERGE_STATEMENTS.supersessionLoop) return [{ loop }]
           if (cypher === MERGE_STATEMENTS.finish) return [{ importance: 0.9, mergedFrom: ['d1', 'd2'], deleted: neo4jDriver.int(2) }]
           throw new Error(`unexpected statement: ${cypher}`)
         }
@@ -183,14 +184,20 @@ test('merge runs check, relationship moves and the survivor update in one transa
   const out = await createMemoryHygiene({ db, embedding, indexes: fakeIndexes() })
     .mergeMemories({ survivorId: 'keep', duplicateIds: ['d1', 'd2'] })
   assert.equal(db.committed, true)
-  const [check, types, moveOut, moveIn, finish] = db.statements
-  assert.equal(db.statements.length, 5)
+  const [check, types, moveOut, moveIn, loop, finish] = db.statements
+  assert.equal(db.statements.length, 6)
+  assert.deepEqual(loop.params, { survivorId: 'keep' })
   assert.deepEqual(check.params, { ids: ['keep', 'd1', 'd2'] })
   assert.deepEqual(types.params, { duplicateIds: ['d1', 'd2'] })
   assert.match(moveOut.cypher, /MATCH \(d\)-\[r:`MENTIONS`\]->\(x\)/)
   assert.match(moveOut.cypher, /MERGE \(s\)-\[n:`MENTIONS`\]->\(x\)/)
   assert.match(moveOut.cypher, /WHERE x <> s AND NOT x IN dups/)
-  assert.match(moveOut.cypher, /SET n \+= properties\(r\)/)
+  assert.match(moveOut.cypher, /FOREACH \(r IN moving \| SET n \+= properties\(r\)\)/)
+  // A revoked link never revokes a live one it is folded into
+  assert.match(moveOut.cypher, /OPTIONAL MATCH \(s\)-\[e:`MENTIONS`\]->\(x\)/)
+  assert.match(moveOut.cypher, /any\(l IN moving \+ own WHERE l\.revokedAt IS NULL\) AS live/)
+  assert.match(moveOut.cypher, /SET n\.revokedAt = CASE WHEN live THEN null ELSE n\.revokedAt END/)
+  assert.match(moveIn.cypher, /OPTIONAL MATCH \(x\)-\[e:`RELATES_TO`\]->\(s\)/)
   assert.match(moveIn.cypher, /MATCH \(x\)-\[r:`RELATES_TO`\]->\(d\)/)
   assert.match(moveIn.cypher, /MERGE \(x\)-\[n:`RELATES_TO`\]->\(s\)/)
   for (const s of [moveOut, moveIn, finish]) assert.deepEqual(s.params, { survivorId: 'keep', duplicateIds: ['d1', 'd2'] })
@@ -198,6 +205,18 @@ test('merge runs check, relationship moves and the survivor update in one transa
   assert.match(finish.cypher, /s\.importance = importance/)
   assert.match(finish.cypher, /DETACH DELETE d/)
   assert.deepEqual(out, { survivorId: 'keep', merged: ['d1', 'd2'], movedRelationships: 4, importance: 0.9, mergedFrom: ['d1', 'd2'] })
+})
+
+test('a merge that would close a supersession loop is refused and rolled back', async () => {
+  const db = fakeTxDb({ relTypes: [['SUPERSEDES', true]], loop: true })
+  await assert.rejects(
+    createMemoryHygiene({ db, embedding, indexes: fakeIndexes() }).mergeMemories({ survivorId: 'keep', duplicateIds: ['d1', 'd2'] }),
+    (err) => err.status === 409 && /supersession loop/.test(err.message)
+  )
+  assert.equal(db.committed, false)
+  assert.ok(!db.statements.some(s => s.cypher === MERGE_STATEMENTS.finish), 'the survivor is not updated')
+  assert.match(MERGE_STATEMENTS.supersessionLoop, /\[:SUPERSEDES\*1\.\.10\]->\(s\)/)
+  assert.match(MERGE_STATEMENTS.supersessionLoop, /l\.revokedAt IS NULL/)
 })
 
 test('merge of a missing memory is a 404 and stops before any write', async () => {
