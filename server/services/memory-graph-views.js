@@ -9,6 +9,9 @@
  * - Clusters: spherical k-means over the embeddings of the newest memories (the graph's set), each cluster named by
  *   the tags, or failing those the words, that set it apart from the rest.
  * - Path: Neo4j's shortest path over RELATES_TO and MENTIONS between two memories, at most 8 steps.
+ * - Overview: every memory grouped by category or by period (month, or year when there are too many months), with
+ *   the RELATES_TO links between groups: the level of detail above a graph larger than one view holds. Each group
+ *   carries the scope (memory-graph-scope) that opens its memories in the explorer and the clusters.
  */
 const crypto = require('crypto')
 const neo4j = require('neo4j-driver')
@@ -20,6 +23,8 @@ const { getNeo4jService } = require('./neo4j-service')
 const { neo4jDateToISO } = require('./memory-service')
 const { resolveLineage } = require('./federation/records/record-lineage')
 const { verifyRecord } = require('./federation/records/record-format')
+const { parseGraphScope, scopeWhere, scopeKey, single, parseDay, CATEGORY, UNCATEGORIZED, MAX_CATEGORY_LENGTH } = require('./memory-graph-scope')
+const { utcInstant } = require('../lib/neo4j-time')
 
 const PREVIEW_LENGTH = 200
 const EVENT_PREVIEW_LENGTH = 120
@@ -37,6 +42,11 @@ const MAX_K = 24
 const AUTO_MAX_K = 12
 const MAX_CACHED_CLUSTERINGS = 8
 const MIN_CLUSTER_MEMORIES = 4
+const OVERVIEW_BY = ['category', 'period']
+const MAX_OVERVIEW_GROUPS = 120
+const MAX_OVERVIEW_LINKS = 2000
+// Group-pair rows read for the overview's links, the largest first
+const MAX_LINK_ROWS = 20000
 const DEFAULT_PATH_DEPTH = 6
 const MAX_PATH_DEPTH = 8
 const LABEL_TERMS = 3
@@ -46,21 +56,6 @@ const bad = (message) => new HttpError(400, message)
 const offline = (what) => new HttpError(503, `Neo4j is not connected: ${what} needs the graph database`)
 
 // ---------- query parsing (throws HttpError 400) ----------
-
-const single = (query, key) => {
-  const value = query[key]
-  if (value === undefined || value === '') return undefined
-  if (typeof value !== 'string') throw bad(`${key} must be a single value`)
-  return value
-}
-
-const parseDay = (raw, key) => {
-  if (raw === undefined) return null
-  if (!DAY.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`)) || new Date(`${raw}T00:00:00Z`).toISOString().slice(0, 10) !== raw) {
-    throw bad(`${key} must be a date (YYYY-MM-DD)`)
-  }
-  return raw
-}
 
 const parseTimelineQuery = (query = {}) => {
   const bucket = single(query, 'bucket') ?? 'auto'
@@ -81,8 +76,15 @@ const parseClusterQuery = (query = {}) => {
   const k = single(query, 'k')
   return {
     k: k === undefined || k === 'auto' ? null : parseIntIn(k, 'k', MIN_K, MAX_K),
-    limit: parseLimit(query.limit, { fallback: DEFAULT_CLUSTER_MEMORIES, max: MAX_CLUSTER_MEMORIES })
+    limit: parseLimit(query.limit, { fallback: DEFAULT_CLUSTER_MEMORIES, max: MAX_CLUSTER_MEMORIES }),
+    scope: parseGraphScope(query)
   }
+}
+
+const parseOverviewQuery = (query = {}) => {
+  const by = single(query, 'by') ?? 'category'
+  if (!OVERVIEW_BY.includes(by)) throw bad(`by must be ${OVERVIEW_BY.join(' or ')}`)
+  return { by }
 }
 
 const parseMemoryId = (raw, key) => {
@@ -114,13 +116,15 @@ const bucketStart = (day, unit) => {
   return dayOf(date)
 }
 
+// The first day of the next bucket, or null past year 9999 (dates here have four-digit years: the last bucket of
+// 9999 has no end)
 const nextBucket = (start, unit) => {
   const date = dayDate(start)
   if (unit === 'day') date.setUTCDate(date.getUTCDate() + 1)
   else if (unit === 'week') date.setUTCDate(date.getUTCDate() + 7)
   else if (unit === 'month') date.setUTCMonth(date.getUTCMonth() + 1)
   else date.setUTCFullYear(date.getUTCFullYear() + 1)
-  return dayOf(date)
+  return date.getUTCFullYear() > 9999 ? null : dayOf(date)
 }
 
 const bucketCount = (first, last, unit) => {
@@ -207,7 +211,7 @@ const buildTimeline = ({ days, events, bucket = 'auto', from = null, to = null }
 
   const buckets = []
   const index = new Map()
-  for (let start = bucketStart(first, unit); start <= last; start = nextBucket(start, unit)) {
+  for (let start = bucketStart(first, unit); start !== null && start <= last; start = nextBucket(start, unit)) {
     index.set(start, buckets.length)
     buckets.push({ start, end: nextBucket(start, unit), total: 0, categories: {}, events: {} })
   }
@@ -359,6 +363,95 @@ const cosine = (a, b) => {
   return aa && bb ? Math.round((ab / Math.sqrt(aa * bb)) * 1000) / 1000 : null
 }
 
+// ---------- overview ----------
+
+// The scope that opens a period group (a month key YYYY-MM or a year key YYYY); the last period of year 9999 is open
+// ended, since a scope's dates have four-digit years
+const periodScope = (key) => {
+  const pad = (n, width) => String(n).padStart(width, '0')
+  const [year, month] = key.split('-').map(Number)
+  if (key.length === 4) return { category: null, from: `${key}-01-01`, to: year < 9999 ? `${pad(year + 1, 4)}-01-01` : null }
+  const next = month < 12 ? `${pad(year, 4)}-${pad(month + 1, 2)}-01` : year < 9999 ? `${pad(year + 1, 4)}-01-01` : null
+  return { category: null, from: `${key}-01`, to: next }
+}
+
+const PERIOD_KEY = /^\d{4}(-\d{2})?$/
+
+// Month rows folded into year rows
+const foldYears = (months) => {
+  const years = new Map()
+  const undated = []
+  for (const r of months) {
+    if (typeof r.key !== 'string' || !PERIOD_KEY.test(r.key)) {
+      undated.push(r)
+      continue
+    }
+    const key = r.key.slice(0, 4)
+    const year = years.get(key) ?? { key, count: 0, first: null, last: null }
+    year.count += toNumber(r.count, 0)
+    if (r.first && (!year.first || r.first < year.first)) year.first = r.first
+    if (r.last && (!year.last || r.last > year.last)) year.last = r.last
+    years.set(key, year)
+  }
+  return [...years.values(), ...undated]
+}
+
+/**
+ * Pure: the overview from group rows ({ key, count, first, last }) and link rows ({ x, y, count }: RELATES_TO from a
+ * memory of group x to one of group y). Categories keep the MAX_OVERVIEW_GROUPS largest that open (at most
+ * MAX_CATEGORY_LENGTH characters), the rest counted in `others`; periods are already at most that many (newest kept),
+ * and rows with no readable period are counted as `undated`. Links are folded both ways, only between kept groups, largest
+ * first, at most MAX_OVERVIEW_LINKS; links within a group count as its `internal`.
+ */
+const buildOverview = ({ by, unit = null, groupRows, linkRows }) => {
+  // Cypher writes a UTC datetime as ...Z[UTC]; ISO 8601 ends at the Z
+  const iso = (value) => (typeof value === 'string' ? value.replace(/\[[^\]]*\]$/, '') : null)
+  const all = groupRows.map((r) => ({ key: r.key, count: toNumber(r.count, 0), first: iso(r.first), last: iso(r.last) }))
+  // A group is offered only when its scope opens: a period with a four-digit year, a category the scope accepts
+  const opens = (r) => typeof r.key === 'string' && (by === 'period' ? PERIOD_KEY.test(r.key) : r.key.length <= MAX_CATEGORY_LENGTH)
+  const rows = all.filter((r) => r.count > 0 && opens(r))
+  const unopened = all.filter((r) => r.count > 0 && !opens(r))
+  const ordered = by === 'period' ? rows.sort((a, b) => (a.key < b.key ? 1 : -1)) : rows.sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1))
+  const kept = ordered.slice(0, MAX_OVERVIEW_GROUPS)
+  const left = [...ordered.slice(MAX_OVERVIEW_GROUPS), ...(by === 'category' ? unopened : [])]
+  if (by === 'period') kept.reverse() // oldest first
+  const groups = kept.map((r) => ({
+    id: r.key,
+    count: r.count,
+    first: r.first,
+    last: r.last,
+    internal: 0,
+    scope: by === 'period' ? periodScope(r.key) : { category: r.key, from: null, to: null }
+  }))
+  const byId = new Map(groups.map((g) => [g.id, g]))
+  const pairs = new Map()
+  for (const row of linkRows) {
+    const count = toNumber(row.count, 0)
+    if (!byId.has(row.x) || !byId.has(row.y) || count <= 0) continue
+    if (row.x === row.y) {
+      byId.get(row.x).internal += count
+      continue
+    }
+    const [source, target] = row.x < row.y ? [row.x, row.y] : [row.y, row.x]
+    const key = `${source}\u0000${target}`
+    const link = pairs.get(key) ?? { source, target, count: 0 }
+    link.count += count
+    pairs.set(key, link)
+  }
+  const links = [...pairs.values()].sort((a, b) => b.count - a.count || (a.source < b.source ? -1 : 1))
+  return {
+    by,
+    unit,
+    total: all.reduce((sum, r) => sum + r.count, 0),
+    groups,
+    links: links.slice(0, MAX_OVERVIEW_LINKS),
+    linksTotal: links.length,
+    others: { groups: left.length, memories: left.reduce((sum, r) => sum + r.count, 0) },
+    // Periods only: memories whose timestamp is missing, unreadable or outside years 0000-9999
+    undated: by === 'period' ? unopened.reduce((sum, r) => sum + r.count, 0) : 0
+  }
+}
+
 // ---------- service ----------
 
 function createMemoryGraphViews({ db = getNeo4jService(), recordStore = () => require('./federation/records/record-store').getRecordStore() } = {}) {
@@ -370,8 +463,10 @@ function createMemoryGraphViews({ db = getNeo4jService(), recordStore = () => re
   // Memories per day and category, over the whole graph: at most one row per day and category
   const dayCounts = async () => {
     const rows = await db.read(`
-      MATCH (m:Memory) WHERE m.timestamp IS NOT NULL
-      RETURN left(toString(m.timestamp), 10) AS day, coalesce(m.category, 'uncategorized') AS category, count(*) AS count
+      MATCH (m:Memory)
+      WITH m, ${utcInstant('m')} AS at
+      WHERE at IS NOT NULL
+      RETURN left(toString(at), 10) AS day, ${CATEGORY} AS category, count(*) AS count
     `)
     return rows.map((r) => ({ day: r.day, category: r.category, count: toNumber(r.count, 0) }))
   }
@@ -429,39 +524,102 @@ function createMemoryGraphViews({ db = getNeo4jService(), recordStore = () => re
   // What the newest `limit` memories look like to clustering, without their embeddings: ids, model, the embedding's
   // size and first and last value (a new embedding changes them), category, tags and preview. Equal fingerprints
   // give equal clusters, so a cached answer is reused.
-  const clusterFingerprint = async (limit) => {
+  const clusterFingerprint = async (limit, filter) => {
     const rows = await db.read(`
       MATCH (m:Memory)
+      ${filter.where}
       WITH m ORDER BY m.timestamp DESC LIMIT $limit
       RETURN m.id AS id, m.embeddingModel AS model, size(coalesce(m.embedding, [])) AS size,
              m.embedding[0] AS first, m.embedding[-1] AS last, m.category AS category, m.tags AS tags,
              left(coalesce(m.content, ''), $previewLength) AS preview
-    `, { limit: neo4j.int(limit), previewLength: neo4j.int(PREVIEW_LENGTH) })
+    `, { ...filter.params, limit: neo4j.int(limit), previewLength: neo4j.int(PREVIEW_LENGTH) })
     const hash = crypto.createHash('sha256')
     for (const r of rows) hash.update(JSON.stringify([r.id, r.model, toNumber(r.size, 0), r.first, r.last, r.category, r.tags, r.preview]))
     return hash.digest('hex')
   }
-  const clusterCache = new Map() // `${k}:${limit}` -> { fingerprint, result }, the newest MAX_CACHED_CLUSTERINGS
+  const clusterCache = new Map() // `${k}:${limit}:${scope}` -> { fingerprint, result }, the newest MAX_CACHED_CLUSTERINGS
 
-  const clusters = async ({ k = null, limit = DEFAULT_CLUSTER_MEMORIES } = {}) => {
+  const clusters = async ({ k = null, limit = DEFAULT_CLUSTER_MEMORIES, scope = null } = {}) => {
     await requireDb('computing topic clusters')
-    // One run per k and limit at a time: a second caller waits for the first one's answer
-    const key = `${k ?? 'auto'}:${limit}`
+    // One run per k, limit and scope at a time: a second caller waits for the first one's answer
+    const key = `${k ?? 'auto'}:${limit}:${scopeKey(scope)}`
     if (inFlight.has(key)) return inFlight.get(key)
+    const filter = scopeWhere(scope)
     const run = (async () => {
-      const fingerprint = await clusterFingerprint(limit)
+      const fingerprint = await clusterFingerprint(limit, filter)
       const cached = clusterCache.get(key)
       if (cached?.fingerprint === fingerprint) return cached.result
       const rows = await db.read(`
         MATCH (m:Memory)
+        ${filter.where}
         WITH m ORDER BY m.timestamp DESC LIMIT $limit
         RETURN m.id AS id, m.category AS category, m.tags AS tags,
                left(coalesce(m.content, ''), $previewLength) AS preview, m.embedding AS embedding, m.embeddingModel AS model
-      `, { limit: neo4j.int(limit), previewLength: neo4j.int(PREVIEW_LENGTH) })
-      const result = { limit, ...(await clusterRows(rows, { k })) }
+      `, { ...filter.params, limit: neo4j.int(limit), previewLength: neo4j.int(PREVIEW_LENGTH) })
+      const result = { limit, scope: scope ?? { category: null, from: null, to: null }, ...(await clusterRows(rows, { k })) }
       clusterCache.delete(key)
       clusterCache.set(key, { fingerprint, result })
       if (clusterCache.size > MAX_CACHED_CLUSTERINGS) clusterCache.delete(clusterCache.keys().next().value)
+      return result
+    })()
+    inFlight.set(key, run)
+    return run.finally(() => inFlight.delete(key))
+  }
+
+  // Every memory by category or period, and the RELATES_TO links between the groups: two aggregations over the
+  // whole graph that return at most one row per group and MAX_LINK_ROWS group pairs. Dates are UTC (neo4j-time).
+  const groupRowsFor = async (by) => {
+    if (by === 'category') {
+      return db.read(`
+        MATCH (m:Memory)
+        WITH m, ${utcInstant('m')} AS at
+        RETURN ${CATEGORY} AS key, count(m) AS count, toString(min(at)) AS first, toString(max(at)) AS last
+      `)
+    }
+    return db.read(`
+      MATCH (m:Memory)
+      WITH ${utcInstant('m')} AS at
+      RETURN left(toString(at), 7) AS key, count(*) AS count, toString(min(at)) AS first, toString(max(at)) AS last
+    `)
+  }
+  const linkRowsFor = (by, keyLength) => (by === 'category'
+    ? db.read(`
+        MATCH (a:Memory)-[:RELATES_TO]->(b:Memory)
+        WITH coalesce(a.category, $uncategorized) AS x, coalesce(b.category, $uncategorized) AS y, count(*) AS count
+        RETURN x, y, count ORDER BY count DESC LIMIT $maxRows
+      `, { uncategorized: UNCATEGORIZED, maxRows: neo4j.int(MAX_LINK_ROWS) })
+    : db.read(`
+        MATCH (a:Memory)-[:RELATES_TO]->(b:Memory)
+        WITH left(toString(${utcInstant('a')}), $keyLength) AS x, left(toString(${utcInstant('b')}), $keyLength) AS y
+        WHERE x IS NOT NULL AND y IS NOT NULL
+        WITH x, y, count(*) AS count
+        RETURN x, y, count ORDER BY count DESC LIMIT $maxRows
+      `, { keyLength: neo4j.int(keyLength), maxRows: neo4j.int(MAX_LINK_ROWS) }))
+
+  // The links are the costly part: they are counted again only when a group's size or dates, or the number of
+  // relationships, changed since the last answer for the same grouping
+  const overviewCache = new Map() // by -> { fingerprint, result }
+  const overview = async ({ by = 'category' } = {}) => {
+    await requireDb('the memory overview')
+    const key = `overview:${by}`
+    if (inFlight.has(key)) return inFlight.get(key)
+    const run = (async () => {
+      const [rows, [relationships]] = await Promise.all([
+        groupRowsFor(by),
+        db.read('MATCH ()-[r:RELATES_TO]->() RETURN count(r) AS count')
+      ])
+      // Months while they fit, else years
+      const months = rows.filter((r) => typeof r.key === 'string' && PERIOD_KEY.test(r.key)).length
+      const unit = by === 'period' ? (months <= MAX_OVERVIEW_GROUPS ? 'month' : 'year') : null
+      const groupRows = unit === 'year' ? foldYears(rows) : rows
+      const fingerprint = crypto.createHash('sha256')
+        .update(JSON.stringify([unit, toNumber(relationships?.count, 0), groupRows.map((r) => [r.key, toNumber(r.count, 0), r.first, r.last])]))
+        .digest('hex')
+      const cached = overviewCache.get(by)
+      if (cached?.fingerprint === fingerprint) return cached.result
+      const linkRows = await linkRowsFor(by, unit === 'year' ? 4 : 7)
+      const result = buildOverview({ by, unit, groupRows, linkRows })
+      overviewCache.set(by, { fingerprint, result })
       return result
     })()
     inFlight.set(key, run)
@@ -503,7 +661,7 @@ function createMemoryGraphViews({ db = getNeo4jService(), recordStore = () => re
     return { from, to, maxDepth: depth, found: true, length: steps.length, nodes, steps, similarity }
   }
 
-  return { timeline, clusters, path }
+  return { timeline, clusters, path, overview }
 }
 
 let shared = null
@@ -515,11 +673,14 @@ module.exports = {
   parseTimelineQuery,
   parseClusterQuery,
   parsePathQuery,
+  parseOverviewQuery,
   buildTimeline,
+  buildOverview,
   recordEvents,
   clusterRows,
   bucketStart,
   chooseUnit,
   MAX_BUCKETS,
-  MAX_EVENTS
+  MAX_EVENTS,
+  MAX_OVERVIEW_GROUPS
 }
