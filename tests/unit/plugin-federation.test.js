@@ -1,6 +1,6 @@
 // The `federation` plugin capability (server/services/plugin-api/plugin-federation.js) and the sealed-message path
 // under it: two hand-built federation services with their own keys seal, open and answer each other's plugin
-// messages over a fake wire (direct HTTP) and a fake relay hub. Nothing is contacted.
+// messages over a fake wire (direct HTTP). The relay path is in relay-sealed.test.js. Nothing is contacted.
 const { tmpDir } = require('./helpers/tmp-dir')
 process.env.VOID_DATA_DIR = tmpDir('plugin-federation-')
 process.env.NEO4J_URI = 'bolt://127.0.0.1:9'
@@ -12,7 +12,6 @@ const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
 const express = require('express')
 const { FederationService } = require('../../server/services/federation/federation-service')
-const { RelayClientService } = require('../../server/services/federation/relay-client-service')
 const { openSecureMessage, sealReply } = require('../../server/services/federation/secure-message')
 const { handleFederationMessage } = require('../../server/routes/federation/verify')
 const { createFederationMessages, getFederationMessages, PLUGIN_MESSAGE, RESPONSE_TYPE, LIMITS } = require('../../server/services/plugin-api/plugin-federation')
@@ -245,82 +244,6 @@ test('the /message handler hands plugin messages to the shared registry', async 
     type: 'plugin_message_response', success: true, reply: { from: 'void-peer0001', transport: 'direct', text: 'hi' }
   })
   assert.equal((await handleFederationMessage({ ...message, plugin: '../x' }, peer, {})).code, 'invalid')
-})
-
-// The relay hub between two relay clients: it names the sender and hands back the receiver's answer
-const hubBetween = (from, to) => ({
-  emit: (event, envelope, ack) => {
-    assert.equal(event, 'relay:message')
-    to.relayClient.handleIncomingMessage({ from: from.identity.serverId, type: envelope.type, payload: envelope.payload }, (answer) => ack({ success: true, ack: answer }))
-  }
-})
-
-const onRelay = (s) => {
-  const relay = new RelayClientService()
-  relay.federationService = s
-  relay.isConnected = true
-  relay.isAuthenticated = true
-  s.relayClient = relay
-  s.setupRelayMessageHandlers()
-  return relay
-}
-
-test('a relay-only peer gets the same sealed envelope through the hub, which cannot read or re-address it', async (t) => {
-  t.mock.method(console, 'log', () => {})
-  const a = server('void-aaaaaaa1')
-  const b = server('void-bbbbbbb2')
-  knows(a, b, 'seen', `relay://${b.identity.serverId}`)
-  knows(b, a, 'seen', `relay://${a.identity.serverId}`)
-  const relayA = onRelay(a)
-  onRelay(b)
-  relayA.socket = hubBetween(a, b)
-
-  const registry = getFederationMessages()
-  t.after(() => registry.unregisterPlugin('void-plugin-echo'))
-  registry.forPlugin('void-plugin-echo', { inTree: true }).onMessage('say', (payload, { from, transport }) => ({ from: from.serverId, transport }))
-  const regA = createFederationMessages({ federation: () => a, isEnabled: () => true, isAllowed: () => true, log: () => {} })
-  const echoA = regA.forPlugin('void-plugin-echo')
-
-  // Not on the relay now: nothing is sent
-  assert.deepEqual(await echoA.send(b.identity.serverId, 'say', {}), { ok: false, transport: 'relay', code: 'unreachable', error: 'The peer is not on the relay now' })
-  relayA.connectedPeers.set(b.identity.serverId, {})
-  assert.deepEqual(await echoA.send(b.identity.serverId, 'say', {}), { ok: true, transport: 'relay', reply: { from: a.identity.serverId, transport: 'relay' } })
-
-  // The hub naming another sender than the one that sealed the envelope is refused
-  const sealed = a.sealMessage(b.identity.serverId, { type: PLUGIN_MESSAGE, plugin: 'echo', kind: 'say', payload: {} })
-  const ack = (envelope) => new Promise(resolve => b.relayClient.handleIncomingMessage(envelope, resolve))
-  const third = server('void-ccccccc3')
-  knows(b, third, 'seen')
-  assert.deepEqual(await ack({ from: third.identity.serverId, type: 'sealed_message', payload: sealed.envelope }), {
-    success: false, error: 'The sender the relay names did not seal this message'
-  })
-  // Only plugin messages travel sealed through the relay: a memory query keeps its own gate
-  const query = a.sealMessage(b.identity.serverId, { type: 'memory_query', filters: {} })
-  assert.deepEqual(await ack({ from: a.identity.serverId, type: 'sealed_message', payload: query.envelope }), {
-    success: false, error: 'Only plugin messages travel through the relay'
-  })
-  // A blocked sender is refused by the relay client before the envelope is opened
-  b.peers.get(a.identity.serverId).trustLevel = 'blocked'
-  assert.deepEqual(await ack({ from: a.identity.serverId, type: 'sealed_message', payload: sealed.envelope }), { success: false, error: 'Peer is blocked' })
-})
-
-test('sendToPeer reports a relay that is down, refuses or does not answer', async (t) => {
-  const relay = new RelayClientService()
-  assert.deepEqual(await relay.sendToPeer('void-x', 'sealed_message', {}), { ok: false, status: 0, error: 'Not connected to the relay' })
-  relay.isConnected = true
-  relay.isAuthenticated = true
-  relay.socket = { emit: (event, envelope, ack) => ack({ success: false, error: 'Target not connected' }) }
-  assert.deepEqual(await relay.sendToPeer('void-x', 'sealed_message', {}), { ok: false, status: 0, error: 'Target not connected' })
-  relay.socket = { emit: () => {} }
-  assert.deepEqual(await relay.sendToPeer('void-x', 'sealed_message', {}, { timeout: 20 }), { ok: false, status: 0, error: 'The relay did not answer in time' })
-
-  // Delivered: an addressed relay:message, answered with the peer's reply
-  const sent = []
-  relay.socket = { emit: (event, envelope, ack) => { sent.push({ event, envelope }); ack({ success: true, ack: { reply: 1 } }) } }
-  assert.deepEqual(await relay.sendToPeer('void-x', 'sealed_message', { a: 1 }), { ok: true, status: 200, data: { reply: 1 } })
-  assert.equal(sent[0].event, 'relay:message')
-  assert.equal(sent[0].envelope.to, 'void-x')
-  assert.deepEqual(sent[0].envelope.payload, { a: 1 })
 })
 
 test('only an answer sealed by the peer for this very message counts as delivered', async () => {
