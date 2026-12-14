@@ -20,6 +20,8 @@ const MAX_EXCERPT = 80
 // print a closing marker (the random hex is also unknown to it).
 const SENTINEL_CHARS = /[⟦⟧〚〛]/g
 const SENTINEL_REPLACEMENT = { '⟦': '[', '⟧': ']', '〚': '[', '〛': ']' }
+// The marker brackets in `text` as wrapUntrusted shows them inside wrapped text: what the model reads
+const replaceSentinels = (text) => (typeof text === 'string' ? text.replace(SENTINEL_CHARS, ch => SENTINEL_REPLACEMENT[ch]) : '')
 
 // prompt-template.js reads tags between {{ and }} only, and has no escape syntax: a space between the two
 // braces makes them plain text.
@@ -38,7 +40,7 @@ const wrapUntrusted = (text, { label } = {}) => {
   const name = cleanLabel(label)
   const open = `⟦untrusted:${name}:${marker}⟧`
   const close = `⟦/untrusted:${marker}⟧`
-  const body = (typeof text === 'string' ? text : '').replace(SENTINEL_CHARS, ch => SENTINEL_REPLACEMENT[ch])
+  const body = replaceSentinels(text)
   return {
     text: `${open}\n${body}\n${close}`,
     marker,
@@ -109,4 +111,4 @@ const detectInjection = (text) => {
   return { suspicious: signals.length > 0, signals }
 }
 
-module.exports = { wrapUntrusted, detectInjection, neutralizeTemplateSyntax, SIGNAL_CODES }
+module.exports = { wrapUntrusted, replaceSentinels, detectInjection, neutralizeTemplateSyntax, SIGNAL_CODES }

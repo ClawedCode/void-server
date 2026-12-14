@@ -38,6 +38,12 @@ function CompareMessage({ msg }) {
           {msg.citations?.some(c => c.cited) && (
             <span>{msg.citations.filter(c => c.cited).length} cited</span>
           )}
+          {msg.pluginContext?.some(e => e.cited) && (
+            <span className="text-warning">
+              {msg.pluginContext.filter(e => e.cited).length} plugin{' '}
+              {msg.pluginContext.filter(e => e.cited).length === 1 ? 'block' : 'blocks'} cited
+            </span>
+          )}
           {msg.retryOf && <span>tried again</span>}
           {msg.rating === 'up' && (
             <ThumbsUp size={12} className="text-success" aria-label="Useful" />
