@@ -329,9 +329,19 @@ $: s("bd ~ sd bd").bank('kit').gain(0.8)
 - The pattern heard is the last expression, the `$:` blocks, or the patterns marked with `.play()`. Code that produces none fails with "does not produce a pattern".
 - The tempo starts at `setcps(n)` (cycles per second, default 0.5; `setcpm(n)` is cycles per minute) and follows the `cps` control over time, as the live player does: an event that carries `cps` (`.cps("<0.5 1>")`, `.cps(sine.range(.5, 1).segment(4))`) sets the tempo from its onset on, for every pattern. The render asks the pattern for one cycle at a time at the tempo in effect, and counts an event's seconds from the last change. A tempo that is not a positive number fails the render.
 - The render plays every event that starts in the first `durationSec` seconds through Strudel's synth engine (superdough) on an offline audio context, so effects and releases can ring into the end. The length is `durationSec` from the request, else 30 s (up to 330). At most 100,000 events and 100,000 cycles fit in one render.
-- Sounds: the built-in synths (`sine`, `sawtooth`, `square`, `triangle`, `supersaw`, `pulse`, the noises) and their effects. **Samples** come from `samples({ name: ... })` with an inline map whose values are `data:audio/...;base64,...` URLs or files in `data/audio/samples/` written as `'samples/<file>'` (letters, digits, `.`, `_`, `-`). Sample paths go in **single quotes**: Strudel reads double-quoted and backtick strings as mini-notation. The sample files a pattern uses travel with the page, at most 32 MiB in all. Sample banks by URL (`samples('github:...')`, `https://...`), General MIDI soundfonts (`gm_*`), Csound and custom AudioWorklets are not available.
+- Sounds: the built-in synths (`sine`, `sawtooth`, `square`, `triangle`, `supersaw`, `pulse`, the noises) and their effects. **Samples** come from `samples({ name: ... })` with an inline map whose values are `data:audio/...;base64,...` URLs or files in `data/audio/samples/` written as `'samples/<file>'` (letters, digits, `.`, `_`, `-`; upload them in [Audio › Samples](#samples)). Sample paths go in **single quotes**: Strudel reads double-quoted and backtick strings as mini-notation. The sample files a pattern uses travel with the page, at most 32 MiB in all. Sample banks by URL (`samples('github:...')`, `https://...`), General MIDI soundfonts (`gm_*`), Csound and custom AudioWorklets are not available.
 - `Math.random` is seeded with the Tone.js render's seed and Strudel's own randomness is deterministic, so the same code gives the same audio. When several voices overlap, the browser's mixer can sum them in a different order from run to run: samples can differ in the last bits of a float (around 1e-7), occasionally one step of the 16-bit WAV.
 - Mouse and keyboard input (`mousex`, `keyDown`) stay at rest; MIDI, OSC, MQTT and serial outputs do not reach the audio.
+
+#### Samples
+
+**Audio › Samples** (`/audio/samples`) keeps the sample files Strudel tracks can use, in `data/audio/samples/` ([DATA.md](DATA.md#audio-samples-dataaudiosamples)). It lists each file with its type, size and the tracks whose code names it (with links), plays it, copies the line that loads it (`samples({ kick: 'samples/kick.wav' })`) and deletes it. The Strudel track editor links to it.
+
+- **Upload**: one or more files at a time. The name is the file's own, made to fit the rule (`My Kick (1).WAV` becomes `My-Kick-1.wav`): letters, digits, `.`, `_`, `-`, starting with a letter or digit, at most 127 characters, ending in `.wav`, `.mp3`, `.ogg`, `.oga`, `.opus`, `.flac`, `.m4a`, `.aac` or `.webm`. That is the rule the checks use for `'samples/<file>'`, so every uploaded file can be used. Each file is at most 16 MiB (all the files one track uses travel with its page, at most 32 MiB together).
+- **Type sniffing**: the server reads the file's first bytes, never its name or the declared type: WAV (`RIFF`/`WAVE`), MP3 (`ID3` or an MPEG frame), Ogg (Vorbis and Opus), FLAC, MP4 audio (`ftyp`), AAC (ADTS) or WebM. Anything else is refused (415), and so is a file whose extension is not its type's (`.wav` holding Ogg audio: name it `.ogg`, `.oga` or `.opus`).
+- **No replacing**: an upload under a name that exists is refused (409). A changed file under the same name would change every track that uses it without a trace; delete the file first when that is what you want.
+- **Delete**: asks first. When tracks use the file, the question names them and says they will fail their checks with `sample-missing` until a file of that name is back; the server refuses the delete (409, with the tracks) unless it is confirmed (`?force=true`).
+- **API** (owner only): `GET /api/audio/samples` -> `{ samples: [{ name, ref, size, modifiedAt, type, contentType, usable, problem, usedBy: [{ id, mood }] }], limits: { maxFileBytes, extensions } }`; `PUT /api/audio/samples/:name` with the file as the body -> 201 `{ sample }`; `GET /api/audio/samples/:name` the file; `DELETE /api/audio/samples/:name[?force=true]` -> `{ name, usedBy }`. `usable` is false, with `problem` saying why, for a file copied in by hand whose name or content does not fit.
 
 #### Checks before rendering
 
@@ -344,7 +354,7 @@ $: s("bd ~ sd bd").bank('kit').gain(0.8)
 | `sample-bank` | `samples(...)` with anything but an inline map; `fetchSampleMap`, `registerSamplesPrefix`, `registerSampleSource`, `loadBuffer`, `tables` |
 | `remote-url` | A string that is a URL, or a `github:`/`shabda:` bank |
 | `sample-quotes` | A sample file or inline audio in double quotes or backticks |
-| `sample-missing` | `'samples/<file>'` names a file that is not in `data/audio/samples/` |
+| `sample-missing` | `'samples/<file>'` names a file that is not in `data/audio/samples/` (upload it in **Audio › Samples**) |
 | `sample-file` | Any other string naming an audio file |
 | `soundfont` | A General MIDI soundfont (`gm_...`) |
 | `worklet`, `csound` | Custom AudioWorklets, Csound |
