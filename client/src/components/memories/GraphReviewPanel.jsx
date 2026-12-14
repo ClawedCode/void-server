@@ -1,0 +1,290 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Check, GitBranch, RefreshCw, X } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { EmptyState, LoadError, Spinner } from '../ui';
+import { apiJson } from '../../utils/api';
+import { useSocketEvent } from '../../hooks/useSocketEvent';
+import {
+  ENTITY_KINDS,
+  contradictionPair,
+  dayOf,
+  parseAliases,
+  reviewOriginLabel,
+  reviewTitle,
+} from './graphView.js';
+
+function MemorySnippet({ id, memory, label }) {
+  return (
+    <div className="rounded border border-border p-2 text-sm space-y-1 min-w-0">
+      <div className="flex flex-wrap gap-2 text-xs text-text-tertiary">
+        {label && <span className="font-medium text-text-secondary">{label}</span>}
+        <span className="font-mono">{memory ? dayOf(memory.timestamp) : 'gone'}</span>
+        <span className="font-mono">{id}</span>
+      </div>
+      <p className="whitespace-pre-wrap break-words text-text-primary">
+        {memory ? memory.content : 'This memory no longer exists.'}
+      </p>
+    </div>
+  );
+}
+
+function ReviewItem({ item, memories, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+  const [entity, setEntity] = useState(() =>
+    item.kind === 'entity' ? { name: item.entity.name, kind: item.entity.kind, aliases: '' } : null
+  );
+
+  const act = async (path, body, message) => {
+    setBusy(true);
+    const result = await apiJson(`/api/memories/review/${item.id}/${path}`, {
+      method: 'POST',
+      body,
+    }).catch(err => {
+      toast.error(err.message);
+      return null;
+    });
+    setBusy(false);
+    if (!result) return;
+    toast.success(message);
+    onDone();
+  };
+  const dismiss = label => act('dismiss', {}, label);
+
+  const actions = [];
+  if (!item.stale && item.kind === 'entity') {
+    actions.push(
+      <button
+        key="approve"
+        className="btn btn-primary btn-sm flex items-center gap-1 touch-target"
+        disabled={busy || entity.name.trim().length < 2}
+        onClick={() =>
+          act(
+            'approve',
+            { name: entity.name.trim(), kind: entity.kind, aliases: parseAliases(entity.aliases) },
+            `${entity.name.trim()} saved and linked`
+          )
+        }
+        data-testid={`review-approve-${item.id}`}
+      >
+        <Check size={14} /> Add entity
+      </button>
+    );
+  }
+  if (!item.stale && item.kind === 'relation') {
+    actions.push(
+      <button
+        key="approve"
+        className="btn btn-primary btn-sm flex items-center gap-1 touch-target"
+        disabled={busy}
+        onClick={() => act('approve', {}, 'Link saved')}
+        data-testid={`review-approve-${item.id}`}
+      >
+        <Check size={14} /> Link them
+      </button>
+    );
+  }
+  const pair = item.kind === 'contradiction' ? contradictionPair(item) : null;
+  if (!item.stale && pair) {
+    actions.push(
+      <button
+        key="newer"
+        className="btn btn-primary btn-sm touch-target"
+        disabled={busy}
+        onClick={() =>
+          act(
+            'approve',
+            { resolution: 'supersede', newerId: pair.newer, note },
+            'Marked superseded; both kept'
+          )
+        }
+        data-testid={`review-supersede-${item.id}`}
+      >
+        Newer replaces older
+      </button>,
+      <button
+        key="older"
+        className="btn btn-secondary btn-sm touch-target"
+        disabled={busy}
+        onClick={() =>
+          act(
+            'approve',
+            { resolution: 'supersede', newerId: pair.older, note },
+            'Marked superseded; both kept'
+          )
+        }
+      >
+        Older one stands
+      </button>,
+      <button
+        key="both"
+        className="btn btn-secondary btn-sm touch-target"
+        disabled={busy}
+        onClick={() => act('approve', { resolution: 'both-stand', note }, 'Recorded: both stand')}
+        data-testid={`review-both-${item.id}`}
+      >
+        Both stand
+      </button>
+    );
+  }
+  actions.push(
+    <button
+      key="dismiss"
+      className="btn btn-secondary btn-sm flex items-center gap-1 touch-target"
+      disabled={busy}
+      onClick={() => dismiss('Dismissed')}
+      data-testid={`review-dismiss-${item.id}`}
+    >
+      <X size={14} /> {item.kind === 'contradiction' ? 'Not a contradiction' : 'Dismiss'}
+    </button>
+  );
+
+  return (
+    <div className="card space-y-3" data-testid={`review-item-${item.id}`}>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="badge badge-info">{reviewTitle(item)}</span>
+        <span className="text-text-tertiary">{reviewOriginLabel(item.origin)}</span>
+        {item.model && <span className="text-text-tertiary">· {item.model}</span>}
+        <span className="text-text-tertiary">· {dayOf(item.createdAt)}</span>
+        {item.stale && <span className="badge badge-warning">a memory it names is gone</span>}
+      </div>
+      {item.reason && <p className="text-sm text-text-secondary italic">“{item.reason}”</p>}
+
+      {item.kind === 'entity' && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-2">
+            <input
+              className="form-input flex-1 min-w-32"
+              value={entity.name}
+              onChange={e => setEntity({ ...entity, name: e.target.value })}
+              aria-label="Entity name"
+            />
+            <select
+              className="form-input"
+              value={entity.kind}
+              onChange={e => setEntity({ ...entity, kind: e.target.value })}
+              aria-label="Kind"
+            >
+              {ENTITY_KINDS.map(k => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+          </div>
+          <input
+            className="form-input w-full"
+            value={entity.aliases}
+            onChange={e => setEntity({ ...entity, aliases: e.target.value })}
+            placeholder="Other names, comma-separated (optional)"
+            aria-label="Aliases"
+          />
+          <div className="grid gap-2">
+            {item.memoryIds.map(id => (
+              <MemorySnippet key={id} id={id} memory={memories[id]} label="Named in" />
+            ))}
+          </div>
+        </div>
+      )}
+      {item.kind === 'relation' && (
+        <div className="grid gap-2 sm:grid-cols-2">
+          <MemorySnippet
+            id={item.from}
+            memory={memories[item.from]}
+            label={item.relation === 'supports' ? 'This supports' : 'This elaborates on'}
+          />
+          <MemorySnippet id={item.to} memory={memories[item.to]} label="this" />
+        </div>
+      )}
+      {pair && (
+        <>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <MemorySnippet id={pair.older} memory={memories[pair.older]} label="Older" />
+            <MemorySnippet id={pair.newer} memory={memories[pair.newer]} label="Newer" />
+          </div>
+          {!item.stale && (
+            <input
+              className="form-input w-full"
+              value={note}
+              onChange={e => setNote(e.target.value)}
+              maxLength={500}
+              placeholder="A note for the record (optional)"
+              aria-label="Note"
+            />
+          )}
+        </>
+      )}
+      <div className="flex flex-wrap gap-2">{actions}</div>
+    </div>
+  );
+}
+
+// Memories → Inbox: what the local model proposes about the graph (entities, links, contradictions).
+// Nothing is written before approval; a contradiction is resolved by supersession or a note, never by deleting.
+export default function GraphReviewPanel({ onCount }) {
+  const [state, setState] = useState({ data: null, error: null });
+
+  const load = useCallback(async () => {
+    const data = await apiJson('/api/memories/review').catch(error => {
+      setState(prev => ({ ...prev, error }));
+      return null;
+    });
+    if (!data) return;
+    setState({ data, error: null });
+    onCount?.(data.count);
+  }, [onCount]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+  useSocketEvent('memory:review', load);
+
+  const { data, error } = state;
+  if (error && !data)
+    return (
+      <LoadError compact title="Could not load the graph review" error={error} onRetry={load} />
+    );
+  if (!data) {
+    return (
+      <div className="card flex items-center gap-2 text-text-secondary">
+        <Spinner size={16} inline /> Loading graph review…
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4" data-testid="graph-review">
+      <div className="card flex items-center gap-3">
+        <GitBranch className="w-6 h-6 text-primary" />
+        <div className="flex-1">
+          <h2 className="text-lg font-semibold text-text-primary">Graph review</h2>
+          <p className="text-sm text-text-secondary">
+            Entities, links and contradictions the local model found. Nothing changes until you
+            decide; superseded memories are kept and marked. {data.count} of {data.cap} pending.
+            {data.graph === false && ' Neo4j is not connected: the memories cannot be shown.'}
+          </p>
+        </div>
+        <button
+          className="btn btn-secondary touch-target"
+          onClick={load}
+          title="Refresh"
+          aria-label="Refresh graph review"
+        >
+          <RefreshCw size={16} />
+        </button>
+      </div>
+      {data.items.length === 0 ? (
+        <EmptyState
+          compact
+          icon={GitBranch}
+          title="Nothing to review"
+          hint="Memories saved from chat are analysed by the local model; run a contradiction scan on the Hygiene tab."
+        />
+      ) : (
+        data.items.map(item => (
+          <ReviewItem key={item.id} item={item} memories={data.memories} onDone={load} />
+        ))
+      )}
+    </div>
+  );
+}
