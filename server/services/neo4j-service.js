@@ -575,6 +575,8 @@ class Neo4jService {
                user: target:User
              } END) AS relationships
       RETURN m.id AS id, m.category AS category, m.stage AS stage, m.timestamp AS timestamp, m.tags AS tags,
+             m.importance AS importance, m.source AS source, m.recordRoot IS NOT NULL AS recorded,
+             m.recordWithdrawnAt IS NOT NULL AS withdrawn, size(coalesce(m.mergedFrom, [])) AS merged,
              left(coalesce(m.content, ''), $previewLength) AS contentPreview, relationships
       ORDER BY timestamp DESC
     `;

@@ -1,0 +1,452 @@
+/**
+ * Memory graph views for the Visualization tab: the timeline of how the graph grew and changed, topic clusters
+ * over the local embeddings, and the shortest relationship path between two memories. Every answer is bounded
+ * (bucket, event, memory and depth caps) and none carries an embedding or a memory's whole text.
+ *
+ * - Timeline: memories created per day, week, month or year and category, plus the changes recorded since:
+ *   published records, their patches (each one supersedes the version it replaces), withdrawals and notes from the
+ *   record log, and Hygiene merges. Record events are dated when they reached this server.
+ * - Clusters: spherical k-means over the embeddings of the newest memories (the graph's set), each cluster named by
+ *   the tags, or failing those the words, that set it apart from the rest.
+ * - Path: Neo4j's shortest path over RELATES_TO and MENTIONS between two memories, at most 8 steps.
+ */
+const neo4j = require('neo4j-driver')
+const { HttpError } = require('../lib/http-error')
+const { toNumber } = require('../lib/neo4j-number')
+const { parseLimit } = require('../lib/pagination')
+const { kmeans } = require('../lib/kmeans')
+const { getNeo4jService } = require('./neo4j-service')
+const { neo4jDateToISO } = require('./memory-service')
+
+const PREVIEW_LENGTH = 200
+const EVENT_PREVIEW_LENGTH = 120
+const MAX_BUCKETS = 400
+const MAX_EVENTS = 200
+const MAX_RECORDED_MEMORIES = 10000
+const MAX_MERGE_EVENTS = 5000
+const UNITS = ['day', 'week', 'month', 'year']
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+const MAX_ID_LENGTH = 200
+const DEFAULT_CLUSTER_MEMORIES = 2000
+const MAX_CLUSTER_MEMORIES = 5000
+const MIN_K = 2
+const MAX_K = 24
+const AUTO_MAX_K = 12
+const MIN_CLUSTER_MEMORIES = 4
+const DEFAULT_PATH_DEPTH = 6
+const MAX_PATH_DEPTH = 8
+const LABEL_TERMS = 3
+const SAMPLE_SIZE = 3
+
+const bad = (message) => new HttpError(400, message)
+const offline = (what) => new HttpError(503, `Neo4j is not connected: ${what} needs the graph database`)
+
+// ---------- query parsing (throws HttpError 400) ----------
+
+const single = (query, key) => {
+  const value = query[key]
+  if (value === undefined || value === '') return undefined
+  if (typeof value !== 'string') throw bad(`${key} must be a single value`)
+  return value
+}
+
+const parseDay = (raw, key) => {
+  if (raw === undefined) return null
+  if (!DAY.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`)) || new Date(`${raw}T00:00:00Z`).toISOString().slice(0, 10) !== raw) {
+    throw bad(`${key} must be a date (YYYY-MM-DD)`)
+  }
+  return raw
+}
+
+const parseTimelineQuery = (query = {}) => {
+  const bucket = single(query, 'bucket') ?? 'auto'
+  if (bucket !== 'auto' && !UNITS.includes(bucket)) throw bad(`bucket must be auto, ${UNITS.join(', ')}`)
+  const from = parseDay(single(query, 'from'), 'from')
+  const to = parseDay(single(query, 'to'), 'to')
+  if (from && to && from >= to) throw bad('from must be before to')
+  return { bucket, from, to }
+}
+
+const parseIntIn = (raw, key, min, max) => {
+  if (raw === undefined) return undefined
+  if (!/^\d{1,6}$/.test(raw) || Number(raw) < min || Number(raw) > max) throw bad(`${key} must be an integer from ${min} to ${max}`)
+  return Number(raw)
+}
+
+const parseClusterQuery = (query = {}) => {
+  const k = single(query, 'k')
+  return {
+    k: k === undefined || k === 'auto' ? null : parseIntIn(k, 'k', MIN_K, MAX_K),
+    limit: parseLimit(query.limit, { fallback: DEFAULT_CLUSTER_MEMORIES, max: MAX_CLUSTER_MEMORIES })
+  }
+}
+
+const parseMemoryId = (raw, key) => {
+  if (raw === undefined) throw bad(`${key} must be a memory id`)
+  if (raw.length > MAX_ID_LENGTH) throw bad(`${key} must be a memory id of at most ${MAX_ID_LENGTH} characters`)
+  return raw
+}
+
+const parsePathQuery = (query = {}) => {
+  const from = parseMemoryId(single(query, 'from'), 'from')
+  const to = parseMemoryId(single(query, 'to'), 'to')
+  if (from === to) throw bad('from and to must be two different memories')
+  const maxDepth = parseIntIn(single(query, 'maxDepth'), 'maxDepth', 1, MAX_PATH_DEPTH) ?? DEFAULT_PATH_DEPTH
+  return { from, to, maxDepth }
+}
+
+// ---------- calendar buckets (UTC days as YYYY-MM-DD) ----------
+
+const dayDate = (day) => new Date(`${day}T00:00:00Z`)
+const dayOf = (date) => date.toISOString().slice(0, 10)
+
+// The first day of the bucket that holds `day`; weeks start on Monday (ISO)
+const bucketStart = (day, unit) => {
+  if (unit === 'day') return day
+  if (unit === 'month') return `${day.slice(0, 7)}-01`
+  if (unit === 'year') return `${day.slice(0, 4)}-01-01`
+  const date = dayDate(day)
+  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7))
+  return dayOf(date)
+}
+
+const nextBucket = (start, unit) => {
+  const date = dayDate(start)
+  if (unit === 'day') date.setUTCDate(date.getUTCDate() + 1)
+  else if (unit === 'week') date.setUTCDate(date.getUTCDate() + 7)
+  else if (unit === 'month') date.setUTCMonth(date.getUTCMonth() + 1)
+  else date.setUTCFullYear(date.getUTCFullYear() + 1)
+  return dayOf(date)
+}
+
+const bucketCount = (first, last, unit) => {
+  const a = dayDate(bucketStart(first, unit))
+  const b = dayDate(bucketStart(last, unit))
+  if (unit === 'day') return Math.round((b - a) / 86400000) + 1
+  if (unit === 'week') return Math.round((b - a) / (7 * 86400000)) + 1
+  if (unit === 'month') return (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + b.getUTCMonth() - a.getUTCMonth() + 1
+  return b.getUTCFullYear() - a.getUTCFullYear() + 1
+}
+
+// auto: days up to about three months, weeks up to two years, then months. A unit that would make more than
+// MAX_BUCKETS buckets moves up to the next one.
+const chooseUnit = (first, last, requested) => {
+  const span = bucketCount(first, last, 'day')
+  let unit = requested !== 'auto' ? requested : span <= 92 ? 'day' : span <= 731 ? 'week' : 'month'
+  while (unit !== 'year' && bucketCount(first, last, unit) > MAX_BUCKETS) unit = UNITS[UNITS.indexOf(unit) + 1]
+  return unit
+}
+
+const EVENT_KINDS = { publish: 'publish', patch: 'patch', invalidate: 'withdraw', annotate: 'note' }
+
+// Timeline events from the record log: the records of every root a memory points at, with the memory's view of
+// each version (the one it points at is current, the others superseded)
+const recordEvents = (entries, recorded) => {
+  const byRoot = new Map()
+  for (const row of recorded) if (!byRoot.has(row.root)) byRoot.set(row.root, row)
+  const events = []
+  for (const entry of entries) {
+    const kind = EVENT_KINDS[entry.kind]
+    const root = entry.kind === 'publish' ? entry.cid : entry.root
+    const memory = kind && typeof entry.at === 'string' ? byRoot.get(root) : null
+    if (!memory) continue
+    const event = { at: entry.at, kind, memoryId: memory.id, category: memory.category, preview: memory.preview, root, cid: entry.cid }
+    if (kind === 'publish' || kind === 'patch') event.status = entry.cid === (memory.head || root) ? 'current' : 'superseded'
+    if (kind === 'patch') event.replaces = entry.target
+    if (memory.imported) event.imported = true
+    events.push(event)
+  }
+  return events
+}
+
+/**
+ * Pure: buckets and events for the timeline. `days` is [{ day, category, count }] over every memory; `events`
+ * [{ at, kind, ... }]. Range filters are inclusive from, exclusive to.
+ */
+const buildTimeline = ({ days, events, bucket = 'auto', from = null, to = null }) => {
+  const inRange = (day) => (!from || day >= from) && (!to || day < to)
+  const shown = days.filter((d) => DAY.test(d.day) && inRange(d.day))
+  const shownEvents = events.filter((e) => DAY.test(e.at.slice(0, 10)) && inRange(e.at.slice(0, 10)))
+  const before = from ? days.filter((d) => DAY.test(d.day) && d.day < from).reduce((sum, d) => sum + d.count, 0) : 0
+  const allDays = [...shown.map((d) => d.day), ...shownEvents.map((e) => e.at.slice(0, 10))].sort()
+  const sortedEvents = shownEvents.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+  const base = { bucket: bucket === 'auto' ? 'day' : bucket, from, to, before, total: 0, buckets: [], events: [], eventsTotal: 0, clipped: false }
+  if (!allDays.length) return base
+
+  let first = allDays[0]
+  const last = allDays[allDays.length - 1]
+  const unit = chooseUnit(first, last, bucket)
+  let clipped = false
+  if (bucketCount(first, last, unit) > MAX_BUCKETS) {
+    // Only years are left: keep the newest MAX_BUCKETS of them
+    first = `${String(Number(last.slice(0, 4)) - MAX_BUCKETS + 1).padStart(4, '0')}-01-01`
+    clipped = true
+  }
+
+  const buckets = []
+  const index = new Map()
+  for (let start = bucketStart(first, unit); start <= last; start = nextBucket(start, unit)) {
+    index.set(start, buckets.length)
+    buckets.push({ start, end: nextBucket(start, unit), total: 0, categories: {}, events: {} })
+  }
+  let total = 0
+  let olderThanFirst = 0
+  for (const { day, category, count } of shown) {
+    const at = index.get(bucketStart(day, unit))
+    if (at === undefined) {
+      olderThanFirst += count
+      continue
+    }
+    const b = buckets[at]
+    b.total += count
+    b.categories[category] = (b.categories[category] || 0) + count
+    total += count
+  }
+  for (const event of shownEvents) {
+    const at = index.get(bucketStart(event.at.slice(0, 10), unit))
+    if (at !== undefined) buckets[at].events[event.kind] = (buckets[at].events[event.kind] || 0) + 1
+  }
+  return {
+    ...base,
+    bucket: unit,
+    before: before + olderThanFirst,
+    total,
+    buckets,
+    events: sortedEvents.slice(0, MAX_EVENTS),
+    eventsTotal: sortedEvents.length,
+    clipped
+  }
+}
+
+// ---------- cluster labels ----------
+
+const STOPWORDS = new Set(('about above after again against also among because been before being below between both ' +
+  'cannot could does doing down during each even every from further have having here into itself just like made make ' +
+  'many more most much must never only other ours over same should since some such than that their theirs them then ' +
+  'there these they this those through under until upon very want were what when where which while whom will with ' +
+  'within without would your yours memory memories user users said says thing things something').split(' '))
+
+const wordsOf = (text) => [...new Set(String(text || '').toLowerCase().match(/[\p{L}][\p{L}\p{N}-]{3,}/gu) || [])]
+  .filter((w) => !STOPWORDS.has(w))
+const tagsOf = (tags) => [...new Set((Array.isArray(tags) ? tags : []).map((t) => String(t).trim().toLowerCase()).filter(Boolean))]
+
+// The terms that set a group apart: how much more often a term appears in the group than overall, weighted by how
+// often it appears in the group. A term in fewer than two members (or a quarter of a small group) does not count.
+const distinctiveTerms = (groups, termsOf) => {
+  const overall = new Map()
+  let total = 0
+  for (const members of groups) {
+    for (const member of members) {
+      total++
+      for (const term of termsOf(member)) overall.set(term, (overall.get(term) || 0) + 1)
+    }
+  }
+  return groups.map((members) => {
+    const inGroup = new Map()
+    for (const member of members) for (const term of termsOf(member)) inGroup.set(term, (inGroup.get(term) || 0) + 1)
+    const minimum = Math.max(2, Math.ceil(members.length * 0.05))
+    return [...inGroup]
+      .filter(([, count]) => count >= minimum)
+      .map(([term, count]) => ({ term, count, score: (count / members.length) * Math.log(total / overall.get(term)) }))
+      .filter((t) => t.score > 0)
+      .sort((a, b) => b.score - a.score || b.count - a.count || (a.term < b.term ? -1 : 1))
+      .slice(0, LABEL_TERMS)
+  })
+}
+
+const autoK = (n) => Math.max(MIN_K, Math.min(AUTO_MAX_K, Math.round(Math.sqrt(n / 2))))
+
+/**
+ * Pure apart from k-means: topic clusters of `rows` ({ id, category, tags, preview, embedding }). Only embeddings of
+ * the most common size are clustered (the rest wait for Hygiene → Re-embed); memories without one are counted as
+ * unclustered.
+ */
+const clusterRows = async (rows, { k = null } = {}) => {
+  const sizes = new Map()
+  for (const row of rows) {
+    const length = Array.isArray(row.embedding) ? row.embedding.length : 0
+    if (length > 0) sizes.set(length, (sizes.get(length) || 0) + 1)
+  }
+  const dimension = [...sizes].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0] ?? null
+  const embedded = dimension ? rows.filter((r) => Array.isArray(r.embedding) && r.embedding.length === dimension) : []
+  const unclustered = rows.length - embedded.length
+  if (embedded.length < MIN_CLUSTER_MEMORIES) {
+    return { k: 0, dimension, considered: rows.length, clustered: 0, unclustered, clusters: [], assignments: {}, note: 'too-few-embedded' }
+  }
+
+  const clusterCount = Math.min(k ?? autoK(embedded.length), embedded.length)
+  const result = await kmeans(embedded.map((r) => r.embedding), clusterCount, { seed: 7 })
+  const groups = Array.from({ length: clusterCount }, () => [])
+  embedded.forEach((row, i) => groups[result.assignments[i]].push({ row, similarity: result.similarity[i] }))
+
+  const tagTerms = distinctiveTerms(groups.map((g) => g.map((m) => m.row)), (row) => tagsOf(row.tags))
+  const wordTerms = distinctiveTerms(groups.map((g) => g.map((m) => m.row)), (row) => wordsOf(row.preview))
+  const clusters = groups
+    .map((members, index) => {
+      const categories = {}
+      for (const { row } of members) categories[row.category || 'uncategorized'] = (categories[row.category || 'uncategorized'] || 0) + 1
+      const topCategory = Object.entries(categories).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0]
+      const terms = tagTerms[index].length ? tagTerms[index] : wordTerms[index]
+      const cohesion = members.length ? members.reduce((sum, m) => sum + m.similarity, 0) / members.length : 0
+      return {
+        index,
+        size: members.length,
+        label: terms.length ? terms.map((t) => t.term).join(' · ') : topCategory || 'unlabelled',
+        terms: terms.map(({ term, count }) => ({ term, count })),
+        termSource: tagTerms[index].length ? 'tags' : wordTerms[index].length ? 'words' : 'category',
+        categories,
+        cohesion: Math.round(cohesion * 1000) / 1000,
+        sample: [...members].sort((a, b) => b.similarity - a.similarity).slice(0, SAMPLE_SIZE)
+          .map(({ row }) => ({ id: row.id, category: row.category, preview: row.preview }))
+      }
+    })
+    .filter((c) => c.size > 0)
+    .sort((a, b) => b.size - a.size || a.index - b.index)
+
+  // Clusters are numbered by size, largest first
+  const renumber = new Map(clusters.map((c, i) => [c.index, i]))
+  const assignments = {}
+  embedded.forEach((row, i) => { assignments[row.id] = renumber.get(result.assignments[i]) })
+  return {
+    k: clusters.length,
+    dimension,
+    considered: rows.length,
+    clustered: embedded.length,
+    unclustered,
+    clusters: clusters.map(({ index: _index, ...c }, i) => ({ id: i, ...c })),
+    assignments,
+    iterations: result.iterations
+  }
+}
+
+const cosine = (a, b) => {
+  if (!Array.isArray(a) || !Array.isArray(b) || !a.length || a.length !== b.length) return null
+  let ab = 0
+  let aa = 0
+  let bb = 0
+  for (let i = 0; i < a.length; i++) {
+    ab += a[i] * b[i]
+    aa += a[i] * a[i]
+    bb += b[i] * b[i]
+  }
+  return aa && bb ? Math.round((ab / Math.sqrt(aa * bb)) * 1000) / 1000 : null
+}
+
+// ---------- service ----------
+
+function createMemoryGraphViews({ db = getNeo4jService(), recordStore = () => require('./federation/records/record-store').getRecordStore() } = {}) {
+  const requireDb = async (what) => {
+    if (!await db.isAvailable()) throw offline(what)
+  }
+  const inFlight = new Map()
+
+  // Memories per day and category, over the whole graph: at most one row per day and category
+  const dayCounts = async () => {
+    const rows = await db.read(`
+      MATCH (m:Memory) WHERE m.timestamp IS NOT NULL
+      RETURN left(toString(m.timestamp), 10) AS day, coalesce(m.category, 'uncategorized') AS category, count(*) AS count
+    `)
+    return rows.map((r) => ({ day: r.day, category: r.category, count: toNumber(r.count, 0) }))
+  }
+
+  const mergeEvents = async () => {
+    const rows = await db.read(`
+      MATCH (m:Memory) WHERE m.mergedAt IS NOT NULL
+      RETURN m.id AS id, toString(m.mergedAt) AS at, size(coalesce(m.mergedFrom, [])) AS merged, m.category AS category,
+             left(coalesce(m.content, ''), $previewLength) AS preview
+      ORDER BY at DESC LIMIT $limit
+    `, { previewLength: neo4j.int(EVENT_PREVIEW_LENGTH), limit: neo4j.int(MAX_MERGE_EVENTS) })
+    return rows.filter((r) => Number.isFinite(Date.parse(r.at))).map((r) => ({
+      at: new Date(r.at).toISOString(), kind: 'merge', memoryId: r.id, category: r.category, preview: r.preview, merged: toNumber(r.merged, 0)
+    }))
+  }
+
+  const recordedMemories = async () => {
+    const rows = await db.read(`
+      MATCH (m:Memory) WHERE m.recordRoot IS NOT NULL
+      RETURN m.id AS id, m.recordRoot AS root, m.recordHead AS head, m.category AS category, m.source AS source,
+             left(coalesce(m.content, ''), $previewLength) AS preview
+      ORDER BY m.id LIMIT $limit
+    `, { previewLength: neo4j.int(EVENT_PREVIEW_LENGTH), limit: neo4j.int(MAX_RECORDED_MEMORIES) })
+    return rows.map((r) => ({ ...r, imported: r.source === 'record' }))
+  }
+
+  const timeline = async (options = {}) => {
+    await requireDb('the memory timeline')
+    const [days, merges, recorded] = await Promise.all([dayCounts(), mergeEvents(), recordedMemories()])
+    const entries = recorded.length ? await recordStore().list() : []
+    const events = [...recordEvents(entries, recorded), ...merges]
+    return buildTimeline({ days, events, ...options })
+  }
+
+  const clusters = async ({ k = null, limit = DEFAULT_CLUSTER_MEMORIES } = {}) => {
+    await requireDb('computing topic clusters')
+    // One run per k and limit at a time: a second caller waits for the first one's answer
+    const key = `${k ?? 'auto'}:${limit}`
+    if (inFlight.has(key)) return inFlight.get(key)
+    const run = (async () => {
+      const rows = await db.read(`
+        MATCH (m:Memory)
+        WITH m ORDER BY m.timestamp DESC LIMIT $limit
+        RETURN m.id AS id, m.category AS category, m.tags AS tags,
+               left(coalesce(m.content, ''), $previewLength) AS preview, m.embedding AS embedding
+      `, { limit: neo4j.int(limit), previewLength: neo4j.int(PREVIEW_LENGTH) })
+      return { limit, ...(await clusterRows(rows, { k })) }
+    })()
+    inFlight.set(key, run)
+    return run.finally(() => inFlight.delete(key))
+  }
+
+  const path = async ({ from, to, maxDepth = DEFAULT_PATH_DEPTH }) => {
+    await requireDb('finding a path between memories')
+    const depth = Math.max(1, Math.min(MAX_PATH_DEPTH, Math.floor(maxDepth)))
+    const ends = await db.read(`
+      MATCH (m:Memory) WHERE m.id IN [$from, $to]
+      RETURN m.id AS id, m.embedding AS embedding
+    `, { from, to })
+    const embeddingOf = new Map(ends.map((r) => [r.id, r.embedding]))
+    for (const id of [from, to]) if (!embeddingOf.has(id)) throw new HttpError(404, `Memory not found: ${id}`)
+
+    // The depth is a checked integer: Cypher takes no parameter for a variable-length bound
+    const [row] = await db.read(`
+      MATCH (a:Memory {id: $from}), (b:Memory {id: $to})
+      MATCH p = shortestPath((a)-[:RELATES_TO|MENTIONS*..${depth}]-(b))
+      RETURN [n IN nodes(p) | CASE
+               WHEN n:Memory THEN {kind: 'memory', id: n.id, category: n.category, stage: n.stage, timestamp: n.timestamp,
+                                   preview: left(coalesce(n.content, ''), $previewLength)}
+               WHEN n:User THEN {kind: 'user', id: n.handle}
+               ELSE {kind: 'other', id: null} END] AS nodes,
+             [r IN relationships(p) | {type: toLower(type(r)),
+                                       start: CASE WHEN startNode(r):Memory THEN startNode(r).id ELSE startNode(r).handle END}] AS steps
+    `, { from, to, previewLength: neo4j.int(PREVIEW_LENGTH) })
+
+    const similarity = cosine(embeddingOf.get(from), embeddingOf.get(to))
+    if (!row) return { from, to, maxDepth: depth, found: false, nodes: [], steps: [], similarity }
+    const nodes = row.nodes.map((n) => (n.kind === 'memory'
+      ? { kind: 'memory', id: n.id, category: n.category, stage: toNumber(n.stage), timestamp: neo4jDateToISO(n.timestamp), preview: n.preview }
+      : { kind: n.kind, id: n.id }))
+    // Each step joins nodes[i] and nodes[i + 1]; `forward` says whether the relationship points that way
+    const steps = row.steps.map((s, i) => ({ type: s.type, forward: s.start === nodes[i].id }))
+    return { from, to, maxDepth: depth, found: true, length: steps.length, nodes, steps, similarity }
+  }
+
+  return { timeline, clusters, path }
+}
+
+let shared = null
+const getMemoryGraphViews = () => (shared ||= createMemoryGraphViews())
+
+module.exports = {
+  createMemoryGraphViews,
+  getMemoryGraphViews,
+  parseTimelineQuery,
+  parseClusterQuery,
+  parsePathQuery,
+  buildTimeline,
+  recordEvents,
+  clusterRows,
+  bucketStart,
+  chooseUnit,
+  MAX_BUCKETS,
+  MAX_EVENTS
+}

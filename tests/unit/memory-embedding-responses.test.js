@@ -194,6 +194,7 @@ test('the graph query projects only what the graph shows and is capped at the ne
   const reads = []
   const rows = [
     { id: 'mem_c', category: 'void', stage: neo4jDriver.int(2), timestamp: '2026-03-01T00:00:00Z', tags: ['x'], contentPreview: 'third',
+      importance: 0.9, source: 'chat', recorded: true, withdrawn: false, merged: neo4jDriver.int(2),
       relationships: [{ type: 'relates_to', target: 'mem_b', user: false }, { type: 'mentions', target: '@ana', user: true }] },
     { id: 'mem_b', category: 'glitch', stage: neo4jDriver.int(1), timestamp: '2026-02-01T00:00:00Z', tags: null, contentPreview: 'second',
       relationships: [{ type: 'relates_to', target: 'mem_a', user: false }, { type: 'mentions', target: '@ana', user: true }] },
@@ -217,8 +218,10 @@ test('the graph query projects only what the graph shows and is capped at the ne
   assert.equal(capped.truncated, true)
   assert.equal(capped.limit, 2)
   assert.deepEqual(capped.nodes, [
-    { id: 'mem_c', type: 'memory', category: 'void', stage: 2, timestamp: '2026-03-01T00:00:00Z', tags: ['x'], contentPreview: 'third' },
-    { id: 'mem_b', type: 'memory', category: 'glitch', stage: 1, timestamp: '2026-02-01T00:00:00Z', tags: [], contentPreview: 'second' },
+    { id: 'mem_c', type: 'memory', category: 'void', stage: 2, timestamp: '2026-03-01T00:00:00Z', tags: ['x'], importance: 0.9,
+      source: 'chat', recorded: true, withdrawn: false, merged: 2, contentPreview: 'third' },
+    { id: 'mem_b', type: 'memory', category: 'glitch', stage: 1, timestamp: '2026-02-01T00:00:00Z', tags: [], importance: 0.5,
+      source: 'manual', recorded: false, withdrawn: false, merged: 0, contentPreview: 'second' },
     { id: '@ana', type: 'user', username: 'ana' }
   ])
   // mem_b -> mem_a is left out: mem_a is beyond the cap
@@ -231,4 +234,9 @@ test('the graph query projects only what the graph shows and is capped at the ne
   const all = await memoryService.getGraphData({ limit: 3 })
   assert.equal(all.truncated, false)
   assert.equal(all.nodes.filter(n => n.type === 'memory').length, 3)
+})
+
+test('the graph answers 503 while Neo4j is offline instead of an empty graph', async (t) => {
+  patch(t, getNeo4jService(), { isAvailable: async () => false })
+  await assert.rejects(memoryService.getGraphData(), (err) => err.status === 503 && /Neo4j is not connected/.test(err.message))
 })
