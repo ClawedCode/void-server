@@ -1,5 +1,6 @@
 // Owner-only routes under the plugin's API path: the session, the pending queue, blocks and the approved list.
 // Every change is audited as plugin.livecode.<action> with ids and switches, never suggestion text or tokens.
+// connections (server/connections.js): tells other plugins about a new session; makes quote cards over the bus.
 const { MAX_TEXT, MAX_TITLE } = require('./sanitize')
 
 // The owner's view of state: everything except the address hashes
@@ -9,7 +10,7 @@ const ownerView = ({ session, pending, blocked }) => ({
   blocked: blocked.map(({ ipHash, ...entry }) => entry)
 })
 
-function createOwnerRouter ({ express, store, approved, sanitizer, lib, audit, requireOwner, onChange }) {
+function createOwnerRouter ({ express, store, approved, sanitizer, lib, audit, requireOwner, onChange, connections }) {
   const { assertSafeId, HttpError } = lib
   const router = express.Router()
   router.use(requireOwner)
@@ -35,6 +36,7 @@ function createOwnerRouter ({ express, store, approved, sanitizer, lib, audit, r
     const title = sanitizer.operatorText(bodyOf(req, ['title']).title, { field: 'title', max: MAX_TITLE })
     const session = await store.openSession(title)
     audit(req, 'session.open', session.id, {})
+    connections.sessionOpened(session)
     onChange()
     res.status(201).json({ success: true, session })
   })
@@ -105,6 +107,16 @@ function createOwnerRouter ({ express, store, approved, sanitizer, lib, audit, r
   })
 
   router.get('/approved', async (req, res) => res.json({ success: true, items: await approved.list() }))
+
+  // A quote card of an approved suggestion, rendered by the cards plugin over the plugin bus
+  router.post('/approved/:id/card', async (req, res) => {
+    const id = assertSafeId(req.params.id)
+    const item = (await approved.list()).find(i => i.id === id)
+    if (!item) throw new HttpError(404, 'No such approved suggestion')
+    const card = await connections.cardFor(item.payload)
+    audit(req, 'approved.card', id, { card: card.id })
+    res.status(201).json({ success: true, card })
+  })
 
   return router
 }

@@ -1,6 +1,6 @@
 {
   "name": "void-plugin-livecode",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minServerVersion": "0.18.0",
   "description": "Live-coding studio for streams. First part: audience suggestions that wait for the operator's approval, an operator queue and a read-only OBS overlay",
   "server": {
@@ -9,7 +9,33 @@
   "client": {
     "entry": "client/index.jsx"
   },
-  "capabilities": ["queue", "broadcast"],
+  "capabilities": ["queue", "broadcast", "chatContext", "bus"],
+  "bus": {
+    "emits": {
+      "session-opened": {
+        "description": "The operator opened a live-code session (the title is the operator's own text)",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "openedAt": {
+              "type": "string",
+              "maxLength": 40
+            }
+          },
+          "required": ["sessionId", "title", "openedAt"]
+        }
+      }
+    },
+    "requests": ["cards.render"]
+  },
   "bodyLimit": "8kb",
   "nav": {
     "section": null,

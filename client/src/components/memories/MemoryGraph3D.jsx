@@ -6,8 +6,8 @@ import { anchorRadius, boundingRadius, groupAnchors } from '../../lib/graphLayou
 import { edgeColorKey, edgeFade, nodeFade, nodeScale } from '../../lib/memoryGraph.js';
 
 // The memory graph in 3D, drawn so thousands of memories stay smooth: memories are one instanced mesh, users
-// another, entities a third, all edges one line-segments buffer. The force layout runs in a worker; positions arrive in a ref and
-// are copied into the buffers on the next frame, so a layout tick never re-renders React.
+// another, entities a third, all edges one line-segments buffer. The force layout runs in a worker; positions arrive
+// in a ref and are copied into the buffers on the next frame, so a layout tick never re-renders React.
 
 const DIM = 0.82; // how far toward the background a node fades when something else is highlighted
 const sphere = new THREE.SphereGeometry(1, 12, 8);
@@ -15,13 +15,31 @@ const box = new THREE.BoxGeometry(1.6, 1.6, 1.6);
 const octahedron = new THREE.OctahedronGeometry(1.3);
 
 // The layout worker for one graph and grouping: positions in a ref, `version` counted up on each change, so each
-// buffer copies them once per change
+// buffer copies them once per change. A grouping with fixed `positions` (the overview) needs no worker; it is drawn
+// once per mount, so a caller keys the component when it changes.
 function useLayoutWorker(graph, grouping) {
   const positions = useRef(null);
   const version = useRef(0);
   const [state, setState] = useState({ ready: false, settling: false, radius: 0, run: 0 });
+  const fixed = grouping?.positions ?? null;
+  const fixedLayout = useMemo(
+    () =>
+      fixed
+        ? {
+            positions: { current: fixed },
+            version: { current: 1 },
+            ready: true,
+            settling: false,
+            // Seen from further back, so the near side of the sphere does not dwarf the far side
+            radius: boundingRadius(fixed, graph.nodes.length) * 1.6,
+            run: 1,
+          }
+        : null,
+    [fixed, graph]
+  );
 
   useEffect(() => {
+    if (fixed) return undefined;
     positions.current = null;
     const worker = new Worker(new URL('./graphLayout.worker.js', import.meta.url), {
       type: 'module',
@@ -51,9 +69,9 @@ function useLayoutWorker(graph, grouping) {
       groupCount: grouping?.labels.length ?? 0,
     });
     return () => worker.terminate();
-  }, [graph, grouping]);
+  }, [graph, grouping, fixed]);
 
-  return { positions, version, ...state };
+  return fixedLayout ?? { positions, version, ...state };
 }
 
 const position = (positions, i, target) =>
@@ -129,7 +147,8 @@ function NodeInstances({
   );
 }
 
-// Every shown edge between two shown nodes, as one line-segments buffer (a color per end)
+// Every shown edge (all when `shownEdges` is null) between two shown nodes, as one line-segments buffer (a color
+// per end)
 function Edges({ graph, layout, mask, shownEdges, edgeColors }) {
   const lines = useRef();
   const buffers = useMemo(() => {
@@ -155,7 +174,7 @@ function Edges({ graph, layout, mask, shownEdges, edgeColors }) {
     for (let e = 0; e < graph.edgeTypes.length; e++) {
       const a = edgePairs[e * 2];
       const b = edgePairs[e * 2 + 1];
-      if (!mask[a] || !mask[b] || !shownEdges[e]) continue;
+      if (!mask[a] || !mask[b] || (shownEdges && !shownEdges[e])) continue;
       for (let axis = 0; axis < 3; axis++) {
         out[n * 6 + axis] = positions[a * 3 + axis];
         out[n * 6 + 3 + axis] = positions[b * 3 + axis];
@@ -323,7 +342,7 @@ function MemoryGraph3D({
   graph,
   grouping,
   mask,
-  shownEdges,
+  shownEdges = null,
   colorOf,
   colors,
   highlight,
@@ -346,9 +365,13 @@ function MemoryGraph3D({
   );
   const anchors = useMemo(
     () =>
-      grouping ? groupAnchors(grouping.labels.length, anchorRadius(graph.nodes.length)) : null,
+      grouping
+        ? (grouping.positions ??
+          groupAnchors(grouping.labels.length, anchorRadius(graph.nodes.length)))
+        : null,
     [grouping, graph]
   );
+  const labelLift = grouping?.labelLift ?? 6;
 
   useEffect(() => {
     onSettling?.(layout.settling);
@@ -388,7 +411,7 @@ function MemoryGraph3D({
         grouping.labels.map((label, g) => (
           <Billboard
             key={`${label}-${g}`}
-            position={[anchors[g * 3], anchors[g * 3 + 1] + 6, anchors[g * 3 + 2]]}
+            position={[anchors[g * 3], anchors[g * 3 + 1] + labelLift, anchors[g * 3 + 2]]}
           >
             <Text
               fontSize={3}

@@ -1,6 +1,7 @@
 // Plain logic behind the memory Visualization tab: indexing the graph for the instanced 3D view, grouping for the
 // layout, which nodes a filter shows, node colors, path highlights, node lookup for the path pickers and the
 // timeline chart geometry. No React, no DOM: tests/unit/client-memory-graph.test.js runs it under Node.
+import { groupAnchors } from './graphLayout.js';
 
 // Edge kinds as the 3D view codes them (edgeTypes): plain relations, user mentions, entity mentions, supersession
 // (newer -> older), contradictions and typed relations (supports, elaborates)
@@ -170,7 +171,7 @@ export const timeRange = nodes => {
   let min = Infinity;
   let max = -Infinity;
   for (const node of nodes) {
-    if (node.type !== 'memory') continue;
+    if (node.type === 'user') continue;
     const t = Date.parse(node.timestamp);
     if (!Number.isFinite(t)) continue;
     if (t < min) min = t;
@@ -222,11 +223,132 @@ export const nodeColorSpec = (node, mode, { categoryKeyOf, assignments, range })
   return { key: categoryKeyOf(node.category) };
 };
 
-/** Node size: memories grow with importance (0.7 to 1.5), users are a fixed 1.4, entities 1.3 */
+/**
+ * Node size: memories grow with importance (0.7 to 1.5), users are a fixed 1.4, entities 1.3, overview groups carry
+ * their own
+ */
 export const nodeScale = node => {
   if (node.type === 'user') return 1.4;
   if (node.type === 'entity') return 1.3;
+  if (node.type === 'group') return node.scale;
   return 0.7 + Math.min(1, Math.max(0, Number(node.importance) || 0.5)) * 0.8;
+};
+
+/** Mix of two resolved theme colors (hex strings), t from 0 to 1 */
+export const mixColors = (a, b, t) => {
+  const parse = hex => {
+    const h = hex.replace('#', '');
+    const full = h.length === 3 ? [...h].map(c => c + c).join('') : h.slice(0, 6);
+    return [0, 2, 4].map(i => parseInt(full.slice(i, i + 2), 16));
+  };
+  const [x, y] = [parse(a), parse(b)];
+  const channel = i =>
+    Math.round(x[i] + (y[i] - x[i]) * t)
+      .toString(16)
+      .padStart(2, '0');
+  return `#${channel(0)}${channel(1)}${channel(2)}`;
+};
+
+// ---------- overview and scopes: a graph larger than one view holds ----------
+
+const monthName = key =>
+  new Date(`${key}-01T00:00:00Z`).toLocaleDateString(undefined, {
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+
+/** A period group's name: YYYY-MM as a month, YYYY as itself */
+export const periodLabel = id => (id.length === 4 ? id : monthName(id));
+
+/** An overview group's name */
+export const groupLabel = (by, group) => (by === 'period' ? periodLabel(group.id) : group.id);
+
+/** Overview node size by area: the largest group 4.5, the smallest about 1.2 */
+const groupScale = (count, max) => 1.2 + Math.sqrt(count / Math.max(max, 1)) * 3.3;
+
+// Overview groups sit on a sphere (in their order: periods spiral from the oldest at the top to the newest at the
+// bottom) far enough apart that the largest spheres never touch, even enlarged by a highlight (x1.6)
+const OVERVIEW_GAP = 2 * 4.5 * 1.6 + 3;
+const overviewRadius = count =>
+  Math.max(10, OVERVIEW_GAP / Math.sqrt((4 * Math.PI) / Math.max(count, 1)));
+
+/**
+ * The overview as a graph for the 3D view: one node per group (sized by its memories, colored by its category or
+ * dated by its first memory), one edge per linked pair, and a grouping that places each group at a fixed point on a
+ * sphere with its label above it.
+ */
+export const overviewGraph = overview => {
+  const max = Math.max(1, ...overview.groups.map(g => g.count));
+  const nodes = overview.groups.map(g => ({
+    id: g.id,
+    type: 'group',
+    category: overview.by === 'category' ? g.id : null,
+    timestamp: g.first,
+    count: g.count,
+    scale: groupScale(g.count, max),
+    contentPreview: `${groupLabel(overview.by, g)} · ${g.count.toLocaleString()}`,
+  }));
+  const edges = overview.links.map(l => ({
+    source: l.source,
+    target: l.target,
+    type: 'relates_to',
+  }));
+  const grouping = {
+    groups: Int32Array.from(nodes, (_, i) => i),
+    labels: overview.groups.map(g => groupLabel(overview.by, g)),
+    positions: groupAnchors(nodes.length, overviewRadius(nodes.length)),
+    labelLift: 5.5,
+  };
+  return { nodes, edges, grouping };
+};
+
+/** The query parameters of a scope ({ category, from, to }); empty for every memory */
+export const graphScopeParams = scope => {
+  const params = {};
+  if (scope?.category != null) params.category = scope.category;
+  if (scope?.from) params.from = scope.from;
+  if (scope?.to) params.to = scope.to;
+  return params;
+};
+
+export const isGraphScoped = scope => Object.keys(graphScopeParams(scope)).length > 0;
+
+const dayBefore = day => {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+};
+
+// A whole month or year names itself; any other window is its first and last day. The last month or year of 9999 has
+// no end date (dates have four-digit years)
+const windowLabel = (from, to) => {
+  if (from === '9999-12-01' && !to) return monthName('9999-12');
+  if (from === '9999-01-01' && !to) return '9999';
+  if (
+    from &&
+    to &&
+    from.endsWith('-01-01') &&
+    to.endsWith('-01-01') &&
+    Number(to.slice(0, 4)) === Number(from.slice(0, 4)) + 1
+  ) {
+    return from.slice(0, 4);
+  }
+  if (from && to && from.endsWith('-01') && to.endsWith('-01')) {
+    const next = new Date(`${from}T00:00:00Z`);
+    next.setUTCMonth(next.getUTCMonth() + 1);
+    if (next.toISOString().slice(0, 10) === to) return monthName(from.slice(0, 7));
+  }
+  if (from && to) return `${from} to ${dayBefore(to)}`;
+  return from ? `from ${from}` : `before ${to}`;
+};
+
+/** A scope in words: "void", "Mar 2026", "void in 2025", "2026-03-02 to 2026-03-08"; null for every memory */
+export const graphScopeLabel = scope => {
+  if (!isGraphScoped(scope)) return null;
+  const when = scope.from || scope.to ? windowLabel(scope.from, scope.to) : null;
+  if (scope.category != null && when) return `${scope.category}, ${when}`;
+  return scope.category ?? when;
 };
 
 /**
@@ -319,5 +441,7 @@ export const bucketAtX = (x, width, count) =>
 /** Events of the loaded list that fall in a bucket ([start, end) as YYYY-MM-DD) */
 export const eventsInBucket = (events, bucket) =>
   bucket
-    ? events.filter(e => e.at.slice(0, 10) >= bucket.start && e.at.slice(0, 10) < bucket.end)
+    ? events.filter(
+        e => e.at.slice(0, 10) >= bucket.start && (!bucket.end || e.at.slice(0, 10) < bucket.end)
+      )
     : [];

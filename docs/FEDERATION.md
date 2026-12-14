@@ -351,7 +351,7 @@ The same limits cap what this server reads back from another server (`server/ser
 
 ### SSRF Protection
 
-A peer's endpoint is an address this server sends requests to, and most endpoints come from other servers (a bootstrap node's peer list, a DHT announcement or lookup answer). One check (`server/utils/endpoint-validation.js`) decides whether an endpoint may be contacted. It runs when an endpoint is taken in and again inside the one helper that sends every request to a peer, a bootstrap node or the relay hub (`server/services/federation/peer-http.js`), so an endpoint that is already in `peers.json`, `bootstrap-nodes.json` or the DHT routing table is checked on each use as well.
+A peer's endpoint is an address this server sends requests to, and most endpoints come from other servers (a bootstrap node's peer list, a DHT announcement or lookup answer). One check (`server/utils/endpoint-validation.js`, the package's `validateEndpoint` with the settings below) decides whether an endpoint may be contacted. It runs when an endpoint is taken in and again inside the one helper that sends every request to a peer, a bootstrap node or the relay hub (`server/services/federation/peer-http.js`), so an endpoint that is already in `peers.json`, `bootstrap-nodes.json` or the DHT routing table is checked on each use as well.
 
 Refused:
 
@@ -370,19 +370,14 @@ Private addresses are let through only by your own settings, never by anything a
 
 Credentials in a URL and other schemes are refused whatever these are set to.
 
-**What is not covered: names are not resolved.** The check reads the host as written. A public-looking DNS name whose record points at a private or loopback address (set up that way, or switched after the peer was added: DNS rebinding) passes, and the request goes to that address. This server does not resolve the name itself before the request, because that answer need not be the one the connection then uses. What limits the damage:
+**Names are checked by what they resolve to, when the connection is made.** The check above reads the host as written, so a public-looking DNS name whose record points at a private or loopback address (`169.254.169.254.nip.io`, or a record switched after the peer was added) would pass it. Every request therefore opens its connection through a lookup of its own (`publicOnlyLookup` in the package's `src/http.js`): it resolves every address of the name, refuses the request when any of them is not public (`Request refused: <name> resolves to a non-public address (<address>)`), and hands the connection only the addresses it checked. The socket connects to an address that was checked, never to a second answer from DNS, so a name cannot resolve to a public address for the check and a private one for the connection (DNS rebinding). Connections are reused only for the same origin, and each new one is checked again.
 
-- The request goes to a fixed `/api/federation/...` path with a body this server builds; the other side chooses neither. It cannot be redirected elsewhere.
-- The answer is read only if it is JSON within the size cap, and is treated as a peer's answer, never passed back to whoever supplied the endpoint.
-- A request that lands on this server itself carries the DNS name in its `Host` header, so it is not a local caller and has no admin role (see [Access Control](#access-control)).
-
-A service on your network that acts on an unauthenticated request to a path under `/api/federation/` is therefore still reachable this way. To close it completely, run the server where outbound connections to private ranges are blocked (a container network policy or firewall rule).
+A host you allowed (`FEDERATION_ALLOW_PRIVATE_ENDPOINTS`, `FEDERATION_ENDPOINT_ALLOWLIST`) and the relay hub's own address are not held to this, as they are not held to the written-form check. With `FEDERATION_ALLOW_PRIVATE_ENDPOINTS=true` that includes every name other servers report.
 
 ### Residual Risks
 
 What the checks above do not cover, as the code stands:
 
-- **DNS rebinding.** Endpoint names are not resolved before a request, so a public-looking name that points at a private address reaches it. The request path and body are this server's own and the answer is only read as a peer's JSON ([SSRF Protection](#ssrf-protection)); block outbound connections to private ranges to close it.
 - **Replay protection is kept in memory.** A request proof, a relayed data message and an encrypted `/message` are each accepted once, but the record of what was accepted lives in the server process. After a restart, a proof captured in the 5 minutes before it can be used once more, at this server and on the route it was signed for. At most 2000 fresh proofs are remembered per peer; a peer that sends more gets `429` until some expire.
 - **The request body is not signed.** A request proof covers the sender, this server, the method, the path, the time and a nonce, not the body. Over plain HTTP an on-path attacker could change a request's filters (an export) or `dryRun` (an import); an export inside a body is still checked against its own signed manifest. Use HTTPS between servers.
 - **Export manifests are not bound to who asked or to when.** A manifest is signed by the server that made it and lists its items, but it names neither the server it was made for nor a time limit (`exportedAt` is recorded, not checked). An export of server A therefore stays importable wherever A is the expected source: an on-path attacker of a plain-HTTP sync with A can answer with an older export of A, and the owner can import any known peer's export by hand. The items are A's own, signed and unaltered, but may be ones A has since changed or withdrawn. Imports wait for review either way.
@@ -430,6 +425,8 @@ Bootstrap nodes are the entry points to the DHT network. They help new nodes dis
 
 ### Deploy Your Own Bootstrap Node
 
+Any Node.js server can be a bootstrap node with the [federation bootstrap package](#federation-bootstrap-package), without the rest of void-server. To run void-server itself as one:
+
 Deploy a lightweight bootstrap node with one click:
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/ClawedCode/void-server)
@@ -462,6 +459,26 @@ The file holds only your custom nodes; the built-in node is always added in code
 A discovery cycle (every 5 minutes in relay mode) saves the peer list once, and only when something changed: a known peer that a node lists again keeps its record, health included.
 
 `BOOTSTRAP_MODE`, `PUBLIC_URL` and `PORT` are in [Environment Variables](#environment-variables).
+
+## Federation Bootstrap Package
+
+The federation protocol is a package of its own, `@clawedcode/federation-bootstrap`, in [`packages/federation-bootstrap/`](../packages/federation-bootstrap/README.md) (an npm workspace of this repository). It holds the identity (the Ed25519 key in `data/federation/identity.json`), signatures, peer verification, the endpoint check, the bootstrap node list, the Kademlia DHT and the answers to `/manifest`, `/identity`, `/ping`, `/verify/respond` and the `/dht/*` requests. void-server runs on it: the DHT service is the package's DHT with this server's peer list, scheduler and settings plugged in, and the routes above call the package's handlers ([ADR 0024](decisions/0024-federation-bootstrap-package.md)). A package node and a void-server are therefore the same protocol, and `tests/unit/federation-bootstrap-package-interop.test.js` runs them on one network.
+
+Another Node.js server takes part in the DHT with a few lines:
+
+```javascript
+const { createFederationBootstrap } = require('@clawedcode/federation-bootstrap')
+
+const federation = createFederationBootstrap({
+  dataDir: './data/federation',
+  publicUrl: 'https://node.example.com',
+  capabilities: ['dht-bootstrap']
+})
+app.use('/api/federation', federation.routes)
+federation.start()
+```
+
+Such a node answers other servers' pings, lookups and verification challenges, keeps a routing table, bootstraps from the relay hub's address and any nodes you give it, and announces itself (signed) when it has a public URL. It does not hold memories or connect to the relay hub. Add it to a void-server like any peer, by its URL or as a bootstrap node; nothing about it is trusted more than another server. Its options, events, the protocol reference and the manual publishing steps are in the [package README](../packages/federation-bootstrap/README.md). The package is not on npm until its owner publishes it; install it from a checkout until then.
 
 ## Getting Your Connection Info
 

@@ -571,11 +571,13 @@ class Neo4jService {
    * (never the embedding or the full text), and their outgoing RELATES_TO, MENTIONS, SUPERSEDES and CONTRADICTS
    * relationships
    */
-  async getGraphData(limit) {
-    // Every outgoing link with whether the owner revoked it (the view hides those by default); an entity target comes
-    // with its name and kind (ADR 0021)
+  // The newest `limit` memories, of those matching `filter` ({ where, params } on m, from memory-graph-scope). Every
+  // outgoing link comes with whether the owner revoked it (the view hides those by default); an entity target comes
+  // with its name and kind (ADR 0021)
+  async getGraphData(limit, filter = { where: '', params: {} }) {
     const cypher = `
       MATCH (m:Memory)
+      ${filter.where}
       WITH m ORDER BY m.timestamp DESC LIMIT $limit
       OPTIONAL MATCH (m)-[r:RELATES_TO|MENTIONS|SUPERSEDES|CONTRADICTS]->(target)
       WITH m, collect(CASE WHEN target:Memory OR target:User OR target:Entity THEN {
@@ -594,7 +596,7 @@ class Neo4jService {
       ORDER BY timestamp DESC
     `;
 
-    return await this.read(cypher, { limit: neo4j.int(limit), previewLength: neo4j.int(GRAPH_PREVIEW_LENGTH) });
+    return await this.read(cypher, { ...filter.params, limit: neo4j.int(limit), previewLength: neo4j.int(GRAPH_PREVIEW_LENGTH) });
   }
 }
 

@@ -3,12 +3,14 @@
 // /verify/respond); no route lets a caller verify itself.
 
 const express = require('express');
-const { getFederationService, VERIFY_PROTOCOL, isChallengeField } = require('../../services/federation/federation-service');
+const { protocol } = require('@clawedcode/federation-bootstrap');
+const { getFederationService } = require('../../services/federation/federation-service');
 const { requireFederationRole } = require('../../middleware/federation-auth');
 const { getMemorySyncService } = require('../../services/federation/memory-sync-service');
 const audioSyncService = require('../../services/federation/audio-sync-service');
 const { peerHasTrust, proofTimestamp, isFresh, useProofOnce, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('../../services/federation/peer-trust');
 const audit = require('../../services/audit-log');
+const { sendAnswer } = require('./shared');
 
 const router = express.Router();
 
@@ -16,21 +18,11 @@ const router = express.Router();
 // Signs the caller's challenge together with both server IDs. Trust is never changed here: a server
 // raises a peer's trust only in its own /verify-peer, after checking such an answer.
 router.post('/verify/respond', (req, res) => {
-  const { challenge, serverId } = req.body || {};
-
-  if (!isChallengeField(challenge) || !isChallengeField(serverId)) {
-    return res.status(400).json({ success: false, error: 'challenge and serverId (the verifying server) required' });
-  }
-
-  const federation = getFederationService();
-
-  res.json({
-    success: true,
-    protocol: VERIFY_PROTOCOL,
-    response: federation.answerChallenge(challenge, serverId),
-    serverId: federation.identity.serverId,
-    publicKey: federation.identity.publicKey
-  });
+  // The federation service starts only for a request that passed the checks
+  sendAnswer(res, protocol.verifyRespond(() => {
+    const federation = getFederationService();
+    return { identity: federation.identity, answer: (challenge, verifierId) => federation.answerChallenge(challenge, verifierId) };
+  }, req.body));
 });
 
 // POST /api/federation/message - Receive an encrypted message from a peer
@@ -96,16 +88,7 @@ router.post('/message', async (req, res) => {
 // what this server sees itself (its own checks and messages, the relay).
 router.post('/ping', (req, res) => {
   const federation = getFederationService();
-
-  res.json({
-    success: true,
-    serverId: federation.identity.serverId,
-    // A DHT node's ID is the hash of this key: bootstrapping from this server needs it
-    publicKey: federation.identity.publicKey,
-    capabilities: federation.capabilities,
-    timestamp: new Date().toISOString(),
-    uptime: process.uptime()
-  });
+  sendAnswer(res, protocol.pingResponse({ identity: federation.identity, capabilities: federation.capabilities }));
 });
 
 // POST /api/federation/secure-message - Send a secure message to a peer

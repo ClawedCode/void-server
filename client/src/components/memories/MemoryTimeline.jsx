@@ -6,6 +6,7 @@ import {
   GitMerge,
   History,
   MessageSquare,
+  Network,
   RefreshCw,
   Upload,
   XCircle,
@@ -123,7 +124,7 @@ function EventRow({ event, onHistory }) {
  * running total, and the record changes (publish, patch, withdraw, note) and merges on each bucket. Select a
  * bucket to list its memories and changes; zoom into it for a finer scale.
  */
-function MemoryTimeline() {
+function MemoryTimeline({ onOpenInGraph }) {
   const [unit, setUnit] = useState('auto');
   const [range, setRange] = useState(null); // { from, to } while zoomed in
   const [zoomStack, setZoomStack] = useState([]);
@@ -173,7 +174,9 @@ function MemoryTimeline() {
     }
     let live = true;
     setBucketMemories({ loading: true });
-    const params = new URLSearchParams({ from: bucket.start, to: bucket.end, limit: '20' });
+    // The last bucket of year 9999 has no end
+    const params = new URLSearchParams({ from: bucket.start, limit: '20' });
+    if (bucket.end) params.set('to', bucket.end);
     apiJson(`/api/memories?${params}`).then(
       answer => live && setBucketMemories({ memories: answer.memories, total: answer.total }),
       err => live && setBucketMemories({ error: err })
@@ -249,9 +252,9 @@ function MemoryTimeline() {
             <h3 className="font-medium text-text-primary">Memory evolution</h3>
             <p className="text-xs text-text-tertiary">
               {data.total.toLocaleString()} memories
-              {range ? ` from ${range.from} to ${range.to}` : ''}, by {data.bucket}; the line is the
-              running total. Markers below the bars count publishes, patches (each supersedes the
-              version before), withdrawals, notes and merges.
+              {range ? ` from ${range.from}${range.to ? ` to ${range.to}` : ''}` : ''}, by{' '}
+              {data.bucket}; the line is the running total. Markers below the bars count publishes,
+              patches (each supersedes the version before), withdrawals, notes and merges.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -427,6 +430,17 @@ function MemoryTimeline() {
               <ChevronRight size={16} />
             </button>
           </div>
+
+          {onOpenInGraph && bucket.total > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-2"
+              onClick={() => onOpenInGraph({ category: null, from: bucket.start, to: bucket.end })}
+            >
+              <Network size={16} aria-hidden="true" /> Open these {bucket.total.toLocaleString()}{' '}
+              memories in the graph
+            </button>
+          )}
 
           <div className="grid gap-4 lg:grid-cols-2">
             <div className="min-w-0">

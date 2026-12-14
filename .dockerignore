@@ -53,7 +53,7 @@ update.ps1
 run.sh
 run.ps1
 
-# Tests, at any depth (root tests/ and each plugin's tests/)
+# Tests, at any depth (root tests/, each plugin's and each workspace package's tests/)
 **/tests/
 **/__tests__/
 **/*.test.js

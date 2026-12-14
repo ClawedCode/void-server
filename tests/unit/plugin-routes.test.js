@@ -4,6 +4,8 @@ const assert = require('node:assert/strict')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+// Before any server module loads: PUT /connections/context saves settings under the data folder
+process.env.VOID_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-routes-data-'))
 const express = require('express')
 const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-service')
 const { ownerGate } = require('../../server/middleware/owner-gate')
@@ -68,7 +70,8 @@ const startApp = async (t, deps = {}) => {
 const ROUTES = [
   ['GET', ''], ['GET', '/manifest'], ['POST', '/install', { plugin: 'void-plugin-c' }], ['DELETE', '/void-plugin-a'],
   ['PUT', '/void-plugin-a/enable', { enabled: false }], ['PUT', '/void-plugin-a/config', { navTitle: 'X' }],
-  ['GET', '/updates'], ['GET', '/void-plugin-a/check-update'], ['POST', '/void-plugin-a/update', {}]
+  ['GET', '/updates'], ['GET', '/void-plugin-a/check-update'], ['POST', '/void-plugin-a/update', {}],
+  ['GET', '/connections'], ['PUT', '/connections/context', { enabled: false }]
 ]
 
 test('every plugin route needs the owner', async (t) => {
@@ -85,7 +88,7 @@ test('changes name requireOwner themselves, not only the app-wide gate', () => {
     .filter(layer => layer.route)
     .filter(layer => layer.route.stack.some(s => s.name === 'requireOwner'))
     .map(layer => `${Object.keys(layer.route.methods)[0].toUpperCase()} ${layer.route.path}`)
-  assert.deepEqual(guarded.sort(), ['DELETE /:name', 'POST /:name/update', 'POST /install', 'PUT /:name/config', 'PUT /:name/enable'])
+  assert.deepEqual(guarded.sort(), ['DELETE /:name', 'POST /:name/update', 'POST /install', 'PUT /:name/config', 'PUT /:name/enable', 'PUT /connections/context'])
 })
 
 test('GET /api/plugins merges runtime status and hides loader internals', async (t) => {
@@ -220,4 +223,29 @@ test('reserved mount segments cover every core API prefix, client page and publi
   assert.ok(apiPrefixes.length > 10 && pages.length > 10)
   const missing = [...new Set([...apiPrefixes, ...pages, ...publicPaths])].filter(s => !RESERVED_MOUNT_SEGMENTS.has(s.toLowerCase()))
   assert.deepEqual(missing, [])
+})
+
+test('connections: providers with the owner switch, the bus snapshot, and validated context settings', async (t) => {
+  const { createChatContextRegistry } = require('../../server/services/plugin-api/plugin-chat-context')
+  const { createPluginBus } = require('../../server/services/plugin-api/plugin-bus')
+  const chatContext = createChatContextRegistry()
+  chatContext.forPlugin('void-plugin-a', { inTree: true }).register({ id: 'now', description: 'Now', provide: () => 'x' })
+  chatContext.forPlugin('void-plugin-b', { inTree: false }).register({ id: 'peek', description: 'Peek', provide: () => 'y' })
+  const bus = createPluginBus({ log: () => {} })
+  bus.register('void-plugin-a', { provides: {}, emits: {}, requests: ['b.thing'], subscribes: [] })
+  const { call } = await startApp(t, { chatContext, bus })
+
+  const res = await call('GET', '/connections')
+  assert.equal(res.status, 200)
+  assert.deepEqual(res.body.context.providers.map(p => [p.plugin, p.id, p.allowed, p.lastRun]),
+    [['void-plugin-a', 'now', true, null], ['void-plugin-b', 'peek', false, null]])
+  assert.equal(res.body.context.providers[0].provide, undefined)
+  assert.deepEqual(res.body.bus.links.map(l => [l.kind, l.source, l.target, l.name, l.declared]), [['request', 'void-plugin-a', 'void-plugin-b', 'thing', false]])
+
+  const bad = await call('PUT', '/connections/context', { budgetTokens: 1 })
+  assert.equal(bad.status, 400)
+  const saved = await call('PUT', '/connections/context', { plugins: { 'void-plugin-b': true }, timeoutMs: 900 })
+  assert.equal(saved.status, 200)
+  assert.equal(saved.body.context.settings.timeoutMs, 900)
+  assert.equal(saved.body.context.providers.find(p => p.plugin === 'void-plugin-b').allowed, true)
 })
