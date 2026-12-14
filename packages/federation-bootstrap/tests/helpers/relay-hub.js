@@ -12,9 +12,9 @@ const { Server } = require('socket.io')
 /**
  * @param {object} [options]
  * @param {Array<{serverId: string, manifest: object}>} [options.peers] - Online peers listed on registration
- * @param {Set<string>} [options.sessions] - Session tokens the hub accepts in place of a sign-in
+ * @param {number} [options.unansweredAuths] - Sign-ins the hub records but never answers (the first ones)
  */
-async function startRelayHub({ peers = [] } = {}) {
+async function startRelayHub({ peers = [], unansweredAuths = 0 } = {}) {
   const server = http.createServer()
   const io = new Server(server, { transports: ['websocket'] })
   const received = [] // [event, payload] in the order the hub got them
@@ -25,6 +25,7 @@ async function startRelayHub({ peers = [] } = {}) {
     connections.push(socket)
     socket.on('relay:auth', (payload, ack) => {
       received.push(['relay:auth', payload])
+      if (received.filter(([event]) => event === 'relay:auth').length <= unansweredAuths) return
       const { publicKey, signature, message } = payload || {}
       const valid = typeof message === 'string' && nacl.sign.detached.verify(Buffer.from(message, 'utf8'), bs58.decode(signature), bs58.decode(publicKey))
       if (!valid) return ack({ success: false, error: 'Invalid signature' })
@@ -62,6 +63,8 @@ async function startRelayHub({ peers = [] } = {}) {
     emit: (event, data) => latest().emit(event, data),
     /** Relay a message to the latest client and resolve with its acknowledgement */
     deliver: (envelope) => latest().timeout(3000).emitWithAck('relay:message', envelope),
+    /** Drop the latest client's connection as a network failure would (the client reconnects by itself) */
+    drop: () => latest().conn.close(),
     close: () => new Promise(resolve => { io.close(); server.close(() => resolve()) })
   }
 }

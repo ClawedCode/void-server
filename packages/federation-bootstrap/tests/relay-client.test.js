@@ -210,3 +210,67 @@ test('socket.io-client is loaded only when a relay client connects', () => {
   const out = execFileSync(process.execPath, ['-e', script], { cwd: path.join(__dirname, '..'), encoding: 'utf8' })
   assert.deepEqual(JSON.parse(out), [false, true])
 })
+
+// A client whose first sign-in the hub never answers, recording what its hooks and events report
+async function unansweredFirstSignIn(t, clientOptions) {
+  const hub = await startRelayHub({ unansweredAuths: 1 })
+  t.after(() => hub.close())
+  const reported = []
+  let session = null
+  const client = createRelayClient({
+    relayUrl: hub.url,
+    allowPrivateRelay: true,
+    identity: { serverId: ME },
+    signAuth,
+    manifest: MANIFEST,
+    session: {
+      load: () => session,
+      save: (value) => { reported.push('save'); session = value },
+      clear: () => { reported.push('clear'); session = null }
+    },
+    ...clientOptions
+  })
+  t.after(() => client.disconnect())
+  for (const event of ['registered', 'auth-failed']) client.on(event, (data) => reported.push(data?.error ? `${event}: ${data.error}` : event))
+  client.connect()
+  await hub.waitFor(1)
+  return { hub, client, reported, session: () => session }
+}
+
+test('a sign-in left unanswered when the client reconnects is dropped, not reported later', async (t) => {
+  const { hub, client, reported, session } = await unansweredFirstSignIn(t, { ackTimeoutMs: 300 })
+
+  client.disconnect()
+  client.connect()
+  await hub.waitFor(3)
+  await until(() => reported.includes('registered'))
+
+  // Past the first sign-in's answer timeout: nothing from it arrives
+  await new Promise(resolve => setTimeout(resolve, 500))
+  assert.deepEqual(reported, ['save', 'registered'])
+  assert.equal(session()?.sessionToken, 'session-1')
+  assert.deepEqual([client.isConnected, client.isAuthenticated], [true, true])
+})
+
+test('a sign-in left unanswered when socket.io reconnects by itself is dropped, not reported later', async (t) => {
+  const { hub, client, reported, session } = await unansweredFirstSignIn(t, { ackTimeoutMs: 2500, reconnect: { delayMs: 1000, maxDelayMs: 1000 } })
+
+  hub.drop()
+  await until(() => hub.received.filter(([event]) => event === 'relay:register').length === 1, 5000)
+  await until(() => reported.includes('registered'))
+
+  // Past the first sign-in's answer timeout: nothing from it arrives
+  await new Promise(resolve => setTimeout(resolve, 2600))
+  assert.deepEqual(reported, ['save', 'registered'])
+  assert.equal(session()?.sessionToken, 'session-1')
+  assert.deepEqual([client.isConnected, client.isAuthenticated], [true, true])
+})
+
+test('a disconnect ends the wait for an answer at once', async (t) => {
+  const { client, reported } = await unansweredFirstSignIn(t, { ackTimeoutMs: 0 })
+  assert.equal(client.pendingAnswers.size, 1)
+  client.disconnect()
+  assert.equal(client.pendingAnswers.size, 0)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.deepEqual([reported, client.isAuthenticated], [[], false])
+})

@@ -48,17 +48,9 @@ function loadSocketIo() {
   }
 }
 
-// What the hub's answer to a socket emit is, or a stand-in when it gives none in time
-function emitWithAnswer(socket, event, payload, timeoutMs) {
-  return new Promise((resolve) => {
-    const timer = timeoutMs > 0 && setTimeout(() => resolve({ success: false, error: 'No answer from the relay hub' }), timeoutMs)
-    timer?.unref?.()
-    socket.emit(event, payload, (response) => {
-      if (timer) clearTimeout(timer)
-      resolve(response || { success: false, error: 'Empty answer from the relay hub' })
-    })
-  })
-}
+// What a step of signing in or registering resolves to once its connection is gone: the caller
+// drops it without touching the client's state, which belongs to the connection that followed
+const DISCONNECTED = Object.freeze({ success: false, error: 'Disconnected from the relay hub', stale: true })
 
 class RelayClient extends EventEmitter {
   /**
@@ -93,6 +85,10 @@ class RelayClient extends EventEmitter {
     this.reconnect = reconnectSettings(options.reconnect)
     this.maxReconnectAttempts = this.reconnect.attempts
     this.ackTimeoutMs = options.ackTimeoutMs ?? 30000
+    // Counts connections: each 'connect' and each disconnect starts a new one, and a sign-in or
+    // registration still running for an earlier one is dropped when it resumes (see isStale)
+    this.connection = 0
+    this.pendingAnswers = new Set() // the hub answers awaited on the current connection
     this.maxPayloadBytes = options.maxPayloadBytes ?? DEFAULT_MAX_BYTES
 
     // What any server answers: who it is, and its manifest
@@ -188,13 +184,15 @@ class RelayClient extends EventEmitter {
 
   setupEventHandlers() {
     this.socket.on('connect', () => {
+      const connection = this.newConnection()
       Promise.resolve()
-        .then(() => this.handleConnect())
+        .then(() => this.handleConnect(connection))
         .catch(err => this.onConnectFailed(err))
         .catch(err => this.logError(`Connect failed: ${err?.message || String(err)}`))
     })
 
     this.socket.on('disconnect', (reason) => {
+      this.newConnection()
       this.log(`Disconnected (${reason})`)
       this.isConnected = false
       this.isAuthenticated = false
@@ -241,16 +239,53 @@ class RelayClient extends EventEmitter {
     this.socket.on(RELAY_EVENTS.AUDIO_UPDATED, (data) => this.onAudioUpdated(data || {}))
   }
 
-  async handleConnect() {
+  /** Start a new connection: what is still awaited for the previous one resolves as DISCONNECTED. */
+  newConnection() {
+    this.connection++
+    for (const pending of [...this.pendingAnswers]) pending.settle(DISCONNECTED)
+    return this.connection
+  }
+
+  /** True once `connection` is no longer the current one (a disconnect or a new connect followed). */
+  isStale(connection) {
+    return connection !== this.connection
+  }
+
+  /**
+   * The hub's answer to an emit on the current connection, or a stand-in: none in ackTimeoutMs, or
+   * DISCONNECTED when the connection ends first (the timer goes with it).
+   */
+  askHub(event, payload) {
+    return new Promise((resolve) => {
+      const pending = {
+        timer: null,
+        settle: (answer) => {
+          if (!this.pendingAnswers.delete(pending)) return
+          clearTimeout(pending.timer)
+          resolve(answer)
+        }
+      }
+      this.pendingAnswers.add(pending)
+      if (!this.socket) return pending.settle(DISCONNECTED)
+      if (this.ackTimeoutMs > 0) {
+        pending.timer = setTimeout(() => pending.settle({ success: false, error: 'No answer from the relay hub' }), this.ackTimeoutMs)
+        pending.timer.unref?.()
+      }
+      this.socket.emit(event, payload, (response) => pending.settle(response || { success: false, error: 'Empty answer from the relay hub' }))
+    })
+  }
+
+  async handleConnect(connection = this.connection) {
     this.log('Connected to relay hub')
     this.isConnected = true
     this.reconnectAttempts = 0
     this.onConnected()
 
     // Sign in before registering
-    const authResult = await this.authenticate()
+    const authResult = await this.authenticate(connection)
+    if (authResult.stale) return
     if (authResult.success) {
-      await this.register()
+      await this.register(connection)
     } else {
       this.log(`Auth failed, not registering: ${authResult.error}`)
       this.onAuthFailed(authResult)
@@ -259,13 +294,15 @@ class RelayClient extends EventEmitter {
 
   /**
    * Sign in to the hub: a cached session that still has an hour left, else the wallet's signature
-   * over relayAuthMessage(serverId). Resolves { success: true } or the reason it failed.
+   * over relayAuthMessage(serverId). Resolves { success: true } or the reason it failed (DISCONNECTED
+   * when `connection` ended meanwhile: then nothing about the client or the stored session changed).
    */
-  async authenticate() {
+  async authenticate(connection = this.connection) {
     const identity = this.getIdentity()
     if (!identity) return { success: false, error: 'No federation identity' }
 
     const cached = await this.loadSession()
+    if (this.isStale(connection)) return DISCONNECTED
     if (cached?.sessionToken && cached.expiresAt > Date.now() + SESSION_MARGIN_MS) {
       this.isAuthenticated = true
       this.sessionToken = cached.sessionToken
@@ -276,11 +313,13 @@ class RelayClient extends EventEmitter {
 
     const message = relayAuthMessage(identity.serverId)
     const signed = await this.signAuth(message)
+    if (this.isStale(connection)) return DISCONNECTED
     if (!signed?.signature) return signed || { success: false, error: 'No signature' }
 
     const { publicKey, signature } = signed
     this.log(`Authenticating with wallet ${publicKey.slice(0, 8)}...`)
-    const response = await emitWithAnswer(this.socket, RELAY_EVENTS.AUTH, { publicKey, signature, message }, this.ackTimeoutMs)
+    const response = await this.askHub(RELAY_EVENTS.AUTH, { publicKey, signature, message })
+    if (this.isStale(connection)) return DISCONNECTED
     if (!response.success) {
       // A stale cached session goes too
       await this.clearSession()
@@ -297,12 +336,14 @@ class RelayClient extends EventEmitter {
   }
 
   /** Register this server's manifest; the hub answers with the peers online. A refused session signs in again. */
-  async register() {
+  async register(connection = this.connection) {
     if (!this.getIdentity()) return this.log('Cannot register - no identity')
     if (!this.isAuthenticated) return this.log('Cannot register - not authenticated')
 
     const manifest = await this.getManifest()
-    const response = await emitWithAnswer(this.socket, RELAY_EVENTS.REGISTER, manifest, this.ackTimeoutMs)
+    if (this.isStale(connection)) return
+    const response = await this.askHub(RELAY_EVENTS.REGISTER, manifest)
+    if (this.isStale(connection)) return
     if (!response.success) {
       this.log(`Registration failed: ${response.error}`)
       if (!response.requiresAuth) return
@@ -311,8 +352,8 @@ class RelayClient extends EventEmitter {
       this.isAuthenticated = false
       this.sessionToken = null
       await this.clearSession()
-      const authResult = await this.authenticate()
-      if (authResult.success) return this.register()
+      const authResult = await this.authenticate(connection)
+      if (authResult.success) return this.register(connection)
       return
     }
 
@@ -380,6 +421,7 @@ class RelayClient extends EventEmitter {
   }
 
   disconnect() {
+    this.newConnection()
     if (this.socket) {
       this.socket.disconnect()
       this.socket = null
