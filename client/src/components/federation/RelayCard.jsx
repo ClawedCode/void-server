@@ -2,6 +2,7 @@ import { Crown, Radio, Wallet, Wifi, WifiOff, Zap } from 'lucide-react';
 import FederationCard from './FederationCard';
 import StatusBadge from './StatusBadge';
 import { Spinner } from '../ui';
+import { peerLabel } from '../../lib/federationOverview.js';
 
 // Relay hub connection, auth wallet / disciple tier and peers online via the relay
 const RelayCard = ({ relayStatus, changeAuthWallet, reconnectRelay, reconnecting }) => (
@@ -141,7 +142,7 @@ const RelayCard = ({ relayStatus, changeAuthWallet, reconnectRelay, reconnecting
                 className="px-2 py-0.5 text-xs bg-success/10 text-success rounded font-mono"
                 title={peer.serverId}
               >
-                {peer.customName || peer.serverId}
+                {peerLabel(peer)}
               </span>
             ))}
           </div>

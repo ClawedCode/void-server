@@ -11,6 +11,20 @@ Federation enables multiple void-server instances to:
 - Pin memories to IPFS for decentralized storage
 - Publish memories as signed, permanent records that peers mirror ([Published Records](#published-records))
 
+The Federation page has three tabs: **Overview** (the network at a glance, read only: [Federation Overview](#federation-overview)), **Network** (identity, relay, adding peers, trust) and **Records** (published and mirrored records).
+
+## Federation Overview
+
+The **Overview** tab, the first one on the Federation page, shows the network as this server sees it. It is read only: it changes no peer, starts no sync, and signs or sends nothing. Everything on it comes from one owner-only route, `GET /api/federation/dashboard`, which reads what the other services already hold; it refreshes every minute while the tab is visible and when a peer joins or leaves, the relay connection changes or the memory inbox changes.
+
+- **Connected peers.** A constellation: this server in the middle and every peer that is not blocked on a ring by trust (`trusted` and `verified` innermost, then `seen`, then `unknown`). A node's fill is its trust level and its outline its health band; a solid line is a peer with a direct address, a dashed one a relay-only peer; a relay-only peer that is not on the relay now is faded (it cannot be reached at all). A full ring (16, 24 and 32 peers) draws its healthiest peers and counts the rest; the list below names every peer.
+- **Network health.** The relay connection (or the DHT routing table in DHT mode, or "Not started" while federation has not started), how many servers are on the relay now, the peers by health band, how many have a direct address, the median of their last response times, how many this server has not seen for a day, how many are blocked, and uptime. The bands use the health score of [Where peers are stored](#where-peers-are-stored): **healthy** above 0.5 (the threshold `GET /status` and `/peers/neo4j/healthy` use), **failing** at 0.2 or below (eight failures in a row from a full score), **degraded** in between. The score moves only on this server's own checks, so these are this server's observations, not claims peers make.
+- **Memory sync.** Memories imported from peers and when the last delta sync ran (from the sync states in Neo4j; shown as unavailable while Neo4j is down), memory inbox items from peers waiting for review, audio tracks from peers and their last sync (`data/audio/sync-state.json`), and the record mirror: its mode, the records mirrored, the last and next run, failed peer runs, the storage budget and the corrections and withdrawals waiting to apply ([Mirroring published records](#mirroring-published-records)).
+- **Token standing.** The $CLAWED balance of the wallet the relay signs in with (the one chosen in the Relay Network card, else the first wallet; shown also while the relay is not connected), its access tier, how far the next tier is, and which federation gates the tier opens ([Token-Gated Access](#token-gated-access)). The balance is the token gate's cached read from the Solana RPC (`SOLANA_RPC_URL`, else Helius with `HELIUS_API_KEY`, else the public RPC); nothing is signed and no transaction is made. When the RPC does not answer in time the last balance read is shown, marked with when it was read, so a slow RPC never shows a lower tier. There is no locked stake: holding tokens in the wallet is what sets the tier. Burning tokens to publish records (manifesto phase 3) is not built yet.
+- **Peer sync status.** Every peer with its trust level, how it is reached, when this server last saw it, its health, when memory and audio sync last imported from it, its last record mirror result, and what needs attention: **Verify again** (an earlier release verified it without a signature), **Failing health checks**, **Record mirror failed**. Trust, verify, block and delete are on the Network tab.
+
+Each part is read on its own, with a 3 second limit: a part that cannot be read or is slow (Neo4j down, a stalled RPC) is marked unavailable with a fixed reason (a peer's sync columns then say **unavailable**, not **never**) and the rest still shows, so the tab never waits on one service. A slow read keeps going and fills its cache for the next refresh; the memory counts (a count over the whole graph) are kept for 30 seconds. A service's own error text is never passed on. Bursts of peer join and leave events refresh the tab once.
+
 ## Connection Methods
 
 void-server supports two federation modes:
@@ -67,7 +81,7 @@ Messages other peers relay to this server are still answered, behind the same ga
 ### Check Relay Status
 
 **Via the UI:**
-1. Navigate to **Federation** in the sidebar
+1. Navigate to **Federation** in the sidebar and open the **Network** tab (the **Overview** tab sums it up, see [Federation Overview](#federation-overview))
 2. The **Relay Network** card shows:
    - Connection status (Connected/Disconnected)
    - Relay hub URL
@@ -231,6 +245,7 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 | POST | `/relay/reconnect` | Admin |
 | PUT | `/relay/auth-wallet` | Admin |
 | GET | `/status` | Anyone |
+| GET | `/dashboard` | Admin |
 <!-- /federation-access-table -->
 
 Some of the routes open to anyone check the caller themselves:
@@ -447,7 +462,7 @@ A discovery cycle (every 5 minutes in relay mode) saves the peer list once, and 
 
 ### Via the UI
 
-1. Navigate to **Federation** in the sidebar
+1. Navigate to **Federation** in the sidebar and open the **Network** tab
 2. In the **Server Identity** card, you'll see:
    - **Server ID**: Your unique identifier (e.g., `void-a1b2c3d4`)
    - **Public Key**: Your Ed25519 public key for cryptographic verification
@@ -480,7 +495,7 @@ You can connect to peers using two methods:
 The most reliable method - requires the peer's full URL.
 
 **Via the UI:**
-1. Go to **Federation** in the sidebar
+1. Go to **Federation** in the sidebar and open the **Network** tab
 2. In the **Add Peer** card, select **Endpoint URL** tab
 3. Enter the peer's endpoint URL (e.g., `https://peer.example.com:4420`)
 4. Click **Connect**
@@ -497,7 +512,7 @@ curl -X POST http://localhost:4420/api/federation/peers \
 Connect using the peer's DHT Node ID - useful when you don't have their endpoint.
 
 **Via the UI:**
-1. Go to **Federation** in the sidebar
+1. Go to **Federation** in the sidebar and open the **Network** tab
 2. In the **Add Peer** card, select **Node ID (DHT)** tab
 3. Enter the Node ID (full 64-character hex, or partial for local matches)
 4. Click **Lookup**
