@@ -495,6 +495,8 @@ class Neo4jService {
       WITH existing WHERE existing IS NULL
       CREATE (m:Memory {id: $id})
       ${MEMORY_SET}
+      // When this server wrote it: for a memory from someone else, its timestamp is the sender's claim (ADR 0021)
+      SET m.receivedAt = datetime()
       RETURN m
     `;
     const result = await this.write(cypher, memoryParams(memory));
@@ -529,14 +531,15 @@ class Neo4jService {
   }
 
   /**
-   * Get related memories using graph traversal. `withdrawn: false` leaves out imported memories whose record was
+   * Get related memories using graph traversal (a RELATES_TO link the owner revoked is not followed). `withdrawn: false` leaves out imported memories whose record was
    * withdrawn (memory-record-state.isWithdrawnImport) before the LIMIT.
    */
   async getRelatedMemories(memoryId, limit = 5, { withdrawn = true } = {}) {
     const cypher = `
       MATCH (m:Memory {id: $memoryId})
-      MATCH (m)-[:RELATES_TO*1..2]-(related:Memory)
-      WHERE related.id <> $memoryId AND ($withdrawn OR ${notWithdrawnImport('related')})
+      MATCH p = (m)-[:RELATES_TO*1..2]-(related:Memory)
+      WHERE related.id <> $memoryId AND all(r IN relationships(p) WHERE r.revokedAt IS NULL)
+        AND ($withdrawn OR ${notWithdrawnImport('related')})
       RETURN DISTINCT related
       ORDER BY related.importance DESC
       LIMIT $limit
@@ -573,7 +576,7 @@ class Neo4jService {
       MATCH (m:Memory)
       ${filter.where}
       WITH m ORDER BY m.timestamp DESC LIMIT $limit
-      OPTIONAL MATCH (m)-[r:RELATES_TO|MENTIONS]->(target)
+      OPTIONAL MATCH (m)-[r:RELATES_TO|MENTIONS]->(target) WHERE r.revokedAt IS NULL
       WITH m, collect(CASE WHEN target:Memory OR target:User THEN {
                type: toLower(type(r)),
                target: CASE WHEN target:Memory THEN target.id ELSE target.handle END,

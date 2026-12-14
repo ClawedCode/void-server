@@ -1,6 +1,6 @@
 {
   "name": "void-plugin-cards",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minServerVersion": "0.18.0",
   "description": "Neutral text cards (quote, title, stat, list, code) with light and dark variants, filled with your text and inline text tool calls, rendered to PNG in three fixed sizes",
   "server": {
@@ -9,7 +9,72 @@
   "client": {
     "entry": "client/index.jsx"
   },
-  "capabilities": ["render", "tools"],
+  "capabilities": ["render", "tools", "bus"],
+  "bus": {
+    "provides": {
+      "render": {
+        "description": "Render a card to PNG from literal text (inline tool calls are not run) and keep it with the owner's cards",
+        "input": {
+          "type": "object",
+          "properties": {
+            "template": {
+              "type": "string",
+              "enum": ["quote", "title", "stat", "list", "code"]
+            },
+            "theme": {
+              "type": "string",
+              "enum": ["light", "dark"]
+            },
+            "size": {
+              "type": "string",
+              "enum": ["square", "portrait", "landscape"]
+            },
+            "fields": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "The template's fields, checked by the cards plugin"
+            }
+          },
+          "required": ["template", "fields"]
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "template": {
+              "type": "string",
+              "maxLength": 20
+            },
+            "theme": {
+              "type": "string",
+              "maxLength": 10
+            },
+            "size": {
+              "type": "string",
+              "maxLength": 20
+            },
+            "width": {
+              "type": "integer"
+            },
+            "height": {
+              "type": "integer"
+            },
+            "bytes": {
+              "type": "integer"
+            },
+            "createdAt": {
+              "type": "string",
+              "maxLength": 40
+            }
+          },
+          "required": ["id", "template", "theme", "size", "width", "height", "bytes", "createdAt"]
+        }
+      }
+    }
+  },
   "nav": {
     "section": null,
     "title": "Cards",

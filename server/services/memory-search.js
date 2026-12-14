@@ -29,7 +29,7 @@
  * (memory-record-state.isWithdrawnImport) in the same queries, so they do not take a result's place.
  *
  * Graph signal (on unless the recall settings turn it off, memory-retrieval-settings.js): the best `seeds` results
- * of the vector and text fusion are followed `hops` steps along RELATES_TO and CITES. Their neighbours, scored by
+ * of the vector and text fusion are followed `hops` steps along RELATES_TO, CITES, SUPERSEDES and CONTRADICTS (not revoked). Their neighbours, scored by
  * the seed's share of the best fused score times the path's edge scores, form a third ranked list, fused like the
  * other two but counted `weight` times (weighted RRF: weight / (k + rank)). A memory can come in through the graph
  * alone; its provenance says which seed it was reached from, in how many steps and along which relationships.
@@ -146,14 +146,16 @@ const IN_PROCESS_QUERY = `
   RETURN m`
 
 // Memory-to-memory relationships search follows, and the weight of an edge without a score of its own (smart
-// connect writes RELATES_TO with a similarity score; a citation between memories is an explicit link).
-const GRAPH_RELATIONS = 'RELATES_TO|CITES'
+// connect writes RELATES_TO with a similarity score; a citation between memories is an explicit link; a
+// supersession leads from an old understanding to the one that replaced it and back; a recorded contradiction
+// brings the other side). A link the owner revoked (memory-links.js) is not followed.
+const GRAPH_RELATIONS = 'RELATES_TO|CITES|SUPERSEDES|CONTRADICTS'
 const MAX_GRAPH_HOPS = 2
 // Neighbours kept per seed at each step. The cap bounds the work as well as the rows: a second step expands
 // only the best first-step neighbours, so a hub costs its degree once, never degree squared.
 const GRAPH_NEIGHBOURS_PER_SEED = 20
 
-const edgeWeight = (r) => `coalesce(${r}.score, CASE type(${r}) WHEN 'CITES' THEN 1.0 ELSE 0.5 END)`
+const edgeWeight = (r) => `coalesce(${r}.score, CASE type(${r}) WHEN 'CITES' THEN 1.0 WHEN 'SUPERSEDES' THEN 1.0 ELSE 0.5 END)`
 // A memory recall may return: in the active scopes, and not a withdrawn import when those are left out
 const recallable = (v) => `${scopeFilter(v)} AND ($withdrawn OR ${notWithdrawnImport(v)})`
 
@@ -167,7 +169,7 @@ const graphQuery = (hops) => {
   const firstStep = `
     MATCH (s:Memory {id: seedId}) WHERE ${recallable('s')}
     MATCH (s)-[r:${GRAPH_RELATIONS}]-(n:Memory)
-    WHERE n.id <> seedId AND ${recallable('n')}
+    WHERE n.id <> seedId AND r.revokedAt IS NULL AND ${recallable('n')}
     WITH seedId, n, ${edgeWeight('r')} AS w, type(r) AS rel
     ORDER BY w DESC
     WITH seedId, n, collect({ w: w, rel: rel })[0] AS best
@@ -180,7 +182,7 @@ const graphQuery = (hops) => {
       UNWIND near AS x
       WITH seedId, x, x.n AS mid
       MATCH (mid)-[r:${GRAPH_RELATIONS}]-(n:Memory)
-      WHERE n.id <> seedId AND ${recallable('n')}
+      WHERE n.id <> seedId AND r.revokedAt IS NULL AND ${recallable('n')}
       WITH x, n, x.w * ${edgeWeight('r')} AS w, x.rels + type(r) AS rels
       ORDER BY w DESC, n.id ASC
       LIMIT $perSeed

@@ -14,6 +14,16 @@ const { SHARED, activeScopes, parseScope, scopeOf } = require('./memory-scope');
 const { buildMemoryListQuery } = require('./memory-list-query');
 const { toNumber } = require('../lib/neo4j-number');
 const { RECORD_SOURCE, isUntrustedSource } = require('./memory-record-state');
+const { getMemoryEntities } = require('./memory-entities');
+
+// Link a written memory to the entities its text names (memory-entities.js). In the background: a failure is
+// logged and never fails the write.
+function linkEntities(memory) {
+  const text = memory.content?.text ?? memory.content;
+  Promise.resolve()
+    .then(() => getMemoryEntities().linkMemory(memory.id, typeof text === 'string' ? text : ''))
+    .catch(err => console.log(`⚠️ Entity linking for ${memory.id} failed: ${err.message}`));
+}
 
 // Category and stage configurations
 const CATEGORIES = {
@@ -287,6 +297,7 @@ async function createMemory(data, { embed = true } = {}) {
     throw new HttpError(409, `A memory with id ${id} already exists`);
   }
   console.log(`🧠 Created memory: ${memory.id}`);
+  linkEntities(memory);
 
   return memory;
 }
@@ -358,6 +369,7 @@ async function updateMemory(id, { embedding: _ignored, embeddingModel: _ignoredM
   if (await neo4j.isAvailable()) {
     await neo4j.upsertMemory(updated);
     console.log(`✏️ Updated memory: ${id}`);
+    if (updates.content) linkEntities(updated);
   }
 
   return { success: true, memory: updated };

@@ -5,7 +5,8 @@
  * below. Node rows are the node's properties; relationship rows are the relationship's properties
  * plus the two endpoint keys named in the section. Restores MERGE nodes on their key property
  * first, then relationships between them, so restoring twice is harmless. Exports written before
- * version 1.2 only have the users/memories/conversations/interactions/mentions/relations sections;
+ * version 1.2 only have the users/memories/conversations/interactions/mentions/relations sections, and
+ * exports before 1.3 have no entities, entity mentions, supersessions or contradictions (ADR 0021);
  * missing sections restore as empty.
  *
  * Every label and type here is a constant: none comes from the backup file.
@@ -13,7 +14,7 @@
 
 const { toNumber: toNeo4jNumber } = require('../lib/neo4j-number');
 
-const EXPORT_VERSION = '1.2';
+const EXPORT_VERSION = '1.3';
 
 // A memory's embedding is restored together with the model that made it. A row from before models were
 // recorded (an embedding, no embeddingModel) clears the model the node has, so `SET n += $props` never keeps
@@ -29,7 +30,8 @@ const NODE_SECTIONS = [
   { key: 'federationPeers', label: 'FederationPeer', id: 'serverId' },
   { key: 'contributors', label: 'Contributor', id: 'serverId' },
   { key: 'voters', label: 'Voter', id: 'serverId' },
-  { key: 'memorySyncStates', label: 'MemorySyncState', id: 'peerId' }
+  { key: 'memorySyncStates', label: 'MemorySyncState', id: 'peerId' },
+  { key: 'entities', label: 'Entity', id: 'id' }
 ];
 
 // from/to: [label, key property, field the row stores it in].
@@ -40,7 +42,10 @@ const RELATIONSHIP_SECTIONS = [
   { key: 'citations', type: 'CITES', from: ['Memory', 'id', 'fromId'], to: ['Memory', 'id', 'toId'] },
   { key: 'trusts', type: 'TRUSTS', from: ['FederationPeer', 'serverId', 'fromServerId'], to: ['FederationPeer', 'serverId', 'toServerId'] },
   { key: 'shares', type: 'SHARED', from: ['Contributor', 'serverId', 'serverId'], to: ['Memory', 'id', 'memoryId'] },
-  { key: 'votes', type: 'VOTED', from: ['Voter', 'serverId', 'voterId'], to: ['Memory', 'id', 'memoryId'] }
+  { key: 'votes', type: 'VOTED', from: ['Voter', 'serverId', 'voterId'], to: ['Memory', 'id', 'memoryId'] },
+  { key: 'entityMentions', type: 'MENTIONS', from: ['Memory', 'id', 'memoryId'], to: ['Entity', 'id', 'entityId'] },
+  { key: 'supersessions', type: 'SUPERSEDES', from: ['Memory', 'id', 'fromId'], to: ['Memory', 'id', 'toId'] },
+  { key: 'contradictions', type: 'CONTRADICTS', from: ['Memory', 'id', 'fromId'], to: ['Memory', 'id', 'toId'] }
 ];
 
 const SECTION_KEYS = [...NODE_SECTIONS, ...RELATIONSHIP_SECTIONS].map(s => s.key);

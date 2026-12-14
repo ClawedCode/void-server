@@ -14,6 +14,9 @@ const DEFAULT_SETTINGS = Object.freeze({
   name: '',
   templateId: 'discord-presence',
   storeText: false,
+  // Announce live-code sessions (the livecode plugin's session-opened event, over the plugin bus) in one
+  // allowlisted channel
+  announce: Object.freeze({ livecode: false, channelId: '' }),
   unprompted: Object.freeze({ enabled: false, baseProbability: 0.05, decay: 0.5, cooldownMinutes: 360, quietMinutes: 30 }),
   rateLimits: Object.freeze({
     channel: Object.freeze({ capacity: 5, refillPerMinute: 0.5 }),
@@ -32,6 +35,11 @@ const UNPROMPTED_RULES = {
   decay: [inRange(0, 1), 'unprompted.decay must be between 0 and 1'],
   cooldownMinutes: [inRange(10, 10080, { integer: true }), 'unprompted.cooldownMinutes must be a whole number from 10 to 10080'],
   quietMinutes: [inRange(1, 1440, { integer: true }), 'unprompted.quietMinutes must be a whole number from 1 to 1440']
+}
+
+const ANNOUNCE_RULES = {
+  livecode: [isBool, 'announce.livecode must be true or false'],
+  channelId: [(v) => v === '' || (typeof v === 'string' && SNOWFLAKE.test(v)), 'announce.channelId must be a Discord channel id (17-20 digits) or empty']
 }
 
 const BUCKET_RULES = {
@@ -85,6 +93,10 @@ const applyPatch = (current, patch) => {
       const result = patchGroup(current.unprompted, value, UNPROMPTED_RULES, 'unprompted.')
       if (result.error) return { error: result.error }
       next.unprompted = result.value
+    } else if (key === 'announce') {
+      const result = patchGroup(current.announce, value, ANNOUNCE_RULES, 'announce.')
+      if (result.error) return { error: result.error }
+      next.announce = result.value
     } else if (key === 'rateLimits') {
       const result = patchRateLimits(current.rateLimits, value)
       if (result.error) return { error: result.error }
@@ -112,10 +124,11 @@ const normalizeSettings = (raw) => {
     top.channels = [...new Set(stored.channels.filter(id => typeof id === 'string' && SNOWFLAKE.test(id)))].slice(0, MAX_CHANNELS)
   }
   const unprompted = keep(UNPROMPTED_RULES, isPlainObject(stored.unprompted) ? stored.unprompted : {}, DEFAULT_SETTINGS.unprompted)
+  const announce = keep(ANNOUNCE_RULES, isPlainObject(stored.announce) ? stored.announce : {}, DEFAULT_SETTINGS.announce)
   const limits = isPlainObject(stored.rateLimits) ? stored.rateLimits : {}
   const rateLimits = Object.fromEntries(['channel', 'global'].map(k =>
     [k, keep(BUCKET_RULES, isPlainObject(limits[k]) ? limits[k] : {}, DEFAULT_SETTINGS.rateLimits[k])]))
-  return { ...top, unprompted, rateLimits }
+  return { ...top, announce, unprompted, rateLimits }
 }
 
 /** True only for a message in the configured guild and one of the allowlisted channels (never a DM). */

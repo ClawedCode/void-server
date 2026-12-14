@@ -2,15 +2,22 @@
 
 const express = require('express');
 const { getFederationService } = require('../../services/federation/federation-service');
-const { getDHTService, generateNodeId } = require('../../services/federation/dht-service');
+const { getDHTService } = require('../../services/federation/dht-service');
 const { getBootstrapNodes, addBootstrapNode, getFederationMode } = require('../../services/federation/bootstrap-nodes');
 const { requireFederationRole } = require('../../middleware/federation-auth');
 const { validateFederationEndpoint } = require('../../utils/endpoint-validation');
-const { reconciledPeerService } = require('./shared');
+const { protocol } = require('@clawedcode/federation-bootstrap');
+const { reconciledPeerService, sendAnswer } = require('./shared');
 
 const router = express.Router();
 
 const isDHTMode = () => getFederationMode() === 'dht';
+
+// For the package's DHT handlers: the endpoint check with the owner's settings, which needs no DHT, so
+// a request refused by it never starts the DHT. DHT_REQUIRE_SIGNED_ANNOUNCEMENTS=false accepts unsigned
+// announcements (they can add a node, never change one).
+const checkEndpoint = (endpoint) => validateFederationEndpoint(endpoint);
+const announcementOptions = () => ({ requireSigned: process.env.DHT_REQUIRE_SIGNED_ANNOUNCEMENTS !== 'false', checkEndpoint });
 
 /**
  * The DHT service, started on first use (initialize() does nothing once it has run). Only call this
@@ -85,120 +92,23 @@ const adminUnlessPeerAnnouncement = (req, res, next) =>
 adminUnlessPeerAnnouncement.adminUnlessBodyField = 'nodeId'; // read by scripts/federation-access-table.js
 
 router.post('/dht/announce', adminUnlessPeerAnnouncement, requireDHTMode, async (req, res) => {
-  const { nodeId, endpoint, publicKey, signature } = req.body;
-
-  // If called without body, announce ourselves
-  if (!nodeId) {
-    const dht = ensureDHTInitialized();
-    const result = await dht.announce();
-    return res.json(result);
+  // Without a body, announce this node (the owner's action)
+  if (!req.body?.nodeId) {
+    return res.json(await ensureDHTInitialized().announce());
   }
 
-  // Otherwise, handle incoming announcement from peer
-
-  if (!endpoint || !publicKey) {
-    return res.status(400).json({ success: false, error: 'endpoint and publicKey required' });
-  }
-
-  const endpointCheck = validateFederationEndpoint(endpoint);
-  if (!endpointCheck.ok) {
-    return res.status(400).json({ success: false, error: endpointCheck.reason });
-  }
-
-  if (nodeId && generateNodeId(publicKey) !== nodeId.toLowerCase()) {
-    return res.status(400).json({ success: false, error: 'nodeId does not match publicKey' });
-  }
-
-  const dht = ensureDHTInitialized();
-
-  // Verify signed announcement if signature is present
-  const requireSignedAnnouncements = process.env.DHT_REQUIRE_SIGNED_ANNOUNCEMENTS !== 'false';
-  if (signature || requireSignedAnnouncements) {
-    if (!signature) {
-      return res.status(400).json({ success: false, error: 'Signed announcement required' });
-    }
-    const verification = dht.verifySignedAnnouncement(req.body);
-    if (!verification.valid) {
-      console.log(`❌ DHT announce rejected: ${verification.error}`);
-      return res.status(400).json({ success: false, error: verification.error });
-    }
-  }
-
-  const added = dht.handleAnnounce(req.body, { signed: Boolean(signature) });
-
-  res.json({
-    success: true,
-    added,
-    nodeId: dht.nodeId
-  });
+  // Otherwise a peer's announcement of itself (checked and handled by @clawedcode/federation-bootstrap)
+  sendAnswer(res, protocol.announce(ensureDHTInitialized, req.body, announcementOptions()));
 });
 
 // POST /api/federation/dht/peer-push - Receive push notification of new peer
 router.post('/dht/peer-push', requireDHTMode, (req, res) => {
-  const { nodeId, endpoint, publicKey, serverId, signature } = req.body;
-
-  if (!nodeId || !endpoint || !publicKey || !serverId) {
-    return res.status(400).json({ success: false, error: 'nodeId, endpoint, publicKey, and serverId required' });
-  }
-
-  const endpointCheck = validateFederationEndpoint(endpoint);
-  if (!endpointCheck.ok) {
-    return res.status(400).json({ success: false, error: endpointCheck.reason });
-  }
-
-  if (generateNodeId(publicKey) !== nodeId.toLowerCase()) {
-    return res.status(400).json({ success: false, error: 'nodeId does not match publicKey' });
-  }
-
-  const dht = ensureDHTInitialized();
-
-  // Verify signed announcement if signature is present
-  const requireSignedAnnouncements = process.env.DHT_REQUIRE_SIGNED_ANNOUNCEMENTS !== 'false';
-  if (signature || requireSignedAnnouncements) {
-    if (!signature) {
-      return res.status(400).json({ success: false, error: 'Signed announcement required' });
-    }
-    const verification = dht.verifySignedAnnouncement(req.body);
-    if (!verification.valid) {
-      console.log(`❌ DHT peer-push rejected: ${verification.error}`);
-      return res.status(400).json({ success: false, error: verification.error });
-    }
-  }
-
-  const added = dht.handlePeerPush(req.body, { signed: Boolean(signature) });
-
-  res.json({
-    success: true,
-    added
-  });
+  sendAnswer(res, protocol.peerPush(ensureDHTInitialized, req.body, announcementOptions()));
 });
 
 // POST /api/federation/dht/find-node - Find nodes close to a target ID
 router.post('/dht/find-node', requireDHTMode, (req, res) => {
-  const { targetId, fromNodeId, fromEndpoint, fromPublicKey, fromServerId } = req.body;
-
-  if (!targetId) {
-    return res.status(400).json({ success: false, error: 'targetId required' });
-  }
-
-  if (fromEndpoint) {
-    const endpointCheck = validateFederationEndpoint(fromEndpoint);
-    if (!endpointCheck.ok) {
-      return res.status(400).json({ success: false, error: endpointCheck.reason });
-    }
-  }
-
-  if (fromNodeId && fromPublicKey && generateNodeId(fromPublicKey) !== fromNodeId.toLowerCase()) {
-    return res.status(400).json({ success: false, error: 'fromNodeId does not match fromPublicKey' });
-  }
-
-  const dht = ensureDHTInitialized();
-  const nodes = dht.handleFindNode(targetId, fromNodeId, fromEndpoint, fromPublicKey, fromServerId);
-
-  res.json({
-    success: true,
-    nodes
-  });
+  sendAnswer(res, protocol.findNode(ensureDHTInitialized, req.body, { checkEndpoint }));
 });
 
 // POST /api/federation/dht/bootstrap-nodes - Add a bootstrap node

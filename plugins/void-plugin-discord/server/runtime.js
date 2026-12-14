@@ -162,6 +162,33 @@ async function createRuntime ({
 
   const tokenSet = async () => (await secrets.list()).some(m => m.name === TOKEN_SECRET)
 
+  // A live-code session opened (bus event livecode.session-opened): one short line in the announce channel, when
+  // the operator turned announcements on and that channel is allowlisted. Through the output policy and the
+  // sender, so dry run keeps it in the outbox. Archived by code like every other outbound message.
+  const announceSession = async ({ title }) => {
+    const { announce } = settings
+    const channelId = announce.channelId
+    const skip = (code) => archive.append({ code, channelId: channelId || null })
+    if (!announce.livecode) return skip('announce.skip.off')
+    if (!running || !settings.enabled) return skip('announce.skip.stopped')
+    if (!settings.channels.includes(channelId)) return skip('announce.skip.not-allowlisted')
+    const draft = `🔴 Live coding now: ${String(title).replace(/\s+/g, ' ').trim().slice(0, 80)}`
+    const enforced = await ai.enforce(draft, { surface: 'discord', tier: 'medium' })
+    if (!enforced.passed) return archive.append({ code: 'announce.withheld', channelId, outcome: enforced.outcome })
+    useSender()
+    const sent = await Promise.resolve().then(() => sender.send({ channelId, content: enforced.text }))
+      .then(result => ({ result }), err => ({ error: err?.code || 'error' }))
+    if (sent.error) return archive.append({ code: 'announce.error', channelId, reason: sent.error })
+    return archive.append({
+      code: 'announce.sent',
+      channelId,
+      replyLength: enforced.text.length,
+      replyHash: crypto.createHash('sha256').update(enforced.text).digest('hex').slice(0, 16),
+      dryRun: Boolean(sent.result?.dryRun),
+      ...(settings.storeText && { replyText: enforced.text })
+    })
+  }
+
   // Everyone seen in the allowlisted channels, plus anyone the operator gave a tier, newest first.
   const people = async () => {
     const seen = store.people()
@@ -202,7 +229,8 @@ async function createRuntime ({
     people,
     setPerson: (id, { tier, note = '' }) => operator.setTier(id, tier, { note }),
     blocks: () => operator.listBlocks(),
-    unblock: (hash) => operator.unblockText(hash)
+    unblock: (hash) => operator.unblockText(hash),
+    announceSession
   }
 }
 

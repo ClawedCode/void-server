@@ -127,7 +127,7 @@ router.delete('/:id', async (req, res) => {
  * Send a message and get a response
  */
 router.post('/:id/message', async (req, res) => {
-  const { content, providerOverride, modelType, maxHistory, debug, useMemory } = req.body;
+  const { content, providerOverride, modelType, maxHistory, debug, useMemory, usePluginContext } = req.body;
 
   if (!content) {
     return res.status(400).json({ success: false, error: 'Message content required' });
@@ -138,7 +138,8 @@ router.post('/:id/message', async (req, res) => {
     modelType,
     maxHistory,
     debug: debug === true,
-    useMemory: useMemory !== false // Default to true
+    useMemory: useMemory !== false, // Default to true
+    usePluginContext: usePluginContext !== false // plugin chat context (Plugins › Connections); default on
   });
 
   // A missing chat or template throws a 404; a preset that cannot answer is 409, any other failure 500
@@ -180,14 +181,16 @@ router.put('/:id/messages/:messageId/rating', async (req, res) => {
  * { providerOverride, modelType } pick the preset and model for this reply only. Records the replaced reply as re-asked.
  */
 router.post('/:id/messages/:messageId/retry', async (req, res) => {
-  const { providerOverride, modelType, debug, useMemory } = req.body || {};
+  const { providerOverride, modelType, debug, useMemory, usePluginContext } = req.body || {};
 
   // 404 for a missing chat or message, 400 for a message that is not an AI reply or an unknown preset
   const result = await promptExecutor.retryReply(req.params.id, req.params.messageId, {
     providerOverride: typeof providerOverride === 'string' && providerOverride ? providerOverride : undefined,
     modelType,
     debug: debug === true,
-    useMemory: useMemory !== false
+    useMemory: useMemory !== false,
+    // Unset: as the replaced reply had it
+    usePluginContext: typeof usePluginContext === 'boolean' ? usePluginContext : undefined
   });
 
   if (!result.success) {
