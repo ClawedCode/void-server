@@ -236,16 +236,11 @@ router.delete('/pinata/pin/:cid', async (req, res) => {
 
 /**
  * GET /api/ipfs/pinata/pins
- * List all pins on Pinata
+ * List the files pinned on Pinata ({ success, count, pins })
  */
 router.get('/pinata/pins', async (req, res) => {
-  const result = await ipfsService.listPinataFiles();
-
-  if (!result.success) {
-    return res.status(400).json(result);
-  }
-
-  res.json(result);
+  const pins = await ipfsService.listPinataFiles();
+  res.json({ success: true, count: pins.length, pins });
 });
 
 module.exports = router;
