@@ -45,12 +45,12 @@ test('only verified or explicitly allowed peers take part, a block wins, and an 
 
 test('text is kept as plain text without control, bidi or invisible characters', () => {
   assert.equal(cleanText('  hello\r\nworld\u0007  '), 'hello\nworld')
-  assert.equal(cleanText('pay ‮evil‬ now'), 'pay evil now')
-  assert.equal(cleanText('in​vis⁠ible﻿'), 'invisible')
+  assert.equal(cleanText('pay \u202Eevil\u202C now'), 'pay evil now')
+  assert.equal(cleanText('in\u200Bvis\u2060ible\uFEFF'), 'invisible')
   assert.equal(cleanText('a\n\n\n\n\n\nb'), 'a\n\n\nb')
   assert.equal(cleanText('tag\u{E0041}s'), 'tags')
   // An emoji sequence keeps its zero-width joiner; tabs stay
-  assert.equal(cleanText('\u{1F469}‍\u{1F4BB}\tok'), '\u{1F469}‍\u{1F4BB}\tok')
+  assert.equal(cleanText('\u{1F469}\u200D\u{1F4BB}\tok'), '\u{1F469}\u200D\u{1F4BB}\tok')
   assert.equal(cleanText('é'), 'é')
   assert.equal(cleanText(42), '')
   assert.equal(cleanText('<b>bold</b> {{x}}'), '<b>bold</b> {{x}}')

@@ -82,8 +82,8 @@ function decide (settings, peer) {
  * stays), at most two blank lines in a row, trimmed.
  */
 const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g // eslint-disable-line no-control-regex
-const BIDI = /[؜‎‏‪-‮⁦-⁩]/g
-const INVISIBLE = /[­᠎​‌⁠-⁤﻿]|[\u{E0000}-\u{E007F}]/gu
+const BIDI = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g
+const INVISIBLE = /[\u00AD\u180E\u200B\u200C\u2060-\u2064\uFEFF]|[\u{E0000}-\u{E007F}]/gu
 const cleanText = (raw) => (typeof raw === 'string'
   ? raw.normalize('NFC').replace(/\r\n?/g, '\n').replace(CONTROL, '').replace(BIDI, '').replace(INVISIBLE, '').replace(/\n{4,}/g, '\n\n\n').trim()
   : '')
