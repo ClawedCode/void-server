@@ -29,6 +29,10 @@ const {
 const { createGraphRouter } = require('../../server/routes/memory-graph')
 const { errorHandler } = require('../../server/middleware/error-handler')
 const { seededRandom } = require('../../server/lib/kmeans')
+const { buildRecord } = require('../../server/services/federation/records/record-format')
+const nacl = require('tweetnacl')
+const bs58Pkg = require('bs58')
+const bs58 = bs58Pkg.default || bs58Pkg
 
 const num = (value) => (typeof value === 'object' && value !== null ? value.toNumber() : value)
 
@@ -114,31 +118,90 @@ test('the timeline is bounded: at most MAX_BUCKETS buckets and MAX_EVENTS events
   assert.equal(t.eventsTotal, MAX_EVENTS + 50)
 })
 
-test('record events name the memory and mark the version it points at as current, the rest superseded', () => {
+// Signed records, as the store holds them
+const keys = (n) => {
+  const { publicKey, secretKey } = nacl.sign.keyPair.fromSeed(Buffer.alloc(32, n))
+  return { author: bs58.encode(publicKey), sign: (m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), secretKey)) }
+}
+const alice = keys(7)
+const mallory = keys(9)
+const recordMemory = (text) => ({ text, context: '', category: 'void', tags: [], importance: 0.5, stage: 1, timestamp: '2026-03-01T00:00:00.000Z' })
+const signed = (who, fields) => buildRecord({ prev: null, root: null, target: null, memory: null, note: null, author: who.author, ...fields }, who.sign)
+const stamp = (n) => `2026-03-${String(n).padStart(2, '0')}T00:00:00.000Z`
+const publishRec = (text, t) => signed(alice, { kind: 'publish', createdAt: stamp(t), memory: recordMemory(text) })
+const patchRec = (root, target, text, t, who = alice) => signed(who, { kind: 'patch', root: root.cid, target: target.cid, createdAt: stamp(t), memory: recordMemory(text) })
+const withdrawRec = (root, t, who = alice) => signed(who, { kind: 'invalidate', root: root.cid, target: root.cid, createdAt: stamp(t), note: 'gone' })
+const noteRec = (root, target, t, who) => signed(who, { kind: 'annotate', root: root.cid, target: target.cid, createdAt: stamp(t), note: 'a note' })
+const logEntry = ({ cid, record }, at = record.createdAt) => ({ cid, kind: record.kind, author: record.author, root: record.root, target: record.target, origin: 'own', at })
+
+// Two lineages: A patched twice and annotated by a stranger; B withdrawn, then patched (too late). Mallory signs a
+// withdrawal of A and a patch of B: both are held, neither belongs to the lineage.
+const recordFixture = () => {
+  const rootA = publishRec('a', 1)
+  const p1 = patchRec(rootA, rootA, 'a1', 2)
+  const p2 = patchRec(rootA, p1, 'a2', 3)
+  const note = noteRec(rootA, p2, 4, mallory)
+  const forgedWithdrawal = withdrawRec(rootA, 5, mallory)
+  const rootB = publishRec('b', 6)
+  const withdrawal = withdrawRec(rootB, 7)
+  const late = patchRec(rootB, rootB, 'b1', 8)
+  const forgedPatch = patchRec(rootB, rootB, 'b-forged', 9, mallory)
+  const stranger = publishRec('c', 10)
+  const records = { rootA, p1, p2, note, forgedWithdrawal, rootB, withdrawal, late, forgedPatch, stranger }
   const recorded = [
-    { id: 'mem_a', root: 'cidRoot', head: 'cidP2', category: 'void', preview: 'a', imported: false },
-    { id: 'mem_b', root: 'cidOther', head: null, category: 'glitch', preview: 'b', imported: true }
+    { id: 'mem_a', root: rootA.cid, head: p2.cid, category: 'void', preview: 'a', imported: false },
+    { id: 'mem_b', root: rootB.cid, head: null, category: 'glitch', preview: 'b', imported: true }
   ]
-  const entries = [
-    { cid: 'cidRoot', kind: 'publish', root: null, target: null, at: '2026-03-01T00:00:00.000Z' },
-    { cid: 'cidP1', kind: 'patch', root: 'cidRoot', target: 'cidRoot', at: '2026-03-02T00:00:00.000Z' },
-    { cid: 'cidP2', kind: 'patch', root: 'cidRoot', target: 'cidP1', at: '2026-03-03T00:00:00.000Z' },
-    { cid: 'cidN', kind: 'annotate', root: 'cidRoot', target: 'cidP2', at: '2026-03-04T00:00:00.000Z' },
-    { cid: 'cidOther', kind: 'publish', root: null, target: null, at: '2026-03-05T00:00:00.000Z' },
-    { cid: 'cidW', kind: 'invalidate', root: 'cidOther', target: 'cidOther', at: '2026-03-06T00:00:00.000Z' },
-    { cid: 'cidStranger', kind: 'publish', root: null, target: null, at: '2026-03-07T00:00:00.000Z' }
-  ]
-  const events = recordEvents(entries, recorded)
-  assert.deepEqual(events.map((e) => [e.cid, e.kind, e.memoryId, e.status ?? null]), [
-    ['cidRoot', 'publish', 'mem_a', 'superseded'],
-    ['cidP1', 'patch', 'mem_a', 'superseded'],
-    ['cidP2', 'patch', 'mem_a', 'current'],
-    ['cidN', 'note', 'mem_a', null],
-    ['cidOther', 'publish', 'mem_b', 'current'],
-    ['cidW', 'withdraw', 'mem_b', null]
-  ])
-  assert.equal(events[2].replaces, 'cidP1')
+  return { records, recorded, entries: Object.values(records).map((r) => logEntry(r)) }
+}
+
+test('record events follow the lineage: the author\'s versions, withdrawal and notes; nothing a stranger signs but notes', () => {
+  const { records: r, recorded, entries } = recordFixture()
+  const held = new Map(Object.values(r).map((x) => [x.cid, x.record]))
+  const events = recordEvents(entries, (cid) => held.get(cid) ?? null, recorded)
+  const name = new Map(Object.entries(r).map(([k, x]) => [x.cid, k]))
+  assert.deepEqual(events.map((e) => [name.get(e.cid), e.kind, e.memoryId, e.status ?? null]), [
+    ['rootA', 'publish', 'mem_a', 'superseded'],
+    ['p1', 'patch', 'mem_a', 'superseded'],
+    ['p2', 'patch', 'mem_a', 'current'],
+    ['note', 'note', 'mem_a', null],
+    ['rootB', 'publish', 'mem_b', 'current'],
+    ['withdrawal', 'withdraw', 'mem_b', null]
+  ], 'the stranger\'s withdrawal and patch and the patch after the withdrawal are not events')
+  assert.equal(events[2].replaces, r.p1.cid)
+  assert.equal(events[3].author, mallory.author, 'a note carries its signer')
+  assert.equal(events[3].byAuthor, false)
   assert.equal(events[4].imported, true)
+  assert.equal(events[0].at, stamp(1), 'dated when the record reached this server')
+
+  // A record that cannot be read leaves out what rests on it; a root that cannot be read, its lineage
+  const missing = recordEvents(entries, (cid) => (cid === r.rootA.cid ? null : held.get(cid) ?? null), recorded)
+  assert.deepEqual([...new Set(missing.map((e) => e.memoryId))], ['mem_b'])
+})
+
+test('the timeline reads and verifies each held record once, and skips one that does not verify', async () => {
+  const { records: r, recorded, entries } = recordFixture()
+  const bytesOf = new Map(Object.values(r).map((x) => [x.cid, Buffer.from(x.bytes)]))
+  bytesOf.set(r.p2.cid, Buffer.from(JSON.stringify({ ...r.p2.record, note: 'tampered' })))
+  let reads = 0
+  const store = {
+    list: async () => entries,
+    get: async (cid) => {
+      reads++
+      if (!bytesOf.has(cid)) throw Object.assign(new Error('gone'), { code: 'ENOENT' })
+      return { bytes: bytesOf.get(cid), record: JSON.parse(bytesOf.get(cid)), origin: 'own' }
+    }
+  }
+  const db = stubDb({ reads: { 'AS day': [], 'm.mergedAt IS NOT NULL': [], 'm.recordRoot IS NOT NULL': recorded } })
+  const views = createMemoryGraphViews({ db, recordStore: () => store })
+  const t = await views.timeline({})
+  const kinds = t.events.map((e) => [e.kind, e.status ?? null]).sort()
+  assert.deepEqual(kinds, [['patch', 'current'], ['publish', 'current'], ['publish', 'superseded'], ['withdraw', null]].sort(),
+    'the tampered patch is left out, so the note on it and its place as current go with it')
+  const first = reads
+  assert.equal(first, entries.length - 1, 'the stranger root no memory points at is not read')
+  await views.timeline({})
+  assert.equal(reads - first, 1, 'only the record that failed is read again')
 })
 
 // ---------- clusters ----------
@@ -239,22 +302,42 @@ test('the timeline reads day counts, merges and record pointers, and reads the r
   for (const { cypher } of db.calls) assert.doesNotMatch(cypher, /embedding|RETURN m(?![.\w])/)
 })
 
-test('clusters read only the newest memories, without whole nodes, and share one run between callers', async () => {
+test('clusters read only the newest memories, share one run between callers and reuse it until the memories change', async () => {
   const rows = clusterFixture(2, 6)
   let release
   const gate = new Promise((resolve) => { release = resolve })
-  const db = stubDb({ reads: { 'm.embedding AS embedding': async () => { await gate; return rows } } })
+  let fingerprintRows = rows.map((r) => ({ id: r.id, model: null, size: r.embedding.length, first: r.embedding[0], last: r.embedding.at(-1), category: r.category, tags: r.tags, preview: r.preview }))
+  const db = stubDb({
+    reads: {
+      'AS first': () => fingerprintRows,
+      'm.embedding AS embedding': async () => { await gate; return rows }
+    }
+  })
   const views = createMemoryGraphViews({ db })
+  const embeddingReads = () => db.calls.filter((c) => c.cypher.includes('m.embedding AS embedding')).length
   const first = views.clusters({ k: 2, limit: 100 })
   const second = views.clusters({ k: 2, limit: 100 })
   release()
   const [a, b] = await Promise.all([first, second])
   assert.equal(a, b)
-  assert.equal(db.calls.length, 1)
-  assert.match(db.calls[0].cypher, /ORDER BY m\.timestamp DESC LIMIT \$limit/)
-  assert.equal(num(db.calls[0].params.limit), 100)
+  assert.equal(embeddingReads(), 1)
+  for (const { cypher, params } of db.calls) {
+    assert.match(cypher, /ORDER BY m\.timestamp DESC LIMIT \$limit/)
+    assert.equal(num(params.limit), 100)
+  }
+  assert.doesNotMatch(db.calls[0].cypher, /m\.embedding AS/, 'the fingerprint does not read embeddings')
   assert.equal(a.limit, 100)
   assert.equal(a.k, 2)
+
+  assert.equal(await views.clusters({ k: 2, limit: 100 }), a, 'unchanged memories: the cached answer')
+  assert.equal(embeddingReads(), 1)
+  await views.clusters({ k: 3, limit: 100 })
+  assert.equal(embeddingReads(), 2, 'another k is another clustering')
+
+  fingerprintRows = fingerprintRows.map((r, i) => (i ? r : { ...r, first: r.first + 0.5 })) // re-embedded
+  const fresh = await views.clusters({ k: 2, limit: 100 })
+  assert.notEqual(fresh, a)
+  assert.equal(embeddingReads(), 3, 'a changed embedding clusters again')
 })
 
 test('the path is a bounded shortest path; missing memories are 404 and no path is an answer', async () => {

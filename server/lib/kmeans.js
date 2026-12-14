@@ -1,8 +1,9 @@
 // Spherical k-means over embedding vectors: each vector is scaled to unit length, so squared distance and cosine
-// similarity order the same way. Seeded k-means++ start, so the same vectors give the same clusters. Async: it
-// yields to the event loop between seeding steps and every few million multiplications, so a few thousand
-// 768-dimension vectors never hold the server for more than a few tens of milliseconds at a time.
+// similarity order the same way. Seeded k-means++ start, so the same vectors give the same clusters. Async: seeding
+// and every assignment pass yield to the event loop after about SLICE multiplications, so other requests wait a few
+// milliseconds at a time, however many vectors there are (measured: about 15 ms at most for 5,000 768-dimension vectors).
 const yieldToLoop = () => new Promise((resolve) => setImmediate(resolve))
+const SLICE = 2e6
 
 // mulberry32: a small seeded PRNG, enough to pick starting centroids repeatably
 const seededRandom = (seed) => {
@@ -63,11 +64,13 @@ const seedCentroids = async (data, n, dim, k, random) => {
     }
     return n - 1
   }
+  const rowsPerSlice = Math.max(1, Math.floor(SLICE / dim))
   let pick = Math.floor(random() * n)
   for (let c = 0; c < k; c++) {
     centroids.set(data.subarray(pick * dim, pick * dim + dim), c * dim)
     let total = 0
     for (let i = 0; i < n; i++) {
+      if (i > 0 && i % rowsPerSlice === 0) await yieldToLoop()
       const d = distance(i, centroids, c * dim)
       if (d < nearest[i]) nearest[i] = d
       total += nearest[i]
@@ -83,6 +86,7 @@ const seedCentroids = async (data, n, dim, k, random) => {
       const candidate = draw(total)
       let sum = 0
       for (let i = 0; i < n; i++) {
+        if (i > 0 && i % rowsPerSlice === 0) await yieldToLoop()
         trial[i] = Math.min(nearest[i], distance(i, data, candidate * dim))
         sum += trial[i]
       }
@@ -109,8 +113,8 @@ async function kmeans(vectors, k, { seed = 1, maxIterations = 30 } = {}) {
   const clusters = Math.max(1, Math.min(k, n))
   const data = normalizeRows(vectors, dim)
   const centroids = await seedCentroids(data, n, dim, clusters, seededRandom(seed))
-  // Rows per slice of an assignment pass: about 8 million multiplications between yields
-  const rowsPerSlice = Math.max(1, Math.floor(8e6 / (dim * clusters)))
+  const rowsPerSlice = Math.max(1, Math.floor(SLICE / (dim * clusters)))
+  const sumRowsPerSlice = Math.max(1, Math.floor(SLICE / dim))
   const assignments = new Int32Array(n).fill(-1)
   const similarity = new Float32Array(n)
   const sums = new Float64Array(clusters * dim)
@@ -139,6 +143,7 @@ async function kmeans(vectors, k, { seed = 1, maxIterations = 30 } = {}) {
     sums.fill(0)
     counts.fill(0)
     for (let i = 0; i < n; i++) {
+      if (i > 0 && i % sumRowsPerSlice === 0) await yieldToLoop()
       const c = assignments[i]
       counts[c]++
       for (let j = 0; j < dim; j++) sums[c * dim + j] += data[i * dim + j]

@@ -10,6 +10,7 @@
  *   the tags, or failing those the words, that set it apart from the rest.
  * - Path: Neo4j's shortest path over RELATES_TO and MENTIONS between two memories, at most 8 steps.
  */
+const crypto = require('crypto')
 const neo4j = require('neo4j-driver')
 const { HttpError } = require('../lib/http-error')
 const { toNumber } = require('../lib/neo4j-number')
@@ -17,6 +18,8 @@ const { parseLimit } = require('../lib/pagination')
 const { kmeans } = require('../lib/kmeans')
 const { getNeo4jService } = require('./neo4j-service')
 const { neo4jDateToISO } = require('./memory-service')
+const { resolveLineage } = require('./federation/records/record-lineage')
+const { verifyRecord } = require('./federation/records/record-format')
 
 const PREVIEW_LENGTH = 200
 const EVENT_PREVIEW_LENGTH = 120
@@ -32,6 +35,7 @@ const MAX_CLUSTER_MEMORIES = 5000
 const MIN_K = 2
 const MAX_K = 24
 const AUTO_MAX_K = 12
+const MAX_CACHED_CLUSTERINGS = 8
 const MIN_CLUSTER_MEMORIES = 4
 const DEFAULT_PATH_DEPTH = 6
 const MAX_PATH_DEPTH = 8
@@ -137,24 +141,42 @@ const chooseUnit = (first, last, requested) => {
   return unit
 }
 
-const EVENT_KINDS = { publish: 'publish', patch: 'patch', invalidate: 'withdraw', annotate: 'note' }
-
-// Timeline events from the record log: the records of every root a memory points at, with the memory's view of
-// each version (the one it points at is current, the others superseded)
-const recordEvents = (entries, recorded) => {
+// Timeline events of the records of every root a memory points at, as the lineage accepts them: the root and the
+// patches of its author (current or superseded), the author's withdrawal and the notes, which anyone may sign and
+// carry their signer. A patch or withdrawal signed by anyone else, or a patch signed after the withdrawal, is held in
+// the store but changes nothing, so it is not shown. `entries` are the store's log entries (dated when each record
+// reached this server); `recordOf(cid)` gives a held record, or null when it cannot be read.
+const recordEvents = (entries, recordOf, recorded) => {
   const byRoot = new Map()
   for (const row of recorded) if (!byRoot.has(row.root)) byRoot.set(row.root, row)
-  const events = []
+  const groups = new Map()
   for (const entry of entries) {
-    const kind = EVENT_KINDS[entry.kind]
     const root = entry.kind === 'publish' ? entry.cid : entry.root
-    const memory = kind && typeof entry.at === 'string' ? byRoot.get(root) : null
-    if (!memory) continue
-    const event = { at: entry.at, kind, memoryId: memory.id, category: memory.category, preview: memory.preview, root, cid: entry.cid }
-    if (kind === 'publish' || kind === 'patch') event.status = entry.cid === (memory.head || root) ? 'current' : 'superseded'
-    if (kind === 'patch') event.replaces = entry.target
-    if (memory.imported) event.imported = true
-    events.push(event)
+    if (!byRoot.has(root) || typeof entry.at !== 'string') continue
+    if (!groups.has(root)) groups.set(root, [])
+    groups.get(root).push(entry)
+  }
+  const events = []
+  for (const [root, group] of groups) {
+    const items = group.flatMap((entry) => {
+      const record = recordOf(entry.cid)
+      return record ? [{ cid: entry.cid, record }] : []
+    })
+    if (!items.some((item) => item.cid === root && item.record.kind === 'publish')) continue
+    const lineage = resolveLineage(root, items, recordOf)
+    const memory = byRoot.get(root)
+    const arrived = new Map(group.map((entry) => [entry.cid, entry.at]))
+    const event = (cid, kind, extra) => ({
+      at: arrived.get(cid), kind, memoryId: memory.id, category: memory.category, preview: memory.preview, root, cid,
+      ...(memory.imported ? { imported: true } : {}), ...extra
+    })
+    for (const { cid, record, status } of lineage.versions) {
+      events.push(cid === root ? event(cid, 'publish', { status }) : event(cid, 'patch', { status, replaces: record.target }))
+    }
+    if (lineage.withdrawn) events.push(event(lineage.withdrawn.cid, 'withdraw'))
+    for (const { cid, record } of lineage.annotations) {
+      events.push(event(cid, 'note', { author: record.author, byAuthor: record.author === lineage.author }))
+    }
   }
   return events
 }
@@ -376,13 +398,50 @@ function createMemoryGraphViews({ db = getNeo4jService(), recordStore = () => re
     return rows.map((r) => ({ ...r, imported: r.source === 'record' }))
   }
 
+  // The fields a lineage reads of each held record that verifies, by CID: a CID's bytes never change, so a record is
+  // read and verified once; one that cannot be read is tried again next time
+  const lineageFields = new Map()
+  const readRecords = async (store, entries, recorded) => {
+    const roots = new Set(recorded.map((r) => r.root))
+    for (const entry of entries) {
+      if (lineageFields.has(entry.cid) || !roots.has(entry.kind === 'publish' ? entry.cid : entry.root)) continue
+      const held = await store.get(entry.cid).catch(() => null)
+      const verified = held ? verifyRecord(held.bytes, entry.cid) : null
+      if (!verified?.ok) continue
+      const { kind, root, target, author, createdAt, prev, note } = verified.record
+      lineageFields.set(entry.cid, { kind, root, target, author, createdAt, prev, note })
+    }
+    return (cid) => lineageFields.get(cid) ?? null
+  }
+
   const timeline = async (options = {}) => {
     await requireDb('the memory timeline')
     const [days, merges, recorded] = await Promise.all([dayCounts(), mergeEvents(), recordedMemories()])
-    const entries = recorded.length ? await recordStore().list() : []
-    const events = [...recordEvents(entries, recorded), ...merges]
+    let events = merges
+    if (recorded.length) {
+      const store = recordStore()
+      const entries = await store.list()
+      events = [...recordEvents(entries, await readRecords(store, entries, recorded), recorded), ...merges]
+    }
     return buildTimeline({ days, events, ...options })
   }
+
+  // What the newest `limit` memories look like to clustering, without their embeddings: ids, model, the embedding's
+  // size and first and last value (a new embedding changes them), category, tags and preview. Equal fingerprints
+  // give equal clusters, so a cached answer is reused.
+  const clusterFingerprint = async (limit) => {
+    const rows = await db.read(`
+      MATCH (m:Memory)
+      WITH m ORDER BY m.timestamp DESC LIMIT $limit
+      RETURN m.id AS id, m.embeddingModel AS model, size(coalesce(m.embedding, [])) AS size,
+             m.embedding[0] AS first, m.embedding[-1] AS last, m.category AS category, m.tags AS tags,
+             left(coalesce(m.content, ''), $previewLength) AS preview
+    `, { limit: neo4j.int(limit), previewLength: neo4j.int(PREVIEW_LENGTH) })
+    const hash = crypto.createHash('sha256')
+    for (const r of rows) hash.update(JSON.stringify([r.id, r.model, toNumber(r.size, 0), r.first, r.last, r.category, r.tags, r.preview]))
+    return hash.digest('hex')
+  }
+  const clusterCache = new Map() // `${k}:${limit}` -> { fingerprint, result }, the newest MAX_CACHED_CLUSTERINGS
 
   const clusters = async ({ k = null, limit = DEFAULT_CLUSTER_MEMORIES } = {}) => {
     await requireDb('computing topic clusters')
@@ -390,13 +449,20 @@ function createMemoryGraphViews({ db = getNeo4jService(), recordStore = () => re
     const key = `${k ?? 'auto'}:${limit}`
     if (inFlight.has(key)) return inFlight.get(key)
     const run = (async () => {
+      const fingerprint = await clusterFingerprint(limit)
+      const cached = clusterCache.get(key)
+      if (cached?.fingerprint === fingerprint) return cached.result
       const rows = await db.read(`
         MATCH (m:Memory)
         WITH m ORDER BY m.timestamp DESC LIMIT $limit
         RETURN m.id AS id, m.category AS category, m.tags AS tags,
                left(coalesce(m.content, ''), $previewLength) AS preview, m.embedding AS embedding, m.embeddingModel AS model
       `, { limit: neo4j.int(limit), previewLength: neo4j.int(PREVIEW_LENGTH) })
-      return { limit, ...(await clusterRows(rows, { k })) }
+      const result = { limit, ...(await clusterRows(rows, { k })) }
+      clusterCache.delete(key)
+      clusterCache.set(key, { fingerprint, result })
+      if (clusterCache.size > MAX_CACHED_CLUSTERINGS) clusterCache.delete(clusterCache.keys().next().value)
+      return result
     })()
     inFlight.set(key, run)
     return run.finally(() => inFlight.delete(key))
