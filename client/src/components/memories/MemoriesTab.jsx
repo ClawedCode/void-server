@@ -16,6 +16,7 @@ import toast from 'react-hot-toast';
 import { LoadError, Spinner, confirm } from '../ui';
 import MemoryEditorModal from './MemoryEditorModal';
 import RecordBadge from './RecordBadge';
+import ProvenanceBadges from './ProvenanceBadges';
 import { statusAfterError } from './recordState.js';
 import {
   filterByScope,
@@ -464,6 +465,8 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
                         )}
                       </div>
                     )}
+                    {/* Search results only: which signals found it */}
+                    <ProvenanceBadges provenance={memory.provenance} className="mt-2" />
                   </div>
                 </div>
                 <RecordBadge

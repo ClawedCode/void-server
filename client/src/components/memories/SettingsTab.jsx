@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import ToggleSwitch from '../ui/ToggleSwitch';
 import { LoadError, Spinner } from '../ui';
 import { apiJson } from '../../utils/api';
+import RetrievalSettings from './RetrievalSettings';
 
 // ============================================
 // SETTINGS TAB COMPONENT
@@ -140,6 +141,9 @@ function SettingsTab({ neo4jStatus, fetchStatus }) {
           />
         </div>
       </div>
+
+      {/* Recall tuning: graph, recency, context budget, citations */}
+      <RetrievalSettings />
 
       {/* Neo4j Connection Settings */}
       <div className="card">
