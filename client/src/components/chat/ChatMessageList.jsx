@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, Brain, Quote, Lightbulb } from 'lucide-react';
+import { ChevronDown, Brain, Quote, Lightbulb, Plug } from 'lucide-react';
 import ForkButton from './ForkButton';
 import FoldMarker from './FoldMarker';
 import DebugPanel from './DebugPanel';
 import ReplyActions from './ReplyActions';
 import { parseMessageContent } from './messageContent';
-import { citationView, citationSegments } from './citations';
+import { citationView, citationSegments, citedRefs, pluginContextView } from './citations';
 import { Spinner } from '../ui';
 
 const wordCount = text => (text?.trim() ? text.trim().split(/\s+/).length : 0);
@@ -43,9 +43,26 @@ function ThinkingBlock({ content, expanded }) {
   );
 }
 
+// A chip's tooltip line: a memory's preview, or a plugin block's source and the exact text the reply saw
+const refTitle = r =>
+  r.kind === 'plugin'
+    ? `${r.ref} · from plugin "${r.plugin}" (${r.provider}), plugin-supplied untrusted data:\n${r.preview}`
+    : `${r.ref}: ${r.preview}`;
+
+const refsLabel = refs => {
+  const memories = refs.filter(r => r.kind !== 'plugin').map(r => r.ref);
+  const blocks = refs.filter(r => r.kind === 'plugin').map(r => `${r.ref} from ${r.plugin}`);
+  return [
+    memories.length ? `memory ${memories.join(', ')}` : null,
+    blocks.length ? `plugin-supplied untrusted context ${blocks.join(', ')}` : null,
+  ]
+    .filter(Boolean)
+    .join(' and ');
+};
+
 /**
- * The reply text with each citation bracket drawn as a chip naming the memories it cites. Clicking a chip opens
- * the memory list below the reply with those memories marked.
+ * The reply text with each citation bracket drawn as a chip naming the memories and plugin blocks it cites.
+ * Clicking a chip opens the lists below the reply with those entries marked.
  */
 function CitedText({ segments, onCite }) {
   return (
@@ -56,8 +73,8 @@ function CitedText({ segments, onCite }) {
             key={i}
             type="button"
             onClick={() => onCite(seg.refs.map(r => r.ref))}
-            title={seg.refs.map(r => `${r.ref}: ${r.preview}`).join('\n')}
-            aria-label={`Cites memory ${seg.refs.map(r => r.ref).join(', ')}`}
+            title={seg.refs.map(refTitle).join('\n')}
+            aria-label={`Cites ${refsLabel(seg.refs)}`}
             className={`mx-0.5 px-1 rounded align-baseline font-mono text-[11px] border transition-colors ${
               seg.refs.some(r => r.untrusted)
                 ? 'border-warning/50 text-warning bg-warning/10 hover:bg-warning/20'
@@ -65,7 +82,7 @@ function CitedText({ segments, onCite }) {
             }`}
             data-testid="chat-citation-chip"
           >
-            {seg.refs.map(r => r.ref).join(' · ')}
+            {seg.refs.map(r => (r.kind === 'plugin' ? `${r.ref} ${r.plugin}` : r.ref)).join(' · ')}
           </button>
         ) : (
           <React.Fragment key={i}>{seg.text}</React.Fragment>
@@ -165,11 +182,84 @@ function CitationsBlock({ citations, isOpen, setIsOpen, marked = [] }) {
 }
 
 /**
+ * The plugin context a reply had: every plugin block in its prompt (cited ones first) with the exact text the
+ * reply saw, marked as plugin-supplied untrusted data, then the providers whose block was left out and why.
+ */
+function PluginContextBlock({ entries, isOpen, setIsOpen, marked = [] }) {
+  const view = pluginContextView(entries);
+  if (!view) return null;
+
+  return (
+    <div className="mt-2" data-testid="chat-plugin-context">
+      <button
+        type="button"
+        onClick={() => setIsOpen(!isOpen)}
+        aria-expanded={isOpen}
+        className="touch-target flex items-center gap-1.5 text-xs text-text-tertiary hover:text-text-secondary transition-colors"
+        data-testid="chat-plugin-context-toggle"
+      >
+        <Plug size={12} />
+        <ChevronDown size={14} className={`transition-transform ${isOpen ? '' : '-rotate-90'}`} />
+        <span>{view.label}</span>
+      </button>
+      {isOpen && (
+        <div className="mt-2 space-y-1">
+          <p className="text-[11px] text-warning">
+            Supplied by plugins, not by you: untrusted data, shown exactly as this reply saw it.
+          </p>
+          <ul className="space-y-1">
+            {view.items.map(e => (
+              <li
+                key={e.key}
+                data-testid={`chat-plugin-context-${e.ref || e.key}`}
+                className={`p-2 text-xs rounded border ${
+                  e.ref && marked.includes(e.ref)
+                    ? 'border-warning bg-warning/15 ring-1 ring-warning'
+                    : e.status === 'sent'
+                      ? 'border-warning/40 bg-warning/5'
+                      : 'border-border/50 bg-background/50'
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-2 mb-1 text-[10px]">
+                  {e.ref && <span className="font-mono text-warning">[{e.ref}]</span>}
+                  <span className="text-text-primary font-medium">{e.name}</span>
+                  <span className="text-text-tertiary">{e.provider}</span>
+                  <span className={e.cited ? 'text-warning' : 'text-text-tertiary'}>
+                    {e.statusText}
+                  </span>
+                  {e.status === 'sent' && (
+                    <span className="text-text-tertiary">{e.tokens} tok</span>
+                  )}
+                  {e.flagged && (
+                    <span className="text-error" title="Prompt-injection signals in this text">
+                      flagged: {e.signals.join(', ')}
+                    </span>
+                  )}
+                </div>
+                {e.status === 'sent' &&
+                  (e.text ? (
+                    <div className="text-text-secondary whitespace-pre-wrap break-words">
+                      {e.text}
+                    </div>
+                  ) : (
+                    <div className="text-text-tertiary italic">Text not kept for this reply.</div>
+                  ))}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * One message bubble. AI replies get their reasoning, inline citation chips, the memory list, the metadata line
  * and the reply actions (rate, try again, read aloud, other replies to the same question).
  */
 function MessageBubble({ msg, chat, isLoading, expandThinking, actions }) {
   const [citationsOpen, setCitationsOpen] = useState(false);
+  const [pluginContextOpen, setPluginContextOpen] = useState(false);
   const [marked, setMarked] = useState([]);
   const isReply = msg.role === 'assistant';
   const { thinkContent, memories, displayContent } = isReply
@@ -178,13 +268,15 @@ function MessageBubble({ msg, chat, isLoading, expandThinking, actions }) {
   // Reasoning stored apart from the text (newer replies), or inline in an older reply
   const thinking = isReply ? msg.thinking || thinkContent : null;
   const segments = isReply
-    ? citationSegments(displayContent, msg.content, msg.citations)
+    ? citationSegments(displayContent, msg.content, citedRefs(msg.citations, msg.pluginContext))
     : [{ text: displayContent }];
   const stored = msg.id && !msg.id.startsWith('temp-');
 
+  // A chip opens the list of each kind it cites: memories (M) and plugin blocks (P)
   const cite = refs => {
     setMarked(refs);
-    setCitationsOpen(true);
+    if (refs.some(r => r.startsWith('M'))) setCitationsOpen(true);
+    if (refs.some(r => r.startsWith('P'))) setPluginContextOpen(true);
   };
 
   return (
@@ -213,6 +305,17 @@ function MessageBubble({ msg, chat, isLoading, expandThinking, actions }) {
             isOpen={citationsOpen}
             setIsOpen={open => {
               setCitationsOpen(open);
+              if (!open) setMarked([]);
+            }}
+            marked={marked}
+          />
+        )}
+        {isReply && (
+          <PluginContextBlock
+            entries={msg.pluginContext}
+            isOpen={pluginContextOpen}
+            setIsOpen={open => {
+              setPluginContextOpen(open);
               if (!open) setMarked([]);
             }}
             marked={marked}
