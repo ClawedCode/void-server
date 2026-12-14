@@ -194,7 +194,7 @@ Features: `chat`, `chat-fold` (summaries of long chats), `policy-revise` (chat r
 | Column | What it measures | Source |
 |--------|------------------|--------|
 | **Your ratings** | Share of rated chat replies you marked useful, with the counts in the tooltip. Under 5 ratings it is greyed out as too few to compare | Your ratings in Chat ([CHAT.md](CHAT.md#rating-replies)) |
-| **Re-asked** | Replies you forked back from to ask again: you forked at the reply before the question this reply answered. As a share of the model's chat replies | Forks in Chat |
+| **Re-asked** | Replies you asked again: you used **Try again** on the reply, or forked at the reply before the question it answered. As a share of the model's chat replies | Try again and forks in Chat ([CHAT.md](CHAT.md#trying-again)) |
 | **Branched from** | Replies you forked at to continue another way: kept as a starting point | Forks in Chat |
 | **Bench** | Mean judge score (1-5) of the newest bench run of the current prompt set; amber when the judge scored its own answers | [The bench](#the-bench) |
 | **Failed**, **Refused** | Failed calls as a share of all calls, with the [error kinds](#error-kinds) in the tooltip; refusals counted on their own | Usage ledger |

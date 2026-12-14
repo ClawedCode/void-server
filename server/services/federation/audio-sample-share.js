@@ -34,6 +34,7 @@ const IMPORT_SAMPLE_DEADLINE_MS = 5 * 60 * 1000
 const FETCH_TIMEOUT_MS = 60 * 1000
 
 const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex')
+const base64Length = (bytes) => Math.ceil(bytes / 3) * 4
 
 // The name a peer's file is stored under: never one the owner would choose, the same for the same bytes
 const contentName = (name, hash) => {
@@ -125,6 +126,33 @@ const importBudget = ({ pendingPeerBytes = 0 } = {}) => ({
   deadline: Date.now() + IMPORT_SAMPLE_DEADLINE_MS
 })
 
+// Gets the file `ref` lists ({ sha256, size }) into data/audio/samples as `stored`, its content name: it is
+// there already with these bytes, or it is fetched within the budget, verified against the listed size and
+// hash and checked like an upload. tally.bytes: what the track's files come to so far (incremented).
+// -> { storedAs, error, added }
+const storeContentFile = async (ref, stored, { fetchBytes, budget, samples, tally }) => {
+  const kept = await samples.fingerprint(stored)
+  if (kept && kept.name === stored && kept.sha256 === ref.sha256) return { storedAs: stored, error: null }
+  const left = budget.deadline - Date.now()
+  if (left <= 0) return { storedAs: null, error: 'The import ran out of time for sample files' }
+  if ((tally.bytes += ref.size) > MAX_TRACK_SAMPLE_BYTES || ref.size > budget.bytes) {
+    return { storedAs: null, error: 'More sample data than one import takes' }
+  }
+  if (ref.size > budget.peerBytes) {
+    return { storedAs: null, error: 'This peer\'s tracks waiting for review already hold as much sample data as one peer may' }
+  }
+  const got = await fetchBytes(ref.sha256, { timeout: Math.min(FETCH_TIMEOUT_MS, left) })
+  if (!got.bytes) return { storedAs: null, error: got.error || 'Not received' }
+  if (got.bytes.length !== ref.size || sha256(got.bytes) !== ref.sha256) {
+    return { storedAs: null, error: 'The file received is not the one the signed manifest lists' }
+  }
+  budget.bytes -= got.bytes.length
+  const problem = await samples.add(stored, got.bytes).then(() => null, err => err.message)
+  if (problem) return { storedAs: null, error: problem }
+  budget.peerBytes -= got.bytes.length
+  return { storedAs: stored, error: null, added: true }
+}
+
 /**
  * Brings in the sample files a peer track uses. refs: from manifestSampleRefs (the caller has refused the
  * track when unlistedSamples found anything); fetchBytes(sha256, { timeout }) -> { bytes } or { error };
@@ -138,57 +166,90 @@ const receiveSamples = async (code, refs, { fetchBytes, budget, samples = getAud
   const renames = {}
   const results = []
   const added = []
-  let trackBytes = 0
+  const tally = { bytes: 0 }
   const named = sampleNamesIn(code)
   for (const ref of refs.filter(r => named.has(r.name))) {
-    const result = { name: ref.name, sha256: ref.sha256, size: ref.size, storedAs: null, error: null }
-    results.push(result)
     const own = await samples.fingerprint(ref.name)
     if (own && own.name === ref.name && own.sha256 === ref.sha256) {
       // The owner has these bytes under this name already: nothing to store or rewrite
-      result.storedAs = ref.name
+      results.push({ name: ref.name, sha256: ref.sha256, size: ref.size, storedAs: ref.name, error: null })
       continue
     }
     const stored = renames[ref.name] = contentName(ref.name, ref.sha256)
-    const kept = await samples.fingerprint(stored)
-    if (kept && kept.name === stored && kept.sha256 === ref.sha256) {
-      result.storedAs = stored
-      continue
-    }
-    const left = budget.deadline - Date.now()
-    if (left <= 0) {
-      result.error = 'The import ran out of time for sample files'
-      continue
-    }
-    if ((trackBytes += ref.size) > MAX_TRACK_SAMPLE_BYTES || ref.size > budget.bytes) {
-      result.error = 'More sample data than one import takes'
-      continue
-    }
-    if (ref.size > budget.peerBytes) {
-      result.error = 'This peer\'s tracks waiting for review already hold as much sample data as one peer may'
-      continue
-    }
-    const got = await fetchBytes(ref.sha256, { timeout: Math.min(FETCH_TIMEOUT_MS, left) })
-    if (!got.bytes) {
-      result.error = got.error || 'Not received'
-      continue
-    }
-    if (got.bytes.length !== ref.size || sha256(got.bytes) !== ref.sha256) {
-      result.error = 'The file received is not the one the signed manifest lists'
-      continue
-    }
-    budget.bytes -= got.bytes.length
-    const problem = await samples.add(stored, got.bytes).then(() => null, err => err.message)
-    if (problem) {
-      result.error = problem
-      continue
-    }
-    budget.peerBytes -= got.bytes.length
-    result.storedAs = stored
-    added.push(stored)
+    const got = await storeContentFile(ref, stored, { fetchBytes, budget, samples, tally })
+    results.push({ name: ref.name, sha256: ref.sha256, size: ref.size, storedAs: got.storedAs, error: got.error })
+    if (got.added) added.push(stored)
   }
   const rewritten = rewriteSampleRefs(code, renames)
   return { code: rewritten, samples: results, added, refused: await strayReference(rewritten, results, samples) }
+}
+
+// The entries of a peer track's provenance.samples it did not get, that its code still names by their
+// content names: what can be fetched again
+const missingSamples = (track) => (track?.source === 'federation' ? (track.provenance?.samples || []) : [])
+  .filter(s => !s.storedAs && !nameProblem(s.name) && isHash(s.sha256) && Number.isInteger(s.size) &&
+    s.size > 0 && s.size <= MAX_SAMPLE_FILE_BYTES)
+
+/**
+ * Fetches again the files a peer track did not get (missingSamples), by the hash recorded when it arrived
+ * (from the manifest its source signed), and stores each under the content name its code already names:
+ * the code is not changed. Same checks and budget as receiveSamples. -> { samples, added, filled }: the
+ * track's updated provenance.samples, the names written, and how many files it now has that it lacked.
+ */
+const fillMissingSamples = async (track, { fetchBytes, budget, samples = getAudioSamples() }) => {
+  const named = sampleNamesIn(track.audioCode || '')
+  const missing = new Set(missingSamples(track).filter(s => named.has(contentName(s.name, s.sha256))))
+  const tally = { bytes: track.provenance.samples.filter(s => s.storedAs && s.storedAs !== s.name).reduce((sum, s) => sum + (s.size || 0), 0) }
+  const added = []
+  const updated = []
+  for (const entry of track.provenance.samples) {
+    if (!missing.has(entry)) {
+      updated.push(entry)
+      continue
+    }
+    const got = await storeContentFile(entry, contentName(entry.name, entry.sha256), { fetchBytes, budget, samples, tally })
+    updated.push({ ...entry, storedAs: got.storedAs, error: got.error })
+    if (got.added) added.push(got.storedAs)
+  }
+  return { samples: updated, added, filled: updated.filter((s, i) => s.storedAs && !track.provenance.samples[i].storedAs).length }
+}
+
+/**
+ * Sample files carried inside an export ({ <sha256>: base64 }, beside the signed manifest: they need no
+ * signature of their own, as each is kept only when it hashes to an entry the manifest lists) -> Map
+ * sha256 -> bytes, the well-formed ones within the caps only
+ */
+const inlineSampleFiles = (sampleFiles) => {
+  const files = new Map()
+  if (!sampleFiles || typeof sampleFiles !== 'object' || Array.isArray(sampleFiles)) return files
+  for (const [hash, data] of Object.entries(sampleFiles).slice(0, MAX_SAMPLES_PER_EXPORT)) {
+    if (!isHash(hash) || typeof data !== 'string' || data.length > base64Length(MAX_SAMPLE_FILE_BYTES)) continue
+    files.set(hash, Buffer.from(data, 'base64'))
+  }
+  return files
+}
+
+/**
+ * The files the manifest entries list, as inlineSampleFiles reads them, each once, until their base64
+ * comes to maxBytes (the rest are left out: an importer fetches them by hash, or reports them not
+ * received) -> { files: { <sha256>: base64 }, leftOut }
+ */
+const embedSampleFiles = async (refs, { maxBytes, samples = getAudioSamples() }) => {
+  const files = {}
+  let total = 0
+  let leftOut = 0
+  for (const ref of refs) {
+    if (Object.hasOwn(files, ref.sha256)) continue
+    const encoded = base64Length(ref.size)
+    const read = total + encoded <= maxBytes ? await samples.read(ref.name) : null
+    if (!read || read.sha256 !== ref.sha256) {
+      leftOut++
+      continue
+    }
+    files[ref.sha256] = read.bytes.toString('base64')
+    total += encoded
+  }
+  return { files, leftOut }
 }
 
 // Why rewritten peer code would play a file it did not bring, or null. Each name it uses must be one a file
@@ -221,6 +282,10 @@ const broughtFiles = (track) => (track?.source === 'federation' ? (track.provena
 
 module.exports = {
   exportSampleRefs,
+  missingSamples,
+  fillMissingSamples,
+  inlineSampleFiles,
+  embedSampleFiles,
   manifestSampleRefs,
   findExportableSample,
   unlistedSamples,

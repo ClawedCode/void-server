@@ -21,6 +21,18 @@ const Card = ({ title, icon, children, actions }) => {
   );
 };
 
+// Saves the export as a file: the way to hand it to a peer that cannot fetch from this server
+const downloadExport = data => {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `audio-export-${data.manifest.exportedAt.slice(0, 10)}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
+};
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
 const StatRow = ({ label, value }) => (
   <div className="flex justify-between items-center py-1.5">
     <span className="text-sm text-[var(--color-text-secondary)]">{label}</span>
@@ -41,6 +53,7 @@ export default function AudioSharing() {
   const [exportMood, setExportMood] = useState('');
   const [importJson, setImportJson] = useState('');
   const [dryRun, setDryRun] = useState(false);
+  const [withSamples, setWithSamples] = useState(false);
   const [lastExport, setLastExport] = useState(null);
   const [lastImport, setLastImport] = useState(null);
 
@@ -72,7 +85,7 @@ export default function AudioSharing() {
     setExporting(true);
     const res = await apiJson('/api/federation/audio/export', {
       method: 'POST',
-      body: { mood: exportMood || undefined },
+      body: { mood: exportMood || undefined, includeSampleFiles: withSamples },
       requireSuccess: true,
     }).catch(err => {
       toast.error(err.message);
@@ -83,7 +96,7 @@ export default function AudioSharing() {
     if (!res) return;
 
     setLastExport(res.data);
-    toast.success(`Exported ${res.data.manifest.count} tracks`);
+    toast.success(`Exported ${plural(res.data.manifest.count, 'track')}`);
   };
 
   const handlePublish = async () => {
@@ -149,6 +162,12 @@ export default function AudioSharing() {
 
     toast.success(`Synced ${res.imported} tracks for review (${res.skipped} duplicates)`);
     fetchData();
+  };
+
+  const loadImportFile = async event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file) setImportJson(await file.text());
   };
 
   const copyExport = () => {
@@ -232,6 +251,19 @@ export default function AudioSharing() {
               className="w-full px-3 py-1.5 text-sm rounded bg-[var(--color-bg-primary)] border border-[var(--color-border)] text-[var(--color-text-primary)] placeholder-[var(--color-text-tertiary)]"
             />
           </div>
+          <label className="flex items-start gap-2 text-sm text-[var(--color-text-secondary)]">
+            <input
+              type="checkbox"
+              checked={withSamples}
+              onChange={e => setWithSamples(e.target.checked)}
+              className="mt-1 rounded"
+              data-testid="audio-export-with-samples"
+            />
+            <span>
+              Include the sample files the tracks use, for a peer that cannot fetch them from this
+              server (one reached only through the relay, or by hand)
+            </span>
+          </label>
           <div className="flex gap-2">
             <button
               onClick={handleExport}
@@ -256,15 +288,33 @@ export default function AudioSharing() {
             <div className="mt-2 p-2 rounded bg-[var(--color-bg-primary)] border border-[var(--color-border)]">
               <div className="flex items-center justify-between mb-1">
                 <span className="text-xs text-[var(--color-text-secondary)]">
-                  Exported {lastExport.manifest.count} tracks
+                  Exported {plural(lastExport.manifest.count, 'track')}
+                  {lastExport.sampleFiles &&
+                    ` with ${plural(Object.keys(lastExport.sampleFiles).length, 'sample file')}`}
                 </span>
-                <button
-                  onClick={copyExport}
-                  className="text-xs text-[var(--color-primary)] hover:underline"
-                >
-                  Copy JSON
-                </button>
+                <div className="flex gap-3">
+                  <button
+                    onClick={copyExport}
+                    className="text-xs text-[var(--color-primary)] hover:underline whitespace-nowrap"
+                  >
+                    Copy JSON
+                  </button>
+                  <button
+                    onClick={() => downloadExport(lastExport)}
+                    className="text-xs text-[var(--color-primary)] hover:underline whitespace-nowrap"
+                    data-testid="audio-export-download"
+                  >
+                    Download
+                  </button>
+                </div>
               </div>
+              {lastExport.sampleFilesLeftOut > 0 && (
+                <p className="text-xs text-warning" data-testid="audio-export-samples-left-out">
+                  {plural(lastExport.sampleFilesLeftOut, 'sample file')} did not fit in the export
+                  (it stays within the federation body size). A peer that can reach this server
+                  fetches them by hash; one that cannot gets the tracks without them.
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -274,12 +324,21 @@ export default function AudioSharing() {
       <Card title="Import Tracks" icon={Download}>
         <div className="space-y-3">
           <div>
-            <label
-              htmlFor="audio-import-json"
-              className="block text-xs text-[var(--color-text-secondary)] mb-1"
-            >
-              Paste export JSON
-            </label>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 mb-1 text-xs">
+              <label htmlFor="audio-import-json" className="text-[var(--color-text-secondary)]">
+                Paste export JSON
+              </label>
+              <label className="inline-flex items-center min-h-[44px] sm:min-h-0 text-[var(--color-primary)] hover:underline cursor-pointer">
+                or load an export file
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={loadImportFile}
+                  className="sr-only"
+                  data-testid="audio-import-file"
+                />
+              </label>
+            </div>
             <textarea
               id="audio-import-json"
               value={importJson}
@@ -316,6 +375,8 @@ export default function AudioSharing() {
                 {lastImport.errors?.length > 0 && `, ${lastImport.errors.length} errors`}
                 {lastImport.signatureErrors?.length > 0 &&
                   `, ${lastImport.signatureErrors.length} unsigned or badly signed`}
+                {lastImport.samplesFilled > 0 &&
+                  `, ${plural(lastImport.samplesFilled, 'missing sample file')} received`}
                 {!lastImport.dryRun &&
                   lastImport.imported > 0 &&
                   '. Imported tracks wait in the library until you approve them.'}

@@ -12,7 +12,7 @@ const OPTIONS = [
  */
 function RateButtons({ messageId, rating, onRate, disabled }) {
   return (
-    <div className="flex items-center gap-1 mt-1" data-testid={`chat-rate-${messageId}`}>
+    <div className="flex items-center gap-1" data-testid={`chat-rate-${messageId}`}>
       {OPTIONS.map(({ value, icon, label, active }) => {
         const on = rating === value;
         const Icon = icon;
