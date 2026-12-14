@@ -7,25 +7,29 @@ import OwnRecordsCard from './OwnRecordsCard';
 import MirroredRecordsCard from './MirroredRecordsCard';
 import MirrorSettingsCard from './MirrorSettingsCard';
 import RemotePinsCard from './RemotePinsCard';
+import RecordBurnsCard from './RecordBurnsCard';
 
 const MIRROR_JOB = 'federation-record-mirror';
 const POLL_WHILE_RUNNING_MS = 3000;
 
-// The Records tab: your published records, their remote pins, the ones mirrored from peers and the mirror settings
+// The Records tab: your published records, their remote pins, the ones mirrored from peers, the mirror settings and
+// record burns
 const RecordsPanel = () => {
   const [running, setRunning] = useState(false);
   const load = useCallback(async signal => {
     const get = path => apiJson(path, { signal });
-    const [mirror, own, jobs, status] = await Promise.all([
+    const [mirror, own, jobs, status, burns] = await Promise.all([
       get('/api/federation/records/mirror'),
       get('/api/federation/records/own'),
       get('/api/jobs'),
       // Whether records can be published here; a failed check means not available, with the server's reason
       get('/api/federation/records/status').catch(statusAfterError),
+      // Record burn settings; a failed read only hides that card
+      get('/api/federation/records/burns/settings').catch(() => null),
     ]);
     const job = (jobs.jobs || []).find(j => j.id === MIRROR_JOB);
     setRunning(Boolean(job?.running));
-    return { mirror, own, job, status };
+    return { mirror, own, job, status, burns };
   }, []);
   // Polls only while the mirror job runs, so the page shows when it finishes
   const { data, error, loading, refetch } = useVisibleRefetch(load, {
@@ -58,6 +62,13 @@ const RecordsPanel = () => {
         settings={data.mirror.settings}
         onSaved={refetch}
       />
+      {data.burns && (
+        <RecordBurnsCard
+          key={JSON.stringify(data.burns.settings)}
+          overview={data.burns}
+          onSaved={refetch}
+        />
+      )}
     </div>
   );
 };

@@ -1,0 +1,52 @@
+// client/src/components/federation/burnView.js: the burn badge, the confirmation rows and the burn settings check.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+
+const load = () => import('../../client/src/components/federation/burnView.js')
+
+const MINT = 'ELusVXzUPHyAuPB3M7qemr2Y2KshiWnGXauK17XYpump'
+const weight = (extra) => ({ verified: false, amount: 0, txs: [], pending: [], minimum: 1000, meetsMinimum: false, ...extra })
+
+test('the burn badge says burned, under the minimum, pending or unburned', async () => {
+  const { burnBadge } = await load()
+  assert.deepEqual(burnBadge(weight({ verified: true, amount: 1500, meetsMinimum: true }), MINT), { tone: 'success', label: 'Burned 1,500 $CLAWED', title: 'Verified on chain' })
+  const under = burnBadge(weight({ verified: true, amount: 10 }), MINT)
+  assert.equal(under.tone, 'muted')
+  assert.match(under.title, /under the 1,000 minimum/)
+  assert.equal(burnBadge(weight({ pending: ['tx'] })).label, 'Burn pending')
+  assert.equal(burnBadge(weight()).label, 'Unburned')
+  assert.equal(burnBadge(undefined), null)
+})
+
+test('another mint is not called $CLAWED', async () => {
+  const { tokenLabel } = await load()
+  assert.equal(tokenLabel(MINT), '$CLAWED')
+  assert.equal(tokenLabel('9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin'), 'tokens of 9xQe…VFin')
+})
+
+test('the confirmation shows the exact amount, mint, wallet, network and memo, and confirms those four', async () => {
+  const { quoteRows, confirmOf } = await load()
+  const quote = { id: 'q', amount: '1000', mint: MINT, wallet: 'W', network: 'mainnet-beta', memo: 'void-burn:v1:bafk', balance: 5000, balanceAfter: 4000 }
+  const rows = Object.fromEntries(quoteRows(quote))
+  assert.equal(rows['Amount to burn'], '1000 $CLAWED')
+  assert.equal(rows['Token mint'], MINT)
+  assert.equal(rows['From wallet'], 'W')
+  assert.equal(rows.Network, 'mainnet-beta')
+  assert.equal(rows.Memo, 'void-burn:v1:bafk')
+  assert.equal(rows['Balance after'], '4,000 $CLAWED')
+  assert.deepEqual(confirmOf(quote), { amount: '1000', mint: MINT, wallet: 'W', network: 'mainnet-beta' })
+})
+
+test('amounts and burn settings are checked before they are sent', async () => {
+  const { amountProblem, burnSettingsProblem } = await load()
+  assert.equal(amountProblem('1000', '1000'), null)
+  assert.match(amountProblem('999', '1000'), /minimum/)
+  assert.match(amountProblem('0'), /above 0/)
+  assert.match(amountProblem('-1'), /above 0/)
+  assert.match(amountProblem('1e3'), /above 0/)
+  const ok = { network: 'mainnet-beta', mint: MINT, amounts: { publish: '1000', patch: '250', invalidate: '250', annotate: '100' } }
+  assert.equal(burnSettingsProblem(ok), null)
+  assert.match(burnSettingsProblem({ ...ok, network: 'moon' }), /network/)
+  assert.match(burnSettingsProblem({ ...ok, mint: 'x' }), /mint/)
+  assert.match(burnSettingsProblem({ ...ok, amounts: { ...ok.amounts, invalidate: '' } }), /withdrawal amount/)
+})
