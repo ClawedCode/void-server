@@ -22,7 +22,7 @@
  * unknown to the plugins and label-like brackets in their text are neutralized, so plugin text cannot forge a
  * citation. citePluginContext() then marks which blocks the reply cites and where.
  */
-const { wrapUntrusted, detectInjection, neutralizeTemplateSyntax } = require('../lib/input-sanitizer')
+const { wrapUntrusted, replaceSentinels, detectInjection, neutralizeTemplateSyntax } = require('../lib/input-sanitizer')
 const { scrub } = require('../lib/scrub')
 const { estimateTokens, CHARS_PER_TOKEN } = require('../lib/token-estimate')
 const { neutralizeLabels, findCitations, newCitationTag } = require('./memory-citations')
@@ -39,9 +39,11 @@ const citeLine = (tag) => `Each block has a label such as [P1-${tag}]. When your
 
 const errorCode = (err) => (typeof err?.code === 'string' && /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/.test(err.code) ? err.code : err?.name || 'error')
 
-// Control characters (newlines and tabs kept), runs of blank lines, secrets, template and label syntax
+// Marker brackets as the wrapper shows them (first, so the text kept is exactly the text sent and the label pass
+// sees the brackets the model will read), control characters (newlines and tabs kept), runs of blank lines,
+// secrets, template and label syntax
 const clean = (text) => neutralizeLabels(neutralizeTemplateSyntax(scrub(
-  text.slice(0, MAX_RAW_CHARS)
+  replaceSentinels(text.slice(0, MAX_RAW_CHARS))
     .replace(/\r\n?/g, '\n')
     .replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '')
     .replace(/\n{3,}/g, '\n\n')

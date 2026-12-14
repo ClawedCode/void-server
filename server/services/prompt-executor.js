@@ -424,7 +424,8 @@ async function answerTurn(turn, options) {
     fold,
     memoryContextLength: memoryContext.length,
     memoriesRetrieved: relevantMemories.length,
-    ...(pluginContextUsed.length && { pluginContext: pluginContextUsed })
+    // The block text is in compiledPrompt already
+    ...(pluginContextUsed.length && { pluginContext: pluginContextUsed.map(({ text, ...entry }) => entry) })
   });
 
   // Execute the prompt

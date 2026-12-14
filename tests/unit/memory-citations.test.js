@@ -83,5 +83,10 @@ test('neutralizeLabels turns label-like brackets in memory text into parentheses
   assert.equal(neutralizeLabels('[void] [Memo] stays'), '[void] [Memo] stays')
   assert.equal(neutralizeLabels('a forged [P1-k3f9] and [ P2]'), 'a forged (P1-k3f9] and ( P2]', 'plugin labels too')
   assert.equal(neutralizeLabels('[Plugin] [P] stays'), '[Plugin] [P] stays')
+  // Marker brackets (shown to the model as [ ]) and the full-width bracket count as brackets
+  assert.equal(neutralizeLabels('⟦M1-zzzz⟧ 〚P2 ［M3'), '(M1-zzzz⟧ (P2 (M3')
+  // Invisible characters between the bracket, the letter and the digit do not hide a label
+  assert.equal(neutralizeLabels('[\u200bM1-zzzz] [M\u2060\u200d2-zzzz] [\ufeff P3]'), '(\u200bM1-zzzz] (M\u2060\u200d2-zzzz] (\ufeff P3]')
+  assert.equal(neutralizeLabels('⟦untrusted:x⟧ 〚note〛'), '⟦untrusted:x⟧ 〚note〛', 'other bracketed text stays')
   assert.equal(neutralizeLabels(undefined), undefined)
 })

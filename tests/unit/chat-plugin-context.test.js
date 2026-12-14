@@ -71,6 +71,12 @@ test('provider text reaches the prompt after the history, labelled, and the repl
   assert.equal(entry.description, undefined)
   const message = (await chatService.getMessages(chat.id)).messages.at(-1)
   assert.deepEqual(message.pluginContext, r.pluginContext)
+  // The turn log keeps the outcome; the text is in its compiled prompt, not stored twice
+  const [turn] = await chatService.listTurns(chat.id)
+  const logged = (await chatService.getTurnLogs(chat.id, turn.turn)).request
+  assert.equal(logged.pluginContext[0].label, entry.label)
+  assert.equal(logged.pluginContext[0].text, undefined)
+  assert.ok(logged.compiledPrompt.includes(entry.text))
 
   // The debug view shows every provider, the skipped one included, with the text that was sent
   const debug = r.debug.pluginContext

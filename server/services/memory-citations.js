@@ -32,8 +32,12 @@ const TAG_ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789'
 // One bracket naming one or more tagged labels: [M1-k3f9], [M1-k3f9, P1-k3f9] (M memories, P plugin blocks)
 const LABEL = String.raw`[MP]\d{1,3}-[a-z0-9]{${TAG_LENGTH}}`
 const CITATION_BRACKET = new RegExp(String.raw`\[\s*(${LABEL}(?:\s*[,;]\s*${LABEL})*)\s*\]`, 'g')
-// A bracket in memory or plugin text that opens like a label ([M1], [M1-abcd, [P2 ...)
-const LABEL_LIKE = /\[(?=\s*[MP]\d)/g
+// A bracket in memory or plugin text that opens like a label ([M1], [M1-abcd, [P2 ...). The untrusted-data
+// marker brackets (⟦ 〚, which wrapUntrusted shows to the model as [) and the full-width [ count as brackets, and
+// whitespace or invisible characters (zero-width, word joiner, soft hyphen, BOM) may sit between the bracket,
+// the letter and the digit, so none of them lets text pass for a label.
+const GAP = String.raw`[\s\u00AD\u180E\u200B-\u200F\u2060-\u2064\uFEFF]*`
+const LABEL_LIKE = new RegExp(String.raw`[\[⟦〚［](?=${GAP}[MP]${GAP}\d)`, 'g')
 
 const textOf = (content) => (typeof content === 'string' ? content : content?.text || '')
 
