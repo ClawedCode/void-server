@@ -3,8 +3,9 @@ import { CSS_VARS, MEMORY_CATEGORIES, categoryKey } from '../../theme/themes.js'
 export { MEMORY_CATEGORIES };
 
 // Theme key of a category's color; unknown categories use categoryOther
-const keyOf = category =>
+export const categoryColorKey = category =>
   MEMORY_CATEGORIES.includes(category) ? categoryKey(category) : 'categoryOther';
+const keyOf = categoryColorKey;
 
 // CSS color of a memory category, for style props
 export const categoryColor = category => `var(${CSS_VARS[keyOf(category)]})`;
