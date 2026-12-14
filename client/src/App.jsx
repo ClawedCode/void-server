@@ -16,6 +16,7 @@ const PluginViewer = lazyWithReload(() => import('./pages/PluginViewer'));
 const SettingsPage = lazyWithReload(() => import('./pages/SettingsPage'));
 const ChatPage = lazyWithReload(() => import('./pages/ChatPage'));
 const BranchTreePage = lazyWithReload(() => import('./pages/BranchTreePage'));
+const ChatComparePage = lazyWithReload(() => import('./pages/ChatComparePage'));
 const TemplatesPage = lazyWithReload(() => import('./pages/TemplatesPage'));
 const VariablesPage = lazyWithReload(() => import('./pages/VariablesPage'));
 const MemoriesPage = lazyWithReload(() => import('./pages/MemoriesPage'));
@@ -81,6 +82,7 @@ function App() {
         <Route path="chat" element={<ChatPage />} />
         <Route path="chat/:id" element={<ChatPage />} />
         <Route path="chat/:id/tree" element={<BranchTreePage />} />
+        <Route path="chat/:id/compare" element={<ChatComparePage />} />
         <Route path="prompts/templates" element={<TemplatesPage />} />
         <Route path="prompts/variables" element={<VariablesPage />} />
         <Route path="memories" element={<MemoriesPage />} />

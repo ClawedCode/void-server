@@ -25,6 +25,8 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0019](0019-explainable-memory-recall.md) | Memory recall is explainable: graph in the fusion, decay shielded by importance, budgeted context, cited replies | Accepted |
 | [0020](0020-shared-tracks-carry-samples-by-hash.md) | Shared Strudel tracks carry their sample files by hash | Accepted |
 | [0024](0024-federation-bootstrap-package.md) | The federation protocol is one package (`@clawedcode/federation-bootstrap`), and void-server runs on it | Accepted |
+| [0025](0025-chat-retries-reasoning-and-local-voice.md) | Chat: retries are branches, reasoning is kept apart, voice stays on the device | Accepted |
+| [0026](0026-memory-visualization-on-the-owners-machine.md) | Memory visualization is computed on the owner's machine, bounded, and read-only | Accepted |
 
 ## Writing a new record
 
