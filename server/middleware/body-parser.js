@@ -36,10 +36,10 @@ const CORE_BODY_LIMITS = [
   { prefix: '/api/federation/secure-message', limit: FEDERATION_MAX_BODY_SIZE }
 ];
 
-// Routes that read the body themselves, after their owner check: the IPFS file upload and a Strudel
-// sample upload take raw bytes (a .json file must not be parsed) and a backup restore upload is larger
-// than any cap here.
-const ROUTE_PARSED_PATHS = ['/api/ipfs/pin/file', '/api/audio/samples', '/api/backup/restore/upload'];
+// Routes that read the body themselves, after their owner check: the IPFS file upload, a Strudel sample
+// upload and a dictation recording take raw bytes (a .json file must not be parsed) and a backup restore
+// upload is larger than any cap here.
+const ROUTE_PARSED_PATHS = ['/api/ipfs/pin/file', '/api/audio/samples', '/api/speech/transcribe', '/api/backup/restore/upload'];
 
 // True when a lower-cased request path is the prefix itself or below it (express mounts match case-insensitively)
 const isUnderPrefix = (requestPath, prefix) => requestPath === prefix || requestPath.startsWith(`${prefix}/`);

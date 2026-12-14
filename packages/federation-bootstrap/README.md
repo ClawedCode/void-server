@@ -10,7 +10,8 @@ so a node built with it speaks exactly what void-servers speak.
 - **Verifiable.** Every announcement is signed; a node's ID is the hash of the key that signs for it.
   Any server can challenge yours to prove it holds its key, and yours can challenge theirs.
 - **Small.** Three dependencies (`tweetnacl`, `bs58`, and `undici` for connections whose addresses are checked), no framework: the routes are one
-  `(req, res, next)` handler that works with Express, Connect or plain `http`.
+  `(req, res, next)` handler that works with Express, Connect or plain `http`. The optional relay
+  client (for a server without a public address) adds socket.io-client only for those who use it.
 
 ## Install
 
@@ -136,11 +137,68 @@ Every path is under `/api/federation`. Bodies are JSON.
 
 ## Relay
 
-void-servers behind NAT meet through the relay hub, a socket.io server. Signing in to it takes a
-Solana wallet signature over `relayAuthMessage(serverId)` and a $CLAWED balance, so relay
-participation is not zero-config. This package exports the hub's protocol (`RELAY_EVENTS`,
-`relaySocketUrl`, `relayAuthMessage`, `relayOnlyEndpoint`) and void-server's relay client is built on
-it; a relay client of its own is not part of this release.
+void-servers behind NAT meet through the relay hub, a socket.io server: presence (who is online),
+`relay:peer-joined` and `relay:peer-left`, and messages one server relays to another. The main entry
+exports the hub's protocol (`RELAY_EVENTS`, `relaySocketUrl`, `relayAuthMessage`,
+`relayOnlyEndpoint`). A client is a separate entry point, so a server that does not use the relay
+never loads socket.io:
+
+```bash
+npm install socket.io-client@^4.8   # an optional peer dependency, needed only for the relay client
+```
+
+```js
+const { createFederationBootstrap } = require('@clawedcode/federation-bootstrap')
+const { createRelayClient } = require('@clawedcode/federation-bootstrap/relay-client')
+
+const federation = createFederationBootstrap({ dataDir: './data/federation' }) // no publicUrl needed
+const relay = createRelayClient({
+  identity: federation.identity,
+  manifest: () => federation.manifest(),
+  // A Solana wallet's Ed25519 signature (base58) over the UTF-8 sign-in text
+  signAuth: (message) => ({ publicKey: wallet.publicKey, signature: wallet.sign(message) }),
+  session: { load: () => saved, save: (session) => { saved = session }, clear: () => { saved = null } },
+  onPeer: ({ serverId, manifest, endpoint }) => console.log('online:', serverId, endpoint)
+})
+relay.on('auth-failed', ({ error }) => console.error('relay sign-in failed:', error))
+relay.connect()
+```
+
+**Signing in is the hub's rule, not zero-config:** the wallet must hold the hub's $CLAWED balance,
+or the hub answers `auth-failed`. The client sends exactly what void-server sends: `relay:auth` with
+`{ publicKey, signature, message }` (`message` is `relayAuthMessage(serverId)`), then
+`relay:register` with the manifest. A session the hub issued is passed to `session.save` and tried
+first on the next connect (while it has more than an hour left); when the hub refuses it the client
+signs in again.
+
+| Option | Default | What |
+|--------|---------|------|
+| `relayUrl` | `https://void-mud.onrender.com` | The hub |
+| `allowPrivateRelay` | `false` | Let the hub be on a private address (one on this machine). Without it, the URL must pass the endpoint check and its name must resolve to public addresses only, checked on each connection |
+| `identity` | none | `{ serverId }` of this server |
+| `manifest` | none | What to register with: an object or a function |
+| `signAuth` | none | `(message) => ({ publicKey, signature })`, may be async. Without it there is no sign-in |
+| `session` | none | `{ load, save, clear }` for the hub's session token (`{ sessionToken, expiresAt }`) |
+| `onPeer` | none | Called with `{ serverId, manifest, endpoint, listed }` for each peer online |
+| `reconnect` | `{ delayMs: 5000, maxDelayMs: 30000, attempts: 10 }` | Backoff (doubling with jitter up to `maxDelayMs`), held within 1 s to 5 min and at most 100 attempts |
+| `ackTimeoutMs` | `30000` | How long to wait for the hub to answer sign-in and registration; `0` for no limit |
+| `maxPayloadBytes` | 5 MiB | Largest chunked message payload to parse |
+| `logger` | silent | `{ log, error }` |
+
+Events: `connected`, `disconnected` (reason), `connect-error` (error), `reconnect-failed`,
+`auth-failed` (`{ success: false, error, ... }`), `registered` (`{ serverId, peers }`),
+`peer-joined` (as `onPeer`), `peer-left` (`{ serverId }`), `memories-updated` and `audio-updated`
+(the hub's notices). Members: `connect()`, `disconnect()`, `onMessage(type, handler)`,
+`getConnectedPeers()`, `isPeerConnected(serverId)`, `isConnected`, `isAuthenticated`.
+
+Relayed messages: `federation:ping` and `federation:get-manifest` are answered out of the box;
+`onMessage(type, (from, payload) => answer)` answers others (the answer, or what it resolves to, is
+the acknowledgement), and anything else is acknowledged as `{ received: true, unhandled: true }`.
+`from` is the sender as the hub names it: the hub's word, not a signature. Do not hand data to a
+sender on that word alone; void-server's subclass (`server/services/federation/relay-client-service.js`)
+overrides `refuseSender` and `refuseMessage` to refuse blocked peers and to require the sender's
+signed proof before anything that moves data. `RelayClient` is the class, with every step a hook a
+subclass may override, like `Dht`.
 
 ## Security notes
 

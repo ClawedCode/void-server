@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { RATE_RANGE } from '../../lib/voice';
 
@@ -14,10 +15,33 @@ const DICTATION_STATE = {
     'This browser recognises speech on its vendor’s servers (Chrome sends your audio to Google). Dictation stays off until you allow that on this device.',
 };
 
+// One dictation engine to choose, with what it does here
+const EngineOption = ({ name, value, checked, onChange, label, testId, children }) => (
+  <label
+    className={`flex items-start gap-2 p-2 rounded border cursor-pointer touch-target ${
+      checked ? 'border-primary bg-primary/10' : 'border-border'
+    }`}
+  >
+    <input
+      type="radio"
+      name={name}
+      value={value}
+      checked={checked}
+      onChange={onChange}
+      className="mt-1"
+      data-testid={testId}
+    />
+    <span className="text-sm text-text-primary min-w-0">
+      {label}
+      <span className="block text-xs text-text-secondary">{children}</span>
+    </span>
+  </label>
+);
+
 /**
  * Voice settings for this device: the on-device voice and speed used to read replies aloud, whether network voices
- * may be used, and dictation (on the device when the browser can, cloud recognition only when allowed). Stored in
- * this browser only.
+ * may be used, and dictation: whisper.cpp on the owner's server, or the browser (on the device when it can, cloud
+ * recognition only when allowed). Stored in this browser only.
  */
 function VoiceSettings({ settings, onChange, speech, dictation }) {
   const id = useId();
@@ -95,9 +119,42 @@ function VoiceSettings({ settings, onChange, speech, dictation }) {
 
       <section className="space-y-2 min-w-0">
         <h3 className="text-sm font-medium text-text-primary">Dictation</h3>
-        <p className="text-xs text-text-secondary" data-testid="chat-dictation-state">
-          {DICTATION_STATE[dictation.mode] || DICTATION_STATE.none}
-        </p>
+        <fieldset className="space-y-2">
+          <legend className="sr-only">Dictation engine</legend>
+          <EngineOption
+            name={`${id}-engine`}
+            value="server"
+            checked={settings.dictationEngine === 'server'}
+            onChange={() => onChange({ dictationEngine: 'server' })}
+            label="On your server (whisper.cpp)"
+            testId="chat-dictation-engine-server"
+          >
+            <span data-testid="chat-dictation-server-state">
+              {dictation.server.state === 'ready'
+                ? `Ready (${dictation.server.model} model). The recording goes to your void-server, becomes text there and is not kept.`
+                : dictation.server.state === 'checking'
+                  ? 'Checking your server...'
+                  : `Not set up: ${dictation.server.reason || 'unavailable'}`}
+            </span>
+            {dictation.server.state === 'unavailable' && (
+              <Link to="/settings/ai?view=software" className="block underline mt-1">
+                Set up in Settings › AI › Software
+              </Link>
+            )}
+          </EngineOption>
+          <EngineOption
+            name={`${id}-engine`}
+            value="browser"
+            checked={settings.dictationEngine === 'browser'}
+            onChange={() => onChange({ dictationEngine: 'browser' })}
+            label="In the browser"
+            testId="chat-dictation-engine-browser"
+          >
+            <span data-testid="chat-dictation-state">
+              {DICTATION_STATE[dictation.mode] || DICTATION_STATE.none}
+            </span>
+          </EngineOption>
+        </fieldset>
         {dictation.mode === 'local-install' && (
           <button
             type="button"
@@ -120,12 +177,19 @@ function VoiceSettings({ settings, onChange, speech, dictation }) {
             <span>
               Allow cloud speech recognition on this device
               <span className="block text-xs text-text-tertiary">
-                While you dictate, your audio goes to the browser vendor&apos;s servers. void-server
-                never receives or keeps it.
+                While you dictate in the browser, your audio goes to the browser vendor&apos;s
+                servers. void-server never receives or keeps it.
               </span>
             </span>
           </label>
         )}
+        <p className="text-xs text-text-tertiary" data-testid="chat-dictation-using">
+          {dictation.engine === 'server'
+            ? 'The mic uses your server.'
+            : dictation.engine === 'browser'
+              ? `The mic uses the browser${dictation.mode === 'local' ? ', on this device' : '’s cloud recognition'}.`
+              : 'The mic is off until one of these is ready.'}
+        </p>
       </section>
       <p className="text-xs text-text-tertiary md:col-span-2">
         These settings are kept in this browser only.

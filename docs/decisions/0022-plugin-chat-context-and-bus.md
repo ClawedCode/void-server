@@ -31,6 +31,14 @@ Plugins could not tell the chat anything (a live session, what is playing) and c
 - Prompts carry up to one more budget of context and a turn may wait up to the time limit for providers.
 - Plugins can build on each other without loading code or widening capabilities, at the price of declaring schemas; a manifest typo shows up at load, in `npm run doctor` and as a broken link on the Connections tab.
 - Bus counters and providers' last runs are in memory and reset on restart; the durable record of plugin context is the chat message.
-- Plugin context is not cited like memories; a provider's text is attributed by the server's heading and the stored outcome, not by labels the model echoes.
+- Plugin context is not cited like memories; a provider's text is attributed by the server's heading and the stored outcome, not by labels the model echoes. (Changed by the amendment below.)
+
+## Amendment: plugin context under each reply, and cited
+
+Added with [#364](https://github.com/ClawedCode/void-server/issues/364) and [#365](https://github.com/ClawedCode/void-server/issues/365).
+
+- **The reply keeps the text it saw.** `pluginContext` on the message now holds each sent block's exact text (after cleaning and cutting), so the owner can see what shaped a reply without debug mode and after the turn log is pruned. It is bounded by the plugin context budget and was already in the prompt; providers that were off are still not recorded.
+- **Blocks are cited like memories.** With memory citations on (Settings › Recall), each sent block is labelled `P1`, `P2`, ... with the same random per-reply tag as the memories (`[P1-k3f9]`), and the prompt asks the model to cite the blocks it uses. The tag is drawn after the providers can see anything and they never see it; label-like brackets of either kind (`[M…`, `[P…`) in plugin and memory text are neutralised, so neither can forge a citation of the other or of itself. Only brackets with the reply's own tag count.
+- **Shown as plugin-supplied, untrusted data.** Under each reply that had plugin context, a line counts the blocks in context, cited and left out; opened, it lists each block with its plugin, provider, status, signal codes and exact text, under a note that this is untrusted data from plugins, not the owner. A citation chip names the plugin and shows the exact text, in the warning style used for memories shared by others.
 
 Sources: [#291](https://github.com/ClawedCode/void-server/issues/291), [PLUGINS.md](../PLUGINS.md#chat-context-chatcontext-capability), [CHAT.md](../CHAT.md#plugin-context), `server/services/plugin-context.js`, `server/services/plugin-api/plugin-bus.js`.
