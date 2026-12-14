@@ -4,7 +4,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const express = require('express')
 
-const { createMemoryGraphRouter } = require('../../server/routes/memory-graph')
+const { createMemoryGraphRouter } = require('../../server/routes/memory-graph-reasoning')
 const { errorHandler } = require('../../server/middleware/error-handler')
 
 const ENT = 'ent_0123456789ab'

@@ -21,7 +21,7 @@ import SettingsTab from '../components/memories/SettingsTab';
 import MemoryHygienePanel from '../components/memories/MemoryHygienePanel';
 import MemoryInboxPanel from '../components/memories/MemoryInboxPanel';
 import GraphReviewPanel from '../components/memories/GraphReviewPanel';
-import TimelineTab from '../components/memories/TimelineTab';
+import HistoryTab from '../components/memories/HistoryTab';
 import { useWebSocket } from '../contexts/WebSocketContext';
 import { apiJson } from '../utils/api';
 import { lazyWithReload } from '../lib/lazyWithReload';
@@ -33,7 +33,7 @@ const VisualizationTab = lazyWithReload(() => import('../components/memories/Vis
 const TABS = [
   { id: 'memories', label: 'Memories', icon: List },
   { id: 'inbox', label: 'Inbox', icon: Inbox },
-  { id: 'timeline', label: 'Timeline', icon: History },
+  { id: 'history', label: 'History', icon: History },
   { id: 'maintenance', label: 'Maintenance', icon: Wrench },
   { id: 'hygiene', label: 'Hygiene', icon: Sparkles },
   { id: 'visualization', label: 'Visualization', icon: Share2 },
@@ -261,7 +261,7 @@ function MemoriesPage() {
           <GraphReviewPanel onCount={setReviewCount} />
         </div>
       )}
-      {activeTab === 'timeline' && <TimelineTab />}
+      {activeTab === 'history' && <HistoryTab />}
       {activeTab === 'maintenance' && <MaintenanceTab />}
       {activeTab === 'hygiene' && <MemoryHygienePanel />}
       {activeTab === 'visualization' && (

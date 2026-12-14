@@ -437,20 +437,18 @@ async function recordAccess(memoryId) {
   }
 }
 
-/** The most memories the graph view gets (the newest); `truncated` says when there are more */
-const MAX_GRAPH_MEMORIES = 2000;
+/** How many memories the graph view gets by default and at most (the newest); `truncated` says when there are more */
+const DEFAULT_GRAPH_MEMORIES = 2000;
+const MAX_GRAPH_MEMORIES = 5000;
 
 /**
  * Graph data for visualization: { nodes, edges, truncated, limit }. Memory nodes carry id, category, stage,
- * timestamp, tags and a contentPreview; user nodes id and username; edges source, target and type
- * (relates_to or mentions). An edge to a memory beyond the cap is left out.
+ * timestamp, tags, importance, source, recorded (published or imported as a record), withdrawn, merged (how many
+ * duplicates were merged into it) and a contentPreview; user nodes id and username; edges source, target and type
+ * (relates_to or mentions). An edge to a memory beyond the cap is left out. 503 while Neo4j is offline.
  */
-async function getGraphData({ limit = MAX_GRAPH_MEMORIES } = {}) {
-  const neo4j = getNeo4jService();
-
-  if (!await neo4j.isAvailable()) {
-    return { nodes: [], edges: [], truncated: false, limit };
-  }
+async function getGraphData({ limit = DEFAULT_GRAPH_MEMORIES } = {}) {
+  const neo4j = await requireNeo4j('the memory graph');
 
   // One more than the cap tells whether there are more
   const rows = await neo4j.getGraphData(limit + 1);
@@ -463,6 +461,11 @@ async function getGraphData({ limit = MAX_GRAPH_MEMORIES } = {}) {
     stage: toNumber(r.stage),
     timestamp: neo4jDateToISO(r.timestamp),
     tags: r.tags || [],
+    importance: typeof r.importance === 'number' ? r.importance : toNumber(r.importance, 0.5),
+    source: r.source || 'manual',
+    recorded: Boolean(r.recorded),
+    withdrawn: Boolean(r.withdrawn),
+    merged: toNumber(r.merged, 0),
     contentPreview: r.contentPreview || ''
   }));
   const memoryIds = new Set(nodes.map(n => n.id));
@@ -755,6 +758,9 @@ module.exports = {
   getRelatedMemories,
   recordAccess,
   getGraphData,
+  neo4jDateToISO,
+  DEFAULT_GRAPH_MEMORIES,
+  MAX_GRAPH_MEMORIES,
   countMemories,
   getStatistics,
   listScopes,

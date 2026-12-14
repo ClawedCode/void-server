@@ -25,6 +25,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0019](0019-explainable-memory-recall.md) | Memory recall is explainable: graph in the fusion, decay shielded by importance, budgeted context, cited replies | Accepted |
 | [0020](0020-shared-tracks-carry-samples-by-hash.md) | Shared Strudel tracks carry their sample files by hash | Accepted |
 | [0021](0021-memory-graph-reasoning.md) | Memory graph reasoning: entities, supersession and contradictions by review, never by deletion | Accepted |
+| [0026](0026-memory-visualization-on-the-owners-machine.md) | Memory visualization is computed on the owner's machine, bounded, and read-only | Accepted |
 
 ## Writing a new record
 

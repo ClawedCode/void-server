@@ -1,7 +1,8 @@
 /**
  * Memory API Routes
  *
- * Provides REST endpoints for memory CRUD operations and graph visualization.
+ * Provides REST endpoints for memory CRUD operations. Graph visualization data is in memory-graph.js;
+ * entities, links, timelines and graph reasoning are in memory-graph-reasoning.js.
  */
 
 const express = require('express');
@@ -16,7 +17,8 @@ const { parseLimit, parsePage, pageResult } = require('../lib/pagination');
 const { parseMemoryFilters, parseMemorySort } = require('../services/memory-list-query');
 const { createHygieneRouter } = require('./memory-hygiene');
 const { createInboxRouter } = require('./memory-inbox');
-const { createMemoryGraphRouter } = require('./memory-graph');
+const { createGraphRouter } = require('./memory-graph');
+const { createMemoryGraphRouter } = require('./memory-graph-reasoning');
 const { parseScopeList } = require('../services/memory-scope');
 const retrievalSettings = require('../services/memory-retrieval-settings');
 const { HttpError } = require('../lib/http-error');
@@ -120,19 +122,8 @@ router.get('/stats', async (req, res) => {
   });
 });
 
-// GET /api/memories/graph - Graph data for visualization: the newest memories (up to `limit`; `truncated`
-// when there are more), with only the fields the graph shows
-router.get('/graph', async (req, res) => {
-
-  const graphData = await memoryService.getGraphData();
-
-  console.log(`✅ Graph data: ${graphData.nodes.length} nodes, ${graphData.edges.length} edges${graphData.truncated ? ` (newest ${graphData.limit} memories)` : ''}`);
-
-  res.json({
-    success: true,
-    ...graphData
-  });
-});
+// /api/memories/graph, /graph/timeline, /graph/clusters, /graph/path - Visualization data (routes/memory-graph.js)
+router.use('/graph', createGraphRouter());
 
 // GET /api/memories/status - Neo4j connection status
 router.get('/status', async (req, res) => {

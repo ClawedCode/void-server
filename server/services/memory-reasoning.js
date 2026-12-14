@@ -32,7 +32,7 @@ const { parseJsonFromModel } = require('../lib/fenced-json')
 const { dataPath } = require('../utils/data-dir')
 const { activeScopes, scopeOf } = require('./memory-scope')
 const { notWithdrawnImport } = require('./memory-record-state')
-const { VECTOR_INDEX_NAME } = require('./memory-indexes')
+const { VECTOR_INDEX_NAME, sameModel, modelParams, vectorCandidates } = require('./memory-indexes')
 const { ENTITY_KINDS, normalizeKey, findMentions } = require('./memory-entities')
 const { pairHash } = require('./memory-graph-review')
 
@@ -217,10 +217,11 @@ const sameOrShared = `(coalesce(m.scope, 'shared') = coalesce(node.scope, 'share
 // Pairs close in meaning but not duplicates, with no supersession, contradiction or typed relation between them
 const SCAN_PAIRS = `
   MATCH (m:Memory)
-  WHERE m.embedding IS NOT NULL AND size(m.embedding) = $dimension AND ${notWithdrawnImport('m')}
+  WHERE m.embedding IS NOT NULL AND size(m.embedding) = $dimension AND ${notWithdrawnImport('m')} AND ${sameModel('m')}
   CALL db.index.vector.queryNodes($indexName, $neighbours, m.embedding) YIELD node, score
   WITH m, node, score
   WHERE node <> m AND m.id < node.id AND score >= $minScore AND score < $maxScore AND ${notWithdrawnImport('node')}
+    AND ${sameModel('node')}
     AND ${sameOrShared}
     AND NOT EXISTS { MATCH (m)-[:SUPERSEDES|CONTRADICTS]-(node) }
     AND NOT EXISTS { MATCH (m)-[r:RELATES_TO]-(node) WHERE r.kind IS NOT NULL }
@@ -362,9 +363,11 @@ function createMemoryReasoning({
       throw new HttpError(409, 'The scan needs the vector index: check the embedding model on the Hygiene tab and re-embed if asked')
     }
     const rows = await db.read(SCAN_PAIRS, {
+      // Vectors of two embedding models are not comparable: only the current model's are paired
+      ...modelParams({}, status),
       dimension: status.vectorDimension,
       indexName: VECTOR_INDEX_NAME,
-      neighbours: neo4j.int(SCAN_NEIGHBOURS),
+      neighbours: neo4j.int(vectorCandidates(SCAN_NEIGHBOURS, status)),
       minScore: cosineToScore(SCAN_MIN_COSINE),
       maxScore: cosineToScore(SCAN_MAX_COSINE),
       maxPairs: neo4j.int(maxPairs * 3)

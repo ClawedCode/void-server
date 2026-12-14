@@ -80,9 +80,9 @@ export const NAV_ITEMS = [
         keywords: ['review', 'approve', 'imports', 'pending', 'contradictions', 'entities'],
       },
       {
-        id: 'memories-timeline',
-        label: 'Memory timeline',
-        path: '/memories/timeline',
+        id: 'memories-history',
+        label: 'Memory history',
+        path: '/memories/history',
         keywords: ['when did I learn', 'history', 'entities', 'people', 'superseded'],
       },
       {

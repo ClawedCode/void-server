@@ -1,4 +1,4 @@
-// Pure helpers for the memory graph views (Timeline tab, graph review, memory links): labels and summaries,
+// Pure helpers for the memory graph views (History tab, graph review, memory links): labels and summaries,
 // no React, so tests/unit/client-memory-graph.test.js can import them under Node.
 
 export const ENTITY_KINDS = ['person', 'project', 'place', 'organization', 'concept', 'thing'];

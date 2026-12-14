@@ -447,8 +447,8 @@ function Entities() {
   );
 }
 
-// Temporal view of the memory graph: when things were learned, and what the memories are about
-function TimelineTab() {
+// Memories → History: when things were learned, and what the memories are about
+function HistoryTab() {
   return (
     <div className="space-y-6">
       <TopicTimeline />
@@ -457,4 +457,4 @@ function TimelineTab() {
   );
 }
 
-export default TimelineTab;
+export default HistoryTab;
