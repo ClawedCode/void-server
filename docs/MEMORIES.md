@@ -150,7 +150,7 @@ Three views of the memory graph, on the **Graph**, **Timeline** and **Clusters**
 
 **Clusters** - the memories the graph holds, grouped two ways.
 
-- **Topics** - k-means over the memories' embeddings (cosine, a fixed seed so the same graph gives the same topics), computed on this server: **Auto** picks about √(n/2) topics, at most 12, or choose 4 to 24. Each topic is named by the tags that set it apart from the rest (or, when its memories have no telling tags, the words), and shows its size, its cohesion (mean cosine similarity of its memories to its centre), its category mix and the three memories nearest its centre. Only embeddings of the most common size count; memories without one, or embedded by another model, are left out and counted (run Hygiene → Re-embed). **Show in graph** switches the Graph to that grouping and flies to the topic.
+- **Topics** - k-means over the memories' embeddings (cosine, a fixed seed so the same graph gives the same topics), computed on this server: **Auto** picks about √(n/2) topics, at most 12, or choose 4 to 24. Each topic is named by the tags that set it apart from the rest (or, when its memories have no telling tags, the words), and shows its size, its cohesion (mean cosine similarity of its memories to its centre), its category mix and the three memories nearest its centre. Vectors from two models do not compare, so only memories embedded by the most common model (and size) count; memories without an embedding, or embedded by another model, are left out and counted (run Hygiene → Re-embed). **Show in graph** switches the Graph to that grouping and flies to the topic.
 - **Categories** - each category's size, most used tags and a few memories, with **Show in graph**.
 
 ---

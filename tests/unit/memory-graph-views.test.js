@@ -182,10 +182,14 @@ test('clusters fall back to words, skip embeddings of another size and need a fe
   const rows = clusterFixture(2, 10).map((r) => ({ ...r, tags: [] }))
   rows.push({ id: 'old', category: 'void', tags: [], preview: 'x', embedding: [1, 0, 0] })
   rows.push({ id: 'none', category: 'void', tags: [], preview: 'y', embedding: null })
+  // Same size, another model: its vector does not compare with the rest
+  rows.push({ id: 'other-model', category: 'void', tags: [], preview: 'z', embedding: rows[0].embedding, model: 'other' })
   const result = await clusterRows(rows, { k: 2 })
   assert.equal(result.dimension, 12)
-  assert.equal(result.unclustered, 2)
+  assert.equal(result.model, null)
+  assert.equal(result.unclustered, 3)
   assert.equal(result.assignments.old, undefined)
+  assert.equal(result.assignments['other-model'], undefined)
   assert.deepEqual(result.clusters.map((c) => c.termSource), ['words', 'words'])
   assert.deepEqual(result.clusters.map((c) => c.label).sort(), ['subject0', 'subject1'])
 

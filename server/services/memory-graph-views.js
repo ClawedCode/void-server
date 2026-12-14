@@ -257,21 +257,25 @@ const distinctiveTerms = (groups, termsOf) => {
 const autoK = (n) => Math.max(MIN_K, Math.min(AUTO_MAX_K, Math.round(Math.sqrt(n / 2))))
 
 /**
- * Pure apart from k-means: topic clusters of `rows` ({ id, category, tags, preview, embedding }). Only embeddings of
- * the most common size are clustered (the rest wait for Hygiene → Re-embed); memories without one are counted as
+ * Pure apart from k-means: topic clusters of `rows` ({ id, category, tags, preview, embedding, model }). Vectors of
+ * two models do not compare, so only embeddings of the most common model and size are clustered (the rest wait for
+ * Hygiene → Re-embed); a memory without a recorded model counts as its size's. Memories left out are counted as
  * unclustered.
  */
 const clusterRows = async (rows, { k = null } = {}) => {
-  const sizes = new Map()
+  const spaceOf = (row) => (Array.isArray(row.embedding) && row.embedding.length ? `${row.embedding.length}:${row.model || ''}` : null)
+  const spaces = new Map()
   for (const row of rows) {
-    const length = Array.isArray(row.embedding) ? row.embedding.length : 0
-    if (length > 0) sizes.set(length, (sizes.get(length) || 0) + 1)
+    const space = spaceOf(row)
+    if (space) spaces.set(space, (spaces.get(space) || 0) + 1)
   }
-  const dimension = [...sizes].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0] ?? null
-  const embedded = dimension ? rows.filter((r) => Array.isArray(r.embedding) && r.embedding.length === dimension) : []
+  const space = [...spaces].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0] ?? null
+  const embedded = space ? rows.filter((r) => spaceOf(r) === space) : []
+  const dimension = space ? Number(space.split(':')[0]) : null
+  const model = space ? space.slice(space.indexOf(':') + 1) || null : null
   const unclustered = rows.length - embedded.length
   if (embedded.length < MIN_CLUSTER_MEMORIES) {
-    return { k: 0, dimension, considered: rows.length, clustered: 0, unclustered, clusters: [], assignments: {}, note: 'too-few-embedded' }
+    return { k: 0, dimension, model, considered: rows.length, clustered: 0, unclustered, clusters: [], assignments: {}, note: 'too-few-embedded' }
   }
 
   const clusterCount = Math.min(k ?? autoK(embedded.length), embedded.length)
@@ -310,6 +314,7 @@ const clusterRows = async (rows, { k = null } = {}) => {
   return {
     k: clusters.length,
     dimension,
+    model,
     considered: rows.length,
     clustered: embedded.length,
     unclustered,
@@ -389,7 +394,7 @@ function createMemoryGraphViews({ db = getNeo4jService(), recordStore = () => re
         MATCH (m:Memory)
         WITH m ORDER BY m.timestamp DESC LIMIT $limit
         RETURN m.id AS id, m.category AS category, m.tags AS tags,
-               left(coalesce(m.content, ''), $previewLength) AS preview, m.embedding AS embedding
+               left(coalesce(m.content, ''), $previewLength) AS preview, m.embedding AS embedding, m.embeddingModel AS model
       `, { limit: neo4j.int(limit), previewLength: neo4j.int(PREVIEW_LENGTH) })
       return { limit, ...(await clusterRows(rows, { k })) }
     })()
