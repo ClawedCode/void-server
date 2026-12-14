@@ -1,0 +1,59 @@
+import { useState } from 'react';
+import { checkRemotePin, requestRemotePin } from './remotePinsApi.js';
+import { isActive, jobFor, needsReachableNode, pinAction, stateTag } from './remotePinsView.js';
+
+const BTN =
+  'text-xs px-2 py-1 rounded border border-border text-text-secondary hover:bg-border/50 disabled:opacity-50 disabled:cursor-not-allowed touch-target min-h-11 sm:min-h-0';
+
+// The remote pin of one held record: its state, why it failed, the node reachability note while it is active, and
+// Pin on Pinata, Try again or Check now. `status` is GET /api/federation/records/remote-pins (null hides it all);
+// `onChanged` runs after an action.
+const RemotePinControl = ({ cid, status, onChanged }) => {
+  const [busy, setBusy] = useState(false);
+  const job = jobFor(status, cid);
+  const action = pinAction(status, job);
+  if (!status?.configured && !job) return null;
+
+  const run = async request => {
+    setBusy(true);
+    await request();
+    setBusy(false);
+    onChanged?.();
+  };
+  const pin = () => run(() => requestRemotePin(cid));
+  const checkNow = () => run(() => checkRemotePin(cid));
+  const tag = job ? stateTag(job.state) : null;
+
+  return (
+    <div className="space-y-1 min-w-0" data-testid={`remote-pin-${cid}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        {tag && <span className={tag.className}>{tag.label}</span>}
+        {action && (
+          <button
+            type="button"
+            onClick={pin}
+            disabled={busy}
+            className={BTN}
+            data-testid={`remote-pin-action-${cid}`}
+          >
+            {busy ? 'Asking Pinata…' : action.label}
+          </button>
+        )}
+        {isActive(job) && status?.configured && (
+          <button type="button" onClick={checkNow} disabled={busy} className={BTN}>
+            {busy ? 'Checking…' : 'Check now'}
+          </button>
+        )}
+      </div>
+      {job?.state === 'failed' && job.error && <p className="text-xs text-error">{job.error}</p>}
+      {job?.lastCheckError && isActive(job) && (
+        <p className="text-xs text-text-tertiary">Last check failed: {job.lastCheckError}</p>
+      )}
+      {needsReachableNode(job) && job.reachability?.message && (
+        <p className="text-xs text-warning">{job.reachability.message}</p>
+      )}
+    </div>
+  );
+};
+
+export default RemotePinControl;

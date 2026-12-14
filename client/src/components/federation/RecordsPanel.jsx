@@ -6,11 +6,12 @@ import { statusAfterError } from '../memories/recordState.js';
 import OwnRecordsCard from './OwnRecordsCard';
 import MirroredRecordsCard from './MirroredRecordsCard';
 import MirrorSettingsCard from './MirrorSettingsCard';
+import RemotePinsCard from './RemotePinsCard';
 
 const MIRROR_JOB = 'federation-record-mirror';
 const POLL_WHILE_RUNNING_MS = 3000;
 
-// The Records tab: your published records, the ones mirrored from peers and the mirror settings
+// The Records tab: your published records, their remote pins, the ones mirrored from peers and the mirror settings
 const RecordsPanel = () => {
   const [running, setRunning] = useState(false);
   const load = useCallback(async signal => {
@@ -50,6 +51,7 @@ const RecordsPanel = () => {
         </p>
       )}
       <OwnRecordsCard own={data.own} status={data.status} onChanged={refetch} />
+      <RemotePinsCard />
       <MirroredRecordsCard mirror={data.mirror} job={data.job} refetch={refetch} />
       <MirrorSettingsCard
         key={JSON.stringify(data.mirror.settings)}

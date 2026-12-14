@@ -343,6 +343,13 @@ The record mirror ([FEDERATION.md](FEDERATION.md#mirroring-published-records)) f
 - **Owner control.** Settings, drop and block are owner-only. Blocking an author makes the mirror ignore their heads, stops their mirrored corrections and withdrawals from acting on an imported memory (also ones already held) and makes import by CID refuse their records (409); it does not drop what is already held. A drop unpins and deletes a mirrored record only, and never one a memory on this server depends on (the root of a record a memory points at, or a patch or withdrawal of it by the root's author); when the graph cannot be reached it is refused.
 - **Audit.** `federation.record.mirror.settings` (the settings after the change), `federation.record.drop` (the CID, bytes freed, whether it was unpinned), `federation.record.drop-author` (the author, count, bytes, and how many were kept), `federation.record.block` and `federation.record.unblock` (the author).
 
+Remote pins of records on Pinata ([FEDERATION.md](FEDERATION.md#pinning-a-record-on-pinata-by-its-cid)):
+
+- **Owner-only.** `GET /api/federation/records/remote-pins`, `POST /api/federation/records/remote-pins/:cid` and `POST /api/federation/records/remote-pins/:cid/check` need the federation admin role. Only a record CID the record store holds can be pinned (400, 404 otherwise).
+- **What Pinata gets.** The record's CID, a name (`void-record-<cid>`), the key-values `source` and `kind`, and, only when the node is publicly reachable, its public multiaddresses. The record itself is public on IPFS already. The JWT is sent only to Pinata, as a bearer token; the saved capability answer keeps a 16-hex SHA-256 prefix of it, never the JWT.
+- **No re-upload.** The IPFS service's re-upload to Pinata (`pinByHashToPinata`, `POST /api/ipfs/pinata/pin/:cid`) refuses any CID the record store holds, in any spelling (409), so a record never gets another CID.
+- **Audit.** `federation.record.remote-pin` (the CID, the API, the job state and whether a job was reused).
+
 ### Memory Signing
 
 Memories and audio tracks shared via federation are signed twice:

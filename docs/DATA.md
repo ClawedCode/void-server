@@ -291,6 +291,15 @@ The settings and state of the job that mirrors peers' published records ([FEDERA
 - `reconcileWithdrawals`: `true` after a withdrawal was dropped from `pendingApply`; the next run Neo4j answers queues again every mirrored withdrawal of a root a memory points at (a memory may have been made after `memoryRoots` was last refreshed), then sets it back to `false`, unless another withdrawal was dropped meanwhile.
 - `budgetNotified`: whether the storage-budget notification was sent; it is cleared by a run that was neither stopped by the budget nor aborted.
 
+### Remote pins (`data/federation/record-remote-pins.json`)
+
+Remote pins of held records on Pinata by their CID ([FEDERATION.md](FEDERATION.md#pinning-a-record-on-pinata-by-its-cid)), written atomically.
+
+- `capability`: Pinata's last answer on whether the configured key may pin by CID: `key` (the first 16 hex characters of the SHA-256 of the JWT, so an answer belongs to the key it was asked with; never the JWT), `supported`, `api` (`v3` or `legacy`), `checkedAt`, and after a refusal `refusals` (the API, HTTP status and Pinata's short message for each).
+- `jobs`: by CID, `{ cid, kind, source, api, remoteId, state, remoteStatus, error, requestedAt, updatedAt, checkedAt, checks, nextCheckAt, attempts, reachability: { status, message }, lastCheckError? }`. `state` is `queued`, `searching`, `pinned` or `failed`; `remoteStatus` is Pinata's own status; `source` is `own`, `mirrored` or `imported`. Settled jobs past the newest 500 are forgotten; active ones are kept.
+
+Deleting the file forgets the jobs and the capability answer; it does not unpin anything on Pinata.
+
 ### Output policy (`data/policy/`)
 
 `rules.json` holds the rules from **Settings › Policy** (`{ "version": 1, "rules": [...] }`, written atomically, 0600). There is no file until the first save, and no rules means nothing is checked. `violations.jsonl` (0600) gets one line per violation: rule id, action, surface, attempt, time, and a 16-hex sha256 prefix and the length of the checked text, never the text. It rotates to `violations.1.jsonl` at 1 MiB. Deleting `rules.json` removes every rule; deleting the violation files only resets the counts. Format and fields: [AI-SAFETY.md](AI-SAFETY.md#output-policy).
