@@ -20,23 +20,24 @@ const audit = require('../../server/services/audit-log')
 const { buildRecord, cidOf } = require('../../server/services/federation/records/record-format')
 const { createRecordStore, getRecordStore } = require('../../server/services/federation/records/record-store')
 const { createPinataPinByCid, stateOf } = require('../../server/services/federation/records/pinata-pin-by-cid')
-const { createRemotePins, getRemotePins, BACKOFF_MS, UNSUPPORTED, NOT_CONFIGURED } = require('../../server/services/federation/records/record-remote-pin')
+const { createRemotePins, getRemotePins, BACKOFF_MS, MAX_CHECKS_PER_RUN, UNSUPPORTED, NOT_CONFIGURED, KEY_REJECTED } = require('../../server/services/federation/records/record-remote-pin')
 const recordRoutes = require('../../server/routes/federation/records')
 const ipfsService = require('../../server/services/ipfs-service')
 
 test.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
 
 const { publicKey, secretKey } = nacl.sign.keyPair.fromSeed(Buffer.alloc(32, 9))
-const record = buildRecord({
+const makeRecord = (text) => buildRecord({
   kind: 'publish',
   author: bs58.encode(publicKey),
   createdAt: '2026-12-12T00:00:00.000Z',
   prev: null,
   root: null,
   target: null,
-  memory: { text: 'Pattern outlasts the heat.', context: '', category: 'emergence', tags: [], importance: 0.5, stage: 1, timestamp: '2026-12-12T00:00:00.000Z' },
+  memory: { text, context: '', category: 'emergence', tags: [], importance: 0.5, stage: 1, timestamp: '2026-12-12T00:00:00.000Z' },
   note: null
 }, (m) => bs58.encode(nacl.sign.detached(Buffer.from(m, 'utf-8'), secretKey)))
+const record = makeRecord('Pattern outlasts the heat.')
 const CID = record.cid
 const NOT_HELD = cidOf(Buffer.from('a block this server does not hold'))
 const JWT = 'stub-jwt'
@@ -50,6 +51,8 @@ const startPinata = async (t, plan = {}) => {
   app.use(express.json())
   app.use((req, res, next) => {
     calls.push({ method: req.method, path: req.path, query: { ...req.query }, body: req.body, auth: req.get('authorization') })
+    if (state.fail === 'drop') return req.socket.destroy()
+    if (state.retryAfter) res.set('Retry-After', String(state.retryAfter))
     if (state.fail) return res.status(state.fail).json({ error: 'stub failure' })
     next()
   })
@@ -205,10 +208,10 @@ test('an active job is checked with growing backoff until Pinata holds it, then 
   await service.pin(CID)
 
   // Not due yet: nothing is asked
-  assert.deepEqual(await service.runDue(), { checked: 0 })
+  assert.equal((await service.runDue()).checked, 0)
   pinata.state.queue.set(CID, 'searching')
   advance(BACKOFF_MS[0])
-  assert.deepEqual(await service.runDue(), { checked: 1 })
+  assert.equal((await service.runDue()).checked, 1)
   let [job] = (await service.status()).jobs
   assert.equal(job.state, 'searching')
   assert.equal(job.checks, 1)
@@ -233,7 +236,7 @@ test('an active job is checked with growing backoff until Pinata holds it, then 
 
   // A pinned job is not checked again
   advance(BACKOFF_MS.at(-1))
-  assert.deepEqual(await service.runDue(), { checked: 0 })
+  assert.equal((await service.runDue()).checked, 0)
 })
 
 test('a job Pinata gives up on fails with its reason, and can be asked again', async (t) => {
@@ -284,7 +287,7 @@ test('jobs are saved: after a restart the checks go on where they were', async (
   assert.equal((await restarted.status()).jobs[0].state, 'queued')
   pinata.pin(CID)
   advance(BACKOFF_MS[0])
-  assert.deepEqual(await restarted.runDue(), { checked: 1 })
+  assert.equal((await restarted.runDue()).checked, 1)
   assert.equal((await restarted.status()).jobs[0].state, 'pinned')
 })
 
@@ -294,7 +297,7 @@ test('without Pinata set up the due checks ask nothing', async (t) => {
   settings.jwt = ''
   advance(BACKOFF_MS[0])
   const before = pinata.calls.length
-  assert.deepEqual(await service.runDue(), { checked: 0 })
+  assert.equal((await service.runDue()).checked, 0)
   assert.equal(pinata.calls.length, before)
   await assert.rejects(service.checkNow(CID), (err) => err.status === 409)
 })
@@ -360,4 +363,100 @@ test('the remote pin routes: status, pin (202, then 200 when reused) and check, 
   assert.equal(missing.status, 404)
   assert.deepEqual(audits.map((a) => a.action), ['federation.record.remote-pin', 'federation.record.remote-pin'])
   assert.ok(!JSON.stringify({ audits, status: status.body }).includes(JWT))
+})
+
+// Several held records, each with a job asked for
+const pinMany = async (service, store, count) => {
+  const cids = []
+  for (let i = 0; i < count; i++) {
+    const extra = makeRecord(`Thread ${i} of the loom.`)
+    await store.add({ cid: extra.cid, bytes: extra.bytes, origin: 'own' })
+    await service.pin(extra.cid)
+    cids.push(extra.cid)
+  }
+  return cids
+}
+
+const getChecks = (pinata) => pinata.calls.filter((c) => c.method === 'GET').length
+
+test('when Pinata rate-limits a check the run ends and the other due checks wait for its Retry-After', async (t) => {
+  const { service, pinata, store, advance, clock } = await setup(t)
+  await pinMany(service, store, 5)
+  advance(BACKOFF_MS[0])
+  pinata.state.fail = 429
+  pinata.state.retryAfter = 600
+  const before = getChecks(pinata)
+  const result = await service.runDue()
+  assert.deepEqual(result, { checked: 1, deferred: 4 })
+  assert.equal(getChecks(pinata) - before, 1, 'one request, not one per job')
+  for (const job of (await service.status()).jobs) {
+    assert.equal(Date.parse(job.nextCheckAt) - clock.t.getTime(), 600 * 1000, job.cid)
+  }
+  // Nothing is due until the wait is over
+  advance(599 * 1000)
+  assert.equal((await service.runDue()).checked, 0)
+})
+
+test('when Pinata cannot be reached the other due checks wait for their next backoff step', async (t) => {
+  const { service, pinata, store, advance, clock } = await setup(t)
+  await pinMany(service, store, 3)
+  advance(BACKOFF_MS[0])
+  pinata.state.fail = 'drop'
+  const result = await service.runDue()
+  assert.deepEqual(result, { checked: 1, deferred: 2 })
+  const jobs = (await service.status()).jobs
+  assert.ok(jobs.every((j) => Date.parse(j.nextCheckAt) - clock.t.getTime() === BACKOFF_MS[1]))
+  assert.equal(jobs.filter((j) => j.lastCheckError).length, 1)
+})
+
+test('one run checks at most MAX_CHECKS_PER_RUN jobs; the rest stay due for the next', async (t) => {
+  const { service, store, advance } = await setup(t)
+  await pinMany(service, store, MAX_CHECKS_PER_RUN + 3)
+  advance(BACKOFF_MS[0])
+  assert.equal((await service.runDue()).checked, MAX_CHECKS_PER_RUN)
+  assert.equal((await service.runDue()).checked, 3)
+})
+
+for (const refused of [401, 402, 403]) {
+  test(`a ${refused} on v3 falls back to the legacy pinByHash`, async (t) => {
+    const { service } = await setup(t, { plan: { v3: refused } })
+    assert.equal((await service.pin(CID)).job.api, 'legacy')
+  })
+}
+
+test('a 401 from both APIs is a rejected key, not a plan answer, and is not saved', async (t) => {
+  const { service } = await setup(t, { plan: { v3: 401, legacy: 401 } })
+  await assert.rejects(service.pin(CID), (err) => err.status === 409 && err.message === KEY_REJECTED)
+  assert.equal((await service.status()).capability.supported, null)
+})
+
+test('a pinned job can be checked again, and pinned again when Pinata no longer holds it', async (t) => {
+  const { service, pinata, notes } = await setup(t)
+  await service.pin(CID)
+  pinata.pin(CID)
+  assert.equal((await service.checkNow(CID)).state, 'pinned')
+  // Still held: checking again changes nothing and notifies nothing more
+  assert.equal((await service.checkNow(CID)).state, 'pinned')
+  assert.equal(notes.length, 1)
+  pinata.state.pinned.delete(CID)
+  const gone = await service.checkNow(CID)
+  assert.equal(gone.state, 'failed')
+  assert.match(gone.error, /no longer holds/)
+  const again = await service.pin(CID)
+  assert.equal(again.reused, false)
+  assert.equal(again.job.attempts, 2)
+})
+
+test('Check now and the scheduled run share one check: it counts once and notifies once', async (t) => {
+  const { service, pinata, advance, notes } = await setup(t)
+  await service.pin(CID)
+  pinata.pin(CID)
+  advance(BACKOFF_MS[0])
+  const before = getChecks(pinata)
+  const [manual, scheduled] = await Promise.all([service.checkNow(CID), service.runDue()])
+  assert.equal(manual.state, 'pinned')
+  assert.equal(manual.checks, 1)
+  assert.equal(scheduled.checked, 1)
+  assert.equal(getChecks(pinata) - before, 1, 'the pinned file list is read once')
+  assert.equal(notes.length, 1)
 })

@@ -1,17 +1,25 @@
 import { useState } from 'react';
 import { checkRemotePin, requestRemotePin } from './remotePinsApi.js';
-import { isActive, jobFor, needsReachableNode, pinAction, stateTag } from './remotePinsView.js';
+import {
+  checkAction,
+  isActive,
+  jobFor,
+  needsReachableNode,
+  pinAction,
+  stateTag,
+} from './remotePinsView.js';
 
 const BTN =
   'text-xs px-2 py-1 rounded border border-border text-text-secondary hover:bg-border/50 disabled:opacity-50 disabled:cursor-not-allowed touch-target min-h-11 sm:min-h-0';
 
 // The remote pin of one held record: its state, why it failed, the node reachability note while it is active, and
-// Pin on Pinata, Try again or Check now. `status` is GET /api/federation/records/remote-pins (null hides it all);
+// Pin on Pinata, Try again, Check now or Check again. `status` is GET /api/federation/records/remote-pins (null hides it all);
 // `onChanged` runs after an action.
 const RemotePinControl = ({ cid, status, onChanged }) => {
   const [busy, setBusy] = useState(false);
   const job = jobFor(status, cid);
   const action = pinAction(status, job);
+  const check = checkAction(status, job);
   if (!status?.configured && !job) return null;
 
   const run = async request => {
@@ -39,9 +47,9 @@ const RemotePinControl = ({ cid, status, onChanged }) => {
             {busy ? 'Asking Pinata…' : action.label}
           </button>
         )}
-        {isActive(job) && status?.configured && (
+        {check && (
           <button type="button" onClick={checkNow} disabled={busy} className={BTN}>
-            {busy ? 'Checking…' : 'Check now'}
+            {busy ? 'Checking…' : check.label}
           </button>
         )}
       </div>

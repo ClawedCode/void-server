@@ -11,7 +11,7 @@ const { readJson, updateJson } = require('../../../lib/atomic-json')
 const { HttpError } = require('../../../lib/http-error')
 const { dataPath } = require('../../../utils/data-dir')
 const { getScheduler } = require('../../scheduler')
-const { createPinataPinByCid, stateOf } = require('./pinata-pin-by-cid')
+const { createPinataPinByCid, stateOf, isOutage } = require('./pinata-pin-by-cid')
 const { isRecordCid } = require('./record-format')
 
 const JOB_ID = 'federation-record-remote-pins'
@@ -23,12 +23,18 @@ const GIVE_UP_MS = 26 * 60 * 60 * 1000
 // Settled jobs past this many are forgotten, oldest first; active ones always stay
 const MAX_SETTLED = 500
 const ACTIVE = new Set(['queued', 'searching'])
+// At most this many checks per run (one every 30 s): the rest stay due for the next run
+const MAX_CHECKS_PER_RUN = 20
+// A Retry-After longer than this is not waited out in full
+const MAX_RETRY_AFTER_MS = 60 * 60 * 1000
 
 const NOT_CONFIGURED = 'Pinata is not set up. Turn it on and add a JWT on the IPFS page to pin records remotely.'
 const UNSUPPORTED = 'This Pinata plan or API key does not support pinning by CID. It needs a paid Pinata plan and a key allowed to pin by CID (scope org:files:write, or the legacy pinByHash endpoint). Records are never re-uploaded instead: that would give them another CID.'
 const NOT_HELD = 'This server does not hold a record with this CID.'
 const NO_JOB = 'No remote pin of this record was asked for.'
 const GAVE_UP = 'Pinata did not pin the record within a day. Make sure a node holding it is reachable, then try again.'
+const KEY_REJECTED = 'Pinata did not accept the JWT (401): it is invalid or was revoked. Check it on the IPFS page.'
+const GONE = 'Pinata no longer holds the record. Pin it again to bring it back.'
 
 const EMPTY = () => ({ capability: null, jobs: {} })
 
@@ -94,10 +100,10 @@ const createRemotePins = ({ store, pinataConfig, client, reachability, notify, f
 
   /**
    * Ask Pinata to pin a held record by its CID. Resolves { job, reused }: reused when a job for it is already active
-   * or pinned. 400 for anything but a record CID, 404 when the record is not held, 409 when Pinata is not set up or
-   * the plan or key does not support pinning by CID, 502 when Pinata's answer is neither.
+   * or pinned. 400 for anything but a record CID, 404 when the record is not held, 409 when Pinata is not set up,
+   * refuses the JWT, or the plan or key does not support pinning by CID, 502 when Pinata's answer is none of these.
+   * One ask per CID at a time: a second click while Pinata answers the first waits for it and reuses its job.
    */
-  // One ask per CID at a time: a second click while Pinata answers the first waits for it and reuses its job
   const asking = new Map()
   const pin = (cid) => {
     if (asking.has(cid)) return asking.get(cid).then(({ job }) => ({ job, reused: true }))
@@ -131,6 +137,11 @@ const createRemotePins = ({ store, pinataConfig, client, reachability, notify, f
     const at = iso(now())
     const key = keyOf(config.jwt)
 
+    // A 401 from every API is a bad key, not a plan answer: nothing is saved, so a new key is asked afresh
+    if (!result.accepted && result.refusals.every((r) => r.status === 401)) {
+      console.log(`☁️ Pinata refused the JWT while pinning ${cid} (401)`)
+      throw new HttpError(409, KEY_REJECTED)
+    }
     if (!result.accepted) {
       await update((s) => {
         s.capability = { key, supported: false, api: null, checkedAt: at, refusals: result.refusals }
@@ -177,9 +188,18 @@ const createRemotePins = ({ store, pinataConfig, client, reachability, notify, f
     }).catch((err) => console.log(`⚠️ Remote pin notification failed: ${err?.message}`))
   }
 
-  // Ask Pinata how one active job is doing and save the answer; resolves the job as saved
+  // The wait before the next check of a job that has had `checks` checks
+  const backoff = (checks) => BACKOFF_MS[Math.min(checks, BACKOFF_MS.length - 1)]
+  const later = (ms) => iso(new Date(now().getTime() + ms))
+
+  // Ask Pinata how one job is doing and save the answer. Resolves { job, outage }: the job as saved, and when the
+  // check failed in a way that holds for every job (see isOutage) the wait Pinata asked for, if any
   const checkJob = async (job) => {
-    const answer = await pinata.check(job.cid, job.api).catch((err) => ({ failure: err.message }))
+    let outage = null
+    const answer = await pinata.check(job.cid, job.api).catch((err) => {
+      if (isOutage(err)) outage = { retryAfterMs: err.retryAfterMs ?? null }
+      return { failure: err.message }
+    })
     const t = now()
     const next = { ...job, checkedAt: iso(t), checks: job.checks + 1 }
     if (answer.failure) {
@@ -190,13 +210,19 @@ const createRemotePins = ({ store, pinataConfig, client, reachability, notify, f
         next.state = answer.state
         next.remoteStatus = answer.remoteStatus
         next.error = answer.error
+      } else if (job.state === 'pinned') {
+        // Checked again after it was pinned, and Pinata holds it no more (unpinned there)
+        next.state = 'failed'
+        next.remoteStatus = null
+        next.error = GONE
       }
     }
     if (ACTIVE.has(next.state) && t.getTime() - Date.parse(job.requestedAt) > GIVE_UP_MS) {
       next.state = 'failed'
       next.error = GAVE_UP
     }
-    next.nextCheckAt = ACTIVE.has(next.state) ? iso(new Date(t.getTime() + BACKOFF_MS[Math.min(next.checks, BACKOFF_MS.length - 1)])) : null
+    const wait = Math.max(backoff(next.checks), Math.min(outage?.retryAfterMs ?? 0, MAX_RETRY_AFTER_MS))
+    next.nextCheckAt = ACTIVE.has(next.state) ? later(wait) : null
     if (next.state !== job.state) next.updatedAt = iso(t)
     let saved = next
     await update((s) => {
@@ -211,30 +237,77 @@ const createRemotePins = ({ store, pinataConfig, client, reachability, notify, f
       console.log(`☁️ Remote pin of record ${job.cid}: ${next.state}${next.error ? ` (${next.error})` : ''}`)
       if (!ACTIVE.has(next.state)) await settle(next)
     }
-    return saved
+    return { job: saved, outage }
   }
 
-  /** Check one job now, whatever its backoff says. 404 when there is none; a settled job is returned as it is. */
+  // One check per CID at a time: Check now and the scheduled run share it, so one check counts and notifies once.
+  // A caller while a check runs gets its result; a later one reads the job again, with what that check saved.
+  const checking = new Map()
+  const checkCid = (cid, { due = null } = {}) => {
+    if (checking.has(cid)) return checking.get(cid)
+    const run = (async () => {
+      const job = (await read()).jobs[cid]
+      if (!job) return { job: null, outage: null }
+      // A scheduled check of a job another check already moved on is skipped
+      if (due && !(ACTIVE.has(job.state) && (!job.nextCheckAt || Date.parse(job.nextCheckAt) <= due))) return { job, outage: null, skipped: true }
+      return checkJob(job)
+    })().finally(() => checking.delete(cid))
+    checking.set(cid, run)
+    return run
+  }
+
+  /**
+   * Check one job now, whatever its backoff says: an active job, or a pinned one to see whether Pinata still holds
+   * it. 404 when there is none; a failed job is returned as it is.
+   */
   const checkNow = async (cid) => {
     const job = (await read()).jobs[cid]
     if (!job) throw new HttpError(404, NO_JOB)
-    if (!ACTIVE.has(job.state)) return job
+    if (job.state === 'failed') return job
     if (!(await configured())) throw new HttpError(409, NOT_CONFIGURED)
-    return checkJob(job)
+    return (await checkCid(cid)).job
   }
 
-  /** Check every active job whose next check is due. Without Pinata set up nothing is asked. */
+  /**
+   * Check the active jobs whose next check is due, oldest due first, at most MAX_CHECKS_PER_RUN. When a check finds
+   * Pinata unavailable (no answer, 429, 5xx, the key refused), the run ends and every due job it did not reach waits
+   * for Pinata's Retry-After, or else its own next backoff step, so an outage costs one request per run, not one per
+   * job. Without Pinata set up nothing is asked.
+   */
   const runDue = async ({ signal } = {}) => {
-    if (!(await configured())) return { checked: 0 }
+    if (!(await configured())) return { checked: 0, deferred: 0 }
     const t = now().getTime()
-    const due = Object.values((await read()).jobs).filter((j) => ACTIVE.has(j.state) && (!j.nextCheckAt || Date.parse(j.nextCheckAt) <= t))
+    const due = Object.values((await read()).jobs)
+      .filter((j) => ACTIVE.has(j.state) && (!j.nextCheckAt || Date.parse(j.nextCheckAt) <= t))
+      .sort((a, b) => String(a.nextCheckAt ?? '').localeCompare(String(b.nextCheckAt ?? '')))
     let checked = 0
-    for (const job of due) {
+    let outage = null
+    const reached = new Set()
+    for (const job of due.slice(0, MAX_CHECKS_PER_RUN)) {
       if (signal?.aborted) break
-      await checkJob(job)
+      const result = await checkCid(job.cid, { due: t })
+      reached.add(job.cid)
+      if (result.skipped) continue
       checked++
+      if (result.outage) {
+        outage = result.outage
+        break
+      }
     }
-    return { checked }
+    let deferred = 0
+    if (outage) {
+      const retryAfter = Math.min(outage.retryAfterMs ?? 0, MAX_RETRY_AFTER_MS)
+      await update((s) => {
+        for (const { cid } of due) {
+          const job = s.jobs[cid]
+          if (reached.has(cid) || !job || !ACTIVE.has(job.state) || (job.nextCheckAt && Date.parse(job.nextCheckAt) > t)) continue
+          job.nextCheckAt = later(Math.max(retryAfter, backoff(job.checks + 1)))
+          deferred++
+        }
+      })
+      console.log(`⚠️ Pinata is unavailable for remote pin checks; ${deferred} due check(s) put off${outage.retryAfterMs ? ` (Retry-After ${Math.round(outage.retryAfterMs / 1000)}s)` : ''}`)
+    }
+    return { checked, deferred }
   }
 
   let jobId = null
@@ -291,4 +364,4 @@ const getRemotePins = () => {
 // Shutdown hook: removes the job without creating the service
 const stop = () => shared?.stop()
 
-module.exports = { createRemotePins, getRemotePins, stop, BACKOFF_MS, UNSUPPORTED, NOT_CONFIGURED }
+module.exports = { createRemotePins, getRemotePins, stop, BACKOFF_MS, MAX_CHECKS_PER_RUN, UNSUPPORTED, NOT_CONFIGURED, KEY_REJECTED }

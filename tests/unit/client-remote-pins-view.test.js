@@ -62,3 +62,19 @@ test('jobDetail shows Pinata\'s own status and the API, jobFor and typedCid find
   assert.equal(typedCid('  bafk  '), 'bafk')
   assert.equal(typedCid('   '), null)
 })
+
+test('checkAction offers Check now while active and Check again once pinned', async () => {
+  const { checkAction } = await load()
+  assert.deepEqual(checkAction(supported, { state: 'queued' }), { label: 'Check now' })
+  assert.deepEqual(checkAction(supported, { state: 'pinned' }), { label: 'Check again' })
+  assert.equal(checkAction(supported, { state: 'failed' }), null)
+  assert.equal(checkAction(supported, null), null)
+  assert.equal(checkAction(notSetUp, { state: 'pinned' }), null)
+})
+
+test('reusedPinMessage tells a pinned record from a pin under way', async () => {
+  const { reusedPinMessage } = await load()
+  assert.equal(reusedPinMessage({ reused: false, job: { state: 'queued' } }), 'Pinata is looking for the record')
+  assert.match(reusedPinMessage({ reused: true, job: { state: 'pinned' } }), /already holds/)
+  assert.match(reusedPinMessage({ reused: true, job: { state: 'searching' } }), /under way/)
+})

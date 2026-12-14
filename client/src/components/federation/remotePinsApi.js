@@ -1,5 +1,6 @@
 import toast from 'react-hot-toast';
 import { apiJson } from '../../utils/api';
+import { reusedPinMessage } from './remotePinsView.js';
 
 // Requests behind remote pins of records on Pinata, with the toasts the owner sees
 
@@ -9,11 +10,7 @@ const remotePinPath = cid => `/api/federation/records/remote-pins/${encodeURICom
 export const requestRemotePin = cid =>
   apiJson(remotePinPath(cid), { method: 'POST' }).then(
     answer => {
-      toast.success(
-        answer.reused
-          ? 'A remote pin of this record is already under way'
-          : 'Pinata is looking for the record'
-      );
+      toast.success(reusedPinMessage(answer));
       return answer.job;
     },
     err => {

@@ -36,7 +36,26 @@ const messageOf = (data) => {
   return String(typeof raw === 'object' ? JSON.stringify(raw) : raw).slice(0, 300)
 }
 
-const answerError = (what, res) => Object.assign(new Error(`Pinata ${what} answered ${res.status}${messageOf(res.data) ? `: ${messageOf(res.data)}` : ''}`), { status: res.status })
+// Retry-After in ms (seconds or an HTTP date), or null
+const retryAfterOf = (headers, nowMs = Date.now()) => {
+  const raw = headers?.['retry-after']
+  if (!raw) return null
+  const seconds = Number(raw)
+  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(raw) - nowMs
+  return Number.isFinite(ms) && ms > 0 ? ms : null
+}
+
+// An answer that is not 2xx: `status` and, for a 429 or 503 that says so, `retryAfterMs`
+const answerError = (what, res) => Object.assign(
+  new Error(`Pinata ${what} answered ${res.status}${messageOf(res.data) ? `: ${messageOf(res.data)}` : ''}`),
+  { status: res.status, retryAfterMs: retryAfterOf(res.headers) }
+)
+
+/**
+ * Whether a failed request says Pinata (or the way to it, or the key) is unavailable for every job, not only this
+ * one: no answer at all (network, timeout), rate limited, a server error, or the key refused
+ */
+const isOutage = (err) => !err?.status || err.status === 429 || err.status >= 500 || err.status === 401 || err.status === 403
 
 /**
  * Map a Pinata queue status to { state, error }: queued, searching or failed (pinned is never a queue status: a
@@ -144,4 +163,4 @@ const createPinataPinByCid = ({ jwt, baseUrl = PINATA_API, request = httpClient.
   return { submit, check }
 }
 
-module.exports = { createPinataPinByCid, stateOf }
+module.exports = { createPinataPinByCid, stateOf, isOutage, retryAfterOf }
