@@ -6,6 +6,7 @@ import useSseAction from './useSseAction';
 import { Pill, StreamLog, UnavailableNotice } from './ui';
 import { Spinner } from '../ui';
 import { lazyWithReload } from '../../lib/lazyWithReload';
+import AudioEnginesSection from './AudioEnginesSection';
 
 // Loaded on demand: the terminal pulls in xterm
 const SigninTerminalModal = lazyWithReload(() => import('./SigninTerminalModal'));
@@ -148,24 +149,32 @@ const SoftwareTab = () => {
     refresh();
   }, [refresh]);
 
+  // Audio engines install into the data directory, so they are offered in Docker too
+  const withEngines = content => (
+    <div className="space-y-6">
+      {content}
+      <AudioEnginesSection />
+    </div>
+  );
+
   if (!data) {
-    return (
+    return withEngines(
       <div className="flex items-center gap-2 text-[var(--color-text-secondary)]">
         <Spinner size={16} inline />
         Loading software...
       </div>
     );
   }
-  if (data.available === false) return <UnavailableNotice reason={data.reason} />;
+  if (data.available === false) return withEngines(<UnavailableNotice reason={data.reason} />);
   if (!data.software) {
-    return (
+    return withEngines(
       <div className="card text-sm text-[var(--color-error)]">
         Could not load software. Check that void-server is running, then reload.
       </div>
     );
   }
 
-  return (
+  return withEngines(
     <div className="space-y-4" data-testid="ai-software">
       <p className="text-sm text-[var(--color-text-secondary)]">
         The command-line tools that presets can drive. Installs and updates run only when you click.
