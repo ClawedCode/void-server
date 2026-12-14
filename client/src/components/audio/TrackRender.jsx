@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { AudioWaveform, CheckCircle, AlertTriangle } from 'lucide-react';
 import { ProgressBar, Spinner } from '../ui';
+import {
+  INSTALL_PATH,
+  engineEntry,
+  engineLabel,
+  engineOf,
+  engineProblem,
+} from '../../lib/audioEngines.js';
 import { useSocketEvent } from '../../hooks/useSocketEvent';
 import { useOwnerObjectUrl } from '../../hooks/useOwnerObjectUrl';
 import { apiJson } from '../../utils/api';
@@ -48,6 +56,13 @@ const CheckResult = ({ render }) => {
           {stats.durationSec}s &bull; {stats.sampleRate} Hz &bull;{' '}
           {stats.channels === 1 ? 'mono' : 'stereo'} &bull; peak {formatDb(stats.peakDbfs)} &bull;
           loudness {formatDb(stats.loudnessDb)}
+          {render.engine && (
+            <>
+              {' '}
+              &bull; {engineLabel(render.engine)}
+              {render.engineVersion ? ` ${render.engineVersion}` : ''}
+            </>
+          )}
           {/* Audio-only tracks (saved by a plugin) were never rendered here */}
           {typeof render.renderMs === 'number' && (
             <> &bull; rendered in {(render.renderMs / 1000).toFixed(1)}s</>
@@ -65,12 +80,31 @@ const CheckResult = ({ render }) => {
   );
 };
 
+// Why the track cannot be rendered here, with a way to fix it when the engine can be installed
+const EngineMissing = ({ engines, engine }) => {
+  const entry = engineEntry(engines, engine);
+  return (
+    <p className="text-xs text-warning" data-testid="track-render-engine-missing">
+      {engineProblem(engines, engine)}
+      {entry.state && (
+        <>
+          {' '}
+          <Link to={INSTALL_PATH} className="underline">
+            Open Software settings
+          </Link>
+        </>
+      )}
+    </p>
+  );
+};
+
 /**
- * TrackRender - renders the track's Tone.js code offline to a WAV on the server (progress over the
- * socket; a reconnect re-reads the job), then shows the audio checks and a player. onRendered() reloads the
- * track so its `render` metadata (and the Analysis panel) pick up the new file. See docs/MEDIA.md.
+ * TrackRender - renders the track's code offline to a WAV on the server with the track's engine (progress
+ * over the socket; a reconnect re-reads the job), then shows the audio checks and a player. onRendered()
+ * reloads the track so its `render` metadata (and the Analysis panel) pick up the new file. `engines` is
+ * the engine list (null while loading). See docs/MEDIA.md.
  */
-export default function TrackRender({ track, onRendered }) {
+export default function TrackRender({ track, onRendered, engines = null }) {
   const [job, setJob] = useState(null);
   const [starting, setStarting] = useState(false);
   const trackId = track.id;
@@ -139,6 +173,8 @@ export default function TrackRender({ track, onRendered }) {
 
   const percent = Math.round((job?.progress || 0) * 100);
   const { render } = track;
+  const engine = engineOf(track);
+  const problem = engineProblem(engines, engine);
 
   return (
     <div
@@ -154,7 +190,8 @@ export default function TrackRender({ track, onRendered }) {
           <button
             type="button"
             onClick={start}
-            disabled={starting || active}
+            disabled={starting || active || !!problem}
+            title={problem || undefined}
             className="btn btn-secondary btn-sm"
             data-testid="track-render-button"
           >
@@ -169,6 +206,7 @@ export default function TrackRender({ track, onRendered }) {
           testId="track-render-progress"
         />
       )}
+      {problem && !active && <EngineMissing engines={engines} engine={engine} />}
       {job?.status === 'failed' && (
         <p className="text-xs text-error font-mono whitespace-pre-wrap break-words">{job.error}</p>
       )}
@@ -179,8 +217,8 @@ export default function TrackRender({ track, onRendered }) {
         </>
       ) : (
         <p className="text-xs text-[var(--color-text-tertiary)]">
-          Renders the Tone.js code offline to a WAV next to the track, checks it for silence,
-          clipping and DC offset, and makes it available to the Analysis panel.
+          Renders the {engineLabel(engine)} code offline to a WAV next to the track, checks it for
+          silence, clipping and DC offset, and makes it available to the Analysis panel.
         </p>
       )}
     </div>

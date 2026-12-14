@@ -266,11 +266,25 @@ Plugins call it through the `media` capability (`media.analyze({ renderId | path
 
 ## Audio rendering
 
-Library tracks are Tone.js code that the Audio pages play live in the browser (in a sandboxed frame, see [SECURITY.md](SECURITY.md#audio-preview)). The audio renderer turns a track's stored code (`data/audio/library/<trackId>.js`) into a 16-bit PCM WAV next to it, `data/audio/library/<trackId>.wav`, without an audio device: the code runs in a sandboxed headless Chromium inside `Tone.Offline`, so it renders faster than real time and the same code gives the same file. The [soundtrack analysis](DATA.md#soundtrack-analysis) then works on that file, and since its cache is keyed by the file's hash, a new render gets a fresh analysis.
+Library tracks are code for an audio engine that the Audio pages play live in the browser (in a sandboxed frame, see [SECURITY.md](SECURITY.md#audio-preview)). The audio renderer turns a track's stored code (`data/audio/library/<trackId>.js`) into a 16-bit PCM WAV next to it, `data/audio/library/<trackId>.wav`, without an audio device: the code runs in a sandboxed headless Chromium on an offline audio context, so it renders faster than real time and the same code gives the same file. The [soundtrack analysis](DATA.md#soundtrack-analysis) then works on that file, and since its cache is keyed by the file's hash, a new render gets a fresh analysis.
 
-Strudel patterns are not supported yet (the packages are not installed); see [issue #300](https://github.com/ClawedCode/void-server/issues/300).
+### Engines
 
-### Code contract
+A track's `engine` says what its code is written for ([ADR 0015](decisions/0015-audio-engines.md)). A track without one is `tone`.
+
+| Engine | License | Comes with Void Server | Live preview |
+|--------|---------|------------------------|--------------|
+| `tone` (Tone.js 15) | MIT | Yes (the `tone` package) | Yes |
+| `strudel` (Strudel, `@strudel/web` 1.4.0) | AGPL-3.0-or-later | No: the owner installs it from **Settings › AI › Software** into `data/vendor/strudel/` | Yes |
+| `supercollider` | GPL-3.0 | Not available in this version | No |
+
+The checks before rendering, the render itself and the live player dispatch on the engine; everything after the engine has produced samples is shared: the result checks, the 16-bit WAV written by temporary file and rename, the analysis, the `render` metadata, progress events, the one-at-a-time queue and the limits. A track whose engine is not installed (one received from a peer, or written before Strudel was removed) is kept and listed as **Needs Strudel**; its player and **Render to WAV** stay off with a link to install it. Nothing installs an engine by itself.
+
+`GET /api/audio/engines` lists each engine as `{ id, name, license, source, version, installed, available, reason, liveSupported }`, plus `state` (`not-installed`, `installed`, `damaged` or `outdated`) for an engine the owner installs. `reason` says why an engine is not available.
+
+The engine interface (`server/lib/audio-render/engines.js`) is `{ id, name, license, source, liveSupported, status(), check(code, options), render({ code, durationSec, sampleRate, channels, signal, onProgress }) }`; `render` resolves to float channels or the path of a WAV it wrote, and the shared pipeline does the rest. Opt-in engines add `install`, `uninstall` and, with a live player, `loadBuild` and `previewAssets`.
+
+### Code contract (Tone.js)
 
 The code is the body of an `async` function, so top-level `await` works. It runs inside the offline render, with `Tone` (the installed `tone` package, 15.x) as a global:
 
@@ -281,9 +295,9 @@ The code is the body of an `async` function, so top-level `await` works. It runs
 - `Math.random` is seeded, so noise and random choices repeat from run to run. `requestAnimationFrame` callbacks never run (nothing is drawn), so `Tone.Draw` callbacks and visuals stay idle. `setTimeout`/`setInterval` run on the wall clock, not the render clock: anything they trigger lands at an unpredictable place in the audio.
 - AudioWorklet-based nodes work (`Tone.BitCrusher`, and `Tone.FeedbackCombFilter` with what is built on it: `Tone.LowpassCombFilter`, `Tone.Freeverb`, `Tone.JCReverb`, `Tone.PluckSynth`); combined with other effects their output can differ between runs in the last bits.
 
-### Checks before rendering
+### Checks before rendering (Tone.js)
 
-`POST /api/audio/render/check` runs these on any code, and a render runs them on the track's code before queueing. Problems answer 422 `{ error, line, column, errors: [{ line, column, code, message }] }`:
+`POST /api/audio/render/check` runs these on any code (with `engine` absent or `tone`), and a render runs them on the track's code before queueing. Problems answer 422 `{ error, line, column, errors: [{ line, column, code, message }] }`:
 
 | Code | Cause |
 |------|-------|
@@ -297,6 +311,56 @@ The code is the body of an `async` function, so top-level `await` works. It runs
 | `no-tone` / `no-output` | The code never uses `Tone`, or nothing reaches the output (`.toDestination()`, `Tone.Destination`) |
 
 Comments and string contents are ignored by the API checks. These checks explain early what cannot work offline; the sandbox is what keeps the page off the network (see [SECURITY.md](SECURITY.md#audio-renderer)). Wall-clock timers come back as `warnings` (code `wall-clock-timer`) without failing.
+
+### Strudel
+
+[Strudel](https://codeberg.org/uzu/strudel) is a live-coding pattern language (a JavaScript port of TidalCycles). It is AGPL-3.0-or-later, so it is never part of Void Server, its lockfiles, the client bundle or the Docker image: the owner installs it ([Installing Strudel](#installing-strudel)), and a guard test (`tests/unit/guards/no-strudel-bundled.test.js`) fails if any Strudel package or its build shows up in the repository or `client/dist`.
+
+#### Code contract
+
+The code is a Strudel program as the [Strudel REPL](https://strudel.cc) runs it: JavaScript with mini-notation strings, evaluated by Strudel's transpiler with the Strudel functions in scope.
+
+```js
+setcps(0.5)
+$: note("c3 [e3 g3] a2 <f3 d3>").s("sawtooth").lpf(800).gain(0.5)
+$: s("bd ~ sd bd").bank('kit').gain(0.8)
+```
+
+- The pattern heard is the last expression, the `$:` blocks, or the patterns marked with `.play()`. Code that produces none fails with "does not produce a pattern".
+- The tempo is `setcps(n)` (cycles per second, default 0.5), set before the render starts; a tempo that changes over time inside a pattern is not followed.
+- The render queries the first `durationSec` seconds of the pattern and plays every event that starts in them through Strudel's synth engine (superdough) on an offline audio context, so effects and releases can ring into the end. The length is `durationSec` from the request, else 30 s (up to 330). At most 100,000 events fit in one render.
+- Sounds: the built-in synths (`sine`, `sawtooth`, `square`, `triangle`, `supersaw`, `pulse`, the noises) and their effects. **Samples** come from `samples({ name: ... })` with an inline map whose values are `data:audio/...;base64,...` URLs or files in `data/audio/samples/` written as `'samples/<file>'` (letters, digits, `.`, `_`, `-`). Sample paths go in **single quotes**: Strudel reads double-quoted and backtick strings as mini-notation. The sample files a pattern uses travel with the page, at most 32 MiB in all. Sample banks by URL (`samples('github:...')`, `https://...`), General MIDI soundfonts (`gm_*`), Csound and custom AudioWorklets are not available.
+- `Math.random` is seeded with the Tone.js render's seed and Strudel's own randomness is deterministic, so the same code gives the same audio. When several voices overlap, the browser's mixer can sum them in a different order from run to run: samples can differ in the last bits of a float (around 1e-7), occasionally one step of the 16-bit WAV.
+- Mouse and keyboard input (`mousex`, `keyDown`) stay at rest; MIDI, OSC, MQTT and serial outputs do not reach the audio.
+
+#### Checks before rendering
+
+`POST /api/audio/render/check` with `engine: 'strudel'` runs these, as does a Strudel render and the live player. Problems answer 422 like the Tone.js checks:
+
+| Code | Cause |
+|------|-------|
+| `syntax` | The code does not parse as JavaScript |
+| `network`, `dynamic-import`, `worker` | As for Tone.js |
+| `sample-bank` | `samples(...)` with anything but an inline map; `fetchSampleMap`, `registerSamplesPrefix`, `registerSampleSource`, `loadBuffer`, `tables` |
+| `remote-url` | A string that is a URL, or a `github:`/`shabda:` bank |
+| `sample-quotes` | A sample file or inline audio in double quotes or backticks |
+| `sample-missing` | `'samples/<file>'` names a file that is not in `data/audio/samples/` |
+| `sample-file` | Any other string naming an audio file |
+| `soundfont` | A General MIDI soundfont (`gm_...`) |
+| `worklet`, `csound` | Custom AudioWorklets, Csound |
+| `output` | `.midi()`, `.osc()`, `.mqtt()`, `.serial()` |
+| `speech` | `speak` |
+| `input-device` | `getAudioDevices`, `getUserMedia`, `getDisplayMedia` |
+
+Warnings: `wall-clock-timer` (`setTimeout`/`setInterval`) and `interactive` (mouse and keyboard input).
+
+#### Installing Strudel
+
+**Settings › AI › Software › Audio engines › Strudel** installs it, in Docker too (the files go into the data directory, not the image). The install fetches one file from the npm registry, `https://registry.npmjs.org/@strudel/web/-/web-1.4.0.tgz`, checks its SHA-512 integrity against the value pinned in `server/lib/audio-render/strudel/release.js` and each extracted file against a pinned SHA-256, and writes `data/vendor/strudel/1.4.0/` ([DATA.md](DATA.md#audio-engines-datavendor)): the self-contained browser build (`strudel.js`, from the package's `dist/index.js`, which bundles `@strudel/core`, `mini`, `tonal`, `transpiler`, `webaudio` and `superdough`), its `LICENSE`, `package.json`, `SOURCE.txt` with the upstream source URL and `install.json`. Nothing is run while installing. **Remove** deletes `data/vendor/strudel/`; tracks stay in the library.
+
+Each render and each live preview reads the build and checks its SHA-256 again. A missing or changed file shows as **Damaged** and a build of another version (after an update of Void Server) as **Other version**: Strudel is then unavailable until it is installed again. The page shows the license and a link to the source wherever Strudel is offered.
+
+The live player gets the build from `GET /api/audio/engines/strudel/build` and the checked code's sample files from `POST /api/audio/engines/strudel/preview`, and plays the pattern in the sandboxed player frame (no network, the render's seed); it plays the first `durationSec` seconds, as a render would.
 
 ### Checks of the result
 
@@ -320,10 +384,17 @@ Owner only, part of the **Audio** feature. Not mounted on a bootstrap node.
 
 | Route | Response |
 |-------|----------|
-| `POST /api/audio/render/check` | Body `{ code, durationSec?, sampleRate?, channels? }`. `{ success, ok: true, warnings, options }` with the options a render would use; 422 for code problems, 400 for bad input |
-| `POST /api/audio/library/:trackId/render` | Body `{ durationSec?, sampleRate?, channels? }`. `202 { success, trackId, status: 'queued', options }` |
+| `POST /api/audio/render/check` | Body `{ code, engine?, durationSec?, sampleRate?, channels? }`. `{ success, ok: true, engine, warnings, options }` with the options a render would use; 422 for code problems, 400 for bad input or an unknown engine |
+| `POST /api/audio/library/:trackId/render` | Body `{ durationSec?, sampleRate?, channels? }`. `202 { success, trackId, engine, status: 'queued', options }` with the track's engine; 503 when that engine is not installed here |
 | `GET /api/audio/library/:trackId/render` | `{ success, job }`: the queued, running or failed render (`status`, `progress`, and `error`/`line` when failed), or `null` |
 | `GET /api/audio/library/:trackId/audio` | The track's audio file (`<trackId>.wav`, or another format placed there by hand) |
+| `POST /api/audio/library` | Body `{ code, engine?, mood? }`: a new track written by hand (`source: 'manual'`), `201 { success, track }` |
+| `PUT /api/audio/library/:trackId/code` | Body `{ code, engine? }`: replace a track's code (and engine); 409 for a peer track waiting for review |
+| `GET /api/audio/engines` | `{ success, engines }`, see [Engines](#engines) |
+| `POST /api/audio/engines/:engineId/install` | Install an opt-in engine (Strudel); progress lines as server-sent events. From this computer or with the admin token |
+| `DELETE /api/audio/engines/:engineId` | Remove an installed opt-in engine. From this computer or with the admin token |
+| `GET /api/audio/engines/:engineId/build` | The installed, verified browser build (`text/javascript`, `X-Engine-Version`); 503 when it is not installed or damaged |
+| `POST /api/audio/engines/:engineId/preview` | Body `{ code }`: `{ success, version, warnings, samples }` for the live player; 422 for code problems |
 
 Options: `durationSec` above 0 and up to 330, `sampleRate` an integer from 22050 to 48000 (default 44100), `channels` 1 or 2 (default 2). Code is at most 200 KB; the check route takes a 1 MB JSON body. Before queueing, a render answers 400 for a bad id or options, 404 when the track or its code is missing, 422 for code problems, 409 when the track is already queued or rendering or came from a peer and still waits for your approval ([FEDERATION.md](FEDERATION.md#sharing-audio)), and 429 when three renders are queued or running. One render runs at a time. Loading the code is bounded at 30 s and the render at 10 minutes; a runtime error fails the job with the line in the code.
 
@@ -335,4 +406,4 @@ curl -s -X POST http://localhost:4420/api/audio/render/check \
   -d '{"code":"const s = new Tone.Synth().toDestination()\ns.triggerAttackRelease(\"C4\", \"8n\", 0)","durationSec":2}'
 ```
 
-The track page (**Audio › Library › a track**) has **Render to WAV** with progress, the check result and its issues, a player for the WAV (fetched with the owner credential into an object URL), and the Analysis panel, which reads the rendered file.
+**Audio › Library** has **New track** and, on a track's page, **Edit** next to its code: pick the engine, write the code, **Check** it, play it, and save. The track page shows the engine and has **Render to WAV** with progress, the check result and its issues, a player for the WAV (fetched with the owner credential into an object URL), and the Analysis panel, which reads the rendered file.

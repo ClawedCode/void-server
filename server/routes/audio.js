@@ -109,6 +109,27 @@ router.get('/library', async (req, res) => {
 });
 
 /**
+ * POST /api/audio/library - Create a track from code: { code, engine?, mood? } (engine: tone, strudel,
+ * supercollider; docs/MEDIA.md "Audio rendering")
+ */
+router.post('/library', async (req, res) => {
+  const { code, engine, mood } = req.body || {};
+  const track = await libraryService.createTrack({ code, engine, mood });
+  audit.record(req, 'audio.library.create', track.id, { engine: track.engine });
+  res.status(201).json({ success: true, track });
+});
+
+/**
+ * PUT /api/audio/library/:trackId/code - Replace a track's code: { code, engine? }
+ */
+router.put('/library/:trackId/code', async (req, res) => {
+  const { code, engine } = req.body || {};
+  const track = await libraryService.updateTrackCode(req.params.trackId, { code, engine });
+  audit.record(req, 'audio.library.code', track.id, { engine: track.engine });
+  res.json({ success: true, track });
+});
+
+/**
  * GET /api/audio/library/:trackId - Get specific track with audio code
  */
 router.get('/library/:trackId', async (req, res) => {

@@ -75,6 +75,12 @@ jobs:
         env:
           NODE_OPTIONS: '--max-old-space-size=4096'
 
+      # The built bundle must carry no Strudel (AGPL) code: ADR 0015
+      - name: Check the bundle for Strudel
+        run: node --test tests/unit/guards/no-strudel-bundled.test.js
+        env:
+          VOID_GUARD_CLIENT_DIST: '1'
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20

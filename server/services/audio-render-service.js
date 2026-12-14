@@ -1,11 +1,13 @@
 /**
  * Audio render service
  *
- * Renders a library track's Tone.js code offline (headless Chromium, Tone.Offline) to a 16-bit WAV at
- * data/audio/library/<trackId>.wav, next to its metadata and code, and stores the render settings and the
- * audio check result in the track metadata (`render`). The code and options are checked before the job
- * is queued (400/422); one render runs at a time with a small queue (429 when full). Progress goes to the
- * owner's sockets as `audio-render:progress`. See docs/MEDIA.md "Audio rendering".
+ * Renders a library track's code offline to a 16-bit WAV at data/audio/library/<trackId>.wav, next to its
+ * metadata and code, and stores the render settings and the audio check result in the track metadata
+ * (`render`). The track's `engine` (Tone.js unless it says otherwise) checks and renders the code
+ * (lib/audio-render/engines.js); everything after the audio exists is the same for every engine. The code
+ * and options are checked before the job is queued (400/422, 503 when the engine is not installed); one
+ * render runs at a time with a small queue (429 when full). Progress goes to the owner's sockets as
+ * `audio-render:progress`. See docs/MEDIA.md "Audio rendering".
  */
 const crypto = require('crypto')
 const fsp = require('fs').promises
@@ -14,10 +16,12 @@ const { HttpError } = require('../lib/http-error')
 const { assertSafeId } = require('../lib/safe-path')
 const { broadcastToOwner } = require('../utils/broadcast')
 const defaultLibrary = require('./audio-library-service')
-const { encodeWav } = require('../lib/audio/wav')
-const { assertRenderableCode, validateRenderOptions } = require('../lib/audio-render/validate')
+const { encodeWav, parseWav } = require('../lib/audio/wav')
+const { checkError, validateRenderOptions } = require('../lib/audio-render/validate')
 const { checkRenderedAudio } = require('../lib/audio-render/checks')
-const { createAudioRenderRunner } = require('../lib/audio-render/runner')
+const { DEFAULT_ENGINE, engineOf, createEngineRegistry } = require('../lib/audio-render/engines')
+const { createToneEngine } = require('../lib/audio-render/tone-engine')
+const { getAudioEngines } = require('./audio-engine-service')
 const { createSerialQueue, createStatusReporter } = require('../lib/serial-queue')
 
 const MAX_PENDING = 3
@@ -25,18 +29,20 @@ const PROGRESS_EVENT = 'audio-render:progress'
 const PROGRESS_INTERVAL_MS = 250
 const MAX_FAILED_KEPT = 20
 
+// engines: an engine registry (engines.js); `runner` alone stands for a Tone.js-only server (tests)
 const createAudioRenderService = ({
   library = defaultLibrary,
   runner = null,
+  engines = runner ? createEngineRegistry([createToneEngine({ runner })]) : getAudioEngines(),
   broadcast = broadcastToOwner,
   maxPending = MAX_PENDING
 } = {}) => {
-  // The default runner launches its chromium on first use
-  let pageRunner = runner
-  const getRunner = () => pageRunner || (pageRunner = createAudioRenderRunner())
+  // Aborted on close(), so a running render stops with the server
+  const stopping = new AbortController()
 
   const publicJob = (job) => ({
     trackId: job.trackId,
+    engine: job.engine,
     status: job.status,
     progress: job.progress,
     ...job.options,
@@ -47,37 +53,64 @@ const createAudioRenderService = ({
   const emit = (payload) => broadcast(PROGRESS_EVENT, payload)
   const { setStatus, setProgress } = createStatusReporter({ emit, publicJob, intervalMs: PROGRESS_INTERVAL_MS })
 
-  // { code, ...options } -> { ok, warnings, options } or a 400/422
-  const check = (input) => {
-    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'The request body must be a JSON object')
-    const { code, ...rest } = input
-    const { warnings } = assertRenderableCode(code)
-    return { ok: true, warnings, options: validateRenderOptions(rest, code) }
+  // The engine's static checks; a RenderCodeError (422) when the code cannot render
+  const assertRenderable = async (engine, code) => {
+    const result = await engine.check(code)
+    if (!result.ok) throw checkError(result)
+    return result
   }
 
-  const loadCode = async (trackId) => {
+  // { code, engine?, ...options } -> { ok, engine, warnings, options } or a 400/422. Checks never run the
+  // code, so they work while the engine is not installed.
+  const check = async (input) => {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'The request body must be a JSON object')
+    const { code, engine: engineId = DEFAULT_ENGINE, ...rest } = input
+    const engine = engines.get(engineId)
+    const { warnings } = await assertRenderable(engine, code)
+    return { ok: true, engine: engine.id, warnings, options: validateRenderOptions(rest, code) }
+  }
+
+  const loadTrack = async (trackId) => {
     assertSafeId(trackId, 'track id')
     const track = await library.getTrackById(trackId)
     if (!track) throw new HttpError(404, 'Track not found')
     if (defaultLibrary.needsReview(track)) throw new HttpError(409, 'This track came from a peer and is waiting for review: approve it in the library first')
     if (typeof track.audioCode !== 'string') throw new HttpError(404, `Track has no code (expected data/audio/library/${trackId}.js)`)
-    return track.audioCode
+    return track
+  }
+
+  // The track's engine, ready to render: 503 with the reason when it is not installed here
+  const readyEngine = async (id) => {
+    const engine = engines.get(id)
+    const status = await engine.status()
+    if (!status.available) throw new HttpError(503, status.reason || `${engine.name} is not available`)
+    return { engine, version: status.version || null }
   }
 
   const renderTrack = async (trackId, input = {}) => {
-    const code = await loadCode(trackId)
-    assertRenderableCode(code)
+    const track = await loadTrack(trackId)
+    const code = track.audioCode
+    const { engine, version } = await readyEngine(engineOf(track))
+    await assertRenderable(engine, code)
     const options = validateRenderOptions(input, code)
     const existing = queue.jobs.get(trackId)
     if (existing && existing.status !== 'failed') throw new HttpError(409, 'This track is already being rendered')
     if (queue.isFull()) throw new HttpError(429, `The audio render queue is full (${maxPending} renders); try again when one finishes`)
 
-    const job = { trackId, code, options, status: 'queued', progress: 0, createdAt: new Date().toISOString() }
+    const job = { trackId, engine: engine.id, engineVersion: version, code, options, status: 'queued', progress: 0, createdAt: new Date().toISOString() }
     queue.add(job)
-    console.log(`🎵 Audio render queued: ${trackId}, ${options.durationSec} s at ${options.sampleRate} Hz, ${options.channels} channel(s)`)
+    console.log(`🎵 Audio render queued: ${trackId} (${engine.name}), ${options.durationSec} s at ${options.sampleRate} Hz, ${options.channels} channel(s)`)
     emit(publicJob(job))
     queue.pump()
-    return { trackId, status: 'queued', options }
+    return { trackId, engine: engine.id, status: 'queued', options }
+  }
+
+  // An engine's result as Float32 channels: a WAV path is read, then deleted
+  const channelsOf = async (rendered) => {
+    if (!rendered.wavPath) return rendered
+    const bytes = await fsp.readFile(rendered.wavPath).finally(() => fsp.rm(rendered.wavPath, { force: true }))
+    const wav = parseWav(bytes, { keepChannels: true })
+    return { sampleRate: wav.sampleRate, channelData: wav.channelData, pageErrors: rendered.pageErrors || [] }
   }
 
   const run = async (job) => {
@@ -88,15 +121,23 @@ const createAudioRenderService = ({
     const temp = path.join(library.LIBRARY_DIR, `.${trackId}.${crypto.randomBytes(4).toString('hex')}.wav.tmp`)
     setStatus(job, 'rendering')
     try {
-      const rendered = await getRunner().render({ code, ...options }, { onProgress: (p) => setProgress(job, 0.9 * p) })
+      const engine = engines.get(job.engine)
+      const rendered = await channelsOf(await engine.render({
+        code,
+        ...options,
+        signal: stopping.signal,
+        onProgress: (p) => setProgress(job, 0.9 * p)
+      }))
       setStatus(job, 'encoding', 0.9)
-      const result = checkRenderedAudio(rendered.channelData, rendered.sampleRate, { pageErrors: rendered.pageErrors })
+      const result = checkRenderedAudio(rendered.channelData, rendered.sampleRate, { pageErrors: rendered.pageErrors || [] })
       const wav = encodeWav({ sampleRate: rendered.sampleRate, channelData: rendered.channelData })
       await fsp.writeFile(temp, wav)
       await fsp.rename(temp, target)
       const render = {
         file,
         format: 'wav',
+        engine: job.engine,
+        ...(job.engineVersion ? { engineVersion: job.engineVersion } : {}),
         size: wav.length,
         ...options,
         sampleRate: rendered.sampleRate,
@@ -144,9 +185,12 @@ const createAudioRenderService = ({
     return found ? { path: found.file, contentType: defaultLibrary.AUDIO_CONTENT_TYPES[found.ext], name: path.basename(found.file) } : null
   }
 
-  const close = () => (pageRunner ? pageRunner.close() : Promise.resolve())
+  const close = () => {
+    stopping.abort()
+    return engines.close()
+  }
 
-  return { check, renderTrack, status, audioFile, idle: queue.idle, close }
+  return { check, renderTrack, status, audioFile, engines, idle: queue.idle, close }
 }
 
 let instance = null

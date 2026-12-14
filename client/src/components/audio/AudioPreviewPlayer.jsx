@@ -9,6 +9,11 @@ import {
   postToPreview,
   readPreviewMessage,
 } from '../../utils/audio-preview-frame.js';
+import { buildStrudelPreviewDocument } from '../../utils/strudel-preview-frame.js';
+// The Strudel build is a script file, not JSON
+// eslint-disable-next-line no-restricted-imports
+import { apiFetch, apiJson } from '../../utils/api';
+import { DEFAULT_ENGINE } from '../../lib/audioEngines.js';
 // The installed Tone.js build (the one the server-side renderer uses), emitted as a static asset
 import toneScriptUrl from 'tone/build/Tone.js?url';
 
@@ -21,11 +26,40 @@ const CLICK_AGAIN = 'Click play again to start audio';
 
 const send = (iframeRef, message) => postToPreview(iframeRef.current?.contentWindow, message);
 
+// The owner's installed Strudel build, fetched once per page load (it is never in the bundle)
+let strudelBuild = null;
+const loadStrudelBuild = async () => {
+  if (strudelBuild) return strudelBuild;
+  const res = await apiFetch('/api/audio/engines/strudel/build');
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error || `Strudel could not be loaded (${res.status})`);
+  }
+  strudelBuild = await res.text();
+  return strudelBuild;
+};
+
+// The frame document for a Strudel track: its code is checked on the server and its sample files come
+// back inline (422 with the first problem when the code cannot play)
+const strudelDocument = async (code, durationSec) => {
+  const [build, assets] = await Promise.all([
+    loadStrudelBuild(),
+    apiJson('/api/audio/engines/strudel/preview', { method: 'POST', body: { code } }),
+  ]);
+  return buildStrudelPreviewDocument(window.location.origin, {
+    build,
+    samples: assets.samples,
+    durationSec,
+  });
+};
+
 /**
- * AudioPreviewPlayer - Plays Tone.js audio via sandboxed iframe
+ * AudioPreviewPlayer - Plays a track's code (Tone.js or Strudel) via sandboxed iframe
  *
- * The track code runs in a frame with an opaque origin (see utils/audio-preview-frame.js): it
- * cannot read the app's storage or call the API as the owner, and is driven only by messages.
+ * The track code runs in a frame with an opaque origin (see utils/audio-preview-frame.js and
+ * utils/strudel-preview-frame.js): it cannot read the app's storage or call the API as the owner, and is
+ * driven only by messages. `engine` picks the frame; `unavailable` (a reason) disables playing, for an
+ * engine that is not installed here; `durationSec` is how long a Strudel preview plays.
  *
  * Uses lazy iframe creation - iframe is only created when the user first clicks play.
  * This allows many instances to coexist efficiently in a table without loading iframes upfront.
@@ -33,7 +67,17 @@ const send = (iframeRef, message) => postToPreview(iframeRef.current?.contentWin
  * Where the browser will not start the frame's audio on a click made in the app (the frame reports
  * 'blocked'), the invisible frame is laid over the play button so the next click lands inside it.
  */
-export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProgressUpdate }) {
+export default function AudioPreviewPlayer({
+  toneJsCode,
+  engine = DEFAULT_ENGINE,
+  durationSec = 30,
+  unavailable = null,
+  compact = false,
+  onProgressUpdate,
+}) {
+  const [frameDocument, setFrameDocument] = useState(
+    engine === 'strudel' ? null : PREVIEW_DOCUMENT
+  );
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -104,11 +148,26 @@ export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProg
       return;
     }
 
-    // Lazy load iframe on first play
+    // Lazy load iframe on first play (a Strudel frame needs the build and the checked code first)
     if (!iframeLoaded) {
-      setIframeLoaded(true);
       setIsLoading(true);
+      setError(null);
       pendingPlayRef.current = true;
+      if (frameDocument) {
+        setIframeLoaded(true);
+        return;
+      }
+      strudelDocument(toneJsCode, durationSec).then(
+        doc => {
+          setFrameDocument(doc);
+          setIframeLoaded(true);
+        },
+        err => {
+          pendingPlayRef.current = false;
+          setIsLoading(false);
+          setError(err.message);
+        }
+      );
       return;
     }
 
@@ -142,7 +201,7 @@ export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProg
   const iframeElement = iframeLoaded && (
     <iframe
       ref={iframeRef}
-      srcDoc={PREVIEW_DOCUMENT}
+      srcDoc={frameDocument}
       className={`${PREVIEW_FRAME_CLASS} absolute border-0 ${
         needsClick ? 'inset-0 w-full h-full opacity-0 cursor-pointer' : 'hidden w-0 h-0'
       }`}
@@ -168,13 +227,14 @@ export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProg
           ) : !isPlaying ? (
             <button
               onClick={handlePlay}
-              disabled={iframeLoaded && !iframeReady}
+              disabled={!!unavailable || (iframeLoaded && !iframeReady)}
               className={`p-1 rounded transition-colors ${
-                iframeLoaded && !iframeReady
+                unavailable || (iframeLoaded && !iframeReady)
                   ? 'text-[var(--color-text-tertiary)] cursor-not-allowed'
                   : 'text-success hover:text-success'
               }`}
-              title={iframeLoaded && !iframeReady ? 'Loading...' : 'Play Preview'}
+              title={unavailable || (iframeLoaded && !iframeReady ? 'Loading...' : 'Play Preview')}
+              aria-label={unavailable || 'Play Preview'}
             >
               <Play className="w-5 h-5" />
             </button>
@@ -214,13 +274,14 @@ export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProg
 
   return (
     <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg p-4">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <span className="relative inline-flex">
             <button
               onClick={handlePlay}
-              disabled={isLoading}
-              className={`flex items-center justify-center w-12 h-12 rounded-full transition-colors ${
+              disabled={isLoading || !!unavailable}
+              aria-label={isPlaying ? 'Stop' : unavailable || 'Play'}
+              className={`flex items-center justify-center w-12 h-12 rounded-full transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                 isPlaying
                   ? 'bg-error/20 text-error hover:bg-error/30'
                   : 'bg-[var(--color-primary)]/20 text-[var(--color-primary)] hover:bg-[var(--color-primary)]/30'
@@ -262,7 +323,7 @@ export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProg
           )}
         </div>
 
-        <div className="text-sm text-[var(--color-text-secondary)]">
+        <div className="text-sm text-[var(--color-text-secondary)] min-w-0 text-right">
           {isPlaying ? (
             <span className="flex items-center gap-2">
               <span className="w-2 h-2 bg-success rounded-full animate-pulse" />
@@ -270,6 +331,8 @@ export default function AudioPreviewPlayer({ toneJsCode, compact = false, onProg
             </span>
           ) : needsClick ? (
             <span className="text-warning">{CLICK_AGAIN}</span>
+          ) : unavailable ? (
+            <span className="text-warning">{unavailable}</span>
           ) : (
             'Ready'
           )}

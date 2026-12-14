@@ -21,7 +21,8 @@ data/
 │   └── stages/         # Your staged prompts: <name>/stage-config.json + <stage>.md (see PROMPTS.md)
 ├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review (see below)
 ├── wallets/            # Wallet plugin data
-├── audio/              # moods/: mood files (<slug>.md, see Moods below); library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav from the audio renderer; audio-only tracks from plugins have <id>.json and <id>.wav, no .js); analysis/: soundtrack analysis cache
+├── audio/              # moods/: mood files (<slug>.md, see Moods below); library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav from the audio renderer; audio-only tracks from plugins have <id>.json and <id>.wav, no .js); samples/: sample files Strudel tracks name as 'samples/<file>'; analysis/: soundtrack analysis cache
+├── vendor/             # Opt-in programs the owner installs, never part of Void Server: strudel/<version>/ (see Audio engines below)
 ├── media/
 │   └── renders/        # Rendered media: <id>.<mp4|webm|gif|png> + <id>.json metadata; .tmp/ while a job runs (see Renders below)
 ├── health/             # dismissed.json: dismissed System Health warnings (id + message hash)
@@ -444,7 +445,26 @@ The mood library (Audio › Moods) is `data/audio/moods/<slug>.md`: markdown wit
 }
 ```
 
-`codeSha256` tells whether the WAV is stale: compare it with the hash of the current `.js`.
+`codeSha256` tells whether the WAV is stale: compare it with the hash of the current `.js`. `engine` and `engineVersion` say which engine rendered it (`"strudel"`, `"1.4.0"`); a render from before engines has neither and was Tone.js.
+
+Every track has an `engine` (`tone`, `strudel` or `supercollider`); a track without the field is `tone`, so tracks from before engines need no migration. Its code file is `<trackId>.js` whatever the engine. A track written on **Audio › Library › New track** has the id `<engine>-<yyyy-mm-dd>-<6 hex>` and `source: "manual"`; replacing a track's code (**Edit**) sets `codeUpdatedAt`, and recomputes the `fingerprint` for Tone.js code (other engines have none).
+
+### Audio samples (`data/audio/samples/`)
+
+Sample files for Strudel tracks: a track names `'samples/<file>'` (letters, digits, `.`, `_`, `-`, no subdirectories) and the renderer and the live player send the file with the page. Put files here by hand; deleting one makes the tracks that use it fail their checks with `sample-missing`. See [MEDIA.md](MEDIA.md#strudel).
+
+### Audio engines (`data/vendor/`)
+
+**Settings › AI › Software › Audio engines** installs opt-in engines here ([ADR 0015](decisions/0015-audio-engines.md)); they are separate programs under their own licenses, never part of Void Server.
+
+| File | Contents |
+|------|----------|
+| `strudel/<version>/strudel.js` | Strudel's self-contained browser build (`@strudel/web`'s `dist/index.js`), AGPL-3.0-or-later |
+| `strudel/<version>/LICENSE`, `package.json` | The package's license text and manifest, as published |
+| `strudel/<version>/SOURCE.txt` | Where the corresponding source is (`https://codeberg.org/uzu/strudel`), the package, version and tarball URL |
+| `strudel/<version>/install.json` | `{ name, package, version, license, source, tarball, integrity, files: { <name>: <sha256> }, installedAt }` |
+
+The install writes into `strudel/.install-<random>/` and renames it to `<version>` once every file has passed its hash, so a failed install leaves nothing half-written; other versions are removed. **Remove** (or deleting `data/vendor/strudel/`) uninstalls it; tracks are kept. Snapshots and backups copy it with the rest of `data/`. A file that is missing or changed shows Strudel as **Damaged** until it is installed again.
 
 A track's id is its file name, so the library accepts only plain ids (`[A-Za-z0-9_-]`, at most 80 characters) and answers `400 Invalid track id` for anything else. An index entry with another id (left by an import from before ids were checked) can still be deleted; only the entry is removed.
 
