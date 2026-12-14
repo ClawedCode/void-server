@@ -277,6 +277,9 @@ router.get('/usage', async (req, res) => {
   });
 });
 
+// Response quality per model and the quality bench (routes/ai-quality.js)
+router.use('/quality', require('./ai-quality'));
+
 router.get('/cooldowns', (req, res) => {
   res.json({ success: true, cooldowns: aiProvider.getCooldowns() });
 });
