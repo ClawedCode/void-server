@@ -22,7 +22,8 @@ export const ProposedVersion = ({ version }) => (
   </div>
 );
 
-// Every fork of a canon: the version it splits after and each branch, which the owner can choose to follow
+// Every fork of a canon: the version it splits after and each branch, which the owner can choose to follow (or,
+// for the branch followed now, keep)
 export const ForkBranches = ({ forks, onFollow, busy }) => (
   <ul className="space-y-3" data-testid="canon-forks">
     {forks.map(fork => (
@@ -38,21 +39,20 @@ export const ForkBranches = ({ forks, onFollow, busy }) => (
                 {shortCid(branch.cid)}
               </code>
               <span className="text-xs text-void-fg-muted min-w-0">{branchLine(branch)}</span>
-              {branch.followed ? (
+              {branch.followed && (
                 <span className="text-xs px-2 py-0.5 rounded border border-success/30 bg-success/10 text-success">
                   Followed
                 </span>
-              ) : (
-                onFollow && (
-                  <button
-                    type="button"
-                    className={BTN}
-                    disabled={busy === branch.tip.cid}
-                    onClick={() => onFollow(branch.tip)}
-                  >
-                    Follow this branch
-                  </button>
-                )
+              )}
+              {onFollow && (
+                <button
+                  type="button"
+                  className={BTN}
+                  disabled={busy === branch.cid}
+                  onClick={() => onFollow({ cid: branch.cid, seq: fork.seq + 1 }, branch.followed)}
+                >
+                  {branch.followed ? 'Keep this branch' : 'Follow this branch'}
+                </button>
               )}
             </li>
           ))}

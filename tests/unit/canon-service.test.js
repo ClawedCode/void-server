@@ -559,3 +559,139 @@ test('flood: throwaway keys cannot push out proposals of keys with standing', as
   assert.ok(left.includes(open.cid), 'the regular proposer\'s open proposal stays')
   assert.ok(left.includes(own.cid), 'the steward\'s own proposal stays')
 })
+
+// ---- counted parents, pending bounds, refusals per canon, late forks ----
+
+test('only versions after a counted version are stored: an uncounted version names stewards in vain', async (t) => {
+  const { c, blocks, reader, g, h } = await handedOver(t)
+  // Raise the threshold to two, counted by b alone under the hand-over's threshold of one
+  const raise = published(blocks, b, { kind: 'version', canon: g.cid, seq: 3, prev: h.cid, name: 'Loom', stewards: [b.key, c.key].sort(), threshold: 2, records: [], accepts: [] })
+  await reader.service.importDoc(raise.cid)
+  assert.equal((await reader.service.syncCanon(g.cid)).head, raise.cid)
+  // A minority steward signs a version naming 32 new stewards, with no approval: kept as pending at most
+  const crowd = Array.from({ length: 32 }, (_, i) => keyOf(100 + i))
+  const grab = published(blocks, b, { kind: 'version', canon: g.cid, seq: 4, prev: raise.cid, name: 'Mine', stewards: crowd.map((k) => k.key).sort(), threshold: 1, records: [], accepts: [] })
+  await reader.service.importDoc(grab.cid)
+  const before = await heldCount(reader.service, g.cid)
+  // None of the new stewards can add anything after it: it does not count
+  for (const k of crowd.slice(0, 5)) {
+    const more = published(blocks, k, { kind: 'version', canon: g.cid, seq: 5, prev: grab.cid, name: 'More', stewards: [k.key], threshold: 1, records: [], accepts: [] })
+    await rejectsWith(reader.service.importDoc(more.cid), 400, /does not follow the version this server follows/)
+  }
+  assert.equal(await heldCount(reader.service, g.cid), before)
+})
+
+test('pending versions are bounded per version followed and in all; the oldest with no approval makes room', async (t) => {
+  const { c, blocks, reader, g, h } = await handedOver(t, { pendingPerParent: 2, pendingPerCanon: 3 })
+  const raise = published(blocks, b, { kind: 'version', canon: g.cid, seq: 3, prev: h.cid, name: 'Loom', stewards: [b.key, c.key].sort(), threshold: 2, records: [], accepts: [] })
+  await reader.service.importDoc(raise.cid)
+  await reader.service.syncCanon(g.cid)
+  const candidate = (key, i) => published(blocks, key, { kind: 'version', canon: g.cid, seq: 4, prev: raise.cid, name: `Candidate ${i}`, stewards: [b.key, c.key].sort(), threshold: 2, records: [rec(800 + i)], accepts: [] }, `2026-12-13T00:00:0${i}.000Z`)
+  const first = candidate(b, 0)
+  await reader.service.importDoc(first.cid)
+  // c approves the first, so it is never the one to go
+  await reader.service.importDoc(published(blocks, c, { kind: 'approve', canon: g.cid, target: first.cid }).cid)
+  const view = await reader.service.view(g.cid)
+  assert.equal(view.forked, false)
+  // first counts now (b and c): the head moves on, and pending candidates are counted after it
+  assert.equal((await reader.service.syncCanon(g.cid)).head, first.cid)
+  const after = (key, i) => published(blocks, key, { kind: 'version', canon: g.cid, seq: 5, prev: first.cid, name: `After ${i}`, stewards: [b.key, c.key].sort(), threshold: 2, records: [], accepts: [] }, `2026-12-13T00:00:0${i}.000Z`)
+  const pending = [after(b, 1), after(b, 2), after(c, 3)]
+  for (const v of pending) await reader.service.importDoc(v.cid)
+  const docs = (await reader.service.docsFor(g.cid)).docs
+  assert.ok(!docs.includes(pending[0].cid), 'the oldest pending candidate with no approval went')
+  assert.ok(docs.includes(pending[1].cid) && docs.includes(pending[2].cid), 'two per version followed')
+  // With both remaining pending candidates approved, a new one is refused rather than pushing one out
+  await reader.service.importDoc(published(blocks, c, { kind: 'approve', canon: g.cid, target: pending[1].cid }).cid)
+  await reader.service.importDoc(published(blocks, b, { kind: 'approve', canon: g.cid, target: pending[2].cid }).cid)
+  // (both now count: a fork ahead, held for the owner; pending room is free again)
+  assert.equal((await reader.service.syncCanon(g.cid)).forked, true)
+})
+
+test('before a pin, a retired steward\'s counted branch is bounded per version and in all', async (t) => {
+  const founder = keyOf(41)
+  const blocks = new Map()
+  const reader = server(t, { keys: [], name: 'reader', network: blocks, limits: { kids: 2, ahead: 4 } })
+  const g = published(blocks, founder, { kind: 'version', seq: 1, prev: null, name: 'Loom', stewards: [founder.key], threshold: 1, records: [], accepts: [] })
+  await reader.service.importDoc(g.cid)
+  const sibling = (i) => published(blocks, founder, { kind: 'version', canon: g.cid, seq: 2, prev: g.cid, name: `S${i}`, stewards: [founder.key], threshold: 1, records: [], accepts: [] })
+  const kept = [sibling(0), sibling(1)]
+  for (const v of kept) await reader.service.importDoc(v.cid)
+  await rejectsWith(reader.service.importDoc(sibling(2).cid), 409, /as many versions ahead/)
+  let prev = kept[0]
+  for (let i = 0; i < 2; i++) {
+    prev = published(blocks, founder, { kind: 'version', canon: g.cid, seq: prev.doc.seq + 1, prev: prev.cid, name: `D${i}`, stewards: [founder.key], threshold: 1, records: [], accepts: [] })
+    await reader.service.importDoc(prev.cid)
+  }
+  const deeper = published(blocks, founder, { kind: 'version', canon: g.cid, seq: prev.doc.seq + 1, prev: prev.cid, name: 'Too far', stewards: [founder.key], threshold: 1, records: [], accepts: [] })
+  await rejectsWith(reader.service.importDoc(deeper.cid), 409, /as many versions ahead/)
+})
+
+test('a refusal is remembered per canon, and only when nothing here could change it', async (t) => {
+  const steward = server(t, { keys: [a], name: 'steward' })
+  const reader = server(t, { keys: [], name: 'reader' })
+  reader.features.delete('ipfs')
+  const { cid: canonA } = await steward.service.createCanon({ name: 'A', records: [] })
+  const { cid: canonB } = await steward.service.createCanon({ name: 'B', records: [] })
+  let v2B = null
+  // The peer lists B's new version among A's documents
+  reader.peers.push({ ...peerOf(steward), service: { ...steward.service, docsFor: async (c, offset) => {
+    if (offset || c !== canonA || !v2B) return steward.service.docsFor(c, offset)
+    return { docs: [canonA, v2B.cid], next: null }
+  } } })
+  await reader.service.importDoc(canonA)
+  await reader.service.importDoc(canonB)
+  await reader.service.follow(canonA, canonA)
+  await reader.service.follow(canonB, canonB)
+  v2B = await steward.service.draftVersion(canonB, { records: [rec(1)] })
+  await reader.service.syncCanon(canonA)
+  assert.ok(!(await reader.service.view(canonA)).versions.some((x) => x.cid === v2B.cid), 'not kept under A')
+  // B still gets its version
+  await reader.service.syncCanon(canonB)
+  assert.equal((await reader.service.view(canonB)).head, v2B.cid)
+})
+
+test('a version refused because what it follows does not count yet is fetched again once it counts', async (t) => {
+  const { c, blocks, reader, g, h } = await handedOver(t)
+  const raise = published(blocks, b, { kind: 'version', canon: g.cid, seq: 3, prev: h.cid, name: 'Loom', stewards: [b.key, c.key].sort(), threshold: 2, records: [], accepts: [] })
+  await reader.service.importDoc(raise.cid)
+  await reader.service.syncCanon(g.cid)
+  const p = published(blocks, b, { kind: 'version', canon: g.cid, seq: 4, prev: raise.cid, name: 'P', stewards: [b.key, c.key].sort(), threshold: 2, records: [], accepts: [] })
+  await reader.service.importDoc(p.cid)
+  const q = published(blocks, b, { kind: 'version', canon: g.cid, seq: 5, prev: p.cid, name: 'Q', stewards: [b.key, c.key].sort(), threshold: 2, records: [], accepts: [] })
+  const approval = published(blocks, c, { kind: 'approve', canon: g.cid, target: p.cid })
+  // A peer that lists q before the approval that makes p count
+  reader.peers.push({ serverId: 'source', trustLevel: 'trusted', endpoint: 'http://source.test', service: {
+    docsFor: async (canon, offset) => (offset ? { docs: [], next: null } : { docs: [q.cid, approval.cid], next: null }),
+    docBytes: async (cid) => blocks.get(cid) ?? null
+  } })
+  await reader.service.syncCanon(g.cid)
+  assert.ok(!(await reader.service.docsFor(g.cid)).docs.includes(q.cid), 'q waits: p did not count when q came')
+  await reader.service.syncCanon(g.cid)
+  assert.ok((await reader.service.docsFor(g.cid)).docs.includes(q.cid), 'q is taken once p counts')
+})
+
+test('a late counted sibling of the version followed holds the canon until the owner chooses', async (t) => {
+  const { c, reader, g, h, next } = await handedOver(t)
+  const x = next(b, h)
+  await reader.service.importDoc(x.cid)
+  assert.equal((await reader.service.syncCanon(g.cid)).head, x.cid, 'moved on its own to x')
+  // c, also a steward of the hand-over, signs another third version: counted, so it is kept and the canon forks
+  const y = next(c, h)
+  await reader.service.importDoc(y.cid)
+  const held = await reader.service.syncCanon(g.cid)
+  assert.equal(held.head, x.cid, 'the current head is still served')
+  assert.equal(held.forked, true)
+  const view = await reader.service.view(g.cid)
+  assert.deepEqual(view.forkPoints[0].branches.map((br) => [br.cid, br.followed]).sort(), [[x.cid, true], [y.cid, false]].sort())
+  // While forked, versions after x wait
+  const x4 = next(b, x)
+  await reader.service.importDoc(x4.cid)
+  assert.equal((await reader.service.syncCanon(g.cid)).head, x.cid)
+  // The owner keeps x: the fork is settled by the owner, y goes, and x's line is followed again
+  await reader.service.follow(g.cid, x.cid)
+  const after = await reader.service.view(g.cid)
+  assert.equal(after.forked, false)
+  assert.equal(after.head, x4.cid)
+  assert.ok(!(await reader.service.docsFor(g.cid)).docs.includes(y.cid))
+})

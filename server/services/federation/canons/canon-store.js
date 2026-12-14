@@ -63,7 +63,7 @@ const createCanonStore = ({ dir = dataPath('federation', 'canons'), now = () => 
       if (entries.has(cid)) return { added: false }
       const { doc } = verified
       await writeFileAtomic(objectFile(cid), bytes, { mode: 0o600 })
-      const entry = { at: now().toISOString(), cid, kind: doc.kind, canon: canonOf(doc, cid), author: doc.author, origin, seq: doc.seq, prev: doc.prev, target: doc.target }
+      const entry = { at: now().toISOString(), cid, kind: doc.kind, canon: canonOf(doc, cid), author: doc.author, origin, seq: doc.seq, prev: doc.prev, target: doc.target, stewards: doc.stewards, threshold: doc.threshold }
       await fs.promises.appendFile(logFile, `${JSON.stringify(entry)}\n`, { mode: 0o600 })
       entries.set(cid, entry)
       return { added: true }

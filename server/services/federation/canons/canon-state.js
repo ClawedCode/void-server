@@ -15,8 +15,10 @@
 //   counted version at a time. The pin and the versions before it are taken as counted (the owner accepted them, and
 //   their approvals may have been pruned); only the versions after it are checked by signature.
 // - Only forks on the way forward from the pin count: two counted versions after the pin or after one of its
-//   descendants. While there is one, the head stays at the pin and the state is `forked`, with every branch, until
-//   the owner follows one (which moves the pin). A fork at or before the pin is history: ignored for the head.
+//   descendants, and, while the pin is one this server moved to on its own rather than one the owner chose, a
+//   counted sibling of the pin (a late branch is never settled by arrival order). While there is one, the head stays
+//   at the pin and the state is `forked`, with every branch, until the owner follows one (which moves the pin and
+//   the checkpoint). A fork before that is history: ignored for the head.
 // - Without a pin, `head` is null and `proposedHead` is what the owner is asked to confirm: from the genesis, the
 //   counted version with more signatures, then the larger CID. createdAt is shown, never used to order anything.
 // - A version that follows the head but lacks signatures is pending; one that follows an earlier version on the
@@ -26,11 +28,16 @@
 
 const byCid = (a, b) => (a.cid === b.cid ? 0 : a.cid < b.cid ? -1 : 1)
 
-function resolveCanon(canonCid, allDocs, { pin = null } = {}) {
-  const docs = allDocs.filter((d, i) => allDocs.findIndex((o) => o.cid === d.cid) === i)
-  const genesis = docs.find((d) => d.cid === canonCid && d.doc.kind === 'version' && d.doc.seq === 1)
-  if (!genesis) throw new Error('Canon genesis not found')
-  const mine = docs.filter((d) => d.cid !== canonCid && d.doc.canon === canonCid)
+// The counted tree of a canon from documents (or log entries shaped like them: { cid, doc: { kind, canon, author,
+// seq, prev, target, stewards, threshold } }), as seen from `pin`. `checkpoint` is the version the owner chose: while
+// the pin is one this server moved to on its own (pin !== checkpoint), a counted sibling of the pin is a fork too,
+// so a late branch is never settled by the order documents arrived in. Also the versions a new version or approval
+// may follow here (`allowedParents`): every counted version without a pin; with one, the pin, its counted
+// descendants, and the pin's predecessor while the pin was not chosen.
+function countCanon(canonCid, items, { pin = null, checkpoint = pin } = {}) {
+  const genesis = items.find((d) => d.cid === canonCid && d.doc.kind === 'version' && d.doc.seq === 1)
+  if (!genesis) return null
+  const mine = items.filter((d) => d.cid !== canonCid && d.doc.canon === canonCid)
   const versions = [genesis, ...mine.filter((d) => d.doc.kind === 'version')].sort((a, b) => a.doc.seq - b.doc.seq || byCid(a, b))
   const byCidMap = new Map(versions.map((v) => [v.cid, v]))
   const byPrev = new Map()
@@ -48,7 +55,7 @@ function resolveCanon(canonCid, allDocs, { pin = null } = {}) {
 
   // The pin and every held version before it: accepted by the owner, so counted whatever approvals are still held
   const accepted = new Set()
-  const pinDoc = pin ? byCidMap.get(pin) : null
+  const pinDoc = pin ? byCidMap.get(pin) ?? null : null
   for (let v = pinDoc; v; v = v.doc.prev ? byCidMap.get(v.doc.prev) : null) accepted.add(v.cid)
 
   // The tree of counted versions, from the genesis down (and from the pin, should a version before it be missing)
@@ -80,6 +87,24 @@ function resolveCanon(canonCid, allDocs, { pin = null } = {}) {
     grow(pinDoc)
   }
   const kidsOf = (cid) => children.get(cid) ?? []
+
+  // The pin and its counted descendants: the way forward, where a fork stops the head
+  const forward = new Set()
+  if (pinDoc) for (const queue = [pinDoc]; queue.length;) for (const v of [queue.shift()]) {
+    forward.add(v.cid)
+    queue.push(...kidsOf(v.cid))
+  }
+  const predecessor = pinDoc && checkpoint !== pin ? pinDoc.doc.prev : null
+  const forkPoints = versions.filter((v) => kidsOf(v.cid).length > 1 && (!pinDoc || forward.has(v.cid) || v.cid === predecessor))
+  const allowedParents = pinDoc ? new Set([...forward, ...(predecessor && counted.has(predecessor) ? [predecessor] : [])]) : new Set(counted.keys())
+  return { genesis, mine, versions, byCidMap, signedBy, counted, kidsOf, pinDoc, forkPoints, allowedParents }
+}
+
+function resolveCanon(canonCid, allDocs, { pin = null, checkpoint = pin } = {}) {
+  const docs = allDocs.filter((d, i) => allDocs.findIndex((o) => o.cid === d.cid) === i)
+  const tree = countCanon(canonCid, docs, { pin, checkpoint })
+  if (!tree) throw new Error('Canon genesis not found')
+  const { genesis, mine, versions, byCidMap, signedBy, counted, kidsOf, pinDoc, forkPoints } = tree
   // From a version, the counted line the deterministic rule picks: more signatures, then the larger CID
   const proposedFrom = (start) => {
     let at = start
@@ -88,14 +113,6 @@ function resolveCanon(canonCid, allDocs, { pin = null } = {}) {
     }
     return at
   }
-
-  // The pin and its counted descendants: the way forward, where a fork stops the head
-  const forward = new Set()
-  if (pinDoc) for (const queue = [pinDoc]; queue.length;) for (const v of [queue.shift()]) {
-    forward.add(v.cid)
-    queue.push(...kidsOf(v.cid))
-  }
-  const forkPoints = versions.filter((v) => kidsOf(v.cid).length > 1 && (!pinDoc || forward.has(v.cid)))
   const forked = forkPoints.length > 0
   const proposed = counted.has(genesis.cid) ? proposedFrom(genesis) : null
 
@@ -194,4 +211,4 @@ function resolveCanon(canonCid, allDocs, { pin = null } = {}) {
   }
 }
 
-module.exports = { resolveCanon }
+module.exports = { resolveCanon, countCanon }

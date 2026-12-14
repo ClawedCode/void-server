@@ -248,3 +248,22 @@ test('documents of another canon are left out; a pin not held is reported', () =
   assert.equal(missing.pinMissing, true)
   assert.throws(() => resolveCanon(rec(1), [g]), /genesis not found/)
 })
+
+test('a late counted sibling of a pin this server moved to on its own is a fork, never settled by arrival order', () => {
+  const g = genesis(a, [a, b], 1)
+  const x = version(a, g, g, { records: [rec(5)] })
+  const y = version(b, g, g, { records: [rec(6)] })
+  // The server followed from the genesis and moved to x on its own; y arrived later
+  const late = resolveCanon(g.cid, [g, x, y], { pin: x.cid, checkpoint: g.cid })
+  assert.equal(late.head.cid, x.cid, 'it keeps serving the current head')
+  assert.equal(late.forked, true)
+  assert.equal(late.forks[0].at, g.cid)
+  assert.deepEqual(late.forks[0].branches.map((br) => [br.cid, br.followed]).sort(), [[x.cid, true], [y.cid, false]].sort())
+  // Nor does it advance past x while the fork stands
+  const x3 = version(a, g, x, { records: [rec(7)] })
+  assert.equal(resolveCanon(g.cid, [g, x, y, x3], { pin: x.cid, checkpoint: g.cid }).head.cid, x.cid)
+  // Once the owner chooses x (the checkpoint), the sibling is history and x's line is followed again
+  const kept = resolveCanon(g.cid, [g, x, y, x3], { pin: x.cid, checkpoint: x.cid })
+  assert.equal(kept.forked, false)
+  assert.equal(kept.head.cid, x3.cid)
+})

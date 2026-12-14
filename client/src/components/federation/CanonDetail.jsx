@@ -275,7 +275,7 @@ const CanonDetail = ({ canon, onChanged }) => {
     if (confirmFirst) {
       const ok = await confirm({
         title: `Follow version ${version.seq}`,
-        body: 'The canon follows this branch from now on. Records its list leaves out go out of recall (nothing is deleted), and you can follow the other branch again later.',
+        body: 'The canon follows this branch from now on. Records its list leaves out go out of recall (no memory is deleted), and the other branches are no longer kept on this server.',
         confirmLabel: 'Follow this branch',
       });
       if (!ok) return;
@@ -326,7 +326,11 @@ const CanonDetail = ({ canon, onChanged }) => {
             own: {view.followed ? `you keep following version ${view.seq}` : 'nothing is followed'}{' '}
             until you choose one.
           </p>
-          <ForkBranches forks={view.forkPoints} onFollow={v => follow(v, true)} busy={busy} />
+          <ForkBranches
+            forks={view.forkPoints}
+            onFollow={(v, kept) => follow(v, !kept)}
+            busy={busy}
+          />
         </Section>
       )}
 

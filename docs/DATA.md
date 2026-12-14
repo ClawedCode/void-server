@@ -378,7 +378,7 @@ Canon documents: versions, approvals and proposals of the canons this server cre
 | File | Contents |
 |------|----------|
 | `objects/<cid>.json` | The canonical bytes of one canon document, named by its CID. Written once (atomically, 0600), never rewritten or deleted |
-| `log.jsonl` | One line per document, appended only (0600): `{ at, cid, kind, canon, author, origin, seq, prev, target }`, `origin` `own` (signed here) or `received`. A document dropped (a proposal over the cap, or history pruned off the followed line) gets a later `{ ..., event: "dropped" }` line, and its object file goes |
+| `log.jsonl` | One line per document, appended only (0600): `{ at, cid, kind, canon, author, origin, seq, prev, target, stewards, threshold }` (the last five copied from the document, so the canon can be counted without reading every object), `origin` `own` (signed here) or `received`. A document dropped (a proposal over the cap, or history pruned off the followed line) gets a later `{ ..., event: "dropped" }` line, and its object file goes |
 
 A snapshot restore adds the documents the disk lacks, appends the snapshot's log lines it does not have, and never overwrites or deletes a document, with or without the delete option (the same rule as published records); the canon store then reads its log again.
 
