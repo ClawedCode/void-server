@@ -37,7 +37,7 @@ data/
 ├── logs/               # client-errors.jsonl (+ client-errors.1.jsonl): browser error reports (0700 / 0600)
 ├── incidents/          # incidents.json: recurring failures grouped by fingerprint (0600)
 ├── notifications/      # notifications.json: the notification center behind the header bell (0600)
-├── ai/                 # usage.jsonl: append-only AI usage ledger, one line per call (no prompt or reply text)
+├── ai/                 # usage.jsonl: append-only AI usage ledger, one line per call (no prompt or reply text); quality.jsonl and quality/: response quality signals and bench runs (see below)
 ├── imagegen/           # Image generation: config.json (Settings › Images) and images/ (<id>.<ext> + <id>.json sidecar); see below
 ├── policy/             # Output policy (Settings › Policy): rules.json and violations.jsonl (+ violations.1.jsonl), 0700 / 0600; see AI-SAFETY.md
 ├── agent-safety/       # trust.json: default trust-store file of the agent-safety helpers (features pass their own file; 0600)
@@ -421,6 +421,20 @@ Every AI call (chat, prompt templates, plugin AI, preset tests) appends one JSON
 ```
 
 Optional fields: `plugin` (plugin AI calls), `costUsd` (when the backend reports a cost), `errorKind` (failed calls), `fallbackFrom` (the preset that was called when a fallback answered; `preset` is the one that answered), `truncated` (the reply hit the token limit) and `images` (how many images the call carried). Prompt, reply, image and error content are never written. The file is only appended to; delete it to reset the totals. Settings > AI > Usage and `GET /api/ai/usage` read it (see [AI-PROVIDERS.md](AI-PROVIDERS.md#usage-ledger)).
+
+### Response quality (`data/ai/quality.jsonl` and `data/ai/quality/`)
+
+`quality.jsonl` is the owner's quality signals about AI replies, one JSON line per signal, only ever appended:
+
+```json
+{"ts":"2026-12-12T09:00:00.000Z","kind":"rating","value":"up","chatId":"<chat id>","messageId":"msg-<uuid>","replyTs":"2026-12-11T18:20:00.000Z","preset":"claude-splash","model":"inkling-2-mini"}
+```
+
+`kind` is `rating` (`value` `up`, `down` or `none` for a rating taken back), `branched-from` (the owner forked at this reply) or `re-asked` (the owner forked back to before the question this reply answered). `replyTs` is when the reply was written; `preset` and `model` are the preset that answered and the model it reported. A later rating of the same reply supersedes the earlier one when the report is built, but no line is ever rewritten or removed, so the history of judgments stays. Message text is never written. The chat message itself also carries the current `rating` and `ratedAt`. Delete the file to start the signals over.
+
+`quality/bench.json` (optional, written by you) replaces the shipped bench prompt set (`data_template/quality/bench.json`): `{ "name", "prompts": [{ "id", "title", "prompt", "rubric" }] }`, 1-20 prompts, ids of lowercase letters, digits and `-`, prompt and rubric up to 4000 characters each. An invalid file is reported, never silently replaced by the shipped set.
+
+`quality/bench/<id>.json` is one bench run (`bench-YYYYMMDD-HHMMSS-<6 hex>`): status (`running`, `done`, `cancelled`, `failed`), start and end times, the prompt set's name, hash, source and size, the candidates and judge (`{ preset, tier }`), and per answer `{ candidate, promptId, ok, model, durationMs, answer | errorKind, error, score?, reason?, judgeError? }`. Answers are kept (up to 20,000 characters each), like chats. The file is rewritten after each answer. Runs are never removed automatically; delete a file to forget a run. See [AI-PROVIDERS.md](AI-PROVIDERS.md#response-quality).
 
 ## Moods
 

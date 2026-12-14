@@ -573,6 +573,14 @@ Image generation ([IMAGEGEN.md](IMAGEGEN.md)) calls a backend the owner configur
 - **GLSL**: the source is only scanned as text (bounded by the 100 kB JSON body limit), never compiled or run.
 - **Plugins** (`media.check`) can only check a PNG or video inside their own data directory, resolved the same way (symlinks followed, 400 outside, 404 missing, 415 for any other type). They get the same 503 without ffmpeg and never trigger the download.
 
+## Response Quality
+
+`/api/ai/quality` ([AI-PROVIDERS.md](AI-PROVIDERS.md#response-quality)) and `PUT /api/chat/:id/messages/:messageId/rating` are owner-only (deny-by-default gate).
+
+- **What is recorded**: rating and fork signals in `data/ai/quality.jsonl` hold a whitelist of fields (kind, rating value, chat and message ids, reply time, preset and model), never message text. A rating changes only the rated message's `rating`/`ratedAt` under the chat's lock; any other message, or a message that is not a reply, is refused.
+- **Bench**: starting and stopping a run need a local request or the admin token (`requireLocalOrAdmin`), like preset Test, because a run spends model calls. Starting is audited (`ai.quality.bench.start`, the run id with the candidate and judge preset ids; never prompts, answers or scores). Candidates and judge must be existing enabled presets at a known tier; at most 6 candidates and one run at a time. Run ids are checked against `bench-YYYYMMDD-HHMMSS-<hex>` before any path is built. Candidates run with fallbacks off. The answer under judgment reaches the judge as untrusted data between random markers; only a 1-5 score and a 300-character reason are taken from the verdict.
+- **Prompt set**: the owner's `data/ai/quality/bench.json` is validated (1-20 prompts, ids, length caps) and its text is only ever sent to presets the owner picked.
+
 ## Media Analysis
 
 `POST /api/media/analysis` and `GET /api/media/analysis/presets` ([MEDIA.md](MEDIA.md#analysis)) are owner-only (deny-by-default gate plus `requireOwner` in the router). They change nothing on disk except a temporary WAV, so they are not audited; each model call is recorded in the AI usage ledger (feature `media`, counts only).
