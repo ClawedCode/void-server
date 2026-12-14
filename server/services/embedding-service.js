@@ -9,16 +9,34 @@
  *    OLLAMA_EMBEDDING_MODEL (default nomic-embed-text)
  *
  * EMBEDDING_PROVIDER is not read: Ollama is the only embeddings backend.
+ *
+ * The model's vector can be shortened to a smaller size the model was trained for (embeddingModels in
+ * ai-providers.json, see embedding-models.js). Every memory records the model that embedded it
+ * (modelKey); a change of endpoint, model or size is announced to onChange listeners, which re-check
+ * which memories need re-embedding.
  */
 
 const aiConfigStore = require('./ai/config-store');
 const { materialize } = require('./ai/materialize');
 const { ollamaEndpoint } = require('./ai/runtimes/ollama');
+const {
+  KNOWN_EMBEDDING_MODELS,
+  normalizeModelName,
+  looksLikeEmbeddingModel,
+  allowedDimensions,
+  truncateVector
+} = require('./embedding-models');
 
 const DEFAULT_URL = 'http://localhost:11434/v1';
 const DEFAULT_MODEL = 'nomic-embed-text';
 
-const isEmbeddingModel = (m) => m.id.includes('nomic-embed') || m.id.includes('embed');
+const isEmbeddingModel = (m) => looksLikeEmbeddingModel(m?.id);
+
+// The configured size of a model, honoured only when the model can be shortened to it
+const configuredDimensions = (cfg, model) => {
+  const value = cfg?.embeddingModels?.[normalizeModelName(model)]?.dimensions;
+  return allowedDimensions(model).includes(value) ? value : null;
+};
 
 class EmbeddingService {
   /**
@@ -40,7 +58,43 @@ class EmbeddingService {
     this.model = null;
     this.ollamaUrl = DEFAULT_URL;
     this.ollamaModel = DEFAULT_MODEL;
+    this.targetDimensions = null; // the configured shorter size, or null for the model's native size
+    this.listeners = new Set();
+    this.signature = null;
     this.setProvider('ollama');
+  }
+
+  /** The model name recorded on every memory this service embeds (no `:latest` tag), or null. */
+  modelKey() {
+    return normalizeModelName(this.model);
+  }
+
+  /**
+   * Run `listener({ model, dimensions, apiUrl })` whenever the endpoint, model or configured size changes.
+   * Returns an unsubscribe function.
+   */
+  onChange(listener) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  announceIfChanged() {
+    const signature = `${this.apiUrl}|${this.modelKey()}|${this.targetDimensions}`;
+    const previous = this.signature;
+    this.signature = signature;
+    if (previous === null || previous === signature) return;
+    console.log(`📊 Embedding model is now ${this.modelKey()}${this.targetDimensions ? ` at ${this.targetDimensions} dimensions` : ''}`);
+    const change = { model: this.modelKey(), dimensions: this.targetDimensions, apiUrl: this.apiUrl };
+    for (const listener of this.listeners) {
+      Promise.resolve()
+        .then(() => listener(change))
+        .catch(err => console.log(`⚠️ Embedding model change listener failed: ${err.message}`));
+    }
+  }
+
+  // The vector as memories store it: shortened to the configured size when one is set
+  fit(vector) {
+    return this.targetDimensions ? truncateVector(vector, this.targetDimensions) : vector;
   }
 
   readConfigOrNull() {
@@ -59,18 +113,21 @@ class EmbeddingService {
   resolveTarget() {
     const cfg = this.readConfigOrNull();
     // A corrupt ai-providers.json leaves embeddings unconfigured (unavailable) until the user repairs it.
-    if (!cfg) return { url: null, model: null };
+    if (!cfg) return { url: null, model: null, dimensions: null };
     const assignment = cfg.assignments?.embeddings;
     const preset = assignment && cfg.presets?.[assignment.preset];
     if (preset) {
       const m = materialize(preset, { runtimes: cfg.runtimes, env: this.env });
       if (m.ok && m.resolved.endpoint) {
-        return { url: m.resolved.endpoint, model: assignment.model || this.env.OLLAMA_EMBEDDING_MODEL || DEFAULT_MODEL };
+        const model = assignment.model || this.env.OLLAMA_EMBEDDING_MODEL || DEFAULT_MODEL;
+        return { url: m.resolved.endpoint, model, dimensions: configuredDimensions(cfg, model) };
       }
     }
+    const model = this.env.OLLAMA_EMBEDDING_MODEL || DEFAULT_MODEL;
     return {
       url: `${ollamaEndpoint(this.env, cfg.runtimes?.ollama)}/v1`,
-      model: this.env.OLLAMA_EMBEDDING_MODEL || DEFAULT_MODEL
+      model,
+      dimensions: configuredDimensions(cfg, model)
     };
   }
 
@@ -89,13 +146,15 @@ class EmbeddingService {
    */
   setProvider(provider = 'ollama') {
     if (provider !== 'ollama') return;
-    const { url, model } = this.resolveTarget();
+    const { url, model, dimensions } = this.resolveTarget();
     this.activeProvider = 'ollama';
     this.ollamaUrl = url;
     this.ollamaModel = model;
     this.apiUrl = url;
     this.model = model;
+    this.targetDimensions = dimensions;
     this.available = null; // Reset availability check
+    this.announceIfChanged();
   }
 
   /**
@@ -141,9 +200,28 @@ class EmbeddingService {
    * Generate embedding for a single text
    */
   async generateEmbedding(text) {
+    return (await this.embed(text))?.embedding || null;
+  }
+
+  /**
+   * Embed one text and say which model did it: { embedding, model }, or null when the model is unavailable,
+   * fails, or the model was switched while it answered (the vector would be recorded under the wrong model).
+   */
+  async embed(text) {
     if (!text || typeof text !== 'string') {
       return null;
     }
+    const model = this.modelKey();
+    const vector = await this.requestEmbedding(text);
+    if (!vector) return null;
+    if (this.modelKey() !== model) {
+      console.log(`⚠️ Embedding model changed from ${model} to ${this.modelKey()} during a request: the vector is dropped`);
+      return null;
+    }
+    return { embedding: vector, model };
+  }
+
+  async requestEmbedding(text) {
 
     // Check availability if unknown
     if (this.available === null) {
@@ -172,7 +250,7 @@ class EmbeddingService {
     }
 
     const data = await response.json();
-    return data.data[0].embedding;
+    return this.fit(data.data[0].embedding);
   }
 
   /**
@@ -180,7 +258,7 @@ class EmbeddingService {
    * Null when the model is unreachable.
    */
   async getDimension() {
-    const key = `${this.apiUrl}|${this.model}`;
+    const key = `${this.apiUrl}|${this.model}|${this.targetDimensions}`;
     if (this.dimensionProbe?.key === key) return this.dimensionProbe.dimension;
 
     if (!await this.isAvailable()) return null;
@@ -193,9 +271,9 @@ class EmbeddingService {
   }
 
   /**
-   * Generate embeddings for multiple texts in batch. The result lines up with `texts`; a batch the
-   * model did not answer (unreachable, error status) comes back as nulls. Empty when the model is
-   * unavailable.
+   * Generate embeddings for multiple texts in batch. The result lines up with `texts`. When a batch
+   * request fails, its texts are tried one by one, so one text the model refuses does not cost the others;
+   * a text the model did not answer comes back as null. Empty when the model is unavailable.
    */
   async generateEmbeddingsBatch(texts, options = {}) {
     if (!Array.isArray(texts) || texts.length === 0) {
@@ -220,32 +298,47 @@ class EmbeddingService {
 
       console.log(`📊 Generating embeddings ${i + 1}-${Math.min(i + batchSize, texts.length)} of ${texts.length}...`);
 
-      const response = await this.fetch(`${this.apiUrl}/embeddings`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer not-needed'
-        },
-        body: JSON.stringify({
-          model: this.model,
-          input: batch
-        })
-      }).catch(err => ({ ok: false, status: err.message }));
-
-      if (!response.ok) {
-        console.log(`⚠️ Batch embedding failed: ${response.status}`);
-        // Return partial results with nulls for failed batch
-        allEmbeddings.push(...batch.map(() => null));
+      const vectors = await this.requestBatch(batch);
+      if (vectors) {
+        allEmbeddings.push(...vectors);
         continue;
       }
-
-      const data = await response.json();
-      // OpenAI-style responses carry each input's index; order by it rather than trusting the array order
-      const items = [...(data.data || [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
-      allEmbeddings.push(...batch.map((_, j) => items[j]?.embedding || null));
+      if (batch.length === 1) {
+        allEmbeddings.push(null);
+        continue;
+      }
+      console.log(`⚠️ Batch embedding failed: embedding its ${batch.length} texts one by one`);
+      for (const text of batch) {
+        allEmbeddings.push((await this.requestBatch([text]))?.[0] ?? null);
+      }
     }
 
     return allEmbeddings;
+  }
+
+  // One embeddings request for `batch`: the vectors in input order, or null when the request failed
+  async requestBatch(batch) {
+    const response = await this.fetch(`${this.apiUrl}/embeddings`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer not-needed'
+      },
+      body: JSON.stringify({
+        model: this.model,
+        input: batch
+      })
+    }).catch(err => ({ ok: false, status: err.message }));
+
+    if (!response.ok) {
+      console.log(`⚠️ Batch embedding failed: ${response.status}`);
+      return null;
+    }
+
+    const data = await response.json();
+    // OpenAI-style responses carry each input's index; order by it rather than trusting the array order
+    const items = [...(data.data || [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+    return batch.map((_, j) => (items[j]?.embedding ? this.fit(items[j].embedding) : null));
   }
 
   /**
@@ -279,6 +372,8 @@ class EmbeddingService {
       provider: this.activeProvider,
       apiUrl: this.apiUrl,
       model: this.model,
+      modelKey: this.modelKey(),
+      targetDimensions: this.targetDimensions,
       dimensions: this.dimensions,
       available: this.available
     };
@@ -295,6 +390,8 @@ class EmbeddingService {
       providerConfig: this.providerConfig,
       apiUrl: this.apiUrl,
       model: this.model,
+      modelKey: this.modelKey(),
+      targetDimensions: this.targetDimensions,
       dimensions: this.dimensions,
       available: this.available,
       providers: {
@@ -308,22 +405,28 @@ class EmbeddingService {
   }
 
   /**
-   * List embedding models reported by Ollama
+   * Embedding models: those Ollama has (`embedding`, as Ollama names them), the known models with whether
+   * each is installed and the sizes it can be shortened to (`catalog`), and the model in use (`current`).
    */
   async getAvailableModels() {
+    // dimensions: the configured shorter size or null; measured: the size the last probe returned
+    const current = { model: this.modelKey(), dimensions: this.targetDimensions, measured: this.dimensions };
+    const catalogWith = (installed) => KNOWN_EMBEDDING_MODELS.map(m => ({ ...m, installed: installed.has(m.id) }));
+    // { "<model>": { dimensions } } from ai-providers.json: the size chosen for each model
+    const configured = this.readConfigOrNull()?.embeddingModels || {};
     const response = await this.fetch(`${this.apiUrl}/models`, {
       signal: AbortSignal.timeout(3000)
     }).catch(() => null);
 
     if (!response?.ok) {
-      return { embedding: [], error: 'Ollama is not reachable' };
+      return { embedding: [], catalog: catalogWith(new Set()), current, configured, error: 'Ollama is not reachable' };
     }
 
     const data = await response.json();
-    return {
-      embedding: (data.data || []).filter(isEmbeddingModel).map(m => m.id)
-    };
+    const embedding = (data.data || []).filter(isEmbeddingModel).map(m => m.id);
+    return { embedding, catalog: catalogWith(new Set(embedding.map(normalizeModelName))), current, configured };
   }
+
 
   /**
    * Test connection to Ollama
@@ -361,7 +464,9 @@ class EmbeddingService {
    */
   setModel(modelName) {
     this.model = modelName;
+    this.targetDimensions = configuredDimensions(this.readConfigOrNull(), modelName);
     this.available = null; // Reset availability check
+    this.announceIfChanged();
   }
 }
 

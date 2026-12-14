@@ -43,7 +43,8 @@ Each memory contains:
 | `importance` | Priority weight (0.0-1.0) |
 | `tags` | Keywords for search |
 | `timestamp` | When the memory was created |
-| `embedding` | Vector from the embedding model (its size depends on the model, e.g. 768 for `nomic-embed-text`). Kept in the graph and the backups; API responses leave it out |
+| `embedding` | Vector from the embedding model (its size depends on the model, e.g. 768 for `nomic-embed-text`, or the shorter size chosen for it). Kept in the graph and the backups; API responses leave it out |
+| `embeddingModel` | The model that made `embedding` (its name without Ollama's `:latest` tag), so a switch to another model is noticed even when the vector size stays the same ([Embedding models](#embedding-models)). Set by the server, never by an update |
 | `source` | Where the memory came from (`manual`, `chat`, `llm-extracted`, `federation`, `marketplace`, `record`, ...). `federation`, `marketplace` and `record` mark a memory from someone else: see [Memories from someone else](#memories-from-someone-else) |
 | `scope` | Where it is recalled: `shared` (default) or `space:<id>` / `person:<id>`; see [Scopes](#scopes). A memory without the property counts as `shared` |
 | `mergedFrom` | Ids of duplicates merged into this memory (set by Hygiene → Merge) |
@@ -118,8 +119,8 @@ Memories the server did not get from you wait here for review; see [Memory Inbox
 
 Keeps the graph clean. Merges and backfills are recorded in the audit log.
 
-- **Search indexes** - Whether the full-text and vector indexes are ready, the vector dimension, and how many memories need re-embedding: those embedded by a model with another vector size, and those saved with no embedding while the model was down
-- **Re-embed** - Shown when memories need re-embedding: embeds them with the current model, 32 at a time, with a progress bar (live over the socket) and a Cancel button. A batch is saved only when the model answered for all of it, so stopping, a failure or a restart never leaves a memory half-done; the next run carries on with the memories still to do. If the embedding model is not reachable it says so and changes nothing. Only one run at a time
+- **Search indexes** - Whether the full-text and vector indexes are ready, the vector dimension, the embedding model, and how many memories need re-embedding and why: embedded by another model (named, even at the same vector size), at another size, or saved with no embedding (while the model was down, or by a bulk approval still being embedded)
+- **Re-embed** - Shown when memories need re-embedding: embeds them with the current model, 32 at a time, records the model on each, with a progress bar (live over the socket) and a Cancel button. Each memory is saved with a whole vector of the right size or not at all, so stopping, a failure or a restart never leaves a memory half-done; the next run carries on with the memories still to do. A batch the model does not answer stops the run (the model is down); a single memory the model refuses (the rest of its batch is retried one by one) is counted as "could not embed" and tried again by the next run. A switch to another model or size during a run stops it, so no vector is recorded under the wrong model. If the embedding model is not reachable it says so and changes nothing. Only one run at a time
 - **Duplicates** - Groups memories with identical text (after folding case, punctuation and whitespace) or near-identical embeddings (cosine similarity at or above the threshold, 0.95 by default). Pick the memory to keep and merge: the others' relationships and the highest importance move onto it, their ids are added to its `mergedFrom` list, and they are deleted, all in one transaction
 - **Memories without a source** - Memories with no `source` property (federated memories record their origin and are not listed). Select some, choose a label such as `manual` or `imported`, and backfill; memories that already have a source are never overwritten, and `record` is refused (400): only importing a record sets it
 
@@ -256,8 +257,29 @@ The indexes are created when Neo4j connects (`CREATE ... INDEX ... IF NOT EXISTS
 | Normal | Vector + full-text, fused | mode `hybrid` |
 | Ollama unreachable, or the query embedding fails or takes longer than 10 seconds (model loading, or busy with another model) | Full-text only | `fulltext-only`, note `embedding-unavailable` |
 | Embedding model changed size | The vector index is dropped and re-created for the new size; memories embedded with the old model are left out of vector search until re-embedded (count shown on the Hygiene tab and logged) | note `vector-dimension-mismatch` while rebuilding, then `reembed-needed` |
+| Embedding model changed, same size | The index stays. Memories embedded by the old model are still searched, but their vectors do not match the new model's, so their vector ranks mean little until they are re-embedded (count shown on the Hygiene tab and logged) | note `reembed-needed` |
 | Neo4j older than 5.11 (no vector indexes) | Cosine similarity computed in the server over every stored embedding (slow on large graphs; logged as a warning) | `hybrid-in-process-vector`, note `vector-index-unsupported` |
 | Neo4j offline | Nothing is searched; the call answers 503 (as does listing, reading or creating a memory) | none |
+
+### Embedding models
+
+Embeddings come from Ollama only ([ADR 0010](decisions/0010-ollama-only-embeddings.md)). The model is the embeddings assignment's (Settings › AI › Setup › Feature assignments) or `OLLAMA_EMBEDDING_MODEL`, default `nomic-embed-text`. The model field suggests the models Ollama has and these known ones, and says for the model typed in it its size, how much text it reads and whether it is installed:
+
+| Model | Size | Reads (tokens) | Shorter sizes |
+|-------|------|----------------|---------------|
+| `nomic-embed-text` (default) | 768 | 8192 | 512, 256, 128, 64 |
+| `mxbai-embed-large` | 1024 | 512 | 512, 256 |
+| `embeddinggemma` | 768 | 2048 | 512, 256, 128 |
+| `snowflake-arctic-embed2` | 1024 | 8192 | 256 |
+| `snowflake-arctic-embed`, `bge-m3`, `bge-large` | 1024 | 512 / 8192 / 512 | none |
+| `all-minilm` | 384 | 256 | none |
+| `paraphrase-multilingual` | 768 | 128 | none |
+
+Any other embedding model Ollama serves works too, at the size it returns. Pull models from Settings › AI › Runtimes.
+
+- **Vector size.** A model trained for shorter vectors (Matryoshka) offers a **Vector size** under the model field. The server keeps the first values of each vector and scales it back to unit length, so smaller vectors take less space and search faster, at some cost in recall. The size is kept per model (`embeddingModels` in `data/ai-providers.json`, [DATA.md](DATA.md)) and set with `PUT /api/ai/embeddings/dimensions` (`{ model, dimensions }`, `null` or the native size for native; any other size is refused with 400). Models without shorter sizes are always used at their native size.
+- **Versioning.** Each memory records the model that embedded it (`embeddingModel`). Changing the model, its size or the Ollama endpoint makes the server size the vector index for the new model (re-creating it when the size changed) and count again what needs re-embedding; the Hygiene tab then names how many memories each old model embedded. A memory embedded before models were recorded has no `embeddingModel`: it counts as the model that was configured when the graph was first set up with this version (kept in the graph as an `EmbeddingVersioning` node, decided once and never changed, so a later switch counts those memories for re-embedding even if Ollama was down at that first start). No data migration is needed and no memory is rewritten; re-embedding records the model on each. Restoring a backup restores each embedding with its model; an embedding from a backup made before models were recorded comes back without one and counts as that same legacy model.
+- **Batches.** Re-embedding and bulk approvals send 32 texts per model request. When a request fails, its texts are sent one at a time, so one text the model refuses does not hold up the others.
 
 ## Scopes
 
@@ -296,6 +318,7 @@ A shared memory can be published as a signed record on IPFS that is never change
 - **Needs** the wallet, IPFS and federation features on and a wallet set up. Otherwise the button is disabled and says why. Only memories in the `shared` scope can be published.
 - **Limits.** The snapshot follows the memory inbox's bounds: text 1 to 4,000 characters, context up to 1,000, at most 20 tags of at most 50 characters (stored unique and sorted), importance 0 to 1, stage 1 to 5 or none, and a lowercase category label. A record is at most 64 KiB. A memory outside the bounds is refused with a message naming the field.
 - **Permanent.** A published record cannot be unpinned: `DELETE /api/ipfs/pin/:cid`, the memory unpin and the Pinata unpin answer with a refusal (409) for its CID in any spelling: another multibase (base32 upper case, base58btc, base16, base36), CID version 0, or another codec with the same SHA-256 digest. The check is inside the IPFS service's unpin itself, so no caller can skip it. A record imported by CID or mirrored counts as published too once its author is an address of a wallet on this server (for example a wallet you import after importing its records): it is claimed as own ([DATA.md](DATA.md#published-records-datafederationrecords)) and refused the same way. A mirrored record of another author stays droppable. An unpin takes one CID token (letters and digits, at most 128 characters) in a form the server reads (`Qm…`, or a multibase `b`, `B`, `f`, `F`, `k`, `K` or `z` CID); anything else, such as a path or extra query text, is refused with 400 `Not a CID`. The app never deletes or changes a published record. The owner of a machine can still remove files by hand; a record outlives its publisher only when other nodes hold copies. A snapshot restore keeps every record on disk, brings back records the disk lacks and merges the log, then reloads the record store and pins your own records on the IPFS node again in the background (see [DATA.md](DATA.md#published-records-datafederationrecords)).
+- **Remote pin.** A held record can be pinned on Pinata under its own CID from its history or the Records tab, when the Pinata plan supports pinning by CID ([FEDERATION.md](FEDERATION.md#pinning-a-record-on-pinata-by-its-cid)).
 - **Legacy pins.** A memory pinned to IPFS before records existed shows a **Legacy pin** badge. It keeps working, unpin included, and offers **Publish as record**. Nothing is published automatically, because publishing signs with your wallet.
 - **API.** `GET /api/federation/records/status`, `GET /api/federation/records/own` and `POST /api/federation/records/publish/:memoryId` (owner; 201 with a new record, 200 with the record the memory already has; audited as `federation.record.publish`, ids only). Patching, notes, withdrawing and the history have routes too, below.
 - **When publishing makes a new record.** Publishing a memory that already has a record this server published points it at the record's current version, and marks it withdrawn if the record is withdrawn. It is refused (409) while the file of a patch or withdrawal signed by the record's wallet is missing and cannot be fetched again (see Missing files below), because the memory would otherwise point at an older version or lose its Withdrawn mark. A memory with no record reuses a record this server published earlier only when the whole snapshot matches, timestamp included, no other memory uses that record, it has no patch or withdrawal, and none of its record files are missing, without fetching them again (this is how a retry after a failed pointer write finds its own record, also when another memory already uses an earlier record of the same snapshot). Otherwise publishing creates a new record, and the memory is no longer marked withdrawn.
@@ -365,7 +388,7 @@ Each item records why it is there (the reason and its source: chat, peer or CID)
 - **Approve** writes it through the normal create path (embedding included). You can edit the text, category and scope first. A proposed id that already exists is refused (409), and a proposed id starting with `mem_rec_` (reserved for **Restore to graph**) is dropped, so the memory gets a fresh id. Approving is all or nothing: if the work that follows the write fails (a published record's pointers, the origin of a federation or IPFS import), the memory it created is removed again and the item stays in the inbox, so approving it again does not make a second memory. A correction to an imported memory stays written and its item stays, so approving it again finishes the work.
 - **Suspicious** items: text or context that looks like a prompt injection (instructions to ignore earlier ones, fake system headers, requests for keys, hidden characters, image links that carry data out) is marked with the signal codes (see [AI-SAFETY.md](AI-SAFETY.md#untrusted-input-sanitizer)). Read those before approving. The log names the item and codes, never the text.
 - **Dismiss** drops it and keeps a tombstone: a hash of the normalised text (never the text) for 30 days, so the same proposal is not held again in that time. Approved text is remembered the same way.
-- **Bulk** approve (as proposed, without edits) or dismiss the selected items; confirm in the page.
+- **Bulk** approve (as proposed, without edits) or dismiss the selected items; confirm in the page. A bulk approval saves the memories first and then embeds them in the background in batches of 32 (one model request per batch instead of one per memory), through the same job as **Re-embed** on the Hygiene tab, whose progress bar shows it. With the model down they wait, counted on the Hygiene tab, until you re-embed. A memory approved alone is embedded as it is saved.
 - The inbox holds at most 200 items. While it is full, new proposals are refused and logged rather than pushing pending ones out.
 - Approvals, dismissals, bulk actions and the auto-approve setting are audited (`memory.inbox.approve|dismiss|bulk|settings`, ids and counts only).
 - The pending count is pushed to the owner over Socket.IO as `memory:inbox` (`{ count }`).
@@ -501,7 +524,7 @@ NEO4J_DATABASE=neo4j
 1. Verify Ollama is running (Settings > AI > Runtimes)
 2. Check an embedding model such as `nomic-embed-text` is pulled
 3. The system falls back to full-text search when embeddings are unavailable
-4. After switching to an embedding model with a different vector size, memories embedded with the old model are left out of vector search until they are re-embedded; the Hygiene tab shows how many and its Re-embed button embeds them again
+4. After switching to another embedding model, or another vector size, memories embedded with the old one need re-embedding: the Hygiene tab shows how many, by which model, and its Re-embed button embeds them again
 
 ---
 

@@ -14,7 +14,7 @@ const http = require('http');
 const { writeJsonAtomic } = require('../lib/atomic-json');
 const { coalesce } = require('../lib/coalesce');
 const { HttpError } = require('../lib/http-error');
-const { isCid } = require('./federation/records/record-format');
+const { isCid, cidDigest } = require('./federation/records/record-format');
 
 // Configuration paths
 const DATA_DIR = dataPath('ipfs');
@@ -753,11 +753,28 @@ async function checkPinata() {
   return { configured: true, authenticated: true, message: result.message };
 }
 
+// What the re-upload path answers for a record this server holds
+const RECORD_REUPLOAD_REFUSAL = 'This CID is a published record. Re-uploading it would give it another CID: pin it by its CID from Federation › Records instead.';
+
+/**
+ * Throw 409 when `cid` names a record the record store holds, in any spelling: a record is pinned remotely by its
+ * CID (records/record-remote-pin.js), never re-uploaded
+ */
+async function assertNotRecord(cid) {
+  const digest = typeof cid === 'string' && CID_TOKEN.test(cid) ? cidDigest(cid) : null;
+  if (!digest) return;
+  // Required here, not at load, as in assertUnpinnable
+  const { getRecordStore } = require('./federation/records/record-store');
+  if (await getRecordStore().entryByDigest(digest)) throw new HttpError(409, RECORD_REUPLOAD_REFUSAL);
+}
+
 /**
  * Pin existing CID to Pinata by fetching from local IPFS and uploading
- * (Free plan doesn't support pinByHash, so we fetch and re-upload)
+ * (Free plan doesn't support pinByHash, so we fetch and re-upload). Pinata gives the upload its own CID, so this is
+ * refused for records.
  */
 async function pinByHashToPinata(cid, name = '') {
+  await assertNotRecord(cid);
   const config = await loadConfig();
 
   // Fetch content from local IPFS node
@@ -892,6 +909,7 @@ module.exports = {
   loadConfig,
   saveConfig,
   checkDaemon,
+  checkNatStatus,
   pinFile,
   pinBuffer,
   addRecordBlock,
@@ -909,6 +927,7 @@ module.exports = {
   // Pinata
   checkPinata,
   pinByHashToPinata,
+  assertNotRecord,
   unpinFromPinata,
   listPinataFiles
 };

@@ -138,3 +138,30 @@ test('retrievalPatch sends only the changed fields, grouped', async () => {
   assert.deepEqual(retrievalPatch(current, current), {})
   assert.deepEqual(retrievalPatch(null, current), {})
 })
+
+test('reembedSummary counts memories the model could not embed', async () => {
+  const { reembedSummary } = await load()
+  const done = { status: 'done', updated: 5, skipped: 0, failed: 2 }
+  assert.equal(reembedSummary(done), 'Finished: 5 re-embedded, 2 the model could not embed')
+})
+
+test('reembedReasons says why each group of memories needs embedding', async () => {
+  const { reembedReasons } = await load()
+  assert.deepEqual(reembedReasons(null), [])
+  assert.deepEqual(reembedReasons({
+    model: 'embeddinggemma',
+    byModel: [
+      { model: 'nomic-embed-text', dimension: 768, count: 40 },
+      { model: 'nomic-embed-text', dimension: 768, recorded: false, count: 9 },
+      { model: null, dimension: null, count: 3 },
+      { model: null, dimension: 384, count: 2 },
+      { model: 'embeddinggemma', dimension: 512, count: 1 }
+    ]
+  }), [
+    '40 embedded by nomic-embed-text (768-dim)',
+    '9 embedded by nomic-embed-text (768-dim, from before models were recorded)',
+    '3 with no embedding',
+    '2 at 384 dimensions (model not recorded)',
+    '1 at 512 dimensions'
+  ])
+})

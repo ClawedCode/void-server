@@ -123,6 +123,12 @@ export const NAV_ITEMS = [
         keywords: ['tracks', 'songs'],
       },
       {
+        id: 'audio-samples',
+        label: 'Samples',
+        path: '/audio/samples',
+        keywords: ['strudel', 'sample', 'upload', 'wav'],
+      },
+      {
         id: 'audio-sharing',
         label: 'Sharing',
         path: '/audio/sharing',

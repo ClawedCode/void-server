@@ -21,6 +21,11 @@ Feature: Federation System
     Then the response should be successful
     And the response should contain federation status
 
+  Scenario: Federation overview snapshot
+    When I GET "/api/federation/dashboard"
+    Then the response should be successful
+    And the response should have "peers" array
+
   Scenario: Federation peers list (empty)
     When I GET "/api/federation/peers"
     Then the response should be successful

@@ -51,7 +51,7 @@ data/
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── void-plugin-vocals/ # Vocals plugin: takes/<id>.json and <id>.wav, the Piper model setting (see below)
 ├── void-plugin-blender/ # Blender plugin: renders/<id>.json and <id>.png|.mp4, the Blender path setting (see below)
-├── ai-providers.json   # AI provider configuration, including API keys (0600)
+├── ai-providers.json   # AI provider configuration, including API keys, and the vector size per embedding model (embeddingModels) (0600)
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget, turn logs kept per chat
 ├── chat-index.json     # Cache of the chat list (title, dates, counts per chat); rebuilt from data/chats/ (see below)
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
@@ -62,6 +62,10 @@ data/
     ├── state.json      # Per job: owner toggles and schedule edits, last run, result, error, next run
     └── locks/          # <job id>.lock while a run is in progress (pid + start time)
 ```
+
+`ai-providers.json` keeps, besides presets, assignments and runtimes, `embeddingModels`: `{ "<model>": { "dimensions": 256 } }`, the shorter vector size chosen for an embedding model (Settings › AI › Setup; see [MEMORIES.md](MEMORIES.md#embedding-models)). A model without an entry, or with a size it was not trained for (a hand edit), is used at its native size. Files without the key need no migration.
+
+Memories in Neo4j record the embedding model on each node (`embeddingModel`). Memories embedded before that have none, and nothing is rewritten (a numbered migration could not reach Neo4j anyway: those run first). Instead the first time Neo4j connects with this version, the configured embedding model is stored once on an `(:EmbeddingVersioning {key: 'legacy'})` node, and every embedding without a recorded model counts as that model's from then on. Deleting the node makes the next start take the model configured then. A Neo4j export restores each memory's `embeddingModel` with its embedding; an embedding from an export without one clears the model on the node.
 
 `data/logs/client-errors.jsonl` holds browser error reports (Logs → Browser), one JSON line each: `time`, `fingerprint`, `errorClass`, `message`, `stack`, `source`, `line`, `col`, `url` (page path only), `userAgent`, `clientTime` and `repeats` (occurrences of the same fingerprint folded into this line by the one-minute dedupe). Every field is scrubbed and stripped of URL query strings before it is written. When the file would pass 1 MiB it is renamed to `client-errors.1.jsonl` (replacing the previous one) and a new file starts. Deleting either file only clears the Browser tab.
 
@@ -278,7 +282,7 @@ Memories waiting for review (see [MEMORIES.md](MEMORIES.md#memory-inbox)), writt
 
 ### Federation peers (`data/federation/peers.json`)
 
-The authoritative list of federation peers (see [FEDERATION.md](FEDERATION.md#where-peers-are-stored)): a JSON array of peer records with `serverId`, `publicKey`, `endpoint`, `trustLevel` (`unknown`, `seen`, `verified`, `trusted` or `blocked`), `verifiedAt`, `healthScore`, `isProtected` and what the peer advertises about itself.
+The authoritative list of federation peers (see [FEDERATION.md](FEDERATION.md#where-peers-are-stored)): a JSON array of peer records with `serverId`, `publicKey`, `endpoint`, `trustLevel` (`unknown`, `seen`, `verified`, `trusted` or `blocked`), `verifiedAt`, `healthScore`, `isProtected` and what the peer advertises about itself (`customName` and `version` are kept only as text, at most 64 characters).
 
 A record may also carry `reverify`: `{ "reason": "legacy-verification", "at": "<when it was reset>", "verifiedAt": "<the old verification time, if any>" }`. Core migration `011` adds it when it puts a peer that a release up to 0.17.5 marked `verified` (without checking a signature) back to `seen`; the server adds it likewise to such a level it finds only in the Neo4j copy. The Federation page shows **Re-verify** on those peers, and verifying the peer or setting it to `verified` or `trusted` removes the field. The migration changes `trustLevel`, `verifiedAt` and `reverify` of `verified` peers only, rewrites the file only when there is such a peer, and touches no other file.
 
@@ -304,6 +308,15 @@ The settings and state of the job that mirrors peers' published records ([FEDERA
 - `memoryRoots`: the CIDs of the held roots with a held correction or withdrawal that a memory on this server pointed at when Neo4j last answered, refreshed at the start of every run it answers (asked 1000 roots per query).
 - `reconcileWithdrawals`: `true` after a withdrawal was dropped from `pendingApply`; the next run Neo4j answers queues again every mirrored withdrawal of a root a memory points at (a memory may have been made after `memoryRoots` was last refreshed), then sets it back to `false`, unless another withdrawal was dropped meanwhile.
 - `budgetNotified`: whether the storage-budget notification was sent; it is cleared by a run that was neither stopped by the budget nor aborted.
+
+### Remote pins (`data/federation/record-remote-pins.json`)
+
+Remote pins of held records on Pinata by their CID ([FEDERATION.md](FEDERATION.md#pinning-a-record-on-pinata-by-its-cid)), written atomically.
+
+- `capability`: Pinata's last answer on whether the configured key may pin by CID: `key` (the first 16 hex characters of the SHA-256 of the JWT, so an answer belongs to the key it was asked with; never the JWT), `supported`, `api` (`v3` or `legacy`), `checkedAt`, and after a refusal `refusals` (the API, HTTP status and Pinata's short message for each).
+- `jobs`: by CID, `{ cid, kind, source, api, remoteId, state, remoteStatus, error, requestedAt, updatedAt, checkedAt, checks, nextCheckAt, attempts, reachability: { status, message }, lastCheckError? }`. `state` is `queued`, `searching`, `pinned` or `failed`; `remoteStatus` is Pinata's own status; `source` is `own`, `mirrored` or `imported`. Settled jobs past the newest 500 are forgotten; active ones are kept.
+
+Deleting the file forgets the jobs and the capability answer; it does not unpin anything on Pinata.
 
 ### Output policy (`data/policy/`)
 
@@ -477,7 +490,7 @@ Where a track's code came from decides whether native SuperCollider runs it ([SE
 
 ### Audio samples (`data/audio/samples/`)
 
-Sample files for Strudel tracks: a track names `'samples/<file>'` (letters, digits, `.`, `_`, `-`, no subdirectories) and the renderer and the live player send the file with the page. Put files here by hand; deleting one makes the tracks that use it fail their checks with `sample-missing`. See [MEDIA.md](MEDIA.md#strudel).
+Sample files for Strudel tracks: a track names `'samples/<file>'` (letters, digits, `.`, `_`, `-`, starting with a letter or digit, at most 127 characters, an audio extension, no subdirectories) and the renderer and the live player send the file with the page. **Audio › Samples** uploads, lists and deletes them ([MEDIA.md](MEDIA.md#samples)); files can also be copied in by hand, and the panel says when a name or a file's content keeps tracks from using it. Each file is the audio as uploaded (at most 16 MiB), with no metadata file beside it: which tracks use a file is read from their code when the list is shown. An upload never replaces a file of the same name, compared without case; hidden files (starting with `.`) and leftover `*.tmp` files are left out of the list. Deleting a file makes the tracks that use it fail their checks with `sample-missing` until a file of that name is back.
 
 ### Audio engines (`data/vendor/`)
 
