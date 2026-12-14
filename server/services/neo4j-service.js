@@ -567,9 +567,11 @@ class Neo4jService {
    * Graph data for visualization: the newest `limit` memories, each with only the fields the graph shows
    * (never the embedding or the full text), and their outgoing RELATES_TO and MENTIONS relationships
    */
-  async getGraphData(limit) {
+  // The newest `limit` memories, of those matching `filter` ({ where, params } on m, from memory-graph-scope)
+  async getGraphData(limit, filter = { where: '', params: {} }) {
     const cypher = `
       MATCH (m:Memory)
+      ${filter.where}
       WITH m ORDER BY m.timestamp DESC LIMIT $limit
       OPTIONAL MATCH (m)-[r:RELATES_TO|MENTIONS]->(target)
       WITH m, collect(CASE WHEN target:Memory OR target:User THEN {
@@ -584,7 +586,7 @@ class Neo4jService {
       ORDER BY timestamp DESC
     `;
 
-    return await this.read(cypher, { limit: neo4j.int(limit), previewLength: neo4j.int(GRAPH_PREVIEW_LENGTH) });
+    return await this.read(cypher, { ...filter.params, limit: neo4j.int(limit), previewLength: neo4j.int(GRAPH_PREVIEW_LENGTH) });
   }
 }
 

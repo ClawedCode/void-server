@@ -23,8 +23,10 @@ const {
   clusterRows,
   bucketStart,
   chooseUnit,
+  buildOverview,
   MAX_BUCKETS,
-  MAX_EVENTS
+  MAX_EVENTS,
+  MAX_OVERVIEW_GROUPS
 } = require('../../server/services/memory-graph-views')
 const { createGraphRouter } = require('../../server/routes/memory-graph')
 const { errorHandler } = require('../../server/middleware/error-handler')
@@ -45,9 +47,10 @@ test('timeline, cluster and path queries are validated with 400', () => {
     assert.throws(() => parseTimelineQuery(q), (err) => err.status === 400, JSON.stringify(q))
   }
 
-  assert.deepEqual(parseClusterQuery({}), { k: null, limit: 2000 })
-  assert.deepEqual(parseClusterQuery({ k: 'auto', limit: '5000' }), { k: null, limit: 5000 })
-  assert.deepEqual(parseClusterQuery({ k: '8' }), { k: 8, limit: 2000 })
+  const everything = { category: null, from: null, to: null }
+  assert.deepEqual(parseClusterQuery({}), { k: null, limit: 2000, scope: everything })
+  assert.deepEqual(parseClusterQuery({ k: 'auto', limit: '5000' }), { k: null, limit: 5000, scope: everything })
+  assert.deepEqual(parseClusterQuery({ k: '8', category: 'void' }), { k: 8, limit: 2000, scope: { ...everything, category: 'void' } })
   for (const q of [{ k: '1' }, { k: '25' }, { k: 'x' }, { limit: '0' }, { limit: '5001' }]) {
     assert.throws(() => parseClusterQuery(q), (err) => err.status === 400, JSON.stringify(q))
   }
@@ -375,6 +378,91 @@ test('the path is a bounded shortest path; missing memories are 404 and no path 
   await assert.rejects(views.path({ from: 'a', to: 'ghost' }), (err) => err.status === 404 && /ghost/.test(err.message))
 })
 
+// ---------- overview ----------
+
+test('the overview groups by category, keeps the largest groups and folds links both ways', () => {
+  const groupRows = [
+    { key: 'void', count: neo4jDriver.int(10), first: '2026-01-01T00:00:00Z', last: '2026-03-01T00:00:00Z' },
+    { key: 'glitch', count: neo4jDriver.int(5), first: '2026-02-01T00:00:00Z', last: '2026-02-02T00:00:00Z' },
+    ...Array.from({ length: MAX_OVERVIEW_GROUPS }, (_, i) => ({ key: `tiny${String(i).padStart(3, '0')}`, count: 1 }))
+  ]
+  const linkRows = [
+    { x: 'void', y: 'glitch', count: neo4jDriver.int(3) },
+    { x: 'glitch', y: 'void', count: neo4jDriver.int(2) },
+    { x: 'void', y: 'void', count: 7 },
+    { x: 'void', y: 'tiny119', count: 1 } // tiny119 is not kept
+  ]
+  const o = buildOverview({ by: 'category', groupRows, linkRows })
+  assert.equal(o.groups.length, MAX_OVERVIEW_GROUPS)
+  assert.deepEqual(o.groups.slice(0, 2).map((g) => [g.id, g.count, g.internal]), [['void', 10, 7], ['glitch', 5, 0]])
+  assert.deepEqual(o.groups[0].scope, { category: 'void', from: null, to: null })
+  assert.deepEqual(o.others, { groups: 2, memories: 2 })
+  assert.equal(o.total, 15 + MAX_OVERVIEW_GROUPS)
+  assert.deepEqual(o.links, [{ source: 'glitch', target: 'void', count: 5 }])
+})
+
+test('period groups run oldest first and open their month or year', () => {
+  const o = buildOverview({
+    by: 'period',
+    unit: 'month',
+    groupRows: [{ key: '2026-12', count: 2 }, { key: '2026-11', count: 1 }, { key: null, count: 4 }, { key: 'bad', count: 1 }],
+    linkRows: [{ x: '2026-12', y: '2026-11', count: 1 }]
+  })
+  assert.deepEqual(o.groups.map((g) => [g.id, g.scope]), [
+    ['2026-11', { category: null, from: '2026-11-01', to: '2026-12-01' }],
+    ['2026-12', { category: null, from: '2026-12-01', to: '2027-01-01' }]
+  ])
+  assert.equal(o.unit, 'month')
+  assert.equal(o.links[0].count, 1)
+  const years = buildOverview({ by: 'period', unit: 'year', groupRows: [{ key: '2025', count: 1 }], linkRows: [] })
+  assert.deepEqual(years.groups[0].scope, { category: null, from: '2025-01-01', to: '2026-01-01' })
+})
+
+test('the overview service aggregates in Cypher and moves to years when months do not fit', async () => {
+  const months = Array.from({ length: MAX_OVERVIEW_GROUPS + 1 }, (_, i) => {
+    const year = 2000 + Math.floor(i / 12)
+    return { key: `${year}-${String((i % 12) + 1).padStart(2, '0')}`, count: 1, first: `${year}-01-05T00:00:00Z`, last: `${year}-12-05T00:00:00Z` }
+  })
+  const db = stubDb({
+    reads: {
+      'left(toString(m.timestamp), 7) AS key': months,
+      '$keyLength': (params) => {
+        assert.equal(num(params.keyLength), 4)
+        return [{ x: '2000', y: '2001', count: 2 }]
+      },
+      'AS key, count(m)': [{ key: 'void', count: 3 }],
+      '$uncategorized': [{ x: 'void', y: 'void', count: 1 }]
+    }
+  })
+  const views = createMemoryGraphViews({ db })
+  const periods = await views.overview({ by: 'period' })
+  assert.equal(periods.unit, 'year')
+  assert.equal(periods.groups.length, 11)
+  assert.equal(periods.groups[0].count, 12)
+  assert.deepEqual(periods.links, [{ source: '2000', target: '2001', count: 2 }])
+  const categories = await views.overview({ by: 'category' })
+  assert.deepEqual(categories.groups.map((g) => [g.id, g.internal]), [['void', 1]])
+  for (const { cypher, params } of db.calls) {
+    assert.doesNotMatch(cypher, /embedding|RETURN m(?![.\w])/)
+    if (/RELATES_TO/.test(cypher)) assert.equal(num(params.maxRows), 20000)
+  }
+})
+
+test('clusters read only the memories of their scope', async () => {
+  const rows = clusterFixture(2, 6)
+  const db = stubDb({ reads: { 'AS first': [], 'm.embedding AS embedding': rows } })
+  const views = createMemoryGraphViews({ db })
+  const scope = { category: 'void', from: '2026-01-01', to: null }
+  const result = await views.clusters({ k: 2, limit: 50, scope })
+  assert.deepEqual(result.scope, scope)
+  for (const { cypher, params } of db.calls) {
+    assert.match(cypher, /WHERE coalesce\(m\.category, 'uncategorized'\) = \$scopeCategory AND datetime\(toString\(m\.timestamp\)\) >= datetime\(\$scopeFrom\)\s+WITH m ORDER BY/)
+    assert.equal(params.scopeCategory, 'void')
+  }
+  await views.clusters({ k: 2, limit: 50, scope: null })
+  assert.equal(db.calls.filter((c) => c.cypher.includes('m.embedding AS embedding')).length, 2, 'another scope is another clustering')
+})
+
 // ---------- routes ----------
 
 const startApp = async (t, { views = {}, graph } = {}) => {
@@ -391,6 +479,7 @@ const startApp = async (t, { views = {}, graph } = {}) => {
       timeline: record('timeline', { bucket: 'day', buckets: [] }),
       clusters: record('clusters', { k: 0, clustered: 0, clusters: [] }),
       path: record('path', { found: false }),
+      overview: record('overview', { by: 'category', groups: [], links: [] }),
       ...views
     }
   }))
@@ -409,8 +498,20 @@ test('graph routes pass parsed options, cap the graph size and refuse bad input 
   const { get, calls } = await startApp(t)
   assert.equal((await get('/')).status, 200)
   assert.equal((await get('/?limit=5000')).status, 200)
-  assert.deepEqual(calls.map((c) => c.args[0]), [{ limit: 2000 }, { limit: 5000 }])
-  assert.equal((await get('/?limit=5001')).status, 400)
+  assert.equal((await get('/?limit=100&category=void&from=2026-01-01&to=2026-02-01')).status, 200)
+  assert.deepEqual(calls.map((c) => c.args[0]), [
+    { limit: 2000, scope: null },
+    { limit: 5000, scope: null },
+    { limit: 100, scope: { category: 'void', from: '2026-01-01', to: '2026-02-01' } }
+  ])
+  for (const route of ['/?limit=5001', '/?from=2026-13-01', '/?from=2026-02-01&to=2026-01-01', `/?category=${'x'.repeat(101)}`, '/?category=a&category=b']) {
+    assert.equal((await get(route)).status, 400, route)
+  }
+
+  assert.equal((await get('/overview?by=period')).status, 200)
+  assert.deepEqual(calls.at(-1), { name: 'overview', args: [{ by: 'period' }] })
+  assert.equal((await get('/overview')).status, 200)
+  assert.deepEqual(calls.at(-1), { name: 'overview', args: [{ by: 'category' }] })
 
   const timeline = await get('/timeline?bucket=month&from=2026-01-01')
   assert.equal(timeline.status, 200)
@@ -418,12 +519,14 @@ test('graph routes pass parsed options, cap the graph size and refuse bad input 
   assert.deepEqual(calls.at(-1), { name: 'timeline', args: [{ bucket: 'month', from: '2026-01-01', to: null }] })
 
   assert.equal((await get('/clusters?k=6')).status, 200)
-  assert.deepEqual(calls.at(-1), { name: 'clusters', args: [{ k: 6, limit: 2000 }] })
+  assert.deepEqual(calls.at(-1), { name: 'clusters', args: [{ k: 6, limit: 2000, scope: { category: null, from: null, to: null } }] })
+  assert.equal((await get('/clusters?category=void&limit=5000')).status, 200)
+  assert.deepEqual(calls.at(-1).args[0].scope, { category: 'void', from: null, to: null })
   assert.equal((await get('/path?from=a&to=b')).status, 200)
   assert.deepEqual(calls.at(-1), { name: 'path', args: [{ from: 'a', to: 'b', maxDepth: 6 }] })
 
   const before = calls.length
-  for (const route of ['/timeline?bucket=hour', '/clusters?k=99', '/path?from=a', '/path?from=a&to=a']) {
+  for (const route of ['/timeline?bucket=hour', '/clusters?k=99', '/clusters?to=2026-1-1', '/path?from=a', '/path?from=a&to=a', '/overview?by=topic']) {
     assert.equal((await get(route)).status, 400, route)
   }
   assert.equal(calls.length, before)

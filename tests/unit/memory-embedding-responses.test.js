@@ -231,6 +231,7 @@ test('the graph query projects only what the graph shows and is capped at the ne
     isAvailable: async () => true,
     read: async (cypher, params) => {
       reads.push({ cypher, params })
+      if (cypher.includes('AS total')) return [{ total: neo4jDriver.int(rows.length) }]
       return rows.slice(0, num(params.limit))
     }
   })
@@ -243,7 +244,9 @@ test('the graph query projects only what the graph shows and is capped at the ne
   assert.doesNotMatch(cypher, /RETURN m(?![.\w])|embedding|m\s*\{\s*\.\*/, 'no whole node, no embedding')
 
   assert.equal(capped.truncated, true)
+  assert.equal(capped.total, 3, 'a truncated graph says how many memories there are')
   assert.equal(capped.limit, 2)
+  assert.deepEqual(capped.scope, { category: null, from: null, to: null })
   assert.deepEqual(capped.nodes, [
     { id: 'mem_c', type: 'memory', category: 'void', stage: 2, timestamp: '2026-03-01T00:00:00Z', tags: ['x'], importance: 0.9,
       source: 'chat', recorded: true, withdrawn: false, merged: 2, contentPreview: 'third' },
@@ -260,7 +263,21 @@ test('the graph query projects only what the graph shows and is capped at the ne
 
   const all = await memoryService.getGraphData({ limit: 3 })
   assert.equal(all.truncated, false)
+  assert.equal(all.total, 3)
   assert.equal(all.nodes.filter(n => n.type === 'memory').length, 3)
+
+  // A scope filters before the cap, and its count uses the same filter
+  reads.length = 0
+  const scope = { category: 'void', from: '2026-01-01', to: '2026-03-01' }
+  const scoped = await memoryService.getGraphData({ limit: 1, scope })
+  assert.deepEqual(scoped.scope, scope)
+  assert.equal(reads.length, 2)
+  for (const read of reads) {
+    assert.match(read.cypher, /MATCH \(m:Memory\)\s+WHERE coalesce\(m\.category, 'uncategorized'\) = \$scopeCategory AND datetime\(toString\(m\.timestamp\)\) >= datetime\(\$scopeFrom\) AND datetime\(toString\(m\.timestamp\)\) < datetime\(\$scopeTo\)/)
+    assert.equal(read.params.scopeCategory, 'void')
+    assert.equal(read.params.scopeFrom, '2026-01-01')
+    assert.equal(read.params.scopeTo, '2026-03-01')
+  }
 })
 
 test('the graph answers 503 while Neo4j is offline instead of an empty graph', async (t) => {

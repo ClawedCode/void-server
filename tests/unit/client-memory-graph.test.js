@@ -163,3 +163,49 @@ test('the layout starts the same for the same graph and spreads nodes that start
   for (let i = 0; i < 20; i++) layoutStep(stacked)
   assert.ok(Math.hypot(stacked.pos[0] - stacked.pos[3], stacked.pos[1] - stacked.pos[4], stacked.pos[2] - stacked.pos[5]) > 0.5)
 })
+
+test('the overview becomes a graph: one sized node per group, linked pairs as edges, one anchor per group', async () => {
+  const { overviewGraph, indexGraph, nodeScale, timeRange } = await loadGraph()
+  const overview = {
+    by: 'period',
+    groups: [
+      { id: '2026-01', count: 100, first: '2026-01-02T00:00:00Z', last: '2026-01-30T00:00:00Z' },
+      { id: '2026-02', count: 25, first: '2026-02-01T00:00:00Z', last: '2026-02-20T00:00:00Z' }
+    ],
+    links: [{ source: '2026-01', target: '2026-02', count: 4 }, { source: '2026-01', target: 'gone', count: 1 }]
+  }
+  const shape = overviewGraph(overview)
+  const graph = indexGraph(shape)
+  assert.equal(graph.memoryIdx.length, 2, 'groups draw as spheres')
+  assert.equal(graph.edgePairs.length, 2, 'a link to a group not shown is left out')
+  assert.ok(nodeScale(shape.nodes[0]) > nodeScale(shape.nodes[1]), 'larger groups are larger')
+  assert.ok(Math.abs(nodeScale(shape.nodes[0]) - 4.5) < 1e-9)
+  assert.deepEqual([...shape.grouping.groups], [0, 1])
+  assert.equal(shape.grouping.labels.length, 2)
+  assert.match(shape.nodes[1].contentPreview, /· 25$/)
+  assert.deepEqual(timeRange(shape.nodes), { min: Date.parse('2026-01-02T00:00:00Z'), max: Date.parse('2026-02-01T00:00:00Z') }, 'groups are dated by their first memory')
+  const categories = overviewGraph({ by: 'category', groups: [{ id: 'void', count: 3 }], links: [] })
+  assert.equal(categories.nodes[0].category, 'void')
+  assert.equal(categories.grouping.labels[0], 'void')
+})
+
+test('scopes become query parameters and words', async () => {
+  const { graphScopeParams, isGraphScoped, graphScopeLabel, periodLabel } = await loadGraph()
+  assert.deepEqual(graphScopeParams(null), {})
+  assert.deepEqual(graphScopeParams({ category: 'void', from: null, to: null }), { category: 'void' })
+  assert.deepEqual(graphScopeParams({ category: null, from: '2026-01-01', to: '2026-02-01' }), { from: '2026-01-01', to: '2026-02-01' })
+  assert.equal(isGraphScoped({ category: null, from: null, to: null }), false)
+  assert.equal(graphScopeLabel(null), null)
+  assert.equal(graphScopeLabel({ category: 'void', from: null, to: null }), 'void')
+  assert.equal(graphScopeLabel({ category: null, from: '2025-01-01', to: '2026-01-01' }), '2025')
+  assert.equal(graphScopeLabel({ category: null, from: '2026-03-01', to: '2026-04-01' }), periodLabel('2026-03'))
+  assert.equal(graphScopeLabel({ category: null, from: '2026-03-02', to: '2026-03-09' }), '2026-03-02 to 2026-03-08')
+  assert.equal(graphScopeLabel({ category: 'void', from: '2025-01-01', to: '2026-01-01' }), 'void, 2025')
+  assert.equal(periodLabel('2025'), '2025')
+})
+
+test('mixColors blends two theme colors', async () => {
+  const { mixColors } = await loadGraph()
+  assert.equal(mixColors('#000000', '#ffffff', 0.5), '#808080')
+  assert.equal(mixColors('#fff', '#000', 0), '#ffffff')
+})
