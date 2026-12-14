@@ -1,6 +1,6 @@
 # 0025. Chat: retries are branches, reasoning is kept apart, voice stays on the device
 
-**Status:** Accepted
+**Status:** Accepted; dictation on the owner's server added by [0032](0032-local-dictation-with-whisper-cpp.md)
 
 ## Context
 
