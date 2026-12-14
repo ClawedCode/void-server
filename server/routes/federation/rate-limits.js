@@ -1,4 +1,5 @@
-// Rate limits for the federation routes: one for every route, a stricter one for memory imports
+// Rate limits for the federation routes: one for every route, stricter ones for memory imports and for
+// anonymous balance lookups (each may ask the Solana RPC)
 
 const rateLimit = require('express-rate-limit');
 
@@ -47,4 +48,22 @@ const memoryOperationRateLimiter = rateLimit({
   }
 });
 
-module.exports = { federationRateLimiter, memoryOperationRateLimiter };
+// Anonymous balance lookups (GET /token-gate/check): each new wallet is an RPC call, and a caller that
+// keeps the RPC rate-limited makes every balance read fail
+const BALANCE_CHECK_MAX = 10;
+const balanceCheckRateLimiter = rateLimit({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  max: BALANCE_CHECK_MAX,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    console.log(`⚠️ Balance check rate limit exceeded for ${req.ip}`);
+    res.status(429).json({
+      success: false,
+      error: 'Too many balance checks. Please slow down.',
+      retryAfter: Math.ceil(RATE_LIMIT_WINDOW_MS / 1000)
+    });
+  }
+});
+
+module.exports = { federationRateLimiter, memoryOperationRateLimiter, balanceCheckRateLimiter, BALANCE_CHECK_MAX };
