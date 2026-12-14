@@ -10,6 +10,8 @@ import {
   ArrowLeft,
   X,
   ShieldAlert,
+  Plus,
+  Pencil,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { LoadError } from '../ui';
@@ -18,8 +20,33 @@ import AudioPreviewPlayer from './AudioPreviewPlayer';
 import AudioTimeline from './AudioTimeline';
 import SoundtrackAnalysis from './SoundtrackAnalysis';
 import TrackRender from './TrackRender';
+import TrackEditor, { EngineLicense } from './TrackEditor';
 import { formatDate } from '../../utils/format';
 import { copyText } from '../../utils/clipboard';
+import { useAudioEngines } from '../../hooks/useAudioEngines';
+import {
+  DEFAULT_ENGINE,
+  engineEntry,
+  engineLabel,
+  engineNeeds,
+  engineOf,
+  engineProblem,
+} from '../../lib/audioEngines.js';
+
+// "Needs Strudel" when the track's engine is missing here
+const EngineBadge = ({ track, engines }) => {
+  const needs = engineNeeds(engines, engineOf(track));
+  if (!needs) return null;
+  return (
+    <span
+      className="badge badge-warning whitespace-nowrap"
+      title={engineProblem(engines, engineOf(track)) || undefined}
+      data-testid="track-engine-needs"
+    >
+      {needs}
+    </span>
+  );
+};
 
 // A track received from a peer is code nobody here wrote: it is shown, but gets no player and no render
 // until the owner approves it (the server refuses to render or export it until then, too).
@@ -43,6 +70,9 @@ export default function TrackLibrary() {
   const [selectedTrack, setSelectedTrack] = useState(null);
   const [editingMood, setEditingMood] = useState(null);
   const [copiedTrackId, setCopiedTrackId] = useState(null);
+  // null, { track: null } for a new track, or { track } to edit its code
+  const [editor, setEditor] = useState(null);
+  const { engines } = useAudioEngines();
   const [filters, setFilters] = useState({
     search: '',
     mood: '',
@@ -227,6 +257,30 @@ export default function TrackLibrary() {
 
   const hasActiveFilters = filters.search || filters.mood || filters.favoritesOnly;
 
+  const handleSaved = saved => {
+    setEditor(null);
+    setTracks(prev =>
+      prev.some(t => t.id === saved.id)
+        ? prev.map(t => (t.id === saved.id ? { ...t, ...saved } : t))
+        : [...prev, saved]
+    );
+    if (saved.audioCode) setTrackAudioCode(prev => ({ ...prev, [saved.id]: saved.audioCode }));
+    else setTrackAudioCode(prev => ({ ...prev, [saved.id]: undefined }));
+    if (trackId === saved.id) loadDetails();
+    else navigate(`/audio/library/${saved.id}`);
+  };
+
+  const editorModal = editor && (
+    <TrackEditor
+      open
+      onClose={() => setEditor(null)}
+      track={editor.track}
+      engines={engines}
+      moods={availableMoods}
+      onSaved={handleSaved}
+    />
+  );
+
   // ──────────────────────────────────────────────────────────────
   // Track detail view
   // ──────────────────────────────────────────────────────────────
@@ -255,10 +309,14 @@ export default function TrackLibrary() {
               <h2 className="text-lg font-bold text-[var(--color-text-primary)]">
                 {selectedTrack.id}
               </h2>
-              <div className="text-sm text-[var(--color-text-secondary)]">
-                {availableMoods.find(m => m.value === selectedTrack.mood)?.label ||
-                  selectedTrack.mood}{' '}
-                &bull; {formatDate(selectedTrack.generatedAt, { style: 'date', fallback: '-' })}
+              <div className="text-sm text-[var(--color-text-secondary)] flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span>
+                  {availableMoods.find(m => m.value === selectedTrack.mood)?.label ||
+                    selectedTrack.mood}{' '}
+                  &bull; {formatDate(selectedTrack.generatedAt, { style: 'date', fallback: '-' })}
+                  &nbsp;&bull; {engineLabel(engineOf(selectedTrack))}
+                </span>
+                <EngineBadge track={selectedTrack} engines={engines} />
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -333,8 +391,16 @@ export default function TrackLibrary() {
 
           {/* Player */}
           {selectedTrack.audioCode && !needsReview(selectedTrack) && (
-            <AudioPreviewPlayer toneJsCode={selectedTrack.audioCode} />
+            <AudioPreviewPlayer
+              toneJsCode={selectedTrack.audioCode}
+              engine={engineOf(selectedTrack)}
+              durationSec={selectedTrack.render?.durationSec}
+              unavailable={engineProblem(engines, engineOf(selectedTrack))}
+            />
           )}
+          <div className="mt-3">
+            <EngineLicense entry={engineEntry(engines, engineOf(selectedTrack))} />
+          </div>
 
           {/* Fingerprint */}
           {selectedTrack.fingerprint && (
@@ -373,7 +439,12 @@ export default function TrackLibrary() {
         </div>
 
         {!needsReview(selectedTrack) && (
-          <TrackRender key={selectedTrack.id} track={selectedTrack} onRendered={loadDetails} />
+          <TrackRender
+            key={selectedTrack.id}
+            track={selectedTrack}
+            onRendered={loadDetails}
+            engines={engines}
+          />
         )}
 
         <SoundtrackAnalysis
@@ -386,21 +457,34 @@ export default function TrackLibrary() {
           <div className="p-4 border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)]">
             <div className="flex items-center justify-between mb-3">
               <h4 className="text-sm font-medium text-[var(--color-text-secondary)]">
-                Tone.js Code
+                {engineLabel(engineOf(selectedTrack))} code
               </h4>
-              <button
-                onClick={() => copyText(selectedTrack.audioCode)}
-                className="text-xs text-highlight hover:text-highlight flex items-center gap-1"
-              >
-                <Copy className="w-3 h-3" />
-                Copy
-              </button>
+              <div className="flex items-center gap-3">
+                {!needsReview(selectedTrack) && (
+                  <button
+                    onClick={() => setEditor({ track: selectedTrack })}
+                    className="text-xs text-highlight hover:text-highlight flex items-center gap-1 touch-target"
+                    data-testid="track-edit-code"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    Edit
+                  </button>
+                )}
+                <button
+                  onClick={() => copyText(selectedTrack.audioCode)}
+                  className="text-xs text-highlight hover:text-highlight flex items-center gap-1 touch-target"
+                >
+                  <Copy className="w-3 h-3" />
+                  Copy
+                </button>
+              </div>
             </div>
             <pre className="p-4 rounded bg-[var(--color-background)] text-sm font-mono text-[var(--color-text-secondary)] overflow-x-auto max-h-[400px] overflow-y-auto">
               {selectedTrack.audioCode}
             </pre>
           </div>
         )}
+        {editorModal}
       </div>
     );
   }
@@ -411,15 +495,27 @@ export default function TrackLibrary() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-bold text-[var(--color-text-primary)] flex items-center gap-2">
           <Library className="w-6 h-6 text-[var(--color-primary)]" />
           Track Library
         </h2>
-        <span className="text-sm text-[var(--color-text-secondary)]">
-          {filteredTracks.length} of {tracks.length} tracks
-        </span>
+        <div className="flex items-center gap-3">
+          <span className="text-sm text-[var(--color-text-secondary)] whitespace-nowrap">
+            {filteredTracks.length} of {tracks.length} tracks
+          </span>
+          <button
+            type="button"
+            onClick={() => setEditor({ track: null })}
+            className="btn btn-primary flex items-center gap-1 whitespace-nowrap"
+            data-testid="track-new"
+          >
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            New track
+          </button>
+        </div>
       </div>
+      {editorModal}
 
       {/* Filters */}
       <div className="p-4 border border-[var(--color-border)] rounded-lg bg-[var(--color-surface)]">
@@ -505,7 +601,9 @@ export default function TrackLibrary() {
           <Library className="w-12 h-12 mx-auto mb-4 opacity-30" />
           <p>{hasActiveFilters ? 'No tracks match the current filters' : 'No tracks in library'}</p>
           {!hasActiveFilters && (
-            <p className="text-sm mt-1">Generate tracks using the training workflow</p>
+            <p className="text-sm mt-1">
+              Generate tracks using the training workflow, or write one with New track
+            </p>
           )}
         </div>
       ) : (
@@ -551,9 +649,19 @@ export default function TrackLibrary() {
                       >
                         Review
                       </Link>
+                    ) : engineNeeds(engines, engineOf(track)) ? (
+                      <Link
+                        to={`/audio/library/${track.id}`}
+                        className="badge badge-warning whitespace-nowrap"
+                        title={engineProblem(engines, engineOf(track))}
+                      >
+                        {engineNeeds(engines, engineOf(track))}
+                      </Link>
                     ) : trackAudioCode[track.id] ? (
                       <AudioPreviewPlayer
                         toneJsCode={trackAudioCode[track.id]}
+                        engine={engineOf(track)}
+                        durationSec={track.render?.durationSec}
                         compact={true}
                         onProgressUpdate={(currentTime, duration, isPlaying) => {
                           setTrackProgress(prev => ({
@@ -582,12 +690,19 @@ export default function TrackLibrary() {
 
                   {/* Track ID */}
                   <td className="px-3 py-2">
-                    <Link
-                      to={`/audio/library/${track.id}`}
-                      className="font-mono text-sm text-[var(--color-primary)] hover:text-[var(--color-primary)]/80 underline"
-                    >
-                      {track.id}
-                    </Link>
+                    <div className="flex items-center gap-2">
+                      <Link
+                        to={`/audio/library/${track.id}`}
+                        className="font-mono text-sm text-[var(--color-primary)] hover:text-[var(--color-primary)]/80 underline"
+                      >
+                        {track.id}
+                      </Link>
+                      {engineOf(track) !== DEFAULT_ENGINE && (
+                        <span className="badge badge-info whitespace-nowrap">
+                          {engineLabel(engineOf(track))}
+                        </span>
+                      )}
+                    </div>
                   </td>
 
                   {/* Mood (inline dropdown) */}

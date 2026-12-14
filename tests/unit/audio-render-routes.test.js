@@ -146,7 +146,7 @@ test('render: writes data/audio/library/<id>.wav and the check result into the t
   const auditCalls = t.mock.method(audit, 'record', async () => null)
   const res = await call('POST', '/library/melody/render', { durationSec: 1, sampleRate: 22050, channels: 1 })
   assert.equal(res.status, 202)
-  assert.deepEqual(res.body, { success: true, trackId: 'melody', status: 'queued', options: { durationSec: 1, sampleRate: 22050, channels: 1 } })
+  assert.deepEqual(res.body, { success: true, trackId: 'melody', engine: 'tone', status: 'queued', options: { durationSec: 1, sampleRate: 22050, channels: 1 } })
   await service.idle()
 
   assert.equal(runner.calls[0].code, MELODY)
@@ -160,6 +160,7 @@ test('render: writes data/audio/library/<id>.wav and the check result into the t
   const { render } = readMeta('melody')
   assert.equal(render.file, 'melody.wav')
   assert.equal(render.format, 'wav')
+  assert.equal(render.engine, 'tone')
   assert.deepEqual([render.durationSec, render.sampleRate, render.channels], [1, 22050, 1])
   assert.match(render.codeSha256, /^[0-9a-f]{64}$/)
   assert.equal(render.size, fs.statSync(path.join(LIBRARY, 'melody.wav')).size)
@@ -187,7 +188,7 @@ test('render: writes data/audio/library/<id>.wav and the check result into the t
   const [, action, target, detail] = auditCalls.mock.calls[0].arguments
   assert.equal(action, 'audio.render')
   assert.equal(target, 'melody')
-  assert.deepEqual(detail, { durationSec: 1, sampleRate: 22050, channels: 1 })
+  assert.deepEqual(detail, { durationSec: 1, sampleRate: 22050, channels: 1, engine: 'tone' })
 })
 
 test('render: the duration defaults to window.audioDuration in the track code', async (t) => {

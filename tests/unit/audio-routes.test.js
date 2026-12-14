@@ -127,6 +127,7 @@ test('a track id that is not a plain id is refused by every library and training
       ['POST', `/library/${segment}/reclassify`, { mood: 'ambient' }],
       ['POST', `/library/${segment}/update`, { favorite: true }],
       ['POST', `/library/${segment}/approve`],
+      ['PUT', `/library/${segment}/code`, { code: 'note("c")' }],
       ['DELETE', `/library/${segment}`]
     ]
     const inBody = [
@@ -163,4 +164,51 @@ test('approving is for tracks from a peer that wait for review', async (t) => {
   assert.equal(approved.body.track.fingerprint.bpm, 90)
   assert.equal(approved.body.track.audioCode, undefined)
   assert.equal((await call('POST', `/library/${peerTrack.id}/approve`)).status, 409)
+})
+
+test('tracks are created from code with an engine, Tone.js by default; old tracks read as Tone.js', async (t) => {
+  const call = await start(t)
+  t.mock.method(require('../../server/services/audit-log'), 'record', async () => null)
+  assert.equal((await call('GET', '/library/t1')).body.track.engine, 'tone')
+  assert.ok((await call('GET', '/library')).body.tracks.every(track => typeof track.engine === 'string'))
+
+  const created = await call('POST', '/library', { code: 'note("c3 e3").s("sine")', engine: 'strudel', mood: 'ambient' })
+  assert.equal(created.status, 201)
+  const { track } = created.body
+  assert.match(track.id, /^strudel-\d{4}-\d{2}-\d{2}-[0-9a-f]{6}$/)
+  assert.deepEqual([track.engine, track.mood, track.source, track.fingerprint], ['strudel', 'ambient', 'manual', null])
+  assert.equal(fs.readFileSync(path.join(LIBRARY, `${track.id}.js`), 'utf8'), 'note("c3 e3").s("sine")')
+
+  const tone = await call('POST', '/library', { code: 'Tone.Transport.bpm.value = 100' })
+  assert.deepEqual([tone.body.track.engine, tone.body.track.fingerprint.bpm], ['tone', 100])
+
+  assert.equal((await call('POST', '/library', { code: 'x', engine: 'csound' })).status, 400)
+  assert.equal((await call('POST', '/library', { code: '  ' })).status, 400)
+  assert.equal((await call('POST', '/library', { code: 'x', mood: '../etc' })).status, 400)
+})
+
+test('a track\'s code and engine can be replaced; not while it waits for review', async (t) => {
+  const call = await start(t)
+  t.mock.method(require('../../server/services/audit-log'), 'record', async () => null)
+  const { track } = (await call('POST', '/library', { code: 'Tone.Transport.bpm.value = 80' })).body
+
+  const saved = await call('PUT', `/library/${track.id}/code`, { code: 'note("a2").s("square")', engine: 'strudel' })
+  assert.equal(saved.status, 200)
+  assert.deepEqual([saved.body.track.engine, saved.body.track.fingerprint, saved.body.track.audioCode], ['strudel', null, 'note("a2").s("square")'])
+  assert.ok(Date.parse(saved.body.track.codeUpdatedAt))
+  assert.equal(fs.readFileSync(path.join(LIBRARY, `${track.id}.js`), 'utf8'), 'note("a2").s("square")')
+  assert.equal(JSON.parse(fs.readFileSync(path.join(LIBRARY, `${track.id}.json`), 'utf8')).engine, 'strudel')
+  // The engine stays when only the code is sent
+  assert.equal((await call('PUT', `/library/${track.id}/code`, { code: 'note("b2")' })).body.track.engine, 'strudel')
+
+  assert.equal((await call('PUT', '/library/no-such-track/code', { code: 'x' })).status, 404)
+  assert.equal((await call('PUT', `/library/${track.id}/code`, { code: 'x', engine: 'nope' })).status, 400)
+
+  const peerTrack = { id: 'fed_aaaaaaaaaaaaaaaaaaaaaaaa', mood: 'ambient', source: 'federation', review: { status: 'pending' } }
+  const index = JSON.parse(fs.readFileSync(path.join(LIBRARY, 'index.json'), 'utf8'))
+  fs.writeFileSync(path.join(LIBRARY, 'index.json'), JSON.stringify({ ...index, tracks: [...index.tracks, peerTrack] }))
+  fs.writeFileSync(path.join(LIBRARY, `${peerTrack.id}.json`), JSON.stringify(peerTrack))
+  fs.writeFileSync(path.join(LIBRARY, `${peerTrack.id}.js`), 'note("c")')
+  assert.equal((await call('PUT', `/library/${peerTrack.id}/code`, { code: 'note("d")' })).status, 409)
+  assert.equal(fs.readFileSync(path.join(LIBRARY, `${peerTrack.id}.js`), 'utf8'), 'note("c")')
 })

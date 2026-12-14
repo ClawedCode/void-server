@@ -559,3 +559,54 @@ test('the review queue is capped: a full queue refuses new tracks instead of gro
   assert.equal(result.imported, 1)
   assert.deepEqual(result.errors, [{ id: 'one-too-many', error: '200 tracks are already waiting for review: approve or delete some first' }])
 })
+
+test('shared tracks carry their engine: kept on import (waiting for review), checked, and part of the signed digest', async (t) => {
+  fresh(t)
+  const remote = known(remoteServer('void-remote01'))
+  const pattern = 'setcps(0.5)\n$: note("c3 e3 g3").s("sawtooth")\n'
+  const strudelTrack = (id, code = pattern) => {
+    const track = unsignedTrack(id, { engine: 'strudel', audioCode: code, fingerprint: null })
+    track.federation.contentHash = contentHashOfCode(track.mood, code, 'strudel')
+    return signTrack(track)
+  }
+
+  // Two different patterns are two tracks: their hash is of the code, not of Tone.js structure they lack
+  const a = strudelTrack('pattern-a')
+  const b = strudelTrack('pattern-b', 'note("a2 c3").s("square")')
+  assert.notEqual(a.federation.contentHash, b.federation.contentHash)
+  assert.equal(contentHashOfCode('ambient', CODE), contentHashOfCode('ambient', CODE, 'tone'), 'Tone.js hashes are unchanged')
+
+  const result = await audioSyncService.importTracks(exportFrom(remote, [a, b]))
+  assert.deepEqual([result.imported, result.errors], [2, []])
+  const stored = (await library.getAllTracks()).filter(entry => entry.source === 'federation')
+  assert.deepEqual(stored.map(s => s.engine), ['strudel', 'strudel'])
+  assert.equal(stored[0].fingerprint, null)
+  assert.equal(library.needsReview(stored[0]), true)
+
+  // The engine is signed: a Strudel track relabelled as Tone.js (or the reverse) no longer matches
+  const exported = exportFrom(remote, [strudelTrack('pattern-c')])
+  const swapped = await audioSyncService.importTracks({ ...exported, tracks: [{ ...exported.tracks[0], engine: 'tone' }] })
+  assert.equal(swapped.imported, 0)
+  assert.equal(swapped.errors.length, 1)
+
+  const unknown = await audioSyncService.importTracks(exportFrom(remote, [remoteTrack('csound-1', { engine: 'csound' })]))
+  assert.match(unknown.errors[0].error, /Unknown audio engine/)
+  // A Tone.js track's digest is the one servers from before engines compute: no engine field in it
+  const tone = unsignedTrack('tone-1')
+  assert.equal(trackDigest(tone, 'void-remote01'), trackDigest({ ...tone, engine: 'tone' }, 'void-remote01'))
+  assert.notEqual(trackDigest({ ...tone, engine: 'strudel' }, 'void-remote01'), trackDigest(tone, 'void-remote01'))
+})
+
+test('the export names each track\'s engine', async (t) => {
+  fresh(t)
+  const id = 'strudel-local'
+  const meta = { id, engine: 'strudel', mood: 'ambient', source: 'manual', generatedAt: '2026-03-01T00:00:00.000Z' }
+  writeIndex([LOCAL, meta])
+  fs.writeFileSync(path.join(LIBRARY, `${id}.json`), JSON.stringify(meta))
+  fs.writeFileSync(path.join(LIBRARY, `${id}.js`), 'note("c3").s("sine")')
+  const exported = await audioSyncService.exportTracks({})
+  const byId = Object.fromEntries(exported.tracks.map(tr => [tr.id, tr]))
+  assert.equal(byId['local-1'].engine, 'tone')
+  assert.equal(byId[id].engine, 'strudel')
+  assert.equal(byId[id].federation.contentHash, contentHashOfCode('ambient', 'note("c3").s("sine")', 'strudel'))
+})

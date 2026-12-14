@@ -1,5 +1,6 @@
 // RIFF/WAVE reading and writing in plain JS. parseWav decodes PCM (8-bit unsigned, 16/24/32-bit signed),
-// IEEE float 32 and WAVE_FORMAT_EXTENSIBLE wrappers of those, mixed down to mono Float32 samples in [-1, 1].
+// IEEE float 32 and WAVE_FORMAT_EXTENSIBLE wrappers of those, mixed down to mono Float32 samples in [-1, 1]
+// (and, with { keepChannels: true }, also each channel on its own as channelData).
 // encodeWav writes 16-bit PCM: mono from `samples`, or one channel per entry of `channelData` (interleaved).
 
 const FORMAT_PCM = 1
@@ -53,7 +54,7 @@ const sampleReader = ({ code, bitsPerSample }) => {
   return null
 }
 
-const parseWav = (input) => {
+const parseWav = (input, { keepChannels = false } = {}) => {
   const buf = toBuffer(input)
   if (!isWav(buf)) throw new WavError('Not a WAV file (no RIFF/WAVE header)')
 
@@ -80,9 +81,14 @@ const parseWav = (input) => {
   const blockAlign = bytes * fmt.channels
   const frames = Math.floor(data.size / blockAlign)
   const samples = new Float32Array(frames)
+  const channelData = keepChannels ? Array.from({ length: fmt.channels }, () => new Float32Array(frames)) : null
   for (let f = 0, o = data.start; f < frames; f++) {
     let sum = 0
-    for (let c = 0; c < fmt.channels; c++, o += bytes) sum += read(buf, o)
+    for (let c = 0; c < fmt.channels; c++, o += bytes) {
+      const value = read(buf, o)
+      if (channelData) channelData[c][f] = value
+      sum += value
+    }
     samples[f] = sum / fmt.channels
   }
 
@@ -91,7 +97,8 @@ const parseWav = (input) => {
     channels: fmt.channels,
     bitsPerSample: fmt.bitsPerSample,
     format: fmt.code === FORMAT_FLOAT ? 'float' : 'pcm',
-    samples
+    samples,
+    ...(channelData ? { channelData } : {})
   }
 }
 
