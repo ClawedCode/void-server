@@ -64,18 +64,32 @@ const startApp = async (t) => {
   return { call, dir, audits }
 }
 
-test('sniffing reads the container from the first bytes only', () => {
-  assert.equal(sniffAudioType(WAV), 'wav')
-  assert.equal(sniffAudioType(OGG), 'ogg')
-  assert.equal(sniffAudioType(MP3), 'mp3')
-  assert.equal(sniffAudioType(Buffer.from('ID3\x04\x00')), 'mp3')
-  assert.equal(sniffAudioType(AAC), 'aac')
-  assert.equal(sniffAudioType(Buffer.from('fLaC\x00\x00')), 'flac')
-  assert.equal(sniffAudioType(Buffer.from('\x00\x00\x00\x20ftypM4A ')), 'mp4')
-  assert.equal(sniffAudioType(Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x01])), 'webm')
-  assert.equal(sniffAudioType(Buffer.from('RIFF\x00\x00\x00\x00WEBP')), null)
-  assert.equal(sniffAudioType(Buffer.from('<html>')), null)
-  assert.equal(sniffAudioType(Buffer.alloc(0)), null)
+// An ID3v2 tag of `size` bytes after its 10-byte header (synchsafe size)
+const id3 = (size) => Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 4, 0, 0, (size >> 21) & 0x7f, (size >> 14) & 0x7f, (size >> 7) & 0x7f, size & 0x7f]), Buffer.alloc(size)])
+
+test('sniffing reads the container from the first bytes only', async () => {
+  assert.equal(await sniffAudioType(WAV), 'wav')
+  assert.equal(await sniffAudioType(OGG), 'ogg')
+  assert.equal(await sniffAudioType(MP3), 'mp3')
+  assert.equal(await sniffAudioType(AAC), 'aac')
+  assert.equal(await sniffAudioType(Buffer.from('fLaC\x00\x00')), 'flac')
+  assert.equal(await sniffAudioType(Buffer.from('\x00\x00\x00\x20ftypM4A \x00\x00')), 'mp4')
+  assert.equal(await sniffAudioType(Buffer.from('\x00\x00\x00\x20ftypisom\x00\x00')), 'mp4')
+  assert.equal(await sniffAudioType(Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x01])), 'webm')
+  // Images in an MP4 box, other RIFF files, text, nothing
+  assert.equal(await sniffAudioType(Buffer.from('\x00\x00\x00\x18ftypheic\x00\x00')), null)
+  assert.equal(await sniffAudioType(Buffer.from('\x00\x00\x00\x18ftypavif\x00\x00')), null)
+  assert.equal(await sniffAudioType(Buffer.from('RIFF\x00\x00\x00\x00WEBP')), null)
+  assert.equal(await sniffAudioType(Buffer.from('<html>')), null)
+  assert.equal(await sniffAudioType(Buffer.alloc(0)), null)
+})
+
+test('an ID3 tag is skipped: what follows it decides', async () => {
+  assert.equal(await sniffAudioType(Buffer.concat([id3(300), MP3])), 'mp3')
+  assert.equal(await sniffAudioType(Buffer.concat([id3(300), Buffer.from('fLaC\x00\x00')])), 'flac')
+  assert.equal(await sniffAudioType(Buffer.concat([id3(20), AAC])), 'aac')
+  assert.equal(await sniffAudioType(Buffer.concat([id3(20), Buffer.from('<html>')])), null)
+  assert.equal(await sniffAudioType(id3(20)), null)
 })
 
 test('the name rule is the Strudel checks\' rule: every accepted name can be used in a track', async () => {
@@ -199,7 +213,7 @@ test('files copied in by hand are listed with why a track cannot use them, and c
   fs.writeFileSync(path.join(dir, 'My Kick.wav'), WAV)
   fs.writeFileSync(path.join(dir, 'notes.wav'), 'not audio')
   fs.writeFileSync(path.join(dir, 'snare.mp3'), WAV)
-  fs.writeFileSync(path.join(dir, '.upload-half'), 'x')
+  fs.writeFileSync(path.join(dir, '.hidden.wav'), WAV)
   fs.mkdirSync(path.join(dir, 'folder.wav'))
   fs.symlinkSync(path.join(dir, 'snare.mp3'), path.join(dir, 'link.wav'))
 
@@ -211,9 +225,40 @@ test('files copied in by hand are listed with why a track cannot use them, and c
 
   assert.equal((await call('GET', '/link.wav')).status, 404)
   assert.equal((await call('GET', '/folder.wav')).status, 404)
-  assert.equal((await call('GET', '/.upload-half')).status, 404)
+  assert.equal((await call('GET', '/.hidden.wav')).status, 404)
   assert.equal((await call('DELETE', '/My%20Kick.wav')).status, 200)
   assert.equal(fs.existsSync(path.join(dir, 'My Kick.wav')), false)
   // A directory or link of that name still takes the name
   assert.equal((await call('PUT', '/folder.wav', { body: WAV })).status, 409)
+})
+
+test('names are exact: a delete or listen in other case is a 404, an upload in other case is taken', async (t) => {
+  const { call, dir } = await startApp(t)
+  fs.mkdirSync(dir, { recursive: true })
+  // Copied in by hand; strudel-drums and strudel-kick name 'samples/kick.wav'
+  fs.writeFileSync(path.join(dir, 'Kick.wav'), WAV)
+  assert.equal((await call('DELETE', '/KICK.wav?force=true')).status, 404)
+  assert.equal((await call('DELETE', '/kick.wav?force=true')).status, 404)
+  assert.equal((await call('GET', '/kick.wav')).status, 404)
+  assert.ok(fs.existsSync(path.join(dir, 'Kick.wav')))
+  const taken = await call('PUT', '/KICK.wav', { body: WAV })
+  assert.equal(taken.status, 409)
+  assert.match(taken.body.error, /^Kick\.wav already exists/)
+  assert.deepEqual(fs.readdirSync(dir), ['Kick.wav'])
+
+  // On a case-insensitive disk 'samples/kick.wav' plays Kick.wav, so it counts as used
+  const [entry] = (await call('GET')).body.samples
+  assert.deepEqual(entry.usedBy.map(u => u.id), ['strudel-drums', 'strudel-kick'])
+  const refused = await call('DELETE', '/Kick.wav')
+  assert.equal(refused.status, 409)
+  assert.deepEqual(refused.body.usedBy.map(u => u.id), ['strudel-drums', 'strudel-kick'])
+  assert.equal((await call('DELETE', '/Kick.wav?force=true')).status, 200)
+})
+
+test('the atomic writer\'s leftover temp files are not listed', async (t) => {
+  const { call, dir } = await startApp(t)
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'kick.wav.123.0.tmp'), WAV)
+  assert.deepEqual((await call('GET')).body.samples, [])
+  assert.equal((await call('GET', '/kick.wav.123.0.tmp')).status, 404)
 })

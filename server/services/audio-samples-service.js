@@ -30,22 +30,41 @@ const TYPES = {
 }
 const EXTENSIONS = Object.values(TYPES).flatMap(t => t.extensions)
 const SNIFF_BYTES = 12
+// MP4 major brands of audio files (ISO base media, iTunes audio and audiobooks, DASH); image (heic, avif,
+// mif1) and video-only brands are not audio
+const MP4_AUDIO_BRANDS = ['M4A ', 'M4B ', 'M4P ', 'mp41', 'mp42', 'isom', 'iso2', 'iso4', 'iso5', 'iso6', 'dash', 'MSNV']
 
 const ascii = (buf, text, at = 0) => buf.length >= at + text.length && buf.toString('latin1', at, at + text.length) === text
 
-// The audio container a file starts with, or null. Only the bytes decide: never the name or a claimed type.
-const sniffAudioType = (buf) => {
+// The length of an ID3v2 tag at the start (header, synchsafe size, optional footer), or 0
+const id3Length = (buf) => {
+  if (!ascii(buf, 'ID3') || buf.length < 10) return 0
+  const size = ((buf[6] & 0x7f) << 21) | ((buf[7] & 0x7f) << 14) | ((buf[8] & 0x7f) << 7) | (buf[9] & 0x7f)
+  return 10 + size + (buf[5] & 0x10 ? 10 : 0)
+}
+
+// The container of bytes that start a file (after any ID3 tag), or null
+const containerOf = (buf) => {
   if (ascii(buf, 'RIFF') && ascii(buf, 'WAVE', 8)) return 'wav'
   if (ascii(buf, 'OggS')) return 'ogg'
   if (ascii(buf, 'fLaC')) return 'flac'
-  if (ascii(buf, 'ftyp', 4)) return 'mp4'
+  if (ascii(buf, 'ftyp', 4)) return MP4_AUDIO_BRANDS.some(brand => ascii(buf, brand, 8)) ? 'mp4' : null
   if (buf.length >= 4 && buf.readUInt32BE(0) === 0x1a45dfa3) return 'webm'
-  if (ascii(buf, 'ID3')) return 'mp3'
   if (buf.length >= 2 && buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) {
     // MPEG frame sync: layer bits 00 are AAC's ADTS header, anything else an MPEG audio frame
     return (buf[1] & 0x06) === 0 ? 'aac' : 'mp3'
   }
   return null
+}
+
+// The audio container a file starts with, or null. Only the bytes decide: never the name or a claimed
+// type. An ID3 tag (MP3s carry one, and so can FLAC and AAC files) is skipped: what follows decides.
+// readAt(offset, length) -> Buffer reads the file; a Buffer can be passed instead.
+const sniffAudioType = async (source) => {
+  const readAt = Buffer.isBuffer(source) ? async (at, n) => source.subarray(at, at + n) : source
+  const first = await readAt(0, SNIFF_BYTES)
+  const skip = id3Length(first)
+  return containerOf(skip ? await readAt(skip, SNIFF_BYTES) : first)
 }
 
 const extensionOf = (name) => path.extname(name).slice(1).toLowerCase()
@@ -57,9 +76,6 @@ const nameProblem = (name) => {
   }
   return null
 }
-
-// One path segment that is not hidden: what get and remove accept
-const isPlainName = (name) => typeof name === 'string' && name.length > 0 && name.length <= 255 && !name.startsWith('.') && !/[/\\\0]/.test(name)
 
 const assertName = (name) => {
   const problem = nameProblem(name)
@@ -80,14 +96,15 @@ const createAudioSamples = ({
   // Uploads and deletes run one at a time
   const exclusive = (fn) => withLock(`audio-samples:${path.resolve(dir)}`, fn)
 
-  // name -> [{ id, mood }] of the Strudel tracks whose code names 'samples/<name>'
+  // lower-cased name -> [{ id, mood }] of the Strudel tracks whose code names 'samples/<name>'. Compared
+  // without case: on a case-insensitive disk (macOS) 'samples/kick.wav' plays Kick.wav.
   const usage = async () => {
     const used = new Map()
     for (const track of await tracks()) {
       if (track.engine !== 'strudel') continue
       const code = await trackCode(track.id)
       if (typeof code !== 'string') continue
-      for (const name of sampleNamesIn(code)) {
+      for (const name of new Set([...sampleNamesIn(code)].map(n => n.toLowerCase()))) {
         if (!used.has(name)) used.set(name, [])
         used.get(name).push({ id: track.id, mood: track.mood || null })
       }
@@ -95,12 +112,19 @@ const createAudioSamples = ({
     return used
   }
 
-  const head = async (file) => {
+  // The file's container, read from its first bytes (and those after an ID3 tag)
+  const sniffFile = async (file) => {
     const handle = await fsp.open(file, 'r')
-    const buf = Buffer.alloc(SNIFF_BYTES)
-    const { bytesRead } = await handle.read(buf, 0, SNIFF_BYTES, 0).finally(() => handle.close())
-    return buf.subarray(0, bytesRead)
+    const readAt = async (at, n) => {
+      const buf = Buffer.alloc(n)
+      const { bytesRead } = await handle.read(buf, 0, n, at)
+      return buf.subarray(0, bytesRead)
+    }
+    return sniffAudioType(readAt).finally(() => handle.close())
   }
+
+  // The directory's file names, hidden files and the atomic writer's temporary files left out
+  const names = async () => (await fsp.readdir(dir).catch(() => [])).filter(name => !name.startsWith('.') && !name.endsWith('.tmp'))
 
   // A regular file in the directory (symlinks and directories are not samples) -> its lstat, or null
   const statOf = async (name) => {
@@ -108,9 +132,10 @@ const createAudioSamples = ({
     return stat && stat.isFile() ? stat : null
   }
 
-  // A file's entry: problem says why a track cannot use it (a name outside the rule, or not audio)
+  // A file's entry: problem says why a track cannot use it (a name outside the rule, or not audio).
+  // used: usage(), or null to leave usedBy out.
   const entryOf = async (name, stat, used) => {
-    const type = sniffAudioType(await head(fileOf(name)).catch(() => Buffer.alloc(0)))
+    const type = await sniffFile(fileOf(name)).catch(() => null)
     const problem = nameProblem(name) ||
       (!type ? 'Not an audio file this server recognises' : null) ||
       (!TYPES[type].extensions.includes(extensionOf(name)) ? `The file is ${type.toUpperCase()} audio but its name ends in .${extensionOf(name)}` : null)
@@ -123,27 +148,27 @@ const createAudioSamples = ({
       contentType: type ? TYPES[type].contentType : 'application/octet-stream',
       usable: !problem,
       problem,
-      usedBy: used.get(name) || []
+      ...(used ? { usedBy: used.get(name.toLowerCase()) || [] } : {})
     }
   }
 
-  // -> [entry], by name; hidden files (starting with ".") are left out
+  // -> [entry], by name
   const list = async () => {
-    const names = (await fsp.readdir(dir).catch(() => [])).filter(name => !name.startsWith('.')).sort()
     const used = await usage()
     const entries = []
-    for (const name of names) {
+    for (const name of (await names()).sort()) {
       const stat = await statOf(name)
       if (stat) entries.push(await entryOf(name, stat, used))
     }
     return entries
   }
 
-  // Any file there, its name in the rule or not (so a file copied in by hand can be deleted too)
+  // Any file there by its exact name (a case-insensitive disk would also open KICK.wav for Kick.wav), in
+  // the rule or not, so a file copied in by hand can be deleted too -> its entry without usedBy, and path
   const get = async (name) => {
-    const stat = isPlainName(name) ? await statOf(name) : null
+    const stat = typeof name === 'string' && (await names()).includes(name) ? await statOf(name) : null
     if (!stat) throw new HttpError(404, 'No such sample file')
-    return { ...(await entryOf(name, stat, await usage())), path: fileOf(name) }
+    return { ...(await entryOf(name, stat, null)), path: fileOf(name) }
   }
 
   // Writes a new sample file -> its entry. 400 bad name, 409 the name is taken, 413 too large, 415 not
@@ -152,15 +177,16 @@ const createAudioSamples = ({
     assertName(name)
     if (!Buffer.isBuffer(bytes) || bytes.length === 0) throw new HttpError(400, 'The upload is empty')
     if (bytes.length > MAX_SAMPLE_FILE_BYTES) throw new HttpError(413, `A sample file is at most ${MAX_SAMPLE_FILE_BYTES / 1024 / 1024} MiB`)
-    const type = sniffAudioType(bytes)
+    const type = await sniffAudioType(bytes)
     if (!type) throw new HttpError(415, `Not an audio file this server recognises (${Object.keys(TYPES).map(t => t.toUpperCase()).join(', ')})`)
     if (!TYPES[type].extensions.includes(extensionOf(name))) {
       throw new HttpError(415, `The file is ${type.toUpperCase()} audio: name it .${TYPES[type].extensions.join(' or .')}`)
     }
-    // lstat, not statOf: a directory or link of that name also takes it (and a case-insensitive disk
-    // finds Kick.wav for kick.wav)
-    if (await fsp.lstat(fileOf(name)).catch(() => null)) {
-      throw new HttpError(409, `${name} already exists: tracks that use it would change. Upload under another name, or delete it first`)
+    // Any entry (a directory or link too) whose name differs only in case takes the name: on a
+    // case-insensitive disk it is the same file, and tracks naming one would play the other
+    const taken = (await names()).find(existing => existing.toLowerCase() === name.toLowerCase())
+    if (taken) {
+      throw new HttpError(409, `${taken} already exists: tracks that use it would change. Upload under another name, or delete it first`)
     }
     await writeFileAtomic(fileOf(name), bytes)
     return entryOf(name, await fsp.lstat(fileOf(name)), await usage())
@@ -170,13 +196,14 @@ const createAudioSamples = ({
   // force is not set.
   const remove = (name, { force = false } = {}) => exclusive(async () => {
     const entry = await get(name)
-    if (entry.usedBy.length && !force) {
-      const err = new HttpError(409, `${entry.usedBy.length} track${entry.usedBy.length === 1 ? ' uses' : 's use'} ${name}: they will fail their checks until it is back`)
-      err.usedBy = entry.usedBy
+    const usedBy = (await usage()).get(name.toLowerCase()) || []
+    if (usedBy.length && !force) {
+      const err = new HttpError(409, `${usedBy.length} track${usedBy.length === 1 ? ' uses' : 's use'} ${name}: they will fail their checks until it is back`)
+      err.usedBy = usedBy
       throw err
     }
     await fsp.unlink(entry.path)
-    return { name, usedBy: entry.usedBy }
+    return { name, usedBy }
   })
 
   return { list, get, add, remove }

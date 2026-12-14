@@ -33,47 +33,47 @@ export default function AudioPage() {
       <div className="flex items-center gap-1 border-b border-[var(--color-border)] overflow-x-auto">
         <Link
           to="/audio/moods"
-          className={`px-4 py-3 text-sm font-medium transition-colors flex items-center gap-2 ${
+          className={`px-3 sm:px-4 py-3 text-sm font-medium transition-colors flex items-center gap-2 whitespace-nowrap ${
             isActive('/audio/moods')
               ? 'text-[var(--color-primary)] border-b-2 border-[var(--color-primary)]'
               : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
           }`}
         >
-          <Music className="w-4 h-4" />
+          <Music className="w-4 h-4 hidden sm:block" aria-hidden="true" />
           Moods
         </Link>
         <Link
           to="/audio/library"
-          className={`px-4 py-3 text-sm font-medium transition-colors flex items-center gap-2 ${
+          className={`px-3 sm:px-4 py-3 text-sm font-medium transition-colors flex items-center gap-2 whitespace-nowrap ${
             isActive('/audio/library')
               ? 'text-[var(--color-primary)] border-b-2 border-[var(--color-primary)]'
               : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
           }`}
         >
-          <Library className="w-4 h-4" />
+          <Library className="w-4 h-4 hidden sm:block" aria-hidden="true" />
           Library
         </Link>
         <Link
           to="/audio/samples"
-          className={`px-4 py-3 text-sm font-medium transition-colors flex items-center gap-2 ${
+          className={`px-3 sm:px-4 py-3 text-sm font-medium transition-colors flex items-center gap-2 whitespace-nowrap ${
             isActive('/audio/samples')
               ? 'text-[var(--color-primary)] border-b-2 border-[var(--color-primary)]'
               : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
           }`}
           data-testid="audio-tab-samples"
         >
-          <AudioLines className="w-4 h-4" />
+          <AudioLines className="w-4 h-4 hidden sm:block" aria-hidden="true" />
           Samples
         </Link>
         <Link
           to="/audio/sharing"
-          className={`px-4 py-3 text-sm font-medium transition-colors flex items-center gap-2 ${
+          className={`px-3 sm:px-4 py-3 text-sm font-medium transition-colors flex items-center gap-2 whitespace-nowrap ${
             isActive('/audio/sharing')
               ? 'text-[var(--color-primary)] border-b-2 border-[var(--color-primary)]'
               : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
           }`}
         >
-          <Globe className="w-4 h-4" />
+          <Globe className="w-4 h-4 hidden sm:block" aria-hidden="true" />
           Sharing
         </Link>
       </div>
