@@ -16,7 +16,7 @@ const bs58 = bs58Pkg.default || bs58Pkg
 const { buildPluginContext } = require('../../../server/plugin-loader')
 const { errorHandler } = require('../../../server/middleware/error-handler')
 const { FederationService } = require('../../../server/services/federation/federation-service')
-const { openSecureMessage } = require('../../../server/services/federation/secure-message')
+const { openSecureMessage, sealReply } = require('../../../server/services/federation/secure-message')
 const { createFederationMessages } = require('../../../server/services/plugin-api/plugin-federation')
 const { LIMITS } = require('../server/policy')
 const plugin = require('../server')
@@ -48,6 +48,7 @@ async function startServer (t, serverId, name) {
     manifest,
     pluginName: 'void-plugin-chat',
     mountPath: '/peer-chat',
+    inTree: true,
     core: { dataRoot, express, federationMessages: registry, audit: { record: (req, action, target, detail) => audits.push({ action, target, detail }) } }
   })
   ctx.services.broadcast = (event, payload) => broadcasts.push({ event, payload })
@@ -78,8 +79,10 @@ const connect = (a, b) => {
     const opened = openSecureMessage(to.federation, envelope)
     if (!opened.ok) return { ok: false, status: opened.status, error: `HTTP ${opened.status}`, text: JSON.stringify({ success: false, error: opened.error }) }
     const response = await to.registry.dispatch(opened.message, opened.peer, { transport: 'direct' })
-    return { ok: true, status: 200, data: { success: true, response } }
+    return { ok: true, status: 200, data: wire.answer(sealReply(to.federation, opened.peer, envelope, response)) }
   }
+  // Stands for whatever sits on the path and may change the answer on its way back
+  wire.answer = (data) => data
   a.federation.deliverSealed = route(b)
   b.federation.deliverSealed = route(a)
   return wire
@@ -259,4 +262,44 @@ test('settings and peer changes are validated', async (t) => {
   // Blocking a peer the federation no longer lists still records the block
   assert.equal((await a.call('PUT', '/peers/void-unknown01', { block: true })).status, 200)
   assert.equal((await a.call('GET', '/conversations/..%2Fx')).status, 400)
+})
+
+test('a message at the longest setting in multibyte text arrives whole', async (t) => {
+  const { a, b, wire } = await pair(t)
+  for (const s of [a, b]) await s.call('PUT', '/settings', { enabled: true, maxChars: 8000 })
+  // 8000 characters of CJK and emoji: about 28 KB of UTF-8 inside the sealed envelope
+  const text = '潮\u{1F30A}'.repeat(2000) + '字'.repeat(4000)
+  assert.equal([...text].length, 8000)
+  const sent = await a.call('POST', '/conversations/void-bbbb0002/messages', { text })
+  assert.deepEqual([sent.status, sent.body.message?.status, sent.body.error], [201, 'sent', undefined])
+  assert.equal((await b.call('GET', '/conversations/void-aaaa0001')).body.conversation.messages[0].text, text)
+  assert.equal(JSON.parse(wire.at(-1)).encrypted.encoding, 'base64')
+})
+
+test('an answer not sealed by the peer for this message is never shown as delivered', async (t) => {
+  const { a, b, wire } = await pair(t)
+  for (const s of [a, b]) await s.call('PUT', '/settings', { enabled: true })
+  const answers = []
+  wire.answer = (data) => { answers.push(data); return data }
+  assert.equal((await a.call('POST', '/conversations/void-bbbb0002/messages', { text: 'one' })).body.message.status, 'sent')
+
+  // Something on the path says "delivered" in the clear, or replays B's answer to the first message
+  wire.answer = () => ({ success: true, response: { type: 'plugin_message_response', success: true } })
+  const forged = (await a.call('POST', '/conversations/void-bbbb0002/messages', { text: 'two' })).body.message
+  assert.deepEqual([forged.status, forged.code, forged.deliveredAt], ['failed', 'unconfirmed', undefined])
+  wire.answer = () => answers[0]
+  assert.equal((await a.call('POST', '/conversations/void-bbbb0002/messages', { text: 'three' })).body.message.code, 'unconfirmed')
+  // B did get them; sending again with the genuine answer confirms, and B keeps each once
+  wire.answer = (data) => data
+  const again = await a.call('POST', `/conversations/void-bbbb0002/messages/${forged.id}/retry`)
+  assert.equal(again.body.message.status, 'sent')
+  assert.deepEqual((await b.call('GET', '/conversations/void-aaaa0001')).body.conversation.messages.map(m => m.text), ['one', 'two', 'three'])
+})
+
+test('a send that throws fails the message at once instead of leaving it sending', async (t) => {
+  const { a } = await pair(t)
+  await a.call('PUT', '/settings', { enabled: true })
+  a.registry.unregisterPlugin('void-plugin-chat')
+  const sent = await a.call('POST', '/conversations/void-bbbb0002/messages', { text: 'hello' })
+  assert.deepEqual([sent.status, sent.body.message.status, sent.body.message.code], [201, 'failed', 'not-loaded'])
 })

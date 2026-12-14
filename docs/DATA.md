@@ -33,7 +33,7 @@ data/
 ├── update/             # Self-update: status.json, update.log (+ update.prev.log) and update.lock while a run is active
 ├── audit/              # Append-only operator audit log, one YYYY-MM.jsonl per month (0600)
 ├── mcp/                # MCP server: config.json ({ enabled, allowWrite }, both off by default) and .key (HTTP bearer key, 0600); see MCP.md
-├── config/             # features.json: owner overrides for optional features (Settings › Features); dashboard-layout.json: the dashboard layout; plugins.json: per-plugin settings; plugin-context.json: plugin chat context switches (see below)
+├── config/             # features.json: owner overrides for optional features (Settings › Features); dashboard-layout.json: the dashboard layout; plugins.json: per-plugin settings; plugin-context.json: plugin chat context switches; plugin-federation.json: which plugins may message federation peers (see below)
 ├── logs/               # client-errors.jsonl (+ client-errors.1.jsonl): browser error reports (0700 / 0600)
 ├── incidents/          # incidents.json: recurring failures grouped by fingerprint (0600)
 ├── notifications/      # notifications.json: the notification center behind the header bell (0600)
@@ -115,6 +115,8 @@ Only features listed here are pinned; any other feature follows auto-detection o
 - `enabled` switches all plugin context off; `budgetTokens` (50-4000) is what all plugin context together may use in a prompt, headings and wrappers included; `timeoutMs` (100-10000) is how long chat waits for the providers.
 - `plugins` holds the owner's switch per plugin. A plugin without an entry adds context only when it ships with void-server (`plugins/`); a user-installed plugin waits until you turn it on.
 - A missing file or an out-of-range value reads as the default. Nothing else is stored: a provider's last run is kept in memory for the Connections tab, and what a chat reply received is recorded on the message (`pluginContext`, see [Chats](#chats)).
+
+`config/plugin-federation.json` holds the owner's choices from **Plugins › Connections** for plugins with the `federation` capability, `{ "plugins": { "<plugin-name>": true|false } }`, written atomically. Without a choice, in-tree plugins may message peers and user-installed plugins may not.
 
 The plugin bus keeps no files: link counters on the Connections tab are in memory and start at zero after a restart.
 

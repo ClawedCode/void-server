@@ -13,9 +13,9 @@ const bs58 = bs58Pkg.default || bs58Pkg
 const express = require('express')
 const { FederationService } = require('../../server/services/federation/federation-service')
 const { RelayClientService } = require('../../server/services/federation/relay-client-service')
-const { openSecureMessage } = require('../../server/services/federation/secure-message')
+const { openSecureMessage, sealReply } = require('../../server/services/federation/secure-message')
 const { handleFederationMessage } = require('../../server/routes/federation/verify')
-const { createFederationMessages, getFederationMessages, PLUGIN_MESSAGE, LIMITS } = require('../../server/services/plugin-api/plugin-federation')
+const { createFederationMessages, getFederationMessages, PLUGIN_MESSAGE, RESPONSE_TYPE, LIMITS } = require('../../server/services/plugin-api/plugin-federation')
 const { buildPluginContext, CAPABILITIES } = require('../../server/plugin-loader')
 
 const server = (serverId, customName) => {
@@ -41,19 +41,25 @@ const pair = ({ handlerTimeoutMs } = {}) => {
   const logs = []
   const registries = new Map()
   for (const s of [a, b]) {
-    registries.set(s, createFederationMessages({ federation: () => s, isEnabled: () => true, log: (line) => logs.push(line), handlerTimeoutMs }))
+    registries.set(s, createFederationMessages({ federation: () => s, isEnabled: () => true, isAllowed: () => true, log: (line) => logs.push(line), handlerTimeoutMs }))
   }
+  // What /api/federation/message does: open, dispatch, answer sealed for the sender. `path.answer` stands for
+  // whatever sits on the path and may change the answer on its way back.
   const wire = []
+  const replies = []
+  const path = { answer: (data) => data }
   const route = (from, to) => async (serverId, envelope) => {
     wire.push(JSON.parse(JSON.stringify(envelope)))
     const opened = openSecureMessage(to, envelope)
     if (!opened.ok) return { ok: false, status: opened.status, error: `HTTP ${opened.status}`, text: JSON.stringify({ success: false, error: opened.error }) }
     const response = await registries.get(to).dispatch(opened.message, opened.peer, { transport: 'direct' })
-    return { ok: true, status: 200, data: { success: true, response } }
+    const data = sealReply(to, opened.peer, envelope, response)
+    replies.push(JSON.parse(JSON.stringify(data)))
+    return { ok: true, status: 200, data: path.answer(data) }
   }
   a.deliverSealed = route(a, b)
   b.deliverSealed = route(b, a)
-  return { a, b, regA: registries.get(a), regB: registries.get(b), wire, logs }
+  return { a, b, regA: registries.get(a), regB: registries.get(b), wire, replies, path, logs }
 }
 
 test('the capability is known to the loader and doctor, and present only when declared', (t) => {
@@ -69,7 +75,7 @@ test('the capability is known to the loader and doctor, and present only when de
 })
 
 test('a plugin message is sealed for the peer, opened there and answered by the plugin of the same short name', async () => {
-  const { a, b, regA, regB, wire } = pair()
+  const { a, b, regA, regB, wire, replies } = pair()
   const echoA = regA.forPlugin('void-plugin-echo')
   const echoB = regB.forPlugin('void-plugin-echo')
   const seen = []
@@ -94,6 +100,11 @@ test('a plugin message is sealed for the peer, opened there and answered by the 
   const onWire = JSON.stringify(wire[0])
   for (const plain of ['hello across', 'echo', 'say', PLUGIN_MESSAGE]) assert.ok(!onWire.includes(plain), plain)
   assert.ok(a.verify(wire[0].encrypted, wire[0].signature, a.identity.publicKey))
+  assert.equal(wire[0].encrypted.encoding, 'base64')
+  // The answer came back sealed by B for A: no plaintext either
+  assert.deepEqual(Object.keys(replies[0]).sort(), ['sealedResponse', 'success'])
+  assert.equal(replies[0].sealedResponse.fromServerId, b.identity.serverId)
+  assert.ok(!JSON.stringify(replies[0]).includes('heard'))
   // Only B can open it
   const third = server('void-ccccccc3')
   knows(third, a)
@@ -124,7 +135,7 @@ test('the receiving side refuses a message that is not for a registered kind, to
   assert.deepEqual(openSecureMessage(b, captured), { ok: false, status: 403, error: 'This signed request was already received: each is accepted once' })
 
   // Tampering breaks the signature; a forged sender is unknown or fails the key on record
-  const tampered = { ...captured, encrypted: { ...captured.encrypted, nonce: bs58.encode(nacl.randomBytes(24)) } }
+  const tampered = { ...captured, encrypted: { ...captured.encrypted, nonce: Buffer.from(nacl.randomBytes(24)).toString('base64') } }
   assert.equal(openSecureMessage(b, tampered).status, 401)
   assert.equal(openSecureMessage(b, { ...captured, fromServerId: 'void-nobody00' }).status, 404)
   assert.equal(openSecureMessage(b, { ...captured, signature: 'not base58 0OIl' }).status, 400)
@@ -191,7 +202,7 @@ test('registration is bounded, and an unloaded plugin neither sends nor answers'
   assert.throws(() => echoB.onMessage('say', 'not a function'), { code: 'invalid' })
   for (let i = 0; i < LIMITS.maxKinds; i++) echoB.onMessage(`k${i}`, () => null)
   assert.throws(() => echoB.onMessage('one-more', () => null), /at most 10 kinds/)
-  assert.deepEqual(regB.list(), [{ plugin: 'void-plugin-echo', short: 'echo', kinds: Array.from({ length: 10 }, (_, i) => `k${i}`).sort() }])
+  assert.deepEqual(regB.list(), [{ plugin: 'void-plugin-echo', short: 'echo', inTree: false, allowed: true, kinds: Array.from({ length: 10 }, (_, i) => `k${i}`).sort() }])
 
   const echoA = regA.forPlugin('void-plugin-echo')
   assert.equal((await echoA.send(b.identity.serverId, 'k1', {})).ok, true)
@@ -226,7 +237,7 @@ test('the /message handler hands plugin messages to the shared registry', async 
   t.mock.method(console, 'log', () => {})
   const registry = getFederationMessages()
   t.after(() => registry.unregisterPlugin('void-plugin-echo'))
-  const echo = registry.forPlugin('void-plugin-echo')
+  const echo = registry.forPlugin('void-plugin-echo', { inTree: true })
   echo.onMessage('say', (payload, { from, transport }) => ({ from: from.serverId, transport, text: payload.text }))
   const peer = { serverId: 'void-peer0001', trustLevel: 'seen', publicKey: 'pk' }
   const message = { type: PLUGIN_MESSAGE, plugin: 'echo', kind: 'say', payload: { text: 'hi' }, timestamp: Date.now() }
@@ -266,8 +277,8 @@ test('a relay-only peer gets the same sealed envelope through the hub, which can
 
   const registry = getFederationMessages()
   t.after(() => registry.unregisterPlugin('void-plugin-echo'))
-  registry.forPlugin('void-plugin-echo').onMessage('say', (payload, { from, transport }) => ({ from: from.serverId, transport }))
-  const regA = createFederationMessages({ federation: () => a, isEnabled: () => true, log: () => {} })
+  registry.forPlugin('void-plugin-echo', { inTree: true }).onMessage('say', (payload, { from, transport }) => ({ from: from.serverId, transport }))
+  const regA = createFederationMessages({ federation: () => a, isEnabled: () => true, isAllowed: () => true, log: () => {} })
   const echoA = regA.forPlugin('void-plugin-echo')
 
   // Not on the relay now: nothing is sent
@@ -310,4 +321,61 @@ test('sendToPeer reports a relay that is down, refuses or does not answer', asyn
   assert.equal(sent[0].event, 'relay:message')
   assert.equal(sent[0].envelope.to, 'void-x')
   assert.deepEqual(sent[0].envelope.payload, { a: 1 })
+})
+
+test('only an answer sealed by the peer for this very message counts as delivered', async () => {
+  const { a, b, regA, regB, path, replies } = pair()
+  const echoA = regA.forPlugin('void-plugin-echo')
+  regB.forPlugin('void-plugin-echo').onMessage('say', () => ({ fine: true }))
+  const to = b.identity.serverId
+  assert.equal((await echoA.send(to, 'say', {})).ok, true)
+
+  const unconfirmed = (result) => assert.deepEqual([result.ok, result.code], [false, 'unconfirmed'])
+  // Made up on the path, in the clear: a success, or a refusal
+  path.answer = () => ({ success: true, response: { type: RESPONSE_TYPE, success: true, reply: { fine: false } } })
+  unconfirmed(await echoA.send(to, 'say', {}))
+  path.answer = () => ({ success: true, response: { type: RESPONSE_TYPE, success: false, code: 'not-accepted', error: 'no' } })
+  unconfirmed(await echoA.send(to, 'say', {}))
+  // B's genuine answer to an earlier message, passed off as the answer to this one
+  const earlier = replies[0]
+  path.answer = () => earlier
+  unconfirmed(await echoA.send(to, 'say', {}))
+  // An answer sealed by another server A knows, naming B
+  const third = server('void-ccccccc3')
+  knows(third, a)
+  knows(a, third)
+  path.answer = (data) => {
+    const forged = third.sealMessage(a.identity.serverId, { type: RESPONSE_TYPE, success: true, inReplyTo: 'x' })
+    return { success: true, sealedResponse: { ...forged.envelope, fromServerId: data.sealedResponse.fromServerId } }
+  }
+  unconfirmed(await echoA.send(to, 'say', {}))
+  // A plugin message sealed base58, or another type sealed base64, is refused by the receiver
+  path.answer = (data) => data
+  const legacy = { ...a.sealMessage(to, { type: 'capability_check' }).envelope }
+  assert.equal(openSecureMessage(b, legacy).ok, true)
+  const wrongEncoding = a.encrypt({ type: PLUGIN_MESSAGE, plugin: 'echo', kind: 'say', payload: {}, from: a.identity.serverId, timestamp: Date.now() }, b.identity.publicKey)
+  assert.deepEqual(openSecureMessage(b, { fromServerId: a.identity.serverId, encrypted: wrongEncoding, signature: a.sign(wrongEncoding) }),
+    { ok: false, status: 400, error: 'Plugin messages are sealed base64, other messages base58' })
+})
+
+test('a payload at the full 32 KiB, multibyte text included, is sealed, opened and answered', async () => {
+  const { b, regA, regB } = pair()
+  const echoA = regA.forPlugin('void-plugin-echo')
+  const got = []
+  regB.forPlugin('void-plugin-echo').onMessage('say', (payload) => { got.push(payload.text); return { chars: [...payload.text].length } })
+  const json = (text) => Buffer.byteLength(JSON.stringify({ text }))
+
+  // CJK (3 bytes each) and astral emoji (4 bytes each) filled to exactly LIMITS.maxPayloadBytes
+  for (const unit of ['\u5b57', '\u{1F30A}']) {
+    let text = unit.repeat(Math.floor((LIMITS.maxPayloadBytes - json('')) / Buffer.byteLength(unit)))
+    while (json(text + 'a') <= LIMITS.maxPayloadBytes) text += 'a'
+    assert.equal(json(text), LIMITS.maxPayloadBytes)
+    const started = Date.now()
+    const result = await echoA.send(b.identity.serverId, 'say', { text })
+    assert.equal(result.ok, true, result.error)
+    assert.equal(got.at(-1), text)
+    assert.ok(Date.now() - started < 1000, `sealing and opening ${LIMITS.maxPayloadBytes} bytes took ${Date.now() - started} ms`)
+  }
+  // One byte more is refused before anything is sealed
+  await assert.rejects(echoA.send(b.identity.serverId, 'say', { text: 'a'.repeat(LIMITS.maxPayloadBytes) }), { code: 'too-large' })
 })

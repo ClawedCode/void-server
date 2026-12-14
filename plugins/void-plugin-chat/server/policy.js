@@ -109,4 +109,8 @@ function createRateLimiter ({ now = Date.now } = {}) {
   return { take }
 }
 
-module.exports = { INBOUND, LIMITS, normalizeSettings, applySettingsPatch, decide, cleanText, createRateLimiter, isMessageId, isServerId, isMemoryId }
+// A message's length as the page counts it: characters (code points), so an emoji counts once. At the 8000
+// maximum the UTF-8 text stays under the federation capability's 32 KiB payload limit.
+const charCount = (text) => [...text].length
+
+module.exports = { INBOUND, LIMITS, charCount, normalizeSettings, applySettingsPatch, decide, cleanText, createRateLimiter, isMessageId, isServerId, isMemoryId }

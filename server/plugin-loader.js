@@ -399,8 +399,9 @@ function buildPluginContext({ manifest, pluginName, mountPath, core, inTree = fa
       chatContext: has('chatContext') ? chatContextOf(core).forPlugin(pluginName, { inTree }) : undefined,
       // Typed messages to and from other plugins, as both manifests declare
       bus: has('bus') ? connectBus(core, pluginName, manifest) : undefined,
-      // Sealed messages to and from this server's federation peers, under the plugin's short name
-      federation: has('federation') ? federationMessagesOf(core).forPlugin(pluginName) : undefined
+      // Sealed messages to and from this server's federation peers, under the plugin's short name; a
+      // user-installed plugin's wait for the owner's go-ahead
+      federation: has('federation') ? federationMessagesOf(core).forPlugin(pluginName, { inTree }) : undefined
     },
     guards: { requireOwner },
     lib: {

@@ -9,7 +9,7 @@ const { requireFederationRole } = require('../../middleware/federation-auth');
 const { getMemorySyncService } = require('../../services/federation/memory-sync-service');
 const audioSyncService = require('../../services/federation/audio-sync-service');
 const { peerHasTrust, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('../../services/federation/peer-trust');
-const { openSecureMessage, envelopeError } = require('../../services/federation/secure-message');
+const { openSecureMessage, envelopeError, sealReply } = require('../../services/federation/secure-message');
 const { PLUGIN_MESSAGE, dispatchPluginMessage } = require('../../services/federation/plugin-message-hook');
 const audit = require('../../services/audit-log');
 const { sendAnswer } = require('./shared');
@@ -45,6 +45,11 @@ router.post('/message', async (req, res) => {
 
   // Handle different message types
   const response = await handleFederationMessage(message, peer, federation);
+
+  // A plugin's answer goes back sealed and signed for the sender, bound to its message (secure-message.js)
+  if (message.type === PLUGIN_MESSAGE) {
+    return res.json(sealReply(federation, peer, req.body, response));
+  }
 
   res.json({
     success: true,

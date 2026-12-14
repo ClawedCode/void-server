@@ -3,7 +3,7 @@
 // the peer's rate limit, cleaned (policy.cleanText) and kept with the injection signals its raw text raised. It
 // is shown to the owner as plain text and goes nowhere else: no model, no memory, no chat context.
 const crypto = require('crypto')
-const { decide, cleanText, isMessageId } = require('./policy')
+const { decide, cleanText, charCount, isMessageId } = require('./policy')
 
 const KIND = 'message'
 const STUCK_MS = 2 * 60 * 1000
@@ -32,7 +32,7 @@ function createChat ({ federation, store, limiter, lib, notify = () => {}, log }
     }
     const text = cleanText(payload.text)
     if (!text) throw refusal(HttpError, 400, 'invalid', 'The message is empty')
-    if (text.length > settings.maxChars) {
+    if (charCount(text) > settings.maxChars) {
       throw refusal(HttpError, 413, 'too-long', `Messages to this server are at most ${settings.maxChars} characters`)
     }
     // The sender trying again after a lost answer: already kept, nothing to count
@@ -58,9 +58,12 @@ function createChat ({ federation, store, limiter, lib, notify = () => {}, log }
     return { received: true }
   }
 
-  // Sends a kept outbound message and records the outcome on it
+  // Sends a kept outbound message and records the outcome on it; a send that throws (the plugin unloading,
+  // say) fails the message now instead of leaving it "sending"
   const deliver = async (serverId, message) => {
-    const result = await federation.send(serverId, KIND, { id: message.id, text: message.text })
+    const result = await Promise.resolve()
+      .then(() => federation.send(serverId, KIND, { id: message.id, text: message.text }))
+      .catch((err) => ({ ok: false, transport: null, code: typeof err?.code === 'string' ? err.code : 'failed', error: err?.message || 'The message could not be sent' }))
     return store.updateMessage(serverId, message.id, (m) => {
       m.status = result.ok ? 'sent' : 'failed'
       m.transport = result.transport || null

@@ -23,28 +23,27 @@
  * The capability does not decide which peers a plugin may hear from: blocked and unknown peers never reach it,
  * and `from.trustLevel` / `from.verified` are there for the plugin's own policy.
  *
+ * The peer's answer comes back sealed and signed for this server and bound to the message it answers
+ * (secure-message.js sealReply/openReply): `ok: true` and every refusal code below from the peer's plugin are
+ * what that peer's server said. An answer that is not sealed that way is `unconfirmed`, never delivered.
+ *
+ * In-tree plugins may message peers; a user-installed one only once the owner allows it (Plugins › Connections,
+ * plugin-federation-settings.js). Until then federation looks off to it and messages for it are not accepted.
+ *
  * Errors in `send` results and in a peer's refusal carry a `code`:
- *   federation-off, unknown-peer, blocked, no-key, unreachable, unknown-to-peer (the peer does not know this
- *   server), failed, unsupported, not-accepted, rejected, too-large, invalid, handler-error, timeout,
- *   not-loaded (thrown: the plugin was unloaded)
+ *   federation-off, not-allowed, unknown-peer, blocked, no-key, unreachable, unknown-to-peer (the peer does not
+ *   know this server), failed, unsupported, unconfirmed, not-accepted, rejected, too-large, invalid,
+ *   handler-error, timeout, not-loaded (thrown: the plugin was unloaded)
  */
 const { HttpError } = require('../../lib/http-error')
 const { shortName } = require('../../lib/plugin-bus-manifest')
 const { parseJson } = require('../../lib/http-client')
 const { isRelayOnly } = require('../federation/peer-http')
 
-const { PLUGIN_MESSAGE, RESPONSE_TYPE, setPluginMessageDispatch } = require('../federation/plugin-message-hook')
+const { PLUGIN_MESSAGE, RESPONSE_TYPE, LIMITS, setPluginMessageDispatch } = require('../federation/plugin-message-hook')
+const { openReply } = require('../federation/secure-message')
 const KIND = /^[a-z][a-z0-9-]{0,39}$/
 const SHORT = /^[A-Za-z0-9_-]{1,80}$/
-const LIMITS = Object.freeze({
-  maxPayloadBytes: 32 * 1024,
-  maxReplyBytes: 8 * 1024,
-  maxKinds: 10,
-  handlerTimeoutMs: 10_000,
-  defaultTimeoutMs: 15_000,
-  minTimeoutMs: 1000,
-  maxTimeoutMs: 60_000
-})
 const TRUSTED = ['verified', 'trusted']
 // Error codes have the shape of kinds
 const CODE = KIND
@@ -81,12 +80,12 @@ const withTimeout = (promise, ms, onTimeout) => {
   ]).finally(() => clearTimeout(timer))
 }
 
-// The peer's answer to a sealed plugin message, as the send() result
-function readAnswer (data, transport) {
-  const response = data?.response
-  if (data?.success !== true || response?.type !== RESPONSE_TYPE) {
-    return { ok: false, transport, code: 'unsupported', error: 'The peer\'s server does not take plugin messages (an older release)' }
-  }
+// The peer's answer to the plugin message sealed under `requestNonce`, as the send() result. Only a reply the
+// peer sealed and signed for that message counts (secure-message.js openReply); anything else is unconfirmed.
+function readAnswer (service, serverId, requestNonce, data, transport) {
+  const opened = openReply(service, serverId, requestNonce, data)
+  if (!opened.ok) return { ok: false, transport, code: opened.code, error: opened.error }
+  const response = opened.response
   if (response.success !== true) {
     const code = typeof response.code === 'string' && CODE.test(response.code) ? response.code : 'rejected'
     const error = typeof response.error === 'string' ? response.error.slice(0, 200) : 'The peer refused the message'
@@ -110,16 +109,21 @@ function readFailure (response, transport) {
  * @param {object} deps
  * @param {() => object} deps.federation - The federation service (getPeer, getAllPeers, identity, sealMessage, deliverSealed, relaySealed)
  * @param {() => boolean} deps.isEnabled - Whether the federation feature is on
+ * @param {({ plugin, inTree }) => boolean} [deps.isAllowed] - Whether the owner lets a plugin message peers
+ *   (plugin-federation-settings.js); without it, in-tree plugins only
  * @param {(...args) => void} [deps.log]
  * @param {number} [deps.handlerTimeoutMs] - How long a handler may take (10 s; tests shorten it)
  */
-function createFederationMessages ({ federation, isEnabled, log = console.log, handlerTimeoutMs = LIMITS.handlerTimeoutMs } = {}) {
-  // short name -> { pluginName, active, handlers: Map(kind -> handler) }
+function createFederationMessages ({ federation, isEnabled, isAllowed = ({ inTree }) => inTree, log = console.log, handlerTimeoutMs = LIMITS.handlerTimeoutMs } = {}) {
+  // short name -> { pluginName, inTree, active, handlers: Map(kind -> handler) }
   const plugins = new Map()
+  const allowed = (entry) => Boolean(isAllowed({ plugin: entry.pluginName, inTree: entry.inTree }))
 
-  const forPlugin = (pluginName) => {
+  const forPlugin = (pluginName, { inTree = false } = {}) => {
     const short = shortName(pluginName)
-    const entry = { pluginName, active: true, handlers: new Map() }
+    const entry = { pluginName, inTree: Boolean(inTree), active: true, handlers: new Map() }
+    // Federation as this plugin sees it: on, and the owner lets it message peers
+    const open = () => isEnabled() && allowed(entry)
     plugins.set(short, entry)
     const assertLoaded = () => {
       if (!entry.active) throw fail(403, 'not-loaded', `${pluginName} is no longer loaded`)
@@ -130,12 +134,12 @@ function createFederationMessages ({ federation, isEnabled, log = console.log, h
 
     // Both read the federation service, which starts federation if it has not started yet: never while it is off
     const identity = () => {
-      if (!isEnabled()) return null
+      if (!open()) return null
       const { serverId, customName } = federation().identity
       return { serverId, displayName: displayNameOf(customName) }
     }
 
-    const peers = () => (isEnabled() ? federation().getAllPeers().filter(p => p.trustLevel !== 'blocked' && p.serverId).map(peerView) : [])
+    const peers = () => (open() ? federation().getAllPeers().filter(p => p.trustLevel !== 'blocked' && p.serverId).map(peerView) : [])
 
     const send = async (serverId, kind, payload, { timeoutMs = LIMITS.defaultTimeoutMs } = {}) => {
       assertLoaded()
@@ -146,6 +150,7 @@ function createFederationMessages ({ federation, isEnabled, log = console.log, h
       const timeout = Math.min(LIMITS.maxTimeoutMs, Math.max(LIMITS.minTimeoutMs, Number(timeoutMs) || LIMITS.defaultTimeoutMs))
 
       if (!isEnabled()) return { ok: false, transport: null, code: 'federation-off', error: 'Federation is off (Settings › Features)' }
+      if (!allowed(entry)) return { ok: false, transport: null, code: 'not-allowed', error: `The owner has not let ${short} message federation peers (Plugins › Connections)` }
       const service = federation()
       const peer = service.getPeer(serverId)
       if (!peer) return { ok: false, transport: null, code: 'unknown-peer', error: 'Unknown peer' }
@@ -158,7 +163,9 @@ function createFederationMessages ({ federation, isEnabled, log = console.log, h
       const response = transport === 'relay'
         ? await service.relaySealed(serverId, sealed.envelope, { timeout })
         : await service.deliverSealed(serverId, sealed.envelope, { timeout })
-      const result = response.ok ? readAnswer(response.data, transport) : readFailure(response, transport)
+      const result = response.ok
+        ? readAnswer(service, serverId, sealed.envelope.encrypted.nonce, response.data, transport)
+        : readFailure(response, transport)
       log(`🌐 ${short}.${kind} to ${serverId} via ${transport}: ${result.ok ? 'accepted' : result.code}`)
       return result
     }
@@ -173,7 +180,7 @@ function createFederationMessages ({ federation, isEnabled, log = console.log, h
 
     const offMessage = (kind) => entry.handlers.delete(kind)
 
-    return { enabled: () => isEnabled(), identity, peers, send, onMessage, offMessage, limits: LIMITS }
+    return { enabled: open, identity, peers, send, onMessage, offMessage, limits: LIMITS }
   }
 
   // Only the entry of the plugin's latest load counts; the old one stops sending and answering
@@ -195,8 +202,9 @@ function createFederationMessages ({ federation, isEnabled, log = console.log, h
     if (typeof plugin !== 'string' || !SHORT.test(plugin) || typeof kind !== 'string' || !KIND.test(kind)) {
       return respond({ success: false, code: 'invalid', error: 'Malformed plugin message' })
     }
+    // A plugin the owner has not allowed takes nothing, and says no more about it than a missing handler would
     const entry = plugins.get(plugin)
-    const handler = entry?.active ? entry.handlers.get(kind) : null
+    const handler = entry?.active && allowed(entry) ? entry.handlers.get(kind) : null
     if (!handler) {
       return respond({ success: false, code: 'not-accepted', error: `This server does not take ${plugin}.${kind} messages` })
     }
@@ -227,10 +235,10 @@ function createFederationMessages ({ federation, isEnabled, log = console.log, h
       })
   }
 
-  /** Every plugin that takes federation messages, with its kinds (for the Plugins page and doctor) */
+  /** Every plugin with the capability, its kinds and whether it may message peers (Plugins › Connections) */
   const list = () => [...plugins.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([short, { pluginName, handlers }]) => ({ plugin: pluginName, short, kinds: [...handlers.keys()].sort() }))
+    .map(([short, entry]) => ({ plugin: entry.pluginName, short, inTree: entry.inTree, allowed: allowed(entry), kinds: [...entry.handlers.keys()].sort() }))
 
   const clear = () => {
     for (const entry of plugins.values()) entry.active = false
@@ -249,7 +257,8 @@ const getFederationMessages = () => {
   if (!shared) {
     shared = createFederationMessages({
       federation: () => require('../federation/federation-service').getFederationService(),
-      isEnabled: () => require('../feature-registry').getFeatureRegistry().isEnabled('federation')
+      isEnabled: () => require('../feature-registry').getFeatureRegistry().isEnabled('federation'),
+      isAllowed: (plugin) => require('../plugin-federation-settings').isFederationAllowed(plugin)
     })
     setPluginMessageDispatch(shared.dispatch)
   }

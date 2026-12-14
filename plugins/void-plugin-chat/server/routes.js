@@ -10,7 +10,7 @@
 //   POST   /conversations/:serverId/messages             { text }: keep and send
 //   POST   /conversations/:serverId/messages/:id/retry   send a failed message again
 //   POST   /conversations/:serverId/messages/:id/memory  { memoryId }: record that the owner saved it as a memory
-const { LIMITS, INBOUND, applySettingsPatch, decide, cleanText, isMessageId, isMemoryId } = require('./policy')
+const { LIMITS, INBOUND, charCount, applySettingsPatch, decide, cleanText, isMessageId, isMemoryId } = require('./policy')
 
 const SENDS_PER_MINUTE = 30
 
@@ -145,12 +145,12 @@ function createRouter ({ express, federation, store, chat, lib, audit, requireOw
 
     const text = cleanText(req.body?.text)
     if (!text) throw bad('Write a message first')
-    if (text.length > settings.maxChars) throw bad(`A message is at most ${settings.maxChars} characters`)
+    if (charCount(text) > settings.maxChars) throw bad(`A message is at most ${settings.maxChars} characters`)
     const secrets = secretKinds(text)
     if (secrets.length) throw new HttpError(422, `This message looks like it holds a secret (${secrets.join(', ')}): take it out before sending`)
 
     const message = await chat.send(peer, text)
-    audit(req, 'message.send', serverId, { id: message.id, chars: text.length, status: message.status, ...(message.code && { code: message.code }) })
+    audit(req, 'message.send', serverId, { id: message.id, chars: charCount(text), status: message.status, ...(message.code && { code: message.code }) })
     res.status(201).json({ success: true, message })
   })
 

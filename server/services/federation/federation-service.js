@@ -44,8 +44,8 @@ const { writeJsonAtomicSync } = require('../../lib/atomic-json');
 const { getScheduler } = require('../scheduler');
 const { getBootstrapNodes, getFederationMode } = require('./bootstrap-nodes');
 const { peerRequest, isRelayOnly, relayOnlyError } = require('./peer-http');
-const { PLUGIN_MESSAGE, dispatchPluginMessage } = require('./plugin-message-hook');
-const { openSecureMessage } = require('./secure-message');
+const { PLUGIN_MESSAGE, PLUGIN_TYPES, dispatchPluginMessage } = require('./plugin-message-hook');
+const { openSecureMessage, sealReply } = require('./secure-message');
 const { validateFederationEndpoint, sameEndpoint } = require('../../utils/endpoint-validation');
 
 const ACCEPT_JSON = { 'Accept': 'application/json' };
@@ -123,7 +123,7 @@ function loadIdentity() {
  * Encrypt a message for a specific peer using their public key
  * Uses ed2curve for proper Ed25519 to Curve25519 key conversion
  */
-function encryptForPeer(message, peerPublicKeyBase58, ourSecretKeyBase58) {
+function encryptForPeer(message, peerPublicKeyBase58, ourSecretKeyBase58, { encoding = 'base58' } = {}) {
   const peerPublicKey = bs58.decode(peerPublicKeyBase58);
   const ourSecretKey = bs58.decode(ourSecretKeyBase58);
 
@@ -140,6 +140,10 @@ function encryptForPeer(message, peerPublicKeyBase58, ourSecretKeyBase58) {
   const messageBytes = Buffer.from(JSON.stringify(message));
   const encrypted = nacl.box(messageBytes, nonce, peerCurvePublicKey, ourCurveSecretKey);
 
+  // base64 (plugin messages) is linear in the size where base58 is quadratic; the field is signed with the rest
+  if (encoding === 'base64') {
+    return { nonce: Buffer.from(nonce).toString('base64'), ciphertext: Buffer.from(encrypted).toString('base64'), encoding };
+  }
   return {
     nonce: bs58.encode(nonce),
     ciphertext: bs58.encode(encrypted)
@@ -153,8 +157,10 @@ function encryptForPeer(message, peerPublicKeyBase58, ourSecretKeyBase58) {
 function decryptFromPeer(encryptedData, peerPublicKeyBase58, ourSecretKeyBase58) {
   const peerPublicKey = bs58.decode(peerPublicKeyBase58);
   const ourSecretKey = bs58.decode(ourSecretKeyBase58);
-  const nonce = bs58.decode(encryptedData.nonce);
-  const ciphertext = bs58.decode(encryptedData.ciphertext);
+  const decode = (value) => (encryptedData.encoding === 'base64' ? new Uint8Array(Buffer.from(value, 'base64')) : bs58.decode(value));
+  const nonce = decode(encryptedData.nonce);
+  const ciphertext = decode(encryptedData.ciphertext);
+  if (nonce.length !== nacl.box.nonceLength) return null;
 
   // Convert Ed25519 keys to Curve25519 for decryption
   const peerCurvePublicKey = ed2curve.convertPublicKey(peerPublicKey);
@@ -405,7 +411,7 @@ class FederationService {
       return { success: false, error: 'Only plugin messages travel through the relay' };
     }
     return dispatchPluginMessage(opened.message, opened.peer, { transport: 'relay' })
-      .then(response => ({ success: true, response }));
+      .then(response => sealReply(this, opened.peer, payload, response));
   }
 
   /**
@@ -964,8 +970,8 @@ class FederationService {
   /**
    * Encrypt a message for a specific peer
    */
-  encrypt(message, peerPublicKey) {
-    return encryptForPeer(message, peerPublicKey, this.identity.secretKey);
+  encrypt(message, peerPublicKey, options) {
+    return encryptForPeer(message, peerPublicKey, this.identity.secretKey, options);
   }
 
   /**
@@ -989,7 +995,8 @@ class FederationService {
    * The message is encrypted to the peer's key (nacl.box with both Ed25519 keys converted to X25519)
    * and carries this server's ID and the time it was made; the signature covers the encrypted object.
    * Only the peer can read it, and the peer checks the signature against the key it holds for this
-   * server, whichever way the envelope travels (HTTP to the peer, or the relay hub).
+   * server, whichever way the envelope travels (HTTP to the peer, or the relay hub). Plugin messages and
+   * their replies are encoded base64, every other type base58 (what older releases read).
    */
   sealMessage(serverId, message) {
     const peer = this.peers.get(serverId);
@@ -997,7 +1004,7 @@ class FederationService {
     if (!peer.publicKey) return { error: 'No public key is held for this peer', code: 'no-key' };
 
     const fullMessage = { ...message, from: this.identity.serverId, timestamp: Date.now() };
-    const encrypted = this.encrypt(fullMessage, peer.publicKey);
+    const encrypted = this.encrypt(fullMessage, peer.publicKey, { encoding: PLUGIN_TYPES.has(message.type) ? 'base64' : 'base58' });
     if (!encrypted) return { error: 'Encryption failed', code: 'no-key' };
 
     return { envelope: { fromServerId: this.identity.serverId, encrypted, signature: this.sign(encrypted) } };
