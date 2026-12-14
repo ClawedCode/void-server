@@ -4,7 +4,13 @@ import toast from 'react-hot-toast';
 import { apiJson } from '../../utils/api';
 import { useSocketEvent } from '../../hooks/useSocketEvent';
 import { ProgressBar, Spinner } from '../ui';
-import { formatSimilarity, previewText, reasonLabel, reembedSummary } from './memoryView';
+import {
+  formatSimilarity,
+  previewText,
+  reasonLabel,
+  reembedReasons,
+  reembedSummary,
+} from './memoryView';
 
 const SOURCE_SUGGESTIONS = ['manual', 'imported', 'legacy', 'chat'];
 const REEMBED_URL = '/api/memories/hygiene/reembed';
@@ -117,7 +123,15 @@ function IndexStatus({ status, onReembedFinished }) {
       </div>
     );
   }
-  const { vectorSupported, vectorDimension, fulltext, reembedNeeded, neo4jVersion } = status;
+  const {
+    vectorSupported,
+    vectorDimension,
+    fulltext,
+    reembedNeeded,
+    neo4jVersion,
+    embeddingModel,
+  } = status;
+  const reasons = reembedReasons(reembedNeeded);
   return (
     <div className="card space-y-2" data-testid="hygiene-index-status">
       <h2 className="text-lg font-semibold text-text-primary">Search indexes</h2>
@@ -134,6 +148,11 @@ function IndexStatus({ status, onReembedFinished }) {
               ? `vector ${vectorDimension}-dim`
               : 'vector index pending'}
         </span>
+        {embeddingModel && (
+          <span className="badge badge-info" data-testid="hygiene-embedding-model">
+            model {embeddingModel}
+          </span>
+        )}
         {neo4jVersion && <span className="badge badge-info">Neo4j {neo4jVersion}</span>}
       </div>
       {reembedNeeded && (
@@ -143,12 +162,14 @@ function IndexStatus({ status, onReembedFinished }) {
         >
           <AlertTriangle size={16} className="mt-0.5 shrink-0" />
           <span>
-            {reembedNeeded.count} memories have no embedding or one that is not{' '}
-            {reembedNeeded.dimension}-dimensional
+            {reembedNeeded.count} memories need embedding with{' '}
+            {reembedNeeded.model || 'the current model'} ({reembedNeeded.dimension}-dimensional)
+            {reasons.length ? `: ${reasons.join(', ')}` : ''}
             {reembedNeeded.previousDimension
               ? ` (the previous model used ${reembedNeeded.previousDimension})`
               : ''}
-            . They are left out of vector search until they are re-embedded with the current model.
+            . Until then, those without an embedding of this size are left out of vector search, and
+            those by another model are compared with vectors they do not match.
           </span>
         </div>
       )}

@@ -80,3 +80,28 @@ test('reembedSummary describes each re-embed job state in one line', async () =>
   assert.match(reembedSummary(job({ status: 'cancelled' })), /^Cancelled after 3 re-embedded, 1 skipped\. Start again/)
   assert.equal(reembedSummary(job({ status: 'failed', error: 'model gone' })), 'Failed after 3 re-embedded, 1 skipped: model gone')
 })
+
+test('reembedSummary counts memories the model could not embed', async () => {
+  const { reembedSummary } = await load()
+  const done = { status: 'done', updated: 5, skipped: 0, failed: 2 }
+  assert.equal(reembedSummary(done), 'Finished: 5 re-embedded, 2 the model could not embed')
+})
+
+test('reembedReasons says why each group of memories needs embedding', async () => {
+  const { reembedReasons } = await load()
+  assert.deepEqual(reembedReasons(null), [])
+  assert.deepEqual(reembedReasons({
+    model: 'embeddinggemma',
+    byModel: [
+      { model: 'nomic-embed-text', dimension: 768, count: 40 },
+      { model: null, dimension: null, count: 3 },
+      { model: null, dimension: 384, count: 2 },
+      { model: 'embeddinggemma', dimension: 512, count: 1 }
+    ]
+  }), [
+    '40 embedded by nomic-embed-text (768-dim)',
+    '3 with no embedding',
+    '2 at 384 dimensions (model not recorded)',
+    '1 at 512 dimensions'
+  ])
+})
