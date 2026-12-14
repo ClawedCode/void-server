@@ -30,11 +30,13 @@ const IMPORTS_PER_SYNC = 25
 // Documents taken from one peer's answer for one canon per sync, and versions walked back to the genesis
 const MAX_DOCS_PER_PEER = 10000
 const DOCS_PAGE = 1000
-// Documents kept per canon: versions and approvals by stewards only, up to these; proposals no version accepted are
-// bounded per author and overall, the oldest dropped first
-const MAX_VERSIONS = 2000
-const MAX_APPROVALS = 5000
+// Documents kept per canon. Versions and approvals: signed by a steward of the version before, and once the canon
+// is pinned only those after the pin (history before it is pruned), one approval per version and signer, and at
+// most this many per signer key after the pin, so one key cannot crowd out the others. Proposals no version
+// accepted: bounded per author and overall, the oldest of keys with no standing dropped first.
+const MAX_PER_SIGNER = 500
 const MAX_OPEN_PROPOSALS = 200
+const MAX_REFUSED = 10000
 const MAX_PROPOSALS_PER_AUTHOR = 20
 // A document dated further ahead than this is refused (createdAt is only ever shown, but a date from the future is
 // a lie the owner should not be shown)
@@ -97,7 +99,14 @@ const applyProposals = (records, proposals) => {
   return out
 }
 
-function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, graph, features, file = dataPath('federation', 'canon-subscriptions.json'), now = () => new Date() }) {
+function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, graph, features, file = dataPath('federation', 'canon-subscriptions.json'), now = () => new Date(), limits = {} }) {
+  const { perSigner = MAX_PER_SIGNER, openProposals = MAX_OPEN_PROPOSALS, proposalsPerAuthor = MAX_PROPOSALS_PER_AUTHOR } = limits
+  // CIDs a peer listed that were refused here, not fetched again (bounded; forgotten on restart)
+  const refused = new Set()
+  const noteRefused = (cid) => {
+    if (refused.size >= MAX_REFUSED) refused.delete(refused.values().next().value)
+    refused.add(cid)
+  }
   const readSubs = async () => normalizeSubscriptions(await readJson(file, {}))
   const updateSubs = (fn) => updateJson(file, {}, async (raw) => {
     const state = normalizeSubscriptions(raw)
@@ -144,57 +153,112 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
     return held && held.doc.kind === 'version' && canonOf(held.doc, cid) === canon ? held.doc : null
   }
 
+  // The canon's held documents as the log lists them, and the pin with every held version after it
+  const heldIndex = async (canon) => {
+    const held = await store.list({ canon })
+    // A log line written without seq, prev and target takes them from the document
+    for (const e of held.filter((x) => x.seq === undefined)) {
+      const doc = (await store.get(e.cid))?.doc
+      if (doc) Object.assign(e, { seq: doc.seq, prev: doc.prev, target: doc.target })
+    }
+    const pin = pinOf((await readSubs()).subscriptions[canon])
+    const pinEntry = pin ? held.find((e) => e.cid === pin && e.kind === 'version') : null
+    const byCid = new Map(held.map((e) => [e.cid, e]))
+    const children = new Map()
+    for (const e of held) if (e.kind === 'version' && e.prev) children.set(e.prev, [...(children.get(e.prev) ?? []), e])
+    // Without a pin every version is "after" it; with one, its descendants (strictly after it)
+    let after = null
+    if (pinEntry) {
+      after = new Set()
+      for (const queue = [...(children.get(pin) ?? [])]; queue.length;) {
+        const e = queue.shift()
+        if (after.has(e.cid) || e.seq !== (byCid.get(e.prev)?.seq ?? -1) + 1) continue
+        after.add(e.cid)
+        queue.push(...(children.get(e.cid) ?? []))
+      }
+    }
+    const isAfter = (cid) => !after || after.has(cid)
+    return { held, byCid, pin: pinEntry ? pin : null, isAfter }
+  }
+
   // Whether a verified document may be kept for `canon`: it belongs to it, is not dated in the future, and (for a
-  // version or an approval) is signed by a steward of the version before, which is held. Throws 400 or 409.
+  // version or an approval) is signed by a steward of the version before, which is held; once the canon is pinned,
+  // only a version after the pin or an approval of one; one approval per version and signer; at most
+  // `perSigner` of each per signer after the pin. Resolves 'duplicate' for an approval already held in another
+  // copy, else nothing; throws 400 or 409.
   const admit = async (canon, cid, doc) => {
     if (canonOf(doc, cid) !== canon) throw new HttpError(400, `Canon document ${cid} belongs to another canon`)
     if (Date.parse(doc.createdAt) > now().getTime() + MAX_SKEW_MS) throw new HttpError(400, `Canon document ${cid} is dated in the future (${doc.createdAt})`)
     if (doc.kind === 'version' && doc.seq === 1) return
-    const held = await store.list({ canon })
-    const count = (kind) => held.filter((e) => e.kind === kind).length
+    const { held, pin, isAfter } = await heldIndex(canon)
+    const bySigner = (kind) => held.filter((e) => e.kind === kind && e.author === doc.author && isAfter(kind === 'version' ? e.cid : e.target)).length
     if (doc.kind === 'version') {
-      if (count('version') >= MAX_VERSIONS) throw new HttpError(409, `This canon already holds ${MAX_VERSIONS} versions`)
       const prev = await heldVersion(canon, doc.prev)
       if (!prev || prev.seq !== doc.seq - 1) throw new HttpError(400, `Version ${cid} follows a version that is not held`)
+      if (pin && doc.prev !== pin && !isAfter(doc.prev)) throw new HttpError(400, `Version ${cid} does not follow the version this server follows`)
       if (!prev.stewards.includes(doc.author)) throw new HttpError(400, `Version ${cid} is signed by a key that is not a steward of the version it follows`)
+      if (bySigner('version') >= perSigner) throw new HttpError(409, `This key already signed ${perSigner} versions of this canon`)
       return
     }
     const target = await heldVersion(canon, doc.target)
     if (!target) throw new HttpError(400, `Canon ${doc.kind} ${cid} names a version that is not held`)
-    if (doc.kind === 'approve') {
-      const before = target.seq === 1 ? target : await heldVersion(canon, target.prev)
-      if (!before?.stewards.includes(doc.author)) throw new HttpError(400, `Approval ${cid} is signed by a key that is not a steward`)
-      if (count('approve') >= MAX_APPROVALS) throw new HttpError(409, `This canon already holds ${MAX_APPROVALS} approvals`)
-    }
+    if (doc.kind !== 'approve') return
+    if (pin && !isAfter(doc.target)) throw new HttpError(400, `Approval ${cid} is of a version at or before the one this server follows`)
+    const before = target.seq === 1 ? target : await heldVersion(canon, target.prev)
+    if (!before?.stewards.includes(doc.author)) throw new HttpError(400, `Approval ${cid} is signed by a key that is not a steward`)
+    if (held.some((e) => e.kind === 'approve' && e.target === doc.target && e.author === doc.author)) return 'duplicate'
+    if (bySigner('approve') >= perSigner) throw new HttpError(409, `This key already signed ${perSigner} approvals of this canon`)
   }
 
-  // Keeps the canon's proposals that no held version accepts within the caps: per author, then overall, the oldest
-  // to arrive dropped first
+  // Once the canon is pinned, the history off the accepted line is not needed to verify anything: versions that are
+  // neither on the line up to the pin nor after it are dropped, with their approvals. The accepted line and its
+  // approvals are kept (servers pinned further back verify them from here).
+  const prune = async (canon) => {
+    const { held, byCid, pin, isAfter } = await heldIndex(canon)
+    if (!pin) return 0
+    const line = new Set()
+    for (let e = byCid.get(pin); e && !line.has(e.cid); e = e.prev ? byCid.get(e.prev) : null) line.add(e.cid)
+    const offLine = (cid) => cid !== canon && !line.has(cid) && !isAfter(cid)
+    const drop = held.filter((e) => (e.kind === 'version' && offLine(e.cid)) || (e.kind === 'approve' && offLine(e.target)))
+    for (const e of drop) await store.drop(e.cid)
+    if (drop.length) console.log(`📜 Canon ${canon}: pruned ${drop.length} documents before the version followed`)
+    return drop.length
+  }
+
+  // Keeps the canon's proposals that no held version accepts within the caps: per author (its oldest first), then
+  // overall, dropping first from keys with no standing (not a steward of the followed or proposed version, no
+  // accepted proposal), oldest first, so throwaway keys cannot push out the proposals of keys that have a record here
   const trimProposals = async (canon) => {
     const held = await store.list({ canon })
     const proposals = held.filter((e) => e.kind === 'propose')
     const authors = new Map()
     for (const e of proposals) authors.set(e.author, (authors.get(e.author) ?? 0) + 1)
     // Under both caps even counting accepted proposals: nothing to drop, and no version needs reading
-    if (proposals.length <= MAX_OPEN_PROPOSALS && Math.max(0, ...authors.values()) <= MAX_PROPOSALS_PER_AUTHOR) return
+    if (proposals.length <= openProposals && Math.max(0, ...authors.values()) <= proposalsPerAuthor) return
     const accepted = new Set()
     for (const e of held.filter((x) => x.kind === 'version')) for (const p of (await store.get(e.cid))?.doc.accepts ?? []) accepted.add(p)
+    const state = await stateOf(canon)
+    const standing = new Set([...currentStewards(state), ...proposals.filter((e) => accepted.has(e.cid)).map((e) => e.author)])
     const open = proposals.filter((e) => !accepted.has(e.cid)).sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0))
     const perAuthor = new Map()
-    const drop = []
+    const drop = new Set()
     for (const e of [...open].reverse()) {
       const n = (perAuthor.get(e.author) ?? 0) + 1
       perAuthor.set(e.author, n)
-      if (n > MAX_PROPOSALS_PER_AUTHOR) drop.push(e.cid)
+      if (n > proposalsPerAuthor) drop.add(e.cid)
     }
-    const kept = open.filter((e) => !drop.includes(e.cid))
-    drop.push(...kept.slice(0, Math.max(0, kept.length - MAX_OPEN_PROPOSALS)).map((e) => e.cid))
+    const kept = open.filter((e) => !drop.has(e.cid))
+    const over = kept.length - openProposals
+    if (over > 0) {
+      const order = [...kept.filter((e) => !standing.has(e.author)), ...kept.filter((e) => standing.has(e.author))]
+      for (const e of order.slice(0, over)) drop.add(e.cid)
+    }
     for (const cid of drop) await store.drop(cid)
-    if (drop.length) console.log(`📜 Canon ${canon}: dropped ${drop.length} proposals over the cap`)
+    if (drop.size) console.log(`📜 Canon ${canon}: dropped ${drop.size} proposals over the cap`)
   }
 
   const storeDoc = async (canon, cid, bytes, doc, origin) => {
-    await admit(canon, cid, doc)
+    if ((await admit(canon, cid, doc)) === 'duplicate') return
     const { added } = await store.add({ cid, bytes, origin })
     if (added && doc.kind === 'propose') await trimProposals(canon)
     await offerToIpfs(cid, bytes)
@@ -285,8 +349,9 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
         const page = answer.data.docs.filter(isRecordCid).slice(0, DOCS_PAGE)
         seen += page.length
         for (const cid of page) {
-          if (await store.has(cid)) continue
+          if (refused.has(cid) || (await store.has(cid))) continue
           const got = await fetchWithDependencies(cid, { from: peer, canon }).catch((err) => {
+            if (err?.status === 400) noteRefused(cid)
             problems.push(`${cid}: ${err.message}`)
             return null
           })
@@ -316,14 +381,28 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
     throw new HttpError(409, 'This canon has no version that its stewards signed yet')
   }
 
-  // Records the followed head as the last accepted version, once it moved past the pin (never while forked)
+  // Records the followed head as the last accepted version, once it moved past the pin (never while forked), and
+  // prunes the history before it
   const advance = async (canon) => {
     const state = await stateOf(canon)
     if (!state.head || state.forked) return state
+    let moved = false
     await updateSubs((subs) => {
-      if (subs[canon] && subs[canon].lastHead !== state.head.cid) subs[canon].lastHead = state.head.cid
+      if (subs[canon] && subs[canon].lastHead !== state.head.cid) {
+        subs[canon].lastHead = state.head.cid
+        moved = true
+      }
     })
+    if (moved) await prune(canon)
     return state
+  }
+
+  // Pins a canon not followed yet at its genesis, once the genesis counts (a canon started or approved here)
+  const pinGenesis = async (canon) => {
+    if (!resolveCanon(canon, await store.docsOf(canon)).versions.some((v) => v.cid === canon && v.counted)) return
+    await updateSubs((subs) => {
+      if (!pinOf(subs[canon])) subs[canon] = { ...(subs[canon] ?? newSub(canon)), checkpoint: canon, lastHead: canon }
+    })
   }
 
   // ---- steward and proposer actions ----
@@ -335,9 +414,7 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
     const problem = recordListProblem('records', records, MAX_RECORDS)
     if (problem) throw new HttpError(400, problem)
     const kept = await keepOwn(sign(author, { kind: 'version', seq: 1, prev: null, name, description: description || null, stewards: [...new Set(list)], threshold, records, accepts: [], note: note || null }, 'canon'))
-    await updateSubs((subs) => {
-      subs[kept.cid] ??= { ...newSub(kept.cid), checkpoint: kept.cid, lastHead: kept.cid }
-    })
+    await pinGenesis(kept.cid)
     return kept
   }
 
@@ -397,12 +474,8 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
     const sibling = state.versions.find((v) => v.cid !== versionCid && v.status === 'pending' && v.prev === version.prev && v.signers.includes(author))
     if (sibling) throw new HttpError(409, `You already signed version ${sibling.cid}, which follows the same version: one steward signs one of them`)
     const kept = await keepOwn(sign(author, { kind: 'approve', canon, target: versionCid, note: null }, 'approval'))
-    // A steward who signs a genesis not followed here yet follows it from then on
-    if (versionCid === canon) {
-      await updateSubs((subs) => {
-        if (!pinOf(subs[canon])) subs[canon] = { ...(subs[canon] ?? newSub(canon)), checkpoint: canon, lastHead: canon }
-      })
-    }
+    // A steward who signs a genesis not followed here yet follows it from then on, once it counts
+    if (versionCid === canon) await pinGenesis(canon)
     await advance(canon)
     return kept
   }
@@ -472,7 +545,7 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
   // A version the owner may follow: held (or fetched) for this canon, and counted
   const checkFollowable = async (canon, version) => {
     await fetchWithDependencies(version, { canon })
-    const state = resolveCanon(canon, await store.docsOf(canon))
+    const state = await stateOf(canon)
     if (!state.versions.some((v) => v.cid === version && v.counted)) throw new HttpError(400, 'That version is not one its stewards signed enough to count')
   }
 
@@ -489,6 +562,7 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
       subs[canon] = { ...base, checkpoint: version, lastHead: version, history: [...base.history, { at: now().toISOString(), action: 'follow', version }].slice(-MAX_HISTORY) }
     })
     console.log(`📜 Canon ${canon}: following version ${version}`)
+    await prune(canon)
     const sync = active ? await syncCanon(canon).catch((err) => ({ error: err.message })) : null
     return { canon, pin: version, sync }
   }
@@ -588,6 +662,7 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
           entry.entries[r.cid] = { outcome: r.outcome, at: now().toISOString(), ...(r.memoryId && { memoryId: r.memoryId }), ...(r.inboxId && { inboxId: r.inboxId }), ...(r.error && { error: String(r.error).slice(0, 200) }) }
         }
       })
+      await prune(canon)
     }
     const imported = membership?.imported ?? []
     console.log(`📜 Canon ${canon}: ${fetched} documents fetched, version ${state.head?.seq ?? 'none'}${state.forked ? ' (forked: held)' : ''}${membership ? `, ${imported.length} records tried, ${membership.removed} left recall, ${membership.restored} came back` : ''}${error ? `, error: ${error}` : ''}`)

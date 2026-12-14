@@ -12,8 +12,11 @@
 //   never resolved silently. No objective rule could do it: signer counts, lengths and dates are all choices an old
 //   key can make.
 // - The followed head (`pin`, the last version this server accepted) only ever advances to its descendants, one
-//   counted version at a time. While the canon has a fork anywhere, the head stays at the pin and the state is
-//   `forked`, with every branch, until the owner follows one (which moves the pin).
+//   counted version at a time. The pin and the versions before it are taken as counted (the owner accepted them, and
+//   their approvals may have been pruned); only the versions after it are checked by signature.
+// - Only forks on the way forward from the pin count: two counted versions after the pin or after one of its
+//   descendants. While there is one, the head stays at the pin and the state is `forked`, with every branch, until
+//   the owner follows one (which moves the pin). A fork at or before the pin is history: ignored for the head.
 // - Without a pin, `head` is null and `proposedHead` is what the owner is asked to confirm: from the genesis, the
 //   counted version with more signatures, then the larger CID. createdAt is shown, never used to order anything.
 // - A version that follows the head but lacks signatures is pending; one that follows an earlier version on the
@@ -43,26 +46,38 @@ function resolveCanon(canonCid, allDocs, { pin = null } = {}) {
   for (const a of mine.filter((d) => d.doc.kind === 'approve')) addSigner(a.doc.target, a.doc.author)
   const signedBy = (version, stewards) => [...(signers.get(version.cid) ?? [])].filter((k) => stewards.includes(k)).sort()
 
-  // The tree of counted versions, from the genesis down
+  // The pin and every held version before it: accepted by the owner, so counted whatever approvals are still held
+  const accepted = new Set()
+  const pinDoc = pin ? byCidMap.get(pin) : null
+  for (let v = pinDoc; v; v = v.doc.prev ? byCidMap.get(v.doc.prev) : null) accepted.add(v.cid)
+
+  // The tree of counted versions, from the genesis down (and from the pin, should a version before it be missing)
   const counted = new Map() // cid -> signers that count
   const children = new Map() // parent cid -> counted child versions
-  const genesisSigned = signedBy(genesis, genesis.doc.stewards)
-  if (genesisSigned.length >= genesis.doc.threshold) {
-    counted.set(genesis.cid, genesisSigned)
-    const queue = [genesis]
+  const grow = (root) => {
+    const queue = [root]
     while (queue.length) {
       const parent = queue.shift()
       const next = (byPrev.get(parent.cid) ?? []).filter((v) => v.doc.seq === parent.doc.seq + 1)
       const kids = []
       for (const v of next) {
         const signed = signedBy(v, parent.doc.stewards)
-        if (signed.length < parent.doc.threshold) continue
+        if (signed.length < parent.doc.threshold && !accepted.has(v.cid)) continue
         counted.set(v.cid, signed)
         kids.push(v)
         queue.push(v)
       }
       children.set(parent.cid, kids)
     }
+  }
+  const genesisSigned = signedBy(genesis, genesis.doc.stewards)
+  if (genesisSigned.length >= genesis.doc.threshold || accepted.has(genesis.cid)) {
+    counted.set(genesis.cid, genesisSigned)
+    grow(genesis)
+  }
+  if (pinDoc && !counted.has(pinDoc.cid)) {
+    counted.set(pinDoc.cid, signedBy(pinDoc, pinDoc.doc.stewards))
+    grow(pinDoc)
   }
   const kidsOf = (cid) => children.get(cid) ?? []
   // From a version, the counted line the deterministic rule picks: more signatures, then the larger CID
@@ -74,12 +89,18 @@ function resolveCanon(canonCid, allDocs, { pin = null } = {}) {
     return at
   }
 
-  const forkPoints = versions.filter((v) => kidsOf(v.cid).length > 1)
+  // The pin and its counted descendants: the way forward, where a fork stops the head
+  const forward = new Set()
+  if (pinDoc) for (const queue = [pinDoc]; queue.length;) for (const v of [queue.shift()]) {
+    forward.add(v.cid)
+    queue.push(...kidsOf(v.cid))
+  }
+  const forkPoints = versions.filter((v) => kidsOf(v.cid).length > 1 && (!pinDoc || forward.has(v.cid)))
   const forked = forkPoints.length > 0
   const proposed = counted.has(genesis.cid) ? proposedFrom(genesis) : null
 
-  // The followed head: the pin, advanced along its only counted descendants while the canon has no fork
-  const pinned = pin && counted.has(pin) ? byCidMap.get(pin) : null
+  // The followed head: the pin, advanced along its only counted descendants while there is no fork ahead
+  const pinned = pinDoc
   let head = pinned
   if (head && !forked) for (let kids = kidsOf(head.cid); kids.length === 1; kids = kidsOf(head.cid)) head = kids[0]
 

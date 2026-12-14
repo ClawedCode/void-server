@@ -370,12 +370,12 @@ The settings and state of the job that mirrors peers' published records ([FEDERA
 
 ### Canons (`data/federation/canons/`)
 
-Canon documents: versions, approvals and proposals of the canons this server created, subscribed to or was sent ([FEDERATION.md](FEDERATION.md#canons), [ADR 0028](decisions/0028-canons-govern-published-records.md)). Append-only like the record store, except that proposals no version accepted are dropped over a cap.
+Canon documents: versions, approvals and proposals of the canons this server created, subscribed to or was sent ([FEDERATION.md](FEDERATION.md#canons), [ADR 0028](decisions/0028-canons-govern-published-records.md)). Append-only like the record store, except that proposals no version accepted are dropped over a cap and, once a canon is followed, versions off the followed line (with their approvals) are pruned.
 
 | File | Contents |
 |------|----------|
 | `objects/<cid>.json` | The canonical bytes of one canon document, named by its CID. Written once (atomically, 0600), never rewritten or deleted |
-| `log.jsonl` | One line per document, appended only (0600): `{ at, cid, kind, canon, author, origin }`, `origin` `own` (signed here) or `received`. A proposal dropped over the cap (20 open per author, 200 per canon, oldest first) gets a later `{ ..., event: "dropped" }` line, and its object file goes |
+| `log.jsonl` | One line per document, appended only (0600): `{ at, cid, kind, canon, author, origin, seq, prev, target }`, `origin` `own` (signed here) or `received`. A document dropped (a proposal over the cap, or history pruned off the followed line) gets a later `{ ..., event: "dropped" }` line, and its object file goes |
 
 A snapshot restore adds the documents the disk lacks, appends the snapshot's log lines it does not have, and never overwrites or deletes a document, with or without the delete option (the same rule as published records); the canon store then reads its log again.
 

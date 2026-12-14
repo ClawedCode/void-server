@@ -63,12 +63,24 @@ test('a version short of the threshold is pending with its signatures counted', 
   assert.equal(state.head.cid, v2.cid)
 })
 
-test('a genesis without its threshold has no current version', () => {
+test('a genesis without its threshold has no version to follow yet', () => {
   const g = genesis(a, [a, b], 2)
-  const state = follow(g, [g])
+  const state = resolveCanon(g.cid, [g])
   assert.equal(state.head, null)
+  assert.equal(state.proposedHead, null)
   assert.equal(state.versions[0].status, 'pending')
-  assert.equal(follow(g, [g, approve(b, g, g)]).head.cid, g.cid)
+  assert.equal(resolveCanon(g.cid, [g, approve(b, g, g)]).proposedHead.cid, g.cid)
+})
+
+test('the pin and the versions before it count without their approvals; versions after it need signatures', () => {
+  const g = genesis(a, [a, b], 2)
+  const v2 = version(a, g, g, { records: [rec(2)] })
+  const v3 = version(a, g, v2, { records: [rec(3)] })
+  // Approvals of g and v2 pruned after the owner accepted v2
+  const state = follow(g, [g, v2, v3], v2.cid)
+  assert.equal(state.head.cid, v2.cid)
+  assert.equal(state.versions.find((v) => v.cid === v3.cid).status, 'pending')
+  assert.equal(follow(g, [g, v2, v3, approve(b, g, v3)], v2.cid).head.cid, v3.cid)
 })
 
 test('approvals and versions by keys that are not stewards count for nothing', () => {
@@ -127,7 +139,7 @@ test('a fork is never resolved: the head stays at the pin and both branches are 
   assert.deepEqual([x, y].map((v) => state.versions.find((s) => s.cid === v.cid).status), ['held', 'held'])
 })
 
-test('a retired steward cannot roll the canon back: a branch off an old version stops the head where it is', () => {
+test('a retired steward cannot roll the canon back, nor freeze it: a branch before the pin is history', () => {
   const [d, e] = [keyOf(15), keyOf(16)]
   const g = genesis(a, [a], 1, [rec(1), rec(2)])
   // The founder hands the canon to three stewards, two of whom sign each change, and is no longer one of them
@@ -149,17 +161,21 @@ test('a retired steward cannot roll the canon back: a branch off an old version 
   const attacked = follow(g, [...line, rollback], prev.cid)
   assert.equal(attacked.head.cid, prev.cid, 'the head stays at the last accepted version')
   assert.deepEqual(attacked.head.records, [rec(1), rec(2), rec(119)])
-  assert.equal(attacked.forked, true)
+  assert.equal(attacked.forked, false, 'a fork before the pin does not stop the canon')
+  assert.deepEqual(attacked.forks, [])
   assert.equal(attacked.versions.find((v) => v.cid === rollback.cid).status, 'branch')
-  const branches = attacked.forks[0].branches
-  assert.equal(branches.find((br) => br.cid === rollback.cid).followed, false)
-  assert.equal(branches.find((br) => br.cid === handover.cid).followed, true)
   // A longer branch signed by the old key alone changes nothing either
   const longer = [rollback]
   for (let i = 0; i < 25; i++) longer.push(version(a, g, longer[longer.length - 1], { records: [] }))
   assert.equal(follow(g, [...line, ...longer], prev.cid).head.cid, prev.cid)
-  // Even a server still pinned at the hand-over does not move past the fork
-  assert.equal(follow(g, [...line, ...longer], handover.cid).head.cid, handover.cid)
+
+  // The stewards go on: their next version is followed at once, with the old branch still held
+  const v23 = version(b, g, prev, { records: [rec(1), rec(200)] })
+  const next = follow(g, [...line, ...longer, v23, approve(d, g, v23)], prev.cid)
+  assert.equal(next.head.cid, v23.cid)
+  assert.equal(next.forked, false)
+  // So is a server still pinned at the hand-over: the fork is at the genesis, before its pin
+  assert.equal(follow(g, [...line, ...longer, v23, approve(d, g, v23)], handover.cid).head.cid, v23.cid)
 })
 
 test('createdAt never orders anything: a far-future date does not pick the proposed head', () => {
@@ -191,12 +207,14 @@ test('the owner follows a branch by pinning it, and the head advances along it a
   const y = version(b, g, g, { records: [rec(6)] })
   const x3 = version(a, g, x, { records: [rec(7)] })
   const docs = [g, x, y, x3]
-  assert.equal(follow(g, docs).head.cid, g.cid)
+  assert.equal(follow(g, docs).head.cid, g.cid, 'pinned at the genesis, the fork is ahead: held')
+  assert.equal(follow(g, docs).forked, true)
   const repinned = follow(g, docs, x.cid)
-  assert.equal(repinned.head.cid, x.cid, 'still forked, so the pin itself')
-  assert.equal(repinned.versions.find((v) => v.cid === x3.cid).status, 'held')
-  assert.equal(follow(g, docs, x3.cid).head.cid, x3.cid)
+  assert.equal(repinned.forked, false, 'the fork is now behind the pin')
+  assert.equal(repinned.head.cid, x3.cid, 'and later versions on the branch are followed without asking again')
   assert.equal(repinned.versions.find((v) => v.cid === y.cid).status, 'branch')
+  const x4 = version(a, g, x3, { records: [rec(8)] })
+  assert.equal(follow(g, [...docs, x4], x.cid).head.cid, x4.cid)
 })
 
 test('a pending version that follows an earlier version on the followed line is stale', () => {
