@@ -7,7 +7,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { spawn: nodeSpawn } = require('child_process')
-const { createSuperColliderEngine, nativeRefusal } = require('../../server/lib/audio-render/supercollider')
+const { createSuperColliderEngine, nativeRefusal, nativeEnv } = require('../../server/lib/audio-render/supercollider')
 const { createSettingsStore } = require('../../server/lib/audio-render/supercollider/settings')
 const { CONTRACT, CONTRACT_LABEL } = require('../../server/lib/audio-render/supercollider/docker')
 
@@ -183,10 +183,10 @@ test('an unavailable engine answers 503 with the reason', async (t) => {
   assert.equal(spawned.length, 0)
 })
 
-test('native mode runs only code the owner wrote or saved', async (t) => {
+test('native mode runs only code the owner wrote or changed', async (t) => {
   assert.equal(nativeRefusal('owner'), null)
   assert.match(nativeRefusal('peer'), /^This code came from a peer\. Native SuperCollider runs code with the server's own permissions/)
-  assert.match(nativeRefusal('ai'), /written by an AI and has not been saved by you since/)
+  assert.match(nativeRefusal('ai'), /written by an AI. .+only runs code you wrote or changed yourself/)
   assert.match(nativeRefusal(undefined), /Where this code came from is not known/)
 
   const { engine, spawned } = makeEngine(t, { mode: 'native' })
@@ -221,14 +221,27 @@ test('settings: Docker by default; native is an explicit, recorded choice; paths
   assert.deepEqual(await store.read(), { mode: 'docker', sclang: null, scsynth: null, nativeSince: null })
   const native = await store.update({ mode: 'native' })
   assert.deepEqual({ mode: native.mode, since: native.nativeSince }, { mode: 'native', since: '2026-12-13T00:00:00.000Z' })
+  // A program is kept only when it is an executable named sclang/scsynth that answers -v like SuperCollider's
   const program = path.join(dir, 'sclang')
-  fs.writeFileSync(program, '')
+  fs.writeFileSync(program, "#!/bin/sh\necho \"sclang 3.13.0 (Built from '' [na])\"\n", { mode: 0o755 })
   assert.equal((await store.update({ sclang: program })).sclang, program)
+  await assert.rejects(store.update({ sclang: '/bin/sh' }), { status: 400, message: /must name the sclang program/ })
+  const bin = fs.mkdtempSync(path.join(dir, 'bin-'))
+  const impostor = path.join(bin, 'scsynth')
+  fs.writeFileSync(impostor, '#!/bin/sh\necho hello\n', { mode: 0o755 })
+  await assert.rejects(store.update({ scsynth: impostor }), { status: 400, message: /does not answer -v/ })
+  fs.chmodSync(impostor, 0o644)
+  await assert.rejects(store.update({ scsynth: impostor }), { status: 400, message: /not executable/ })
+  const probed = []
+  const fakeProbe = createSettingsStore({ file: path.join(dir, 'other.json'), probe: async (file) => { probed.push(file); return 'scsynth 3.13.0' } })
+  fs.chmodSync(impostor, 0o755)
+  assert.equal((await fakeProbe.update({ scsynth: impostor })).scsynth, impostor)
+  assert.deepEqual(probed, [impostor])
   assert.equal((await store.update({ sclang: null })).sclang, null)
   assert.equal((await store.update({ mode: 'docker' })).nativeSince, null)
   await assert.rejects(store.update({ mode: 'root' }), { status: 400 })
   await assert.rejects(store.update({ sclang: 'sclang' }), { status: 400, message: /absolute path/ })
-  await assert.rejects(store.update({ scsynth: path.join(dir, 'missing') }), { status: 400, message: /no file/ })
+  await assert.rejects(store.update({ scsynth: path.join(dir, 'missing', 'scsynth') }), { status: 400, message: /no file/ })
   await assert.rejects(store.update({ extra: 1 }), { status: 400, message: /Unknown field/ })
   await assert.rejects(store.update([]), { status: 400 })
   assert.equal(JSON.parse(fs.readFileSync(store.file, 'utf8')).mode, 'docker')
@@ -246,6 +259,11 @@ test('native steps run in their own process group, and errors do not name host p
     assert.match(err.message, /^sclang exited with code 3: cannot open <job>\/score\.osc under ~$/)
     return true
   })
+})
+
+test('native programs get a minimal environment, never the server\'s secrets', () => {
+  const env = nativeEnv({ PATH: '/opt/sc/bin:/usr/bin', HOME: '/home/me', LANG: 'en_US.UTF-8', ADMIN_TOKEN: 'secret', OPENAI_API_KEY: 'sk-x', HTTPS_PROXY: 'http://u:p@proxy' })
+  assert.deepEqual(env, { PATH: '/opt/sc/bin:/usr/bin', HOME: '/home/me', LANG: 'en_US.UTF-8', QT_QPA_PLATFORM: 'offscreen' })
 })
 
 test('cleanup removes only this server\'s leftover render containers', async (t) => {

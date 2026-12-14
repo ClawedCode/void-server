@@ -28,7 +28,7 @@ export const sandboxSummary = entry => {
   if (mode === 'native') {
     return [
       'warning',
-      "Native mode: renders run your own SuperCollider with Void Server's permissions, and only code you wrote or saved yourself.",
+      "Native mode: renders run your own SuperCollider with Void Server's permissions, and only code you wrote or changed yourself.",
     ];
   }
   return [
@@ -37,8 +37,8 @@ export const sandboxSummary = entry => {
   ];
 };
 
-// Why native SuperCollider will not render this track (its code came from a peer or an AI and was not
-// saved by the owner since), or null. The server decides from the stored track (codeOrigin); this only
+// Why native SuperCollider will not render this track (its code is still the code that came from a peer
+// or an AI), or null. The server decides from the stored track (codeOrigin); this only
 // explains it before the click.
 export const nativeRefusal = (entry, track) => {
   if (entry?.details?.mode !== 'native' || !track || track.codeOrigin === 'owner') return null;
@@ -48,7 +48,7 @@ export const nativeRefusal = (entry, track) => {
       : track.codeOrigin === 'ai'
         ? 'This code was written by an AI'
         : 'Where this code came from is not known';
-  return `${why}: native SuperCollider runs only code you saved yourself. Edit the code, check it and save it, or switch SuperCollider back to the Docker sandbox.`;
+  return `${why}: native SuperCollider runs only code you wrote or changed yourself (saving it unchanged is not enough). Read it, make it your own in the editor and save, or switch SuperCollider back to the Docker sandbox.`;
 };
 
 // The engine's entry from the list, or a stand-in while the list is loading or failed to load

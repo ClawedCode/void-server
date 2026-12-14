@@ -23,19 +23,23 @@ const { createSuperColliderEngine } = require('../../server/lib/audio-render/sup
 const { createSettingsStore } = require('../../server/lib/audio-render/supercollider/settings')
 const { CONTRACT, CONTRACT_LABEL } = require('../../server/lib/audio-render/supercollider/docker')
 const { codeOrigin } = require('../../server/services/audio-library-service')
+const library = require('../../server/services/audio-library-service')
 const audit = require('../../server/services/audit-log')
+const crypto = require('crypto')
 
 loadOrCreateKey(fs.mkdtempSync(path.join(os.tmpdir(), 'audio-sc-wiring-key-')))
 process.on('exit', () => fs.rmSync(DATA, { recursive: true, force: true }))
 
 const FAKE = path.join(__dirname, 'fixtures', 'fake-supercollider.js')
 const LIBRARY = path.join(DATA, 'audio', 'library')
+const sha = (text) => crypto.createHash('sha256').update(text).digest('hex')
 const CODE = '// FAKE: warn\nSynthDef(\\ping, { Out.ar(0, SinOsc.ar(440) * 0.1 ! 2) }).add;\nScore([[0.0, [\\s_new, \\ping, 1000, 0, 0]]])\n'
 // id -> stored metadata
 const TRACKS = {
   mine: { source: 'manual' },
   generated: { source: 'training' },
   generatedSaved: { source: 'training', codeUpdatedAt: '2026-12-01T00:00:00.000Z' },
+  generatedChanged: { source: 'training', codeUpdatedAt: '2026-12-01T00:00:00.000Z', ownerCodeSha256: sha(CODE) },
   shared: { source: 'federation', review: { status: 'approved' } },
   template: { source: 'template' }
 }
@@ -93,15 +97,48 @@ const startApp = async (t, { mode = 'docker' } = {}) => {
   return { call, service, renders, settingsFile }
 }
 
-test('codeOrigin reads only the stored metadata', () => {
-  assert.equal(codeOrigin({ source: 'manual' }), 'owner')
-  assert.equal(codeOrigin({ source: 'training' }), 'ai')
-  assert.equal(codeOrigin({ source: 'training', codeUpdatedAt: '2026-12-01T00:00:00.000Z' }), 'owner')
-  assert.equal(codeOrigin({ source: 'federation', review: { status: 'approved' } }), 'peer')
-  assert.equal(codeOrigin({ source: 'federation', codeUpdatedAt: '2026-12-01T00:00:00.000Z' }), 'owner')
-  assert.equal(codeOrigin({ source: 'template' }), 'unknown')
-  assert.equal(codeOrigin({}), 'unknown')
+test('codeOrigin reads the stored metadata and the code; a save counts as the owner only when it changed the code', async () => {
+  assert.equal(codeOrigin({ source: 'manual' }, CODE), 'owner')
+  assert.equal(codeOrigin({ source: 'training' }, CODE), 'ai')
+  assert.equal(codeOrigin({ source: 'training', codeUpdatedAt: '2026-12-01T00:00:00.000Z' }, CODE), 'ai', 'a save time alone proves nothing')
+  assert.equal(codeOrigin({ source: 'training', ownerCodeSha256: sha(CODE) }, CODE), 'owner')
+  assert.equal(codeOrigin({ source: 'federation', ownerCodeSha256: sha(CODE) }, `${CODE} `), 'peer', 'the owner hash names other code')
+  assert.equal(codeOrigin({ source: 'federation', review: { status: 'approved' } }, CODE), 'peer')
+  assert.equal(codeOrigin({ source: 'template' }, CODE), 'unknown')
+  assert.equal(codeOrigin({}, CODE), 'unknown')
   assert.equal(codeOrigin(null), 'unknown')
+
+  // A peer track, approved, then saved unchanged: still the peer's code
+  const peer = 'Score([[0.0, [\\c_set, 0, 0]]])\n'
+  await library.addTrack('peer-a', peer, { engine: 'supercollider', source: 'federation', review: { status: 'approved' } })
+  const stored = await library.getTrackById('peer-a')
+  assert.deepEqual([stored.receivedCodeSha256, stored.codeOrigin], [[sha(peer)], 'peer'])
+  assert.equal((await library.updateTrackCode('peer-a', { code: peer })).codeOrigin, 'peer')
+  assert.equal((await library.getTrackById('peer-a')).ownerCodeSha256, null)
+  // Changed: the owner's; changed back to what arrived: the peer's again
+  const mine = `// read and changed by me\n${peer}`
+  assert.equal((await library.updateTrackCode('peer-a', { code: mine })).codeOrigin, 'owner')
+  assert.equal((await library.getTrackById('peer-a')).codeOrigin, 'owner')
+  assert.equal((await library.updateTrackCode('peer-a', { code: peer })).codeOrigin, 'peer')
+
+  // AI code saved unchanged stays the AI's
+  await library.addTrack('ai-a', peer, { engine: 'supercollider', source: 'training' })
+  assert.equal((await library.updateTrackCode('ai-a', { code: peer })).codeOrigin, 'ai')
+
+  // A peer track received before the hashes were kept: its code as it is counts as received
+  fs.writeFileSync(path.join(LIBRARY, 'peer-old.js'), peer)
+  await library.addTrack('peer-old', peer, { engine: 'supercollider', source: 'federation', review: { status: 'approved' } })
+  const index = JSON.parse(fs.readFileSync(path.join(LIBRARY, 'index.json'), 'utf8'))
+  delete index.tracks.find(t => t.id === 'peer-old').receivedCodeSha256
+  fs.writeFileSync(path.join(LIBRARY, 'index.json'), JSON.stringify(index))
+  const meta = JSON.parse(fs.readFileSync(path.join(LIBRARY, 'peer-old.json'), 'utf8'))
+  delete meta.receivedCodeSha256
+  fs.writeFileSync(path.join(LIBRARY, 'peer-old.json'), JSON.stringify(meta))
+  assert.equal((await library.updateTrackCode('peer-old', { code: peer })).codeOrigin, 'peer')
+  assert.equal((await library.updateTrackCode('peer-old', { code: mine })).codeOrigin, 'owner')
+
+  // Written here: the owner's
+  assert.equal((await library.createTrack({ code: peer, engine: 'supercollider' })).codeOrigin, 'owner')
 })
 
 test('GET /engines lists SuperCollider with its sandbox state and no host paths', async (t) => {
@@ -130,7 +167,7 @@ test('a SuperCollider track renders in the sandbox through the shared pipeline, 
 
 test('native mode refuses code by its stored origin before queueing; a request cannot claim one', async (t) => {
   const { call, service, renders } = await startApp(t, { mode: 'native' })
-  for (const [id, why] of [['generated', /written by an AI/], ['shared', /came from a peer/], ['template', /not known/]]) {
+  for (const [id, why] of [['generated', /written by an AI/], ['generatedSaved', /written by an AI/], ['shared', /came from a peer/], ['template', /not known/]]) {
     const res = await call('POST', `/library/${id}/render`, { durationSec: 1, sampleRate: 22050 })
     assert.equal(res.status, 403, id)
     assert.match(res.body.error, why)
@@ -139,12 +176,12 @@ test('native mode refuses code by its stored origin before queueing; a request c
   assert.equal(claimed.status, 400, 'origin is not a render option')
   assert.equal(renders.length, 0)
 
-  for (const id of ['mine', 'generatedSaved']) {
+  for (const id of ['mine', 'generatedChanged']) {
     assert.equal((await call('POST', `/library/${id}/render`, { durationSec: 1, sampleRate: 22050 })).status, 202)
     await service.idle()
   }
   assert.deepEqual(renders.map(r => r.origin), ['owner', 'owner'])
-  assert.equal(JSON.parse(fs.readFileSync(path.join(LIBRARY, 'generatedSaved.json'), 'utf8')).render.engine, 'supercollider')
+  assert.equal(JSON.parse(fs.readFileSync(path.join(LIBRARY, 'generatedChanged.json'), 'utf8')).render.engine, 'supercollider')
 })
 
 test('settings: owner only to read; changing them needs local access or the admin token and is audited', async (t) => {

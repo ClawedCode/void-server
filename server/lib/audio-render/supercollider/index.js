@@ -69,22 +69,31 @@ const dockerEnv = (source = process.env) => {
   return env
 }
 
+// What native sclang and scsynth get from the server's environment: a PATH, HOME (sclang keeps its user
+// files there) and a locale, never the rest (tokens and keys stay with the server)
+const nativeEnv = (source = process.env) => ({
+  PATH: source.PATH || '/usr/bin:/bin',
+  HOME: source.HOME || os.homedir(),
+  LANG: source.LANG || 'C.UTF-8',
+  QT_QPA_PLATFORM: 'offscreen'
+})
+
 const isDockerHost = () => require('../../../services/version-service').isDocker()
 
 /**
- * Where a track's code came from, for native mode: 'owner' (written, or opened and saved, by the owner),
- * 'ai' (written by a model and not saved by the owner since) or 'peer' (received from another server).
- * The caller derives it from the stored track metadata only, never from anything in a request; a missing
- * origin is refused like a peer's.
+ * Where a track's code came from, for native mode: 'owner' (written by the owner, or changed and saved by
+ * them), 'ai' (written by a model) or 'peer' (received from another server), as long as it is the code
+ * that arrived. The caller derives it from the stored track metadata and the code (audio-library-service
+ * codeOrigin), never from anything in a request; a missing origin is refused like a peer's.
  */
 const NATIVE_REFUSALS = {
   peer: 'This code came from a peer',
-  ai: 'This code was written by an AI and has not been saved by you since'
+  ai: 'This code was written by an AI'
 }
 const nativeRefusal = (origin) => {
   if (origin === 'owner') return null
   const why = NATIVE_REFUSALS[origin] || 'Where this code came from is not known'
-  return `${why}. Native SuperCollider runs code with the server's own permissions, so it only runs code you wrote or opened and saved yourself: open the track, check the code and save it, or switch SuperCollider back to the Docker sandbox.`
+  return `${why}. Native SuperCollider runs code with the server's own permissions, so it only runs code you wrote or changed yourself: read the code, make it your own in the editor and save it, or switch SuperCollider back to the Docker sandbox.`
 }
 
 const createSuperColliderEngine = ({
@@ -207,7 +216,7 @@ const createSuperColliderEngine = ({
   }
 
   const renderNative = async ({ programs, jobDir, durationSec, sampleRate, channels, signal, maxAudioBytes, onAudioBytes }) => {
-    const env = { ...process.env, QT_QPA_PLATFORM: 'offscreen' }
+    const env = nativeEnv()
     const home = os.homedir()
     // The job directory as given and as the programs see it (on macOS /var is /private/var)
     const jobPaths = [fs.realpathSync(jobDir), jobDir]
@@ -348,4 +357,4 @@ const createSuperColliderEngine = ({
   }
 }
 
-module.exports = { createSuperColliderEngine, nativeRefusal, ID, NAME, LICENSE, SEED, PREROLL_FRAMES, MARKER_BYTES }
+module.exports = { createSuperColliderEngine, nativeRefusal, nativeEnv, ID, NAME, LICENSE, SEED, PREROLL_FRAMES, MARKER_BYTES }

@@ -97,8 +97,8 @@ const createAudioRenderService = ({
     if (existing && existing.status !== 'failed') throw new HttpError(409, 'This track is already being rendered')
     if (queue.isFull()) throw new HttpError(429, `The audio render queue is full (${maxPending} renders); try again when one finishes`)
 
-    // Where the code came from, from the stored metadata only; an engine may refuse it (native SuperCollider)
-    const origin = defaultLibrary.codeOrigin(track)
+    // Where the code came from, from the stored metadata and the code; an engine may refuse it (native SuperCollider)
+    const origin = defaultLibrary.codeOrigin(track, code)
     const refused = engine.refusal ? await engine.refusal(origin) : null
     if (refused) throw new HttpError(403, refused)
     const job = { trackId, engine: engine.id, engineVersion: version, code, origin, options, status: 'queued', progress: 0, createdAt: new Date().toISOString() }

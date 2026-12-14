@@ -449,7 +449,7 @@ The mood library (Audio › Moods) is `data/audio/moods/<slug>.md`: markdown wit
 
 Every track has an `engine` (`tone`, `strudel` or `supercollider`); a track without the field is `tone`, so tracks from before engines need no migration. Its code file is `<trackId>.js` whatever the engine. A track written on **Audio › Library › New track** has the id `<engine>-<yyyy-mm-dd>-<6 hex>` and `source: "manual"`; replacing a track's code (**Edit**) sets `codeUpdatedAt`, and recomputes the `fingerprint` for Tone.js code (other engines have none).
 
-Where a track's code came from decides whether native SuperCollider runs it ([SECURITY.md](SECURITY.md#supercollider-engine)); it is derived from these stored fields, never saved: `codeUpdatedAt` or `source: "manual"` (you), `source: "federation"` (a peer), `source: "training"` (an AI), anything else unknown. The library API shows the result as `codeOrigin`.
+Where a track's code came from decides whether native SuperCollider runs it ([SECURITY.md](SECURITY.md#supercollider-engine)). A `federation` or `training` track keeps `receivedCodeSha256` (`[<sha256 of the code as received>]`). Saving code in the editor sets `ownerCodeSha256` to the saved code's hash when it differs from every received hash, and to `null` when it is received code saved unchanged. The origin is derived from these and the current code, never stored: `ownerCodeSha256` matching the code, or `source: "manual"` (you); else `source: "federation"` (a peer), `source: "training"` (an AI), anything else unknown. A received track from before these fields counts its code at its first save as received. The library API shows the result as `codeOrigin` on a track read with its code.
 
 ### SuperCollider settings
 
@@ -459,7 +459,7 @@ Where a track's code came from decides whether native SuperCollider runs it ([SE
 { "mode": "docker", "sclang": null, "scsynth": null, "nativeSince": null }
 ```
 
-`mode` is `docker` (renders in the sandbox image, the default) or `native` (your installed SuperCollider, with the server's permissions; see [MEDIA.md](MEDIA.md#native-mode)). `sclang` and `scsynth` are absolute paths to the programs, or `null` to find them on `PATH` (and in `/Applications/SuperCollider.app` on macOS). `nativeSince` is when native mode was turned on. Delete the file to go back to the Docker sandbox. The sandbox image itself lives in Docker (`void-supercollider:local`), not in `data/`; **Remove** in the same card deletes it.
+`mode` is `docker` (renders in the sandbox image, the default) or `native` (your installed SuperCollider, with the server's permissions; see [MEDIA.md](MEDIA.md#native-mode)). `sclang` and `scsynth` are absolute paths to the programs (checked when saved: executable, named `sclang`/`scsynth`, answering `-v` like SuperCollider), or `null` to find them on `PATH` (and in `/Applications/SuperCollider.app` on macOS). They are host paths: they stay in this file and in the owner-only settings route, and are never put in track metadata, federated or listed by `GET /api/audio/engines`. `nativeSince` is when native mode was turned on. Delete the file to go back to the Docker sandbox. The sandbox image itself lives in Docker (`void-supercollider:local`), not in `data/`; **Remove** in the same card deletes it.
 
 ### Audio samples (`data/audio/samples/`)
 

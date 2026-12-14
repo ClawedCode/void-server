@@ -58,24 +58,33 @@ function countInMood(index, slug) {
 // reviews existed have no `review` and wait like the rest.
 const needsReview = (track) => track?.source === 'federation' && track.review?.status !== 'approved';
 
+const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
+
+// Sources whose code was received rather than written here, and what native SuperCollider calls them
+const RECEIVED_SOURCES = { federation: 'peer', training: 'ai' };
+
 /**
- * Where a track's code came from, read from its stored metadata only: 'owner' when the owner saved the code
- * (Audio › Library editor: codeUpdatedAt) or wrote the track (source 'manual'), 'peer' for a track received
- * from another server ('federation'), 'ai' for generated tracks ('training'), else 'unknown' (shipped
- * templates, older sources). Native SuperCollider runs only 'owner' code (ADR 0015). codeUpdatedAt is set
- * only by updateTrackCode, which a peer track reaches only after approval; an import never carries it.
+ * Where a track's current code came from, from its stored metadata and the code itself: 'owner' when the
+ * owner wrote the track (source 'manual') or saved code of their own (ownerCodeSha256, set by
+ * updateTrackCode only when the saved code differs from every code the track received: saving received
+ * code unchanged does not make it the owner's), 'peer' for a track from another server ('federation'),
+ * 'ai' for generated tracks ('training'), else 'unknown' (shipped templates, older sources). Native
+ * SuperCollider runs only 'owner' code (ADR 0015).
  */
-const codeOrigin = (track) => {
-  if (track?.codeUpdatedAt) return 'owner';
+const codeOrigin = (track, code) => {
+  if (typeof code === 'string' && track?.ownerCodeSha256 && track.ownerCodeSha256 === sha256(code)) return 'owner';
+  if (RECEIVED_SOURCES[track?.source]) return RECEIVED_SOURCES[track.source];
   if (track?.source === 'manual') return 'owner';
-  if (track?.source === 'federation') return 'peer';
-  if (track?.source === 'training') return 'ai';
   return 'unknown';
 };
 
-// A track as the API shows it: `engine` always set, and where its code came from (codeOrigin, derived:
-// the Audio pages explain a native SuperCollider refusal with it; it is never read back)
-const withEngine = (track) => ({ ...track, engine: engineOf(track), codeOrigin: codeOrigin(track) });
+// A track as the API shows it: `engine` always set and, with its code, where that code came from
+// (codeOrigin, derived: the Audio pages explain a native SuperCollider refusal with it; never read back)
+const withEngine = (track, code) => ({
+  ...track,
+  engine: engineOf(track),
+  ...(typeof code === 'string' ? { codeOrigin: codeOrigin(track, code) } : {}),
+});
 
 // The fingerprint (tempo, instruments, effects) is read from Tone.js code; other engines' code has none
 const fingerprintOf = (code, engine) => (engine === DEFAULT_ENGINE ? extractAudioFingerprint(code) : null);
@@ -197,7 +206,7 @@ async function getAllTracks(filters = {}) {
     tracks = tracks.filter(t => t.favorite === filters.favorite);
   }
 
-  return tracks.map(withEngine);
+  return tracks.map(track => withEngine(track));
 }
 
 /**
@@ -232,7 +241,7 @@ async function getTrackById(trackId) {
   if (audioExists) {
     const audioCode = await fs.readFile(audioPath, 'utf-8');
     return {
-      ...withEngine(track),
+      ...withEngine(track, audioCode),
       audioCode,
     };
   }
@@ -342,6 +351,13 @@ async function updateTrackMetadata(trackId, updates) {
   if (updates.codeUpdatedAt) {
     track.codeUpdatedAt = updates.codeUpdatedAt;
   }
+  // Which code the track received (federation, training) and which saved code is the owner's (codeOrigin)
+  if (updates.receivedCodeSha256) {
+    track.receivedCodeSha256 = updates.receivedCodeSha256;
+  }
+  if (updates.ownerCodeSha256 !== undefined) {
+    track.ownerCodeSha256 = updates.ownerCodeSha256;
+  }
 
   // Recalculate mood average rating if rating changed
   if (updates.rating !== undefined && moodStats(index, track.mood)) {
@@ -440,6 +456,8 @@ function newTrack(trackId, metadata) {
     // Where a track from another server came from, and whether the owner has approved it
     ...(metadata.provenance ? { provenance: metadata.provenance } : {}),
     ...(metadata.review ? { review: metadata.review } : {}),
+    // The hash of the code as received (codeOrigin), set by addTrack for federation and training tracks
+    ...(metadata.receivedCodeSha256 ? { receivedCodeSha256: metadata.receivedCodeSha256 } : {}),
   };
 }
 
@@ -470,7 +488,8 @@ async function insertTrack(track, writeFiles) {
  * @returns {Promise<object>} - Created track
  */
 async function addTrack(trackId, audioCode, metadata) {
-  const track = await insertTrack(newTrack(trackId, metadata), () =>
+  const received = RECEIVED_SOURCES[metadata.source] ? { receivedCodeSha256: [sha256(audioCode)] } : {};
+  const track = await insertTrack(newTrack(trackId, { ...metadata, ...received }), () =>
     fs.writeFile(trackFile(trackId, 'js'), audioCode, 'utf-8')
   );
   console.log(`✅ Added track ${trackId} to library`);
@@ -492,7 +511,7 @@ async function createTrack({ code, engine = DEFAULT_ENGINE, mood } = {}) {
     mood: mood || 'content-aware',
     fingerprint: fingerprintOf(code, engine),
     source: 'manual',
-  }));
+  }), code);
 }
 
 /**
@@ -509,14 +528,21 @@ async function updateTrackCode(trackId, { code, engine } = {}) {
   if (needsReview(track)) throw new HttpError(409, 'This track came from a peer and is waiting for review: approve it first');
   if (typeof track.audioCode !== 'string') throw new HttpError(409, 'This track has audio but no code to edit');
   const nextEngine = engine === undefined ? track.engine : assertEngineId(engine);
+  // The code a received track came with; a track received before these hashes were kept counts the code it
+  // has now as received (its first save may have been the owner's, but nothing can tell)
+  const received = track.receivedCodeSha256 || (RECEIVED_SOURCES[track.source] ? [sha256(track.audioCode)] : []);
+  const hash = sha256(code);
   await writeFileAtomic(trackFile(trackId, 'js'), code);
   const updated = await updateTrackMetadata(trackId, {
     engine: nextEngine,
     fingerprint: fingerprintOf(code, nextEngine),
     codeUpdatedAt: new Date().toISOString(),
+    ...(received.length ? { receivedCodeSha256: received } : {}),
+    // Saving received code unchanged does not make it the owner's
+    ownerCodeSha256: received.includes(hash) ? null : hash,
   });
   console.log(`✏️ Saved new code for track ${trackId} (${nextEngine})`);
-  return { ...withEngine(updated), audioCode: code };
+  return { ...withEngine(updated, code), audioCode: code };
 }
 
 /**

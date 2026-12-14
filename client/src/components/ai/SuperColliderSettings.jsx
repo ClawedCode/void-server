@@ -8,7 +8,7 @@ import { apiJson } from '../../utils/api';
 const SETTINGS_URL = '/api/audio/engines/supercollider/settings';
 
 const NATIVE_WARNING =
-  "Native mode runs SuperCollider code with Void Server's own permissions: the code can read and write your files and reach the network. Void Server runs only code you wrote or opened and saved yourself: tracks from peers and AI-written code you have not saved are refused. A render that runs out of time has its whole process group killed.";
+  "Native mode runs SuperCollider code with Void Server's own permissions: the code can read and write your files and reach the network. Void Server runs only code you wrote or changed yourself: code from peers and AI-written code are refused until you change them in the editor (saving them unchanged is not enough). A render that runs out of time has its whole process group killed.";
 
 const MODES = [
   {
