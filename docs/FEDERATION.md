@@ -811,6 +811,9 @@ curl -X POST http://localhost:4420/api/federation/ipfs/import/QmXYZ... \
 
 # Publish to Pinata for wider distribution
 curl -X POST http://localhost:4420/api/federation/ipfs/publish-pinata/MEMORY_ID
+
+# List what is pinned on Pinata: the newest 1000 at most; total is Pinata's count and truncated says there are more
+curl http://localhost:4420/api/ipfs/pinata/pins
 ```
 
 ## Published Records

@@ -165,6 +165,16 @@ router.get('/:id/messages', async (req, res) => {
 });
 
 /**
+ * PUT /api/chat/:id/messages/:messageId/rating
+ * Rate an AI reply: { rating: 'up' | 'down' | 'none' } (none takes it back). Counted per model in Settings > AI > Quality.
+ */
+router.put('/:id/messages/:messageId/rating', async (req, res) => {
+  // 400 for a bad rating or a message that is not a reply, 404 for a missing chat or message
+  const result = await chatService.rateMessage(req.params.id, req.params.messageId, req.body?.rating);
+  res.json(result);
+});
+
+/**
  * GET /api/chat/:id/fold?branchId=
  * The recollection and fold boundary the branch (default: active) uses, or null when not folded
  */
