@@ -21,8 +21,8 @@ const OPTION_FIELDS = new Set(['durationSec', 'sampleRate', 'channels'])
 const WRAP_PREFIX = '(async function () {'
 const USER_FILE = 'user-code.js'
 
-// [pattern on the code with comments and strings blanked, code, message]
-const DENYLIST = [
+// [pattern on the code with comments and strings blanked, code, message]. NETWORK_RULES hold for every engine.
+const NETWORK_RULES = [
   [/\bfetch\s*\(/g, 'network', 'fetch() cannot reach the network during an offline render'],
   [/\bXMLHttpRequest\b/g, 'network', 'XMLHttpRequest cannot reach the network during an offline render'],
   [/\bWebSocket\b/g, 'network', 'WebSocket cannot connect during an offline render'],
@@ -31,8 +31,11 @@ const DENYLIST = [
   [/\bRTCPeerConnection\b/g, 'network', 'WebRTC is not available during an offline render'],
   [/\bimport\s*\(/g, 'dynamic-import', 'import() cannot load modules during an offline render'],
   [/\b(?:Shared)?Worker\s*\(|\bserviceWorker\b|\bimportScripts\b/g, 'worker', 'Workers are not available during an offline render'],
-  [/\bTone\s*\.\s*UserMedia\b/g, 'input-device', 'Tone.UserMedia needs a microphone; an offline render has none'],
   [/\bget(?:User|Display)Media\b/g, 'input-device', 'getUserMedia needs a microphone or screen; an offline render has none']
+]
+const DENYLIST = [
+  ...NETWORK_RULES,
+  [/\bTone\s*\.\s*UserMedia\b/g, 'input-device', 'Tone.UserMedia needs a microphone; an offline render has none']
 ]
 const WARNINGS = [
   [/\bset(?:Timeout|Interval)\s*\(/g, 'wall-clock-timer', 'setTimeout/setInterval run on the wall clock, not the render clock: schedule notes with Tone.Transport instead']
@@ -49,7 +52,7 @@ const REGEX_KEYWORD = /\b(?:return|typeof|case|do|else|in|of|new|delete|void|thr
 
 /**
  * Blanks comments, string contents and regular expressions (newlines kept, so offsets and lines stay
- * put); expressions inside template literals stay code. -> { masked, strings: [{ value, line, column }] }
+ * put); expressions inside template literals stay code. -> { masked, strings: [{ value, line, column, quote }] }
  */
 const scanSource = (code) => {
   const out = code.split('')
@@ -81,7 +84,7 @@ const scanSource = (code) => {
     }
     blank(start, i)
     advanceLines(start, i)
-    if (value) strings.push({ value, line: startLine, column: startColumn })
+    if (value) strings.push({ value, line: startLine, column: startColumn, quote })
   }
 
   const previousSignificant = (k) => {
@@ -184,6 +187,9 @@ const assertCodeInput = (code) => {
   if (Buffer.byteLength(code, 'utf8') > LIMITS.maxCodeBytes) throw bad(`code must be at most ${LIMITS.maxCodeBytes / 1024} KB`)
 }
 
+// A problem found in a string literal of the code: its place and the start of its text
+const stringProblem = (s, code, message) => ({ line: s.line, column: s.column + 1, code, message: `${message}: ${s.value.slice(0, 80)}` })
+
 const byPosition = (a, b) => (a.line ?? 0) - (b.line ?? 0) || (a.column ?? 0) - (b.column ?? 0)
 
 /**
@@ -199,9 +205,9 @@ const checkCode = (code) => {
   const errors = matchAll(masked, code, DENYLIST)
   for (const s of strings) {
     if (REMOTE_URL.test(s.value)) {
-      errors.push({ line: s.line, column: s.column + 1, code: 'remote-url', message: `Remote URLs cannot be loaded during an offline render: ${s.value.slice(0, 80)}` })
+      errors.push(stringProblem(s, 'remote-url', 'Remote URLs cannot be loaded during an offline render'))
     } else if (SAMPLE_FILE.test(s.value)) {
-      errors.push({ line: s.line, column: s.column + 1, code: 'sample-file', message: `Sample files cannot be loaded during an offline render: ${s.value.slice(0, 80)}` })
+      errors.push(stringProblem(s, 'sample-file', 'Sample files cannot be loaded during an offline render'))
     }
   }
   if (!/\bTone\b/.test(masked)) {
@@ -213,14 +219,19 @@ const checkCode = (code) => {
   return { ok: errors.length === 0, errors, warnings: matchAll(masked, code, WARNINGS).sort(byPosition) }
 }
 
+// A failed check result as a RenderCodeError (422) naming the first located problem
+const checkError = (result) => {
+  const first = result.errors.find(e => e.line) || result.errors[0]
+  const where = first.line ? ` (line ${first.line})` : ''
+  const more = result.errors.length > 1 ? ` and ${result.errors.length - 1} more problem(s)` : ''
+  return new RenderCodeError(`${first.message}${where}${more}`, { line: first.line, column: first.column, errors: result.errors })
+}
+
 // checkCode, throwing a RenderCodeError (422) with the first located line when the code cannot render
 const assertRenderableCode = (code) => {
   const result = checkCode(code)
   if (result.ok) return result
-  const first = result.errors.find(e => e.line) || result.errors[0]
-  const where = first.line ? ` (line ${first.line})` : ''
-  const more = result.errors.length > 1 ? ` and ${result.errors.length - 1} more problem(s)` : ''
-  throw new RenderCodeError(`${first.message}${where}${more}`, { line: first.line, column: first.column, errors: result.errors })
+  throw checkError(result)
 }
 
 // window.audioDuration = <seconds> in the code (library tracks declare their length this way), or null
@@ -259,4 +270,24 @@ const validateRenderOptions = (input = {}, code = '') => {
   return { durationSec, sampleRate, channels }
 }
 
-module.exports = { checkCode, assertRenderableCode, validateRenderOptions, declaredDuration, scanSource, LIMITS, DEFAULTS, WRAP_PREFIX, USER_FILE }
+module.exports = {
+  checkCode,
+  assertRenderableCode,
+  checkError,
+  validateRenderOptions,
+  declaredDuration,
+  // The pieces other engines' checks are built from
+  scanSource,
+  syntaxErrors,
+  matchAll,
+  assertCodeInput,
+  stringProblem,
+  byPosition,
+  NETWORK_RULES,
+  REMOTE_URL,
+  SAMPLE_FILE,
+  LIMITS,
+  DEFAULTS,
+  WRAP_PREFIX,
+  USER_FILE
+}

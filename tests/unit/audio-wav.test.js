@@ -147,3 +147,16 @@ test('encodeWav writes 16-bit mono PCM that parses back', () => {
   close(wav.samples[5], 1) // clamped
   assert.throws(() => encodeWav({ sampleRate: 0, samples }), /sampleRate/)
 })
+
+test('keepChannels: each channel on its own beside the mono mix', () => {
+  const left = Float32Array.from([0.5, -0.5, 0.25])
+  const right = Float32Array.from([0, 0.5, -0.25])
+  const wav = parseWav(encodeWav({ sampleRate: 8000, channelData: [left, right] }), { keepChannels: true })
+  assert.equal(wav.channelData.length, 2)
+  for (let i = 0; i < 3; i++) {
+    assert.ok(Math.abs(wav.channelData[0][i] - left[i]) < 1e-4)
+    assert.ok(Math.abs(wav.channelData[1][i] - right[i]) < 1e-4)
+    assert.ok(Math.abs(wav.samples[i] - (left[i] + right[i]) / 2) < 1e-4)
+  }
+  assert.equal(parseWav(encodeWav({ sampleRate: 8000, channelData: [left, right] })).channelData, undefined)
+})

@@ -4,6 +4,7 @@
  * Manages the audio track library - CRUD operations for generated tracks.
  */
 
+const crypto = require('crypto');
 const fs = require('fs').promises;
 const path = require('path');
 const { dataPath } = require('../utils/data-dir');
@@ -11,6 +12,8 @@ const { writeJsonAtomic, writeFileAtomic } = require('../lib/atomic-json');
 const { assertSafeId, isSafeId, resolveInside } = require('../lib/safe-path');
 const { HttpError } = require('../lib/http-error');
 const { extractAudioFingerprint } = require('../utils/audio-fingerprint');
+const { DEFAULT_ENGINE, engineOf, assertEngineId } = require('../lib/audio-render/engines');
+const { LIMITS } = require('../lib/audio-render/validate');
 
 const LIBRARY_DIR = dataPath('audio', 'library');
 const INDEX_PATH = path.join(LIBRARY_DIR, 'index.json');
@@ -54,6 +57,18 @@ function countInMood(index, slug) {
 // played, rendered or exported again until the owner approves it (approveTrack). Tracks imported before
 // reviews existed have no `review` and wait like the rest.
 const needsReview = (track) => track?.source === 'federation' && track.review?.status !== 'approved';
+
+// A track as the API shows it: `engine` always set (tracks from before engines existed are Tone.js)
+const withEngine = (track) => ({ ...track, engine: engineOf(track) });
+
+// The fingerprint (tempo, instruments, effects) is read from Tone.js code; other engines' code has none
+const fingerprintOf = (code, engine) => (engine === DEFAULT_ENGINE ? extractAudioFingerprint(code) : null);
+
+const assertCode = (code) => {
+  if (typeof code !== 'string' || !code.trim()) throw new HttpError(400, 'code must be a non-empty string');
+  if (Buffer.byteLength(code, 'utf8') > LIMITS.maxCodeBytes) throw new HttpError(400, `code must be at most ${LIMITS.maxCodeBytes / 1024} KB`);
+  return code;
+};
 
 let bootstrapComplete = false;
 
@@ -166,7 +181,7 @@ async function getAllTracks(filters = {}) {
     tracks = tracks.filter(t => t.favorite === filters.favorite);
   }
 
-  return tracks;
+  return tracks.map(withEngine);
 }
 
 /**
@@ -201,12 +216,12 @@ async function getTrackById(trackId) {
   if (audioExists) {
     const audioCode = await fs.readFile(audioPath, 'utf-8');
     return {
-      ...track,
+      ...withEngine(track),
       audioCode,
     };
   }
 
-  return track;
+  return withEngine(track);
 }
 
 /**
@@ -290,7 +305,7 @@ async function updateTrackMetadata(trackId, updates) {
     };
   }
 
-  if (updates.fingerprint) {
+  if (updates.fingerprint !== undefined) {
     track.fingerprint = updates.fingerprint;
   }
 
@@ -302,6 +317,14 @@ async function updateTrackMetadata(trackId, updates) {
   // The owner's decision on a track received from a peer (approveTrack)
   if (updates.review) {
     track.review = updates.review;
+  }
+
+  // New code was saved (updateTrackCode)
+  if (updates.engine) {
+    track.engine = updates.engine;
+  }
+  if (updates.codeUpdatedAt) {
+    track.codeUpdatedAt = updates.codeUpdatedAt;
   }
 
   // Recalculate mood average rating if rating changed
@@ -335,7 +358,7 @@ async function approveTrack(trackId) {
 
   const approved = await updateTrackMetadata(trackId, {
     review: { status: 'approved', approvedAt: new Date().toISOString() },
-    fingerprint: extractAudioFingerprint(track.audioCode),
+    fingerprint: fingerprintOf(track.audioCode, track.engine),
   });
   console.log(`✅ Approved track ${trackId} from ${track.provenance?.sourceServerId || 'a peer'}`);
   return approved;
@@ -379,6 +402,7 @@ async function deleteTrack(trackId) {
 function newTrack(trackId, metadata) {
   return {
     id: assertSafeId(trackId, 'track id'),
+    engine: assertEngineId(metadata.engine || DEFAULT_ENGINE),
     mood: assertMood(metadata.mood || 'content-aware'),
     fingerprint: metadata.fingerprint || null,
     rating: metadata.rating || null,
@@ -438,6 +462,48 @@ async function addTrack(trackId, audioCode, metadata) {
 }
 
 /**
+ * Create a track from code the owner wrote (Audio › Library, New track)
+ * @param {object} input - { code, engine, mood }
+ * @returns {Promise<object>} - Created track
+ */
+async function createTrack({ code, engine = DEFAULT_ENGINE, mood } = {}) {
+  assertCode(code);
+  assertEngineId(engine);
+  const date = new Date().toISOString().slice(0, 10);
+  const trackId = `${engine}-${date}-${crypto.randomBytes(3).toString('hex')}`;
+  return withEngine(await addTrack(trackId, code, {
+    engine,
+    mood: mood || 'content-aware',
+    fingerprint: fingerprintOf(code, engine),
+    source: 'manual',
+  }));
+}
+
+/**
+ * Replace a track's code (and engine). A track waiting for review, or an audio-only one, has no code to
+ * edit here. The last render stays, with the hash of the code it came from (render.codeSha256).
+ * @param {string} trackId - Track ID
+ * @param {object} input - { code, engine? }
+ * @returns {Promise<object>} - Updated track
+ */
+async function updateTrackCode(trackId, { code, engine } = {}) {
+  assertCode(code);
+  const track = await getTrackById(trackId);
+  if (!track) throw new HttpError(404, 'Track not found');
+  if (needsReview(track)) throw new HttpError(409, 'This track came from a peer and is waiting for review: approve it first');
+  if (typeof track.audioCode !== 'string') throw new HttpError(409, 'This track has audio but no code to edit');
+  const nextEngine = engine === undefined ? track.engine : assertEngineId(engine);
+  await writeFileAtomic(trackFile(trackId, 'js'), code);
+  const updated = await updateTrackMetadata(trackId, {
+    engine: nextEngine,
+    fingerprint: fingerprintOf(code, nextEngine),
+    codeUpdatedAt: new Date().toISOString(),
+  });
+  console.log(`✏️ Saved new code for track ${trackId} (${nextEngine})`);
+  return { ...withEngine(updated), audioCode: code };
+}
+
+/**
  * Add an audio-only track (no Tone.js code): the WAV is written atomically as <trackId>.wav
  * @param {string} trackId - Track ID
  * @param {Buffer} wav - WAV bytes
@@ -483,6 +549,8 @@ module.exports = {
   deleteTrack,
   addTrack,
   addAudioTrack,
+  createTrack,
+  updateTrackCode,
   generateTrackId,
   generateSessionId,
   LIBRARY_DIR,

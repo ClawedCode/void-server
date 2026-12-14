@@ -22,6 +22,7 @@ const libraryService = require('../audio-library-service');
 const memorySigningService = require('./memory-signing-service');
 const { isHash: isContentHash, itemDigest, sinceFilter, limitFilter, definedFilters, manifestBinding, itemMismatch } = require('./export-integrity');
 const { extractAudioFingerprint } = require('../../utils/audio-fingerprint');
+const { ENGINE_IDS, DEFAULT_ENGINE, engineOf, isEngineId } = require('../../lib/audio-render/engines');
 const { writeJsonAtomic } = require('../../lib/atomic-json');
 const { peerRequest } = require('./peer-http');
 const { isSafeId } = require('../../lib/safe-path');
@@ -42,7 +43,11 @@ const isoDate = (value) => {
  * code (tempo, instruments, effects), not of the code text. Always taken from the code, on the exporting
  * and the importing server alike, never from a fingerprint that was stored or sent along.
  */
-function contentHashOfCode(mood, audioCode) {
+function contentHashOfCode(mood, audioCode, engine = DEFAULT_ENGINE) {
+  // Code for another engine has no Tone.js structure to compare: its hash is of the code itself
+  if (engine !== DEFAULT_ENGINE) {
+    return crypto.createHash('sha256').update(JSON.stringify({ mood, engine, code: audioCode })).digest('hex');
+  }
   const fp = extractAudioFingerprint(audioCode);
   const content = {
     mood,
@@ -57,10 +62,15 @@ function contentHashOfCode(mood, audioCode) {
 
 /**
  * Digest of every field of an exported track that an importer keeps (see export-integrity.js), the
- * code included: listed in the signed manifest and signed by the wallet, recomputed by the importer.
+ * code included: listed in the signed manifest and signed by the wallet, recomputed by the importer. The
+ * engine is part of it unless it is Tone.js, so a Tone.js track's digest is the one older servers compute
+ * and a track for another engine cannot be passed off as Tone.js code.
  */
 const trackDigest = (track, sourceServerId) =>
-  itemDigest('audio', [sourceServerId, track.id, track.mood, track.audioCode, track.generatedAt, track.federation?.contentHash]);
+  itemDigest('audio', [
+    sourceServerId, track.id, track.mood, track.audioCode, track.generatedAt, track.federation?.contentHash,
+    ...(engineOf(track) !== DEFAULT_ENGINE ? [engineOf(track)] : [])
+  ]);
 
 /**
  * The filters of an audio export, from a request body or a peer's message: the documented fields and
@@ -80,8 +90,10 @@ function audioExportFilters(input) {
  * Strips local fields, adds federation metadata
  */
 function normalizeTrackForExport(track, audioCode, sourceServerId) {
+  const engine = engineOf(track);
   return {
     id: track.id,
+    engine,
     mood: track.mood,
     fingerprint: track.fingerprint || null,
     audioCode,
@@ -89,7 +101,7 @@ function normalizeTrackForExport(track, audioCode, sourceServerId) {
     source: track.source,
     federation: {
       sourceServerId,
-      contentHash: contentHashOfCode(track.mood, audioCode),
+      contentHash: contentHashOfCode(track.mood, audioCode, engine),
       exportedAt: new Date().toISOString(),
       version: '1.0'
     }
@@ -109,6 +121,7 @@ function trackProblem(track) {
   if (typeof track.audioCode !== 'string' || !track.audioCode.trim()) return 'Track has no code';
   if (Buffer.byteLength(track.audioCode, 'utf8') > LIMITS.maxCodeBytes) return `Code is larger than ${LIMITS.maxCodeBytes / 1024} KB`;
   if (track.mood != null && !libraryService.isMood(track.mood)) return 'Invalid mood';
+  if (track.engine !== undefined && !isEngineId(track.engine)) return `Unknown audio engine (expected one of ${ENGINE_IDS.join(', ')})`;
   if (!isContentHash(track.federation?.contentHash)) return 'Invalid content hash';
   return null;
 }
@@ -120,6 +133,7 @@ function trackProblem(track) {
  */
 function importMetadata(track, { sourceServerId, importedBy, signer }) {
   return {
+    engine: engineOf(track),
     mood: track.mood,
     generatedAt: isoDate(track.generatedAt),
     source: 'federation',
@@ -188,7 +202,7 @@ async function libraryContentHashes(library) {
     // An index entry with an unsafe id (left by an older import, see deleteTrack) has no files to read
     if (libraryService.needsReview(track) || !isSafeId(track.id)) continue;
     const full = await libraryService.getTrackById(track.id);
-    if (full?.audioCode) hashes.add(contentHashOfCode(full.mood, full.audioCode));
+    if (full?.audioCode) hashes.add(contentHashOfCode(full.mood, full.audioCode, full.engine));
   }
   return hashes;
 }
@@ -336,7 +350,7 @@ async function importTracks(exportData, options = {}) {
     }
 
     // Worked out here from the code; the track's own claims only have to agree
-    const contentHash = contentHashOfCode(track.mood, track.audioCode);
+    const contentHash = contentHashOfCode(track.mood, track.audioCode, engineOf(track));
     const digest = trackDigest(track, sourceServerId);
     const mismatch = itemMismatch(binding, track, { sourceServerId, contentHash, digest });
     if (mismatch) {
