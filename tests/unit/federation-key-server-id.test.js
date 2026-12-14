@@ -1,7 +1,8 @@
-// A peer's server ID is the one its public key gives (void- and the first 8 hex digits of its SHA-256), as every
-// void-server derives its own. Imports are named after the server ID (fed_<id without void->_<memory id>), so an ID a
-// server chose for itself could name another peer's imports: a report whose key gives another ID is never recorded, and
-// a stored peer like that is left out on load.
+// Imports are named after the server ID (fed_<id without void->_<memory id>), so an ID a server chose for itself could
+// name another peer's imports. An ID of the derived form (void- and the first 8 hex digits of the key's SHA-256, as every
+// void-server makes its own) must be the one its key gives; any other ID must start with void- and is bound to the
+// first key it is recorded with (the relay hub names itself). A report that breaks this is never recorded, and a stored
+// peer like that is left out on load, unless it is a protected bootstrap node: that is kept, and the owner is told.
 const fs = require('fs')
 const path = require('path')
 const { tmpDir } = require('./helpers/tmp-dir')
@@ -41,6 +42,46 @@ test('a key gives one server ID; something that is not a key cannot speak for an
   assert.equal(keyFitsServerId(peerId('void-other001'), publicKey), false)
   // No key, or one no signature can verify against (test fixtures, older peer lists): nothing to check, nothing it can sign
   for (const key of [undefined, null, '', 'pk-peer', 'TestPubKey-void-x', 42]) assert.equal(keyFitsServerId('void-anything', key), true, String(key))
+  // A self-named ID (the relay hub's form) with an unrelated key; without void- an ID could share another's import prefix
+  assert.equal(keyFitsServerId('void-mud-481bf3f0', publicKey), true)
+  for (const id of ['mud-481bf3f0', serverId.slice(5), '', 'VOID-1234abcd']) assert.equal(keyFitsServerId(id, publicKey), false, id)
+  assert.equal(keyFitsServerId(serverId.slice(5), undefined), false, 'nor without a key')
+})
+
+test('a self-named peer (the relay hub) is recorded with its key, stays, and no other key can claim its ID', async (t) => {
+  const federation = fresh(t)
+  const hub = remoteServer('void-mud-hub')
+  const hubId = 'void-mud-481bf3f0'
+  const manifest = { serverId: hubId, publicKey: hub.identity.publicKey }
+  assert.notEqual(serverIdFromPublicKey(hub.identity.publicKey), hubId)
+  const recorded = federation.addPeer(manifest, 'https://hub.example', { trustLevel: 'trusted', isProtected: true, reached: true })
+  assert.deepEqual([recorded.serverId, recorded.publicKey, recorded.isProtected], [hubId, hub.identity.publicKey, true])
+  // Reported again at every bootstrap: it stays as it is
+  federation.addPeer(manifest, 'https://hub.example', { trustLevel: 'trusted', isProtected: true, reached: true })
+  assert.equal(federation.getPeer(hubId).publicKey, hub.identity.publicKey)
+
+  // Another key claiming the ID, from the relay, a peer list or the DHT, is refused, and the owner is told
+  const other = impostorOf('void-mud-hub')
+  federation.addPeer({ serverId: hubId, publicKey: other.identity.publicKey }, 'https://elsewhere.example', { trustLevel: 'trusted' })
+  federation.addPeer({ serverId: hubId, publicKey: other.identity.publicKey }, relayOnlyEndpoint(hubId), { signedEndpoint: true })
+  assert.deepEqual([federation.getPeer(hubId).publicKey, federation.getPeer(hubId).endpoint], [hub.identity.publicKey, 'https://hub.example'])
+  await settle()
+  assert.deepEqual([...new Set(notices.map(n => n.dedupKey))], [`peer-key-change:${hubId}`])
+  assert.match(notices[0].body, /ignored/)
+  // So an export signed with that key in the hub's name does not verify
+  const sync = new MemorySyncService({ federation, memories: {}, inbox: {}, review: {} })
+  const forged = signedExport('memory', Object.assign(impostorOf('void-mud-hub'), { identity: { ...other.identity, serverId: hubId } }), [])
+  assert.match((await sync.importMemories(forged)).error, /Invalid signature/)
+})
+
+test('a protected bootstrap node is never dropped by the ID check: it is kept and the owner is told', async (t) => {
+  const federation = fresh(t)
+  const node = impostorOf('void-bootnode') // a derived-form ID its key does not give
+  const manifest = { serverId: node.identity.serverId, publicKey: node.identity.publicKey }
+  assert.equal(federation.addPeer(manifest, 'https://boot.example', { trustLevel: 'trusted', isProtected: true }).serverId, manifest.serverId)
+  assert.equal(federation.addPeer(manifest, 'https://boot2.example', {}), federation.getPeer(manifest.serverId), 'held and protected: kept')
+  await settle()
+  assert.ok(notices.length > 0 && notices.every(n => n.dedupKey === `peer-id-mismatch:${manifest.serverId}` && /protected bootstrap node/.test(n.body)))
 })
 
 test('collision probe: a server cannot take an ID its key does not give, on any way in', async (t) => {
@@ -86,17 +127,21 @@ test('a relay-only peer and a peer reported without a key are recorded as before
   assert.equal(federation.addPeer({ serverId: 'void-listed01' }, 'https://listed.example').publicKey, undefined)
 })
 
-test('a stored peer whose key gives another ID is left out on load and dropped at the next save; the others stay', async (t) => {
+test('a stored peer whose ID does not fit its key is left out on load and dropped at the next save; the others stay', async (t) => {
   fresh(t)
   const honest = remoteServer('void-honest01')
   const nat = remoteServer('void-natpeer1')
   const attacker = impostorOf('void-honest01')
+  const protectedNode = impostorOf('void-protect1') // a derived-form ID its key does not give
   const stored = [
     { serverId: honest.identity.serverId, publicKey: honest.identity.publicKey, endpoint: 'https://honest.example', trustLevel: 'trusted' },
     { serverId: nat.identity.serverId, publicKey: nat.identity.publicKey, endpoint: relayOnlyEndpoint(nat.identity.serverId), trustLevel: 'seen' },
     { serverId: 'void-keyless1', endpoint: 'https://keyless.example', trustLevel: 'unknown' },
     { serverId: 'void-fixture1', publicKey: 'pk-fixture', endpoint: 'https://fixture.example', trustLevel: 'unknown' },
-    { serverId: '1234abcd', publicKey: attacker.identity.publicKey, endpoint: 'https://attacker.example', trustLevel: 'verified' }
+    { serverId: 'void-mud-481bf3f0', publicKey: remoteServer('void-mud-hub').identity.publicKey, endpoint: 'https://hub.example', trustLevel: 'trusted', isProtected: true },
+    { serverId: protectedNode.identity.serverId, publicKey: protectedNode.identity.publicKey, endpoint: 'https://protected.example', trustLevel: 'trusted', isProtected: true },
+    { serverId: '1234abcd', publicKey: attacker.identity.publicKey, endpoint: 'https://attacker.example', trustLevel: 'verified' },
+    { serverId: peerId('void-other001'), publicKey: attacker.identity.publicKey, endpoint: 'https://attacker.example', trustLevel: 'verified' }
   ]
   fs.mkdirSync(path.dirname(PEERS), { recursive: true })
   fs.writeFileSync(PEERS, JSON.stringify(stored))
@@ -104,13 +149,18 @@ test('a stored peer whose key gives another ID is left out on load and dropped a
   const federation = new FederationService()
   federation.mirrorPeer = () => {}
   federation.loadPeers()
-  assert.deepEqual(federation.getAllPeers().map(p => p.serverId).sort(), stored.slice(0, 4).map(p => p.serverId).sort())
+  assert.deepEqual(federation.getAllPeers().map(p => p.serverId).sort(), stored.slice(0, 6).map(p => p.serverId).sort())
   await settle()
-  assert.deepEqual(notices.map(n => n.dedupKey), ['peer-id-mismatch:1234abcd'])
-  assert.match(notices[0].body, /no longer a peer/)
+  assert.deepEqual(notices.map(n => n.dedupKey).sort(), [`peer-id-mismatch:${protectedNode.identity.serverId}`, 'peer-id-mismatch:1234abcd', `peer-id-mismatch:${peerId('void-other001')}`].sort())
+  assert.match(notices.find(n => n.dedupKey === 'peer-id-mismatch:1234abcd').body, /no longer a peer/)
+  assert.match(notices.find(n => n.dedupKey === `peer-id-mismatch:${protectedNode.identity.serverId}`).body, /protected bootstrap node.*kept/)
+
+  // The binding of the self-named one holds from the store: another key is refused
+  federation.addPeer({ serverId: 'void-mud-481bf3f0', publicKey: attacker.identity.publicKey }, 'https://hub.example')
+  assert.equal(federation.getPeer('void-mud-481bf3f0').publicKey, stored[4].publicKey)
 
   federation.savePeers()
-  assert.equal(JSON.parse(fs.readFileSync(PEERS, 'utf8')).length, 4)
+  assert.equal(JSON.parse(fs.readFileSync(PEERS, 'utf8')).length, 6)
 })
 
 test('the Neo4j copy cannot bring such a peer back', (t) => {

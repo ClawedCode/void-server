@@ -193,14 +193,26 @@ const BASE58_KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const isPublicKey = (value) =>
   typeof value === 'string' && BASE58_KEY.test(value) && bs58.decode(value).length === nacl.sign.publicKeyLength;
 
+// The ID a void-server derives from its key (serverIdFromPublicKey): void- and 8 hex digits
+const CANONICAL_ID = /^void-[0-9a-f]{8}$/;
+const ID_PREFIX = 'void-';
+
 /**
- * True when `publicKey` gives `serverId` (void- and the first 8 hex digits of its SHA-256, as every void-server
- * derives its own), or when it is not a public key at all (absent, or not 32 base58 bytes: no signature can ever
- * verify against it, so it can neither import nor prove anything). A peer's ID is otherwise self-chosen, and imports
- * are named after it (fed_<id>_...), so an ID that its key does not give is refused wherever a peer is recorded.
+ * True when `serverId` may stand for `publicKey`. Imports are named after the ID without its `void-` (fed_<rest>_...),
+ * so a self-chosen ID could take another peer's import ids:
+ * - an ID of the form every void-server derives from its key (`void-` and 8 hex digits) must be the one `publicKey`
+ *   gives, so nobody can claim the ID of a void-server not seen yet;
+ * - any other ID must start with `void-` (then no two IDs share an import prefix, and none shares one with a derived
+ *   ID) and is taken as it is: a service that names itself, like the relay hub. It is bound to the first key it is
+ *   recorded with, as every peer is (hasKeyConflict).
+ * Something that is not a public key (absent, or not 32 base58 bytes) passes the key part: no signature verifies
+ * against it, so it can neither import nor prove anything.
  */
-const keyFitsServerId = (serverId, publicKey) =>
-  !isPublicKey(publicKey) || serverIdFromPublicKey(publicKey) === serverId;
+const keyFitsServerId = (serverId, publicKey) => {
+  if (typeof serverId !== 'string' || !serverId.startsWith(ID_PREFIX)) return false;
+  if (!CANONICAL_ID.test(serverId) || !isPublicKey(publicKey)) return true;
+  return serverIdFromPublicKey(publicKey) === serverId;
+};
 
 class FederationService {
   constructor() {
@@ -576,9 +588,11 @@ class FederationService {
       const peersData = JSON.parse(fs.readFileSync(PEERS_PATH, 'utf8'));
       for (const peer of peersData) {
         if (!this.keyFits(peer.serverId, peer.publicKey)) {
-          console.log(`⚠️ Peer ${peer.serverId} left out: its public key gives another server ID`);
-          coreNotice('peer-id-mismatch', { serverId: peer.serverId, stored: true });
-          continue;
+          // A protected (bootstrap) node is never dropped by this check: the owner is told instead
+          const kept = Boolean(peer.isProtected);
+          console.log(`⚠️ Peer ${peer.serverId}: its server ID does not fit its public key${kept ? ' (protected: kept)' : ', left out'}`);
+          coreNotice('peer-id-mismatch', { serverId: peer.serverId, stored: true, kept });
+          if (!kept) continue;
         }
         this.peers.set(peer.serverId, peer);
       }
@@ -716,11 +730,13 @@ class FederationService {
 
     const current = this.peers.get(serverId);
     const unchanged = { peer: current, change: null };
-    // A server's ID is derived from its key: a report whose key gives another ID speaks for someone else
+    // A report whose ID does not fit its key speaks for someone else, unless it is a protected (bootstrap) node,
+    // which is never dropped by this check (the owner is told; a different key for it is still refused below)
     if (!this.keyFits(serverId, manifest.publicKey)) {
-      console.log(`⚠️ Peer ${serverId} not recorded: its public key gives another server ID`);
-      coreNotice('peer-id-mismatch', { serverId, stored: false });
-      return unchanged;
+      const kept = Boolean(local.isProtected || current?.isProtected);
+      console.log(`⚠️ Peer ${serverId}: its server ID does not fit its public key${kept ? ' (protected: kept)' : ', not recorded'}`);
+      coreNotice('peer-id-mismatch', { serverId, stored: false, kept });
+      if (!kept) return unchanged;
     }
     const relayOnly = isRelayOnly(endpoint);
     const checked = relayOnly ? null : validateFederationEndpoint(endpoint);
@@ -806,14 +822,15 @@ class FederationService {
     }
   }
 
-  /** keyFitsServerId(), as a method so that a test can stand in a second key that gives the same ID */
+  /** keyFitsServerId(), as a method so that a test can stand in a second key that gives the same derived ID */
   keyFits(serverId, publicKey) {
     return keyFitsServerId(serverId, publicKey);
   }
 
   /**
-   * True when `manifest` names a known peer but carries a different public key than the one held for it. Since a
-   * server ID is derived from its key (keyFits), that takes a key whose hash begins as the held one's does.
+   * True when `manifest` names a known peer but carries a different public key than the one held for it: every ID is
+   * bound to the first key it was recorded with. For a derived ID (keyFits) that takes a key whose hash begins as the
+   * held one's does; a self-named ID (the relay hub's) is bound this way only.
    */
   hasKeyConflict(manifest) {
     const held = this.peers.get(manifest?.serverId)?.publicKey;
@@ -982,7 +999,7 @@ class FederationService {
     let changed = false;
 
     for (const { mirrored, ...node } of nodes) {
-      if (!this.keyFits(node.serverId, node.publicKey)) continue;
+      if (!node.isProtected && !this.keyFits(node.serverId, node.publicKey)) continue;
       const peer = this.peers.get(node.serverId);
       if ((mirrored && !restoring) || this.removedBlocks.has(node.serverId)) {
         if (!peer) removed.push(node.serverId);
