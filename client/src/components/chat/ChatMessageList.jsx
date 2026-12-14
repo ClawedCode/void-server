@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronDown, Brain } from 'lucide-react';
 import ForkButton from './ForkButton';
+import RateButtons from './RateButtons';
 import FoldMarker from './FoldMarker';
 import DebugPanel from './DebugPanel';
 import { parseMessageContent } from './messageContent';
@@ -71,7 +72,16 @@ function MemoryBlock({ memories }) {
 }
 
 // Messages of the active branch, with the fold marker and the in-flight "Thinking..." row.
-function ChatMessageList({ messages, fold, isLoading, onFork, messagesEndRef }) {
+// ratings: { [messageId]: 'up' | 'down' | 'none' } set in this session, over the ratings the messages were loaded with.
+function ChatMessageList({
+  messages,
+  fold,
+  isLoading,
+  onFork,
+  onRate,
+  ratings = {},
+  messagesEndRef,
+}) {
   return (
     <div className="flex-1 overflow-y-auto p-4 space-y-4">
       {messages.length === 0 ? (
@@ -123,6 +133,14 @@ function ChatMessageList({ messages, fold, isLoading, onFork, messagesEndRef }) 
                     </p>
                   )}
                   {msg.debug && <DebugPanel debug={msg.debug} />}
+                  {msg.role === 'assistant' && onRate && msg.id && !msg.id.startsWith('temp-') && (
+                    <RateButtons
+                      messageId={msg.id}
+                      rating={ratings[msg.id] ?? msg.rating}
+                      onRate={onRate}
+                      disabled={isLoading}
+                    />
+                  )}
                 </div>
               </div>
               {fold && msg.id === fold.boundaryMessageId && <FoldMarker fold={fold} />}
