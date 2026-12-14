@@ -219,7 +219,9 @@ function createGraphReview({
     if (item.kind === 'relation') {
       return links.relate({ fromId: item.from, toId: item.to, kind: item.relation, by: 'model', reason })
     }
-    const by = item.origin === 'peer' ? 'peer' : 'model'
+    // A peer's item approved as the peer said is the peer's link; any other resolution of it is the owner's own
+    const asPeerSaid = resolved.resolution === 'supersede' && resolved.newerId === item.newer
+    const by = item.origin !== 'peer' ? 'model' : asPeerSaid ? 'peer' : 'owner'
     if (resolved.resolution === 'supersede') {
       const olderId = resolved.newerId === item.a ? item.b : item.a
       return links.supersede({ newerId: resolved.newerId, olderId, note: resolved.note, by, reason })

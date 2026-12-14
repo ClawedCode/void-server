@@ -31,7 +31,7 @@ const { isHash, itemDigest, sinceFilter, limitFilter, definedFilters, manifestBi
 const { isShared, SHARED } = require('../memory-scope');
 const { isUntrustedSource } = require('../memory-record-state');
 const { getMemoryInbox, registerApprovalHook } = require('../memory-inbox');
-const { getMemoryLinks, MAX_EXPORTED: MAX_SUPERSESSIONS } = require('../memory-links');
+const { getMemoryLinks, isMemoryId, MAX_EXPORTED: MAX_SUPERSESSIONS } = require('../memory-links');
 
 const { peerRequest, relayRequest } = require('./peer-http');
 const { FEDERATION_MAX_MEMORY_IMPORT_SIZE } = require('../../middleware/body-parser');
@@ -75,8 +75,6 @@ function memoryDigest(memory, sourceServerId) {
 const MAX_MEMORY_ID_LENGTH = 200;
 const MAX_FILTER_TAGS = 50;
 
-const isPeerMemoryId = (id) => typeof id === 'string' && id !== '' && id.length <= MAX_MEMORY_ID_LENGTH;
-
 // The id a peer's memory gets here (the inbox item writes it under this id)
 const localIdOf = (sourceServerId, originalId) =>
   `fed_${sourceServerId.replace('void-', '')}_${originalId.replace('mem_', '')}`;
@@ -89,7 +87,7 @@ function receivedSupersessions(listed, heldIds, sourceServerId) {
   if (!Array.isArray(listed)) return [];
   return listed
     .slice(0, MAX_SUPERSESSIONS)
-    .filter(s => s && isPeerMemoryId(s.newer) && isPeerMemoryId(s.older) && s.newer !== s.older && heldIds.has(s.newer))
+    .filter(s => s && isMemoryId(s.newer) && isMemoryId(s.older) && s.newer !== s.older && heldIds.has(s.newer))
     .map(s => ({ newer: localIdOf(sourceServerId, s.newer), older: localIdOf(sourceServerId, s.older), peer: sourceServerId }));
 }
 

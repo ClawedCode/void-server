@@ -208,6 +208,21 @@ test('a held supersession becomes a review item once both memories are in the gr
   assert.equal(writes[0][1].newerId, 'fed_peer_2')
 })
 
+test('an owner who resolves a peer\'s supersession otherwise makes the link their own', async (t) => {
+  const graph = { fed_peer_1: 'federation', fed_peer_2: 'federation', fed_peer_3: 'federation', fed_peer_4: 'federation' }
+  const { review, writes } = reviewWith(t, graph)
+  await review.hold([
+    { newer: 'fed_peer_2', older: 'fed_peer_1', peer: 'void-peer' },
+    { newer: 'fed_peer_4', older: 'fed_peer_3', peer: 'void-peer' }
+  ])
+  await review.settle('fed_peer_2')
+  await review.settle('fed_peer_4')
+  const [flip, both] = (await review.list()).items
+  await review.approve(flip.id, { resolution: 'supersede', newerId: 'fed_peer_1' })
+  await review.approve(both.id, { resolution: 'both-stand', note: 'both hold' })
+  assert.deepEqual(writes.map(([name, args]) => [name, args.by]), [['supersede', 'owner'], ['contradict', 'owner']])
+})
+
 test('a peer\'s supersession never reaches a memory that is not that peer\'s import', async (t) => {
   const graph = { fed_peer_2: 'federation', fed_peer_1: 'manual', fed_peer_4: 'federation', fed_peer_3: 'record' }
   const { review } = reviewWith(t, graph)
