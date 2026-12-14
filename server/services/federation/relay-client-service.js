@@ -7,7 +7,8 @@
  *
  * This server sends no peer-to-peer requests through the hub: a peer known only by `relay://<id>`
  * cannot be synced with (see "Relay-only peers" in docs/FEDERATION.md). The one exception is a sealed
- * plugin message (sendToPeer), which the hub carries but cannot read or forge. Messages other peers relay
+ * plugin message (relay:sealed, the package's sendSealed and onSealed, used by FederationService), which a
+ * hub that lists the feature carries but cannot read or forge. Messages other peers relay
  * to it are answered by the handlers registered with onMessage(), behind the checks in
  * refuseSender() and refuseMessage().
  *
@@ -16,7 +17,6 @@
  * wallet, the session file, the peer store, the trust gate and the UI notices.
  */
 
-const crypto = require('crypto');
 const { RELAY_EVENTS, relayOnlyEndpoint } = require('@clawedcode/federation-bootstrap');
 const { RelayClient, SESSION_MARGIN_MS } = require('@clawedcode/federation-bootstrap/relay-client');
 const fs = require('fs');
@@ -29,6 +29,7 @@ const { writeJsonAtomicSync } = require('../../lib/atomic-json');
 const { validateFederationEndpoint } = require('../../utils/endpoint-validation');
 const { checkPeerTrust, RELAY_METHOD, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('./peer-trust');
 const { FEDERATION_MAX_BODY_SIZE } = require('../../middleware/body-parser');
+const { FEDERATION_RATE_LIMIT } = require('../../routes/federation/rate-limits');
 
 // Default relay URL
 const { getRelayUrl } = require('./bootstrap-nodes');
@@ -80,7 +81,8 @@ class RelayClientService extends RelayClient {
   constructor() {
     // No limit on the hub's answers to sign-in and registration (the earlier client waited as long
     // as it took); the relay hub is this server's own setting, so it may be private (see connect())
-    super({ ackTimeoutMs: 0, maxPayloadBytes: FEDERATION_MAX_BODY_SIZE });
+    // Sealed messages through the hub are held to /message's limit, per sender, before they are opened
+    super({ ackTimeoutMs: 0, maxPayloadBytes: FEDERATION_MAX_BODY_SIZE, sealedRateLimit: FEDERATION_RATE_LIMIT });
     this.relayUrl = null;
     this.federationService = null;
   }
@@ -270,29 +272,6 @@ class RelayClientService extends RelayClient {
     return { success: false, error: 'Peer is blocked' };
   }
 
-  /**
-   * Hand a message for one peer to the hub, which delivers it as `relay:message` and returns that peer's
-   * answer. Addressed with `to`, as this client sent peer requests before the sync path went; the
-   * federation-bootstrap package documents `relay:message` only in the hub-to-server direction (#381).
-   * Used only for sealed envelopes (FederationService.relaySealed): the hub routes them and cannot read
-   * or alter them, since the receiving peer checks the signature and decrypts with its own key.
-   * Resolves { ok: true, data } with the peer's answer, or { ok: false, status: 0, error }; never rejects.
-   */
-  sendToPeer(serverId, type, payload, { timeout = 30000 } = {}) {
-    if (!this.socket || !this.isConnected || !this.isAuthenticated) {
-      return Promise.resolve({ ok: false, status: 0, error: 'Not connected to the relay' });
-    }
-    const envelope = { to: serverId, type, payload, messageId: crypto.randomUUID(), timestamp: Date.now() };
-    let timer;
-    const late = new Promise((resolve) => {
-      timer = setTimeout(() => resolve({ success: false, error: 'The relay did not answer in time' }), timeout);
-    });
-    return Promise.race([this.askHub(RELAY_EVENTS.MESSAGE, envelope), late])
-      .finally(() => clearTimeout(timer))
-      .then((answer) => (answer?.success
-        ? { ok: true, status: 200, data: answer.ack }
-        : { ok: false, status: 0, error: typeof answer?.error === 'string' ? answer.error.slice(0, 200) : 'The relay refused the message' }));
-  }
 
   /**
    * A message type that moves data passes the gate of the HTTP export and import routes first

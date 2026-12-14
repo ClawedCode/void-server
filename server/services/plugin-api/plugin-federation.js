@@ -32,7 +32,7 @@
  *
  * Errors in `send` results and in a peer's refusal carry a `code`:
  *   federation-off, not-allowed, unknown-peer, blocked, no-key, unreachable, unknown-to-peer (the peer does not
- *   know this server), failed, unsupported, unconfirmed, not-accepted, rejected, too-large, invalid,
+ *   know this server), relay-unsupported (the relay hub cannot carry it), failed, unsupported, unconfirmed, not-accepted, rejected, too-large, invalid,
  *   handler-error, timeout, not-loaded (thrown: the plugin was unloaded)
  */
 const { HttpError } = require('../../lib/http-error')
@@ -95,8 +95,22 @@ function readAnswer (service, serverId, requestNonce, data, transport) {
   return { ok: true, transport, reply }
 }
 
-// What a failed HTTP delivery tells the sender: the receiving server's own error when it sent one
+// A relay failure (FederationService.relaySealed, the relay client's sendSealed codes) as a send() code. Only
+// relay-unconfirmed may have reached the peer (the hub delivered it and the peer did not answer in time, or the
+// hub never answered), so only that one is unconfirmed rather than a failure that invites sending again.
+const RELAY_CODES = {
+  'relay-down': 'unreachable',
+  'relay-unsupported': 'relay-unsupported',
+  'too-large': 'too-large',
+  invalid: 'invalid',
+  'peer-offline': 'unreachable',
+  'peer-unsupported': 'unsupported',
+  'relay-unconfirmed': 'unconfirmed'
+}
+
+// What a failed delivery tells the sender: the relay's code, or the receiving server's own error when it sent one
 function readFailure (response, transport) {
+  if (RELAY_CODES[response.code]) return { ok: false, transport, code: RELAY_CODES[response.code], error: response.error }
   let error = response.error || 'Delivery failed'
   const parsed = typeof response.text === 'string' && response.text ? parseJson(response.text) : null
   if (typeof parsed?.value?.error === 'string') error = parsed.value.error.slice(0, 200)

@@ -71,7 +71,8 @@ test('signing in, registering, peers and relayed messages, as the hub sees them'
   assert.deepEqual(Object.keys(signed), ['action', 'timestamp', 'serverId'])
   assert.deepEqual([signed.action, signed.serverId, typeof signed.timestamp], ['federation:auth', ME, 'number'])
   assert.equal(registerEvent, 'relay:register')
-  assert.deepEqual(manifest, MANIFEST)
+  // With the federation service's relay:sealed handler, it says it takes sealed messages
+  assert.deepEqual(manifest, { ...MANIFEST, relayFeatures: ['sealed'] })
 
   // The listed peer is recorded as seen through the relay, and the session kept for the next start
   await until(() => added.length === 1)
