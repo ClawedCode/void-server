@@ -70,6 +70,8 @@ Before the final commit, read your own diff: reuse helpers in `server/lib/` and 
 
 ## 8. Releases
 
+If `UPGRADING.md` has a `## Next release` heading, rename it to the version (`## 0.x.x`) in the release commit.
+
 ```bash
 npm version 0.x.x --no-git-tag-version       # bump package.json and package-lock.json
 git commit -am "Release v0.x.x" && git tag v0.x.x && git push origin main --tags
