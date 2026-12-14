@@ -41,7 +41,7 @@ const OPT_IN = 'VOID_TEST_SUPERCOLLIDER_DOCKER'
 
 // The reason to skip, or null when the sandbox can render
 const skipReason = new Promise((resolve) => {
-  if (process.env[OPT_IN] !== '1') return resolve(`set ${OPT_IN}=1 to run real SuperCollider renders in Docker`)
+  if (process.env[OPT_IN] !== '1') return resolve(`set ${OPT_IN}=1 to run: these tests start SuperCollider render containers, which share the Docker VM's memory with whatever else runs there`)
   execFile('docker', ['version', '--format', '{{.Server.Version}}'], { timeout: 10000 }, (err) => {
     if (err) return resolve(err.code === 'ENOENT' ? 'Docker is not installed' : 'Docker is not running')
     engine.status().then((s) => resolve(s.available ? null : `the SuperCollider image is not ready: ${s.reason}`), (e) => resolve(e.message))
@@ -123,33 +123,57 @@ sandboxTest('the code cannot write into the audio output', async () => {
     { status: 422, message: /Something other than scsynth wrote to the audio output/ })
 })
 
-// render.sh's others(): kill -1 only queues SIGKILL, so render.sh waits until others() finds no process
-// left before it writes the marker. Run here on its own, with processes no kill has reached: every process
-// that has not exited is listed, a zombie is not (it holds no descriptors), and a process name cannot fake
-// its state.
-sandboxTest('render.sh waits for every process the code started to exit', async () => {
-  const others = /^others\(\) \{\n[\s\S]*?\n\}\n/m.exec(fs.readFileSync(path.join(CONTEXT_DIR, 'render.sh'), 'utf8'))
-  assert.ok(others, 'render.sh defines others()')
-  const script = `${others[0]}
-sleep 30 & a=$!
-(sleep 0 & exec sleep 30) & b=$!
-ln -s /bin/sleep "/tmp/x) Z y"
-"/tmp/x) Z y" 30 & c=$!
+// render.sh's end_others(), run on its own in the image as PID 1 (as render.sh is). kill -1 only queues
+// SIGKILL, so it waits until /proc lists no other process before render.sh writes the marker.
+const endOthers = () => {
+  const found = /^end_others\(\) \{\n[\s\S]*?\n\}\n/m.exec(fs.readFileSync(path.join(CONTEXT_DIR, 'render.sh'), 'utf8'))
+  assert.ok(found, 'render.sh defines end_others()')
+  return found[0]
+}
+// Counts the processes other than PID 1 the script can see
+const COUNT = 'n=0; for p in /proc/[0-9]*; do [ "${p#/proc/}" = "$$" ] || n=$((n + 1)); done'
+// Runs a shell script as PID 1 in a small container ($1... are params) -> { stdout, field(name) }
+const runInImage = (script, { user = [], params = [] } = {}) => new Promise((resolve, reject) => execFile('docker',
+  ['run', '--rm', '--network', 'none', '--memory', '64m', '--pids-limit', '16', ...user, '--entrypoint', 'sh', IMAGE, '-c', script, 'sh', ...params],
+  { timeout: 60000 }, (err, stdout, stderr) => {
+    if (err) return reject(new Error(`${err.message} ${stderr}`))
+    resolve({ stdout, field: (name) => (stdout.split('\n').find(l => l.startsWith(`${name} `)) || '').slice(name.length + 1).trim() })
+  }))
+
+sandboxTest('render.sh waits until every process the code started is gone', async () => {
+  // A sleeper, one whose name holds ") Z" and a newline (it cannot pass for a zombie: nothing is
+  // parsed), and a zombie (its parent never waits): all four count until they are gone
+  const { stdout, field } = await runInImage(`${endOthers()}
+sleep 30 &
+ln -s /bin/sleep "/tmp/x) Z
+y"
+"/tmp/x) Z
+y" 30 &
+(sleep 0 & exec sleep 30) &
 sleep 0.5
-others
-echo "expected $a $b $c"
-echo "running$alive"
-kill -KILL -1
-sleep 0.5
-others
-echo "killed$alive"
+${COUNT}; echo "before $n"
+end_others; echo "rc $?"
+${COUNT}; echo "after $n"
+`)
+  assert.equal(field('before'), '4', stdout)
+  assert.equal(field('rc'), '0', stdout)
+  assert.equal(field('after'), '0', stdout)
+})
+
+sandboxTest('render.sh refuses the render when a process does not go away', async () => {
+  // A process PID 1 cannot kill stands in for one that does not die: root starts it, then PID 1 becomes
+  // the sandbox's unprivileged user (through perl, which the image has) and runs end_others
+  const inner = `${endOthers()}
+start=$(date +%s)
+end_others; rc=$?
+echo "rc $rc"
+echo "seconds $(( $(date +%s) - start ))"
 `
-  const stdout = await new Promise((resolve, reject) => execFile('docker', ['run', '--rm', '--network', 'none', '--memory', '64m', '--pids-limit', '16',
-    '--entrypoint', 'sh', IMAGE, '-c', script], { timeout: 60000 }, (err, out, stderr) => (err ? reject(new Error(`${err.message} ${stderr}`)) : resolve(out))))
-  const line = (name) => (stdout.split('\n').find(l => l.startsWith(name)) || '').slice(name.length).trim().split(/\s+/).filter(Boolean).sort()
-  assert.equal(line('expected').length, 3, stdout)
-  assert.deepEqual(line('running'), line('expected'), stdout)
-  assert.deepEqual(line('killed'), [], stdout)
+  const { stdout, field } = await runInImage(`sleep 60 &
+exec perl -e '$( = 65534; $) = "65534 65534"; ($<, $>) = (65534, 65534); exec "sh", "-c", $ARGV[0] or die' "$1"`,
+  { user: ['--user', '0:0'], params: [inner] })
+  assert.equal(field('rc'), '1', stdout)
+  assert.ok(Number(field('seconds')) >= 4, stdout)
 })
 
 sandboxTest('score times before 0 are refused', async () => {
