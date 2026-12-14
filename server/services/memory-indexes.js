@@ -83,6 +83,19 @@ const EMBEDDED_BY = embeddedBy('m')
 const sameModel = (alias) =>
   `($model IS NULL OR ${embeddedBy(alias)} IS NULL OR ${embeddedBy(alias)} = $model)`
 
+// The vector index picks its nearest neighbours before sameModel runs. Right after a switch most of them can be
+// the old model's (300 old and 12 current memories: the 40 nearest are all old), so a query asks the index for
+// `wanted` scaled by how much of the index is still the old model's, up to MAX_VECTOR_CANDIDATES.
+const MAX_VECTOR_CANDIDATES = 2000
+const vectorCandidates = (wanted, status, cap = MAX_VECTOR_CANDIDATES) => {
+  const indexed = status?.indexedCount || 0
+  const otherModel = status?.otherModelCount || 0
+  if (!otherModel || !indexed) return Math.min(wanted, cap)
+  const current = indexed - otherModel
+  if (current <= 0) return Math.min(Math.max(wanted, indexed), cap)
+  return Math.min(Math.ceil(wanted * indexed / current), cap)
+}
+
 // The $model and $legacyModel parameters of sameModel: the model the query vectors come from, and the index
 // status' legacy model
 const modelParams = (embedding, status) => ({
@@ -108,6 +121,10 @@ const STALE_BREAKDOWN = `
        m.embedding IS NULL OR m.embeddingModel IS NOT NULL AS recorded
   RETURN model, dimension, recorded, count(*) AS count
   ORDER BY count DESC`
+// Memories in the vector index: an embedding of the index's size
+const INDEXED_COUNT = `
+  MATCH (m:Memory) WHERE m.embedding IS NOT NULL AND size(m.embedding) = $dimension
+  RETURN count(m) AS indexed`
 // The legacy model: set by the first setup that knows a model, then only read
 const LEGACY_MODEL = `
   MERGE (v:EmbeddingVersioning {key: 'legacy'})
@@ -150,6 +167,8 @@ const initialState = () => ({
   dimensionSource: null,
   embeddingModel: null,
   legacyModel: null,
+  indexedCount: null,
+  otherModelCount: 0,
   reembedNeeded: null
 })
 
@@ -200,6 +219,10 @@ function createMemoryIndexes({ db, embedding, probeTimeoutMs = DIMENSION_PROBE_T
   const countNeeded = async (dimension, previousDimension) => {
     const model = currentModel()
     const { count, byModel } = await staleBreakdown(db, dimension, model, state.legacyModel)
+    const [indexed] = await db.read(INDEXED_COUNT, { dimension: neo4j.int(dimension) })
+    state.indexedCount = toNumber(indexed?.indexed) || 0
+    // In the index but another model's: what sameModel drops after the index picked its neighbours
+    state.otherModelCount = byModel.filter(r => r.dimension === dimension).reduce((sum, r) => sum + r.count, 0)
     state.embeddingModel = model
     state.reembedNeeded = count > 0 ? { count, dimension, model, previousDimension, byModel } : null
     return count
@@ -378,6 +401,9 @@ module.exports = {
   LEGACY_MODEL,
   sameModel,
   modelParams,
+  vectorCandidates,
+  MAX_VECTOR_CANDIDATES,
+  INDEXED_COUNT,
   countStale,
   staleBreakdown,
   createMemoryIndexes,

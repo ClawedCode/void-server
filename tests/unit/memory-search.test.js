@@ -459,3 +459,12 @@ test('the in-process fallback compares only embeddings of the current model', as
   assert.ok(fallbackCall.cypher.includes(sameModel('m')))
   assert.deepEqual([fallbackCall.params.model, fallbackCall.params.legacyModel], ['nomic-embed-text', null])
 })
+
+test('right after a switch the vector index is asked for enough neighbours to reach the current model\'s memories', async () => {
+  const db = fakeDb({ vector: [] })
+  const indexes = fakeIndexes({ legacyModel: 'nomic-embed-text', reembedNeeded: { count: 300 }, indexedCount: 312, otherModelCount: 300 })
+  await createHybridSearch({ db, embedding: { ...fakeEmbedding([1, 0, 0]), modelKey: () => 'embeddinggemma' }, indexes, log: silent }).search('x', { limit: 10 })
+  const vectorCall = db.calls.find(c => c.cypher.includes('db.index.vector.queryNodes'))
+  // 40 candidates (limit 10 · 4), oversampled to 80, scaled by 312/12 = 26: past the cap
+  assert.equal(vectorCall.params.candidates.toNumber(), 2000)
+})

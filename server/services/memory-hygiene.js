@@ -15,7 +15,7 @@ const neo4j = require('neo4j-driver')
 const { HttpError } = require('../lib/http-error')
 const { getNeo4jService } = require('./neo4j-service')
 const { getEmbeddingService } = require('./embedding-service')
-const { getMemoryIndexes, VECTOR_INDEX_NAME, sameModel, modelParams } = require('./memory-indexes')
+const { getMemoryIndexes, VECTOR_INDEX_NAME, sameModel, modelParams, vectorCandidates } = require('./memory-indexes')
 const { toNumber } = require('../lib/neo4j-number')
 const { scoreToCosine } = require('./memory-search')
 const { RECORD_SOURCE } = require('./memory-record-state')
@@ -227,7 +227,8 @@ function createMemoryHygiene({ db, embedding, indexes, log = console.log }) {
       ...modelParams(embedding, status),
       indexName: VECTOR_INDEX_NAME,
       dimension,
-      neighbours: neo4j.int(VECTOR_NEIGHBOURS),
+      // Widened while part of the index is another model's: those neighbours are dropped after the index picks them
+      neighbours: neo4j.int(vectorCandidates(VECTOR_NEIGHBOURS, status)),
       minScore: (1 + threshold) / 2,
       maxPairs: neo4j.int(MAX_VECTOR_PAIRS)
     })

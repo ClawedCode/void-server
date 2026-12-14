@@ -260,6 +260,13 @@ test('near-duplicates are only looked for between embeddings of the current mode
   assert.ok(vectorCall.cypher.includes(sameModel('m')) && vectorCall.cypher.includes(sameModel('node')))
   assert.deepEqual([vectorCall.params.model, vectorCall.params.legacyModel], ['embeddinggemma', 'nomic-embed-text'])
   assert.deepEqual(out.notes, ['reembed-needed'])
+  assert.equal(vectorCall.params.neighbours.toNumber(), 10, 'no index counts: the usual neighbours')
+
+  const switched = fakeDb({ vectorPairs: [], texts: [] })
+  await createMemoryHygiene({ db: switched, embedding: withModel, indexes: fakeIndexes({ legacyModel: 'nomic-embed-text', reembedNeeded: { count: 300 }, indexedCount: 312, otherModelCount: 300 }) })
+    .findDuplicates({})
+  const widened = switched.calls.find(c => c.cypher.includes('db.index.vector.queryNodes'))
+  assert.equal(widened.params.neighbours.toNumber(), 260, '10 neighbours scaled by 312/12, so the old model\'s do not crowd out the current one\'s')
 
   const inProcessDb = fakeDb({ embeddings: [] })
   await createMemoryHygiene({ db: inProcessDb, embedding: withModel, indexes: fakeIndexes({ vectorSupported: false, vectorDimension: 3 }) }).findDuplicates({})

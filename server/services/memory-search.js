@@ -39,7 +39,7 @@
 const neo4j = require('neo4j-driver')
 const { getNeo4jService } = require('./neo4j-service')
 const { getEmbeddingService } = require('./embedding-service')
-const { getMemoryIndexes, VECTOR_INDEX_NAME, FULLTEXT_INDEX_NAME, sameModel, modelParams } = require('./memory-indexes')
+const { getMemoryIndexes, VECTOR_INDEX_NAME, FULLTEXT_INDEX_NAME, sameModel, modelParams, vectorCandidates } = require('./memory-indexes')
 const { activeScopes, isVisible, scopeFilter } = require('./memory-scope')
 const { isWithdrawnImport, notWithdrawnImport } = require('./memory-record-state')
 const { getRetrievalSettings } = require('./memory-retrieval-settings')
@@ -297,7 +297,8 @@ function createHybridSearch({
 
     const rows = await db.read(VECTOR_QUERY, {
       indexName: VECTOR_INDEX_NAME,
-      candidates: neo4j.int(candidates * VECTOR_OVERSAMPLE),
+      // Oversampled for the scope filter, and widened while part of the index is another model's
+      candidates: neo4j.int(vectorCandidates(candidates * VECTOR_OVERSAMPLE, status)),
       embedding: queryVector,
       ...filter,
       ...modelParams(embedding, status)
