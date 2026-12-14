@@ -11,6 +11,20 @@ Federation enables multiple void-server instances to:
 - Pin memories to IPFS for decentralized storage
 - Publish memories as signed, permanent records that peers mirror ([Published Records](#published-records))
 
+The Federation page has three tabs: **Overview** (the network at a glance, read only: [Federation Overview](#federation-overview)), **Network** (identity, relay, adding peers, trust) and **Records** (published and mirrored records).
+
+## Federation Overview
+
+The **Overview** tab, the first one on the Federation page, shows the network as this server sees it. It is read only: it changes no peer, starts no sync, and signs or sends nothing. Everything on it comes from one owner-only route, `GET /api/federation/dashboard`, which reads what the other services already hold; it refreshes every minute while the tab is visible and when a peer joins or leaves, the relay connection changes or the memory inbox changes.
+
+- **Connected peers.** A constellation: this server in the middle and every peer that is not blocked on a ring by trust (`trusted` and `verified` innermost, then `seen`, then `unknown`). A node's fill is its trust level and its outline its health band; a solid line is a peer with a direct address, a dashed one a relay-only peer; a relay-only peer that is not on the relay now is faded (it cannot be reached at all). A full ring (16, 24 and 32 peers) draws its healthiest peers and counts the rest; the list below names every peer.
+- **Network health.** The relay connection (or the DHT routing table in DHT mode, or "Not started" while federation has not started), how many servers are on the relay now, the peers by health band, how many have a direct address, the median of their last response times, how many this server has not seen for a day, how many are blocked, and uptime. The bands use the health score of [Where peers are stored](#where-peers-are-stored): **healthy** above 0.5 (the threshold `GET /status` and `/peers/neo4j/healthy` use), **failing** at 0.2 or below (eight failures in a row from a full score), **degraded** in between. The score moves only on this server's own checks, so these are this server's observations, not claims peers make.
+- **Memory sync.** Memories imported from peers and when the last delta sync ran (from the sync states in Neo4j; shown as unavailable while Neo4j is down), memory inbox items from peers waiting for review, audio tracks from peers and their last sync (`data/audio/sync-state.json`), and the record mirror: its mode, the records mirrored, the last and next run, failed peer runs, the storage budget and the corrections and withdrawals waiting to apply ([Mirroring published records](#mirroring-published-records)).
+- **Token standing.** The $CLAWED balance of the wallet the relay signs in with (the one chosen in the Relay Network card, else the first wallet; shown also while the relay is not connected), its access tier, how far the next tier is, and which federation gates the tier opens ([Token-Gated Access](#token-gated-access)). The balance is the token gate's cached read from the Solana RPC (`SOLANA_RPC_URL`, else Helius with `HELIUS_API_KEY`, else the public RPC); nothing is signed and no transaction is made. When the RPC does not answer in time the last balance read is shown, marked with when it was read, so a slow RPC never shows a lower tier. There is no locked stake: holding tokens in the wallet is what sets the tier. Burning tokens to publish records (manifesto phase 3) is not built yet.
+- **Peer sync status.** Every peer with its trust level, how it is reached, when this server last saw it, its health, when memory and audio sync last imported from it, its last record mirror result, and what needs attention: **Verify again** (an earlier release verified it without a signature), **Failing health checks**, **Record mirror failed**. Trust, verify, block and delete are on the Network tab.
+
+Each part is read on its own, with a 3 second limit: a part that cannot be read or is slow (Neo4j down, a stalled RPC) is marked unavailable with a fixed reason (a peer's sync columns then say **unavailable**, not **never**) and the rest still shows, so the tab never waits on one service. A slow read keeps going and fills its cache for the next refresh; the memory counts (a count over the whole graph) are kept for 30 seconds. A service's own error text is never passed on. Bursts of peer join and leave events refresh the tab once.
+
 ## Connection Methods
 
 void-server supports two federation modes:
@@ -67,7 +81,7 @@ Messages other peers relay to this server are still answered, behind the same ga
 ### Check Relay Status
 
 **Via the UI:**
-1. Navigate to **Federation** in the sidebar
+1. Navigate to **Federation** in the sidebar and open the **Network** tab (the **Overview** tab sums it up, see [Federation Overview](#federation-overview))
 2. The **Relay Network** card shows:
    - Connection status (Connected/Disconnected)
    - Relay hub URL
@@ -204,6 +218,9 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 | POST | `/records/drop-author/:author` | Admin |
 | POST | `/records/block/:author` | Admin |
 | DELETE | `/records/block/:author` | Admin |
+| GET | `/records/remote-pins` | Admin |
+| POST | `/records/remote-pins/:cid` | Admin |
+| POST | `/records/remote-pins/:cid/check` | Admin |
 | GET | `/records/:cid` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/memories/export` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/memories/import` | Admin, or a peer at `verified` or `trusted` with a request proof |
@@ -232,6 +249,7 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 | POST | `/relay/reconnect` | Admin |
 | PUT | `/relay/auth-wallet` | Admin |
 | GET | `/status` | Anyone |
+| GET | `/dashboard` | Admin |
 <!-- /federation-access-table -->
 
 Some of the routes open to anyone check the caller themselves:
@@ -448,7 +466,7 @@ A discovery cycle (every 5 minutes in relay mode) saves the peer list once, and 
 
 ### Via the UI
 
-1. Navigate to **Federation** in the sidebar
+1. Navigate to **Federation** in the sidebar and open the **Network** tab
 2. In the **Server Identity** card, you'll see:
    - **Server ID**: Your unique identifier (e.g., `void-a1b2c3d4`)
    - **Public Key**: Your Ed25519 public key for cryptographic verification
@@ -481,7 +499,7 @@ You can connect to peers using two methods:
 The most reliable method - requires the peer's full URL.
 
 **Via the UI:**
-1. Go to **Federation** in the sidebar
+1. Go to **Federation** in the sidebar and open the **Network** tab
 2. In the **Add Peer** card, select **Endpoint URL** tab
 3. Enter the peer's endpoint URL (e.g., `https://peer.example.com:4420`)
 4. Click **Connect**
@@ -498,7 +516,7 @@ curl -X POST http://localhost:4420/api/federation/peers \
 Connect using the peer's DHT Node ID - useful when you don't have their endpoint.
 
 **Via the UI:**
-1. Go to **Federation** in the sidebar
+1. Go to **Federation** in the sidebar and open the **Network** tab
 2. In the **Add Peer** card, select **Node ID (DHT)** tab
 3. Enter the Node ID (full 64-character hex, or partial for local matches)
 4. Click **Lookup**
@@ -837,6 +855,16 @@ Mirroring stores and pins other authors' published records on this server, so a 
 - **The peer routes** are open to `verified` and `trusted` peers with a request proof (see the table above). `head` lists this server's own records only; `:cid` answers only an own record (404 for any other CID), so a server cannot be used to read what it merely mirrors.
 - **Records that could not be applied.** Mirrored corrections and withdrawals, and with **Propose new records** on the publish records to propose, are kept in `pendingApply` (oldest first, a withdrawal once per record; over 1000, the oldest proposals are dropped, then the oldest corrections, then the oldest withdrawals of records no memory pointed at when Neo4j last answered, each named in the log; a withdrawal of a record a memory points at is never dropped, and after one was dropped the next run Neo4j answers queues again every mirrored withdrawal of a record a memory points at, so none is lost to a memory made just before an outage): one of a record held here that you did not publish, by an author you have not blocked, while the graph is down or when applying it fails (another version waiting in the inbox, a full inbox), any a run stored but did not apply because it was stopped (shutdown or a crash), and those of an author you unblocked. While Neo4j answers, a correction or withdrawal of a record no memory on this server points at is not queued at all. The list is retried at the start of each run, before any peer is asked. The Records tab shows how many are waiting. A correction already waiting in the inbox, a version you approved or dismissed in the last 30 days, a patch of a withdrawn record, or a record by an author you blocked is not retried. A correction or proposal is given up, named in the log, after 10 failed applies (waiting for Neo4j does not count); a withdrawal is retried until it applies. Rolling back to a release before this one reads only the bare CIDs of an older list, so entries added since are dropped on rollback.
 
+
+### Pinning a record on Pinata by its CID
+
+A record this server holds (your own, one you imported by CID, or a mirrored one) can be pinned on Pinata under its own CID, so anyone can fetch it while your node is offline. Pinata fetches the record from the IPFS network itself; nothing is uploaded, so the CID cannot change. The older **Publish to Pinata** button on the IPFS page re-uploads a file and Pinata gives the upload another CID, so it is not offered for records and the server refuses it for any CID the record store holds, in any spelling (409). Why this works the way it does: [ADR 0016](decisions/0016-records-remote-pin-by-cid.md).
+
+- **Where.** The **Remote pins** card on the Records tab (pin any held record by its CID, and every job with its state), and **Pin on Pinata** under each version in a record's history.
+- **Needs** Pinata turned on with a JWT on the IPFS page, and a Pinata plan and key that can pin by CID. Pinata offers it on paid plans only. The server asks Pinata's current API (`POST /v3/files/public/pin_by_cid`, key scope `org:files:write`) and, when the key is refused there (401, 402 or 403), the legacy `POST /pinning/pinByHash`. When both refuse it, the card says plainly that the plan or key does not support pinning by CID; nothing else is tried. A 401 from both means the JWT itself is invalid or revoked: that is said instead, and not saved as a plan answer. That answer is kept for that key (a hash of the JWT, not the JWT), and **Try again** asks Pinata again, for after a plan change. A key that worked only on the legacy API goes straight to it next time.
+- **Jobs.** A job is **Queued** (Pinata's `prechecking`, or `backfilled`: waiting behind 250 other searches), **Searching** (`searching` or `retrieving`), **Pinned on Pinata** or **Failed** (`expired`: not found within a day; `over_free_limit`, `over_max_size`, `invalid_object`, `bad_host_node`; each with Pinata's meaning). A scheduled job, `federation-record-remote-pins`, runs every 30 seconds while federation runs and asks Pinata about each active job when it is due, waiting longer after every check (30 seconds, 1, 2, 5 and 10 minutes, then every 30 minutes). It first looks for the file among Pinata's pinned files, then in the pin queue. At most 20 jobs are checked per run; the rest stay due for the next. When a check finds Pinata unavailable (no answer, 429, a 5xx, or the key refused with 401 or 403), the run ends there and every due job it did not reach waits for Pinata's `Retry-After` (at most an hour), or else for its next backoff step, so an outage costs one request per run. A job not pinned 26 hours after it was asked fails here. **Check now** asks at once, and **Check again** asks whether Pinata still holds a pinned record: if it no longer does, the job fails and can be pinned again. A manual check and the scheduled one share a single request, so a check counts and notifies once. When a job is pinned or fails you get a notification. Jobs are saved in `data/federation/record-remote-pins.json` ([DATA.md](DATA.md#remote-pins-datafederationrecord-remote-pinsjson)), so the checks continue after a restart. A failed job can be asked again; a job that is active or pinned is reused.
+- **Your node must be reachable.** Pinata finds the record on the IPFS network, so this node, or a peer that mirrors the record, must stay online and reachable until the pin lands. When the node's reachability check says it is publicly reachable, its public addresses are given to Pinata as host nodes, so Pinata can connect to it directly. Otherwise no host node is given (an address Pinata cannot reach fails the job), and the job shows that the node is not reachable: forward port 4001 (TCP and UDP) to the node, or keep a reachable mirror online.
+- **API** (owner-only): `GET /api/federation/records/remote-pins` (`configured`, `reason`, `capability: { supported, api, reason, checkedAt }`, `jobs`), `POST /api/federation/records/remote-pins/:cid` (202 with the new job; 200 with `reused: true` when one is active or pinned; 400 for anything but a record CID, 404 when the record is not held, 409 when Pinata is not set up or cannot pin by CID, 502 for any other Pinata answer) and `POST /api/federation/records/remote-pins/:cid/check`.
 
 ## Memory Marketplace
 

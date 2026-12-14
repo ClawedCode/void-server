@@ -43,6 +43,11 @@ const REMOVED_BLOCKS_PATH = path.join(FEDERATION_DIR, 'removed-blocks.json');
 
 // Trust levels, lowest to highest. 'blocked' is outside the order: only the owner sets or clears it.
 const TRUST_LEVELS = ['unknown', 'seen', 'verified', 'trusted', 'blocked'];
+
+// Text a peer advertises about itself (its display name, its version): a string, cut to 64 characters,
+// or null. Anything else in a manifest is dropped, so no page has to guard against an object or a novel.
+const MAX_ADVERTISED_TEXT = 64;
+const advertisedText = (value) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, MAX_ADVERTISED_TEXT) : null);
 const BLOCKED = 'blocked';
 
 // Health score steps: one per check, ping, relay departure or message this server makes or sees itself.
@@ -740,12 +745,12 @@ class FederationService {
       serverId,
       publicKey: (isNew || local.acceptKey) && manifest.publicKey ? manifest.publicKey : known?.publicKey,
       endpoint: takesAddress ? address : current.endpoint,
-      version: manifest.version || known?.version,
+      version: advertisedText(manifest.version) || advertisedText(known?.version) || undefined,
       capabilities: manifest.capabilities?.length ? manifest.capabilities : known?.capabilities || [],
       plugins: manifest.plugins?.length ? manifest.plugins : known?.plugins || [],
       trustLevel: mergeTrust(known?.trustLevel, local.trustLevel),
       isProtected: local.isProtected || known?.isProtected || false,
-      customName: manifest.customName || known?.customName || null, // the peer's own advertised name
+      customName: advertisedText(manifest.customName) || advertisedText(known?.customName), // the peer's own advertised name
       lastSeen: fresh ? now : known.lastSeen,
       addedAt: known?.addedAt || now,
       healthScore: fresh ? 1.0 : known.healthScore ?? 1.0,
@@ -1175,6 +1180,7 @@ module.exports = {
   stop,
   setActive,
   TRUST_LEVELS,
+  advertisedText,
   mergeTrust,
   signMessage,
   VERIFY_PROTOCOL,

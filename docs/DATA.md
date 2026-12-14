@@ -268,7 +268,7 @@ Memories waiting for review (see [MEMORIES.md](MEMORIES.md#memory-inbox)), writt
 
 ### Federation peers (`data/federation/peers.json`)
 
-The authoritative list of federation peers (see [FEDERATION.md](FEDERATION.md#where-peers-are-stored)): a JSON array of peer records with `serverId`, `publicKey`, `endpoint`, `trustLevel` (`unknown`, `seen`, `verified`, `trusted` or `blocked`), `verifiedAt`, `healthScore`, `isProtected` and what the peer advertises about itself.
+The authoritative list of federation peers (see [FEDERATION.md](FEDERATION.md#where-peers-are-stored)): a JSON array of peer records with `serverId`, `publicKey`, `endpoint`, `trustLevel` (`unknown`, `seen`, `verified`, `trusted` or `blocked`), `verifiedAt`, `healthScore`, `isProtected` and what the peer advertises about itself (`customName` and `version` are kept only as text, at most 64 characters).
 
 A record may also carry `reverify`: `{ "reason": "legacy-verification", "at": "<when it was reset>", "verifiedAt": "<the old verification time, if any>" }`. Core migration `011` adds it when it puts a peer that a release up to 0.17.5 marked `verified` (without checking a signature) back to `seen`; the server adds it likewise to such a level it finds only in the Neo4j copy. The Federation page shows **Re-verify** on those peers, and verifying the peer or setting it to `verified` or `trusted` removes the field. The migration changes `trustLevel`, `verifiedAt` and `reverify` of `verified` peers only, rewrites the file only when there is such a peer, and touches no other file.
 
@@ -294,6 +294,15 @@ The settings and state of the job that mirrors peers' published records ([FEDERA
 - `memoryRoots`: the CIDs of the held roots with a held correction or withdrawal that a memory on this server pointed at when Neo4j last answered, refreshed at the start of every run it answers (asked 1000 roots per query).
 - `reconcileWithdrawals`: `true` after a withdrawal was dropped from `pendingApply`; the next run Neo4j answers queues again every mirrored withdrawal of a root a memory points at (a memory may have been made after `memoryRoots` was last refreshed), then sets it back to `false`, unless another withdrawal was dropped meanwhile.
 - `budgetNotified`: whether the storage-budget notification was sent; it is cleared by a run that was neither stopped by the budget nor aborted.
+
+### Remote pins (`data/federation/record-remote-pins.json`)
+
+Remote pins of held records on Pinata by their CID ([FEDERATION.md](FEDERATION.md#pinning-a-record-on-pinata-by-its-cid)), written atomically.
+
+- `capability`: Pinata's last answer on whether the configured key may pin by CID: `key` (the first 16 hex characters of the SHA-256 of the JWT, so an answer belongs to the key it was asked with; never the JWT), `supported`, `api` (`v3` or `legacy`), `checkedAt`, and after a refusal `refusals` (the API, HTTP status and Pinata's short message for each).
+- `jobs`: by CID, `{ cid, kind, source, api, remoteId, state, remoteStatus, error, requestedAt, updatedAt, checkedAt, checks, nextCheckAt, attempts, reachability: { status, message }, lastCheckError? }`. `state` is `queued`, `searching`, `pinned` or `failed`; `remoteStatus` is Pinata's own status; `source` is `own`, `mirrored` or `imported`. Settled jobs past the newest 500 are forgotten; active ones are kept.
+
+Deleting the file forgets the jobs and the capability answer; it does not unpin anything on Pinata.
 
 ### Output policy (`data/policy/`)
 

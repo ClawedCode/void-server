@@ -38,6 +38,7 @@ router.use(require('./records'));
 router.use(require('./memory-sync'));
 router.use(require('./audio-sync'));
 router.use(require('./relay'));
+router.use(require('./dashboard'));
 
 module.exports = router;
 module.exports.handleFederationMessage = verifyRoutes.handleFederationMessage; // for unit tests
