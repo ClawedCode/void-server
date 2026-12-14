@@ -428,6 +428,7 @@ async function deleteTrack(trackId) {
   await Promise.all(files.map(file => fs.rm(file, { force: true })));
 
   console.log(`🗑️ Deleted track ${trackId}`);
+  return track;
 }
 
 // A new track's metadata, with the defaults for anything metadata leaves out

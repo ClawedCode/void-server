@@ -37,7 +37,7 @@ data/
 ├── logs/               # client-errors.jsonl (+ client-errors.1.jsonl): browser error reports (0700 / 0600)
 ├── incidents/          # incidents.json: recurring failures grouped by fingerprint (0600)
 ├── notifications/      # notifications.json: the notification center behind the header bell (0600)
-├── ai/                 # usage.jsonl: append-only AI usage ledger, one line per call (no prompt or reply text)
+├── ai/                 # usage.jsonl: append-only AI usage ledger, one line per call (no prompt or reply text); quality.jsonl and quality/: response quality signals and bench runs (see below)
 ├── imagegen/           # Image generation: config.json (Settings › Images) and images/ (<id>.<ext> + <id>.json sidecar); see below
 ├── policy/             # Output policy (Settings › Policy): rules.json and violations.jsonl (+ violations.1.jsonl), 0700 / 0600; see AI-SAFETY.md
 ├── agent-safety/       # trust.json: default trust-store file of the agent-safety helpers (features pass their own file; 0600)
@@ -481,6 +481,22 @@ Every AI call (chat, prompt templates, plugin AI, preset tests) appends one JSON
 
 Optional fields: `plugin` (plugin AI calls), `costUsd` (when the backend reports a cost), `errorKind` (failed calls), `fallbackFrom` (the preset that was called when a fallback answered; `preset` is the one that answered), `truncated` (the reply hit the token limit) and `images` (how many images the call carried). Prompt, reply, image and error content are never written. The file is only appended to; delete it to reset the totals. Settings > AI > Usage and `GET /api/ai/usage` read it (see [AI-PROVIDERS.md](AI-PROVIDERS.md#usage-ledger)).
 
+### Response quality (`data/ai/quality.jsonl` and `data/ai/quality/`)
+
+`quality.jsonl` is the owner's quality signals about AI replies, one JSON line per signal, only ever appended:
+
+```json
+{"ts":"2026-12-12T09:00:00.000Z","kind":"rating","value":"up","chatId":"<chat id>","messageId":"msg-<uuid>","replyTs":"2026-12-11T18:20:00.000Z","preset":"claude-splash","model":"inkling-2-mini"}
+```
+
+`kind` is `rating` (`value` `up`, `down` or `none` for a rating taken back), `branched-from` (the owner forked at this reply) or `re-asked` (the owner forked back to before the question this reply answered). `replyTs` is when the reply was written; `preset` and `model` are the preset that answered and the model it reported. A later rating of the same reply supersedes the earlier one when the report is built; lines are never edited. Message text is never written. The chat message itself also carries the current `rating` and `ratedAt`. Delete the file to start the signals over.
+
+The server reads the file incrementally (only what was appended since its last read). When it passes 8 MiB it is moved to `quality-<YYYYMMDDTHHMMSS>.jsonl` in the same directory, which keeps the full history and is not read again, and `quality.jsonl` starts over with the newest signal per reply and kind, so the report does not change.
+
+`quality/bench.json` (optional, written by you) replaces the shipped bench prompt set (`data_template/quality/bench.json`): `{ "name", "prompts": [{ "id", "title", "prompt", "rubric" }] }`, 1-20 prompts, ids of lowercase letters, digits and `-`, prompt and rubric up to 4000 characters each. An invalid file is reported, never silently replaced by the shipped set.
+
+`quality/bench/<id>.json` is one bench run (`bench-YYYYMMDD-HHMMSS-<6 hex>`): status (`running`, `done`, `cancelled`, `failed`), start and end times, the prompt set's name, hash, source and size, the candidates and judge (`{ preset, tier }`), and per answer `{ candidate, promptId, ok, model, durationMs, answer | errorKind, error, score?, reason?, judgeError? }`. Answers are kept (up to 20,000 characters each), like chats. The file is rewritten after each answer. `quality/bench/index.json` holds each run's summary without answers (`{ version: 1, runs: { <id>: summary } }`); it is rebuilt from the run files if it is missing or unreadable. The newest 20 runs are kept: starting a run deletes the oldest beyond that. See [AI-PROVIDERS.md](AI-PROVIDERS.md#response-quality).
+
 ## Moods
 
 The mood library (Audio › Moods) is `data/audio/moods/<slug>.md`: markdown with `category`, `tags` and `energy` frontmatter, edited in place by `POST /api/audio/moods/update`. The shipped moods live in `data_template/audio/moods/`. At startup (and on the first mood read) every shipped mood missing from `data/audio/moods/` is copied in; a file that is already there is never overwritten, so your edits and your own moods stay as they are and new shipped moods arrive with updates. A shipped mood you delete comes back at the next start; to undo your edits to one, delete the file and restart. Up to v0.18 the moods were tracked in git under `data/audio/moods/`; they are now ignored like the rest of `data/` (the changelog entry for the move says what to do if you had edited any).
@@ -522,7 +538,7 @@ Where a track's code came from decides whether native SuperCollider runs it ([SE
 
 ### Audio samples (`data/audio/samples/`)
 
-Sample files for Strudel tracks: a track names `'samples/<file>'` (letters, digits, `.`, `_`, `-`, starting with a letter or digit, at most 127 characters, an audio extension, no subdirectories) and the renderer and the live player send the file with the page. **Audio › Samples** uploads, lists and deletes them ([MEDIA.md](MEDIA.md#samples)); files can also be copied in by hand, and the panel says when a name or a file's content keeps tracks from using it. Each file is the audio as uploaded (at most 16 MiB), with no metadata file beside it: which tracks use a file is read from their code when the list is shown. An upload never replaces a file of the same name, compared without case; hidden files (starting with `.`) and leftover `*.tmp` files are left out of the list. Deleting a file makes the tracks that use it fail their checks with `sample-missing` until a file of that name is back.
+Sample files for Strudel tracks: a track names `'samples/<file>'` (letters, digits, `.`, `_`, `-`, starting with a letter or digit, at most 127 characters, an audio extension, no subdirectories) and the renderer and the live player send the file with the page. **Audio › Samples** uploads, lists and deletes them ([MEDIA.md](MEDIA.md#samples)); files can also be copied in by hand, and the panel says when a name or a file's content keeps tracks from using it. Each file is the audio as uploaded (at most 16 MiB), with no metadata file beside it: which tracks use a file is read from their code when the list is shown. An upload never replaces a file of the same name, compared without case; hidden files (starting with `.`) and leftover `*.tmp` files are left out of the list. Deleting a file makes the tracks that use it fail their checks with `sample-missing` until a file of that name is back. Files that came with a peer's Strudel track are named `<stem>-<12 hex of their sha256>.<ext>`, and the track's `provenance.samples` says which ([FEDERATION.md](FEDERATION.md#sample-files)).
 
 ### Audio engines (`data/vendor/`)
 

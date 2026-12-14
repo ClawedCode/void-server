@@ -209,7 +209,8 @@ const TokenCard = ({ token }) => (
           </div>
           {token.stale && (
             <p className="text-xs text-warning" data-testid="overview-token-stale">
-              Balance read {ago(token.checkedAt)}; the latest lookup did not answer in time.
+              Balance read {ago(token.checkedAt)}; the latest lookup failed or did not answer in
+              time.
             </p>
           )}
           <div className="space-y-1">
@@ -238,7 +239,8 @@ const TokenCard = ({ token }) => (
         {token.gates.map(gate => (
           <li key={gate.feature} className="flex flex-wrap justify-between gap-x-2">
             <span className={gate.open ? 'text-void-fg-primary' : 'text-void-fg-muted'}>
-              {gate.open ? '✓' : '·'} {GATE_LABELS[gate.feature] || gate.feature}
+              {gate.open ? '✓' : gate.open === null ? '?' : '·'}{' '}
+              {GATE_LABELS[gate.feature] || gate.feature}
             </span>
             <span className="ml-auto text-void-fg-muted">{gate.tier}</span>
           </li>

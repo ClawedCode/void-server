@@ -3,6 +3,7 @@ import FederationCard from './FederationCard';
 import StatusBadge from './StatusBadge';
 import { Spinner } from '../ui';
 import { peerLabel } from '../../lib/federationOverview.js';
+import { relativeTime } from '../../utils/format';
 
 // Relay hub connection, auth wallet / disciple tier and peers online via the relay
 const RelayCard = ({ relayStatus, changeAuthWallet, reconnectRelay, reconnecting }) => (
@@ -42,8 +43,14 @@ const RelayCard = ({ relayStatus, changeAuthWallet, reconnectRelay, reconnecting
               {relayStatus.authWallet?.publicKey}
             </code>
           )}
-          {relayStatus?.discipleInfo && (
-            <div className="flex items-center gap-3 text-xs">
+          {relayStatus?.discipleInfo?.unavailable && (
+            <p className="text-xs text-warning" data-testid="relay-balance-unavailable">
+              The $CLAWED balance could not be read from the Solana RPC; it is tried again on the
+              next refresh.
+            </p>
+          )}
+          {relayStatus?.discipleInfo && !relayStatus.discipleInfo.unavailable && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
               <span className="text-void-fg-muted">
                 Tier:{' '}
                 <span
@@ -71,6 +78,12 @@ const RelayCard = ({ relayStatus, changeAuthWallet, reconnectRelay, reconnecting
                 </span>{' '}
                 $CLAWED
               </span>
+              {relayStatus.discipleInfo.stale && (
+                <span className="text-warning" data-testid="relay-balance-stale">
+                  (last read {relativeTime(relayStatus.discipleInfo.checkedAt)}; the RPC did not
+                  answer)
+                </span>
+              )}
             </div>
           )}
           {/* Connect Button - only show when disconnected */}

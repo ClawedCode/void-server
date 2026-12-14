@@ -143,15 +143,16 @@ function clearCooldown(presetId) {
 
 // Generates with the chat assignment (or options.preset when given), for plugins (services/plugin-api/plugin-ai.js) and media
 // analysis. Like chat, a missing or not-ready preset is a failure; only the preset's own configured fallbacks are
-// ever tried, after a retryable failure. The caller's modelType (tier) wins over the assignment's tier.
+// ever tried, after a retryable failure (none with fallback: false). The caller's modelType (tier) wins over the
+// assignment's tier.
 async function generate(prompt, options = {}) {
-  const { preset, ...rest } = options;
+  const { preset, fallback, ...rest } = options;
   const assignment = getAssignment('chat');
   const presetId = preset || assignment?.preset;
   if (!presetId) return { success: false, error: 'No AI preset is assigned to chat. Choose one in Settings ▸ AI' };
   const readiness = await getReadiness(presetId);
   if (!readiness.ready) return { success: false, error: `Preset "${presetId}" is not ready: ${readiness.reason}` };
-  const provider = providerFor(presetId);
+  const provider = providerFor(presetId, fallback === false ? { fallback: false } : {});
   if (!provider) return { success: false, error: `Preset "${presetId}" is not available` };
   return provider.generate(prompt, {
     ...rest,
