@@ -26,6 +26,13 @@
  *
  * `withdrawn: false` (recall, MCP search) also leaves out imported memories whose record was withdrawn
  * (memory-record-state.isWithdrawnImport) in the same queries, so they do not take a result's place.
+ *
+ * Graph signal (on unless the recall settings turn it off, memory-retrieval-settings.js): the best `seeds` results
+ * of the vector and text fusion are followed `hops` steps along RELATES_TO and CITES. Their neighbours, scored by
+ * the seed's share of the best fused score times the path's edge scores, form a third ranked list, fused like the
+ * other two but counted `weight` times (weighted RRF: weight / (k + rank)). A memory can come in through the graph
+ * alone; its provenance says which seed it was reached from, in how many steps and along which relationships.
+ * Every memory on a path must pass the same scope and withdrawn filters as a result.
  */
 
 const neo4j = require('neo4j-driver')
@@ -34,8 +41,11 @@ const { getEmbeddingService } = require('./embedding-service')
 const { getMemoryIndexes, VECTOR_INDEX_NAME, FULLTEXT_INDEX_NAME } = require('./memory-indexes')
 const { activeScopes, isVisible, scopeFilter } = require('./memory-scope')
 const { isWithdrawnImport, notWithdrawnImport } = require('./memory-record-state')
+const { getRetrievalSettings } = require('./memory-retrieval-settings')
 
 const DEFAULT_RRF_K = 60
+// Graph off: what a search does when no settings are given (tests, callers that want plain hybrid search)
+const DEFAULT_SEARCH_SETTINGS = Object.freeze({ graph: Object.freeze({ enabled: false, hops: 1, seeds: 5, weight: 0 }) })
 const MAX_QUERY_TERMS = 64
 const MIN_CANDIDATES = 20
 const VECTOR_OVERSAMPLE = 2
@@ -66,45 +76,51 @@ const resolveRrfK = (env = process.env, warn = console.log) => {
   return DEFAULT_RRF_K
 }
 
+const DEFAULT_WEIGHTS = Object.freeze({ vector: 1, text: 1, graph: 0 })
+
 /**
- * Reciprocal rank fusion of ranked hit lists ({ id, score, item }), best first.
+ * Weighted reciprocal rank fusion of ranked hit lists ({ id, score, item, via? }), best first: each list adds
+ * weight / (k + rank). Vector and text weigh 1 unless told otherwise; the graph list weighs what the settings say.
  * Ties on the fused score go to the better single rank, then the smaller id.
  */
-function reciprocalRankFusion({ vector = [], fulltext = [] } = {}, { k = DEFAULT_RRF_K } = {}) {
+function reciprocalRankFusion({ vector = [], fulltext = [], graph = [] } = {}, { k = DEFAULT_RRF_K, weights = {} } = {}) {
   if (typeof k !== 'number' || !Number.isFinite(k) || k < 0) {
     throw new TypeError(`RRF k must be a non-negative number, got ${k}`)
   }
+  const w = { ...DEFAULT_WEIGHTS, ...weights }
   const entries = new Map()
 
-  const add = (list, rankKey, scoreKey) => {
+  const add = (list, name, weight) => {
     const seen = new Set()
     list.forEach((hit, i) => {
       if (seen.has(hit.id)) return
       seen.add(hit.id)
       if (!entries.has(hit.id)) {
-        entries.set(hit.id, { id: hit.id, item: hit.item, vectorRank: null, vectorScore: null, textRank: null, textScore: null, fusedScore: 0 })
+        entries.set(hit.id, {
+          id: hit.id, item: hit.item, vectorRank: null, vectorScore: null, textRank: null, textScore: null,
+          graphRank: null, graphScore: null, graphVia: null, fusedScore: 0
+        })
       }
       const entry = entries.get(hit.id)
-      entry[rankKey] = i + 1
-      entry[scoreKey] = hit.score
-      entry.fusedScore += 1 / (k + i + 1)
+      entry[`${name}Rank`] = i + 1
+      entry[`${name}Score`] = hit.score
+      if (name === 'graph') entry.graphVia = hit.via || null
+      entry.fusedScore += weight / (k + i + 1)
     })
   }
-  add(vector, 'vectorRank', 'vectorScore')
-  add(fulltext, 'textRank', 'textScore')
+  add(vector, 'vector', w.vector)
+  add(fulltext, 'text', w.text)
+  add(graph, 'graph', w.graph)
 
-  const bestRank = (e) => Math.min(e.vectorRank ?? Infinity, e.textRank ?? Infinity)
+  const bestRank = (e) => Math.min(e.vectorRank ?? Infinity, e.textRank ?? Infinity, e.graphRank ?? Infinity)
   return [...entries.values()]
     .sort((a, b) => (b.fusedScore - a.fusedScore) || (bestRank(a) - bestRank(b)) || String(a.id).localeCompare(String(b.id)))
-    .map(({ id, item, vectorRank, vectorScore, textRank, textScore, fusedScore }) => ({
+    .map(({ id, item, fusedScore, ...ranks }) => ({
       id,
       item,
       provenance: {
-        sources: [vectorRank !== null && 'vector', textRank !== null && 'fulltext'].filter(Boolean),
-        vectorRank,
-        vectorScore,
-        textRank,
-        textScore,
+        sources: [ranks.vectorRank !== null && 'vector', ranks.textRank !== null && 'fulltext', ranks.graphRank !== null && 'graph'].filter(Boolean),
+        ...ranks,
         fusedScore
       }
     }))
@@ -127,6 +143,30 @@ const IN_PROCESS_QUERY = `
   WHERE m.embedding IS NOT NULL AND size(m.embedding) = $dimension AND ${scopeFilter('m')}
     AND ($withdrawn OR ${notWithdrawnImport('m')})
   RETURN m`
+
+// Memory-to-memory relationships search follows, and the weight of an edge without a score of its own (smart
+// connect writes RELATES_TO with a similarity score; a citation between memories is an explicit link).
+const GRAPH_RELATIONS = 'RELATES_TO|CITES'
+const MAX_GRAPH_HOPS = 2
+// Rows the traversal may return per seed, so a hub memory cannot flood the query
+const GRAPH_ROWS_PER_SEED = 50
+
+// Neighbours of the seed memories within `hops` steps. Every memory on the path must be recallable here (scope,
+// and withdrawn imports when those are left out), so a memory recall would leave out never links two others.
+// A path's weight is the product of its edge scores, so a two-step neighbour weighs less than its middle memory.
+const graphQuery = (hops) => {
+  if (!Number.isInteger(hops) || hops < 1 || hops > MAX_GRAPH_HOPS) throw new RangeError(`graph hops must be 1 to ${MAX_GRAPH_HOPS}`)
+  return `
+  UNWIND $seedIds AS seedId
+  MATCH p = (s:Memory {id: seedId})-[:${GRAPH_RELATIONS}*1..${hops}]-(n:Memory)
+  WHERE n.id <> seedId
+    AND ALL(x IN nodes(p) WHERE ${scopeFilter('x')} AND ($withdrawn OR ${notWithdrawnImport('x')}))
+  WITH seedId, n, length(p) AS hops, [r IN relationships(p) | type(r)] AS relations,
+       reduce(w = 1.0, r IN relationships(p) | w * coalesce(r.score, CASE type(r) WHEN 'CITES' THEN 1.0 ELSE 0.5 END)) AS weight
+  ORDER BY weight DESC, hops ASC, n.id ASC
+  LIMIT $rows
+  RETURN seedId, n { .*, embedding: null } AS m, hops, relations, weight`
+}
 
 const propsOf = (m) => m?.properties || m || {}
 const toHit = (row, score) => {
@@ -156,8 +196,13 @@ const QUERY_EMBEDDING_TIMEOUT_MS = 10000
  * @param {{ready: Function, status: Function, ensureVectorDimension: Function}} deps.indexes
  * @param {number} [deps.k] RRF constant
  * @param {number} [deps.queryEmbeddingTimeoutMs] how long a search waits for its query embedding
+ * @param {Function} [deps.settings] returns the recall settings ({ graph: { enabled, hops, seeds, weight } }),
+ *   read on every search (memory-retrieval-settings.js)
  */
-function createHybridSearch({ db, embedding, indexes, k = DEFAULT_RRF_K, queryEmbeddingTimeoutMs = QUERY_EMBEDDING_TIMEOUT_MS, log = console.log }) {
+function createHybridSearch({
+  db, embedding, indexes, k = DEFAULT_RRF_K, queryEmbeddingTimeoutMs = QUERY_EMBEDDING_TIMEOUT_MS, log = console.log,
+  settings = () => DEFAULT_SEARCH_SETTINGS
+}) {
   let warnedInProcess = false
 
   // The query's embedding, or null when the model is unreachable, fails or is too slow. A slow request
@@ -227,11 +272,37 @@ function createHybridSearch({ db, embedding, indexes, k = DEFAULT_RRF_K, queryEm
     return { hits, used: true, inProcess: false, note }
   }
 
+  // The graph list: neighbours of the best `seeds` results, scored by the seed's share of the best fused score
+  // times the path weight, best first. Each hit says which seed it was reached from and along what.
+  const graphHits = async (seeds, graph, candidates, filter) => {
+    if (!seeds.length) return []
+    const top = seeds[0].provenance.fusedScore || 1
+    const strength = new Map(seeds.map(r => [r.id, r.provenance.fusedScore / top]))
+    const rows = await db.read(graphQuery(graph.hops), {
+      seedIds: seeds.map(r => r.id),
+      rows: neo4j.int(seeds.length * GRAPH_ROWS_PER_SEED),
+      ...filter
+    })
+    const best = new Map()
+    for (const row of rows) {
+      const props = propsOf(row.m)
+      const score = (strength.get(row.seedId) || 0) * Math.min(1, Number(row.weight) || 0)
+      const hops = Number(row.hops)
+      if (!props.id || (best.has(props.id) && best.get(props.id).score >= score)) continue
+      best.set(props.id, { id: props.id, score, item: { properties: props }, via: { id: row.seedId, hops, relations: row.relations || [] } })
+    }
+    return [...best.values()]
+      .filter(visibleTo(filter))
+      .sort((a, b) => (b.score - a.score) || a.id.localeCompare(b.id))
+      .slice(0, candidates)
+  }
+
   /**
    * @param {string} text
    * @param {{limit?: number, scopes?: string[], withdrawn?: boolean}} [options] scopes: the active scopes besides
    *   shared; withdrawn: false leaves out imported memories whose record was withdrawn (default: kept)
-   * @returns {Promise<{results: Array<{memory: {properties: object}, provenance: object}>, mode: string, notes: string[], k: number}>}
+   * @returns {Promise<{results: Array<{memory: {properties: object}, provenance: object}>, mode: string, notes: string[], k: number,
+   *   weights: {vector: number, text: number, graph: number}, graph: {hops: number, seeds: number, neighbours: number}|null}>}
    */
   const search = async (text, { limit = 10, scopes: requested, withdrawn = true } = {}) => {
     const filter = { scopes: activeScopes(requested), withdrawn: withdrawn !== false }
@@ -254,12 +325,25 @@ function createHybridSearch({ db, embedding, indexes, k = DEFAULT_RRF_K, queryEm
     vector.hits = vector.hits.filter(visibleTo(filter))
     if (vector.note) notes.push(vector.note)
 
-    const fused = reciprocalRankFusion({ vector: vector.hits, fulltext: textHits }, { k })
+    // Graph: follow the best first-pass results to their neighbours, then fuse all three lists
+    const { graph } = settings()
+    const graphOn = Boolean(graph?.enabled && graph.weight > 0)
+    const weights = { vector: 1, text: 1, graph: graphOn ? graph.weight : 0 }
+    const lists = { vector: vector.hits, fulltext: textHits, graph: [] }
+    let seeds = []
+    if (graphOn) {
+      seeds = reciprocalRankFusion(lists, { k, weights }).slice(0, graph.seeds)
+      lists.graph = await graphHits(seeds, graph, candidates, filter)
+    }
+
+    const fused = reciprocalRankFusion(lists, { k, weights })
     return {
       results: fused.slice(0, size).map(({ item, provenance }) => ({ memory: item, provenance })),
       mode: modeOf(Boolean(vector.used), Boolean(vector.inProcess), Boolean(status.fulltext && textQuery)),
       notes,
-      k
+      k,
+      weights,
+      graph: graphOn ? { hops: graph.hops, seeds: seeds.length, neighbours: lists.graph.length } : null
     }
   }
 
@@ -274,7 +358,8 @@ function getHybridSearch() {
       db: getNeo4jService(),
       embedding: getEmbeddingService(),
       indexes: getMemoryIndexes(),
-      k: resolveRrfK()
+      k: resolveRrfK(),
+      settings: getRetrievalSettings
     })
   }
   return instance
@@ -287,6 +372,7 @@ module.exports = {
   scoreToCosine,
   resolveRrfK,
   reciprocalRankFusion,
+  graphQuery,
   createHybridSearch,
   getHybridSearch
 }

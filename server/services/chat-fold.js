@@ -22,8 +22,8 @@ const chatService = require('./chat-service');
 const { getBranchMessages } = require('./chat-tree');
 const { DEFAULT_BUDGET_TOKENS } = require('./chat-settings');
 const { chatWriteScope } = require('./memory-scope');
+const { estimateTokens } = require('../lib/token-estimate');
 
-const CHARS_PER_TOKEN = 4;
 // Messages are folded this many at a time, so the boundary (and the summary) changes rarely.
 const DEFAULT_FOLD_STEP = 8;
 // The newest messages are never folded.
@@ -34,15 +34,6 @@ const TARGET_TAIL_RATIO = 0.5;
 
 const RECOLLECTION_HEADER = 'Recollection of the earlier conversation (summarised):';
 const RECOLLECTION_FOOTER = '(End of recollection. The conversation continues below.)';
-
-/**
- * Rough token count: characters / 4, rounded up. Arrays are joined with newlines, the way chat
- * history lines are joined into the prompt. The single place that estimates tokens for folding.
- */
-function estimateTokens(text) {
-  const str = Array.isArray(text) ? text.join('\n') : String(text ?? '');
-  return Math.ceil(str.length / CHARS_PER_TOKEN);
-}
 
 /** One history line, in the same shape getChatHistory uses. */
 function formatMessage(msg) {

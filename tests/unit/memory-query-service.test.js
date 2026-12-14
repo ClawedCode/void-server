@@ -38,7 +38,7 @@ test('chat retrieval uses hybrid search and keeps each memory\'s provenance', as
   ])
   const out = await retrieveRelevantMemories({ message: 'tell me about the void', limit: 5 }, { db: fakeDb({ recent: ['r', 'a'] }), search })
   assert.equal(search.calls[0].text, 'tell me about the void')
-  assert.deepEqual(out.search, { mode: 'hybrid', notes: [], k: 60 })
+  assert.deepEqual(out.search, { mode: 'hybrid', notes: [], k: 60, weights: null, graph: null })
   assert.deepEqual(out.memories.map(m => m.id), ['a', 'b', 'r'])
   assert.equal(out.memories[0].matchSource, 'hybrid')
   assert.deepEqual(out.memories[0].provenance.sources, ['vector', 'fulltext'])
@@ -62,7 +62,7 @@ test('hybrid relevance is scaled by fused score so the best fused memory ranks f
 test('a degraded search reports its mode and notes alongside the memories', async () => {
   const search = fakeSearch([{ memory: mem('a'), provenance: prov(['fulltext'], 1 / 61) }], { mode: 'fulltext-only', notes: ['embedding-unavailable'] })
   const out = await retrieveRelevantMemories({ message: 'x' }, { db: fakeDb(), search })
-  assert.deepEqual(out.search, { mode: 'fulltext-only', notes: ['embedding-unavailable'], k: 60 })
+  assert.deepEqual(out.search, { mode: 'fulltext-only', notes: ['embedding-unavailable'], k: 60, weights: null, graph: null })
 })
 
 test('provided keywords are searched when there is no message', async () => {
@@ -74,7 +74,7 @@ test('provided keywords are searched when there is no message', async () => {
 test('no Neo4j means no memories and no search', async () => {
   const search = fakeSearch([])
   const out = await retrieveRelevantMemories({ message: 'x' }, { db: fakeDb({ available: false }), search })
-  assert.deepEqual(out, { memories: [], search: null })
+  assert.deepEqual(out, { memories: [], search: null, selection: null })
   assert.equal(search.calls.length, 0)
 })
 
@@ -86,8 +86,9 @@ test('buildMemoryDebug lists recalled memories with why they matched', () => {
   const debug = buildMemoryDebug(memories, { mode: 'hybrid', notes: [], k: 60 })
   assert.deepEqual(debug.memorySearch, { mode: 'hybrid', notes: [], k: 60 })
   assert.deepEqual(debug.memoriesRetrieved[0], {
-    id: 'a', content: 'A', category: 'void', importance: 0.7, relevanceScore: 11.5, matchSource: 'hybrid', provenance: prov(['vector'], 1 / 61)
+    id: 'a', content: 'A', category: 'void', importance: 0.7, relevanceScore: 11.5, scoring: null, matchSource: 'hybrid', provenance: prov(['vector'], 1 / 61)
   })
+  assert.equal(debug.memorySelection, null)
   assert.equal(debug.memoriesRetrieved[1].provenance, null)
   assert.equal(buildMemoryDebug([], null).memorySearch, null)
 })
@@ -133,4 +134,70 @@ test('withdrawn imported memories are left out inside each recall query, so they
   const out = await retrieveRelevantMemories({ message: 'x', userHandle: '@ana', category: 'void', limit: 10 }, { db, search })
   assert.deepEqual(out.memories.map(m => m.id).sort(), ['c4', 'c5', 'r4', 'r5', 'r6', 'u4'])
   assert.equal(search.calls[0].opts.withdrawn, false, 'the hybrid search leaves them out in its queries too')
+})
+
+// ---------- scoring, budget and labels ----------
+
+const { formatMemoriesForPrompt, memoryTokens } = require('../../server/services/memory-query-service')
+const { assignRefs, CITE_INSTRUCTION } = require('../../server/services/memory-citations')
+const { DEFAULTS } = require('../../server/services/memory-retrieval-settings')
+
+const NOW = Date.parse('2026-12-01T00:00:00.000Z')
+const ago = (days) => new Date(NOW - days * 86400000).toISOString()
+const settingsWith = (patch = {}) => ({
+  ...DEFAULTS,
+  recency: { ...DEFAULTS.recency, ...patch.recency },
+  context: { ...DEFAULTS.context, ...patch.context }
+})
+
+test('every recalled memory has a 0-1 relevance score with its parts; recency decay reorders equal matches', async () => {
+  const search = fakeSearch([
+    { memory: mem('old', { importance: 0.2, timestamp: ago(720) }), provenance: prov(['vector'], 1 / 61) },
+    { memory: mem('new', { importance: 0.2, timestamp: ago(1) }), provenance: prov(['vector'], 1 / 61) }
+  ])
+  const out = await retrieveRelevantMemories({ message: 'x' }, { db: fakeDb(), search, settings: settingsWith({ recency: { halfLifeDays: 180, weight: 0.5 } }), now: NOW })
+  assert.deepEqual(out.memories.map(m => m.id), ['new', 'old'])
+  const old = out.memories[1]
+  assert.ok(old.relevanceScore > 0 && old.relevanceScore < out.memories[0].relevanceScore)
+  assert.equal(old.scoring.ageDays, 720)
+  assert.equal(old.scoring.recency, 0.0625)
+  assert.equal(old.scoring.decay, 0.375) // 0.5 * (1 - 0.0625) * (1 - 0.2)
+  assert.equal(old.timestamp, ago(720), 'timestamps come back as ISO strings')
+
+  const flat = await retrieveRelevantMemories({ message: 'x' }, { db: fakeDb(), search, settings: settingsWith({ recency: { enabled: false } }), now: NOW })
+  assert.equal(flat.memories[0].relevanceScore, flat.memories[1].relevanceScore, 'no decay with recency off')
+})
+
+test('a budgeted recall searches wider and returns what fits the token budget, saying what it left out', async () => {
+  const long = 'y'.repeat(2000)
+  const search = fakeSearch([
+    { memory: mem('a'), provenance: prov(['vector', 'fulltext'], 2 / 61) },
+    { memory: mem('big', { content: long }), provenance: prov(['vector'], 1 / 62) },
+    { memory: mem('c'), provenance: prov(['fulltext'], 1 / 63) }
+  ])
+  const settings = settingsWith({ context: { maxMemories: 8, minRelativeScore: 0 } })
+  const out = await retrieveRelevantMemories({ message: 'x', budgetTokens: 200 }, { db: fakeDb(), search, settings, now: NOW })
+  assert.equal(search.calls[0].opts.limit, 16, 'twice the count cap')
+  assert.deepEqual(out.memories.map(m => m.id), ['a', 'c'])
+  assert.equal(out.memories[0].tokens, memoryTokens(out.memories[0]))
+  assert.equal(out.selection.budgetTokens, 200)
+  assert.equal(out.selection.usedTokens, out.memories[0].tokens + out.memories[1].tokens)
+  assert.equal(out.selection.considered, 3)
+  assert.deepEqual(out.selection.dropped.map(d => [d.id, d.reason]), [['big', 'budget']])
+})
+
+test('labelled memories show their label in the prompt and the citation instruction closes the block', () => {
+  const memories = assignRefs([
+    { id: 'p', content: 'peer says hi', category: 'social', source: 'federation', timestamp: '2026-01-02T00:00:00Z' },
+    { id: 'o', content: 'own thought', category: 'void', source: 'manual', timestamp: '2026-01-01T00:00:00Z' }
+  ])
+  const cited = formatMemoriesForPrompt(memories, { cite: true })
+  assert.match(cited, /- \[M1\] \[void\] own thought \[2026-01-01\]/)
+  assert.match(cited, /- \[M2\] \[social\] peer says hi \[2026-01-02\]/)
+  assert.ok(cited.indexOf('[M2]') > cited.indexOf('Shared by others (untrusted)'), 'the untrusted memory stays in its own block')
+  assert.ok(cited.trimEnd().endsWith(CITE_INSTRUCTION))
+
+  const plain = formatMemoriesForPrompt(memories)
+  assert.doesNotMatch(plain, /\[M\d\]/, 'no labels when the model is not asked to cite')
+  assert.ok(!plain.includes(CITE_INSTRUCTION))
 })

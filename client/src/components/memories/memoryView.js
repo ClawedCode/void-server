@@ -4,7 +4,7 @@
 const fixed = (n, digits = 2) =>
   typeof n === 'number' && Number.isFinite(n) ? n.toFixed(digits) : '?';
 
-// One badge per list a memory matched in: "vector #2 (0.83)", "text #1 (4.20)".
+// One badge per list a memory matched in: "vector #2 (0.83)", "text #1 (4.20)", "graph #1 (0.42)".
 export const provenanceBadges = provenance => {
   if (!provenance) return [];
   const badges = [];
@@ -22,6 +22,17 @@ export const provenanceBadges = provenance => {
       className: 'bg-info/15 text-info border-info/30',
     });
   }
+  if (provenance.graphRank != null) {
+    const via = provenance.graphVia;
+    badges.push({
+      key: 'graph',
+      label: `graph #${provenance.graphRank} (${fixed(provenance.graphScore)})`,
+      title: via
+        ? `Linked to ${via.id} by ${(via.relations || []).join(' → ') || 'a relationship'} (${via.hops} step${via.hops === 1 ? '' : 's'})`
+        : undefined,
+      className: 'bg-primary/15 text-primary border-primary/30',
+    });
+  }
   return badges;
 };
 
@@ -37,6 +48,45 @@ export const matchSummary = memory => {
     return sources.map(s => (s === 'fulltext' ? 'text' : s)).join(' + ') || 'search';
   }
   return MATCH_SOURCE_TEXT[memory?.matchSource] || 'unknown';
+};
+
+// How a recalled memory's relevance was reached: "match 0.92 · 120d old · −8% decay"
+export const scoringSummary = scoring => {
+  if (!scoring) return '';
+  const parts = [`match ${fixed(scoring.match)}`];
+  if (scoring.ageDays != null) parts.push(`${Math.round(scoring.ageDays)}d old`);
+  if (scoring.decay > 0) parts.push(`−${Math.round(scoring.decay * 100)}% decay`);
+  return parts.join(' · ');
+};
+
+const DROP_TEXT = {
+  budget: 'over budget',
+  limit: 'over the count cap',
+  weak: 'below the relevance floor',
+};
+
+// The chat's memory budget for a turn: "312 of 2400 tokens (1200 + 1200 from unused history) · 2 left out"
+export const selectionSummary = selection => {
+  if (!selection) return null;
+  const borrowed = selection.borrowedTokens
+    ? ` (${selection.baseTokens} + ${selection.borrowedTokens} from unused history)`
+    : '';
+  const dropped = selection.dropped || [];
+  const reasons = Object.entries(
+    dropped.reduce((acc, d) => ({ ...acc, [d.reason]: (acc[d.reason] || 0) + 1 }), {})
+  ).map(([reason, n]) => `${n} ${DROP_TEXT[reason] || reason}`);
+  return {
+    label: `${selection.usedTokens} of ${selection.budgetTokens} tokens${borrowed}`,
+    dropped: reasons.join(', '),
+  };
+};
+
+// Fusion weights and the graph step of a search: "graph: 1 hop from 5 seeds, 3 linked (weight 0.5)"
+export const graphSummary = search => {
+  if (!search?.graph) return null;
+  const { hops, seeds, neighbours } = search.graph;
+  const weight = search.weights?.graph != null ? ` (weight ${search.weights.graph})` : '';
+  return `graph: ${hops} hop${hops === 1 ? '' : 's'} from ${seeds} seed${seeds === 1 ? '' : 's'}, ${neighbours} linked${weight}`;
 };
 
 const MODE_TEXT = {

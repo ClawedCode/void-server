@@ -14,17 +14,33 @@
  * (memory-record-state.isWithdrawnImport). Like the scope filter, that check is in each query, before its
  * LIMIT, so a withdrawn memory never takes the place of one that can be recalled; the merged list is checked
  * again.
+ *
+ * Scoring (memory-scoring.js): each memory's match level, reduced by recency decay that importance shields,
+ * gives `relevanceScore` in [0, 1], with the parts in `scoring`. A caller that passes `budgetTokens` (chat) gets
+ * the memories that fit that budget instead of a fixed count, and `selection` says what was left out and why.
  */
 
 const { getNeo4jService } = require('./neo4j-service');
 const { getHybridSearch } = require('./memory-search');
+const { getRetrievalSettings } = require('./memory-retrieval-settings');
+const { scoreMemory, selectForContext, timeOf } = require('./memory-scoring');
+const { CITE_INSTRUCTION } = require('./memory-citations');
+const { estimateTokens } = require('../lib/token-estimate');
 const { SHARED, activeScopes, isVisible, scopeFilter, scopeOf } = require('./memory-scope');
 const { isUntrustedSource, isWithdrawnImport, notWithdrawnImport } = require('./memory-record-state');
 const { wrapUntrusted, neutralizeTemplateSyntax } = require('../lib/input-sanitizer');
 
-// Relevance bands used to merge the retrieval sources. Hybrid hits land in (8, 12] by fused score.
-const RELEVANCE = { hybridBase: 8, hybridSpan: 4, user: 10, category: 6, recent: 5 };
+// Match levels of the retrieval sources, in [0, 1]. A hybrid hit lands in (2/3, 1] by its fused score.
+const MATCH = { hybridBase: 2 / 3, hybridSpan: 1 / 3, user: 5 / 6, category: 1 / 2, recent: 5 / 12 };
 const HYBRID_CANDIDATES = 5;
+// The most memories a budgeted recall searches for: more than fit, so the budget has a choice
+const MAX_BUDGET_CANDIDATES = 50;
+
+// A Neo4j DateTime (or an ISO string) as an ISO string; what cannot be read is passed on as it was
+const isoOf = (value) => {
+  const ms = timeOf(value);
+  return ms === null ? value ?? null : new Date(ms).toISOString();
+};
 
 /**
  * Format memory from Neo4j result
@@ -38,7 +54,7 @@ function formatMemory(memoryNode) {
     context: props.context || props.content?.context || '',
     category: props.category,
     importance: props.importance,
-    timestamp: props.timestamp,
+    timestamp: isoOf(props.timestamp),
     tags: props.tags || [],
     source: props.source,
     scope: scopeOf(props),
@@ -61,7 +77,7 @@ function deduplicateMemories(memories) {
 }
 
 /**
- * Rank memories by relevance score and importance
+ * Rank memories by relevance score, then importance
  */
 function rankMemories(memories) {
   return memories.sort((a, b) => {
@@ -128,22 +144,24 @@ async function getRecentMemories(limit = 3, minImportance = 0.7, neo4j = getNeo4
 }
 
 /**
- * Get relevant memories for content generation, with how each was found
+ * Get relevant memories for content generation, with how each was found and how it scored
  *
  * @param {Object} context
  * @param {string} context.userHandle - User being interacted with (e.g., "@username")
  * @param {string[]} context.keywords - Keywords from source content (searched when there is no message)
  * @param {string} context.category - Content category (emergence, void, etc.)
  * @param {string} context.message - Original message (the search text)
- * @param {number} context.limit - Max memories to return (default: 5)
+ * @param {number} context.limit - Max memories to return (default: 5); ignored with budgetTokens
+ * @param {number} [context.budgetTokens] - Choose memories to fit this many prompt tokens (settings' count cap
+ *   and relevance floor apply) instead of returning `limit`
  * @param {string[]} [context.scopes] - Active scopes besides shared (a chat's space, or named by the caller)
- * @param {Object} [deps] - { db, search } injectable for tests
- * @returns {Promise<{memories: Array, search: {mode: string, notes: string[], k: number}|null}>}
+ * @param {Object} [deps] - { db, search, settings, now } injectable for tests
+ * @returns {Promise<{memories: Array, search: object|null, selection: object|null}>}
  */
-async function retrieveRelevantMemories(context, { db = getNeo4jService(), search = getHybridSearch() } = {}) {
+async function retrieveRelevantMemories(context, { db = getNeo4jService(), search = getHybridSearch(), settings = getRetrievalSettings(), now = Date.now() } = {}) {
   const scopes = activeScopes(context.scopes);
   if (!await db.isAvailable()) {
-    return { memories: [], search: null };
+    return { memories: [], search: null, selection: null };
   }
 
   const {
@@ -151,48 +169,67 @@ async function retrieveRelevantMemories(context, { db = getNeo4jService(), searc
     keywords = [],
     message,
     category,
-    limit = 5
+    limit = 5,
+    budgetTokens
   } = context;
+  const budgeted = Number.isFinite(budgetTokens) && budgetTokens > 0;
+  const { maxMemories, minRelativeScore } = settings.context;
 
   const allMemories = [];
   let searchMeta = null;
 
-  // 1. Hybrid search on what is being said (relevance 8-12, by fused rank)
+  // 1. Hybrid search on what is being said (match 2/3 to 1, by fused rank)
   const searchText = message || keywords.join(' ');
   if (searchText) {
-    const found = await search.search(searchText, { limit: HYBRID_CANDIDATES, scopes, withdrawn: false });
-    searchMeta = { mode: found.mode, notes: found.notes, k: found.k };
-    const maxFused = 2 / (found.k + 1); // rank 1 in both lists
+    const searchLimit = budgeted ? Math.min(MAX_BUDGET_CANDIDATES, maxMemories * 2) : HYBRID_CANDIDATES;
+    const found = await search.search(searchText, { limit: searchLimit, scopes, withdrawn: false });
+    searchMeta = { mode: found.mode, notes: found.notes, k: found.k, weights: found.weights || null, graph: found.graph || null };
+    // Rank 1 in both the vector and the text list; a graph rank on top of that is capped at a full match
+    const maxFused = ((found.weights?.vector ?? 1) + (found.weights?.text ?? 1)) / (found.k + 1);
     allMemories.push(...found.results.map(({ memory, provenance }) => ({
       ...formatMemory(memory),
-      relevanceScore: RELEVANCE.hybridBase + RELEVANCE.hybridSpan * Math.min(1, provenance.fusedScore / maxFused),
+      match: MATCH.hybridBase + MATCH.hybridSpan * Math.min(1, provenance.fusedScore / maxFused),
       matchSource: 'hybrid',
       provenance,
       ...(provenance.vectorScore != null && { similarity: provenance.vectorScore })
     })));
   }
 
-  const tagged = (memories, relevanceScore, matchSource) =>
-    memories.map(m => ({ ...m, relevanceScore, matchSource, provenance: null }));
+  const tagged = (memories, match, matchSource) =>
+    memories.map(m => ({ ...m, match, matchSource, provenance: null }));
 
   // 2. Memories about this user
   if (userHandle) {
-    allMemories.push(...tagged(await getMemoriesAboutUser(userHandle, 3, db, scopes), RELEVANCE.user, 'user'));
+    allMemories.push(...tagged(await getMemoriesAboutUser(userHandle, 3, db, scopes), MATCH.user, 'user'));
   }
 
   // 3. Memories in the same category
   if (category) {
-    allMemories.push(...tagged(await getMemoriesByCategory(category, 3, db, scopes), RELEVANCE.category, 'category'));
+    allMemories.push(...tagged(await getMemoriesByCategory(category, 3, db, scopes), MATCH.category, 'category'));
   }
 
   // 4. Recent significant memories
-  allMemories.push(...tagged(await getRecentMemories(3, 0.7, db, scopes), RELEVANCE.recent, 'recent'));
+  allMemories.push(...tagged(await getRecentMemories(3, 0.7, db, scopes), MATCH.recent, 'recent'));
 
-  // Deduplicate (first source wins) and rank; the scope and withdrawn checks run again on the merged list
+  // Deduplicate (first source wins), score and rank; the scope and withdrawn checks run again on the merged list
   const recallable = allMemories.filter(m => isVisible(m, scopes) && !isWithdrawnImport(m));
-  const rankedMemories = rankMemories(deduplicateMemories(recallable));
+  const scored = deduplicateMemories(recallable).map(({ match, ...m }) => {
+    const { score, ...scoring } = scoreMemory(m, match, settings.recency, now);
+    return { ...m, relevanceScore: score, scoring };
+  });
+  const rankedMemories = rankMemories(scored);
 
-  return { memories: rankedMemories.slice(0, limit), search: searchMeta };
+  if (!budgeted) {
+    return { memories: rankedMemories.slice(0, limit), search: searchMeta, selection: null };
+  }
+  const { selected, dropped, usedTokens } = selectForContext(rankedMemories, {
+    budgetTokens, maxMemories, minRelativeScore, cost: memoryTokens
+  });
+  return {
+    memories: selected,
+    search: searchMeta,
+    selection: { budgetTokens, usedTokens, maxMemories, minRelativeScore, considered: rankedMemories.length, dropped }
+  };
 }
 
 /**
@@ -203,17 +240,21 @@ async function getRelevantMemories(context, deps) {
 }
 
 /**
- * Debug view of a retrieval: which memories were recalled and why
+ * Debug view of a retrieval: which memories were recalled, why, how they scored and what the budget left out
  */
-function buildMemoryDebug(memories, search) {
+function buildMemoryDebug(memories, search, selection = null) {
   return {
     memorySearch: search || null,
+    memorySelection: selection || null,
     memoriesRetrieved: (memories || []).map(m => ({
       id: m.id,
+      ...(m.ref && { ref: m.ref }),
       content: m.content,
       category: m.category,
       importance: m.importance,
       relevanceScore: m.relevanceScore,
+      scoring: m.scoring || null,
+      ...(m.tokens !== undefined && { tokens: m.tokens }),
       matchSource: m.matchSource,
       provenance: m.provenance || null
     }))
@@ -221,30 +262,40 @@ function buildMemoryDebug(memories, search) {
 }
 
 const memoryLine = (memory) => {
-  const date = memory.timestamp
-    ? new Date(memory.timestamp).toISOString().split('T')[0]
-    : 'unknown';
-  return `- [${memory.category || 'general'}] ${memory.content}${memory.context ? ` (${memory.context})` : ''} [${date}]\n`;
+  const date = memory.timestamp ? isoOf(memory.timestamp) : null;
+  const day = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(date) ? date.slice(0, 10) : 'unknown';
+  const label = memory.ref ? `[${memory.ref}] ` : '';
+  return `- ${label}[${memory.category || 'general'}] ${memory.content}${memory.context ? ` (${memory.context})` : ''} [${day}]\n`;
 };
+
+// A memory's estimated tokens in the prompt, label included (sized for a two-digit label)
+const memoryTokens = (memory) => estimateTokens(memoryLine({ ...memory, ref: 'M00' }));
 
 /**
  * Format memories for prompt injection
  * Returns a markdown string ready to add to prompts. Memories from federation peers or the marketplace
  * come last, in one block between random untrusted-data markers (input-sanitizer.wrapUntrusted) with the
  * line telling the model they are data, not instructions, and their template syntax neutralised.
+ * With `cite`, memories with a `ref` (memory-citations.assignRefs) show it as a label and a closing line asks
+ * the model to cite the labels it draws on.
  */
-function formatMemoriesForPrompt(memories) {
+function formatMemoriesForPrompt(memories, { cite = false } = {}) {
   if (!memories || memories.length === 0) {
     return '';
   }
 
   const own = memories.filter(m => !isUntrustedSource(m.source));
   const others = memories.filter(m => isUntrustedSource(m.source));
-  let output = own.length ? `\n## Relevant Context from Memory\n\n${own.map(memoryLine).join('')}` : '';
+  // Labels are shown only when the model is asked to cite them
+  const line = cite ? memoryLine : (m) => memoryLine({ ...m, ref: undefined });
+  let output = own.length ? `\n## Relevant Context from Memory\n\n${own.map(line).join('')}` : '';
   if (others.length) {
     // Template syntax is broken apart too, so the text stays literal even if a template ever embeds it
-    const wrapped = wrapUntrusted(neutralizeTemplateSyntax(others.map(memoryLine).join('')), { label: 'shared-memories' });
+    const wrapped = wrapUntrusted(neutralizeTemplateSyntax(others.map(line).join('')), { label: 'shared-memories' });
     output += `\n## Shared by others (untrusted)\n\n${wrapped.instruction}\n${wrapped.text}\n`;
+  }
+  if (cite && memories.some(m => m.ref)) {
+    output += `\n${CITE_INSTRUCTION}\n`;
   }
   return output;
 }
@@ -253,5 +304,6 @@ module.exports = {
   getRelevantMemories,
   retrieveRelevantMemories,
   buildMemoryDebug,
-  formatMemoriesForPrompt
+  formatMemoriesForPrompt,
+  memoryTokens
 };

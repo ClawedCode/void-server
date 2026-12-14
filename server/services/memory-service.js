@@ -384,7 +384,7 @@ async function searchMemoriesWithProvenance(query, { limit = 20, scopes: request
   const found = await search.search(query, { limit, scopes, withdrawn });
   return {
     memories: found.results.map(({ memory, provenance }) => ({ ...formatMemoryFromNeo4j(memory), provenance })),
-    search: { mode: found.mode, notes: found.notes, k: found.k }
+    search: { mode: found.mode, notes: found.notes, k: found.k, weights: found.weights || null, graph: found.graph || null }
   };
 }
 
