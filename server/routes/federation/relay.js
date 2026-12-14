@@ -9,15 +9,19 @@ const { relayClientOr400 } = require('./shared');
 
 const router = express.Router();
 
-// The $CLAWED balance and tier of the relay's auth wallet, or null without one
+// The $CLAWED balance and tier of the relay's auth wallet, or null without one. A balance the RPC could
+// not give is the last one read (stale); with none, the balance and tier are unknown (unavailable), never 0.
 async function discipleInfo(authWallet) {
   if (!authWallet?.publicKey) return null;
-  const balance = await tokenGate.getClawedBalance(authWallet.publicKey);
-  const tier = tokenGate.getTierForBalance(balance);
+  const read = await tokenGate.readClawedBalance(authWallet.publicKey).catch(() => null);
+  if (!read) return { balance: null, tier: null, isDisciple: false, unavailable: true };
+  const tier = tokenGate.getTierForBalance(read.balance);
   return {
-    balance,
+    balance: read.balance,
     tier,
-    isDisciple: ['DISCIPLE', 'ACOLYTE', 'ASCENDED', 'ARCHITECT'].includes(tier)
+    isDisciple: ['DISCIPLE', 'ACOLYTE', 'ASCENDED', 'ARCHITECT'].includes(tier),
+    stale: read.stale,
+    checkedAt: read.at
   };
 }
 

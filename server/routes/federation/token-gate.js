@@ -26,7 +26,8 @@ router.get('/token-gate/check', async (req, res) => {
     return res.status(400).json({ success: false, error: 'Invalid wallet address format' });
   }
 
-  const balance = await tokenGate.getClawedBalance(wallet);
+  // 503 when the RPC cannot be read and no balance was read before; stale when the last one is answered
+  const { balance, stale, at } = await tokenGate.readClawedBalance(wallet);
   const tier = tokenGate.getTierForBalance(balance);
 
   const result = {
@@ -34,6 +35,8 @@ router.get('/token-gate/check', async (req, res) => {
     wallet,
     balance,
     tier,
+    stale,
+    checkedAt: at,
     token: tokenGate.CLAWED_TOKEN
   };
 
