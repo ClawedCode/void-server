@@ -7,6 +7,7 @@
 const { randomUUID } = require('crypto');
 const { HttpError } = require('../lib/http-error');
 const { getNeo4jService } = require('./neo4j-service');
+const { scopeWhere } = require('./memory-graph-scope');
 const { getEmbeddingService } = require('./embedding-service');
 const { getHybridSearch } = require('./memory-search');
 const { SHARED, activeScopes, parseScope, scopeOf } = require('./memory-scope');
@@ -442,17 +443,24 @@ const DEFAULT_GRAPH_MEMORIES = 2000;
 const MAX_GRAPH_MEMORIES = 5000;
 
 /**
- * Graph data for visualization: { nodes, edges, truncated, limit }. Memory nodes carry id, category, stage,
+ * Graph data for visualization: { nodes, edges, truncated, total, limit, scope }: the newest `limit` memories of the
+ * scope (memory-graph-scope: a category and/or a time window; every memory when null), and how many the scope holds.
+ * Memory nodes carry id, category, stage,
  * timestamp, tags, importance, source, recorded (published or imported as a record), withdrawn, merged (how many
  * duplicates were merged into it) and a contentPreview; user nodes id and username; edges source, target and type
  * (relates_to or mentions). An edge to a memory beyond the cap is left out. 503 while Neo4j is offline.
  */
-async function getGraphData({ limit = DEFAULT_GRAPH_MEMORIES } = {}) {
+async function getGraphData({ limit = DEFAULT_GRAPH_MEMORIES, scope = null } = {}) {
   const neo4j = await requireNeo4j('the memory graph');
 
-  // One more than the cap tells whether there are more
-  const rows = await neo4j.getGraphData(limit + 1);
+  // One more than the cap tells whether there are more; when there are, a count says how many
+  const filter = scopeWhere(scope);
+  const rows = await neo4j.getGraphData(limit + 1, filter);
   const records = rows.slice(0, limit);
+  const truncated = rows.length > limit;
+  const total = truncated
+    ? toNumber((await neo4j.read(`MATCH (m:Memory) ${filter.where} RETURN count(m) AS total`, filter.params))[0]?.total, 0)
+    : records.length;
 
   const nodes = records.map(r => ({
     id: r.id,
@@ -483,7 +491,7 @@ async function getGraphData({ limit = DEFAULT_GRAPH_MEMORIES } = {}) {
     }
   }
 
-  return { nodes, edges, truncated: rows.length > limit, limit };
+  return { nodes, edges, truncated, total, limit, scope: scope ?? { category: null, from: null, to: null } };
 }
 
 /**

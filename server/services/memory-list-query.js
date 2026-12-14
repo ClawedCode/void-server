@@ -1,5 +1,6 @@
 // Filtered, sorted, paged memory lists (GET /api/memories and /api/memories/filter). Every filter is
 // part of the Cypher query, so a page and its total cover all matching memories, not a capped prefix.
+const { utcInstant } = require('../lib/neo4j-time')
 const neo4j = require('neo4j-driver')
 const { HttpError } = require('../lib/http-error')
 const { SHARED, parseScope } = require('./memory-scope')
@@ -114,13 +115,13 @@ const buildMemoryListQuery = (filters = {}, { sort = 'timestamp', order = 'DESC'
     params.anyTag = filters.anyTag
   }
   if (filters.ownOnly === true) where.push(OWN_SOURCE('m'))
-  // from is inclusive, to exclusive; toString reads timestamps stored as datetimes and as strings alike
+  // from is inclusive, to exclusive, compared in UTC; a timestamp that cannot be read matches neither (neo4j-time)
   if (filters.from !== undefined) {
-    where.push('datetime(toString(m.timestamp)) >= datetime($from)')
+    where.push(`${utcInstant('m')} >= datetime($from)`)
     params.from = filters.from
   }
   if (filters.to !== undefined) {
-    where.push('datetime(toString(m.timestamp)) < datetime($to)')
+    where.push(`${utcInstant('m')} < datetime($to)`)
     params.to = filters.to
   }
 
