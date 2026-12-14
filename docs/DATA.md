@@ -231,7 +231,7 @@ Chats saved by earlier versions need no migration step: a single-file chat (`dat
 
 ## Dictation
 
-Local speech to text for the mic in Chat ([CHAT.md](CHAT.md#voice), [ADR 0027](decisions/0027-local-dictation-with-whisper-cpp.md)) keeps two things in `data/speech/`, and never a recording:
+Local speech to text for the mic in Chat ([CHAT.md](CHAT.md#voice), [ADR 0032](decisions/0032-local-dictation-with-whisper-cpp.md)) keeps two things in `data/speech/`, and never a recording:
 
 - `settings.json`: `{ mode, whisper, model, language, nativeSince }`. `mode` is `docker` (the default: whisper.cpp in the `void-whisper:local` sandbox image) or `native` (the owner's own `whisper-cli`; `nativeSince` is when that was chosen). `whisper` is that program's absolute path, or `null` to find it on `PATH`. `model` is one of `tiny.en`, `base.en` (the default), `base` and `small`; `language` is `auto` or a code such as `de` (English-only models always use `en`). Written by `PUT /api/speech/settings`; delete the file to go back to the defaults.
 - `models/ggml-<id>.bin`: the model files the owner downloaded in Settings › AI › Software, each from one pinned revision of the whisper.cpp model repository and kept only when its SHA-256 matches (a download in progress is `<file>.partial`). Delete one to free the space; a file of the wrong size counts as not downloaded.

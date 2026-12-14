@@ -1,7 +1,7 @@
 # whisper.cpp (MIT) for void-server's dictation: built on the owner's machine from Settings › AI › Software,
 # never published or bundled with void-server. Each transcription runs one throwaway container with no
 # network, a read-only root, no capabilities and capped memory, CPU and processes; the recording and the
-# model file are its only (read-only) mounts. See docs/SECURITY.md (Dictation) and ADR 0027.
+# model file are its only (read-only) mounts. See docs/SECURITY.md (Dictation) and ADR 0032.
 # Build by hand: the server's buildArgs() in server/lib/speech/docker.js (it adds the contract and version
 # labels the server checks).
 #

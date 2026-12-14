@@ -138,7 +138,7 @@ const ModelRow = ({ model, chosen, onChoose, onChanged, busy }) => {
 };
 
 /**
- * SpeechSection - local speech to text for chat dictation (ADR 0027): whisper.cpp in a Docker sandbox built on
+ * SpeechSection - local speech to text for chat dictation (ADR 0032): whisper.cpp in a Docker sandbox built on
  * this machine (or the owner's own whisper-cli in native mode), with a pinned model downloaded into
  * data/speech/models. Shown on the Software view.
  */

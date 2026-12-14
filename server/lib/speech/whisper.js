@@ -2,7 +2,7 @@
 // recording into text on this machine. By default whisper-cli runs in a throwaway Docker container built
 // from docker/whisper (./docker.js); native mode runs the owner's own whisper-cli. The model is a pinned file
 // in data/speech/models (./models.js). Recordings are checked and rewritten (./wav.js), kept in a temp
-// directory only while whisper-cli reads them, and never stored. ADR 0027, docs/CHAT.md "Voice".
+// directory only while whisper-cli reads them, and never stored. ADR 0032, docs/CHAT.md "Voice".
 const crypto = require('crypto')
 const fs = require('fs')
 const fsp = fs.promises

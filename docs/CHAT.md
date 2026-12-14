@@ -170,7 +170,7 @@ Models that think aloud (`<think>` blocks) get their reasoning stored with the r
 
 ## Voice
 
-The waveform icon in the chat header opens **Voice** settings. Voice is local first ([ADR 0025](decisions/0025-chat-retries-reasoning-and-local-voice.md), [ADR 0027](decisions/0027-local-dictation-with-whisper-cpp.md)); void-server never stores audio, and the settings are kept in this browser only.
+The waveform icon in the chat header opens **Voice** settings. Voice is local first ([ADR 0025](decisions/0025-chat-retries-reasoning-and-local-voice.md), [ADR 0032](decisions/0032-local-dictation-with-whisper-cpp.md)); void-server never stores audio, and the settings are kept in this browser only.
 
 - **Read aloud**: the speaker under a reply reads it with an on-device voice of your operating system (memory labels and markdown are skipped); click again to stop. Pick the voice and speed in Voice settings. Network voices (Chrome's "Google ..." voices, for one) send the reply text to the browser vendor, so they are offered only after you tick **Allow network voices**. With no on-device voice the speaker is disabled.
 - **Dictation on your server**: once whisper.cpp is set up in **Settings › AI › Software › Dictation**, the mic records you in the browser, sends the recording to your void-server when you click it again, and types the text it gets back into the box. The recording is turned into text on that machine, never stored and never sent anywhere else. Voice settings show it as **On your server (whisper.cpp)**, chosen ahead of the browser; a recording is at most 3 minutes (the mic stops by itself). Setting it up:

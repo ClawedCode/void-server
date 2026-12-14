@@ -9,7 +9,7 @@
 //   DELETE /api/speech/models/:modelId  remove a model file -> { speech }; local or admin token
 //   GET    /api/speech/settings         mode, whisper-cli path, model, language -> { settings, speech }
 //   PUT    /api/speech/settings         change them -> { settings, speech }; local or admin token
-// The recording is never stored or logged. See docs/CHAT.md "Voice" and ADR 0027.
+// The recording is never stored or logged. See docs/CHAT.md "Voice" and ADR 0032.
 const express = require('express')
 const { requireOwner } = require('../middleware/require-owner')
 const { requireLocalOrAdmin } = require('../middleware/access')

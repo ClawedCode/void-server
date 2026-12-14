@@ -1,4 +1,4 @@
-# 0027. Local dictation: whisper.cpp on the owner's machine, set up like an audio engine
+# 0032. Local dictation: whisper.cpp on the owner's machine, set up like an audio engine
 
 **Status:** Accepted
 
