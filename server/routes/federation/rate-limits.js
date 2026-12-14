@@ -48,6 +48,25 @@ const memoryOperationRateLimiter = rateLimit({
   }
 });
 
+// Sample file fetches (GET /audio/samples/:sha256), per verified peer rather than per address, on top of
+// the general limit: each answer may be a file of up to 16 MiB
+const audioSampleRateLimiter = rateLimit({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  max: RATE_LIMIT_MAX,
+  standardHeaders: true,
+  legacyHeaders: false,
+  // Runs after the trust gate, which sets federationPeer for a peer; admin and local callers share one key
+  keyGenerator: (req) => `peer:${req.federationPeer?.serverId || 'local'}`,
+  handler: (req, res) => {
+    console.log(`⚠️ Sample fetch rate limit exceeded for ${req.federationPeer?.serverId || 'a local caller'}`);
+    res.status(429).json({
+      success: false,
+      error: 'Too many sample file requests. Please slow down.',
+      retryAfter: Math.ceil(RATE_LIMIT_WINDOW_MS / 1000)
+    });
+  }
+});
+
 // Anonymous balance lookups (GET /token-gate/check): each new wallet is an RPC call, and a caller that
 // keeps the RPC rate-limited makes every balance read fail
 const BALANCE_CHECK_MAX = 10;
@@ -66,4 +85,4 @@ const balanceCheckRateLimiter = rateLimit({
   }
 });
 
-module.exports = { federationRateLimiter, memoryOperationRateLimiter, balanceCheckRateLimiter, BALANCE_CHECK_MAX };
+module.exports = { federationRateLimiter, memoryOperationRateLimiter, audioSampleRateLimiter, balanceCheckRateLimiter, BALANCE_CHECK_MAX };
