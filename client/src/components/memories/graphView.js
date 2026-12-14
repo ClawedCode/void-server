@@ -54,9 +54,40 @@ export const reviewOriginLabel = origin =>
   ({ chat: 'from chat', analyze: 'analysis you asked for', scan: 'contradiction scan' })[origin] ||
   origin;
 
-// The two memories of a contradiction, newer first
-export const contradictionPair = item =>
-  item.newer === item.b ? { newer: item.b, older: item.a } : { newer: item.a, older: item.b };
+// Memories written by someone else: a federation peer, the marketplace or a published record
+const IMPORTED_SOURCES = {
+  federation: 'from a peer',
+  marketplace: 'from IPFS',
+  record: 'from a record',
+};
+export const isImported = memory => Boolean(memory && IMPORTED_SOURCES[memory.source]);
+export const importedLabel = memory => IMPORTED_SOURCES[memory?.source] || null;
+
+// When this server learned a memory: the owner's own by its timestamp, an imported one by when it was received here
+// (its own timestamp is what the sender wrote). An import with no received date is never the newer one.
+export const learnedAt = memory => {
+  const value = isImported(memory) ? memory.receivedAt : memory?.timestamp;
+  const t = Date.parse(value);
+  return Number.isFinite(t) ? t : 0;
+};
+
+/**
+ * The two memories of a contradiction, newer first, by when this server learned them (with both memories at hand),
+ * else as proposed. `peerOverOwn` is true when the newer one is imported and the older is the owner's own: replacing
+ * the owner's memory with someone else's is then never the suggested action.
+ */
+export const contradictionPair = (item, memories = {}) => {
+  const a = memories[item.a];
+  const b = memories[item.b];
+  const bNewer = a && b ? learnedAt(b) > learnedAt(a) : item.newer === item.b;
+  const [newer, older] = bNewer ? [item.b, item.a] : [item.a, item.b];
+  return {
+    newer,
+    older,
+    peerOverOwn:
+      isImported(memories[newer]) && Boolean(memories[older]) && !isImported(memories[older]),
+  };
+};
 
 // Scan progress in percent, or null while the total is not known
 export const scanPercent = scan =>

@@ -1,24 +1,43 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, GitBranch, RefreshCw, X } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { EmptyState, LoadError, Spinner } from '../ui';
+import { EmptyState, LoadError, Spinner, confirm } from '../ui';
 import { apiJson } from '../../utils/api';
 import { useSocketEvent } from '../../hooks/useSocketEvent';
 import {
   ENTITY_KINDS,
   contradictionPair,
   dayOf,
+  importedLabel,
   parseAliases,
   reviewOriginLabel,
   reviewTitle,
 } from './graphView.js';
 
+// A memory as the review shows it: who wrote it, and for one written by someone else, when this server received it
+// (the date it carries is the sender's claim)
 function MemorySnippet({ id, memory, label }) {
+  const imported = importedLabel(memory);
   return (
-    <div className="rounded border border-border p-2 text-sm space-y-1 min-w-0">
+    <div
+      className="rounded border border-border p-2 text-sm space-y-1 min-w-0"
+      data-testid={`review-memory-${id}`}
+    >
       <div className="flex flex-wrap gap-2 text-xs text-text-tertiary">
         {label && <span className="font-medium text-text-secondary">{label}</span>}
-        <span className="font-mono">{memory ? dayOf(memory.timestamp) : 'gone'}</span>
+        {imported ? (
+          <>
+            <span className="badge badge-warning" title="Written by someone else, not by you">
+              {imported}
+            </span>
+            <span className="font-mono">received {dayOf(memory.receivedAt)}</span>
+            <span className="font-mono" title="The date the sender wrote on it">
+              dated {dayOf(memory.timestamp)}
+            </span>
+          </>
+        ) : (
+          <span className="font-mono">{memory ? dayOf(memory.timestamp) : 'gone'}</span>
+        )}
         <span className="font-mono">{id}</span>
       </div>
       <p className="whitespace-pre-wrap break-words text-text-primary">
@@ -84,20 +103,47 @@ function ReviewItem({ item, memories, onDone }) {
       </button>
     );
   }
-  const pair = item.kind === 'contradiction' ? contradictionPair(item) : null;
-  if (!item.stale && pair) {
+  const pair = item.kind === 'contradiction' ? contradictionPair(item, memories) : null;
+  const supersede = newerId =>
+    act('approve', { resolution: 'supersede', newerId, note }, 'Marked superseded; both kept');
+  // Someone else's memory replacing the owner's own is never the suggested action: it is a plain button and asks first
+  const importedReplacesOwn = async () => {
+    const ok = await confirm({
+      title: 'Let the imported memory replace yours?',
+      body: 'Your memory is kept, but recall ranks it lower and marks it superseded by a memory someone else wrote.',
+      confirmLabel: 'Replace mine',
+      danger: true,
+    });
+    if (ok) supersede(pair.newer);
+  };
+  if (!item.stale && pair?.peerOverOwn) {
+    actions.push(
+      <button
+        key="own"
+        className="btn btn-secondary btn-sm touch-target"
+        disabled={busy}
+        onClick={() => supersede(pair.older)}
+        data-testid={`review-own-stands-${item.id}`}
+      >
+        Mine replaces the imported one
+      </button>,
+      <button
+        key="imported"
+        className="btn btn-secondary btn-sm touch-target"
+        disabled={busy}
+        onClick={importedReplacesOwn}
+        data-testid={`review-supersede-${item.id}`}
+      >
+        Imported one replaces mine…
+      </button>
+    );
+  } else if (!item.stale && pair) {
     actions.push(
       <button
         key="newer"
         className="btn btn-primary btn-sm touch-target"
         disabled={busy}
-        onClick={() =>
-          act(
-            'approve',
-            { resolution: 'supersede', newerId: pair.newer, note },
-            'Marked superseded; both kept'
-          )
-        }
+        onClick={() => supersede(pair.newer)}
         data-testid={`review-supersede-${item.id}`}
       >
         Newer replaces older
@@ -106,16 +152,14 @@ function ReviewItem({ item, memories, onDone }) {
         key="older"
         className="btn btn-secondary btn-sm touch-target"
         disabled={busy}
-        onClick={() =>
-          act(
-            'approve',
-            { resolution: 'supersede', newerId: pair.older, note },
-            'Marked superseded; both kept'
-          )
-        }
+        onClick={() => supersede(pair.older)}
       >
         Older one stands
-      </button>,
+      </button>
+    );
+  }
+  if (!item.stale && pair) {
+    actions.push(
       <button
         key="both"
         className="btn btn-secondary btn-sm touch-target"
@@ -199,8 +243,16 @@ function ReviewItem({ item, memories, onDone }) {
       {pair && (
         <>
           <div className="grid gap-2 sm:grid-cols-2">
-            <MemorySnippet id={pair.older} memory={memories[pair.older]} label="Older" />
-            <MemorySnippet id={pair.newer} memory={memories[pair.newer]} label="Newer" />
+            <MemorySnippet
+              id={pair.older}
+              memory={memories[pair.older]}
+              label={pair.peerOverOwn ? 'Yours' : 'Older'}
+            />
+            <MemorySnippet
+              id={pair.newer}
+              memory={memories[pair.newer]}
+              label={pair.peerOverOwn ? 'Received later' : 'Newer'}
+            />
           </div>
           {!item.stale && (
             <input

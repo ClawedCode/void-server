@@ -299,13 +299,14 @@ What the local model proposes about the memory graph, waiting for the owner ([ME
       "createdAt": "2026-12-10T09:00:00.000Z"
     }
   ],
-  "tombstones": [{ "hash": "entity:ada lovelace", "at": "2026-12-10T09:05:00.000Z", "outcome": "dismissed" }]
+  "tombstones": [{ "hash": "entity:ada lovelace", "at": "2026-12-10T09:05:00.000Z", "outcome": "dismissed" }],
+  "judged": [{ "hash": "pair:mem_3|mem_7", "at": "2026-12-10T09:06:00.000Z" }]
 }
 ```
 
 - `kind` is `contradiction` (`a`, `b`, `suggestion` `supersedes` or `contradicts`, `newer`, `older`), `relation` (`from`, `to`, `relation` `supports` or `elaborates`) or `entity` (`entity: { name, kind }`, `memoryIds`). `origin` is `chat`, `analyze` or `scan`.
 - No memory text is stored here: the review reads the memories from the graph when it lists them. `reason` is the model's one-line reason (at most 300 characters).
-- At most 200 items; while full, new proposals are refused. `tombstones` keep the decided pair of memory ids or the normalised entity name (at most 5000, no expiry), so a decision is not asked again.
+- At most 200 items; while full, new proposals are refused. `tombstones` keep the decided pair of memory ids or the normalised entity name (at most 5000, no expiry), so a decision is not asked again. `judged` keeps the pairs a contradiction scan sent to the model, whatever it answered (at most 10,000, apart from the decisions so they never push one out), so the next scan does not send them again; a judged pair can still be proposed by a later analysis.
 - Deleting the file drops the pending proposals and forgets the decisions; nothing in the graph changes.
 
 ### Memory reasoning settings (`data/memories/reasoning.json`)

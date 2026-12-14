@@ -128,6 +128,7 @@ export default function ReasoningPanel() {
       <p className="text-xs text-text-tertiary">
         Analysed: {data.queue.analyzed} · proposed: {data.queue.proposed} · failed:{' '}
         {data.queue.failed}
+        {data.queue.skipped > 0 && ` · skipped without a local model: ${data.queue.skipped}`}
         {data.queue.pending > 0 && ` · waiting: ${data.queue.pending}`}
         {data.queue.lastError && ` · last error: ${data.queue.lastError}`}
       </p>
