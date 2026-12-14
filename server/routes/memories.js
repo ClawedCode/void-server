@@ -16,6 +16,7 @@ const { parseLimit, parsePage, pageResult } = require('../lib/pagination');
 const { parseMemoryFilters, parseMemorySort } = require('../services/memory-list-query');
 const { createHygieneRouter } = require('./memory-hygiene');
 const { createInboxRouter } = require('./memory-inbox');
+const { createMemoryGraphRouter } = require('./memory-graph');
 const { parseScopeList } = require('../services/memory-scope');
 const retrievalSettings = require('../services/memory-retrieval-settings');
 const { HttpError } = require('../lib/http-error');
@@ -232,6 +233,10 @@ router.use('/hygiene', createHygieneRouter());
 
 // /api/memories/inbox/* - Proposed memories waiting for review (see memory-inbox.js)
 router.use('/inbox', createInboxRouter());
+
+// Entities, timelines, the model's graph proposals, reasoning and links between memories (see memory-graph.js).
+// Before /:id, so /entities and the others are not taken for memory ids.
+router.use('/', createMemoryGraphRouter());
 
 // GET /api/memories/:id - Get single memory
 router.get('/:id', async (req, res) => {
