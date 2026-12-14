@@ -231,3 +231,29 @@ test('a corrupt settings file falls back to the safe defaults', async () => {
   assert.equal(runtime.settings().enabled, false)
   assert.ok(lines.some(l => /settings/i.test(l)))
 })
+
+test('a live-code session is announced only when switched on, running and in an allowlisted channel', async (t) => {
+  const { runtime } = await setup(t)
+  const session = { sessionId: 's1', title: 'Shader   jam', openedAt: '2026-01-01T00:00:00.000Z' }
+  const codes = async () => (await runtime.archive.recent({ code: 'announce' })).map(e => e.code)
+
+  await runtime.announceSession(session)
+  await runtime.start({ signal: new AbortController().signal, fail: () => {} })
+  await runtime.updateSettings({ announce: { livecode: true } })
+  await runtime.announceSession(session)
+  await runtime.updateSettings({ enabled: true, guildId: GUILD, channels: [CH], announce: { channelId: '200000000000000009' } })
+  await runtime.announceSession(session)
+  assert.deepEqual(await codes(), ['announce.skip.not-allowlisted', 'announce.skip.stopped', 'announce.skip.off'])
+  assert.equal(runtime.outbox().length, 0)
+
+  // Dry run (the default): the line goes to the outbox, never to Discord
+  await runtime.updateSettings({ announce: { channelId: CH } })
+  await runtime.announceSession(session)
+  assert.equal((await codes())[0], 'announce.sent')
+  assert.deepEqual(runtime.outbox().map(({ message }) => [message.channelId, message.content]), [[CH, '🔴 Live coding now: Shader jam']])
+  const [sent] = await runtime.archive.recent({ code: 'announce.sent' })
+  assert.equal(sent.dryRun, true)
+  assert.equal(sent.replyText, undefined, 'no text archived unless storeText is on')
+  assert.match(runtime.settings().announce.channelId, /^\d+$/)
+  assert.match((await runtime.updateSettings({ announce: { channelId: 'general' } })).error, /announce.channelId/)
+})

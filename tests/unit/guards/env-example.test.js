@@ -9,8 +9,8 @@ const ROOT = path.join(__dirname, '../../..')
 const CODE_DIRS = ['server', 'scripts', 'plugins/void-plugin-mud/server', 'plugins/void-plugin-discord/server', 'plugins/void-plugin-finetune/server', 'plugins/void-plugin-animation/server', 'plugins/void-plugin-ascii/server', 'plugins/void-plugin-cards/server', 'plugins/void-plugin-vocals/server', 'plugins/void-plugin-livecode/server', 'plugins/void-plugin-devtools/server', 'plugins/void-plugin-blender/server']
 const CODE_FILES = ['ecosystem.config.js']
 const COMPOSE_FILES = ['docker-compose.yml']
-// Set by the OS, the shell or PM2, not by the user
-const SYSTEM = new Set(['HOME', 'PATH', 'USER', 'LANG', 'SHELL', 'TMPDIR', 'TEMP', 'TMP', 'PATHEXT', 'PROGRAMFILES', 'LOCALAPPDATA', 'SystemRoot', 'ComSpec'])
+// Set by the OS, the shell, PM2 or Node's test runner (NODE_TEST_CONTEXT), not by the user
+const SYSTEM = new Set(['NODE_TEST_CONTEXT', 'HOME', 'PATH', 'USER', 'LANG', 'SHELL', 'TMPDIR', 'TEMP', 'TMP', 'PATHEXT', 'PROGRAMFILES', 'LOCALAPPDATA', 'SystemRoot', 'ComSpec'])
 
 const jsFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
   const full = path.join(dir, entry.name)

@@ -33,7 +33,7 @@ data/
 ├── update/             # Self-update: status.json, update.log (+ update.prev.log) and update.lock while a run is active
 ├── audit/              # Append-only operator audit log, one YYYY-MM.jsonl per month (0600)
 ├── mcp/                # MCP server: config.json ({ enabled, allowWrite }, both off by default) and .key (HTTP bearer key, 0600); see MCP.md
-├── config/             # features.json: owner overrides for optional features (Settings › Features); dashboard-layout.json: the dashboard layout; plugins.json: per-plugin settings (see below)
+├── config/             # features.json: owner overrides for optional features (Settings › Features); dashboard-layout.json: the dashboard layout; plugins.json: per-plugin settings; plugin-context.json: plugin chat context switches (see below)
 ├── logs/               # client-errors.jsonl (+ client-errors.1.jsonl): browser error reports (0700 / 0600)
 ├── incidents/          # incidents.json: recurring failures grouped by fingerprint (0600)
 ├── notifications/      # notifications.json: the notification center behind the header bell (0600)
@@ -101,6 +101,20 @@ Only features listed here are pinned; any other feature follows auto-detection o
 - A `mountPath` that is not one segment (`/` then letters, digits, `-` or `_`, at most 64 characters) or that void-server uses itself is ignored when the file is read, with a warning in the log, and the plugin mounts at its default path. The next save from the Plugins page drops it.
 - It lives under `config/`, not `plugins/`: `plugins/` holds the directories of plugins you install.
 - Installs before this location kept it in `config/plugins.json` in the install directory. Core migration `008` copies it here at startup (an existing `data/config/plugins.json` wins) and renames the old file to `config/plugins.migrated.json`. Until the migration has run, the server, `npm run migrations` and `npm run doctor` read the old file. In Docker, a `config/` directory you mounted into the container is picked up the same way on the first start of the new image; from then on the file is in the data volume and in snapshots.
+
+## Plugin chat context
+
+`config/plugin-context.json` holds the owner's choices from **Plugins › Connections** for plugins that add context to chat prompts (the `chatContext` capability), written atomically:
+
+```json
+{ "enabled": true, "budgetTokens": 400, "timeoutMs": 1500, "plugins": { "void-plugin-livecode": true, "void-plugin-example": false } }
+```
+
+- `enabled` switches all plugin context off; `budgetTokens` (50-4000) is what all plugin context together may use in a prompt, headings and wrappers included; `timeoutMs` (100-10000) is how long chat waits for the providers.
+- `plugins` holds the owner's switch per plugin. A plugin without an entry adds context only when it ships with void-server (`plugins/`); a user-installed plugin waits until you turn it on.
+- A missing file or an out-of-range value reads as the default. Nothing else is stored: a provider's last run is kept in memory for the Connections tab, and what a chat reply received is recorded on the message (`pluginContext`, see [Chats](#chats)).
+
+The plugin bus keeps no files: link counters on the Connections tab are in memory and start at zero after a restart.
 
 ## Dashboard layout
 
@@ -206,8 +220,9 @@ Each chat is a folder, `data/chats/<id>/`:
 
 - `chat.json` is the chat: its metadata, every message (a tree, so a chat can branch) and the fold state of each branch. It is the only copy of the conversation. Every change is written to a temporary file and renamed over it, and changes to one chat are applied one at a time, so a reply arriving while the chat is renamed (or two tabs sending at once) loses nothing.
 - An assistant message that had memories in its prompt carries `citations`: one entry per memory, with its label, id, whether and where the reply cites it, and a preview of its text ([MEMORIES.md](MEMORIES.md#citations)).
+- An assistant message whose prompt had plugin context (the `chatContext` capability) carries `pluginContext`: one entry per provider that ran, `{ plugin, provider, status, tokens, requestedTokens, maxTokens, truncated, durationMs, signals, error }`, never the text ([CHAT.md](CHAT.md#plugin-context)). The text is in the turn's compiled prompt and, with debug on, in the message's debug info. A reply to a message sent with `usePluginContext: false` carries `pluginContextOff: true`, so **Try again** leaves plugin context out too.
 - An assistant message whose model wrote reasoning (`<think>` blocks) keeps it as `thinking`, apart from `content` (at most 20,000 characters); it is never sent back to the model. A reply written by **Try again** carries `retryOf`, the id of the reply it was tried against, and sits on its own branch forked at the question ([CHAT.md](CHAT.md#trying-again)).
-- `turns/<NNNN>/` holds the debug log of one turn: `request.json` (the compiled prompt sent to the AI, with the recalled memories in it), `response.json` (what came back) and `memory.json` (memories recalled and created, how each scored, the memory budget and what it left out, and the citations). Only the most recently written turns of a chat are kept: 50 by default, set with `turnLogs.keep` in `chat-settings.json` (0 to 1000; `0` writes no turn logs). The cap is applied when a turn starts, so an older chat is trimmed the next time it is used. The owner can read them: `GET /api/chat/<id>/turns` lists a chat's logged turns, most recent first, and `GET /api/chat/<id>/turns/<n>` returns one. Change the cap with `PUT /api/chat/settings` and `{ "turnLogs": { "keep": 20 } }`.
+- `turns/<NNNN>/` holds the debug log of one turn: `request.json` (the compiled prompt sent to the AI, with the recalled memories and plugin context in it, and `pluginContext`, the same entries as on the message), `response.json` (what came back) and `memory.json` (memories recalled and created, how each scored, the memory budget and what it left out, and the citations). Only the most recently written turns of a chat are kept: 50 by default, set with `turnLogs.keep` in `chat-settings.json` (0 to 1000; `0` writes no turn logs). The cap is applied when a turn starts, so an older chat is trimmed the next time it is used. The owner can read them: `GET /api/chat/<id>/turns` lists a chat's logged turns, most recent first, and `GET /api/chat/<id>/turns/<n>` returns one. Change the cap with `PUT /api/chat/settings` and `{ "turnLogs": { "keep": 20 } }`.
 
 `data/chat-index.json` is a cache of what the chat list shows (title, template, dates, message and branch counts), so listing chats does not read every conversation. Each entry records the size, modification time and inode of the `chat.json` it was built from; on every listing the entries are checked against the files, and a missing or outdated entry is rebuilt from its `chat.json`. Deleting the index, restoring chats from a backup or editing a `chat.json` by hand is therefore safe: the next listing puts it right. Nothing is stored only in the index.
 
@@ -368,7 +383,7 @@ The default file of `createTrustStore` (`server/lib/agent-safety/`): trust tiers
 
 | File | Contents |
 |------|----------|
-| `settings.json` | The owner's settings from the plugin page: on/off (off by default), dry run (on by default), guild id, channel allowlist (empty by default), name, persona template id, whether to store message text (off), unprompted-message settings (off) and rate-limit sizes. Written atomically, 0600. Never holds the bot token, which is the named secret `void-plugin-discord/DISCORD_BOT_TOKEN` in `secrets.json`. An unreadable file is logged and the safe defaults are used until the next save. |
+| `settings.json` | The owner's settings from the plugin page: on/off (off by default), dry run (on by default), guild id, channel allowlist (empty by default), name, persona template id, whether to store message text (off), live-code announcements (`announce`: `livecode` off by default and the `channelId` to post in), unprompted-message settings (off) and rate-limit sizes. Written atomically, 0600. Never holds the bot token, which is the named secret `void-plugin-discord/DISCORD_BOT_TOKEN` in `secrets.json`. An unreadable file is logged and the safe defaults are used until the next save. |
 | `state.json` | Rate-limit buckets (global and per channel) with their refill times, per-channel activity times (last human and bot message, recent bot message times) and per-person counters (first and last seen, message count, last reply; at most 1000 people). Written atomically, 0600, so a restart does not refill the buckets. A corrupt file starts fresh. |
 | `trust.json` | Trust tiers the owner set (by Discord user id), the guardian's good and bad counts behind each posture, and blocked message fingerprints (hashes only). Written atomically, 0600. |
 | `archive.jsonl` (+ `archive.1.jsonl`) | Append-only, one line per decision: time, code (`reply.sent`, `guard.in.deny`, ...), message, channel and user ids, tier, posture, reason or signal codes, lengths and 16-hex sha256 prefixes of the message and reply. Message and reply text are written only while **Store message text** is on. 0600; rotates to `archive.1.jsonl` at 5 MiB. Messages from channels outside the allowlist, direct messages, the bot's own and blocked people's messages are never written. |
@@ -392,7 +407,7 @@ The video is never copied: it is the renderer's file in `data/media/renders/` (s
 | Path | Contents |
 |------|----------|
 | `renders/<id>.png` | A rendered card, written atomically (0600). |
-| `renders/<id>.json` | Its record, written after the PNG (0600): `id`, `template`, `theme`, `size`, `width`, `height`, `fields` (the owner's text as typed, before inline tool calls were expanded), `bytes`, `sha256`, `createdAt`. |
+| `renders/<id>.json` | Its record, written after the PNG (0600): `id`, `template`, `theme`, `size`, `width`, `height`, `fields` (the owner's text as typed, before inline tool calls were expanded), `bytes`, `sha256`, `createdAt`, and `requestedBy` (the short name of the plugin that asked for it over the plugin bus, for example `livecode`; absent for cards made on the page). |
 
 Ids are `<base36 time>-<12 hex digits>`. At most 500 renders are kept; the page refuses new renders past that. Deleting a render from the page removes both files; deleting the directory forgets every render.
 

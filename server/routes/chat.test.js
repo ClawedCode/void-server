@@ -93,7 +93,9 @@ test('try again forwards the chat, reply and preset, and maps failures like a me
   next = { success: true, branch: { id: 'b2' } };
   let res = await retry({ providerOverride: 'other', modelType: 'deep' });
   assert.equal(res.statusCode, 201);
-  assert.deepEqual(retried, ['c1', 'm2', { providerOverride: 'other', modelType: 'deep', debug: false, useMemory: true }]);
+  assert.deepEqual(retried, ['c1', 'm2', { providerOverride: 'other', modelType: 'deep', debug: false, useMemory: true, usePluginContext: undefined }]);
+  await retry({ usePluginContext: false });
+  assert.equal(retried[2].usePluginContext, false, 'the request can keep plugin context out of the new reply');
   await retry({ providerOverride: '' });
   assert.equal(retried[2].providerOverride, undefined, 'an empty preset means the chat preset');
   next = { success: false, code: 'PRESET_NOT_READY', error: 'stopped' };

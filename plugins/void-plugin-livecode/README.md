@@ -47,10 +47,23 @@ for (const item of await approved.due()) {   // items whose slot has come
 
 `add(suggestion)` and `list()` complete the API. The queue is opened on first use.
 
+## Chat and other plugins
+
+The plugin shares what is happening with the rest of void-server, through two capabilities ([PLUGINS.md](../../docs/PLUGINS.md#chat-context-chatcontext-capability)):
+
+- **Chat context** (`chatContext`). While a session is live, every chat turn gets a short block: the session title, whether suggestions are open, how many wait, and the five latest approved suggestions of this session with who sent them. Without a live session it adds nothing. Approved suggestions are still audience text, so chat sends the block as plugin-provided untrusted data; pending and rejected suggestions never go to chat. Turn it off on **Plugins › Connections**.
+- **Plugin bus** (`bus`). Opening a session emits `session-opened` (`{ sessionId, title, openedAt }`) to plugins that subscribe; the [Discord plugin](../void-plugin-discord/README.md#live-code-announcements) can announce it. Each approved item has a **Card** button that asks the [Cards plugin](../void-plugin-cards/README.md#on-the-plugin-bus) (`cards.render`) for a landscape quote card of the suggestion and its sender; the card shows on the Cards page. Without the Cards plugin the button answers that it is not loaded.
+
+| Route | What |
+|-------|------|
+| `POST /api/livecode/approved/:id/card` | A quote card of an approved suggestion through `cards.render` → `201 { card }` (owner only) |
+
+The code is `server/connections.js`.
+
 ## Data
 
 `data/void-plugin-livecode/state.json` (session, pending suggestions, blocks) and `keys.json` (the key that signs submitter cookies and hashes addresses), both 0600; the approved list is `data/queues/void-plugin-livecode/approved.json`. See [DATA.md](../../docs/DATA.md#live-code-plugin-datavoid-plugin-livecode).
 
 ## Audit
 
-`plugin.livecode.session.open`, `session.close`, `submissions.update` (`open`), `token.rotate`, `suggestion.approve` (`edited`, signal codes), `suggestion.reject`, `suggestion.clear` (count), `submitter.block` (removed count) and `submitter.unblock`. Ids and switches only: never suggestion text, titles or tokens.
+`plugin.livecode.session.open`, `session.close`, `submissions.update` (`open`), `token.rotate`, `suggestion.approve` (`edited`, signal codes), `suggestion.reject`, `suggestion.clear` (count), `submitter.block` (removed count), `submitter.unblock` and `approved.card` (the card id). Ids and switches only: never suggestion text, titles or tokens.

@@ -48,9 +48,20 @@ All routes are owner-only, under `/api/cards` (or `/api` plus the mount path):
 
 Rendering and deleting are recorded in the audit log as `plugin.cards.render.create` and `plugin.cards.render.delete` (ids, template, theme, size, bytes, tool call count; never the text).
 
+## On the plugin bus
+
+Other plugins can make a card through the plugin bus ([PLUGINS.md](../../docs/PLUGINS.md#plugin-bus-bus-capability)) by declaring `cards.render` in their manifest's `bus.requests`; the [Live Code plugin](../void-plugin-livecode/README.md#chat-and-other-plugins) does, for quote cards of approved suggestions.
+
+- Input: `{ template, theme?, size?, fields }`, checked by the bus against the schema in `manifest.json` and then by the same template checks as the page. Output: `{ id, template, theme, size, width, height, bytes, createdAt }`.
+- Text from another plugin is not yours: every field is set literally, so `{{@...}}` inline tool calls in it are shown, never run.
+- At most 10 bus renders a minute (429 past that), on top of the bus's own limits.
+- The render is saved with the others, with `requestedBy` naming the plugin that asked, and shows on the page as "from <plugin>". The owner action behind it is audited by that plugin.
+
+The code is `server/bus.js`.
+
 ## Data
 
-`data/void-plugin-cards/renders/<id>.png` and `<id>.json` (template, theme, size, the owner's text as typed, bytes, sha256, time). At most 500 renders are kept; delete some to render more. See [DATA.md](../../docs/DATA.md#cards-plugin-datavoid-plugin-cards).
+`data/void-plugin-cards/renders/<id>.png` and `<id>.json` (template, theme, size, the owner's text as typed, bytes, sha256, time, and `requestedBy` for a card another plugin asked for). At most 500 renders are kept; delete some to render more. See [DATA.md](../../docs/DATA.md#cards-plugin-datavoid-plugin-cards).
 
 ## License
 

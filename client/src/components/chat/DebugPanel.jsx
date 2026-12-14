@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Brain, Bug, ChevronDown, Code, AlertTriangle } from 'lucide-react';
+import { Brain, Bug, ChevronDown, Code, AlertTriangle, Plug } from 'lucide-react';
 import {
   matchSummary,
   searchModeView,
@@ -9,6 +9,61 @@ import {
   graphSummary,
 } from '../memories/memoryView';
 import ProvenanceBadges from '../memories/ProvenanceBadges';
+import { runSummary, shortName } from '../plugins/connectionsView';
+
+/**
+ * Which plugin added what to this turn's prompt (the chatContext capability): every provider's outcome, the
+ * plugin context budget, injection signal codes and the text each block sent.
+ */
+function PluginContext({ context }) {
+  if (!context?.entries?.length) return null;
+  const { budget } = context;
+  return (
+    <div data-testid="debug-plugin-context">
+      <div className="flex items-center gap-1 text-text-secondary mb-1">
+        <Plug size={12} />
+        <span className="font-medium">Plugin Context</span>
+      </div>
+      {budget && (
+        <div
+          className="mb-1 text-[10px] text-text-tertiary"
+          data-testid="debug-plugin-context-budget"
+        >
+          {budget.usedTokens}/{budget.budgetTokens} tokens ({budget.overheadTokens} for headings and
+          wrappers) · time limit {budget.timeoutMs} ms
+        </div>
+      )}
+      <div className="space-y-1">
+        {context.entries.map(entry => {
+          const run = runSummary(entry);
+          return (
+            <div
+              key={`${entry.plugin}/${entry.provider}`}
+              className="p-2 bg-background/80 rounded border border-border/50 text-text-tertiary"
+              data-testid={`debug-plugin-context-${shortName(entry.plugin)}-${entry.provider}`}
+            >
+              <div className="flex flex-wrap items-center gap-1 text-[10px] mb-1">
+                <span className="text-text-secondary font-mono">
+                  {shortName(entry.plugin)}/{entry.provider}
+                </span>
+                <span className={`badge ${run.className}`}>{run.label}</span>
+                {run.detail && <span>{run.detail}</span>}
+                {entry.signals?.map(code => (
+                  <span key={code} className="badge badge-warning">
+                    {code}
+                  </span>
+                ))}
+              </div>
+              {entry.text && (
+                <div className="whitespace-pre-wrap">{previewText(entry.text, 400)}</div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 /**
  * Which memories were recalled for this turn and why: the search mode (with any fallback), the graph step,
@@ -120,6 +175,8 @@ export default function DebugPanel({ debug }) {
             search={debug.memorySearch}
             selection={debug.memorySelection}
           />
+
+          <PluginContext context={debug.pluginContext} />
 
           {/* Variable Values */}
           {debug.variableValues && (

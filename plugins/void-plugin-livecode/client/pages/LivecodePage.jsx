@@ -3,6 +3,7 @@ import toast from "react-hot-toast";
 import {
   Ban,
   Check,
+  Image,
   Inbox,
   Pencil,
   Radio,
@@ -331,6 +332,34 @@ const PendingCard = ({ pending, act }) => {
   );
 };
 
+// A quote card of an approved suggestion, made by the Cards plugin over the plugin bus
+const CardButton = ({ item }) => {
+  const { request } = usePluginApi();
+  const [busy, setBusy] = useState(false);
+  const make = async () => {
+    setBusy(true);
+    const data = await request(`/approved/${item.id}/card`, {
+      method: "POST",
+      body: {},
+    });
+    setBusy(false);
+    if (data) toast.success("Card saved on the Cards page");
+  };
+  return (
+    <button
+      type="button"
+      className="btn btn-secondary btn-sm touch-target flex items-center gap-1"
+      onClick={make}
+      disabled={busy}
+      title="Make a quote card with the Cards plugin"
+      data-testid={`livecode-approved-card-${item.id}`}
+    >
+      {busy ? <Spinner size={14} inline /> : <Image className="w-4 h-4" />}
+      Card
+    </button>
+  );
+};
+
 const ApprovedCard = ({ items }) => (
   <section className="card space-y-3" data-testid="card-livecode-approved">
     <h2 className="text-lg font-semibold text-text-primary">Approved</h2>
@@ -354,6 +383,7 @@ const ApprovedCard = ({ items }) => (
             {item.payload.edited && (
               <span className="text-xs text-text-tertiary">edited</span>
             )}
+            <CardButton item={item} />
           </li>
         ))}
       </ul>
