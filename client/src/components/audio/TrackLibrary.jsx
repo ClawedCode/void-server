@@ -12,9 +12,10 @@ import {
   ShieldAlert,
   Plus,
   Pencil,
+  RefreshCw,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { LoadError } from '../ui';
+import { LoadError, Spinner } from '../ui';
 import { apiJson } from '../../utils/api';
 import AudioPreviewPlayer from './AudioPreviewPlayer';
 import AudioTimeline from './AudioTimeline';
@@ -51,8 +52,28 @@ const EngineBadge = ({ track, engines }) => {
 
 // The sample files a peer's track came with (provenance.samples): where each was kept, or why it was not.
 // A file kept under another name than the code had is named in the code that way now.
-const PeerSamples = ({ samples }) => {
+const PeerSamples = ({ samples, trackId, onFetched }) => {
+  const [fetching, setFetching] = useState(false);
   if (!samples?.length) return null;
+  const missing = samples.filter(sample => !sample.storedAs).length;
+
+  // Asks the server the track came from again for the files that did not arrive
+  const fetchAgain = async () => {
+    setFetching(true);
+    const data = await apiJson(`/api/audio/library/${encodeURIComponent(trackId)}/samples/fetch`, {
+      method: 'POST',
+    }).catch(err => {
+      toast.error(`Could not fetch the sample files: ${err.message}`);
+      return null;
+    });
+    setFetching(false);
+    if (!data) return;
+    if (data.filled === missing) toast.success('All sample files received');
+    else if (data.filled > 0) toast.success(`${data.filled} of ${missing} sample files received`);
+    else toast.error('No sample file received: see the reasons below');
+    onFetched();
+  };
+
   return (
     <div
       className="mt-2 text-xs text-[var(--color-text-secondary)]"
@@ -81,6 +102,17 @@ const PeerSamples = ({ samples }) => {
           </li>
         ))}
       </ul>
+      {missing > 0 && (
+        <button
+          onClick={fetchAgain}
+          disabled={fetching}
+          className="btn btn-secondary mt-2 inline-flex items-center gap-1.5 min-h-[44px]"
+          data-testid="track-peer-samples-fetch"
+        >
+          {fetching ? <Spinner size={14} inline /> : <RefreshCw className="w-3.5 h-3.5" />}
+          Fetch the missing files again
+        </button>
+      )}
     </div>
   );
 };
@@ -407,7 +439,11 @@ export default function TrackLibrary() {
                   )}
                 </span>
               </div>
-              <PeerSamples samples={selectedTrack.provenance?.samples} />
+              <PeerSamples
+                samples={selectedTrack.provenance?.samples}
+                trackId={selectedTrack.id}
+                onFetched={loadDetails}
+              />
               {needsReview(selectedTrack) && (
                 <>
                   <p className="mt-2 text-[var(--color-text-secondary)]">

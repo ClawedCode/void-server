@@ -1,7 +1,8 @@
 /**
  * Memory API Routes
  *
- * Provides REST endpoints for memory CRUD operations; graph visualization data is in memory-graph.js.
+ * Provides REST endpoints for memory CRUD operations. Graph visualization data is in memory-graph.js;
+ * entities, links, timelines and graph reasoning are in memory-graph-reasoning.js.
  */
 
 const express = require('express');
@@ -17,6 +18,7 @@ const { parseMemoryFilters, parseMemorySort } = require('../services/memory-list
 const { createHygieneRouter } = require('./memory-hygiene');
 const { createInboxRouter } = require('./memory-inbox');
 const { createGraphRouter } = require('./memory-graph');
+const { createMemoryGraphRouter } = require('./memory-graph-reasoning');
 const { parseScopeList } = require('../services/memory-scope');
 const retrievalSettings = require('../services/memory-retrieval-settings');
 const { HttpError } = require('../lib/http-error');
@@ -222,6 +224,10 @@ router.use('/hygiene', createHygieneRouter());
 
 // /api/memories/inbox/* - Proposed memories waiting for review (see memory-inbox.js)
 router.use('/inbox', createInboxRouter());
+
+// Entities, timelines, the model's graph proposals, reasoning and links between memories (see memory-graph.js).
+// Before /:id, so /entities and the others are not taken for memory ids.
+router.use('/', createMemoryGraphRouter());
 
 // GET /api/memories/:id - Get single memory
 router.get('/:id', async (req, res) => {
