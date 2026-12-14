@@ -19,7 +19,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0013](0013-issues-and-release-notes.md) | GitHub issues and release notes instead of PLAN.md and changelog fragments | Accepted |
 | [0014](0014-published-memory-records.md) | Published memory records: signed, content-addressed and append-only | Accepted |
 | [0015](0015-audio-engines.md) | Audio engines: Tone.js built in, copyleft engines installed by the owner | Accepted |
-| [0016](0016-response-quality-signals.md) | Response quality: separate local signals, never one score | Accepted |
+| [0018](0018-response-quality-signals.md) | Response quality: separate local signals, never one score | Accepted |
 
 ## Writing a new record
 

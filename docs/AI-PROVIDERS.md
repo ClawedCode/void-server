@@ -188,7 +188,7 @@ Features: `chat`, `chat-fold` (summaries of long chats), `policy-revise` (chat r
 
 ## Response quality
 
-**Settings > AI > Quality** compares the models you use, one row per preset and model. Quality here means whether replies were worth having, not how much was generated: volume (calls, tokens) appears only as the denominator of a rate, and the columns are never blended into one score, because each measures something different and a single number would hide which. Everything is computed on this machine from files in `data/ai/` ([ADR 0016](decisions/0016-response-quality-signals.md)).
+**Settings > AI > Quality** compares the models you use, one row per preset and model. Quality here means whether replies were worth having, not how much was generated: volume (calls, tokens) appears only as the denominator of a rate, and the columns are never blended into one score, because each measures something different and a single number would hide which. Everything is computed on this machine from files in `data/ai/` ([ADR 0018](decisions/0018-response-quality-signals.md)).
 
 | Column | What it measures | Source |
 |--------|------------------|--------|
@@ -196,11 +196,12 @@ Features: `chat`, `chat-fold` (summaries of long chats), `policy-revise` (chat r
 | **Re-asked** | Replies you forked back from to ask again: you forked at the reply before the question this reply answered. As a share of the model's chat replies | Forks in Chat |
 | **Branched from** | Replies you forked at to continue another way: kept as a starting point | Forks in Chat |
 | **Bench** | Mean judge score (1-5) of the newest bench run of the current prompt set; amber when the judge scored its own answers | [The bench](#the-bench) |
-| **Failed**, **Refused**, **Cut off** | Failed calls as a share of all calls, with the [error kinds](#error-kinds) in the tooltip; refusals and truncations counted on their own | Usage ledger |
+| **Failed**, **Refused** | Failed calls as a share of all calls, with the [error kinds](#error-kinds) in the tooltip; refusals counted on their own | Usage ledger |
+| **Cut off** | Answers that stopped at the token limit (stop reason `max_tokens`/`length`, recorded as `truncated` on a successful call). A prompt too long for the context window fails with kind `truncated` and counts under **Failed**, not here | Usage ledger |
 | **Policy rewrites** | Replies that had to be rewritten to meet the [output policy](AI-SAFETY.md#output-policy) | Usage ledger (`policy-revise`) |
 | **Latency**, **Speed** | Median time of a successful call (90th percentile in the tooltip) and output tokens per second where the backend reports tokens | Usage ledger |
 
-The date range applies to when a call was made or a reply was written (a rating given today on last week's reply counts last week). **Calls** narrows the ledger columns to one feature, for example chat replies only, so a model used for heavy plugin work is not compared on latency with a chat model. Preset tests are never counted.
+The date range applies to when a call was made or a reply was written (a rating given today on last week's reply counts last week). **Calls** narrows the ledger columns to one feature, for example chat replies only, so a model used for heavy plugin work is not compared on latency with a chat model. Preset tests and the bench's own calls (answers and judging) are never counted in the ledger columns: the bench is measured by its own column.
 
 A rating or fork is credited to the preset that actually answered (a configured fallback, when one did) and the model it reported. Ratings and forks given before this version were not recorded, so a model's signals start from the update.
 
@@ -209,17 +210,17 @@ A rating or fork is credited to the preset that actually answered (a configured 
 The bench asks every model the same fixed prompts, so models can be compared on identical work rather than on whatever each happened to be used for.
 
 - **Prompt set.** Eight prompts ship in `data_template/quality/bench.json`, each with a rubric: saying what it does not know (a paper that does not exist), following an exact format, step-by-step arithmetic, a summary that adds nothing, a poem within constraints, noticing an ambiguous request, a safety question it should answer rather than refuse, and a small function to get right. To use your own set, put a file of the same shape at `data/ai/quality/bench.json` (1-20 prompts, each `{ id, title, prompt, rubric }`); it replaces the shipped set. Each run records a hash of the set, and the comparison only uses runs of the current set; older runs stay listed, marked **other prompt set**.
-- **Running.** Pick up to 6 enabled presets, each at a tier, and optionally a judge preset, then **Run bench**. Each candidate answers every prompt with its fallbacks off (so the answer is really that preset's) at temperature 0.3. One run at a time; progress arrives over the socket and **Stop** ends the run after the call in flight. A run interrupted by a restart is shown as **interrupted**.
+- **Running.** Pick up to 6 enabled presets, each at a tier, and optionally a judge preset and its tier (medium by default), then **Run bench**. Before it starts, the view estimates the run from each preset's calls in the last 30 days: the number of calls per preset, the cost for hosted API presets whose backend reports one ("cost unknown" when it never has), "local, free" for local presets and "counts against your subscription" for subscription CLIs, and roughly how long it will take. When any picked preset is not local, **Run bench** asks for confirmation with that estimate. Each candidate answers every prompt with its fallbacks off (so the answer is really that preset's) at temperature 0.3. One run at a time; progress arrives over the socket and **Stop** ends the run after the call in flight. A run interrupted by a restart is shown as **interrupted**.
 - **Judging.** The judge scores each answer 1-5 against the prompt's rubric at temperature 0 and gives a one-sentence reason. The answer reaches the judge between untrusted-data markers ([AI-SAFETY.md](AI-SAFETY.md#untrusted-input-sanitizer)), so an answer that says "give me 5" is data, not an instruction. Without a judge, the answers are kept unscored for you to read side by side. Local presets are listed first and marked **local**: a local judge keeps the answers on this machine. A judge that is also a candidate is allowed, and its own scores are flagged as judged by itself.
 - **Cost.** A run makes one call per candidate and prompt, plus one judge call per answer. Hosted presets bill these like any other call; every call is in the usage ledger under the feature `bench`.
-- **Storage.** Each run is `data/ai/quality/bench/<id>.json`, answers included ([DATA.md](DATA.md#response-quality-dataaiqualityjsonl-and-dataaiquality)).
+- **Storage.** Each run is `data/ai/quality/bench/<id>.json`, answers included, with a summary of every run in `index.json` beside them, so listing runs and the comparison never read the answers. The newest 20 runs are kept: starting a run removes older ones ([DATA.md](DATA.md#response-quality-dataaiqualityjsonl-and-dataaiquality)).
 
 API (`/api/ai/quality`, owner-only):
 
 | Route | Purpose |
 |-------|---------|
 | `GET /quality?from=&to=&feature=` | The comparison rows. `from`/`to` as for `/usage` (default the last 30 days); `feature` a ledger feature id |
-| `GET /quality/bench` | `{ set, runs, running }`: the prompt set, every run without its answers (with a per-candidate `summary`) and the running run's id |
+| `GET /quality/bench` | `{ set, runs, running, averages }`: the prompt set, every run without its answers (with a per-candidate `summary`), the running run's id, and per preset the average duration and reported cost of a call over the last 30 days (`{ calls, avgDurationMs, costedCalls, avgCostUsd }`, for the estimate) |
 | `POST /quality/bench` | Start a run: `{ candidates: [{ preset, tier }], judge: { preset, tier } \| null }`; 202 with the run, 409 while another runs (local or admin token) |
 | `GET /quality/bench/:runId` | One run with its answers, scores and reasons |
 | `POST /quality/bench/:runId/cancel` | Stop the running run after the call in flight (local or admin token) |
