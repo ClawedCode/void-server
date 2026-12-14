@@ -5,8 +5,10 @@ const assert = require('node:assert/strict')
 const fs = require('fs')
 const path = require('path')
 const vm = require('vm')
+const { playerDocument, playerScripts } = require('./helpers/player-frame')
 
 const load = () => import('../../client/src/utils/audio-preview-frame.js')
+const loadIsolation = () => import('../../client/src/utils/player-frame.js')
 const AUDIO_COMPONENTS = path.join(__dirname, '../../client/src/components/audio')
 const APP = 'http://localhost:4401'
 
@@ -82,7 +84,9 @@ test('postToPreview and findPreviewWindow address the frame', async () => {
   assert.deepEqual(sent, [[{ type: 'play' }, '*']])
 
   const doc = (found) => ({ querySelector: (selector) => (selector === `.${PREVIEW_FRAME_CLASS}` ? found : null) })
-  assert.equal(findPreviewWindow(doc({ contentWindow: frame })), frame)
+  // The player is the wrapper's only frame
+  assert.equal(findPreviewWindow(doc({ contentWindow: [frame] })), frame)
+  assert.equal(findPreviewWindow(doc({ contentWindow: null })), null)
   assert.equal(findPreviewWindow(doc(null)), null)
 })
 
@@ -90,12 +94,13 @@ test('postToPreview and findPreviewWindow address the frame', async () => {
 const startFrame = async (t, parentOrigin = APP) => {
   const { buildPreviewDocument } = await load()
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
-  const script = /<script>([\s\S]*?)<\/script>/.exec(buildPreviewDocument(parentOrigin))[1]
+  const script = playerScripts(playerDocument(buildPreviewDocument(parentOrigin, '')))[0]
   const posted = []
   const listeners = { message: [], click: [], keydown: [] }
+  // The app is the player's parent's parent (the wrapper sits between them)
   const parent = { postMessage: (message, targetOrigin) => posted.push({ message, targetOrigin }) }
   const win = {
-    parent,
+    parent: { parent },
     addEventListener: (type, fn) => listeners[type].push(fn),
     removeEventListener: (type, fn) => { listeners[type] = listeners[type].filter(l => l !== fn) }
   }
@@ -225,26 +230,53 @@ test('a frame whose audio is blocked says so and starts on a click inside it', a
   assert.deepEqual([listeners.click.length, listeners.keydown.length], [0, 0])
 })
 
-test('the app origin is written into the frame as inert data', async () => {
+test('the app origin is written into the player as inert data', async () => {
   const { buildPreviewDocument } = await load()
-  const html = buildPreviewDocument('</script><script>window.x = 1</script>')
-  assert.equal(html.match(/<\/script>/g).length, 2, 'only the two script elements end')
+  const html = playerDocument(buildPreviewDocument('</script><script>window.x = 1</script>', ''))
+  assert.equal(html.match(/<\/script>/g).length, 3, 'only the isolation, Tone.js and player scripts end')
   assert.match(html, /\\u003c\/script>\\u003cscript>window\.x = 1/)
 })
 
-test('the frame loads the Tone.js build the app serves, never a third-party script', async () => {
+test('the player gets the installed Tone.js build as text, never from a URL', async () => {
   const { buildPreviewDocument } = await load()
-  const html = buildPreviewDocument(APP, `${APP}/assets/Tone-abc123.js`)
+  const build = 'window.Tone = { note: "</script>ü" }'
+  const html = playerDocument(buildPreviewDocument(APP, build))
   const sources = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]*)"/g)].map(m => m[1])
-  assert.deepEqual(sources, [`${APP}/assets/Tone-abc123.js`])
-  // The URL is an attribute value: it cannot end the attribute or the element
-  const hostile = buildPreviewDocument(APP, `${APP}/x.js"><script>window.x = 1</script>`)
-  assert.equal(hostile.match(/<script\b/g).length, 2)
-  assert.match(hostile, /x\.js&quot;>&lt;script>window\.x = 1&lt;\/script>"/)
+  assert.equal(sources.length, 1)
+  assert.match(sources[0], /^data:text\/javascript;charset=utf-8;base64,/)
+  assert.equal(Buffer.from(sources[0].split(',')[1], 'base64').toString('utf8'), build)
 
   // The player passes the installed package's build, the one the server-side renderer runs
   const player = fs.readFileSync(path.join(AUDIO_COMPONENTS, 'AudioPreviewPlayer.jsx'), 'utf8')
-  assert.equal(player.includes("from 'tone/build/Tone.js?url'"), true)
-  const frameSource = fs.readFileSync(path.join(__dirname, '../../client/src/utils/audio-preview-frame.js'), 'utf8')
-  assert.equal(/https?:\/\//.test(frameSource), false, 'the frame names no network origin')
+  assert.equal(player.includes("import('tone/build/Tone.js?raw')"), true)
+  for (const file of ['audio-preview-frame.js', 'player-frame.js', 'strudel-preview-frame.js']) {
+    const frameSource = fs.readFileSync(path.join(__dirname, '../../client/src/utils', file), 'utf8')
+    assert.equal(/https?:\/\//.test(frameSource), false, `${file} names no network origin`)
+  }
+})
+
+test('the wrapper holds only the sandboxed player, and both documents carry the no-network policy', async () => {
+  const { buildPreviewDocument } = await load()
+  const { PLAYER_CSP, NETWORK_GLOBALS } = await loadIsolation()
+  const wrapper = buildPreviewDocument(APP, '')
+  assert.equal(/<script/.test(wrapper.replace(/srcdoc="[^"]*"/, '')), false, 'the wrapper runs no script')
+  assert.match(wrapper, /<iframe sandbox="allow-scripts" allow="autoplay" srcdoc="/)
+  assert.equal(wrapper.match(/<iframe/g).length, 1)
+  for (const doc of [wrapper.replace(/srcdoc="[^"]*"/, ''), playerDocument(wrapper)]) {
+    assert.ok(doc.includes(`<meta http-equiv="Content-Security-Policy" content="${PLAYER_CSP}">`))
+    assert.ok(doc.includes('<meta http-equiv="x-dns-prefetch-control" content="off">'))
+  }
+  const csp = Object.fromEntries(PLAYER_CSP.split(';').map(d => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]))
+  for (const directive of ['default-src', 'img-src', 'media-src', 'font-src', 'frame-src', 'child-src', 'object-src', 'form-action', 'base-uri']) {
+    assert.deepEqual(csp[directive], ["'none'"], directive)
+  }
+  assert.deepEqual(csp['connect-src'], ['data:', 'blob:'])
+  assert.deepEqual(csp['worker-src'], ['blob:'])
+  assert.deepEqual(csp['require-trusted-types-for'], ["'script'"])
+  assert.deepEqual(csp['trusted-types'], ['default'])
+  assert.equal(/https?:|\*/.test(PLAYER_CSP), false, 'no host is allowed')
+  // The isolation script comes first in the player
+  const player = playerDocument(wrapper)
+  assert.ok(player.indexOf('createPolicy') < player.indexOf('<script src='))
+  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'speechSynthesis']) assert.ok(NETWORK_GLOBALS.includes(name), name)
 })

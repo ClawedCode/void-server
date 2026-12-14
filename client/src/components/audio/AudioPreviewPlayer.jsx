@@ -6,6 +6,7 @@ import {
   PREVIEW_FRAME_CLASS,
   PREVIEW_SANDBOX,
   buildPreviewDocument,
+  playerWindow,
   postToPreview,
   readPreviewMessage,
 } from '../../utils/audio-preview-frame.js';
@@ -14,17 +15,19 @@ import { buildStrudelPreviewDocument } from '../../utils/strudel-preview-frame.j
 // eslint-disable-next-line no-restricted-imports
 import { apiFetch, apiJson } from '../../utils/api';
 import { DEFAULT_ENGINE } from '../../lib/audioEngines.js';
-// The installed Tone.js build (the one the server-side renderer uses), emitted as a static asset
-import toneScriptUrl from 'tone/build/Tone.js?url';
-
-const PREVIEW_DOCUMENT = buildPreviewDocument(
-  window.location.origin,
-  new URL(toneScriptUrl, window.location.href).href
-);
-
 const CLICK_AGAIN = 'Click play again to start audio';
 
-const send = (iframeRef, message) => postToPreview(iframeRef.current?.contentWindow, message);
+const send = (iframeRef, message) => postToPreview(playerWindow(iframeRef.current), message);
+
+// The Tone.js frame document, built once: the installed Tone.js build (the one the server-side renderer
+// uses) goes in as text, loaded with the first player that plays
+let toneDocument = null;
+const loadToneDocument = () => {
+  toneDocument ??= import('tone/build/Tone.js?raw').then(({ default: source }) =>
+    buildPreviewDocument(window.location.origin, source)
+  );
+  return toneDocument;
+};
 
 // The owner's installed Strudel build, fetched once per page load (it is never in the bundle)
 let strudelBuild = null;
@@ -75,9 +78,7 @@ export default function AudioPreviewPlayer({
   compact = false,
   onProgressUpdate,
 }) {
-  const [frameDocument, setFrameDocument] = useState(
-    engine === 'strudel' ? null : PREVIEW_DOCUMENT
-  );
+  const [frameDocument, setFrameDocument] = useState(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -92,7 +93,7 @@ export default function AudioPreviewPlayer({
   useEffect(() => {
     const handleMessage = event => {
       // Only messages from our own sandboxed iframe, reduced to the known fields
-      const message = readPreviewMessage(event, iframeRef.current?.contentWindow);
+      const message = readPreviewMessage(event, playerWindow(iframeRef.current));
       if (!message) return;
 
       const { type, error: msgError, started, currentTime, duration } = message;
@@ -157,7 +158,7 @@ export default function AudioPreviewPlayer({
         setIframeLoaded(true);
         return;
       }
-      strudelDocument(toneJsCode, durationSec).then(
+      (engine === 'strudel' ? strudelDocument(toneJsCode, durationSec) : loadToneDocument()).then(
         doc => {
           setFrameDocument(doc);
           setIframeLoaded(true);

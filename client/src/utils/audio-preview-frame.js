@@ -1,7 +1,8 @@
 // The audio preview frame: track code (Tone.js) is run inside an <iframe sandbox="allow-scripts">.
 // Without allow-same-origin the frame has an opaque origin, so the code cannot read the app's storage
-// (where the owner key lives), reach the app's DOM, or call the API as the owner. The app and the frame
-// talk only through the messages below; everything the frame sends is treated as untrusted.
+// (where the owner key lives), reach the app's DOM, or call the API as the owner. The player is nested in
+// a wrapper document and cannot reach any host (player-frame.js). The app and the player talk only
+// through the messages below; everything the player sends is treated as untrusted.
 //
 // App -> frame: { type: 'init', code } | 'play' | 'stop' | 'mute' | 'unmute' | 'rewind'
 //               | { type: 'mute-instrument' | 'unmute-instrument', instrumentType }
@@ -11,6 +12,10 @@
 // 'blocked': the browser did not let the frame start audio on the app's click (Safari wants the
 // click inside the frame's own document). The player then lays the frame over its play button, so
 // the next click lands in the frame and starts playback.
+
+import { dataScript, playerHead, playerWindow, wrapPlayerDocument } from './player-frame.js';
+
+export { playerWindow };
 
 export const PREVIEW_FRAME_CLASS = 'audio-preview-iframe';
 export const PREVIEW_SANDBOX = 'allow-scripts';
@@ -73,11 +78,12 @@ export const readPreviewMessage = (event, frameWindow) => {
 // code and playback commands.
 export const postToPreview = (frameWindow, message) => frameWindow?.postMessage(message, '*');
 
-// The first preview frame on the page (the mood page has one player and a timeline that follows it)
+// The player of the first preview frame on the page (the mood page has one player and a timeline that
+// follows it)
 export const findPreviewWindow = (doc = globalThis.document) =>
-  doc?.querySelector(`.${PREVIEW_FRAME_CLASS}`)?.contentWindow ?? null;
+  playerWindow(doc?.querySelector(`.${PREVIEW_FRAME_CLASS}`));
 
-// The frame's script. It answers only its parent, and only at the app's origin. The track code is run by
+// The player's script. It answers only the app (its parent's parent), and only at the app's origin. The track code is run by
 // a direct eval inside the message handler, so its `var`s land in that scope: the helpers carry a
 // `preview` prefix to stay clear of names a track would use.
 const frameScript = parentOrigin => `
@@ -87,7 +93,8 @@ const frameScript = parentOrigin => `
 
     (() => {
     const previewParentOrigin = ${JSON.stringify(parentOrigin).replace(/</g, '\\u003c')};
-    const previewPost = (message) => window.parent.postMessage(message, previewParentOrigin);
+    const previewApp = window.parent.parent;
+    const previewPost = (message) => previewApp.postMessage(message, previewParentOrigin);
 
     const previewVolumes = () => {
       const volumes = {};
@@ -137,7 +144,7 @@ const frameScript = parentOrigin => `
     };
 
     window.addEventListener('message', async (event) => {
-      if (event.source !== window.parent || event.origin !== previewParentOrigin) return;
+      if (event.source !== previewApp || event.origin !== previewParentOrigin) return;
       if (!event.data || typeof event.data !== 'object') return;
       const { type, instrumentType, code } = event.data;
 
@@ -230,17 +237,15 @@ const frameScript = parentOrigin => `
     })();
 `;
 
-const escapeAttribute = value =>
-  String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-
-// The frame's document (its srcdoc). parentOrigin is the app's own origin (window.location.origin);
-// toneUrl is the absolute URL of the Tone.js build the app serves (the installed package, copied at build
-// time), loaded by a plain <script>, which an opaque-origin frame may do.
-export const buildPreviewDocument = (parentOrigin, toneUrl) => `
-<!DOCTYPE html>
+// The frame's document (its srcdoc): the wrapper around the player. parentOrigin is the app's own origin
+// (window.location.origin); toneSource is the text of the installed Tone.js build (the one the
+// server-side renderer runs), put in as a data: script so the player loads nothing from a URL.
+export const buildPreviewDocument = (parentOrigin, toneSource) =>
+  wrapPlayerDocument(`<!DOCTYPE html>
 <html>
 <head>
-  <script src="${escapeAttribute(toneUrl)}">${'<'}/script>
+  ${playerHead()}
+  ${dataScript(toneSource)}
   <style>
     html, body { margin: 0; padding: 0; height: 100%; background: transparent; cursor: pointer; }
   </style>
@@ -249,4 +254,4 @@ export const buildPreviewDocument = (parentOrigin, toneUrl) => `
   <script>${frameScript(parentOrigin)}${'<'}/script>
 </body>
 </html>
-`;
+`);

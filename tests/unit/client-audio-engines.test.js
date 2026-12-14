@@ -6,6 +6,7 @@ const assert = require('node:assert/strict')
 const fs = require('fs')
 const path = require('path')
 const vm = require('vm')
+const { playerDocument, playerScripts } = require('./helpers/player-frame')
 const { createRandom } = require('../../server/lib/media-render/page-runtime')
 
 const loadLib = () => import('../../client/src/lib/audioEngines.js')
@@ -41,22 +42,19 @@ test('the Software card pill follows the install state', async () => {
   assert.deepEqual(installPill({ state: 'not-installed' }), ['muted', 'Not installed'])
 })
 
-test('the frame document: no network in its CSP, the build inline as a data: script, the app origin escaped', async () => {
-  const { buildStrudelPreviewDocument, STRUDEL_PREVIEW_CSP } = await loadFrame()
+test('the frame document: the shared no-network player, the build inline as a data: script, the app origin escaped', async () => {
+  const { buildStrudelPreviewDocument } = await loadFrame()
+  const { PLAYER_CSP } = await import('../../client/src/utils/player-frame.js')
   const build = 'var strudel = { note: "ünïcode </script>" }'
-  const doc = buildStrudelPreviewDocument(`${APP}</script>`, { build, samples: { 'samples/a.wav': 'AAAA' } })
-  assert.ok(doc.includes(`content="${STRUDEL_PREVIEW_CSP}"`))
-  const csp = Object.fromEntries(STRUDEL_PREVIEW_CSP.split(';').map(d => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]))
-  assert.deepEqual(csp['default-src'], ["'none'"])
-  assert.deepEqual(csp['connect-src'], ['data:', 'blob:'])
-  assert.deepEqual(csp['worker-src'], ["'none'"])
-  assert.deepEqual(csp['form-action'], ["'none'"])
-  assert.deepEqual(csp['base-uri'], ["'none'"])
-  assert.ok(!/https?:/.test(STRUDEL_PREVIEW_CSP), 'no host is allowed')
+  const wrapper = buildStrudelPreviewDocument(`${APP}</script>`, { build, samples: { 'samples/a.wav': 'AAAA' } })
+  assert.match(wrapper, /<iframe sandbox="allow-scripts" allow="autoplay" srcdoc="/)
+  const doc = playerDocument(wrapper)
+  assert.ok(doc.includes(`content="${PLAYER_CSP}"`))
+  assert.ok(doc.indexOf('createPolicy') < doc.indexOf('Math.random'), 'the isolation script runs first')
   const encoded = /src="data:text\/javascript;charset=utf-8;base64,([^"]+)"/.exec(doc)[1]
   assert.equal(Buffer.from(encoded, 'base64').toString('utf8'), build)
-  // Only the four script elements of the document close in it
-  assert.equal(doc.split('</script>').length - 1, 3)
+  // Only the isolation, sandbox, build and player scripts close in it
+  assert.equal(doc.split('</script>').length - 1, 4)
   assert.ok(!doc.includes(`${APP}</script>`))
 })
 
@@ -75,9 +73,10 @@ const startFrame = async (t, { evalFails = false, blocked = false } = {}) => {
   const { buildStrudelPreviewDocument } = await loadFrame()
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
   const doc = buildStrudelPreviewDocument(APP, { build: '', samples: { 'samples/kick.wav': Buffer.from('RIFF').toString('base64') }, durationSec: 4 })
-  const scripts = [...doc.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1])
+  const scripts = playerScripts(playerDocument(doc))
   const posted = []
   const listeners = { message: [], click: [], keydown: [] }
+  // The app is the player's parent's parent (the wrapper sits between them)
   const parent = { postMessage: (message, targetOrigin) => posted.push({ message, targetOrigin }) }
   const fetched = []
   const context = { currentTime: 10, state: blocked ? 'suspended' : 'running', resume () { if (!blocked) this.state = 'running'; return Promise.resolve() } }
@@ -110,7 +109,7 @@ const startFrame = async (t, { evalFails = false, blocked = false } = {}) => {
     })
   }
   const win = {
-    parent,
+    parent: { parent },
     strudel: S,
     fetch: async (url) => { fetched.push(url); return 'real' },
     addEventListener: (type, fn) => listeners[type].push(fn),
