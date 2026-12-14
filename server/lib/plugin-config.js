@@ -40,7 +40,7 @@ const RESERVED_MOUNT_SEGMENTS = new Set([
   'audio', 'images', 'renders', 'walkthroughs',
   // Core API prefixes (/api/<segment>)
   'ai', 'audit', 'backup', 'client-errors', 'dashboard', 'features', 'imagegen', 'incidents', 'jobs', 'mcp',
-  'media', 'notifications', 'owner', 'pm2', 'policy', 'queues', 'secrets', 'server', 'system', 'version'
+  'media', 'notifications', 'owner', 'pm2', 'policy', 'queues', 'secrets', 'server', 'speech', 'system', 'version'
 ])
 
 // Why a mount path is refused, or null when it is usable
