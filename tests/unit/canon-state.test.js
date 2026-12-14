@@ -1,4 +1,5 @@
-// Canon state (ADR 0028): threshold signatures, steward hand-over, forks, pending and stale versions, proposals.
+// Canon state (ADR 0028): threshold signatures, steward hand-over, following a pinned version, forks that are never
+// resolved silently, pending and stale versions, proposals.
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const nacl = require('tweetnacl')
@@ -25,11 +26,13 @@ const genesis = (signer, stewards, threshold, records = [rec(1)]) => doc(signer,
 const version = (signer, canon, prev, fields) => doc(signer, { kind: 'version', canon: canon.cid, seq: prev.doc.seq + 1, prev: prev.cid, name: prev.doc.name, stewards: prev.doc.stewards, threshold: prev.doc.threshold, records: prev.doc.records, accepts: [], ...fields })
 const approve = (signer, canon, target) => doc(signer, { kind: 'approve', canon: canon.cid, target: target.cid })
 const propose = (signer, canon, target, add, remove = []) => doc(signer, { kind: 'propose', canon: canon.cid, target: target.cid, add, remove })
+// The state as a server that subscribed at the genesis (or at `pin`) sees it
+const follow = (g, docs, pin = g.cid) => resolveCanon(g.cid, docs, { pin })
 
 test('early stewardship: one steward, threshold 1, each version counts at once', () => {
   const g = genesis(a, [a], 1)
   const v2 = version(a, g, g, { records: [rec(1), rec(2)] })
-  const state = resolveCanon(g.cid, [v2, g])
+  const state = follow(g, [v2, g])
   assert.equal(state.head.cid, v2.cid)
   assert.deepEqual(state.head.records, [rec(1), rec(2)])
   assert.deepEqual(state.versions.map((v) => v.status), ['superseded', 'current'])
@@ -41,8 +44,8 @@ test('the order the documents arrive in never changes the state', () => {
   const v2 = version(a, g, g, { records: [rec(3)] })
   const v2b = approve(b, g, v2)
   const docs = [g, ga, v2, v2b]
-  const first = resolveCanon(g.cid, docs)
-  assert.deepEqual(resolveCanon(g.cid, [...docs].reverse()), first)
+  const first = follow(g, docs)
+  assert.deepEqual(follow(g, [...docs].reverse()), first)
   assert.equal(first.head.cid, v2.cid)
 })
 
@@ -50,29 +53,29 @@ test('a version short of the threshold is pending with its signatures counted', 
   const g = genesis(a, [a, b, c], 2)
   const gb = approve(b, g, g)
   const v2 = version(a, g, g, { records: [rec(9)] })
-  let state = resolveCanon(g.cid, [g, gb, v2])
+  let state = follow(g, [g, gb, v2])
   assert.equal(state.head.cid, g.cid)
   const pending = state.versions.find((v) => v.cid === v2.cid)
   assert.equal(pending.status, 'pending')
   assert.deepEqual(pending.signers, [a.key])
   assert.equal(pending.needed, 2)
-  state = resolveCanon(g.cid, [g, gb, v2, approve(c, g, v2)])
+  state = follow(g, [g, gb, v2, approve(c, g, v2)])
   assert.equal(state.head.cid, v2.cid)
 })
 
 test('a genesis without its threshold has no current version', () => {
   const g = genesis(a, [a, b], 2)
-  const state = resolveCanon(g.cid, [g])
+  const state = follow(g, [g])
   assert.equal(state.head, null)
   assert.equal(state.versions[0].status, 'pending')
-  assert.equal(resolveCanon(g.cid, [g, approve(b, g, g)]).head.cid, g.cid)
+  assert.equal(follow(g, [g, approve(b, g, g)]).head.cid, g.cid)
 })
 
 test('approvals and versions by keys that are not stewards count for nothing', () => {
   const g = genesis(a, [a, b], 2)
   const gb = approve(b, g, g)
   const v2 = version(outsider, g, g, { records: [] })
-  const state = resolveCanon(g.cid, [g, gb, v2, approve(outsider, g, v2), approve(a, g, v2)])
+  const state = follow(g, [g, gb, v2, approve(outsider, g, v2), approve(a, g, v2)])
   assert.equal(state.head.cid, g.cid)
   assert.deepEqual(state.versions.find((v) => v.cid === v2.cid).signers, [a.key])
 })
@@ -83,10 +86,10 @@ test('community control: stewards hand over by the same threshold, and then the 
   const v2 = version(a, g, g, { stewards: [a.key, b.key, c.key].sort(), threshold: 2 })
   // The founder alone can no longer move the canon
   const v3 = version(a, g, v2, { records: [] })
-  let state = resolveCanon(g.cid, [g, v2, v3])
+  let state = follow(g, [g, v2, v3])
   assert.equal(state.head.cid, v2.cid)
   assert.equal(state.versions.find((v) => v.cid === v3.cid).status, 'pending')
-  state = resolveCanon(g.cid, [g, v2, v3, approve(c, g, v3)])
+  state = follow(g, [g, v2, v3, approve(c, g, v3)])
   assert.equal(state.head.cid, v3.cid)
   assert.deepEqual(state.head.records, [])
 })
@@ -94,49 +97,136 @@ test('community control: stewards hand over by the same threshold, and then the 
 test('a version that skips a seq or follows an unknown version is orphaned', () => {
   const g = genesis(a, [a], 1)
   const skip = doc(a, { kind: 'version', canon: g.cid, seq: 3, prev: g.cid, name: 'Loom', stewards: [a.key], threshold: 1, records: [], accepts: [] })
-  const state = resolveCanon(g.cid, [g, skip])
+  const state = follow(g, [g, skip])
   assert.equal(state.head.cid, g.cid)
   assert.equal(state.versions.find((v) => v.cid === skip.cid).status, 'orphaned')
 })
 
-test('a fork is reported; more signatures win, then the later version', () => {
+test('without a pin there is no head, only a proposed one the owner confirms', () => {
+  const g = genesis(a, [a, b], 1)
+  const x = version(a, g, g, { records: [rec(5)] })
+  const y = version(b, g, g, { records: [rec(6)] })
+  const state = resolveCanon(g.cid, [g, x, y, approve(b, g, x)])
+  assert.equal(state.head, null)
+  assert.equal(state.pin, null)
+  assert.equal(state.proposedHead.cid, x.cid, 'more signatures')
+  assert.equal(state.forked, true)
+  assert.deepEqual(state.versions.map((v) => v.status), ['counted', 'counted', 'counted'])
+})
+
+test('a fork is never resolved: the head stays at the pin and both branches are shown', () => {
   const g = genesis(a, [a, b, c], 1)
   const x = version(a, g, g, { records: [rec(5)] })
   const y = version(b, g, g, { records: [rec(6)] })
-  let state = resolveCanon(g.cid, [g, x, y])
-  assert.equal(state.forks, 1)
-  assert.equal(state.head.cid, y.cid) // equal signatures: the later createdAt
-  assert.equal(state.versions.find((v) => v.cid === x.cid).status, 'fork-lost')
-  state = resolveCanon(g.cid, [g, x, y, approve(c, g, x)])
-  assert.equal(state.head.cid, x.cid)
+  const state = follow(g, [g, x, y, approve(c, g, x)])
+  assert.equal(state.head.cid, g.cid)
+  assert.equal(state.forked, true)
+  assert.equal(state.forks.length, 1)
+  assert.equal(state.forks[0].at, g.cid)
+  assert.deepEqual(state.forks[0].branches.map((br) => [br.cid, br.signers.length, br.tip.cid]).sort(), [[x.cid, 2, x.cid], [y.cid, 1, y.cid]].sort())
+  assert.deepEqual([x, y].map((v) => state.versions.find((s) => s.cid === v.cid).status), ['held', 'held'])
 })
 
-test('a pending version that follows an earlier version once another counted is stale', () => {
+test('a retired steward cannot roll the canon back: a branch off an old version stops the head where it is', () => {
+  const [d, e] = [keyOf(15), keyOf(16)]
+  const g = genesis(a, [a], 1, [rec(1), rec(2)])
+  // The founder hands the canon to three stewards, two of whom sign each change, and is no longer one of them
+  const handover = version(a, g, g, { stewards: [b.key, c.key, d.key].sort(), threshold: 2 })
+  const line = [g, handover]
+  let prev = handover
+  for (let i = 0; i < 20; i++) {
+    const v = version(b, g, prev, { records: [rec(1), rec(2), rec(100 + i)] })
+    line.push(v, approve(c, g, v))
+    prev = v
+  }
+  const followed = follow(g, line, handover.cid)
+  assert.equal(followed.head.cid, prev.cid)
+  assert.equal(followed.head.seq, 22)
+  assert.equal(followed.forked, false)
+
+  // The founder's key signs another seq 2, dated as late as the format allows, making itself sole steward of nothing
+  const rollback = doc(a, { kind: 'version', canon: g.cid, seq: 2, prev: g.cid, name: 'Loom', stewards: [a.key, e.key].sort(), threshold: 1, records: [], accepts: [], createdAt: '9999-12-31T23:59:59.999Z' })
+  const attacked = follow(g, [...line, rollback], prev.cid)
+  assert.equal(attacked.head.cid, prev.cid, 'the head stays at the last accepted version')
+  assert.deepEqual(attacked.head.records, [rec(1), rec(2), rec(119)])
+  assert.equal(attacked.forked, true)
+  assert.equal(attacked.versions.find((v) => v.cid === rollback.cid).status, 'branch')
+  const branches = attacked.forks[0].branches
+  assert.equal(branches.find((br) => br.cid === rollback.cid).followed, false)
+  assert.equal(branches.find((br) => br.cid === handover.cid).followed, true)
+  // A longer branch signed by the old key alone changes nothing either
+  const longer = [rollback]
+  for (let i = 0; i < 25; i++) longer.push(version(a, g, longer[longer.length - 1], { records: [] }))
+  assert.equal(follow(g, [...line, ...longer], prev.cid).head.cid, prev.cid)
+  // Even a server still pinned at the hand-over does not move past the fork
+  assert.equal(follow(g, [...line, ...longer], handover.cid).head.cid, handover.cid)
+})
+
+test('createdAt never orders anything: a far-future date does not pick the proposed head', () => {
+  const g = genesis(a, [a, b], 1)
+  const early = version(a, g, g, { records: [rec(5)] })
+  const late = doc(b, { kind: 'version', canon: g.cid, seq: 2, prev: g.cid, name: 'Loom', stewards: g.doc.stewards, threshold: 1, records: [rec(6)], accepts: [], createdAt: '9999-12-31T23:59:59.999Z' })
+  const state = resolveCanon(g.cid, [g, early, late])
+  assert.equal(state.proposedHead.cid, [early.cid, late.cid].sort()[1], 'equal signatures: the larger CID, whatever the dates')
+})
+
+test('current stewards signing two successors fork the canon at the head', () => {
+  const g = genesis(a, [a, b, c], 2)
+  const gb = approve(b, g, g)
+  const v2 = version(a, g, g, { records: [rec(2)] })
+  const base = [g, gb, v2, approve(b, g, v2)]
+  assert.equal(follow(g, base).head.cid, v2.cid)
+  const x = version(a, g, v2, { records: [rec(3)] })
+  const y = version(b, g, v2, { records: [rec(4)] })
+  const state = follow(g, [...base, x, approve(c, g, x), y, approve(c, g, y)], v2.cid)
+  assert.equal(state.head.cid, v2.cid)
+  assert.equal(state.forked, true)
+  assert.equal(state.forks[0].at, v2.cid)
+  assert.equal(state.forks[0].branches.length, 2)
+})
+
+test('the owner follows a branch by pinning it, and the head advances along it again', () => {
+  const g = genesis(a, [a, b], 1)
+  const x = version(a, g, g, { records: [rec(5)] })
+  const y = version(b, g, g, { records: [rec(6)] })
+  const x3 = version(a, g, x, { records: [rec(7)] })
+  const docs = [g, x, y, x3]
+  assert.equal(follow(g, docs).head.cid, g.cid)
+  const repinned = follow(g, docs, x.cid)
+  assert.equal(repinned.head.cid, x.cid, 'still forked, so the pin itself')
+  assert.equal(repinned.versions.find((v) => v.cid === x3.cid).status, 'held')
+  assert.equal(follow(g, docs, x3.cid).head.cid, x3.cid)
+  assert.equal(repinned.versions.find((v) => v.cid === y.cid).status, 'branch')
+})
+
+test('a pending version that follows an earlier version on the followed line is stale', () => {
   const g = genesis(a, [a, b], 2)
   const gb = approve(b, g, g)
   const x = version(a, g, g, { records: [rec(7)] })
   const y = version(b, g, g, { records: [rec(8)] })
-  const state = resolveCanon(g.cid, [g, gb, x, y, approve(b, g, x)])
+  const state = follow(g, [g, gb, x, y, approve(b, g, x)])
   assert.equal(state.head.cid, x.cid)
   assert.equal(state.versions.find((v) => v.cid === y.cid).status, 'stale')
 })
 
-test('proposals are open until a counted version accepts them', () => {
+test('proposals are open until a version on the followed line accepts them', () => {
   const g = genesis(a, [a], 1)
   const p = propose(outsider, g, g, [rec(4)])
   const q = propose(outsider, g, g, [], [rec(1)])
   const v2 = version(a, g, g, { records: [rec(1), rec(4)], accepts: [p.cid] })
-  const state = resolveCanon(g.cid, [g, p, q, v2])
-  assert.deepEqual(state.proposals.map((x) => [x.cid, x.status, x.acceptedIn]), [[p.cid, 'accepted', v2.cid], [q.cid, 'open', null]])
+  const state = follow(g, [g, p, q, v2])
+  assert.deepEqual(state.proposals.map((x) => [x.cid, x.status, x.acceptedIn]).sort(), [[p.cid, 'accepted', v2.cid], [q.cid, 'open', null]].sort())
 })
 
-test('documents of another canon are left out, and approvals of versions not held are counted as stray', () => {
+test('documents of another canon are left out; a pin not held is reported', () => {
   const g = genesis(a, [a], 1)
   const other = genesis(b, [b], 1)
   const foreign = version(b, other, other, { records: [] })
-  const stray = doc(a, { kind: 'approve', canon: g.cid, target: rec(99) })
-  const state = resolveCanon(g.cid, [g, foreign, stray, other])
+  const state = follow(g, [g, foreign, other])
   assert.equal(state.versions.length, 1)
-  assert.equal(state.strayApprovals, 1)
+  assert.equal(state.pinMissing, false)
+  const missing = follow(g, [g], rec(99))
+  assert.equal(missing.head, null)
+  assert.equal(missing.pinMissing, true)
   assert.throws(() => resolveCanon(rec(1), [g]), /genesis not found/)
 })

@@ -50,7 +50,9 @@ const VERSION_STATUS = {
   superseded: 'Earlier',
   pending: 'Waiting for signatures',
   stale: 'Stale',
-  'fork-lost': 'Lost a fork',
+  counted: 'Signed',
+  held: 'Held: the canon forked',
+  branch: 'On a conflicting branch',
   orphaned: 'Does not follow',
 };
 export const versionStatusLabel = status => VERSION_STATUS[status] || status;
@@ -88,3 +90,12 @@ export const weightLine = (weights, weighers) =>
     .filter(w => weights?.[w.id])
     .map(w => `${w.label} ${weights[w.id].value}`)
     .join(' · ');
+
+// One branch of a fork as short text: where it leads, who signed its first version, and its date (shown only)
+export const branchLine = branch => {
+  const { tip, signers, createdAt } = branch;
+  const who = (signers || []).map(shortCid).join(', ');
+  const records = `${tip.records} record${tip.records === 1 ? '' : 's'}`;
+  const date = createdAt ? ` · dated ${new Date(createdAt).toLocaleString()}` : '';
+  return `Leads to version ${tip.seq} (${records}) · signed by ${who || 'nobody'}${date}`;
+};

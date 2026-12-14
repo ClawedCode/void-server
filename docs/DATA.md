@@ -360,18 +360,18 @@ The settings and state of the job that mirrors peers' published records ([FEDERA
 
 ### Canons (`data/federation/canons/`)
 
-Canon documents: versions, approvals and proposals of the canons this server created, subscribed to or was sent ([FEDERATION.md](FEDERATION.md#canons), [ADR 0028](decisions/0028-canons-govern-published-records.md)). Append-only like the record store.
+Canon documents: versions, approvals and proposals of the canons this server created, subscribed to or was sent ([FEDERATION.md](FEDERATION.md#canons), [ADR 0028](decisions/0028-canons-govern-published-records.md)). Append-only like the record store, except that proposals no version accepted are dropped over a cap.
 
 | File | Contents |
 |------|----------|
 | `objects/<cid>.json` | The canonical bytes of one canon document, named by its CID. Written once (atomically, 0600), never rewritten or deleted |
-| `log.jsonl` | One line per document, appended only (0600): `{ at, cid, kind, canon, author, origin }`, `origin` `own` (signed here) or `received` |
+| `log.jsonl` | One line per document, appended only (0600): `{ at, cid, kind, canon, author, origin }`, `origin` `own` (signed here) or `received`. A proposal dropped over the cap (20 open per author, 200 per canon, oldest first) gets a later `{ ..., event: "dropped" }` line, and its object file goes |
 
 A snapshot restore adds the documents the disk lacks, appends the snapshot's log lines it does not have, and never overwrites or deletes a document, with or without the delete option (the same rule as published records); the canon store then reads its log again.
 
 ### Canon subscriptions (`data/federation/canon-subscriptions.json`)
 
-The owner's canon subscriptions, written atomically: `{ subscriptions: { [canon CID]: { canon, active, mode, subscribedAt, unsubscribedAt, history, lastSync, lastHead, error, entries } } }`. `mode` is `review` or `auto`; `history` the last 50 `{ at, action, mode? }` (subscribe, mode, unsubscribe); `entries`, by record CID, what bringing that record in last did (`{ outcome, at, memoryId?, inboxId?, error? }`). Unsubscribing sets `active` to `false` and keeps everything else. Deleting the file unsubscribes from every canon (their memories leave chat recall) and forgets the outcomes; it deletes no memory or document.
+The owner's canon subscriptions, written atomically: `{ subscriptions: { [canon CID]: { canon, active, mode, subscribedAt, unsubscribedAt, checkpoint, lastHead, history, lastSync, error, entries } } }`. `mode` is `review` or `auto`; `checkpoint` the version the owner confirmed or followed last and `lastHead` the last version accepted since (the followed head only advances from it, and stays there while the canon is forked); `history` the last 50 `{ at, action, mode?, version? }` (subscribe, mode, follow, unsubscribe); a canon created here, or whose genesis a steward here approved, has an entry with `active` false that pins it; `entries`, by record CID, what bringing that record in last did (`{ outcome, at, memoryId?, inboxId?, error? }`). Unsubscribing sets `active` to `false` and keeps everything else. Deleting the file unsubscribes from every canon (their memories leave chat recall), forgets the checkpoints (each canon asks for a version to be confirmed again) and the outcomes; it deletes no memory or document.
 
 Memories of a canon's records are ordinary memory nodes with the scope `canon:<canon CID>`; one whose record the canon no longer lists has `canonRemovedAt` (when it was noticed), taken off again if the canon lists it again.
 

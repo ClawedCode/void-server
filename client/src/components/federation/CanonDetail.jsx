@@ -17,6 +17,7 @@ import {
   versionStatusLabel,
   weightLine,
 } from './canonsView';
+import { ForkBranches, ProposedVersion } from './CanonFork';
 
 const post = (path, body, method = 'POST') =>
   apiJson(`/api/federation/canons/${path}`, { method, ...(body && { body }) }).catch(err => {
@@ -268,6 +269,23 @@ const CanonDetail = ({ canon, onChanged }) => {
   const head = view.versions.find(v => v.cid === view.head);
   const pending = view.versions.filter(v => v.status === 'pending');
   const others = view.versions.filter(v => v.status !== 'pending').reverse();
+  const proposed = view.proposedHead && view.versions.find(v => v.cid === view.proposedHead.cid);
+
+  const follow = async (version, confirmFirst) => {
+    if (confirmFirst) {
+      const ok = await confirm({
+        title: `Follow version ${version.seq}`,
+        body: 'The canon follows this branch from now on. Records its list leaves out go out of recall (nothing is deleted), and you can follow the other branch again later.',
+        confirmLabel: 'Follow this branch',
+      });
+      if (!ok) return;
+    }
+    run(
+      version.cid,
+      () => post(`${canon}/follow/${version.cid}`),
+      `Following version ${version.seq}`
+    );
+  };
 
   const unsubscribe = async () => {
     const ok = await confirm({
@@ -282,9 +300,43 @@ const CanonDetail = ({ canon, onChanged }) => {
     <div className="mt-3 space-y-5 border-l-2 border-void-border pl-3" data-testid="canon-detail">
       {view.description && <p className="text-sm text-void-fg-secondary">{view.description}</p>}
 
+      {!view.followed && proposed && (
+        <Section title="Choose the version you follow">
+          <p className="text-sm text-void-fg-secondary">
+            You do not follow a version of this canon yet. Confirm this one as your checkpoint: the
+            canon then only moves to versions its stewards sign after it.
+          </p>
+          <ProposedVersion version={proposed} />
+          <button
+            type="button"
+            className={PRIMARY}
+            disabled={busy === proposed.cid}
+            onClick={() => follow(proposed, false)}
+          >
+            Follow version {proposed.seq}
+          </button>
+        </Section>
+      )}
+
+      {view.forked && (
+        <Section title="Forked">
+          <p className="text-sm text-warning" role="alert">
+            Stewards signed conflicting versions, which means some steward key was misused (a
+            retired steward&apos;s key can still sign). The canon is never moved to a branch on its
+            own: {view.followed ? `you keep following version ${view.seq}` : 'nothing is followed'}{' '}
+            until you choose one.
+          </p>
+          <ForkBranches forks={view.forkPoints} onFollow={v => follow(v, true)} busy={busy} />
+        </Section>
+      )}
+
       <Section title="Subscription">
         <div className="flex flex-wrap items-center gap-2">
-          {sub?.active ? (
+          {!view.followed ? (
+            <p className="text-sm text-void-fg-muted">
+              Choose the version you follow before subscribing.
+            </p>
+          ) : sub?.active ? (
             <>
               <CustomSelect
                 className={`${SELECT} min-w-[16rem]`}
@@ -336,6 +388,12 @@ const CanonDetail = ({ canon, onChanged }) => {
             </button>
           )}
         </div>
+        {view.checkpoint && (
+          <p className="text-xs text-void-fg-muted">
+            Checkpoint: version {view.versions.find(v => v.cid === view.checkpoint)?.seq ?? '?'} (
+            {shortCid(view.checkpoint)}){view.followed ? ` · following version ${view.seq}` : ''}
+          </p>
+        )}
         <p className="text-xs text-void-fg-muted">
           Recalled under the scope <code className="font-mono break-all">{view.scope}</code>
           {sub?.lastSync ? ` · last sync ${new Date(sub.lastSync).toLocaleString()}` : ''}
@@ -350,7 +408,9 @@ const CanonDetail = ({ canon, onChanged }) => {
       <Section title={head ? `Records in version ${head.seq}` : 'Records'}>
         {!head ? (
           <p className="text-sm text-void-fg-muted">
-            The first version is waiting for its stewards&apos; signatures.
+            {proposed
+              ? 'Choose the version you follow to see its records.'
+              : 'The first version is waiting for its stewards\u2019 signatures.'}
           </p>
         ) : head.records.length === 0 ? (
           <p className="text-sm text-void-fg-muted">This version lists no records.</p>
@@ -369,11 +429,7 @@ const CanonDetail = ({ canon, onChanged }) => {
             ))}
           </ol>
         )}
-        <p className="text-xs text-void-fg-muted">
-          {stewardLine(view.threshold, view.stewards)}
-          {view.forks > 0 &&
-            ' · stewards signed two versions after the same one: the one more of them signed counts'}
-        </p>
+        <p className="text-xs text-void-fg-muted">{stewardLine(view.threshold, view.stewards)}</p>
       </Section>
 
       {pending.length > 0 && (

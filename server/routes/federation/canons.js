@@ -3,12 +3,13 @@
 // GET  /api/federation/canons                         canons held here and subscribed, with whether this server can sign
 // POST /api/federation/canons                         create a canon you steward (201), body { name, description?, stewards?, threshold?, records?, note? }
 // POST /api/federation/canons/import/:cid             fetch a canon document someone sent (version, approval, proposal) with what it depends on
-// POST /api/federation/canons/subscribe/:cid          subscribe to the canon a document belongs to (201), body { mode?: "review" | "auto" }
+// POST /api/federation/canons/subscribe/:cid          subscribe at a confirmed version (201), body { mode?: "review" | "auto", head? }; without head or an earlier pin, answers 200 { confirm: true, proposed } and subscribes nothing
 // GET  /api/federation/canons/doc/:cid                the canonical bytes of a held canon document (peers: verified or trusted)
 // GET  /api/federation/canons/:canon                  the canon's state: versions, signatures, proposals with weights, subscription
-// GET  /api/federation/canons/:canon/docs             the CIDs of every document held for a canon (peers: verified or trusted)
+// GET  /api/federation/canons/:canon/docs             a page of the CIDs held for a canon, ?offset=, { docs, next } (peers: verified or trusted)
 // POST /api/federation/canons/:canon/unsubscribe      leave a canon: its memories leave recall and stay in the graph
 // PUT  /api/federation/canons/:canon/subscription     change the subscription, body { mode: "review" | "auto" }
+// POST /api/federation/canons/:canon/follow/:version  follow this version (a branch of a fork, or the proposed one): the pin moves there
 // POST /api/federation/canons/:canon/sync             fetch the canon's documents from peers and bring its records in now
 // POST /api/federation/canons/:canon/versions         sign the next version as a steward (201), body any of { name, description, stewards, threshold, records, accepts, note }
 // POST /api/federation/canons/:canon/approve/:version  sign a pending version as a steward (201)
@@ -47,9 +48,10 @@ router.post('/canons/import/:cid', admin, async (req, res) => {
 });
 
 router.post('/canons/subscribe/:cid', admin, async (req, res) => {
-  const { mode } = body(req);
-  const result = await getCanonService().subscribe(req.params.cid, { mode });
-  audit.record(req, 'federation.canon.subscribe', result.canon, { mode: result.mode });
+  const { mode, head } = body(req);
+  const result = await getCanonService().subscribe(req.params.cid, { mode, head });
+  if (result.confirm) return res.json({ success: true, ...result });
+  audit.record(req, 'federation.canon.subscribe', result.canon, { mode: result.mode, checkpoint: result.checkpoint });
   res.status(201).json({ success: true, ...result });
 });
 
@@ -65,7 +67,8 @@ router.get('/canons/:canon', admin, async (req, res) => {
 });
 
 router.get('/canons/:canon/docs', ...peer, async (req, res) => {
-  res.json({ success: true, docs: await getCanonService().docsFor(req.params.canon) });
+  const offset = Number.parseInt(req.query.offset, 10);
+  res.json({ success: true, ...(await getCanonService().docsFor(req.params.canon, Number.isInteger(offset) ? offset : 0)) });
 });
 
 router.post('/canons/:canon/unsubscribe', admin, async (req, res) => {
@@ -78,6 +81,12 @@ router.put('/canons/:canon/subscription', admin, async (req, res) => {
   const { mode } = body(req);
   const result = await getCanonService().setMode(req.params.canon, mode);
   audit.record(req, 'federation.canon.mode', req.params.canon, { mode });
+  res.json({ success: true, ...result });
+});
+
+router.post('/canons/:canon/follow/:version', admin, async (req, res) => {
+  const result = await getCanonService().follow(req.params.canon, req.params.version);
+  audit.record(req, 'federation.canon.follow', req.params.canon, { version: req.params.version });
   res.json({ success: true, ...result });
 });
 

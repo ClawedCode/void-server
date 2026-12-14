@@ -1,6 +1,7 @@
 // Append-only store of canon documents: one immutable object file per CID plus a JSON-lines log, like the record
-// store. Nothing is ever dropped or rewritten: canon documents are small public statements, and a canon's history
-// is the documents themselves. The log is the index, rebuilt on load.
+// store. Nothing is rewritten: canon documents are small public statements, and a canon's history is the documents
+// themselves. The one exception is a proposal no version accepted, dropped when a canon holds more than its cap
+// (the log gains a `dropped` line and the object file goes). The log is the index, rebuilt on load.
 const fs = require('fs')
 const path = require('path')
 const { writeFileAtomic, withLock } = require('../../../lib/atomic-json')
@@ -34,7 +35,9 @@ const createCanonStore = ({ dir = dataPath('federation', 'canons'), now = () => 
       })
       for (const line of text.split('\n')) {
         const entry = line ? safeParse(line) : null
-        if (entry && typeof entry.cid === 'string' && typeof entry.canon === 'string' && !entries.has(entry.cid)) entries.set(entry.cid, entry)
+        if (!entry || typeof entry.cid !== 'string' || typeof entry.canon !== 'string') continue
+        if (entry.event === 'dropped') entries.delete(entry.cid)
+        else if (!entries.has(entry.cid)) entries.set(entry.cid, entry)
       }
     })().catch((err) => {
       loading = null
@@ -64,6 +67,20 @@ const createCanonStore = ({ dir = dataPath('federation', 'canons'), now = () => 
       await fs.promises.appendFile(logFile, `${JSON.stringify(entry)}\n`, { mode: 0o600 })
       entries.set(cid, entry)
       return { added: true }
+    })
+  }
+
+  // Drops a held document: a dropped line in the log, then the object file goes. Resolves whether it was held.
+  const drop = async (cid) => {
+    await load()
+    return withLock(lock, async () => {
+      const entry = entries.get(cid)
+      if (!entry) return false
+      const line = { at: now().toISOString(), event: 'dropped', cid, kind: entry.kind, canon: entry.canon, author: entry.author, origin: entry.origin }
+      await fs.promises.appendFile(logFile, `${JSON.stringify(line)}\n`, { mode: 0o600 })
+      entries.delete(cid)
+      await fs.promises.rm(objectFile(cid), { force: true })
+      return true
     })
   }
 
@@ -102,7 +119,7 @@ const createCanonStore = ({ dir = dataPath('federation', 'canons'), now = () => 
     return [...new Set([...entries.values()].filter((e) => e.cid === e.canon).map((e) => e.canon))]
   }
 
-  return { load, reload, add, get, has, list, docsOf, canons }
+  return { load, reload, add, drop, get, has, list, docsOf, canons }
 }
 
 let shared = null

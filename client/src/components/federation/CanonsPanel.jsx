@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { useVisibleRefetch } from '../../hooks/useVisibleRefetch';
 import FederationCard from './FederationCard';
 import CanonDetail from './CanonDetail';
+import { ForkBranches, ProposedVersion } from './CanonFork';
 import { CopyButton, CustomSelect, EmptyState, LoadError, Spinner } from '../ui';
 import { apiJson } from '../../utils/api';
 import {
@@ -20,34 +21,44 @@ import {
   subscriptionLine,
 } from './canonsView';
 
-// Subscribe by any CID of a canon's documents: the canon it belongs to is fetched with its history
+// Subscribe by any CID of a canon's documents: the canon it belongs to is fetched with its history, then the owner
+// confirms the version to follow (the checkpoint), unless an earlier subscription left one
 const SubscribeCard = ({ onDone }) => {
   const [cid, setCid] = useState('');
   const [mode, setMode] = useState('review');
   const [busy, setBusy] = useState(false);
+  const [proposal, setProposal] = useState(null);
   const valid = isCid(cid.trim());
 
-  const submit = async e => {
-    e.preventDefault();
-    if (!valid || busy) return;
+  const send = async head => {
     setBusy(true);
     const answer = await apiJson(`/api/federation/canons/subscribe/${cid.trim()}`, {
       method: 'POST',
-      body: { mode },
+      body: head ? { mode, head } : { mode },
     }).catch(err => {
       toast.error(err.message);
       return null;
     });
     setBusy(false);
     if (!answer) return;
+    if (answer.confirm) {
+      setProposal(answer);
+      return;
+    }
     const tried = answer.sync?.imported?.length ?? 0;
     toast.success(
       answer.sync?.error
         ? `Subscribed. The first sync did not finish: ${answer.sync.error}`
-        : `Subscribed: ${tried} record${tried === 1 ? '' : 's'} brought in`
+        : `Subscribed at version ${shortCid(answer.checkpoint)}: ${tried} record${tried === 1 ? '' : 's'} brought in`
     );
     setCid('');
+    setProposal(null);
     onDone();
+  };
+
+  const submit = e => {
+    e.preventDefault();
+    if (valid && !busy) send(null);
   };
 
   return (
@@ -64,7 +75,10 @@ const SubscribeCard = ({ onDone }) => {
           <input
             className={FIELD}
             value={cid}
-            onChange={e => setCid(e.target.value)}
+            onChange={e => {
+              setCid(e.target.value);
+              setProposal(null);
+            }}
             placeholder="bafkrei..."
             spellCheck={false}
             autoComplete="off"
@@ -86,9 +100,46 @@ const SubscribeCard = ({ onDone }) => {
             A canon CID starts with bafkrei and is 59 characters long.
           </p>
         )}
-        <button type="submit" className={PRIMARY} disabled={!valid || busy}>
-          {busy ? 'Subscribing...' : 'Subscribe'}
-        </button>
+        {proposal ? (
+          <div
+            className="space-y-3 rounded border border-void-border p-3"
+            data-testid="canons-subscribe-confirm"
+          >
+            <p className="text-sm text-void-fg-secondary">
+              Follow this version? It becomes your checkpoint: from here on the canon only moves to
+              versions its stewards sign after it, and a conflicting branch is shown to you instead
+              of being followed.
+            </p>
+            <ProposedVersion version={proposal.proposed} />
+            {proposal.forked && (
+              <div className="space-y-2" role="alert">
+                <p className="text-sm text-warning">
+                  This canon has forked: stewards signed conflicting versions. The version above is
+                  only a suggestion (more signatures, then the larger CID); make sure it is the
+                  branch you mean to follow.
+                </p>
+                <ForkBranches forks={proposal.forks} />
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={PRIMARY}
+                disabled={busy}
+                onClick={() => send(proposal.proposed.cid)}
+              >
+                {busy ? 'Subscribing...' : `Follow version ${proposal.proposed.seq} and subscribe`}
+              </button>
+              <button type="button" className={BTN} onClick={() => setProposal(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button type="submit" className={PRIMARY} disabled={!valid || busy}>
+            {busy ? 'Fetching the canon...' : 'Subscribe'}
+          </button>
+        )}
       </form>
     </FederationCard>
   );
@@ -229,6 +280,11 @@ const CanonRow = ({ canon, open, onToggle, onChanged }) => (
       {canon.forks > 0 && (
         <span className="text-xs px-2 py-0.5 rounded border border-error/30 bg-error/10 text-error shrink-0">
           Forked
+        </span>
+      )}
+      {!canon.followed && canon.proposedHead && (
+        <span className="text-xs px-2 py-0.5 rounded border border-warning/30 bg-warning/10 text-warning shrink-0">
+          Version not chosen
         </span>
       )}
       <code className="text-xs font-mono text-void-fg-muted shrink-0" title={canon.canon}>

@@ -20,10 +20,12 @@ test('stewardLine reads the threshold in words', async () => {
 })
 
 test('labels for outcomes, statuses, subscriptions and weights', async () => {
-  const { outcomeLabel, versionStatusLabel, subscriptionLine, weightLine, shortCid, isCid } = await load()
+  const { outcomeLabel, versionStatusLabel, subscriptionLine, weightLine, shortCid, isCid, branchLine } = await load()
   assert.equal(outcomeLabel('local'), 'You already have it')
   assert.equal(outcomeLabel(undefined), 'Not tried yet')
   assert.equal(versionStatusLabel('pending'), 'Waiting for signatures')
+  assert.equal(versionStatusLabel('branch'), 'On a conflicting branch')
+  assert.match(branchLine({ tip: { seq: 22, records: 1 }, signers: ['GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB'], createdAt: null }), /^Leads to version 22 \(1 record\) · signed by GmaDrppBC7P5…/)
   assert.equal(subscriptionLine({ active: true, mode: 'auto' }), 'Subscribed, records accepted automatically')
   assert.equal(subscriptionLine({ active: false, unsubscribedAt: 'x' }), 'Unsubscribed: its memories are out of recall')
   assert.equal(subscriptionLine(null), 'Not subscribed')
