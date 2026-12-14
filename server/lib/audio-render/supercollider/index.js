@@ -1,0 +1,267 @@
+// The SuperCollider audio engine (GPL-3.0, an external program the owner installs). The code builds a
+// Score (docs/MEDIA.md, SuperCollider); sclang turns it into an OSC score and scsynth renders it in
+// non-real-time mode to raw float samples. By default both run in a throwaway Docker container built from
+// docker/supercollider (./docker.js); native mode runs an installed sclang/scsynth with the server's
+// permissions, and only for code the owner wrote or saved. render() returns Float32 channel data for the
+// shared result pipeline (checks, 16-bit WAV, analysis) in services/audio-render-service.js.
+const crypto = require('crypto')
+const fs = require('fs')
+const fsp = fs.promises
+const os = require('os')
+const path = require('path')
+const { execFile } = require('child_process')
+const { HttpError } = require('../../http-error')
+const { RenderCodeError } = require('../../media-render/runner')
+const { validateRenderOptions } = require('../validate')
+const { checkCode, assertRenderableCode } = require('./check')
+const { IMAGE, CONTEXT_DIR, LIMITS, dockerRunArgs, inspectImage } = require('./docker')
+const { runStep } = require('./process')
+const { parseEvents, parseSyntaxError, parseServerErrors, deinterleave } = require('./output')
+const { createSettingsStore } = require('./settings')
+
+const ID = 'supercollider'
+const NAME = 'SuperCollider'
+const LICENSE = 'GPL-3.0'
+const SEED = 1 // as the Tone.js renderer: the same code gives the same audio
+// build-score.scd starts the piece one block (64 frames) in, after a synth that seeds scsynth's random
+// generator; those frames are dropped
+const PREROLL_FRAMES = 64
+const RENDER_TIMEOUT_MS = 10 * 60 * 1000
+const PROBE_TIMEOUT_MS = 10000
+// scsynth renders whole blocks past the end; anything beyond this much extra is not a render of the score
+const AUDIO_SLACK_BYTES = 1024 * 1024
+const BUILD_SCORE = path.join(CONTEXT_DIR, 'build-score.scd')
+const MAC_APP = '/Applications/SuperCollider.app/Contents'
+const NATIVE_CANDIDATES = {
+  sclang: [`${MAC_APP}/MacOS/sclang`],
+  scsynth: [`${MAC_APP}/Resources/scsynth`]
+}
+const SOFTWARE = 'Settings › AI › Software'
+
+const execFileP = (file, args) => new Promise((resolve, reject) => {
+  execFile(file, args, { timeout: PROBE_TIMEOUT_MS, windowsHide: true }, (err, stdout, stderr) => {
+    if (err) return reject(Object.assign(err, { stderr: String(stderr) }))
+    resolve({ stdout: String(stdout), stderr: String(stderr) })
+  })
+})
+
+// A program on PATH, or null
+const whichOnPath = (command) => {
+  for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+    const candidate = path.join(dir, command)
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate
+  }
+  return null
+}
+
+const isDockerHost = () => require('../../../services/version-service').isDocker()
+
+/**
+ * Where a track's code came from, for native mode: 'owner' (written, or opened and saved, by the owner),
+ * 'ai' (written by a model and not saved by the owner since) or 'peer' (received from another server).
+ */
+const NATIVE_REFUSALS = {
+  peer: 'This code came from a peer',
+  ai: 'This code was written by an AI and has not been saved by you since'
+}
+const nativeRefusal = (origin) => {
+  if (origin === 'owner') return null
+  const why = NATIVE_REFUSALS[origin] || 'Where this code came from is not known'
+  return `${why}. Native SuperCollider runs code with the server's own permissions, so it only runs code you wrote or opened and saved yourself: open the track, check the code and save it, or switch SuperCollider back to the Docker sandbox.`
+}
+
+const createSuperColliderEngine = ({
+  settings = createSettingsStore(),
+  exec = execFileP,
+  spawn,
+  which = whichOnPath,
+  exists = fs.existsSync,
+  isDocker = isDockerHost,
+  platform = process.platform,
+  tmpRoot = os.tmpdir(),
+  limits = LIMITS,
+  timeoutMs = RENDER_TIMEOUT_MS
+} = {}) => {
+  const findNative = (configured, command) =>
+    configured || which(command) || (platform === 'darwin' ? NATIVE_CANDIDATES[command].find(exists) : null) || null
+
+  const nativePrograms = (current) => ({ sclang: findNative(current.sclang, 'sclang'), scsynth: findNative(current.scsynth, 'scsynth') })
+
+  const dockerStatus = async () => {
+    if (isDocker()) {
+      return { installed: false, available: false, reason: 'Not available while void-server itself runs in Docker: run the server natively to render SuperCollider in its sandbox', image: null }
+    }
+    const image = await inspectImage(exec)
+    const summary = { name: IMAGE, present: image.present, current: image.current, version: image.version }
+    if (image.docker === 'missing') return { installed: false, available: false, reason: `Needs Docker: install Docker, then build the SuperCollider image in ${SOFTWARE}`, image: summary }
+    if (image.docker === 'down') return { installed: false, available: false, reason: 'Docker is not running: start Docker and try again', image: summary }
+    if (!image.present) return { installed: false, available: false, reason: `Build the SuperCollider image in ${SOFTWARE} (GPL-3.0, built on this machine)`, image: summary }
+    if (!image.current) return { installed: true, available: false, reason: `The SuperCollider image is out of date: update it in ${SOFTWARE}`, image: summary }
+    return { installed: true, available: true, reason: null, image: summary }
+  }
+
+  const nativeStatus = (current) => {
+    if (platform === 'win32') return { installed: false, available: false, reason: 'Native SuperCollider rendering is not supported on Windows: use the Docker sandbox', native: null }
+    const found = nativePrograms(current)
+    const native = { sclang: !!found.sclang, scsynth: !!found.scsynth }
+    const missing = Object.keys(found).filter(name => !found[name])
+    if (missing.length) {
+      return { installed: false, available: false, reason: `${missing.join(' and ')} not found: install SuperCollider or set the program paths`, native }
+    }
+    return { installed: true, available: true, reason: null, native }
+  }
+
+  // -> { id, name, license, mode, sandboxed, installed, available, reason, liveSupported, image | native }
+  const status = async () => {
+    const current = await settings.read()
+    const state = current.mode === 'native' ? nativeStatus(current) : await dockerStatus()
+    return { id: ID, name: NAME, license: LICENSE, mode: current.mode, sandboxed: current.mode !== 'native', liveSupported: false, ...state }
+  }
+
+  // Static checks and render options -> { ok, errors, warnings, options }; bad options are a 400
+  const check = (code, options = {}) => ({ ...checkCode(code), options: validateRenderOptions(options, '') })
+
+  // The outcome of the step that ran the code -> a RenderCodeError for problems with the code, or null
+  const codeProblem = (log) => {
+    const events = parseEvents(log)
+    if (events.syntax) {
+      const { message, line, column } = parseSyntaxError(log)
+      const where = line ? ` (line ${line}${column ? `, column ${column}` : ''})` : ''
+      return { events, error: new RenderCodeError(`Syntax error: ${message}${where}`, { line, column }) }
+    }
+    if (events.error) return { events, error: new RenderCodeError(events.error) }
+    return { events, error: null }
+  }
+
+  // A step that did not finish normally -> the error to report, or null
+  const stepFailure = (result, { label, timeLimitMs }) => {
+    if (result.aborted) return new Error('The render was cancelled')
+    if (result.timedOut) return new RenderCodeError(`${label} took longer than ${Math.round(timeLimitMs / 1000)} s; the code may never finish`)
+    if (result.overflow) return new RenderCodeError(`${label} produced more audio than the requested length: the render was stopped`)
+    if (result.error) return new Error(`${label} could not start: ${result.error.message}`)
+    return null
+  }
+
+  const exitFailure = (result, label) => {
+    if (result.code === 137 || result.signal === 'SIGKILL') {
+      return new RenderCodeError(`${label} was stopped: it ran out of memory (limit ${limits.memory}) or time`)
+    }
+    const tail = result.log.trim().split('\n').slice(-3).join(' ').slice(-300)
+    return new Error(`${label} exited with code ${result.code}${tail ? `: ${tail}` : ''}`)
+  }
+
+  const renderDocker = async ({ inputDir, durationSec, sampleRate, channels, signal, maxAudioBytes, onAudioBytes }) => {
+    const name = `void-sc-render-${crypto.randomBytes(6).toString('hex')}`
+    const result = await runStep({
+      command: 'docker',
+      args: dockerRunArgs({ name, inputDir, durationSec, sampleRate, channels, seed: SEED, timeLimitSec: timeoutMs / 1000, limits }),
+      audioFd: 1,
+      maxAudioBytes,
+      timeoutMs,
+      signal,
+      onAudioBytes,
+      // Stops and removes the container, also one created after the CLI was killed
+      kill: async () => {
+        await exec('docker', ['rm', '-f', name]).catch(() => {})
+        setTimeout(() => exec('docker', ['rm', '-f', name]).catch(() => {}), 5000).unref()
+      },
+      spawn
+    })
+    const failure = stepFailure(result, { label: 'The SuperCollider render', timeLimitMs: timeoutMs })
+    if (failure) throw failure
+    const { events, error } = codeProblem(result.log)
+    if (error) throw error
+    if (result.code !== 0) throw exitFailure(result, 'The SuperCollider container')
+    return { audio: result.audio, log: result.log, events }
+  }
+
+  const renderNative = async ({ programs, jobDir, durationSec, sampleRate, channels, signal, maxAudioBytes, onAudioBytes }) => {
+    const env = { ...process.env, QT_QPA_PLATFORM: 'offscreen' }
+    const started = Date.now()
+    const scorePath = path.join(jobDir, 'score.osc')
+    const built = await runStep({
+      command: programs.sclang,
+      args: [BUILD_SCORE, path.join(jobDir, 'piece.scd'), scorePath, String(durationSec), String(SEED), String(sampleRate), String(channels)],
+      env,
+      cwd: jobDir,
+      timeoutMs,
+      signal,
+      spawn
+    })
+    const buildFailure = stepFailure(built, { label: 'sclang', timeLimitMs: timeoutMs })
+    if (buildFailure) throw buildFailure
+    const { events, error } = codeProblem(built.log)
+    if (error) throw error
+    if (built.code !== 0 || !events.scored) throw exitFailure(built, 'sclang')
+
+    const remaining = Math.max(1000, timeoutMs - (Date.now() - started))
+    const synth = await runStep({
+      command: programs.scsynth,
+      args: ['-i', '0', '-o', String(channels), '-m', '65536', '-D', '0', '-R', '0', '-N', scorePath, '_', '/dev/fd/3', String(sampleRate), 'raw', 'float'],
+      env,
+      cwd: jobDir,
+      audioFd: 3,
+      maxAudioBytes,
+      timeoutMs: remaining,
+      signal,
+      onAudioBytes,
+      spawn
+    })
+    const synthFailure = stepFailure(synth, { label: 'scsynth', timeLimitMs: remaining })
+    if (synthFailure) throw synthFailure
+    if (synth.code !== 0) throw exitFailure(synth, 'scsynth')
+    return { audio: synth.audio, log: `${built.log}\n${synth.log}`, events }
+  }
+
+  /**
+   * { code, durationSec, sampleRate, channels, signal, onProgress, origin } (options as
+   * validateRenderOptions returns them; origin as for nativeRefusal) ->
+   * { sampleRate, channelData, pageErrors, warnings, mode }
+   */
+  const render = async ({ code, durationSec, sampleRate, channels, signal, onProgress = () => {}, origin } = {}) => {
+    const { warnings: codeWarnings } = assertRenderableCode(code)
+    const current = await settings.read()
+    const native = current.mode === 'native'
+    if (native) {
+      const refusal = nativeRefusal(origin)
+      if (refusal) throw new HttpError(403, refusal)
+    }
+    const state = native ? nativeStatus(current) : await dockerStatus()
+    if (!state.available) throw new HttpError(503, `SuperCollider is not available: ${state.reason}`)
+
+    const frames = Math.round(durationSec * sampleRate)
+    const expectedBytes = (frames + PREROLL_FRAMES) * channels * 4
+    const jobDir = await fsp.mkdtemp(path.join(tmpRoot, 'void-sc-'))
+    try {
+      // The container runs as an unprivileged user that must be able to read the mounted input
+      const inputDir = path.join(jobDir, 'in')
+      await fsp.mkdir(inputDir, { mode: 0o755 })
+      await fsp.chmod(jobDir, 0o755)
+      await fsp.writeFile(path.join(inputDir, 'piece.scd'), code, { mode: 0o644 })
+      const step = {
+        durationSec,
+        sampleRate,
+        channels,
+        signal,
+        maxAudioBytes: expectedBytes + AUDIO_SLACK_BYTES,
+        onAudioBytes: (bytes) => onProgress(Math.min(1, bytes / expectedBytes))
+      }
+      const { audio, log, events } = native
+        ? await renderNative({ ...step, programs: nativePrograms(current), jobDir: inputDir })
+        : await renderDocker({ ...step, inputDir })
+      const { channelData, framesReceived } = deinterleave(audio.subarray(PREROLL_FRAMES * channels * 4), channels, frames)
+      const warnings = [...codeWarnings, ...events.warnings]
+      if (framesReceived < frames) {
+        warnings.push({ code: 'short-render', message: `scsynth stopped ${((frames - framesReceived) / sampleRate).toFixed(2)} s before the end; the rest is silence` })
+      }
+      onProgress(1)
+      return { sampleRate, channelData, pageErrors: parseServerErrors(log), warnings, mode: current.mode }
+    } finally {
+      await fsp.rm(jobDir, { recursive: true, force: true })
+    }
+  }
+
+  return { id: ID, name: NAME, license: LICENSE, status, check, render, settings }
+}
+
+module.exports = { createSuperColliderEngine, nativeRefusal, ID, NAME, LICENSE, SEED, PREROLL_FRAMES }
