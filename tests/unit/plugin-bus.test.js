@@ -17,13 +17,15 @@ const declare = (pluginName, raw) => {
   return bus
 }
 
+const ECHO = {
+  provides: { measure: { description: 'Length of a text', input: TEXT, output: LEN } },
+  emits: { said: { description: 'Something was said', payload: TEXT } }
+}
+
 // Two plugins: "echo" provides measure and emits said; "caller" requests echo.measure and hears echo.said
 function pair (options) {
   const bus = createPluginBus({ log: () => {}, ...options })
-  bus.register('void-plugin-echo', declare('void-plugin-echo', {
-    provides: { measure: { description: 'Length of a text', input: TEXT, output: LEN } },
-    emits: { said: { description: 'Something was said', payload: TEXT } }
-  }))
+  bus.register('void-plugin-echo', declare('void-plugin-echo', ECHO))
   bus.register('void-plugin-caller', declare('void-plugin-caller', {
     requests: ['echo.measure'],
     subscribes: ['echo.said']
@@ -300,5 +302,62 @@ test('a worker thread uses the bus through its port, with the same checks bound 
   // Closing the port removes the handler the thread registered
   await worker.terminate()
   await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(bus.snapshot().plugins.find(p => p.name === 'void-plugin-echo').provides[0].live, false)
+})
+
+// A worker thread for echo on this port; resolves once it registered its handler
+async function startWorker (t, port, offset) {
+  const worker = new Worker(path.join(__dirname, 'helpers', 'bus-worker.js'), {
+    workerData: { busClient: CLIENT_PATH, busPort: port, offset },
+    transferList: [port]
+  })
+  t.after(() => worker.terminate())
+  await new Promise((resolve, reject) => {
+    worker.on('message', (msg) => { if (msg.ready) resolve(); if (msg.error) reject(new Error(msg.error)) })
+    worker.on('error', reject)
+  })
+  return worker
+}
+
+// Until a closed port's 'close' has run on the main thread
+const settle = () => new Promise(resolve => setTimeout(resolve, 50))
+
+test('after a reload, the old load and its worker port are refused and cannot touch the new handler', async (t) => {
+  const { bus, echo, caller } = pair()
+  const oldWorker = await startWorker(t, echo.port(), 100)
+  assert.deepEqual(await caller.request('echo.measure', { text: 'four' }), { length: 104 })
+
+  bus.unregister('void-plugin-echo')
+  bus.register('void-plugin-echo', declare('void-plugin-echo', ECHO))
+  const reloaded = bus.forPlugin('void-plugin-echo')
+  reloaded.handle('measure', ({ text }) => ({ length: text.length + 1 }))
+
+  // The old load's own handle is refused, and so is everything through the old port
+  assert.throws(() => echo.handle('measure', () => ({ length: 0 })), (err) => err.code === 'not-loaded')
+  assert.throws(() => echo.emit('said', { text: 'stale' }), (err) => err.code === 'not-loaded')
+  assert.throws(() => echo.port(), (err) => err.code === 'not-loaded')
+  const again = new Promise(resolve => oldWorker.on('message', (msg) => { if (msg.again) resolve(msg.again) }))
+  oldWorker.postMessage('handle-again')
+  assert.equal(await again, 'not-loaded')
+  assert.deepEqual(await caller.request('echo.measure', { text: 'four' }), { length: 5 })
+
+  // Closing the old port leaves the new load's handler in place
+  await oldWorker.terminate()
+  await settle()
+  assert.deepEqual(await caller.request('echo.measure', { text: 'four' }), { length: 5 })
+})
+
+test('a restarted worker keeps its handler when the port of the thread before it closes afterwards', async (t) => {
+  const { bus, echo, caller } = pair()
+  const first = await startWorker(t, echo.port(), 100)
+  const second = await startWorker(t, echo.port(), 200)
+  assert.deepEqual(await caller.request('echo.measure', { text: 'four' }), { length: 204 })
+
+  await first.terminate()
+  await settle()
+  assert.deepEqual(await caller.request('echo.measure', { text: 'four' }), { length: 204 })
+
+  await second.terminate()
+  await settle()
   assert.equal(bus.snapshot().plugins.find(p => p.name === 'void-plugin-echo').provides[0].live, false)
 })

@@ -108,15 +108,16 @@ function createPluginBus ({ now = Date.now, log = (line) => console.log(line), l
     stats.clear()
   }
 
-  // The live entry of a plugin calling the bus: refused once the plugin is unloaded, even if its code still runs
-  const caller = (pluginName) => {
+  // The live entry of a plugin calling the bus. An endpoint is bound to the entry of the load it was made for
+  // (`bound`), so once the plugin is unloaded or reloaded, code of the old load is refused even though it still runs.
+  const caller = (pluginName, bound) => {
     const entry = plugins.get(pluginName)
-    if (!entry) throw busError(403, 'not-loaded', `${pluginName} is not loaded`)
+    if (!entry || (bound && entry !== bound)) throw busError(403, 'not-loaded', `${pluginName} is not loaded`)
     return entry
   }
 
-  async function request (from, ref, input, { timeoutMs } = {}) {
-    const self = caller(from)
+  async function request (from, bound, ref, input, { timeoutMs } = {}) {
+    const self = caller(from, bound)
     if (!self.decl.requests.includes(ref)) {
       throw busError(403, 'undeclared', `${shortOf(from)} does not list "${String(ref).slice(0, 80)}" in bus.requests`)
     }
@@ -191,8 +192,8 @@ function createPluginBus ({ now = Date.now, log = (line) => console.log(line), l
     return output
   }
 
-  function handle (pluginName, method, handler) {
-    const self = caller(pluginName)
+  function handle (pluginName, bound, method, handler) {
+    const self = caller(pluginName, bound)
     if (!Object.hasOwn(self.decl.provides, method)) {
       throw busError(403, 'undeclared', `${shortOf(pluginName)} does not list "${String(method).slice(0, 48)}" in bus.provides`)
     }
@@ -201,8 +202,8 @@ function createPluginBus ({ now = Date.now, log = (line) => console.log(line), l
     self.handlers.set(method, handler)
   }
 
-  function emit (pluginName, event, payload) {
-    const self = caller(pluginName)
+  function emit (pluginName, bound, event, payload) {
+    const self = caller(pluginName, bound)
     const spec = self.decl.emits[event]
     if (!spec) throw busError(403, 'undeclared', `${shortOf(pluginName)} does not list "${String(event).slice(0, 48)}" in bus.emits`)
     if (!allow(self, 'events', limits.eventsPerMinute)) {
@@ -246,8 +247,8 @@ function createPluginBus ({ now = Date.now, log = (line) => console.log(line), l
     return queued
   }
 
-  function on (pluginName, ref, listener) {
-    const self = caller(pluginName)
+  function on (pluginName, bound, ref, listener) {
+    const self = caller(pluginName, bound)
     if (!self.decl.subscribes.includes(ref)) {
       throw busError(403, 'undeclared', `${shortOf(pluginName)} does not list "${String(ref).slice(0, 80)}" in bus.subscribes`)
     }
@@ -259,12 +260,13 @@ function createPluginBus ({ now = Date.now, log = (line) => console.log(line), l
   }
 
   // A MessagePort for a worker thread of the plugin: the thread's messages run through the same checks, bound to
-  // the plugin the port was made for. Handlers and listeners registered through it go away when the port closes.
-  function port (pluginName) {
-    caller(pluginName)
+  // the plugin load the port was made for (a port of an earlier load is refused like the load's own code). Closing
+  // the port removes only the handlers and listeners registered through it, never ones a later port or load set.
+  function port (pluginName, bound) {
+    const entry = caller(pluginName, bound)
     const { port1, port2 } = new MessageChannel()
     const calls = new Map()
-    const owned = { handlers: new Set(), offs: [] }
+    const owned = { handlers: new Map(), offs: [] } // method -> the handler this port registered
     let next = 0
     const post = (msg) => port1.postMessage(msg)
     const toWire = (err) => ({ status: err?.status || 500, code: err?.code || 'error', message: String(err?.message || 'failed').slice(0, 200) })
@@ -282,18 +284,19 @@ function createPluginBus ({ now = Date.now, log = (line) => console.log(line), l
     port1.on('message', (msg) => {
       if (!msg || typeof msg !== 'object') return
       const { t, id } = msg
-      if (t === 'request') return reply(id, () => request(pluginName, msg.ref, msg.input, { timeoutMs: msg.timeoutMs }))
-      if (t === 'emit') return reply(id, () => emit(pluginName, msg.event, msg.payload))
+      if (t === 'request') return reply(id, () => request(pluginName, entry, msg.ref, msg.input, { timeoutMs: msg.timeoutMs }))
+      if (t === 'emit') return reply(id, () => emit(pluginName, entry, msg.event, msg.payload))
       if (t === 'handle') {
         return reply(id, () => {
-          handle(pluginName, msg.method, (input, meta) => callThread(msg.method, input, meta))
-          owned.handlers.add(msg.method)
+          const handler = (input, meta) => callThread(msg.method, input, meta)
+          handle(pluginName, entry, msg.method, handler)
+          owned.handlers.set(msg.method, handler)
           return true
         })
       }
       if (t === 'on') {
         return reply(id, () => {
-          owned.offs.push(on(pluginName, msg.ref, (payload, meta) => post({ t: 'event', ref: msg.ref, payload, from: meta.from })))
+          owned.offs.push(on(pluginName, entry, msg.ref, (payload, meta) => post({ t: 'event', ref: msg.ref, payload, from: meta.from })))
           return true
         })
       }
@@ -305,8 +308,9 @@ function createPluginBus ({ now = Date.now, log = (line) => console.log(line), l
       }
     })
     port1.on('close', () => {
-      const entry = plugins.get(pluginName)
-      for (const method of owned.handlers) entry?.handlers.delete(method)
+      for (const [method, handler] of owned.handlers) {
+        if (entry.handlers.get(method) === handler) entry.handlers.delete(method)
+      }
       owned.offs.forEach(off => off())
       for (const { reject } of calls.values()) reject(busError(503, 'unavailable', 'the worker thread closed its bus port'))
       calls.clear()
@@ -315,15 +319,22 @@ function createPluginBus ({ now = Date.now, log = (line) => console.log(line), l
     return port2
   }
 
-  /** The bus API for one plugin (ctx.services.bus): its identity is fixed here, never taken from arguments. */
-  const forPlugin = (pluginName) => ({
-    request: (ref, input, options) => request(pluginName, ref, input, options),
-    handle: (method, handler) => handle(pluginName, method, handler),
-    emit: (event, payload) => emit(pluginName, event, payload),
-    on: (ref, listener) => on(pluginName, ref, listener),
-    port: () => port(pluginName),
-    clientPath: CLIENT_PATH
-  })
+  /**
+   * The bus API for one plugin load (ctx.services.bus), made right after register(): its identity is fixed here,
+   * never taken from arguments, and it stops working once that load is unregistered or replaced by a reload.
+   */
+  const forPlugin = (pluginName) => {
+    // Not registered: an entry no load has, so every call is refused as not-loaded
+    const bound = plugins.get(pluginName) || {}
+    return {
+      request: (ref, input, options) => request(pluginName, bound, ref, input, options),
+      handle: (method, handler) => handle(pluginName, bound, method, handler),
+      emit: (event, payload) => emit(pluginName, bound, event, payload),
+      on: (ref, listener) => on(pluginName, bound, ref, listener),
+      port: () => port(pluginName, bound),
+      clientPath: CLIENT_PATH
+    }
+  }
 
   /** Declarations, handlers and link counters, for the owner's Connections view. */
   function snapshot () {
