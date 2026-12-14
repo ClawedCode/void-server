@@ -5,8 +5,10 @@
 //   GET  /api/audio/library/:trackId/render   { job }: the queued, running or failed render, or null
 //   GET  /api/audio/library/:trackId/audio    the track's rendered audio file
 //   GET  /api/audio/engines                   { engines: [{ id, name, license, source, version, installed, available, reason, liveSupported, state? }] }
-//   POST /api/audio/engines/:engineId/install  install an opt-in engine (Strudel); streams progress lines (SSE); local or admin token
+//   POST /api/audio/engines/:engineId/install  install an opt-in engine (Strudel; the SuperCollider sandbox image); streams progress lines (SSE); local or admin token
 //   DELETE /api/audio/engines/:engineId        remove an installed opt-in engine -> { engine }; local or admin token
+//   GET  /api/audio/engines/:engineId/settings an engine's settings (SuperCollider: mode, program paths) -> { settings, engine }
+//   PUT  /api/audio/engines/:engineId/settings change them -> { settings, engine }; local or admin token
 //   GET  /api/audio/engines/:engineId/build    the installed, verified browser build for the live player (Strudel)
 //   POST /api/audio/engines/:engineId/preview  { code } -> { version, warnings, samples }: what the live player needs; 422 with lines
 // See docs/MEDIA.md "Audio rendering" and ADR 0015.
@@ -54,6 +56,24 @@ const createAudioRenderRoutes = ({ service = getAudioRenderService() } = {}) => 
     console.log(`🗑️ Audio engine ${engine.id} removed`)
     const [entry] = (await engines.list()).filter(e => e.id === engine.id)
     res.json({ success: true, engine: entry })
+  })
+
+  // The engine's entry as GET /engines lists it
+  const entryOf = async (id) => (await engines.list()).find(e => e.id === id)
+
+  router.get('/engines/:engineId/settings', requireOwner, async (req, res) => {
+    const engine = engineWith(req.params.engineId, 'getSettings')
+    res.json({ success: true, settings: await engine.getSettings(), engine: await entryOf(engine.id) })
+  })
+
+  // Native SuperCollider runs code with the server's permissions: like installs, only from this machine or
+  // with the admin token, and audited
+  router.put('/engines/:engineId/settings', requireOwner, requireLocalOrAdmin, async (req, res) => {
+    const engine = engineWith(req.params.engineId, 'updateSettings')
+    const settings = await engine.updateSettings(req.body)
+    audit.record(req, 'audio.engine.settings', engine.id, { mode: settings.mode, sclang: !!settings.sclang, scsynth: !!settings.scsynth })
+    console.log(`🎛️ Audio engine ${engine.id} settings: ${settings.mode} mode`)
+    res.json({ success: true, settings, engine: await entryOf(engine.id) })
   })
 
   router.get('/engines/:engineId/build', requireOwner, async (req, res) => {

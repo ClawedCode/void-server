@@ -42,6 +42,39 @@ test('the Software card pill follows the install state', async () => {
   assert.deepEqual(installPill({ state: 'not-installed' }), ['muted', 'Not installed'])
 })
 
+test('SuperCollider: no live preview, its card follows Docker and the mode, native refusals explained', async () => {
+  const { hasLivePreview, engineCard, installPill, sandboxSummary, nativeRefusal, STARTER_CODE } = await loadLib()
+  assert.deepEqual(['tone', 'strudel', 'supercollider'].map(hasLivePreview), [true, true, false])
+  assert.match(STARTER_CODE.supercollider, /SynthDef\(\\pluck/)
+
+  const sc = (state, details, extra = {}) => ({ id: 'supercollider', name: 'SuperCollider', state, details, reason: 'why', available: state === 'installed', ...extra })
+  const fresh = engineCard(sc('not-installed', { mode: 'docker', docker: 'up', image: { present: false } }))
+  assert.deepEqual([fresh.install, fresh.remove, fresh.blocked, fresh.installLabel], [true, false, null, 'Build image'])
+  const old = engineCard(sc('outdated', { mode: 'docker', docker: 'up', image: { present: true, version: '3.13.0' } }))
+  assert.deepEqual([old.install, old.remove, old.installLabel], [true, true, 'Build again'])
+  assert.match(old.note, /SuperCollider 3\.13\.0/)
+  for (const docker of ['missing', 'down', 'host']) {
+    const blocked = engineCard(sc('not-installed', { mode: 'docker', docker }))
+    assert.deepEqual([blocked.install, blocked.remove, blocked.blocked], [false, false, 'why'])
+  }
+  const native = engineCard(sc('installed', { mode: 'native', native: { sclang: true, scsynth: true } }))
+  assert.deepEqual([native.install, native.remove, native.blocked], [false, false, null])
+  assert.deepEqual(installPill(sc('installed', { mode: 'native' })), ['warning', 'Native'])
+  assert.deepEqual(installPill(sc('not-installed', { mode: 'native' })), ['error', 'Not found'])
+  assert.equal(engineCard({ id: 'strudel', name: 'Strudel', state: 'installed', version: '1.4.0' }).install, false)
+
+  assert.equal(sandboxSummary({ id: 'tone' }), null)
+  assert.equal(sandboxSummary(sc('installed', { mode: 'docker' }))[0], 'muted')
+  assert.equal(sandboxSummary(sc('installed', { mode: 'native' }))[0], 'warning')
+
+  const nativeEntry = sc('installed', { mode: 'native' })
+  assert.equal(nativeRefusal(nativeEntry, { codeOrigin: 'owner' }), null)
+  assert.equal(nativeRefusal(sc('installed', { mode: 'docker' }), { codeOrigin: 'peer' }), null)
+  assert.match(nativeRefusal(nativeEntry, { codeOrigin: 'peer' }), /came from a peer/)
+  assert.match(nativeRefusal(nativeEntry, { codeOrigin: 'ai' }), /written by an AI/)
+  assert.match(nativeRefusal(nativeEntry, {}), /not known/)
+})
+
 test('the frame document: the shared no-network player, the build inline as a data: script, the app origin escaped', async () => {
   const { buildStrudelPreviewDocument } = await loadFrame()
   const { PLAYER_CSP } = await import('../../client/src/utils/player-frame.js')

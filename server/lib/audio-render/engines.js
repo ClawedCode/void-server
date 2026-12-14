@@ -10,20 +10,28 @@
 //   license       SPDX id of the engine's own license ('AGPL-3.0-or-later')
 //   source        URL of the engine's source code, shown wherever the engine is offered
 //   liveSupported true when the Audio pages can play the code live in the sandboxed player frame
-//   status()      -> Promise<{ installed, available, version, reason }>: `available` means a render can
-//                 start now; `reason` says why not (shown as is)
+//   status()      -> Promise<{ installed, available, version, reason, state?, details? }>: `available`
+//                 means a render can start now; `reason` says why not (shown as is). state: for engines
+//                 installed from Software ('installed', 'outdated', 'damaged', 'not-installed'); details:
+//                 an engine's own facts for its Software card and render panel (no host paths)
 //   check(code, options?)
 //                 -> Promise<{ ok, errors, warnings }>: static checks that never run the code, each problem
 //                 { line, column, code, message } (line/column null when the problem has no one place).
 //                 Allowed while the engine is not installed.
-//   render({ code, durationSec, sampleRate, channels, signal, onProgress })
+//   render({ code, durationSec, sampleRate, channels, signal, onProgress, origin })
 //                 -> Promise<{ sampleRate, channelData: Float32Array[], pageErrors? }> or
 //                    Promise<{ wavPath, pageErrors? }>: a WAV file the service reads and then deletes (the
 //                 engine removes anything else it made). onProgress(0..1); stop when `signal` aborts.
 //                 Problems with the code are RenderCodeErrors (422); a missing install is a 503.
+//                 origin: where the track's code came from ('owner', 'ai', 'peer' or 'unknown'; read from
+//                 the stored track metadata, audio-library-service codeOrigin, never from a request)
+//   refusal?(origin)
+//                 -> Promise<message | null>: why this engine will not run code of that origin now (the
+//                 render service answers 403 before queueing). SuperCollider's native mode uses it.
 //   close?()      releases what the engine holds (browsers, containers)
 //
-// Engines may add more (the Strudel engine has install(), uninstall(), loadBuild() and previewAssets()).
+// Engines may add more (the Strudel engine has install(), uninstall(), loadBuild() and previewAssets();
+// SuperCollider has install(), uninstall(), getSettings(), updateSettings() and cleanup()).
 const { HttpError } = require('../http-error')
 
 const ENGINE_IDS = Object.freeze(['tone', 'strudel', 'supercollider'])
@@ -68,7 +76,8 @@ const createEngineRegistry = (engines, { close = () => Promise.resolve() } = {})
       available: !!status.available,
       reason: status.reason || null,
       liveSupported: !!engine.liveSupported,
-      ...(status.state ? { state: status.state } : {})
+      ...(status.state ? { state: status.state } : {}),
+      ...(status.details ? { details: status.details } : {})
     }
   }))
 

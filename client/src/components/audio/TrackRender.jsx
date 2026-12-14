@@ -9,7 +9,9 @@ import {
   engineLabel,
   engineOf,
   engineProblem,
+  nativeRefusal,
 } from '../../lib/audioEngines.js';
+import { SandboxNote } from './TrackEditor';
 import { useSocketEvent } from '../../hooks/useSocketEvent';
 import { useOwnerObjectUrl } from '../../hooks/useOwnerObjectUrl';
 import { apiJson } from '../../utils/api';
@@ -73,6 +75,17 @@ const CheckResult = ({ render }) => {
         <ul className="list-disc pl-5 text-xs text-text-secondary space-y-1">
           {check.issues.map(issue => (
             <li key={`${issue.code}-${issue.message}`}>{issue.message}</li>
+          ))}
+        </ul>
+      )}
+      {/* What the engine noticed while rendering (SuperCollider: events past the end, a short render) */}
+      {render.warnings?.length > 0 && (
+        <ul
+          className="list-disc pl-5 text-xs text-[var(--color-warning)] space-y-1"
+          data-testid="track-render-warnings"
+        >
+          {render.warnings.map(warning => (
+            <li key={`${warning.code}-${warning.message}`}>{warning.message}</li>
           ))}
         </ul>
       )}
@@ -174,7 +187,11 @@ export default function TrackRender({ track, onRendered, engines = null }) {
   const percent = Math.round((job?.progress || 0) * 100);
   const { render } = track;
   const engine = engineOf(track);
-  const problem = engineProblem(engines, engine);
+  const entry = engineEntry(engines, engine);
+  const missing = engineProblem(engines, engine);
+  // Native SuperCollider and code it will not run: said once the engine itself is there
+  const refused = missing ? null : nativeRefusal(entry, track);
+  const problem = missing || refused;
 
   return (
     <div
@@ -206,7 +223,13 @@ export default function TrackRender({ track, onRendered, engines = null }) {
           testId="track-render-progress"
         />
       )}
-      {problem && !active && <EngineMissing engines={engines} engine={engine} />}
+      <SandboxNote entry={entry} />
+      {refused && !active && (
+        <p className="text-xs text-warning" data-testid="track-render-native-refused">
+          {refused}
+        </p>
+      )}
+      {missing && !active && <EngineMissing engines={engines} engine={engine} />}
       {job?.status === 'failed' && (
         <p className="text-xs text-error font-mono whitespace-pre-wrap break-words">{job.error}</p>
       )}

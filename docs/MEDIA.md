@@ -276,13 +276,13 @@ A track's `engine` says what its code is written for ([ADR 0015](decisions/0015-
 |--------|---------|------------------------|--------------|
 | `tone` (Tone.js 15) | MIT | Yes (the `tone` package) | Yes |
 | `strudel` (Strudel, `@strudel/web` 1.4.0) | AGPL-3.0-or-later | No: the owner installs it from **Settings › AI › Software** into `data/vendor/strudel/` | Yes |
-| `supercollider` | GPL-3.0 | Not available in this version | No |
+| `supercollider` (SuperCollider 3.13) | GPL-3.0 | No: the owner builds its Docker sandbox image from **Settings › AI › Software**, or points native mode at an installed copy | No (render to WAV to listen) |
 
 The checks before rendering, the render itself and the live player dispatch on the engine; everything after the engine has produced samples is shared: the result checks, the 16-bit WAV written by temporary file and rename, the analysis, the `render` metadata, progress events, the one-at-a-time queue and the limits. A track whose engine is not installed (one received from a peer, or written before Strudel was removed) is kept and listed as **Needs Strudel**; its player and **Render to WAV** stay off with a link to install it. Nothing installs an engine by itself.
 
-`GET /api/audio/engines` lists each engine as `{ id, name, license, source, version, installed, available, reason, liveSupported }`, plus `state` (`not-installed`, `installed`, `damaged` or `outdated`) for an engine the owner installs. `reason` says why an engine is not available.
+`GET /api/audio/engines` lists each engine as `{ id, name, license, source, version, installed, available, reason, liveSupported }`, plus `state` (`not-installed`, `installed`, `damaged` or `outdated`) for an engine the owner installs. `reason` says why an engine is not available. SuperCollider adds `details`: `{ mode: 'docker' | 'native', sandboxed, nativeSince }` and, in Docker mode, `docker` (`missing`, `down`, `up`, or `host` when Void Server itself runs in Docker) and `image` (`{ name, present, current, version }`), or in native mode `native` (`{ sclang, scsynth }`, whether each program was found; never its path).
 
-The engine interface (`server/lib/audio-render/engines.js`) is `{ id, name, license, source, liveSupported, status(), check(code, options), render({ code, durationSec, sampleRate, channels, signal, onProgress }) }`; `render` resolves to float channels or the path of a WAV it wrote, and the shared pipeline does the rest. Opt-in engines add `install`, `uninstall` and, with a live player, `loadBuild` and `previewAssets`.
+The engine interface (`server/lib/audio-render/engines.js`) is `{ id, name, license, source, liveSupported, status(), check(code, options), render({ code, durationSec, sampleRate, channels, signal, onProgress, origin }) }`; `render` resolves to float channels or the path of a WAV it wrote, and the shared pipeline does the rest. `origin` is where the track's code came from (`owner`, `ai`, `peer` or `unknown`), read from the stored track, never from the request. Opt-in engines add `install`, `uninstall` and, with a live player, `loadBuild` and `previewAssets`; an engine that refuses code by its origin adds `refusal(origin)` (SuperCollider's native mode), and the render route answers 403 before queueing.
 
 ### Code contract (Tone.js)
 
@@ -362,6 +362,63 @@ Each render and each live preview reads the build and checks its SHA-256 again. 
 
 The live player gets the build from `GET /api/audio/engines/strudel/build` and the checked code's sample files from `POST /api/audio/engines/strudel/preview`, and plays the pattern in the sandboxed player frame (no network, the render's seed); it plays the first `durationSec` seconds, as a render would.
 
+### SuperCollider
+
+[SuperCollider](https://github.com/supercollider/supercollider) is a synthesis language (`sclang`) and server (`scsynth`). It is GPL-3.0 and a separate program, and `sclang` can run shell commands and touch files, so by default every render runs in a throwaway Docker container built from `docker/supercollider/` ([ADR 0015](decisions/0015-audio-engines.md); the boundary is in [SECURITY.md](SECURITY.md#supercollider-engine)). There is no live preview: save the track and **Render to WAV** to hear it.
+
+#### Code contract
+
+The code is SuperCollider language code that **ends with** the piece: a `Score`, an `Array` of timed OSC messages (`[time, [command, ...]]`, as `Score` takes them), or a `Pattern` (turned into a score with `.asScore(duration)`). It is compiled with `String.compile` and evaluated once, before synthesis starts; then `scsynth` renders the score in non-real-time mode.
+
+```supercollider
+SynthDef(\pluck, { |out = 0, freq = 220, amp = 0.2|
+  var env = EnvGen.kr(Env.perc(0.005, 1.5), doneAction: 2);
+  var sig = Pluck.ar(WhiteNoise.ar(0.5), Impulse.kr(0), 0.05, freq.reciprocal, 3, 0.4);
+  Out.ar(out, Pan2.ar(sig * env * amp, Rand(-0.5, 0.5)));
+}).add;
+Pbind(\instrument, \pluck, \degree, Pseq([0, 2, 4, 7, 4, 2], inf), \octave, 4, \dur, 0.25, \amp, 0.5)
+```
+
+```supercollider
+SynthDef(\tone, { |freq = 440, dur = 1| Out.ar(0, SinOsc.ar(freq) * EnvGen.kr(Env.sine(dur), doneAction: 2) * 0.2 ! 2) }).add;
+Score([
+  [0.0, [\s_new, \tone, 1000, 0, 0, \freq, 330, \dur, 2]],
+  [1.0, [\s_new, \tone, 1001, 0, 0, \freq, 495, \dur, 2]]
+])
+```
+
+- `~duration`, `~sampleRate` and `~channels` are set before the code runs. The length is `durationSec` from the request, else 30 s (up to 330).
+- SynthDefs the code defines with `.add` are sent to the server at time 0, together with `\default` (the instrument a Pattern uses when it names none). Buffers are filled from the score (`[\b_alloc, ...]` with `[\b_setn, ...]` or `[\b_gen, ...]`): there are no sound files.
+- Score times start at 0; an entry before 0 fails the render. Entries that start after the end are dropped with an `events-after-end` warning, and the render stops at `durationSec` whatever the score says.
+- The language and the synthesis server are seeded (`thisThread.randSeed` and a `RandSeed` synth before the piece), so the same code gives the same samples **from the same image build**. A rebuilt image, a newer Void Server that pins another SuperCollider or Debian package, or native mode with another SuperCollider version can give different samples for the same code.
+- Syntax errors and runtime errors in the code come back with their line (and column, when `sclang` gives one) in the code. Failures inside `scsynth` that do not stop the render (for example a missing SynthDef) become a `script-error` issue of the result.
+
+#### Checks before rendering
+
+`POST /api/audio/render/check` with `engine: 'supercollider'` runs these, as does a SuperCollider render, before anything runs. Comments, strings and symbols are blanked first. Problems answer 422 like the other engines:
+
+| Code | Cause |
+|------|-------|
+| `syntax` | Unbalanced brackets, an unclosed string, symbol or comment (with line and column) |
+| `empty` | Nothing but comments |
+| `shell` | `unixCmd` and its variants, `systemCmd`, `runInTerminal`, `Pipe`, `setenv` |
+| `file` | `File`, `PathName`, `SoundFile`, `.load`, `loadRelative`, `executeFile`, archives |
+| `sample-file` | `Buffer.read` and its variants, `b_allocRead`/`b_read`/`b_write`, `DiskIn`/`DiskOut`; also a string naming a sound file |
+| `network` | `NetAddr`, `OSCFunc`/`OSCdef`, `sendMsg`/`sendBundle`, `HTTP*` |
+| `input-device` | MIDI, HID, `SerialPort`, `SoundIn` |
+| `realtime` | `.boot`, `.play`, `.sync`, `Synth(...)`: there is no running server, the piece is a score |
+| `remote-url` | A string that is a URL |
+
+Warnings: `wall-clock` (routines, `.wait`, clocks: they run while the score is built, not on its timeline) and `gui` (windows, plots, scopes). A render can add `events-after-end` and `short-render` (`scsynth` stopped early; the rest is silence) to the track's `render.warnings`. The checks explain early what cannot work; the sandbox is the boundary.
+
+#### Installing SuperCollider
+
+**Settings › AI › Software › Audio engines › SuperCollider** has **Build image**: `docker build --pull` of `docker/supercollider/` as `void-supercollider:local`, with its output streamed to the page. The image is `debian:trixie-slim` pinned by digest, with the Debian `supercollider-language`, `supercollider-server` and `supercollider-common` packages pinned to one version (3.13.0) and nothing else of note; nothing is fetched at render time. The image carries a label with a hash of the files in `docker/supercollider/`: after an update that changes them, the engine shows **Other version** until you build again (**Build again** rebuilds it from scratch, without the build cache). **Remove** deletes the image; tracks stay in the library. It needs Docker on the host, so it is not offered while Void Server itself runs in Docker (use native mode on a host that has SuperCollider, or run the server natively).
+
+#### Native mode
+
+On a host without Docker, the same card can switch SuperCollider to **Native**, which runs the owner's installed `sclang` and `scsynth` (found on `PATH`, in `/Applications/SuperCollider.app` on macOS, or at paths you give) as the Void Server user. Code then runs **with the server's own permissions**: it can read and write your files and reach the network, and the checks above are only an early warning. Switching asks for confirmation, and the page keeps the warning in view. Native mode only runs code you wrote or changed: tracks you created, and tracks whose code you changed and saved in the editor. Code from a peer (even approved) or written by an AI is refused with 403 while it is still the code that arrived: saving it unchanged is not enough, because the checks cannot see SuperCollider code that builds its calls at run time. Paths you give must be absolute, name an executable called `sclang` or `scsynth`, and answer `-v` with that name and a version, as SuperCollider's programs do; the programs get only `PATH`, `HOME`, `LANG` and `QT_QPA_PLATFORM` from the server's environment. A render that runs out of time has its whole process group killed. The setting is `data/audio/supercollider.json` ([DATA.md](DATA.md#supercollider-settings)); switching back to **Docker sandbox** turns native mode off. Native mode is not offered on Windows.
+
 ### Checks of the result
 
 After a render, `server/lib/audio-render/checks.js` checks the float samples (before they are quantised to 16-bit) and returns `{ ok, issues: [{ code, message }], stats }`. `ok` is true when there are no issues.
@@ -385,14 +442,16 @@ Owner only, part of the **Audio** feature. Not mounted on a bootstrap node.
 | Route | Response |
 |-------|----------|
 | `POST /api/audio/render/check` | Body `{ code, engine?, durationSec?, sampleRate?, channels? }`. `{ success, ok: true, engine, warnings, options }` with the options a render would use; 422 for code problems, 400 for bad input or an unknown engine |
-| `POST /api/audio/library/:trackId/render` | Body `{ durationSec?, sampleRate?, channels? }`. `202 { success, trackId, engine, status: 'queued', options }` with the track's engine; 503 when that engine is not installed here |
+| `POST /api/audio/library/:trackId/render` | Body `{ durationSec?, sampleRate?, channels? }`. `202 { success, trackId, engine, status: 'queued', options }` with the track's engine; 503 when that engine is not installed here; 403 when native SuperCollider will not run this track's code |
 | `GET /api/audio/library/:trackId/render` | `{ success, job }`: the queued, running or failed render (`status`, `progress`, and `error`/`line` when failed), or `null` |
 | `GET /api/audio/library/:trackId/audio` | The track's audio file (`<trackId>.wav`, or another format placed there by hand) |
 | `POST /api/audio/library` | Body `{ code, engine?, mood? }`: a new track written by hand (`source: 'manual'`), `201 { success, track }` |
 | `PUT /api/audio/library/:trackId/code` | Body `{ code, engine? }`: replace a track's code (and engine); 409 for a peer track waiting for review |
 | `GET /api/audio/engines` | `{ success, engines }`, see [Engines](#engines) |
-| `POST /api/audio/engines/:engineId/install` | Install an opt-in engine (Strudel); progress lines as server-sent events. From this computer or with the admin token |
+| `POST /api/audio/engines/:engineId/install` | Install an opt-in engine (Strudel; SuperCollider's sandbox image); progress lines as server-sent events. From this computer or with the admin token |
 | `DELETE /api/audio/engines/:engineId` | Remove an installed opt-in engine. From this computer or with the admin token |
+| `GET /api/audio/engines/:engineId/settings` | SuperCollider: `{ success, settings: { mode, sclang, scsynth, nativeSince }, engine }` |
+| `PUT /api/audio/engines/:engineId/settings` | SuperCollider: body `{ mode?, sclang?, scsynth? }` (`mode` `docker` or `native`; paths absolute, to an existing file, or `null`/`''` to look on `PATH`), answers like `GET`. From this computer or with the admin token; audited |
 | `GET /api/audio/engines/:engineId/build` | The installed, verified browser build (`text/javascript`, `X-Engine-Version`); 503 when it is not installed or damaged |
 | `POST /api/audio/engines/:engineId/preview` | Body `{ code }`: `{ success, version, warnings, samples }` for the live player; 422 for code problems |
 
@@ -406,4 +465,4 @@ curl -s -X POST http://localhost:4420/api/audio/render/check \
   -d '{"code":"const s = new Tone.Synth().toDestination()\ns.triggerAttackRelease(\"C4\", \"8n\", 0)","durationSec":2}'
 ```
 
-**Audio › Library** has **New track** and, on a track's page, **Edit** next to its code: pick the engine, write the code, **Check** it, play it, and save. The track page shows the engine and has **Render to WAV** with progress, the check result and its issues, a player for the WAV (fetched with the owner credential into an object URL), and the Analysis panel, which reads the rendered file.
+**Audio › Library** has **New track** and, on a track's page, **Edit** next to its code: pick the engine, write the code, **Check** it, play it (Tone.js and Strudel), and save. The track page shows the engine and has **Render to WAV** with progress, the check result and its issues, a player for the WAV (fetched with the owner credential into an object URL), and the Analysis panel, which reads the rendered file.

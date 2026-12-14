@@ -16,7 +16,7 @@ import { buildStrudelPreviewDocument } from '../../utils/strudel-preview-frame.j
 // The Strudel build is a script file, not JSON
 // eslint-disable-next-line no-restricted-imports
 import { apiFetch, apiJson } from '../../utils/api';
-import { DEFAULT_ENGINE } from '../../lib/audioEngines.js';
+import { DEFAULT_ENGINE, engineLabel, hasLivePreview } from '../../lib/audioEngines.js';
 const CLICK_AGAIN = 'Click play again to start audio';
 
 const send = (iframeRef, message) => postToPreview(playerWindow(iframeRef.current), message);
@@ -75,7 +75,7 @@ const strudelDocument = async (code, durationSec) => {
  * The frame has no network access; when its policy refuses something the track asked for (a sample from
  * the web, say) the player says so under the controls, since the track then plays without it.
  */
-export default function AudioPreviewPlayer({
+function LivePreviewPlayer({
   toneJsCode,
   engine = DEFAULT_ENGINE,
   durationSec = 30,
@@ -380,5 +380,16 @@ export default function AudioPreviewPlayer({
         </div>
       )}
     </div>
+  );
+}
+
+// Engines without a live preview (SuperCollider renders on the server only) say how to listen instead
+export default function AudioPreviewPlayer(props) {
+  const engine = props.engine || DEFAULT_ENGINE;
+  if (hasLivePreview(engine)) return <LivePreviewPlayer {...props} />;
+  return (
+    <p className="text-xs text-[var(--color-text-tertiary)]" data-testid="audio-preview-none">
+      {engineLabel(engine)} has no live preview: save the track, then render it to WAV to listen.
+    </p>
   );
 }

@@ -97,7 +97,11 @@ const createAudioRenderService = ({
     if (existing && existing.status !== 'failed') throw new HttpError(409, 'This track is already being rendered')
     if (queue.isFull()) throw new HttpError(429, `The audio render queue is full (${maxPending} renders); try again when one finishes`)
 
-    const job = { trackId, engine: engine.id, engineVersion: version, code, options, status: 'queued', progress: 0, createdAt: new Date().toISOString() }
+    // Where the code came from, from the stored metadata and the code; an engine may refuse it (native SuperCollider)
+    const origin = defaultLibrary.codeOrigin(track, code)
+    const refused = engine.refusal ? await engine.refusal(origin) : null
+    if (refused) throw new HttpError(403, refused)
+    const job = { trackId, engine: engine.id, engineVersion: version, code, origin, options, status: 'queued', progress: 0, createdAt: new Date().toISOString() }
     queue.add(job)
     console.log(`🎵 Audio render queued: ${trackId} (${engine.name}), ${options.durationSec} s at ${options.sampleRate} Hz, ${options.channels} channel(s)`)
     emit(publicJob(job))
@@ -110,7 +114,7 @@ const createAudioRenderService = ({
     if (!rendered.wavPath) return rendered
     const bytes = await fsp.readFile(rendered.wavPath).finally(() => fsp.rm(rendered.wavPath, { force: true }))
     const wav = parseWav(bytes, { keepChannels: true })
-    return { sampleRate: wav.sampleRate, channelData: wav.channelData, pageErrors: rendered.pageErrors || [] }
+    return { sampleRate: wav.sampleRate, channelData: wav.channelData, pageErrors: rendered.pageErrors || [], warnings: rendered.warnings }
   }
 
   const run = async (job) => {
@@ -124,6 +128,7 @@ const createAudioRenderService = ({
       const engine = engines.get(job.engine)
       const rendered = await channelsOf(await engine.render({
         code,
+        origin: job.origin,
         ...options,
         signal: stopping.signal,
         onProgress: (p) => setProgress(job, 0.9 * p)
@@ -145,7 +150,9 @@ const createAudioRenderService = ({
         codeSha256: crypto.createHash('sha256').update(code).digest('hex'),
         renderedAt: new Date().toISOString(),
         renderMs: Date.now() - started,
-        check: result
+        check: result,
+        // What the engine noticed without failing (SuperCollider: score entries after the end, a short render)
+        ...(rendered.warnings?.length ? { warnings: rendered.warnings.map(({ code: warning, message }) => ({ code: warning, message })) } : {})
       }
       await library.updateTrackMetadata(trackId, { render })
       queue.jobs.delete(trackId)
