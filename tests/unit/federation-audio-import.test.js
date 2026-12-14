@@ -28,7 +28,7 @@ const { EventEmitter } = require('events')
 const express = require('express')
 const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
-const { remoteServer, newWallet, relayProof, signItem, signedExport, contentHashOfCode, trackDigest } = require('./helpers/federation-peer')
+const { peerId, remoteServer, newWallet, relayProof, signItem, signedExport, contentHashOfCode, trackDigest } = require('./helpers/federation-peer')
 
 // One local track, so the library is not seeded from data_template
 const LIBRARY = path.join(DATA, 'audio', 'library')
@@ -106,7 +106,7 @@ const unsignedTrack = (id, overrides = {}) => {
   }
   const hashable = typeof track.audioCode === 'string' && (track.mood == null || typeof track.mood === 'string')
   const contentHash = hashable ? contentHashOfCode(track.mood, track.audioCode) : sha256(`track:${JSON.stringify(id)}`)
-  return { ...track, federation: { sourceServerId: 'void-remote01', contentHash, exportedAt: new Date().toISOString(), version: '1.0', ...overrides.federation } }
+  return { ...track, federation: { sourceServerId: peerId('void-remote01'), contentHash, exportedAt: new Date().toISOString(), version: '1.0', ...overrides.federation } }
 }
 const signTrack = (track) => signItem(wallet, track, trackDigest(track, track.federation.sourceServerId))
 const remoteTrack = (id, overrides) => signTrack(unsignedTrack(id, overrides))
@@ -258,7 +258,7 @@ test('an imported track gets a derived id, is marked with its source and waits f
   const { importedAt, ...provenance } = local.provenance
   assert.ok(Date.parse(importedAt))
   assert.deepEqual(provenance, {
-    sourceServerId: 'void-remote01',
+    sourceServerId: peerId('void-remote01'),
     originalId: 'training-2026-02-02-abc123-000',
     contentHash: track.federation.contentHash,
     importedBy: federation.identity.serverId,
@@ -268,15 +268,15 @@ test('an imported track gets a derived id, is marked with its source and waits f
 
   // Outside the library only the sync state was written
   assert.deepEqual(outsideLibrary().filter(file => !before.includes(file)), ['audio/sync-state.json'])
-  assert.equal((await audioSyncService.getSyncState('void-remote01')).tracksImported, 1)
+  assert.equal((await audioSyncService.getSyncState(peerId('void-remote01'))).tracksImported, 1)
 
   // The same track again is a duplicate, also with other code under its id; a later import adds to the count
   const again = await audioSyncService.importTracks(exportFrom(remote, [track, remoteTrack(track.id, { audioCode: codeFor('changed') }), remoteTrack('second-track')]))
   assert.deepEqual([again.imported, again.skipped, again.duplicates.length], [1, 2, 2])
-  assert.equal((await audioSyncService.getSyncState('void-remote01')).tracksImported, 2)
+  assert.equal((await audioSyncService.getSyncState(peerId('void-remote01'))).tracksImported, 2)
 
   // Tracks with the same id on two servers do not collide (the old ids kept only 20 characters of it)
-  const fromServer2 = { sourceServerId: 'void-remote02' }
+  const fromServer2 = { sourceServerId: peerId('void-remote02') }
   const sameDay = ['training-2026-02-02-abc123-001', 'training-2026-02-02-abc123-002'].map(id => remoteTrack(id, { federation: fromServer2 }))
   const fromOther = await audioSyncService.importTracks(exportFrom(other, [...sameDay, remoteTrack('second-track', { audioCode: codeFor('other server'), federation: fromServer2 })]))
   assert.deepEqual([fromOther.imported, fromOther.errors], [3, []])
@@ -309,7 +309,7 @@ test('each track needs a valid wallet signature of its digest, unless FEDERATION
   const tracks = [
     unsignedTrack('unsigned-1'),
     forged,
-    signItem(newWallet(), foreign, trackDigest(foreign, 'void-remote01')),
+    signItem(newWallet(), foreign, trackDigest(foreign, peerId('void-remote01'))),
     hashOnly,
     malformed('malformed-1', { contentSignature: 'not base58 !!!', signer: SIGNER }),
     malformed('malformed-2', { contentSignature: bs58.encode(Buffer.from('short')), signer: SIGNER }),
@@ -358,7 +358,7 @@ test('a track must be the one the signed manifest lists: changed, swapped and ad
     changed('tempo-1', { audioCode: codeFor('another tempo') }),
     changed('mood-1', { mood: 'dark' }),
     { ...honest[4], federation: { ...honest[4].federation, contentHash: honest[0].federation.contentHash } },
-    { ...honest[5], federation: { ...honest[5].federation, sourceServerId: 'void-remote02' } },
+    { ...honest[5], federation: { ...honest[5].federation, sourceServerId: peerId('void-remote02') } },
     remoteTrack('added-1')
   ]
 
@@ -381,8 +381,8 @@ test('a peer hands over its own export: one made by another server is refused wh
   fresh(t)
   const remote = known(remoteServer('void-remote01'))
   const other = known(remoteServer('void-remote02'))
-  const theirs = exportFrom(other, [remoteTrack('from-two', { federation: { sourceServerId: 'void-remote02' } })])
-  const refusal = { success: false, error: 'This export was made by void-remote02, not by void-remote01, the peer it came from' }
+  const theirs = exportFrom(other, [remoteTrack('from-two', { federation: { sourceServerId: peerId('void-remote02') } })])
+  const refusal = { success: false, error: `This export was made by ${peerId('void-remote02')}, not by ${peerId('void-remote01')}, the peer it came from` }
   const ways = await entryPoints(t, remote)
 
   for (const name of ['a relayed audio_share', 'a chunked relayed audio_share', 'an encrypted audio_share message']) {
@@ -429,8 +429,8 @@ test('FEDERATION_REQUIRE_VERIFIED_PEERS holds for audio imports as for memory im
   const exportData = () => exportFrom(remote, [remoteTrack('from-a-seen-peer')])
 
   process.env.FEDERATION_REQUIRE_VERIFIED_PEERS = 'true'
-  assert.deepEqual(await audioSyncService.importTracks(exportData()), { success: false, error: 'Peer void-remote01 is not verified or trusted' })
-  federation.setTrustLevel('void-remote01', 'verified')
+  assert.deepEqual(await audioSyncService.importTracks(exportData()), { success: false, error: `Peer ${peerId('void-remote01')} is not verified or trusted` })
+  federation.setTrustLevel(peerId('void-remote01'), 'verified')
   assert.equal((await audioSyncService.importTracks(exportData())).imported, 1)
 })
 
@@ -468,7 +468,7 @@ test('a track waiting for review is neither rendered nor exported; approving it 
   assert.deepEqual(held.tracks.map(entry => entry.id), ['local-1'])
   // The export of a relayed audio_query is the same export
   const deliver = fakeRelay()
-  const answered = await deliver({ from: 'void-remote01', type: 'audio_query', payload: signed(remote, 'audio_query') })
+  const answered = await deliver({ from: peerId('void-remote01'), type: 'audio_query', payload: signed(remote, 'audio_query') })
   assert.deepEqual(answered.data.tracks.map(entry => entry.id), ['local-1'])
 
   const approved = await library.approveTrack(local.id)
@@ -511,8 +511,8 @@ test('a peer that asks for an export chooses its documented filters, never wheth
   const filters = { sign: false, signingWallet: second.publicKey, mood: 'ambient', limit: 10 ** 9, since: 'never', note: 'x'.repeat(5000) }
 
   const deliver = fakeRelay()
-  const relayed = await deliver({ from: 'void-remote01', type: 'audio_query', payload: { ...signed(remote, 'audio_query'), filters } })
-  const messaged = await federationRoutes.handleFederationMessage({ type: 'audio_query', filters }, federation.getPeer('void-remote01'), federation)
+  const relayed = await deliver({ from: peerId('void-remote01'), type: 'audio_query', payload: { ...signed(remote, 'audio_query'), filters } })
+  const messaged = await federationRoutes.handleFederationMessage({ type: 'audio_query', filters }, federation.getPeer(peerId('void-remote01')), federation)
   for (const { data } of [relayed, messaged]) {
     assert.deepEqual(data.manifest.filters, { mood: 'ambient', limit: 10000 })
     assert.deepEqual([data.manifest.signed, data.manifest.signingWallet], [true, own.publicKey])
@@ -593,8 +593,8 @@ test('shared tracks carry their engine: kept on import (waiting for review), che
   assert.match(unknown.errors[0].error, /Unknown audio engine/)
   // A Tone.js track's digest is the one servers from before engines compute: no engine field in it
   const tone = unsignedTrack('tone-1')
-  assert.equal(trackDigest(tone, 'void-remote01'), trackDigest({ ...tone, engine: 'tone' }, 'void-remote01'))
-  assert.notEqual(trackDigest({ ...tone, engine: 'strudel' }, 'void-remote01'), trackDigest(tone, 'void-remote01'))
+  assert.equal(trackDigest(tone, peerId('void-remote01')), trackDigest({ ...tone, engine: 'tone' }, peerId('void-remote01')))
+  assert.notEqual(trackDigest({ ...tone, engine: 'strudel' }, peerId('void-remote01')), trackDigest(tone, peerId('void-remote01')))
 })
 
 test('the export names each track\'s engine', async (t) => {

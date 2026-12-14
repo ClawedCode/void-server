@@ -27,7 +27,7 @@ const { peerRequest, isRelayOnly } = require('../../server/services/federation/p
 const { setNoticeStore } = require('../../server/services/core-notices')
 const { FEDERATION_MAX_BODY_SIZE } = require('../../server/middleware/body-parser')
 const federationRoutes = require('../../server/routes/federation')
-const { remoteServer, relayProof, signedExport } = require('./helpers/federation-peer')
+const { impostorOf, peerId, remoteServer, relayProof, signedExport } = require('./helpers/federation-peer')
 
 // The shared federation service, without its relay connection and discovery timers
 const federation = federationModule.getFederationService()
@@ -100,7 +100,7 @@ test('sync, verification and secure messages to a relay-only peer fail at once, 
   fresh(t)
   noPeerRequests(t)
   known(remoteServer('void-natpeer1'), 'relay://void-natpeer1', 'trusted')
-  const before = { ...federation.getPeer('void-natpeer1') }
+  const before = { ...federation.getPeer(peerId('void-natpeer1')) }
 
   assert.equal(isRelayOnly('relay://void-natpeer1'), true)
   assert.equal(isRelayOnly('https://peer.example'), false)
@@ -109,15 +109,15 @@ test('sync, verification and secure messages to a relay-only peer fail at once, 
   assert.match(direct.error, RELAY_ONLY)
 
   const sync = { success: false, error: 'This peer is reachable only through the relay; direct sync needs a reachable address' }
-  assert.deepEqual(await getMemorySyncService().deltaSync('void-natpeer1'), sync)
-  assert.deepEqual(await getMemorySyncService().previewImport('void-natpeer1'), sync)
-  assert.deepEqual(await audioSyncService.deltaSync('void-natpeer1'), sync)
-  assert.match((await federation.verifyPeer('void-natpeer1')).error, RELAY_ONLY)
-  assert.match((await federation.sendSecureMessage('void-natpeer1', { type: 'capability_check' })).error, RELAY_ONLY)
+  assert.deepEqual(await getMemorySyncService().deltaSync(peerId('void-natpeer1')), sync)
+  assert.deepEqual(await getMemorySyncService().previewImport(peerId('void-natpeer1')), sync)
+  assert.deepEqual(await audioSyncService.deltaSync(peerId('void-natpeer1')), sync)
+  assert.match((await federation.verifyPeer(peerId('void-natpeer1'))).error, RELAY_ONLY)
+  assert.match((await federation.sendSecureMessage(peerId('void-natpeer1'), { type: 'capability_check' })).error, RELAY_ONLY)
   assert.equal(await getPeerService().pingPeer('relay://void-natpeer1'), false)
 
   // Not being reachable directly says nothing about the peer's health or trust
-  assert.deepEqual(federation.getPeer('void-natpeer1'), before)
+  assert.deepEqual(federation.getPeer(peerId('void-natpeer1')), before)
 })
 
 test('the sync routes answer the owner with the relay-only error', async (t) => {
@@ -126,13 +126,14 @@ test('the sync routes answer the owner with the relay-only error', async (t) => 
   known(remoteServer('void-natpeer1'), 'relay://void-natpeer1', 'trusted')
   const call = await startApp(t)
 
-  for (const route of ['/memories/sync/void-natpeer1', '/memories/sync/void-natpeer1/preview', '/audio/sync/void-natpeer1']) {
+  const id = peerId('void-natpeer1')
+  for (const route of [`/memories/sync/${id}`, `/memories/sync/${id}/preview`, `/audio/sync/${id}`]) {
     const { status, body } = await call(route)
     assert.equal(status, 200, route)
     assert.equal(body.success, false, route)
     assert.match(body.error, RELAY_ONLY, route)
   }
-  const verify = await call('/verify-peer', { serverId: 'void-natpeer1' })
+  const verify = await call('/verify-peer', { serverId: peerId('void-natpeer1') })
   assert.equal(verify.status, 400)
   assert.match(verify.body.error, RELAY_ONLY)
 })
@@ -141,7 +142,7 @@ test('a relayed audio message needs a verified or trusted peer that signed it', 
   fresh(t)
   const { deliver } = fakeRelay()
   const seen = remoteServer('void-seen0001')
-  federation.addPeer({ serverId: 'void-seen0001', publicKey: seen.identity.publicKey }, 'relay://void-seen0001', { trustLevel: 'seen' })
+  federation.addPeer({ serverId: peerId('void-seen0001'), publicKey: seen.identity.publicKey }, 'relay://void-seen0001', { trustLevel: 'seen' })
   const verified = known(remoteServer('void-verify01'), 'relay://void-verify01', 'verified')
   const stranger = remoteServer('void-stranger')
   const query = (from, payload) => deliver({ from, type: 'audio_query', payload })
@@ -151,43 +152,43 @@ test('a relayed audio message needs a verified or trusted peer that signed it', 
     return ack.error
   }
 
-  assert.match(await refusal('void-seen0001', signed(seen)), /Insufficient trust level.*Current: seen/)
-  assert.match(await refusal('void-stranger', signed(stranger)), /Unknown peer/)
+  assert.match(await refusal(peerId('void-seen0001'), signed(seen)), /Insufficient trust level.*Current: seen/)
+  assert.match(await refusal(peerId('void-stranger'), signed(stranger)), /Unknown peer/)
   // The hub names the sender; without the peer's signature that is only the hub's word
-  assert.match(await refusal('void-verify01', {}), /proof required/)
-  assert.match(await refusal('void-verify01', undefined), /proof required/)
+  assert.match(await refusal(peerId('void-verify01'), {}), /proof required/)
+  assert.match(await refusal(peerId('void-verify01'), undefined), /proof required/)
   // Another key signing in the peer's name
-  assert.match(await refusal('void-verify01', signed(remoteServer('void-verify01'))), /Invalid peer identity proof/)
+  assert.match(await refusal(peerId('void-verify01'), signed(impostorOf('void-verify01'))), /Invalid peer identity proof/)
   // The peer's own proof, made for another server or for another message
-  assert.match(await refusal('void-verify01', signed(verified, 'audio_query', 'void-elsewhere')), /Invalid peer identity proof/)
-  assert.match(await refusal('void-verify01', signed(verified, 'audio_share')), /Invalid peer identity proof/)
-  const share = await deliver({ from: 'void-seen0001', type: 'audio_share', payload: { ...signed(seen, 'audio_share'), exportData: {} } })
+  assert.match(await refusal(peerId('void-verify01'), signed(verified, 'audio_query', 'void-elsewhere')), /Invalid peer identity proof/)
+  assert.match(await refusal(peerId('void-verify01'), signed(verified, 'audio_share')), /Invalid peer identity proof/)
+  const share = await deliver({ from: peerId('void-seen0001'), type: 'audio_share', payload: { ...signed(seen, 'audio_share'), exportData: {} } })
   assert.deepEqual([share.type, share.success], ['audio_share_response', false])
 
   const proof = signed(verified)
-  const answered = await query('void-verify01', proof)
+  const answered = await query(peerId('void-verify01'), proof)
   assert.deepEqual([answered.type, answered.success], ['audio_query_response', true])
   assert.equal(answered.data.manifest.sourceServerId, federation.identity.serverId)
   // The hub (or anyone who saw the message) cannot deliver it a second time
-  assert.match(await refusal('void-verify01', proof), /already received/)
+  assert.match(await refusal(peerId('void-verify01'), proof), /already received/)
 
   // The signature of older releases is taken only on the owner's say-so, and then once
   const legacy = legacySigned(verified)
-  assert.match(await refusal('void-verify01', legacy), /proof required.*FEDERATION_ALLOW_LEGACY_PEERS=true/)
+  assert.match(await refusal(peerId('void-verify01'), legacy), /proof required.*FEDERATION_ALLOW_LEGACY_PEERS=true/)
   process.env.FEDERATION_ALLOW_LEGACY_PEERS = 'true'
-  assert.equal((await query('void-verify01', legacy)).success, true)
-  assert.match(await refusal('void-verify01', legacy), /already received/)
-  assert.match(await refusal('void-verify01', legacySigned(remoteServer('void-verify01'))), /Invalid peer identity signature/)
+  assert.equal((await query(peerId('void-verify01'), legacy)).success, true)
+  assert.match(await refusal(peerId('void-verify01'), legacy), /already received/)
+  assert.match(await refusal(peerId('void-verify01'), legacySigned(impostorOf('void-verify01'))), /Invalid peer identity signature/)
   delete process.env.FEDERATION_ALLOW_LEGACY_PEERS
 
   // The owner's switches act here as on the HTTP routes
   process.env.FEDERATION_ALLOW_UNSIGNED_PEERS = 'true'
-  assert.equal((await query('void-verify01', {})).success, true)
+  assert.equal((await query(peerId('void-verify01'), {})).success, true)
   delete process.env.FEDERATION_ALLOW_UNSIGNED_PEERS
   process.env.FEDERATION_TRUST_GATING = 'false'
-  assert.equal((await query('void-seen0001', {})).success, true)
-  federation.blockPeer('void-seen0001')
-  assert.deepEqual(await query('void-seen0001', signed(seen)), { success: false, error: 'Peer is blocked' })
+  assert.equal((await query(peerId('void-seen0001'), {})).success, true)
+  federation.blockPeer(peerId('void-seen0001'))
+  assert.deepEqual(await query(peerId('void-seen0001'), signed(seen)), { success: false, error: 'Peer is blocked' })
 })
 
 test('a malformed relayed message is refused instead of throwing', async (t) => {
@@ -222,20 +223,22 @@ test('a malformed relayed message is refused instead of throwing', async (t) => 
 
 test('a different public key reported for a known peer is ignored and the owner is told', async (t) => {
   const notices = fresh(t)
+  // A second key for the same server ID: one whose hash begins as the first one's does, which the test stands in
+  t.mock.method(federation, 'keyFits', () => true)
   const { relay } = fakeRelay()
   const remote = known(remoteServer('void-victim01'), 'https://void-victim01.example', 'trusted')
-  const impostor = remoteServer('void-victim01')
-  const before = { ...federation.getPeer('void-victim01') }
-  const unchanged = () => assert.deepEqual(federation.getPeer('void-victim01'), before)
+  const impostor = impostorOf('void-victim01')
+  const before = { ...federation.getPeer(peerId('void-victim01')) }
+  const unchanged = () => assert.deepEqual(federation.getPeer(peerId('void-victim01')), before)
 
   // The relay hub, a bootstrap node's peer list and the DHT all pass on what others told them
-  relay.socket.emit('relay:peer-joined', { serverId: 'void-victim01', manifest: { publicKey: impostor.identity.publicKey } })
+  relay.socket.emit('relay:peer-joined', { serverId: peerId('void-victim01'), manifest: { publicKey: impostor.identity.publicKey } })
   unchanged()
-  federation.addPeer({ serverId: 'void-victim01', publicKey: impostor.identity.publicKey }, 'https://elsewhere.example', { trustLevel: 'trusted', isProtected: true })
+  federation.addPeer({ serverId: peerId('void-victim01'), publicKey: impostor.identity.publicKey }, 'https://elsewhere.example', { trustLevel: 'trusted', isProtected: true })
   unchanged()
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(notices.length, 2)
-  assert.equal(notices[0].dedupKey, 'peer-key-change:void-victim01')
+  assert.equal(notices[0].dedupKey, `peer-key-change:${peerId('void-victim01')}`)
   assert.match(notices[0].body, /ignored/)
 
   // So an export the impostor signs is still checked against the real peer's key
@@ -246,39 +249,41 @@ test('a different public key reported for a known peer is ignored and the owner 
 
   // The same key again, or a report without a key, is the peer it always was. Seeing it on the relay
   // does not make it relay-only: the address it was added with stays.
-  relay.socket.emit('relay:peer-joined', { serverId: 'void-victim01', manifest: { capabilities: ['memory'] } })
-  relay.socket.emit('relay:peer-joined', { serverId: 'void-victim01', manifest: { publicKey: remote.identity.publicKey } })
-  const { publicKey, trustLevel, endpoint } = federation.getPeer('void-victim01')
+  relay.socket.emit('relay:peer-joined', { serverId: peerId('void-victim01'), manifest: { capabilities: ['memory'] } })
+  relay.socket.emit('relay:peer-joined', { serverId: peerId('void-victim01'), manifest: { publicKey: remote.identity.publicKey } })
+  const { publicKey, trustLevel, endpoint } = federation.getPeer(peerId('void-victim01'))
   assert.deepEqual([publicKey, trustLevel, endpoint], [remote.identity.publicKey, 'trusted', 'https://void-victim01.example'])
 })
 
 test('only the owner or a configured bootstrap node at its own endpoint replaces a key, and trust starts again', async (t) => {
   const notices = fresh(t)
+  // A second key for the same server ID: one whose hash begins as the first one's does, which the test stands in
+  t.mock.method(federation, 'keyFits', () => true)
   const call = await startApp(t)
-  const newKey = (serverId) => remoteServer(serverId).identity.publicKey
+  const newKey = (serverId) => impostorOf(serverId).identity.publicKey
 
   // Adding by endpoint: the endpoint answers as a known peer with another key
   known(remoteServer('void-rotated1'), 'https://void-rotated1.example', 'verified')
-  const oldKey = federation.getPeer('void-rotated1').publicKey
+  const oldKey = federation.getPeer(peerId('void-rotated1')).publicKey
   t.mock.method(global, 'fetch', async (url, init) => (String(url).startsWith('http://127.0.0.1:')
     ? realFetch(url, init)
-    : new Response(JSON.stringify({ success: true, manifest: { serverId: 'void-rotated1', publicKey: newKey('void-rotated1') } }))))
+    : new Response(JSON.stringify({ success: true, manifest: { serverId: peerId('void-rotated1'), publicKey: newKey(peerId('void-rotated1')) } }))))
   const refused = await call('/peers', { endpoint: 'https://void-rotated1.example' })
   assert.equal(refused.status, 409)
   assert.match(refused.body.error, /already known with a different public key/)
-  assert.equal(federation.getPeer('void-rotated1').publicKey, oldKey)
+  assert.equal(federation.getPeer(peerId('void-rotated1')).publicKey, oldKey)
 
   // The owner enters the new key: it is taken, and what the old key had earned is gone
-  const entered = newKey('void-rotated1')
-  const replaced = await call('/peers/neo4j', { serverId: 'void-rotated1', publicKey: entered, endpoint: 'https://void-rotated1.example' })
+  const entered = newKey(peerId('void-rotated1'))
+  const replaced = await call('/peers/neo4j', { serverId: peerId('void-rotated1'), publicKey: entered, endpoint: 'https://void-rotated1.example' })
   assert.equal(replaced.status, 200)
   assert.deepEqual([replaced.body.peer.publicKey, replaced.body.peer.trustLevel, replaced.body.peer.verifiedAt], [entered, 'unknown', undefined])
 
   // A block is about the peer, not the key
   known(remoteServer('void-blocked1'), 'https://void-blocked1.example', 'trusted')
-  federation.blockPeer('void-blocked1', 'spam')
-  federation.addPeer({ serverId: 'void-blocked1', publicKey: newKey('void-blocked1') }, 'https://void-blocked1.example', { trustLevel: 'trusted', acceptKey: true })
-  assert.deepEqual([federation.getPeer('void-blocked1').trustLevel, federation.getPeer('void-blocked1').blockReason], ['blocked', 'spam'])
+  federation.blockPeer(peerId('void-blocked1'), 'spam')
+  federation.addPeer({ serverId: peerId('void-blocked1'), publicKey: newKey(peerId('void-blocked1')) }, 'https://void-blocked1.example', { trustLevel: 'trusted', acceptKey: true })
+  assert.deepEqual([federation.getPeer(peerId('void-blocked1')).trustLevel, federation.getPeer(peerId('void-blocked1')).blockReason], ['blocked', 'spam'])
 
   // A bootstrap node of this server's configuration: the key of whoever answers at its endpoint
   // counts, with the trust the configuration gives; the same answer from another endpoint does not
@@ -287,23 +292,23 @@ test('only the owner or a configured bootstrap node at its own endpoint replaces
   process.env.RELAY_URL = hub
   t.after(() => { process.env.RELAY_URL = 'http://127.0.0.1:9' })
   const node = known(remoteServer('void-bootnode'), hub, 'verified')
-  const redeployed = newKey('void-bootnode')
+  const redeployed = newKey(peerId('void-bootnode'))
   t.mock.method(global, 'fetch', async (url) => new Response(JSON.stringify(String(url).endsWith('/manifest')
-    ? { success: true, manifest: { serverId: 'void-bootnode', publicKey: redeployed } }
+    ? { success: true, manifest: { serverId: peerId('void-bootnode'), publicKey: redeployed } }
     : { success: true, peers: [] })))
   await federation.bootstrapFromKnownNodes()
-  assert.deepEqual([federation.getPeer('void-bootnode').publicKey, federation.getPeer('void-bootnode').trustLevel], [redeployed, 'trusted'])
+  assert.deepEqual([federation.getPeer(peerId('void-bootnode')).publicKey, federation.getPeer(peerId('void-bootnode')).trustLevel], [redeployed, 'trusted'])
 
-  federation.peers.get('void-bootnode').endpoint = 'relay://void-bootnode'
-  federation.peers.get('void-bootnode').publicKey = node.identity.publicKey
+  federation.peers.get(peerId('void-bootnode')).endpoint = `relay://${peerId('void-bootnode')}`
+  federation.peers.get(peerId('void-bootnode')).publicKey = node.identity.publicKey
   await federation.bootstrapFromKnownNodes()
-  assert.equal(federation.getPeer('void-bootnode').publicKey, node.identity.publicKey)
+  assert.equal(federation.getPeer(peerId('void-bootnode')).publicKey, node.identity.publicKey)
 
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(notices.map(n => [n.dedupKey, /ignored/.test(n.body)]), [
-    ['peer-key-change:void-rotated1', false],
-    ['peer-key-change:void-blocked1', false],
-    ['peer-key-change:void-bootnode', false],
-    ['peer-key-change:void-bootnode', true]
+    [`peer-key-change:${peerId('void-rotated1')}`, false],
+    [`peer-key-change:${peerId('void-blocked1')}`, false],
+    [`peer-key-change:${peerId('void-bootnode')}`, false],
+    [`peer-key-change:${peerId('void-bootnode')}`, true]
   ])
 })

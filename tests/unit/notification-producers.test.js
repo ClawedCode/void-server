@@ -72,6 +72,7 @@ test('every core notice builds a valid notification with a core source and an in
     'snapshot-failed': { error: 'disk full', scheduled: true },
     'peer-trust': { serverId: 'void-1234abcd', endpoint: 'https://peer.example', trustLevel: 'unknown' },
     'peer-key-change': { serverId: 'void-1234abcd', endpoint: 'relay://void-1234abcd', accepted: false },
+    'peer-id-mismatch': { serverId: 'void-1234abcd', stored: false },
     'plugin-update': { name: 'void-plugin-demo', currentVersion: '1.0.0', latestVersion: '1.1.0' },
     'rebuild-done': {},
     'rebuild-failed': { error: 'vite exploded' },

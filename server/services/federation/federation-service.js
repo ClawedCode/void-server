@@ -20,6 +20,7 @@ const {
   answerChallenge,
   verificationAnswerError,
   relayOnlyEndpoint,
+  serverIdFromPublicKey,
   protocol: { buildManifest }
 } = require('@clawedcode/federation-bootstrap');
 const ed2curve = require('ed2curve');
@@ -172,6 +173,19 @@ function decryptFromPeer(encryptedData, peerPublicKeyBase58, ourSecretKeyBase58)
 // Peer verification: the owner's server sends a peer a challenge and the peer signs it with its
 // server key (see verification.js in @clawedcode/federation-bootstrap). The challenge is random, made
 // for one request and never stored: it is gone when that request is answered, fails or times out.
+
+const BASE58_KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const isPublicKey = (value) =>
+  typeof value === 'string' && BASE58_KEY.test(value) && bs58.decode(value).length === nacl.sign.publicKeyLength;
+
+/**
+ * True when `publicKey` gives `serverId` (void- and the first 8 hex digits of its SHA-256, as every void-server
+ * derives its own), or when it is not a public key at all (absent, or not 32 base58 bytes: no signature can ever
+ * verify against it, so it can neither import nor prove anything). A peer's ID is otherwise self-chosen, and imports
+ * are named after it (fed_<id>_...), so an ID that its key does not give is refused wherever a peer is recorded.
+ */
+const keyFitsServerId = (serverId, publicKey) =>
+  !isPublicKey(publicKey) || serverIdFromPublicKey(publicKey) === serverId;
 
 class FederationService {
   constructor() {
@@ -496,7 +510,8 @@ class FederationService {
   }
 
   /**
-   * Load known peers from file
+   * Load known peers from file. A peer held with a public key that does not give its server ID is left out (and so
+   * dropped at the next save): every void-server derives its ID from its key, so such a record names another server.
    */
   loadPeers() {
     ensureFederationDir();
@@ -505,6 +520,11 @@ class FederationService {
     if (!this.peersFileMissing) {
       const peersData = JSON.parse(fs.readFileSync(PEERS_PATH, 'utf8'));
       for (const peer of peersData) {
+        if (!this.keyFits(peer.serverId, peer.publicKey)) {
+          console.log(`⚠️ Peer ${peer.serverId} left out: its public key gives another server ID`);
+          coreNotice('peer-id-mismatch', { serverId: peer.serverId, stored: true });
+          continue;
+        }
         this.peers.set(peer.serverId, peer);
       }
       console.log(`🌐 Loaded ${this.peers.size} known peers`);
@@ -641,6 +661,12 @@ class FederationService {
 
     const current = this.peers.get(serverId);
     const unchanged = { peer: current, change: null };
+    // A server's ID is derived from its key: a report whose key gives another ID speaks for someone else
+    if (!this.keyFits(serverId, manifest.publicKey)) {
+      console.log(`⚠️ Peer ${serverId} not recorded: its public key gives another server ID`);
+      coreNotice('peer-id-mismatch', { serverId, stored: false });
+      return unchanged;
+    }
     const relayOnly = isRelayOnly(endpoint);
     const checked = relayOnly ? null : validateFederationEndpoint(endpoint);
     if (checked && !checked.ok) {
@@ -725,12 +751,27 @@ class FederationService {
     }
   }
 
+  /** keyFitsServerId(), as a method so that a test can stand in a second key that gives the same ID */
+  keyFits(serverId, publicKey) {
+    return keyFitsServerId(serverId, publicKey);
+  }
+
   /**
-   * True when `manifest` names a known peer but carries a different public key than the one held for it
+   * True when `manifest` names a known peer but carries a different public key than the one held for it. Since a
+   * server ID is derived from its key (keyFits), that takes a key whose hash begins as the held one's does.
    */
   hasKeyConflict(manifest) {
     const held = this.peers.get(manifest?.serverId)?.publicKey;
     return Boolean(held && manifest.publicKey && manifest.publicKey !== held);
+  }
+
+  /**
+   * The public key `serverId` is held with now: this server's own, or a known peer's that is not blocked; else null
+   */
+  heldKey(serverId) {
+    if (serverId === this.identity?.serverId) return this.identity.publicKey;
+    const peer = this.peers.get(serverId);
+    return peer && peer.trustLevel !== BLOCKED && peer.publicKey ? peer.publicKey : null;
   }
 
   /**
@@ -886,6 +927,7 @@ class FederationService {
     let changed = false;
 
     for (const { mirrored, ...node } of nodes) {
+      if (!this.keyFits(node.serverId, node.publicKey)) continue;
       const peer = this.peers.get(node.serverId);
       if ((mirrored && !restoring) || this.removedBlocks.has(node.serverId)) {
         if (!peer) removed.push(node.serverId);
@@ -1097,6 +1139,7 @@ const stop = () => instance?.stop();
 const setActive = (active) => instance?.setActive(active);
 
 module.exports = {
+  keyFitsServerId,
   FederationService,
   getFederationService,
   loadIdentity,
