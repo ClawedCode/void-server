@@ -70,4 +70,4 @@ function updatePluginContextSettings (patch) {
 const isPluginAllowed = (settings, { plugin, inTree }) =>
   (Object.hasOwn(settings.plugins, plugin) ? settings.plugins[plugin] : Boolean(inTree))
 
-module.exports = { getPluginContextSettings, updatePluginContextSettings, isPluginAllowed }
+module.exports = { getPluginContextSettings, updatePluginContextSettings, isPluginAllowed, validPlugins, MAX_PLUGINS }

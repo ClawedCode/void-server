@@ -69,7 +69,8 @@ No manual peer configuration needed!
 
 A peer discovered through the relay that has no public address is listed with the endpoint `relay://<serverId>`. The hub tells you that it exists and whether it is online; it does not carry requests to it. For such a peer:
 
-- Syncing memories or audio with it, verifying it and sending it a secure message answer at once with `This peer is reachable only through the relay; direct sync needs a reachable address` (or `verification`, `a secure message`). Nothing is sent.
+- Syncing memories or audio with it, verifying it and sending it a secure message from `/secure-message` answer at once with `This peer is reachable only through the relay; direct sync needs a reachable address` (or `verification`, `a secure message`). Nothing is sent.
+- A plugin message (peer chat, say) is the exception: while the peer is on the relay, its sealed envelope goes through the hub ([Plugin messages](#plugin-messages)).
 - Health comes from its presence on the relay, not from pings.
 - The sample files of its Strudel tracks reach you only inside an export that carries them ([Sample files](#sample-files)).
 
@@ -118,7 +119,7 @@ The hub is a meeting point, not a trusted party, and some of what it says is tak
 
 - **Who sent a relayed message.** The hub names the sender. A message that moves data (`audio_query`, `audio_share`) must also carry the sender's request proof, checked against the key on record, so the hub's word alone moves nothing. The other relayed messages (`federation:ping`, `federation:get-manifest`) are answered on the hub's word; they return only what `/manifest` shows anyone. `memory_query` and `memory_share` have no handler on the relay.
 - **A new peer's public key.** A peer first seen on the relay is recorded with the key the hub reports for it. Later reports of another key for that server ID are ignored (see [Key changes](#key-changes)), so the first report wins: a dishonest hub could record a server ID you do not know yet under a key of its choosing. Such a peer starts at `seen`, and a relay-only peer cannot be verified, so it reaches `verified` or `trusted` only if you set the level by hand.
-- **Requests between peers.** The hub carries no sync, verification or secure message (see above). Two servers that both lack a reachable address can see each other on the relay but cannot exchange memories or audio.
+- **Requests between peers.** The hub carries no sync, verification or `/secure-message` (see above). Two servers that both lack a reachable address can see each other on the relay but cannot exchange memories or audio. It does carry sealed plugin messages, which it can neither read nor forge ([Plugin messages](#plugin-messages)).
 - **Its own trust.** The hub's origin is the built-in bootstrap node, which this server adds at `trusted` (see [Trust Levels](#trust-levels)). That is a choice of the default configuration, not something the protocol needs.
 
 ## Security Model
@@ -256,7 +257,7 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 Some of the routes open to anyone check the caller themselves:
 
 - `POST /verify/respond` signs the caller's challenge together with both server IDs and changes nothing on this server ([Verification](#verification)).
-- `POST /message` takes an encrypted message from a known peer only: it must be signed and encrypted with the key on record for `fromServerId`, at most 5 minutes old, and it is accepted once. A blocked peer is refused, and the types that move data (`memory_query`, `memory_share`, `audio_query`, `audio_share`) need a peer at `verified` or `trusted`. `capability_check` answers any known peer.
+- `POST /message` takes an encrypted message from a known peer only: it must be signed and encrypted with the key on record for `fromServerId`, at most 5 minutes old, and it is accepted once. A blocked peer is refused, and the types that move data (`memory_query`, `memory_share`, `audio_query`, `audio_share`) need a peer at `verified` or `trusted`. `capability_check` answers any known peer. A `plugin_message` goes to the plugin that registered its kind, which applies its own policy ([Plugin messages](#plugin-messages)).
 - `POST /dht/announce` with a body and `POST /dht/peer-push` need an announcement signed with the key whose hash is the node ID (unless `DHT_REQUIRE_SIGNED_ANNOUNCEMENTS=false`); `POST /dht/find-node` takes an unsigned description of the requester, which can add a node but never change one ([What enters the routing table](#what-enters-the-routing-table)).
 - `POST /ping` answers anyone and records nothing about the caller.
 - `GET /token-gate/check` looks up the $CLAWED balance of the wallet it is given.
@@ -750,6 +751,17 @@ An import answers `held` (memories now waiting in the inbox) and `imported: 0`; 
 # Sync only new memories since last sync
 curl -X POST http://localhost:4420/api/federation/memories/sync/void-b2c3d4e5
 ```
+
+## Plugin messages
+
+Plugins with the `federation` capability ([PLUGINS.md](PLUGINS.md#federation-messages-federation-capability)) send their own messages to peers and answer theirs; [peer chat](../plugins/void-plugin-chat/README.md) is the one that ships. Design: [ADR 0031](decisions/0031-federation-chat-plugin.md).
+
+- **On the wire** a plugin message is the sealed envelope of `/message` (`{ fromServerId, encrypted, signature }`): `{ type: 'plugin_message', plugin, kind, payload, from, timestamp }` encrypted to the peer's server key and the ciphertext signed with the sender's. Only the recipient can read it, and it says nothing in the clear about which plugin or kind it is. Its nonce and ciphertext are base64 (`encrypted.encoding: 'base64'`, covered by the signature); other secure messages keep base58, and a type sealed in the other encoding is refused.
+- **The answer is sealed too**: `{ success: true, sealedResponse }`, where `sealedResponse` is an envelope from the receiving server holding `{ type: 'plugin_message_response', inReplyTo: <the message's nonce>, success, reply?, code?, error? }`. The sender accepts only an answer that verifies against that peer's key on record and names the message it sent; any other answer is `unconfirmed`, so nothing on the path can make a message look delivered, or refused, when it was not.
+- **How it travels.** To a peer with an address: `POST /api/federation/message`, like any secure message. To a relay-only peer that is on the relay now: the same envelope as relay message `sealed_message`, addressed by server ID. The receiver refuses a relayed envelope whose sealed sender is not the sender the hub names, and opens only plugin messages from the relay. A relay-only peer that is not on the relay cannot be reached; nothing is queued.
+- **On receipt** the envelope passes the checks of `/message` (known peer, signature against the key on record, not blocked, fresh, once), then goes to the loaded plugin with the same short name, if it registered that kind; otherwise the sender gets `not-accepted`. A user-installed plugin takes messages only once the owner allows it (Plugins › Connections). Payloads are JSON objects of at most 32 KiB; the plugin's answer goes back sealed (at most 8 KiB).
+- **Older releases** cannot decode the base64 envelope and answer with an error, which the sender reports as `failed`.
+- **Which peers a plugin answers** is the plugin's decision. Peer chat answers only when its owner turned it on, and only peers at `verified` or `trusted` (the bar of `FEDERATION_REQUIRE_VERIFIED_PEERS`) or ones the owner allowed by hand.
 
 ## Sharing Audio
 

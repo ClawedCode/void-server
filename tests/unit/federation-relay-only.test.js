@@ -217,8 +217,9 @@ test('a malformed relayed message is refused instead of throwing', async (t) => 
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(escaped, null)
 
-  // The senders went with the sync path they were written for (docs/FEDERATION.md, Relay-only peers)
-  for (const method of ['sendToPeer', 'sendChunkedToPeer', 'broadcastToAll']) assert.equal(relay[method], undefined, method)
+  // The senders went with the sync path they were written for (docs/FEDERATION.md, Relay-only peers); sendToPeer
+  // is back for sealed plugin messages only (FederationService.relaySealed, tests/unit/plugin-federation.test.js)
+  for (const method of ['sendChunkedToPeer', 'broadcastToAll']) assert.equal(relay[method], undefined, method)
 })
 
 test('a different public key reported for a known peer is ignored and the owner is told', async (t) => {

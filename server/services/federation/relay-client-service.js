@@ -6,7 +6,8 @@
  * Requires CLAWED token authentication (500K+ threshold).
  *
  * This server sends no peer-to-peer requests through the hub: a peer known only by `relay://<id>`
- * cannot be synced with (see "Relay-only peers" in docs/FEDERATION.md). Messages other peers relay
+ * cannot be synced with (see "Relay-only peers" in docs/FEDERATION.md). The one exception is a sealed
+ * plugin message (sendToPeer), which the hub carries but cannot read or forge. Messages other peers relay
  * to it are answered by the handlers registered with onMessage(), behind the checks in
  * refuseSender() and refuseMessage().
  *
@@ -15,6 +16,7 @@
  * wallet, the session file, the peer store, the trust gate and the UI notices.
  */
 
+const crypto = require('crypto');
 const { RELAY_EVENTS, relayOnlyEndpoint } = require('@clawedcode/federation-bootstrap');
 const { RelayClient, SESSION_MARGIN_MS } = require('@clawedcode/federation-bootstrap/relay-client');
 const fs = require('fs');
@@ -266,6 +268,30 @@ class RelayClientService extends RelayClient {
     if (!this.isBlocked(from)) return null;
     console.log(`❌ Relay: ${type} refused: peer ${from} is blocked`);
     return { success: false, error: 'Peer is blocked' };
+  }
+
+  /**
+   * Hand a message for one peer to the hub, which delivers it as `relay:message` and returns that peer's
+   * answer. Addressed with `to`, as this client sent peer requests before the sync path went; the
+   * federation-bootstrap package documents `relay:message` only in the hub-to-server direction (#381).
+   * Used only for sealed envelopes (FederationService.relaySealed): the hub routes them and cannot read
+   * or alter them, since the receiving peer checks the signature and decrypts with its own key.
+   * Resolves { ok: true, data } with the peer's answer, or { ok: false, status: 0, error }; never rejects.
+   */
+  sendToPeer(serverId, type, payload, { timeout = 30000 } = {}) {
+    if (!this.socket || !this.isConnected || !this.isAuthenticated) {
+      return Promise.resolve({ ok: false, status: 0, error: 'Not connected to the relay' });
+    }
+    const envelope = { to: serverId, type, payload, messageId: crypto.randomUUID(), timestamp: Date.now() };
+    let timer;
+    const late = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({ success: false, error: 'The relay did not answer in time' }), timeout);
+    });
+    return Promise.race([this.askHub(RELAY_EVENTS.MESSAGE, envelope), late])
+      .finally(() => clearTimeout(timer))
+      .then((answer) => (answer?.success
+        ? { ok: true, status: 200, data: answer.ack }
+        : { ok: false, status: 0, error: typeof answer?.error === 'string' ? answer.error.slice(0, 200) : 'The relay refused the message' }));
   }
 
   /**

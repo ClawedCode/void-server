@@ -1,6 +1,6 @@
 # 0008. Federation shares memories between servers, not chat
 
-**Status:** Accepted
+**Status:** Accepted. Amended by [0031](0031-federation-chat-plugin.md): person-to-person messages arrive as an optional core plugin (peer chat) on a plugin capability; the core federation API stays about peers and memories.
 
 ## Context
 

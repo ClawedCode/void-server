@@ -33,7 +33,7 @@ data/
 ├── update/             # Self-update: status.json, update.log (+ update.prev.log) and update.lock while a run is active
 ├── audit/              # Append-only operator audit log, one YYYY-MM.jsonl per month (0600)
 ├── mcp/                # MCP server: config.json ({ enabled, allowWrite }, both off by default) and .key (HTTP bearer key, 0600); see MCP.md
-├── config/             # features.json: owner overrides for optional features (Settings › Features); dashboard-layout.json: the dashboard layout; plugins.json: per-plugin settings; plugin-context.json: plugin chat context switches (see below)
+├── config/             # features.json: owner overrides for optional features (Settings › Features); dashboard-layout.json: the dashboard layout; plugins.json: per-plugin settings; plugin-context.json: plugin chat context switches; plugin-federation.json: which plugins may message federation peers (see below)
 ├── logs/               # client-errors.jsonl (+ client-errors.1.jsonl): browser error reports (0700 / 0600)
 ├── incidents/          # incidents.json: recurring failures grouped by fingerprint (0600)
 ├── notifications/      # notifications.json: the notification center behind the header bell (0600)
@@ -46,6 +46,7 @@ data/
 ├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
 ├── void-plugin-animation/ # Animation workspace: creations/<id>.json per creation, plus its versions' code (see below)
 ├── void-plugin-cards/  # Cards plugin: renders/<id>.png and <id>.json per rendered card (see below)
+├── void-plugin-chat/   # Peer chat: settings.json and conversations/<serverId>.json, one per peer (see below)
 ├── void-plugin-livecode/ # Live code plugin: state.json (session, pending suggestions, blocks) and keys.json (see below)
 ├── void-plugin-devtools/ # Devtools plugin: sessions/<id>.json per agent console session (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
@@ -114,6 +115,8 @@ Only features listed here are pinned; any other feature follows auto-detection o
 - `enabled` switches all plugin context off; `budgetTokens` (50-4000) is what all plugin context together may use in a prompt, headings and wrappers included; `timeoutMs` (100-10000) is how long chat waits for the providers.
 - `plugins` holds the owner's switch per plugin. A plugin without an entry adds context only when it ships with void-server (`plugins/`); a user-installed plugin waits until you turn it on.
 - A missing file or an out-of-range value reads as the default. Nothing else is stored: a provider's last run is kept in memory for the Connections tab, and what a chat reply received is recorded on the message (`pluginContext`, see [Chats](#chats)).
+
+`config/plugin-federation.json` holds the owner's choices from **Plugins › Connections** for plugins with the `federation` capability, `{ "plugins": { "<plugin-name>": true|false } }`, written atomically. Without a choice, in-tree plugins may message peers and user-installed plugins may not.
 
 The plugin bus keeps no files: link counters on the Connections tab are in memory and start at zero after a restart.
 
@@ -422,6 +425,15 @@ The video is never copied: it is the renderer's file in `data/media/renders/` (s
 | `renders/<id>.json` | Its record, written after the PNG (0600): `id`, `template`, `theme`, `size`, `width`, `height`, `fields` (the owner's text as typed, before inline tool calls were expanded), `bytes`, `sha256`, `createdAt`, and `requestedBy` (the short name of the plugin that asked for it over the plugin bus, for example `livecode`; absent for cards made on the page). |
 
 Ids are `<base36 time>-<12 hex digits>`. At most 500 renders are kept; the page refuses new renders past that. Deleting a render from the page removes both files; deleting the directory forgets every render.
+
+### Peer chat (`data/void-plugin-chat/`)
+
+| Path | Contents |
+|------|----------|
+| `settings.json` | `enabled` (false until the owner turns peer chat on), `inbound` (`verified` or `allowlist`), `maxChars`, `perHour`, and `peers`: per server ID an `allow` (the peer's `publicKey` when it was allowed, `at`) and/or a `block` (`at`). |
+| `conversations/<serverId>.json` | One conversation per peer: `serverId`, `peerName` (the peer's advertised name when last seen), `createdAt` and `messages`. A message has `id`, `dir` (`in` or `out`), `text` (cleaned of control, bidirectional and invisible characters) and `at`; a received one also `sentAt`, `transport`, `verified`, `signals` (injection signal codes) and `memoryId` once saved as a memory; one of the owner's `status` (`sending`, `sent`, `failed`), `transport`, `deliveredAt`, `code` and `error`. |
+
+Both are written atomically and owner-only (0600). A conversation keeps at most 2000 messages and the directory at most 200 conversations; past that the page asks for a delete. Deleting a conversation removes its file (the peer keeps its own copy); the per-peer rate counts live in memory. See the [plugin README](../plugins/void-plugin-chat/README.md).
 
 ### Live code plugin (`data/void-plugin-livecode/`)
 

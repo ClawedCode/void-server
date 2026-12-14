@@ -45,9 +45,13 @@ const { writeJsonAtomicSync } = require('../../lib/atomic-json');
 const { getScheduler } = require('../scheduler');
 const { getBootstrapNodes, getFederationMode } = require('./bootstrap-nodes');
 const { peerRequest, isRelayOnly, relayOnlyError } = require('./peer-http');
+const { PLUGIN_MESSAGE, PLUGIN_TYPES, dispatchPluginMessage } = require('./plugin-message-hook');
+const { openSecureMessage, sealReply } = require('./secure-message');
 const { validateFederationEndpoint, sameEndpoint } = require('../../utils/endpoint-validation');
 
 const ACCEPT_JSON = { 'Accept': 'application/json' };
+// The relay message type that carries a sealed envelope (sealMessage) to a relay-only peer
+const RELAYED_SEALED_MESSAGE = 'sealed_message';
 const BOOTSTRAP_JOB = 'federation-bootstrap';
 const BOOTSTRAP_INTERVAL = 5 * 60 * 1000; // 5 minutes
 const FEDERATION_DIR = path.join(DATA_DIR, 'federation');
@@ -120,7 +124,7 @@ function loadIdentity() {
  * Encrypt a message for a specific peer using their public key
  * Uses ed2curve for proper Ed25519 to Curve25519 key conversion
  */
-function encryptForPeer(message, peerPublicKeyBase58, ourSecretKeyBase58) {
+function encryptForPeer(message, peerPublicKeyBase58, ourSecretKeyBase58, { encoding = 'base58' } = {}) {
   const peerPublicKey = bs58.decode(peerPublicKeyBase58);
   const ourSecretKey = bs58.decode(ourSecretKeyBase58);
 
@@ -137,6 +141,10 @@ function encryptForPeer(message, peerPublicKeyBase58, ourSecretKeyBase58) {
   const messageBytes = Buffer.from(JSON.stringify(message));
   const encrypted = nacl.box(messageBytes, nonce, peerCurvePublicKey, ourCurveSecretKey);
 
+  // base64 (plugin messages) is linear in the size where base58 is quadratic; the field is signed with the rest
+  if (encoding === 'base64') {
+    return { nonce: Buffer.from(nonce).toString('base64'), ciphertext: Buffer.from(encrypted).toString('base64'), encoding };
+  }
   return {
     nonce: bs58.encode(nonce),
     ciphertext: bs58.encode(encrypted)
@@ -150,8 +158,10 @@ function encryptForPeer(message, peerPublicKeyBase58, ourSecretKeyBase58) {
 function decryptFromPeer(encryptedData, peerPublicKeyBase58, ourSecretKeyBase58) {
   const peerPublicKey = bs58.decode(peerPublicKeyBase58);
   const ourSecretKey = bs58.decode(ourSecretKeyBase58);
-  const nonce = bs58.decode(encryptedData.nonce);
-  const ciphertext = bs58.decode(encryptedData.ciphertext);
+  const decode = (value) => (encryptedData.encoding === 'base64' ? new Uint8Array(Buffer.from(value, 'base64')) : bs58.decode(value));
+  const nonce = decode(encryptedData.nonce);
+  const ciphertext = decode(encryptedData.ciphertext);
+  if (nonce.length !== nacl.box.nonceLength) return null;
 
   // Convert Ed25519 keys to Curve25519 for decryption
   const peerCurvePublicKey = ed2curve.convertPublicKey(peerPublicKey);
@@ -392,6 +402,42 @@ class FederationService {
     this.relayClient.onMessage('federation:get-manifest', (from, payload) => {
       return this.getManifest();
     });
+
+    // A sealed plugin message from a peer that can be reached only through the hub
+    this.relayClient.onMessage(RELAYED_SEALED_MESSAGE, (from, payload) => this.receiveRelayedSealed(from, payload));
+  }
+
+  /**
+   * A sealed envelope the relay hub delivered (relay message RELAYED_SEALED_MESSAGE). It is opened like one
+   * sent to /message: the signature is checked against the key on record for the sender it names, which must
+   * be the sender the hub names. Only plugin messages travel this way; memory and audio requests keep their
+   * own relay gate (relay-client-service.handleIncomingMessage).
+   */
+  receiveRelayedSealed(from, payload) {
+    if (payload?.fromServerId !== from) {
+      console.log(`❌ Relay: sealed message refused: the hub names ${from}, the envelope ${String(payload?.fromServerId).slice(0, 64)}`);
+      return { success: false, error: 'The sender the relay names did not seal this message' };
+    }
+    const opened = openSecureMessage(this, payload);
+    if (!opened.ok) return { success: false, error: opened.error };
+    if (opened.message.type !== PLUGIN_MESSAGE) {
+      console.log(`❌ Relay: sealed ${String(opened.message.type).slice(0, 40)} from ${from} refused: only plugin messages are relayed`);
+      return { success: false, error: 'Only plugin messages travel through the relay' };
+    }
+    return dispatchPluginMessage(opened.message, opened.peer, { transport: 'relay' })
+      .then(response => sealReply(this, opened.peer, payload, response));
+  }
+
+  /**
+   * Hand a sealed envelope to the relay hub for a relay-only peer that is on the relay now. Resolves like
+   * deliverSealed(): { ok: true, data } with the peer's answer, or { ok: false, error }; never rejects.
+   */
+  async relaySealed(serverId, envelope, { timeout = 30000 } = {}) {
+    const relay = this.relayClient;
+    if (!relay?.isPeerConnected?.(serverId)) return { ok: false, status: 0, error: 'The peer is not on the relay now' };
+    const response = await relay.sendToPeer(serverId, RELAYED_SEALED_MESSAGE, envelope, { timeout });
+    if (response.ok) this.updatePeerHealth(serverId, true);
+    return response;
   }
 
   /**
@@ -966,8 +1012,8 @@ class FederationService {
   /**
    * Encrypt a message for a specific peer
    */
-  encrypt(message, peerPublicKey) {
-    return encryptForPeer(message, peerPublicKey, this.identity.secretKey);
+  encrypt(message, peerPublicKey, options) {
+    return encryptForPeer(message, peerPublicKey, this.identity.secretKey, options);
   }
 
   /**
@@ -986,6 +1032,41 @@ class FederationService {
   }
 
   /**
+   * A message sealed for a known peer: { envelope: { fromServerId, encrypted, signature } }, or
+   * { error, code } when the peer is unknown, has no public key on record or encryption fails.
+   * The message is encrypted to the peer's key (nacl.box with both Ed25519 keys converted to X25519)
+   * and carries this server's ID and the time it was made; the signature covers the encrypted object.
+   * Only the peer can read it, and the peer checks the signature against the key it holds for this
+   * server, whichever way the envelope travels (HTTP to the peer, or the relay hub). Plugin messages and
+   * their replies are encoded base64, every other type base58 (what older releases read).
+   */
+  sealMessage(serverId, message) {
+    const peer = this.peers.get(serverId);
+    if (!peer) return { error: 'Peer not found', code: 'unknown-peer' };
+    if (!peer.publicKey) return { error: 'No public key is held for this peer', code: 'no-key' };
+
+    const fullMessage = { ...message, from: this.identity.serverId, timestamp: Date.now() };
+    const encrypted = this.encrypt(fullMessage, peer.publicKey, { encoding: PLUGIN_TYPES.has(message.type) ? 'base64' : 'base58' });
+    if (!encrypted) return { error: 'Encryption failed', code: 'no-key' };
+
+    return { envelope: { fromServerId: this.identity.serverId, encrypted, signature: this.sign(encrypted) } };
+  }
+
+  /**
+   * POST a sealed envelope to a peer's /message route: what peerRequest() resolves (never rejects).
+   * The peer's health follows the outcome.
+   */
+  async deliverSealed(serverId, envelope, { timeout = 30000 } = {}) {
+    const peer = this.peers.get(serverId);
+    if (!peer) return { ok: false, status: 0, error: 'Peer not found' };
+    if (isRelayOnly(peer.endpoint)) return { ok: false, status: 0, error: relayOnlyError('a secure message') };
+
+    const response = await peerRequest(peer.endpoint, '/api/federation/message', { body: envelope, timeout });
+    this.updatePeerHealth(serverId, response.ok);
+    return response;
+  }
+
+  /**
    * Send a secure (encrypted + signed) message to a peer
    * @param {string} serverId - The target peer's server ID
    * @param {object} message - The message to send
@@ -1000,34 +1081,15 @@ class FederationService {
       return { success: false, error: relayOnlyError('a secure message') };
     }
 
-    // Add metadata to message
-    const fullMessage = {
-      ...message,
-      from: this.identity.serverId,
-      timestamp: Date.now()
-    };
-
-    // Encrypt the message for the peer
-    const encrypted = this.encrypt(fullMessage, peer.publicKey);
-    if (!encrypted) {
-      return { success: false, error: 'Encryption failed' };
+    const sealed = this.sealMessage(serverId, message);
+    if (sealed.error) {
+      return { success: false, error: sealed.error };
     }
 
-    // Sign the encrypted message
-    const signature = this.sign(encrypted);
-
-    // Send to peer
-    const response = await peerRequest(peer.endpoint, '/api/federation/message', {
-      body: { fromServerId: this.identity.serverId, encrypted, signature },
-      timeout: 30000
-    });
-
+    const response = await this.deliverSealed(serverId, sealed.envelope);
     if (!response.ok) {
-      this.updatePeerHealth(serverId, false);
       return { success: false, error: response.error };
     }
-
-    this.updatePeerHealth(serverId, true);
     return response.data;
   }
 
@@ -1153,5 +1215,6 @@ module.exports = {
   signMessage,
   VERIFY_PROTOCOL,
   verificationProof,
-  isChallengeField
+  isChallengeField,
+  RELAYED_SEALED_MESSAGE
 };
