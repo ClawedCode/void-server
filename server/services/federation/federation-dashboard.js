@@ -162,7 +162,7 @@ function createFederationDashboard({ federation, relayWallet, memorySync, audioS
 
   // A read that answers updates the last known balance, also after the snapshot stopped waiting for it. The
   // token gate itself answers its last balance read (stale) when the RPC fails, and rejects only without one.
-  const readBalance = (publicKey) => tokenGate.readClawedBalance(publicKey).then((read) => {
+  const readBalance = (publicKey) => tokenGate.readClawedBalance(publicKey, { remember: true }).then((read) => {
     caches.balances.set(publicKey, { balance: read.balance, at: read.at, stale: read.stale })
     return read
   })
@@ -174,8 +174,10 @@ function createFederationDashboard({ federation, relayWallet, memorySync, audioS
     const wallet = await section(relayWallet)
     const authWallet = wallet.ok ? wallet.value : null
     const fresh = authWallet?.publicKey ? await section(() => readBalance(authWallet.publicKey)) : { ok: false }
-    // A fresh read is in the cache by now; without one, the entry there is the last balance read
-    const entry = authWallet?.publicKey ? caches.balances.get(authWallet.publicKey) : null
+    // A fresh read is in the cache by now; without one, the entry there is the last balance read, used for
+    // as long as the token gate would use it (an hour)
+    const cached = authWallet?.publicKey ? caches.balances.get(authWallet.publicKey) : null
+    const entry = cached && (fresh.ok || now() - Date.parse(cached.at) <= tokenGate.LAST_KNOWN_TTL_MS) ? cached : null
     const balance = entry ? entry.balance : null
     const available = balance !== null
     const reason = available ? null : wallet.ok && !authWallet ? 'no-wallet' : 'lookup-failed'

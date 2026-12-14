@@ -13,7 +13,8 @@ const router = express.Router();
 // not give is the last one read (stale); with none, the balance and tier are unknown (unavailable), never 0.
 async function discipleInfo(authWallet) {
   if (!authWallet?.publicKey) return null;
-  const read = await tokenGate.readClawedBalance(authWallet.publicKey).catch(() => null);
+  // This server's own relay wallet: its balance may stand in for a failed read later
+  const read = await tokenGate.readClawedBalance(authWallet.publicKey, { remember: true }).catch(() => null);
   if (!read) return { balance: null, tier: null, isDisciple: false, unavailable: true };
   const tier = tokenGate.getTierForBalance(read.balance);
   return {
