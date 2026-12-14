@@ -187,7 +187,10 @@ function ReviewItem({ item, memories, onDone }) {
     <div className="card space-y-3" data-testid={`review-item-${item.id}`}>
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="badge badge-info">{reviewTitle(item)}</span>
-        <span className="text-text-tertiary">{reviewOriginLabel(item.origin)}</span>
+        <span className="text-text-tertiary">
+          {reviewOriginLabel(item.origin)}
+          {item.peer && ` ${item.peer}`}
+        </span>
         {item.model && <span className="text-text-tertiary">· {item.model}</span>}
         <span className="text-text-tertiary">· {dayOf(item.createdAt)}</span>
         {item.stale && <span className="badge badge-warning">a memory it names is gone</span>}

@@ -71,3 +71,17 @@ test('a memory from someone else is dated by when it was received, and never rep
   // Two imports, or an own memory replacing an import: no flag
   assert.equal(contradictionPair(item, { own: { ...later, id: 'own' }, peer: later }).peerOverOwn, false)
 })
+
+test('a peer\'s supersession keeps the peer\'s order and says where it came from (#362)', async () => {
+  const { contradictionPair, reviewTitle, reviewOriginLabel, linkMaker } = await load()
+  const item = { a: 'fed_peer_1', b: 'fed_peer_2', newer: 'fed_peer_2', origin: 'peer', peer: 'void-peer', suggestion: 'supersedes', kind: 'contradiction' }
+  // Received in the other order: the peer's word decides which of its own memories is newer
+  const memories = {
+    fed_peer_1: { source: 'federation', receivedAt: '2026-03-02T00:00:00Z' },
+    fed_peer_2: { source: 'federation', receivedAt: '2026-03-01T00:00:00Z' }
+  }
+  assert.deepEqual(contradictionPair(item, memories), { newer: 'fed_peer_2', older: 'fed_peer_1', peerOverOwn: false })
+  assert.equal(reviewTitle(item), 'A peer replaced one of its memories with a newer one')
+  assert.equal(reviewOriginLabel('peer'), 'from a federation peer')
+  assert.equal(linkMaker('peer'), 'from a federation peer, approved by you')
+})
