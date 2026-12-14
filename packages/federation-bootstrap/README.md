@@ -189,6 +189,7 @@ Events: `connected`, `disconnected` (reason), `connect-error` (error), `reconnec
 `auth-failed` (`{ success: false, error, ... }`), `registered` (`{ serverId, peers }`),
 `peer-joined` (as `onPeer`), `peer-left` (`{ serverId }`), `memories-updated` and `audio-updated`
 (the hub's notices). Members: `connect()`, `disconnect()`, `onMessage(type, handler)`,
+`onSealed(handler)`, `sendSealed(to, envelope, { timeoutMs })`, `canSendSealed()`,
 `getConnectedPeers()`, `isPeerConnected(serverId)`, `isConnected`, `isAuthenticated`.
 
 Relayed messages: `federation:ping` and `federation:get-manifest` are answered out of the box;
@@ -199,6 +200,42 @@ sender on that word alone; void-server's subclass (`server/services/federation/r
 overrides `refuseSender` and `refuseMessage` to refuse blocked peers and to require the sender's
 signed proof before anything that moves data. `RelayClient` is the class, with every step a hook a
 subclass may override, like `Dht`.
+
+### Sealed messages
+
+`relay:sealed` carries an envelope one server sealed for one peer: encrypted to the peer's key and
+signed with the sender's, so the hub routes it without being able to read or change it. The relay
+treats the envelope as opaque; void-server's is `{ fromServerId, encrypted: { nonce, ciphertext,
+encoding: 'base64' }, signature }`, carrying plugin messages to peers without an address.
+
+| Frame | Direction | Shape |
+|-------|-----------|-------|
+| request | server to hub, with an acknowledgement | `sealedRequest(to, envelope, messageId)`: `{ to, envelope, messageId }` |
+| delivery | hub to the server registered as `to`, with an acknowledgement | `{ from, envelope, messageId }` (`from`: the sender as the hub knows it) |
+| answer | hub to the sender, as the request's acknowledgement | `{ success: true, answer }` (the peer's acknowledgement) or `{ success: false, error }` |
+
+A hub that carries it says so: its answer to `relay:register` lists `features: ['sealed']`
+(`RELAY_FEATURES.SEALED`). The client never emits `relay:sealed` to a hub that did not, since an older
+hub would leave it unanswered; `sendSealed` fails at once instead. The hub must deliver the envelope
+unchanged and pass the peer's acknowledgement back unchanged; neither side should rely on that, which
+is why both the envelope and void-server's answer to it are sealed and signed.
+
+`sendSealed(to, envelope, { timeoutMs = 30000 })` never rejects and resolves `{ ok: true, answer }` or
+`{ ok: false, code, error }`:
+
+| Code | When |
+|------|------|
+| `relay-down` | Not connected and signed in, or the connection ended while waiting |
+| `relay-unsupported` | The hub did not list `sealed`: nothing was sent |
+| `too-large` | The envelope is over `MAX_SEALED_BYTES` (64 KiB) as JSON |
+| `relay-refused` | The hub answered that it cannot deliver it (the peer is not connected, say) |
+| `relay-timeout` | No answer within `timeoutMs`: the peer may or may not have received it |
+
+`onSealed((from, envelope) => answer)` answers deliveries (after `refuseSender`); without a handler, or
+for a malformed delivery, the client answers `{ success: false, error }`. `from` is the hub's word:
+check that the envelope was sealed by that peer. The vectors are in `tests/relay-client.test.js`, and
+the stub in `tests/helpers/relay-hub.js` routes `relay:sealed` when started with
+`features: ['sealed']`.
 
 ## Security notes
 

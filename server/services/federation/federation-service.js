@@ -49,8 +49,6 @@ const { openSecureMessage, sealReply } = require('./secure-message');
 const { validateFederationEndpoint, sameEndpoint } = require('../../utils/endpoint-validation');
 
 const ACCEPT_JSON = { 'Accept': 'application/json' };
-// The relay message type that carries a sealed envelope (sealMessage) to a relay-only peer
-const RELAYED_SEALED_MESSAGE = 'sealed_message';
 const BOOTSTRAP_JOB = 'federation-bootstrap';
 const BOOTSTRAP_INTERVAL = 5 * 60 * 1000; // 5 minutes
 const FEDERATION_DIR = path.join(DATA_DIR, 'federation');
@@ -389,12 +387,12 @@ class FederationService {
       return this.getManifest();
     });
 
-    // A sealed plugin message from a peer that can be reached only through the hub
-    this.relayClient.onMessage(RELAYED_SEALED_MESSAGE, (from, payload) => this.receiveRelayedSealed(from, payload));
+    // A sealed plugin message from a peer that can be reached only through the hub (relay:sealed)
+    this.relayClient.onSealed((from, envelope) => this.receiveRelayedSealed(from, envelope));
   }
 
   /**
-   * A sealed envelope the relay hub delivered (relay message RELAYED_SEALED_MESSAGE). It is opened like one
+   * A sealed envelope the relay hub delivered (relay:sealed). It is opened like one
    * sent to /message: the signature is checked against the key on record for the sender it names, which must
    * be the sender the hub names. Only plugin messages travel this way; memory and audio requests keep their
    * own relay gate (relay-client-service.handleIncomingMessage).
@@ -415,15 +413,18 @@ class FederationService {
   }
 
   /**
-   * Hand a sealed envelope to the relay hub for a relay-only peer that is on the relay now. Resolves like
-   * deliverSealed(): { ok: true, data } with the peer's answer, or { ok: false, error }; never rejects.
+   * Hand a sealed envelope to the relay hub (relay:sealed) for a relay-only peer that is on the relay now.
+   * Resolves like deliverSealed(): { ok: true, data } with the peer's answer (still to be opened: the hub
+   * passed it on), or { ok: false, code, error } with the relay client's code (relay-unsupported for a hub
+   * that cannot carry it, relay-timeout, relay-refused, relay-down); never rejects.
    */
   async relaySealed(serverId, envelope, { timeout = 30000 } = {}) {
     const relay = this.relayClient;
     if (!relay?.isPeerConnected?.(serverId)) return { ok: false, status: 0, error: 'The peer is not on the relay now' };
-    const response = await relay.sendToPeer(serverId, RELAYED_SEALED_MESSAGE, envelope, { timeout });
-    if (response.ok) this.updatePeerHealth(serverId, true);
-    return response;
+    const sent = await relay.sendSealed(serverId, envelope, { timeoutMs: timeout });
+    if (!sent.ok) return { ok: false, status: 0, code: sent.code, error: sent.error };
+    this.updatePeerHealth(serverId, true);
+    return { ok: true, status: 200, data: sent.answer };
   }
 
   /**
@@ -1172,6 +1173,5 @@ module.exports = {
   signMessage,
   VERIFY_PROTOCOL,
   verificationProof,
-  isChallengeField,
-  RELAYED_SEALED_MESSAGE
+  isChallengeField
 };

@@ -2,6 +2,11 @@
 // registration the way the hub does, recording everything a client sends, and able to deliver what
 // the hub sends (peers joining and leaving, relayed messages, update notices). Used by the package's
 // relay client tests and by void-server's, so both are held to the same traffic.
+//
+// By default it is an older hub: no `features` in its registration answer and no relay:sealed. With
+// `features: ['sealed']` it routes relay:sealed between the servers connected to it, as README.md
+// (Relay, Sealed messages) specifies; `sealed: 'drop'` takes them and never answers, and `tamper` lets a
+// test stand in for a hub that changes what it carries.
 'use strict'
 
 const http = require('node:http')
@@ -13,8 +18,12 @@ const { Server } = require('socket.io')
  * @param {object} [options]
  * @param {Array<{serverId: string, manifest: object}>} [options.peers] - Online peers listed on registration
  * @param {number} [options.unansweredAuths] - Sign-ins the hub records but never answers (the first ones)
+ * @param {string[]} [options.features] - Listed in the registration answer; 'sealed' routes relay:sealed
+ * @param {'route'|'drop'} [options.sealed] - With the sealed feature: deliver (default) or swallow relay:sealed
+ * @param {{request?: Function, answer?: Function}} [options.tamper] - Change what the hub delivers to the
+ *   peer ({ from, envelope, messageId }) or the peer's answer it passes back
  */
-async function startRelayHub({ peers = [], unansweredAuths = 0 } = {}) {
+async function startRelayHub({ peers = [], unansweredAuths = 0, features = [], sealed = 'route', tamper = {} } = {}) {
   const server = http.createServer()
   const io = new Server(server, { transports: ['websocket'] })
   const received = [] // [event, payload] in the order the hub got them
@@ -36,8 +45,25 @@ async function startRelayHub({ peers = [], unansweredAuths = 0 } = {}) {
     socket.on('relay:register', (manifest, ack) => {
       received.push(['relay:register', manifest])
       if (!socket.data.authenticated) return ack({ success: false, error: 'Authentication required', requiresAuth: true })
-      ack({ success: true, peers })
+      socket.data.serverId = manifest?.serverId
+      ack(features.length ? { success: true, peers, features } : { success: true, peers })
     })
+    if (features.includes('sealed')) {
+      // Routed to the connected server registered as `to`, named by the server it came from; the peer's
+      // acknowledgement goes back as `answer`
+      socket.on('relay:sealed', async (message, ack) => {
+        received.push(['relay:sealed', message])
+        if (sealed === 'drop') return
+        if (!socket.data.serverId) return ack({ success: false, error: 'Not registered' })
+        const target = connections.find(s => s.connected && s.data.serverId === message?.to)
+        if (!target) return ack({ success: false, error: 'Target not connected' })
+        const delivered = { from: socket.data.serverId, envelope: message.envelope, messageId: message.messageId }
+        const answer = await target.timeout(5000).emitWithAck('relay:sealed', tamper.request ? tamper.request(delivered) : delivered)
+          .catch(() => null)
+        if (answer === null) return ack({ success: false, error: 'Target did not answer' })
+        ack({ success: true, answer: tamper.answer ? tamper.answer(answer) : answer })
+      })
+    }
   })
 
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))

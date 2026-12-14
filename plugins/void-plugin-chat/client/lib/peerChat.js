@@ -9,6 +9,8 @@ const FAILURE_TEXT = {
   unsupported:
     "The peer's server cannot take chat messages (an older release, or no peer chat plugin)",
   unreachable: "The peer's server could not be reached",
+  "relay-unsupported":
+    "This peer can be reached only through the relay hub, and the hub cannot carry chat messages yet",
   unconfirmed:
     "Not confirmed: the answer did not come sealed and signed by the peer's server, so it may not have arrived. Send it again if it matters",
   failed:

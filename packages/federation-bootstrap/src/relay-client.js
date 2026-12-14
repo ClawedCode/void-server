@@ -5,7 +5,9 @@
 //
 // The traffic is void-server's (its relay client is a subclass of this one): `relay:auth` with
 // { publicKey, signature, message }, then `relay:register` with the manifest; a cached session is
-// tried first and replaced when the hub asks for a sign-in again.
+// tried first and replaced when the hub asks for a sign-in again. With a hub that lists the `sealed`
+// feature in its registration answer, `relay:sealed` carries envelopes sealed for one peer (sendSealed,
+// onSealed); with any other hub the client never emits it.
 //
 // Like Dht, every step that touches the host server is a method a subclass may override (signAuth,
 // getManifest, the session hooks, the on* hooks, refuseSender and refuseMessage); the defaults come
@@ -15,7 +17,8 @@
 const http = require('node:http')
 const https = require('node:https')
 const { EventEmitter } = require('node:events')
-const { DEFAULT_RELAY_URL, RELAY_EVENTS, relaySocketUrl, relayAuthMessage, relayOnlyEndpoint } = require('./relay')
+const crypto = require('node:crypto')
+const { DEFAULT_RELAY_URL, RELAY_EVENTS, RELAY_FEATURES, MAX_SEALED_BYTES, sealedRequest, relaySocketUrl, relayAuthMessage, relayOnlyEndpoint } = require('./relay')
 const { validateEndpoint } = require('./endpoints')
 const { publicOnlyLookup, parseJson, DEFAULT_MAX_BYTES } = require('./http')
 
@@ -51,6 +54,8 @@ function loadSocketIo() {
 // What a step of signing in or registering resolves to once its connection is gone: the caller
 // drops it without touching the client's state, which belongs to the connection that followed
 const DISCONNECTED = Object.freeze({ success: false, error: 'Disconnected from the relay hub', stale: true })
+// What askHub resolves to when the hub does not answer within ackTimeoutMs
+const NO_ANSWER = Object.freeze({ success: false, error: 'No answer from the relay hub' })
 
 class RelayClient extends EventEmitter {
   /**
@@ -77,6 +82,8 @@ class RelayClient extends EventEmitter {
     this.relayUrl = options.relayUrl || DEFAULT_RELAY_URL
     this.connectedPeers = new Map() // serverId -> manifest
     this.messageHandlers = new Map() // type -> handler function
+    this.sealedHandler = null // (from, envelope) => answer, for relay:sealed
+    this.hubFeatures = new Set() // what the hub listed when it answered registration (RELAY_FEATURES)
     this.isConnected = false
     this.isAuthenticated = false
     this.sessionToken = null
@@ -198,6 +205,7 @@ class RelayClient extends EventEmitter {
       this.isAuthenticated = false
       this.sessionToken = null
       this.connectedPeers.clear()
+      this.hubFeatures = new Set()
       this.onDisconnected(reason)
     })
 
@@ -235,6 +243,10 @@ class RelayClient extends EventEmitter {
       this.handleIncomingMessage(envelope, ackCallback)
     })
 
+    this.socket.on(RELAY_EVENTS.SEALED, (message, ackCallback) => {
+      this.handleIncomingSealed(message, ackCallback)
+    })
+
     this.socket.on(RELAY_EVENTS.MEMORIES_UPDATED, (data) => this.onMemoriesUpdated(data || {}))
     this.socket.on(RELAY_EVENTS.AUDIO_UPDATED, (data) => this.onAudioUpdated(data || {}))
   }
@@ -268,7 +280,7 @@ class RelayClient extends EventEmitter {
       this.pendingAnswers.add(pending)
       if (!this.socket) return pending.settle(DISCONNECTED)
       if (this.ackTimeoutMs > 0) {
-        pending.timer = setTimeout(() => pending.settle({ success: false, error: 'No answer from the relay hub' }), this.ackTimeoutMs)
+        pending.timer = setTimeout(() => pending.settle(NO_ANSWER), this.ackTimeoutMs)
         pending.timer.unref?.()
       }
       this.socket.emit(event, payload, (response) => pending.settle(response || { success: false, error: 'Empty answer from the relay hub' }))
@@ -358,7 +370,9 @@ class RelayClient extends EventEmitter {
     }
 
     const peers = Array.isArray(response.peers) ? response.peers : []
-    this.log(`Registered as ${manifest.serverId}`)
+    const features = Array.isArray(response.features) ? response.features.filter(f => typeof f === 'string').slice(0, 32) : []
+    this.hubFeatures = new Set(features)
+    this.log(`Registered as ${manifest.serverId}${features.length ? ` (hub features: ${features.join(', ')})` : ''}`)
     this.log(`${peers.length} peer(s) online`)
     this.connectedPeers.clear()
     for (const peer of peers) {
@@ -406,6 +420,71 @@ class RelayClient extends EventEmitter {
     })
   }
 
+  /** Whether the hub carries relay:sealed: it listed the feature when this connection registered. */
+  canSendSealed() {
+    return Boolean(this.socket && this.isConnected && this.isAuthenticated && this.hubFeatures.has(RELAY_FEATURES.SEALED))
+  }
+
+  /**
+   * Send `envelope`, sealed by the caller for the peer `to`, through the hub as relay:sealed. Resolves
+   * { ok: true, answer } with the peer's acknowledgement, or { ok: false, code, error }; never rejects and
+   * never waits on a hub that cannot answer:
+   *   relay-down         not connected and signed in to the hub
+   *   relay-unsupported  the hub did not list the `sealed` feature (an older hub): nothing is emitted
+   *   too-large          the envelope is over MAX_SEALED_BYTES as JSON
+   *   relay-refused      the hub answered that it cannot deliver it (the peer is not connected, say)
+   *   relay-timeout      no answer within timeoutMs: the peer may or may not have received it
+   * The answer is the peer's word relayed by the hub; check it as the envelope was sealed (signed by the peer).
+   */
+  sendSealed(to, envelope, { timeoutMs = 30000 } = {}) {
+    const fail = (code, error) => Promise.resolve({ ok: false, code, error })
+    if (!this.socket || !this.isConnected || !this.isAuthenticated) return fail('relay-down', 'Not connected to the relay hub')
+    if (!this.hubFeatures.has(RELAY_FEATURES.SEALED)) return fail('relay-unsupported', 'The relay hub cannot carry sealed messages')
+    if (typeof to !== 'string' || !to || envelope === null || typeof envelope !== 'object') return fail('relay-refused', 'A sealed message needs a peer and an envelope')
+    if (Buffer.byteLength(JSON.stringify(envelope)) > MAX_SEALED_BYTES) return fail('too-large', `A sealed message is at most ${MAX_SEALED_BYTES} bytes`)
+
+    const timedOut = { ok: false, code: 'relay-timeout', error: 'The relay hub did not answer in time' }
+    let timer
+    const late = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(timedOut), timeoutMs)
+      timer.unref?.()
+    })
+    const asked = this.askHub(RELAY_EVENTS.SEALED, sealedRequest(to, envelope, crypto.randomUUID()))
+      .then((answer) => {
+        if (answer === DISCONNECTED) return { ok: false, code: 'relay-down', error: answer.error }
+        if (answer === NO_ANSWER) return timedOut
+        if (answer?.success === true) return { ok: true, answer: answer.answer ?? null }
+        return { ok: false, code: 'relay-refused', error: typeof answer?.error === 'string' ? answer.error.slice(0, 200) : 'The relay hub refused the message' }
+      })
+    return Promise.race([asked, late]).finally(() => clearTimeout(timer))
+  }
+
+  /**
+   * A relay:sealed message the hub delivered: { from, envelope, messageId }. refuseSender may answer it;
+   * otherwise the handler set with onSealed answers (its result is the acknowledgement). `from` is the hub's
+   * word: the handler must check that the envelope was sealed by that peer.
+   */
+  handleIncomingSealed(message, ackCallback) {
+    const ack = typeof ackCallback === 'function' ? ackCallback : () => {}
+    const { from, envelope } = message || {}
+    if (typeof from !== 'string' || !from || envelope === null || typeof envelope !== 'object' || Array.isArray(envelope)) {
+      this.logRefusal('sealed message refused: malformed')
+      return ack({ success: false, error: 'Malformed sealed message' })
+    }
+    const refused = this.refuseSender(from, 'sealed')
+    if (refused) return ack(refused)
+    if (!this.sealedHandler) return ack({ success: false, error: 'This server does not take sealed messages' })
+    Promise.resolve().then(() => this.sealedHandler(from, envelope)).then(ack).catch(err => {
+      this.logError('Handler error for a sealed message:', err.message)
+      ack({ success: false, error: err.message })
+    })
+  }
+
+  /** Answer relay:sealed messages with handler(from, envelope) (its result, or what it resolves to). */
+  onSealed(handler) {
+    this.sealedHandler = typeof handler === 'function' ? handler : null
+  }
+
   /** Answer relayed messages of `type` with handler(from, payload) (its result, or what it resolves to). */
   onMessage(type, handler) {
     this.messageHandlers.set(type, handler)
@@ -428,6 +507,7 @@ class RelayClient extends EventEmitter {
     }
     this.isConnected = false
     this.connectedPeers.clear()
+    this.hubFeatures = new Set()
   }
 }
 
