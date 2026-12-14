@@ -582,22 +582,23 @@ function createMemoryGraphViews({ db = getNeo4jService(), recordStore = () => re
       RETURN left(toString(at), 7) AS key, count(*) AS count, toString(min(at)) AS first, toString(max(at)) AS last
     `)
   }
+  // Live links only: one the owner revoked is history, not a connection
   const linkRowsFor = (by, keyLength) => (by === 'category'
     ? db.read(`
-        MATCH (a:Memory)-[:RELATES_TO]->(b:Memory)
+        MATCH (a:Memory)-[r:RELATES_TO]->(b:Memory) WHERE r.revokedAt IS NULL
         WITH coalesce(a.category, $uncategorized) AS x, coalesce(b.category, $uncategorized) AS y, count(*) AS count
         RETURN x, y, count ORDER BY count DESC LIMIT $maxRows
       `, { uncategorized: UNCATEGORIZED, maxRows: neo4j.int(MAX_LINK_ROWS) })
     : db.read(`
-        MATCH (a:Memory)-[:RELATES_TO]->(b:Memory)
+        MATCH (a:Memory)-[r:RELATES_TO]->(b:Memory) WHERE r.revokedAt IS NULL
         WITH left(toString(${utcInstant('a')}), $keyLength) AS x, left(toString(${utcInstant('b')}), $keyLength) AS y
         WHERE x IS NOT NULL AND y IS NOT NULL
         WITH x, y, count(*) AS count
         RETURN x, y, count ORDER BY count DESC LIMIT $maxRows
       `, { keyLength: neo4j.int(keyLength), maxRows: neo4j.int(MAX_LINK_ROWS) }))
 
-  // The links are the costly part: they are counted again only when a group's size or dates, or the number of
-  // relationships, changed since the last answer for the same grouping
+  // The links are the costly part: they are counted again only when a group's size or dates, the number of live or
+  // revoked relationships, or the latest revocation changed since the last answer for the same grouping
   const overviewCache = new Map() // by -> { fingerprint, result }
   const overview = async ({ by = 'category' } = {}) => {
     await requireDb('the memory overview')
@@ -606,14 +607,19 @@ function createMemoryGraphViews({ db = getNeo4jService(), recordStore = () => re
     const run = (async () => {
       const [rows, [relationships]] = await Promise.all([
         groupRowsFor(by),
-        db.read('MATCH ()-[r:RELATES_TO]->() RETURN count(r) AS count')
+        db.read(`
+          MATCH ()-[r:RELATES_TO]->()
+          RETURN count(r) - count(r.revokedAt) AS count, count(r.revokedAt) AS revoked,
+                 toString(max(r.revokedAt)) AS lastRevoked
+        `)
       ])
       // Months while they fit, else years
       const months = rows.filter((r) => typeof r.key === 'string' && PERIOD_KEY.test(r.key)).length
       const unit = by === 'period' ? (months <= MAX_OVERVIEW_GROUPS ? 'month' : 'year') : null
       const groupRows = unit === 'year' ? foldYears(rows) : rows
       const fingerprint = crypto.createHash('sha256')
-        .update(JSON.stringify([unit, toNumber(relationships?.count, 0), groupRows.map((r) => [r.key, toNumber(r.count, 0), r.first, r.last])]))
+        .update(JSON.stringify([unit, toNumber(relationships?.count, 0), toNumber(relationships?.revoked, 0),
+          relationships?.lastRevoked ?? null, groupRows.map((r) => [r.key, toNumber(r.count, 0), r.first, r.last])]))
         .digest('hex')
       const cached = overviewCache.get(by)
       if (cached?.fingerprint === fingerprint) return cached.result
