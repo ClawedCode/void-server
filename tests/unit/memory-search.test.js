@@ -338,7 +338,8 @@ test('weighted RRF counts the graph list at its weight and records where a graph
 test('graphQuery bounds each step per seed and filters every memory on the path', () => {
   const one = graphQuery(1)
   assert.match(one, /UNWIND \$seedIds AS seedId\s+CALL \{\s+WITH seedId/, 'one subquery per seed')
-  assert.match(one, /-\[r:RELATES_TO\|CITES\]-/, 'single steps, no variable-length path to enumerate')
+  assert.match(one, /-\[r:RELATES_TO\|CITES\|SUPERSEDES\|CONTRADICTS\]-/, 'single steps, no variable-length path to enumerate')
+  assert.match(one, /r\.revokedAt IS NULL/, 'a revoked link is not followed')
   assert.doesNotMatch(one, /\*1\.\./)
   assert.equal(one.match(/LIMIT \$perSeed/g).length, 2, 'the first step and the result are capped per seed')
   assert.doesNotMatch(one, /MATCH \(mid\)/, 'one hop: no second step')
@@ -349,7 +350,7 @@ test('graphQuery bounds each step per seed and filters every memory on the path'
   assert.match(one, /embedding: null/)
 
   const two = graphQuery(2)
-  assert.match(two, /UNWIND near AS x[\s\S]*MATCH \(mid\)-\[r:RELATES_TO\|CITES\]-\(n:Memory\)/, 'the second step starts from the kept first-step neighbours only')
+  assert.match(two, /UNWIND near AS x[\s\S]*MATCH \(mid\)-\[r:RELATES_TO\|CITES\|SUPERSEDES\|CONTRADICTS\]-\(n:Memory\)/, 'the second step starts from the kept first-step neighbours only')
   assert.equal(two.match(/LIMIT \$perSeed/g).length, 3)
   for (const bad of [0, 3, 1.5, '1']) assert.throws(() => graphQuery(bad), RangeError)
 })
@@ -426,4 +427,45 @@ test('with no first-pass results there is nothing to traverse', async () => {
   const out = await createHybridSearch({ db, embedding: fakeEmbedding([1, 0, 0]), indexes: fakeIndexes(), log: silent, settings: GRAPH_ON }).search('x')
   assert.ok(!db.calls.some(c => c.cypher.includes('UNWIND $seedIds')))
   assert.deepEqual(out.graph, { hops: 1, seeds: 0, neighbours: 0 })
+})
+
+// ---------- vectors of another embedding model (#340) ----------
+
+const { sameModel } = require('../../server/services/memory-indexes')
+
+test('sameModel keeps embeddings of the current model or of no known model; unrecorded ones are the legacy model\'s', () => {
+  assert.equal(sameModel('node'),
+    '($model IS NULL OR coalesce(node.embeddingModel, $legacyModel) IS NULL OR coalesce(node.embeddingModel, $legacyModel) = $model)')
+})
+
+test('vector search leaves out memories embedded by another model, and says the vector list is partial', async () => {
+  const db = fakeDb({ vector: [['a', 0.95]], fulltext: [['b', 2]] })
+  const embedding = { ...fakeEmbedding([1, 0, 0]), modelKey: () => 'embeddinggemma' }
+  const indexes = fakeIndexes({ legacyModel: 'nomic-embed-text', reembedNeeded: { count: 4 } })
+  const out = await createHybridSearch({ db, embedding, indexes, log: silent }).search('cats')
+  const vectorCall = db.calls.find(c => c.cypher.includes('db.index.vector.queryNodes'))
+  assert.ok(vectorCall.cypher.includes(sameModel('node')))
+  assert.equal(vectorCall.params.model, 'embeddinggemma')
+  assert.equal(vectorCall.params.legacyModel, 'nomic-embed-text')
+  assert.ok(out.notes.includes('reembed-needed'))
+  const textCall = db.calls.find(c => c.cypher.includes('db.index.fulltext.queryNodes'))
+  assert.ok(!textCall.cypher.includes('$model'), 'text search still finds them')
+})
+
+test('the in-process fallback compares only embeddings of the current model', async () => {
+  const db = fakeDb({ cosine: [['a', [1, 0, 0]]] })
+  const embedding = { ...fakeEmbedding([1, 0, 0]), modelKey: () => 'nomic-embed-text' }
+  await createHybridSearch({ db, embedding, indexes: fakeIndexes({ vectorSupported: false, vectorDimension: null }), log: silent }).search('x')
+  const fallbackCall = db.calls.find(c => c.cypher.includes('m.embedding IS NOT NULL'))
+  assert.ok(fallbackCall.cypher.includes(sameModel('m')))
+  assert.deepEqual([fallbackCall.params.model, fallbackCall.params.legacyModel], ['nomic-embed-text', null])
+})
+
+test('right after a switch the vector index is asked for enough neighbours to reach the current model\'s memories', async () => {
+  const db = fakeDb({ vector: [] })
+  const indexes = fakeIndexes({ legacyModel: 'nomic-embed-text', reembedNeeded: { count: 300 }, indexedCount: 312, otherModelCount: 300 })
+  await createHybridSearch({ db, embedding: { ...fakeEmbedding([1, 0, 0]), modelKey: () => 'embeddinggemma' }, indexes, log: silent }).search('x', { limit: 10 })
+  const vectorCall = db.calls.find(c => c.cypher.includes('db.index.vector.queryNodes'))
+  // 40 candidates (limit 10 · 4), oversampled to 80, scaled by 312/12 = 26: past the cap
+  assert.equal(vectorCall.params.candidates.toNumber(), 2000)
 })

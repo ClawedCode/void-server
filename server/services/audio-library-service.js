@@ -344,6 +344,11 @@ async function updateTrackMetadata(trackId, updates) {
     track.review = updates.review;
   }
 
+  // What became of the sample files a peer's track came with, after fetching missing ones again
+  if (updates.provenanceSamples && track.provenance) {
+    track.provenance = { ...track.provenance, samples: updates.provenanceSamples };
+  }
+
   // New code was saved (updateTrackCode)
   if (updates.engine) {
     track.engine = updates.engine;
@@ -428,6 +433,7 @@ async function deleteTrack(trackId) {
   await Promise.all(files.map(file => fs.rm(file, { force: true })));
 
   console.log(`🗑️ Deleted track ${trackId}`);
+  return track;
 }
 
 // A new track's metadata, with the defaults for anything metadata leaves out

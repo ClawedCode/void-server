@@ -22,11 +22,11 @@ function BranchIndicator({ branches, activeBranchId, chatId }) {
   return (
     <button
       onClick={handleClick}
-      className="flex items-center gap-1.5 px-2 py-1 rounded-full bg-primary/10 text-primary text-xs font-medium hover:bg-primary/20 transition-colors"
+      className="flex flex-shrink-0 items-center gap-1.5 px-2 py-1 rounded-full whitespace-nowrap max-w-[12rem] bg-primary/10 text-primary text-xs font-medium hover:bg-primary/20 transition-colors"
       title="View conversation tree"
     >
       <GitBranch size={12} />
-      <span>{activeBranch?.name || 'Main'}</span>
+      <span className="truncate">{activeBranch?.name || 'Main'}</span>
       <span className="text-primary/60">({branchCount})</span>
       <ChevronDown size={12} />
     </button>

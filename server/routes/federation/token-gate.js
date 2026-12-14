@@ -3,6 +3,7 @@
 const express = require('express');
 const { getFederationService } = require('../../services/federation/federation-service');
 const tokenGate = require('../../services/federation/token-gate-service');
+const { balanceCheckRateLimiter } = require('./rate-limits');
 
 const router = express.Router();
 
@@ -15,7 +16,8 @@ router.get('/token-gate/config', (req, res) => {
 });
 
 // GET /api/federation/token-gate/check - Check wallet access level
-router.get('/token-gate/check', async (req, res) => {
+// Anyone may ask, so it is rate-limited more tightly and never makes a balance the last known one
+router.get('/token-gate/check', balanceCheckRateLimiter, async (req, res) => {
   const { wallet, feature } = req.query;
 
   if (!wallet) {
@@ -26,7 +28,8 @@ router.get('/token-gate/check', async (req, res) => {
     return res.status(400).json({ success: false, error: 'Invalid wallet address format' });
   }
 
-  const balance = await tokenGate.getClawedBalance(wallet);
+  // 503 when the RPC cannot be read and no balance was read before; stale when the last one is answered
+  const { balance, stale, at } = await tokenGate.readClawedBalance(wallet);
   const tier = tokenGate.getTierForBalance(balance);
 
   const result = {
@@ -34,6 +37,8 @@ router.get('/token-gate/check', async (req, res) => {
     wallet,
     balance,
     tier,
+    stale,
+    checkedAt: at,
     token: tokenGate.CLAWED_TOKEN
   };
 

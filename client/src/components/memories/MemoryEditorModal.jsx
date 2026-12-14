@@ -3,6 +3,7 @@ import { Save, X } from 'lucide-react';
 import { Modal } from '../ui';
 import { MEMORY_CATEGORIES } from './categoryColors';
 import { addTag, memoryBody, memoryForm } from './memoryForm';
+import MemoryLinksPanel from './MemoryLinksPanel';
 
 const labelClass = 'block text-sm font-medium text-text-secondary mb-1';
 
@@ -221,6 +222,8 @@ function MemoryEditorModal({ memory, defaultScope, onSave, onClose }) {
           </label>
           <TagInput id={ids.tags} tags={formData.tags} onChange={tags => set({ tags })} />
         </div>
+
+        {memory?.id && <MemoryLinksPanel memoryId={memory.id} />}
       </div>
     </Modal>
   );

@@ -19,7 +19,7 @@ data/
 ├── prompts/            # Prompt templates and variables (templates.json, variables.json)
 │   ├── history/        # Saved versions: <templates|variables>/<id>/<timestamp>.json
 │   └── stages/         # Your staged prompts: <name>/stage-config.json + <stage>.md (see PROMPTS.md)
-├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review, retrieval.json the recall settings (see below)
+├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review, retrieval.json the recall settings, graph-review.json the local model's graph proposals, reasoning.json its settings (see below)
 ├── wallets/            # Wallet plugin data
 ├── audio/              # moods/: mood files (<slug>.md, see Moods below); library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav from the audio renderer; audio-only tracks from plugins have <id>.json and <id>.wav, no .js); samples/: sample files Strudel tracks name as 'samples/<file>'; analysis/: soundtrack analysis cache; supercollider.json: SuperCollider render settings
 ├── vendor/             # Opt-in programs the owner installs, never part of Void Server: strudel/<version>/ (see Audio engines below)
@@ -206,6 +206,7 @@ Each chat is a folder, `data/chats/<id>/`:
 
 - `chat.json` is the chat: its metadata, every message (a tree, so a chat can branch) and the fold state of each branch. It is the only copy of the conversation. Every change is written to a temporary file and renamed over it, and changes to one chat are applied one at a time, so a reply arriving while the chat is renamed (or two tabs sending at once) loses nothing.
 - An assistant message that had memories in its prompt carries `citations`: one entry per memory, with its label, id, whether and where the reply cites it, and a preview of its text ([MEMORIES.md](MEMORIES.md#citations)).
+- An assistant message whose model wrote reasoning (`<think>` blocks) keeps it as `thinking`, apart from `content` (at most 20,000 characters); it is never sent back to the model. A reply written by **Try again** carries `retryOf`, the id of the reply it was tried against, and sits on its own branch forked at the question ([CHAT.md](CHAT.md#trying-again)).
 - `turns/<NNNN>/` holds the debug log of one turn: `request.json` (the compiled prompt sent to the AI, with the recalled memories in it), `response.json` (what came back) and `memory.json` (memories recalled and created, how each scored, the memory budget and what it left out, and the citations). Only the most recently written turns of a chat are kept: 50 by default, set with `turnLogs.keep` in `chat-settings.json` (0 to 1000; `0` writes no turn logs). The cap is applied when a turn starts, so an older chat is trimmed the next time it is used. The owner can read them: `GET /api/chat/<id>/turns` lists a chat's logged turns, most recent first, and `GET /api/chat/<id>/turns/<n>` returns one. Change the cap with `PUT /api/chat/settings` and `{ "turnLogs": { "keep": 20 } }`.
 
 `data/chat-index.json` is a cache of what the chat list shows (title, template, dates, message and branch counts), so listing chats does not read every conversation. Each entry records the size, modification time and inode of the `chat.json` it was built from; on every listing the entries are checked against the files, and a missing or outdated entry is rebuilt from its `chat.json`. Deleting the index, restoring chats from a backup or editing a `chat.json` by hand is therefore safe: the next listing puts it right. Nothing is stored only in the index.
@@ -279,6 +280,39 @@ Memories waiting for review (see [MEMORIES.md](MEMORIES.md#memory-inbox)), writt
 - At most 200 items; while full, new proposals are refused and logged.
 - `tombstones` keep only a hash (of the text, or of the record CID for a correction) and when it was approved or dismissed (at most 500, for 30 days), so the same text is not held again in that time.
 - Nothing in the inbox is embedded or in Neo4j. Deleting the file drops every pending item and resets the setting to off.
+
+### Memory graph review (`data/memories/graph-review.json`)
+
+What the local model proposes about the memory graph, waiting for the owner ([MEMORIES.md](MEMORIES.md#graph-review)), written atomically:
+
+```json
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "review_0123456789abcdef",
+      "kind": "contradiction",
+      "origin": "scan",
+      "model": "Ollama (light)",
+      "reason": "One says tea, the newer one coffee",
+      "a": "mem_1", "b": "mem_2", "suggestion": "supersedes", "newer": "mem_2", "older": "mem_1",
+      "hash": "pair:mem_1|mem_2",
+      "createdAt": "2026-12-10T09:00:00.000Z"
+    }
+  ],
+  "tombstones": [{ "hash": "entity:ada lovelace", "at": "2026-12-10T09:05:00.000Z", "outcome": "dismissed" }],
+  "judged": [{ "hash": "pair:mem_3|mem_7", "at": "2026-12-10T09:06:00.000Z" }]
+}
+```
+
+- `kind` is `contradiction` (`a`, `b`, `suggestion` `supersedes` or `contradicts`, `newer`, `older`), `relation` (`from`, `to`, `relation` `supports` or `elaborates`) or `entity` (`entity: { name, kind }`, `memoryIds`). `origin` is `chat`, `analyze` or `scan`.
+- No memory text is stored here: the review reads the memories from the graph when it lists them. `reason` is the model's one-line reason (at most 300 characters).
+- At most 200 items; while full, new proposals are refused. `tombstones` keep the decided pair of memory ids or the normalised entity name (at most 5000, no expiry), so a decision is not asked again. `judged` keeps the pairs a contradiction scan sent to the model, whatever it answered (at most 10,000, apart from the decisions so they never push one out), so the next scan does not send them again; a judged pair can still be proposed by a later analysis.
+- Deleting the file drops the pending proposals and forgets the decisions; nothing in the graph changes.
+
+### Memory reasoning settings (`data/memories/reasoning.json`)
+
+`{ "analyzeChat": true, "preset": null, "tier": "light" }`: whether memories saved from chat are analysed, the local preset to use (`null` picks one: the chat preset when it is local, else the first enabled local preset) and its model tier. Written by `PUT /api/memories/reasoning/settings`; absent until the first change; a missing or bad value reads as its default.
 
 ### Federation peers (`data/federation/peers.json`)
 
@@ -457,7 +491,7 @@ Optional fields: `plugin` (plugin AI calls), `costUsd` (when the backend reports
 {"ts":"2026-12-12T09:00:00.000Z","kind":"rating","value":"up","chatId":"<chat id>","messageId":"msg-<uuid>","replyTs":"2026-12-11T18:20:00.000Z","preset":"claude-splash","model":"inkling-2-mini"}
 ```
 
-`kind` is `rating` (`value` `up`, `down` or `none` for a rating taken back), `branched-from` (the owner forked at this reply) or `re-asked` (the owner forked back to before the question this reply answered). `replyTs` is when the reply was written; `preset` and `model` are the preset that answered and the model it reported. A later rating of the same reply supersedes the earlier one when the report is built; lines are never edited. Message text is never written. The chat message itself also carries the current `rating` and `ratedAt`. Delete the file to start the signals over.
+`kind` is `rating` (`value` `up`, `down` or `none` for a rating taken back), `branched-from` (the owner forked at this reply) or `re-asked` (the owner used **Try again** on this reply, or forked back to before the question it answered). `replyTs` is when the reply was written; `preset` and `model` are the preset that answered and the model it reported. A later rating of the same reply supersedes the earlier one when the report is built; lines are never edited. Message text is never written. The chat message itself also carries the current `rating` and `ratedAt`. Delete the file to start the signals over.
 
 The server reads the file incrementally (only what was appended since its last read). When it passes 8 MiB it is moved to `quality-<YYYYMMDDTHHMMSS>.jsonl` in the same directory, which keeps the full history and is not read again, and `quality.jsonl` starts over with the newest signal per reply and kind, so the report does not change.
 
@@ -506,7 +540,7 @@ Where a track's code came from decides whether native SuperCollider runs it ([SE
 
 ### Audio samples (`data/audio/samples/`)
 
-Sample files for Strudel tracks: a track names `'samples/<file>'` (letters, digits, `.`, `_`, `-`, starting with a letter or digit, at most 127 characters, an audio extension, no subdirectories) and the renderer and the live player send the file with the page. **Audio › Samples** uploads, lists and deletes them ([MEDIA.md](MEDIA.md#samples)); files can also be copied in by hand, and the panel says when a name or a file's content keeps tracks from using it. Each file is the audio as uploaded (at most 16 MiB), with no metadata file beside it: which tracks use a file is read from their code when the list is shown. An upload never replaces a file of the same name, compared without case; hidden files (starting with `.`) and leftover `*.tmp` files are left out of the list. Deleting a file makes the tracks that use it fail their checks with `sample-missing` until a file of that name is back.
+Sample files for Strudel tracks: a track names `'samples/<file>'` (letters, digits, `.`, `_`, `-`, starting with a letter or digit, at most 127 characters, an audio extension, no subdirectories) and the renderer and the live player send the file with the page. **Audio › Samples** uploads, lists and deletes them ([MEDIA.md](MEDIA.md#samples)); files can also be copied in by hand, and the panel says when a name or a file's content keeps tracks from using it. Each file is the audio as uploaded (at most 16 MiB), with no metadata file beside it: which tracks use a file is read from their code when the list is shown. An upload never replaces a file of the same name, compared without case; hidden files (starting with `.`) and leftover `*.tmp` files are left out of the list. Deleting a file makes the tracks that use it fail their checks with `sample-missing` until a file of that name is back. Files that came with a peer's Strudel track are named `<stem>-<12 hex of their sha256>.<ext>`, and the track's `provenance.samples` says which ([FEDERATION.md](FEDERATION.md#sample-files)).
 
 ### Audio engines (`data/vendor/`)
 

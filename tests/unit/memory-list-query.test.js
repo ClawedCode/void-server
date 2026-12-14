@@ -44,6 +44,18 @@ test('parseMemoryFilters keeps stage 0 and leaves absent filters out', () => {
   assert.deepEqual(parseMemoryFilters({ minImportance: '0' }), { minImportance: 0 })
 })
 
+test('parseMemoryFilters reads from and to as UTC instants and builds an inclusive-exclusive range', () => {
+  const filters = parseMemoryFilters({ from: '2026-03-01', to: '2026-03-08T12:00:00+02:00' })
+  assert.deepEqual(filters, { from: '2026-03-01T00:00:00.000Z', to: '2026-03-08T10:00:00.000Z' })
+  const { cypher, countCypher, params } = buildMemoryListQuery(filters)
+  assert.match(cypher, /datetime\(toString\(m\.timestamp\)\) >= datetime\(\$from\)/)
+  assert.match(countCypher, /datetime\(toString\(m\.timestamp\)\) < datetime\(\$to\)/)
+  assert.equal(params.from, '2026-03-01T00:00:00.000Z')
+  for (const query of [{ from: 'yesterday' }, { to: '2026-13-01' }, { from: '2026-03-02', to: '2026-03-01' }, { from: '2026-03-01T10:00' }]) {
+    assert.throws(() => parseMemoryFilters(query), (err) => err.status === 400, JSON.stringify(query))
+  }
+})
+
 test('parseMemoryFilters rejects malformed and repeated values with 400', () => {
   for (const query of [{ stage: '-1' }, { stage: 'abc' }, { stage: '1.5' }, { minImportance: 'high' }, { scope: 'space:' }, { category: ['a', 'b'] }]) {
     assert.throws(() => parseMemoryFilters(query), (err) => err.status === 400, JSON.stringify(query))

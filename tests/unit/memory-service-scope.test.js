@@ -132,7 +132,8 @@ test('chat recall filters memories about the user, by category and recent ones b
     { message: 'hello', userHandle: '@ana', category: 'social', limit: 10, scopes: ['shared', 'space:work'] },
     { db, search }
   )
-  const cypherCalls = db.calls.filter(c => c.cypher)
+  // The supersession lookup reads the recalled memories by id, after the scope filter: not a source
+  const cypherCalls = db.calls.filter(c => c.cypher && !c.cypher.includes(':SUPERSEDES]'))
   assert.equal(cypherCalls.length, 3, 'user, category and recent sources')
   for (const c of cypherCalls) {
     assert.match(c.cypher, SCOPE_PREDICATE)

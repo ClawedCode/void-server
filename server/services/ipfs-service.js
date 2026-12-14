@@ -690,23 +690,20 @@ async function getDirectorySize(dirPath) {
 // ============================================================================
 
 /**
- * Make request to Pinata API
+ * Make request to Pinata API. `endpoint` is a path with its query (`/data/pinList?status=pinned`), sent as given.
+ * Pinata's errors and timeouts reject with 502 (an upstream failure, shown to the owner), no JWT with 409.
  */
-function pinataRequest(endpoint, options = {}) {
-  return new Promise(async (resolve, reject) => {
-    const config = await loadConfig();
-    const jwt = config.pinata?.jwt;
+async function pinataRequest(endpoint, options = {}) {
+  const config = await loadConfig();
+  const jwt = config.pinata?.jwt;
+  if (!jwt) throw new HttpError(409, 'Pinata JWT not configured');
+  const url = new URL(endpoint, PINATA_API);
 
-    if (!jwt) {
-      return reject(new Error('Pinata JWT not configured'));
-    }
-
-    const url = new URL(endpoint, PINATA_API);
-
+  return new Promise((resolve, reject) => {
     const reqOptions = {
       hostname: url.hostname,
       port: 443,
-      path: url.pathname,
+      path: url.pathname + url.search,
       method: options.method || 'POST',
       headers: {
         'Authorization': `Bearer ${jwt}`,
@@ -720,17 +717,25 @@ function pinataRequest(endpoint, options = {}) {
       res.on('data', chunk => data += chunk);
       res.on('end', () => {
         if (res.statusCode >= 200 && res.statusCode < 300) {
-          resolve(JSON.parse(data));
+          // Parsed here, inside the stream callback: a body that is not JSON must reject, not throw out of it
+          let parsed;
+          try {
+            parsed = JSON.parse(data);
+          } catch {
+            return reject(new HttpError(502, `Pinata API answered ${res.statusCode} with a body that is not JSON`));
+          }
+          resolve(parsed);
         } else {
-          reject(new Error(`Pinata API error: ${res.statusCode} - ${data}`));
+          reject(new HttpError(502, `Pinata API error: ${res.statusCode} - ${data.slice(0, 500)}`));
         }
       });
     });
 
-    req.on('error', reject);
+    // No answer at all (DNS, refused, reset) is an upstream failure too
+    req.on('error', (err) => reject(new HttpError(502, `Pinata API request failed: ${err.code || err.message}`)));
     req.on('timeout', () => {
       req.destroy();
-      reject(new Error('Pinata API timeout'));
+      reject(new HttpError(502, 'Pinata API timeout'));
     });
 
     if (options.body) {
@@ -880,12 +885,19 @@ async function unpinFromPinata(cid) {
   return { success: true, cid };
 }
 
+// Pinata's largest page of its pin list
+const PINATA_PIN_LIST_LIMIT = 1000;
+
 /**
- * List pins from Pinata
+ * List pins from Pinata: the pinned ones only, newest first, at most PINATA_PIN_LIST_LIMIT. Resolves
+ * { pins, total, truncated }: total is Pinata's count of pinned files (the length of pins when it gives none), and
+ * truncated says the account holds more than the list shows.
  */
 async function listPinataFiles() {
-  const result = await pinataRequest('/data/pinList?status=pinned', { method: 'GET' });
-  return result.rows || [];
+  const result = await pinataRequest(`/data/pinList?status=pinned&pageLimit=${PINATA_PIN_LIST_LIMIT}&includeCount=true`, { method: 'GET' });
+  const pins = Array.isArray(result?.rows) ? result.rows : [];
+  const total = Number.isInteger(result?.count) && result.count >= pins.length ? result.count : pins.length;
+  return { pins, total, truncated: total > pins.length };
 }
 
 /**

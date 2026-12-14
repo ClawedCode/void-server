@@ -70,6 +70,7 @@ const fakeDb = (state = {}) => {
       if (cypher.includes('dbms.components')) return [{ versions: [s.version], edition: 'community' }]
       if (cypher.startsWith('SHOW INDEXES')) return s.indexes
       if (cypher.includes('size(m.embedding) AS dimension')) return s.storedDimension ? [{ dimension: neo4jDriver.int(s.storedDimension) }] : []
+      if (cypher.includes('RETURN count(m) AS indexed')) return [{ indexed: neo4jDriver.int(s.indexed ?? 0) }]
       if (cypher.includes('RETURN model, dimension, recorded, count(*) AS count')) return breakdownRows(s.stale)
       if (cypher.includes('size(m.embedding) <> $dimension')) return [{ stale: neo4jDriver.int(s.stale) }]
       throw new Error(`unexpected read: ${cypher}`)
@@ -349,4 +350,26 @@ test('recheck before the first setup does nothing: the setup reads the model its
   await idx.recheck()
   assert.equal(db.reads.length, 0)
   assert.equal(db.writes.length, 0)
+})
+
+const { vectorCandidates, MAX_VECTOR_CANDIDATES } = require('../../server/services/memory-indexes')
+
+test('vector candidates widen by the share of the index that is another model\'s, up to a cap', () => {
+  assert.equal(vectorCandidates(40, { indexedCount: 312, otherModelCount: 0 }), 40, 'nothing stale: as asked')
+  assert.equal(vectorCandidates(40, {}), 40)
+  // 300 old-model and 12 current-model memories: 40 * 312 / 12
+  assert.equal(vectorCandidates(40, { indexedCount: 312, otherModelCount: 300 }), 1040)
+  assert.equal(vectorCandidates(10, { indexedCount: 1000, otherModelCount: 100 }), 12)
+  assert.equal(vectorCandidates(40, { indexedCount: 100000, otherModelCount: 99990 }), MAX_VECTOR_CANDIDATES)
+  assert.equal(vectorCandidates(40, { indexedCount: 300, otherModelCount: 300 }), 300, 'none current: the whole index, capped')
+})
+
+test('the index status counts the indexed memories and those of another model among them', async () => {
+  const db = fakeDb({ stale: 300, indexed: 312 })
+  const idx = createMemoryIndexes({ db, embedding: switchable('embeddinggemma', 768), log: () => {} })
+  await idx.ensure()
+  const s = idx.status()
+  assert.equal(s.indexedCount, 312)
+  assert.equal(s.otherModelCount, 300, 'the 768-dim stale group is in the index')
+  assert.equal(vectorCandidates(40, s), 1040)
 })
