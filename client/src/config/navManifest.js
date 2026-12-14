@@ -77,7 +77,13 @@ export const NAV_ITEMS = [
         id: 'memories-inbox',
         label: 'Memory inbox',
         path: '/memories/inbox',
-        keywords: ['review', 'approve', 'imports', 'pending'],
+        keywords: ['review', 'approve', 'imports', 'pending', 'contradictions', 'entities'],
+      },
+      {
+        id: 'memories-history',
+        label: 'Memory history',
+        path: '/memories/history',
+        keywords: ['when did I learn', 'history', 'entities', 'people', 'superseded'],
       },
       {
         id: 'memories-maintenance',
@@ -89,7 +95,7 @@ export const NAV_ITEMS = [
         id: 'memories-hygiene',
         label: 'Hygiene',
         path: '/memories/hygiene',
-        keywords: ['duplicates', 'merge', 'cleanup'],
+        keywords: ['duplicates', 'merge', 'cleanup', 'contradictions', 'scan'],
       },
       {
         id: 'memories-visualization',

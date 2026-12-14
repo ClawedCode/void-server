@@ -113,7 +113,7 @@ test('initialize, tools/list and tools/call over Streamable HTTP', async () => {
 
   const headers = { 'mcp-protocol-version': '2025-06-18' }
   const list = await rpc(mcpKey, 'tools/list', undefined, headers)
-  assert.deepEqual(list.body.result.tools.map(t => t.name), ['memory_search', 'memory_get', 'memory_related', 'memory_recall'])
+  assert.deepEqual(list.body.result.tools.map(t => t.name), ['memory_search', 'memory_get', 'memory_related', 'memory_recall', 'memory_timeline'])
 
   const call = await rpc(mcpKey, 'tools/call', { name: 'memory_search', arguments: { query: SECRET_QUERY, limit: 5 } }, headers)
   assert.equal(call.status, 200)

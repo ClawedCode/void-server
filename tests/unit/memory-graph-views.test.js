@@ -360,6 +360,9 @@ test('the path is a bounded shortest path; missing memories are 404 and no path 
   const views = createMemoryGraphViews({ db })
   const found = await views.path({ from: 'a', to: 'b', maxDepth: 99 })
   assert.match(db.calls[1].cypher, /\[:RELATES_TO\|MENTIONS\*\.\.8\]/, 'depth clamped to 8 and written as a literal')
+  // Entities (ADR 0021) are not steps of this graph, and a link the owner revoked is never followed
+  assert.match(db.calls[1].cypher, /all\(n IN nodes\(p\) WHERE n:Memory OR n:User\)/)
+  assert.match(db.calls[1].cypher, /all\(r IN relationships\(p\) WHERE r\.revokedAt IS NULL\)/)
   assert.equal(found.found, true)
   assert.equal(found.length, 2)
   assert.deepEqual(found.steps, [{ type: 'mentions', forward: true }, { type: 'mentions', forward: false }])
@@ -436,4 +439,24 @@ test('graph routes pass a 503 through with its message', async (t) => {
   const res = await get('/timeline')
   assert.equal(res.status, 503)
   assert.match(res.body.error, /Neo4j is not connected/)
+})
+
+test('the graph view leaves out links the owner revoked, and Entity nodes (ADR 0021)', async () => {
+  const { Neo4jService } = require('../../server/services/neo4j-service')
+  const calls = []
+  const service = Object.create(Neo4jService.prototype)
+  service.read = async (cypher, params) => { calls.push({ cypher, params }); return [] }
+  await service.getGraphData(10)
+  assert.match(calls[0].cypher, /OPTIONAL MATCH \(m\)-\[r:RELATES_TO\|MENTIONS\]->\(target\) WHERE r\.revokedAt IS NULL/)
+  assert.match(calls[0].cypher, /CASE WHEN target:Memory OR target:User THEN/)
+})
+
+test('a new memory records when this server received it', async () => {
+  const { Neo4jService } = require('../../server/services/neo4j-service')
+  const calls = []
+  const service = Object.create(Neo4jService.prototype)
+  service.write = async (cypher, params) => { calls.push({ cypher, params }); return [{ m: { properties: params } }] }
+  await service.createMemory({ id: 'mem_1', content: { text: 'x' }, timestamp: '2099-01-01T00:00:00Z', source: 'federation' })
+  assert.match(calls[0].cypher, /SET m\.receivedAt = datetime\(\)/)
+  assert.equal(calls[0].params.timestamp, '2099-01-01T00:00:00Z', 'the sender\'s date is kept as it was')
 })

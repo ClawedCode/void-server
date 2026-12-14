@@ -482,6 +482,8 @@ function createMemoryGraphViews({ db = getNeo4jService(), recordStore = () => re
     const [row] = await db.read(`
       MATCH (a:Memory {id: $from}), (b:Memory {id: $to})
       MATCH p = shortestPath((a)-[:RELATES_TO|MENTIONS*..${depth}]-(b))
+      // Through memories and users only (an entity is not a step of this graph), never along a link the owner revoked
+      WHERE all(n IN nodes(p) WHERE n:Memory OR n:User) AND all(r IN relationships(p) WHERE r.revokedAt IS NULL)
       RETURN [n IN nodes(p) | CASE
                WHEN n:Memory THEN {kind: 'memory', id: n.id, category: n.category, stage: n.stage, timestamp: n.timestamp,
                                    preview: left(coalesce(n.content, ''), $previewLength)}
