@@ -163,3 +163,36 @@ test('the owner\'s prompt set replaces the shipped one, and runs of another set 
   fs.writeFileSync(own, '{ broken')
   await assert.rejects(bench.loadSet(), { status: 500 })
 })
+
+test('runs are listed from index.json, rebuilt from the files when it is missing, and only the newest 20 are kept', async (t) => {
+  const { bench, dir } = makeBench(t)
+  const runs = path.join(dir, 'runs')
+  fs.mkdirSync(runs, { recursive: true })
+  const ids = Array.from({ length: 21 }, (_, n) => `bench-202611${String(n + 1).padStart(2, '0')}-120000-abcdef`)
+  for (const [n, id] of ids.entries()) {
+    fs.writeFileSync(path.join(runs, `${id}.json`), JSON.stringify({
+      id, status: 'done', startedAt: `2026-11-${String(n + 1).padStart(2, '0')}T12:00:00.000Z`, set: {}, judge: null,
+      candidates: [{ preset: 'fast', tier: 'medium' }], total: 1,
+      results: [{ candidate: 0, promptId: 'p', ok: true, model: 'm', durationMs: 5, answer: 'x' }],
+    }))
+  }
+
+  const listed = await bench.listRuns()
+  assert.equal(listed.length, 21, 'rebuilt from the run files')
+  assert.equal(listed[0].id, ids[20])
+  assert.equal(listed[0].results, undefined)
+  assert.ok(fs.existsSync(path.join(runs, 'index.json')))
+
+  // From now on the index answers: a run file removed behind its back is still listed
+  fs.rmSync(path.join(runs, `${ids[5]}.json`))
+  assert.equal((await bench.listRuns()).length, 21)
+
+  const { id } = await bench.startRun({ candidates: [{ preset: 'fast' }] })
+  await finished(bench, id)
+  const after = await bench.listRuns()
+  assert.equal(after.length, 20)
+  assert.equal(after[0].id, id)
+  assert.ok(!after.some(r => r.id === ids[0] || r.id === ids[1]), 'the two oldest were removed')
+  assert.ok(!fs.existsSync(path.join(runs, `${ids[0]}.json`)))
+  assert.ok(fs.existsSync(path.join(runs, `${ids[2]}.json`)))
+})

@@ -1,13 +1,17 @@
 // Response quality per model: one row per preset and model, built from three local sources and never merged into
 // a single score (each measures something different, and a blended number would hide which):
-//   - the usage ledger (data/ai/usage.jsonl): how often the model failed and how (refusals, truncations, errors),
-//     how long it took, how fast it wrote, and how often a reply needed an output-policy rewrite;
+//   - the usage ledger (data/ai/usage.jsonl): how often the model failed and how (refusals, errors), how often a
+//     reply was cut off at the token limit, how long it took, how fast it wrote, and how often a reply needed an
+//     output-policy rewrite. Preset tests and bench calls (candidates and judge) are left out: those are measured
+//     by the bench column, not as everyday use;
 //   - the owner's quality signals (data/ai/quality.jsonl): ratings, re-asked replies and replies branched from;
 //   - the latest bench run of the current prompt set (data/ai/quality/bench/), scored by a judge model.
 // Volume (calls, tokens) is shown only as the denominator of a rate.
 
 // A model rewriting its own reply for the output policy is recorded under this feature (prompt-executor.js)
 const POLICY_FEATURE = 'policy-revise';
+// Not everyday use: connection checks and the bench's own calls
+const EXCLUDED_FEATURES = new Set(['test', 'bench']);
 const KEY_SEP = '\u0000';
 
 const keyOf = (preset, model) => `${preset || '(unknown)'}${KEY_SEP}${model || '(default)'}`;
@@ -50,14 +54,17 @@ const inRange = (ts, { from, to }) => {
  * The latest signal of each kind about each reply. A rating line supersedes the earlier ratings of the same reply
  * (the file keeps them all); a fork signal counts once per reply however often the owner forked there.
  */
+// Keeps `line` in `latest` (a Map) when it is the newest signal of its kind about its reply so far.
+const foldSignal = (latest, line) => {
+  if (!line?.chatId || !line?.messageId || !line?.kind) return;
+  const key = [line.kind, line.chatId, line.messageId].join(KEY_SEP);
+  const prev = latest.get(key);
+  if (!prev || String(line.ts) >= String(prev.ts)) latest.set(key, line);
+};
+
 const latestSignals = (lines) => {
   const latest = new Map();
-  for (const line of lines) {
-    if (!line?.chatId || !line?.messageId || !line?.kind) continue;
-    const key = [line.kind, line.chatId, line.messageId].join(KEY_SEP);
-    const prev = latest.get(key);
-    if (!prev || String(line.ts) >= String(prev.ts)) latest.set(key, line);
-  }
+  for (const line of lines) foldSignal(latest, line);
   return [...latest.values()];
 };
 
@@ -80,7 +87,7 @@ const buildQualityReport = ({ usageLines = [], signalLines = [], bench = {}, ran
   const speed = new Map();
 
   for (const line of usageLines) {
-    if (line.feature === 'test') continue; // preset tests are connection checks, not answers
+    if (EXCLUDED_FEATURES.has(line.feature)) continue;
     const row = rowFor(line.preset, line.model);
     row.backend = row.backend || line.backend;
     row.harness = row.harness || line.harness;
@@ -91,6 +98,9 @@ const buildQualityReport = ({ usageLines = [], signalLines = [], bench = {}, ran
     if (line.feature === 'chat' && line.ok) row.chatReplies += 1;
     if (line.ok) {
       row.ok += 1;
+      // Cut off: an answer that stopped at the token limit (stop reason max_tokens/length). A prompt too long for
+      // the context window fails with the same error kind but is not a cut-off reply, so failed lines never count.
+      if (line.truncated) row.truncations += 1;
       const key = keyOf(line.preset, line.model);
       if (!durations.has(key)) durations.set(key, []);
       durations.get(key).push(line.durationMs || 0);
@@ -103,7 +113,6 @@ const buildQualityReport = ({ usageLines = [], signalLines = [], bench = {}, ran
       const kind = line.errorKind || 'unknown';
       row.failureKinds[kind] = (row.failureKinds[kind] || 0) + 1;
       if (kind === 'refusal') row.refusals += 1;
-      if (kind === 'truncated') row.truncations += 1;
     }
   }
 
@@ -133,4 +142,30 @@ const buildQualityReport = ({ usageLines = [], signalLines = [], bench = {}, ran
     .sort((a, b) => b.calls - a.calls || a.preset.localeCompare(b.preset) || a.model.localeCompare(b.model));
 };
 
-module.exports = { buildQualityReport, latestSignals, percentile, keyOf };
+/**
+ * What one call of each preset has cost and taken, on average, from recent ledger lines (preset tests left out):
+ * { [preset]: { calls, avgDurationMs, costedCalls, avgCostUsd } }. avgCostUsd is over the calls whose backend
+ * reported a cost, and null when none did. Used to estimate a bench run before it starts.
+ */
+const presetAverages = (usageLines = []) => {
+  const sums = new Map();
+  for (const line of usageLines) {
+    if (line.feature === 'test' || !line.preset) continue;
+    const s = sums.get(line.preset) || { calls: 0, ms: 0, costedCalls: 0, cost: 0 };
+    s.calls += 1;
+    s.ms += line.durationMs || 0;
+    if (typeof line.costUsd === 'number') {
+      s.costedCalls += 1;
+      s.cost += line.costUsd;
+    }
+    sums.set(line.preset, s);
+  }
+  return Object.fromEntries([...sums].map(([preset, s]) => [preset, {
+    calls: s.calls,
+    avgDurationMs: Math.round(s.ms / s.calls),
+    costedCalls: s.costedCalls,
+    avgCostUsd: s.costedCalls ? s.cost / s.costedCalls : null,
+  }]));
+};
+
+module.exports = { buildQualityReport, latestSignals, foldSignal, presetAverages, percentile, keyOf };

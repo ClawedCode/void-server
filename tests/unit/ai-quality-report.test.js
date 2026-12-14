@@ -2,7 +2,7 @@
 // owner signals (latest per reply, placed in time by the reply), and bench summaries, one row per preset and model.
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { buildQualityReport, latestSignals, percentile, keyOf } = require('../../server/services/ai/quality-report')
+const { buildQualityReport, latestSignals, presetAverages, percentile, keyOf } = require('../../server/services/ai/quality-report')
 
 const usage = (over) => ({ ts: '2026-12-05T10:00:00.000Z', preset: 'local', backend: 'ollama', harness: 'direct', model: 'qwen', feature: 'chat', ok: true, durationMs: 1000, outputTokens: 50, ...over })
 const signal = (over) => ({ ts: '2026-12-06T10:00:00.000Z', replyTs: '2026-12-05T10:00:00.000Z', chatId: 'c', preset: 'local', model: 'qwen', ...over })
@@ -25,19 +25,21 @@ test('usage lines become failure rates by kind, latency percentiles and output s
       usage({ ok: false }),
       usage({ feature: 'policy-revise', durationMs: 500, outputTokens: 0 }),
       usage({ feature: 'test' }),
+      usage({ feature: 'bench', ok: false, errorKind: 'refusal' }),
+      usage({ feature: 'bench', durationMs: 90000 }),
       usage({ preset: 'cloud', backend: 'anthropic-api', model: 'big', durationMs: 4000 }),
     ],
     range,
   })
   assert.deepEqual(rows.map(r => `${r.preset}/${r.model}`), ['local/qwen', 'cloud/big'])
   const local = rows[0]
-  assert.equal(local.calls, 6, 'preset tests are not counted')
+  assert.equal(local.calls, 6, 'preset tests and bench calls are not counted')
   assert.equal(local.ok, 3)
   assert.equal(local.chatReplies, 2)
   assert.equal(local.failures, 3)
   assert.deepEqual(local.failureKinds, { refusal: 1, truncated: 1, unknown: 1 })
   assert.equal(local.refusals, 1)
-  assert.equal(local.truncations, 1)
+  assert.equal(local.truncations, 0, 'a failed truncated call (context too long) is not a cut-off reply')
   assert.equal(local.policyRevisions, 1)
   assert.equal(local.latencyP50Ms, 1000)
   assert.equal(local.latencyP90Ms, 3000)
@@ -83,4 +85,31 @@ test('bench summaries attach to their preset and model row', () => {
   })
   assert.equal(rows.find(r => r.preset === 'local').bench.meanScore, 3)
   assert.equal(rows.find(r => r.preset === 'judge-only').bench.meanScore, 4.5)
+})
+
+test('cut-off replies are answers that hit the token limit, not failed calls', () => {
+  const [row] = buildQualityReport({
+    usageLines: [
+      usage({ truncated: true }),
+      usage({ truncated: true, feature: 'plugin' }),
+      usage({}),
+      usage({ ok: false, errorKind: 'truncated' }),
+    ],
+    range,
+  })
+  assert.equal(row.truncations, 2)
+  assert.equal(row.failures, 1)
+  assert.deepEqual(row.failureKinds, { truncated: 1 })
+})
+
+test('preset averages give the mean duration and the mean reported cost per call', () => {
+  const avg = presetAverages([
+    usage({ preset: 'cloud', durationMs: 1000, costUsd: 0.01 }),
+    usage({ preset: 'cloud', durationMs: 3000, costUsd: 0.03 }),
+    usage({ preset: 'cloud', durationMs: 2000 }),
+    usage({ preset: 'cloud', feature: 'test', durationMs: 99999, costUsd: 9 }),
+    usage({ preset: 'local', durationMs: 500 }),
+  ])
+  assert.deepEqual(avg.cloud, { calls: 3, avgDurationMs: 2000, costedCalls: 2, avgCostUsd: 0.02 })
+  assert.deepEqual(avg.local, { calls: 1, avgDurationMs: 500, costedCalls: 0, avgCostUsd: null })
 })

@@ -12,7 +12,7 @@ process.env.VOID_DATA_DIR = dataDir
 test.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
 
 const chatService = require('../../server/services/chat-service')
-const { buildSignalLine, forkSignals, qualitySignals } = require('../../server/services/ai/quality-signals')
+const { buildSignalLine, forkSignals, qualitySignals, createQualitySignals } = require('../../server/services/ai/quality-signals')
 const { HttpError } = require('../../server/lib/http-error')
 
 const signalFile = path.join(dataDir, 'ai', 'quality.jsonl')
@@ -86,8 +86,51 @@ test('forking at a reply marks it branched-from and the reply after the next que
   assert.deepEqual(forkSignals(await chatService.getChat(chatId), chatId, 'msg-missing'), [])
 })
 
-test('readAll returns every signal whatever its date', async () => {
-  const lines = await qualitySignals.readAll()
-  assert.ok(lines.length >= 4)
+test('readLatest returns the newest signal per reply and kind', async () => {
+  const lines = await qualitySignals.readLatest()
+  assert.ok(lines.length >= 3)
   assert.ok(lines.every(l => l.kind && l.chatId && l.messageId))
+})
+
+const tmpLog = (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quality-log-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  return { dir, file: path.join(dir, 'quality.jsonl') }
+}
+const rating = (messageId, value, ts) => ({ kind: 'rating', value, chatId: 'c', messageId, ts, preset: 'p', model: 'm' })
+
+test('reads pick up only what was appended since the last read, and a replaced file is read again', async (t) => {
+  const { file } = tmpLog(t)
+  const signals = createQualitySignals({ file, log: () => {} })
+  assert.deepEqual(await signals.readLatest(), [])
+  await signals.record(rating('a', 'up', '2026-12-01T00:00:00.000Z'))
+  assert.deepEqual((await signals.readLatest()).map(l => l.value), ['up'])
+
+  // A half-written line is left for the next read; then the newer rating supersedes the older one
+  fs.appendFileSync(file, '{"kind":"rating","value":"do')
+  assert.deepEqual((await signals.readLatest()).map(l => l.value), ['up'])
+  fs.appendFileSync(file, 'wn","chatId":"c","messageId":"a","ts":"2026-12-02T00:00:00.000Z"}\n')
+  assert.deepEqual((await signals.readLatest()).map(l => l.value), ['down'])
+
+  fs.writeFileSync(file + '.new', `${JSON.stringify(rating('b', 'up', '2026-12-03T00:00:00.000Z'))}\n`)
+  fs.renameSync(file + '.new', file)
+  assert.deepEqual((await signals.readLatest()).map(l => l.messageId), ['b'])
+})
+
+test('past the size limit the full file is kept as history and the log starts again with the newest signals', async (t) => {
+  const { dir, file } = tmpLog(t)
+  const signals = createQualitySignals({ file, compactBytes: 600, now: () => Date.parse('2026-12-13T10:20:30Z'), log: () => {} })
+  for (let n = 0; n < 6; n++) await signals.record(rating(`m${n % 2}`, n % 3 ? 'up' : 'down', `2026-12-01T00:00:0${n}.000Z`))
+  const before = await signals.readLatest()
+
+  const archive = path.join(dir, 'quality-20261213T102030.jsonl')
+  assert.ok(fs.existsSync(archive), 'the full history is kept')
+  const history = fs.readFileSync(archive, 'utf8').trim().split('\n')
+  const current = fs.readFileSync(file, 'utf8').trim().split('\n')
+  assert.ok(history.length >= 4, 'every line written before the compaction')
+  assert.ok(current.length <= 3, 'the newest line per reply, plus what came after')
+  assert.deepEqual(before.map(l => `${l.messageId}:${l.value}`).sort(), ['m0:up', 'm1:up'])
+
+  const fresh = createQualitySignals({ file, log: () => {} })
+  assert.deepEqual((await fresh.readLatest()).map(l => `${l.messageId}:${l.value}`).sort(), ['m0:up', 'm1:up'])
 })

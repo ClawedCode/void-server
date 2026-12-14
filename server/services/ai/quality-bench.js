@@ -7,13 +7,14 @@
 // - Candidates answer with fallbacks off (the preset being measured, nobody else) at temperature 0.3; the judge
 //   scores at temperature 0. The answer under judgment is model output, so it reaches the judge wrapped as
 //   untrusted data (lib/input-sanitizer.js).
-// - Runs are kept in data/ai/quality/bench/<id>.json, answers included (local data like chats). The ledger records
-//   every call under the feature "bench".
+// - Runs are kept in data/ai/quality/bench/<id>.json, answers included (local data like chats), the newest
+//   MAX_RUNS of them. index.json beside them holds each run's summary (no answers), so listing runs and the
+//   per-model comparison never read the run files. The ledger records every call under the feature "bench".
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { dataPath } = require('../../utils/data-dir');
-const { readJson, writeJsonAtomic } = require('../../lib/atomic-json');
+const { readJson, writeJsonAtomic, updateJson } = require('../../lib/atomic-json');
 const { HttpError } = require('../../lib/http-error');
 const { parseJsonFromModel } = require('../../lib/fenced-json');
 const { wrapUntrusted } = require('../../lib/input-sanitizer');
@@ -28,6 +29,9 @@ const MAX_ANSWER = 20000;
 const MAX_REASON = 300;
 const RUN_ID_RE = /^bench-\d{8}-\d{6}-[0-9a-f]{6}$/;
 const CANDIDATE_TEMPERATURE = 0.3;
+// Runs kept on disk: starting a run removes the oldest beyond this many
+const MAX_RUNS = 20;
+const INDEX_VERSION = 1;
 
 const text = (v, max) => typeof v === 'string' && v.trim() !== '' && v.length <= max;
 
@@ -126,6 +130,7 @@ const createBench = ({
   let current = null; // { id, cancelled }
 
   const runPath = (id) => path.join(dir, `${id}.json`);
+  const indexPath = path.join(dir, 'index.json');
 
   // The owner's set when there is one (an invalid one is an error, never silently replaced), else the shipped set.
   const loadSet = async () => {
@@ -148,14 +153,44 @@ const createBench = ({
     return settle(run);
   };
 
-  // Every run, newest first, without answers
-  const listRuns = async () => {
-    const names = await fs.promises.readdir(dir).catch(() => []);
-    const runs = await Promise.all(names
-      .filter((n) => RUN_ID_RE.test(n.replace(/\.json$/, '')) && n.endsWith('.json'))
-      .map((n) => readJson(path.join(dir, n), null).catch(() => null)));
-    return runs.filter(Boolean).map(settle).map(runSummary).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
+  const usableIndex = (index) => (index?.version === INDEX_VERSION && index.runs && typeof index.runs === 'object' ? index.runs : null);
+
+  // The summaries rebuilt from the run files, one at a time: only when index.json is missing or unreadable
+  const rebuildIndex = async () => {
+    const runs = {};
+    for (const name of await fs.promises.readdir(dir).catch(() => [])) {
+      const id = name.replace(/\.json$/, '');
+      if (!name.endsWith('.json') || !RUN_ID_RE.test(id)) continue;
+      const run = await readJson(path.join(dir, name), null).catch(() => null);
+      if (run?.id === id && Array.isArray(run.results)) runs[id] = runSummary(run);
+    }
+    return runs;
   };
+
+  // Serialized change to the index: fn(runs by id) returns the next runs by id
+  const updateIndex = (fn) => updateJson(indexPath, null, async (index) => ({
+    version: INDEX_VERSION,
+    runs: await fn(usableIndex(index) ?? await rebuildIndex()),
+  }));
+
+  const newestFirst = (a, b) => String(b.startedAt).localeCompare(String(a.startedAt));
+
+  // Every run, newest first, without answers (from index.json)
+  const listRuns = async () => {
+    const runs = usableIndex(await readJson(indexPath, null).catch(() => null)) ?? (await updateIndex((r) => r)).runs;
+    return Object.values(runs).map(settle).sort(newestFirst);
+  };
+
+  // Remove the oldest runs beyond MAX_RUNS (never the running one)
+  const prune = () => updateIndex(async (runs) => {
+    const old = Object.values(runs).sort(newestFirst).slice(MAX_RUNS).filter((r) => r.id !== current?.id);
+    for (const { id } of old) {
+      await fs.promises.rm(runPath(id), { force: true });
+      delete runs[id];
+    }
+    if (old.length) log(`📏 Quality bench: removed ${old.length} old run(s), keeping the newest ${MAX_RUNS}`);
+    return runs;
+  });
 
   /**
    * The newest scored result of each preset and model in runs of the current set:
@@ -190,7 +225,10 @@ const createBench = ({
     return { preset: pick.preset, tier };
   };
 
-  const save = (run) => writeJsonAtomic(runPath(run.id), run);
+  const save = async (run) => {
+    await writeJsonAtomic(runPath(run.id), run);
+    await updateIndex((runs) => ({ ...runs, [run.id]: runSummary(run) }));
+  };
   const progress = (run) => broadcast('ai:bench', { id: run.id, status: run.status, done: run.results.length, total: run.total });
 
   const execute = async (run, set) => {
@@ -258,6 +296,7 @@ const createBench = ({
     };
     current = { id: run.id, cancelled: false };
     await save(run).catch((err) => { current = null; throw err; });
+    await prune();
     log(`📏 Quality bench ${run.id} started: ${picks.map((p) => p.preset).join(', ')}${judgePick ? `, judged by ${judgePick.preset}` : ''}`);
     progress(run);
 
