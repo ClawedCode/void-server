@@ -95,3 +95,25 @@ Score([])`
   assert.match(message, /no-network/)
   assert.equal((message.match(/read-only/g) || []).length, 2, message)
 })
+
+// Shell commands built at run time (the static checks refuse the plain names), run through sclang's sh
+const shell = (command) => `("uni" ++ "xCmdGetStdOut").asSymbol.applyTo(${JSON.stringify(command)});\n`
+const SHORT = { durationSec: 1, sampleRate: 22050, channels: 1 }
+
+sandboxTest('the code cannot write into the audio output', async () => {
+  const clean = await engine.render({ code: PING, ...SHORT })
+  // Descriptor 3 is closed for sclang, and nothing it starts outlives it
+  const direct = await engine.render({ code: shell('printf junkjunkjunkjunk >&3 2>/dev/null; true') + PING, ...SHORT })
+  assert.deepEqual(direct.channelData[0], clean.channelData[0])
+  const later = await engine.render({ code: shell('(sleep 1; for f in /proc/[0-9]*/fd/*; do printf junkjunkjunkjunk > "$f"; done) >/dev/null 2>&1 &') + PING, ...SHORT })
+  assert.deepEqual(later.channelData[0], clean.channelData[0])
+  // Through render.sh's descriptors in /proc while the code runs: the bytes come before render.sh's
+  // marker, and the render is refused
+  await assert.rejects(engine.render({ code: shell('for f in /proc/1/fd/*; do printf junkjunkjunkjunk > "$f"; done 2>/dev/null; true') + PING, ...SHORT }),
+    { status: 422, message: /Something other than scsynth wrote to the audio output/ })
+})
+
+sandboxTest('score times before 0 are refused', async () => {
+  await assert.rejects(engine.render({ code: '[[-1.0, [\\c_set, 0, 0]]]', ...SHORT }),
+    { status: 422, message: /Score entry 1 starts at -1(\.0)? s: times start at 0/ })
+})

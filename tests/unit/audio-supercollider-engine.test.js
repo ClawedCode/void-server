@@ -114,6 +114,8 @@ test('a Docker render streams exact-length float channels with progress', async 
   assert.equal(run.args[0], 'run')
   assert.match(run.args[run.args.indexOf('--mount') + 1], /^type=bind,source=.+\/in,target=\/work\/in,readonly$/)
   assert.deepEqual(run.args.slice(-5), ['1', '22050', '2', '1', '5'])
+  assert.ok(run.args.includes('org.void-server.role=supercollider-render'))
+  assert.ok(run.args.some(a => /^org\.void-server\.instance=[0-9a-f]{12}$/.test(a)))
   assert.deepEqual(fs.readdirSync(tmpRoot), [], 'the job directory is removed')
 })
 
@@ -156,6 +158,21 @@ test('runaway renders are stopped and the container removed', async (t) => {
   assert.deepEqual(fs.readdirSync(tmpRoot), [])
 })
 
+test('audio that does not start with render.sh\'s marker is refused', async (t) => {
+  const { engine } = makeEngine(t)
+  for (const mode of ['forge', 'nomarker']) {
+    await assert.rejects(engine.render({ code: `// FAKE: ${mode}\n${PIECE}`, ...OPTIONS }), { status: 422, message: /Something other than scsynth wrote to the audio output/ })
+  }
+})
+
+test('render validates the options itself', async (t) => {
+  const { engine, spawned } = makeEngine(t)
+  for (const bad of [{ durationSec: 10000 }, { durationSec: -1 }, { sampleRate: 1e9 }, { channels: 64 }, { durationSec: '5' }, { extra: true }]) {
+    await assert.rejects(engine.render({ code: PIECE, ...OPTIONS, ...bad }), { status: 400 })
+  }
+  assert.equal(spawned.length, 0)
+})
+
 test('an unavailable engine answers 503 with the reason', async (t) => {
   const { engine, spawned } = makeEngine(t, { labels: { [CONTRACT_LABEL]: 'older' } })
   await assert.rejects(engine.render({ code: PIECE, ...OPTIONS }), { status: 503, message: /out of date/ })
@@ -169,9 +186,11 @@ test('native mode runs only code the owner wrote or saved', async (t) => {
   assert.match(nativeRefusal(undefined), /Where this code came from is not known/)
 
   const { engine, spawned } = makeEngine(t, { mode: 'native' })
-  for (const origin of ['peer', 'ai', undefined]) {
+  for (const origin of ['peer', 'ai', undefined, null, 'OWNER']) {
     await assert.rejects(engine.render({ code: PIECE, ...OPTIONS, origin }), { status: 403 })
   }
+  // No origin at all: refused like a peer's
+  await assert.rejects(engine.render({ code: PIECE, ...OPTIONS }), { status: 403, message: /Where this code came from is not known/ })
   assert.equal(spawned.length, 0, 'nothing ran')
 
   const result = await engine.render({ code: PIECE, ...OPTIONS, origin: 'owner' })
@@ -209,4 +228,32 @@ test('settings: Docker by default; native is an explicit, recorded choice; paths
   await assert.rejects(store.update({ extra: 1 }), { status: 400, message: /Unknown field/ })
   await assert.rejects(store.update([]), { status: 400 })
   assert.equal(JSON.parse(fs.readFileSync(store.file, 'utf8')).mode, 'docker')
+})
+
+test('native steps run in their own process group, and errors do not name host paths', async (t) => {
+  const groups = []
+  const { engine } = makeEngine(t, {
+    mode: 'native',
+    spawn: (command, args, opts) => { groups.push(opts.detached); return nodeSpawn(process.execPath, [FAKE, command, ...args], opts) }
+  })
+  await engine.render({ code: PIECE, ...OPTIONS, origin: 'owner' })
+  assert.deepEqual(groups, [true, true])
+  await assert.rejects(engine.render({ code: `// FAKE: crash\n${PIECE}`, ...OPTIONS, origin: 'owner' }), (err) => {
+    assert.match(err.message, /^sclang exited with code 3: cannot open <job>\/score\.osc under ~$/)
+    return true
+  })
+})
+
+test('cleanup removes only this server\'s leftover render containers', async (t) => {
+  const calls = []
+  const exec = async (file, args) => {
+    calls.push(args)
+    return { stdout: args[0] === 'ps' ? 'abc123def456\n0123456789ab\n' : '' }
+  }
+  const { engine } = makeEngine(t, { exec, instance: 'org.void-server.instance=aaaaaaaaaaaa' })
+  assert.equal(await engine.cleanup(), 2)
+  assert.deepEqual(calls[0], ['ps', '-aq', '--filter', 'label=org.void-server.role=supercollider-render', '--filter', 'label=org.void-server.instance=aaaaaaaaaaaa'])
+  assert.deepEqual(calls[1], ['rm', '-f', 'abc123def456', '0123456789ab'])
+  const none = makeEngine(t, { exec: async () => { throw Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT' }) } })
+  assert.equal(await none.engine.cleanup(), 0)
 })

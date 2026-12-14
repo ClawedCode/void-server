@@ -9,13 +9,14 @@ const docker = require('../../server/lib/audio-render/supercollider/docker')
 const { runStep } = require('../../server/lib/audio-render/supercollider/process')
 const { parseEvents, parseSyntaxError, parseServerErrors, deinterleave } = require('../../server/lib/audio-render/supercollider/output')
 
-const RUN = { name: 'void-sc-render-abc', inputDir: '/tmp/job/in', durationSec: 2.5, sampleRate: 48000, channels: 2, seed: 1, timeLimitSec: 600 }
+const RUN = { name: 'void-sc-render-abc', instance: 'org.void-server.instance=0123456789ab', inputDir: '/tmp/job/in', durationSec: 2.5, sampleRate: 48000, channels: 2, seed: 1, timeLimitSec: 600 }
 
 const flagValues = (args, flag) => args.flatMap((a, i) => (a === flag ? [args[i + 1]] : []))
 
 test('docker run: no network, read-only, no capabilities, capped, one read-only mount', () => {
   const args = docker.dockerRunArgs(RUN)
   assert.deepEqual(args.slice(0, 4), ['run', '--rm', '--name', 'void-sc-render-abc'])
+  assert.deepEqual(flagValues(args, '--label'), ['org.void-server.role=supercollider-render', 'org.void-server.instance=0123456789ab'])
   assert.deepEqual(flagValues(args, '--network'), ['none'])
   assert.ok(args.includes('--read-only'))
   assert.deepEqual(flagValues(args, '--cap-drop'), ['ALL'])
@@ -48,6 +49,9 @@ test('the image contract is a hash of the build context', () => {
     fs.rmSync(dir, { recursive: true, force: true })
   }
   assert.equal(docker.CONTRACT, docker.contextHash())
+  assert.match(docker.VERSION, /^\d+\.\d+\.\d+$/)
+  assert.ok(docker.buildArgs().includes(`org.opencontainers.image.version=${docker.VERSION}`))
+  assert.match(fs.readFileSync(path.join(docker.CONTEXT_DIR, 'Dockerfile'), 'utf8'), /^FROM debian:trixie-slim@sha256:[0-9a-f]{64}$/m)
   assert.ok(fs.existsSync(path.join(docker.CONTEXT_DIR, 'Dockerfile')))
   assert.ok(fs.existsSync(path.join(docker.CONTEXT_DIR, 'build-score.scd')))
 })
@@ -105,13 +109,16 @@ test('VOID-EVENT lines: syntax, the last error, warnings and the score', () => {
     'VOID-EVENT|error|first',
     'VOID-EVENT|error|Message \'foo\' not understood.',
     'VOID-EVENT|bogus',
-    'VOID-EVENT|score|12'
+    'VOID-EVENT|score|12',
+    'VOID-EVENT|audio|not-a-marker',
+    'VOID-EVENT|audio|0123456789abcdef0123456789abcdef'
   ].join('\n'))
   assert.deepEqual(events, {
     syntax: false,
     error: "Message 'foo' not understood.",
     warnings: [{ code: 'events-after-end', message: '2 score entries start after the end' }],
-    scored: true
+    scored: true,
+    marker: '0123456789abcdef0123456789abcdef'
   })
   assert.equal(parseEvents(SCLANG_SYNTAX).syntax, true)
 })
@@ -189,4 +196,16 @@ test('runStep reports a program that cannot start without rejecting', async () =
   const result = await runStep({ command: path.join(os.tmpdir(), 'no-such-program-void-sc'), args: [], timeoutMs: 1000 })
   assert.equal(result.code, -1)
   assert.equal(result.error.code, 'ENOENT')
+})
+
+test('runStep with group kills what the process left running', { skip: process.platform === 'win32' && 'process groups are POSIX' }, async () => {
+  const pidFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'void-sc-group-')), 'pid')
+  // The step starts a detached-from-stdio grandchild that would run for a minute, then exits
+  const script = `const { spawn } = require('child_process'); const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' }); require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); process.exit(0)`
+  const result = await runStep({ ...node(script), timeoutMs: 10000, group: true })
+  assert.equal(result.code, 0)
+  const pid = Number(fs.readFileSync(pidFile, 'utf8'))
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'the grandchild is gone')
+  fs.rmSync(path.dirname(pidFile), { recursive: true, force: true })
 })

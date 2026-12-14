@@ -2,10 +2,11 @@
 // parse errors (with the line in the user's code), scsynth's failures, and the raw float audio.
 const MAX_SERVER_ERRORS = 10
 
-// Log text -> { syntax, error, warnings: [{ code, message }], scored }. The last error wins (the code can
-// print anything, but it only ever fools its own render).
+// Log text -> { syntax, error, warnings: [{ code, message }], scored, marker }. The last error wins (the
+// code can print anything, but it only ever fools its own render). marker: the last audio marker, which
+// render.sh prints after every process the code started is gone.
 const parseEvents = (log) => {
-  const result = { syntax: false, error: null, warnings: [], scored: false }
+  const result = { syntax: false, error: null, warnings: [], scored: false, marker: null }
   for (const line of log.split(/\r?\n/)) {
     if (!line.startsWith('VOID-EVENT|')) continue
     const [, kind, ...fields] = line.split('|')
@@ -13,6 +14,7 @@ const parseEvents = (log) => {
     else if (kind === 'error') result.error = fields.join('|').trim() || 'The code failed'
     else if (kind === 'warning' && fields.length >= 2) result.warnings.push({ code: fields[0], message: fields.slice(1).join('|').trim() })
     else if (kind === 'score') result.scored = true
+    else if (kind === 'audio' && /^[0-9a-f]{32}$/.test(fields[0] || '')) result.marker = fields[0]
   }
   return result
 }

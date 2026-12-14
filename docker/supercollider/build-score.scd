@@ -26,6 +26,9 @@ var written = try { block { |done|
 		list.do { |entry, i|
 			if(entry.isKindOf(SequenceableCollection).not or: { entry.size < 2 } or: { entry[0].isNumber.not }) {
 				fail.("Score entry " ++ (i + 1) ++ " is not [time, [command, ...]]: " ++ entry.asCompileString.keep(80))
+			};
+			if(entry[0] < 0 or: { entry[0].isNaN }) {
+				fail.("Score entry " ++ (i + 1) ++ " starts at " ++ entry[0] ++ " s: times start at 0")
 			}
 		}
 	};

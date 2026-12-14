@@ -14,15 +14,16 @@ const { HttpError } = require('../../http-error')
 const { RenderCodeError } = require('../../media-render/runner')
 const { validateRenderOptions } = require('../validate')
 const { checkCode, assertRenderableCode } = require('./check')
-const { IMAGE, CONTEXT_DIR, LIMITS, dockerRunArgs, inspectImage } = require('./docker')
+const { IMAGE, CONTEXT_DIR, LIMITS, dockerRunArgs, inspectImage, instanceLabel, removeOrphans } = require('./docker')
 const { runStep } = require('./process')
 const { parseEvents, parseSyntaxError, parseServerErrors, deinterleave } = require('./output')
 const { createSettingsStore } = require('./settings')
+const { DATA_DIR } = require('../../../utils/data-dir')
 
 const ID = 'supercollider'
 const NAME = 'SuperCollider'
 const LICENSE = 'GPL-3.0'
-const SEED = 1 // as the Tone.js renderer: the same code gives the same audio
+const SEED = 1 // as the Tone.js renderer: the same code gives the same audio from the same image build
 // build-score.scd starts the piece one block (64 frames) in, after a synth that seeds scsynth's random
 // generator; those frames are dropped
 const PREROLL_FRAMES = 64
@@ -30,6 +31,8 @@ const RENDER_TIMEOUT_MS = 10 * 60 * 1000
 const PROBE_TIMEOUT_MS = 10000
 // scsynth renders whole blocks past the end; anything beyond this much extra is not a render of the score
 const AUDIO_SLACK_BYTES = 1024 * 1024
+// render.sh opens the container's audio stream with a random 32-character marker it also prints on stderr
+const MARKER_BYTES = 32
 const BUILD_SCORE = path.join(CONTEXT_DIR, 'build-score.scd')
 const MAC_APP = '/Applications/SuperCollider.app/Contents'
 const NATIVE_CANDIDATES = {
@@ -59,6 +62,8 @@ const isDockerHost = () => require('../../../services/version-service').isDocker
 /**
  * Where a track's code came from, for native mode: 'owner' (written, or opened and saved, by the owner),
  * 'ai' (written by a model and not saved by the owner since) or 'peer' (received from another server).
+ * The caller derives it from the stored track metadata only, never from anything in a request; a missing
+ * origin is refused like a peer's.
  */
 const NATIVE_REFUSALS = {
   peer: 'This code came from a peer',
@@ -80,7 +85,8 @@ const createSuperColliderEngine = ({
   platform = process.platform,
   tmpRoot = os.tmpdir(),
   limits = LIMITS,
-  timeoutMs = RENDER_TIMEOUT_MS
+  timeoutMs = RENDER_TIMEOUT_MS,
+  instance = instanceLabel(DATA_DIR)
 } = {}) => {
   const findNative = (configured, command) =>
     configured || which(command) || (platform === 'darwin' ? NATIVE_CANDIDATES[command].find(exists) : null) || null
@@ -142,11 +148,12 @@ const createSuperColliderEngine = ({
     return null
   }
 
-  const exitFailure = (result, label) => {
+  // redact(text): native logs name host paths; the message names the job directory and home as <job> and ~
+  const exitFailure = (result, label, redact = (text) => text) => {
     if (result.code === 137 || result.signal === 'SIGKILL') {
       return new RenderCodeError(`${label} was stopped: it ran out of memory (limit ${limits.memory}) or time`)
     }
-    const tail = result.log.trim().split('\n').slice(-3).join(' ').slice(-300)
+    const tail = redact(result.log.trim().split('\n').slice(-3).join(' ')).slice(-300)
     return new Error(`${label} exited with code ${result.code}${tail ? `: ${tail}` : ''}`)
   }
 
@@ -154,9 +161,9 @@ const createSuperColliderEngine = ({
     const name = `void-sc-render-${crypto.randomBytes(6).toString('hex')}`
     const result = await runStep({
       command: 'docker',
-      args: dockerRunArgs({ name, inputDir, durationSec, sampleRate, channels, seed: SEED, timeLimitSec: timeoutMs / 1000, limits }),
+      args: dockerRunArgs({ name, instance, inputDir, durationSec, sampleRate, channels, seed: SEED, timeLimitSec: timeoutMs / 1000, limits }),
       audioFd: 1,
-      maxAudioBytes,
+      maxAudioBytes: maxAudioBytes + MARKER_BYTES,
       timeoutMs,
       signal,
       onAudioBytes,
@@ -172,11 +179,23 @@ const createSuperColliderEngine = ({
     const { events, error } = codeProblem(result.log)
     if (error) throw error
     if (result.code !== 0) throw exitFailure(result, 'The SuperCollider container')
-    return { audio: result.audio, log: result.log, events }
+    // Bytes before the marker were written to the pipe by something the code started, not by scsynth
+    const marker = events.marker ? Buffer.from(events.marker, 'ascii') : null
+    if (!marker || !result.audio.subarray(0, MARKER_BYTES).equals(marker)) {
+      throw new RenderCodeError('Something other than scsynth wrote to the audio output, so the render was refused')
+    }
+    return { audio: result.audio.subarray(MARKER_BYTES), log: result.log, events }
   }
 
   const renderNative = async ({ programs, jobDir, durationSec, sampleRate, channels, signal, maxAudioBytes, onAudioBytes }) => {
     const env = { ...process.env, QT_QPA_PLATFORM: 'offscreen' }
+    const home = os.homedir()
+    // The job directory as given and as the programs see it (on macOS /var is /private/var)
+    const jobPaths = [fs.realpathSync(jobDir), jobDir]
+    const redact = (text) => {
+      const named = jobPaths.reduce((out, dir) => out.split(dir).join('<job>'), text)
+      return home && home !== '/' ? named.split(home).join('~') : named
+    }
     const started = Date.now()
     const scorePath = path.join(jobDir, 'score.osc')
     const built = await runStep({
@@ -186,13 +205,14 @@ const createSuperColliderEngine = ({
       cwd: jobDir,
       timeoutMs,
       signal,
+      group: true,
       spawn
     })
     const buildFailure = stepFailure(built, { label: 'sclang', timeLimitMs: timeoutMs })
     if (buildFailure) throw buildFailure
     const { events, error } = codeProblem(built.log)
     if (error) throw error
-    if (built.code !== 0 || !events.scored) throw exitFailure(built, 'sclang')
+    if (built.code !== 0 || !events.scored) throw exitFailure(built, 'sclang', redact)
 
     const remaining = Math.max(1000, timeoutMs - (Date.now() - started))
     const synth = await runStep({
@@ -205,21 +225,23 @@ const createSuperColliderEngine = ({
       timeoutMs: remaining,
       signal,
       onAudioBytes,
+      group: true,
       spawn
     })
     const synthFailure = stepFailure(synth, { label: 'scsynth', timeLimitMs: remaining })
     if (synthFailure) throw synthFailure
-    if (synth.code !== 0) throw exitFailure(synth, 'scsynth')
+    if (synth.code !== 0) throw exitFailure(synth, 'scsynth', redact)
     return { audio: synth.audio, log: `${built.log}\n${synth.log}`, events }
   }
 
   /**
-   * { code, durationSec, sampleRate, channels, signal, onProgress, origin } (options as
-   * validateRenderOptions returns them; origin as for nativeRefusal) ->
-   * { sampleRate, channelData, pageErrors, warnings, mode }
+   * { code, durationSec, sampleRate, channels, signal, onProgress, origin } -> { sampleRate, channelData,
+   * pageErrors, warnings, mode }. The options are validated again here (they size the output cap and the
+   * buffers); origin as for nativeRefusal.
    */
-  const render = async ({ code, durationSec, sampleRate, channels, signal, onProgress = () => {}, origin } = {}) => {
+  const render = async ({ code, signal, onProgress = () => {}, origin, ...input } = {}) => {
     const { warnings: codeWarnings } = assertRenderableCode(code)
+    const { durationSec, sampleRate, channels } = validateRenderOptions(input, '')
     const current = await settings.read()
     const native = current.mode === 'native'
     if (native) {
@@ -261,7 +283,13 @@ const createSuperColliderEngine = ({
     }
   }
 
-  return { id: ID, name: NAME, license: LICENSE, status, check, render, settings }
+  // Removes render containers this server left behind (a crash mid-render); call once at startup
+  const cleanup = () => removeOrphans(exec, instance)
+
+  return { id: ID, name: NAME, license: LICENSE, status, check, render, cleanup, settings }
 }
 
-module.exports = { createSuperColliderEngine, nativeRefusal, ID, NAME, LICENSE, SEED, PREROLL_FRAMES }
+let shared = null
+const getSuperColliderEngine = () => shared || (shared = createSuperColliderEngine())
+
+module.exports = { createSuperColliderEngine, getSuperColliderEngine, nativeRefusal, ID, NAME, LICENSE, SEED, PREROLL_FRAMES, MARKER_BYTES }

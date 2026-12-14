@@ -17,7 +17,19 @@ const contextHash = (dir = CONTEXT_DIR) => {
   return hash.digest('hex').slice(0, 16)
 }
 const CONTRACT = contextHash()
-const RENDER_LABEL = 'org.void-server.role=supercollider-render'
+
+// The SuperCollider version the Dockerfile pins (ARG SUPERCOLLIDER_VERSION=1:3.13.0+repack-3 -> 3.13.0):
+// apt installs exactly that version or the build fails, so it labels the image
+const pinnedVersion = (dir = CONTEXT_DIR) => {
+  const match = /^ARG SUPERCOLLIDER_VERSION=(?:\d+:)?([0-9][0-9.]*)/m.exec(fs.readFileSync(path.join(dir, 'Dockerfile'), 'utf8'))
+  return match ? match[1].replace(/\.$/, '') : null
+}
+const VERSION = pinnedVersion()
+
+// Every render container carries the role label and this server's instance label (a hash of its data
+// directory), so a server cleans up only its own containers when it starts
+const ROLE_LABEL = 'org.void-server.role=supercollider-render'
+const instanceLabel = (dataDir) => `org.void-server.instance=${crypto.createHash('sha256').update(dataDir).digest('hex').slice(0, 12)}`
 
 const LIMITS = Object.freeze({
   memory: '512m', // sclang with the class library is about 150 MB; the rest is headroom for the synthesis
@@ -28,17 +40,18 @@ const LIMITS = Object.freeze({
 
 // -> argv for `docker build` (install, or update: a full rebuild that also picks up Debian updates)
 const buildArgs = ({ update = false } = {}) =>
-  ['build', '--pull', ...(update ? ['--no-cache'] : []), '--label', `${CONTRACT_LABEL}=${CONTRACT}`, '-t', IMAGE, CONTEXT_DIR]
+  ['build', '--pull', ...(update ? ['--no-cache'] : []), '--label', `${CONTRACT_LABEL}=${CONTRACT}`,
+    ...(VERSION ? ['--label', `${VERSION_LABEL}=${VERSION}`] : []), '-t', IMAGE, CONTEXT_DIR]
 
 /**
  * -> argv for `docker run` of one render. The container gets no network, a read-only root, no
  * capabilities, no privilege gain, an unprivileged user, capped memory (no swap), CPU and processes, a
  * small tmpfs, and one read-only mount: the job's input directory holding piece.scd. The audio comes back
- * on stdout, so nothing is written to the host. render.sh kills each step after timeLimitSec, so the
+ * on stdout, so nothing is written to the host. render.sh stops both steps within timeLimitSec, so the
  * container also stops when the server that started it is gone.
  */
-const dockerRunArgs = ({ name, inputDir, durationSec, sampleRate, channels, seed, timeLimitSec, image = IMAGE, limits = LIMITS }) => [
-  'run', '--rm', '--name', name, '--label', RENDER_LABEL,
+const dockerRunArgs = ({ name, instance, inputDir, durationSec, sampleRate, channels, seed, timeLimitSec, image = IMAGE, limits = LIMITS }) => [
+  'run', '--rm', '--name', name, '--label', ROLE_LABEL, '--label', instance,
   '--network', 'none',
   '--read-only',
   '--cap-drop', 'ALL',
@@ -83,4 +96,19 @@ const inspectImage = async (exec) => {
   return { docker: 'down', present: false, contract: null, version: null, current: false }
 }
 
-module.exports = { IMAGE, CONTRACT, contextHash, CONTRACT_LABEL, CONTEXT_DIR, LIMITS, buildArgs, dockerRunArgs, inspectImage, parseInspect }
+/**
+ * Removes this server's render containers left behind by a crash (exec as for inspectImage). Never
+ * rejects; -> the number removed.
+ */
+const removeOrphans = async (exec, instance) => {
+  const listed = await exec('docker', ['ps', '-aq', '--filter', `label=${ROLE_LABEL}`, '--filter', `label=${instance}`]).catch(() => null)
+  const ids = listed ? listed.stdout.split(/\s+/).filter(id => /^[0-9a-f]{12,64}$/.test(id)) : []
+  if (!ids.length) return 0
+  await exec('docker', ['rm', '-f', ...ids]).catch(() => null)
+  return ids.length
+}
+
+module.exports = {
+  IMAGE, CONTRACT, VERSION, contextHash, pinnedVersion, instanceLabel, CONTRACT_LABEL, CONTEXT_DIR, LIMITS,
+  buildArgs, dockerRunArgs, inspectImage, parseInspect, removeOrphans
+}

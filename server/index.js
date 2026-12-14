@@ -383,6 +383,10 @@ if (!BOOTSTRAP_MODE && bootMigrations.ok) {
 
   // Register the automated-backup job from data/backup.json
   require('./services/backup-service').start().catch(err => console.log(`❌ Backup schedule failed to start: ${err.message}`));
+
+  // Remove SuperCollider render containers this server left behind in a crash (no Docker: nothing to do)
+  require('./lib/audio-render/supercollider').getSuperColliderEngine().cleanup()
+    .then(removed => { if (removed) console.log(`🧹 Removed ${removed} leftover SuperCollider render container(s)`); });
 }
 
 // Load plugins BEFORE defining the catch-all route (skip in bootstrap mode).
