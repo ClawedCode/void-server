@@ -76,3 +76,44 @@ export const benchGrid = run => {
     ),
   }));
 };
+
+const usd = n => `$${n < 0.01 ? n.toFixed(4) : n.toFixed(2)}`;
+
+/**
+ * What a bench run will call before it starts, per preset, from the averages of its recent calls.
+ *   candidates [{ preset }], judge preset id or '', prompts (count)
+ *   families   { [preset]: 'local' | 'api' | 'subscription' } (the backend's family)
+ *   averages   { [preset]: { avgDurationMs, avgCostUsd } } from GET /api/ai/quality/bench
+ * Returns { rows: [{ preset, calls, cost }], totalUsd, unknownCost, hosted, durationMs }: cost is the text for
+ * the preset, hosted whether any picked preset is not local, durationMs the rough sum of the calls' average times.
+ */
+export const benchEstimate = ({ candidates, judge, prompts, families = {}, averages = {} }) => {
+  const calls = new Map();
+  for (const c of candidates) calls.set(c.preset, (calls.get(c.preset) || 0) + prompts);
+  if (judge) calls.set(judge, (calls.get(judge) || 0) + prompts * candidates.length);
+
+  let totalUsd = 0;
+  let unknownCost = false;
+  let durationMs = 0;
+  const rows = [...calls].map(([preset, n]) => {
+    const family = families[preset];
+    const avg = averages[preset];
+    if (avg?.avgDurationMs) durationMs += n * avg.avgDurationMs;
+    if (family === 'local') return { preset, calls: n, cost: 'local, free' };
+    if (family === 'subscription')
+      return { preset, calls: n, cost: 'counts against your subscription' };
+    if (Number.isFinite(avg?.avgCostUsd)) {
+      totalUsd += n * avg.avgCostUsd;
+      return { preset, calls: n, cost: `about ${usd(n * avg.avgCostUsd)}` };
+    }
+    unknownCost = true;
+    return { preset, calls: n, cost: 'cost unknown (no reported cost in the last 30 days)' };
+  });
+  return {
+    rows,
+    totalUsd,
+    unknownCost,
+    hosted: rows.some(r => families[r.preset] !== 'local'),
+    durationMs,
+  };
+};

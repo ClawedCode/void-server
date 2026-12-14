@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   RefreshCw,
   Gauge,
@@ -12,8 +12,9 @@ import toast from 'react-hot-toast';
 import { apiJson } from '../../utils/api';
 import { useVisibleRefetch } from '../../hooks/useVisibleRefetch';
 import { useSocketEvent } from '../../hooks/useSocketEvent';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { inputClass, Pill } from './ui';
-import { Spinner, EmptyState, LoadError, ProgressBar } from '../ui';
+import { Spinner, EmptyState, LoadError, ProgressBar, confirm } from '../ui';
 import { DAY_MS, utcDay, formatMs } from './usageFormat';
 import {
   ratingSummary,
@@ -22,6 +23,7 @@ import {
   benchSummary,
   formatSpeed,
   benchGrid,
+  benchEstimate,
 } from '../../lib/qualityFormat.js';
 
 const TIERS = ['light', 'medium', 'deep'];
@@ -57,7 +59,9 @@ const ComparisonTable = ({ rows }) => (
           </th>
           <th className={th}>Failed</th>
           <th className={th}>Refused</th>
-          <th className={th}>Cut off</th>
+          <th className={th} title="Answers that stopped at the token limit">
+            Cut off
+          </th>
           <th className={th} title="Replies rewritten to meet the output policy">
             Policy rewrites
           </th>
@@ -182,7 +186,6 @@ const Comparison = ({ benchVersion }) => {
           >
             <option value="">Every feature</option>
             <option value="chat">Chat replies</option>
-            <option value="bench">Bench</option>
             <option value="plugin">Plugins</option>
             <option value="prompt">Prompt templates</option>
           </select>
@@ -320,6 +323,8 @@ const statusTone = {
 const Bench = ({ onRunChanged }) => {
   const [picks, setPicks] = useState({}); // presetId -> tier
   const [judge, setJudge] = useState('');
+  const [judgeTier, setJudgeTier] = useState('medium');
+  const [events, setEvents] = useState(0);
   const [busy, setBusy] = useState(false);
   const [openRun, setOpenRun] = useState(null);
   const [version, setVersion] = useState(0);
@@ -331,23 +336,34 @@ const Bench = ({ onRunChanged }) => {
       apiJson('/api/ai/presets', { signal }),
       apiJson('/api/ai/catalog', { signal }),
     ]).then(([p, c]) => {
-      const local = new Set(c.backends.filter(b => b.family === 'local').map(b => b.id));
+      const families = Object.fromEntries(c.backends.map(b => [b.id, b.family]));
       return Object.entries(p.presets || {})
         .filter(([, preset]) => preset.enabled)
         .map(([id, preset]) => ({
           id,
           ready: preset.readiness?.ready === true,
-          local: local.has(preset.backend),
+          family: families[preset.backend],
+          local: families[preset.backend] === 'local',
         }))
         .sort((a, b) => Number(b.local) - Number(a.local) || a.id.localeCompare(b.id));
     })
   );
 
-  // After each answer; the comparison above is refreshed only when a run ends (or the socket reconnects)
-  useSocketEvent(['ai:bench', 'connect'], payload => {
+  // A running run announces every answer: those refreshes wait for a quiet second. The end of a run (or a
+  // reconnect) refreshes at once, the comparison above included.
+  const refresh = () => {
     bench.refetch();
     setVersion(v => v + 1);
-    if (payload?.status !== 'running') onRunChanged();
+  };
+  const quietEvents = useDebouncedValue(events, 1000);
+  useEffect(() => {
+    if (quietEvents) refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the debounced count changes
+  }, [quietEvents]);
+  useSocketEvent(['ai:bench', 'connect'], payload => {
+    if (payload?.status === 'running') return setEvents(n => n + 1);
+    refresh();
+    onRunChanged();
   });
 
   if (bench.error && !bench.data)
@@ -367,6 +383,13 @@ const Bench = ({ onRunChanged }) => {
   const runningRun = runs.find(r => r.id === running);
   const chosen = Object.entries(picks).map(([preset, tier]) => ({ preset, tier }));
   const judgeIsCandidate = judge && picks[judge];
+  const estimate = benchEstimate({
+    candidates: chosen,
+    judge,
+    prompts: set.prompts.length,
+    families: Object.fromEntries(presets.data.map(p => [p.id, p.family])),
+    averages: bench.data.averages,
+  });
 
   const toggle = id =>
     setPicks(p => {
@@ -377,10 +400,18 @@ const Bench = ({ onRunChanged }) => {
     });
 
   const start = async () => {
+    const ok =
+      !estimate.hosted ||
+      (await confirm({
+        title: 'Run the bench on hosted presets?',
+        body: `${estimate.rows.map(r => `${r.preset}: ${r.calls} calls, ${r.cost}`).join('; ')}. Their providers bill these calls like any other.`,
+        confirmLabel: 'Run bench',
+      }));
+    if (!ok) return;
     setBusy(true);
     const result = await apiJson('/api/ai/quality/bench', {
       method: 'POST',
-      body: { candidates: chosen, judge: judge ? { preset: judge, tier: 'medium' } : null },
+      body: { candidates: chosen, judge: judge ? { preset: judge, tier: judgeTier } : null },
     }).catch(err => {
       toast.error(err.message || 'Could not start the bench');
       return null;
@@ -476,34 +507,66 @@ const Bench = ({ onRunChanged }) => {
               </div>
             ))}
           </fieldset>
-          <label className="space-y-1 block max-w-sm">
-            <span className={`block text-xs ${muted}`}>Judge</span>
-            <select
-              className={inputClass}
-              value={judge}
-              onChange={e => setJudge(e.target.value)}
-              disabled={Boolean(running)}
-              data-testid="ai-bench-judge"
-            >
-              <option value="">No judge (read the answers yourself)</option>
-              {presets.data.map(p => (
-                <option key={p.id} value={p.id}>
-                  {p.id}
-                  {p.local ? ' (local)' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="space-y-1 block max-w-sm">
+              <span className={`block text-xs ${muted}`}>Judge</span>
+              <select
+                className={inputClass}
+                value={judge}
+                onChange={e => setJudge(e.target.value)}
+                disabled={Boolean(running)}
+                data-testid="ai-bench-judge"
+              >
+                <option value="">No judge (read the answers yourself)</option>
+                {presets.data.map(p => (
+                  <option key={p.id} value={p.id}>
+                    {p.id}
+                    {p.local ? ' (local)' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {judge && (
+              <label className="space-y-1 block">
+                <span className={`block text-xs ${muted}`}>Judge tier</span>
+                <select
+                  className={inputClass.replace('w-full', 'w-auto')}
+                  value={judgeTier}
+                  onChange={e => setJudgeTier(e.target.value)}
+                  disabled={Boolean(running)}
+                  data-testid="ai-bench-judge-tier"
+                >
+                  {TIERS.map(t => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
           {judgeIsCandidate && (
             <p className="text-xs text-[var(--color-warning)]">
               The judge is also a candidate: its own scores will be marked as judged by itself.
             </p>
           )}
-          <p className="text-xs text-[var(--color-text-tertiary)]">
-            {chosen.length
-              ? `${chosen.length * set.prompts.length} answers${judge ? ` plus ${chosen.length * set.prompts.length} judge calls` : ''}. Hosted presets bill these calls like any other.`
-              : 'Pick at least one preset.'}
-          </p>
+          {chosen.length ? (
+            <div className="text-xs space-y-1" data-testid="ai-bench-estimate">
+              <p className={muted}>
+                Estimate from each preset&apos;s calls in the last 30 days
+                {estimate.durationMs ? `, about ${formatMs(estimate.durationMs)} in all` : ''}:
+              </p>
+              <ul className="list-disc pl-5 text-[var(--color-text-tertiary)]">
+                {estimate.rows.map(r => (
+                  <li key={r.preset}>
+                    {r.preset}: {r.calls} calls, {r.cost}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p className="text-xs text-[var(--color-text-tertiary)]">Pick at least one preset.</p>
+          )}
           <div className="flex flex-wrap gap-2">
             <button
               onClick={start}

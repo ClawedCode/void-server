@@ -56,3 +56,25 @@ test('the bench grid has a row per prompt and a cell per candidate', async () =>
   assert.equal(grid[1].cells[1], null, 'not answered yet')
   assert.equal(grid[0].cells[1].ok, false)
 })
+
+test('the bench estimate counts candidate and judge calls and prices hosted presets from their averages', async () => {
+  const { benchEstimate } = await load()
+  const est = benchEstimate({
+    candidates: [{ preset: 'local' }, { preset: 'cloud' }, { preset: 'sub' }, { preset: 'new-api' }],
+    judge: 'local',
+    prompts: 8,
+    families: { local: 'local', cloud: 'api', sub: 'subscription', 'new-api': 'api' },
+    averages: { local: { avgDurationMs: 1000, avgCostUsd: null }, cloud: { avgDurationMs: 2000, avgCostUsd: 0.005 } },
+  })
+  assert.deepEqual(est.rows.map(r => [r.preset, r.calls, r.cost]), [
+    ['local', 40, 'local, free'],
+    ['cloud', 8, 'about $0.04'],
+    ['sub', 8, 'counts against your subscription'],
+    ['new-api', 8, 'cost unknown (no reported cost in the last 30 days)'],
+  ])
+  assert.equal(est.totalUsd, 0.04)
+  assert.equal(est.unknownCost, true)
+  assert.equal(est.hosted, true)
+  assert.equal(est.durationMs, 40 * 1000 + 8 * 2000)
+  assert.equal(benchEstimate({ candidates: [{ preset: 'local' }], judge: '', prompts: 8, families: { local: 'local' } }).hosted, false)
+})
