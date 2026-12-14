@@ -72,3 +72,13 @@ test('writeFileAtomic writes bytes unchanged through a temp file, creating direc
   assert.equal(fs.readFileSync(file, 'utf8'), 'second')
   assert.deepEqual(leftovers(path.join(dir, 'nested')), [])
 })
+
+test('a write that fails at the rename removes its temp file', async () => {
+  const dir = tmp()
+  // A non-empty directory where the file should go: the temp file is written, the rename fails
+  const target = path.join(dir, 'taken')
+  fs.mkdirSync(path.join(target, 'inside'), { recursive: true })
+  await assert.rejects(writeFileAtomic(target, Buffer.from('bytes')))
+  await assert.rejects(writeJsonAtomic(target, { a: 1 }))
+  assert.deepEqual(leftovers(dir), [])
+})

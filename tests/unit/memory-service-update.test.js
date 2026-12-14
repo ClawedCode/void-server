@@ -38,7 +38,7 @@ const fakeGraph = (t, extra = {}) => {
     getMemory: async (id) => (nodes.has(id) ? { properties: nodes.get(id) } : null),
     upsertMemory: async (m) => { writes.push(m); return { properties: m } }
   })
-  patch(t, getEmbeddingService(), { generateEmbedding: async () => null })
+  patch(t, getEmbeddingService(), { generateEmbedding: async () => null, embed: async () => null })
   t.mock.method(console, 'log', () => {})
   t.mock.method(console, 'error', () => {})
   return writes

@@ -57,7 +57,7 @@ Chat now uses `claude-splash`. If any step is missing, chat returns a 409 with a
 - **macOS:** run it natively for the Metal GPU, via Homebrew or the Ollama app: `brew install ollama && brew services start ollama`.
 - **Other platforms:** `docker compose --profile ollama up -d` (the compose service is opt-in).
 - `OLLAMA_URL` overrides the endpoint (otherwise the saved endpoint, then `http://127.0.0.1:11434`).
-- Models are pulled on an explicit click. Ollama is the only embeddings backend (`OLLAMA_EMBEDDING_MODEL`, default `nomic-embed-text`).
+- Models are pulled on an explicit click. Ollama is the only embeddings backend (`OLLAMA_EMBEDDING_MODEL`, default `nomic-embed-text`). The embeddings assignment suggests the embedding models Ollama has and the known ones (`nomic-embed-text`, `mxbai-embed-large`, `embeddinggemma`, `bge-m3` and others), and offers a shorter vector size for models trained for it; switching models or sizes leaves memories to re-embed in Memories › Hygiene ([MEMORIES.md](MEMORIES.md#embedding-models)).
 - A model you build from a fine-tuned adapter (the fine-tune plugin's **Register with Ollama**, or `ollama create` with a Modelfile of `FROM <base>` and `ADAPTER <adapter dir>`) is an ordinary Ollama model: pick it in a preset like any other. See [the plugin README](../plugins/void-plugin-finetune/README.md#after-training).
 - A built-in-client preset on Ollama generates through Ollama's native `POST /api/chat` with `stream: false` and `think: false`, so reasoning models answer directly instead of spending the token budget on hidden reasoning. Model listing and the preset Test use the OpenAI-compatible `/v1` API, and embeddings keep using `/v1/embeddings`. A CLI harness on Ollama (Claude Code over the Anthropic wire) is unchanged.
 
@@ -248,6 +248,7 @@ API (`/api/ai/quality`, owner-only):
 | `POST /presets/:id/test` | Test generation on an explicit click (no fallback; a failure carries `kind`) |
 | `GET /presets/:id/models` | List a preset's models as `[{ model, label? }]` (local or admin token) |
 | `GET /assignments`, `PUT /assignments` | Chat and embeddings assignments |
+| `PUT /embeddings/dimensions` | The vector size of an embedding model trained for shorter vectors: `{ model, dimensions }`, `null` for native (local or admin token; [MEMORIES.md](MEMORIES.md#embedding-models)) |
 | `GET /system` | Machine capabilities and recommended steps |
 | `POST /recommendation/apply` | Apply the recommendation (loopback-only) |
 | `GET /software`, `POST /software/:id/:action` | Inventory; install or update (loopback-only, SSE) |
@@ -258,7 +259,7 @@ API (`/api/ai/quality`, owner-only):
 | `GET /cooldowns`, `DELETE /cooldowns/:id` | List cooldowns; clear one (local or admin token) |
 | `GET /quality`, `/quality/bench...` | Response quality per model and the bench ([Response quality](#response-quality)) |
 
-`/api/memories/embedding/provider` accepts only `ollama`.
+`/api/memories/embedding/provider` accepts only `ollama`. `GET /api/memories/embedding/models` lists the embedding models Ollama has (`embedding`), the known models with whether each is installed (`catalog`), the model in use (`current`) and the size chosen per model (`configured`).
 
 ## Migration from earlier versions
 

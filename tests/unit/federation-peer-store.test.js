@@ -460,3 +460,22 @@ test('the Neo4j node is written exactly as the store has the peer', async (t) =>
   assert.match(deleted.cypher, /DETACH DELETE/)
   assert.deepEqual(deleted.params, { serverId: 'void-gone' })
 })
+
+test('what a peer advertises about itself is kept only as short text', async (t) => {
+  const run = boot(fresh(t))
+  const { federation } = run
+  federation.addPeer(manifest('void-objname', { customName: { toString: 'x' }, version: 42 }), endpoint('void-objname'))
+  federation.addPeer(manifest('void-longnam', { customName: `  ${'n'.repeat(300)}  `, version: 'v'.repeat(100) }), endpoint('void-longnam'))
+  federation.addPeer(manifest('void-goodnam', { customName: 'Alpha Loom' }), endpoint('void-goodnam'))
+  const odd = federation.getPeer('void-objname')
+  assert.equal(odd.customName, null)
+  assert.equal(odd.version, undefined)
+  const long = federation.getPeer('void-longnam')
+  assert.equal(long.customName, 'n'.repeat(64))
+  assert.equal(long.version.length, 64)
+  assert.equal(federation.getPeer('void-goodnam').customName, 'Alpha Loom')
+  // A later manifest without a usable name keeps the one on record
+  federation.addPeer(manifest('void-goodnam', { customName: ['x'] }), endpoint('void-goodnam'), { reached: true })
+  assert.equal(federation.getPeer('void-goodnam').customName, 'Alpha Loom')
+  await run.settled()
+})

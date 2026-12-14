@@ -119,3 +119,18 @@ test('normalizeProperties turns Neo4j integers and temporals into JSON values', 
     text: 'plain'
   }), { count: 5, big: 7, at: '2026-12-01T02:03:04.000Z', list: [1, 'x'], text: 'plain' })
 })
+
+test('a restored embedding comes back with its model, and one from before models were recorded clears the model', async () => {
+  const target = fakeNeo4j()
+  await restoreGraph(target, {
+    memories: [
+      { id: 'm1', content: 'one', embedding: [0.1, 0.2], embeddingModel: 'mxbai-embed-large' },
+      { id: 'm2', content: 'two', embedding: [0.3, 0.4] },
+      { id: 'm3', content: 'three' }
+    ]
+  })
+  const props = (id) => target.writes.find(w => w.cypher.includes('n:Memory') && w.params.id === id).params.props
+  assert.equal(props('m1').embeddingModel, 'mxbai-embed-large')
+  assert.ok('embeddingModel' in props('m2') && props('m2').embeddingModel === null, 'SET += null removes a newer model name')
+  assert.equal('embeddingModel' in props('m3'), false, 'no embedding in the row: the node keeps its own vector and model')
+})

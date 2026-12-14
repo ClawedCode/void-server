@@ -10,6 +10,14 @@
  * unreachable, from the most common stored embedding size. It is never guessed. When the model's
  * dimension differs from the index, the index is dropped and re-created for the new dimension and
  * the number of memories that need re-embedding is logged and kept in status().
+ *
+ * Every memory records the model that embedded it (m.embeddingModel). A memory embedded by another model
+ * needs re-embedding even when the vector size is the same, so switching models is caught too: the
+ * embedding service announces a change and recheck() counts again. Memories embedded before models were
+ * recorded have no embeddingModel: they are taken to be the legacy model's, the model configured when this
+ * graph was first set up with model recording. That is decided once and kept in the graph (an
+ * EmbeddingVersioning node, MERGE ... ON CREATE), so a later switch never relabels old vectors, whether or
+ * not the model answered at that first setup.
  */
 
 const neo4j = require('neo4j-driver')
@@ -56,18 +64,53 @@ const STORED_DIMENSION = `
   MATCH (m:Memory) WHERE m.embedding IS NOT NULL
   RETURN size(m.embedding) AS dimension, count(*) AS n
   ORDER BY n DESC LIMIT 1`
-// A memory vector search leaves out until it is (re-)embedded: one with no embedding (written while the
-// model was down) or with an embedding of another size than $dimension. A memory with no text and no
-// embedding is not counted: there is nothing to embed, so it would never stop being counted.
-const NEEDS_EMBEDDING = `((m.embedding IS NULL AND trim(coalesce(m.content, '')) <> '') OR size(m.embedding) <> $dimension)`
+// The model an embedding is from: the recorded one, else the legacy model (null when neither is known)
+const EMBEDDED_BY = 'coalesce(m.embeddingModel, $legacyModel)'
+// A memory that needs (re-)embedding: one with no embedding (written while the model was down, or by a
+// bulk import that embeds afterwards), with an embedding of another size than $dimension, or with one
+// from another model than $model ($model null: the model is not checked). A memory with no text and no
+// embedding is not counted: there is nothing to embed, so it would never stop being counted. One with no
+// recorded model counts as the legacy model's; with no legacy model either, it is judged by its size only.
+const NEEDS_EMBEDDING = `((m.embedding IS NULL AND trim(coalesce(m.content, '')) <> '') OR size(m.embedding) <> $dimension` +
+  ` OR ($model IS NOT NULL AND ${EMBEDDED_BY} IS NOT NULL AND ${EMBEDDED_BY} <> $model))`
 const STALE_COUNT = `
   MATCH (m:Memory) WHERE ${NEEDS_EMBEDDING}
   RETURN count(m) AS stale`
+// The same memories grouped by what they were embedded with (model and size null: no embedding;
+// recorded false: the model is the legacy one, assumed)
+const STALE_BREAKDOWN = `
+  MATCH (m:Memory) WHERE ${NEEDS_EMBEDDING}
+  WITH CASE WHEN m.embedding IS NULL THEN null ELSE ${EMBEDDED_BY} END AS model,
+       CASE WHEN m.embedding IS NULL THEN null ELSE size(m.embedding) END AS dimension,
+       m.embedding IS NULL OR m.embeddingModel IS NOT NULL AS recorded
+  RETURN model, dimension, recorded, count(*) AS count
+  ORDER BY count DESC`
+// The legacy model: set by the first setup that knows a model, then only read
+const LEGACY_MODEL = `
+  MERGE (v:EmbeddingVersioning {key: 'legacy'})
+  ON CREATE SET v.model = $model, v.since = datetime()
+  RETURN v.model AS model`
 
-// Memories with no embedding or one of another size than `dimension` (left out of vector search until embedded)
-const countStale = async (db, dimension) => {
-  const [row] = await db.read(STALE_COUNT, { dimension: neo4j.int(dimension) })
+const staleParams = (dimension, model, legacyModel) =>
+  ({ dimension: neo4j.int(dimension), model: model || null, legacyModel: legacyModel || null })
+
+// Memories with no embedding, or one of another size than `dimension` or from another model than `model`
+// (an embedding with no recorded model is `legacyModel`'s)
+const countStale = async (db, dimension, model = null, legacyModel = null) => {
+  const [row] = await db.read(STALE_COUNT, staleParams(dimension, model, legacyModel))
   return toNumber(row?.stale) || 0
+}
+
+// { count, byModel: [{ model, dimension, recorded, count }] } of the memories countStale counts
+const staleBreakdown = async (db, dimension, model = null, legacyModel = null) => {
+  const rows = await db.read(STALE_BREAKDOWN, staleParams(dimension, model, legacyModel))
+  const byModel = rows.map(r => ({
+    model: r.model ?? null,
+    dimension: r.dimension == null ? null : toNumber(r.dimension),
+    recorded: r.recorded !== false,
+    count: toNumber(r.count) || 0
+  }))
+  return { count: byModel.reduce((sum, r) => sum + r.count, 0), byModel }
 }
 
 // How long the index setup waits for the embedding model to report its dimension. A model server that
@@ -82,13 +125,15 @@ const initialState = () => ({
   vectorSupported: null,
   vectorDimension: null,
   dimensionSource: null,
+  embeddingModel: null,
+  legacyModel: null,
   reembedNeeded: null
 })
 
 /**
  * @param {object} deps
  * @param {{read: Function, write: Function}} deps.db  Neo4j access (neo4j-service shape)
- * @param {{getDimension: Function}} deps.embedding     returns the model's dimension or null
+ * @param {{getDimension: Function, modelKey?: Function}} deps.embedding  the model's dimension (or null) and name
  * @param {number} [deps.probeTimeoutMs]               how long the setup waits for the model's dimension
  * @param {Function} [deps.log]
  */
@@ -126,6 +171,25 @@ function createMemoryIndexes({ db, embedding, probeTimeoutMs = DIMENSION_PROBE_T
     return row ? toNumber(row.dimension) : null
   }
 
+  const currentModel = () => embedding.modelKey?.() || null
+
+  // Count the memories to re-embed for `dimension` and the current model into state.reembedNeeded
+  const countNeeded = async (dimension, previousDimension) => {
+    const model = currentModel()
+    const { count, byModel } = await staleBreakdown(db, dimension, model, state.legacyModel)
+    state.embeddingModel = model
+    state.reembedNeeded = count > 0 ? { count, dimension, model, previousDimension, byModel } : null
+    return count
+  }
+
+  // The legacy model: the one this graph first recorded, else (first setup) the current one, kept from now on
+  const readLegacyModel = async () => {
+    const model = currentModel()
+    if (!model) return null
+    const [row] = await db.write(LEGACY_MODEL, { model })
+    return row?.model || null
+  }
+
   const unsupported = (reason) => {
     state.vectorSupported = false
     state.vectorDimension = null
@@ -149,20 +213,33 @@ function createMemoryIndexes({ db, embedding, probeTimeoutMs = DIMENSION_PROBE_T
     state.vectorDimension = dimension
     state.dimensionSource = source
 
-    const stale = await countStale(db, dimension)
-    state.reembedNeeded = stale > 0 ? { count: stale, dimension, previousDimension: existing?.dimension ?? null } : null
+    const previousDimension = existing && existing.dimension !== dimension
+      ? existing.dimension
+      : state.reembedNeeded?.previousDimension ?? null
+    const stale = await countNeeded(dimension, previousDimension)
     if (stale > 0) {
-      log(`⚠️ ${stale} memories have no embedding or one that is not ${dimension}-dimensional: they are left out of vector search until you re-embed them`)
+      log(`⚠️ ${stale} memories have no embedding, one that is not ${dimension}-dimensional or one by another model than ${state.embeddingModel || 'the current one'}: they are left out of vector search or ranked by the old model until you re-embed them`)
     }
   }
 
-  // Count the memories left to re-embed again after a re-embed run; the previous dimension is kept.
+  // Count the memories left to re-embed again (after a re-embed run or an import); the previous dimension is kept.
   const recount = async () => {
     if (!state.vectorDimension) return status()
-    const stale = await countStale(db, state.vectorDimension)
-    state.reembedNeeded = stale > 0
-      ? { count: stale, dimension: state.vectorDimension, previousDimension: state.reembedNeeded?.previousDimension ?? null }
-      : null
+    await countNeeded(state.vectorDimension, state.reembedNeeded?.previousDimension ?? null)
+    return status()
+  }
+
+  // After the embedding model, endpoint or size changed: size the index for the new model (re-creating it
+  // when the size changed) and count again what needs re-embedding. Waits for a running setup; does nothing
+  // before the first setup (that one reads the new model anyway).
+  const recheck = async () => {
+    if (!running) return status()
+    await running
+    if (state.vectorSupported === false) return status()
+    const dimension = await modelDimensionSoon()
+    if (!dimension) return recount()
+    if (dimension !== state.vectorDimension) await ensureVectorDimension(dimension)
+    else await applyDimension(dimension, 'model')
     return status()
   }
 
@@ -172,6 +249,8 @@ function createMemoryIndexes({ db, embedding, probeTimeoutMs = DIMENSION_PROBE_T
     const rows = await db.read(VERSION_QUERY)
     const version = (rows.find(r => r.name === 'Neo4j Kernel') || rows[0])?.versions?.[0] || 'unknown'
     state.neo4jVersion = version
+
+    state.legacyModel = await readLegacyModel()
 
     state.fulltext = await db.write(fulltextIndexStatement()).then(() => true, (err) => {
       log(`⚠️ Memory full-text index unavailable (${err.message}): memory search skips text matching`)
@@ -220,6 +299,7 @@ function createMemoryIndexes({ db, embedding, probeTimeoutMs = DIMENSION_PROBE_T
     ready: ensure,
     ensureVectorDimension,
     recount,
+    recheck,
     status,
     reset: () => {
       state = initialState()
@@ -233,7 +313,9 @@ let instance = null
 
 function getMemoryIndexes() {
   if (!instance) {
-    instance = createMemoryIndexes({ db: getNeo4jService(), embedding: getEmbeddingService() })
+    const embedding = getEmbeddingService()
+    instance = createMemoryIndexes({ db: getNeo4jService(), embedding })
+    embedding.onChange(() => instance.recheck())
   }
   return instance
 }
@@ -256,7 +338,10 @@ module.exports = {
   supportsVectorIndex,
   NEEDS_EMBEDDING,
   STALE_COUNT,
+  STALE_BREAKDOWN,
+  LEGACY_MODEL,
   countStale,
+  staleBreakdown,
   createMemoryIndexes,
   getMemoryIndexes
 }

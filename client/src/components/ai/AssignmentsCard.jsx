@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link2, Save } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getJson, sendJson, errorMessage } from './api';
 import { chatPresetOptions, TIERS } from './presetFilters';
+import { modelInfo, modelSuggestions, modelSummary } from './embeddingModels';
 import { Spinner } from '../ui';
 
 const inputClass =
@@ -14,14 +15,26 @@ const AssignmentsCard = ({ presets, assignments, onSaved }) => {
   const [chatTier, setChatTier] = useState(assignments.chat?.tier || 'medium');
   const [embedPreset, setEmbedPreset] = useState(assignments.embeddings?.preset || '');
   const [embedModel, setEmbedModel] = useState(assignments.embeddings?.model || '');
+  const [embedModels, setEmbedModels] = useState(null);
+  // The size chosen in the form for the model in the field ('' = native), or null when not changed
+  const [embedSize, setEmbedSize] = useState(null);
   const [saving, setSaving] = useState(false);
+
+  const loadEmbedModels = useCallback(
+    () =>
+      getJson('/api/memories/embedding/models').then(data =>
+        setEmbedModels(data.success ? data : { embedding: [], catalog: [], error: data.error })
+      ),
+    []
+  );
 
   // Which backends can embed comes from the catalog flag, not a hardcoded list.
   useEffect(() => {
     getJson('/api/ai/catalog').then(data => {
       setEmbeddingBackends((data.backends || []).filter(b => b.embeddings).map(b => b.id));
     });
-  }, []);
+    loadEmbedModels();
+  }, [loadEmbedModels]);
 
   // Re-sync when the server state changes (after Apply or a save).
   useEffect(() => {
@@ -30,6 +43,9 @@ const AssignmentsCard = ({ presets, assignments, onSaved }) => {
     setEmbedPreset(assignments.embeddings?.preset || '');
     setEmbedModel(assignments.embeddings?.model || '');
   }, [assignments]);
+
+  const info = modelInfo(embedModels, embedModel.trim() || 'nomic-embed-text');
+  const sizeValue = embedSize ?? (info.configured ? String(info.configured) : '');
 
   const enabled = Object.entries(presets).filter(([, p]) => p.enabled);
   const chatOptions = chatPresetOptions(presets);
@@ -46,13 +62,27 @@ const AssignmentsCard = ({ presets, assignments, onSaved }) => {
     };
     setSaving(true);
     const data = await sendJson('/api/ai/assignments', 'PUT', patch);
+    const sizeChanged =
+      data.success && embedSize !== null && embedSize !== String(info.configured ?? '');
+    const sized = sizeChanged
+      ? await sendJson('/api/ai/embeddings/dimensions', 'PUT', {
+          model: info.model,
+          dimensions: embedSize ? Number(embedSize) : null,
+        })
+      : null;
     setSaving(false);
-    if (data.success) {
-      toast.success('Assignments saved');
-      onSaved();
-    } else {
+    if (!data.success) {
       toast.error(errorMessage(data, 'Could not save assignments'));
+      return;
     }
+    if (sized && !sized.success) {
+      toast.error(errorMessage(sized, 'Could not save the embedding size'));
+    } else {
+      toast.success('Assignments saved');
+      setEmbedSize(null);
+    }
+    loadEmbedModels();
+    onSaved();
   };
 
   return (
@@ -145,11 +175,57 @@ const AssignmentsCard = ({ presets, assignments, onSaved }) => {
             id="assign-embed-model"
             data-testid="assign-embed-model"
             type="text"
+            list="assign-embed-model-options"
             value={embedModel}
-            onChange={e => setEmbedModel(e.target.value)}
+            onChange={e => {
+              setEmbedModel(e.target.value);
+              setEmbedSize(null);
+            }}
             placeholder="nomic-embed-text"
             className={`${inputClass} font-mono`}
           />
+          <datalist id="assign-embed-model-options">
+            {modelSuggestions(embedModels).map(id => (
+              <option key={id} value={id} />
+            ))}
+          </datalist>
+          <p
+            className="text-xs text-[var(--color-text-secondary)]"
+            data-testid="assign-embed-model-info"
+          >
+            {embedModels ? modelSummary(info) : 'Checking the models Ollama has…'}
+          </p>
+          {info.dimensionOptions.length > 0 && (
+            <>
+              <label
+                className="block text-xs text-[var(--color-text-secondary)]"
+                htmlFor="assign-embed-size"
+              >
+                Vector size
+              </label>
+              <select
+                id="assign-embed-size"
+                data-testid="assign-embed-size"
+                value={sizeValue}
+                onChange={e => setEmbedSize(e.target.value)}
+                className={inputClass}
+              >
+                <option value="">Native ({info.entry.dimensions})</option>
+                {info.dimensionOptions
+                  .filter(d => d !== info.entry.dimensions)
+                  .map(d => (
+                    <option key={d} value={String(d)}>
+                      {d}
+                    </option>
+                  ))}
+              </select>
+            </>
+          )}
+          <p className="text-xs text-[var(--color-text-secondary)]">
+            Smaller vectors take less space and search faster, at some cost in recall. A new model
+            or size leaves your memories to re-embed in Memories › Hygiene; until then they are
+            searched by text, or compared with vectors of the old model.
+          </p>
         </div>
       </div>
 

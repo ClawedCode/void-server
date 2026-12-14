@@ -6,6 +6,7 @@ import { formatDate } from '../../utils/format';
 import { latestOnly, singleFlight } from '../../lib/requestGuards.js';
 import { lineDiff } from './lineDiff.js';
 import { patchFieldsOf, patchFormOf } from './recordPatch.js';
+import RemotePinControl from '../federation/RemotePinControl';
 
 const NOTE_MAX = 2000;
 const KIND_LABEL = { publish: 'Published', patch: 'Patch' };
@@ -145,6 +146,8 @@ const RecordPatchEditor = ({ root, current, busy, onPublish, onCancel }) => {
 // `status` is the body of GET /api/federation/records/status; `onChanged` runs after any action succeeds.
 const RecordHistory = ({ root, open, onClose, onChanged, status }) => {
   const [history, setHistory] = useState(null);
+  // Remote pins on Pinata (GET /api/federation/records/remote-pins); null hides the pin actions
+  const [remotePins, setRemotePins] = useState(null);
   const [error, setError] = useState(null);
   const [note, setNote] = useState('');
   const [withdrawing, setWithdrawing] = useState(false);
@@ -171,6 +174,12 @@ const RecordHistory = ({ root, open, onClose, onChanged, status }) => {
     else setHistory(answer.body);
   }, [root, requests]);
 
+  // Read on open and after a pin action; a failure only hides the pin actions
+  const loadRemotePins = useCallback(async () => {
+    const answer = await apiJson('/api/federation/records/remote-pins').catch(() => null);
+    setRemotePins(answer);
+  }, []);
+
   useEffect(() => {
     if (!open) {
       requests.invalidate();
@@ -182,7 +191,8 @@ const RecordHistory = ({ root, open, onClose, onChanged, status }) => {
     setWithdrawing(false);
     setEditing(false);
     load();
-  }, [open, load, requests]);
+    loadRemotePins();
+  }, [open, load, loadRemotePins, requests]);
 
   // `body` is the JSON body; `success` the toast text, or a function of the answer
   const act = (path, body, success, after) =>
@@ -289,6 +299,7 @@ const RecordHistory = ({ root, open, onClose, onChanged, status }) => {
                 </span>
                 <CopyButton text={version.cid} label="Copy record CID" className="touch-target" />
               </div>
+              <RemotePinControl cid={version.cid} status={remotePins} onChanged={loadRemotePins} />
               {version.note && (
                 <p className="text-sm whitespace-pre-wrap break-words text-text-secondary">
                   {version.note}

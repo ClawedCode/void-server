@@ -243,12 +243,13 @@ const features = getFeatureRegistry();
 app.use(createFeatureGate(features));
 const federationService = require('./services/federation/federation-service');
 const recordMirror = require('./services/federation/records/record-mirror');
+const recordRemotePins = require('./services/federation/records/record-remote-pin');
 const { sweepUnstoredPinsOnce, getRecordService } = require('./services/federation/records/record-service');
 // Federation starts after listen() (and when switched on later), in the background: never in degraded
 // mode, while the feature is off or with FEDERATION_AUTOSTART=false (unit tests, the boot smoke test).
-// The record mirror job starts with it, after records signed by a wallet on this server that arrived another way are
-// claimed as own (so the mirror cannot drop them) and after the once-per-process sweep of record pins left by a write
-// that stopped halfway (so the sweep never races the mirror's own adds).
+// The record mirror job and the remote pin checks start with it: the mirror after records signed by a wallet on this
+// server that arrived another way are claimed as own (so the mirror cannot drop them) and after the once-per-process
+// sweep of record pins left by a write that stopped halfway (so the sweep never races the mirror's own adds).
 const startFederation = async () => {
   if (!(bootMigrations.ok && features.isEnabled('federation') && federationService.autostartEnabled())) return;
   federationService.start();
@@ -256,6 +257,7 @@ const startFederation = async () => {
     .catch((err) => console.log(`⚠️ Could not claim own records: ${err.message}`));
   await sweepUnstoredPinsOnce();
   recordMirror.getRecordMirror().start();
+  recordRemotePins.getRemotePins().start();
 };
 features.subscribe(({ id, enabled }) => {
   if (id !== 'federation') return;
@@ -345,6 +347,9 @@ if (!BOOTSTRAP_MODE) {
 
   // Offline audio rendering: library track code to WAV, plus code checks (owner only; jobs in the background)
   app.use('/api/audio', require('./routes/audio-render').createAudioRenderRoutes());
+
+  // Sample files for Strudel tracks in data/audio/samples (owner only)
+  app.use('/api/audio', require('./routes/audio-samples').createAudioSampleRoutes());
 
   // Media quality checks: GLSL static checks and video flash/quality analysis (owner only)
   app.use('/api/media/quality', require('./routes/media-quality').createMediaQualityRoutes());
@@ -543,8 +548,8 @@ const gracefulShutdown = () => {
     .catch(error => console.log(`⚠️ Plugin worker stop failed: ${error.message}`));
 
   // Remove the services' jobs and one-shot timers: backup schedule, federation bootstrap/relay,
-  // peer health checks, record mirror, DHT refresh
-  ['./services/backup-service', './services/federation/federation-service', './services/federation/peer-service', './services/federation/records/record-mirror', './services/federation/dht-service']
+  // peer health checks, record mirror, remote pin checks, DHT refresh
+  ['./services/backup-service', './services/federation/federation-service', './services/federation/peer-service', './services/federation/records/record-mirror', './services/federation/records/record-remote-pin', './services/federation/dht-service']
     .forEach(name => loadedModule(name)?.stop());
 
   // Close the Neo4j driver once running jobs (a backup, say) are done with it; exit waits for it

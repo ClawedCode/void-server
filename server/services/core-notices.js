@@ -29,7 +29,7 @@ const NOTICES = {
     priority: 'normal',
     source: 'core:federation',
     dedupKey: 'peer-trust',
-    link: '/federation'
+    link: '/federation?tab=network'
   }),
   'peer-key-change': ({ serverId, endpoint, accepted }) => ({
     title: 'Federation peer reported with a different key',
@@ -39,7 +39,7 @@ const NOTICES = {
     priority: 'high',
     source: 'core:federation',
     dedupKey: `peer-key-change:${serverId}`,
-    link: '/federation'
+    link: '/federation?tab=network'
   }),
   'plugin-update': ({ name, currentVersion, latestVersion }) => ({
     title: 'Plugin update available',
