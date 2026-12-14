@@ -12,7 +12,7 @@ const aiProvider = require('./ai-provider');
 const memoryQueryService = require('./memory-query-service');
 const { getRetrievalSettings } = require('./memory-retrieval-settings');
 const { planContextBudget } = require('./memory-scoring');
-const { assignRefs, buildCitations } = require('./memory-citations');
+const { assignRefs, buildCitations, newCitationTag } = require('./memory-citations');
 const { estimateTokens } = require('../lib/token-estimate');
 const memoryExtractor = require('./memory-extractor');
 const { getNeo4jService } = require('./neo4j-service');
@@ -333,11 +333,15 @@ async function answerTurn(turn, options) {
   // Chat history for context (without the message just added)
   const { lines: chatHistory, fold } = await buildChatHistory(chatId, userMessageId, branchId, resolvedForLog, options);
 
+  // One random tag for this turn's citation labels: memories [M1-tag], plugin blocks [P1-tag]
+  const recall = getRetrievalSettings();
+  const citeTag = newCitationTag();
+
   // Plugin context (the chatContext capability) is gathered alongside memory recall, within its own time limit
   // and token budget; a failure here never fails the turn
   const pluginContextReady = options.usePluginContext === false
     ? Promise.resolve({ ...pluginContext.EMPTY })
-    : pluginContext.collectPluginContext({ message: userMessage, chat }).catch(err => {
+    : pluginContext.collectPluginContext({ message: userMessage, chat, cite: recall.citations.enabled, tag: citeTag }).catch(err => {
       console.log(`⚠️ Plugin context skipped: ${err.message}`);
       return { ...pluginContext.EMPTY };
     });
@@ -351,7 +355,6 @@ async function answerTurn(turn, options) {
   const neo4j = getNeo4jService();
   const globalMemoryEnabled = neo4j.isMemoryEnabled();
   const useMemory = globalMemoryEnabled && options.useMemory !== false; // Check both global and per-request
-  const recall = getRetrievalSettings();
 
   if (useMemory && await neo4j.isAvailable()) {
     const { folding } = chatSettings.getChatSettings();
@@ -369,7 +372,7 @@ async function answerTurn(turn, options) {
       scopes: memoryScope.chatScopes(chat)
     }, { settings: recall });
     // Labelled M1, M2, ... in prompt order, so the reply can cite them
-    relevantMemories = assignRefs(retrieved.memories);
+    relevantMemories = assignRefs(retrieved.memories, citeTag);
     memorySearch = retrieved.search;
     memorySelection = retrieved.selection && { ...retrieved.selection, baseTokens: budget.baseTokens, borrowedTokens: budget.borrowedTokens };
 
@@ -503,6 +506,7 @@ async function answerTurn(turn, options) {
 
   // Which memories the reply drew on: every memory in the prompt, and where the reply cites each by its label
   const citations = buildCitations(relevantMemories, cleanedContent);
+  const pluginCitations = pluginContext.citePluginContext(pluginContextUsed, cleanedContent);
 
   // Log turn response
   await chatService.logTurnResponse(chatId, turnNumber, {
@@ -543,7 +547,7 @@ async function answerTurn(turn, options) {
       memoriesCreated: memoriesExtracted,
       memoriesProposed,
       ...(citations.length && { citations }),
-      ...(pluginContextUsed.length && { pluginContext: pluginContextUsed }),
+      ...(pluginCitations.length && { pluginContext: pluginCitations }),
       ...(options.usePluginContext === false && { pluginContextOff: true }),
       ...(thinking && { thinking }),
       ...(retryOf && { retryOf }),
@@ -571,7 +575,7 @@ async function answerTurn(turn, options) {
     memoriesCreated: memoriesExtracted,
     memoriesProposed,
     citations,
-    ...(pluginContextUsed.length && { pluginContext: pluginContextUsed }),
+    ...(pluginCitations.length && { pluginContext: pluginCitations }),
     ...(thinking && { thinking }),
     ...(result.servedBy && { servedBy: result.servedBy }),
     ...(result.fallbackFrom && { fallbackFrom: result.fallbackFrom }),

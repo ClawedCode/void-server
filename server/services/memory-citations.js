@@ -17,6 +17,10 @@
  * the label (the whole bracket, so "[M1-k3f9, M3-k3f9]" gives the same span to M1 and M3). Any other label is
  * ignored; the reply text is never changed. `preview` is a snapshot of the memory's text when the reply was
  * written, so the chat keeps showing what the reply drew on after the memory is edited or superseded.
+ *
+ * Plugin context blocks (plugin-context.js) are labelled the same way with P refs and the same turn tag
+ * ([P1-k3f9]); findCitations finds both kinds, and label-like brackets of either kind are neutralized in memory
+ * and plugin text alike.
  */
 
 const crypto = require('crypto')
@@ -25,11 +29,11 @@ const { isUntrustedSource } = require('./memory-record-state')
 const PREVIEW_CHARS = 280
 const TAG_LENGTH = 4
 const TAG_ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789'
-// One bracket naming one or more tagged labels: [M1-k3f9], [M1-k3f9, M3-k3f9]
-const LABEL = String.raw`M\d{1,3}-[a-z0-9]{${TAG_LENGTH}}`
+// One bracket naming one or more tagged labels: [M1-k3f9], [M1-k3f9, P1-k3f9] (M memories, P plugin blocks)
+const LABEL = String.raw`[MP]\d{1,3}-[a-z0-9]{${TAG_LENGTH}}`
 const CITATION_BRACKET = new RegExp(String.raw`\[\s*(${LABEL}(?:\s*[,;]\s*${LABEL})*)\s*\]`, 'g')
-// A bracket in memory text that opens like a label ([M1], [M1-abcd, ...)
-const LABEL_LIKE = /\[(?=\s*M\d)/g
+// A bracket in memory or plugin text that opens like a label ([M1], [M1-abcd, [P2 ...)
+const LABEL_LIKE = /\[(?=\s*[MP]\d)/g
 
 const textOf = (content) => (typeof content === 'string' ? content : content?.text || '')
 
@@ -43,7 +47,7 @@ function newCitationTag() {
 const citeInstruction = (tag) =>
   `Each memory above has a label such as [M1-${tag}]. When your reply draws on a memory, put its label in square brackets right after the sentence that uses it, for example [M1-${tag}] or [M1-${tag}, M3-${tag}]. Cite only memories you used.`
 
-/** Memory text with label-like brackets turned into parentheses, so it cannot pass for a label */
+/** Memory or plugin text with label-like brackets turned into parentheses, so it cannot pass for a label */
 const neutralizeLabels = (text) => (typeof text === 'string' ? text.replace(LABEL_LIKE, '(') : text)
 
 /** The memories in prompt order (own first, then untrusted), each with its `ref` and its tagged `label`. */
