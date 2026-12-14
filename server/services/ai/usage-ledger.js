@@ -158,4 +158,4 @@ const parseRange = ({ from, to } = {}, now = Date.now()) => {
 // The app-wide ledger at data/ai/usage.jsonl.
 const ledger = createLedger();
 
-module.exports = { normalizeUsage, buildUsageLine, createLedger, aggregateUsage, parseRange, ledger, GROUP_BY };
+module.exports = { normalizeUsage, buildUsageLine, parseLine, createLedger, aggregateUsage, parseRange, ledger, GROUP_BY };

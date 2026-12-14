@@ -1,12 +1,13 @@
 import React from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Wand2, Layers, Server, Package, BarChart3 } from 'lucide-react';
+import { Wand2, Layers, Server, Package, BarChart3, Gauge } from 'lucide-react';
 import { Tabs } from '../ui';
 import SetupTab from './SetupTab';
 import PresetsTab from './PresetsTab';
 import RuntimesTab from './RuntimesTab';
 import SoftwareTab from './SoftwareTab';
 import UsageTab from './UsageTab';
+import QualityTab from './QualityTab';
 
 const AI_VIEWS = [
   { id: 'setup', label: 'Setup', icon: Wand2, testId: 'ai-view-setup' },
@@ -14,6 +15,7 @@ const AI_VIEWS = [
   { id: 'runtimes', label: 'Runtimes', icon: Server, testId: 'ai-view-runtimes' },
   { id: 'software', label: 'Software', icon: Package, testId: 'ai-view-software' },
   { id: 'usage', label: 'Usage', icon: BarChart3, testId: 'ai-view-usage' },
+  { id: 'quality', label: 'Quality', icon: Gauge, testId: 'ai-view-quality' },
 ];
 
 // ?view=<id> picks the sub-tab; an unknown or missing value shows Setup.
@@ -32,6 +34,7 @@ const AiSettings = () => {
         {view === 'runtimes' && <RuntimesTab />}
         {view === 'software' && <SoftwareTab />}
         {view === 'usage' && <UsageTab />}
+        {view === 'quality' && <QualityTab />}
       </Tabs>
     </div>
   );
