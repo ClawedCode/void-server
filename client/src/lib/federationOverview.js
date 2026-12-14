@@ -15,6 +15,21 @@ export const BAND_COLORS = {
   failing: 'var(--color-error)',
 };
 
+// A peer's display name: the name it advertises when that is text, else its server ID. Relay peers come
+// straight from the hub's manifests, so their name is not checked anywhere else.
+export const peerLabel = peer => {
+  const name = typeof peer?.customName === 'string' ? peer.customName : peer?.name;
+  return typeof name === 'string' && name.trim()
+    ? name.trim().slice(0, 64)
+    : String(peer?.serverId ?? '');
+};
+
+// One peer's last sync of a kind, or "unavailable" when the source could not be read this time
+export const syncWhen = (available, entry, format) => {
+  if (!available) return 'unavailable';
+  return entry ? format(entry) : 'never';
+};
+
 // Rings from the centre outwards: the peers this server trusts most sit closest to it
 export const RINGS = [
   { id: 'inner', label: 'Trusted and verified', levels: ['trusted', 'verified'] },

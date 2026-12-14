@@ -11,6 +11,7 @@ import {
 import FederationCard from './FederationCard';
 import StatusBadge from './StatusBadge';
 import TrustLevelSelector from './TrustLevelSelector';
+import { peerLabel } from '../../lib/federationOverview.js';
 
 // Why a peer's `reverify` mark asks for another verification (set by core migration 011, see docs/FEDERATION.md)
 const REVERIFY_HINT =
@@ -77,7 +78,7 @@ const PeersCard = ({
               return (
                 <tr key={peer.serverId} className="text-void-fg-primary">
                   <td className="py-2 font-mono text-xs" title={peer.serverId}>
-                    {peer.customName || peer.serverId}
+                    {peerLabel(peer)}
                     {isOnlineNow && (
                       <span
                         className="ml-1 inline-block w-2 h-2 bg-success rounded-full"

@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
@@ -24,13 +24,16 @@ import {
   healthTone,
   mirrorResultText,
   percent,
+  peerLabel,
   presenceText,
+  syncWhen,
   tierProgress,
 } from '../../lib/federationOverview.js';
 import FederationCard from './FederationCard';
 import PeerConstellation from './PeerConstellation';
 import StatusBadge from './StatusBadge';
 
+const REFETCH_DEBOUNCE_MS = 1000;
 const ago = iso => relativeTime(iso, Date.now(), { short: true }) || 'never';
 const linkClass = 'text-void-accent hover:underline';
 const TONE_TEXT = {
@@ -204,6 +207,11 @@ const TokenCard = ({ token }) => (
             <span className="text-sm text-void-fg-muted">${token.symbol}</span>
             <span className="text-sm text-highlight font-medium">{token.tier}</span>
           </div>
+          {token.stale && (
+            <p className="text-xs text-warning" data-testid="overview-token-stale">
+              Balance read {ago(token.checkedAt)}; the latest lookup did not answer in time.
+            </p>
+          )}
           <div className="space-y-1">
             <ProgressBar value={tierProgress(token)} label="Progress to the next tier" />
             <p className="text-xs text-void-fg-muted">
@@ -245,7 +253,7 @@ const TokenCard = ({ token }) => (
 );
 
 // Every peer with its presence, health and when each kind of sync last reached it
-const PeerSyncList = ({ peers }) => (
+const PeerSyncList = ({ peers, sync }) => (
   <FederationCard title="Peer sync status" icon={Users}>
     {peers.length === 0 ? (
       <EmptyState
@@ -269,9 +277,7 @@ const PeerSyncList = ({ peers }) => (
           >
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-void-fg-primary font-medium truncate">
-                  {peer.name || peer.serverId}
-                </span>
+                <span className="text-void-fg-primary font-medium truncate">{peerLabel(peer)}</span>
                 <StatusBadge status={peer.trustLevel} />
               </div>
               <div className="text-xs text-void-fg-muted break-all">
@@ -287,10 +293,18 @@ const PeerSyncList = ({ peers }) => (
                 </span>
               </span>
               <span>
-                Memories {peer.sync.memories ? ago(peer.sync.memories.lastSync) : 'never'}
+                Memories{' '}
+                {syncWhen(sync.memories.available, peer.sync.memories, m => ago(m.lastSync))}
               </span>
-              <span>Audio {peer.sync.audio ? ago(peer.sync.audio.lastSync) : 'never'}</span>
-              <span>Records {mirrorResultText(peer.sync.records) || 'none'}</span>
+              <span>
+                Audio {syncWhen(sync.audio.available, peer.sync.audio, a => ago(a.lastSync))}
+              </span>
+              <span>
+                Records{' '}
+                {sync.records.available
+                  ? mirrorResultText(peer.sync.records) || 'none'
+                  : 'unavailable'}
+              </span>
             </div>
             {peer.attention.length > 0 && (
               <div className="md:col-span-2 flex flex-wrap gap-2">
@@ -316,9 +330,16 @@ const PeerSyncList = ({ peers }) => (
 const OverviewPanel = () => {
   const load = useCallback(signal => apiJson('/api/federation/dashboard', { signal }), []);
   const { data, error, loading, refetch } = useVisibleRefetch(load, { intervalMs: 60_000 });
+  // A burst of peers joining or leaving (a relay reconnect) refreshes once, a second after the last event
+  const timer = useRef(null);
+  const refetchSoon = useCallback(() => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(refetch, REFETCH_DEBOUNCE_MS);
+  }, [refetch]);
+  useEffect(() => () => clearTimeout(timer.current), []);
   useSocketEvent(
     ['federation:peer-update', 'federation:relay-status', 'memory:inbox', 'connect'],
-    refetch
+    refetchSoon
   );
 
   if (!data) {
@@ -411,7 +432,7 @@ const OverviewPanel = () => {
         <TokenCard token={token} />
       </div>
 
-      <PeerSyncList peers={peers} />
+      <PeerSyncList peers={peers} sync={sync} />
     </div>
   );
 };

@@ -11,10 +11,15 @@
 //   token    the relay auth wallet's balance and tier, the next tier and which federation gates it opens
 //            (the wallet the relay signs in with, read from the wallets and settings even while not connected)
 //
-// Each part is read on its own: one that fails (Neo4j down, an RPC error) is marked unavailable with a
-// fixed phrase and the rest still answers. A service's own error text is never passed on.
+// Each part is read on its own, within SECTION_TIMEOUT_MS: one that fails or is slow (Neo4j down, a stalled
+// RPC) is marked unavailable with a fixed phrase and the rest still answers, so the snapshot never waits
+// longer than that. A slow read keeps running and fills its cache for the next refresh: the memory counts
+// are kept for MEMORY_STATS_TTL_MS, and a balance that does not answer in time is served from the last
+// one read (marked stale). A service's own error text is never passed on.
 
 const { toNumber } = require('../../lib/neo4j-number')
+const { createTtlCache } = require('../../lib/ttl-cache')
+const { advertisedText } = require('./federation-service')
 
 // Health bands over a peer's health score (0 to 1; up 0.05 per success, down 0.1 per failure). Healthy is
 // the threshold GET /status and /peers/neo4j/healthy already use; failing is eight failures in a row.
@@ -22,7 +27,8 @@ const HEALTHY_ABOVE = 0.5
 const FAILING_AT_OR_BELOW = 0.2
 // A peer not seen by this server's own checks for this long is stale
 const STALE_AFTER_MS = 24 * 60 * 60 * 1000
-const BALANCE_TIMEOUT_MS = 8000
+const SECTION_TIMEOUT_MS = 3000
+const MEMORY_STATS_TTL_MS = 30000
 const TRUST_LEVELS = ['trusted', 'verified', 'seen', 'unknown', 'blocked']
 const INBOX_PEER_KINDS = new Set(['federation', 'record'])
 const MIRROR_JOB_ID = 'federation-record-mirror'
@@ -84,7 +90,7 @@ function summarizePeers(allPeers, { relayOnline = null, memorySync = new Map(), 
     const lastSeen = isoOrNull(peer.lastSeen)
     const entry = {
       serverId: peer.serverId,
-      name: peer.customName || null,
+      name: advertisedText(peer.customName),
       trustLevel: TRUST_LEVELS.includes(peer.trustLevel) ? peer.trustLevel : 'unknown',
       reach: String(peer.endpoint || '').startsWith('relay://') ? 'relay' : 'direct',
       online: relayOnline ? relayOnline.has(peer.serverId) : null,
@@ -94,7 +100,7 @@ function summarizePeers(allPeers, { relayOnline = null, memorySync = new Map(), 
       lastSeen,
       stale: !lastSeen || now - Date.parse(lastSeen) > STALE_AFTER_MS,
       responseMs: typeof peer.lastResponseTime === 'number' ? peer.lastResponseTime : null,
-      version: peer.version || null,
+      version: advertisedText(peer.version),
       reverify: Boolean(peer.reverify),
       sync: {
         memories: memorySync.get(peer.serverId) ?? null,
@@ -139,26 +145,48 @@ function tierStanding(balance, { tiers, gates }) {
   }
 }
 
+// The caches a dashboard keeps between snapshots: the memory sync counts (a full count over the graph) and
+// the last balance read per wallet. getFederationDashboard() shares one set across requests.
+const createCaches = () => ({ memory: createTtlCache({ maxSize: 1 }), balances: new Map() })
+
 /**
  * The snapshot. Every dependency is injected so the parts can be tested alone; getFederationDashboard()
  * wires the real services.
  */
-function createFederationDashboard({ federation, relayWallet, memorySync, audioSync, recordMirror, mirrorJob, inbox, tokenGate, balanceTimeoutMs = BALANCE_TIMEOUT_MS, now = () => Date.now() }) {
-  // The relay wallet's standing; without a balance (no wallet, or the wallet or balance could not be read) the lowest tier
+function createFederationDashboard({ federation, relayWallet, memorySync, audioSync, recordMirror, mirrorJob, inbox, tokenGate, caches = createCaches(), timeoutMs = SECTION_TIMEOUT_MS, now = () => Date.now() }) {
+  const section = (fn) => attempt(() => withTimeout(Promise.resolve().then(fn), timeoutMs))
+
+  const memoryStats = () => caches.memory.getOrSet('stats', MEMORY_STATS_TTL_MS, async () => (
+    await memorySync.isAvailable() ? { available: true, stats: await memorySync.getStats() } : { available: false }
+  ))
+
+  // A read that answers updates the last known balance, also after the snapshot stopped waiting for it
+  const readBalance = (publicKey) => tokenGate.getClawedBalance(publicKey).then((balance) => {
+    caches.balances.set(publicKey, { balance, at: new Date(now()).toISOString() })
+    return balance
+  })
+
+  // The relay wallet's standing. Without a fresh balance: the last one read, marked stale; without any (no
+  // wallet, or the wallet or balance could not be read) the lowest tier
   const tokenPart = async () => {
     const { token, tiers, features } = tokenGate.getConfig()
-    const wallet = await attempt(relayWallet)
+    const wallet = await section(relayWallet)
     const authWallet = wallet.ok ? wallet.value : null
-    const read = authWallet?.publicKey ? await attempt(() => withTimeout(tokenGate.getClawedBalance(authWallet.publicKey), balanceTimeoutMs)) : { ok: false }
-    const reason = read.ok ? null : wallet.ok && !authWallet ? 'no-wallet' : 'lookup-failed'
+    const fresh = authWallet?.publicKey ? await section(() => readBalance(authWallet.publicKey)) : { ok: false }
+    // A fresh read is in the cache by now; without one, the entry there is the last balance read
+    const entry = authWallet?.publicKey ? caches.balances.get(authWallet.publicKey) : null
+    const balance = entry ? entry.balance : null
+    const available = balance !== null
     return {
       symbol: token.symbol,
-      wallet: authWallet ? { publicKey: authWallet.publicKey, label: authWallet.label || null } : null,
+      wallet: authWallet ? { publicKey: authWallet.publicKey, label: advertisedText(authWallet.label) } : null,
       tiers,
-      available: read.ok,
-      reason,
-      balance: read.ok ? read.value : null,
-      ...tierStanding(read.ok ? read.value : 0, { tiers, gates: features })
+      available,
+      stale: available && !fresh.ok,
+      checkedAt: entry ? entry.at : null,
+      reason: available ? null : wallet.ok && !authWallet ? 'no-wallet' : 'lookup-failed',
+      balance,
+      ...tierStanding(available ? balance : 0, { tiers, gates: features })
     }
   }
 
@@ -169,11 +197,11 @@ function createFederationDashboard({ federation, relayWallet, memorySync, audioS
     const relayOnline = relayEnabled ? new Set((relayStatus.peers ?? []).map((p) => p.serverId)) : null
 
     const [memory, audio, mirror, job, held, token] = await Promise.all([
-      attempt(async () => (await memorySync.isAvailable() ? { available: true, stats: await memorySync.getStats() } : { available: false })),
-      attempt(() => audioSync.getStats()),
-      attempt(() => recordMirror.status()),
-      attempt(() => mirrorJob()),
-      attempt(() => inbox.list()),
+      section(memoryStats),
+      section(() => audioSync.getStats()),
+      section(() => recordMirror.status()),
+      section(() => mirrorJob()),
+      section(() => inbox.list()),
       tokenPart()
     ])
 
@@ -238,6 +266,9 @@ function createFederationDashboard({ federation, relayWallet, memorySync, audioS
   return { snapshot }
 }
 
+// Shared by every request, so a slow read still fills them for the next refresh
+const sharedCaches = createCaches()
+
 // Built per call: the federation service is created on first use and may be replaced after a failed start
 function getFederationDashboard() {
   const { getFederationService } = require('./federation-service')
@@ -254,7 +285,8 @@ function getFederationDashboard() {
     recordMirror: getRecordMirror(),
     mirrorJob: () => getScheduler().get(MIRROR_JOB_ID),
     inbox: getMemoryInbox(),
-    tokenGate: require('./token-gate-service')
+    tokenGate: require('./token-gate-service'),
+    caches: sharedCaches
   })
 }
 

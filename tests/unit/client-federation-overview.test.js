@@ -93,3 +93,22 @@ test('every attention code and token reason the server sends has words', async (
   const { getConfig } = require('../../server/services/federation/token-gate-service')
   for (const feature of Object.keys(getConfig().features)) assert.ok(GATE_LABELS[feature], feature)
 })
+
+test('a peer label is text: an object or blank name falls back to the server ID, a long one is cut', async () => {
+  const { peerLabel } = await load()
+  assert.equal(peerLabel({ serverId: 'void-a', customName: 'Alpha' }), 'Alpha')
+  assert.equal(peerLabel({ serverId: 'void-a', customName: { evil: true } }), 'void-a')
+  assert.equal(peerLabel({ serverId: 'void-a', customName: '   ' }), 'void-a')
+  assert.equal(peerLabel({ serverId: 'void-a', name: 'From overview' }), 'From overview')
+  assert.equal(peerLabel({ serverId: 'void-a', customName: 'x'.repeat(200) }).length, 64)
+  assert.equal(peerLabel(undefined), '')
+})
+
+test('a sync that could not be read says unavailable, not never', async () => {
+  const { syncWhen } = await load()
+  const at = e => `at ${e.lastSync}`
+  assert.equal(syncWhen(false, null, at), 'unavailable')
+  assert.equal(syncWhen(false, { lastSync: 'x' }, at), 'unavailable')
+  assert.equal(syncWhen(true, null, at), 'never')
+  assert.equal(syncWhen(true, { lastSync: 'x' }, at), 'at x')
+})

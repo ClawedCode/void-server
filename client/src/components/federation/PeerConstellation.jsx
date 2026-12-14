@@ -4,6 +4,7 @@ import {
   constellationLayout,
   constellationSummary,
   isUnreachable,
+  peerLabel,
   percent,
   presenceText,
 } from '../../lib/federationOverview.js';
@@ -11,7 +12,7 @@ import {
 const SIZE = 320;
 const LABEL_LIMIT = 12; // above this many nodes the names would overlap; the list below has them
 
-const shortName = peer => peer.name || peer.serverId.replace(/^void-/, '');
+const shortName = peer => (peer.name ? peerLabel(peer) : peer.serverId.replace(/^void-/, ''));
 
 // This server at the centre and its peers on rings by trust. Fill: trust level; outline: health band;
 // solid line: a direct address, dashed: relay only; faded: relay only and not on the relay now.

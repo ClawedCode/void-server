@@ -13,6 +13,7 @@ import RecordsPanel from '../components/federation/RecordsPanel';
 import OverviewPanel from '../components/federation/OverviewPanel';
 import { confirm, LoadError, Spinner, Tabs } from '../components/ui';
 import { apiJson } from '../utils/api';
+import { peerLabel } from '../lib/federationOverview.js';
 
 const FederationPage = () => {
   const [manifest, setManifest] = useState(null);
@@ -66,7 +67,7 @@ const FederationPage = () => {
   });
 
   useSocketEvent('federation:peer-update', data => {
-    const peerName = data.peer?.customName || data.peer?.serverId;
+    const peerName = peerLabel(data.peer);
     if (data.type === 'joined') {
       toast.success(`Peer joined: ${peerName}`, { duration: 3000 });
     } else if (data.type === 'left') {

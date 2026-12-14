@@ -185,9 +185,87 @@ test('a part that cannot be read is marked unavailable and the rest still answer
 test('a balance lookup that hangs gives up instead of holding the snapshot', async () => {
   const snap = await createFederationDashboard(stubs({
     tokenGate: { ...stubs().tokenGate, getClawedBalance: () => new Promise(() => {}) },
-    balanceTimeoutMs: 20
+    timeoutMs: 20
   })).snapshot()
   assert.equal(snap.token.reason, 'lookup-failed')
+  assert.equal(snap.token.available, false)
+})
+
+test('a slow balance serves the last one read, marked stale, and never a lower tier', async () => {
+  let answer = async () => 600000
+  const dashboard = createFederationDashboard(stubs({
+    tokenGate: { ...stubs().tokenGate, getClawedBalance: (...args) => answer(...args) },
+    timeoutMs: 20
+  }))
+  const first = await dashboard.snapshot()
+  assert.equal(first.token.stale, false)
+  assert.equal(first.token.checkedAt, new Date(NOW).toISOString())
+
+  answer = () => new Promise(() => {}) // the RPC stalls
+  const slow = await dashboard.snapshot()
+  assert.equal(slow.token.available, true)
+  assert.equal(slow.token.stale, true)
+  assert.equal(slow.token.balance, 600000)
+  assert.equal(slow.token.tier, 'DISCIPLE')
+  assert.equal(slow.token.reason, null)
+
+  answer = async () => { throw new Error('rpc down') }
+  assert.equal((await dashboard.snapshot()).token.tier, 'DISCIPLE')
+})
+
+test('a lookup that answers after the snapshot stopped waiting fills the cache for the next one', async () => {
+  let release
+  const late = new Promise((resolve) => { release = resolve })
+  let calls = 0
+  const dashboard = createFederationDashboard(stubs({
+    tokenGate: { ...stubs().tokenGate, getClawedBalance: () => (++calls === 1 ? late : new Promise(() => {})) },
+    timeoutMs: 20
+  }))
+  assert.equal((await dashboard.snapshot()).token.available, false)
+  release(2_000_000)
+  await late
+  const next = await dashboard.snapshot()
+  assert.equal(next.token.stale, true)
+  assert.equal(next.token.balance, 2_000_000)
+})
+
+test('every section has its own time limit: one that stalls is unavailable, the snapshot still answers', async () => {
+  const stall = () => new Promise(() => {})
+  const started = Date.now()
+  const snap = await createFederationDashboard(stubs({
+    memorySync: { isAvailable: async () => true, getStats: stall },
+    audioSync: { getStats: stall },
+    recordMirror: { status: stall },
+    inbox: { list: stall },
+    timeoutMs: 30
+  })).snapshot()
+  assert.ok(Date.now() - started < 1000)
+  for (const kind of ['memories', 'audio', 'records', 'inbox']) assert.equal(snap.sync[kind].available, false, kind)
+  assert.equal(snap.token.available, true)
+  assert.equal(snap.peers.length, 4)
+})
+
+test('the memory counts (a full count over the graph) are read once and kept briefly', async () => {
+  let reads = 0
+  const dashboard = createFederationDashboard(stubs({
+    memorySync: { isAvailable: async () => true, getStats: async () => { reads++; return { totalFederated: reads, syncStates: [] } } }
+  }))
+  await dashboard.snapshot()
+  const second = await dashboard.snapshot()
+  assert.equal(reads, 1)
+  assert.equal(second.sync.memories.federated, 1)
+})
+
+test('what a peer advertises is kept only as short text', async () => {
+  const odd = [
+    { serverId: 'void-objname', trustLevel: 'seen', endpoint: 'https://o.example', customName: { evil: true }, version: ['1'] },
+    { serverId: 'void-longnam', trustLevel: 'seen', endpoint: 'https://l.example', customName: 'x'.repeat(500), version: '  ' }
+  ]
+  const { peers } = summarizePeers(odd, { now: NOW })
+  assert.equal(peers[0].name, null)
+  assert.equal(peers[0].version, null)
+  assert.equal(peers[1].name.length, 64)
+  assert.equal(peers[1].version, null)
 })
 
 test('no wallet: no lookup, and the standing is the lowest tier', async () => {
