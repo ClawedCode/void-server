@@ -17,14 +17,24 @@ export const joinChunks = chunks => {
 };
 
 /**
- * Samples at `fromRate` -> samples at `toRate` (lower), each output sample the mean of the input samples it
- * covers (a simple low-pass that keeps speech clear and stops aliasing). The same rate is returned as is.
+ * Samples at `fromRate` -> samples at `toRate`. Lower: each output sample is the mean of the input samples it
+ * covers (a simple low-pass that keeps speech clear and stops aliasing). Higher (a headset mic in call mode
+ * records at 8 kHz): linear interpolation, which adds no detail but loses none. The same rate is returned as is.
  */
-export const downsample = (samples, fromRate, toRate = DICTATION_SAMPLE_RATE) => {
+export const resample = (samples, fromRate, toRate = DICTATION_SAMPLE_RATE) => {
+  if (!(fromRate > 0)) throw new Error(`The microphone reported no sample rate (${fromRate})`);
   if (fromRate === toRate) return samples;
-  if (!(fromRate > toRate)) throw new Error(`Cannot resample ${fromRate} Hz up to ${toRate} Hz`);
   const ratio = fromRate / toRate;
   const out = new Float32Array(Math.floor(samples.length / ratio));
+  if (ratio < 1) {
+    for (let i = 0; i < out.length; i++) {
+      const at = i * ratio;
+      const j = Math.floor(at);
+      const next = Math.min(j + 1, samples.length - 1);
+      out[i] = samples[j] + (samples[next] - samples[j]) * (at - j);
+    }
+    return out;
+  }
   for (let i = 0; i < out.length; i++) {
     const start = Math.floor(i * ratio);
     const end = Math.min(samples.length, Math.floor((i + 1) * ratio));
@@ -62,4 +72,4 @@ export const encodeWav = (samples, sampleRate = DICTATION_SAMPLE_RATE) => {
 };
 
 /** What the mic recorded (chunks at `rate`) -> the WAV file the server takes */
-export const dictationWav = (chunks, rate) => encodeWav(downsample(joinChunks(chunks), rate));
+export const dictationWav = (chunks, rate) => encodeWav(resample(joinChunks(chunks), rate));

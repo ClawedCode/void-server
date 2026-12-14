@@ -9,6 +9,8 @@ const { dataPath } = require('../../utils/data-dir')
 const { downloadVerified } = require('../../utils/verified-download')
 
 const REPOSITORY = 'https://huggingface.co/ggerganov/whisper.cpp'
+// The repository answers with a redirect to its CDN (us.aws.cdn.hf.co today); nothing else is followed
+const HOSTS = ['huggingface.co', 'hf.co']
 const REVISION = '5359861c739e955e79d9a303bcbc70fb988958b1'
 
 // english: an English-only model (better for English at its size); otherwise it hears about 100 languages
@@ -56,6 +58,8 @@ const createModelStore = ({ dir = dataPath('speech', 'models'), download = downl
     let reported = 0
     await download(urlOf(model), pathOf(model), {
       sha256: model.sha256,
+      maxBytes: model.bytes,
+      allowedHosts: HOSTS,
       signal,
       onProgress: (seen) => {
         const tenth = Math.floor((seen / model.bytes) * 10)

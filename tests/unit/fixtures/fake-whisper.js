@@ -1,7 +1,8 @@
 // Plays `docker run` of the whisper.cpp image and a native whisper-cli for tests/unit/speech-engine.test.js:
 //   node fake-whisper.js <behaviour> <command> ...args
 // It finds the recording (the -f path, or the host directory mounted at /work/in) and prints a transcript that
-// names its size and the language asked for. behaviour: ok, fail (exit 3), hang, flood (too much output), slow.
+// names its size and the language asked for. behaviour: ok, fail (exit 3), hang, flood (too much output), slow,
+// modes (prints the permissions of the job directory, the recording's directory and the recording).
 const fs = require('fs')
 const path = require('path')
 
@@ -13,7 +14,11 @@ const audio = command === 'docker'
 const bytes = fs.statSync(audio).size
 const say = () => process.stdout.write(` [BLANK_AUDIO]\n Heard ${bytes} bytes\n in ${valueOf('-l')}.\n`)
 
-if (behaviour === 'fail') {
+const modeOf = (file) => (fs.statSync(file).mode & 0o777).toString(8)
+
+if (behaviour === 'modes') {
+  process.stdout.write(`modes ${modeOf(path.dirname(path.dirname(audio)))} ${modeOf(path.dirname(audio))} ${modeOf(audio)}\n`)
+} else if (behaviour === 'fail') {
   process.stderr.write(`whisper_init_from_file: failed to load model from ${valueOf('-m')}\n`)
   process.exit(3)
 } else if (behaviour === 'hang') {

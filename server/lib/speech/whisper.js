@@ -247,11 +247,14 @@ const createSpeechEngine = ({
       if (signal?.aborted) throw new HttpError(499, 'The transcription was cancelled')
       const jobDir = await fsp.mkdtemp(path.join(tmpRoot, 'void-stt-'))
       try {
-        // The container runs as an unprivileged user that must be able to read the mounted recording
+        // The job directory stays 0700 (mkdtemp), so no other local user reaches the recording. Native
+        // whisper-cli runs as the server's user and needs no more; the container's unprivileged user (65534)
+        // sees only the mounted in/ directory and must be able to read it.
+        const shared = mode !== 'native'
         const inputDir = path.join(jobDir, 'in')
-        await fsp.mkdir(inputDir, { mode: 0o755 })
-        await fsp.chmod(jobDir, 0o755)
-        await fsp.writeFile(path.join(inputDir, 'audio.wav'), encodeWav(pcm), { mode: 0o644 })
+        await fsp.mkdir(inputDir, { mode: shared ? 0o755 : 0o700 })
+        await fsp.chmod(inputDir, shared ? 0o755 : 0o700)
+        await fsp.writeFile(path.join(inputDir, 'audio.wav'), encodeWav(pcm), { mode: shared ? 0o644 : 0o600 })
         return mode === 'native'
           ? await runNative({ program: findNative(current), jobDir: inputDir, modelFile, language, timeoutMs, signal })
           : await runDocker({ inputDir, modelFile, language, timeoutMs, signal })

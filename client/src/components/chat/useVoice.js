@@ -162,6 +162,21 @@ async function startRecording(maxSeconds, onLimit) {
   };
 }
 
+// A finished recording -> the text the server heard; rejects with the server's message (and status)
+async function transcribe(recording) {
+  const wav = await recording.stop();
+  const res = await apiFetch('/api/speech/transcribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'audio/wav' },
+    body: wav,
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw Object.assign(new Error(body?.error || `HTTP ${res.status}`), { status: res.status });
+  }
+  return body?.text || '';
+}
+
 const MIC_ERRORS = {
   NotAllowedError: 'not-allowed',
   SecurityError: 'not-allowed',
@@ -205,7 +220,10 @@ export function useDictation(settings) {
   useEffect(
     () => () => {
       recognition.current?.abort();
-      recorder.current?.recording?.cancel();
+      const current = recorder.current;
+      // A recording still waiting for the mic is dropped when it opens
+      recorder.current = null;
+      current?.recording?.cancel();
     },
     []
   );
@@ -220,27 +238,27 @@ export function useDictation(settings) {
     return ok;
   }, [check]);
 
-  // Ends a server recording and sends it; the text arrives through the onText given to start()
+  // Ends a server recording and sends it; the text arrives through the onText given to start(). Never rejects:
+  // a failure (the recording, the upload or the server) goes to onError and the mic is free again.
   const finishRecording = useCallback(async () => {
     const current = recorder.current;
-    if (!current?.recording) return;
+    if (!current) return;
     recorder.current = null;
     setListening(false);
+    // Stopped while the browser was still asking for the mic: the recording is dropped once it opens
+    if (!current.recording) return;
     setTranscribing(true);
-    const wav = await current.recording.stop();
-    const res = await apiFetch('/api/speech/transcribe', {
-      method: 'POST',
-      headers: { 'Content-Type': 'audio/wav' },
-      body: wav,
-    }).catch(err => ({ ok: false, error: err }));
-    const body = res.json ? await res.json().catch(() => null) : null;
+    const failed = await transcribe(current.recording).then(
+      text => {
+        if (text) current.onText(text);
+        return null;
+      },
+      err => err
+    );
     setTranscribing(false);
-    if (!res.ok) {
-      current.onError?.(body?.error || res.error?.message || `HTTP ${res.status}`);
-      if (res.status === 503) refreshServer();
-      return;
-    }
-    if (body.text) current.onText(body.text);
+    if (!failed) return;
+    current.onError?.(failed.message || 'The recording could not be transcribed');
+    if (failed.status === 503) refreshServer();
   }, [refreshServer]);
 
   const stop = useCallback(() => {
@@ -256,7 +274,7 @@ export function useDictation(settings) {
       setListening(true);
       startRecording(server.maxSeconds, () => finishRecording()).then(
         recording => {
-          // Stopped before the mic opened
+          // Stopped (or the page left) while the browser was asking for the mic
           if (recorder.current !== pending) return recording.cancel();
           pending.recording = recording;
           return undefined;

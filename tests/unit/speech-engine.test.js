@@ -67,8 +67,8 @@ test('models: a pinned catalog, downloaded only when asked and only with its has
   const downloads = []
   const models = createModelStore({
     dir,
-    download: async (url, dest, { sha256, onProgress }) => {
-      downloads.push({ url, dest, sha256 })
+    download: async (url, dest, { sha256, onProgress, maxBytes, allowedHosts }) => {
+      downloads.push({ url, dest, sha256, maxBytes, allowedHosts })
       onProgress(MODELS[0].bytes / 2)
       fs.writeFileSync(dest, Buffer.alloc(MODELS[0].bytes))
       return dest
@@ -83,7 +83,7 @@ test('models: a pinned catalog, downloaded only when asked and only with its has
   const lines = []
   const entry = await models.install('tiny.en', { emit: (line) => lines.push(line) })
   assert.equal(entry.installed, true)
-  assert.deepEqual(downloads, [{ url: urlOf(MODELS[0]), dest: path.join(dir, 'ggml-tiny.en.bin'), sha256: MODELS[0].sha256 }])
+  assert.deepEqual(downloads, [{ url: urlOf(MODELS[0]), dest: path.join(dir, 'ggml-tiny.en.bin'), sha256: MODELS[0].sha256, maxBytes: MODELS[0].bytes, allowedHosts: ['huggingface.co', 'hf.co'] }])
   assert.ok(lines.includes('50%') && lines.includes('SHA-256 verified'))
   assert.equal(await models.fileOf('tiny.en'), path.join(dir, 'ggml-tiny.en.bin'))
   // A file of the wrong size does not count
@@ -91,6 +91,38 @@ test('models: a pinned catalog, downloaded only when asked and only with its has
   assert.equal(await models.fileOf('base.en'), null)
   await models.remove('tiny.en')
   assert.equal(await models.fileOf('tiny.en'), null)
+})
+
+test('pinned downloads: redirects only to the allowed hosts, never more bytes than expected', async (t) => {
+  const { downloadVerified } = require('../../server/utils/verified-download')
+  const crypto = require('crypto')
+  const dir = tmpDir('speech-download-', t)
+  const data = Buffer.from('model bytes')
+  const sha256 = crypto.createHash('sha256').update(data).digest('hex')
+  const START = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/abc/ggml-tiny.en.bin'
+  // A server that redirects the start URL to `target` and serves `body` there
+  const site = (target, body = data, headers = {}) => {
+    const asked = []
+    const fetch = async (url, opts) => {
+      asked.push([url, opts.redirect])
+      if (url === START) return new Response(null, { status: 302, headers: { location: target } })
+      return new Response(body, { status: 200, headers })
+    }
+    return { fetch, asked }
+  }
+  const hosts = ['huggingface.co', 'hf.co']
+  const cdn = site('https://us.aws.cdn.hf.co/xet/blob?sig=1')
+  await downloadVerified(START, path.join(dir, 'a.bin'), { sha256, fetch: cdn.fetch, allowedHosts: hosts, maxBytes: data.length })
+  assert.deepEqual(fs.readFileSync(path.join(dir, 'a.bin')), data)
+  assert.deepEqual(cdn.asked, [[START, 'manual'], ['https://us.aws.cdn.hf.co/xet/blob?sig=1', 'manual']], 'every hop is checked')
+  await assert.rejects(downloadVerified(START, path.join(dir, 'b.bin'), { sha256, fetch: site('https://evil.example/hf.co/x').fetch, allowedHosts: hosts }), /unexpected host: evil.example/)
+  await assert.rejects(downloadVerified(START, path.join(dir, 'b.bin'), { sha256, fetch: site('https://nothf.co/x').fetch, allowedHosts: hosts }), /unexpected host/)
+  await assert.rejects(downloadVerified(START, path.join(dir, 'b.bin'), { sha256, fetch: site('http://cdn.hf.co/x').fetch, allowedHosts: hosts }), /off https/)
+  // Too large: by the declared length before reading, or by the bytes as they arrive (no length declared)
+  await assert.rejects(downloadVerified(START, path.join(dir, 'c.bin'), { sha256, fetch: site('https://cdn.hf.co/x', data, { 'content-length': '999999' }).fetch, allowedHosts: hosts, maxBytes: data.length }), /larger than the expected/)
+  const endless = new ReadableStream({ pull: (c) => c.enqueue(new Uint8Array(4096)) })
+  await assert.rejects(downloadVerified(START, path.join(dir, 'c.bin'), { sha256, fetch: site('https://cdn.hf.co/x', endless).fetch, allowedHosts: hosts, maxBytes: 64 * 1024 }), /larger than the expected/)
+  assert.deepEqual(fs.readdirSync(dir), ['a.bin'], 'nothing partial is left')
 })
 
 test('settings: modes, model, language and a whisper-cli path that must be whisper.cpp', async (t) => {
@@ -236,6 +268,12 @@ test('native mode: the configured whisper-cli with a minimal environment', async
   assert.deepEqual(Object.keys(spawned[0].opts.env).sort(), ['HOME', 'LANG', 'PATH'])
   assert.deepEqual(spawned[0].args.slice(-6), ['-l', 'auto', '-t', '2', '-nt', '-np'])
   assert.deepEqual(fs.readdirSync(tmpRoot), [])
+})
+
+test('the recording is readable by no other local user; in Docker mode only its mounted directory is opened up', async (t) => {
+  assert.equal((await makeEngine(t, { mode: 'native', behaviour: 'modes' }).engine.transcribe({ wav: recording(1) })).text, 'modes 700 700 600')
+  // The container's user (65534) reads in/ and the file; the job directory around it stays closed
+  assert.equal((await makeEngine(t, { behaviour: 'modes' }).engine.transcribe({ wav: recording(1) })).text, 'modes 700 755 644')
 })
 
 test('silence is not sent to whisper.cpp; refusals before anything runs', async (t) => {
