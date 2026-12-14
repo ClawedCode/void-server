@@ -7,6 +7,7 @@ import { Pill, StreamLog, UnavailableNotice } from './ui';
 import { Spinner } from '../ui';
 import { lazyWithReload } from '../../lib/lazyWithReload';
 import AudioEnginesSection from './AudioEnginesSection';
+import SpeechSection from './SpeechSection';
 
 // Loaded on demand: the terminal pulls in xterm
 const SigninTerminalModal = lazyWithReload(() => import('./SigninTerminalModal'));
@@ -149,11 +150,12 @@ const SoftwareTab = () => {
     refresh();
   }, [refresh]);
 
-  // Audio engines install into the data directory, so they are offered in Docker too
+  // Audio engines and dictation install into the data directory or Docker, so they are offered in Docker too
   const withEngines = content => (
     <div className="space-y-6">
       {content}
       <AudioEnginesSection />
+      <SpeechSection />
     </div>
   );
 

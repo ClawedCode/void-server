@@ -55,6 +55,7 @@ data/
 ├── ai-providers.json   # AI provider configuration, including API keys, and the vector size per embedding model (embeddingModels) (0600)
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget, turn logs kept per chat
 ├── chat-index.json     # Cache of the chat list (title, dates, counts per chat); rebuilt from data/chats/ (see below)
+├── speech/            # Dictation (whisper.cpp): settings.json and models/ggml-<id>.bin (see Dictation below); never any audio
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
 ├── neo4j.json          # Neo4j connection settings, including the password (0600)
 ├── backup.json         # Backup configuration
@@ -221,13 +222,22 @@ Each chat is a folder, `data/chats/<id>/`:
 
 - `chat.json` is the chat: its metadata, every message (a tree, so a chat can branch) and the fold state of each branch. It is the only copy of the conversation. Every change is written to a temporary file and renamed over it, and changes to one chat are applied one at a time, so a reply arriving while the chat is renamed (or two tabs sending at once) loses nothing.
 - An assistant message that had memories in its prompt carries `citations`: one entry per memory, with its label, id, whether and where the reply cites it, and a preview of its text ([MEMORIES.md](MEMORIES.md#citations)).
-- An assistant message whose prompt had plugin context (the `chatContext` capability) carries `pluginContext`: one entry per provider that ran, `{ plugin, provider, status, tokens, requestedTokens, maxTokens, truncated, durationMs, signals, error }`, never the text ([CHAT.md](CHAT.md#plugin-context)). The text is in the turn's compiled prompt and, with debug on, in the message's debug info. A reply to a message sent with `usePluginContext: false` carries `pluginContextOff: true`, so **Try again** leaves plugin context out too.
+- An assistant message whose prompt had plugin context (the `chatContext` capability) carries `pluginContext`: one entry per provider that ran, `{ plugin, provider, status, tokens, requestedTokens, maxTokens, truncated, durationMs, signals, error, text, ref, label, cited, spans }` ([CHAT.md](CHAT.md#plugin-context)). `text` is the exact text a sent block carried (null for one left out), at most the plugin context budget in all. With citations on, a sent block has `ref` (`P1`, ...), `label` (`P1-k3f9`), `cited` and `spans`, as memory citations do. Replies written before plugin citations have no `text`, `ref` or `label`. A reply to a message sent with `usePluginContext: false` carries `pluginContextOff: true`, so **Try again** leaves plugin context out too.
 - An assistant message whose model wrote reasoning (`<think>` blocks) keeps it as `thinking`, apart from `content` (at most 20,000 characters); it is never sent back to the model. A reply written by **Try again** carries `retryOf`, the id of the reply it was tried against, and sits on its own branch forked at the question ([CHAT.md](CHAT.md#trying-again)).
 - `turns/<NNNN>/` holds the debug log of one turn: `request.json` (the compiled prompt sent to the AI, with the recalled memories and plugin context in it, and `pluginContext`, the same entries as on the message), `response.json` (what came back) and `memory.json` (memories recalled and created, how each scored, the memory budget and what it left out, and the citations). Only the most recently written turns of a chat are kept: 50 by default, set with `turnLogs.keep` in `chat-settings.json` (0 to 1000; `0` writes no turn logs). The cap is applied when a turn starts, so an older chat is trimmed the next time it is used. The owner can read them: `GET /api/chat/<id>/turns` lists a chat's logged turns, most recent first, and `GET /api/chat/<id>/turns/<n>` returns one. Change the cap with `PUT /api/chat/settings` and `{ "turnLogs": { "keep": 20 } }`.
 
 `data/chat-index.json` is a cache of what the chat list shows (title, template, dates, message and branch counts), so listing chats does not read every conversation. Each entry records the size, modification time and inode of the `chat.json` it was built from; on every listing the entries are checked against the files, and a missing or outdated entry is rebuilt from its `chat.json`. Deleting the index, restoring chats from a backup or editing a `chat.json` by hand is therefore safe: the next listing puts it right. Nothing is stored only in the index.
 
 Chats saved by earlier versions need no migration step: a single-file chat (`data/chats/<id>.json`) is moved into its folder the first time it is listed or opened, and a chat with a flat message list is converted to the tree format the first time it is opened.
+
+## Dictation
+
+Local speech to text for the mic in Chat ([CHAT.md](CHAT.md#voice), [ADR 0032](decisions/0032-local-dictation-with-whisper-cpp.md)) keeps two things in `data/speech/`, and never a recording:
+
+- `settings.json`: `{ mode, whisper, model, language, nativeSince }`. `mode` is `docker` (the default: whisper.cpp in the `void-whisper:local` sandbox image) or `native` (the owner's own `whisper-cli`; `nativeSince` is when that was chosen). `whisper` is that program's absolute path, or `null` to find it on `PATH`. `model` is one of `tiny.en`, `base.en` (the default), `base` and `small`; `language` is `auto` or a code such as `de` (English-only models always use `en`). Written by `PUT /api/speech/settings`; delete the file to go back to the defaults.
+- `models/ggml-<id>.bin`: the model files the owner downloaded in Settings › AI › Software, each from one pinned revision of the whisper.cpp model repository and kept only when its SHA-256 matches (a download in progress is `<file>.partial`). Delete one to free the space; a file of the wrong size counts as not downloaded.
+
+Each recording is written to a temporary directory for whisper.cpp to read and removed when the text comes back (or the transcription fails).
 
 ## Chat folding
 

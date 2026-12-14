@@ -1,6 +1,7 @@
 import { Mic, MicOff, Send } from 'lucide-react';
 import toast from 'react-hot-toast';
 import PresetNotReadyBanner from '../ai/PresetNotReadyBanner';
+import { Spinner } from '../ui';
 import { appendDictation } from '../../lib/voice';
 
 const DICTATION_ERRORS = {
@@ -9,6 +10,15 @@ const DICTATION_ERRORS = {
   network: 'Speech recognition could not reach its service',
   'audio-capture': 'No microphone was found',
   'language-not-supported': 'Speech recognition does not support this language',
+};
+
+// What the mic button does, by dictation engine (and the browser's mode)
+const MIC_TITLES = {
+  server: 'Dictate (whisper.cpp on your server)',
+  local: 'Dictate (on this device)',
+  cloud: 'Dictate (cloud recognition by the browser vendor)',
+  'local-install': 'Dictate (cloud recognition by the browser vendor)',
+  off: 'Dictation is off: open Voice settings',
 };
 
 // Message box and send button, with the preset-not-ready fix above it after a failed send. With `dictation`
@@ -33,9 +43,13 @@ function ChatComposer({
     }
   };
 
-  const showMic = dictation && dictation.mode !== 'none' && dictation.mode !== 'checking';
+  const showMic =
+    dictation &&
+    (dictation.server?.state === 'ready' ||
+      (dictation.mode !== 'none' && dictation.mode !== 'checking'));
   const toggleDictation = () => {
     if (dictation.listening) return dictation.stop();
+    if (dictation.transcribing) return undefined;
     if (!dictation.allowed) return onOpenVoiceSettings?.();
     // The box's latest text is read when each phrase arrives, so typing while dictating is kept
     dictation.start(
@@ -58,7 +72,13 @@ function ChatComposer({
           value={value}
           onChange={e => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={dictation?.listening ? 'Listening...' : 'Type a message...'}
+          placeholder={
+            dictation?.listening
+              ? 'Listening...'
+              : dictation?.transcribing
+                ? 'Transcribing on your server...'
+                : 'Type a message...'
+          }
           aria-label="Message"
           rows={1}
           className="form-input flex-1 min-w-0 resize-none"
@@ -69,22 +89,28 @@ function ChatComposer({
           <button
             type="button"
             onClick={toggleDictation}
-            disabled={isLoading}
+            disabled={isLoading || dictation.transcribing}
             aria-pressed={dictation.listening}
             aria-label={dictation.listening ? 'Stop dictation' : 'Dictate'}
             title={
               dictation.listening
                 ? 'Stop dictation'
-                : dictation.allowed
-                  ? dictation.mode === 'local'
-                    ? 'Dictate (on this device)'
-                    : 'Dictate (cloud recognition by the browser vendor)'
-                  : 'Dictation is off: open Voice settings'
+                : dictation.transcribing
+                  ? 'Transcribing on your server'
+                  : MIC_TITLES[
+                      dictation.engine === 'browser' ? dictation.mode : dictation.engine
+                    ] || MIC_TITLES.off
             }
             className={`btn px-3 ${dictation.listening ? 'btn-primary animate-pulse' : 'btn-secondary'}`}
             data-testid="chat-dictate"
           >
-            {dictation.allowed || dictation.listening ? <Mic size={18} /> : <MicOff size={18} />}
+            {dictation.transcribing ? (
+              <Spinner size={18} inline />
+            ) : dictation.allowed || dictation.listening ? (
+              <Mic size={18} />
+            ) : (
+              <MicOff size={18} />
+            )}
           </button>
         )}
         <button
