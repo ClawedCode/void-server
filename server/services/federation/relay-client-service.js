@@ -6,12 +6,14 @@
  * Requires CLAWED token authentication (500K+ threshold).
  *
  * This server sends no peer-to-peer requests through the hub: a peer known only by `relay://<id>`
- * cannot be synced with (see "Relay-only peers" in docs/FEDERATION.md). Messages other peers relay
+ * cannot be synced with (see "Relay-only peers" in docs/FEDERATION.md). The one exception is a sealed
+ * plugin message (sendToPeer), which the hub carries but cannot read or forge. Messages other peers relay
  * to it are answered by the handlers registered with onMessage(), behind the checks in
  * handleIncomingMessage().
  */
 
 const { io } = require('socket.io-client');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { dataPath } = require('../../utils/data-dir');
@@ -503,6 +505,28 @@ class RelayClientService {
     Promise.resolve().then(() => handler(from, parsedPayload ?? {})).then(ack).catch(err => {
       console.error(`🌐 Relay: Handler error for ${type}:`, err.message);
       ack({ success: false, error: err.message });
+    });
+  }
+
+  /**
+   * Hand a message for one peer to the hub, which delivers it as `relay:message` and returns that peer's
+   * answer. Used only for sealed envelopes (FederationService.relaySealed): the hub routes them and
+   * cannot read or alter them, since the receiving peer checks the signature and decrypts with its own
+   * key. Resolves { ok: true, data } with the peer's answer, or { ok: false, status: 0, error }; never
+   * rejects.
+   */
+  sendToPeer(serverId, type, payload, { timeout = 30000 } = {}) {
+    if (!this.socket || !this.isConnected || !this.isAuthenticated) {
+      return Promise.resolve({ ok: false, status: 0, error: 'Not connected to the relay' });
+    }
+    const envelope = { to: serverId, type, payload, messageId: crypto.randomUUID(), timestamp: Date.now() };
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve({ ok: false, status: 0, error: 'The relay did not answer in time' }), timeout);
+      this.socket.emit('relay:message', envelope, (answer) => {
+        clearTimeout(timer);
+        if (answer?.success) return resolve({ ok: true, status: 200, data: answer.ack });
+        resolve({ ok: false, status: 0, error: typeof answer?.error === 'string' ? answer.error.slice(0, 200) : 'The relay refused the message' });
+      });
     });
   }
 

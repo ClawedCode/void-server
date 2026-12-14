@@ -7,7 +7,9 @@ const { getFederationService, VERIFY_PROTOCOL, isChallengeField } = require('../
 const { requireFederationRole } = require('../../middleware/federation-auth');
 const { getMemorySyncService } = require('../../services/federation/memory-sync-service');
 const audioSyncService = require('../../services/federation/audio-sync-service');
-const { peerHasTrust, proofTimestamp, isFresh, useProofOnce, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('../../services/federation/peer-trust');
+const { peerHasTrust, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('../../services/federation/peer-trust');
+const { openSecureMessage, envelopeError } = require('../../services/federation/secure-message');
+const { PLUGIN_MESSAGE, dispatchPluginMessage } = require('../../services/federation/plugin-message-hook');
 const audit = require('../../services/audit-log');
 
 const router = express.Router();
@@ -35,51 +37,19 @@ router.post('/verify/respond', (req, res) => {
 
 // POST /api/federation/message - Receive an encrypted message from a peer
 router.post('/message', async (req, res) => {
-  const { fromServerId, encrypted, signature } = req.body;
-
-  if (!fromServerId || !encrypted || !signature) {
-    return res.status(400).json({ success: false, error: 'fromServerId, encrypted, and signature required' });
+  const malformed = envelopeError(req.body);
+  if (malformed) {
+    return res.status(malformed.status).json({ success: false, error: malformed.error });
   }
 
   const federation = getFederationService();
-  const peer = federation.getPeer(fromServerId);
-
-  if (!peer) {
-    return res.status(404).json({ success: false, error: 'Unknown peer' });
+  const opened = openSecureMessage(federation, req.body);
+  if (!opened.ok) {
+    return res.status(opened.status).json({ success: false, error: opened.error });
   }
 
-  // Verify signature
-  if (!federation.verify(encrypted, signature, peer.publicKey)) {
-    console.log(`❌ Invalid signature from ${fromServerId}`);
-    return res.status(401).json({ success: false, error: 'Invalid signature' });
-  }
-
-  if (peer.trustLevel === 'blocked') {
-    console.log(`❌ Message from ${fromServerId} refused: blocked`);
-    return res.status(403).json({ success: false, error: 'Peer is blocked' });
-  }
-
-  // Decrypt message
-  const message = federation.decrypt(encrypted, peer.publicKey);
-
-  if (!message) {
-    console.log(`❌ Failed to decrypt message from ${fromServerId}`);
-    return res.status(400).json({ success: false, error: 'Decryption failed' });
-  }
-
-  // A message carries the time it was made (sendSecureMessage) and is accepted once while that time
-  // is fresh: a captured one cannot be sent again, now or later. The nonce it was encrypted under
-  // tells messages apart.
-  const sentAt = proofTimestamp(message.timestamp);
-  const replayed = isFresh(sentAt)
-    ? useProofOnce(fromServerId, `message:${encrypted.nonce}`, sentAt)
-    : { status: 403, error: 'Message is more than 5 minutes old or ahead: check the clocks of both servers' };
-  if (replayed) {
-    console.log(`❌ Message from ${fromServerId} refused: ${replayed.error}`);
-    return res.status(replayed.status).json({ success: false, error: replayed.error });
-  }
-
-  console.log(`✅ Received message from ${fromServerId}: ${message.type || 'unknown type'}`);
+  const { message, peer } = opened;
+  console.log(`✅ Received message from ${peer.serverId}: ${message.type || 'unknown type'}`);
 
   // Handle different message types
   const response = await handleFederationMessage(message, peer, federation);
@@ -194,7 +164,7 @@ router.post('/test-crypto', requireFederationRole('admin'), (req, res) => {
 /**
  * Handle incoming federation messages
  */
-async function handleFederationMessage(message, peer, federation) {
+async function handleFederationMessage(message, peer, federation, options = {}) {
   if (DATA_MESSAGE_TYPES.has(message.type) && !peerHasTrust(peer, DATA_TRUST_LEVELS)) {
     console.log(`❌ ${message.type} refused: peer ${peer.serverId} is ${peer.trustLevel || 'unknown'}`);
     return {
@@ -258,6 +228,11 @@ async function handleFederationMessage(message, peer, federation) {
         ...audioResult
       };
     }
+
+    // A message for a plugin (the federation capability): the plugin's handler answers, or the
+    // registry refuses it when no loaded plugin takes that kind
+    case PLUGIN_MESSAGE:
+      return dispatchPluginMessage(message, peer, { transport: options.transport || 'direct' });
 
     case 'capability_check':
       return {
