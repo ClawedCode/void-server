@@ -14,6 +14,7 @@
 
 const { io } = require('socket.io-client');
 const crypto = require('crypto');
+const { RELAY_EVENTS, relaySocketUrl, relayAuthMessage, relayOnlyEndpoint } = require('@clawedcode/federation-bootstrap');
 const fs = require('fs');
 const path = require('path');
 const { dataPath } = require('../../utils/data-dir');
@@ -143,10 +144,9 @@ class RelayClientService {
   connect() {
     if (this.socket?.connected) return;
 
-    const relayWsUrl = this.relayUrl.replace(/^http/, 'ws');
     console.log(`🌐 Relay: Connecting to ${this.relayUrl}/relay...`);
 
-    this.socket = io(`${relayWsUrl}/relay`, {
+    this.socket = io(relaySocketUrl(this.relayUrl), {
       transports: ['websocket'],
       reconnection: true,
       reconnectionDelay: 5000,
@@ -214,7 +214,7 @@ class RelayClientService {
     });
 
     // Peer events
-    this.socket.on('relay:peer-joined', (data) => {
+    this.socket.on(RELAY_EVENTS.PEER_JOINED, (data) => {
       const { serverId, manifest } = data;
       this.connectedPeers.set(serverId, manifest);
       console.log(`🌐 Relay: Peer joined: ${serverId}`);
@@ -223,7 +223,7 @@ class RelayClientService {
       const fullManifest = { ...manifest, serverId };
 
       // Record the peer as seen on the relay (the federation service copies it to Neo4j)
-      this.federationService?.addPeer(fullManifest, `relay://${serverId}`, { trustLevel: 'seen', reached: true });
+      this.federationService?.addPeer(fullManifest, relayOnlyEndpoint(serverId), { trustLevel: 'seen', reached: true });
 
       broadcast('federation:peer-update', {
         type: 'joined',
@@ -231,7 +231,7 @@ class RelayClientService {
       });
     });
 
-    this.socket.on('relay:peer-left', (data) => {
+    this.socket.on(RELAY_EVENTS.PEER_LEFT, (data) => {
       const { serverId } = data;
       this.connectedPeers.delete(serverId);
       console.log(`🌐 Relay: Peer left: ${serverId}`);
@@ -245,12 +245,12 @@ class RelayClientService {
     });
 
     // Incoming relayed messages
-    this.socket.on('relay:message', (envelope, ackCallback) => {
+    this.socket.on(RELAY_EVENTS.MESSAGE, (envelope, ackCallback) => {
       this.handleIncomingMessage(envelope, ackCallback);
     });
 
     // Memory updates from treasury
-    this.socket.on('relay:memories-updated', (data) => {
+    this.socket.on(RELAY_EVENTS.MEMORIES_UPDATED, (data) => {
       console.log(`🌐 Relay: New memories available (${data.count} new, ${data.total} total)`);
       broadcast('federation:memories-available', {
         count: data.count,
@@ -260,7 +260,7 @@ class RelayClientService {
     });
 
     // Audio updates from peers
-    this.socket.on('relay:audio-updated', (data) => {
+    this.socket.on(RELAY_EVENTS.AUDIO_UPDATED, (data) => {
       console.log(`🌐 Relay: Audio tracks available (${data.count} new, ${data.total} total)`);
       broadcast('federation:audio-available', {
         count: data.count,
@@ -345,11 +345,7 @@ class RelayClientService {
     const publicKey = authWallet.publicKey;
 
     // Create auth message
-    const message = JSON.stringify({
-      action: 'federation:auth',
-      timestamp: Date.now(),
-      serverId: this.federationService.identity.serverId
-    });
+    const message = relayAuthMessage(this.federationService.identity.serverId);
 
     // Sign the message
     const signResult = walletService.signMessage(publicKey, message);
@@ -360,7 +356,7 @@ class RelayClientService {
     console.log(`🌐 Relay: Authenticating with wallet ${publicKey.slice(0, 8)}...`);
 
     return new Promise((resolve) => {
-      this.socket.emit('relay:auth', {
+      this.socket.emit(RELAY_EVENTS.AUTH, {
         publicKey,
         signature: signResult.signature,
         message
@@ -401,7 +397,7 @@ class RelayClientService {
 
     const manifest = this.federationService.getManifest();
 
-    this.socket.emit('relay:register', manifest, (response) => {
+    this.socket.emit(RELAY_EVENTS.REGISTER, manifest, (response) => {
       if (response.success) {
         console.log(`🌐 Relay: Registered as ${manifest.serverId}`);
         console.log(`🌐 Relay: ${response.peers.length} peer(s) online`);
@@ -415,7 +411,7 @@ class RelayClientService {
           const fullManifest = { ...peer.manifest, serverId: peer.serverId };
 
           // Record the peer as seen on the relay (matches relay:peer-joined behavior)
-          this.federationService?.addPeer(fullManifest, `relay://${peer.serverId}`, { trustLevel: 'seen', reached: true });
+          this.federationService?.addPeer(fullManifest, relayOnlyEndpoint(peer.serverId), { trustLevel: 'seen', reached: true });
         }
 
         broadcast('federation:relay-registered', {
@@ -510,7 +506,8 @@ class RelayClientService {
 
   /**
    * Hand a message for one peer to the hub, which delivers it as `relay:message` and returns that peer's
-   * answer. Used only for sealed envelopes (FederationService.relaySealed): the hub routes them and
+   * answer. Addressed with `to`, as this client sent peer requests before the sync path went; the
+   * federation-bootstrap package documents `relay:message` only in the hub-to-server direction. Used only for sealed envelopes (FederationService.relaySealed): the hub routes them and
    * cannot read or alter them, since the receiving peer checks the signature and decrypts with its own
    * key. Resolves { ok: true, data } with the peer's answer, or { ok: false, status: 0, error }; never
    * rejects.
@@ -522,7 +519,7 @@ class RelayClientService {
     const envelope = { to: serverId, type, payload, messageId: crypto.randomUUID(), timestamp: Date.now() };
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve({ ok: false, status: 0, error: 'The relay did not answer in time' }), timeout);
-      this.socket.emit('relay:message', envelope, (answer) => {
+      this.socket.emit(RELAY_EVENTS.MESSAGE, envelope, (answer) => {
         clearTimeout(timer);
         if (answer?.success) return resolve({ ok: true, status: 200, data: answer.ack });
         resolve({ ok: false, status: 0, error: typeof answer?.error === 'string' ? answer.error.slice(0, 200) : 'The relay refused the message' });
@@ -610,7 +607,7 @@ class RelayClientService {
     console.log(`🌐 Relay: Publishing ${exportData.memories.length} signed memories...`);
 
     return new Promise((resolve) => {
-      this.socket.emit('relay:publish-memories', {
+      this.socket.emit(RELAY_EVENTS.PUBLISH_MEMORIES, {
         memories: exportData.memories,
         manifest: exportData.manifest
       }, (response) => {
@@ -653,7 +650,7 @@ class RelayClientService {
     console.log(`🌐 Relay: Publishing ${exportData.tracks.length} signed audio tracks...`);
 
     return new Promise((resolve) => {
-      this.socket.emit('relay:publish-audio', {
+      this.socket.emit(RELAY_EVENTS.PUBLISH_AUDIO, {
         tracks: exportData.tracks,
         manifest: exportData.manifest
       }, (response) => {
