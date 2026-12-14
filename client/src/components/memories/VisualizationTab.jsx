@@ -1,884 +1,811 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
-import { X, Search, ChevronRight, Info, Users, AlertTriangle } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Boxes,
+  CalendarClock,
+  Crosshair,
+  Info,
+  Network,
+  Pause,
+  Play,
+  Route,
+  Search,
+  Users,
+  X,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
-import { categoryColor, categoryTint, resolvedCategoryColor } from './categoryColors';
+import { categoryColor, categoryColorKey, categoryTint } from './categoryColors';
 import { useThemeColors } from '../../hooks/useThemeColors';
-import { Canvas } from '@react-three/fiber';
-import { OrbitControls, Text } from '@react-three/drei';
-import * as THREE from 'three';
-import { LoadError, Spinner } from '../ui';
+import { useSessionState } from '../../hooks/useSessionState';
+import { CustomSelect, LoadError, Spinner, Tabs } from '../ui';
 import { apiJson } from '../../utils/api';
+import MemoryGraph3D from './MemoryGraph3D';
+import MemoryPathPanel from './MemoryPathPanel';
+import MemoryTimeline from './MemoryTimeline';
+import MemoryClusters from './MemoryClusters';
+import {
+  indexGraph,
+  layoutGroups,
+  nodeColorSpec,
+  pathInGraph,
+  timeRange,
+  visibilityMask,
+} from '../../lib/memoryGraph.js';
 
-// ============================================
-// VISUALIZATION TAB COMPONENT
-// ============================================
+const VIEWS = [
+  { id: 'graph', label: 'Graph', icon: Network, testId: 'viz-view-graph' },
+  { id: 'timeline', label: 'Timeline', icon: CalendarClock, testId: 'viz-view-timeline' },
+  { id: 'clusters', label: 'Clusters', icon: Boxes, testId: 'viz-view-clusters' },
+];
 
-// Force-directed graph simulation hook
-function useForceSimulation(nodes, edges, enabled) {
-  const [positions, setPositions] = useState({});
-  const velocities = useRef({});
-  const animationFrameId = useRef(null);
-  const hasInitialized = useRef(false);
+const GROUP_OPTIONS = [
+  { value: 'none', label: 'Free' },
+  { value: 'category', label: 'By category' },
+  { value: 'topic', label: 'By topic' },
+];
+const COLOR_OPTIONS = [
+  { value: 'category', label: 'Category' },
+  { value: 'topic', label: 'Topic' },
+  { value: 'age', label: 'Age' },
+];
+const SIZE_OPTIONS = [
+  { value: 2000, label: 'Newest 2,000' },
+  { value: 5000, label: 'Newest 5,000' },
+];
+const PLAY_MS = 12000;
+const DAY_MS = 86400000;
 
-  useEffect(() => {
-    if (!enabled || nodes.length === 0 || hasInitialized.current) return;
-
-    hasInitialized.current = true;
-
-    const newPositions = {};
-    const newVelocities = {};
-
-    nodes.forEach((node, index) => {
-      const angle = (index / nodes.length) * Math.PI * 2;
-      const radius = 50;
-      newPositions[node.id] = {
-        x: Math.cos(angle) * radius,
-        y: Math.sin(angle) * radius,
-        z: (Math.random() - 0.5) * 20,
-      };
-      newVelocities[node.id] = { x: 0, y: 0, z: 0 };
-    });
-
-    setPositions(newPositions);
-    velocities.current = newVelocities;
-
-    const repulsion = 30;
-    const attraction = 0.01;
-    const damping = 0.8;
-    const centerForce = 0.001;
-
-    let iteration = 0;
-    const maxIterations = 300;
-
-    const simulate = () => {
-      if (iteration >= maxIterations) {
-        cancelAnimationFrame(animationFrameId.current);
-        return;
-      }
-
-      const newPos = { ...newPositions };
-      const newVel = { ...newVelocities };
-
-      nodes.forEach(node1 => {
-        let fx = 0,
-          fy = 0,
-          fz = 0;
-
-        nodes.forEach(node2 => {
-          if (node1.id === node2.id) return;
-
-          const dx = newPos[node1.id].x - newPos[node2.id].x;
-          const dy = newPos[node1.id].y - newPos[node2.id].y;
-          const dz = newPos[node1.id].z - newPos[node2.id].z;
-          const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) + 0.1;
-
-          const force = repulsion / (dist * dist);
-          fx += (dx / dist) * force;
-          fy += (dy / dist) * force;
-          fz += (dz / dist) * force;
-        });
-
-        edges.forEach(edge => {
-          let target = null;
-          if (edge.source === node1.id) target = edge.target;
-          else if (edge.target === node1.id) target = edge.source;
-
-          if (target && newPos[target]) {
-            const dx = newPos[target].x - newPos[node1.id].x;
-            const dy = newPos[target].y - newPos[node1.id].y;
-            const dz = newPos[target].z - newPos[node1.id].z;
-
-            fx += dx * attraction;
-            fy += dy * attraction;
-            fz += dz * attraction;
-          }
-        });
-
-        fx -= newPos[node1.id].x * centerForce;
-        fy -= newPos[node1.id].y * centerForce;
-        fz -= newPos[node1.id].z * centerForce;
-
-        newVel[node1.id].x = (newVel[node1.id].x + fx) * damping;
-        newVel[node1.id].y = (newVel[node1.id].y + fy) * damping;
-        newVel[node1.id].z = (newVel[node1.id].z + fz) * damping;
-
-        newPos[node1.id].x += newVel[node1.id].x;
-        newPos[node1.id].y += newVel[node1.id].y;
-        newPos[node1.id].z += newVel[node1.id].z;
-      });
-
-      Object.assign(newPositions, newPos);
-      Object.assign(newVelocities, newVel);
-      setPositions({ ...newPos });
-
-      iteration++;
-      animationFrameId.current = requestAnimationFrame(simulate);
-    };
-
-    simulate();
-
-    return () => {
-      if (animationFrameId.current) {
-        cancelAnimationFrame(animationFrameId.current);
-      }
-    };
-  }, [nodes, edges, enabled]);
-
-  return positions;
-}
-
-// 3D Node component
-function GraphNode({ node, position, onSelect, isSelected, colors }) {
-  const meshRef = useRef();
-  const [hovered, setHovered] = useState(false);
-
-  const color =
-    node.type === 'user' ? colors.textPrimary : resolvedCategoryColor(colors, node.category);
-
-  const size = node.type === 'user' ? 1.5 : 1;
-
-  return (
-    <group position={[position.x, position.y, position.z]}>
-      <mesh
-        ref={meshRef}
-        onClick={() => onSelect(node)}
-        onPointerOver={() => setHovered(true)}
-        onPointerOut={() => setHovered(false)}
-        scale={hovered || isSelected ? 1.3 : 1}
-      >
-        {node.type === 'user' ? (
-          <boxGeometry args={[size, size, size]} />
-        ) : (
-          <sphereGeometry args={[size, 16, 16]} />
-        )}
-        <meshStandardMaterial
-          color={color}
-          emissive={color}
-          emissiveIntensity={hovered || isSelected ? 0.5 : 0.2}
-        />
-      </mesh>
-      {(hovered || isSelected) && (
-        <Text
-          position={[0, size + 1, 0]}
-          fontSize={0.8}
-          color={colors.textPrimary}
-          anchorX="center"
-          anchorY="middle"
-        >
-          {node.type === 'user' ? `@${node.username}` : node.category}
-        </Text>
-      )}
-    </group>
-  );
-}
-
-// 3D Edge component
-function GraphEdge({ start, end, type, colors }) {
-  const points = useMemo(() => {
-    return [new THREE.Vector3(start.x, start.y, start.z), new THREE.Vector3(end.x, end.y, end.z)];
-  }, [start, end]);
-
-  const color = type === 'mentions' ? colors.primary : colors.textTertiary;
-  const opacity = type === 'mentions' ? 0.6 : 0.3;
-
-  return (
-    <line>
-      <bufferGeometry>
-        <bufferAttribute
-          attach="attributes-position"
-          count={points.length}
-          array={new Float32Array(points.flatMap(p => [p.x, p.y, p.z]))}
-          itemSize={3}
-        />
-      </bufferGeometry>
-      <lineBasicMaterial color={color} transparent opacity={opacity} />
-    </line>
-  );
-}
-
-// Graph scene
-function GraphScene({ nodes, edges, positions, selectedNode, setSelectedNode, colors }) {
-  return (
-    <>
-      <ambientLight intensity={0.5} />
-      <pointLight position={[100, 100, 100]} intensity={1} />
-      <pointLight position={[-100, -100, -100]} intensity={0.5} />
-
-      {edges.map((edge, index) => {
-        const sourcePos = positions[edge.source];
-        const targetPos = positions[edge.target];
-        if (!sourcePos || !targetPos) return null;
-
-        return (
-          <GraphEdge
-            key={`edge-${index}`}
-            start={sourcePos}
-            end={targetPos}
-            type={edge.type}
-            colors={colors}
-          />
-        );
-      })}
-
-      {nodes.map(node => {
-        const pos = positions[node.id];
-        if (!pos) return null;
-
-        return (
-          <GraphNode
-            key={node.id}
-            node={node}
-            position={pos}
-            onSelect={setSelectedNode}
-            isSelected={selectedNode?.id === node.id}
-            colors={colors}
-          />
-        );
-      })}
-
-      <OrbitControls enableDamping dampingFactor={0.05} minDistance={20} maxDistance={300} />
-    </>
-  );
-}
-
-function VisualizationTab() {
-  const [graphData, setGraphData] = useState({ nodes: [], edges: [] });
-  // Set when the server capped the graph at its newest `limit` memories
-  const [truncatedAt, setTruncatedAt] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const [selectedNode, setSelectedNode] = useState(null);
-  const [showInfo, setShowInfo] = useState(true);
-  const [simulationEnabled, setSimulationEnabled] = useState(false);
-  const [enabledCategories, setEnabledCategories] = useState({});
-  const [showUsers, setShowUsers] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [showUserSidebar, setShowUserSidebar] = useState(false);
-  const [selectedUser, setSelectedUser] = useState(null);
-  const colors = useThemeColors();
-
-  const fetchGraphData = async () => {
-    setLoading(true);
-    const data = await apiJson('/api/memories/graph').catch(err => {
-      setLoadError(err);
-      return null;
-    });
-
-    if (data) {
-      setLoadError(null);
-      setGraphData({ nodes: data.nodes || [], edges: data.edges || [] });
-      setTruncatedAt(data.truncated ? data.limit : null);
-      setSimulationEnabled(true);
-
-      const categories = {};
-      (data.nodes || []).forEach(node => {
-        if (node.type === 'memory' && node.category) {
-          categories[node.category] = true;
-        }
-      });
-      setEnabledCategories(categories);
-
-      toast.success(
-        `Loaded ${data.nodes?.length || 0} nodes, ${data.edges?.length || 0} connections`
-      );
-    }
-    setLoading(false);
+// Mix of two resolved theme colors (hex strings), t from 0 to 1
+const mixColors = (a, b, t) => {
+  const parse = hex => {
+    const h = hex.replace('#', '');
+    const full = h.length === 3 ? [...h].map(c => c + c).join('') : h.slice(0, 6);
+    return [0, 2, 4].map(i => parseInt(full.slice(i, i + 2), 16));
   };
+  const [x, y] = [parse(a), parse(b)];
+  const channel = i =>
+    Math.round(x[i] + (y[i] - x[i]) * t)
+      .toString(16)
+      .padStart(2, '0');
+  return `#${channel(0)}${channel(1)}${channel(2)}`;
+};
 
+// Topic clusters, fetched once when first needed and kept while the tab is open
+function useClusters(k) {
+  const [state, setState] = useState({ data: null, error: null, loading: false });
+  const wanted = useRef(false);
+  const load = useCallback(async () => {
+    wanted.current = true;
+    setState(previous => ({ ...previous, loading: true }));
+    const params = new URLSearchParams({ k: String(k) });
+    const answer = await apiJson(`/api/memories/graph/clusters?${params}`).then(
+      data => ({ data, error: null }),
+      error => ({ error })
+    );
+    setState(previous => ({
+      data: answer.data ?? previous.data,
+      error: answer.error,
+      loading: false,
+    }));
+  }, [k]);
+  // A new k recomputes only once topics were asked for
   useEffect(() => {
-    fetchGraphData();
+    if (wanted.current) load();
+  }, [load]);
+  const ensure = useCallback(() => {
+    if (!wanted.current) load();
+  }, [load]);
+  return { ...state, reload: load, ensure };
+}
+
+function Toggle({ pressed, onClick, children, label }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={pressed}
+      aria-label={label}
+      className={`flex items-center gap-2 px-3 min-h-[44px] rounded text-sm border transition-colors ${pressed ? 'border-primary text-primary bg-primary/10' : 'border-border text-text-secondary hover:bg-border/40'}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function SelectedDetails({ node, neighbors, onClose, onPathFrom, onPathTo, onFocus }) {
+  if (node.type === 'user') {
+    return (
+      <div className="card" data-testid="graph-selected">
+        <div className="flex items-start justify-between mb-2">
+          <h3 className="text-lg font-bold text-text-primary">@{node.username}</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="touch-target text-text-tertiary hover:text-text-primary"
+            aria-label="Close details"
+          >
+            <X size={18} />
+          </button>
+        </div>
+        <p className="text-sm text-text-secondary">
+          Mentioned by {neighbors} memories in the graph.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="card space-y-2 text-sm" data-testid="graph-selected">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className="px-2 py-1 rounded text-xs"
+            style={{
+              backgroundColor: categoryTint(node.category),
+              color: categoryColor(node.category),
+            }}
+          >
+            {node.category}
+          </span>
+          <span className="text-xs text-text-tertiary">
+            stage {node.stage} · importance {Number(node.importance ?? 0.5).toFixed(2)} ·{' '}
+            {new Date(node.timestamp).toLocaleDateString()}
+          </span>
+          {node.recorded && (
+            <span className="text-xs px-1.5 py-0.5 rounded bg-primary/10 text-primary">
+              {node.source === 'record' ? 'imported record' : 'published'}
+            </span>
+          )}
+          {node.withdrawn && (
+            <span className="text-xs px-1.5 py-0.5 rounded bg-warning/10 text-warning">
+              withdrawn
+            </span>
+          )}
+          {node.merged > 0 && (
+            <span className="text-xs px-1.5 py-0.5 rounded bg-success/10 text-success">
+              {node.merged} merged in
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="touch-target text-text-tertiary hover:text-text-primary"
+          aria-label="Close details"
+        >
+          <X size={18} />
+        </button>
+      </div>
+      <p className="text-text-secondary break-words">{node.contentPreview}</p>
+      {node.tags?.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {node.tags.map(tag => (
+            <span key={tag} className="px-2 py-0.5 text-xs rounded bg-primary/10 text-primary">
+              #{tag}
+            </span>
+          ))}
+        </div>
+      )}
+      <p className="text-xs text-text-tertiary">{neighbors} connections in the graph</p>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className="btn btn-secondary text-sm min-h-[44px] flex items-center gap-1"
+          onClick={onFocus}
+        >
+          <Crosshair size={14} aria-hidden="true" /> Focus
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary text-sm min-h-[44px] flex items-center gap-1"
+          onClick={onPathFrom}
+          data-testid="path-from-here"
+        >
+          <Route size={14} aria-hidden="true" /> Path from here
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary text-sm min-h-[44px] flex items-center gap-1"
+          onClick={onPathTo}
+          data-testid="path-to-here"
+        >
+          <Route size={14} aria-hidden="true" /> Path to here
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function UsersPanel({ graph, mask, onPick, onClose }) {
+  const users = useMemo(
+    () =>
+      graph.userIdx
+        .map(i => ({ i, node: graph.nodes[i], mentions: graph.neighbors[i].length }))
+        .sort((a, b) => b.mentions - a.mentions),
+    [graph]
+  );
+  return (
+    <div className="card p-0 overflow-hidden" data-testid="graph-users">
+      <div className="flex items-center justify-between p-3 border-b border-border">
+        <div className="flex items-center gap-2">
+          <Users size={18} className="text-primary" aria-hidden="true" />
+          <h3 className="font-bold text-text-primary">Users in memory</h3>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="touch-target text-text-tertiary hover:text-text-primary"
+          aria-label="Close users"
+        >
+          <X size={18} />
+        </button>
+      </div>
+      {users.length === 0 ? (
+        <p className="p-3 text-sm text-text-tertiary">No memory in the graph mentions a user.</p>
+      ) : (
+        <ul className="max-h-96 overflow-y-auto">
+          {users.map(({ i, node, mentions }) => (
+            <li key={node.id}>
+              <button
+                type="button"
+                onClick={() => onPick(i)}
+                className="w-full min-h-[44px] text-left px-3 py-2 border-b border-border hover:bg-border/30 flex items-center justify-between"
+                style={{ opacity: mask[i] ? 1 : 0.5 }}
+              >
+                <span className="text-sm text-text-primary truncate">@{node.username}</span>
+                <span className="text-xs text-text-tertiary">
+                  {mentions} mention{mentions === 1 ? '' : 's'}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function GraphExplorer({ graphData, limit, onLimit, clusters, focusRequest }) {
+  const colors = useThemeColors();
+  const graph = useMemo(() => indexGraph(graphData), [graphData]);
+  const range = useMemo(() => timeRange(graph.nodes), [graph]);
+  const [groupMode, setGroupMode] = useSessionState('memories:graph:group', 'none');
+  const [colorMode, setColorMode] = useSessionState('memories:graph:color', 'category');
+  const [hiddenCategories, setHiddenCategories] = useState({});
+  const [showUsers, setShowUsers] = useState(true);
+  const [search, setSearch] = useState('');
+  const [until, setUntil] = useState(null);
+  const [playing, setPlaying] = useState(false);
+  const [selected, setSelected] = useState(null);
+  const [focus, setFocus] = useState({ index: null, nonce: 0 });
+  const [showInfo, setShowInfo] = useSessionState('memories:graph:info', true);
+  const [showUsersPanel, setShowUsersPanel] = useState(false);
+  const [settling, setSettling] = useState(false);
+  const [pathEnds, setPathEnds] = useState({ from: null, to: null });
+  const [depth, setDepth] = useState(6);
+  const [path, setPath] = useState(null);
+  const [pathLoading, setPathLoading] = useState(false);
+
+  const needsTopics = groupMode === 'topic' || colorMode === 'topic';
+  const { ensure } = clusters;
+  useEffect(() => {
+    if (needsTopics) ensure();
+  }, [needsTopics, ensure]);
+
+  const grouping = useMemo(
+    () => layoutGroups(graph.nodes, groupMode, clusters.data),
+    [graph, groupMode, clusters.data]
+  );
+
+  const mask = useMemo(
+    () => visibilityMask(graph, { categories: hiddenCategories, showUsers, search, until }),
+    [graph, hiddenCategories, showUsers, search, until]
+  );
+
+  const pathShown = useMemo(() => pathInGraph(path, graph.indexById), [path, graph]);
+  const highlight = useMemo(() => {
+    if (pathShown.nodes.size) return pathShown.nodes;
+    if (selected === null) return null;
+    return new Set([selected, ...graph.neighbors[selected]]);
+  }, [pathShown, selected, graph]);
+
+  const colorOf = useMemo(() => {
+    const context = {
+      categoryKeyOf: categoryColorKey,
+      assignments: clusters.data?.assignments,
+      range,
+    };
+    return node => {
+      const spec = nodeColorSpec(node, colorMode, context);
+      return spec.from ? mixColors(colors[spec.from], colors[spec.to], spec.t) : colors[spec.key];
+    };
+  }, [colorMode, clusters.data, range, colors]);
+
+  // Time playback: the cutoff sweeps from the oldest memory to the newest
+  useEffect(() => {
+    if (!playing || !range) return undefined;
+    let frame;
+    const started = performance.now();
+    const span = Math.max(range.max - range.min, DAY_MS);
+    const tick = now => {
+      const t = Math.min(1, (now - started) / PLAY_MS);
+      setUntil(range.min + span * t);
+      if (t < 1) frame = requestAnimationFrame(tick);
+      else {
+        setPlaying(false);
+        setUntil(null);
+      }
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [playing, range]);
+
+  const canvasBox = useRef(null);
+  // Bring the graph into view (on a phone the panels below it fill the screen)
+  const revealGraph = useCallback(() => {
+    const box = canvasBox.current?.getBoundingClientRect();
+    if (box && (box.top < 0 || box.bottom > window.innerHeight)) {
+      canvasBox.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
   }, []);
 
-  const toggleCategory = category => {
-    setEnabledCategories(prev => ({
-      ...prev,
-      [category]: !prev[category],
-    }));
-  };
+  const focusOn = useCallback(
+    index => {
+      if (index === null || index === undefined) return;
+      setSelected(index);
+      setFocus(previous => ({ index, nonce: previous.nonce + 1 }));
+      revealGraph();
+    },
+    [revealGraph]
+  );
 
-  const toggleAllCategories = enabled => {
-    const newCategories = {};
-    Object.keys(enabledCategories).forEach(cat => {
-      newCategories[cat] = enabled;
+  // A request from the Clusters view: group and color that way, then fly to one of the cluster's memories
+  useEffect(() => {
+    if (!focusRequest) return;
+    setGroupMode(focusRequest.mode);
+    setColorMode(focusRequest.mode === 'topic' ? 'topic' : 'category');
+    const index = graph.indexById.get(focusRequest.id);
+    if (index !== undefined) focusOn(index);
+  }, [focusRequest, graph, focusOn, setGroupMode, setColorMode]);
+
+  const findPath = async () => {
+    setPathLoading(true);
+    const params = new URLSearchParams({
+      from: pathEnds.from,
+      to: pathEnds.to,
+      maxDepth: String(depth),
     });
-    setEnabledCategories(newCategories);
-  };
-
-  const filteredData = useMemo(() => {
-    let nodes = graphData.nodes.filter(node => {
-      if (node.type === 'user' && !showUsers) return false;
-      if (node.type === 'memory' && !enabledCategories[node.category]) return false;
-
-      if (searchTerm) {
-        const search = searchTerm.toLowerCase();
-        if (node.type === 'user') {
-          return node.username?.toLowerCase().includes(search);
-        } else {
-          const contentMatch = node.contentPreview?.toLowerCase().includes(search);
-          const tagMatch = node.tags?.some(tag => tag.toLowerCase().includes(search));
-          const categoryMatch = node.category?.toLowerCase().includes(search);
-          return contentMatch || tagMatch || categoryMatch;
-        }
+    const answer = await apiJson(`/api/memories/graph/path?${params}`).catch(err => {
+      toast.error(err.message);
+      return null;
+    });
+    setPathLoading(false);
+    if (answer) {
+      setPath(answer);
+      setSelected(null);
+      // Fly to the middle of the path, as far as the graph holds it
+      const shown = answer.found
+        ? answer.nodes.map(n => graph.indexById.get(n.id)).filter(i => i !== undefined)
+        : [];
+      if (shown.length) {
+        const index = shown[Math.floor(shown.length / 2)];
+        setFocus(previous => ({ index, nonce: previous.nonce + 1 }));
       }
-
-      return true;
-    });
-
-    const nodeIds = new Set(nodes.map(n => n.id));
-    const edges = graphData.edges.filter(
-      edge => nodeIds.has(edge.source) && nodeIds.has(edge.target)
-    );
-
-    return { nodes, edges };
-  }, [graphData, enabledCategories, showUsers, searchTerm]);
-
-  const positions = useForceSimulation(filteredData.nodes, filteredData.edges, simulationEnabled);
-
-  const stats = useMemo(() => {
-    const memoryNodes = filteredData.nodes.filter(n => n.type === 'memory');
-    const userNodes = filteredData.nodes.filter(n => n.type === 'user');
-    const mentionEdges = filteredData.edges.filter(e => e.type === 'mentions');
-    const relatesEdges = filteredData.edges.filter(e => e.type === 'relates_to');
-
-    const categoryCounts = {};
-    memoryNodes.forEach(node => {
-      categoryCounts[node.category] = (categoryCounts[node.category] || 0) + 1;
-    });
-
-    const totalMemoryNodes = graphData.nodes.filter(n => n.type === 'memory');
-    const totalUserNodes = graphData.nodes.filter(n => n.type === 'user');
-    const allCategoryCounts = {};
-    totalMemoryNodes.forEach(node => {
-      allCategoryCounts[node.category] = (allCategoryCounts[node.category] || 0) + 1;
-    });
-
-    return {
-      totalMemories: memoryNodes.length,
-      totalUsers: userNodes.length,
-      totalConnections: filteredData.edges.length,
-      mentions: mentionEdges.length,
-      relationships: relatesEdges.length,
-      categories: categoryCounts,
-      allCategories: allCategoryCounts,
-      allMemories: totalMemoryNodes.length,
-      allUsers: totalUserNodes.length,
-    };
-  }, [graphData, filteredData]);
-
-  const userDetails = useMemo(() => {
-    const allUserNodes = graphData.nodes.filter(n => n.type === 'user');
-    const visibleUserNodes = filteredData.nodes.filter(n => n.type === 'user');
-
-    return allUserNodes
-      .map(userNode => {
-        const connections = graphData.edges.filter(
-          e => e.target === userNode.id && e.type === 'mentions'
-        );
-
-        const connectedMemoryIds = connections.map(e => e.source);
-        const connectedMemories = graphData.nodes.filter(n => connectedMemoryIds.includes(n.id));
-
-        const categoryBreakdown = {};
-        connectedMemories.forEach(mem => {
-          categoryBreakdown[mem.category] = (categoryBreakdown[mem.category] || 0) + 1;
-        });
-
-        const timestamps = connectedMemories.map(m => new Date(m.timestamp)).sort((a, b) => b - a);
-        const lastMention = timestamps[0];
-
-        return {
-          username: userNode.username,
-          id: userNode.id,
-          totalMentions: connections.length,
-          categoryBreakdown,
-          lastMention,
-          isVisible: visibleUserNodes.some(v => v.id === userNode.id),
-          connectedMemories,
-        };
-      })
-      .sort((a, b) => b.totalMentions - a.totalMentions);
-  }, [graphData, filteredData]);
-
-  const handleUserClick = user => {
-    setSelectedUser(user);
-    const userNode = graphData.nodes.find(n => n.id === user.id);
-    if (userNode) {
-      setSelectedNode(userNode);
     }
   };
 
-  if (loadError && !loading) {
-    return (
-      <div className="card">
-        <LoadError
-          title="Could not load the memory graph"
-          error={loadError}
-          onRetry={fetchGraphData}
-        />
-      </div>
-    );
-  }
+  const categoryCounts = useMemo(() => {
+    const all = {};
+    const shown = {};
+    graph.memoryIdx.forEach(i => {
+      const c = graph.nodes[i].category;
+      all[c] = (all[c] || 0) + 1;
+      if (mask[i]) shown[c] = (shown[c] || 0) + 1;
+    });
+    return { all, shown };
+  }, [graph, mask]);
 
-  if (loading) {
-    return (
-      <div className="card text-center py-16">
-        <Spinner size={32} className="mb-4" />
-        <p className="text-text-secondary">Loading graph data...</p>
-        <p className="text-sm text-text-tertiary mt-1">Preparing visualization</p>
-      </div>
-    );
-  }
+  const visibleCount = useMemo(() => mask.reduce((sum, v) => sum + v, 0), [mask]);
+  const selectedNode = selected !== null ? graph.nodes[selected] : null;
+  const topicError = needsTopics && clusters.error && !clusters.data;
 
   return (
-    <div className="flex gap-4">
-      {/* Main Content */}
-      <div className="flex-1 space-y-4">
-        {/* Info Banner */}
-        {showInfo && (
-          <div className="card bg-info/10 border-info/20">
-            <div className="flex items-start justify-between">
-              <div className="flex items-start gap-3">
-                <Info size={20} className="flex-shrink-0 mt-0.5 text-info" />
-                <div>
-                  <p className="font-medium text-text-primary mb-1">Memory Graph Visualization</p>
-                  <p className="text-sm text-text-secondary">
-                    Interactive 3D view of the memory network. Spheres represent memories (colored
-                    by category), cubes represent users. Bright lines in the theme's primary color
-                    show user mentions, muted lines show semantic relationships. Click and drag to
-                    rotate, scroll to zoom, click nodes for details.
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowInfo(false)}
-                className="text-text-tertiary hover:text-text-secondary ml-4"
-              >
-                <X size={18} />
-              </button>
+    <div className="space-y-4">
+      {showInfo && (
+        <div className="card bg-info/10 border-info/20">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <Info size={20} className="flex-shrink-0 mt-0.5 text-info" aria-hidden="true" />
+              <p className="text-sm text-text-secondary">
+                Spheres are memories (larger is more important), cubes are users. Bright lines are
+                mentions, muted lines relationships. Drag to rotate, scroll or pinch to zoom, select
+                a node for details and its connections. Group by category or topic to pull related
+                memories together; play the timeline to watch the graph grow.
+              </p>
             </div>
-          </div>
-        )}
-
-        {truncatedAt && (
-          <div
-            className="card flex items-start gap-2 text-sm text-warning"
-            data-testid="graph-truncated"
-          >
-            <AlertTriangle size={16} className="mt-0.5 shrink-0" />
-            <span>
-              Showing the {truncatedAt.toLocaleString()} most recent memories. Older memories are
-              not in the graph; use the Memories tab to browse them.
-            </span>
-          </div>
-        )}
-
-        {/* Search */}
-        <div className="card">
-          <div className="flex items-center gap-3">
-            <Search size={18} className="text-text-tertiary" />
-            <input
-              type="text"
-              placeholder="Search memories, users, tags, or categories..."
-              value={searchTerm}
-              onChange={e => setSearchTerm(e.target.value)}
-              className="flex-1 bg-transparent border-b border-border px-2 py-1 focus:outline-none focus:border-primary transition-colors text-text-primary"
-            />
-            {searchTerm && (
-              <button
-                onClick={() => setSearchTerm('')}
-                className="text-text-tertiary hover:text-primary transition-colors"
-              >
-                <X size={18} />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Stats Grid */}
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-          <div className="card">
-            <p className="text-xs text-text-tertiary mb-1">Visible Memories</p>
-            <p className="text-xl font-bold text-text-primary">
-              {stats.totalMemories}
-              <span className="text-xs text-text-tertiary ml-1">/ {stats.allMemories}</span>
-            </p>
-          </div>
-          <button
-            onClick={() => setShowUserSidebar(!showUserSidebar)}
-            className="card hover:ring-1 hover:ring-primary transition-all text-left"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs text-text-tertiary mb-1">Visible Users</p>
-                <p className="text-xl font-bold text-text-primary">
-                  {stats.totalUsers}
-                  <span className="text-xs text-text-tertiary ml-1">/ {stats.allUsers}</span>
-                </p>
-              </div>
-              <Users size={18} className="text-primary" />
-            </div>
-          </button>
-          <div className="card">
-            <p className="text-xs text-text-tertiary mb-1">Connections</p>
-            <p className="text-xl font-bold text-text-primary">{stats.totalConnections}</p>
-          </div>
-          <div className="card">
-            <p className="text-xs text-text-tertiary mb-1">Mentions</p>
-            <p className="text-xl font-bold text-primary">{stats.mentions}</p>
-          </div>
-          <div className="card">
-            <p className="text-xs text-text-tertiary mb-1">Relationships</p>
-            <p className="text-xl font-bold text-text-primary">{stats.relationships}</p>
-          </div>
-        </div>
-
-        {/* Category Filters */}
-        <div className="card">
-          <div className="flex items-center justify-between mb-3">
-            <p className="text-sm font-medium text-text-primary">Filter by Category</p>
-            <div className="flex gap-2">
-              <button
-                onClick={() => toggleAllCategories(true)}
-                className="text-xs px-2 py-1 rounded bg-primary/20 text-primary hover:bg-primary/30 transition-colors"
-              >
-                Show All
-              </button>
-              <button
-                onClick={() => toggleAllCategories(false)}
-                className="text-xs px-2 py-1 rounded bg-border text-text-secondary hover:bg-border/80 transition-colors"
-              >
-                Hide All
-              </button>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {Object.entries(stats.allCategories).map(([category, totalCount]) => {
-              const isEnabled = enabledCategories[category];
-              const visibleCount = stats.categories[category] || 0;
-              return (
-                <button
-                  key={category}
-                  onClick={() => toggleCategory(category)}
-                  className="flex items-center gap-2 px-3 py-2 rounded text-xs transition-all cursor-pointer"
-                  style={{
-                    backgroundColor: isEnabled ? categoryTint(category) : 'transparent',
-                    color: isEnabled ? categoryColor(category) : 'var(--color-text-secondary)',
-                    border: `1px solid ${isEnabled ? categoryColor(category) : 'var(--color-border)'}`,
-                    opacity: isEnabled ? 1 : 0.5,
-                  }}
-                >
-                  <div
-                    className="w-3 h-3 rounded-full transition-opacity"
-                    style={{
-                      backgroundColor: categoryColor(category),
-                      opacity: isEnabled ? 1 : 0.3,
-                    }}
-                  />
-                  <span className="font-medium">{category}</span>
-                  <span className="opacity-60">
-                    ({visibleCount}/{totalCount})
-                  </span>
-                </button>
-              );
-            })}
             <button
-              onClick={() => setShowUsers(!showUsers)}
-              className="flex items-center gap-2 px-3 py-2 rounded text-xs transition-all cursor-pointer"
-              style={{
-                backgroundColor: showUsers
-                  ? 'color-mix(in srgb, var(--color-text-primary) 10%, transparent)'
-                  : 'transparent',
-                border: `1px solid ${showUsers ? 'var(--color-text-primary)' : 'var(--color-border)'}`,
-                opacity: showUsers ? 1 : 0.5,
-                color: 'var(--color-text-primary)',
-              }}
+              type="button"
+              onClick={() => setShowInfo(false)}
+              className="touch-target text-text-tertiary hover:text-text-secondary"
+              aria-label="Hide help"
             >
-              <div
-                className="w-3 h-3 bg-text-primary transition-opacity"
-                style={{ opacity: showUsers ? 1 : 0.3 }}
-              />
-              <span className="font-medium">users</span>
-              <span className="opacity-60">
-                ({stats.totalUsers}/{stats.allUsers})
-              </span>
+              <X size={18} />
             </button>
           </div>
         </div>
+      )}
 
-        {/* 3D Canvas */}
-        <div data-testid="graph" className="card overflow-hidden" style={{ height: '600px' }}>
-          {filteredData.nodes.length === 0 ? (
-            <div className="flex items-center justify-center h-full">
-              <div className="text-center text-text-secondary">
-                <p className="text-lg mb-2">No nodes to display</p>
-                <p className="text-sm">
-                  {searchTerm
-                    ? 'Try a different search term'
-                    : 'Enable some categories to see the graph'}
-                </p>
-              </div>
-            </div>
-          ) : (
-            <Canvas camera={{ position: [0, 0, 100], fov: 60 }}>
-              <color attach="background" args={[colors.background]} />
-              <GraphScene
-                nodes={filteredData.nodes}
-                edges={filteredData.edges}
-                positions={positions}
-                selectedNode={selectedNode}
-                setSelectedNode={setSelectedNode}
-                colors={colors}
-              />
-            </Canvas>
-          )}
-        </div>
-
-        {/* Selected Node Details */}
-        {selectedNode && (
-          <div className="card">
-            <div className="flex items-start justify-between mb-3">
-              <h3 className="text-lg font-bold text-text-primary">
-                {selectedNode.type === 'user' ? `@${selectedNode.username}` : 'Memory Details'}
-              </h3>
-              <button
-                onClick={() => setSelectedNode(null)}
-                className="text-text-tertiary hover:text-text-primary transition-colors"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {selectedNode.type === 'memory' ? (
-              <div className="space-y-2 text-sm">
-                <div>
-                  <span className="text-text-tertiary">Category:</span>{' '}
-                  <span
-                    className="px-2 py-1 rounded text-xs"
-                    style={{
-                      backgroundColor: categoryTint(selectedNode.category),
-                      color: categoryColor(selectedNode.category),
-                    }}
-                  >
-                    {selectedNode.category}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-text-tertiary">Stage:</span>{' '}
-                  <span className="text-text-primary">{selectedNode.stage}</span>
-                </div>
-                <div>
-                  <span className="text-text-tertiary">Content:</span>
-                  <p className="mt-1 text-text-secondary">{selectedNode.contentPreview}...</p>
-                </div>
-                {selectedNode.tags && selectedNode.tags.length > 0 && (
-                  <div>
-                    <span className="text-text-tertiary">Tags:</span>
-                    <div className="flex flex-wrap gap-1 mt-1">
-                      {selectedNode.tags.map((tag, i) => (
-                        <span
-                          key={i}
-                          className="px-2 py-1 text-xs rounded bg-primary/10 text-primary"
-                        >
-                          #{tag}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                <div>
-                  <span className="text-text-tertiary">Timestamp:</span>{' '}
-                  <span className="text-text-primary">
-                    {new Date(selectedNode.timestamp).toLocaleDateString()}
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-2 text-sm">
-                <div>
-                  <span className="text-text-tertiary">Type:</span>{' '}
-                  <span className="text-text-primary">User</span>
-                </div>
-                <div>
-                  <span className="text-text-tertiary">Connections:</span>{' '}
-                  <span className="text-text-primary">
-                    {
-                      graphData.edges.filter(
-                        e => e.source === selectedNode.id || e.target === selectedNode.id
-                      ).length
-                    }{' '}
-                    memories
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* User Sidebar */}
-      {showUserSidebar && (
-        <div className="w-80 flex-shrink-0 space-y-4">
-          <div className="card">
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-2">
-                <Users size={18} className="text-primary" />
-                <h3 className="font-bold text-text-primary">Users in Memory</h3>
-              </div>
-              <button
-                onClick={() => setShowUserSidebar(false)}
-                className="text-text-tertiary hover:text-text-primary transition-colors"
-              >
-                <ChevronRight size={18} />
-              </button>
-            </div>
-            <p className="text-xs text-text-tertiary">
-              {userDetails.length} users with{' '}
-              {graphData.edges.filter(e => e.type === 'mentions').length} total mentions
-            </p>
-          </div>
-
-          <div className="card overflow-hidden p-0">
-            <div className="overflow-y-auto" style={{ maxHeight: '500px' }}>
-              {userDetails.map(user => (
-                <div
-                  key={user.id}
-                  onClick={() => handleUserClick(user)}
-                  className="p-3 border-b border-border cursor-pointer hover:bg-border/30 transition-colors"
-                  style={{
-                    backgroundColor:
-                      selectedUser?.id === user.id
-                        ? 'color-mix(in srgb, var(--color-primary) 10%, transparent)'
-                        : 'transparent',
-                    opacity: user.isVisible ? 1 : 0.5,
-                  }}
-                >
-                  <div className="flex items-start justify-between mb-2">
-                    <div className="flex-1 min-w-0">
-                      <p className="font-medium text-sm text-text-primary truncate">
-                        @{user.username}
-                      </p>
-                      <p className="text-xs text-text-tertiary">
-                        {user.totalMentions} mention{user.totalMentions !== 1 ? 's' : ''}
-                      </p>
-                    </div>
-                    {!user.isVisible && (
-                      <span className="text-xs text-text-tertiary ml-2">hidden</span>
-                    )}
-                  </div>
-
-                  {Object.keys(user.categoryBreakdown).length > 0 && (
-                    <div className="flex flex-wrap gap-1 mb-2">
-                      {Object.entries(user.categoryBreakdown)
-                        .sort((a, b) => b[1] - a[1])
-                        .slice(0, 3)
-                        .map(([category, count]) => (
-                          <span
-                            key={category}
-                            className="text-xs px-1.5 py-0.5 rounded"
-                            style={{
-                              backgroundColor: categoryTint(category),
-                              color: categoryColor(category),
-                            }}
-                          >
-                            {category} ({count})
-                          </span>
-                        ))}
-                    </div>
-                  )}
-
-                  {user.lastMention && (
-                    <p className="text-xs text-text-tertiary">
-                      Last: {user.lastMention.toLocaleDateString()}
-                    </p>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {selectedUser && (
-            <div className="card">
-              <div className="flex items-center justify-between mb-3">
-                <h4 className="font-bold text-sm text-text-primary">@{selectedUser.username}</h4>
-                <button
-                  onClick={() => setSelectedUser(null)}
-                  className="text-text-tertiary hover:text-text-primary transition-colors"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-
-              <div className="space-y-3 text-sm">
-                <div>
-                  <span className="text-text-tertiary">Total Mentions:</span>
-                  <span className="ml-2 font-bold text-text-primary">
-                    {selectedUser.totalMentions}
-                  </span>
-                </div>
-
-                {selectedUser.lastMention && (
-                  <div>
-                    <span className="text-text-tertiary">Last Mentioned:</span>
-                    <p className="mt-1 text-text-primary">
-                      {selectedUser.lastMention.toLocaleDateString('en-US', {
-                        year: 'numeric',
-                        month: 'long',
-                        day: 'numeric',
-                      })}
-                    </p>
-                  </div>
-                )}
-
-                <div>
-                  <span className="text-text-tertiary">Categories:</span>
-                  <div className="mt-2 space-y-1">
-                    {Object.entries(selectedUser.categoryBreakdown)
-                      .sort((a, b) => b[1] - a[1])
-                      .map(([category, count]) => (
-                        <div key={category} className="flex items-center justify-between">
-                          <span
-                            className="text-xs px-2 py-1 rounded"
-                            style={{
-                              backgroundColor: categoryTint(category),
-                              color: categoryColor(category),
-                            }}
-                          >
-                            {category}
-                          </span>
-                          <span className="text-xs text-text-tertiary">{count} memories</span>
-                        </div>
-                      ))}
-                  </div>
-                </div>
-
-                <div>
-                  <span className="text-text-tertiary">Recent Memories:</span>
-                  <div className="mt-2 space-y-2">
-                    {selectedUser.connectedMemories
-                      .slice()
-                      .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
-                      .slice(0, 3)
-                      .map(memory => (
-                        <div
-                          key={memory.id}
-                          className="text-xs p-2 rounded bg-background border border-border"
-                        >
-                          <p className="text-text-tertiary mb-1">
-                            {new Date(memory.timestamp).toLocaleDateString()}
-                          </p>
-                          <p className="text-text-secondary line-clamp-2">
-                            {memory.contentPreview}
-                          </p>
-                        </div>
-                      ))}
-                  </div>
-                </div>
-              </div>
-            </div>
+      {graphData.truncated && (
+        <div
+          className="card flex flex-wrap items-center gap-2 text-sm text-warning"
+          data-testid="graph-truncated"
+        >
+          <AlertTriangle size={16} className="shrink-0" aria-hidden="true" />
+          <span className="flex-1 min-w-0">
+            Showing the {graphData.limit.toLocaleString()} most recent memories. Older memories are
+            not in the graph; the Timeline covers all of them.
+          </span>
+          {limit < 5000 && (
+            <button
+              type="button"
+              className="btn btn-secondary text-sm min-h-[44px]"
+              onClick={() => onLimit(5000)}
+            >
+              Load 5,000
+            </button>
           )}
         </div>
       )}
+
+      <div className="card space-y-3">
+        <div className="flex items-center gap-3">
+          <Search size={18} className="text-text-tertiary shrink-0" aria-hidden="true" />
+          <input
+            type="text"
+            placeholder="Filter by text, tag, category or user..."
+            aria-label="Filter the graph"
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            className="flex-1 min-w-0 bg-transparent border-b border-border px-2 py-2 focus:outline-none focus:border-primary transition-colors text-text-primary"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              className="touch-target text-text-tertiary hover:text-primary"
+              aria-label="Clear filter"
+            >
+              <X size={18} />
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+          <CustomSelect
+            label="Layout"
+            options={GROUP_OPTIONS}
+            value={groupMode}
+            onChange={setGroupMode}
+          />
+          <CustomSelect
+            label="Color"
+            options={COLOR_OPTIONS}
+            value={colorMode}
+            onChange={setColorMode}
+          />
+          <CustomSelect label="Memories" options={SIZE_OPTIONS} value={limit} onChange={onLimit} />
+          <Toggle
+            pressed={showUsersPanel}
+            onClick={() => setShowUsersPanel(v => !v)}
+            label="Show users"
+          >
+            <Users size={16} aria-hidden="true" />
+            Users ({graph.userIdx.length})
+          </Toggle>
+        </div>
+        {needsTopics && clusters.loading && !clusters.data && (
+          <p className="text-xs text-text-tertiary flex items-center gap-2">
+            <Spinner size={12} inline /> Finding topics...
+          </p>
+        )}
+        {topicError && (
+          <p className="text-xs text-warning">Topics are not available: {clusters.error.message}</p>
+        )}
+      </div>
+
+      <div className="flex flex-col lg:flex-row gap-4">
+        <div className="flex-1 min-w-0 space-y-4">
+          <div
+            ref={canvasBox}
+            data-testid="graph"
+            className="rounded-lg border border-border bg-background overflow-hidden relative h-[60vh] min-h-[320px] lg:h-[600px]"
+          >
+            {visibleCount === 0 ? (
+              <div className="flex items-center justify-center h-full p-6">
+                <div className="text-center text-text-secondary">
+                  <p className="text-lg mb-2">No nodes to display</p>
+                  <p className="text-sm">
+                    {graph.memoryIdx.length === 0
+                      ? 'No memories yet: they appear here as chats and the Memories tab create them.'
+                      : search
+                        ? 'Nothing matches the filter. Try a different term.'
+                        : until !== null
+                          ? 'No memories existed yet at this point in time.'
+                          : 'Switch on some categories to see the graph.'}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <MemoryGraph3D
+                graph={graph}
+                grouping={grouping}
+                mask={mask}
+                colorOf={colorOf}
+                colors={colors}
+                highlight={highlight}
+                pathSegments={pathShown.segments}
+                selected={selected}
+                onSelect={setSelected}
+                focus={focus.index}
+                focusNonce={focus.nonce}
+                onSettling={setSettling}
+              />
+            )}
+            <div className="absolute top-2 left-2 text-xs text-text-tertiary bg-background/70 rounded px-2 py-1 pointer-events-none">
+              {visibleCount.toLocaleString()} of {graph.nodes.length.toLocaleString()} nodes
+              {settling ? ' · arranging…' : ''}
+            </div>
+          </div>
+          <div className="card space-y-3" data-testid="graph-filters">
+            {range && (
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPlaying(p => !p)}
+                  className="btn btn-secondary min-h-[44px] min-w-[44px] flex items-center justify-center"
+                  aria-label={playing ? 'Pause the timeline' : 'Play the graph growing over time'}
+                  title={playing ? 'Pause' : 'Play the graph growing over time'}
+                >
+                  {playing ? <Pause size={16} /> : <Play size={16} />}
+                </button>
+                <input
+                  type="range"
+                  min={range.min}
+                  max={range.max}
+                  step={Math.max(1, Math.floor((range.max - range.min) / 500))}
+                  value={until ?? range.max}
+                  onChange={e => {
+                    setPlaying(false);
+                    const value = Number(e.target.value);
+                    setUntil(value >= range.max ? null : value);
+                  }}
+                  className="flex-1 min-w-0 accent-primary h-11"
+                  aria-label="Show memories created up to"
+                />
+                <span className="text-xs text-text-secondary w-24 text-right shrink-0">
+                  {until === null ? 'All time' : new Date(until).toLocaleDateString()}
+                </span>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {Object.entries(categoryCounts.all)
+                .sort((a, b) => b[1] - a[1])
+                .map(([category, total]) => {
+                  const on = hiddenCategories[category] !== false;
+                  return (
+                    <button
+                      key={category}
+                      type="button"
+                      onClick={() => setHiddenCategories(prev => ({ ...prev, [category]: !on }))}
+                      aria-pressed={on}
+                      className="flex items-center gap-2 px-3 min-h-[44px] sm:min-h-0 sm:py-2 rounded text-xs transition-all"
+                      style={{
+                        backgroundColor: on ? categoryTint(category) : 'transparent',
+                        color: on ? categoryColor(category) : 'var(--color-text-secondary)',
+                        border: `1px solid ${on ? categoryColor(category) : 'var(--color-border)'}`,
+                        opacity: on ? 1 : 0.5,
+                      }}
+                    >
+                      <span
+                        className="w-3 h-3 rounded-full"
+                        style={{ backgroundColor: categoryColor(category) }}
+                        aria-hidden="true"
+                      />
+                      <span className="font-medium">{category}</span>
+                      <span className="opacity-60">
+                        {categoryCounts.shown[category] || 0}/{total}
+                      </span>
+                    </button>
+                  );
+                })}
+              <button
+                type="button"
+                onClick={() => setShowUsers(v => !v)}
+                aria-pressed={showUsers}
+                className={`flex items-center gap-2 px-3 min-h-[44px] sm:min-h-0 sm:py-2 rounded text-xs border text-text-primary ${showUsers ? 'border-text-primary' : 'border-border opacity-50'}`}
+              >
+                <span className="w-3 h-3 bg-text-primary" aria-hidden="true" />
+                <span className="font-medium">users</span>
+              </button>
+            </div>
+            {colorMode === 'age' && (
+              <div className="flex items-center gap-2 text-xs text-text-tertiary">
+                <span>older</span>
+                <span
+                  className="flex-1 max-w-xs h-2 rounded"
+                  style={{
+                    background:
+                      'linear-gradient(to right, var(--color-text-tertiary), var(--color-primary))',
+                  }}
+                  aria-hidden="true"
+                />
+                <span>newer</span>
+              </div>
+            )}
+          </div>
+          {selectedNode && (
+            <SelectedDetails
+              node={selectedNode}
+              neighbors={graph.neighbors[selected].length}
+              onClose={() => setSelected(null)}
+              onFocus={() => focusOn(selected)}
+              onPathFrom={() => {
+                setPathEnds(ends => ({ ...ends, from: selectedNode.id }));
+                setPath(null);
+              }}
+              onPathTo={() => {
+                setPathEnds(ends => ({ ...ends, to: selectedNode.id }));
+                setPath(null);
+              }}
+            />
+          )}
+          <MemoryPathPanel
+            nodes={graph.nodes}
+            from={pathEnds.from}
+            to={pathEnds.to}
+            onFrom={id => {
+              setPathEnds(ends => ({ ...ends, from: id }));
+              setPath(null);
+            }}
+            onTo={id => {
+              setPathEnds(ends => ({ ...ends, to: id }));
+              setPath(null);
+            }}
+            depth={depth}
+            onDepth={setDepth}
+            onFind={findPath}
+            onClear={() => {
+              setPathEnds({ from: null, to: null });
+              setPath(null);
+            }}
+            path={path}
+            loading={pathLoading}
+            inGraph={pathShown}
+            onFocus={id => focusOn(graph.indexById.get(id))}
+          />
+        </div>
+        {showUsersPanel && (
+          <div className="lg:w-80 shrink-0">
+            <UsersPanel
+              graph={graph}
+              mask={mask}
+              onPick={focusOn}
+              onClose={() => setShowUsersPanel(false)}
+            />
+          </div>
+        )}
+      </div>
     </div>
+  );
+}
+
+/**
+ * The Visualization tab: the 3D graph explorer (layout by category or topic, colors, time playback, relationship
+ * paths), the timeline of how memories grew and changed, and the clusters by topic or category.
+ */
+function VisualizationTab() {
+  const [view, setView] = useSessionState('memories:viz:view', 'graph');
+  const [limit, setLimit] = useSessionState('memories:graph:limit', 2000);
+  const [graphData, setGraphData] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [clusterMode, setClusterMode] = useSessionState('memories:clusters:mode', 'topic');
+  const [k, setK] = useSessionState('memories:clusters:k', 'auto');
+  const [focusRequest, setFocusRequest] = useState(null);
+  const clusters = useClusters(k);
+
+  const fetchGraphData = useCallback(async () => {
+    setLoading(true);
+    const data = await apiJson(`/api/memories/graph?limit=${limit}`).catch(err => {
+      setLoadError(err);
+      return null;
+    });
+    if (data) {
+      setLoadError(null);
+      setGraphData({
+        nodes: data.nodes || [],
+        edges: data.edges || [],
+        truncated: data.truncated,
+        limit: data.limit,
+      });
+    }
+    setLoading(false);
+  }, [limit]);
+
+  useEffect(() => {
+    fetchGraphData();
+  }, [fetchGraphData]);
+
+  const ensureClusters = clusters.ensure;
+  useEffect(() => {
+    if (view === 'clusters' && clusterMode === 'topic') ensureClusters();
+  }, [view, clusterMode, ensureClusters]);
+
+  const graphPanel = () => {
+    if (loadError && !graphData) {
+      return (
+        <div className="card">
+          <LoadError
+            title="Could not load the memory graph"
+            error={loadError}
+            onRetry={fetchGraphData}
+          />
+        </div>
+      );
+    }
+    if (!graphData) {
+      return (
+        <div className="card text-center py-16">
+          <Spinner size={32} className="mb-4" />
+          <p className="text-text-secondary">Loading graph data...</p>
+        </div>
+      );
+    }
+    return (
+      <>
+        {loading && (
+          <p className="text-xs text-text-tertiary flex items-center gap-2 mb-2">
+            <Spinner size={12} inline /> Loading the newest {limit.toLocaleString()} memories...
+          </p>
+        )}
+        <GraphExplorer
+          graphData={graphData}
+          limit={limit}
+          onLimit={setLimit}
+          clusters={clusters}
+          focusRequest={focusRequest}
+        />
+      </>
+    );
+  };
+
+  return (
+    <Tabs
+      tabs={VIEWS}
+      value={view}
+      onChange={setView}
+      label="Visualization views"
+      testId="viz-views"
+    >
+      {active => (
+        <div className="pt-4">
+          {active === 'graph' && graphPanel()}
+          {active === 'timeline' && <MemoryTimeline />}
+          {active === 'clusters' && (
+            <MemoryClusters
+              mode={clusterMode}
+              onMode={setClusterMode}
+              k={k}
+              onK={setK}
+              clusters={clusters}
+              graphNodes={graphData?.nodes ?? []}
+              onShowInGraph={request => {
+                setFocusRequest({ ...request, at: Date.now() });
+                setView('graph');
+              }}
+            />
+          )}
+        </div>
+      )}
+    </Tabs>
   );
 }
 
