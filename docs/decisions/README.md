@@ -21,6 +21,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0015](0015-audio-engines.md) | Audio engines: Tone.js built in, copyleft engines installed by the owner | Accepted |
 | [0016](0016-records-remote-pin-by-cid.md) | Records are pinned remotely by their CID, never re-uploaded | Accepted |
 | [0017](0017-embedding-model-versioning.md) | Every memory records the model that embedded it | Accepted |
+| [0018](0018-shared-tracks-carry-samples-by-hash.md) | Shared Strudel tracks carry their sample files by hash | Accepted |
 
 ## Writing a new record
 
