@@ -48,4 +48,7 @@ function connectedRelayClient(res) {
   return relayClient;
 }
 
-module.exports = { listLimit, ensurePeerServiceInitialized, reconciledPeerService, relayClientOr400, connectedRelayClient };
+// Send what a @clawedcode/federation-bootstrap protocol handler answered ({ status, body })
+const sendAnswer = (res, { status, body }) => res.status(status).json(body);
+
+module.exports = { listLimit, ensurePeerServiceInitialized, reconciledPeerService, relayClientOr400, connectedRelayClient, sendAnswer };

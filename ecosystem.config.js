@@ -10,7 +10,7 @@ module.exports = {
       script: './server/index.js',
       cwd: './',
       // Disable watch in production
-      watch: isProduction ? false : ['server', 'plugins'],
+      watch: isProduction ? false : ['server', 'plugins', 'packages'],
       ignore_watch: ['node_modules', 'logs', '*.log', '.git'],
       watch_delay: 1000,
       env: {
