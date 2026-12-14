@@ -520,6 +520,10 @@ async function importTracksNow(exportData, options = {}) {
   };
 }
 
+// Runs fn when no import runs (and holds imports off meanwhile): deleting a track must not pull it from
+// under an import that is fetching its files
+const withImportLock = (fn) => withLock('federation:audio-import', fn);
+
 // Fills in the sample files the tracks from `sourceServerId` lack (provenance.samples entries without
 // storedAs), within the budget -> how many files arrived
 async function fillMissingFrom(sourceServerId, { fetchSample, budget, trackIds = null }) {
@@ -528,10 +532,17 @@ async function fillMissingFrom(sourceServerId, { fetchSample, budget, trackIds =
     (!trackIds || trackIds.includes(t.id)) && sampleShare.missingSamples(t).length);
   for (const entry of tracks) {
     if (Date.now() >= budget.deadline) break;
+    // Gone since the list was read (deleted outside the import lock): nothing to fill
     const track = await libraryService.getTrackById(entry.id);
+    if (!track?.provenance?.samples) continue;
     const result = await sampleShare.fillMissingSamples(track, { fetchBytes: fetchSample, budget });
     if (!result.added.length && result.samples.every((s, i) => s.error === track.provenance.samples[i].error)) continue;
-    await libraryService.updateTrackMetadata(track.id, { provenanceSamples: result.samples });
+    // A track that went while its files were fetched takes them with it, as a deleted track's would
+    const saved = await libraryService.updateTrackMetadata(track.id, { provenanceSamples: result.samples }).then(() => true, () => false);
+    if (!saved) {
+      await getAudioSamples().removeUnused(result.added);
+      continue;
+    }
     filled += result.filled;
   }
   return filled;
@@ -541,7 +552,7 @@ async function fillMissingFrom(sourceServerId, { fetchSample, budget, trackIds =
  * Fetches again, from the server it came from, the sample files a peer's track did not get (the owner's
  * button on the track's page) -> { success, filled, samples }
  */
-const refetchTrackSamples = (trackId) => withLock('federation:audio-import', async () => {
+const refetchTrackSamples = (trackId) => withImportLock(async () => {
   const track = await libraryService.getTrackById(trackId);
   if (!track) throw new HttpError(404, 'Track not found');
   const sourceServerId = track.provenance?.sourceServerId;
@@ -551,6 +562,10 @@ const refetchTrackSamples = (trackId) => withLock('federation:audio-import', asy
   const federation = getFederationService();
   const peer = federation.getPeer(sourceServerId);
   if (!peer || peer.trustLevel === 'blocked') throw new HttpError(409, `${sourceServerId} is not a peer this server fetches from`);
+  // The owner's switch for imports holds for fetching their files too
+  if (process.env.FEDERATION_REQUIRE_VERIFIED_PEERS === 'true' && !['verified', 'trusted'].includes(peer.trustLevel)) {
+    throw new HttpError(409, `Peer ${sourceServerId} is not verified or trusted`);
+  }
   const library = await libraryService.getAllTracks();
   const budget = sampleShare.importBudget({
     pendingPeerBytes: sampleShare.pendingSampleBytes(library, sourceServerId, libraryService.needsReview)
@@ -563,7 +578,7 @@ const refetchTrackSamples = (trackId) => withLock('federation:audio-import', asy
 
 // Imports run one at a time, however they arrive (sync, relayed push, upload): a peer cannot make this
 // server fetch for many imports at once, and the review-queue and sample quotas are counted once each
-const importTracks = (exportData, options) => withLock('federation:audio-import', () => importTracksNow(exportData, options));
+const importTracks = (exportData, options) => withImportLock(() => importTracksNow(exportData, options));
 
 /**
  * Delta sync with a specific peer
@@ -630,6 +645,7 @@ module.exports = {
   getExistingContentHashes,
   exportableSample,
   refetchTrackSamples,
+  withImportLock,
   contentHashOfCode,
   trackDigest
 };

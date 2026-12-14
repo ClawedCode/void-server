@@ -568,3 +568,72 @@ test('a relay-only source: fetching again says why nothing came', async (t) => {
   assert.equal(result.filled, 0)
   assert.match(result.samples[0].error, /no address to fetch sample files from/)
 })
+
+// An import that fills missing files for a track while that track is deleted
+const importWithMissing = async (remote, id) => {
+  await audioSyncService.importTracks(exportWith(remote, [strudelTrack(id, KICK_CODE)], [ref(id, 'kick.wav', KICK)]), { fetchSample: async () => ({ error: 'HTTP 503' }) })
+  return (await storedPeerTrack()).id
+}
+
+test('a track deleted while its files are fetched again: the import goes on and the files go with it', async (t) => {
+  fresh(t)
+  const remote = known(remoteServer('void-remote01'))
+  const id = await importWithMissing(remote, 'gone')
+  // Deleted (outside the lock) while its file is being fetched: the update finds no track
+  const fetchSample = async (hash) => {
+    await library.deleteTrack(id)
+    return { bytes: KICK }
+  }
+  const result = await audioSyncService.importTracks(exportWith(remote, [], []), { fetchSample })
+  assert.deepEqual([result.success, result.samplesFilled], [true, 0])
+  assert.deepEqual(fs.readdirSync(SAMPLES), [])
+
+  // Gone before it is read: skipped
+  fresh(t)
+  known(remote)
+  await importWithMissing(remote, 'gone2')
+  t.mock.method(library, 'getTrackById', async () => null)
+  const peer = peerFiles(KICK)
+  const skipped = await audioSyncService.importTracks(exportWith(remote, [], []), peer)
+  assert.deepEqual([skipped.success, skipped.samplesFilled], [true, 0])
+  assert.deepEqual(peer.calls, [])
+})
+
+test('deleting a track waits for a running import', async (t) => {
+  fresh(t)
+  const remote = known(remoteServer('void-remote01'))
+  const id = await importWithMissing(remote, 'held')
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  let fetching
+  const started = new Promise(resolve => { fetching = resolve })
+  const importing = audioSyncService.importTracks(exportWith(remote, [], []), {
+    fetchSample: async () => { fetching(); await gate; return { bytes: KICK } }
+  })
+  await started
+
+  const app = express()
+  app.use('/api/audio', require('../../server/routes/audio'))
+  app.use(createErrorHandler())
+  const { url } = await listen(app, t)
+  let deleted = false
+  const deleting = fetch(`${url}/api/audio/library/${id}`, { method: 'DELETE' }).then(r => r.json()).then(body => { deleted = true; return body })
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(deleted, false)
+
+  release()
+  assert.equal((await importing).samplesFilled, 1)
+  // The delete runs after the import stored the file, and takes it with the track
+  assert.deepEqual((await deleting).removedSamples, [contentName('kick.wav', sha256(KICK))])
+  assert.deepEqual(fs.readdirSync(SAMPLES), [])
+})
+
+test('fetching again follows FEDERATION_REQUIRE_VERIFIED_PEERS, as imports do', async (t) => {
+  fresh(t)
+  const remote = known(remoteServer('void-remote01'))
+  const id = await importWithMissing(remote, 'seen')
+  federation.setTrustLevel('void-remote01', 'seen')
+  t.after(() => { delete process.env.FEDERATION_REQUIRE_VERIFIED_PEERS })
+  process.env.FEDERATION_REQUIRE_VERIFIED_PEERS = 'true'
+  await assert.rejects(audioSyncService.refetchTrackSamples(id), /not verified or trusted/)
+})

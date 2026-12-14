@@ -213,9 +213,12 @@ router.post('/library/:trackId/samples/fetch', async (req, res) => {
 router.delete('/library/:trackId', async (req, res) => {
   const { trackId } = req.params;
 
-  const track = await libraryService.deleteTrack(trackId);
-  // Sample files a peer's track brought go with it, unless another track uses them
-  const removedSamples = await getAudioSamples().removeUnused(broughtFiles(track));
+  // Not while an import fetches files for it; sample files a peer's track brought go with it, unless
+  // another track uses them
+  const removedSamples = await audioSyncService.withImportLock(async () => {
+    const track = await libraryService.deleteTrack(trackId);
+    return getAudioSamples().removeUnused(broughtFiles(track));
+  });
   if (removedSamples.length) console.log(`🗑️ Removed ${removedSamples.length} sample files track ${trackId} brought`);
 
   res.json({ success: true, removedSamples });
