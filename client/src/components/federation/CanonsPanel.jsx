@@ -106,30 +106,38 @@ const SubscribeCard = ({ onDone }) => {
             data-testid="canons-subscribe-confirm"
           >
             <p className="text-sm text-void-fg-secondary">
-              Follow this version? It becomes your checkpoint: from here on the canon only moves to
-              versions its stewards sign after it, and a conflicting branch is shown to you instead
-              of being followed.
+              {proposal.forked
+                ? 'Its stewards signed conflicting versions after this one. Choose the branch you follow: it becomes your checkpoint, and the canon goes on along it.'
+                : 'Follow this version? It becomes your checkpoint: from here on the canon only moves to versions its stewards sign after it, and a conflicting branch is shown to you instead of being followed.'}
             </p>
             <ProposedVersion version={proposal.proposed} />
             {proposal.forked && (
               <div className="space-y-2" role="alert">
                 <p className="text-sm text-warning">
-                  This canon has forked: stewards signed conflicting versions. The version above is
-                  only a suggestion (more signatures, then the larger CID); make sure it is the
-                  branch you mean to follow.
+                  This canon has forked: some steward key signed versions that conflict. Nothing
+                  after the fork is fetched until you choose; check with its stewards which branch
+                  is theirs.
                 </p>
-                <ForkBranches forks={proposal.forks} />
+                <ForkBranches
+                  forks={proposal.forks}
+                  onFollow={branch => send(branch.cid)}
+                  busy={busy ? true : null}
+                />
               </div>
             )}
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                className={PRIMARY}
-                disabled={busy}
-                onClick={() => send(proposal.proposed.cid)}
-              >
-                {busy ? 'Subscribing...' : `Follow version ${proposal.proposed.seq} and subscribe`}
-              </button>
+              {!proposal.forked && (
+                <button
+                  type="button"
+                  className={PRIMARY}
+                  disabled={busy}
+                  onClick={() => send(proposal.proposed.cid)}
+                >
+                  {busy
+                    ? 'Subscribing...'
+                    : `Follow version ${proposal.proposed.seq} and subscribe`}
+                </button>
+              )}
               <button type="button" className={BTN} onClick={() => setProposal(null)}>
                 Cancel
               </button>

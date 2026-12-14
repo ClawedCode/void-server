@@ -114,16 +114,22 @@ test('a version that skips a seq or follows an unknown version is orphaned', () 
   assert.equal(state.versions.find((v) => v.cid === skip.cid).status, 'orphaned')
 })
 
-test('without a pin there is no head, only a proposed one the owner confirms', () => {
+test('without a pin there is no head, only a proposed one the owner confirms, up to the first fork', () => {
   const g = genesis(a, [a, b], 1)
-  const x = version(a, g, g, { records: [rec(5)] })
-  const y = version(b, g, g, { records: [rec(6)] })
-  const state = resolveCanon(g.cid, [g, x, y, approve(b, g, x)])
+  const v2 = version(a, g, g, { records: [rec(4)] })
+  assert.equal(resolveCanon(g.cid, [g, v2]).proposedHead.cid, v2.cid, 'the end of the line')
+  const x = version(a, g, v2, { records: [rec(5)] })
+  const y = version(b, g, v2, { records: [rec(6)] })
+  const state = resolveCanon(g.cid, [g, v2, x, y, approve(b, g, x)])
   assert.equal(state.head, null)
   assert.equal(state.pin, null)
-  assert.equal(state.proposedHead.cid, x.cid, 'more signatures')
+  assert.equal(state.proposedHead.cid, v2.cid, 'the version before the fork, whatever the signatures on either branch')
   assert.equal(state.forked, true)
-  assert.deepEqual(state.versions.map((v) => v.status), ['counted', 'counted', 'counted'])
+  assert.deepEqual(state.forks[0].branches.map((br) => br.cid).sort(), [x.cid, y.cid].sort())
+  assert.deepEqual(state.versions.map((v) => v.status), ['counted', 'counted', 'counted', 'counted'])
+  // The owner chooses a branch, and the line goes on along it
+  const x4 = version(a, g, x, { records: [rec(7)] })
+  assert.equal(resolveCanon(g.cid, [g, v2, x, y, x4], { pin: x.cid }).head.cid, x4.cid)
 })
 
 test('a fork is never resolved: the head stays at the pin and both branches are shown', () => {
@@ -178,12 +184,13 @@ test('a retired steward cannot roll the canon back, nor freeze it: a branch befo
   assert.equal(follow(g, [...line, ...longer, v23, approve(d, g, v23)], handover.cid).head.cid, v23.cid)
 })
 
-test('createdAt never orders anything: a far-future date does not pick the proposed head', () => {
+test('createdAt never orders anything: a far-future date does not pick a branch', () => {
   const g = genesis(a, [a, b], 1)
   const early = version(a, g, g, { records: [rec(5)] })
   const late = doc(b, { kind: 'version', canon: g.cid, seq: 2, prev: g.cid, name: 'Loom', stewards: g.doc.stewards, threshold: 1, records: [rec(6)], accepts: [], createdAt: '9999-12-31T23:59:59.999Z' })
   const state = resolveCanon(g.cid, [g, early, late])
-  assert.equal(state.proposedHead.cid, [early.cid, late.cid].sort()[1], 'equal signatures: the larger CID, whatever the dates')
+  assert.equal(state.proposedHead.cid, g.cid, 'the owner chooses between them')
+  assert.equal(state.forked, true)
 })
 
 test('current stewards signing two successors fork the canon at the head', () => {
@@ -266,4 +273,20 @@ test('a late counted sibling of a pin this server moved to on its own is a fork,
   const kept = resolveCanon(g.cid, [g, x, y, x3], { pin: x.cid, checkpoint: x.cid })
   assert.equal(kept.forked, false)
   assert.equal(kept.head.cid, x3.cid)
+})
+
+test('a counted sibling of any version from the checkpoint to the head forks the canon; one before the checkpoint does not', () => {
+  const g = genesis(a, [a, b], 1)
+  const h = version(a, g, g, { records: [rec(5)] })
+  const x = version(a, g, h, { records: [rec(6)] })
+  const x2 = version(a, g, x, { records: [rec(7)] })
+  const y = version(b, g, h, { records: [rec(8)] })
+  const deep = resolveCanon(g.cid, [g, h, x, x2, y], { pin: x2.cid, checkpoint: h.cid })
+  assert.equal(deep.head.cid, x2.cid)
+  assert.equal(deep.forked, true)
+  assert.equal(deep.forks[0].at, h.cid)
+  assert.equal(deep.versions.find((v) => v.cid === y.cid).status, 'branch')
+  const kept = resolveCanon(g.cid, [g, h, x, x2, y], { pin: x2.cid, checkpoint: x.cid })
+  assert.equal(kept.forked, false)
+  assert.equal(kept.head.cid, x2.cid)
 })

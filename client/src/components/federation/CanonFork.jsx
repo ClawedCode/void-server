@@ -48,7 +48,7 @@ export const ForkBranches = ({ forks, onFollow, busy }) => (
                 <button
                   type="button"
                   className={BTN}
-                  disabled={busy === branch.cid}
+                  disabled={busy === true || busy === branch.cid}
                   onClick={() => onFollow({ cid: branch.cid, seq: fork.seq + 1 }, branch.followed)}
                 >
                   {branch.followed ? 'Keep this branch' : 'Follow this branch'}

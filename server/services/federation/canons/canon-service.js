@@ -11,9 +11,10 @@
 // Unsubscribing keeps the entry (active false): nothing is deleted, the canon's memories only leave recall.
 //
 // The pin: `checkpoint` is the version the owner chose to follow (on subscribing, or by following a branch) and
-// `lastHead` the last version this server accepted since. The followed head only advances to descendants of
-// lastHead; a fork anywhere holds it there until the owner follows a branch (canon-state.js). A canon created
-// here is pinned at its genesis, with an inactive entry.
+// `lastHead` the last version this server accepted since. The followed line runs from the checkpoint through
+// lastHead and on, one counted version at a time; a fork on it holds the head until the owner follows a branch
+// (canon-state.js), whose versions are then fetched forward. A canon created here is pinned at its genesis, with an
+// inactive entry. Only what the owner needs to see is kept (admitVersion, prune).
 const { HttpError } = require('../../../lib/http-error')
 const { readJson, updateJson } = require('../../../lib/atomic-json')
 const { dataPath } = require('../../../utils/data-dir')
@@ -30,20 +31,14 @@ const IMPORTS_PER_SYNC = 25
 // Documents taken from one peer's answer for one canon per sync, and versions walked back to the genesis
 const MAX_DOCS_PER_PEER = 10000
 const DOCS_PAGE = 1000
-// Documents kept per canon. Versions and approvals: signed by a steward of the version before, and once the canon
-// is pinned only those after the pin (history before it is pruned), one approval per version and signer, and at
-// most this many per signer key after the pin, so one key cannot crowd out the others. Proposals no version
-// accepted: bounded per author and overall, the oldest of keys with no standing dropped first.
-const MAX_PER_SIGNER = 500
-// Versions after the counted versions a new one may follow: at most this many per version followed and in all;
-// of them, versions not counted yet (waiting for approvals) at most PENDING_* (the oldest with no approval goes
-// when a new one comes)
-const MAX_KIDS = 16
-const MAX_AHEAD = 2000
-const PENDING_PER_PARENT = 8
-const PENDING_PER_CANON = 64
+// Documents kept per canon: what the owner needs to see (the followed line, the first version of each branch off it,
+// the versions waiting after its end) and their approvals, bounded by the stewards of each version on the line rather
+// than by counts (ADR 0028). Proposals no version accepts are bounded per author and overall, the oldest of keys with
+// no standing dropped first.
 const MAX_OPEN_PROPOSALS = 200
 const MAX_REFUSED = 10000
+// Approvals held during one sync for versions that do not count without them
+const MAX_SUPPORT = 1000
 const MAX_PROPOSALS_PER_AUTHOR = 20
 // A document dated further ahead than this is refused (createdAt is only ever shown, but a date from the future is
 // a lie the owner should not be shown)
@@ -109,10 +104,7 @@ const applyProposals = (records, proposals) => {
 }
 
 function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, graph, features, file = dataPath('federation', 'canon-subscriptions.json'), now = () => new Date(), limits = {} }) {
-  const {
-    perSigner = MAX_PER_SIGNER, openProposals = MAX_OPEN_PROPOSALS, proposalsPerAuthor = MAX_PROPOSALS_PER_AUTHOR,
-    pendingPerParent = PENDING_PER_PARENT, pendingPerCanon = PENDING_PER_CANON, kids = MAX_KIDS, ahead = MAX_AHEAD
-  } = limits
+  const { openProposals = MAX_OPEN_PROPOSALS, proposalsPerAuthor = MAX_PROPOSALS_PER_AUTHOR } = limits
   // (canon, CID) pairs a peer listed that can never be kept for that canon (not a valid document, another canon's,
   // signed by a key that is not a steward), not fetched again (bounded; forgotten on restart). Refusals that depend
   // on what is held or followed here are not remembered.
@@ -163,8 +155,8 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
 
   // ---- admission ----
 
-  // The canon's held documents as the log lists them, counted as this server follows the canon: the versions a new
-  // version or approval may follow (`allowed`), and the region after them
+  // The canon's held documents as the log lists them, counted as this server follows the canon (countCanon): the
+  // followed line, its end (`tip`) and what each version is followed by
   const heldIndex = async (canon) => {
     const held = await store.list({ canon })
     // A log line written without these fields takes them from the document
@@ -175,74 +167,92 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
     const sub = (await readSubs()).subscriptions[canon]
     const pin = pinOf(sub)
     const tree = countCanon(canon, held.map((e) => ({ cid: e.cid, doc: e })), { pin, checkpoint: sub?.checkpoint ?? pin })
-    const byCid = new Map(held.map((e) => [e.cid, e]))
-    const allowed = tree?.allowedParents ?? new Set()
-    const inRegion = (cid) => {
-      const e = byCid.get(cid)
-      return Boolean(e && e.kind === 'version' && e.prev && allowed.has(e.prev))
+    return { held, byCid: new Map(held.map((e) => [e.cid, e])), tree, pinned: Boolean(tree?.pinDoc), pinMissing: Boolean(pin) && !tree?.pinDoc }
+  }
+
+  // Whether a verified version may be kept for `canon`, and which held versions it replaces. It follows a version on
+  // the followed line and is signed by a steward of that version. If it counts (with the approvals that came with it,
+  // `support`) it is kept, at most two per steward after each version (two from one key are evidence of a fork); one
+  // that does not count yet is kept only after the end of the line, one per steward, a newer one replacing that
+  // steward's. A third counted one from a key is refused, unless the owner asked for it (`owner`): then it takes the
+  // place of that key's newer one off the line. Nothing that follows a version off the line is kept: a branch is
+  // its first version.
+  const admitVersion = async (canon, cid, doc, { support = [], owner = false } = {}) => {
+    const { held, byCid, tree, pinned } = await heldIndex(canon)
+    const prev = byCid.get(doc.prev)
+    if (!prev || prev.kind !== 'version' || prev.seq !== doc.seq - 1) throw new HttpError(400, `Version ${cid} follows a version that is not held`)
+    if (!prev.stewards.includes(doc.author)) throw permanent(`Version ${cid} is signed by a key that is not a steward of the version it follows`)
+    if (!tree?.lineSet.has(doc.prev)) {
+      if (!tree?.counted.has(doc.prev)) throw new HttpError(400, `Version ${cid} follows a version that does not count yet`)
+      throw new HttpError(400, pinned ? `Version ${cid} does not follow the version this server follows or one counted after it` : `Version ${cid} follows a branch: choose it to see more of it`)
     }
-    return { held, byCid, tree, pin: tree?.pinDoc ? pin : null, allowed, inRegion }
+    const signers = new Set([doc.author, ...support.filter((a) => a.kind === 'approve' && a.target === cid).map((a) => a.author)])
+    const counts = [...signers].filter((k) => prev.stewards.includes(k)).length >= prev.threshold
+    if (!counts && doc.prev !== tree.tip.cid) throw new HttpError(400, `Version ${cid} waits for approvals, and only versions after the current one wait here`)
+    const theirs = held.filter((e) => e.kind === 'version' && e.prev === doc.prev && e.author === doc.author && e.cid !== cid)
+    const waiting = theirs.filter((e) => !tree.counted.has(e.cid)).map((e) => e.cid)
+    const kept = theirs.filter((e) => tree.counted.has(e.cid))
+    if (kept.length < 2) return waiting
+    const already = `This key already signed two versions that count after version ${prev.seq}`
+    if (!counts || !owner) throw new HttpError(409, already)
+    const room = kept.filter((e) => !tree.lineSet.has(e.cid)).pop()
+    if (!room) throw new HttpError(409, already)
+    return [room.cid, ...waiting]
   }
 
   // Whether a verified document may be kept for `canon`. Every one: it belongs to the canon and is not dated in the
-  // future. A version: signed by a steward of the version it follows, which is held and counted, and (once pinned)
-  // is the pin, a counted descendant, or the pin's predecessor while the pin was not chosen; at most `kids` after
-  // one version and `ahead` in all; one that does not count yet is one of a few pending (per version followed, and
-  // in all), and is never followed by another stored version until it counts; `perSigner` per key. An approval: by a
-  // steward of the version before its target, of a version in that region (or of a genesis not followed yet), once
-  // per version and signer, `perSigner` per key. Resolves 'duplicate' for an approval already held in another copy;
-  // throws 400 (`permanent` when nothing here could make it acceptable) or 409.
-  const admit = async (canon, cid, doc) => {
+  // future. A version: admitVersion (resolves the CIDs it replaces). An approval: of a held version, by a steward of
+  // the version before it, not its own author (who signed it already), once per version and signer (resolves
+  // 'duplicate' for another copy). A proposal: of a held version. Throws 400 (`permanent` when nothing here could
+  // make it acceptable) or 409.
+  const admit = async (canon, cid, doc, options) => {
     if (canonOf(doc, cid) !== canon) throw permanent(`Canon document ${cid} belongs to another canon`)
     if (Date.parse(doc.createdAt) > now().getTime() + MAX_SKEW_MS) throw new HttpError(400, `Canon document ${cid} is dated in the future (${doc.createdAt})`)
-    if (doc.kind === 'version' && doc.seq === 1) return
-    const { held, byCid, tree, pin, allowed, inRegion } = await heldIndex(canon)
-    const region = held.filter((e) => e.kind === 'version' && inRegion(e.cid))
-    if (doc.kind === 'version') {
-      const prev = byCid.get(doc.prev)
-      if (!prev || prev.kind !== 'version' || prev.seq !== doc.seq - 1) throw new HttpError(400, `Version ${cid} follows a version that is not held`)
-      if (!prev.stewards.includes(doc.author)) throw permanent(`Version ${cid} is signed by a key that is not a steward of the version it follows`)
-      if (!allowed.has(doc.prev)) {
-        throw new HttpError(400, pin ? `Version ${cid} does not follow the version this server follows or one counted after it` : `Version ${cid} follows a version that does not count yet`)
-      }
-      if (region.filter((e) => e.author === doc.author).length >= perSigner) throw new HttpError(409, `This key already signed ${perSigner} versions of this canon`)
-      if (region.length >= ahead || region.filter((e) => e.prev === doc.prev).length >= kids) throw new HttpError(409, `Canon ${canon} holds as many versions ahead as it keeps`)
-      if (prev.threshold <= 1) return
-      // Not counted yet: one of a few pending, the oldest with no approval making room
-      const pending = region.filter((e) => !tree.counted.has(e.cid))
-      const parentFull = pending.filter((e) => e.prev === doc.prev).length >= pendingPerParent
-      const canonFull = pending.length >= pendingPerCanon
-      if (!parentFull && !canonFull) return
-      const approved = new Set(held.filter((e) => e.kind === 'approve').map((e) => e.target))
-      const room = pending
-        .filter((e) => !approved.has(e.cid) && (canonFull || e.prev === doc.prev))
-        .sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0))[0]
-      if (!room) throw new HttpError(409, `Canon ${canon} holds as many versions waiting for approvals as it keeps`)
-      await store.drop(room.cid)
-      return
-    }
-    const target = byCid.get(doc.target)
-    if (!target || target.kind !== 'version') throw new HttpError(400, `Canon ${doc.kind} ${cid} names a version that is not held`)
-    if (doc.kind !== 'approve') return
-    const before = target.seq === 1 ? target : byCid.get(target.prev)
+    if (doc.kind === 'version') return doc.seq === 1 ? [] : admitVersion(canon, cid, doc, options)
+    const target = await store.get(doc.target)
+    if (!target || target.doc.kind !== 'version' || canonOf(target.doc, doc.target) !== canon) throw new HttpError(400, `Canon ${doc.kind} ${cid} names a version that is not held`)
+    if (doc.kind !== 'approve') return []
+    const before = target.doc.seq === 1 ? target : await store.get(target.doc.prev)
     if (!before) throw new HttpError(400, `Approval ${cid} is of a version whose version before is not held`)
-    if (!before.stewards.includes(doc.author)) throw permanent(`Approval ${cid} is signed by a key that is not a steward`)
-    if (!inRegion(doc.target) && !(target.seq === 1 && !pin)) throw new HttpError(400, `Approval ${cid} is of a version at or before the one this server follows`)
-    if (held.some((e) => e.kind === 'approve' && e.target === doc.target && e.author === doc.author)) return 'duplicate'
-    const signed = held.filter((e) => e.kind === 'approve' && e.author === doc.author && (inRegion(e.target) || e.target === canon))
-    if (signed.length >= perSigner) throw new HttpError(409, `This key already signed ${perSigner} approvals of this canon`)
+    if (!before.doc.stewards.includes(doc.author)) throw permanent(`Approval ${cid} is signed by a key that is not a steward`)
+    if (doc.author === target.doc.author) throw permanent(`Approval ${cid} is by the version's own author, which counts for nothing`)
+    if ((await store.list({ canon })).some((e) => e.kind === 'approve' && e.target === doc.target && e.author === doc.author)) return 'duplicate'
+    return []
   }
 
-  // Once the canon is pinned, the history off the accepted line is not needed to verify anything: versions that are
-  // neither on the line up to the pin nor in the region after it are dropped, with their approvals. The accepted
-  // line and its approvals are kept (servers pinned further back verify them from here).
+  // Drops what the owner does not need to see: versions before the followed line (but the genesis), after a version
+  // off it, counted ones past two per key after a version, waiting ones that do not follow the end of the line or
+  // past one per key, and approvals of versions not kept (or that count for nothing, or repeat one held)
   const prune = async (canon) => {
-    const { held, byCid, pin, inRegion } = await heldIndex(canon)
-    if (!pin) return 0
-    const line = new Set()
-    for (let e = byCid.get(pin); e && !line.has(e.cid); e = e.prev ? byCid.get(e.prev) : null) line.add(e.cid)
-    const keep = (cid) => cid === canon || line.has(cid) || inRegion(cid)
-    const drop = held.filter((e) => (e.kind === 'version' && !keep(e.cid)) || (e.kind === 'approve' && !keep(e.target)))
+    const { held, byCid, tree, pinMissing } = await heldIndex(canon)
+    if (!tree || pinMissing) return 0
+    const keep = new Set([canon, ...tree.line.map((v) => v.cid)])
+    for (const parent of tree.line) {
+      const after = tree.childrenOf(parent.cid)
+      const perKey = new Map()
+      for (const v of [...after.filter((x) => tree.lineSet.has(x.cid)), ...after.filter((x) => !tree.lineSet.has(x.cid) && tree.counted.has(x.cid))]) {
+        const n = (perKey.get(v.doc.author) ?? 0) + 1
+        perKey.set(v.doc.author, n)
+        if (n <= 2) keep.add(v.cid)
+      }
+      if (parent !== tree.tip) continue
+      const waiting = new Set()
+      for (const v of after.filter((x) => !tree.counted.has(x.cid)).reverse()) {
+        if (waiting.has(v.doc.author) || (perKey.get(v.doc.author) ?? 0) >= 2) continue
+        waiting.add(v.doc.author)
+        keep.add(v.cid)
+      }
+    }
+    const signed = new Set()
+    const approvalKept = (e) => {
+      const target = byCid.get(e.target)
+      const before = target && (target.seq === 1 ? target : byCid.get(target.prev))
+      const key = `${e.target} ${e.author}`
+      if (!keep.has(e.target) || !before?.stewards.includes(e.author) || e.author === target.author || signed.has(key)) return false
+      signed.add(key)
+      return true
+    }
+    const drop = held.filter((e) => (e.kind === 'version' && !keep.has(e.cid)) || (e.kind === 'approve' && !approvalKept(e)))
     for (const e of drop) await store.drop(e.cid)
     if (drop.length) console.log(`📜 Canon ${canon}: pruned ${drop.length} documents off the version followed`)
     return drop.length
@@ -280,9 +290,15 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
     if (drop.size) console.log(`📜 Canon ${canon}: dropped ${drop.size} proposals over the cap`)
   }
 
-  const storeDoc = async (canon, cid, bytes, doc, origin) => {
-    if ((await admit(canon, cid, doc)) === 'duplicate') return
+  // Stores an admitted document, dropping the versions it replaces (and their approvals)
+  const storeDoc = async (canon, cid, bytes, doc, origin, options) => {
+    const replaced = await admit(canon, cid, doc, options)
+    if (replaced === 'duplicate') return
     const { added } = await store.add({ cid, bytes, origin })
+    if (replaced.length) {
+      const gone = new Set(replaced)
+      for (const e of (await store.list({ canon })).filter((x) => gone.has(x.cid) || (x.kind === 'approve' && gone.has(x.target)))) await store.drop(e.cid)
+    }
     if (added && doc.kind === 'propose') await trimProposals(canon)
     await offerToIpfs(cid, bytes)
   }
@@ -336,8 +352,11 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
 
   // A document and what it depends on (the versions back along prev, from the one a proposal or approval names, to
   // one held or the genesis), each checked against the canon (`canon`, when the caller expects one) before any is
-  // stored, then stored oldest first so every one is admitted after the version it follows
-  const fetchWithDependencies = async (cid, { from, canon: expected } = {}) => {
+  // stored, then stored oldest first so every one is admitted after the version it follows. The version an approval
+  // names is admitted with that approval, and with the other approvals of it in `support` (target CID -> [{ cid,
+  // bytes, doc }], kept by the caller across a sync), so a version that counts only with them is not refused for
+  // arriving before them. `owner`: the owner asked for this document (admitVersion).
+  const fetchWithDependencies = async (cid, { from, canon: expected, owner = false, support = null } = {}) => {
     const held = await store.get(cid)
     if (held) {
       const canon = canonOf(held.doc, cid)
@@ -356,15 +375,30 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
       chain.push({ cid: next, ...got })
       next = before(got.doc)
     }
-    for (const d of chain.reverse()) await storeDoc(canon, d.cid, d.bytes, d.doc, 'received')
+    const approval = first.doc.kind === 'approve' ? chain[0] : null
+    const backing = approval ? [approval, ...(support?.get(approval.doc.target) ?? []).filter((x) => x.cid !== cid)] : []
+    if (approval && chain.length > 1 && support) {
+      const total = [...support.values()].reduce((n, list) => n + list.length, 0)
+      if (total < MAX_SUPPORT) support.set(approval.doc.target, backing)
+    }
+    for (const d of chain.reverse()) {
+      if (d === approval) continue
+      await storeDoc(canon, d.cid, d.bytes, d.doc, 'received', { owner, support: d.cid === approval?.doc.target ? backing.map((x) => x.doc) : [] })
+      if (d.cid !== approval?.doc.target) continue
+      // The approvals it was admitted with
+      for (const x of backing.filter((y) => y !== approval)) await storeDoc(canon, x.cid, x.bytes, x.doc, 'received').catch(() => null)
+      support?.delete(d.cid)
+    }
+    if (approval) await storeDoc(canon, approval.cid, approval.bytes, approval.doc, 'received')
     return { cid, kind: first.doc.kind, canon }
   }
 
   // Every document of the canon the chosen peers hold that is not held here, a page of CIDs at a time, each fetched
-  // with what it depends on (from that peer first) and admitted for this canon only
+  // with what it depends on (from that peer first) and admitted for this canon only; then what is not needed goes
   const gather = async (canon) => {
     let fetched = 0
     const problems = []
+    const support = new Map()
     for (const peer of selectedPeers()) {
       for (let offset = 0, seen = 0; offset !== null && seen < MAX_DOCS_PER_PEER;) {
         const answer = await fetchPeer(peer, `${DOCS_PATH(canon)}?offset=${offset}`, { timeout: PEER_TIMEOUT_MS, maxBytes: 262144 })
@@ -373,7 +407,7 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
         seen += page.length
         for (const cid of page) {
           if (refused.has(refusedKey(canon, cid)) || (await store.has(cid))) continue
-          const got = await fetchWithDependencies(cid, { from: peer, canon }).catch((err) => {
+          const got = await fetchWithDependencies(cid, { from: peer, canon, support }).catch((err) => {
             if (err?.permanent) noteRefused(canon, cid)
             problems.push(`${cid}: ${err.message}`)
             return null
@@ -385,6 +419,7 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
       }
     }
     if (problems.length) console.log(`⚠️ Canon ${canon}: ${problems.length} documents from peers could not be taken (${problems.slice(0, 3).join('; ')})`)
+    await prune(canon)
     return { fetched }
   }
 
@@ -522,7 +557,7 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
   const importDoc = async (cid) => {
     assertCid(cid, 'canon document')
     if (!features.isEnabled('federation')) throw new HttpError(409, 'The federation feature is off.')
-    return fetchWithDependencies(cid)
+    return fetchWithDependencies(cid, { owner: true })
   }
 
   // ---- subscriptions ----
@@ -567,7 +602,7 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
 
   // A version the owner may follow: held (or fetched) for this canon, and counted
   const checkFollowable = async (canon, version) => {
-    await fetchWithDependencies(version, { canon })
+    await fetchWithDependencies(version, { canon, owner: true })
     const state = await stateOf(canon)
     if (!state.versions.some((v) => v.cid === version && v.counted)) throw new HttpError(400, 'That version is not one its stewards signed enough to count')
   }
@@ -586,8 +621,11 @@ function createCanonService({ store, wallet, ipfs, peers, fetchPeer, importer, g
     })
     console.log(`📜 Canon ${canon}: following version ${version}`)
     await prune(canon)
-    const sync = active ? await syncCanon(canon).catch((err) => ({ error: err.message })) : null
-    return { canon, pin: version, sync }
+    // The branch is fetched forward from peers now: nothing after its first version was kept before
+    if (active) return { canon, pin: version, sync: await syncCanon(canon).catch((err) => ({ error: err.message })) }
+    if (features.isEnabled('federation')) await gather(canon).catch((err) => console.log(`⚠️ Canon ${canon}: could not fetch the branch followed: ${err.message}`))
+    await advance(canon)
+    return { canon, pin: version, sync: null }
   }
 
   const unsubscribe = async (canon) => {

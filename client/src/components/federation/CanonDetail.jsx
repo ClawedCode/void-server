@@ -303,18 +303,21 @@ const CanonDetail = ({ canon, onChanged }) => {
       {!view.followed && proposed && (
         <Section title="Choose the version you follow">
           <p className="text-sm text-void-fg-secondary">
-            You do not follow a version of this canon yet. Confirm this one as your checkpoint: the
-            canon then only moves to versions its stewards sign after it.
+            {view.forked
+              ? `You do not follow a version of this canon yet, and it forked after version ${proposed.seq}: choose a branch below. It becomes your checkpoint, and the canon goes on along it.`
+              : 'You do not follow a version of this canon yet. Confirm this one as your checkpoint: the canon then only moves to versions its stewards sign after it.'}
           </p>
           <ProposedVersion version={proposed} />
-          <button
-            type="button"
-            className={PRIMARY}
-            disabled={busy === proposed.cid}
-            onClick={() => follow(proposed, false)}
-          >
-            Follow version {proposed.seq}
-          </button>
+          {!view.forked && (
+            <button
+              type="button"
+              className={PRIMARY}
+              disabled={busy === proposed.cid}
+              onClick={() => follow(proposed, false)}
+            >
+              Follow version {proposed.seq}
+            </button>
+          )}
         </Section>
       )}
 
