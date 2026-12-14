@@ -23,4 +23,12 @@ A Strudel track can play sample files from `data/audio/samples/`, named in its c
 - The stored code of a peer track can differ from the code received, by the sample names only. `provenance.samples` says which names changed, and the code shown for review is the code that runs.
 - Peer files show up in **Audio › Samples** next to the owner's, with the tracks that use them. Deleting a peer track deletes the files it brought that no other track uses.
 
+## Amendment: relay-only peers
+
+Added with [#350](https://github.com/ClawedCode/void-server/issues/350).
+
+- **The files travel inside the export.** A server that cannot fetch from the exporter, because it reaches it only through the relay or by hand, gets the files in the export itself. The owner's export can carry `sampleFiles: { <sha256>: <base64> }` beside the signed manifest, as many as fit within `FEDERATION_MAX_BODY_SIZE`. A relayed `audio_share` can carry them the same way. A carried file is bound to the signature by its hash: it is kept only when its bytes hash to an entry of the signed manifest, and it then passes the same checks as a fetched file.
+- **The relay still carries no server-to-server requests.** Asking for each file over the hub would rest on the hub's word for who is asking ([FEDERATION.md](../FEDERATION.md#relay-only-peers)), so that was not built. A peer's own export request never carries the files: a peer that can reach the exporter fetches them by hash.
+- **Missing files are fetched again.** A later import from the same server retries the files its tracks still lack, by the hash recorded when each track arrived. The owner can also retry from the track's page. The code already names the content names, so it does not change.
+
 Sources: [#343](https://github.com/ClawedCode/void-server/issues/343), [FEDERATION.md](../FEDERATION.md#sample-files), [ADR 0015](0015-audio-engines.md).
