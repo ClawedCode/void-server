@@ -19,6 +19,7 @@ const { HttpError } = require('../lib/http-error');
 const { isSpaceId } = require('./memory-scope');
 const chatTree = require('./chat-tree');
 const { getChatSettings } = require('./chat-settings');
+const { qualitySignals, forkSignals, signalFor, RATINGS } = require('./ai/quality-signals');
 
 const { CURRENT_SCHEMA_VERSION, MAIN_BRANCH_ID } = chatTree;
 
@@ -374,6 +375,36 @@ async function getMessages(chatId, options = {}) {
 }
 
 /**
+ * Rate an AI reply: 'up' (useful), 'down' (a miss) or 'none' (take the rating back). The rating is kept on the
+ * message (rating, ratedAt) and appended to the quality signal log, where a later rating supersedes an earlier one.
+ * Throws an HttpError: 400 for a bad value or a message that is not a reply, 404 for a missing chat or message.
+ */
+async function rateMessage(chatId, messageId, value) {
+  if (!RATINGS.includes(value)) throw new HttpError(400, `rating must be one of: ${RATINGS.join(', ')}`);
+
+  let rated = null;
+  const result = await mutateChat(chatId, (chat) => {
+    const msg = Object.hasOwn(chat.messages || {}, messageId) ? chat.messages[messageId] : null;
+    if (!msg) throw new HttpError(404, `Message "${messageId}" not found`);
+    if (msg.role !== 'assistant') throw new HttpError(400, 'Only AI replies can be rated');
+
+    // An annotation, not a turn: the chat's updatedAt (its place in the chat list) stays as it is
+    if (value === 'none') {
+      delete msg.rating;
+      delete msg.ratedAt;
+    } else {
+      msg.rating = value;
+      msg.ratedAt = new Date().toISOString();
+    }
+    rated = msg;
+    return { success: true, message: msg };
+  }, { throwIfMissing: true });
+
+  await qualitySignals.record(signalFor('rating', chatId, rated, { value }));
+  return result;
+}
+
+/**
  * Clear all messages in a chat (resets all branches to empty) and remove its turn logs, whose
  * prompts would otherwise stay listed and turn numbers restart over them
  */
@@ -442,9 +473,17 @@ async function exportChat(chatId, format = 'json', branchId = null) {
 
 /**
  * Create a new branch forking from a specific message. Throws a 404 HttpError for a missing chat or fork point.
+ * The fork is also a quality signal about the replies around the fork point (ai/quality-signals.js).
  */
-function createBranch(chatId, options = {}) {
-  return mutateChat(chatId, chat => chatTree.createBranch(chat, options), { throwIfMissing: true });
+async function createBranch(chatId, options = {}) {
+  let signals = [];
+  const result = await mutateChat(chatId, (chat) => {
+    // Read before the branch is added: the signals describe the branch being left
+    signals = forkSignals(chat, chatId, options.forkPointMessageId);
+    return chatTree.createBranch(chat, options);
+  }, { throwIfMissing: true });
+  await qualitySignals.recordAll(signals);
+  return result;
 }
 
 /**
@@ -593,6 +632,7 @@ module.exports = {
   deleteChat,
   addMessage,
   getMessages,
+  rateMessage,
   clearMessages,
   getChatHistory,
   setFoldState,

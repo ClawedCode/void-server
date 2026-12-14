@@ -21,6 +21,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0015](0015-audio-engines.md) | Audio engines: Tone.js built in, copyleft engines installed by the owner | Accepted |
 | [0016](0016-records-remote-pin-by-cid.md) | Records are pinned remotely by their CID, never re-uploaded | Accepted |
 | [0017](0017-embedding-model-versioning.md) | Every memory records the model that embedded it | Accepted |
+| [0018](0018-response-quality-signals.md) | Response quality: separate local signals, never one score | Accepted |
 | [0019](0019-explainable-memory-recall.md) | Memory recall is explainable: graph in the fusion, decay shielded by importance, budgeted context, cited replies | Accepted |
 
 ## Writing a new record
