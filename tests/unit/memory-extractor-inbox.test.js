@@ -53,6 +53,14 @@ test('with auto-approve on, model memories are saved straight away with the chat
   assert.equal(saved[0].md.scope, 'space:work')
 })
 
+test('memories saved straight away from chat are queued for the local model\'s analysis; held ones are not', async () => {
+  const analyzed = []
+  const save = async (m) => ({ saved: m.length, memories: m.map((_, i) => ({ id: `mem_${i}` })) })
+  await extractor.processResponse(reply, meta, { inbox: fakeInbox(true), save, analyze: (list) => analyzed.push(...list.map(x => x.id)) })
+  assert.deepEqual(analyzed, ['mem_0'])
+  await extractor.processResponse(reply, meta, { inbox: fakeInbox(false), save, analyze: () => assert.fail('a held memory is analysed only once approved') })
+})
+
 test('a reply without memory tags touches neither the inbox nor the graph', async () => {
   const inbox = { getSettings: async () => assert.fail('no settings read'), propose: async () => assert.fail('nothing proposed') }
   const out = await extractor.processResponse('plain reply', meta, { inbox, save: async () => assert.fail('nothing saved') })

@@ -125,6 +125,17 @@ test('approve writes through the create path with the owner edits, then forgets 
   assert.deepEqual(again.skipped.map(s => s.reason), ['recently-decided'])
 })
 
+test('onApproved runs after a complete approval (the shared inbox queues model proposals for analysis), never after a failed one', async (t) => {
+  const approved = []
+  const { inbox } = setup(t, { onApproved: (item, memory) => approved.push([item.kind, memory.id]) })
+  const { held: [model] } = await inbox.propose([modelProposal('Ana likes cats')])
+  await inbox.approve(model.id)
+  assert.deepEqual(approved, [['model', 'mem_1']])
+  const failing = setup(t, { createMemory: async () => { throw new Error('graph down') }, onApproved: () => assert.fail('not on a failed approval') })
+  const { held: [item] } = await failing.inbox.propose([modelProposal('Ana likes dogs')])
+  await assert.rejects(failing.inbox.approve(item.id), /graph down/)
+})
+
 test('approve without edits keeps the proposed scope', async (t) => {
   const { inbox, created } = setup(t)
   const { held: [item] } = await inbox.propose([modelProposal('Ana likes cats')])
