@@ -27,6 +27,7 @@ const { writeJsonAtomic } = require('../../lib/atomic-json');
 const { peerRequest } = require('./peer-http');
 const { isSafeId } = require('../../lib/safe-path');
 const { LIMITS } = require('../../lib/audio-render/validate');
+const sampleShare = require('./audio-sample-share');
 
 const SYNC_STATE_PATH = dataPath('audio', 'sync-state.json');
 // Tracks from peers that may wait for review at once; further ones are refused, never pushed out unseen
@@ -265,6 +266,9 @@ async function exportTracks(filters = {}) {
     signingErrors = signResult.errors;
   }
 
+  // The sample files the tracks use, by hash: peers fetch the ones they lack (audio-sample-share.js)
+  const samples = await sampleShare.exportSampleRefs(exportedTracks);
+
   // Create manifest
   const manifest = {
     version: '1.0',
@@ -277,7 +281,8 @@ async function exportTracks(filters = {}) {
     filters: options,
     count: exportedTracks.length,
     contentHashes: exportedTracks.map(t => t.federation.contentHash),
-    itemHashes: exportedTracks.map(digestOf)
+    itemHashes: exportedTracks.map(digestOf),
+    ...(samples.length ? { samples } : {})
   };
 
   const signature = federation.sign(manifest);
@@ -287,6 +292,43 @@ async function exportTracks(filters = {}) {
     signature,
     tracks: exportedTracks,
     signingErrors: signingErrors.length > 0 ? signingErrors : undefined
+  };
+}
+
+// The tracks an export may include, with their code: approved and with a plain id
+async function exportableTracks() {
+  const out = [];
+  for (const track of await libraryService.getAllTracks()) {
+    if (!isSafeId(track.id) || libraryService.needsReview(track)) continue;
+    const full = await libraryService.getTrackById(track.id);
+    if (full?.audioCode && !libraryService.needsReview(full)) out.push(full);
+  }
+  return out;
+}
+
+/**
+ * The bytes of a sample file, by its sha256, that a track this server would export uses, or null: what
+ * GET /api/federation/audio/samples/:sha256 serves a peer
+ */
+async function exportableSample(hash) {
+  return sampleShare.findExportableSample(hash, exportableTracks);
+}
+
+// Fetches a sample file by hash from the server that made an export (over HTTP; a relay-only peer has
+// no address to fetch from) -> { bytes } or { error }
+function sampleFetcher(federation, sourceServerId, isSelfImport) {
+  if (isSelfImport) return async () => ({ error: 'This server no longer has the file' });
+  return async (hash) => {
+    const peer = federation.getPeer(sourceServerId);
+    if (!peer?.endpoint) return { error: 'The peer has no address to fetch sample files from' };
+    const res = await peerRequest(peer.endpoint, `/api/federation/audio/samples/${hash}`, {
+      signedBy: federation,
+      audience: sourceServerId,
+      raw: true,
+      maxBytes: sampleShare.MAX_SAMPLE_FILE_BYTES,
+      timeout: 60000
+    });
+    return res.ok ? { bytes: res.bytes } : { error: res.error || 'Not received' };
   };
 }
 
@@ -340,6 +382,9 @@ async function importTracks(exportData, options = {}) {
   const existingIds = new Set(library.map(t => t.id));
   let pending = library.filter(libraryService.needsReview).length;
   const results = { imported: 0, skipped: 0, duplicates: [], errors: [], signatureErrors: [] };
+  // Sample files: fetched by hash from the exporter (options.fetchSample in tests), within one budget
+  const fetchSample = options.fetchSample || sampleFetcher(federation, sourceServerId, isSelfImport);
+  const sampleBudget = { bytes: sampleShare.MAX_IMPORT_SAMPLE_BYTES };
 
   for (const track of tracks) {
     const problem = trackProblem(track);
@@ -389,7 +434,16 @@ async function importTracks(exportData, options = {}) {
       importedBy: federation.identity.serverId,
       signer: verdict.valid ? verdict.signer : null
     });
-    const stored = options.dryRun || await libraryService.addTrack(localId, track.audioCode, metadata).catch(err => {
+    // The sample files the code uses come along; the code then names them where they were kept
+    let code = track.audioCode;
+    const sampleRefs = sampleShare.manifestSampleRefs(manifest, track.id);
+    if (sampleRefs.length && !options.dryRun) {
+      const received = await sampleShare.receiveSamples(code, sampleRefs, { fetchBytes: fetchSample, budget: sampleBudget });
+      code = received.code;
+      if (received.samples.length) metadata.provenance.samples = received.samples;
+    }
+
+    const stored = options.dryRun || await libraryService.addTrack(localId, code, metadata).catch(err => {
       results.errors.push({ id: track.id, error: err.message });
       return null;
     });
@@ -484,6 +538,7 @@ module.exports = {
   getSyncState,
   updateSyncState,
   getExistingContentHashes,
+  exportableSample,
   contentHashOfCode,
   trackDigest
 };

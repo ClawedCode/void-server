@@ -220,6 +220,7 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 | POST | `/gated/memories/import` | Admin, then a wallet proof at ACOLYTE (1,000,000 $CLAWED) |
 | POST | `/gated/memories/sync/:peerId` | Admin, then a wallet proof at DISCIPLE (500,000 $CLAWED) |
 | POST | `/audio/export` | Admin, or a peer at `verified` or `trusted` with a request proof |
+| GET | `/audio/samples/:sha256` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/audio/import` | Admin |
 | GET | `/audio/sync/stats` | Admin |
 | POST | `/audio/sync/:peerId` | Admin |
@@ -710,9 +711,24 @@ An audio track is code for an audio engine (Tone.js, or Strudel when installed; 
 - **The engine** travels with the track (`engine`, absent for Tone.js) and is part of what is signed: the content hash of a non-Tone.js track covers its engine, and its item hash appends the engine, so a Tone.js track hashes as it did before engines. A track for an engine this server does not know is refused ("Unknown audio engine"). A track for a known engine that is not installed here (Strudel before you install it) is imported and listed as **Needs Strudel**; it waits for review like any other, and nothing is installed on its behalf.
 - **The source** is recorded on the track: `source: "federation"` and `provenance` (`sourceServerId` from the signed manifest, never from the track's own claim, `originalId`, `contentHash`, `importedAt`, and `signer` when a signature was verified). The sender's fingerprint is not kept.
 
+- **Sample files** of a Strudel track (`'samples/<file>'` from **Audio › Samples**, [MEDIA.md](MEDIA.md#samples)) travel with it by hash; see [Sample files](#sample-files).
+
 **Review.** An imported track is stored with `review: { "status": "pending" }` and is shown in the library with a Review badge instead of a player. Until you approve it (the Approve button on the track's page, or `POST /api/audio/library/:trackId/approve`, owner only, audited as `audio.library.approve`) it is not played in the browser, not rendered and not exported or published again; you can read its code, and deleting it is the way to dismiss it. Approving takes the track's fingerprint from its code on this server, as for a track you saved yourself. Tracks imported before this review existed wait for approval too. At most 200 tracks wait at once; further ones are refused until you approve or delete some.
 
 Why tracks have no separate inbox like memories do: an imported memory would be recalled into model prompts on its own, so it is kept out of the graph until approved. A track does nothing on its own: nothing selects or runs library code automatically, and the only things that execute it are the player, the renderer and a peer that receives it, which are exactly the three things a pending track is barred from. So the hold lives on the track in the library, where its code can be read, rather than in a second store. Unlike the memory inbox, deleting a pending track leaves no tombstone: a peer can offer it again on a later sync.
+
+### Sample files
+
+A Strudel track can name sample files from `data/audio/samples/`. They are content-addressed: the export's signed manifest lists, under `samples`, each file an exported Strudel track names and this server has, as `{ track, name, sha256, size }`. Files past 16 MiB and files that are not audio are left out, and the list holds at most 32 files and 32 MiB per track and 256 files per export. The bytes are not in the export, which keeps it within the federation body caps. Instead the importing server fetches each file it does not already have from the exporter's `GET /api/federation/audio/samples/:sha256`. That route answers the same peers as the export (`verified` or `trusted`, signed request) and serves only files that a track it would export uses: never a file only a pending peer track uses, and never any other file in the directory. A manifest without `samples` is what older servers send and read; they import such a track without its files.
+
+On arrival:
+
+- **Only what was signed is kept.** A file is kept only when the code names it, the manifest lists it for that track, and the bytes that arrive have the listed size and SHA-256. Then it is checked like an upload: name rule, 16 MiB, audio sniffing. At most 128 MiB of sample data is fetched in one import.
+- **The owner's names are never taken.** A peer's file is stored as `<stem>-<first 12 hex of its sha256>.<ext>` (`kick.wav` becomes `kick-3fa2b1c9d0e1.wav`), and the peer track's code is rewritten to that name before it is stored. The exception is when the owner already has the same bytes under the name the code uses: then nothing is stored or rewritten. Because the name is derived from the content, a file that several tracks or syncs bring is fetched and stored once.
+- **A file that does not come is still renamed** in the code. The track then fails its checks with `sample-missing` instead of playing an owner's file of the same name. A file may fail to arrive because the peer did not answer, the bytes were not the listed ones, it is not audio, or the peer is relay-only and has no address to fetch from.
+- **The track keeps waiting for review.** Its `provenance.samples` lists each file as `{ name, sha256, size, storedAs, error }`, and the track's page shows where each was kept or why it was not. The files appear in **Audio › Samples**, used by the peer track. Deleting the track leaves them there to delete.
+
+References the exporter did not list (it did not have the file) are left as written, so they use a file of that name here if there is one.
 
 ## Token-Gated Access
 

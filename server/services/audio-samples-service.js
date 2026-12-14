@@ -206,7 +206,20 @@ const createAudioSamples = ({
     return { name, usedBy }
   })
 
-  return { list, get, add, remove }
+  // The file a track's 'samples/<name>' plays: the exact name, else one differing only in case (what a
+  // case-insensitive disk opens) -> { name, path, size, bytes }, or null when there is none or it is not a
+  // usable regular file of at most MAX_SAMPLE_FILE_BYTES
+  const read = async (name) => {
+    const all = await names()
+    const found = all.includes(name) ? name : all.find(n => n.toLowerCase() === String(name).toLowerCase())
+    const stat = found ? await statOf(found) : null
+    if (!stat || stat.size > MAX_SAMPLE_FILE_BYTES) return null
+    const entry = await entryOf(found, stat, null)
+    if (!entry.usable) return null
+    return { name: found, path: fileOf(found), size: stat.size, bytes: await fsp.readFile(fileOf(found)) }
+  }
+
+  return { list, get, add, remove, read }
 }
 
 let shared = null
