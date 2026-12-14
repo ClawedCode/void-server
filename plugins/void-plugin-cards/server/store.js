@@ -19,7 +19,8 @@ const createRenderStore = ({ dir, lib }) => {
     return metas.filter(Boolean).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
   }
 
-  const save = async ({ card, width, height, png }) => {
+  // requestedBy: the short name of the plugin that asked for the render over the bus, kept on the record
+  const save = async ({ card, width, height, png, requestedBy }) => {
     if ((await recordNames()).length >= MAX_RENDERS) {
       throw Object.assign(new Error(`At most ${MAX_RENDERS} renders are kept; delete some first`), { status: 409 })
     }
@@ -34,7 +35,8 @@ const createRenderStore = ({ dir, lib }) => {
       fields: card.fields,
       bytes: png.length,
       sha256: crypto.createHash('sha256').update(png).digest('hex'),
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      ...(requestedBy && { requestedBy })
     }
     await writeFileAtomic(fileOf(id, 'png'), png, { mode: 0o600 })
     await writeJsonAtomic(fileOf(id, 'json'), meta, { mode: 0o600 })

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { KeyRound, Hash, Sparkles, Gauge, AlertTriangle } from 'lucide-react';
+import { KeyRound, Hash, Sparkles, Gauge, AlertTriangle, Radio } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { ToggleSwitch, CustomSelect, confirm } from '@void/components/ui';
 import { parseIdList } from '../lib/view.js';
@@ -217,6 +217,47 @@ export const ChannelsTab = ({ settings, saveSettings }) => {
           Save allowlist
         </button>
       </form>
+    </Section>
+  );
+};
+
+// ---- Announcements: events from other plugins over the plugin bus ----
+
+export const AnnounceSection = ({ settings, saveSettings }) => {
+  const { announce, channels } = settings;
+  const channelMissing = announce.livecode && !channels.includes(announce.channelId);
+  return (
+    <Section icon={Radio} title="Announcements" testId="discord-announce-card">
+      <p className="text-sm text-text-secondary">
+        When you open a session in the Live Code plugin, the bot posts one line with its title (“Live
+        coding now: …”) in the channel you pick. It goes through the output policy and, in dry run, to
+        the outbox. Needs the Live Code plugin enabled.
+      </p>
+      <ToggleSwitch
+        label="Announce live-code sessions"
+        enabled={announce.livecode}
+        onChange={livecode => saveSettings({ announce: { livecode } })}
+        testId="discord-announce-livecode-toggle"
+      />
+      <div>
+        <span className="form-label">Channel</span>
+        <CustomSelect
+          options={[
+            { value: '', label: 'No channel' },
+            ...channels.map(id => ({ value: id, label: id })),
+          ]}
+          value={announce.channelId}
+          onChange={channelId => saveSettings({ announce: { channelId } })}
+          label="Announcement channel"
+          testId="discord-announce-channel-select"
+        />
+        <p className="text-xs text-text-tertiary mt-1">Only allowlisted channels can be picked.</p>
+      </div>
+      {channelMissing && (
+        <p className="text-sm text-warning" data-testid="discord-announce-channel-warning">
+          Pick an allowlisted channel: nothing is announced until you do.
+        </p>
+      )}
     </Section>
   );
 };

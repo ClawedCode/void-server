@@ -1,6 +1,6 @@
 {
   "name": "void-plugin-discord",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minServerVersion": "0.18.0",
   "description": "Presence bot for your own Discord server: replies when addressed in allowlisted channels, guardian-checked, dry run by default",
   "server": {
@@ -9,7 +9,10 @@
   "client": {
     "entry": "client/index.jsx"
   },
-  "capabilities": ["ai", "secrets", "notify", "worker"],
+  "capabilities": ["ai", "secrets", "notify", "worker", "bus"],
+  "bus": {
+    "subscribes": ["livecode.session-opened"]
+  },
   "nav": {
     "section": null,
     "title": "Discord",
