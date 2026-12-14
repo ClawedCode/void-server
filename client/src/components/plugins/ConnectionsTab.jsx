@@ -131,6 +131,7 @@ const ChatContextSection = ({ context, save, saving }) => {
                   </span>
                 </div>
                 <ToggleSwitch
+                  label={group.allowed ? 'Adds context' : 'Off'}
                   ariaLabel={`Chat context from ${shortName(group.plugin)}`}
                   enabled={group.allowed}
                   disabled={saving || !settings.enabled}
