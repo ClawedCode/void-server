@@ -10,8 +10,27 @@
 // Frame -> app: 'ready' | 'playing' | 'stopped' | 'blocked' | { type: 'error', error }
 //               | { type: 'progress', started, currentTime, duration }
 
+// No network source; no forms or <base>; frames, objects and workers fall under default-src 'none'.
+// navigate-to never shipped in any browser, so the frame navigating itself is not covered: see SECURITY.md.
 export const STRUDEL_PREVIEW_CSP =
-  "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src data: blob:; worker-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:";
+  "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src data: blob:; worker-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; form-action 'none'; base-uri 'none'";
+
+// WebRTC is not covered by connect-src: its constructors are removed before the build or the track runs,
+// and cannot be put back
+export const WEBRTC_GLOBALS = [
+  'RTCPeerConnection',
+  'webkitRTCPeerConnection',
+  'RTCDataChannel',
+  'RTCSessionDescription',
+  'RTCIceCandidate',
+  'RTCRtpSender',
+  'RTCRtpReceiver',
+  'RTCRtpTransceiver',
+  'RTCDtlsTransport',
+  'RTCIceTransport',
+  'RTCSctpTransport',
+  'RTCCertificate',
+];
 
 // The offline render page's seed (server/lib/audio-render/strudel/harness.js), so the player sounds like
 // the render
@@ -32,9 +51,12 @@ const utf8ToBase64 = text => {
   return btoa(binary);
 };
 
-// Runs first: seeded Math.random (the render page's generator) and a fetch that knows only the samples
+// Runs first: no WebRTC, seeded Math.random (the render page's generator) and a fetch that knows only the samples
 const sandboxScript = (seed, samples) => `
 (() => {
+  for (const name of ${inlineJson(WEBRTC_GLOBALS)}) {
+    Object.defineProperty(window, name, { value: undefined, writable: false, enumerable: false, configurable: false });
+  }
   let state = ${Number(seed) >>> 0};
   Math.random = function random () {
     state = (state + 0x6d2b79f5) | 0;

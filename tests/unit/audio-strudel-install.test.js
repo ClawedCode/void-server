@@ -40,19 +40,25 @@ const fixture = ({ build = BUILD, pkg = PKG, extra = [] } = {}) => {
   return { tarball, release }
 }
 
-// fetch stub: serves `body` for the release URL only, records every request
+// fetch stub: serves `body` for the release URL only, in 1 KiB chunks, and records every request and how
+// many chunks were read
 const stubRegistry = (body, { status = 200, headers = {} } = {}) => {
   const requests = []
+  const served = { chunks: 0 }
   const fetch = async (url) => {
     requests.push(url)
-    return {
-      ok: status >= 200 && status < 300,
-      status,
-      headers: { get: (name) => headers[name.toLowerCase()] ?? null },
-      arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength)
-    }
+    let offset = 0
+    const stream = new ReadableStream({
+      pull (controller) {
+        if (offset >= body.length) return controller.close()
+        served.chunks++
+        controller.enqueue(new Uint8Array(body.subarray(offset, offset + 1024)))
+        offset += 1024
+      }
+    })
+    return new Response(stream, { status, headers })
   }
-  return { fetch, requests }
+  return { fetch, requests, served }
 }
 
 const setup = (t, options) => {
@@ -131,6 +137,26 @@ test('registry errors and oversized packages are refused', async (t) => {
   const small = { ...release, maxTarballBytes: 10 }
   await assert.rejects(createStrudelInstall({ root, release: small, fetch: stubRegistry(tarball).fetch }).install(), /larger than 10 bytes/)
   await assert.rejects(createStrudelInstall({ root, release, fetch: stubRegistry(tarball, { headers: { 'content-length': '999999999' } }).fetch }).install(), /larger than/)
+
+  // Without a Content-Length the cap holds while streaming: reading stops at the chunk that passes it
+  const endless = stubRegistry(Buffer.alloc(64 * 1024))
+  await assert.rejects(createStrudelInstall({ root, release: { ...release, maxTarballBytes: 4096 }, fetch: endless.fetch }).install(), /larger than 4096 bytes/)
+  assert.ok(endless.served.chunks <= 6, `read ${endless.served.chunks} chunks`)
+  assert.equal(fs.existsSync(root), false)
+})
+
+test('removing while an install runs waits for it, then removes', async (t) => {
+  const { root, release, tarball } = { ...setup(t), ...fixture() }
+  let release_
+  const gate = new Promise(resolve => { release_ = resolve })
+  const slow = stubRegistry(tarball)
+  const installer = createStrudelInstall({ root, release, fetch: async (url) => { await gate; return slow.fetch(url) } })
+  const installing = installer.install()
+  const removing = installer.uninstall()
+  release_()
+  assert.equal((await installing).state, 'installed')
+  assert.equal((await removing).state, 'not-installed')
+  assert.equal(fs.existsSync(root), false)
 })
 
 test('missing or edited files show as damaged and are never loaded; reinstalling repairs', async (t) => {

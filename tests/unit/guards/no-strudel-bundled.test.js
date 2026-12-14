@@ -76,8 +76,10 @@ test('no tracked file is or contains the Strudel build', () => {
   assert.deepEqual(found, [])
 })
 
+// CI's build job sets VOID_GUARD_CLIENT_DIST after building, so there the bundle must be present
 test('the client bundle, when built, carries no Strudel code', () => {
   const dist = path.join(ROOT, 'client', 'dist')
+  if (process.env.VOID_GUARD_CLIENT_DIST) assert.ok(fs.existsSync(path.join(dist, 'index.html')), 'client/dist is built')
   const found = []
   for (const full of filesUnder(dist)) {
     const text = fs.readFileSync(full, 'latin1')

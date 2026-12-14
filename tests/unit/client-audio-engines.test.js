@@ -50,6 +50,8 @@ test('the frame document: no network in its CSP, the build inline as a data: scr
   assert.deepEqual(csp['default-src'], ["'none'"])
   assert.deepEqual(csp['connect-src'], ['data:', 'blob:'])
   assert.deepEqual(csp['worker-src'], ["'none'"])
+  assert.deepEqual(csp['form-action'], ["'none'"])
+  assert.deepEqual(csp['base-uri'], ["'none'"])
   assert.ok(!/https?:/.test(STRUDEL_PREVIEW_CSP), 'no host is allowed')
   const encoded = /src="data:text\/javascript;charset=utf-8;base64,([^"]+)"/.exec(doc)[1]
   assert.equal(Buffer.from(encoded, 'base64').toString('utf8'), build)

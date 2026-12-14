@@ -78,15 +78,29 @@ const createStrudelInstall = ({
     const signals = [AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]
     const res = await fetchFn(release.tarball, { signal: AbortSignal.any(signals), redirect: 'follow' })
     if (!res.ok) throw new Error(`The npm registry answered ${res.status} for ${release.tarball}`)
-    const declared = Number(res.headers?.get?.('content-length'))
-    if (declared > release.maxTarballBytes) throw new Error(`The package is larger than ${release.maxTarballBytes} bytes`)
-    const bytes = Buffer.from(await res.arrayBuffer())
-    if (bytes.length > release.maxTarballBytes) throw new Error(`The package is larger than ${release.maxTarballBytes} bytes`)
-    return bytes
+    const tooLarge = () => new Error(`The package is larger than ${release.maxTarballBytes} bytes`)
+    if (Number(res.headers.get('content-length')) > release.maxTarballBytes) throw tooLarge()
+    // The cap holds while reading, with or without a Content-Length: leaving the loop cancels the stream
+    const chunks = []
+    let total = 0
+    for await (const chunk of res.body) {
+      total += chunk.length
+      if (total > release.maxTarballBytes) throw tooLarge()
+      chunks.push(chunk)
+    }
+    return Buffer.concat(chunks, total)
+  }
+
+  // Install and uninstall run one at a time: a removal waits for an install in progress, and the reverse
+  let queue = Promise.resolve()
+  const exclusive = (fn) => {
+    const run = queue.then(fn)
+    queue = run.catch(() => {})
+    return run
   }
 
   // emit(line) reports progress; resolves the new status. Nothing is left behind when a step fails.
-  const install = async ({ emit = () => {}, signal } = {}) => {
+  const install = ({ emit = () => {}, signal } = {}) => exclusive(async () => {
     emit(`Fetching ${release.package}@${release.version} (${release.license}) from ${release.tarball}`)
     const tarball = await download(signal)
     const integrity = sha512Integrity(tarball)
@@ -138,13 +152,13 @@ const createStrudelInstall = ({
     }
     emit(`Installed into ${shown} (license and source in LICENSE and ${SOURCE_FILE} there)`)
     return status()
-  }
+  })
 
   // Removes every installed version -> the new status
-  const uninstall = async () => {
+  const uninstall = () => exclusive(async () => {
     await fsp.rm(root, { recursive: true, force: true })
     return status()
-  }
+  })
 
   return { status, install, uninstall, loadBuild, release }
 }
