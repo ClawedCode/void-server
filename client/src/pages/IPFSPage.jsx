@@ -681,21 +681,25 @@ const IPFSPage = () => {
                             <Globe size={16} />
                           </a>
                         )}
-                        {/* Publish to Pinata button */}
-                        {config?.pinata?.enabled && pinataStatus?.authenticated && !pin.pinata && (
-                          <button
-                            onClick={() => handlePublishToPinata(pin.cid, pin.name)}
-                            disabled={publishingCid === pin.cid}
-                            className="p-2 text-secondary hover:text-info rounded-lg hover:bg-surface disabled:opacity-50"
-                            title="Publish to Pinata"
-                          >
-                            {publishingCid === pin.cid ? (
-                              <Spinner size={16} inline />
-                            ) : (
-                              <Cloud size={16} />
-                            )}
-                          </button>
-                        )}
+                        {/* Publish to Pinata button: a re-upload, which gives a record another CID, so
+                            records are pinned by CID from Federation › Records instead */}
+                        {config?.pinata?.enabled &&
+                          pinataStatus?.authenticated &&
+                          !pin.pinata &&
+                          pin.type !== 'record' && (
+                            <button
+                              onClick={() => handlePublishToPinata(pin.cid, pin.name)}
+                              disabled={publishingCid === pin.cid}
+                              className="p-2 text-secondary hover:text-info rounded-lg hover:bg-surface disabled:opacity-50"
+                              title="Publish to Pinata"
+                            >
+                              {publishingCid === pin.cid ? (
+                                <Spinner size={16} inline />
+                              ) : (
+                                <Cloud size={16} />
+                              )}
+                            </button>
+                          )}
                         {/* Already on Pinata indicator */}
                         {pin.pinata && (
                           <span className="p-2 text-info" title="Published to Pinata">

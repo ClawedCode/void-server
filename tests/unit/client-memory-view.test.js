@@ -80,3 +80,88 @@ test('reembedSummary describes each re-embed job state in one line', async () =>
   assert.match(reembedSummary(job({ status: 'cancelled' })), /^Cancelled after 3 re-embedded, 1 skipped\. Start again/)
   assert.equal(reembedSummary(job({ status: 'failed', error: 'model gone' })), 'Failed after 3 re-embedded, 1 skipped: model gone')
 })
+
+test('provenanceBadges adds a graph badge that says where the link came from', async () => {
+  const { provenanceBadges } = await load()
+  const badges = provenanceBadges({
+    sources: ['graph'], vectorRank: null, textRank: null, graphRank: 1, graphScore: 0.4213,
+    graphVia: { id: 'mem_a', hops: 2, relations: ['RELATES_TO', 'CITES'] }, fusedScore: 0.008
+  })
+  assert.equal(badges.length, 1)
+  assert.equal(badges[0].label, 'graph #1 (0.42)')
+  assert.equal(badges[0].title, 'Linked to mem_a by RELATES_TO → CITES (2 steps)')
+  themeOnly(badges[0].className)
+})
+
+test('matchSummary names the graph as a signal', async () => {
+  const { matchSummary } = await load()
+  assert.equal(matchSummary({ matchSource: 'hybrid', provenance: { sources: ['vector', 'graph'] } }), 'vector + graph')
+})
+
+test('scoringSummary, selectionSummary and graphSummary explain a recall', async () => {
+  const { scoringSummary, selectionSummary, graphSummary } = await load()
+  assert.equal(scoringSummary({ match: 0.917, ageDays: 120.4, decay: 0.083 }), 'match 0.92 · 120d old · −8% decay')
+  assert.equal(scoringSummary({ match: 1, ageDays: null, decay: 0 }), 'match 1.00')
+  assert.equal(scoringSummary(null), '')
+
+  const budget = selectionSummary({
+    budgetTokens: 2400, baseTokens: 1200, borrowedTokens: 1200, usedTokens: 312,
+    dropped: [{ id: 'a', reason: 'budget' }, { id: 'b', reason: 'weak' }, { id: 'c', reason: 'weak' }]
+  })
+  assert.equal(budget.label, '312 of 2400 tokens (1200 + 1200 from unused history)')
+  assert.equal(budget.dropped, '1 over budget, 2 below the relevance floor')
+  assert.equal(selectionSummary({ budgetTokens: 100, baseTokens: 100, borrowedTokens: 0, usedTokens: 0, dropped: [] }).label, '0 of 100 tokens')
+  assert.equal(selectionSummary(null), null)
+
+  assert.equal(graphSummary({ graph: { hops: 1, seeds: 5, neighbours: 3 }, weights: { graph: 0.5 } }), 'graph: 1 hop from 5 seeds, 3 linked (weight 0.5)')
+  assert.equal(graphSummary({ graph: null }), null)
+})
+
+test('citationView lists cited memories first and counts them', async () => {
+  const { citationView } = await import('../../client/src/components/chat/citations.js')
+  const view = citationView([
+    { ref: 'M1', cited: false, spans: [] },
+    { ref: 'M2', cited: true, spans: [[0, 4], [9, 13]] },
+    { ref: 'M3', cited: true, spans: [[5, 9]] }
+  ])
+  assert.equal(view.label, '3 memories in context · 2 cited')
+  assert.deepEqual(view.items.map(c => [c.ref, c.status]), [['M2', 'cited 2×'], ['M3', 'cited'], ['M1', 'in context']])
+  assert.equal(citationView([{ ref: 'M1', cited: false, spans: [] }]).label, '1 memory in context')
+  assert.equal(citationView([]), null)
+  assert.equal(citationView(undefined), null)
+})
+
+test('retrievalPatch sends only the changed fields, grouped', async () => {
+  const { retrievalPatch } = await import('../../client/src/components/memories/retrievalPatch.js')
+  const current = { graph: { enabled: true, hops: 1 }, citations: { enabled: true } }
+  assert.deepEqual(retrievalPatch(current, { graph: { enabled: true, hops: 2 }, citations: { enabled: true } }), { graph: { hops: 2 } })
+  assert.deepEqual(retrievalPatch(current, current), {})
+  assert.deepEqual(retrievalPatch(null, current), {})
+})
+
+test('reembedSummary counts memories the model could not embed', async () => {
+  const { reembedSummary } = await load()
+  const done = { status: 'done', updated: 5, skipped: 0, failed: 2 }
+  assert.equal(reembedSummary(done), 'Finished: 5 re-embedded, 2 the model could not embed')
+})
+
+test('reembedReasons says why each group of memories needs embedding', async () => {
+  const { reembedReasons } = await load()
+  assert.deepEqual(reembedReasons(null), [])
+  assert.deepEqual(reembedReasons({
+    model: 'embeddinggemma',
+    byModel: [
+      { model: 'nomic-embed-text', dimension: 768, count: 40 },
+      { model: 'nomic-embed-text', dimension: 768, recorded: false, count: 9 },
+      { model: null, dimension: null, count: 3 },
+      { model: null, dimension: 384, count: 2 },
+      { model: 'embeddinggemma', dimension: 512, count: 1 }
+    ]
+  }), [
+    '40 embedded by nomic-embed-text (768-dim)',
+    '9 embedded by nomic-embed-text (768-dim, from before models were recorded)',
+    '3 with no embedding',
+    '2 at 384 dimensions (model not recorded)',
+    '1 at 512 dimensions'
+  ])
+})

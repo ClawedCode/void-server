@@ -450,3 +450,35 @@ test('a proposed id in the prefix reserved for restored records is dropped, so t
   await inbox.approve(old.id)
   assert.equal(created[1].id, undefined)
 })
+
+test('bulk approval saves the memories unembedded and embeds them afterwards in batches; one approval embeds at once', async (t) => {
+  const options = []
+  let pending = 0
+  const { inbox } = setup(t, {
+    createMemory: async (data, opts) => { options.push(opts); return { id: `mem_${options.length}`, ...data } },
+    embedPending: async () => { pending++ }
+  })
+  const { held } = await inbox.propose([modelProposal('one'), modelProposal('two'), modelProposal('three')])
+  await inbox.approve(held[0].id)
+  assert.deepEqual(options, [{ embed: true }])
+  assert.equal(pending, 0)
+
+  await inbox.bulk({ action: 'approve', ids: [held[1].id, held[2].id] })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(options.slice(1), [{ embed: false }, { embed: false }])
+  assert.equal(pending, 1, 'one batch pass for the whole approval')
+})
+
+test('a bulk approval whose embedding pass fails still reports its approvals; a bulk dismissal embeds nothing', async (t) => {
+  let pending = 0
+  const { inbox } = setup(t, { embedPending: async () => { pending++; throw new Error('model gone') } })
+  t.mock.method(console, 'log', () => {})
+  const { held } = await inbox.propose([modelProposal('one'), modelProposal('two')])
+  const approved = await inbox.bulk({ action: 'approve', ids: [held[0].id] })
+  assert.equal(approved.done.length, 1)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(pending, 1)
+  await inbox.bulk({ action: 'dismiss', ids: [held[1].id] })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(pending, 1)
+})

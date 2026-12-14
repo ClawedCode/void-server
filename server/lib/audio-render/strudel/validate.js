@@ -50,7 +50,7 @@ const checkStrudelCode = async (code, { sampleExists = async () => false } = {})
       errors.push(stringProblem(s, 'remote-url', 'Remote URLs and sample banks cannot be loaded: the render has no network'))
     } else if (local && SAMPLE_FILE.test(s.value)) {
       if (await sampleExists(local[1])) samples.add(local[1])
-      else errors.push(stringProblem(s, 'sample-missing', 'No such file in data/audio/samples'))
+      else errors.push(stringProblem(s, 'sample-missing', 'No such file in data/audio/samples: upload it in Audio › Samples'))
     } else if (SAMPLE_FILE.test(s.value)) {
       errors.push(stringProblem(s, 'sample-file', 'Sample files must be inline data: URLs or files in data/audio/samples written as \'samples/<file>\''))
     } else if (/\bgm_[a-z]/i.test(s.value)) {
@@ -62,4 +62,15 @@ const checkStrudelCode = async (code, { sampleExists = async () => false } = {})
   return { ok: errors.length === 0, errors, warnings: matchAll(masked, code, WARNINGS).sort(byPosition), samples: [...samples] }
 }
 
-module.exports = { checkStrudelCode, LOCAL_SAMPLE }
+// The data/audio/samples file names a piece of code refers to as 'samples/<file>' (in any quotes, so a
+// file is counted as used even where the checks would refuse the quoting). Comments are not code.
+const sampleNamesIn = (code) => {
+  const names = new Set()
+  for (const s of scanSource(code).strings) {
+    const local = LOCAL_SAMPLE.exec(s.value)
+    if (local && SAMPLE_FILE.test(s.value)) names.add(local[1])
+  }
+  return names
+}
+
+module.exports = { checkStrudelCode, sampleNamesIn, LOCAL_SAMPLE }

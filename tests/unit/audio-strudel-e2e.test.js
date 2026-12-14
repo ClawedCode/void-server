@@ -113,3 +113,34 @@ $: s("white*8").decay(.04).gain(rand.range(.05, .15))`
   for (let i = 0; i < first.channelData[0].length; i++) maxDiff = Math.max(maxDiff, Math.abs(first.channelData[0][i] - second.channelData[0][i]))
   assert.ok(maxDiff < 1e-5, `max difference ${maxDiff}`)
 })
+
+// Seconds at which sound starts: 5 ms windows above -26 dBFS after at least 50 ms below -46 dBFS
+const onsets = (samples, sampleRate) => {
+  const size = Math.round(sampleRate * 0.005)
+  const found = []
+  let quiet = Infinity
+  for (let start = 0; start + size <= samples.length; start += size) {
+    let peak = 0
+    for (let i = start; i < start + size; i++) peak = Math.max(peak, Math.abs(samples[i]))
+    if (peak > 0.05 && quiet * size >= 0.05 * sampleRate) found.push(start / sampleRate)
+    quiet = peak < 0.005 ? quiet + 1 : peak > 0.05 ? 0 : quiet
+  }
+  return found
+}
+
+test('real Strudel: a tempo patterned with .cps() is followed through the render', { skip: realSkip }, async () => {
+  const samplesDir = tmpDir('strudel-samples-')
+  fs.writeFileSync(path.join(samplesDir, 'blip.wav'), BLIP)
+  const installer = { release: RELEASE, loadBuild: async () => ({ version: RELEASE.version, source: realSource }), status: async () => ({ installed: true, state: 'installed' }) }
+  const engine = createStrudelEngine({ installer, pageRunner: pages, samplesDir })
+  // One blip a cycle; cycles alternate 1 s and 0.5 s, as the live player plays them
+  const code = `setcps(1)
+samples({ blip: 'samples/blip.wav' })
+$: s("blip").cps("<1 2>")`
+  const result = await engine.render({ code, durationSec: 3.4, sampleRate: 22050, channels: 1, onProgress: () => {} })
+  assert.deepEqual(result.pageErrors, [])
+  const found = onsets(result.channelData[0], result.sampleRate)
+  const expected = [0, 1, 1.5, 2.5, 3]
+  assert.equal(found.length, expected.length, `onsets ${found.join(', ')}`)
+  found.forEach((t, i) => assert.ok(Math.abs(t - expected[i]) < 0.011, `onset ${i} at ${t} s, expected ${expected[i]} s`))
+})

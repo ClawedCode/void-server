@@ -44,6 +44,22 @@ function loadFederationSettings() {
 }
 
 /**
+ * The wallets on this server the relay could sign in with, and the one it does: the one chosen in the
+ * federation settings, else the first. Read without a relay connection too (the Federation Overview).
+ */
+function relayWallets() {
+  const settings = loadFederationSettings();
+  const availableWallets = [];
+  for (const group of walletService.getWalletGroups() || []) {
+    for (const addr of group.addresses || []) {
+      availableWallets.push({ publicKey: addr.publicKey, label: addr.label || group.name || 'Wallet' });
+    }
+  }
+  const chosen = settings.authWalletPublicKey && availableWallets.find(w => w.publicKey === settings.authWalletPublicKey);
+  return { authWallet: chosen || availableWallets[0] || null, availableWallets };
+}
+
+/**
  * Save federation settings to disk
  */
 function saveFederationSettings(settings) {
@@ -519,28 +535,7 @@ class RelayClientService {
    * Get relay status including auth wallet info and available wallets
    */
   getStatus() {
-    const groups = walletService.getWalletGroups();
-    const settings = loadFederationSettings();
-
-    // Build list of all available wallets
-    const availableWallets = [];
-    for (const group of groups || []) {
-      for (const addr of group.addresses || []) {
-        availableWallets.push({
-          publicKey: addr.publicKey,
-          label: addr.label || group.name || 'Wallet'
-        });
-      }
-    }
-
-    // Determine current auth wallet (selected or first)
-    let authWallet = null;
-    if (settings.authWalletPublicKey) {
-      authWallet = availableWallets.find(w => w.publicKey === settings.authWalletPublicKey);
-    }
-    if (!authWallet && availableWallets.length > 0) {
-      authWallet = availableWallets[0];
-    }
+    const { authWallet, availableWallets } = relayWallets();
 
     return {
       connected: this.isConnected,
@@ -678,5 +673,6 @@ function getRelayClient() {
 
 module.exports = {
   RelayClientService,
-  getRelayClient
+  getRelayClient,
+  relayWallets
 };

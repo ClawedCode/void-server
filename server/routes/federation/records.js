@@ -21,6 +21,9 @@
 // POST /api/federation/records/drop-author/:author  drop every mirrored record by an author but those a memory depends on (kept counts them)
 // POST /api/federation/records/block/:author       stop mirroring an author
 // DELETE /api/federation/records/block/:author     mirror an author again; their mirrored corrections and withdrawals are applied by the next run
+// GET  /api/federation/records/remote-pins          remote pins on Pinata: whether Pinata is set up and its key may pin by CID, and every job
+// POST /api/federation/records/remote-pins/:cid     ask Pinata to pin a held record by its CID (202; 200 when a job for it is active or pinned)
+// POST /api/federation/records/remote-pins/:cid/check  ask Pinata now how a record's remote pin is doing
 
 const express = require('express');
 const { requireFederationRole, requirePeerTrustLevel } = require('../../middleware/federation-auth');
@@ -28,6 +31,7 @@ const { getRecordService } = require('../../services/federation/records/record-s
 // Loaded at startup so the inbox approval hook for the record kind is registered before any item is approved
 const { getRecordImporter } = require('../../services/federation/records/record-import');
 const { getRecordMirror } = require('../../services/federation/records/record-mirror');
+const { getRemotePins } = require('../../services/federation/records/record-remote-pin');
 const { isRecordCid } = require('../../services/federation/records/record-format');
 const audit = require('../../services/audit-log');
 const { HttpError } = require('../../lib/http-error');
@@ -197,6 +201,22 @@ router.delete('/records/block/:author', requireFederationRole('admin'), async (r
   const blockedAuthors = await getRecordMirror().unblockAuthor(author);
   audit.record(req, 'federation.record.unblock', author, {});
   res.json({ success: true, blockedAuthors });
+});
+
+router.get('/records/remote-pins', requireFederationRole('admin'), async (req, res) => {
+  res.json({ success: true, ...(await getRemotePins().status()) });
+});
+
+router.post('/records/remote-pins/:cid', requireFederationRole('admin'), async (req, res) => {
+  const { cid } = req.params;
+  const { job, reused } = await getRemotePins().pin(cid);
+  audit.record(req, 'federation.record.remote-pin', cid, { api: job.api, state: job.state, reused });
+  res.status(reused ? 200 : 202).json({ success: true, reused, job });
+});
+
+router.post('/records/remote-pins/:cid/check', requireFederationRole('admin'), async (req, res) => {
+  const job = await getRemotePins().checkNow(req.params.cid);
+  res.json({ success: true, job });
 });
 
 // The /records/:cid route must stay last among the /records/... GET routes: it matches any single segment

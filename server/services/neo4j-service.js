@@ -80,6 +80,7 @@ const MEMORY_SET = `
       m.impact = $impact,
       m.significance = $significance,
       m.embedding = $embedding,
+      m.embeddingModel = $embeddingModel,
       m.relevance = $relevance,
       m.interactions = $interactions,
       m.views = $views,
@@ -102,6 +103,8 @@ const memoryParams = (memory) => ({
   impact: memory.content?.impact || '',
   significance: memory.content?.significance || 'normal',
   embedding: memory.embedding || null,
+  // The model that made the embedding (embedding-service modelKey); none without an embedding
+  embeddingModel: memory.embedding ? memory.embeddingModel || null : null,
   relevance: memory.metrics?.relevance || 0.5,
   interactions: memory.metrics?.interactions || 0,
   views: memory.metrics?.views || 0,

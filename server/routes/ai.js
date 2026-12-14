@@ -16,6 +16,7 @@ const { detect } = require('../services/ai/system-capabilities');
 const { recommend } = require('../services/ai/recommend');
 const { getStatusSources, setStatusSources } = require('../services/ai/system-sources');
 const { getEmbeddingService } = require('../services/embedding-service');
+const { normalizeModelName, allowedDimensions, catalogEntry } = require('../services/embedding-models');
 const versionService = require('../services/version-service');
 const software = require('../services/ai/software');
 const splash = require('../services/ai/runtimes/splash');
@@ -311,6 +312,30 @@ router.put('/assignments', requireLocalOrAdmin, (req, res) => {
   console.log(`🤖 Assignments updated: ${Object.keys(patch).join(', ')}`);
   audit.record(req, 'config.ai.assignments', null, { assignments: patch });
   res.json({ success: true, assignments: result.assignments });
+});
+
+// PUT /embeddings/dimensions { model, dimensions }: the size an embedding model's vectors are shortened to.
+// Only sizes the model was trained for (embedding-models.js); null or the native size goes back to native.
+// A new size re-creates the memory vector index and every memory then needs re-embedding.
+router.put('/embeddings/dimensions', requireLocalOrAdmin, (req, res) => {
+  const { model: rawModel, dimensions } = req.body || {};
+  const model = normalizeModelName(rawModel);
+  if (!model) return fail(res, 400, { code: 'INVALID_MODEL', error: 'model must be an embedding model name' });
+  const allowed = allowedDimensions(model);
+  if (dimensions !== null && !allowed.includes(dimensions)) {
+    return fail(res, 400, {
+      code: 'INVALID_DIMENSIONS',
+      error: allowed.length
+        ? `${model} can be shortened to ${allowed.join(', ')} dimensions`
+        : `${model} is used at its native size only: shorter vectors need a model trained for them`
+    });
+  }
+  const size = dimensions === catalogEntry(model)?.dimensions ? null : dimensions;
+  const embeddingModels = configStore.setEmbeddingDimensions(model, size);
+  reresolveEmbeddings();
+  console.log(`🤖 Embedding size for ${model}: ${size ?? 'native'}`);
+  audit.record(req, 'config.ai.embeddings.dimensions', model, { dimensions: size });
+  res.json({ success: true, model, dimensions: size, embeddingModels });
 });
 
 // ---------------------------------------------------------------------------

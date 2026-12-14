@@ -21,7 +21,11 @@ test('searchMemoriesWithProvenance formats hits and reports the search mode', as
   const search = {
     search: async (text, opts) => {
       calls.push({ text, opts })
-      return { results: [{ memory: { properties: { id: 'm1', content: 'void cats', embedding: null } }, provenance: prov }], mode: 'fulltext-only', notes: ['embedding-unavailable'], k: 60 }
+      return {
+        results: [{ memory: { properties: { id: 'm1', content: 'void cats', embedding: null } }, provenance: prov }],
+        mode: 'fulltext-only', notes: ['embedding-unavailable'], k: 60,
+        weights: { vector: 1, text: 1, graph: 0.5 }, graph: { hops: 1, seeds: 1, neighbours: 0 }
+      }
     }
   }
   const out = await memoryService.searchMemoriesWithProvenance('cats', { limit: 7 }, { db: { isAvailable: async () => true }, search })
@@ -30,7 +34,10 @@ test('searchMemoriesWithProvenance formats hits and reports the search mode', as
   assert.equal(out.memories[0].id, 'm1')
   assert.equal(out.memories[0].content.text, 'void cats')
   assert.deepEqual(out.memories[0].provenance, prov)
-  assert.deepEqual(out.search, { mode: 'fulltext-only', notes: ['embedding-unavailable'], k: 60 })
+  assert.deepEqual(out.search, {
+    mode: 'fulltext-only', notes: ['embedding-unavailable'], k: 60,
+    weights: { vector: 1, text: 1, graph: 0.5 }, graph: { hops: 1, seeds: 1, neighbours: 0 }
+  })
 })
 
 test('without Neo4j the search answers 503', async () => {

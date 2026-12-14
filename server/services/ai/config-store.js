@@ -1,4 +1,5 @@
-// Persists data/ai-providers.json (v2): presets, assignments, runtimes. Migrates v1 on load.
+// Persists data/ai-providers.json (v2): presets, assignments, runtimes and per-model embedding settings
+// (embeddingModels). Migrates v1 on load.
 const fs = require('fs');
 const path = require('path');
 const { materialize } = require('./materialize');
@@ -166,6 +167,19 @@ const setAssignments = (patch = {}, opts) => {
   return { ok: true, assignments: saved.assignments };
 };
 
+// { "<model>": { dimensions } }: the vector size each embedding model is shortened to (see embedding-models.js)
+const getEmbeddingModelSettings = (opts) => loadAiConfig(opts).embeddingModels || {};
+
+// A whole number sets the model's size, null goes back to its native size. The caller validates the size.
+const setEmbeddingDimensions = (model, dimensions, opts) => {
+  const cfg = loadAiConfig(opts);
+  const models = { ...cfg.embeddingModels };
+  if (dimensions === null) delete models[model];
+  else models[model] = { ...models[model], dimensions };
+  cfg.embeddingModels = models;
+  return saveAiConfig(cfg, opts).embeddingModels;
+};
+
 const getRuntimeSettings = (id, opts) => loadAiConfig(opts).runtimes[id] || {};
 
 const setRuntimeSettings = (id, patch = {}, opts) => {
@@ -183,6 +197,8 @@ module.exports = {
   deletePreset,
   getAssignments,
   setAssignments,
+  getEmbeddingModelSettings,
+  setEmbeddingDimensions,
   getRuntimeSettings,
   setRuntimeSettings
 };

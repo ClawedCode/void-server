@@ -18,6 +18,8 @@ const { createHygieneRouter } = require('./memory-hygiene');
 const { createInboxRouter } = require('./memory-inbox');
 const { createGraphRouter } = require('./memory-graph');
 const { parseScopeList } = require('../services/memory-scope');
+const retrievalSettings = require('../services/memory-retrieval-settings');
+const { HttpError } = require('../lib/http-error');
 
 // Responses never carry a memory's embedding (thousands of numbers each, of no use to a client). It is
 // dropped here only: the services keep it, since updateMemory writes back the vector it read.
@@ -170,6 +172,19 @@ router.post('/toggle', (req, res) => {
     memoryEnabled: newState,
     message: `Memory system ${newState ? 'enabled' : 'disabled'}`
   });
+});
+
+// GET /api/memories/retrieval - Recall tuning: graph traversal, recency decay, context budget, citations
+router.get('/retrieval', (req, res) => {
+  res.json({ success: true, settings: retrievalSettings.getRetrievalSettings(), defaults: retrievalSettings.DEFAULTS });
+});
+
+// PUT /api/memories/retrieval - Change recall tuning ({ graph?, recency?, context?, citations? }, any subset of fields)
+router.put('/retrieval', (req, res) => {
+  const result = retrievalSettings.updateRetrievalSettings(req.body);
+  if (!result.success) throw new HttpError(400, result.error);
+  audit.record(req, 'memory.retrieval.settings', null, { groups: Object.keys(req.body) });
+  res.json({ success: true, settings: result.settings, defaults: retrievalSettings.DEFAULTS });
 });
 
 // GET /api/memories/context - Get relevant memories for chat context (shared plus ?scopes=)
