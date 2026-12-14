@@ -249,3 +249,28 @@ test('backfillSource only fills memories that still have no source', async () =>
   assert.match(calls[0].cypher, /WHERE m\.id IN \$ids AND \(m\.source IS NULL OR trim\(toString\(m\.source\)\) = ''\)/)
   assert.match(calls[0].cypher, /SET m\.source = \$source/)
 })
+
+test('near-duplicates are only looked for between embeddings of the current model', async () => {
+  const { sameModel } = require('../../server/services/memory-indexes')
+  const db = fakeDb({ vectorPairs: [], texts: [] })
+  const withModel = { ...embedding, modelKey: () => 'embeddinggemma' }
+  const out = await createMemoryHygiene({ db, embedding: withModel, indexes: fakeIndexes({ legacyModel: 'nomic-embed-text', reembedNeeded: { count: 3 } }) })
+    .findDuplicates({})
+  const vectorCall = db.calls.find(c => c.cypher.includes('db.index.vector.queryNodes'))
+  assert.ok(vectorCall.cypher.includes(sameModel('m')) && vectorCall.cypher.includes(sameModel('node')))
+  assert.deepEqual([vectorCall.params.model, vectorCall.params.legacyModel], ['embeddinggemma', 'nomic-embed-text'])
+  assert.deepEqual(out.notes, ['reembed-needed'])
+  assert.equal(vectorCall.params.neighbours.toNumber(), 10, 'no index counts: the usual neighbours')
+
+  const switched = fakeDb({ vectorPairs: [], texts: [] })
+  await createMemoryHygiene({ db: switched, embedding: withModel, indexes: fakeIndexes({ legacyModel: 'nomic-embed-text', reembedNeeded: { count: 300 }, indexedCount: 312, otherModelCount: 300 }) })
+    .findDuplicates({})
+  const widened = switched.calls.find(c => c.cypher.includes('db.index.vector.queryNodes'))
+  assert.equal(widened.params.neighbours.toNumber(), 260, '10 neighbours scaled by 312/12, so the old model\'s do not crowd out the current one\'s')
+
+  const inProcessDb = fakeDb({ embeddings: [] })
+  await createMemoryHygiene({ db: inProcessDb, embedding: withModel, indexes: fakeIndexes({ vectorSupported: false, vectorDimension: 3 }) }).findDuplicates({})
+  const embeddingsCall = inProcessDb.calls.find(c => c.cypher.includes('m.embedding AS embedding'))
+  assert.ok(embeddingsCall.cypher.includes(sameModel('m')))
+  assert.equal(embeddingsCall.params.model, 'embeddinggemma')
+})
