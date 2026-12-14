@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   Boxes,
   CalendarClock,
   Crosshair,
   Info,
+  Layers,
   Network,
   Pause,
   Play,
@@ -23,11 +23,16 @@ import MemoryGraph3D from './MemoryGraph3D';
 import MemoryPathPanel from './MemoryPathPanel';
 import MemoryTimeline from './MemoryTimeline';
 import MemoryClusters from './MemoryClusters';
+import MemoryOverview from './MemoryOverview';
 import {
   indexGraph,
+  isGraphScoped,
   layoutGroups,
+  mixColors,
   nodeColorSpec,
   pathInGraph,
+  graphScopeLabel,
+  graphScopeParams,
   timeRange,
   visibilityMask,
 } from '../../lib/memoryGraph.js';
@@ -55,30 +60,17 @@ const SIZE_OPTIONS = [
 const PLAY_MS = 12000;
 const DAY_MS = 86400000;
 
-// Mix of two resolved theme colors (hex strings), t from 0 to 1
-const mixColors = (a, b, t) => {
-  const parse = hex => {
-    const h = hex.replace('#', '');
-    const full = h.length === 3 ? [...h].map(c => c + c).join('') : h.slice(0, 6);
-    return [0, 2, 4].map(i => parseInt(full.slice(i, i + 2), 16));
-  };
-  const [x, y] = [parse(a), parse(b)];
-  const channel = i =>
-    Math.round(x[i] + (y[i] - x[i]) * t)
-      .toString(16)
-      .padStart(2, '0');
-  return `#${channel(0)}${channel(1)}${channel(2)}`;
-};
-
-// Topic clusters over the memories the graph holds (`limit`), fetched once when first needed and kept while the tab
-// is open
-function useClusters(k, limit) {
+// Topic clusters over the memories the graph holds (`limit` of the scope, `scopeQuery` its query string), fetched once
+// when first needed and kept while the tab is open
+function useClusters(k, limit, scopeQuery) {
   const [state, setState] = useState({ data: null, error: null, loading: false });
   const wanted = useRef(false);
   const load = useCallback(async () => {
     wanted.current = true;
     setState(previous => ({ ...previous, loading: true }));
-    const params = new URLSearchParams({ k: String(k), limit: String(limit) });
+    const params = new URLSearchParams(scopeQuery);
+    params.set('k', String(k));
+    params.set('limit', String(limit));
     const answer = await apiJson(`/api/memories/graph/clusters?${params}`).then(
       data => ({ data, error: null }),
       error => ({ error })
@@ -88,8 +80,8 @@ function useClusters(k, limit) {
       error: answer.error,
       loading: false,
     }));
-  }, [k, limit]);
-  // A new k or graph size recomputes only once topics were asked for
+  }, [k, limit, scopeQuery]);
+  // A new k, graph size or scope recomputes only once topics were asked for
   useEffect(() => {
     if (wanted.current) load();
   }, [load]);
@@ -265,7 +257,15 @@ function UsersPanel({ graph, mask, onPick, onClose }) {
   );
 }
 
-function GraphExplorer({ graphData, limit, onLimit, clusters, focusRequest }) {
+function GraphExplorer({
+  graphData,
+  limit,
+  onLimit,
+  clusters,
+  focusRequest,
+  onOverview,
+  onAllMemories,
+}) {
   const colors = useThemeColors();
   const graph = useMemo(() => indexGraph(graphData), [graphData]);
   const range = useMemo(() => timeRange(graph.nodes), [graph]);
@@ -435,23 +435,49 @@ function GraphExplorer({ graphData, limit, onLimit, clusters, focusRequest }) {
         </div>
       )}
 
-      {graphData.truncated && (
-        <div
-          className="card flex flex-wrap items-center gap-2 text-sm text-warning"
-          data-testid="graph-truncated"
-        >
-          <AlertTriangle size={16} className="shrink-0" aria-hidden="true" />
-          <span className="flex-1 min-w-0">
-            Showing the {graphData.limit.toLocaleString()} most recent memories. Older memories are
-            not in the graph; the Timeline covers all of them.
+      {(graphData.truncated || isGraphScoped(graphData.scope)) && (
+        <div className="card flex flex-wrap items-center gap-2 text-sm" data-testid="graph-scope">
+          <Layers size={16} className="shrink-0 text-primary" aria-hidden="true" />
+          <span className="flex-1 min-w-[12rem] text-text-secondary">
+            {isGraphScoped(graphData.scope) ? (
+              <>
+                Showing{' '}
+                <strong className="text-text-primary">{graphScopeLabel(graphData.scope)}</strong>:{' '}
+                {graphData.truncated
+                  ? `the newest ${graphData.limit.toLocaleString()} of its ${graphData.total.toLocaleString()} memories.`
+                  : `all ${graphData.total.toLocaleString()} of its memories.`}
+              </>
+            ) : (
+              <>
+                Showing the newest {graphData.limit.toLocaleString()} of{' '}
+                {graphData.total.toLocaleString()} memories. The overview groups all of them by
+                category or period, and opens any group here.
+              </>
+            )}
           </span>
-          {limit < 5000 && (
+          {graphData.truncated && limit < 5000 && (
             <button
               type="button"
               className="btn btn-secondary text-sm min-h-[44px]"
               onClick={() => onLimit(5000)}
             >
               Load 5,000
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-primary text-sm min-h-[44px] flex items-center gap-2"
+            onClick={onOverview}
+          >
+            <Layers size={16} aria-hidden="true" /> Overview
+          </button>
+          {isGraphScoped(graphData.scope) && (
+            <button
+              type="button"
+              className="btn btn-secondary text-sm min-h-[44px]"
+              onClick={onAllMemories}
+            >
+              All memories
             </button>
           )}
         </div>
@@ -711,11 +737,19 @@ function VisualizationTab() {
   const [clusterMode, setClusterMode] = useSessionState('memories:clusters:mode', 'topic');
   const [k, setK] = useSessionState('memories:clusters:k', 'auto');
   const [focusRequest, setFocusRequest] = useState(null);
-  const clusters = useClusters(k, limit);
+  // The part of the graph the explorer holds (a category and/or a period, null for every memory) and whether the
+  // overview of every memory shows instead
+  const [scope, setScope] = useSessionState('memories:graph:scope', null);
+  const [graphMode, setGraphMode] = useSessionState('memories:graph:mode', 'explorer');
+  const [overviewBy, setOverviewBy] = useSessionState('memories:overview:by', 'category');
+  const scopeQuery = new URLSearchParams(graphScopeParams(scope)).toString();
+  const clusters = useClusters(k, limit, scopeQuery);
 
   const fetchGraphData = useCallback(async () => {
     setLoading(true);
-    const data = await apiJson(`/api/memories/graph?limit=${limit}`).catch(err => {
+    const params = new URLSearchParams(scopeQuery);
+    params.set('limit', String(limit));
+    const data = await apiJson(`/api/memories/graph?${params}`).catch(err => {
       setLoadError(err);
       return null;
     });
@@ -725,11 +759,30 @@ function VisualizationTab() {
         nodes: data.nodes || [],
         edges: data.edges || [],
         truncated: data.truncated,
+        total: data.total ?? 0,
         limit: data.limit,
+        scope: data.scope ?? null,
       });
     }
     setLoading(false);
-  }, [limit]);
+  }, [limit, scopeQuery]);
+
+  // Opening a scope or the overview starts at the top of the graph panel (on a phone the page was scrolled down a
+  // list of groups or panels)
+  const graphTop = useRef(null);
+  const showGraphTop = () =>
+    requestAnimationFrame(() => {
+      const box = graphTop.current?.getBoundingClientRect();
+      if (box && box.top < 0) graphTop.current.scrollIntoView({ block: 'start' });
+    });
+  const switchMode = mode => {
+    setGraphMode(mode);
+    showGraphTop();
+  };
+  const openScope = next => {
+    setScope(isGraphScoped(next) ? next : null);
+    switchMode('explorer');
+  };
 
   useEffect(() => {
     fetchGraphData();
@@ -741,6 +794,17 @@ function VisualizationTab() {
   }, [view, clusterMode, ensureClusters]);
 
   const graphPanel = () => {
+    if (graphMode === 'overview') {
+      return (
+        <MemoryOverview
+          by={overviewBy}
+          onBy={setOverviewBy}
+          limit={limit}
+          onOpen={openScope}
+          onBack={() => switchMode('explorer')}
+        />
+      );
+    }
     if (loadError && !graphData) {
       return (
         <div className="card">
@@ -764,7 +828,8 @@ function VisualizationTab() {
       <>
         {loading && (
           <p className="text-xs text-text-tertiary flex items-center gap-2 mb-2">
-            <Spinner size={12} inline /> Loading the newest {limit.toLocaleString()} memories...
+            <Spinner size={12} inline /> Loading the newest {limit.toLocaleString()} memories
+            {isGraphScoped(scope) ? ` of ${graphScopeLabel(scope)}` : ''}...
           </p>
         )}
         <GraphExplorer
@@ -773,6 +838,8 @@ function VisualizationTab() {
           onLimit={setLimit}
           clusters={clusters}
           focusRequest={focusRequest}
+          onOverview={() => switchMode('overview')}
+          onAllMemories={() => openScope(null)}
         />
       </>
     );
@@ -788,8 +855,19 @@ function VisualizationTab() {
     >
       {active => (
         <div className="pt-4">
-          {active === 'graph' && graphPanel()}
-          {active === 'timeline' && <MemoryTimeline />}
+          {active === 'graph' && (
+            <div ref={graphTop} className="scroll-mt-4">
+              {graphPanel()}
+            </div>
+          )}
+          {active === 'timeline' && (
+            <MemoryTimeline
+              onOpenInGraph={next => {
+                openScope(next);
+                setView('graph');
+              }}
+            />
+          )}
           {active === 'clusters' && (
             <MemoryClusters
               mode={clusterMode}
@@ -800,6 +878,7 @@ function VisualizationTab() {
               graphNodes={graphData?.nodes ?? []}
               onShowInGraph={request => {
                 setFocusRequest({ ...request, at: Date.now() });
+                setGraphMode('explorer');
                 setView('graph');
               }}
             />

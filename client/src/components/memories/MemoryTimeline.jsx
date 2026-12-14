@@ -6,6 +6,7 @@ import {
   GitMerge,
   History,
   MessageSquare,
+  Network,
   RefreshCw,
   Upload,
   XCircle,
@@ -123,7 +124,7 @@ function EventRow({ event, onHistory }) {
  * running total, and the record changes (publish, patch, withdraw, note) and merges on each bucket. Select a
  * bucket to list its memories and changes; zoom into it for a finer scale.
  */
-function MemoryTimeline() {
+function MemoryTimeline({ onOpenInGraph }) {
   const [unit, setUnit] = useState('auto');
   const [range, setRange] = useState(null); // { from, to } while zoomed in
   const [zoomStack, setZoomStack] = useState([]);
@@ -427,6 +428,17 @@ function MemoryTimeline() {
               <ChevronRight size={16} />
             </button>
           </div>
+
+          {onOpenInGraph && bucket.total > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-2"
+              onClick={() => onOpenInGraph({ category: null, from: bucket.start, to: bucket.end })}
+            >
+              <Network size={16} aria-hidden="true" /> Open these {bucket.total.toLocaleString()}{' '}
+              memories in the graph
+            </button>
+          )}
 
           <div className="grid gap-4 lg:grid-cols-2">
             <div className="min-w-0">
