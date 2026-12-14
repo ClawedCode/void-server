@@ -283,6 +283,31 @@ test('PUT /presets refuses a fallback whose model its provider does not list', a
   });
 });
 
+test('GET /quality rejects a bad range or feature and answers rows for a valid one', async () => {
+  await withServer(async (base) => {
+    let r = await fetch(`${base}/quality?from=soon`);
+    assert.strictEqual(r.status, 400);
+    assert.strictEqual((await r.json()).code, 'INVALID_RANGE');
+    r = await fetch(`${base}/quality?feature=${encodeURIComponent('../x')}`);
+    assert.strictEqual((await r.json()).code, 'INVALID_FEATURE');
+    r = await fetch(`${base}/quality?feature=chat`);
+    const body = await r.json();
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(body.feature, 'chat');
+    assert.ok(Array.isArray(body.rows));
+  });
+});
+
+test('POST /quality/bench refuses an empty pick before any model is called', async () => {
+  await withServer(async (base) => {
+    const r = await send(`${base}/quality/bench`, 'POST', { candidates: [] });
+    assert.strictEqual(r.status, 400);
+    assert.match((await r.json()).error, /Pick 1-6 presets/);
+    const run = await fetch(`${base}/quality/bench/not-a-run`);
+    assert.strictEqual(run.status, 400);
+  });
+});
+
 test('PUT /embeddings/dimensions saves a size the model was trained for and refuses any other', async (t) => {
   const configStore = require('../services/ai/config-store');
   const embeddings = require('../services/embedding-service').getEmbeddingService();

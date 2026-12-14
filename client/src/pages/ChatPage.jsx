@@ -41,6 +41,8 @@ function ChatPage() {
   const [branchMessages, setBranchMessages] = useState([]);
   // Where the branch's history is folded into a recollection (null when it is not)
   const [fold, setFold] = useState(null);
+  // Ratings given in this session by message id; kept apart from the messages so rating doesn't scroll the list
+  const [ratings, setRatings] = useState({});
   const [showFoldSettings, setShowFoldSettings] = useState(false);
 
   const messagesEndRef = useRef(null);
@@ -158,6 +160,19 @@ function ChatPage() {
     // Switch to the new branch
     handleSwitchBranch(data.branch.id);
     toast.success(`Created "${branchName}"`);
+  };
+
+  // Rate an AI reply ('none' takes the rating back); counted per model in Settings > AI > Quality
+  const handleRate = async (messageId, rating) => {
+    if (!activeChat) return;
+    const data = await apiJson(
+      `/api/chat/${activeChat.id}/messages/${encodeURIComponent(messageId)}/rating`,
+      { method: 'PUT', body: { rating } }
+    ).catch(err => {
+      toast.error(err.message);
+      return null;
+    });
+    if (data) setRatings(r => ({ ...r, [messageId]: data.message.rating ?? 'none' }));
   };
 
   // Switch to a different branch
@@ -422,6 +437,8 @@ function ChatPage() {
                 fold={fold}
                 isLoading={isLoading}
                 onFork={handleFork}
+                onRate={handleRate}
+                ratings={ratings}
                 messagesEndRef={messagesEndRef}
               />
 
