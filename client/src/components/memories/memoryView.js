@@ -92,7 +92,9 @@ export const previewText = (content, max = 160) => {
 // the Hygiene tab. Empty before the first run.
 export const reembedSummary = job => {
   if (!job || job.status === 'idle') return '';
-  const counts = `${job.updated} re-embedded${job.skipped ? `, ${job.skipped} skipped` : ''}`;
+  const counts = `${job.updated} re-embedded${job.skipped ? `, ${job.skipped} skipped` : ''}${
+    job.failed ? `, ${job.failed} the model could not embed` : ''
+  }`;
   switch (job.status) {
     case 'running':
       return job.total == null
@@ -106,3 +108,15 @@ export const reembedSummary = job => {
       return `Failed after ${counts}: ${job.error}`;
   }
 };
+
+// Why memories need re-embedding (the index status' reembedNeeded.byModel), one phrase per group: no embedding,
+// another model's (recorded false: assumed, embedded before models were recorded), or another size.
+export const reembedReasons = needed =>
+  (needed?.byModel || []).map(({ model, dimension, recorded, count }) => {
+    if (dimension == null) return `${count} with no embedding`;
+    const assumed = recorded === false ? ', from before models were recorded' : '';
+    if (model && model !== needed.model)
+      return `${count} embedded by ${model} (${dimension}-dim${assumed})`;
+    if (model) return `${count} at ${dimension} dimensions`;
+    return `${count} at ${dimension} dimensions (model not recorded)`;
+  });

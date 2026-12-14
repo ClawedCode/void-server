@@ -200,3 +200,16 @@ test('a preset can say its model sees images (vision is a user field)', () => {
   store.upsertPreset('eyes', { vision: false }, o);
   assert.equal(store.loadAiConfig(o).presets.eyes.vision, false);
 });
+
+test('embedding sizes are kept per model in ai-providers.json, and null goes back to native', () => {
+  const o = setup();
+  store.loadAiConfig(o);
+  assert.deepEqual(store.getEmbeddingModelSettings(o), {});
+  store.setEmbeddingDimensions('nomic-embed-text', 256, o);
+  store.setEmbeddingDimensions('mxbai-embed-large', 512, o);
+  assert.deepEqual(store.getEmbeddingModelSettings(o), { 'nomic-embed-text': { dimensions: 256 }, 'mxbai-embed-large': { dimensions: 512 } });
+  store.setEmbeddingDimensions('nomic-embed-text', null, o);
+  const file = JSON.parse(fs.readFileSync(path.join(o.dataDir, 'ai-providers.json'), 'utf8'));
+  assert.deepEqual(file.embeddingModels, { 'mxbai-embed-large': { dimensions: 512 } });
+  assert.equal(file.version, 2, 'the rest of the file is kept');
+});

@@ -49,7 +49,7 @@ test('the graph write sets the scope and never replaces an existing one with a m
 
 test('createMemory rejects a bad scope before touching the graph or the embedding model', async (t) => {
   patch(t, getNeo4jService(), { isAvailable: async () => { throw new Error('graph reached') }, read: async () => { throw new Error('graph reached') } })
-  patch(t, getEmbeddingService(), { generateEmbedding: async () => { throw new Error('embedding reached') } })
+  patch(t, getEmbeddingService(), { generateEmbedding: async () => { throw new Error('embedding reached') }, embed: async () => { throw new Error('embedding reached') } })
   await assert.rejects(memoryService.createMemory({ content: { text: 'x' }, scope: 'space:' }), (err) => err.status === 400)
 })
 

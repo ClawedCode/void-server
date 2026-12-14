@@ -124,3 +124,104 @@ test('generateEmbeddingsBatch returns nulls for a batch the model did not answer
   const svc = make({ fetchImpl });
   assert.deepStrictEqual(await svc.generateEmbeddingsBatch(['a', 'b'], { batchSize: 1 }), [[1], null]);
 });
+
+// An Ollama whose embeddings are [1, 2, ..., size] for every text; `refuse` texts fail when sent alone or in a batch
+const sizedFetch = ({ size = 4, models = ['nomic-embed-text:latest', 'mxbai-embed-large'], refuse = [] } = {}) => {
+  const posts = [];
+  const fetchImpl = async (url, { body } = {}) => {
+    if (url.endsWith('/models')) return { ok: true, json: async () => ({ data: models.map((id) => ({ id })) }) };
+    const { model, input } = JSON.parse(body);
+    const texts = [].concat(input);
+    posts.push({ model, texts });
+    if (texts.some((t) => refuse.includes(t))) return { ok: false, status: 500, json: async () => ({}) };
+    return { ok: true, json: async () => ({ data: texts.map((_, index) => ({ index, embedding: Array.from({ length: size }, (__, i) => i + 1) })) }) };
+  };
+  return Object.assign(fetchImpl, { posts });
+};
+const withModels = (embeddingModels, model = 'nomic-embed-text') => () => ({
+  presets: { local: { harness: 'direct', backend: 'ollama', models: {}, endpoint: 'http://gpu-box:11434' } },
+  assignments: { embeddings: { preset: 'local', model } },
+  runtimes: {},
+  embeddingModels,
+});
+
+test('modelKey is the model name without the default :latest tag', () => {
+  assert.strictEqual(make({ env: { OLLAMA_EMBEDDING_MODEL: 'nomic-embed-text:latest' } }).modelKey(), 'nomic-embed-text');
+  assert.strictEqual(make({ env: { OLLAMA_EMBEDDING_MODEL: 'qwen3-embedding:4b' } }).modelKey(), 'qwen3-embedding:4b');
+});
+
+test('embed says which model made the vector', async () => {
+  const svc = make({ fetchImpl: sizedFetch() });
+  assert.deepStrictEqual(await svc.embed('hello'), { embedding: [1, 2, 3, 4], model: 'nomic-embed-text' });
+  assert.strictEqual(await svc.embed(''), null);
+});
+
+test('a vector answered after the model was switched is dropped rather than recorded under the wrong model', async () => {
+  const inner = sizedFetch();
+  let svc;
+  const fetchImpl = async (url, init) => {
+    const res = await inner(url, init);
+    if (!url.endsWith('/models')) svc.setModel('mxbai-embed-large');
+    return res;
+  };
+  svc = make({ fetchImpl });
+  assert.strictEqual(await svc.embed('hello'), null);
+});
+
+test('a configured size shortens every vector to unit length; single, batch and probe alike', async () => {
+  const fetchImpl = sizedFetch({ size: 768 });
+  const svc = make({ fetchImpl, getConfig: withModels({ 'nomic-embed-text': { dimensions: 256 } }) });
+  assert.strictEqual(svc.targetDimensions, 256);
+  const single = await svc.generateEmbedding('x');
+  assert.strictEqual(single.length, 256);
+  assert.ok(Math.abs(Math.hypot(...single) - 1) < 1e-9);
+  const batch = await svc.generateEmbeddingsBatch(['a', 'b']);
+  assert.deepStrictEqual(batch.map((v) => v.length), [256, 256]);
+  assert.strictEqual(await svc.getDimension(), 256);
+  assert.ok(fetchImpl.posts.every((p) => p.model === 'nomic-embed-text'), 'Ollama is asked for the native vector');
+});
+
+test('a size the model was not trained for, or one for another model, is ignored', () => {
+  assert.strictEqual(make({ getConfig: withModels({ 'nomic-embed-text': { dimensions: 300 } }) }).targetDimensions, null);
+  assert.strictEqual(make({ getConfig: withModels({ 'bge-m3': { dimensions: 256 } }, 'bge-m3') }).targetDimensions, null);
+  assert.strictEqual(make({ getConfig: withModels({ 'mxbai-embed-large': { dimensions: 512 } }) }).targetDimensions, null);
+});
+
+test('onChange fires when the model, endpoint or size changes, and not for the same target', async () => {
+  let cfg = withModels({})();
+  const svc = make({ getConfig: () => cfg });
+  const seen = [];
+  svc.onChange((change) => seen.push(change));
+  svc.setProvider('ollama');
+  await new Promise((r) => setImmediate(r));
+  assert.deepStrictEqual(seen, [], 'nothing changed');
+  cfg = withModels({}, 'mxbai-embed-large')();
+  svc.setProvider('ollama');
+  cfg = withModels({ 'mxbai-embed-large': { dimensions: 512 } }, 'mxbai-embed-large')();
+  svc.setProvider('ollama');
+  await new Promise((r) => setImmediate(r));
+  assert.deepStrictEqual(seen.map((c) => [c.model, c.dimensions]), [['mxbai-embed-large', null], ['mxbai-embed-large', 512]]);
+});
+
+test('a failed batch is retried text by text, so one text the model refuses costs only itself', async () => {
+  const fetchImpl = sizedFetch({ refuse: ['poison'] });
+  const svc = make({ fetchImpl });
+  const vectors = await svc.generateEmbeddingsBatch(['a', 'poison', 'c'], { batchSize: 3 });
+  assert.deepStrictEqual(vectors, [[1, 2, 3, 4], null, [1, 2, 3, 4]]);
+  assert.deepStrictEqual(fetchImpl.posts.map((p) => p.texts.length), [3, 1, 1, 1]);
+});
+
+test('getAvailableModels lists installed embedding models, the catalog and the chosen sizes', async () => {
+  const svc = make({ fetchImpl: sizedFetch({ models: ['nomic-embed-text:latest', 'llama3', 'all-minilm'] }), getConfig: withModels({ 'nomic-embed-text': { dimensions: 512 } }) });
+  const models = await svc.getAvailableModels();
+  assert.deepStrictEqual(models.embedding, ['nomic-embed-text:latest', 'all-minilm']);
+  assert.strictEqual(models.catalog.find((m) => m.id === 'nomic-embed-text').installed, true);
+  assert.strictEqual(models.catalog.find((m) => m.id === 'mxbai-embed-large').installed, false);
+  assert.deepStrictEqual(models.current, { model: 'nomic-embed-text', dimensions: 512, measured: null });
+  assert.deepStrictEqual(models.configured, { 'nomic-embed-text': { dimensions: 512 } });
+
+  const down = await make({ fetchImpl: async () => { throw new Error('ECONNREFUSED'); } }).getAvailableModels();
+  assert.deepStrictEqual(down.embedding, []);
+  assert.ok(down.catalog.every((m) => m.installed === false));
+  assert.match(down.error, /not reachable/);
+});

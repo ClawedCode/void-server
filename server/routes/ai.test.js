@@ -282,3 +282,33 @@ test('PUT /presets refuses a fallback whose model its provider does not list', a
     assert.strictEqual((await r.json()).code, 'FALLBACK_MODEL_UNAVAILABLE');
   });
 });
+
+test('PUT /embeddings/dimensions saves a size the model was trained for and refuses any other', async (t) => {
+  const configStore = require('../services/ai/config-store');
+  const embeddings = require('../services/embedding-service').getEmbeddingService();
+  const saved = [];
+  t.mock.method(configStore, 'setEmbeddingDimensions', (model, dimensions) => { saved.push([model, dimensions]); return { [model]: { dimensions } }; });
+  t.mock.method(embeddings, 'setProvider', () => {});
+  t.mock.method(console, 'log', () => {});
+  await withServer(async (base) => {
+    let r = await send(`${base}/embeddings/dimensions`, 'PUT', { model: 'nomic-embed-text:latest', dimensions: 256 });
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual(await r.json(), { success: true, model: 'nomic-embed-text', dimensions: 256, embeddingModels: { 'nomic-embed-text': { dimensions: 256 } } });
+    // The native size and null both mean native
+    r = await send(`${base}/embeddings/dimensions`, 'PUT', { model: 'nomic-embed-text', dimensions: 768 });
+    assert.strictEqual((await r.json()).dimensions, null);
+    r = await send(`${base}/embeddings/dimensions`, 'PUT', { model: 'mxbai-embed-large', dimensions: null });
+    assert.strictEqual(r.status, 200);
+
+    r = await send(`${base}/embeddings/dimensions`, 'PUT', { model: 'nomic-embed-text', dimensions: 300 });
+    assert.strictEqual(r.status, 400);
+    assert.match((await r.json()).error, /can be shortened to 768, 512, 256, 128, 64/);
+    r = await send(`${base}/embeddings/dimensions`, 'PUT', { model: 'bge-m3', dimensions: 256 });
+    assert.match((await r.json()).error, /native size only/);
+    r = await send(`${base}/embeddings/dimensions`, 'PUT', { model: '  ', dimensions: 256 });
+    assert.strictEqual((await r.json()).code, 'INVALID_MODEL');
+    r = await send(`${base}/embeddings/dimensions`, 'PUT', { model: 'nomic-embed-text', dimensions: '256' });
+    assert.strictEqual((await r.json()).code, 'INVALID_DIMENSIONS');
+  });
+  assert.deepStrictEqual(saved, [['nomic-embed-text', 256], ['nomic-embed-text', null], ['mxbai-embed-large', null]]);
+});

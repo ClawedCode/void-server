@@ -39,7 +39,7 @@ const fakeGraph = (t, seed = []) => {
     deleteMemory: async (id) => nodes.delete(id),
     read: async () => { throw new Error('ids must not come from a count query') }
   })
-  patch(t, getEmbeddingService(), { generateEmbedding: async () => null })
+  patch(t, getEmbeddingService(), { generateEmbedding: async () => null, embed: async () => null })
   return nodes
 }
 
@@ -78,7 +78,7 @@ test('with Neo4j down, createMemory fails with 503 before embedding or writing',
     isAvailable: async () => false,
     createMemory: async () => { throw new Error('graph written') }
   })
-  patch(t, getEmbeddingService(), { generateEmbedding: async () => { throw new Error('embedding reached') } })
+  patch(t, getEmbeddingService(), { generateEmbedding: async () => { throw new Error('embedding reached') }, embed: async () => { throw new Error('embedding reached') } })
   await assert.rejects(create('lost'), (err) => err.status === 503 && /Neo4j/.test(err.message))
 })
 
