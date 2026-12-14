@@ -46,3 +46,12 @@ test('similar tag names are not stripped', () => {
 test('a block is matched lazily to its own closing tag', () => {
   assert.equal(stripThinking('<think>a</think>kept<think>b</think>'), 'kept');
 });
+
+test('splitThinking returns the removed reasoning beside the answer', () => {
+  const { splitThinking } = require('./think-strip');
+  assert.deepEqual(splitThinking('<think>\nplan\n</think>\n\nHello.'), { content: 'Hello.', reasoning: 'plan' });
+  assert.deepEqual(splitThinking('A <think>x</think>B<thinking>y</thinking> C'), { content: 'A B C', reasoning: 'x\n\ny' });
+  assert.deepEqual(splitThinking('<think>ran out of tokens'), { content: '', reasoning: 'ran out of tokens' });
+  assert.deepEqual(splitThinking('No reasoning here.'), { content: 'No reasoning here.', reasoning: '' });
+  assert.deepEqual(splitThinking(undefined), { content: undefined, reasoning: '' });
+});

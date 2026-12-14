@@ -13,7 +13,8 @@ const { HttpError } = require('../lib/http-error');
 // next: what the stubbed service call resolves to, or an Error it rejects with
 let next = null;
 const answer = async () => { if (next instanceof Error) throw next; return next; };
-stub('../services/prompt-executor.js', { executeChat: answer });
+let retried = null;
+stub('../services/prompt-executor.js', { executeChat: answer, retryReply: (...args) => { retried = args; return answer(); } });
 let rated = null;
 stub('../services/chat-service.js', { createBranch: answer, deleteBranch: answer, rateMessage: (...args) => { rated = args; return answer(); } });
 const router = require('./chat');
@@ -84,4 +85,21 @@ test('rating a reply forwards the chat, message and rating, and answers with the
   assert.deepEqual(res.body, next);
   next = new HttpError(400, 'Only AI replies can be rated');
   assert.equal((await call('PUT', '/c1/messages/m0/rating', { rating: 'up' })).statusCode, 400);
+});
+
+test('try again forwards the chat, reply and preset, and maps failures like a message', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const retry = (body) => call('POST', '/c1/messages/m2/retry', body);
+  next = { success: true, branch: { id: 'b2' } };
+  let res = await retry({ providerOverride: 'other', modelType: 'deep' });
+  assert.equal(res.statusCode, 201);
+  assert.deepEqual(retried, ['c1', 'm2', { providerOverride: 'other', modelType: 'deep', debug: false, useMemory: true }]);
+  await retry({ providerOverride: '' });
+  assert.equal(retried[2].providerOverride, undefined, 'an empty preset means the chat preset');
+  next = { success: false, code: 'PRESET_NOT_READY', error: 'stopped' };
+  assert.equal((await retry({})).statusCode, 409);
+  next = new HttpError(400, 'Only AI replies can be tried again');
+  res = await retry({});
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.body.error, 'Only AI replies can be tried again');
 });

@@ -48,6 +48,7 @@ test('success: one call, one ledger line, reasoning stripped, servedBy set, rout
   const r = await w.chain.call('a', 'prompt', { modelType: 'deep', feature: 'chat', plugin: 'void-plugin-x' });
   assert.equal(r.success, true);
   assert.equal(r.content, 'Answer');
+  assert.equal(r.reasoning, 'hmm', 'the reasoning is returned apart from the answer');
   assert.equal(r.servedBy, 'a');
   assert.equal(r.fallbackFrom, undefined);
   assert.equal(w.calls.length, 1);
