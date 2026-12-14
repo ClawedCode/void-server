@@ -302,4 +302,12 @@ test('sendToPeer reports a relay that is down, refuses or does not answer', asyn
   assert.deepEqual(await relay.sendToPeer('void-x', 'sealed_message', {}), { ok: false, status: 0, error: 'Target not connected' })
   relay.socket = { emit: () => {} }
   assert.deepEqual(await relay.sendToPeer('void-x', 'sealed_message', {}, { timeout: 20 }), { ok: false, status: 0, error: 'The relay did not answer in time' })
+
+  // Delivered: an addressed relay:message, answered with the peer's reply
+  const sent = []
+  relay.socket = { emit: (event, envelope, ack) => { sent.push({ event, envelope }); ack({ success: true, ack: { reply: 1 } }) } }
+  assert.deepEqual(await relay.sendToPeer('void-x', 'sealed_message', { a: 1 }), { ok: true, status: 200, data: { reply: 1 } })
+  assert.equal(sent[0].event, 'relay:message')
+  assert.equal(sent[0].envelope.to, 'void-x')
+  assert.deepEqual(sent[0].envelope.payload, { a: 1 })
 })

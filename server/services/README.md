@@ -7,10 +7,10 @@ Business logic behind the Express routes in `server/routes/`. Shared helpers liv
 | AI harnesses, backends, presets, jobs, usage ledger, response quality (signals, report, bench) | `ai/`, `ai-provider.js`, `providers/` |
 | Prompts | `prompt-service.js`, `prompt-executor.js`, `prompt-stages.js`, `prompt-history.js` |
 | Output policy | `policy-service.js` |
-| Chat | `chat-service.js`, `chat-tree.js`, `chat-fold.js`, `chat-settings.js`, `plugin-context.js` and `plugin-context-settings.js` (plugin chat context) |
+| Chat | `chat-service.js`, `chat-tree.js`, `chat-fold.js`, `chat-settings.js`, `plugin-context.js` and `plugin-context-settings.js` (plugin chat context), `speech-service.js` (local dictation: whisper.cpp, `lib/speech/`) |
 | Memory graph (Neo4j) | `memory-*.js`, `embedding-service.js`, `embedding-models.js`, `neo4j-service.js`, `neo4j-launcher.js`, `neo4j-export.js` |
 | MCP server | `mcp/` |
-| Federation (identity, peers, DHT, relay, memory and audio sync, marketplace, token gate, the Overview snapshot) | `federation/` (the protocol itself: identity, DHT, endpoint checks, in `packages/federation-bootstrap/`) |
+| Federation (identity, peers, DHT, relay, memory and audio sync, marketplace, token gate, the Overview snapshot) | `federation/` (the protocol itself: identity, DHT, endpoint checks, the relay client's connection, in `packages/federation-bootstrap/`) |
 | IPFS | `ipfs-service.js` (memory pinning: `federation/memory-ipfs-service.js`) |
 | Wallet and ritual signing | `wallet/` (its HTTP routes: `server/routes/wallet.js`) |
 | Plugin install, updates, catalog | `plugin-manager/` |

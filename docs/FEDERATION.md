@@ -367,7 +367,7 @@ Private addresses are let through only by your own settings, never by anything a
 
 - `FEDERATION_ALLOW_PRIVATE_ENDPOINTS=true` allows every private address and local name, for development or a federation that lives on one LAN. It applies to endpoints other servers report as well.
 - `FEDERATION_ENDPOINT_ALLOWLIST` lists hosts (`192.168.1.20`, `nas.lan`: any port) or exact origins (`http://192.168.1.20:4420`) that are allowed although private.
-- Requests to the relay hub (`RELAY_URL`) are not held to the private-address rule, so a hub on `localhost` works.
+- Requests to the relay hub (`RELAY_URL`), and the relay client's socket connection to it, are not held to the private-address rule, so a hub on `localhost` works. The URL must still be `http(s)://` without credentials, or the relay client does not connect.
 
 Credentials in a URL and other schemes are refused whatever these are set to.
 
@@ -479,7 +479,7 @@ app.use('/api/federation', federation.routes)
 federation.start()
 ```
 
-Such a node answers other servers' pings, lookups and verification challenges, keeps a routing table, bootstraps from the relay hub's address and any nodes you give it, and announces itself (signed) when it has a public URL. It does not hold memories or connect to the relay hub. Add it to a void-server like any peer, by its URL or as a bootstrap node; nothing about it is trusted more than another server. Its options, events, the protocol reference and the manual publishing steps are in the [package README](../packages/federation-bootstrap/README.md). The package is not on npm until its owner publishes it; install it from a checkout until then.
+Such a node answers other servers' pings, lookups and verification challenges, keeps a routing table, bootstraps from the relay hub's address and any nodes you give it, and announces itself (signed) when it has a public URL. It does not hold memories, and connects to the relay hub only through the package's optional relay client (`@clawedcode/federation-bootstrap/relay-client`, which void-server's own relay client is built on; signing in still takes a wallet with the hub's $CLAWED balance). Add it to a void-server like any peer, by its URL or as a bootstrap node; nothing about it is trusted more than another server. Its options, events, the protocol reference and the manual publishing steps are in the [package README](../packages/federation-bootstrap/README.md). The package is not on npm until its owner publishes it; install it from a checkout until then.
 
 ## Getting Your Connection Info
 
