@@ -10,6 +10,7 @@ const path = require('path')
 if (!process.env.VOID_DATA_DIR) process.env.VOID_DATA_DIR = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mem-embedding-')), 'data')
 
 const test = require('node:test')
+const { utcInstant } = require('../../server/lib/neo4j-time')
 const assert = require('node:assert/strict')
 const express = require('express')
 const neo4jDriver = require('neo4j-driver')
@@ -273,7 +274,8 @@ test('the graph query projects only what the graph shows and is capped at the ne
   assert.deepEqual(scoped.scope, scope)
   assert.equal(reads.length, 2)
   for (const read of reads) {
-    assert.match(read.cypher, /MATCH \(m:Memory\)\s+WHERE coalesce\(m\.category, 'uncategorized'\) = \$scopeCategory AND datetime\(toString\(m\.timestamp\)\) >= datetime\(\$scopeFrom\) AND datetime\(toString\(m\.timestamp\)\) < datetime\(\$scopeTo\)/)
+    assert.match(read.cypher, /MATCH \(m:Memory\)\s+WHERE coalesce\(m\.category, 'uncategorized'\) = \$scopeCategory AND /)
+    assert.ok(read.cypher.includes(`${utcInstant('m')} >= datetime($scopeFrom) AND ${utcInstant('m')} < datetime($scopeTo)`))
     assert.equal(read.params.scopeCategory, 'void')
     assert.equal(read.params.scopeFrom, '2026-01-01')
     assert.equal(read.params.scopeTo, '2026-03-01')

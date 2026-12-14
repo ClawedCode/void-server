@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, FolderOpen, Layers, RefreshCw } from 'lucide-react';
 import { CustomSelect, EmptyState, LoadError, Spinner } from '../ui';
 import { apiJson } from '../../utils/api';
@@ -33,12 +33,16 @@ function MemoryOverview({ by, onBy, limit, onOpen, onBack }) {
   const [focus, setFocus] = useState({ index: null, nonce: 0 });
   const [settling, setSettling] = useState(false);
 
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const request = ++latest.current;
     setState(previous => ({ ...previous, loading: true }));
     const answer = await apiJson(`/api/memories/graph/overview?by=${by}`).then(
       data => ({ data, error: null }),
       error => ({ data: null, error })
     );
+    // A newer request (another grouping, a refresh) answers instead
+    if (request !== latest.current) return;
     setSelected(null);
     setFocus(f => ({ index: null, nonce: f.nonce }));
     setState(previous => ({
@@ -149,11 +153,17 @@ function MemoryOverview({ by, onBy, limit, onOpen, onBack }) {
               {settling ? ' · arranging…' : ''}
             </div>
           </div>
+          {data.undated > 0 && (
+            <p className="text-xs text-text-tertiary">
+              {data.undated.toLocaleString()} memories have no readable date (missing, or stored in
+              a form this cannot read) and are in no period.
+            </p>
+          )}
           {data.others.groups > 0 && (
             <p className="text-xs text-text-tertiary">
-              {data.others.groups.toLocaleString()} smaller categories (
-              {data.others.memories.toLocaleString()} memories) are left out of the overview; the
-              Clusters tab lists every category.
+              {data.others.groups.toLocaleString()} more categories (
+              {data.others.memories.toLocaleString()} memories: the smallest, or names over 1,000
+              characters) are left out of the overview; the Clusters tab lists every category.
             </p>
           )}
         </div>

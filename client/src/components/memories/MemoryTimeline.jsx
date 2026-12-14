@@ -174,7 +174,9 @@ function MemoryTimeline({ onOpenInGraph }) {
     }
     let live = true;
     setBucketMemories({ loading: true });
-    const params = new URLSearchParams({ from: bucket.start, to: bucket.end, limit: '20' });
+    // The last bucket of year 9999 has no end
+    const params = new URLSearchParams({ from: bucket.start, limit: '20' });
+    if (bucket.end) params.set('to', bucket.end);
     apiJson(`/api/memories?${params}`).then(
       answer => live && setBucketMemories({ memories: answer.memories, total: answer.total }),
       err => live && setBucketMemories({ error: err })
@@ -250,9 +252,9 @@ function MemoryTimeline({ onOpenInGraph }) {
             <h3 className="font-medium text-text-primary">Memory evolution</h3>
             <p className="text-xs text-text-tertiary">
               {data.total.toLocaleString()} memories
-              {range ? ` from ${range.from} to ${range.to}` : ''}, by {data.bucket}; the line is the
-              running total. Markers below the bars count publishes, patches (each supersedes the
-              version before), withdrawals, notes and merges.
+              {range ? ` from ${range.from}${range.to ? ` to ${range.to}` : ''}` : ''}, by{' '}
+              {data.bucket}; the line is the running total. Markers below the bars count publishes,
+              patches (each supersedes the version before), withdrawals, notes and merges.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

@@ -202,6 +202,8 @@ test('scopes become query parameters and words', async () => {
   assert.equal(graphScopeLabel({ category: null, from: '2026-03-02', to: '2026-03-09' }), '2026-03-02 to 2026-03-08')
   assert.equal(graphScopeLabel({ category: 'void', from: '2025-01-01', to: '2026-01-01' }), 'void, 2025')
   assert.equal(periodLabel('2025'), '2025')
+  assert.equal(graphScopeLabel({ category: null, from: '9999-12-01', to: null }), periodLabel('9999-12'))
+  assert.equal(graphScopeLabel({ category: null, from: '9999-01-01', to: null }), '9999')
 })
 
 test('mixColors blends two theme colors', async () => {

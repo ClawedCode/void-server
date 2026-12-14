@@ -60,6 +60,8 @@ const SIZE_OPTIONS = [
 const PLAY_MS = 12000;
 const DAY_MS = 86400000;
 
+const shortLabel = text => (text.length > 60 ? `${text.slice(0, 60)}…` : text);
+
 // Topic clusters over the memories the graph holds (`limit` of the scope, `scopeQuery` its query string), fetched once
 // when first needed and kept while the tab is open
 function useClusters(k, limit, scopeQuery) {
@@ -738,23 +740,30 @@ function VisualizationTab() {
   const [k, setK] = useSessionState('memories:clusters:k', 'auto');
   const [focusRequest, setFocusRequest] = useState(null);
   // The part of the graph the explorer holds (a category and/or a period, null for every memory) and whether the
-  // overview of every memory shows instead
+  // overview of every memory shows instead. `scope` is the one loaded, kept for the session; `requested` is the one
+  // being opened, which becomes `scope` only once it loads, so a scope that fails never sticks.
   const [scope, setScope] = useSessionState('memories:graph:scope', null);
+  const [requested, setRequested] = useState(scope);
   const [graphMode, setGraphMode] = useSessionState('memories:graph:mode', 'explorer');
   const [overviewBy, setOverviewBy] = useSessionState('memories:overview:by', 'category');
-  const scopeQuery = new URLSearchParams(graphScopeParams(scope)).toString();
-  const clusters = useClusters(k, limit, scopeQuery);
+  const requestedQuery = new URLSearchParams(graphScopeParams(requested)).toString();
+  const clusters = useClusters(k, limit, new URLSearchParams(graphScopeParams(scope)).toString());
+  const latestLoad = useRef(0);
 
   const fetchGraphData = useCallback(async () => {
+    const load = ++latestLoad.current;
     setLoading(true);
-    const params = new URLSearchParams(scopeQuery);
+    const params = new URLSearchParams(requestedQuery);
     params.set('limit', String(limit));
-    const data = await apiJson(`/api/memories/graph?${params}`).catch(err => {
-      setLoadError(err);
-      return null;
-    });
-    if (data) {
+    const answer = await apiJson(`/api/memories/graph?${params}`).then(
+      data => ({ data }),
+      error => ({ error })
+    );
+    if (load !== latestLoad.current) return; // a newer request answers instead
+    if (answer.data) {
+      const data = answer.data;
       setLoadError(null);
+      setScope(isGraphScoped(data.scope) ? data.scope : null);
       setGraphData({
         nodes: data.nodes || [],
         edges: data.edges || [],
@@ -763,9 +772,11 @@ function VisualizationTab() {
         limit: data.limit,
         scope: data.scope ?? null,
       });
+    } else {
+      setLoadError({ error: answer.error, scope: requested });
     }
     setLoading(false);
-  }, [limit, scopeQuery]);
+  }, [limit, requestedQuery, requested, setScope]);
 
   // Opening a scope or the overview starts at the top of the graph panel (on a phone the page was scrolled down a
   // list of groups or panels)
@@ -780,7 +791,7 @@ function VisualizationTab() {
     showGraphTop();
   };
   const openScope = next => {
-    setScope(isGraphScoped(next) ? next : null);
+    setRequested(isGraphScoped(next) ? next : null);
     switchMode('explorer');
   };
 
@@ -805,17 +816,32 @@ function VisualizationTab() {
         />
       );
     }
-    if (loadError && !graphData) {
-      return (
-        <div className="card">
-          <LoadError
-            title="Could not load the memory graph"
-            error={loadError}
-            onRetry={fetchGraphData}
-          />
-        </div>
-      );
-    }
+    // A scope that fails to open says so and offers every memory instead, over the graph last loaded if any
+    const failed = loadError && (
+      <div className="card mb-4" data-testid="graph-load-error">
+        <LoadError
+          title={
+            isGraphScoped(loadError.scope)
+              ? `Could not open ${shortLabel(graphScopeLabel(loadError.scope))}`
+              : 'Could not load the memory graph'
+          }
+          error={loadError.error}
+          onRetry={fetchGraphData}
+        />
+        {isGraphScoped(loadError.scope) && (
+          <div className="flex justify-center pb-4">
+            <button
+              type="button"
+              className="btn btn-primary min-h-[44px]"
+              onClick={() => openScope(null)}
+            >
+              All memories
+            </button>
+          </div>
+        )}
+      </div>
+    );
+    if (failed && !graphData) return failed;
     if (!graphData) {
       return (
         <div className="card text-center py-16">
@@ -826,10 +852,11 @@ function VisualizationTab() {
     }
     return (
       <>
+        {failed}
         {loading && (
           <p className="text-xs text-text-tertiary flex items-center gap-2 mb-2">
             <Spinner size={12} inline /> Loading the newest {limit.toLocaleString()} memories
-            {isGraphScoped(scope) ? ` of ${graphScopeLabel(scope)}` : ''}...
+            {isGraphScoped(requested) ? ` of ${graphScopeLabel(requested)}` : ''}...
           </p>
         )}
         <GraphExplorer

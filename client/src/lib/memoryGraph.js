@@ -245,8 +245,11 @@ const dayBefore = day => {
   return date.toISOString().slice(0, 10);
 };
 
-// A whole month or year names itself; any other window is its first and last day
+// A whole month or year names itself; any other window is its first and last day. The last month or year of 9999 has
+// no end date (dates have four-digit years)
 const windowLabel = (from, to) => {
+  if (from === '9999-12-01' && !to) return monthName('9999-12');
+  if (from === '9999-01-01' && !to) return '9999';
   if (
     from &&
     to &&
@@ -363,5 +366,7 @@ export const bucketAtX = (x, width, count) =>
 /** Events of the loaded list that fall in a bucket ([start, end) as YYYY-MM-DD) */
 export const eventsInBucket = (events, bucket) =>
   bucket
-    ? events.filter(e => e.at.slice(0, 10) >= bucket.start && e.at.slice(0, 10) < bucket.end)
+    ? events.filter(
+        e => e.at.slice(0, 10) >= bucket.start && (!bucket.end || e.at.slice(0, 10) < bucket.end)
+      )
     : [];

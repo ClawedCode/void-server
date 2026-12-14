@@ -2,9 +2,12 @@
 // within a window. Lets the explorer, its clusters and the overview open a slice of a graph larger than the
 // 5,000 memories a view holds. Pure: parsing (400 on bad input) and the Cypher filter for memory `m`.
 const { HttpError } = require('../lib/http-error')
+const { utcInstant } = require('../lib/neo4j-time')
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
-const MAX_CATEGORY_LENGTH = 100
+// Categories are free text; the overview leaves out (and counts) longer ones, so every group it offers opens
+const MAX_CATEGORY_LENGTH = 1000
+const YEAR_10000 = "datetime({year: 10000, month: 1, day: 1, timezone: 'UTC'})"
 // What a memory without a category is grouped and opened as
 const UNCATEGORIZED = 'uncategorized'
 const CATEGORY = `coalesce(m.category, '${UNCATEGORIZED}')`
@@ -40,8 +43,9 @@ const parseGraphScope = (query = {}) => {
 const isScoped = (scope) => Boolean(scope && (scope.category !== null || scope.from || scope.to))
 
 /**
- * A WHERE clause on memory `m` for the scope (an empty string when unscoped) and its parameters. toString reads
- * timestamps stored as datetimes and as strings alike.
+ * A WHERE clause on memory `m` for the scope (an empty string when unscoped) and its parameters. Dates compare in UTC
+ * (neo4j-time), the same days the overview and the timeline group by; a memory whose timestamp cannot be read is in
+ * no date scope.
  */
 const scopeWhere = (scope) => {
   const conditions = []
@@ -51,12 +55,15 @@ const scopeWhere = (scope) => {
     params.scopeCategory = scope.category
   }
   if (scope?.from) {
-    conditions.push('datetime(toString(m.timestamp)) >= datetime($scopeFrom)')
+    conditions.push(`${utcInstant('m')} >= datetime($scopeFrom)`)
     params.scopeFrom = scope.from
   }
   if (scope?.to) {
-    conditions.push('datetime(toString(m.timestamp)) < datetime($scopeTo)')
+    conditions.push(`${utcInstant('m')} < datetime($scopeTo)`)
     params.scopeTo = scope.to
+  } else if (scope?.from) {
+    // Open ended only for the last period of year 9999, which ends where four-digit years do, as it does there
+    conditions.push(`${utcInstant('m')} < ${YEAR_10000}`)
   }
   return { where: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', params }
 }
@@ -64,4 +71,4 @@ const scopeWhere = (scope) => {
 /** A key that tells scopes apart, for caches */
 const scopeKey = (scope) => JSON.stringify([scope?.category ?? null, scope?.from ?? null, scope?.to ?? null])
 
-module.exports = { parseGraphScope, scopeWhere, scopeKey, isScoped, single, parseDay, UNCATEGORIZED, CATEGORY }
+module.exports = { parseGraphScope, scopeWhere, scopeKey, isScoped, single, parseDay, UNCATEGORIZED, CATEGORY, MAX_CATEGORY_LENGTH }

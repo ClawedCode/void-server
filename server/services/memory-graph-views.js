@@ -23,7 +23,8 @@ const { getNeo4jService } = require('./neo4j-service')
 const { neo4jDateToISO } = require('./memory-service')
 const { resolveLineage } = require('./federation/records/record-lineage')
 const { verifyRecord } = require('./federation/records/record-format')
-const { parseGraphScope, scopeWhere, scopeKey, single, parseDay, CATEGORY, UNCATEGORIZED } = require('./memory-graph-scope')
+const { parseGraphScope, scopeWhere, scopeKey, single, parseDay, CATEGORY, UNCATEGORIZED, MAX_CATEGORY_LENGTH } = require('./memory-graph-scope')
+const { utcInstant } = require('../lib/neo4j-time')
 
 const PREVIEW_LENGTH = 200
 const EVENT_PREVIEW_LENGTH = 120
@@ -115,13 +116,15 @@ const bucketStart = (day, unit) => {
   return dayOf(date)
 }
 
+// The first day of the next bucket, or null past year 9999 (dates here have four-digit years: the last bucket of
+// 9999 has no end)
 const nextBucket = (start, unit) => {
   const date = dayDate(start)
   if (unit === 'day') date.setUTCDate(date.getUTCDate() + 1)
   else if (unit === 'week') date.setUTCDate(date.getUTCDate() + 7)
   else if (unit === 'month') date.setUTCMonth(date.getUTCMonth() + 1)
   else date.setUTCFullYear(date.getUTCFullYear() + 1)
-  return dayOf(date)
+  return date.getUTCFullYear() > 9999 ? null : dayOf(date)
 }
 
 const bucketCount = (first, last, unit) => {
@@ -208,7 +211,7 @@ const buildTimeline = ({ days, events, bucket = 'auto', from = null, to = null }
 
   const buckets = []
   const index = new Map()
-  for (let start = bucketStart(first, unit); start <= last; start = nextBucket(start, unit)) {
+  for (let start = bucketStart(first, unit); start !== null && start <= last; start = nextBucket(start, unit)) {
     index.set(start, buckets.length)
     buckets.push({ start, end: nextBucket(start, unit), total: 0, categories: {}, events: {} })
   }
@@ -362,12 +365,14 @@ const cosine = (a, b) => {
 
 // ---------- overview ----------
 
-// The scope that opens a period group: a month key YYYY-MM or a year key YYYY
+// The scope that opens a period group (a month key YYYY-MM or a year key YYYY); the last period of year 9999 is open
+// ended, since a scope's dates have four-digit years
 const periodScope = (key) => {
-  if (key.length === 4) return { category: null, from: `${key}-01-01`, to: `${String(Number(key) + 1).padStart(4, '0')}-01-01` }
+  const pad = (n, width) => String(n).padStart(width, '0')
   const [year, month] = key.split('-').map(Number)
-  const next = month === 12 ? `${String(year + 1).padStart(4, '0')}-01` : `${String(year).padStart(4, '0')}-${String(month + 1).padStart(2, '0')}`
-  return { category: null, from: `${key}-01`, to: `${next}-01` }
+  if (key.length === 4) return { category: null, from: `${key}-01-01`, to: year < 9999 ? `${pad(year + 1, 4)}-01-01` : null }
+  const next = month < 12 ? `${pad(year, 4)}-${pad(month + 1, 2)}-01` : year < 9999 ? `${pad(year + 1, 4)}-01-01` : null
+  return { category: null, from: `${key}-01`, to: next }
 }
 
 const PERIOD_KEY = /^\d{4}(-\d{2})?$/
@@ -375,8 +380,12 @@ const PERIOD_KEY = /^\d{4}(-\d{2})?$/
 // Month rows folded into year rows
 const foldYears = (months) => {
   const years = new Map()
+  const undated = []
   for (const r of months) {
-    if (typeof r.key !== 'string') continue
+    if (typeof r.key !== 'string' || !PERIOD_KEY.test(r.key)) {
+      undated.push(r)
+      continue
+    }
     const key = r.key.slice(0, 4)
     const year = years.get(key) ?? { key, count: 0, first: null, last: null }
     year.count += toNumber(r.count, 0)
@@ -384,22 +393,27 @@ const foldYears = (months) => {
     if (r.last && (!year.last || r.last > year.last)) year.last = r.last
     years.set(key, year)
   }
-  return [...years.values()]
+  return [...years.values(), ...undated]
 }
 
 /**
  * Pure: the overview from group rows ({ key, count, first, last }) and link rows ({ x, y, count }: RELATES_TO from a
- * memory of group x to one of group y). Categories keep the MAX_OVERVIEW_GROUPS largest, the rest counted in `others`;
- * periods are already at most that many (newest kept). Links are folded both ways, only between kept groups, largest
+ * memory of group x to one of group y). Categories keep the MAX_OVERVIEW_GROUPS largest that open (at most
+ * MAX_CATEGORY_LENGTH characters), the rest counted in `others`; periods are already at most that many (newest kept),
+ * and rows with no readable period are counted as `undated`. Links are folded both ways, only between kept groups, largest
  * first, at most MAX_OVERVIEW_LINKS; links within a group count as its `internal`.
  */
 const buildOverview = ({ by, unit = null, groupRows, linkRows }) => {
-  const rows = groupRows
-    .map((r) => ({ key: r.key, count: toNumber(r.count, 0), first: r.first ?? null, last: r.last ?? null }))
-    .filter((r) => typeof r.key === 'string' && r.count > 0 && (by !== 'period' || PERIOD_KEY.test(r.key)))
+  // Cypher writes a UTC datetime as ...Z[UTC]; ISO 8601 ends at the Z
+  const iso = (value) => (typeof value === 'string' ? value.replace(/\[[^\]]*\]$/, '') : null)
+  const all = groupRows.map((r) => ({ key: r.key, count: toNumber(r.count, 0), first: iso(r.first), last: iso(r.last) }))
+  // A group is offered only when its scope opens: a period with a four-digit year, a category the scope accepts
+  const opens = (r) => typeof r.key === 'string' && (by === 'period' ? PERIOD_KEY.test(r.key) : r.key.length <= MAX_CATEGORY_LENGTH)
+  const rows = all.filter((r) => r.count > 0 && opens(r))
+  const unopened = all.filter((r) => r.count > 0 && !opens(r))
   const ordered = by === 'period' ? rows.sort((a, b) => (a.key < b.key ? 1 : -1)) : rows.sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1))
   const kept = ordered.slice(0, MAX_OVERVIEW_GROUPS)
-  const left = ordered.slice(MAX_OVERVIEW_GROUPS)
+  const left = [...ordered.slice(MAX_OVERVIEW_GROUPS), ...(by === 'category' ? unopened : [])]
   if (by === 'period') kept.reverse() // oldest first
   const groups = kept.map((r) => ({
     id: r.key,
@@ -428,11 +442,13 @@ const buildOverview = ({ by, unit = null, groupRows, linkRows }) => {
   return {
     by,
     unit,
-    total: rows.reduce((sum, r) => sum + r.count, 0),
+    total: all.reduce((sum, r) => sum + r.count, 0),
     groups,
     links: links.slice(0, MAX_OVERVIEW_LINKS),
     linksTotal: links.length,
-    others: { groups: left.length, memories: left.reduce((sum, r) => sum + r.count, 0) }
+    others: { groups: left.length, memories: left.reduce((sum, r) => sum + r.count, 0) },
+    // Periods only: memories whose timestamp is missing, unreadable or outside years 0000-9999
+    undated: by === 'period' ? unopened.reduce((sum, r) => sum + r.count, 0) : 0
   }
 }
 
@@ -447,8 +463,10 @@ function createMemoryGraphViews({ db = getNeo4jService(), recordStore = () => re
   // Memories per day and category, over the whole graph: at most one row per day and category
   const dayCounts = async () => {
     const rows = await db.read(`
-      MATCH (m:Memory) WHERE m.timestamp IS NOT NULL
-      RETURN left(toString(m.timestamp), 10) AS day, coalesce(m.category, 'uncategorized') AS category, count(*) AS count
+      MATCH (m:Memory)
+      WITH m, ${utcInstant('m')} AS at
+      WHERE at IS NOT NULL
+      RETURN left(toString(at), 10) AS day, ${CATEGORY} AS category, count(*) AS count
     `)
     return rows.map((r) => ({ day: r.day, category: r.category, count: toNumber(r.count, 0) }))
   }
@@ -549,37 +567,63 @@ function createMemoryGraphViews({ db = getNeo4jService(), recordStore = () => re
   }
 
   // Every memory by category or period, and the RELATES_TO links between the groups: two aggregations over the
-  // whole graph that return at most one row per group and MAX_LINK_ROWS group pairs
-  const overview = async ({ by = 'category' } = {}) => {
-    await requireDb('the memory overview')
+  // whole graph that return at most one row per group and MAX_LINK_ROWS group pairs. Dates are UTC (neo4j-time).
+  const groupRowsFor = async (by) => {
     if (by === 'category') {
-      const groupRows = await db.read(`
+      return db.read(`
         MATCH (m:Memory)
-        RETURN ${CATEGORY} AS key, count(m) AS count, min(toString(m.timestamp)) AS first, max(toString(m.timestamp)) AS last
+        WITH m, ${utcInstant('m')} AS at
+        RETURN ${CATEGORY} AS key, count(m) AS count, toString(min(at)) AS first, toString(max(at)) AS last
       `)
-      const linkRows = await db.read(`
+    }
+    return db.read(`
+      MATCH (m:Memory)
+      WITH ${utcInstant('m')} AS at
+      RETURN left(toString(at), 7) AS key, count(*) AS count, toString(min(at)) AS first, toString(max(at)) AS last
+    `)
+  }
+  const linkRowsFor = (by, keyLength) => (by === 'category'
+    ? db.read(`
         MATCH (a:Memory)-[:RELATES_TO]->(b:Memory)
         WITH coalesce(a.category, $uncategorized) AS x, coalesce(b.category, $uncategorized) AS y, count(*) AS count
         RETURN x, y, count ORDER BY count DESC LIMIT $maxRows
       `, { uncategorized: UNCATEGORIZED, maxRows: neo4j.int(MAX_LINK_ROWS) })
-      return buildOverview({ by, groupRows, linkRows })
-    }
-    const months = await db.read(`
-      MATCH (m:Memory) WHERE m.timestamp IS NOT NULL
-      WITH left(toString(m.timestamp), 7) AS key, m
-      RETURN key, count(m) AS count, min(toString(m.timestamp)) AS first, max(toString(m.timestamp)) AS last
-    `)
-    // Months while they fit, else years
-    const unit = months.length <= MAX_OVERVIEW_GROUPS ? 'month' : 'year'
-    const keyLength = unit === 'month' ? 7 : 4
-    const groupRows = unit === 'month' ? months : foldYears(months)
-    const linkRows = await db.read(`
-      MATCH (a:Memory)-[:RELATES_TO]->(b:Memory)
-      WHERE a.timestamp IS NOT NULL AND b.timestamp IS NOT NULL
-      WITH left(toString(a.timestamp), $keyLength) AS x, left(toString(b.timestamp), $keyLength) AS y, count(*) AS count
-      RETURN x, y, count ORDER BY count DESC LIMIT $maxRows
-    `, { keyLength: neo4j.int(keyLength), maxRows: neo4j.int(MAX_LINK_ROWS) })
-    return buildOverview({ by, unit, groupRows, linkRows })
+    : db.read(`
+        MATCH (a:Memory)-[:RELATES_TO]->(b:Memory)
+        WITH left(toString(${utcInstant('a')}), $keyLength) AS x, left(toString(${utcInstant('b')}), $keyLength) AS y
+        WHERE x IS NOT NULL AND y IS NOT NULL
+        WITH x, y, count(*) AS count
+        RETURN x, y, count ORDER BY count DESC LIMIT $maxRows
+      `, { keyLength: neo4j.int(keyLength), maxRows: neo4j.int(MAX_LINK_ROWS) }))
+
+  // The links are the costly part: they are counted again only when a group's size or dates, or the number of
+  // relationships, changed since the last answer for the same grouping
+  const overviewCache = new Map() // by -> { fingerprint, result }
+  const overview = async ({ by = 'category' } = {}) => {
+    await requireDb('the memory overview')
+    const key = `overview:${by}`
+    if (inFlight.has(key)) return inFlight.get(key)
+    const run = (async () => {
+      const [rows, [relationships]] = await Promise.all([
+        groupRowsFor(by),
+        db.read('MATCH ()-[r:RELATES_TO]->() RETURN count(r) AS count')
+      ])
+      // Months while they fit, else years
+      const months = rows.filter((r) => typeof r.key === 'string' && PERIOD_KEY.test(r.key)).length
+      const unit = by === 'period' ? (months <= MAX_OVERVIEW_GROUPS ? 'month' : 'year') : null
+      const groupRows = unit === 'year' ? foldYears(rows) : rows
+      const fingerprint = crypto.createHash('sha256')
+        .update(JSON.stringify([unit, toNumber(relationships?.count, 0), groupRows.map((r) => [r.key, toNumber(r.count, 0), r.first, r.last])]))
+        .digest('hex')
+      const cached = overviewCache.get(by)
+      if (cached?.fingerprint === fingerprint) return cached.result
+      const linkRows = await linkRowsFor(by, unit === 'year' ? 4 : 7)
+      const result = buildOverview({ by, unit, groupRows, linkRows })
+      overviewCache.set(by, { fingerprint, result })
+      return result
+    })()
+    inFlight.set(key, run)
+    return run.finally(() => inFlight.delete(key))
   }
 
   const path = async ({ from, to, maxDepth = DEFAULT_PATH_DEPTH }) => {
