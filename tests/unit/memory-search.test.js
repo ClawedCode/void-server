@@ -4,6 +4,7 @@ const assert = require('node:assert/strict')
 
 const {
   reciprocalRankFusion,
+  graphQuery,
   escapeLucene,
   buildFulltextQuery,
   scoreToCosine,
@@ -56,11 +57,12 @@ test('provenance names every list a result came from, with ranks and scores', ()
     vector: [{ id: 'a', score: 0.9 }, { id: 'b', score: 0.8 }],
     fulltext: [{ id: 'b', score: 4.2 }]
   })
+  const noGraph = { graphRank: null, graphScore: null, graphVia: null }
   assert.deepEqual(fused.find(r => r.id === 'b').provenance, {
-    sources: ['vector', 'fulltext'], vectorRank: 2, vectorScore: 0.8, textRank: 1, textScore: 4.2, fusedScore: 1 / 62 + 1 / 61
+    sources: ['vector', 'fulltext'], vectorRank: 2, vectorScore: 0.8, textRank: 1, textScore: 4.2, ...noGraph, fusedScore: 1 / 62 + 1 / 61
   })
   assert.deepEqual(fused.find(r => r.id === 'a').provenance, {
-    sources: ['vector'], vectorRank: 1, vectorScore: 0.9, textRank: null, textScore: null, fusedScore: 1 / 61
+    sources: ['vector'], vectorRank: 1, vectorScore: 0.9, textRank: null, textScore: null, ...noGraph, fusedScore: 1 / 61
   })
 })
 
@@ -314,3 +316,114 @@ for (const [label, state, mode] of [
     assert.ok(scores[0] > scores[1] && scores[1] > scores[2], 'strictly decreasing similarity')
   })
 }
+
+// ---------- graph traversal ----------
+
+test('weighted RRF counts the graph list at its weight and records where a graph hit came from', () => {
+  const via = { id: 'a', hops: 1, relations: ['RELATES_TO'] }
+  const fused = reciprocalRankFusion(
+    { vector: hits('a'), graph: [{ id: 'n', score: 0.8, via }] },
+    { k: 60, weights: { graph: 0.5 } }
+  )
+  const n = fused.find(r => r.id === 'n')
+  assert.equal(n.provenance.fusedScore, 0.5 / 61)
+  assert.deepEqual(n.provenance.sources, ['graph'])
+  assert.equal(n.provenance.graphRank, 1)
+  assert.equal(n.provenance.graphScore, 0.8)
+  assert.deepEqual(n.provenance.graphVia, via)
+  assert.deepEqual(fused.map(r => r.id), ['a', 'n'], 'a vector #1 outranks a graph #1 at half weight')
+  assert.equal(reciprocalRankFusion({ graph: [{ id: 'n', score: 1 }] })[0].provenance.fusedScore, 0, 'graph weighs 0 unless told')
+})
+
+test('graphQuery bounds each step per seed and filters every memory on the path', () => {
+  const one = graphQuery(1)
+  assert.match(one, /UNWIND \$seedIds AS seedId\s+CALL \{\s+WITH seedId/, 'one subquery per seed')
+  assert.match(one, /-\[r:RELATES_TO\|CITES\]-/, 'single steps, no variable-length path to enumerate')
+  assert.doesNotMatch(one, /\*1\.\./)
+  assert.equal(one.match(/LIMIT \$perSeed/g).length, 2, 'the first step and the result are capped per seed')
+  assert.doesNotMatch(one, /MATCH \(mid\)/, 'one hop: no second step')
+  for (const v of ['s', 'n']) {
+    assert.match(one, new RegExp(`coalesce\\(${v}\\.scope, 'shared'\\) IN \\$scopes AND \\(\\$withdrawn OR NOT \\(coalesce\\(${v}\\.source`))
+  }
+  assert.match(one, /collect\(c\)\[0\] AS best/, 'the best path per (seed, neighbour)')
+  assert.match(one, /embedding: null/)
+
+  const two = graphQuery(2)
+  assert.match(two, /UNWIND near AS x[\s\S]*MATCH \(mid\)-\[r:RELATES_TO\|CITES\]-\(n:Memory\)/, 'the second step starts from the kept first-step neighbours only')
+  assert.equal(two.match(/LIMIT \$perSeed/g).length, 3)
+  for (const bad of [0, 3, 1.5, '1']) assert.throws(() => graphQuery(bad), RangeError)
+})
+
+const GRAPH_ON = () => ({ graph: { enabled: true, hops: 1, seeds: 2, weight: 0.5 } })
+
+// fakeDb plus an answer for the traversal: rows of [seedId, neighbourId, hops, weight, relations]
+const graphFakeDb = (lists, graphRows = []) => {
+  const db = fakeDb(lists)
+  const read = db.read
+  db.read = async (cypher, params) => {
+    if (cypher.includes('UNWIND $seedIds')) {
+      db.calls.push({ cypher, params })
+      return graphRows
+        .filter(([seed]) => params.seedIds.includes(seed))
+        .map(([seedId, id, hops, weight, relations = ['RELATES_TO']]) => ({ seedId, m: node(id), hops: neo4j.int(hops), weight, relations }))
+    }
+    return read(cypher, params)
+  }
+  return db
+}
+const neo4j = require('neo4j-driver')
+
+test('search follows the best results into the graph and can bring in a memory found by no index', async () => {
+  const db = graphFakeDb(
+    { vector: [['a', 0.95], ['b', 0.9], ['c', 0.85]], fulltext: [['a', 5]] },
+    [['a', 'n', 1, 0.8], ['b', 'n', 1, 0.9], ['c', 'never', 1, 1], ['a', 'b', 1, 0.6]]
+  )
+  const search = createHybridSearch({ db, embedding: fakeEmbedding([1, 0, 0]), indexes: fakeIndexes(), log: silent, settings: GRAPH_ON })
+  const out = await search.search('void', { limit: 10, scopes: ['space:work'], withdrawn: false })
+
+  const graphCall = db.calls.find(c => c.cypher.includes('UNWIND $seedIds'))
+  assert.deepEqual(graphCall.params.seedIds, ['a', 'b'], 'the top `seeds` first-pass results')
+  assert.deepEqual(graphCall.params.scopes, ['shared', 'space:work'])
+  assert.equal(graphCall.params.withdrawn, false)
+  assert.equal(graphCall.params.perSeed.toNumber(), 20)
+
+  const n = out.results.find(r => r.memory.properties.id === 'n')
+  assert.ok(n, 'a graph-only neighbour is a result')
+  assert.deepEqual(n.provenance.sources, ['graph'])
+  // Reached from a (strength 1, weight 0.8) and from b (strength < 1, weight 0.9): the stronger path is kept
+  const strengthB = (1 / 62) / (2 / 61)
+  const expected = Math.max(0.8, strengthB * 0.9)
+  assert.ok(Math.abs(n.provenance.graphScore - expected) < 1e-12)
+  assert.deepEqual(n.provenance.graphVia, { id: 'a', hops: 1, relations: ['RELATES_TO'] })
+  assert.equal(out.results.find(r => r.memory.properties.id === 'never'), undefined, 'c was not a seed')
+  assert.deepEqual(out.results.find(r => r.memory.properties.id === 'b').provenance.sources, ['vector', 'graph'], 'a seed linked to another seed is reinforced')
+  assert.deepEqual(out.weights, { vector: 1, text: 1, graph: 0.5 })
+  assert.deepEqual(out.graph, { hops: 1, seeds: 2, neighbours: 2 })
+})
+
+test('with the graph off (or at weight 0) no traversal runs and the search reports none', async () => {
+  for (const settings of [() => ({ graph: { enabled: false, hops: 1, seeds: 5, weight: 0.5 } }), () => ({ graph: { enabled: true, hops: 1, seeds: 5, weight: 0 } })]) {
+    const db = graphFakeDb({ vector: [['a', 0.9]], fulltext: [] }, [['a', 'n', 1, 1]])
+    const out = await createHybridSearch({ db, embedding: fakeEmbedding([1, 0, 0]), indexes: fakeIndexes(), log: silent, settings }).search('x')
+    assert.ok(!db.calls.some(c => c.cypher.includes('UNWIND $seedIds')))
+    assert.equal(out.graph, null)
+    assert.equal(out.weights.graph, 0)
+  }
+})
+
+test('a graph neighbour outside the active scopes is dropped even if the query returned it', async () => {
+  const db = graphFakeDb({ vector: [['a', 0.9]], fulltext: [] }, [])
+  db.read = (orig => async (cypher, params) => {
+    if (cypher.includes('UNWIND $seedIds')) return [{ seedId: 'a', m: node('secret', { scope: 'space:other' }), hops: neo4j.int(1), weight: 1, relations: ['RELATES_TO'] }]
+    return orig(cypher, params)
+  })(db.read)
+  const out = await createHybridSearch({ db, embedding: fakeEmbedding([1, 0, 0]), indexes: fakeIndexes(), log: silent, settings: GRAPH_ON }).search('x')
+  assert.deepEqual(out.results.map(r => r.memory.properties.id), ['a'])
+})
+
+test('with no first-pass results there is nothing to traverse', async () => {
+  const db = graphFakeDb({ vector: [], fulltext: [] })
+  const out = await createHybridSearch({ db, embedding: fakeEmbedding([1, 0, 0]), indexes: fakeIndexes(), log: silent, settings: GRAPH_ON }).search('x')
+  assert.ok(!db.calls.some(c => c.cypher.includes('UNWIND $seedIds')))
+  assert.deepEqual(out.graph, { hops: 1, seeds: 0, neighbours: 0 })
+})

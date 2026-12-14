@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { ChevronDown, Brain } from 'lucide-react';
+import { ChevronDown, Brain, Quote } from 'lucide-react';
 import ForkButton from './ForkButton';
 import FoldMarker from './FoldMarker';
 import DebugPanel from './DebugPanel';
 import { parseMessageContent } from './messageContent';
+import { citationView } from './citations';
 import { Spinner } from '../ui';
 
 /**
@@ -70,6 +71,52 @@ function MemoryBlock({ memories }) {
   );
 }
 
+/**
+ * The memories a reply drew on: every memory that was in the prompt, the ones the reply cites by label first.
+ */
+function CitationsBlock({ citations }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const view = citationView(citations);
+  if (!view) return null;
+
+  return (
+    <div className="mt-2" data-testid="chat-citations">
+      <button
+        type="button"
+        onClick={() => setIsOpen(!isOpen)}
+        aria-expanded={isOpen}
+        className="touch-target flex items-center gap-1.5 text-xs text-text-tertiary hover:text-text-secondary transition-colors"
+        data-testid="chat-citations-toggle"
+      >
+        <Quote size={12} />
+        <ChevronDown size={14} className={`transition-transform ${isOpen ? '' : '-rotate-90'}`} />
+        <span>{view.label}</span>
+      </button>
+      {isOpen && (
+        <ul className="mt-2 space-y-1">
+          {view.items.map(c => (
+            <li
+              key={c.ref}
+              data-testid={`chat-citation-${c.ref}`}
+              className={`p-2 text-xs rounded border ${
+                c.cited ? 'border-primary/40 bg-primary/5' : 'border-border/50 bg-background/50'
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-2 mb-1 text-[10px]">
+                <span className="font-mono text-primary">[{c.ref}]</span>
+                <span className={c.cited ? 'text-primary' : 'text-text-tertiary'}>{c.status}</span>
+                {c.category && <span className="text-text-tertiary">{c.category}</span>}
+                {c.untrusted && <span className="text-warning">shared by others</span>}
+              </div>
+              <div className="text-text-secondary whitespace-pre-wrap break-words">{c.preview}</div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 // Messages of the active branch, with the fold marker and the in-flight "Thinking..." row.
 function ChatMessageList({ messages, fold, isLoading, onFork, messagesEndRef }) {
   return (
@@ -110,6 +157,7 @@ function ChatMessageList({ messages, fold, isLoading, onFork, messagesEndRef }) 
                   {thinkContent && <ThinkingBlock content={thinkContent} />}
                   <p className="whitespace-pre-wrap">{displayContent}</p>
                   {memories.length > 0 && <MemoryBlock memories={memories} />}
+                  {msg.role === 'assistant' && <CitationsBlock citations={msg.citations} />}
                   {msg.duration && (
                     <p className="text-xs opacity-60 mt-1">
                       {msg.provider}

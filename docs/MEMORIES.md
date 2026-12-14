@@ -10,8 +10,9 @@ The Neo4j-powered memory system gives your AI persistent memory across conversat
 
 Memories are stored as nodes in a Neo4j graph database, enabling:
 - **Persistent context** - Memories survive across sessions
-- **Hybrid search** - Find relevant memories by meaning (vector index) and by words (full-text index), fused by rank
+- **Hybrid search** - Find relevant memories by meaning (vector index), by words (full-text index) and by their links to those (graph), fused by rank
 - **Relationship traversal** - Discover connected memories
+- **Explainable recall** - Every recalled memory says which signals found it and how its relevance was scored; chat replies cite the memories they drew on
 - **Category organization** - Group memories by type
 
 ---
@@ -172,30 +173,84 @@ Significant exchanges in chat can be saved as memories:
 
 ### Hybrid Search
 
-Memory search runs two queries and merges them:
+Memory search runs two queries, follows the graph from the best of their results, and merges three ranked lists:
 
 1. **Vector search** - the message is embedded (Ollama) and the Neo4j vector index `memory_embedding_vector` returns the memories with the most similar embeddings (cosine)
 2. **Full-text search** - the Neo4j full-text index `memory_text_fulltext` (over `content`, `context` and `impact`) matches the words. Query-syntax characters are escaped, so a message is always searched as plain words
-3. **Reciprocal rank fusion** - each memory scores `1 / (k + rank)` for every list it appears in (rank 1 is best), and the sums decide the order. `k` is 60 by default; set `MEMORY_RRF_K` to change it (a larger k flattens the difference between top and lower ranks)
+3. **Graph** - the best results of the first two (5 by default) are followed one step (or two) along `RELATES_TO` and `CITES` relationships, in either direction. Each linked memory scores the seed's share of the best fused score times the path's edge scores (a `RELATES_TO` edge's own `score`, 0.5 when it has none; 1 for `CITES`; a two-step path multiplies both), and they are ranked by that score. Each step keeps only the 20 best neighbours of a seed (several links to one memory count once, by the best) and a second step starts from those alone, so a memory with thousands of links costs one pass over them, not one per pair. A memory can come in through the graph alone, even when neither index found it. Every memory on a path must pass the same scope and withdrawn filters as a result, so a memory recall would leave out never links two others
+4. **Weighted reciprocal rank fusion** - each memory scores `weight / (k + rank)` for every list it appears in (rank 1 is best), and the sums decide the order. Vector and text weigh 1; the graph list weighs 0.5 by default, so a memory linked to the best result ranks below one an index found directly. `k` is 60 by default; set `MEMORY_RRF_K` to change it (a larger k flattens the difference between top and lower ranks)
 
-Every result records where it matched: `provenance: { sources, vectorRank, vectorScore, textRank, textScore, fusedScore }`. `vectorScore` is the cosine similarity; `textScore` is the full-text relevance score.
+Every result records where it matched: `provenance: { sources, vectorRank, vectorScore, textRank, textScore, graphRank, graphScore, graphVia, fusedScore }`. `vectorScore` is the cosine similarity; `textScore` is the full-text relevance score; `graphVia` is `{ id, hops, relations }`, the seed the memory was reached from and the relationship types along the way. The search also reports its `weights` and `graph: { hops, seeds, neighbours }` (null with the graph off). The Memories page search shows these as badges under each result (hover the graph badge for the link).
 
 ### How Memories Are Retrieved for Chat
 
 When you send a message in chat, the system gathers:
 
-| Source | Relevance | Description |
-|--------|-----------|-------------|
-| Hybrid search on the message | 8-12, by fused score | Vector + full-text, as above |
-| Memories mentioning the user | 10 | `MENTIONS` relationships |
-| Same category as the template | 6 | |
-| Recent important memories | 5 | importance ≥ 0.7 |
+| Source | Match | Description |
+|--------|-------|-------------|
+| Hybrid search on the message | 0.67-1, by fused score | Vector + full-text + graph, as above |
+| Memories mentioning the user | 0.83 | `MENTIONS` relationships |
+| Same category as the template | 0.5 | |
+| Recent important memories | 0.42 | importance ≥ 0.7 |
 
-Duplicates are removed, the list is ranked and the top memories are injected into the prompt. With **Debug** on, the message's Debug Info shows each recalled memory, why it matched (vector, text or both, with ranks and scores) and the search mode.
+Duplicates are removed and each memory gets a **relevance score** from 0 to 1: its match, less what recency decay takes.
+
+**Recency decay.** `recency = 0.5 ^ (age in days / half-life)` (1 today, 0.5 one half-life ago; the half-life is 180 days by default) and `score = match × (1 − strength × (1 − recency) × (1 − importance))`. Importance shields a memory from decay: a memory of importance 1 never fades, and one of importance 0 loses at most `strength` (0.3 by default) of its match, however old. Nothing is ever dropped for being old, only outranked by a fresher memory of the same match and importance. A memory without a readable timestamp does not decay. Each memory carries the parts as `scoring: { match, importance, ageDays, recency, decay }`.
+
+**Context budget.** Chat sends as many of the best memories as fit a token budget (1200 tokens by default, estimated as characters / 4; the headings, the untrusted-data wrapper and the citation line are paid for first, then each memory's line) instead of a fixed count. It searches for twice the count cap, then takes memories best first; a memory whose line does not fit is skipped and a shorter one below it can still go in. It stops at the count cap (12 by default) and leaves out memories scoring under a share of the best one (0.4 by default), so a weak match does not fill the prompt just because there is room. With conversation folding on, the budget grows while the history is short: half the room the history leaves in its own budget, up to the base budget again, is lent to memories (a new chat has up to 2400 tokens of memories by default). `GET /api/memories/context` and the MCP recall tool return a fixed `limit` instead.
+
+With **Debug** on, the message's Debug Info shows each recalled memory, its label, why it matched (vector, text, graph, with ranks and scores), how its relevance was scored, its tokens, the search mode and the budget (used, base and borrowed, and what was left out: over budget, over the count cap, or below the relevance floor).
+
+### Citations
+
+The memories sent with a chat message are labelled in the prompt (your own first, then those shared by others, in score order). Each label is the memory's ref, `M1`, `M2`, ..., with a tag drawn at random for that message, such as `[M1-k3f9]`. A line after them asks the model to put a label in square brackets after a sentence that uses that memory, for example `[M1-k3f9]` or `[M1-k3f9, M3-k3f9]`. The reply is stored as the model wrote it.
+
+Only labels with the message's own tag count. A memory's text cannot forge a citation: it cannot know the tag, and label-like brackets in memory text (`[M2]`) are shown to the model as `(M2]`.
+
+The assistant message then keeps `citations`, one entry per memory that was in the prompt:
+
+```json
+{
+  "ref": "M1",
+  "label": "M1-k3f9",
+  "memoryId": "mem_042",
+  "cited": true,
+  "spans": [[14, 23]],
+  "preview": "The void hums below hearing",
+  "category": "void",
+  "source": "manual",
+  "scope": "shared",
+  "untrusted": false,
+  "relevanceScore": 0.91,
+  "matchSource": "hybrid"
+}
+```
+
+`spans` are `[start, end)` character offsets into the message's stored `content`, one per bracket that names the label (the whole bracket, so `[M1-k3f9, M3-k3f9]` gives M1 and M3 the same span). Any other label is ignored. `preview` is the memory's text (at most 280 characters) when the reply was written, so the chat still shows what the reply drew on after the memory is edited, superseded or deleted: that snapshot stays in the chat's file (`data/chats/<id>/chat.json`, and the turn log) until the chat is deleted. Chats are owner-only and never federated, so a preview leaves the server only in a backup you make. Under each reply the chat shows **N memories in context · M cited**; open it for the list, cited first. The same list is in the turn log (`memory.json`, [DATA.md](DATA.md#chats)) and in the chat API's reply. With citations off, the prompt carries no labels and every memory is listed with `cited: false`. Messages from before citations have none.
+
+Models do not always cite. A memory listed as in context but not cited may still have shaped the reply; a cited one was at least named by the model.
+
+### Recall settings
+
+**Memories › Settings › Recall** tunes all of this; a change applies to the next search or message. Stored in `data/memories/retrieval.json` ([DATA.md](DATA.md#memory-recall-settings-datamemoriesretrievaljson)).
+
+| Setting | Default | Range | What it does |
+|---------|---------|-------|--------------|
+| `graph.enabled` | on | | Follow links from the best results |
+| `graph.hops` | 1 | 1-2 | Steps along `RELATES_TO` / `CITES` |
+| `graph.seeds` | 5 | 1-20 | Best first-pass results to follow |
+| `graph.weight` | 0.5 | 0-2 | Weight of the graph list against a vector or text list (0 turns it off) |
+| `recency.enabled` | on | | Apply recency decay |
+| `recency.halfLifeDays` | 180 | 1-36500 | Age at which recency halves |
+| `recency.weight` | 0.3 | 0-1 | The most of a score age can take (`strength` above) |
+| `context.budgetTokens` | 1200 | 100-16000 | Chat's base memory budget |
+| `context.maxMemories` | 12 | 1-50 | Memories per message at most |
+| `context.minRelativeScore` | 0.4 | 0-1 | Share of the best score a memory needs |
+| `citations.enabled` | on | | Label memories and ask the model to cite them |
 
 ### Indexes and Fallbacks
 
-The indexes are created when Neo4j connects (`CREATE ... INDEX ... IF NOT EXISTS`, so this is safe to repeat). The vector index is sized to the embedding model: the server embeds a probe text to learn the dimension, or, when Ollama is down or does not answer the probe within 10 seconds, uses the most common size among stored embeddings. If neither is available the vector index waits until the first search with an embedding.
+The indexes are created when Neo4j connects (`CREATE ... INDEX ... IF NOT EXISTS`, so this is safe to repeat). Besides the vector and full-text indexes there is a range index on `Memory.id` (`memory_id`), which the graph step starts its lookups from; it is not created when an index or uniqueness constraint on `Memory.id` already exists under another name. The vector index is sized to the embedding model: the server embeds a probe text to learn the dimension, or, when Ollama is down or does not answer the probe within 10 seconds, uses the most common size among stored embeddings. If neither is available the vector index waits until the first search with an embedding.
 
 | Situation | What search does | Reported as |
 |-----------|------------------|-------------|
@@ -263,6 +318,7 @@ A shared memory can be published as a signed record on IPFS that is never change
 - **Needs** the wallet, IPFS and federation features on and a wallet set up. Otherwise the button is disabled and says why. Only memories in the `shared` scope can be published.
 - **Limits.** The snapshot follows the memory inbox's bounds: text 1 to 4,000 characters, context up to 1,000, at most 20 tags of at most 50 characters (stored unique and sorted), importance 0 to 1, stage 1 to 5 or none, and a lowercase category label. A record is at most 64 KiB. A memory outside the bounds is refused with a message naming the field.
 - **Permanent.** A published record cannot be unpinned: `DELETE /api/ipfs/pin/:cid`, the memory unpin and the Pinata unpin answer with a refusal (409) for its CID in any spelling: another multibase (base32 upper case, base58btc, base16, base36), CID version 0, or another codec with the same SHA-256 digest. The check is inside the IPFS service's unpin itself, so no caller can skip it. A record imported by CID or mirrored counts as published too once its author is an address of a wallet on this server (for example a wallet you import after importing its records): it is claimed as own ([DATA.md](DATA.md#published-records-datafederationrecords)) and refused the same way. A mirrored record of another author stays droppable. An unpin takes one CID token (letters and digits, at most 128 characters) in a form the server reads (`Qm…`, or a multibase `b`, `B`, `f`, `F`, `k`, `K` or `z` CID); anything else, such as a path or extra query text, is refused with 400 `Not a CID`. The app never deletes or changes a published record. The owner of a machine can still remove files by hand; a record outlives its publisher only when other nodes hold copies. A snapshot restore keeps every record on disk, brings back records the disk lacks and merges the log, then reloads the record store and pins your own records on the IPFS node again in the background (see [DATA.md](DATA.md#published-records-datafederationrecords)).
+- **Remote pin.** A held record can be pinned on Pinata under its own CID from its history or the Records tab, when the Pinata plan supports pinning by CID ([FEDERATION.md](FEDERATION.md#pinning-a-record-on-pinata-by-its-cid)).
 - **Legacy pins.** A memory pinned to IPFS before records existed shows a **Legacy pin** badge. It keeps working, unpin included, and offers **Publish as record**. Nothing is published automatically, because publishing signs with your wallet.
 - **API.** `GET /api/federation/records/status`, `GET /api/federation/records/own` and `POST /api/federation/records/publish/:memoryId` (owner; 201 with a new record, 200 with the record the memory already has; audited as `federation.record.publish`, ids only). Patching, notes, withdrawing and the history have routes too, below.
 - **When publishing makes a new record.** Publishing a memory that already has a record this server published points it at the record's current version, and marks it withdrawn if the record is withdrawn. It is refused (409) while the file of a patch or withdrawal signed by the record's wallet is missing and cannot be fetched again (see Missing files below), because the memory would otherwise point at an older version or lose its Withdrawn mark. A memory with no record reuses a record this server published earlier only when the whole snapshot matches, timestamp included, no other memory uses that record, it has no patch or withdrawal, and none of its record files are missing, without fetching them again (this is how a retry after a failed pointer write finds its own record, also when another memory already uses an earlier record of the same snapshot). Otherwise publishing creates a new record, and the memory is no longer marked withdrawn.
@@ -358,7 +414,9 @@ GET    /api/memories/scopes       # Scopes in use with memory counts
 GET    /api/memories/filter?category=&stage=&tags=&minImportance=&scope=&limit=&offset=   # Filtered page (default 50, at most 500; most important first), with total/hasMore
 GET    /api/memories/stats        # Counts over every memory by category/stage/type
 GET    /api/memories/graph        # Graph data for visualization: the newest 2000 memories (`truncated` when there are more), only the fields the graph shows
-GET    /api/memories/context      # Get relevant memories for chat (shared + ?scopes=)
+GET    /api/memories/context      # Get relevant memories for chat (shared + ?scopes=), each with relevanceScore and scoring
+GET    /api/memories/retrieval    # Recall settings and their defaults
+PUT    /api/memories/retrieval    # { graph?, recency?, context?, citations? }: any subset of fields; 400 on a bad value
 GET    /api/memories/:id          # Get single memory
 GET    /api/memories/:id/related  # Find related memories
 POST   /api/memories              # Create memory
@@ -454,6 +512,7 @@ NEO4J_DATABASE=neo4j
 2. Verify memories exist (create test memories)
 3. Check the chat template includes `{{memoryContext}}`
 4. Try more specific keywords in your message
+5. Turn on **Debug** and open a reply's Debug Info: the memory budget line says what was left out and why. Memories left out as below the relevance floor or over budget come back with a lower **Relevance floor** or a larger **Budget** under **Settings › Recall**
 
 ### Slow memory retrieval
 
