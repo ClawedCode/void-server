@@ -1,4 +1,4 @@
-# 0016. Memory recall is explainable: graph in the fusion, decay shielded by importance, budgeted context, cited replies
+# 0019. Memory recall is explainable: graph in the fusion, decay shielded by importance, budgeted context, cited replies
 
 **Status:** Accepted
 
