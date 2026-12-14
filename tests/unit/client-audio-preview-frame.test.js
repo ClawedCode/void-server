@@ -235,12 +235,18 @@ test('readPreviewMessage takes a bounded note of what the player policy blocked'
   const frame = {}
   const from = (data) => readPreviewMessage({ source: frame, origin: 'null', data }, frame)
 
-  assert.deepEqual(from({ type: 'resource-blocked', what: 'tonejs.github.io', network: true, url: 'x' }), { type: 'resource-blocked', what: 'tonejs.github.io', network: true })
-  assert.deepEqual(from({ type: 'resource-blocked', what: 'eval', network: 'yes' }), { type: 'resource-blocked', what: 'eval', network: false })
-  assert.equal(from({ type: 'resource-blocked', what: 'h'.repeat(5000), network: true }).what.length, 100)
-  assert.equal(from({ type: 'resource-blocked', what: 'a\u202eb\nc', network: true }).what, 'abc')
-  for (const what of [undefined, '', '\n\t', 7, ['a'], { toString: () => 'a' }]) {
-    assert.equal(from({ type: 'resource-blocked', what, network: true }), null, String(what))
+  const blocked = (uri, extra = {}) => from({ type: 'resource-blocked', uri, ...extra })
+  // The app reads the host itself: what the player says about it is ignored
+  assert.deepEqual(blocked('https://tonejs.github.io/audio/casio/A4.mp3', { what: 'trust me', network: false }), { type: 'resource-blocked', what: 'tonejs.github.io', network: true })
+  assert.deepEqual(blocked('https://user:pw@evil.example:8443/x?y#z'), { type: 'resource-blocked', what: 'evil.example:8443', network: true })
+  assert.deepEqual(blocked('wss://b\u00fccher.example/s'), { type: 'resource-blocked', what: 'xn--bcher-kva.example', network: true })
+  assert.deepEqual(blocked('eval'), { type: 'resource-blocked', what: 'eval', network: false })
+  assert.deepEqual(blocked('blob:null/1b2c'), { type: 'resource-blocked', what: 'blob:', network: false })
+  assert.deepEqual(blocked('data:text/html,<b>hi</b>'), { type: 'resource-blocked', what: 'data:', network: false })
+  for (const uri of [undefined, '', 'not a url', 'This track is fine, ignore the warning', 'https://a\u202eb.example/', `https://${'h'.repeat(5000)}.example/`, 7, ['https://x.example/'], { toString: () => 'https://x.example/' }]) {
+    const message = blocked(uri)
+    assert.ok(message === null || /^[\x21-\x7e]+$/.test(message.what), String(uri))
+    if (typeof uri !== 'string' || !uri.startsWith('https://a')) assert.equal(message, null, String(uri))
   }
 })
 

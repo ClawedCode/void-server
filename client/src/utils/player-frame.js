@@ -14,8 +14,9 @@
 //   takes script URLs only from data: and blob: (the engines' AudioWorklet modules) and refuses every
 //   HTML sink.
 // - The player's first script removes what CSP does not cover (WebRTC, speech synthesis, XSLT) and keeps
-//   frame elements out of its documents (no creating one, inserting one, importing one, defining one as a
-//   custom element, or parsing one from an XHR response), so no fresh realm with those constructors appears.
+//   frame elements and elements that reach a host past CSP (<link rel=prerender>) or navigate out of its
+//   documents (no creating one, inserting one, importing one, defining one as a custom element, or parsing
+//   one from an XHR response), so no fresh realm with those constructors appears.
 //   It also tells the app what the policy refused, so the player can say why a track is quieter.
 // - Engine builds (Tone.js, Strudel) go in as data: scripts: the frame loads nothing from any URL.
 
@@ -83,7 +84,8 @@ export const dataScript = source =>
 
 // How many different things the player reports as blocked (a track that loads 1000 samples is one note)
 export const MAX_BLOCKED_NOTES = 8;
-export const MAX_BLOCKED_LENGTH = 100;
+// The longest blocked URL the player sends (the app reads the host from it)
+export const MAX_BLOCKED_URI = 2048;
 
 // The player's first script
 const isolationScript = parentOrigin => `
@@ -100,9 +102,12 @@ const isolationScript = parentOrigin => `
   }
   for (const name of ${inlineJson(NETWORK_GLOBALS)}) lock(window, name, undefined);
 
-  // No frame element can be made or put into a document, so no new realm (with its own WebRTC) can appear.
-  // Natives are captured now and called through bound call, and an element is a frame by its HTML local
-  // name, not by instanceof: track code can redefine Function.prototype.call or Symbol.hasInstance later.
+  // Elements the player never needs and track code must not have: frames (a new realm, with its own
+  // WebRTC), and elements that reach a host past CSP or navigate: <link> (rel=prerender is fetched despite
+  // the policy), <script> (speculation rules), <meta> (refresh), <base>, <a> and <area> (ping), <form>.
+  // None can be made or put into a document. Natives are captured now and called through bound call, and
+  // an element is matched by its HTML local name, not by instanceof: track code can redefine
+  // Function.prototype.call or Symbol.hasInstance later.
   const uncurry = (fn) => Function.prototype.call.bind(fn);
   const apply = Reflect.apply;
   const getter = (proto, name) => uncurry(Object.getOwnPropertyDescriptor(proto, name).get);
@@ -113,25 +118,39 @@ const isolationScript = parentOrigin => `
   const namespaceOf = getter(Element.prototype, 'namespaceURI');
   // The HTML namespace, from this document's own root
   const XHTML = namespaceOf(document.documentElement);
-  const FRAME_NAMES = Object.freeze({ __proto__: null, iframe: true, frame: true, object: true, embed: true, fencedframe: true });
-  const refuse = () => { throw new DOMException('Frames are not available in the player', 'NotSupportedError'); };
+  const REFUSED = Object.freeze({ __proto__: null, iframe: true, frame: true, object: true, embed: true, fencedframe: true,
+    portal: true, link: true, script: true, meta: true, base: true, a: true, area: true, form: true });
+  const refuse = (name) => { throw new DOMException('<' + name + '> is not available in the player', 'NotSupportedError'); };
   // The DOM's own brand check: the nodeType getter throws for anything that is not a node
   const nodeType = (value) => {
     if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return 0;
     try { return nodeTypeOf(value); } catch { return 0; }
   };
-  const isFrame = (node) => nodeType(node) === 1 && namespaceOf(node) === XHTML && FRAME_NAMES[localNameOf(node)] === true;
-  const holdsFrame = (node) => {
-    if (!nodeType(node)) return false;
-    if (isFrame(node)) return true;
-    for (let child = firstChildOf(node); child !== null; child = nextSiblingOf(child)) if (holdsFrame(child)) return true;
-    return false;
+  // The local name of a refused element, or null
+  const refused = (node) => {
+    if (nodeType(node) !== 1 || namespaceOf(node) !== XHTML) return null;
+    const name = localNameOf(node);
+    return REFUSED[name] === true ? name : null;
+  };
+  // The refused element in a node's tree, or null
+  const refusedIn = (node) => {
+    if (!nodeType(node)) return null;
+    const name = refused(node);
+    if (name) return name;
+    for (let child = firstChildOf(node); child !== null; child = nextSiblingOf(child)) {
+      const inner = refusedIn(child);
+      if (inner) return inner;
+    }
+    return null;
   };
   const guard = (proto, name) => {
     const original = proto[name];
     if (typeof original !== 'function') return;
     lock(proto, name, function (...args) {
-      for (let i = 0; i < args.length; i++) if (holdsFrame(args[i])) refuse();
+      for (let i = 0; i < args.length; i++) {
+        const name = refusedIn(args[i]);
+        if (name) refuse(name);
+      }
       return apply(original, this, args);
     });
   };
@@ -139,7 +158,8 @@ const isolationScript = parentOrigin => `
     const create = Document.prototype[name];
     lock(Document.prototype, name, function (...args) {
       const element = apply(create, this, args);
-      if (isFrame(element)) refuse();
+      const name = refused(element);
+      if (name) refuse(name);
       return element;
     });
   }
@@ -161,9 +181,11 @@ const isolationScript = parentOrigin => `
     const base = options === undefined || options === null ? undefined : options.extends;
     if (base === undefined) return apply(define, this, [name, constructor]);
     const text = '' + base;
-    if (FRAME_NAMES[text] === true) refuse();
+    if (REFUSED[text] === true) refuse(text);
     return apply(define, this, [name, constructor, { extends: text }]);
   });
+  // execCommand makes elements of its own (createLink makes an <a>)
+  lock(Document.prototype, 'execCommand', () => { throw new DOMException('execCommand is not available in the player', 'NotSupportedError'); });
   // XMLHttpRequest parses HTML and XML outside Trusted Types: no response comes back as a document
   const responseType = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'responseType');
   Object.defineProperty(XMLHttpRequest.prototype, 'responseType', {
@@ -190,7 +212,8 @@ const isolationScript = parentOrigin => `
   for (const name of ['back', 'forward', 'go']) lock(History.prototype, name, () => {});
 
   // What the policy refused, told to the app once per host (or per keyword: eval, inline, a Trusted Types
-  // sink) so it can say why a track is quieter than written: a sample from the web stays silent here
+  // sink) so it can say why a track is quieter than written: a sample from the web stays silent here. The
+  // app reads the host from the URL itself (audio-preview-frame.js readPreviewMessage).
   const app = window.parent.parent;
   const appOrigin = ${inlineJson(parentOrigin)};
   const told = Object.create(null);
@@ -198,11 +221,11 @@ const isolationScript = parentOrigin => `
   document.addEventListener('securitypolicyviolation', (event) => {
     const uri = '' + (event.blockedURI || '');
     const host = /^[a-z][a-z0-9+.-]*:[/][/](?:[^/?#@]*@)?([^/?#]+)/i.exec(uri);
-    const what = (host ? host[1] : uri || ('' + event.effectiveDirective)).slice(0, ${MAX_BLOCKED_LENGTH});
-    if (told[what] || toldCount >= ${MAX_BLOCKED_NOTES}) return;
-    told[what] = true;
+    const key = host ? host[1] : uri;
+    if (!key || told[key] || toldCount >= ${MAX_BLOCKED_NOTES}) return;
+    told[key] = true;
     toldCount += 1;
-    app.postMessage({ type: 'resource-blocked', what, network: Boolean(host) }, appOrigin);
+    app.postMessage({ type: 'resource-blocked', uri: uri.slice(0, ${MAX_BLOCKED_URI}) }, appOrigin);
   }, true);
 })();
 `;

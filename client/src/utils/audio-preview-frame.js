@@ -8,15 +8,15 @@
 //               | { type: 'mute-instrument' | 'unmute-instrument', instrumentType }
 // Frame -> app: 'ready' | 'playing' | 'stopped' | 'blocked' | { type: 'error', error }
 //               | { type: 'progress', started, currentTime, duration, volumes: { <instrument>: dB } }
-//               | { type: 'resource-blocked', what, network } (player-frame.js: the policy refused a
-//                 host, or a keyword such as eval, once each)
+//               | { type: 'resource-blocked', uri } (player-frame.js: the policy refused a URL, or a
+//                 keyword such as eval, once each; the app keeps only the host or the keyword)
 //
 // 'blocked': the browser did not let the frame start audio on the app's click (Safari wants the
 // click inside the frame's own document). The player then lays the frame over its play button, so
 // the next click lands in the frame and starts playback.
 
 import {
-  MAX_BLOCKED_LENGTH,
+  MAX_BLOCKED_URI,
   MAX_BLOCKED_NOTES,
   dataScript,
   playerHead,
@@ -37,6 +37,15 @@ const FRAME_ORIGIN = 'null';
 const MAX_ERROR_LENGTH = 500;
 const MAX_VOLUMES = 64;
 const MAX_NAME_LENGTH = 64;
+// What a CSP violation names when it is not a URL
+const BLOCKED_KEYWORDS = [
+  'inline',
+  'eval',
+  'wasm-eval',
+  'trusted-types-sink',
+  'trusted-types-policy',
+];
+const NETWORK_PROTOCOLS = ['http:', 'https:', 'ws:', 'wss:'];
 // Messages that carry nothing but their type
 const SIGNALS = ['ready', 'playing', 'stopped', 'blocked'];
 // How long the frame waits for its AudioContext to run before it reports 'blocked'
@@ -57,6 +66,19 @@ const readVolumes = value => {
   return Object.fromEntries(entries);
 };
 
+// What a blocked URL names, read here rather than taken from the player: the host of a network URL (the
+// URL parser gives it in ASCII, punycode for a non-ASCII name, without user or path), a known keyword, or
+// else just the scheme. Null for anything else.
+const readBlocked = uri => {
+  if (typeof uri !== 'string' || uri.length > MAX_BLOCKED_URI) return null;
+  if (BLOCKED_KEYWORDS.includes(uri)) return { what: uri, network: false };
+  if (!URL.canParse(uri)) return null;
+  const url = new URL(uri);
+  if (NETWORK_PROTOCOLS.includes(url.protocol) && url.host)
+    return { what: url.host, network: true };
+  return { what: url.protocol, network: false };
+};
+
 // The message a preview frame sent, rebuilt from the fields the app uses, or null when the event is
 // not from that frame's sandboxed document or is not a known message.
 export const readPreviewMessage = (event, frameWindow) => {
@@ -69,16 +91,8 @@ export const readPreviewMessage = (event, frameWindow) => {
     return { type: 'error', error: error.slice(0, MAX_ERROR_LENGTH) };
   }
   if (data.type === 'resource-blocked') {
-    // Printable ASCII only (a host name, or a keyword such as eval): nothing that reorders or breaks text
-    const what =
-      typeof data.what === 'string'
-        ? data.what
-            .replace(/[^\x20-\x7e]/g, '')
-            .trim()
-            .slice(0, MAX_BLOCKED_LENGTH)
-        : '';
-    if (!what) return null;
-    return { type: 'resource-blocked', what, network: data.network === true };
+    const blocked = readBlocked(data.uri);
+    return blocked && { type: 'resource-blocked', ...blocked };
   }
   if (data.type === 'progress') {
     const currentTime = seconds(data.currentTime);

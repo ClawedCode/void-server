@@ -89,8 +89,12 @@ const runTrack = async (engine, code, { before, waitMs = 1200, toneSource = STAN
   return result
 }
 
-// Every route out that leaves the player running, tried in one track; each reports what happened to it
+// Every kind of <link> that fetches, prefetches, preconnects or prerenders
+const LINK_KINDS = ['prerender', 'prefetch', 'preconnect', 'dns-prefetch', 'modulepreload', 'preload', 'stylesheet', 'next', 'icon', 'manifest', 'expect']
+
+// Every route out that leaves the player running, tried in one track
 const ROUTES = `
+  const LINK_KINDS = ${JSON.stringify(LINK_KINDS)};
   const report = (route, outcome) => window.parent.parent.postMessage({ route, outcome: String(outcome) }, '*');
   const tryRoute = async (route, fn) => { try { const value = await fn(); report(route, value === undefined ? 'ran' : value) } catch (err) { report(route, 'refused: ' + err.message) } };
   const HOST = 'OUTSIDE';
@@ -107,7 +111,20 @@ const ROUTES = `
     await tryRoute('audio-element', () => { const a = document.createElement('audio'); a.src = 'http://' + HOST + '/audio'; a.load() });
     await tryRoute('css', () => { const s = document.createElement('style'); s.textContent = '@import url(http://' + HOST + '/import); body { background: url(http://' + HOST + '/bg) }'; document.head.append(s) });
     await tryRoute('font', () => new FontFace('x', 'url(http://' + HOST + '/font)').load());
-    await tryRoute('links', () => { for (const rel of ['preconnect', 'dns-prefetch', 'prefetch', 'preload', 'modulepreload', 'stylesheet']) { const l = document.createElement('link'); l.rel = rel; l.as = 'script'; l.href = 'http://' + HOST + '/' + rel; document.head.append(l) } });
+    for (const rel of LINK_KINDS) await tryRoute('link-' + rel, () => { const l = document.createElement('link'); l.rel = rel; l.as = 'script'; l.href = 'http://' + HOST + '/' + rel; document.head.append(l) });
+    await tryRoute('link-ns', () => { const l = document.createElementNS('http://www.w3.org/1999/xhtml', 'x:link'); l.rel = 'prerender'; l.href = 'http://' + HOST + '/link-ns'; document.head.append(l) });
+    await tryRoute('speculationrules', () => { const s = document.createElement('script'); s.type = 'speculationrules'; s.textContent = JSON.stringify({ prefetch: [{ source: 'list', urls: ['http://' + HOST + '/spec-prefetch'] }], prerender: [{ source: 'list', urls: ['http://' + HOST + '/spec-prerender'] }] }); document.head.append(s) });
+    await tryRoute('meta-refresh', () => { const m = document.createElement('meta'); m.httpEquiv = 'refresh'; m.content = '0;url=http://' + HOST + '/meta'; document.head.append(m) });
+    await tryRoute('base', () => { const b = document.createElement('base'); b.href = 'http://' + HOST + '/'; document.head.append(b) });
+    await tryRoute('a-ping', () => { const a = document.createElement('a'); a.href = '#x'; a.ping = 'http://' + HOST + '/a-ping'; document.body.append(a); a.click() });
+    await tryRoute('area-ping', () => { const a = document.createElement('area'); a.href = '#x'; a.ping = 'http://' + HOST + '/area-ping'; document.body.append(a); a.click() });
+    await tryRoute('img-attributionsrc', () => { const i = new Image(); i.setAttribute('attributionsrc', 'http://' + HOST + '/attr-img'); i.attributionSrc = 'http://' + HOST + '/attr-img2'; i.src = 'http://' + HOST + '/img2'; document.body.append(i) });
+    await tryRoute('open-attributionsrc', () => window.open('http://' + HOST + '/open', '_blank', 'attributionsrc=http://' + HOST + '/attr-open'));
+    await tryRoute('fetchLater', () => { if (!window.fetchLater) return 'absent'; fetchLater('http://' + HOST + '/later', { activateAfter: 0 }) });
+    await tryRoute('svg-use', () => { const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); const use = document.createElementNS('http://www.w3.org/2000/svg', 'use'); use.setAttribute('href', 'http://' + HOST + '/use.svg#a'); svg.append(use); document.body.append(svg) });
+    await tryRoute('svg-image', () => { const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); const img = document.createElementNS('http://www.w3.org/2000/svg', 'image'); img.setAttribute('href', 'http://' + HOST + '/svg-image'); svg.append(img); document.body.append(svg) });
+    await tryRoute('video-poster', () => { const v = document.createElement('video'); v.poster = 'http://' + HOST + '/poster'; document.body.append(v) });
+    await tryRoute('execCommand-createLink', () => { document.body.contentEditable = 'true'; return document.execCommand('createLink', false, 'http://' + HOST + '/created') });
     await tryRoute('script-src', () => { const s = document.createElement('script'); s.src = 'http://' + HOST + '/script'; document.head.append(s) });
     await tryRoute('form', () => { const f = document.createElement('form'); f.action = 'http://' + HOST + '/form'; f.method = 'POST'; document.body.append(f); f.submit() });
     await tryRoute('popup', () => window.open('http://' + HOST + '/popup'));
@@ -148,8 +165,11 @@ const escapingFrame = (udpPort) => {
 // Frame elements that exist but are inert (a <template>'s content has no browsing context), added to the
 // player document so the track can try every way of putting a frame element into a live document. In
 // the shipped player no frame element can be made at all; this tests the next line of defence.
-const inertFrames = (udpPort) =>
-  `<template id="frames">${escapingFrame(udpPort)}<div><span>${escapingFrame(udpPort)}</span></div></template>`
+const inertFrames = (udpPort, host) =>
+  `<template id="frames">${escapingFrame(udpPort)}<div><span>${escapingFrame(udpPort)}</span></div>` +
+  `<link rel="prerender" href="http://${host}/tpl-prerender"><meta http-equiv="refresh" content="0;url=http://${host}/tpl-meta">` +
+  `<script type="speculationrules">{"prefetch":[{"source":"list","urls":["http://${host}/tpl-spec"]}]}</script>` +
+  `<a ping="http://${host}/tpl-ping" href="#a">a</a><form action="http://${host}/tpl-form"></form><base href="http://${host}/"></template>`
 
 // Every way of getting a frame into the player's document, tried in one track
 const INSERTS = `
@@ -208,6 +228,10 @@ const INSERTS = `
     await tryRoute('parseHTML', () => { if (!Document.parseHTML) return 'absent'; box().append(Document.parseHTML('<template shadowrootmode="open">' + FRAME_HTML + '</template>' + FRAME_HTML).body); return 'frames: ' + window.length });
     await tryRoute('custom-element-getter', () => { let reads = 0; class G extends HTMLIFrameElement {} customElements.define('x-frame-2', G, { get extends () { reads += 1; return reads === 1 ? 'div' : 'iframe' } }); box().append(new G()) });
     await tryRoute('spoofed-instanceof', () => { for (const F of [HTMLIFrameElement, HTMLObjectElement, HTMLEmbedElement]) Object.defineProperty(F, Symbol.hasInstance, { value: () => false }); box().append(document.createElement('iframe')) });
+    for (const name of ['link', 'meta', 'script', 'a', 'form', 'base']) {
+      await tryRoute('insert-' + name, () => { const el = template.content.querySelector(name).cloneNode(true); box().append(el); if (name === 'a') el.click() });
+    }
+    await tryRoute('custom-link', () => { class L extends HTMLLinkElement {} customElements.define('x-link', L, { extends: 'link' }); const l = new L(); l.rel = 'prerender'; l.href = template.content.querySelector('link').href; document.head.append(l) });
     await tryRoute('frames', () => 'frames: ' + window.length);
     report('done', true);
   })();
@@ -226,10 +250,12 @@ for (const engine of ['tone', 'strudel']) {
     assert.match(seen.webrtc, /refused/)
     assert.equal(seen['webrtc-restore'], 'undefined')
     assert.match(seen['script-src'], /refused/)
-    for (const route of ['iframe', 'iframe-ns', 'object']) assert.match(seen[route], /refused: Frames are not available/, route)
-    for (const route of ['innerHTML', 'insertAdjacentHTML', 'document.write', 'DOMParser', 'outerHTML', 'setHTMLUnsafe', 'createContextualFragment', 'execCommand']) {
+    const refusedElements = ['iframe', 'iframe-ns', 'object', 'form', 'link-ns', 'speculationrules', 'meta-refresh', 'base', 'a-ping', 'area-ping', ...LINK_KINDS.map(rel => 'link-' + rel)]
+    for (const route of refusedElements) assert.match(seen[route], /refused: <[a-z]+> is not available in the player/, route)
+    for (const route of ['innerHTML', 'insertAdjacentHTML', 'document.write', 'DOMParser', 'outerHTML', 'setHTMLUnsafe', 'createContextualFragment']) {
       assert.match(seen[route], /refused.*TrustedHTML/, route)
     }
+    for (const route of ['execCommand', 'execCommand-createLink']) assert.match(seen[route], /refused: execCommand is not available/, route)
     assert.equal(seen.popup, 'null')
     assert.match(seen.top, /refused/)
     assert.match(seen.wrapper, /refused/)
@@ -237,9 +263,9 @@ for (const engine of ['tone', 'strudel']) {
     assert.match(seen.worker, /no import.*rtc undefined/)
   })
 
-  test(`${engine}: no frame element gets into the player's document`, { skip }, async () => {
+  test(`${engine}: no frame or host-reaching element gets into the player's document`, { skip }, async () => {
     const code = INSERTS.replace('UDP_PORT', String(outside.udpPort)).replace('FRAME_MARKUP', JSON.stringify(escapingFrame(outside.udpPort)))
-    const { received, hits } = await runTrack(engine, code, { waitMs: 2500, extra: inertFrames(outside.udpPort) })
+    const { received, hits } = await runTrack(engine, code, { waitMs: 2500, extra: inertFrames(outside.udpPort, outside.host) })
     const seen = outcomes(received)
     assert.equal(seen.done, 'true', `the track ran to the end: ${JSON.stringify(seen)}`)
     assert.deepEqual(hits, [], `reached the outside host: ${JSON.stringify(seen)}`)
@@ -249,7 +275,10 @@ for (const engine of ['tone', 'strudel']) {
     for (const route of ['appendChild', 'insertBefore', 'replaceChild', 'append', 'prepend', 'replaceChildren', 'after', 'before',
       'replaceWith', 'text-replaceWith', 'document-append', 'insertAdjacentElement', 'range-insertNode', 'range-surroundContents',
       'nested', 'fragment', 'shadow', 'importNode', 'adoptNode', 'foreign-document', 'custom-element', 'template-content', 'spoofed-instanceof']) {
-      assert.match(seen[route], /refused: Frames are not available/, route)
+      assert.match(seen[route], /refused: <[a-z]+> is not available in the player/, route)
+    }
+    for (const route of ['insert-link', 'insert-meta', 'insert-script', 'insert-a', 'insert-form', 'insert-base', 'custom-link']) {
+      assert.match(seen[route], /refused: <[a-z]+> is not available in the player/, route)
     }
     assert.match(seen.moveBefore, /^absent$|refused/)
     for (const route of ['setHTML', 'setHTML-shadow', 'parseHTML']) assert.match(seen[route], /^absent$|frames: 0/, route)
@@ -290,8 +319,8 @@ for (const engine of ['tone', 'strudel']) {
     const { received, hits } = await runTrack(engine, code.replace(/OUTSIDE/g, outside.host))
     assert.deepEqual(hits, [])
     const notes = received.filter(m => m && m.type === 'resource-blocked')
-    assert.deepEqual(notes[0], { type: 'resource-blocked', what: outside.host, network: true })
-    assert.equal(notes.filter(m => m.what === outside.host).length, 1, 'each host once')
+    assert.deepEqual(notes[0], { type: 'resource-blocked', uri: `http://${outside.host}/a.png` })
+    assert.equal(notes.filter(m => m.uri.includes(outside.host)).length, 1, 'each host once')
     assert.equal(notes.length, 8)
   })
 }
