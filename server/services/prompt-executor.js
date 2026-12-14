@@ -274,9 +274,9 @@ function loadChatAndTemplate(chat, chatId) {
 /**
  * Try again: a new reply to the question an AI reply answered, optionally from another preset
  * (options.providerOverride, for this reply only). The new reply goes on a new branch forked at the question,
- * which becomes the active branch; nothing already in the chat changes. On success the replaced reply gets a
- * re-asked quality signal (ai/quality-signals.js), as a fork back to before the question does. A failed attempt
- * removes its empty branch again and returns { success: false, ... } like executeChat.
+ * which becomes the active branch once the reply is stored; nothing already in the chat changes. On success the
+ * replaced reply gets a re-asked quality signal (ai/quality-signals.js), as a fork back to before the question
+ * does. A failed attempt removes its empty branch again and returns { success: false, ... } like executeChat.
  * Throws an HttpError: 404 for a missing chat, template or reply, 400 for a message that is not an AI reply
  * answering a question, or for an unknown preset.
  */
@@ -287,8 +287,8 @@ async function retryReply(chatId, replyId, options = {}) {
   }
 
   const started = await chatService.startRetry(chatId, replyId);
-  const { branch, reply, question, previousBranchId } = started;
-  const abandon = () => chatService.abandonRetry(chatId, branch.id, previousBranchId);
+  const { branch, reply, question } = started;
+  const abandon = () => chatService.abandonRetry(chatId, branch.id);
 
   const result = await answerTurn({
     chatId,
@@ -310,8 +310,8 @@ async function retryReply(chatId, replyId, options = {}) {
   }
 
   await qualitySignals.record(signalFor('re-asked', chatId, reply));
-  console.log(`🔁 Tried again on reply ${reply.id} in chat ${chatId} (branch "${branch.name}")`);
-  return { ...result, branch: result.chat.branches.find(b => b.id === branch.id) || branch };
+  console.log(`🔁 Tried again on reply ${reply.id} in chat ${chatId} (branch "${result.branch.name}")`);
+  return result;
 }
 
 /**
@@ -507,7 +507,7 @@ async function answerTurn(turn, options) {
   const thinking = typeof result.reasoning === 'string' && result.reasoning.trim()
     ? result.reasoning.trim().slice(0, THINKING_MAX_CHARS)
     : null;
-  const messageResult = await chatService.addMessage(chatId, {
+  const reply = {
     role: 'assistant',
     content: cleanedContent,
     metadata: {
@@ -525,7 +525,11 @@ async function answerTurn(turn, options) {
       ...(policy && { policy }),
       ...(debugInfo && { debug: debugInfo })
     }
-  }, { branchId });
+  };
+  // A retry's reply is a child of its question, on its own branch (finishRetry); a turn's goes on the question's branch
+  const messageResult = retryOf
+    ? await chatService.finishRetry(chatId, branchId, userMessageId, reply)
+    : await chatService.addMessage(chatId, reply, { branchId });
   if (!messageResult.success) {
     throw new HttpError(404, messageResult.error);
   }
@@ -545,6 +549,7 @@ async function answerTurn(turn, options) {
     ...(result.fallbackFrom && { fallbackFrom: result.fallbackFrom }),
     ...(policy && { policy }),
     message: messageResult.message,
+    ...(messageResult.branch && { branch: messageResult.branch }),
     chat: messageResult.chat,
     ...(debugInfo && { debug: debugInfo })
   };

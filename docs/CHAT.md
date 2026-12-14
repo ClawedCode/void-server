@@ -142,7 +142,7 @@ The rating is stored on the message (`rating`, `ratedAt`) and appended to `data/
 
 ## Trying Again
 
-Under each AI reply, **Try again** (the circular arrow) asks the same message again and **with…** does it with another preset. The new reply goes on a new branch, **Try again N**, forked at your message, and that branch becomes the active one. Nothing is rewritten: the old reply stays on its branch, and the chat keeps its own preset (the one picked under **with…** is for that reply only; with neither, the header's preset or the chat assignment answers).
+Under each AI reply, **Try again** (the circular arrow) asks the same message again and **with…** does it with another preset. The new reply goes on a new branch, **Try again N**, forked at your message, and that branch becomes the active one once the reply has arrived (a message you send meanwhile stays on the branch you are on). Nothing is rewritten: the old reply stays on its branch, and the chat keeps its own preset (the one picked under **with…** is for that reply only; with neither, the header's preset or the chat assignment answers).
 
 - A reply with siblings shows **‹ 2/3 ›**: step through the replies to the same message, each on its branch. The columns icon next to it opens the two side by side ([Comparing branches](#comparing-branches)).
 - The reply you tried again on is counted as **re-asked** for its preset and model in Settings > AI > Quality, the same signal a fork back to before the question gives. A try again that fails (the preset is not ready, the model errors) leaves the chat as it was and counts nothing.
@@ -156,7 +156,7 @@ Under each AI reply, **Try again** (the circular arrow) asks the same message ag
 
 ## Reasoning
 
-Models that think aloud (`<think>` blocks) get their reasoning stored with the reply, apart from its text: it is shown folded above the reply as **Reasoning · N words** and is never sent back to the model as history, used for memories or exported. The lightbulb in the chat header unfolds all reasoning at once (and folds it again); each reply's own toggle overrides it. The choice is remembered in this browser. Ollama is called with thinking off, so its replies have none.
+Models that think aloud (`<think>` blocks) get their reasoning stored with the reply, apart from its text: it is shown folded above the reply as **Reasoning · N words** and is never sent back to the model as history, used for memories or exported (the JSON and markdown exports leave it out). The lightbulb in the chat header unfolds all reasoning at once (and folds it again); each reply's own toggle overrides it. The choice is remembered in this browser. Ollama is called with thinking off, so its replies have none.
 
 ## Voice
 
