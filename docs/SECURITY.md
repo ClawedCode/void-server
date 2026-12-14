@@ -307,6 +307,10 @@ A memory scoped to a space or a person (see [MEMORIES.md](MEMORIES.md#scopes)) n
 
 Within the server, scopes separate recall contexts (a chat's space, an MCP or plugin call naming a person); they are not an access-control boundary between callers the owner has already authorised.
 
+### Memory Graph Views
+
+`GET /api/memories/graph`, `/graph/timeline`, `/graph/clusters` and `/graph/path` (the Visualization tab, [MEMORIES.md](MEMORIES.md#visualization-tab)) are owner-only like the rest of `/api`, read-only and bounded: at most 5,000 memories in the graph and in a clustering run, 400 timeline buckets and 200 events, a path of at most 8 steps (the depth is a checked integer written into the Cypher pattern, since Cypher takes no parameter there; every other value is a query parameter). Answers carry 200-character previews, never embeddings or whole memory text. The cluster run (k-means over the embeddings, in the server process) yields to the event loop every few million multiplications and runs once per `k` and `limit` at a time, so repeated requests wait for the running one instead of stacking up. The routes write nothing and are not audited.
+
 ### Published Records
 
 A shared memory can be published as a signed, content-addressed record ([ADR 0014](decisions/0014-published-memory-records.md), [MEMORIES.md](MEMORIES.md#publishing-a-record)).

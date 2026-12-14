@@ -126,12 +126,30 @@ Keeps the graph clean. Merges and backfills are recorded in the audit log.
 
 ### Visualization Tab
 
-Interactive 3D graph visualization of your memory network.
+Three views of the memory graph, on the **Graph**, **Timeline** and **Clusters** sub-tabs. All of it is computed on this server and in the browser: nothing leaves the machine.
 
-- **Nodes** - Each memory is a node, colored by category. The graph holds the 2,000 most recent memories; with more than that, a notice says older ones are left out
-- **Edges** - Relationships between memories
-- **Controls** - Rotate, zoom, and pan the graph
-- **Click** - Select a node to view memory details
+**Graph** - an interactive 3D explorer of the newest memories (2,000 by default; **Load 5,000** or the Memories selector raises it to 5,000, the most the route serves; with more, a notice says older ones are left out).
+
+- **Nodes** - Spheres are memories, sized by importance; cubes are users. Bright lines are mentions, muted lines relationships. All memories are one instanced mesh and all edges one line buffer, so thousands of nodes stay smooth; the force layout runs in a Web Worker (repulsion only between nearby nodes, through a spatial hash) and the graph settles in a few seconds while you watch.
+- **Layout** - **Free** (relationships pull memories together), **By category**, or **By topic** (each group pulled toward its own anchor, labelled in the scene). Filters never re-run the layout: switching a category off only hides its nodes.
+- **Color** - by **Category**, **Topic** (the topic clusters below), or **Age** (from the text-tertiary theme color for the oldest to the primary color for the newest).
+- **Filter** - text, tag, category or username; the category chips under the graph switch categories on and off, with shown/total counts.
+- **Time** - the slider shows the graph as it stood on a date; **Play** sweeps from the first memory to the newest, so you watch the graph grow.
+- **Select** - a node shows its details (category, stage, importance, date, tags, whether it is published, an imported record, withdrawn, or has duplicates merged into it) and highlights its neighbours; **Focus** flies the camera to it. Click empty space to clear.
+- **Relationship path** - pick two memories (type part of their text, or use **Path from here** / **Path to here** on a selected node) and **Find path**: the shortest chain of `RELATES_TO` relationships and shared `MENTIONS` between them, at most 2 to 8 steps (6 by default). The path is drawn as a thick line in the graph, the camera flies to it, and the panel lists each memory and step (a step through a user reads "mentions" / "is mentioned by"). When there is no path within the limit it says so, and shows how similar the two memories' embeddings are, since two memories can be close in meaning without a link. Memories on the path that are older than the graph holds are listed but not drawn.
+- **Users** - lists the users memories mention, most mentioned first; choosing one flies to it.
+
+**Timeline** - how the whole graph grew and changed, over every memory (not only the newest).
+
+- Memories created per day, week, month or year (**Auto** picks days for up to about three months, weeks up to two years, then months; at most 400 buckets), stacked by category, with the running total as a line.
+- Markers under the bars count the changes in each bucket: **published** records, **patches** (each one supersedes the version before it), **withdrawals**, **notes** and Hygiene **merges** (the latest merge into each memory). Record changes come from the published-record log ([Publishing a record](#publishing-a-record)) and are dated when they reached this server; the version a memory points at is marked current, earlier ones superseded. Nothing is removed by any of these: the full history stays.
+- Click or tap the chart (or use the arrow keys, or the previous/next buttons) to select a bucket: it lists the memories created in it (`GET /api/memories?from=&to=`) and its changes, each with **History** for a published record. **Zoom in** narrows the chart to the selected bucket at a finer scale; **Zoom out** goes back.
+- **Latest changes** lists the newest 20 changes; the route returns at most 200.
+
+**Clusters** - the memories the graph holds, grouped two ways.
+
+- **Topics** - k-means over the memories' embeddings (cosine, a fixed seed so the same graph gives the same topics), computed on this server: **Auto** picks about √(n/2) topics, at most 12, or choose 4 to 24. Each topic is named by the tags that set it apart from the rest (or, when its memories have no telling tags, the words), and shows its size, its cohesion (mean cosine similarity of its memories to its centre), its category mix and the three memories nearest its centre. Only embeddings of the most common size count; memories without one, or embedded by another model, are left out and counted (run Hygiene → Re-embed). **Show in graph** switches the Graph to that grouping and flies to the topic.
+- **Categories** - each category's size, most used tags and a few memories, with **Show in graph**.
 
 ---
 
@@ -330,12 +348,15 @@ A memory whose source is `federation`, `marketplace` or `record` was written by 
 The memory system exposes a REST API:
 
 ```
-GET    /api/memories?limit=&offset=&sort=&order=   # One page (default 100, newest first; limit=0 = everything up to 10000), filters as /filter, total/hasMore, stats over every memory
+GET    /api/memories?limit=&offset=&sort=&order=   # One page (default 100, newest first; limit=0 = everything up to 10000), filters as /filter plus from/to, total/hasMore, stats over every memory
 GET    /api/memories/search?q=&limit=&scopes=   # Hybrid search (shared + scopes); each memory has provenance, plus a search mode
 GET    /api/memories/scopes       # Scopes in use with memory counts
-GET    /api/memories/filter?category=&stage=&tags=&minImportance=&scope=&limit=&offset=   # Filtered page (default 50, at most 500; most important first), with total/hasMore
+GET    /api/memories/filter?category=&stage=&tags=&minImportance=&scope=&from=&to=&limit=&offset=   # Filtered page (default 50, at most 500; most important first), with total/hasMore; from (inclusive) and to (exclusive) are ISO dates or date-times on the timestamp
 GET    /api/memories/stats        # Counts over every memory by category/stage/type
-GET    /api/memories/graph        # Graph data for visualization: the newest 2000 memories (`truncated` when there are more), only the fields the graph shows
+GET    /api/memories/graph?limit=  # Graph data for visualization: the newest memories (default 2000, at most 5000; `truncated` when there are more), only the fields the graph shows
+GET    /api/memories/graph/timeline?bucket=&from=&to=   # Memories per bucket (auto|day|week|month|year) and category, record and merge events (at most 400 buckets, 200 events)
+GET    /api/memories/graph/clusters?k=&limit=           # Topic clusters over the newest memories' embeddings (k 2-24 or auto; limit default 2000, at most 5000)
+GET    /api/memories/graph/path?from=&to=&maxDepth=     # Shortest RELATES_TO/MENTIONS path between two memories (maxDepth 1-8, default 6), plus their embedding similarity
 GET    /api/memories/context      # Get relevant memories for chat (shared + ?scopes=)
 GET    /api/memories/:id          # Get single memory
 GET    /api/memories/:id/related  # Find related memories
@@ -364,6 +385,8 @@ POST   /api/memories/inbox/bulk                # { action: "approve"|"dismiss", 
 Inbox ids are `inbox_` followed by 16 hex digits; anything else answers 400. Approving answers 503 while Neo4j is offline.
 
 Bad input to the hygiene routes answers 400; they answer 503 while Neo4j is offline.
+
+The graph routes answer 400 for bad input, 404 when a path names a memory that does not exist, and 503 while Neo4j is offline (the graph itself too, rather than an empty graph). None returns an embedding or a memory's whole text: memories carry a 200-character preview (events 120). The timeline reads one row per day and category, the memories that point at a record (at most 10,000) and the latest 5,000 merges, then the record log; clusters read the newest memories' embeddings and run k-means in slices that yield to other requests (a few hundred milliseconds of work for 2,000 memories, about a second for 5,000), one run per `k` and `limit` at a time.
 
 ### Example: Create Memory
 
