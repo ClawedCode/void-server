@@ -12,6 +12,7 @@ import {
   engineEntry,
   engineLabel,
   engineProblem,
+  sandboxSummary,
 } from '../../lib/audioEngines.js';
 
 // The mood the generator uses when none is chosen
@@ -19,6 +20,21 @@ const DEFAULT_MOOD = 'content-aware';
 
 const fieldClass =
   'w-full px-3 py-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded text-sm text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-primary)]';
+
+// How SuperCollider renders here (Docker sandbox or native mode), for the editor and render panel
+export const SandboxNote = ({ entry }) => {
+  const summary = sandboxSummary(entry);
+  if (!summary) return null;
+  const [tone, text] = summary;
+  return (
+    <p
+      className={`text-xs ${tone === 'warning' ? 'text-[var(--color-warning)]' : 'text-[var(--color-text-tertiary)]'}`}
+      data-testid="engine-sandbox"
+    >
+      {text}
+    </p>
+  );
+};
 
 // The engine's license and source, wherever an engine that is not part of Void Server is offered
 export const EngineLicense = ({ entry }) =>
@@ -29,8 +45,11 @@ export const EngineLicense = ({ entry }) =>
     >
       <Scale className="w-3 h-3 mt-0.5 flex-shrink-0" aria-hidden="true" />
       <span>
-        {entry.name} is {entry.license}, a separate program installed into your data directory, not
-        part of Void Server.{' '}
+        {entry.name} is {entry.license}, a separate program{' '}
+        {entry.id === 'supercollider'
+          ? 'that runs from a Docker image built on this machine (or your own install, in native mode)'
+          : 'installed into your data directory'}
+        , not part of Void Server.{' '}
         {entry.source && (
           <a href={entry.source} target="_blank" rel="noreferrer" className="underline">
             Source code
@@ -141,7 +160,7 @@ export default function TrackEditor({ open, onClose, track = null, engines, mood
       onClose={onClose}
       size="xl"
       title={track ? `Edit ${track.id}` : 'New track'}
-      description="Write the track's code; check it and play it here before you save."
+      description="Write the track's code; check it (and play it, for Tone.js and Strudel) before you save."
       testId="track-editor"
       footer={
         <>
@@ -218,6 +237,7 @@ export default function TrackEditor({ open, onClose, track = null, engines, mood
         </div>
 
         <EngineLicense entry={entry} />
+        <SandboxNote entry={entry} />
         {unavailable && (
           <p className="text-xs text-warning" data-testid="track-editor-engine-missing">
             {unavailable}. Checks work now; playing and rendering need {engineLabel(engine)}.{' '}

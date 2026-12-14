@@ -38,7 +38,7 @@ const LIMITS = Object.freeze({
   tmpfs: '64m' // /tmp: HOME for sclang and the score file; the audio leaves through stdout
 })
 
-// -> argv for `docker build` (install, or update: a full rebuild that also picks up Debian updates)
+// -> argv for `docker build` (install, or update: a full rebuild without the build cache)
 const buildArgs = ({ update = false } = {}) =>
   ['build', '--pull', ...(update ? ['--no-cache'] : []), '--label', `${CONTRACT_LABEL}=${CONTRACT}`,
     ...(VERSION ? ['--label', `${VERSION_LABEL}=${VERSION}`] : []), '-t', IMAGE, CONTEXT_DIR]

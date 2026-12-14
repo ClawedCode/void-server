@@ -21,7 +21,7 @@ data/
 │   └── stages/         # Your staged prompts: <name>/stage-config.json + <stage>.md (see PROMPTS.md)
 ├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review (see below)
 ├── wallets/            # Wallet plugin data
-├── audio/              # moods/: mood files (<slug>.md, see Moods below); library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav from the audio renderer; audio-only tracks from plugins have <id>.json and <id>.wav, no .js); samples/: sample files Strudel tracks name as 'samples/<file>'; analysis/: soundtrack analysis cache
+├── audio/              # moods/: mood files (<slug>.md, see Moods below); library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav from the audio renderer; audio-only tracks from plugins have <id>.json and <id>.wav, no .js); samples/: sample files Strudel tracks name as 'samples/<file>'; analysis/: soundtrack analysis cache; supercollider.json: SuperCollider render settings
 ├── vendor/             # Opt-in programs the owner installs, never part of Void Server: strudel/<version>/ (see Audio engines below)
 ├── media/
 │   └── renders/        # Rendered media: <id>.<mp4|webm|gif|png> + <id>.json metadata; .tmp/ while a job runs (see Renders below)
@@ -445,9 +445,21 @@ The mood library (Audio › Moods) is `data/audio/moods/<slug>.md`: markdown wit
 }
 ```
 
-`codeSha256` tells whether the WAV is stale: compare it with the hash of the current `.js`. `engine` and `engineVersion` say which engine rendered it (`"strudel"`, `"1.4.0"`); a render from before engines has neither and was Tone.js.
+`codeSha256` tells whether the WAV is stale: compare it with the hash of the current `.js`. `engine` and `engineVersion` say which engine rendered it (`"strudel"`, `"1.4.0"`); a render from before engines has neither and was Tone.js. `warnings` (`[{ code, message }]`, present only when there are some) are what the engine noticed without failing: for SuperCollider `events-after-end` and `short-render`.
 
 Every track has an `engine` (`tone`, `strudel` or `supercollider`); a track without the field is `tone`, so tracks from before engines need no migration. Its code file is `<trackId>.js` whatever the engine. A track written on **Audio › Library › New track** has the id `<engine>-<yyyy-mm-dd>-<6 hex>` and `source: "manual"`; replacing a track's code (**Edit**) sets `codeUpdatedAt`, and recomputes the `fingerprint` for Tone.js code (other engines have none).
+
+Where a track's code came from decides whether native SuperCollider runs it ([SECURITY.md](SECURITY.md#supercollider-engine)); it is derived from these stored fields, never saved: `codeUpdatedAt` or `source: "manual"` (you), `source: "federation"` (a peer), `source: "training"` (an AI), anything else unknown. The library API shows the result as `codeOrigin`.
+
+### SuperCollider settings
+
+`data/audio/supercollider.json` (written atomically when you change SuperCollider's mode in **Settings › AI › Software**; absent means the defaults):
+
+```json
+{ "mode": "docker", "sclang": null, "scsynth": null, "nativeSince": null }
+```
+
+`mode` is `docker` (renders in the sandbox image, the default) or `native` (your installed SuperCollider, with the server's permissions; see [MEDIA.md](MEDIA.md#native-mode)). `sclang` and `scsynth` are absolute paths to the programs, or `null` to find them on `PATH` (and in `/Applications/SuperCollider.app` on macOS). `nativeSince` is when native mode was turned on. Delete the file to go back to the Docker sandbox. The sandbox image itself lives in Docker (`void-supercollider:local`), not in `data/`; **Remove** in the same card deletes it.
 
 ### Audio samples (`data/audio/samples/`)
 

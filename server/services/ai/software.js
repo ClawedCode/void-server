@@ -1,5 +1,5 @@
-// Software inventory: detect installed/latest versions of harness CLIs, Ollama and the SuperCollider
-// sandbox image, and install or update them. Requests only ever name a package id and an action; the commands
+// Software inventory: detect installed/latest versions of harness CLIs and Ollama, and
+// install or update them. Requests only ever name a package id and an action; the commands
 // come from the static catalog. Nothing here installs anything until installPackage is called.
 const fs = require('fs');
 const path = require('path');
@@ -8,7 +8,6 @@ const { PACKAGES, packageById } = require('./packages');
 const { runStreaming, installerEnv } = require('./jobs');
 const { createTtlCache } = require('../../lib/ttl-cache');
 const { compareVersions } = require('../../lib/compare-versions');
-const supercolliderImage = require('../../lib/audio-render/supercollider/docker');
 
 const VERSION_TTL_MS = 60 * 1000;
 const LATEST_TTL_MS = 6 * 60 * 60 * 1000;
@@ -78,7 +77,6 @@ function installCommand(pkg, action, platform = process.platform) {
 
   if (action === 'update' && pkg.selfUpdate) return { command: pkg.command, args: [...pkg.selfUpdate] };
 
-  if (install.kind === 'docker-image') return { command: 'docker', args: supercolliderImage.buildArgs({ update: action === 'update' }) };
   if (install.kind === 'npm') return { command: 'npm', args: ['install', '-g', `${install.package}@latest`] };
   if (install.kind === 'brew') return { command: 'brew', args: [action === 'update' ? 'upgrade' : 'install', install.formula] };
   if (install.kind === 'script') {
@@ -112,17 +110,7 @@ async function channelFor(pkg, realPath) {
   return pkg.install.kind === 'script' ? 'script' : 'unknown';
 }
 
-// The sandbox image: installed when Docker has it; outdated when it was built from other files
-async function detectImage() {
-  const image = await supercolliderImage.inspectImage(deps.execFile);
-  return {
-    installed: image.present, version: image.version, installChannel: image.present ? 'docker' : null,
-    outdated: image.present && !image.current, docker: image.docker,
-  };
-}
-
 async function detectLocal(pkg) {
-  if (pkg.install.kind === 'docker-image') return detectImage();
   for (const command of [pkg.command, ...(pkg.aliases || [])]) {
     const found = deps.which(command);
     if (!found) continue;
@@ -164,14 +152,6 @@ async function packageStatus(id, { latest = false } = {}) {
   // A failed lookup (null) is not kept, so the next request retries it.
   const latestVersion = latest ? await latestCache.getOrSet(id, (v) => (v === null ? 0 : LATEST_TTL_MS), () => fetchLatest(pkg)) : null;
 
-  if (pkg.install.kind === 'docker-image') {
-    const { docker, ...image } = local;
-    const blockedReason = image.installed ? null
-      : docker === 'missing' ? 'Needs Docker: install Docker first'
-        : docker === 'down' ? 'Docker is not running: start Docker and reload'
-          : null;
-    return { ...image, latest: null, updatable: image.installed && docker === 'up', installable: !image.installed && docker === 'up', blockedReason };
-  }
   const installable = !local.installed && installCommand(pkg, 'install', platform) !== null;
   const updatable = local.installed && installCommand(pkg, 'update', platform) !== null;
   const blockedReason = !local.installed && !installable
@@ -182,8 +162,6 @@ async function packageStatus(id, { latest = false } = {}) {
 
 function stateFor(status) {
   if (!status.installed) return status.installable ? 'missing' : 'unsupported';
-  // A locally built image has no published latest version: it is current unless built from older files
-  if (status.outdated !== undefined) return status.outdated ? 'update' : 'current';
   if (!status.latest || !status.version) return 'unknown';
   const cmp = compareVersions(status.latest, status.version);
   if (cmp === null) return 'unknown';

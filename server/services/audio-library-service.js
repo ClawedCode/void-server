@@ -58,8 +58,24 @@ function countInMood(index, slug) {
 // reviews existed have no `review` and wait like the rest.
 const needsReview = (track) => track?.source === 'federation' && track.review?.status !== 'approved';
 
-// A track as the API shows it: `engine` always set (tracks from before engines existed are Tone.js)
-const withEngine = (track) => ({ ...track, engine: engineOf(track) });
+/**
+ * Where a track's code came from, read from its stored metadata only: 'owner' when the owner saved the code
+ * (Audio › Library editor: codeUpdatedAt) or wrote the track (source 'manual'), 'peer' for a track received
+ * from another server ('federation'), 'ai' for generated tracks ('training'), else 'unknown' (shipped
+ * templates, older sources). Native SuperCollider runs only 'owner' code (ADR 0015). codeUpdatedAt is set
+ * only by updateTrackCode, which a peer track reaches only after approval; an import never carries it.
+ */
+const codeOrigin = (track) => {
+  if (track?.codeUpdatedAt) return 'owner';
+  if (track?.source === 'manual') return 'owner';
+  if (track?.source === 'federation') return 'peer';
+  if (track?.source === 'training') return 'ai';
+  return 'unknown';
+};
+
+// A track as the API shows it: `engine` always set, and where its code came from (codeOrigin, derived:
+// the Audio pages explain a native SuperCollider refusal with it; it is never read back)
+const withEngine = (track) => ({ ...track, engine: engineOf(track), codeOrigin: codeOrigin(track) });
 
 // The fingerprint (tempo, instruments, effects) is read from Tone.js code; other engines' code has none
 const fingerprintOf = (code, engine) => (engine === DEFAULT_ENGINE ? extractAudioFingerprint(code) : null);
@@ -545,6 +561,7 @@ module.exports = {
   updateTrackMetadata,
   approveTrack,
   needsReview,
+  codeOrigin,
   isMood,
   deleteTrack,
   addTrack,

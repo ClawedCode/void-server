@@ -31,6 +31,7 @@ import {
   engineNeeds,
   engineOf,
   engineProblem,
+  hasLivePreview,
 } from '../../lib/audioEngines.js';
 
 // "Needs Strudel" when the track's engine is missing here
@@ -390,14 +391,16 @@ export default function TrackLibrary() {
           )}
 
           {/* Player */}
-          {selectedTrack.audioCode && !needsReview(selectedTrack) && (
-            <AudioPreviewPlayer
-              toneJsCode={selectedTrack.audioCode}
-              engine={engineOf(selectedTrack)}
-              durationSec={selectedTrack.render?.durationSec}
-              unavailable={engineProblem(engines, engineOf(selectedTrack))}
-            />
-          )}
+          {selectedTrack.audioCode &&
+            !needsReview(selectedTrack) &&
+            hasLivePreview(engineOf(selectedTrack)) && (
+              <AudioPreviewPlayer
+                toneJsCode={selectedTrack.audioCode}
+                engine={engineOf(selectedTrack)}
+                durationSec={selectedTrack.render?.durationSec}
+                unavailable={engineProblem(engines, engineOf(selectedTrack))}
+              />
+            )}
           <div className="mt-3">
             <EngineLicense entry={engineEntry(engines, engineOf(selectedTrack))} />
           </div>
@@ -656,6 +659,14 @@ export default function TrackLibrary() {
                         title={engineProblem(engines, engineOf(track))}
                       >
                         {engineNeeds(engines, engineOf(track))}
+                      </Link>
+                    ) : !hasLivePreview(engineOf(track)) ? (
+                      <Link
+                        to={`/audio/library/${track.id}`}
+                        className="badge whitespace-nowrap"
+                        title={`${engineLabel(engineOf(track))} tracks play their rendered WAV: open the track`}
+                      >
+                        {track.render ? 'Play render' : 'Render'}
                       </Link>
                     ) : trackAudioCode[track.id] ? (
                       <AudioPreviewPlayer

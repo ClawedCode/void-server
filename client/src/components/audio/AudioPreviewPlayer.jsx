@@ -13,7 +13,7 @@ import { buildStrudelPreviewDocument } from '../../utils/strudel-preview-frame.j
 // The Strudel build is a script file, not JSON
 // eslint-disable-next-line no-restricted-imports
 import { apiFetch, apiJson } from '../../utils/api';
-import { DEFAULT_ENGINE } from '../../lib/audioEngines.js';
+import { DEFAULT_ENGINE, engineLabel, hasLivePreview } from '../../lib/audioEngines.js';
 // The installed Tone.js build (the one the server-side renderer uses), emitted as a static asset
 import toneScriptUrl from 'tone/build/Tone.js?url';
 
@@ -67,7 +67,7 @@ const strudelDocument = async (code, durationSec) => {
  * Where the browser will not start the frame's audio on a click made in the app (the frame reports
  * 'blocked'), the invisible frame is laid over the play button so the next click lands inside it.
  */
-export default function AudioPreviewPlayer({
+function LivePreviewPlayer({
   toneJsCode,
   engine = DEFAULT_ENGINE,
   durationSec = 30,
@@ -345,5 +345,16 @@ export default function AudioPreviewPlayer({
         </div>
       )}
     </div>
+  );
+}
+
+// Engines without a live preview (SuperCollider renders on the server only) say how to listen instead
+export default function AudioPreviewPlayer(props) {
+  const engine = props.engine || DEFAULT_ENGINE;
+  if (hasLivePreview(engine)) return <LivePreviewPlayer {...props} />;
+  return (
+    <p className="text-xs text-[var(--color-text-tertiary)]" data-testid="audio-preview-none">
+      {engineLabel(engine)} has no live preview: save the track, then render it to WAV to listen.
+    </p>
   );
 }

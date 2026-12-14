@@ -58,44 +58,48 @@ test('the engine describes itself', (t) => {
 test('status in Docker mode explains what is missing', async (t) => {
   const fail = (err) => async () => { throw err }
   const cases = [
-    [fail(Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT' })), false, /Needs Docker/],
-    [fail(Object.assign(new Error('Cannot connect to the Docker daemon'), { code: 1 })), false, /Docker is not running/],
-    [fail(Object.assign(new Error('Error: No such image: void-supercollider:local'), { code: 1 })), false, /Build the SuperCollider image in Settings › AI › Software/],
-    [imageWith({ [CONTRACT_LABEL]: 'older' }), true, /out of date/]
+    [fail(Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT' })), false, 'not-installed', 'missing', /Needs Docker/],
+    [fail(Object.assign(new Error('Cannot connect to the Docker daemon'), { code: 1 })), false, 'not-installed', 'down', /Docker is not running/],
+    [fail(Object.assign(new Error('Error: No such image: void-supercollider:local'), { code: 1 })), false, 'not-installed', 'up', /Build the SuperCollider image in Settings › AI › Software/],
+    [imageWith({ [CONTRACT_LABEL]: 'older' }), true, 'outdated', 'up', /built from older files/]
   ]
-  for (const [exec, installed, reason] of cases) {
+  for (const [exec, installed, state, docker, reason] of cases) {
     const status = await makeEngine(t, { exec }).engine.status()
-    assert.equal(status.installed, installed)
-    assert.equal(status.available, false)
+    assert.deepEqual({ i: status.installed, a: status.available, s: status.state, d: status.details.docker }, { i: installed, a: false, s: state, d: docker })
     assert.match(status.reason, reason)
   }
   const ok = await makeEngine(t).engine.status()
-  assert.deepEqual(
-    { mode: ok.mode, sandboxed: ok.sandboxed, installed: ok.installed, available: ok.available, reason: ok.reason, live: ok.liveSupported, image: ok.image },
-    { mode: 'docker', sandboxed: true, installed: true, available: true, reason: null, live: false, image: { name: 'void-supercollider:local', present: true, current: true, version: '3.13' } }
-  )
+  assert.deepEqual(ok, {
+    installed: true,
+    available: true,
+    state: 'installed',
+    version: '3.13',
+    reason: null,
+    details: { mode: 'docker', sandboxed: true, nativeSince: null, docker: 'up', image: { name: 'void-supercollider:local', present: true, current: true, version: '3.13' } }
+  })
   const inDocker = await makeEngine(t, { isDocker: () => true }).engine.status()
-  assert.match(inDocker.reason, /void-server itself runs in Docker/)
+  assert.match(inDocker.reason, /Void Server itself runs in Docker/)
+  assert.equal(inDocker.details.docker, 'host')
 })
 
 test('status in native mode finds the programs without exposing their paths', async (t) => {
   const found = await makeEngine(t, { mode: 'native' }).engine.status()
-  assert.deepEqual({ a: found.available, s: found.sandboxed, n: found.native }, { a: true, s: false, n: { sclang: true, scsynth: true } })
+  assert.deepEqual({ a: found.available, s: found.details.sandboxed, m: found.details.mode, n: found.details.native }, { a: true, s: false, m: 'native', n: { sclang: true, scsynth: true } })
   assert.doesNotMatch(JSON.stringify(found), /\/usr\/local/)
   const missing = await makeEngine(t, { mode: 'native', which: (c) => (c === 'sclang' ? '/x/sclang' : null) }).engine.status()
-  assert.deepEqual({ a: missing.available, r: missing.reason }, { a: false, r: 'scsynth not found: install SuperCollider or set the program paths' })
+  assert.deepEqual({ a: missing.available, r: missing.reason }, { a: false, r: 'scsynth not found: install SuperCollider or set the program paths in Settings › AI › Software' })
   const mac = await makeEngine(t, { mode: 'native', which: () => null, platform: 'darwin', exists: (p) => p.startsWith('/Applications/SuperCollider.app/') }).engine.status()
   assert.equal(mac.available, true)
   const windows = await makeEngine(t, { mode: 'native', platform: 'win32' }).engine.status()
   assert.match(windows.reason, /not supported on Windows/)
 })
 
-test('check runs the static checks and validates the options', (t) => {
+test('check runs the static checks and validates the options', async (t) => {
   const { engine } = makeEngine(t)
-  assert.deepEqual(engine.check(PIECE, { durationSec: 12 }), { ok: true, errors: [], warnings: [], options: { durationSec: 12, sampleRate: 44100, channels: 2 } })
-  assert.deepEqual(engine.check('"ls".unixCmd').errors.map(e => e.code), ['shell'])
-  assert.throws(() => engine.check(PIECE, { durationSec: 1000 }), { status: 400 })
-  assert.throws(() => engine.check(PIECE, { bogus: 1 }), { status: 400 })
+  assert.deepEqual(await engine.check(PIECE, { durationSec: 12 }), { ok: true, errors: [], warnings: [], options: { durationSec: 12, sampleRate: 44100, channels: 2 } })
+  assert.deepEqual((await engine.check('"ls".unixCmd')).errors.map(e => e.code), ['shell'])
+  await assert.rejects(engine.check(PIECE, { durationSec: 1000 }), { status: 400 })
+  await assert.rejects(engine.check(PIECE, { bogus: 1 }), { status: 400 })
 })
 
 test('a Docker render streams exact-length float channels with progress', async (t) => {
@@ -175,7 +179,7 @@ test('render validates the options itself', async (t) => {
 
 test('an unavailable engine answers 503 with the reason', async (t) => {
   const { engine, spawned } = makeEngine(t, { labels: { [CONTRACT_LABEL]: 'older' } })
-  await assert.rejects(engine.render({ code: PIECE, ...OPTIONS }), { status: 503, message: /out of date/ })
+  await assert.rejects(engine.render({ code: PIECE, ...OPTIONS }), { status: 503, message: /built from older files/ })
   assert.equal(spawned.length, 0)
 })
 
@@ -256,4 +260,36 @@ test('cleanup removes only this server\'s leftover render containers', async (t)
   assert.deepEqual(calls[1], ['rm', '-f', 'abc123def456', '0123456789ab'])
   const none = makeEngine(t, { exec: async () => { throw Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT' }) } })
   assert.equal(await none.engine.cleanup(), 0)
+})
+
+test('install builds the image (a rebuild without the cache once it exists); uninstall removes it', async (t) => {
+  const runs = []
+  const run = async (command, args, { emit }) => { runs.push([command, ...args]); emit('step 1/4'); return { code: 0 } }
+  const missing = async (file, args) => {
+    if (args[0] === 'image' && args[1] === 'inspect') throw Object.assign(new Error('Error: No such image'), { code: 1 })
+    return { stdout: '' }
+  }
+  const lines = []
+  const fresh = makeEngine(t, { exec: missing, run })
+  await fresh.engine.install({ emit: (line) => lines.push(line) })
+  assert.equal(runs[0][0], 'docker')
+  assert.ok(!runs[0].includes('--no-cache'))
+  assert.match(lines[0], /^\$ docker build --pull .+ docker\/supercollider$/)
+  const built = makeEngine(t, { run })
+  const status = await built.engine.install({})
+  assert.ok(runs[1].includes('--no-cache'))
+  assert.equal(status.state, 'installed')
+  await assert.rejects(makeEngine(t, { exec: missing, run: async () => ({ code: 1 }) }).engine.install({}), /docker build exited with code 1/)
+  await assert.rejects(makeEngine(t, { isDocker: () => true, run }).engine.install({}), { status: 409 })
+
+  await built.engine.uninstall()
+  assert.deepEqual(built.execs.at(-2), ['docker', 'image', 'rm', 'void-supercollider:local'])
+  await makeEngine(t, { exec: async (file, args) => { if (args[1] === 'rm') throw Object.assign(new Error('Error: No such image'), { code: 1 }); return imageWith(CURRENT_IMAGE)(file, args) } }).engine.uninstall()
+})
+
+test('refusal: only native mode refuses, and only code the owner did not write or save', async (t) => {
+  assert.equal(await makeEngine(t).engine.refusal('peer'), null)
+  const native = makeEngine(t, { mode: 'native' }).engine
+  assert.equal(await native.refusal('owner'), null)
+  for (const origin of ['peer', 'ai', 'unknown', undefined]) assert.match(await native.refusal(origin), /Native SuperCollider runs code with the server's own permissions/)
 })

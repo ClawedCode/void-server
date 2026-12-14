@@ -14,15 +14,17 @@ const { HttpError } = require('../../http-error')
 const { RenderCodeError } = require('../../media-render/runner')
 const { validateRenderOptions } = require('../validate')
 const { checkCode, assertRenderableCode } = require('./check')
-const { IMAGE, CONTEXT_DIR, LIMITS, dockerRunArgs, inspectImage, instanceLabel, removeOrphans } = require('./docker')
+const { IMAGE, CONTEXT_DIR, LIMITS, buildArgs, dockerRunArgs, inspectImage, instanceLabel, removeOrphans } = require('./docker')
 const { runStep } = require('./process')
 const { parseEvents, parseSyntaxError, parseServerErrors, deinterleave } = require('./output')
 const { createSettingsStore } = require('./settings')
 const { DATA_DIR } = require('../../../utils/data-dir')
+const { runStreaming, installerEnv } = require('../../../services/ai/jobs')
 
 const ID = 'supercollider'
 const NAME = 'SuperCollider'
 const LICENSE = 'GPL-3.0'
+const SOURCE = 'https://github.com/supercollider/supercollider'
 const SEED = 1 // as the Tone.js renderer: the same code gives the same audio from the same image build
 // build-score.scd starts the piece one block (64 frames) in, after a synth that seeds scsynth's random
 // generator; those frames are dropped
@@ -57,6 +59,16 @@ const whichOnPath = (command) => {
   return null
 }
 
+// The installer environment, plus the variables that choose which Docker engine the CLI talks to (the same
+// one the image checks reach)
+const dockerEnv = (source = process.env) => {
+  const env = installerEnv(source)
+  for (const key of ['DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS_VERIFY']) {
+    if (source[key] !== undefined) env[key] = source[key]
+  }
+  return env
+}
+
 const isDockerHost = () => require('../../../services/version-service').isDocker()
 
 /**
@@ -86,46 +98,53 @@ const createSuperColliderEngine = ({
   tmpRoot = os.tmpdir(),
   limits = LIMITS,
   timeoutMs = RENDER_TIMEOUT_MS,
-  instance = instanceLabel(DATA_DIR)
+  instance = instanceLabel(DATA_DIR),
+  run = runStreaming
 } = {}) => {
   const findNative = (configured, command) =>
     configured || which(command) || (platform === 'darwin' ? NATIVE_CANDIDATES[command].find(exists) : null) || null
 
   const nativePrograms = (current) => ({ sclang: findNative(current.sclang, 'sclang'), scsynth: findNative(current.scsynth, 'scsynth') })
 
+  // -> { installed, available, reason, state, version, details }; details.docker: missing, down, up or host
   const dockerStatus = async () => {
     if (isDocker()) {
-      return { installed: false, available: false, reason: 'Not available while void-server itself runs in Docker: run the server natively to render SuperCollider in its sandbox', image: null }
+      return { installed: false, available: false, state: 'not-installed', version: null, reason: 'Not available while Void Server itself runs in Docker: run the server natively to render SuperCollider in its sandbox, or use native mode', details: { docker: 'host', image: null } }
     }
     const image = await inspectImage(exec)
-    const summary = { name: IMAGE, present: image.present, current: image.current, version: image.version }
-    if (image.docker === 'missing') return { installed: false, available: false, reason: `Needs Docker: install Docker, then build the SuperCollider image in ${SOFTWARE}`, image: summary }
-    if (image.docker === 'down') return { installed: false, available: false, reason: 'Docker is not running: start Docker and try again', image: summary }
-    if (!image.present) return { installed: false, available: false, reason: `Build the SuperCollider image in ${SOFTWARE} (GPL-3.0, built on this machine)`, image: summary }
-    if (!image.current) return { installed: true, available: false, reason: `The SuperCollider image is out of date: update it in ${SOFTWARE}`, image: summary }
-    return { installed: true, available: true, reason: null, image: summary }
+    const details = { docker: image.docker, image: { name: IMAGE, present: image.present, current: image.current, version: image.version } }
+    const base = { version: image.version, details }
+    if (image.docker === 'missing') return { ...base, installed: false, available: false, state: 'not-installed', reason: `Needs Docker: install Docker, then build the SuperCollider image in ${SOFTWARE}` }
+    if (image.docker === 'down') return { ...base, installed: false, available: false, state: 'not-installed', reason: 'Docker is not running: start Docker and try again' }
+    if (!image.present) return { ...base, installed: false, available: false, state: 'not-installed', reason: `Build the SuperCollider image in ${SOFTWARE} (GPL-3.0, built on this machine)` }
+    if (!image.current) return { ...base, installed: true, available: false, state: 'outdated', reason: `The SuperCollider image was built from older files: build it again in ${SOFTWARE}` }
+    return { ...base, installed: true, available: true, state: 'installed', reason: null }
   }
 
   const nativeStatus = (current) => {
-    if (platform === 'win32') return { installed: false, available: false, reason: 'Native SuperCollider rendering is not supported on Windows: use the Docker sandbox', native: null }
+    if (platform === 'win32') return { installed: false, available: false, state: 'not-installed', version: null, reason: 'Native SuperCollider rendering is not supported on Windows: use the Docker sandbox', details: { native: null } }
     const found = nativePrograms(current)
-    const native = { sclang: !!found.sclang, scsynth: !!found.scsynth }
+    const details = { native: { sclang: !!found.sclang, scsynth: !!found.scsynth } }
     const missing = Object.keys(found).filter(name => !found[name])
     if (missing.length) {
-      return { installed: false, available: false, reason: `${missing.join(' and ')} not found: install SuperCollider or set the program paths`, native }
+      return { installed: false, available: false, state: 'not-installed', version: null, reason: `${missing.join(' and ')} not found: install SuperCollider or set the program paths in ${SOFTWARE}`, details }
     }
-    return { installed: true, available: true, reason: null, native }
+    return { installed: true, available: true, state: 'installed', version: null, reason: null, details }
   }
 
-  // -> { id, name, license, mode, sandboxed, installed, available, reason, liveSupported, image | native }
+  /**
+   * -> { installed, available, reason, state, version, details: { mode, sandboxed, nativeSince, docker?,
+   * image?, native? } }. No host paths: the configured program paths are in getSettings() only.
+   */
   const status = async () => {
     const current = await settings.read()
-    const state = current.mode === 'native' ? nativeStatus(current) : await dockerStatus()
-    return { id: ID, name: NAME, license: LICENSE, mode: current.mode, sandboxed: current.mode !== 'native', liveSupported: false, ...state }
+    const native = current.mode === 'native'
+    const state = native ? nativeStatus(current) : await dockerStatus()
+    return { ...state, details: { mode: current.mode, sandboxed: !native, nativeSince: current.nativeSince, ...state.details } }
   }
 
   // Static checks and render options -> { ok, errors, warnings, options }; bad options are a 400
-  const check = (code, options = {}) => ({ ...checkCode(code), options: validateRenderOptions(options, '') })
+  const check = async (code, options = {}) => ({ ...checkCode(code), options: validateRenderOptions(options, '') })
 
   // The outcome of the step that ran the code -> a RenderCodeError for problems with the code, or null
   const codeProblem = (log) => {
@@ -286,10 +305,47 @@ const createSuperColliderEngine = ({
   // Removes render containers this server left behind (a crash mid-render); call once at startup
   const cleanup = () => removeOrphans(exec, instance)
 
-  return { id: ID, name: NAME, license: LICENSE, status, check, render, cleanup, settings }
+  // Builds the sandbox image on this machine (docker build of docker/supercollider), streaming its output;
+  // an image that is there already is rebuilt without the cache -> status()
+  const install = async ({ emit = () => {}, signal } = {}) => {
+    if (isDocker()) throw new HttpError(409, 'Void Server runs in Docker here: the SuperCollider image is built on a host that runs the server natively')
+    const before = await inspectImage(exec)
+    const args = buildArgs({ update: before.present })
+    // The log shows the build context as the repository path, not this machine's
+    emit(`$ docker ${args.map(arg => (arg === CONTEXT_DIR ? 'docker/supercollider' : arg)).join(' ')}`)
+    const { code } = await run('docker', args, { emit, signal, env: dockerEnv() })
+    if (signal?.aborted) throw new Error('The image build was cancelled')
+    if (code !== 0) throw new Error(`docker build exited with code ${code}`)
+    return status()
+  }
+
+  // Removes the sandbox image -> status()
+  const uninstall = async () => {
+    await exec('docker', ['image', 'rm', IMAGE]).catch((err) => {
+      if (!/no such image/i.test(`${err.stderr || ''} ${err.message}`)) throw new HttpError(500, `docker image rm failed: ${(err.stderr || err.message).trim().slice(0, 200)}`)
+    })
+    return status()
+  }
+
+  // Why native mode will not run code of this origin (a message), or null; always null in the sandbox
+  const refusal = async (origin) => ((await settings.read()).mode === 'native' ? nativeRefusal(origin) : null)
+
+  return {
+    id: ID,
+    name: NAME,
+    license: LICENSE,
+    source: SOURCE,
+    liveSupported: false,
+    status,
+    check,
+    render,
+    refusal,
+    install,
+    uninstall,
+    getSettings: () => settings.read(),
+    updateSettings: (input) => settings.update(input),
+    cleanup
+  }
 }
 
-let shared = null
-const getSuperColliderEngine = () => shared || (shared = createSuperColliderEngine())
-
-module.exports = { createSuperColliderEngine, getSuperColliderEngine, nativeRefusal, ID, NAME, LICENSE, SEED, PREROLL_FRAMES, MARKER_BYTES }
+module.exports = { createSuperColliderEngine, nativeRefusal, ID, NAME, LICENSE, SEED, PREROLL_FRAMES, MARKER_BYTES }

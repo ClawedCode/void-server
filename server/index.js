@@ -385,7 +385,7 @@ if (!BOOTSTRAP_MODE && bootMigrations.ok) {
   require('./services/backup-service').start().catch(err => console.log(`❌ Backup schedule failed to start: ${err.message}`));
 
   // Remove SuperCollider render containers this server left behind in a crash (no Docker: nothing to do)
-  require('./lib/audio-render/supercollider').getSuperColliderEngine().cleanup()
+  require('./services/audio-engine-service').getAudioEngines().get('supercollider').cleanup()
     .then(removed => { if (removed) console.log(`🧹 Removed ${removed} leftover SuperCollider render container(s)`); });
 }
 
