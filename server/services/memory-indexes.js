@@ -1,11 +1,13 @@
 /**
  * Memory indexes
  *
- * Owns the two Neo4j indexes memory search runs on:
+ * Owns the Neo4j indexes memory search runs on:
  * - a native vector index on Memory.embedding (cosine), sized to the embedding model's dimension
  * - a full-text index on the memory text fields
+ * - a range index on Memory.id, which the graph step of search starts from (one lookup per seed); skipped when
+ *   an index or constraint on Memory.id already exists under another name
  *
- * Both are created with IF NOT EXISTS when Neo4j connects, so running this again is harmless.
+ * All are created with IF NOT EXISTS when Neo4j connects, so running this again is harmless.
  * The vector dimension comes from the embedding model (a probe embedding) or, when the model is
  * unreachable, from the most common stored embedding size. It is never guessed. When the model's
  * dimension differs from the index, the index is dropped and re-created for the new dimension and
@@ -28,6 +30,7 @@ const { toNumber } = require('../lib/neo4j-number')
 const VECTOR_INDEX_NAME = 'memory_embedding_vector'
 const FULLTEXT_INDEX_NAME = 'memory_text_fulltext'
 const FULLTEXT_PROPERTIES = ['content', 'context', 'impact']
+const ID_INDEX_NAME = 'memory_id'
 // Native vector indexes arrived in Neo4j 5.11
 const VECTOR_MIN_VERSION = [5, 11]
 const MAX_DIMENSION = 8192
@@ -43,6 +46,12 @@ const vectorIndexStatement = (dimension) => {
 
 const fulltextIndexStatement = () =>
   `CREATE FULLTEXT INDEX ${FULLTEXT_INDEX_NAME} IF NOT EXISTS FOR (m:Memory) ON EACH [${FULLTEXT_PROPERTIES.map(p => `m.${p}`).join(', ')}]`
+
+const idIndexStatement = () => `CREATE INDEX ${ID_INDEX_NAME} IF NOT EXISTS FOR (m:Memory) ON (m.id)`
+// Any index on Memory.id, whatever its name (a uniqueness constraint brings one)
+const SHOW_ID_INDEXES = 'SHOW INDEXES YIELD name, labelsOrTypes, properties'
+const isIdIndex = (row) => Array.isArray(row?.labelsOrTypes) && row.labelsOrTypes.includes('Memory') &&
+  Array.isArray(row.properties) && row.properties.length === 1 && row.properties[0] === 'id'
 
 const dropVectorIndexStatement = () => `DROP INDEX ${VECTOR_INDEX_NAME} IF EXISTS`
 
@@ -245,6 +254,16 @@ function createMemoryIndexes({ db, embedding, probeTimeoutMs = DIMENSION_PROBE_T
 
   const status = () => ({ ...state })
 
+  // Lookups by id (the graph step's seeds, single reads) use an index; an existing one of another name is kept
+  const ensureIdIndex = async () => {
+    const existing = (await db.read(SHOW_ID_INDEXES)).find(isIdIndex)
+    if (existing) return
+    await db.write(idIndexStatement()).then(
+      () => console.log(`🧠 Memory id index ${ID_INDEX_NAME} created`),
+      (err) => log(`⚠️ Memory id index unavailable (${err.message}): lookups by memory id scan every memory`)
+    )
+  }
+
   const run = async () => {
     const rows = await db.read(VERSION_QUERY)
     const version = (rows.find(r => r.name === 'Neo4j Kernel') || rows[0])?.versions?.[0] || 'unknown'
@@ -256,6 +275,8 @@ function createMemoryIndexes({ db, embedding, probeTimeoutMs = DIMENSION_PROBE_T
       log(`⚠️ Memory full-text index unavailable (${err.message}): memory search skips text matching`)
       return false
     })
+
+    await ensureIdIndex()
 
     if (!supportsVectorIndex(version)) {
       unsupported(`Neo4j ${version}; vector indexes need ${VECTOR_MIN_VERSION.join('.')}+`)
@@ -333,6 +354,7 @@ module.exports = {
   FULLTEXT_INDEX_NAME,
   vectorIndexStatement,
   fulltextIndexStatement,
+  idIndexStatement,
   dropVectorIndexStatement,
   parseVersion,
   supportsVectorIndex,

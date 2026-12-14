@@ -19,7 +19,7 @@ data/
 ├── prompts/            # Prompt templates and variables (templates.json, variables.json)
 │   ├── history/        # Saved versions: <templates|variables>/<id>/<timestamp>.json
 │   └── stages/         # Your staged prompts: <name>/stage-config.json + <stage>.md (see PROMPTS.md)
-├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review (see below)
+├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review, retrieval.json the recall settings (see below)
 ├── wallets/            # Wallet plugin data
 ├── audio/              # moods/: mood files (<slug>.md, see Moods below); library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav from the audio renderer; audio-only tracks from plugins have <id>.json and <id>.wav, no .js); samples/: sample files Strudel tracks name as 'samples/<file>'; analysis/: soundtrack analysis cache; supercollider.json: SuperCollider render settings
 ├── vendor/             # Opt-in programs the owner installs, never part of Void Server: strudel/<version>/ (see Audio engines below)
@@ -205,7 +205,8 @@ A staged prompt runs as a series of AI calls, one per stage, each stage able to 
 Each chat is a folder, `data/chats/<id>/`:
 
 - `chat.json` is the chat: its metadata, every message (a tree, so a chat can branch) and the fold state of each branch. It is the only copy of the conversation. Every change is written to a temporary file and renamed over it, and changes to one chat are applied one at a time, so a reply arriving while the chat is renamed (or two tabs sending at once) loses nothing.
-- `turns/<NNNN>/` holds the debug log of one turn: `request.json` (the compiled prompt sent to the AI, with the recalled memories in it), `response.json` (what came back) and `memory.json` (memories recalled and created). Only the most recently written turns of a chat are kept: 50 by default, set with `turnLogs.keep` in `chat-settings.json` (0 to 1000; `0` writes no turn logs). The cap is applied when a turn starts, so an older chat is trimmed the next time it is used. The owner can read them: `GET /api/chat/<id>/turns` lists a chat's logged turns, most recent first, and `GET /api/chat/<id>/turns/<n>` returns one. Change the cap with `PUT /api/chat/settings` and `{ "turnLogs": { "keep": 20 } }`.
+- An assistant message that had memories in its prompt carries `citations`: one entry per memory, with its label, id, whether and where the reply cites it, and a preview of its text ([MEMORIES.md](MEMORIES.md#citations)).
+- `turns/<NNNN>/` holds the debug log of one turn: `request.json` (the compiled prompt sent to the AI, with the recalled memories in it), `response.json` (what came back) and `memory.json` (memories recalled and created, how each scored, the memory budget and what it left out, and the citations). Only the most recently written turns of a chat are kept: 50 by default, set with `turnLogs.keep` in `chat-settings.json` (0 to 1000; `0` writes no turn logs). The cap is applied when a turn starts, so an older chat is trimmed the next time it is used. The owner can read them: `GET /api/chat/<id>/turns` lists a chat's logged turns, most recent first, and `GET /api/chat/<id>/turns/<n>` returns one. Change the cap with `PUT /api/chat/settings` and `{ "turnLogs": { "keep": 20 } }`.
 
 `data/chat-index.json` is a cache of what the chat list shows (title, template, dates, message and branch counts), so listing chats does not read every conversation. Each entry records the size, modification time and inode of the `chat.json` it was built from; on every listing the entries are checked against the files, and a missing or outdated entry is rebuilt from its `chat.json`. Deleting the index, restoring chats from a backup or editing a `chat.json` by hand is therefore safe: the next listing puts it right. Nothing is stored only in the index.
 
@@ -236,6 +237,19 @@ The fold state is stored per branch in the chat's `chat.json`:
 - With folding off, prompts carry the last 20 messages (or `maxHistory`) as before.
 
 - A chat may have a memory `space` (in `chat.json`, set from the chat header): the chat then recalls shared memories plus memories in `space:<id>`, and memories written in it (model proposals, recollections) default to that scope. See [MEMORIES.md](MEMORIES.md#scopes).
+
+### Memory recall settings (`data/memories/retrieval.json`)
+
+How recall follows the graph, decays with age, fills the chat's memory budget and asks for citations ([MEMORIES.md](MEMORIES.md#recall-settings)). Written atomically by `PUT /api/memories/retrieval`; absent until the first change. A missing group or field, or a value out of range, reads as its default, so the file can be edited by hand or deleted to go back to the defaults.
+
+```json
+{
+  "graph": { "enabled": true, "hops": 1, "seeds": 5, "weight": 0.5 },
+  "recency": { "enabled": true, "halfLifeDays": 180, "weight": 0.3 },
+  "context": { "budgetTokens": 1200, "maxMemories": 12, "minRelativeScore": 0.4 },
+  "citations": { "enabled": true }
+}
+```
 
 ### Memory inbox (`data/memories/inbox.json`)
 

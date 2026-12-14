@@ -1,18 +1,23 @@
 import { useState } from 'react';
 import { Brain, Bug, ChevronDown, Code, AlertTriangle } from 'lucide-react';
 import {
-  provenanceBadges,
   matchSummary,
   searchModeView,
   previewText,
+  scoringSummary,
+  selectionSummary,
+  graphSummary,
 } from '../memories/memoryView';
+import ProvenanceBadges from '../memories/ProvenanceBadges';
 
 /**
- * Which memories were recalled for this turn and why: the search mode (with any fallback) and,
- * per memory, the lists it matched in with ranks and scores.
+ * Which memories were recalled for this turn and why: the search mode (with any fallback), the graph step,
+ * the token budget and, per memory, the lists it matched in, how its relevance was scored and its label.
  */
-function MemoryRecall({ memories, search }) {
+function MemoryRecall({ memories, search, selection }) {
   const mode = searchModeView(search);
+  const graph = graphSummary(search);
+  const budget = selectionSummary(selection);
   if (!memories?.length && !mode) return null;
 
   return (
@@ -29,6 +34,13 @@ function MemoryRecall({ memories, search }) {
               <span>{note}</span>
             </div>
           ))}
+          {graph && <div className="text-text-tertiary">{graph}</div>}
+        </div>
+      )}
+      {budget && (
+        <div className="mb-1 text-[10px] text-text-tertiary" data-testid="debug-memory-budget">
+          Memory budget: {budget.label}
+          {budget.dropped && <span> · left out: {budget.dropped}</span>}
         </div>
       )}
       <div className="space-y-1">
@@ -40,22 +52,16 @@ function MemoryRecall({ memories, search }) {
           >
             <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] mb-1">
               <span className="text-text-secondary">
+                {m.ref && <span className="font-mono text-primary">[{m.ref}] </span>}
                 {m.category || 'general'} · {matchSummary(m)}
               </span>
-              <span>relevance {m.relevanceScore?.toFixed(2) ?? '?'}</span>
+              <span>
+                relevance {m.relevanceScore?.toFixed(2) ?? '?'}
+                {m.tokens != null && ` · ${m.tokens} tok`}
+              </span>
             </div>
-            {m.provenance && (
-              <div className="flex flex-wrap items-center gap-1 text-[10px] mb-1">
-                {provenanceBadges(m.provenance).map(b => (
-                  <span key={b.key} className={`px-1.5 py-0.5 rounded border ${b.className}`}>
-                    {b.label}
-                  </span>
-                ))}
-                <span className="text-text-tertiary">
-                  fused {m.provenance.fusedScore?.toFixed(4)}
-                </span>
-              </div>
-            )}
+            {m.scoring && <div className="text-[10px] mb-1">{scoringSummary(m.scoring)}</div>}
+            <ProvenanceBadges provenance={m.provenance} className="mb-1" />
             <div className="truncate">{previewText(m.content, 200)}</div>
           </div>
         ))}
@@ -109,7 +115,11 @@ export default function DebugPanel({ debug }) {
             </div>
           )}
 
-          <MemoryRecall memories={debug.memoriesRetrieved} search={debug.memorySearch} />
+          <MemoryRecall
+            memories={debug.memoriesRetrieved}
+            search={debug.memorySearch}
+            selection={debug.memorySelection}
+          />
 
           {/* Variable Values */}
           {debug.variableValues && (
