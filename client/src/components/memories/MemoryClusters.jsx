@@ -3,7 +3,7 @@ import { Boxes, Network, RefreshCw } from 'lucide-react';
 import { CustomSelect, EmptyState, LoadError, Spinner } from '../ui';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { categoryColor } from './categoryColors';
-import { topicColorKey } from '../../lib/memoryGraph.js';
+import { graphScopeLabel, topicColorKey } from '../../lib/memoryGraph.js';
 
 const K_OPTIONS = [
   { value: 'auto', label: 'Auto' },
@@ -140,6 +140,9 @@ function MemoryClusters({ mode, onMode, k, onK, clusters, graphNodes, onShowInGr
           <p className="text-xs text-text-tertiary px-1">
             {clusters.data.k} topics over the {clusters.data.clustered.toLocaleString()} newest
             embedded memories
+            {graphScopeLabel(clusters.data.scope)
+              ? ` of ${graphScopeLabel(clusters.data.scope)}`
+              : ''}
             {clusters.data.unclustered
               ? `; ${clusters.data.unclustered} without a current embedding are left out (Hygiene → Re-embed)`
               : ''}
