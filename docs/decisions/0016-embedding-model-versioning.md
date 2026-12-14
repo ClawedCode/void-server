@@ -17,7 +17,7 @@ Memory search compares a query's embedding with each memory's. Vectors from two 
 ## Consequences
 
 - A model switch, of any size, now leaves a visible count on Memories › Hygiene until the owner re-embeds. Re-embedding stays an explicit click: it can take a while on a large graph and the owner may be trying a model out.
-- Between a same-size switch and the re-embed, vector search still compares the new model's query vectors with old vectors. Leaving them out of vector search, and out of near-duplicate detection, is a search change tracked separately.
+- Between a same-size switch and the re-embed, vector search still compares the new model's query vectors with old vectors. Leaving them out of vector search, and out of near-duplicate detection, is a search change tracked in [#340](https://github.com/ClawedCode/void-server/issues/340).
 - A backup restored from an older version is handled by the same rules, and a restore counts again.
 - Adding a model to the catalog is one line; the catalog's sizes are suggestions, the server always measures the real size with a probe.
 
