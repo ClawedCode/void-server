@@ -54,6 +54,7 @@ data/
 ├── ai-providers.json   # AI provider configuration, including API keys, and the vector size per embedding model (embeddingModels) (0600)
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget, turn logs kept per chat
 ├── chat-index.json     # Cache of the chat list (title, dates, counts per chat); rebuilt from data/chats/ (see below)
+├── speech/            # Dictation (whisper.cpp): settings.json and models/ggml-<id>.bin (see Dictation below); never any audio
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
 ├── neo4j.json          # Neo4j connection settings, including the password (0600)
 ├── backup.json         # Backup configuration
@@ -212,6 +213,15 @@ Each chat is a folder, `data/chats/<id>/`:
 `data/chat-index.json` is a cache of what the chat list shows (title, template, dates, message and branch counts), so listing chats does not read every conversation. Each entry records the size, modification time and inode of the `chat.json` it was built from; on every listing the entries are checked against the files, and a missing or outdated entry is rebuilt from its `chat.json`. Deleting the index, restoring chats from a backup or editing a `chat.json` by hand is therefore safe: the next listing puts it right. Nothing is stored only in the index.
 
 Chats saved by earlier versions need no migration step: a single-file chat (`data/chats/<id>.json`) is moved into its folder the first time it is listed or opened, and a chat with a flat message list is converted to the tree format the first time it is opened.
+
+## Dictation
+
+Local speech to text for the mic in Chat ([CHAT.md](CHAT.md#voice), [ADR 0027](decisions/0027-local-dictation-with-whisper-cpp.md)) keeps two things in `data/speech/`, and never a recording:
+
+- `settings.json`: `{ mode, whisper, model, language, nativeSince }`. `mode` is `docker` (the default: whisper.cpp in the `void-whisper:local` sandbox image) or `native` (the owner's own `whisper-cli`; `nativeSince` is when that was chosen). `whisper` is that program's absolute path, or `null` to find it on `PATH`. `model` is one of `tiny.en`, `base.en` (the default), `base` and `small`; `language` is `auto` or a code such as `de` (English-only models always use `en`). Written by `PUT /api/speech/settings`; delete the file to go back to the defaults.
+- `models/ggml-<id>.bin`: the model files the owner downloaded in Settings › AI › Software, each from one pinned revision of the whisper.cpp model repository and kept only when its SHA-256 matches (a download in progress is `<file>.partial`). Delete one to free the space; a file of the wrong size counts as not downloaded.
+
+Each recording is written to a temporary directory for whisper.cpp to read and removed when the text comes back (or the transcription fails).
 
 ## Chat folding
 
