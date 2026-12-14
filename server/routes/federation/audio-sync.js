@@ -2,7 +2,7 @@
 
 const express = require('express');
 const { getFederationService } = require('../../services/federation/federation-service');
-const { requireFederationRole, requirePeerTrustLevel } = require('../../middleware/federation-auth');
+const { requireFederationRole, requirePeerTrustLevel, isFederationAdmin } = require('../../middleware/federation-auth');
 const tokenGate = require('../../services/federation/token-gate-service');
 const audioSyncService = require('../../services/federation/audio-sync-service');
 const { connectedRelayClient } = require('./shared');
@@ -10,15 +10,18 @@ const { audioSampleRateLimiter } = require('./rate-limits');
 
 const router = express.Router();
 
-// POST /api/federation/audio/export - Export audio tracks with filters
+// POST /api/federation/audio/export - Export audio tracks with filters (the owner's may carry the sample files)
 // Requires verified or trusted peer, as the memory export does
 router.post('/audio/export',
   requireFederationRole('peer'),
   requirePeerTrustLevel(['verified', 'trusted']),
   async (req, res) => {
     const { mood, since, limit } = req.body;
+    // The files themselves only for the owner's own export (to hand to a peer that cannot fetch them);
+    // a peer fetches them by hash
+    const includeSampleFiles = req.body.includeSampleFiles === true && !req.federationPeer && isFederationAdmin(req);
 
-    const exportData = await audioSyncService.exportTracks({ mood, since, limit });
+    const exportData = await audioSyncService.exportTracks({ mood, since, limit }, { includeSampleFiles });
 
     res.json({
       success: true,
@@ -100,8 +103,11 @@ router.post('/gated/audio/export',
   tokenGate.requireTokens('federation:read_memories'),
   async (req, res) => {
     const { mood, since, limit } = req.body;
+    // The files themselves only for the owner's own export (to hand to a peer that cannot fetch them);
+    // a peer fetches them by hash
+    const includeSampleFiles = req.body.includeSampleFiles === true && !req.federationPeer && isFederationAdmin(req);
 
-    const exportData = await audioSyncService.exportTracks({ mood, since, limit });
+    const exportData = await audioSyncService.exportTracks({ mood, since, limit }, { includeSampleFiles });
 
     res.json({
       success: true,

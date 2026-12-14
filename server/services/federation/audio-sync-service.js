@@ -30,8 +30,12 @@ const { LIMITS } = require('../../lib/audio-render/validate');
 const sampleShare = require('./audio-sample-share');
 const { getAudioSamples } = require('../audio-samples-service');
 const { withLock } = require('../../lib/atomic-json');
+const { FEDERATION_MAX_BODY_SIZE } = require('../../middleware/body-parser');
+const { HttpError } = require('../../lib/http-error');
 
 const SYNC_STATE_PATH = dataPath('audio', 'sync-state.json');
+// Room kept free in an export that carries its sample files, for the JSON around them
+const INLINE_SAMPLE_MARGIN = 64 * 1024;
 // Tracks from peers that may wait for review at once; further ones are refused, never pushed out unseen
 const MAX_PENDING_REVIEW = 200;
 
@@ -222,7 +226,7 @@ async function getExistingContentHashes() {
  * @param {object} filters - { mood, since, limit }; may come straight from a peer (see audioExportFilters).
  *   Tracks are always signed with the default wallet when there is one: no filter changes that.
  */
-async function exportTracks(filters = {}) {
+async function exportTracks(filters = {}, { includeSampleFiles = false } = {}) {
   const options = audioExportFilters(filters);
   const federation = getFederationService();
   const sourceServerId = federation.identity.serverId;
@@ -290,13 +294,22 @@ async function exportTracks(filters = {}) {
   };
 
   const signature = federation.sign(manifest);
-
-  return {
+  const exportData = {
     manifest,
     signature,
     tracks: exportedTracks,
     signingErrors: signingErrors.length > 0 ? signingErrors : undefined
   };
+
+  // For a server that cannot fetch them (one that reaches this one only through the relay, or by hand):
+  // the files themselves, as many as keep the export within the federation body cap
+  if (includeSampleFiles && samples.length) {
+    const room = FEDERATION_MAX_BODY_SIZE - Buffer.byteLength(JSON.stringify(exportData)) - INLINE_SAMPLE_MARGIN;
+    const { files, leftOut } = await sampleShare.embedSampleFiles(samples, { maxBytes: room });
+    exportData.sampleFiles = files;
+    if (leftOut) exportData.sampleFilesLeftOut = leftOut;
+  }
+  return exportData;
 }
 
 // The tracks an export may include, with their code: approved and with a plain id
@@ -318,13 +331,17 @@ async function exportableSample(hash) {
   return sampleShare.findExportableSample(hash, exportableTracks);
 }
 
-// Fetches a sample file by hash from the server that made an export (over HTTP; a relay-only peer has
-// no address to fetch from) -> { bytes } or { error }
-function sampleFetcher(federation, sourceServerId, isSelfImport) {
-  if (isSelfImport) return async () => ({ error: 'This server no longer has the file' });
+// Fetches a sample file by hash: from the files the export carries (inline, a Map sha256 -> bytes), else
+// over HTTP from the server that made the export (a relay-only peer has no address to fetch from)
+// -> { bytes } or { error }
+function sampleFetcher(federation, sourceServerId, isSelfImport, inline = new Map()) {
   return async (hash, { timeout = 60000 } = {}) => {
+    if (inline.has(hash)) return { bytes: inline.get(hash) };
+    if (isSelfImport) return { error: 'This server no longer has the file' };
     const peer = federation.getPeer(sourceServerId);
-    if (!peer?.endpoint) return { error: 'The peer has no address to fetch sample files from' };
+    if (!peer?.endpoint || peer.endpoint.startsWith('relay://')) {
+      return { error: 'Not in the export, and the peer has no address to fetch sample files from' };
+    }
     const res = await peerRequest(peer.endpoint, `/api/federation/audio/samples/${hash}`, {
       signedBy: federation,
       audience: sourceServerId,
@@ -387,7 +404,8 @@ async function importTracksNow(exportData, options = {}) {
   let pending = library.filter(libraryService.needsReview).length;
   const results = { imported: 0, skipped: 0, duplicates: [], errors: [], signatureErrors: [] };
   // Sample files: fetched by hash from the exporter (options.fetchSample in tests), within one budget
-  const fetchSample = options.fetchSample || sampleFetcher(federation, sourceServerId, isSelfImport);
+  const fetchSample = options.fetchSample ||
+    sampleFetcher(federation, sourceServerId, isSelfImport, sampleShare.inlineSampleFiles(exportData.sampleFiles));
   const sampleBudget = sampleShare.importBudget({
     pendingPeerBytes: sampleShare.pendingSampleBytes(library, sourceServerId, libraryService.needsReview)
   });
@@ -478,6 +496,11 @@ async function importTracksNow(exportData, options = {}) {
     }
   }
 
+  // Files earlier tracks from this server did not get: from this export's files or the server itself
+  if (!options.dryRun) {
+    results.samplesFilled = await fillMissingFrom(sourceServerId, { fetchSample, budget: sampleBudget });
+  }
+
   // Update sync state
   if (!options.dryRun && results.imported > 0) {
     const previous = await getSyncState(sourceServerId);
@@ -496,6 +519,47 @@ async function importTracksNow(exportData, options = {}) {
     signatureErrors: results.signatureErrors.length > 0 ? results.signatureErrors : undefined
   };
 }
+
+// Fills in the sample files the tracks from `sourceServerId` lack (provenance.samples entries without
+// storedAs), within the budget -> how many files arrived
+async function fillMissingFrom(sourceServerId, { fetchSample, budget, trackIds = null }) {
+  let filled = 0;
+  const tracks = (await libraryService.getAllTracks()).filter(t => t.provenance?.sourceServerId === sourceServerId &&
+    (!trackIds || trackIds.includes(t.id)) && sampleShare.missingSamples(t).length);
+  for (const entry of tracks) {
+    if (Date.now() >= budget.deadline) break;
+    const track = await libraryService.getTrackById(entry.id);
+    const result = await sampleShare.fillMissingSamples(track, { fetchBytes: fetchSample, budget });
+    if (!result.added.length && result.samples.every((s, i) => s.error === track.provenance.samples[i].error)) continue;
+    await libraryService.updateTrackMetadata(track.id, { provenanceSamples: result.samples });
+    filled += result.filled;
+  }
+  return filled;
+}
+
+/**
+ * Fetches again, from the server it came from, the sample files a peer's track did not get (the owner's
+ * button on the track's page) -> { success, filled, samples }
+ */
+const refetchTrackSamples = (trackId) => withLock('federation:audio-import', async () => {
+  const track = await libraryService.getTrackById(trackId);
+  if (!track) throw new HttpError(404, 'Track not found');
+  const sourceServerId = track.provenance?.sourceServerId;
+  if (track.source !== 'federation' || !sampleShare.missingSamples(track).length) {
+    throw new HttpError(409, 'This track lacks no sample files a peer could send');
+  }
+  const federation = getFederationService();
+  const peer = federation.getPeer(sourceServerId);
+  if (!peer || peer.trustLevel === 'blocked') throw new HttpError(409, `${sourceServerId} is not a peer this server fetches from`);
+  const library = await libraryService.getAllTracks();
+  const budget = sampleShare.importBudget({
+    pendingPeerBytes: sampleShare.pendingSampleBytes(library, sourceServerId, libraryService.needsReview)
+  });
+  const fetchSample = sampleFetcher(federation, sourceServerId, false);
+  const filled = await fillMissingFrom(sourceServerId, { fetchSample, budget, trackIds: [trackId] });
+  const updated = await libraryService.getTrackById(trackId);
+  return { success: true, filled, samples: updated.provenance.samples };
+});
 
 // Imports run one at a time, however they arrive (sync, relayed push, upload): a peer cannot make this
 // server fetch for many imports at once, and the review-queue and sample quotas are counted once each
@@ -565,6 +629,7 @@ module.exports = {
   updateSyncState,
   getExistingContentHashes,
   exportableSample,
+  refetchTrackSamples,
   contentHashOfCode,
   trackDigest
 };

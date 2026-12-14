@@ -11,12 +11,15 @@ const { listen } = require('./helpers/http-server')
 process.env.NEO4J_URI = 'bolt://127.0.0.1:9'
 process.env.RELAY_URL = 'http://127.0.0.1:9'
 process.env.FEDERATION_RATE_LIMIT_MAX = '1000'
+process.env.FEDERATION_ALLOW_PRIVATE_ENDPOINTS = 'true'
 const DATA = tmpDir('audio-samples-share-')
 process.env.VOID_DATA_DIR = DATA
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const express = require('express')
+require('../../server/lib/async-routes')
+const { createErrorHandler } = require('../../server/middleware/error-handler')
 const { remoteServer, newWallet, signItem, signedExport, contentHashOfCode, trackDigest } = require('./helpers/federation-peer')
 
 const LIBRARY = path.join(DATA, 'audio', 'library')
@@ -28,7 +31,7 @@ writeIndex([])
 const federationModule = require('../../server/services/federation/federation-service')
 const { getPeerService } = require('../../server/services/federation/peer-service')
 const audioSyncService = require('../../server/services/federation/audio-sync-service')
-const { contentName, rewriteSampleRefs, receiveSamples, importBudget } = require('../../server/services/federation/audio-sample-share')
+const { contentName, rewriteSampleRefs, receiveSamples, importBudget, inlineSampleFiles } = require('../../server/services/federation/audio-sample-share')
 const { createAudioSamples } = require('../../server/services/audio-samples-service')
 const library = require('../../server/services/audio-library-service')
 const { encodeWav } = require('../../server/lib/audio/wav')
@@ -420,4 +423,148 @@ test('rewriting touches only the sample references the renderer reads, at their 
   assert.equal(rewriteSampleRefs(code, { 'kick.wav': 'kick-0123456789ab.wav' }),
     "samples({ a: 'samples/kick-0123456789ab.wav', b: \"samples/kick-0123456789ab.wav\", c: `samples/kick-0123456789ab.wav` }) // samples/kick.wav\n$: s('samples/kick.wavx')")
   assert.equal(contentName(`${'a'.repeat(123)}.wav`, 'f'.repeat(64)).length, 127)
+})
+
+// #350: files for a peer that cannot be fetched from, and files that did not arrive the first time
+
+const KICK_CODE = "samples({ kick: 'samples/kick.wav' })\n$: s(\"kick\")"
+const relayOnly = (remote) => {
+  known(remote)
+  federation.getPeer(remote.identity.serverId).endpoint = `relay://${remote.identity.serverId}`
+  return remote
+}
+
+test('an export can carry its sample files; a peer reached only through the relay gets them from it', async (t) => {
+  fresh(t)
+  const remote = relayOnly(remoteServer('void-remote01'))
+  const exported = exportWith(remote, [strudelTrack('inline', KICK_CODE)], [ref('inline', 'kick.wav', KICK)])
+  // Without the files: nothing to fetch from
+  const bare = await audioSyncService.importTracks(exported)
+  assert.equal(bare.imported, 1)
+  assert.match((await storedPeerTrack()).provenance.samples[0].error, /Not in the export, and the peer has no address/)
+
+  // With them: kept like a fetched file. Wrong bytes under a hash are refused like a wrong answer.
+  fresh(t)
+  relayOnly(remote)
+  const carried = { ...exported, sampleFiles: { [sha256(KICK)]: KICK.toString('base64') } }
+  assert.equal((await audioSyncService.importTracks(carried)).imported, 1)
+  const kickName = contentName('kick.wav', sha256(KICK))
+  assert.deepEqual(fs.readFileSync(path.join(SAMPLES, kickName)), KICK)
+  assert.equal((await storedPeerTrack()).provenance.samples[0].storedAs, kickName)
+
+  fresh(t)
+  relayOnly(remote)
+  const forged = { ...exported, sampleFiles: { [sha256(KICK)]: OWNER_KICK.toString('base64') } }
+  assert.equal((await audioSyncService.importTracks(forged)).imported, 1)
+  assert.match((await storedPeerTrack()).provenance.samples[0].error, /not the one the signed manifest lists/)
+  assert.equal(fs.existsSync(path.join(SAMPLES, kickName)), false)
+})
+
+test('only well-formed inline files within the caps are read', () => {
+  const files = inlineSampleFiles({ [sha256(KICK)]: KICK.toString('base64'), 'not-a-hash': 'AAAA', [sha256(HAT)]: 42 })
+  assert.deepEqual([...files.keys()], [sha256(KICK)])
+  for (const bad of [null, 'text', [KICK.toString('base64')]]) assert.equal(inlineSampleFiles(bad).size, 0)
+})
+
+test('the owner\'s export carries the files when asked, within the federation body cap; a peer\'s never does', async (t) => {
+  fresh(t)
+  fs.mkdirSync(SAMPLES, { recursive: true })
+  fs.writeFileSync(path.join(SAMPLES, 'kick.wav'), KICK)
+  // Past what one export may carry (5 MiB of JSON by default): listed, not carried
+  const big = encodeWav({ sampleRate: 44100, samples: new Float32Array(3 * 1024 * 1024).fill(0.25) })
+  fs.writeFileSync(path.join(SAMPLES, 'big.wav'), big)
+  writeLocalTrack('strudel-a', "samples({ k: 'samples/kick.wav', b: 'samples/big.wav' })\n$: s(\"k b\")")
+  writeLocalTrack('strudel-b', KICK_CODE)
+
+  const plain = await audioSyncService.exportTracks({})
+  assert.equal(plain.sampleFiles, undefined)
+  const carried = await audioSyncService.exportTracks({}, { includeSampleFiles: true })
+  assert.deepEqual(Object.keys(carried.sampleFiles), [sha256(KICK)])
+  assert.equal(carried.sampleFilesLeftOut, 1)
+  assert.deepEqual(Buffer.from(carried.sampleFiles[sha256(KICK)], 'base64'), KICK)
+  assert.equal(carried.manifest.samples.length, 3)
+
+  const app = express()
+  app.use(express.json())
+  app.use('/api/federation', federationRoutes)
+  const { url } = await listen(app, t)
+  const post = (body, headers = {}) => fetch(`${url}/api/federation/audio/export`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(r => r.json())
+  assert.deepEqual(Object.keys((await post({ includeSampleFiles: true })).data.sampleFiles), [sha256(KICK)])
+  assert.equal((await post({})).data.sampleFiles, undefined)
+})
+
+test('a file that did not arrive is fetched again on a later import from the same server', async (t) => {
+  fresh(t)
+  const remote = known(remoteServer('void-remote01'))
+  const exported = exportWith(remote, [strudelTrack('later', KICK_CODE)], [ref('later', 'kick.wav', KICK)])
+  const first = await audioSyncService.importTracks(exported, { fetchSample: async () => ({ error: 'HTTP 503' }) })
+  assert.equal(first.imported, 1)
+  const before = await storedPeerTrack()
+  assert.equal(before.provenance.samples[0].storedAs, null)
+
+  // An import from another server never fetches for this server's tracks
+  const other = known(remoteServer('void-remote02'))
+  const elsewhere = peerFiles(KICK)
+  assert.equal((await audioSyncService.importTracks(signedExport('audio', other, [], { wallet }), elsewhere)).samplesFilled, 0)
+  assert.deepEqual(elsewhere.calls, [])
+
+  // A later sync: the track is a duplicate, its missing file is fetched by the hash recorded the first time
+  const peer = peerFiles(KICK)
+  const later = await audioSyncService.importTracks(exportWith(remote, [], []), peer)
+  assert.deepEqual([later.imported, later.samplesFilled], [0, 1])
+  assert.deepEqual(peer.calls, [sha256(KICK)])
+  const after = await storedPeerTrack()
+  const kickName = contentName('kick.wav', sha256(KICK))
+  assert.deepEqual(after.provenance.samples, [{ ...before.provenance.samples[0], storedAs: kickName, error: null }])
+  assert.equal(after.audioCode, before.audioCode)
+  assert.equal(library.needsReview(after), true)
+  assert.deepEqual(fs.readFileSync(path.join(SAMPLES, kickName)), KICK)
+
+  // Nothing left to fetch: nothing is asked for
+  const again = peerFiles(KICK)
+  assert.equal((await audioSyncService.importTracks(exportWith(remote, [], []), again)).samplesFilled, 0)
+  assert.deepEqual(again.calls, [])
+})
+
+test('the owner can fetch a track\'s missing files again from the server it came from', async (t) => {
+  fresh(t)
+  const remote = known(remoteServer('void-remote01'))
+  await audioSyncService.importTracks(exportWith(remote, [strudelTrack('btn', KICK_CODE)], [ref('btn', 'kick.wav', KICK)]), { fetchSample: async () => ({ error: 'HTTP 503' }) })
+  const { id } = await storedPeerTrack()
+
+  // The peer's server answers the sample route
+  const peerApp = express()
+  const served = []
+  peerApp.get('/api/federation/audio/samples/:hash', (req, res) => {
+    served.push(req.params.hash)
+    return req.params.hash === sha256(KICK) ? res.type('application/octet-stream').send(KICK) : res.status(404).end()
+  })
+  const peerServer = await listen(peerApp, t)
+  federation.getPeer('void-remote01').endpoint = peerServer.url
+
+  const app = express()
+  app.use('/api/audio', require('../../server/routes/audio'))
+  app.use(createErrorHandler())
+  const { url } = await listen(app, t)
+  const fetchAgain = (trackId) => fetch(`${url}/api/audio/library/${trackId}/samples/fetch`, { method: 'POST' })
+  const res = await fetchAgain(id)
+  const body = await res.json()
+  assert.equal(res.status, 200)
+  assert.equal(body.filled, 1)
+  assert.equal(body.samples[0].storedAs, contentName('kick.wav', sha256(KICK)))
+  assert.deepEqual(served, [sha256(KICK)])
+
+  // Nothing missing now; an unknown track; a relay-only source reports why
+  assert.equal((await fetchAgain(id)).status, 409)
+  assert.equal((await fetchAgain('no-such-track')).status, 404)
+})
+
+test('a relay-only source: fetching again says why nothing came', async (t) => {
+  fresh(t)
+  const remote = relayOnly(remoteServer('void-remote01'))
+  await audioSyncService.importTracks(exportWith(remote, [strudelTrack('r', KICK_CODE)], [ref('r', 'kick.wav', KICK)]))
+  const { id } = await storedPeerTrack()
+  const result = await audioSyncService.refetchTrackSamples(id)
+  assert.equal(result.filled, 0)
+  assert.match(result.samples[0].error, /no address to fetch sample files from/)
 })

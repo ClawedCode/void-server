@@ -14,6 +14,7 @@ const { HttpError } = require('../lib/http-error');
 const audit = require('../services/audit-log');
 const { getAudioSamples } = require('../services/audio-samples-service');
 const { broughtFiles } = require('../services/federation/audio-sample-share');
+const audioSyncService = require('../services/federation/audio-sync-service');
 
 // Every answer is { success: true, ... }; a failure is { success: false, error } with its status
 // (an HttpError thrown here reaches the app's error handler).
@@ -193,6 +194,17 @@ router.post('/library/:trackId/approve', async (req, res) => {
   audit.record(req, 'audio.library.approve', track.id, { sourceServerId: track.provenance?.sourceServerId });
 
   res.json({ success: true, track });
+});
+
+/**
+ * POST /api/audio/library/:trackId/samples/fetch - Fetch again, from the server it came from, the sample
+ * files a peer's track did not get (docs/FEDERATION.md, Sample files)
+ */
+router.post('/library/:trackId/samples/fetch', async (req, res) => {
+  const result = await audioSyncService.refetchTrackSamples(req.params.trackId);
+  audit.record(req, 'audio.library.samples.fetch', req.params.trackId, { filled: result.filled });
+
+  res.json(result);
 });
 
 /**
