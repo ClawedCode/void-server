@@ -8,8 +8,12 @@ import {
   pickVoice,
   splitForSpeech,
   recognitionMode,
-  canDictate,
+  dictationEngine,
 } from '../../lib/voice';
+import { dictationWav } from '../../lib/dictationAudio';
+import { apiJson } from '../../utils/api';
+// eslint-disable-next-line no-restricted-imports -- the dictation recording is uploaded as a WAV body, not JSON
+import { apiFetch } from '../../utils/api';
 
 // Browser speech APIs, read when used (never at import), so the page renders where they are missing.
 const synth = () => (typeof window !== 'undefined' ? window.speechSynthesis : undefined);
@@ -100,14 +104,88 @@ export function useSpeech(settings) {
   };
 }
 
+// The server's dictation engine (GET /api/speech): checking, ready, or unavailable with the reason
+function useServerSpeech() {
+  const [server, setServer] = useState({ state: 'checking', reason: null, maxSeconds: 180 });
+  const refresh = useCallback(async () => {
+    const body = await apiJson('/api/speech').catch(err => ({ error: err }));
+    if (body.error) {
+      setServer({ state: 'unavailable', reason: body.error.message, maxSeconds: 180 });
+      return;
+    }
+    const { speech } = body;
+    setServer({
+      state: speech.available ? 'ready' : 'unavailable',
+      reason: speech.reason,
+      model: speech.details?.model,
+      mode: speech.details?.mode,
+      maxSeconds: speech.limits?.maxSeconds || 180,
+    });
+  }, []);
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+  return [server, refresh];
+}
+
+// Records the mic until stop() (or maxSeconds) -> { stop(): Promise<ArrayBuffer WAV>, cancel() }. The audio stays
+// in this tab until it is sent to the owner's server.
+async function startRecording(maxSeconds, onLimit) {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+  });
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AudioCtx();
+  const source = ctx.createMediaStreamSource(stream);
+  // A ScriptProcessor needs no extra module file; its output is left silent
+  const node = ctx.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  node.onaudioprocess = e => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  source.connect(node);
+  node.connect(ctx.destination);
+  const timer = setTimeout(onLimit, Math.max(1, maxSeconds - 1) * 1000);
+  const release = async () => {
+    clearTimeout(timer);
+    node.onaudioprocess = null;
+    node.disconnect();
+    source.disconnect();
+    stream.getTracks().forEach(track => track.stop());
+    await ctx.close().catch(() => null);
+  };
+  return {
+    stop: async () => {
+      const rate = ctx.sampleRate;
+      await release();
+      return dictationWav(chunks, rate);
+    },
+    cancel: release,
+  };
+}
+
+const MIC_ERRORS = {
+  NotAllowedError: 'not-allowed',
+  SecurityError: 'not-allowed',
+  NotFoundError: 'audio-capture',
+};
+
 /**
- * Dictation into the message box. mode: none | local | local-install | local-installing | cloud (lib/voice.js).
- * { mode, allowed, listening, start(onText), stop(), install() }; onText gets each final piece of speech.
+ * Dictation into the message box: whisper.cpp on the owner's server when it is set up (Settings › AI ›
+ * Software), else the browser's recognition (on the device, or the vendor's cloud once allowed), as
+ * lib/voice.js dictationEngine picks. { mode (the browser's), server, engine, allowed, listening, transcribing,
+ * start(onText, onError), stop(), install() }
  */
 export function useDictation(settings) {
   const [mode, setMode] = useState(() => (recognitionCtor() ? 'checking' : 'none'));
   const [listening, setListening] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [server, refreshServer] = useServerSpeech();
   const recognition = useRef(null);
+  const recorder = useRef(null);
+  const engine = dictationEngine({
+    serverReady: server.state === 'ready',
+    browserMode: mode,
+    settings,
+  });
 
   const check = useCallback(async () => {
     const Ctor = recognitionCtor();
@@ -124,7 +202,13 @@ export function useDictation(settings) {
     check();
   }, [check]);
 
-  useEffect(() => () => recognition.current?.abort(), []);
+  useEffect(
+    () => () => {
+      recognition.current?.abort();
+      recorder.current?.recording?.cancel();
+    },
+    []
+  );
 
   // A one-time language model download by the browser; it needs the owner's click (transient activation)
   const install = useCallback(async () => {
@@ -136,14 +220,62 @@ export function useDictation(settings) {
     return ok;
   }, [check]);
 
-  const stop = useCallback(() => {
-    recognition.current?.stop();
-  }, []);
+  // Ends a server recording and sends it; the text arrives through the onText given to start()
+  const finishRecording = useCallback(async () => {
+    const current = recorder.current;
+    if (!current?.recording) return;
+    recorder.current = null;
+    setListening(false);
+    setTranscribing(true);
+    const wav = await current.recording.stop();
+    const res = await apiFetch('/api/speech/transcribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'audio/wav' },
+      body: wav,
+    }).catch(err => ({ ok: false, error: err }));
+    const body = res.json ? await res.json().catch(() => null) : null;
+    setTranscribing(false);
+    if (!res.ok) {
+      current.onError?.(body?.error || res.error?.message || `HTTP ${res.status}`);
+      if (res.status === 503) refreshServer();
+      return;
+    }
+    if (body.text) current.onText(body.text);
+  }, [refreshServer]);
 
-  const start = useCallback(
+  const stop = useCallback(() => {
+    if (recorder.current) return finishRecording();
+    recognition.current?.stop();
+    return undefined;
+  }, [finishRecording]);
+
+  const startServer = useCallback(
+    (onText, onError) => {
+      const pending = { onText, onError, recording: null };
+      recorder.current = pending;
+      setListening(true);
+      startRecording(server.maxSeconds, () => finishRecording()).then(
+        recording => {
+          // Stopped before the mic opened
+          if (recorder.current !== pending) return recording.cancel();
+          pending.recording = recording;
+          return undefined;
+        },
+        err => {
+          if (recorder.current === pending) recorder.current = null;
+          setListening(false);
+          onError?.(MIC_ERRORS[err?.name] || err?.message || 'audio-capture');
+        }
+      );
+      return true;
+    },
+    [server.maxSeconds, finishRecording]
+  );
+
+  const startBrowser = useCallback(
     (onText, onError) => {
       const Ctor = recognitionCtor();
-      if (!Ctor || !canDictate(mode, settings)) return false;
+      if (!Ctor) return false;
       recognition.current?.abort();
       const r = new Ctor();
       r.lang = language();
@@ -168,8 +300,27 @@ export function useDictation(settings) {
       setListening(true);
       return true;
     },
-    [mode, settings]
+    [mode]
   );
 
-  return { mode, allowed: canDictate(mode, settings), listening, start, stop, install };
+  const start = useCallback(
+    (onText, onError) => {
+      if (engine === 'server') return startServer(onText, onError);
+      if (engine === 'browser') return startBrowser(onText, onError);
+      return false;
+    },
+    [engine, startServer, startBrowser]
+  );
+
+  return {
+    mode,
+    server,
+    engine,
+    allowed: engine !== null,
+    listening,
+    transcribing,
+    start,
+    stop,
+    install,
+  };
 }
