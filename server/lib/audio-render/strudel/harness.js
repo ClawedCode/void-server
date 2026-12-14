@@ -6,7 +6,7 @@
 const { createRandom } = require('../../media-render/page-runtime')
 const { scriptJson } = require('../../media-render/harness')
 const { installAudioSandbox } = require('../page-runtime')
-const { installSampleFetch, runStrudelHarness } = require('./page-runtime')
+const { installSampleFetch, planStrudelEvents, runStrudelHarness } = require('./page-runtime')
 
 const SEED = 1
 const MAX_EVENTS = 100000
@@ -35,10 +35,11 @@ installSampleFetch(window, JSON.parse(document.getElementById('render-samples').
 </head><body>
 <script>
 (() => {
+${planStrudelEvents.toString()}
 ${runStrudelHarness.toString()}
 const config = JSON.parse(document.getElementById('render-config').textContent)
 const code = JSON.parse(document.getElementById('render-code').textContent)
-window.__audioReady = runStrudelHarness(config, code, window.strudel)
+window.__audioReady = runStrudelHarness(config, code, window.strudel, planStrudelEvents)
 })()
 </script>
 </body></html>
