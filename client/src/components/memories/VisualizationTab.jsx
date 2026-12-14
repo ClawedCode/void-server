@@ -70,14 +70,15 @@ const mixColors = (a, b, t) => {
   return `#${channel(0)}${channel(1)}${channel(2)}`;
 };
 
-// Topic clusters, fetched once when first needed and kept while the tab is open
-function useClusters(k) {
+// Topic clusters over the memories the graph holds (`limit`), fetched once when first needed and kept while the tab
+// is open
+function useClusters(k, limit) {
   const [state, setState] = useState({ data: null, error: null, loading: false });
   const wanted = useRef(false);
   const load = useCallback(async () => {
     wanted.current = true;
     setState(previous => ({ ...previous, loading: true }));
-    const params = new URLSearchParams({ k: String(k) });
+    const params = new URLSearchParams({ k: String(k), limit: String(limit) });
     const answer = await apiJson(`/api/memories/graph/clusters?${params}`).then(
       data => ({ data, error: null }),
       error => ({ error })
@@ -87,8 +88,8 @@ function useClusters(k) {
       error: answer.error,
       loading: false,
     }));
-  }, [k]);
-  // A new k recomputes only once topics were asked for
+  }, [k, limit]);
+  // A new k or graph size recomputes only once topics were asked for
   useEffect(() => {
     if (wanted.current) load();
   }, [load]);
@@ -710,7 +711,7 @@ function VisualizationTab() {
   const [clusterMode, setClusterMode] = useSessionState('memories:clusters:mode', 'topic');
   const [k, setK] = useSessionState('memories:clusters:k', 'auto');
   const [focusRequest, setFocusRequest] = useState(null);
-  const clusters = useClusters(k);
+  const clusters = useClusters(k, limit);
 
   const fetchGraphData = useCallback(async () => {
     setLoading(true);

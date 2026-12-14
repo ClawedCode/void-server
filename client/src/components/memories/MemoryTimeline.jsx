@@ -16,6 +16,7 @@ import { CustomSelect, EmptyState, LoadError, Spinner } from '../ui';
 import { apiJson } from '../../utils/api';
 import { categoryColor } from './categoryColors';
 import RecordHistory from './RecordHistory';
+import { shortAuthor } from './recordState.js';
 import {
   EVENT_KINDS,
   bucketAtX,
@@ -77,6 +78,9 @@ const eventText = event => {
   if (event.kind === 'merge')
     return `Merged ${event.merged} duplicate${event.merged === 1 ? '' : 's'} into it`;
   if (event.kind === 'withdraw') return event.imported ? 'Withdrawn by its author' : 'Withdrawn';
+  if (event.kind === 'note' && event.author) {
+    return event.byAuthor ? 'Note by its author' : `Note by ${shortAuthor(event.author)}`;
+  }
   return info?.label || event.kind;
 };
 
