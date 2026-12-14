@@ -4,6 +4,8 @@
  *
  * GET    /api/plugins                    installed (with runtime status), available and loaded plugins
  * GET    /api/plugins/manifest           the plugin catalog
+ * GET    /api/plugins/connections        chat context providers and the plugin bus (declarations, links, counters)
+ * PUT    /api/plugins/connections/context { enabled?, budgetTokens?, timeoutMs?, plugins?: { <name>: bool } }
  * POST   /api/plugins/install            { plugin } from the catalog or { gitUrl, branch?, name? }
  * DELETE /api/plugins/:name              uninstall a user plugin
  * PUT    /api/plugins/:name/enable       { enabled } (takes effect on restart; no client rebuild)
@@ -13,7 +15,8 @@
  * POST   /api/plugins/:name/update       update a user plugin
  *
  * deps: pluginManager (server/services/plugin-manager/; null in bootstrap mode, where only an empty list is served),
- * versionService, scheduler, getPlugins (loaded plugins; tests).
+ * versionService, scheduler, getPlugins (loaded plugins; tests), bus and chatContext (the shared plugin bus and
+ * chat context registry; tests).
  */
 const express = require('express');
 const { requireOwner } = require('../middleware/require-owner');
@@ -22,6 +25,25 @@ const audit = require('../services/audit-log');
 const { coreNotice } = require('../services/core-notices');
 const { broadcastToOwner } = require('../utils/broadcast');
 const { RESERVED_MOUNT_SEGMENTS, mountPathError } = require('../lib/plugin-config');
+const { getPluginBus } = require('../services/plugin-api/plugin-bus');
+const { getChatContextRegistry } = require('../services/plugin-api/plugin-chat-context');
+const contextSettings = require('../services/plugin-context-settings');
+
+// The Connections view: every chat context provider with the owner's switch and its last run, and the bus
+const connectionsView = (bus, chatContext) => {
+  const settings = contextSettings.getPluginContextSettings();
+  return {
+    context: {
+      settings,
+      providers: chatContext.providers().map(({ provide, ...p }) => ({
+        ...p,
+        allowed: contextSettings.isPluginAllowed(settings, p),
+        lastRun: chatContext.lastRun(p.plugin, p.id)
+      }))
+    },
+    bus: bus.snapshot()
+  };
+};
 
 // Rebuilds the client bundle in the background and tells owner sockets how it went
 // (plugin:rebuild:complete / plugin:rebuild:failed carry `payload`).
@@ -36,8 +58,24 @@ const rebuildClientInBackground = (versionService, payload, readyMessage) =>
       broadcastToOwner('plugin:rebuild:failed', { ...payload, error: err.message });
     });
 
-const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugins = getLoadedPlugins }) => {
+const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugins = getLoadedPlugins, bus = getPluginBus(), chatContext = getChatContextRegistry() }) => {
   const router = express.Router();
+
+  router.get('/connections', (req, res) => {
+    res.json({ success: true, ...connectionsView(bus, chatContext) });
+  });
+
+  // Plugin chat context switches and limits; applies from the next chat turn
+  router.put('/connections/context', requireOwner, (req, res) => {
+    const patch = req.body || {};
+    const result = contextSettings.updatePluginContextSettings(patch);
+    if (!result.success) return res.status(400).json(result);
+    audit.record(req, 'plugins.context.update', null, {
+      keys: Object.keys(patch).filter(k => k !== 'plugins'),
+      ...(patch.plugins && { plugins: patch.plugins })
+    });
+    res.json({ success: true, ...connectionsView(bus, chatContext) });
+  });
 
   // In Docker the bundle is rebuilt in the background so a new plugin's pages appear without a manual
   // rebuild; the response says so with `rebuilding: true`. Only installs need it: the bundle holds

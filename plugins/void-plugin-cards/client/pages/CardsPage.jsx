@@ -65,6 +65,12 @@ const RenderItem = ({ render, onDelete }) => {
       <div className="flex items-center justify-between gap-2">
         <p className="truncate text-xs text-text-secondary" title={render.createdAt}>
           {renderLabel(render)}
+          {render.requestedBy && (
+            <span className="text-text-tertiary" data-testid="cards-requested-by">
+              {' '}
+              · from {render.requestedBy}
+            </span>
+          )}
         </p>
         <div className="flex gap-1">
           <a

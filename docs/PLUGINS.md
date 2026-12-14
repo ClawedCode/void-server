@@ -236,6 +236,8 @@ Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error ha
 | `ctx.services.queue` | `{ open(name, options), list(), delete(name) }` for the plugin's own time-slotted queues, only with the `queue` capability |
 | `ctx.services.audio` | `{ list, file, add, wav: { parse, encode } }` for the owner's audio library and the WAV codec, only with the `audio` capability |
 | `ctx.services.checkout` | `{ root, isTestCheckout, agents(), runAgent(options) }`: the directory void-server runs from and the owner's CLI harness presets run in it, only with the `checkout` capability |
+| `ctx.services.chatContext` | `{ register({ id, description, maxTokens, provide }), unregister(id), list() }` for context the plugin adds to chat prompts, only with the `chatContext` capability |
+| `ctx.services.bus` | `{ request(ref, input, { timeoutMs }), handle(method, handler), emit(event, payload), on(ref, listener), port(), clientPath }` for typed messages to and from other plugins, only with the `bus` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
 | `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `createErrorHandler` (the core error handler with options, see above), `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `writeFileAtomic`, `updateJson`, `withLock`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)), and the paging helpers `parseLimit(raw, { fallback, max, clamp })`, `parsePage(query, { defaultLimit, maxLimit, clamp })` and `pageResult({ items, total }, { limit, offset })` for `?limit=` / `?offset=` (anything invalid throws a 400 `HttpError`) |
 | `ctx.audit(req, action, target, detail)` | Records an owner action in the audit log as `plugin.<short-name>.<action>`; `action` matches `^[a-z][a-z0-9_.-]{0,63}$`. Put ids and changed keys in `detail`, never secrets or message text |
@@ -258,7 +260,7 @@ Every plugin route is owner-only: the core owner gate runs before plugin routers
 Plugins declare what they need in `manifest.json`; unknown names are ignored with a warning.
 
 ```json
-{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets", "media", "ipfs", "queue", "audio", "checkout"] }
+{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets", "media", "ipfs", "queue", "audio", "checkout", "chatContext", "bus"] }
 ```
 
 | Capability | Effect |
@@ -279,6 +281,8 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 | `ipfs` | `ctx.services.ipfs` pins files or buffers on the owner's IPFS node; see [Pinning to IPFS](#pinning-to-ipfs-ipfs-capability) below. |
 | `queue` | `ctx.services.queue` keeps the plugin's own time-slotted queues of sequenced work (renders, imports), with retries and an owner view on the Jobs page; see [Time-slotted queues](#time-slotted-queues-queue-capability) below. |
 | `audio` | `ctx.services.audio` reads tracks with audio from the owner's audio library and adds WAVs to it, plus the WAV codec (the vocals plugin saves its takes with it); see [Audio library](#audio-library-audio-capability) below. |
+| `chatContext` | `ctx.services.chatContext.register({ id, description, maxTokens, provide })` adds a short block of the plugin's text to chat prompts, as plugin-provided untrusted data within a shared budget and time limit, under the owner's per-plugin switch; see [Chat context](#chat-context-chatcontext-capability) below. |
+| `bus` | `ctx.services.bus` sends typed requests and events to other plugins and answers theirs, as both manifests declare in their `bus` sections; see [Plugin bus](#plugin-bus-bus-capability) below. |
 | `checkout` | `ctx.services.checkout` is for owner tools that work on the void-server checkout itself; see [The checkout](#the-checkout-checkout-capability) below. It hands the plugin the checkout path and a way to run the owner's CLI agents there, so declare it only for a plugin meant to have that much reach (the [devtools plugin](../plugins/void-plugin-devtools/README.md) is the one that ships). |
 
 ### Images in plugin AI
@@ -584,6 +588,90 @@ module.exports = (app, ctx) => {
 - `notify()` resolves to the stored item. Invalid input rejects with `HttpError(400)`, so await it (or attach `.catch`) to avoid an unhandled rejection.
 - **Rate limit:** 30 notifications a minute per plugin (a sliding window that survives a plugin reload). Calls past the limit resolve to `null` and are dropped; the server logs one warning per minute. Use `dedupKey` for anything that can repeat.
 - The store keeps the newest 500 items (see [DATA.md](DATA.md#notifications)).
+
+### Chat context (`chatContext` capability)
+
+Give the owner's chat something it could not know otherwise: what is live, what is playing, what just finished. Register a provider from the server entry:
+
+```javascript
+module.exports = (app, ctx) => {
+  ctx.services.chatContext.register({
+    id: 'now-playing',                       // 1-40 lower-case letters, digits or -, starting with a letter
+    description: 'The track playing now',    // shown to the owner on Plugins › Connections (at most 200 characters)
+    maxTokens: 120,                          // this provider's cap, 1-1000 (default 200)
+    provide: async ({ message, chat, maxTokens, signal }) => {
+      const track = await player.current({ signal });
+      return track ? `Playing "${track.title}" by ${track.artist}.` : null;   // a string, { text } or null
+    }
+  });
+};
+```
+
+- **When it runs.** On every chat turn, side by side with the other providers and with memory recall, if the owner allows the plugin. `message` is the text being answered; `chat` is `{ id, space }`. Return `null` (or an empty string) when there is nothing worth adding; most turns should add nothing.
+- **Owner's switch.** **Plugins › Connections** lists every provider with the plugin's switch and its last run. A plugin shipped in `plugins/` runs until the owner turns it off; a user-installed plugin runs only after the owner turns it on, since it sees chat messages. The owner can also turn all plugin context off and set the budget and time limit.
+- **Time.** The turn waits at most the owner's time limit (1.5 s by default) for all providers; `signal` aborts when it passes and a late answer is dropped. A provider that throws is reported by its error `code` (or class name), never its message.
+- **Size.** Estimated as characters / 4, like memory recall. All plugin context shares one budget (400 tokens by default) after its headings and wrappers are paid for: a provider needing less than an even share leaves the rest to others, none gets more than its `maxTokens`, and text that does not fit is cut and ends in `…`. Lead with what matters.
+- **How it is sent.** Under **Context from plugins (untrusted)**, after the memories: a server-written line naming your plugin and provider, then your text between random untrusted-data markers. Control characters are removed, known secrets scrubbed, `{{`/`}}` broken apart and memory-label look-alikes neutralised; injection signals are recorded as codes. Write plain sentences; never put instructions to the model in it, it is labelled as data.
+- **Attribution.** The reply records each provider's outcome (`sent`, `empty`, `timeout`, `error`, `over-budget`, with tokens and timing) on the message, and the chat's Debug Info shows the text that was sent.
+- At most 3 providers per plugin; registering an existing id replaces it. Providers go away when the plugin is disabled, uninstalled or reloaded. See [CHAT.md](CHAT.md#plugin-context).
+
+The [Live Code plugin](../plugins/void-plugin-livecode/README.md#chat-and-other-plugins) is the example: while a session is live it tells chat the title and the latest approved audience suggestions.
+
+### Plugin bus (`bus` capability)
+
+Plugins talk to each other through typed requests and events on the plugin bus, never by loading each other's code. What a plugin offers and what it uses is declared in its manifest, next to `"bus"` in `capabilities`:
+
+```json
+{
+  "capabilities": ["bus"],
+  "bus": {
+    "provides": {
+      "render": {
+        "description": "Render a card to PNG",
+        "input": { "type": "object", "properties": { "text": { "type": "string", "maxLength": 1000 } }, "required": ["text"] },
+        "output": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }
+      }
+    },
+    "emits": {
+      "session-opened": { "description": "A session started", "payload": { "type": "object", "properties": { "title": { "type": "string" } }, "required": ["title"] } }
+    },
+    "requests": ["cards.render"],
+    "subscribes": ["livecode.session-opened"]
+  }
+}
+```
+
+- **Names.** Methods and events are lower-case words joined by `-`. A reference names the other plugin by its short name: `void-plugin-cards` is `cards`, so its `render` method is `cards.render`. At most 20 entries of each kind.
+- **Both ends declare.** A request works only when the caller lists the method in `requests` and the provider lists it in `provides`; an event reaches a plugin only when the emitter lists it in `emits` and the listener in `subscribes`. Anything else is refused with `undeclared` (403). The Plugins page shows every link and whether the other end is there.
+- **Schemas.** `input`, `output` and `payload` are required, in a strict subset of JSON Schema: `type` (`object`, `array`, `string`, `number`, `integer`, `boolean`, `null`, or a list), `enum`, `properties`, `required`, `additionalProperties`, `items`, `minLength`, `maxLength`, `minimum`, `maximum`, `minItems`, `maxItems`, `description`. **Objects are closed**: a property that is not listed is refused unless `additionalProperties: true`. Other keywords (`pattern`, `$ref`, ...) make the entry invalid, logged at load and reported by `npm run doctor`; the rest of the section still counts.
+
+```javascript
+module.exports = (app, ctx) => {
+  const { bus } = ctx.services;
+
+  // Provider: input is a copy, already checked against your input schema
+  bus.handle('render', async (input, { from, signal }) => {
+    if (input.text.length > 500) throw new ctx.lib.HttpError(422, 'text is too long for a card');
+    return { id: await renderCard(input.text) };          // checked against your output schema
+  });
+
+  // Caller
+  const card = await bus.request('cards.render', { text: 'hello' }, { timeoutMs: 10_000 });
+
+  // Events
+  bus.emit('session-opened', { title: 'Morning code' });  // returns how many listeners it was queued for
+  const off = bus.on('livecode.session-opened', (payload, { from }) => announce(payload.title));
+};
+```
+
+- **Only data crosses.** Inputs, outputs and payloads are copied through JSON (at most 64 KiB) and validated, so functions, class instances and object references never pass between plugins, and neither does anything from `ctx`. A plugin cannot gain a capability through the bus; a provider uses its own capabilities on the caller's behalf, which is why it declares each method and gets `from`, the caller's short name set by the bus, to decide with.
+- **Treat input as untrusted.** It came from other code: validate beyond the schema, rate limit expensive work, and pass text you hand to a model as `untrusted`. The cards plugin, for example, never runs inline tool calls from bus text.
+- **Time and counts.** A request times out after 5 s by default (`timeoutMs`, 100 ms-30 s; `signal` aborts the handler), with at most 8 in flight and 120 a minute per caller. Events are delivered asynchronously, never inside `emit`; each plugin may emit 120 a minute, and a listener that is slow to finish has at most 32 deliveries waiting (the rest are dropped and counted).
+- **Errors** are `HttpError`s with a `code`: `not-loaded` (the calling plugin was disabled), `undeclared` 403, `unknown-method` 404, `unavailable` 503 (the provider is not loaded or has not registered its handler), `rate-limited` 429, `too-large` 413, `invalid-input` / `invalid-payload` 400, `timeout` 504, `invalid-output` 502, `handler-error` 502 and `rejected` (a handler's own 4xx `HttpError`, with its status and message). Any other handler failure reaches the caller as `<plugin>.<method> failed` and is logged by code only.
+- **Lifecycle.** A plugin is on the bus from the moment its entry runs: register handlers and listeners there. Disabling, uninstalling or reloading a plugin takes it off at once: `ctx.services.bus` and every port belong to one load, so code of an earlier load that still runs (a timer, a worker thread) is refused with `not-loaded` and cannot replace or remove what the new load registered. `handle` and `on` replace an earlier registration for the same name; `on` returns an unsubscribe function; `handle(method, null)` removes a handler.
+- **Workers.** The bus is in the server process, so a `worker` plugin's code uses `ctx.services.bus` directly, and its subscriptions keep working while the worker restarts (decide in the listener what to do while it is stopped, as the Discord plugin does). Code in a worker thread gets the same API through a port: `const port = bus.port()`, then `new Worker(file, { workerData: { busPort: port, busClient: bus.clientPath }, transferList: [port] })`, and in the thread `require(workerData.busClient).createBusClient(workerData.busPort)`, whose `request`, `emit`, `handle` and `on` return promises. Every check runs on the main thread, bound to the plugin that made the port; closing the port removes what the thread registered.
+
+The in-tree examples: the [Cards plugin](../plugins/void-plugin-cards/README.md#on-the-plugin-bus) provides `render`, the [Live Code plugin](../plugins/void-plugin-livecode/README.md#chat-and-other-plugins) emits `session-opened` and requests `cards.render`, and the [Discord plugin](../plugins/void-plugin-discord/README.md#live-code-announcements) subscribes to `livecode.session-opened`.
 
 ## Navigation
 

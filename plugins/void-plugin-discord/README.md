@@ -33,9 +33,15 @@ The bot is the plugin's **worker** ([docs/PLUGINS.md](../../docs/PLUGINS.md#work
 
 The gateway client is built into the plugin (`server/gateway.js`) on Node's built-in `WebSocket` and `fetch` (Node 22 or newer), because plugins have no `node_modules` of their own: installs never run `npm install`, and the root `package-lock.json` is for the server. It asks for server messages only (no direct messages), heartbeats, resumes after a dropped connection and backs off up to 60 s between attempts; a refused token or missing intent stops it until you fix the setting. Replies never ping anyone (`allowed_mentions` is empty).
 
+## Live-code announcements
+
+With the [Live Code plugin](../void-plugin-livecode/README.md#chat-and-other-plugins) enabled, the bot can post one line when you open a session: “🔴 Live coding now: <title>”. Switch on **Announce live-code sessions** under Channels and pick one of your allowlisted channels. It is off by default.
+
+The plugin subscribes to `livecode.session-opened` on the plugin bus ([PLUGINS.md](../../docs/PLUGINS.md#plugin-bus-bus-capability)). The line goes through the `discord` output policy and the same sender as replies, so in dry run it lands in the outbox. Nothing is posted while the bot is off or its worker is stopped, or when the channel is not allowlisted; each outcome is archived as `announce.sent`, `announce.withheld`, `announce.error` or `announce.skip.*`.
+
 ## Data
 
-All in `data/void-plugin-discord/` (0600): `settings.json` (your settings, never the token), `state.json` (rate buckets, channel activity, per-person counters), `trust.json` (tiers, guardian history, blocked fingerprints) and `archive.jsonl` (+ `archive.1.jsonl` after 5 MiB): one line per decision with codes, ids, lengths and hashes. Message text goes in the archive only if you turn on **Store message text** (Behaviour); the page warns while it is on. See [docs/DATA.md](../../docs/DATA.md#discord-presence-bot-datavoid-plugin-discord).
+All in `data/void-plugin-discord/` (0600): `settings.json` (your settings, announcements included, never the token), `state.json` (rate buckets, channel activity, per-person counters), `trust.json` (tiers, guardian history, blocked fingerprints) and `archive.jsonl` (+ `archive.1.jsonl` after 5 MiB): one line per decision with codes, ids, lengths and hashes. Message text goes in the archive only if you turn on **Store message text** (Behaviour); the page warns while it is on. See [docs/DATA.md](../../docs/DATA.md#discord-presence-bot-datavoid-plugin-discord).
 
 ## Layout
 
