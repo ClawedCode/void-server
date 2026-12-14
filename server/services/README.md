@@ -4,7 +4,7 @@ Business logic behind the Express routes in `server/routes/`. Shared helpers liv
 
 | Domain | Where |
 |--------|-------|
-| AI harnesses, backends, presets, jobs, usage ledger | `ai/`, `ai-provider.js`, `providers/` |
+| AI harnesses, backends, presets, jobs, usage ledger, response quality (signals, report, bench) | `ai/`, `ai-provider.js`, `providers/` |
 | Prompts | `prompt-service.js`, `prompt-executor.js`, `prompt-stages.js`, `prompt-history.js` |
 | Output policy | `policy-service.js` |
 | Chat | `chat-service.js`, `chat-tree.js`, `chat-fold.js`, `chat-settings.js`, `plugin-context.js` and `plugin-context-settings.js` (plugin chat context) |

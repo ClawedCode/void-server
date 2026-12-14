@@ -11,8 +11,9 @@ const nacl = require('tweetnacl');
 const bs58Pkg = require('bs58');
 const bs58 = bs58Pkg.default || bs58Pkg; // v6+ exposes .default in CJS
 const { Connection, PublicKey } = require('@solana/web3.js');
-const { getAssociatedTokenAddress, getAccount } = require('@solana/spl-token');
+const { getAssociatedTokenAddress, getAccount, TokenAccountNotFoundError, TokenInvalidAccountOwnerError } = require('@solana/spl-token');
 const { createTtlCache } = require('../../lib/ttl-cache');
+const { HttpError } = require('../../lib/http-error');
 
 // $CLAWED token configuration
 const CLAWED_TOKEN = {
@@ -43,9 +44,13 @@ const FEATURE_GATES = {
   'federation:admin': 'ARCHITECT'           // Network administration
 };
 
-// Balance cache (public key -> balance), bounded; concurrent lookups for one key share one RPC call
-const balanceCache = createTtlCache({ maxSize: 1000 });
-const CACHE_TTL_MS = 60000; // 1 minute cache
+const CACHE_TTL_MS = 60000; // a balance read is reused for 1 minute
+const FAILURE_TTL_MS = 10000; // a failed read is reused for 10 seconds, so a refused RPC is not asked again at once
+const LAST_KNOWN_TTL_MS = 60 * 60 * 1000; // a last known balance stands in for a failed read for 1 hour at most
+const RPC_TIMEOUT_MS = 8000; // one RPC request; web3.js sets no limit of its own
+const MAX_WALLETS = 1000; // wallets whose balance (and last balance read) are kept
+const NOT_A_WALLET = 'Not a wallet address: it cannot own a token account';
+const BALANCE_UNREADABLE = 'The $CLAWED balance could not be read from the Solana RPC; try again later';
 
 // RPC connection (lazy initialized)
 let connection = null;
@@ -57,33 +62,103 @@ let connection = null;
 const rpcUrlFromEnv = (env) => env.SOLANA_RPC_URL ||
   (env.HELIUS_API_KEY ? `https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}` : 'https://api.mainnet-beta.solana.com');
 
+// No automatic retries on 429 (each would wait and ask again, holding the request), and a time limit on
+// every request: a failed read falls back to the last known balance at once instead
+function rpcConnection(url, { timeoutMs = RPC_TIMEOUT_MS } = {}) {
+  return new Connection(url, {
+    commitment: 'confirmed',
+    disableRetryOnRateLimit: true,
+    fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(timeoutMs) })
+  });
+}
+
 function getConnection() {
   if (connection) return connection;
 
-  connection = new Connection(rpcUrlFromEnv(process.env), 'confirmed');
+  connection = rpcConnection(rpcUrlFromEnv(process.env));
   return connection;
 }
 
-/**
- * Get $CLAWED balance for a Solana public key
- * @param {string} publicKey - Solana wallet public key (base58)
- * @returns {Promise<number>} Balance in whole tokens
- */
-function getClawedBalance(publicKey) {
-  return balanceCache.getOrSet(publicKey, CACHE_TTL_MS, () => fetchClawedBalance(publicKey));
-}
+// No token account for the mint is a balance of 0. Anything else (the RPC did not answer, refused,
+// rate-limited) is a failed read, never a 0.
+const noTokenAccount = (err) => err instanceof TokenAccountNotFoundError || err instanceof TokenInvalidAccountOwnerError;
 
-async function fetchClawedBalance(publicKey) {
-  const conn = getConnection();
-  const walletPubkey = new PublicKey(publicKey);
+/**
+ * The $CLAWED balance of a wallet from the chain, in whole tokens. Rejects when the RPC cannot be read.
+ */
+async function fetchClawedBalance(publicKey, conn = getConnection()) {
   const mintPubkey = new PublicKey(CLAWED_TOKEN.mint);
 
-  const tokenAccount = await getAssociatedTokenAddress(mintPubkey, walletPubkey);
+  // Working out the token account asks no RPC: it fails only for an address that is not a wallet (not
+  // base58 Ed25519, or off the curve like a program address). That is permanent, so a 400, not a failed read
+  const tokenAccount = await Promise.resolve()
+    .then(() => getAssociatedTokenAddress(mintPubkey, new PublicKey(publicKey)))
+    .catch(() => {
+      throw new HttpError(400, NOT_A_WALLET);
+    });
 
-  const accountInfo = await getAccount(conn, tokenAccount).catch(() => null);
+  const accountInfo = await getAccount(conn, tokenAccount).catch((err) => {
+    if (noTokenAccount(err)) return null;
+    throw err;
+  });
 
   const rawBalance = accountInfo ? Number(accountInfo.amount) : 0;
   return rawBalance / Math.pow(10, CLAWED_TOKEN.decimals);
+}
+
+/**
+ * Balance reads that fail to the last known balance, never to zero: a failed read must not lower a tier
+ * or revoke a feature. A read that answers is reused for ttlMs; a failed one for failureTtlMs (so a refused
+ * RPC is not asked again on every request), and answers the last known balance for that wallet, marked
+ * stale, while that is at most lastKnownTtlMs old, else rejects with 503. Concurrent reads of one wallet
+ * share one RPC call. A balance becomes last known only when the caller says so (`remember`): after a
+ * wallet proof, and for this server's own relay wallet, never for an anonymous lookup, so no caller can
+ * fill the list and push out the entries that matter.
+ * read(publicKey, { remember }) resolves { balance, at, stale }.
+ */
+function createBalanceReader({ fetchBalance, ttlMs = CACHE_TTL_MS, failureTtlMs = FAILURE_TTL_MS, lastKnownTtlMs = LAST_KNOWN_TTL_MS, maxSize = MAX_WALLETS, now = Date.now, log = console.log }) {
+  const cache = createTtlCache({ maxSize, now });
+  const lastKnown = new Map(); // public key -> { balance, at }, oldest first
+
+  const remember = (publicKey, { balance, at }) => {
+    lastKnown.delete(publicKey);
+    lastKnown.set(publicKey, { balance, at });
+    while (lastKnown.size > maxSize) lastKnown.delete(lastKnown.keys().next().value);
+  };
+
+  // A failed read settles as { failed: true } (kept failureTtlMs); a wallet that is not one rejects (400)
+  const load = async (publicKey) => {
+    const fetched = await fetchBalance(publicKey).then((balance) => ({ balance }), (err) => ({ err }));
+    if (!fetched.err) return { balance: fetched.balance, at: new Date(now()).toISOString() };
+    if (fetched.err.status === 400) throw fetched.err;
+    // The error's code or name only: its message can carry the RPC URL, and with it an API key
+    log(`⚠️ $CLAWED balance read failed (${fetched.err?.code || fetched.err?.name || 'error'})`);
+    return { failed: true };
+  };
+
+  const read = async (publicKey, { remember: keep = false } = {}) => {
+    const result = await cache.getOrSet(publicKey, (r) => (r.failed ? failureTtlMs : ttlMs), () => load(publicKey));
+    if (!result.failed) {
+      if (keep) remember(publicKey, result);
+      return { balance: result.balance, at: result.at, stale: false };
+    }
+    const known = lastKnown.get(publicKey);
+    if (known && now() - Date.parse(known.at) <= lastKnownTtlMs) return { ...known, stale: true };
+    throw new HttpError(503, BALANCE_UNREADABLE);
+  };
+  return { read };
+}
+
+const balances = createBalanceReader({ fetchBalance: (publicKey) => fetchClawedBalance(publicKey) });
+
+/**
+ * The $CLAWED balance of a wallet: { balance, at, stale }. stale is true when the RPC could not be read and
+ * the last known balance (at most an hour old) is answered instead; rejects with 503 when there is none,
+ * and 400 for an address that is not a wallet. `remember` makes a balance read the last known one: pass it
+ * only after a wallet proof or for this server's own relay wallet.
+ */
+function readClawedBalance(publicKey, options) {
+  return balances.read(publicKey, options);
 }
 
 /**
@@ -106,14 +181,14 @@ function getTierForBalance(balance) {
  * @param {string} feature - Feature to check (e.g., 'federation:read_memories')
  * @returns {Promise<{allowed: boolean, tier: string, balance: number, required: number}>}
  */
-async function checkAccess(publicKey, feature) {
+async function checkAccess(publicKey, feature, { remember = false } = {}) {
   const requiredTier = FEATURE_GATES[feature];
 
   if (!requiredTier) {
     return { allowed: false, tier: 'UNKNOWN', balance: 0, required: 0, requiredTier: null, error: 'Unknown feature' };
   }
 
-  const balance = await getClawedBalance(publicKey);
+  const { balance, stale } = await readClawedBalance(publicKey, { remember });
   const tier = getTierForBalance(balance);
   const requiredBalance = ACCESS_TIERS[requiredTier];
 
@@ -127,6 +202,7 @@ async function checkAccess(publicKey, feature) {
     allowed,
     tier,
     balance,
+    stale,
     required: requiredBalance,
     requiredTier
   };
@@ -220,7 +296,8 @@ function requireTokens(feature, options = {}) {
       });
     }
 
-    const result = await checkAccess(walletAddress, feature);
+    // The caller proved it holds the wallet: its balance may stand in for a failed read later
+    const result = await checkAccess(walletAddress, feature, { remember: true });
 
     if (!result.allowed) {
       return res.status(403).json({
@@ -279,7 +356,10 @@ function isValidWallet(address) {
 module.exports = {
   CLAWED_TOKEN,
   FEATURE_GATES,
-  getClawedBalance,
+  readClawedBalance,
+  createBalanceReader,
+  LAST_KNOWN_TTL_MS,
+  fetchClawedBalance,
   getTierForBalance,
   checkAccess,
   createWalletChallenge,
@@ -287,5 +367,6 @@ module.exports = {
   requireTokens,
   getConfig,
   isValidWallet,
-  rpcUrlFromEnv
+  rpcUrlFromEnv,
+  rpcConnection
 };

@@ -62,15 +62,16 @@ const checkStrudelCode = async (code, { sampleExists = async () => false } = {})
   return { ok: errors.length === 0, errors, warnings: matchAll(masked, code, WARNINGS).sort(byPosition), samples: [...samples] }
 }
 
-// The data/audio/samples file names a piece of code refers to as 'samples/<file>' (in any quotes, so a
-// file is counted as used even where the checks would refuse the quoting). Comments are not code.
-const sampleNamesIn = (code) => {
-  const names = new Set()
-  for (const s of scanSource(code).strings) {
-    const local = LOCAL_SAMPLE.exec(s.value)
-    if (local && SAMPLE_FILE.test(s.value)) names.add(local[1])
-  }
-  return names
-}
+// Where a piece of code refers to data/audio/samples files as 'samples/<file>', read with the scanner the
+// checks and the renderer use (so escapes are read as JavaScript reads them, and comments are not code), in
+// any quotes, so a file is counted even where the checks would refuse the quoting -> [{ name, start, end }],
+// start and end being the string's text in the code (between its quotes)
+const sampleRefsIn = (code) => scanSource(code).strings.flatMap(s => {
+  const local = LOCAL_SAMPLE.exec(s.value)
+  return local && SAMPLE_FILE.test(s.value) ? [{ name: local[1], start: s.start, end: s.end }] : []
+})
 
-module.exports = { checkStrudelCode, sampleNamesIn, LOCAL_SAMPLE }
+// The file names of sampleRefsIn
+const sampleNamesIn = (code) => new Set(sampleRefsIn(code).map(ref => ref.name))
+
+module.exports = { checkStrudelCode, sampleNamesIn, sampleRefsIn, LOCAL_SAMPLE }

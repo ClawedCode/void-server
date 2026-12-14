@@ -95,6 +95,9 @@ test('tier standing: the tier reached, how far the next one is and which gates a
   assert.ok(top.gates.every((g) => g.open))
 })
 
+// The token gate's read over a function that answers a balance: fresh, read at NOW
+const reader = (fn) => (publicKey) => Promise.resolve(fn(publicKey)).then((balance) => ({ balance, at: new Date(NOW).toISOString(), stale: false }))
+
 // A dashboard over stubs; `over` replaces any of them
 const stubs = (over = {}) => ({
   federation: {
@@ -122,7 +125,8 @@ const stubs = (over = {}) => ({
   inbox: { list: async () => ({ count: 3, cap: 200, items: [{ kind: 'federation' }, { kind: 'record' }, { kind: 'model' }] }) },
   tokenGate: {
     getConfig: () => ({ token: { symbol: 'CLAWED' }, tiers: TIERS, features: GATES }),
-    getClawedBalance: async () => 600000
+    LAST_KNOWN_TTL_MS: 3600_000,
+    readClawedBalance: reader(async () => 600000)
   },
   now: () => NOW,
   ...over
@@ -165,7 +169,7 @@ test('a part that cannot be read is marked unavailable and the rest still answer
     audioSync: { getStats: boom },
     recordMirror: { status: boom },
     inbox: { list: boom },
-    tokenGate: { ...stubs().tokenGate, getClawedBalance: boom }
+    tokenGate: { ...stubs().tokenGate, readClawedBalance: boom }
   })).snapshot()
 
   assert.deepEqual(snap.sync.memories, { available: false, reason: 'read-failed' })
@@ -184,17 +188,21 @@ test('a part that cannot be read is marked unavailable and the rest still answer
 
 test('a balance lookup that hangs gives up instead of holding the snapshot', async () => {
   const snap = await createFederationDashboard(stubs({
-    tokenGate: { ...stubs().tokenGate, getClawedBalance: () => new Promise(() => {}) },
+    tokenGate: { ...stubs().tokenGate, readClawedBalance: reader(() => new Promise(() => {})) },
     timeoutMs: 20
   })).snapshot()
   assert.equal(snap.token.reason, 'lookup-failed')
   assert.equal(snap.token.available, false)
+  // Unknown, not the lowest tier: nothing says the gates are closed
+  assert.equal(snap.token.tier, null)
+  assert.equal(snap.token.nextTier, null)
+  assert.ok(snap.token.gates.length > 0 && snap.token.gates.every((gate) => gate.open === null))
 })
 
 test('a slow balance serves the last one read, marked stale, and never a lower tier', async () => {
   let answer = async () => 600000
   const dashboard = createFederationDashboard(stubs({
-    tokenGate: { ...stubs().tokenGate, getClawedBalance: (...args) => answer(...args) },
+    tokenGate: { ...stubs().tokenGate, readClawedBalance: reader((...args) => answer(...args)) },
     timeoutMs: 20
   }))
   const first = await dashboard.snapshot()
@@ -213,12 +221,41 @@ test('a slow balance serves the last one read, marked stale, and never a lower t
   assert.equal((await dashboard.snapshot()).token.tier, 'DISCIPLE')
 })
 
+test('a stale balance from the token gate (the RPC failed) is shown as stale, with when it was read', async () => {
+  const snap = await createFederationDashboard(stubs({
+    tokenGate: { ...stubs().tokenGate, readClawedBalance: async () => ({ balance: 600000, at: hoursAgo(2), stale: true }) }
+  })).snapshot()
+  assert.equal(snap.token.available, true)
+  assert.equal(snap.token.stale, true)
+  assert.equal(snap.token.checkedAt, hoursAgo(2))
+  assert.equal(snap.token.tier, 'DISCIPLE')
+})
+
+test('the dashboard\'s own last balance stands in for an hour at most', async () => {
+  let clock = NOW
+  let answer = async () => 600000
+  const dashboard = createFederationDashboard(stubs({
+    tokenGate: { ...stubs().tokenGate, readClawedBalance: (pk) => Promise.resolve(answer(pk)).then((balance) => ({ balance, at: new Date(clock).toISOString(), stale: false })) },
+    now: () => clock,
+    timeoutMs: 20
+  }))
+  await dashboard.snapshot()
+  answer = () => new Promise(() => {})
+  clock += 59 * 60_000
+  assert.equal((await dashboard.snapshot()).token.stale, true)
+  clock += 2 * 60_000
+  const expired = await dashboard.snapshot()
+  assert.equal(expired.token.available, false)
+  assert.equal(expired.token.reason, 'lookup-failed')
+  assert.equal(expired.token.tier, null)
+})
+
 test('a lookup that answers after the snapshot stopped waiting fills the cache for the next one', async () => {
   let release
   const late = new Promise((resolve) => { release = resolve })
   let calls = 0
   const dashboard = createFederationDashboard(stubs({
-    tokenGate: { ...stubs().tokenGate, getClawedBalance: () => (++calls === 1 ? late : new Promise(() => {})) },
+    tokenGate: { ...stubs().tokenGate, readClawedBalance: reader(() => (++calls === 1 ? late : new Promise(() => {}))) },
     timeoutMs: 20
   }))
   assert.equal((await dashboard.snapshot()).token.available, false)
@@ -272,7 +309,7 @@ test('no wallet: no lookup, and the standing is the lowest tier', async () => {
   let lookups = 0
   const snap = await createFederationDashboard(stubs({
     relayWallet: () => null,
-    tokenGate: { ...stubs().tokenGate, getClawedBalance: async () => { lookups++; return 1 } }
+    tokenGate: { ...stubs().tokenGate, readClawedBalance: reader(async () => { lookups++; return 1 }) }
   })).snapshot()
   assert.equal(lookups, 0)
   assert.equal(snap.token.wallet, null)

@@ -138,6 +138,18 @@ Plugins with the `chatContext` capability can add a short block to the prompt: t
 
 ---
 
+## Rating Replies
+
+Under each AI reply are two small buttons: **Useful reply** (thumbs up) and **Missed the point** (thumbs down). Click the lit one again to take the rating back. A rating is an annotation, so it does not move the chat up the chat list.
+
+Ratings feed **Settings > AI > Quality**, which compares the models you use per preset and model ([AI-PROVIDERS.md](AI-PROVIDERS.md#response-quality)). They are credited to the preset that actually answered (a fallback, when one did) and the model it reported. Forks count too: forking at a reply marks it as one you continued from, and forking back to the reply before a question marks the answer to that question as re-asked.
+
+The rating is stored on the message (`rating`, `ratedAt`) and appended to `data/ai/quality.jsonl`, which keeps every rating ever given, ids and model names only, never message text ([DATA.md](DATA.md#response-quality-dataaiqualityjsonl-and-dataaiquality)). Deleting a chat does not remove its signals from that file.
+
+`PUT /api/chat/:id/messages/:messageId/rating` with `{ "rating": "up" | "down" | "none" }` does the same from the API; only AI replies can be rated (400 otherwise).
+
+---
+
 ## Conversation Branching (Loom)
 
 Void Server supports branching conversations - fork any message to explore alternative paths without losing context.
