@@ -340,15 +340,15 @@ async function updateMemory(id, { embedding: _ignored, embeddingModel: _ignoredM
     }
   };
 
-  // Re-generate embedding if content changed (an embedding of the old text is never kept under the new one
-  // when the text is left for the backfill)
+  // Re-generate embedding if content changed. Left for the backfill (embed: false), an embedding of the old text
+  // is cleared rather than kept under the new one; one whose text did not change is kept.
   if (updates.content) {
     const contentText = updated.content.text || updated.content;
     const embedded = embed ? await getEmbeddingService().embed(contentText) : null;
     if (embedded) {
       updated.embedding = embedded.embedding;
       updated.embeddingModel = embedded.model;
-    } else if (!embed) {
+    } else if (!embed && contentText !== (existing.content.text || existing.content)) {
       updated.embedding = null;
       updated.embeddingModel = null;
     }

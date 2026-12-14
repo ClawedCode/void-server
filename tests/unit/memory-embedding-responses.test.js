@@ -156,7 +156,11 @@ test('an edit that changes the text while the model is up stores the new vector'
 test('an update left for the batch backfill clears the old vector instead of keeping it under new text', async (t) => {
   const graph = fakeGraph(t, [storedMemory('mem_a')], { vector: [0.9, 0.8, 0.7, 0.6] })
   await memoryService.updateMemory('mem_a', { importance: 0.7 }, { embed: false })
+  assert.deepEqual(graph.nodes.get('mem_a').embedding, VECTOR, 'no new text keeps its vector')
+  // An inbox correction always sends the text; the same text keeps the vector it has
+  await memoryService.updateMemory('mem_a', { content: { text: 'memory mem_a', context: 'more' } }, { embed: false })
   assert.deepEqual(graph.nodes.get('mem_a').embedding, VECTOR, 'unchanged text keeps its vector')
+  assert.equal(graph.nodes.get('mem_a').embeddingModel, 'nomic-embed-text')
   await memoryService.updateMemory('mem_a', { content: { text: 'new text' } }, { embed: false })
   assert.equal(graph.nodes.get('mem_a').embedding, null)
   assert.equal(graph.nodes.get('mem_a').embeddingModel, null)

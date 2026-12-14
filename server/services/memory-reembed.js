@@ -79,7 +79,9 @@ function createMemoryReembed({ db, embedding, indexes, notify = () => {}, log = 
   let running = null
 
   const modelOf = () => embedding.modelKey?.() || null
-  const params = (extra) => ({ dimension: neo4j.int(state.dimension), model: state.model, ...extra })
+  // The model embeddings without a recorded one count as (memory-indexes.js), read once the indexes are set up
+  let legacyModel = null
+  const params = (extra) => ({ dimension: neo4j.int(state.dimension), model: state.model, legacyModel, ...extra })
 
   const snapshot = () => ({ ...state })
   const publish = () => notify(EVENT, snapshot())
@@ -118,7 +120,7 @@ function createMemoryReembed({ db, embedding, indexes, notify = () => {}, log = 
         // Memories written during this pass may sort before the cursor: go over the graph once more
         again = false
         after = ''
-        state.total = state.processed + await countStale(db, state.dimension, state.model)
+        state.total = state.processed + await countStale(db, state.dimension, state.model, legacyModel)
         publish()
         continue
       }
@@ -156,7 +158,8 @@ function createMemoryReembed({ db, embedding, indexes, notify = () => {}, log = 
     running = (async () => {
       await indexes.ready()
       await indexes.ensureVectorDimension(dimension)
-      state.total = await countStale(db, dimension, state.model)
+      legacyModel = indexes.status?.().legacyModel || null
+      state.total = await countStale(db, dimension, state.model, legacyModel)
       log(`🧠 Re-embedding ${state.total} memories with ${dimension}-dimensional embeddings from ${state.model || 'the current model'}`)
       publish()
       return run()

@@ -110,11 +110,13 @@ export const reembedSummary = job => {
 };
 
 // Why memories need re-embedding (the index status' reembedNeeded.byModel), one phrase per group: no embedding,
-// another model's, or another size from a model that was not recorded.
+// another model's (recorded false: assumed, embedded before models were recorded), or another size.
 export const reembedReasons = needed =>
-  (needed?.byModel || []).map(({ model, dimension, count }) => {
+  (needed?.byModel || []).map(({ model, dimension, recorded, count }) => {
     if (dimension == null) return `${count} with no embedding`;
-    if (model && model !== needed.model) return `${count} embedded by ${model} (${dimension}-dim)`;
+    const assumed = recorded === false ? ', from before models were recorded' : '';
+    if (model && model !== needed.model)
+      return `${count} embedded by ${model} (${dimension}-dim${assumed})`;
     if (model) return `${count} at ${dimension} dimensions`;
     return `${count} at ${dimension} dimensions (model not recorded)`;
   });

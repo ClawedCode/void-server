@@ -14,8 +14,10 @@
  * Every memory records the model that embedded it (m.embeddingModel). A memory embedded by another model
  * needs re-embedding even when the vector size is the same, so switching models is caught too: the
  * embedding service announces a change and recheck() counts again. Memories embedded before models were
- * recorded have no embeddingModel; when the model answers, those whose vector has the model's size are
- * recorded as the current model's (adoptLegacy), the best guess there is.
+ * recorded have no embeddingModel: they are taken to be the legacy model's, the model configured when this
+ * graph was first set up with model recording. That is decided once and kept in the graph (an
+ * EmbeddingVersioning node, MERGE ... ON CREATE), so a later switch never relabels old vectors, whether or
+ * not the model answered at that first setup.
  */
 
 const neo4j = require('neo4j-driver')
@@ -62,41 +64,52 @@ const STORED_DIMENSION = `
   MATCH (m:Memory) WHERE m.embedding IS NOT NULL
   RETURN size(m.embedding) AS dimension, count(*) AS n
   ORDER BY n DESC LIMIT 1`
+// The model an embedding is from: the recorded one, else the legacy model (null when neither is known)
+const EMBEDDED_BY = 'coalesce(m.embeddingModel, $legacyModel)'
 // A memory that needs (re-)embedding: one with no embedding (written while the model was down, or by a
 // bulk import that embeds afterwards), with an embedding of another size than $dimension, or with one
-// recorded as another model's than $model ($model null: the model is not checked). A memory with no text
-// and no embedding is not counted: there is nothing to embed, so it would never stop being counted. One
-// with no recorded model (embedded before models were recorded) is judged by its size only.
+// from another model than $model ($model null: the model is not checked). A memory with no text and no
+// embedding is not counted: there is nothing to embed, so it would never stop being counted. One with no
+// recorded model counts as the legacy model's; with no legacy model either, it is judged by its size only.
 const NEEDS_EMBEDDING = `((m.embedding IS NULL AND trim(coalesce(m.content, '')) <> '') OR size(m.embedding) <> $dimension` +
-  ` OR ($model IS NOT NULL AND m.embeddingModel IS NOT NULL AND m.embeddingModel <> $model))`
+  ` OR ($model IS NOT NULL AND ${EMBEDDED_BY} IS NOT NULL AND ${EMBEDDED_BY} <> $model))`
 const STALE_COUNT = `
   MATCH (m:Memory) WHERE ${NEEDS_EMBEDDING}
   RETURN count(m) AS stale`
-// The same memories grouped by what they were embedded with (model and size null: no embedding)
+// The same memories grouped by what they were embedded with (model and size null: no embedding;
+// recorded false: the model is the legacy one, assumed)
 const STALE_BREAKDOWN = `
   MATCH (m:Memory) WHERE ${NEEDS_EMBEDDING}
-  WITH CASE WHEN m.embedding IS NULL THEN null ELSE m.embeddingModel END AS model,
-       CASE WHEN m.embedding IS NULL THEN null ELSE size(m.embedding) END AS dimension
-  RETURN model, dimension, count(*) AS count
+  WITH CASE WHEN m.embedding IS NULL THEN null ELSE ${EMBEDDED_BY} END AS model,
+       CASE WHEN m.embedding IS NULL THEN null ELSE size(m.embedding) END AS dimension,
+       m.embedding IS NULL OR m.embeddingModel IS NOT NULL AS recorded
+  RETURN model, dimension, recorded, count(*) AS count
   ORDER BY count DESC`
-const ADOPT_LEGACY = `
-  MATCH (m:Memory)
-  WHERE m.embedding IS NOT NULL AND m.embeddingModel IS NULL AND size(m.embedding) = $dimension
-  SET m.embeddingModel = $model
-  RETURN count(m) AS adopted`
+// The legacy model: set by the first setup that knows a model, then only read
+const LEGACY_MODEL = `
+  MERGE (v:EmbeddingVersioning {key: 'legacy'})
+  ON CREATE SET v.model = $model, v.since = datetime()
+  RETURN v.model AS model`
 
-const staleParams = (dimension, model) => ({ dimension: neo4j.int(dimension), model: model || null })
+const staleParams = (dimension, model, legacyModel) =>
+  ({ dimension: neo4j.int(dimension), model: model || null, legacyModel: legacyModel || null })
 
-// Memories with no embedding, or one of another size than `dimension` or by another model than `model`
-const countStale = async (db, dimension, model = null) => {
-  const [row] = await db.read(STALE_COUNT, staleParams(dimension, model))
+// Memories with no embedding, or one of another size than `dimension` or from another model than `model`
+// (an embedding with no recorded model is `legacyModel`'s)
+const countStale = async (db, dimension, model = null, legacyModel = null) => {
+  const [row] = await db.read(STALE_COUNT, staleParams(dimension, model, legacyModel))
   return toNumber(row?.stale) || 0
 }
 
-// { count, byModel: [{ model, dimension, count }] } of the memories countStale counts
-const staleBreakdown = async (db, dimension, model = null) => {
-  const rows = await db.read(STALE_BREAKDOWN, staleParams(dimension, model))
-  const byModel = rows.map(r => ({ model: r.model ?? null, dimension: r.dimension == null ? null : toNumber(r.dimension), count: toNumber(r.count) || 0 }))
+// { count, byModel: [{ model, dimension, recorded, count }] } of the memories countStale counts
+const staleBreakdown = async (db, dimension, model = null, legacyModel = null) => {
+  const rows = await db.read(STALE_BREAKDOWN, staleParams(dimension, model, legacyModel))
+  const byModel = rows.map(r => ({
+    model: r.model ?? null,
+    dimension: r.dimension == null ? null : toNumber(r.dimension),
+    recorded: r.recorded !== false,
+    count: toNumber(r.count) || 0
+  }))
   return { count: byModel.reduce((sum, r) => sum + r.count, 0), byModel }
 }
 
@@ -113,6 +126,7 @@ const initialState = () => ({
   vectorDimension: null,
   dimensionSource: null,
   embeddingModel: null,
+  legacyModel: null,
   reembedNeeded: null
 })
 
@@ -162,19 +176,18 @@ function createMemoryIndexes({ db, embedding, probeTimeoutMs = DIMENSION_PROBE_T
   // Count the memories to re-embed for `dimension` and the current model into state.reembedNeeded
   const countNeeded = async (dimension, previousDimension) => {
     const model = currentModel()
-    const { count, byModel } = await staleBreakdown(db, dimension, model)
+    const { count, byModel } = await staleBreakdown(db, dimension, model, state.legacyModel)
     state.embeddingModel = model
     state.reembedNeeded = count > 0 ? { count, dimension, model, previousDimension, byModel } : null
     return count
   }
 
-  // Record the current model on embeddings from before models were recorded, when their size is the model's
-  const adoptLegacy = async (dimension) => {
+  // The legacy model: the one this graph first recorded, else (first setup) the current one, kept from now on
+  const readLegacyModel = async () => {
     const model = currentModel()
-    if (!model) return
-    const [row] = await db.write(ADOPT_LEGACY, { dimension: neo4j.int(dimension), model })
-    const adopted = toNumber(row?.adopted) || 0
-    if (adopted > 0) log(`🧠 Recorded ${model} as the embedding model of ${adopted} memories embedded before models were recorded`)
+    if (!model) return null
+    const [row] = await db.write(LEGACY_MODEL, { model })
+    return row?.model || null
   }
 
   const unsupported = (reason) => {
@@ -200,8 +213,6 @@ function createMemoryIndexes({ db, embedding, probeTimeoutMs = DIMENSION_PROBE_T
     state.vectorDimension = dimension
     state.dimensionSource = source
 
-    // A size measured from the model itself (not from stored vectors) tells which old vectors it made
-    if (source !== 'stored-embedding') await adoptLegacy(dimension)
     const previousDimension = existing && existing.dimension !== dimension
       ? existing.dimension
       : state.reembedNeeded?.previousDimension ?? null
@@ -238,6 +249,8 @@ function createMemoryIndexes({ db, embedding, probeTimeoutMs = DIMENSION_PROBE_T
     const rows = await db.read(VERSION_QUERY)
     const version = (rows.find(r => r.name === 'Neo4j Kernel') || rows[0])?.versions?.[0] || 'unknown'
     state.neo4jVersion = version
+
+    state.legacyModel = await readLegacyModel()
 
     state.fulltext = await db.write(fulltextIndexStatement()).then(() => true, (err) => {
       log(`⚠️ Memory full-text index unavailable (${err.message}): memory search skips text matching`)
@@ -326,7 +339,7 @@ module.exports = {
   NEEDS_EMBEDDING,
   STALE_COUNT,
   STALE_BREAKDOWN,
-  ADOPT_LEGACY,
+  LEGACY_MODEL,
   countStale,
   staleBreakdown,
   createMemoryIndexes,

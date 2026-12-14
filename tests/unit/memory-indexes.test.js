@@ -53,12 +53,12 @@ test('vector indexes need Neo4j 5.11 or later', () => {
 })
 
 // The stale breakdown of `stale` memories, all embedded at 768 dimensions by an older model
-const breakdownRows = (stale) => (stale ? [{ model: 'old-embed', dimension: neo4jDriver.int(768), count: neo4jDriver.int(stale) }] : [])
-const byModel = (count) => [{ model: 'old-embed', dimension: 768, count }]
+const breakdownRows = (stale) => (stale ? [{ model: 'old-embed', dimension: neo4jDriver.int(768), recorded: true, count: neo4jDriver.int(stale) }] : [])
+const byModel = (count) => [{ model: 'old-embed', dimension: 768, recorded: true, count }]
 
 // Fake db: answers dbms.components, SHOW INDEXES and the stored-dimension queries from `state`.
 const fakeDb = (state = {}) => {
-  const s = { version: '5.26.0', indexes: [], storedDimension: null, stale: 0, legacy: 0, adopted: [], failCreateVector: false, ...state }
+  const s = { version: '5.26.0', indexes: [], storedDimension: null, stale: 0, legacyModel: null, failCreateVector: false, ...state }
   const writes = []
   const reads = []
   const db = {
@@ -69,7 +69,7 @@ const fakeDb = (state = {}) => {
       if (cypher.includes('dbms.components')) return [{ versions: [s.version], edition: 'community' }]
       if (cypher.startsWith('SHOW INDEXES')) return s.indexes
       if (cypher.includes('size(m.embedding) AS dimension')) return s.storedDimension ? [{ dimension: neo4jDriver.int(s.storedDimension) }] : []
-      if (cypher.includes('RETURN model, dimension, count(*) AS count')) return breakdownRows(s.stale)
+      if (cypher.includes('RETURN model, dimension, recorded, count(*) AS count')) return breakdownRows(s.stale)
       if (cypher.includes('size(m.embedding) <> $dimension')) return [{ stale: neo4jDriver.int(s.stale) }]
       throw new Error(`unexpected read: ${cypher}`)
     },
@@ -83,9 +83,9 @@ const fakeDb = (state = {}) => {
       }
       if (cypher.startsWith('DROP INDEX')) s.indexes = s.indexes.filter(i => i.name !== VECTOR_INDEX_NAME)
       if (cypher.startsWith('CALL db.awaitIndex')) return []
-      if (cypher.includes('SET m.embeddingModel = $model')) {
-        s.adopted.push({ dimension: params.dimension.toNumber(), model: params.model })
-        return [{ adopted: neo4jDriver.int(s.legacy) }]
+      if (cypher.includes('MERGE (v:EmbeddingVersioning')) {
+        s.legacyModel = s.legacyModel ?? params.model
+        return [{ model: s.legacyModel }]
       }
       return []
     }
@@ -224,7 +224,7 @@ test('recount refreshes the re-embed count for the current dimension and keeps t
   const db = fakeDb({ indexes: [existing] })
   const read = db.read
   db.read = async (cypher, params) =>
-    cypher.includes('RETURN model, dimension, count(*) AS count') ? breakdownRows(stale) : read(cypher, params)
+    cypher.includes('RETURN model, dimension, recorded, count(*) AS count') ? breakdownRows(stale) : read(cypher, params)
   const idx = make(db, 1024)
   await idx.ensure()
   assert.equal(idx.status().reembedNeeded.count, 42)
@@ -255,28 +255,37 @@ const switchable = (model, dimension) => {
 }
 
 test('a memory needs re-embedding when its recorded model is another one, even at the same size', () => {
-  assert.match(NEEDS_EMBEDDING, /\$model IS NOT NULL AND m\.embeddingModel IS NOT NULL AND m\.embeddingModel <> \$model/)
-  assert.match(STALE_BREAKDOWN, /m\.embeddingModel END AS model/)
+  assert.match(NEEDS_EMBEDDING, /\$model IS NOT NULL AND coalesce\(m\.embeddingModel, \$legacyModel\) IS NOT NULL/)
+  assert.match(STALE_BREAKDOWN, /coalesce\(m\.embeddingModel, \$legacyModel\) END AS model/)
 })
 
-test('the setup records the model on embeddings from before models were recorded, when the size is the model\'s', async () => {
-  const logs = []
-  const db = fakeDb({ legacy: 12 })
-  const idx = createMemoryIndexes({ db, embedding: switchable('nomic-embed-text', 768), log: (m) => logs.push(m) })
+test('embeddings without a recorded model count as the legacy model: the model of the first setup, kept in the graph', async () => {
+  const db = fakeDb()
+  const idx = createMemoryIndexes({ db, embedding: switchable('nomic-embed-text', 768), log: () => {} })
   await idx.ensure()
-  assert.deepEqual(db.state.adopted, [{ dimension: 768, model: 'nomic-embed-text' }])
-  assert.ok(logs.some(l => l.includes('Recorded nomic-embed-text') && l.includes('12')))
-  assert.equal(idx.status().embeddingModel, 'nomic-embed-text')
+  assert.equal(idx.status().legacyModel, 'nomic-embed-text')
   const stale = db.reads.find(r => r.cypher === STALE_BREAKDOWN)
-  assert.equal(stale.params.model, 'nomic-embed-text')
+  assert.deepEqual([stale.params.model, stale.params.legacyModel], ['nomic-embed-text', 'nomic-embed-text'])
+  assert.ok(!db.writes.some(w => /SET m\.embeddingModel/.test(w)), 'no memory is relabelled')
 })
 
-test('nothing is adopted when the size comes from stored embeddings (the model did not answer)', async () => {
-  const db = fakeDb({ storedDimension: 768, legacy: 5 })
-  const idx = createMemoryIndexes({ db, embedding: switchable('nomic-embed-text', null), log: () => {} })
+test('a boot probe that fails, then a switch of model, leaves old vectors counted for re-embedding', async () => {
+  const db = fakeDb({ storedDimension: 768 })
+  const embedding = switchable('nomic-embed-text', null)
+  const idx = createMemoryIndexes({ db, embedding, log: () => {} })
   await idx.ensure()
   assert.equal(idx.status().dimensionSource, 'stored-embedding')
-  assert.deepEqual(db.state.adopted, [])
+  assert.equal(idx.status().legacyModel, 'nomic-embed-text', 'decided at the first setup even without the model')
+
+  // Ollama comes up with another model of the same size, after a restart too
+  Object.assign(embedding, { model: 'embeddinggemma', dimension: 768 })
+  idx.reset()
+  await idx.ensure()
+  await idx.recheck()
+  assert.equal(idx.status().legacyModel, 'nomic-embed-text', 'never relabelled with the new model')
+  const last = db.reads.filter(r => r.cypher === STALE_BREAKDOWN).at(-1)
+  assert.deepEqual([last.params.model, last.params.legacyModel], ['embeddinggemma', 'nomic-embed-text'])
+  assert.match(NEEDS_EMBEDDING, /coalesce\(m\.embeddingModel, \$legacyModel\) <> \$model/)
 })
 
 test('switching to another model of the same size counts its memories as needing re-embedding', async () => {

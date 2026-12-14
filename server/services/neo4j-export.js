@@ -15,10 +15,16 @@ const { toNumber: toNeo4jNumber } = require('../lib/neo4j-number');
 
 const EXPORT_VERSION = '1.2';
 
-// key: section name in the export; label: node label; id: the property a restore MERGEs on.
+// A memory's embedding is restored together with the model that made it. A row from before models were
+// recorded (an embedding, no embeddingModel) clears the model the node has, so `SET n += $props` never keeps
+// a newer model's name on the older vector.
+const memoryProps = (props) => ('embedding' in props && !('embeddingModel' in props) ? { ...props, embeddingModel: null } : props);
+
+// key: section name in the export; label: node label; id: the property a restore MERGEs on; props: what a
+// row is written as (default: the row).
 const NODE_SECTIONS = [
   { key: 'users', label: 'User', id: 'handle' },
-  { key: 'memories', label: 'Memory', id: 'id', order: 'n.timestamp DESC' },
+  { key: 'memories', label: 'Memory', id: 'id', order: 'n.timestamp DESC', props: memoryProps },
   { key: 'conversations', label: 'Conversation', id: 'id' },
   { key: 'federationPeers', label: 'FederationPeer', id: 'serverId' },
   { key: 'contributors', label: 'Contributor', id: 'serverId' },
@@ -114,11 +120,11 @@ async function restoreGraph(neo4j, data, { clearExisting = false, log = () => {}
     await neo4j.write('MATCH (n) DETACH DELETE n').catch(err => errors.push(`Failed to clear data: ${err.message}`));
   }
 
-  for (const { key, label, id } of NODE_SECTIONS) {
+  for (const { key, label, id, props: propsOf = (row) => row } of NODE_SECTIONS) {
     const rows = rowsOf(key);
     if (rows.length) log(`Restoring ${rows.length} ${key}...`);
-    for (const props of rows) {
-      await writeRow(key, `MERGE (n:${label} {${id}: $id}) SET n += $props RETURN 1 AS ok`, { id: props[id], props }, `${label} ${props[id]}`);
+    for (const row of rows) {
+      await writeRow(key, `MERGE (n:${label} {${id}: $id}) SET n += $props RETURN 1 AS ok`, { id: row[id], props: propsOf(row) }, `${label} ${row[id]}`);
     }
   }
 

@@ -20,20 +20,22 @@ const fakeGraph = (count, { content = (i) => `memory number ${i}`, embedding = (
     const id = `m${String(i).padStart(2, '0')}`
     memories.set(id, { id, content: content(i), embedding: embedding(i) })
   }
-  const stale = (m, dimension, model) => (m.embedding == null
-    ? m.content.trim() !== ''
-    : m.embedding.length !== dimension || Boolean(model && m.embeddingModel && m.embeddingModel !== model))
+  const stale = (m, dimension, model, legacyModel) => {
+    if (m.embedding == null) return m.content.trim() !== ''
+    const by = m.embeddingModel || legacyModel
+    return m.embedding.length !== dimension || Boolean(model && by && by !== model)
+  }
   const db = {
     memories,
     writes: 0,
     onRead: null,
     read: async (cypher, params) => {
       const dimension = num(params.dimension)
-      if (cypher.includes('AS stale')) return [{ stale: [...memories.values()].filter(m => stale(m, dimension, params.model)).length }]
+      if (cypher.includes('AS stale')) return [{ stale: [...memories.values()].filter(m => stale(m, dimension, params.model, params.legacyModel)).length }]
       if (cypher.includes('m.id > $after')) {
         await db.onRead?.()
         return [...memories.values()]
-          .filter(m => stale(m, dimension, params.model) && m.id > params.after)
+          .filter(m => stale(m, dimension, params.model, params.legacyModel) && m.id > params.after)
           .sort((a, b) => a.id.localeCompare(b.id))
           .slice(0, num(params.limit))
           .map(({ id, content }) => ({ id, content }))
@@ -46,7 +48,7 @@ const fakeGraph = (count, { content = (i) => `memory number ${i}`, embedding = (
       const dimension = num(params.dimension)
       return params.rows.flatMap(row => {
         const m = memories.get(row.id)
-        if (!m || m.content !== row.content || !stale(m, dimension, params.model)) return []
+        if (!m || m.content !== row.content || !stale(m, dimension, params.model, params.legacyModel)) return []
         m.embedding = row.embedding
         m.embeddingModel = params.model
         return [{ id: m.id }]
@@ -75,16 +77,18 @@ const fakeEmbedding = ({ dimension = DIM } = {}) => {
 
 const fakeIndexes = () => ({
   calls: [],
+  legacyModel: null,
+  status () { return { legacyModel: this.legacyModel } },
   async ready () { this.calls.push('ready') },
   async ensureVectorDimension (d) { this.calls.push(`dimension:${d}`) },
   async recount () { this.calls.push('recount') }
 })
 
-const setup = ({ count = 5, batchSize = 2, graph, dimension } = {}) => {
+const setup = ({ count = 5, batchSize = 2, graph, dimension, legacyModel = null } = {}) => {
   const db = graph || fakeGraph(count)
   const { service, control } = fakeEmbedding({ dimension })
   service.listeners.clear()
-  const indexes = fakeIndexes()
+  const indexes = Object.assign(fakeIndexes(), { legacyModel })
   const events = []
   const waiters = []
   const notify = (event, payload) => {
@@ -310,4 +314,13 @@ test('backfill with the model down leaves the memories for later and never throw
   assert.equal(await job.backfill(), 'unavailable')
   assert.equal(db.writes, 0)
   assert.equal(job.isRunning(), false)
+})
+
+test('embeddings without a recorded model are re-embedded when the legacy model is not the current one', async () => {
+  const graph = fakeGraph(2, { embedding: () => fakeEmbed('old', DIM) })
+  const { db, job, ended } = setup({ graph, batchSize: 10, legacyModel: 'mxbai-embed-large' })
+  await job.start()
+  const done = await ended()
+  assert.equal(done.total, 2)
+  assert.ok([...db.memories.values()].every(m => m.embeddingModel === 'nomic-embed-text'))
 })
