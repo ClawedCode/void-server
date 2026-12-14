@@ -28,9 +28,12 @@ window.initToneJsEngine = async function() {
     detune: 6,
     envelope: { attack: 0.7, decay: 0.4, sustain: 0.8, release: 2.5 }
   }).connect(padChorus).connect(compressor);
-  const voicePad = new Tone.Sampler({
-    urls: { A4: 'A4.mp3' },
-    baseUrl: 'https://tonejs.github.io/audio/casio/'
+  const voicePad = new Tone.AMSynth({
+    harmonicity: 1.5,
+    oscillator: { type: 'triangle' },
+    envelope: { attack: 0.08, decay: 0.3, sustain: 0.6, release: 1.2 },
+    modulation: { type: 'sine' },
+    modulationEnvelope: { attack: 0.2, decay: 0.4, sustain: 0.5, release: 1 }
   }).connect(airyDelay);
   const lead = new Tone.Synth({
     oscillator: { type: 'sine' },
@@ -62,7 +65,7 @@ window.initToneJsEngine = async function() {
     noise: { type: 'white' },
     envelope: { attack: 0.002, decay: 0.08, sustain: 0, release: 0.04 }
   }).connect(shimmerDelay);
-  const getBar = (time) => Math.floor(Tone.Transport.getSecondsAtTime(time) / (60 / bpm) / 4);
+  const getBar = (time) => Math.max(0, Math.floor(Tone.Transport.getSecondsAtTime(time) / (60 / bpm) / 4));
   const arpSections = [
     ['C5', 'E5', 'G5', 'B5', 'E5', 'G5', 'C5', 'G5'],
     ['F5', 'A5', 'C6', 'E6', 'A5', 'C6', 'F5', 'C6'],
