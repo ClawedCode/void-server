@@ -9,7 +9,7 @@ docker compose up -d                       # Neo4j and IPFS (Ollama: native on m
 npm install && npm install --prefix client
 npm run build --prefix client
 pm2 start ecosystem.config.js              # the server runs natively under PM2
-pm2 restart void-server                    # apply server changes (PM2 also watches server/ and plugins/)
+pm2 restart void-server                    # apply server changes (PM2 also watches server/, plugins/ and packages/)
 pm2 logs
 ```
 

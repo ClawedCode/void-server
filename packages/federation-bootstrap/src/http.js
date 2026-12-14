@@ -1,7 +1,12 @@
-// Outbound HTTP to another federation server. One request function: the endpoint check, the timeout,
-// no redirects (a redirect would send the request on to an address nothing has checked), the status
-// and JSON check, and a cap on how much of an answer is read. It never rejects.
+// Outbound HTTP to another federation server. One request function: the endpoint check, the check of
+// every address a host name resolves to, the timeout, no redirects (a redirect would send the request
+// on to an address nothing has checked), the status and JSON check, and a cap on how much of an answer
+// is read. It never rejects.
 'use strict'
+
+const dns = require('node:dns')
+const { Agent } = require('undici')
+const { isPrivateHost } = require('./endpoints')
 
 const DEFAULT_TIMEOUT_MS = 10000
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024
@@ -50,12 +55,39 @@ const parseJson = (text) => {
   }
 }
 
-async function send(origin, path, { body, headers, timeout, maxBytes, json, raw }) {
+/**
+ * A dns.lookup that refuses a name resolving to any address that is not public (see isPrivateHost):
+ * it resolves every address, checks each, and answers only with the checked ones. Used as the
+ * connection's own lookup, so the socket connects to an address this checked and a name cannot
+ * resolve to a public address for a check and a private one for the connection (DNS rebinding).
+ * A literal address never reaches it: validateEndpoint judged that already.
+ */
+function publicOnlyLookup(hostname, options, callback) {
+  const { family = 0, hints } = typeof options === 'object' && options ? options : { family: options }
+  dns.lookup(hostname, { family, hints, all: true }, (err, addresses) => {
+    if (err) return callback(err)
+    const refused = addresses.find(({ address }) => isPrivateHost(address))
+    if (refused) {
+      const error = new Error(`${hostname} resolves to a non-public address (${refused.address})`)
+      error.code = 'ENOTPUBLIC'
+      return callback(error)
+    }
+    if (options?.all) return callback(null, addresses)
+    callback(null, addresses[0].address, addresses[0].family)
+  })
+}
+
+// The connections of requests whose host must resolve to public addresses only (made when first needed)
+let publicOnlyAgent = null
+const publicOnlyDispatcher = () => (publicOnlyAgent ||= new Agent({ connect: { lookup: publicOnlyLookup } }))
+
+async function send(target, path, { body, headers, timeout, maxBytes, json, raw }) {
   const hasBody = body !== undefined
-  const response = await fetch(`${origin}${path}`, {
+  const response = await fetch(`${target.origin}${path}`, {
     method: hasBody ? 'POST' : 'GET',
     headers: { ...(hasBody && { 'Content-Type': 'application/json' }), ...headers },
     ...(hasBody && { body: JSON.stringify(body) }),
+    ...(!target.allowPrivate && { dispatcher: publicOnlyDispatcher() }),
     redirect: 'manual',
     signal: AbortSignal.timeout(timeout)
   })
@@ -85,13 +117,15 @@ async function send(origin, path, { body, headers, timeout, maxBytes, json, raw 
 }
 
 /**
- * One request to `path` on the server whose endpoint check gave `target` ({ ok, origin } or
- * { ok: false, reason }, see validateEndpoint). Never rejects.
+ * One request to `path` on the server whose endpoint check gave `target` ({ ok, origin, allowPrivate }
+ * or { ok: false, reason }, see validateEndpoint). Unless `target.allowPrivate`, a host name must
+ * resolve to public addresses only, checked when the connection is made (see publicOnlyLookup).
+ * Never rejects.
  * Resolves { ok: true, status, data } for a 2xx answer that is JSON within the size cap (with `raw`,
  * { ok: true, status, bytes } for any 2xx answer within the cap), otherwise { ok: false, status, error }
  * (status 0 when the request was refused, the server was not reached or it timed out), with the
  * answer's `text` when it was an HTTP error.
- * @param {{ok: boolean, origin?: string, reason?: string}} target
+ * @param {{ok: boolean, origin?: string, allowPrivate?: boolean, reason?: string}} target
  * @param {string} path - Path to request, starting with '/'
  * @param {object} [options]
  * @param {*} [options.body] - Sent as JSON in a POST; without it the request is a GET
@@ -105,8 +139,8 @@ function requestChecked(target, path, options = {}) {
   if (!target.ok) return Promise.resolve({ ok: false, status: 0, error: `Request refused: ${target.reason}` })
 
   const { timeout = DEFAULT_TIMEOUT_MS, maxBytes = DEFAULT_MAX_BYTES, json = true } = options
-  return send(target.origin, path, { ...options, timeout, maxBytes, json })
-    .catch(err => ({ ok: false, status: 0, error: err.message }))
+  return send(target, path, { ...options, timeout, maxBytes, json })
+    .catch(err => ({ ok: false, status: 0, error: err.cause?.code === 'ENOTPUBLIC' ? `Request refused: ${err.cause.message}` : err.message }))
 }
 
 module.exports = {
@@ -116,5 +150,6 @@ module.exports = {
   readCapped,
   readCappedText,
   parseJson,
+  publicOnlyLookup,
   requestChecked
 }

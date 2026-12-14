@@ -9,7 +9,7 @@ so a node built with it speaks exactly what void-servers speak.
   (owner-only). Your server ID and DHT node ID are derived from the public key; nobody hands them out.
 - **Verifiable.** Every announcement is signed; a node's ID is the hash of the key that signs for it.
   Any server can challenge yours to prove it holds its key, and yours can challenge theirs.
-- **Small.** Two dependencies (`tweetnacl`, `bs58`), no framework: the routes are one
+- **Small.** Three dependencies (`tweetnacl`, `bs58`, and `undici` for connections whose addresses are checked), no framework: the routes are one
   `(req, res, next)` handler that works with Express, Connect or plain `http`.
 
 ## Install
@@ -64,7 +64,7 @@ otherwise they read the body themselves (at most 64 KiB).
 | `allowPrivateEndpoints` | `false` | Accept and contact loopback, private, link-local and `.local` addresses. Leave it off on a public server |
 | `endpointAllowlist` | `[]` | Private hosts (`192.168.1.20`, any port) or exact origins (`http://192.168.1.20:4420`) accepted anyway |
 | `requireSignedAnnouncements` | `true` | Refuse unsigned announcements and pushes |
-| `rateLimit` | `{ windowMs: 60000, max: 120 }` | Requests per client address on the routes; `false` for none (when a proxy in front limits already) |
+| `rateLimit` | `{ windowMs: 60000, max: 120, maxEntries: 10000 }` | Requests per client address on the routes, tracking at most `maxEntries` addresses (a new one replaces the oldest); `false` for none (when a proxy in front limits already) |
 | `logger` | silent | `{ log, error }`, such as `console` |
 
 ## What you get back
@@ -126,6 +126,13 @@ Every path is under `/api/federation`. Bodies are JSON.
   link-local, unique-local, carrier-grade NAT, multicast, single-label and local-suffix hosts are
   refused unless you allow them. Checked when an endpoint is taken in and again before every request;
   redirects are not followed and answers are read up to a size cap.
+- **Names are checked by what they resolve to.** The endpoint check reads the host as written, so
+  `169.254.169.254.nip.io` passes it. Each request then connects through `publicOnlyLookup`: it
+  resolves every address of the name, refuses the request when any is not public, and gives the
+  socket only the addresses it checked, so a second DNS answer (DNS rebinding) never reaches the
+  connection. A host you allowed (`allowPrivateEndpoints`, `endpointAllowlist`) is not held to this.
+  `requestChecked` does this for any target `validateEndpoint` let through (its `allowPrivate` field
+  says which rule applies); a target without that field is held to public addresses.
 
 ## Relay
 

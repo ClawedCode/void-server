@@ -2,8 +2,8 @@
 // where an endpoint is taken in (announcements, find-node answers, bootstrap lists) and again where it
 // is used (the HTTP client), so an endpoint stored before a rule existed is still refused.
 //
-// The host is judged as written: a literal address by its range, a name by its form. A name is not
-// resolved, so one that resolves to a private address is not caught here.
+// The host is judged here as written: a literal address by its range, a name by its form. A name is
+// not resolved here; the HTTP client (http.js) checks every address it resolves to when it connects.
 'use strict'
 
 const net = require('net')
@@ -95,8 +95,10 @@ function isAllowlisted(url, allowlist) {
 
 /**
  * Check a peer, bootstrap node or relay endpoint. Resolves nothing and contacts nothing.
- * Returns { ok: true, origin } or { ok: false, reason }. `origin` (scheme, host and port) is what to
- * store and what to send requests to: any path, query or fragment is dropped.
+ * Returns { ok: true, origin, allowPrivate } or { ok: false, reason }. `origin` (scheme, host and
+ * port) is what to store and what to send requests to: any path, query or fragment is dropped.
+ * `allowPrivate` tells requestChecked whether the host's name may resolve to a non-public address
+ * (only when the options allow private hosts or the allowlist names this one).
  *
  * Refused: anything but http(s), a URL with a user name or password, and a host that is not public
  * (see isPrivateHost). A private host is let through only by `options.allowPrivate` or an entry in
@@ -122,11 +124,12 @@ function validateEndpoint(endpoint, { allowPrivate = false, allowlist = [] } = {
     return { ok: false, reason: 'endpoint must not contain credentials' }
   }
 
-  if (!allowPrivate && isPrivateHost(url.hostname) && !isAllowlisted(url, allowlist)) {
+  const privateAllowed = allowPrivate || isAllowlisted(url, allowlist)
+  if (!privateAllowed && isPrivateHost(url.hostname)) {
     return { ok: false, reason: 'endpoint not allowed' }
   }
 
-  return { ok: true, origin: url.origin }
+  return { ok: true, origin: url.origin, allowPrivate: privateAllowed }
 }
 
 /** True when two stored endpoints name the same server address (same origin, or the same text for relay://...) */

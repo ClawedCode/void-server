@@ -38,7 +38,7 @@ const FEDERATION_PATH = '/api/federation'
  * @param {boolean} [options.allowPrivateEndpoints] - Accept and contact loopback and private addresses (default false)
  * @param {string[]} [options.endpointAllowlist] - Private hosts or exact origins accepted anyway
  * @param {boolean} [options.requireSignedAnnouncements] - Refuse unsigned announcements (default true)
- * @param {{windowMs?: number, max?: number}|false} [options.rateLimit] - Requests per client address on the routes
+ * @param {{windowMs?: number, max?: number, maxEntries?: number}|false} [options.rateLimit] - Requests per client address on the routes
  * @param {{log?: Function, error?: Function}} [options.logger] - Silent by default; pass console to see what it does
  */
 function createFederationBootstrap(options = {}) {

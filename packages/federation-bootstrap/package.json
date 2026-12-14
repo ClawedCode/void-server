@@ -37,7 +37,8 @@
   },
   "dependencies": {
     "bs58": "^6.0.0",
-    "tweetnacl": "^1.0.3"
+    "tweetnacl": "^1.0.3",
+    "undici": "^7.30.5"
   },
   "publishConfig": {
     "access": "public"

@@ -57,30 +57,35 @@ async function readBody(req) {
 }
 
 /**
- * A fixed-window limit per client address: { allow(address) => boolean }. Old windows are dropped as
- * they expire, so the table stays as small as the set of recent callers.
+ * A fixed-window limit per client address: { allow(address) => boolean, size }. Every window is as
+ * long as the next, so the table, kept in the order windows began, has the expired ones at its front:
+ * each call drops those (each entry is dropped once, so no call scans the table). At most `maxEntries`
+ * addresses are tracked; a new one past that takes the place of the oldest.
  */
-function createRateLimiter({ windowMs = 60000, max = 120 } = {}) {
-  const hits = new Map()
+function createRateLimiter({ windowMs = 60000, max = 120, maxEntries = 10000 } = {}) {
+  const hits = new Map() // address -> { count, resetAt }, oldest window first
   return {
     allow(address) {
       const now = Date.now()
-      if (hits.size > 10000) for (const [key, entry] of hits) if (entry.resetAt <= now) hits.delete(key)
-      const entry = hits.get(address)
-      if (!entry || entry.resetAt <= now) {
-        hits.set(address, { count: 1, resetAt: now + windowMs })
-        return true
+      for (const [key, entry] of hits) {
+        if (entry.resetAt > now) break
+        hits.delete(key)
       }
-      entry.count++
-      return entry.count <= max
-    }
+      const entry = hits.get(address)
+      if (entry?.resetAt > now) return ++entry.count <= max
+      hits.delete(address) // an expired window left behind by a clock that stepped back
+      if (hits.size >= maxEntries) hits.delete(hits.keys().next().value)
+      hits.set(address, { count: 1, resetAt: now + windowMs })
+      return true
+    },
+    get size() { return hits.size }
   }
 }
 
 /**
  * @param {object} federation - What createFederationBootstrap builds: { dht, identity (with the secret key), manifest() }
  * @param {object} [options]
- * @param {{windowMs?: number, max?: number}|false} [options.rateLimit] - Per client address; false for none
+ * @param {{windowMs?: number, max?: number, maxEntries?: number}|false} [options.rateLimit] - Per client address; false for none
  * @param {boolean} [options.requireSignedAnnouncements] - Default true
  * @param {(err: Error) => void} [options.onError] - A route failed unexpectedly (it answered 500)
  */
