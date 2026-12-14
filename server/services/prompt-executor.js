@@ -290,6 +290,8 @@ async function retryReply(chatId, replyId, options = {}) {
   const started = await chatService.startRetry(chatId, replyId);
   const { branch, reply, question } = started;
   const abandon = () => chatService.abandonRetry(chatId, branch.id);
+  // Plugin context as the request says, else as the replaced reply had it
+  const usePluginContext = typeof options.usePluginContext === 'boolean' ? options.usePluginContext : reply.pluginContextOff !== true;
 
   const result = await answerTurn({
     chatId,
@@ -300,7 +302,7 @@ async function retryReply(chatId, replyId, options = {}) {
     branchId: branch.id,
     turnNumber: countTurns(started.chat, branch.id),
     retryOf: reply.id
-  }, options).catch(async (err) => {
+  }, { ...options, usePluginContext }).catch(async (err) => {
     await abandon();
     throw err;
   });
@@ -542,6 +544,7 @@ async function answerTurn(turn, options) {
       memoriesProposed,
       ...(citations.length && { citations }),
       ...(pluginContextUsed.length && { pluginContext: pluginContextUsed }),
+      ...(options.usePluginContext === false && { pluginContextOff: true }),
       ...(thinking && { thinking }),
       ...(retryOf && { retryOf }),
       ...(result.servedBy && { servedBy: result.servedBy }),

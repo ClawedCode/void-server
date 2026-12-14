@@ -72,6 +72,15 @@ test('the owner switch and the per-request flag keep plugin context out', async 
   assert.doesNotMatch(prompts.at(-1), /Context from plugins/)
   assert.equal(skipped.pluginContext, undefined)
 
+  const reply = (await chatService.getMessages(chat.id)).messages.at(-1)
+  assert.equal(reply.pluginContextOff, true, 'the reply records that plugin context was left out')
+
+  // Trying again keeps it out unless the request says otherwise
+  await executor.retryReply(chat.id, reply.id, {})
+  assert.doesNotMatch(prompts.at(-1), /Context from plugins/)
+  await executor.retryReply(chat.id, reply.id, { usePluginContext: true })
+  assert.match(prompts.at(-1), /Context from plugins/)
+
   settings.updatePluginContextSettings({ plugins: { 'void-plugin-stream': false } })
   await executor.executeChat(chat.id, 'hi again', {})
   assert.doesNotMatch(prompts.at(-1), /Context from plugins/)

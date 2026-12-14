@@ -181,14 +181,16 @@ router.put('/:id/messages/:messageId/rating', async (req, res) => {
  * { providerOverride, modelType } pick the preset and model for this reply only. Records the replaced reply as re-asked.
  */
 router.post('/:id/messages/:messageId/retry', async (req, res) => {
-  const { providerOverride, modelType, debug, useMemory } = req.body || {};
+  const { providerOverride, modelType, debug, useMemory, usePluginContext } = req.body || {};
 
   // 404 for a missing chat or message, 400 for a message that is not an AI reply or an unknown preset
   const result = await promptExecutor.retryReply(req.params.id, req.params.messageId, {
     providerOverride: typeof providerOverride === 'string' && providerOverride ? providerOverride : undefined,
     modelType,
     debug: debug === true,
-    useMemory: useMemory !== false
+    useMemory: useMemory !== false,
+    // Unset: as the replaced reply had it
+    usePluginContext: typeof usePluginContext === 'boolean' ? usePluginContext : undefined
   });
 
   if (!result.success) {
