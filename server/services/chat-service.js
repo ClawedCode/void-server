@@ -487,6 +487,48 @@ async function createBranch(chatId, options = {}) {
 }
 
 /**
+ * Start a "try again" on an AI reply: a new branch forked at the question the reply answered, made the active
+ * branch, for prompt-executor.retryReply to answer. Returns { chat, branch, reply, question, previousBranchId }.
+ * Throws an HttpError: 404 for a missing chat or message, 400 for a message that is not an AI reply answering a
+ * question. Nothing is recorded as a quality signal here: the retry does that once it has an answer.
+ */
+function startRetry(chatId, replyId) {
+  return mutateChat(chatId, (chat) => {
+    const reply = Object.hasOwn(chat.messages || {}, replyId) ? chat.messages[replyId] : null;
+    if (!reply) throw new HttpError(404, `Message "${replyId}" not found`);
+    if (reply.role !== 'assistant') throw new HttpError(400, 'Only AI replies can be tried again');
+    const question = reply.parentId ? chat.messages[reply.parentId] : null;
+    if (question?.role !== 'user') throw new HttpError(400, 'This reply does not answer a message');
+
+    const previousBranchId = chat.activeBranchId;
+    const replies = chatTree.getChildren(chat, question.id).filter(m => m.role === 'assistant').length;
+    const { branch } = chatTree.createBranch(chat, {
+      forkPointMessageId: question.id,
+      name: `Try again ${replies + 1}`
+    });
+    chatTree.setActiveBranch(chat, branch.id);
+    return { success: true, chat, branch, reply, question, previousBranchId };
+  }, { throwIfMissing: true });
+}
+
+/**
+ * Undo startRetry after a failed attempt: remove the retry branch while it still ends at its fork point (nothing
+ * was added to it) and make the branch that was active before it active again. Never throws.
+ */
+function abandonRetry(chatId, branchId, previousBranchId) {
+  return mutateChat(chatId, (chat) => {
+    const branch = chat.branches.find(b => b.id === branchId);
+    if (!branch || branch.tipMessageId !== branch.forkPointMessageId) return { success: false };
+    chatTree.deleteBranch(chat, branchId, false);
+    if (chat.branches.some(b => b.id === previousBranchId)) chatTree.setActiveBranch(chat, previousBranchId);
+    return { success: true };
+  }).catch(err => {
+    console.log(`⚠️ Empty retry branch ${branchId} of chat ${chatId} was not removed: ${err.message}`);
+    return { success: false };
+  });
+}
+
+/**
  * Switch to a different branch
  */
 function setActiveBranch(chatId, branchId) {
@@ -639,6 +681,8 @@ module.exports = {
   exportChat,
   // Branch management
   createBranch,
+  startRetry,
+  abandonRetry,
   setActiveBranch,
   updateBranch,
   deleteBranch,
