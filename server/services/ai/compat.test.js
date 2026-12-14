@@ -81,7 +81,7 @@ test('direct harness is commandless', () => {
 });
 
 test('packages catalog', () => {
-  assert.deepEqual(PACKAGES.map(p => p.id), ['claude', 'antigravity', 'codex', 'opencode', 'ollama']);
+  assert.deepEqual(PACKAGES.map(p => p.id), ['claude', 'antigravity', 'codex', 'opencode', 'ollama', 'supercollider']);
   assert.deepEqual(packageById('ollama').install.platforms, ['darwin']);
   assert.equal(packageById('nope'), null);
 });

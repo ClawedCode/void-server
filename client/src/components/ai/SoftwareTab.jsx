@@ -168,7 +168,8 @@ const SoftwareTab = () => {
   return (
     <div className="space-y-4" data-testid="ai-software">
       <p className="text-sm text-[var(--color-text-secondary)]">
-        The command-line tools that presets can drive. Installs and updates run only when you click.
+        The command-line tools that presets can drive, and the sandbox image for SuperCollider audio
+        renders. Installs and updates run only when you click.
       </p>
       <ul className="space-y-2">
         {data.software.map(item => (

@@ -1,6 +1,7 @@
 const { test, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { packageById } = require('./packages');
+const scImage = require('../../lib/audio-render/supercollider/docker');
 const {
   installCommand, packageStatus, listSoftware, installPackage, compareVersions, resetSoftwareCache, setSoftwareDeps,
 } = require('./software');
@@ -29,6 +30,7 @@ beforeEach(() => {
     execFile: async (file, args) => {
       calls.push(['exec', file, args]);
       if (file === 'brew') return { stdout: JSON.stringify({ formulae: [{ versions: { stable: '0.6.0' } }] }), stderr: '' };
+      if (file === 'docker') throw Object.assign(new Error('Command failed: docker image inspect\nError: No such image: void-supercollider:local'), { code: 1 });
       const key = Object.keys(paths).find((k) => paths[k] === file);
       return { stdout: versions[key], stderr: '' };
     },
@@ -103,7 +105,7 @@ test('brew latest via brew info; script installs have null latest', async () => 
 test('listSoftware states', async () => {
   setSoftwareDeps({ which: (c) => (c === 'codex' || !paths[c] ? null : { path: paths[c], real: paths[c] }), platform: () => 'darwin' });
   const rows = Object.fromEntries((await listSoftware()).map((r) => [r.id, r.state]));
-  assert.deepEqual(rows, { claude: 'update', antigravity: 'unknown', codex: 'missing', opencode: 'missing', ollama: 'update' });
+  assert.deepEqual(rows, { claude: 'update', antigravity: 'unknown', codex: 'missing', opencode: 'missing', ollama: 'update', supercollider: 'missing' });
 
   resetSoftwareCache();
   setSoftwareDeps({ which: () => null, platform: () => 'linux' });
@@ -138,4 +140,46 @@ test('--version probes the PATH candidate while the channel uses the real path',
   const s = await packageStatus('codex');
   assert.equal(s.installChannel, 'brew');
   assert.equal(calls.find((c) => c[0] === 'exec')[1], '/usr/local/bin/codex');
+});
+
+// The SuperCollider sandbox image: built locally with docker, detected with docker image inspect
+const inspectWith = (labels) => async (file, args) => {
+  calls.push(['exec', file, args]);
+  return { stdout: JSON.stringify([{ Config: { Labels: labels } }]), stderr: '' };
+};
+
+test('supercollider: docker build of the repo context; update rebuilds without the cache', () => {
+  const pkg = packageById('supercollider');
+  const install = installCommand(pkg, 'install', 'linux');
+  assert.equal(install.command, 'docker');
+  assert.deepEqual(install.args.slice(0, 2), ['build', '--pull']);
+  assert.ok(install.args.includes(`org.void-server.supercollider.contract=${scImage.CONTRACT}`));
+  assert.deepEqual(install.args.slice(-3), ['-t', 'void-supercollider:local', scImage.CONTEXT_DIR]);
+  assert.ok(installCommand(pkg, 'update', 'darwin').args.includes('--no-cache'));
+  assert.ok(!install.args.includes('--no-cache'));
+});
+
+test('supercollider: missing, current, outdated, and blocked without Docker', async () => {
+  const missing = await packageStatus('supercollider');
+  assert.deepEqual({ i: missing.installed, inst: missing.installable, b: missing.blockedReason }, { i: false, inst: true, b: null });
+  assert.deepEqual(calls.find((c) => c[1] === 'docker')[2], ['image', 'inspect', 'void-supercollider:local']);
+
+  resetSoftwareCache();
+  setSoftwareDeps({ execFile: inspectWith({ 'org.void-server.supercollider.contract': scImage.CONTRACT, 'org.opencontainers.image.version': '3.13' }) });
+  const [current] = (await listSoftware()).filter((r) => r.id === 'supercollider');
+  assert.deepEqual({ s: current.state, v: current.version, c: current.installChannel, u: current.updatable }, { s: 'current', v: '3.13', c: 'docker', u: true });
+
+  resetSoftwareCache();
+  setSoftwareDeps({ execFile: inspectWith({ 'org.void-server.supercollider.contract': 'older' }) });
+  const [outdated] = (await listSoftware()).filter((r) => r.id === 'supercollider');
+  assert.equal(outdated.state, 'update');
+
+  resetSoftwareCache();
+  setSoftwareDeps({ execFile: async () => { throw Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT' }); } });
+  const none = await packageStatus('supercollider');
+  assert.deepEqual({ inst: none.installable, b: none.blockedReason }, { inst: false, b: 'Needs Docker: install Docker first' });
+
+  resetSoftwareCache();
+  setSoftwareDeps({ execFile: async () => { throw Object.assign(new Error('Cannot connect to the Docker daemon'), { code: 1 }); } });
+  assert.equal((await packageStatus('supercollider')).blockedReason, 'Docker is not running: start Docker and reload');
 });

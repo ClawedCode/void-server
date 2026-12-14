@@ -1,4 +1,5 @@
-// Package catalog: binaries to detect, install or update. Read-only.
+// Package catalog: binaries to detect, install or update, and the SuperCollider sandbox image (built
+// locally, never downloaded as a binary). Read-only.
 const { deepFreeze } = require('./freeze');
 
 const PACKAGES = deepFreeze([
@@ -25,6 +26,12 @@ const PACKAGES = deepFreeze([
     id: 'ollama', label: 'Ollama', command: 'ollama', versionArgs: ['--version'],
     install: { kind: 'brew', formula: 'ollama', platforms: ['darwin'] },
     note: 'Also available via docker compose',
+  },
+  {
+    // Not a harness: the audio renderer's sandbox (server/lib/audio-render/supercollider)
+    id: 'supercollider', label: 'SuperCollider (audio renderer)', command: 'docker', versionArgs: [],
+    install: { kind: 'docker-image' },
+    note: 'GPL-3.0 · builds a Docker image on this machine; renders run in it with no network',
   },
 ]);
 
