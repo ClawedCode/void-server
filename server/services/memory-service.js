@@ -444,8 +444,11 @@ const MAX_GRAPH_MEMORIES = 5000;
 /**
  * Graph data for visualization: { nodes, edges, truncated, limit }. Memory nodes carry id, category, stage,
  * timestamp, tags, importance, source, recorded (published or imported as a record), withdrawn, merged (how many
- * duplicates were merged into it) and a contentPreview; user nodes id and username; edges source, target and type
- * (relates_to or mentions). An edge to a memory beyond the cap is left out. 503 while Neo4j is offline.
+ * duplicates were merged into it), superseded (a live supersession points at it) and a contentPreview; user nodes id
+ * and username; entity nodes (ADR 0021) id, name and entityKind. Edges carry source, target, type (relates_to,
+ * mentions, supersedes or contradicts; a supersedes edge runs from the newer memory to the older), kind (supports or
+ * elaborates on a typed relation) and revoked (the owner revoked it: kept as history, hidden by default). An edge to a
+ * memory beyond the cap is left out. 503 while Neo4j is offline.
  */
 async function getGraphData({ limit = DEFAULT_GRAPH_MEMORIES } = {}) {
   const neo4j = await requireNeo4j('the memory graph');
@@ -466,20 +469,29 @@ async function getGraphData({ limit = DEFAULT_GRAPH_MEMORIES } = {}) {
     recorded: Boolean(r.recorded),
     withdrawn: Boolean(r.withdrawn),
     merged: toNumber(r.merged, 0),
+    superseded: Boolean(r.superseded),
     contentPreview: r.contentPreview || ''
   }));
   const memoryIds = new Set(nodes.map(n => n.id));
-  const users = new Set();
+  const others = new Set();
   const edges = [];
 
   for (const record of records) {
     for (const rel of record.relationships || []) {
-      if (!rel.target || (!rel.user && !memoryIds.has(rel.target))) continue;
-      edges.push({ source: record.id, target: rel.target, type: rel.type });
-      if (rel.user && !users.has(rel.target)) {
-        users.add(rel.target);
-        nodes.push({ id: rel.target, type: 'user', username: String(rel.target).replace(/^@/, '') });
-      }
+      const outside = rel.user || rel.entity;
+      if (!rel.target || (!outside && !memoryIds.has(rel.target))) continue;
+      edges.push({
+        source: record.id,
+        target: rel.target,
+        type: rel.type,
+        ...(rel.kind && { kind: rel.kind }),
+        ...(rel.revoked && { revoked: true })
+      });
+      if (!outside || others.has(rel.target)) continue;
+      others.add(rel.target);
+      nodes.push(rel.user
+        ? { id: rel.target, type: 'user', username: String(rel.target).replace(/^@/, '') }
+        : { id: rel.target, type: 'entity', name: rel.entity.name, entityKind: rel.entity.kind || 'thing' });
     }
   }
 

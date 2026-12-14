@@ -10,6 +10,7 @@ import {
   Play,
   Route,
   Search,
+  Tag,
   Users,
   X,
 } from 'lucide-react';
@@ -24,6 +25,9 @@ import MemoryPathPanel from './MemoryPathPanel';
 import MemoryTimeline from './MemoryTimeline';
 import MemoryClusters from './MemoryClusters';
 import {
+  EDGE,
+  edgeColorKey,
+  edgeMask,
   indexGraph,
   layoutGroups,
   nodeColorSpec,
@@ -113,7 +117,77 @@ function Toggle({ pressed, onClick, children, label }) {
   );
 }
 
-function SelectedDetails({ node, neighbors, onClose, onPathFrom, onPathTo, onFocus }) {
+// What the edge colors mean, in the theme's colors
+const EDGE_LEGEND = [
+  [EDGE.relates, 'related'],
+  [EDGE.typed, 'supports / elaborates'],
+  [EDGE.supersedes, 'supersedes (fades toward the older)'],
+  [EDGE.contradicts, 'contradicts'],
+  [EDGE.mentions, 'mentions a user'],
+  [EDGE.entity, 'names an entity'],
+];
+
+function EdgeLegend({ colors }) {
+  return (
+    <ul
+      className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-tertiary"
+      aria-label="Line colors"
+    >
+      {EDGE_LEGEND.map(([code, label]) => (
+        <li key={code} className="flex items-center gap-1">
+          <span
+            className="inline-block w-4 h-0.5"
+            style={{ backgroundColor: colors[edgeColorKey(code)] }}
+            aria-hidden="true"
+          />
+          {label}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function SelectedDetails({
+  node,
+  neighbors,
+  onClose,
+  onPathFrom,
+  onPathTo,
+  onFocus,
+  entityFocused,
+  onEntityFocus,
+}) {
+  if (node.type === 'entity') {
+    return (
+      <div className="card space-y-2 text-sm" data-testid="graph-selected">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h3 className="text-lg font-bold text-text-primary">{node.name}</h3>
+            <p className="text-xs text-text-tertiary">{node.entityKind}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="touch-target text-text-tertiary hover:text-text-primary"
+            aria-label="Close details"
+          >
+            <X size={18} />
+          </button>
+        </div>
+        <p className="text-text-secondary">Named by {neighbors} memories in the graph.</p>
+        <button
+          type="button"
+          className="btn btn-secondary text-sm min-h-[44px] flex items-center gap-1"
+          onClick={onEntityFocus}
+          aria-pressed={entityFocused}
+          data-testid="graph-entity-focus"
+        >
+          <Tag size={14} aria-hidden="true" />
+          {entityFocused ? 'Show the whole graph' : 'Show only the memories that name it'}
+        </button>
+      </div>
+    );
+  }
   if (node.type === 'user') {
     return (
       <div className="card" data-testid="graph-selected">
@@ -159,6 +233,11 @@ function SelectedDetails({ node, neighbors, onClose, onPathFrom, onPathTo, onFoc
           {node.withdrawn && (
             <span className="text-xs px-1.5 py-0.5 rounded bg-warning/10 text-warning">
               withdrawn
+            </span>
+          )}
+          {node.superseded && (
+            <span className="text-xs px-1.5 py-0.5 rounded bg-warning/10 text-warning">
+              superseded
             </span>
           )}
           {node.merged > 0 && (
@@ -216,45 +295,70 @@ function SelectedDetails({ node, neighbors, onClose, onPathFrom, onPathTo, onFoc
   );
 }
 
-function UsersPanel({ graph, mask, onPick, onClose }) {
-  const users = useMemo(
+// A side panel listing graph nodes (users or entities), most linked first; choosing one calls onPick with its index.
+// `icon` is a rendered icon element
+function NodeListPanel({
+  title,
+  icon,
+  testId,
+  empty,
+  graph,
+  indices,
+  mask,
+  activeId,
+  onPick,
+  onClose,
+}) {
+  const rows = useMemo(
     () =>
-      graph.userIdx
-        .map(i => ({ i, node: graph.nodes[i], mentions: graph.neighbors[i].length }))
-        .sort((a, b) => b.mentions - a.mentions),
-    [graph]
+      indices
+        .map(i => ({ i, node: graph.nodes[i], links: graph.neighbors[i].length }))
+        .sort((a, b) => b.links - a.links),
+    [graph, indices]
   );
   return (
-    <div className="card p-0 overflow-hidden" data-testid="graph-users">
+    <div className="card p-0 overflow-hidden" data-testid={testId}>
       <div className="flex items-center justify-between p-3 border-b border-border">
         <div className="flex items-center gap-2">
-          <Users size={18} className="text-primary" aria-hidden="true" />
-          <h3 className="font-bold text-text-primary">Users in memory</h3>
+          {icon}
+          <h3 className="font-bold text-text-primary">{title}</h3>
         </div>
         <button
           type="button"
           onClick={onClose}
           className="touch-target text-text-tertiary hover:text-text-primary"
-          aria-label="Close users"
+          aria-label={`Close ${title.toLowerCase()}`}
         >
           <X size={18} />
         </button>
       </div>
-      {users.length === 0 ? (
-        <p className="p-3 text-sm text-text-tertiary">No memory in the graph mentions a user.</p>
+      {rows.length === 0 ? (
+        <p className="p-3 text-sm text-text-tertiary">{empty}</p>
       ) : (
         <ul className="max-h-96 overflow-y-auto">
-          {users.map(({ i, node, mentions }) => (
+          {rows.map(({ i, node, links }) => (
             <li key={node.id}>
               <button
                 type="button"
                 onClick={() => onPick(i)}
-                className="w-full min-h-[44px] text-left px-3 py-2 border-b border-border hover:bg-border/30 flex items-center justify-between"
+                aria-pressed={activeId === undefined ? undefined : activeId === node.id}
+                className={`w-full min-h-[44px] text-left px-3 py-2 border-b border-border hover:bg-border/30 flex items-center justify-between gap-2 ${activeId === node.id ? 'text-primary' : 'text-text-primary'}`}
                 style={{ opacity: mask[i] ? 1 : 0.5 }}
               >
-                <span className="text-sm text-text-primary truncate">@{node.username}</span>
-                <span className="text-xs text-text-tertiary">
-                  {mentions} mention{mentions === 1 ? '' : 's'}
+                <span className="text-sm truncate">
+                  {node.type === 'user' ? (
+                    `@${node.username}`
+                  ) : (
+                    <>
+                      {node.name}{' '}
+                      <span className="text-xs text-text-tertiary">{node.entityKind}</span>
+                    </>
+                  )}
+                </span>
+                <span className="text-xs text-text-tertiary shrink-0">
+                  {node.type === 'user'
+                    ? `${links} mention${links === 1 ? '' : 's'}`
+                    : `${links} memor${links === 1 ? 'y' : 'ies'}`}
                 </span>
               </button>
             </li>
@@ -273,6 +377,10 @@ function GraphExplorer({ graphData, limit, onLimit, clusters, focusRequest }) {
   const [colorMode, setColorMode] = useSessionState('memories:graph:color', 'category');
   const [hiddenCategories, setHiddenCategories] = useState({});
   const [showUsers, setShowUsers] = useState(true);
+  const [showEntities, setShowEntities] = useState(true);
+  const [showRevoked, setShowRevoked] = useState(false);
+  const [entityFocusId, setEntityFocusId] = useState(null);
+  const [showEntitiesPanel, setShowEntitiesPanel] = useState(false);
   const [search, setSearch] = useState('');
   const [until, setUntil] = useState(null);
   const [playing, setPlaying] = useState(false);
@@ -297,10 +405,22 @@ function GraphExplorer({ graphData, limit, onLimit, clusters, focusRequest }) {
     [graph, groupMode, clusters.data]
   );
 
+  // One entity's neighbourhood, by id so a reloaded graph keeps it while the entity is still there
+  const entityFocus = entityFocusId === null ? null : (graph.indexById.get(entityFocusId) ?? null);
   const mask = useMemo(
-    () => visibilityMask(graph, { categories: hiddenCategories, showUsers, search, until }),
-    [graph, hiddenCategories, showUsers, search, until]
+    () =>
+      visibilityMask(graph, {
+        categories: hiddenCategories,
+        showUsers,
+        showEntities,
+        search,
+        until,
+        entityFocus,
+      }),
+    [graph, hiddenCategories, showUsers, showEntities, search, until, entityFocus]
   );
+  const shownEdges = useMemo(() => edgeMask(graph, { showRevoked }), [graph, showRevoked]);
+  const revokedCount = useMemo(() => graph.edgeRevoked.reduce((n, r) => n + r, 0), [graph]);
 
   const pathShown = useMemo(() => pathInGraph(path, graph.indexById), [path, graph]);
   const highlight = useMemo(() => {
@@ -417,10 +537,12 @@ function GraphExplorer({ graphData, limit, onLimit, clusters, focusRequest }) {
             <div className="flex items-start gap-3">
               <Info size={20} className="flex-shrink-0 mt-0.5 text-info" aria-hidden="true" />
               <p className="text-sm text-text-secondary">
-                Spheres are memories (larger is more important), cubes are users. Bright lines are
-                mentions, muted lines relationships. Drag to rotate, scroll or pinch to zoom, select
-                a node for details and its connections. Group by category or topic to pull related
-                memories together; play the timeline to watch the graph grow.
+                Spheres are memories (larger is more important; dimmed when a newer memory
+                supersedes them), cubes are users, diamonds are entities (people, projects, places).
+                Line colors show the kind of link; links you revoked are hidden unless you show
+                them. Drag to rotate, scroll or pinch to zoom, select a node for details and its
+                connections. Group by category or topic to pull related memories together; play the
+                timeline to watch the graph grow.
               </p>
             </div>
             <button
@@ -462,7 +584,7 @@ function GraphExplorer({ graphData, limit, onLimit, clusters, focusRequest }) {
           <Search size={18} className="text-text-tertiary shrink-0" aria-hidden="true" />
           <input
             type="text"
-            placeholder="Filter by text, tag, category or user..."
+            placeholder="Filter by text, tag, category, user or entity..."
             aria-label="Filter the graph"
             value={search}
             onChange={e => setSearch(e.target.value)}
@@ -479,7 +601,7 @@ function GraphExplorer({ graphData, limit, onLimit, clusters, focusRequest }) {
             </button>
           )}
         </div>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2">
           <CustomSelect
             label="Layout"
             options={GROUP_OPTIONS}
@@ -501,7 +623,34 @@ function GraphExplorer({ graphData, limit, onLimit, clusters, focusRequest }) {
             <Users size={16} aria-hidden="true" />
             Users ({graph.userIdx.length})
           </Toggle>
+          <Toggle
+            pressed={showEntitiesPanel}
+            onClick={() => setShowEntitiesPanel(v => !v)}
+            label="Show entities"
+          >
+            <Tag size={16} aria-hidden="true" />
+            Entities ({graph.entityIdx.length})
+          </Toggle>
         </div>
+        {entityFocus !== null && (
+          <div
+            className="flex flex-wrap items-center gap-2 text-sm"
+            data-testid="graph-entity-filter"
+          >
+            <span className="text-text-secondary">
+              Only memories that name{' '}
+              <strong className="text-text-primary">{graph.nodes[entityFocus].name}</strong>
+            </span>
+            <button
+              type="button"
+              className="touch-target text-text-tertiary hover:text-primary flex items-center gap-1"
+              onClick={() => setEntityFocusId(null)}
+              aria-label="Show the whole graph"
+            >
+              <X size={16} /> Clear
+            </button>
+          </div>
+        )}
         {needsTopics && clusters.loading && !clusters.data && (
           <p className="text-xs text-text-tertiary flex items-center gap-2">
             <Spinner size={12} inline /> Finding topics...
@@ -526,11 +675,13 @@ function GraphExplorer({ graphData, limit, onLimit, clusters, focusRequest }) {
                   <p className="text-sm">
                     {graph.memoryIdx.length === 0
                       ? 'No memories yet: they appear here as chats and the Memories tab create them.'
-                      : search
-                        ? 'Nothing matches the filter. Try a different term.'
-                        : until !== null
-                          ? 'No memories existed yet at this point in time.'
-                          : 'Switch on some categories to see the graph.'}
+                      : entityFocus !== null
+                        ? 'No memory in the graph names this entity.'
+                        : search
+                          ? 'Nothing matches the filter. Try a different term.'
+                          : until !== null
+                            ? 'No memories existed yet at this point in time.'
+                            : 'Switch on some categories to see the graph.'}
                   </p>
                 </div>
               </div>
@@ -539,6 +690,7 @@ function GraphExplorer({ graphData, limit, onLimit, clusters, focusRequest }) {
                 graph={graph}
                 grouping={grouping}
                 mask={mask}
+                shownEdges={shownEdges}
                 colorOf={colorOf}
                 colors={colors}
                 highlight={highlight}
@@ -626,7 +778,27 @@ function GraphExplorer({ graphData, limit, onLimit, clusters, focusRequest }) {
                 <span className="w-3 h-3 bg-text-primary" aria-hidden="true" />
                 <span className="font-medium">users</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setShowEntities(v => !v)}
+                aria-pressed={showEntities}
+                className={`flex items-center gap-2 px-3 min-h-[44px] sm:min-h-0 sm:py-2 rounded text-xs border text-secondary ${showEntities ? 'border-secondary' : 'border-border opacity-50'}`}
+              >
+                <span className="w-3 h-3 bg-secondary rotate-45" aria-hidden="true" />
+                <span className="font-medium">entities</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowRevoked(v => !v)}
+                aria-pressed={showRevoked}
+                disabled={!revokedCount}
+                data-testid="graph-show-revoked"
+                className={`flex items-center gap-2 px-3 min-h-[44px] sm:min-h-0 sm:py-2 rounded text-xs border text-text-secondary disabled:opacity-40 ${showRevoked ? 'border-text-secondary' : 'border-border opacity-70'}`}
+              >
+                <span className="font-medium">revoked links ({revokedCount})</span>
+              </button>
             </div>
+            <EdgeLegend colors={colors} />
             {colorMode === 'age' && (
               <div className="flex items-center gap-2 text-xs text-text-tertiary">
                 <span>older</span>
@@ -648,6 +820,10 @@ function GraphExplorer({ graphData, limit, onLimit, clusters, focusRequest }) {
               neighbors={graph.neighbors[selected].length}
               onClose={() => setSelected(null)}
               onFocus={() => focusOn(selected)}
+              entityFocused={entityFocusId === selectedNode.id}
+              onEntityFocus={() =>
+                setEntityFocusId(id => (id === selectedNode.id ? null : selectedNode.id))
+              }
               onPathFrom={() => {
                 setPathEnds(ends => ({ ...ends, from: selectedNode.id }));
                 setPath(null);
@@ -683,14 +859,38 @@ function GraphExplorer({ graphData, limit, onLimit, clusters, focusRequest }) {
             onFocus={id => focusOn(graph.indexById.get(id))}
           />
         </div>
-        {showUsersPanel && (
-          <div className="lg:w-80 shrink-0">
-            <UsersPanel
-              graph={graph}
-              mask={mask}
-              onPick={focusOn}
-              onClose={() => setShowUsersPanel(false)}
-            />
+        {(showUsersPanel || showEntitiesPanel) && (
+          <div className="lg:w-80 shrink-0 space-y-4">
+            {showEntitiesPanel && (
+              <NodeListPanel
+                title="Entities"
+                icon={<Tag size={18} className="text-primary" aria-hidden="true" />}
+                testId="graph-entities"
+                empty="No memory in the graph names an entity. Add people, projects and places on the History tab."
+                graph={graph}
+                indices={graph.entityIdx}
+                mask={mask}
+                activeId={entityFocusId}
+                onPick={i => {
+                  setEntityFocusId(graph.nodes[i].id);
+                  focusOn(i);
+                }}
+                onClose={() => setShowEntitiesPanel(false)}
+              />
+            )}
+            {showUsersPanel && (
+              <NodeListPanel
+                title="Users in memory"
+                icon={<Users size={18} className="text-primary" aria-hidden="true" />}
+                testId="graph-users"
+                empty="No memory in the graph mentions a user."
+                graph={graph}
+                indices={graph.userIdx}
+                mask={mask}
+                onPick={focusOn}
+                onClose={() => setShowUsersPanel(false)}
+              />
+            )}
           </div>
         )}
       </div>

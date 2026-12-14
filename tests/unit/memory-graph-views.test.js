@@ -441,16 +441,6 @@ test('graph routes pass a 503 through with its message', async (t) => {
   assert.match(res.body.error, /Neo4j is not connected/)
 })
 
-test('the graph view leaves out links the owner revoked, and Entity nodes (ADR 0021)', async () => {
-  const { Neo4jService } = require('../../server/services/neo4j-service')
-  const calls = []
-  const service = Object.create(Neo4jService.prototype)
-  service.read = async (cypher, params) => { calls.push({ cypher, params }); return [] }
-  await service.getGraphData(10)
-  assert.match(calls[0].cypher, /OPTIONAL MATCH \(m\)-\[r:RELATES_TO\|MENTIONS\]->\(target\) WHERE r\.revokedAt IS NULL/)
-  assert.match(calls[0].cypher, /CASE WHEN target:Memory OR target:User THEN/)
-})
-
 test('a new memory records when this server received it', async () => {
   const { Neo4jService } = require('../../server/services/neo4j-service')
   const calls = []

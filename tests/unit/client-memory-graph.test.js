@@ -163,3 +163,69 @@ test('the layout starts the same for the same graph and spreads nodes that start
   for (let i = 0; i < 20; i++) layoutStep(stacked)
   assert.ok(Math.hypot(stacked.pos[0] - stacked.pos[3], stacked.pos[1] - stacked.pos[4], stacked.pos[2] - stacked.pos[5]) > 0.5)
 })
+
+// ADR 0021 links: entities, supersession, contradictions, typed relations, and links the owner revoked
+const reasoned = {
+  nodes: [
+    { id: 'new', type: 'memory', category: 'void', timestamp: '2026-03-01T00:00:00Z', contentPreview: 'Ada drinks coffee' },
+    { id: 'old', type: 'memory', category: 'void', timestamp: '2025-03-01T00:00:00Z', contentPreview: 'Ada drinks tea', superseded: true },
+    { id: 'far', type: 'memory', category: 'glitch', timestamp: '2025-01-01T00:00:00Z', contentPreview: 'Bob builds looms' },
+    { id: 'ent_ada', type: 'entity', name: 'Ada Lovelace', entityKind: 'person' },
+    { id: 'ent_bob', type: 'entity', name: 'Bob', entityKind: 'person' }
+  ],
+  edges: [
+    { source: 'new', target: 'old', type: 'supersedes' },
+    { source: 'new', target: 'far', type: 'contradicts' },
+    { source: 'old', target: 'far', type: 'relates_to', kind: 'supports', revoked: true },
+    { source: 'new', target: 'ent_ada', type: 'mentions' },
+    { source: 'old', target: 'ent_ada', type: 'mentions' },
+    { source: 'far', target: 'ent_bob', type: 'mentions' },
+    { source: 'far', target: 'ent_ada', type: 'mentions', revoked: true }
+  ]
+}
+
+test('indexGraph codes link kinds, lists entities and keeps revoked links out of neighbours and the layout', async () => {
+  const { indexGraph, EDGE } = await loadGraph()
+  const g = indexGraph(reasoned)
+  assert.deepEqual(g.memoryIdx, [0, 1, 2])
+  assert.deepEqual(g.entityIdx, [3, 4])
+  assert.deepEqual([...g.edgeTypes], [EDGE.supersedes, EDGE.contradicts, EDGE.typed, EDGE.entity, EDGE.entity, EDGE.entity, EDGE.entity])
+  assert.deepEqual([...g.edgeRevoked], [0, 0, 1, 0, 0, 0, 1])
+  assert.equal(g.layoutPairs.length, 10, 'five live links pull the layout')
+  assert.deepEqual(g.neighbors[3], [0, 1], 'a revoked mention does not count')
+  assert.deepEqual(g.neighbors[1], [0, 3], 'the revoked relation does not count')
+})
+
+test('revoked links hide by default; the owner can show them', async () => {
+  const { indexGraph, edgeMask } = await loadGraph()
+  const g = indexGraph(reasoned)
+  assert.deepEqual([...edgeMask(g)], [1, 1, 0, 1, 1, 1, 0])
+  assert.deepEqual([...edgeMask(g, { showRevoked: true })], [1, 1, 1, 1, 1, 1, 1])
+})
+
+test('an entity shows beside a shown memory, matches the search by name, and can narrow the graph to its neighbourhood', async () => {
+  const { indexGraph, visibilityMask } = await loadGraph()
+  const g = indexGraph(reasoned)
+  assert.deepEqual([...visibilityMask(g, {})], [1, 1, 1, 1, 1])
+  assert.deepEqual([...visibilityMask(g, { showEntities: false })], [1, 1, 1, 0, 0])
+  assert.deepEqual([...visibilityMask(g, { categories: { glitch: false } })], [1, 1, 0, 1, 0], 'Bob is named only by a hidden memory')
+  assert.deepEqual([...visibilityMask(g, { search: 'lovelace' })], [0, 0, 0, 1, 0], 'an entity name matches')
+  assert.deepEqual([...visibilityMask(g, { entityFocus: 3 })], [1, 1, 0, 1, 0], 'only the memories that name Ada, not the revoked mention')
+  assert.deepEqual([...visibilityMask(g, { entityFocus: 3, showEntities: false })], [1, 1, 0, 1, 0], 'the focused entity stays')
+  assert.deepEqual([...visibilityMask(g, { entityFocus: 3, until: Date.parse('2026-01-01T00:00:00Z') })], [0, 1, 0, 1, 0])
+})
+
+test('link colors and fades: kinds apart, supersession fades toward the older memory, superseded memories dimmed', async () => {
+  const { EDGE, edgeColorKey, edgeFade, nodeFade, nodeColorSpec, nodeScale } = await loadGraph()
+  const keys = Object.values(EDGE).map(edgeColorKey)
+  assert.equal(new Set(keys).size, keys.length, 'every kind has its own theme color')
+  assert.equal(edgeColorKey(EDGE.contradicts), 'error')
+  const supersedes = edgeFade(EDGE.supersedes, false)
+  assert.ok(supersedes.end > supersedes.start, 'brighter at the newer end')
+  assert.deepEqual(edgeFade(EDGE.relates, false), { start: 0, end: 0 })
+  assert.ok(edgeFade(EDGE.relates, true).start > 0, 'a revoked link is faded when shown')
+  assert.ok(nodeFade({ type: 'memory', superseded: true }) > 0)
+  assert.equal(nodeFade({ type: 'memory' }), 0)
+  assert.deepEqual(nodeColorSpec({ type: 'entity' }, 'age', {}), { key: 'secondary' })
+  assert.equal(nodeScale({ type: 'entity' }), 1.3)
+})

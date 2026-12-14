@@ -568,21 +568,28 @@ class Neo4jService {
 
   /**
    * Graph data for visualization: the newest `limit` memories, each with only the fields the graph shows
-   * (never the embedding or the full text), and their outgoing RELATES_TO and MENTIONS relationships
+   * (never the embedding or the full text), and their outgoing RELATES_TO, MENTIONS, SUPERSEDES and CONTRADICTS
+   * relationships
    */
   async getGraphData(limit) {
+    // Every outgoing link with whether the owner revoked it (the view hides those by default); an entity target comes
+    // with its name and kind (ADR 0021)
     const cypher = `
       MATCH (m:Memory)
       WITH m ORDER BY m.timestamp DESC LIMIT $limit
-      OPTIONAL MATCH (m)-[r:RELATES_TO|MENTIONS]->(target) WHERE r.revokedAt IS NULL
-      WITH m, collect(CASE WHEN target:Memory OR target:User THEN {
+      OPTIONAL MATCH (m)-[r:RELATES_TO|MENTIONS|SUPERSEDES|CONTRADICTS]->(target)
+      WITH m, collect(CASE WHEN target:Memory OR target:User OR target:Entity THEN {
                type: toLower(type(r)),
-               target: CASE WHEN target:Memory THEN target.id ELSE target.handle END,
-               user: target:User
+               target: CASE WHEN target:Memory OR target:Entity THEN target.id ELSE target.handle END,
+               user: target:User,
+               entity: CASE WHEN target:Entity THEN { name: target.name, kind: target.kind } END,
+               kind: r.kind,
+               revoked: r.revokedAt IS NOT NULL
              } END) AS relationships
       RETURN m.id AS id, m.category AS category, m.stage AS stage, m.timestamp AS timestamp, m.tags AS tags,
              m.importance AS importance, m.source AS source, m.recordRoot IS NOT NULL AS recorded,
              m.recordWithdrawnAt IS NOT NULL AS withdrawn, size(coalesce(m.mergedFrom, [])) AS merged,
+             EXISTS { MATCH (:Memory)-[s:SUPERSEDES]->(m) WHERE s.revokedAt IS NULL } AS superseded,
              left(coalesce(m.content, ''), $previewLength) AS contentPreview, relationships
       ORDER BY timestamp DESC
     `;

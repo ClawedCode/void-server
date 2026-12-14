@@ -3,15 +3,16 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Billboard, Line, OrbitControls, Text } from '@react-three/drei';
 import * as THREE from 'three';
 import { anchorRadius, boundingRadius, groupAnchors } from '../../lib/graphLayout.js';
-import { nodeScale } from '../../lib/memoryGraph.js';
+import { edgeColorKey, edgeFade, nodeFade, nodeScale } from '../../lib/memoryGraph.js';
 
 // The memory graph in 3D, drawn so thousands of memories stay smooth: memories are one instanced mesh, users
-// another, all edges one line-segments buffer. The force layout runs in a worker; positions arrive in a ref and
+// another, entities a third, all edges one line-segments buffer. The force layout runs in a worker; positions arrive in a ref and
 // are copied into the buffers on the next frame, so a layout tick never re-renders React.
 
 const DIM = 0.82; // how far toward the background a node fades when something else is highlighted
 const sphere = new THREE.SphereGeometry(1, 12, 8);
 const box = new THREE.BoxGeometry(1.6, 1.6, 1.6);
+const octahedron = new THREE.OctahedronGeometry(1.3);
 
 // The layout worker for one graph and grouping: positions in a ref, `version` counted up on each change, so each
 // buffer copies them once per change
@@ -44,7 +45,8 @@ function useLayoutWorker(graph, grouping) {
     worker.postMessage({
       type: 'start',
       count: graph.nodes.length,
-      edges: graph.edgePairs,
+      // Revoked links are history: they do not pull the layout
+      edges: graph.layoutPairs,
       groups: grouping?.groups ?? null,
       groupCount: grouping?.labels.length ?? 0,
     });
@@ -127,8 +129,8 @@ function NodeInstances({
   );
 }
 
-// Every edge between two shown nodes, as one line-segments buffer
-function Edges({ graph, layout, mask, edgeColors }) {
+// Every shown edge between two shown nodes, as one line-segments buffer (a color per end)
+function Edges({ graph, layout, mask, shownEdges, edgeColors }) {
   const lines = useRef();
   const buffers = useMemo(() => {
     const count = graph.edgeTypes.length;
@@ -138,7 +140,7 @@ function Edges({ graph, layout, mask, edgeColors }) {
   const seen = useRef(-1);
   useEffect(() => {
     seen.current = -1;
-  }, [mask, edgeColors]);
+  }, [mask, shownEdges, edgeColors]);
 
   useFrame(() => {
     const line = lines.current;
@@ -153,12 +155,12 @@ function Edges({ graph, layout, mask, edgeColors }) {
     for (let e = 0; e < graph.edgeTypes.length; e++) {
       const a = edgePairs[e * 2];
       const b = edgePairs[e * 2 + 1];
-      if (!mask[a] || !mask[b]) continue;
+      if (!mask[a] || !mask[b] || !shownEdges[e]) continue;
       for (let axis = 0; axis < 3; axis++) {
         out[n * 6 + axis] = positions[a * 3 + axis];
         out[n * 6 + 3 + axis] = positions[b * 3 + axis];
-        tint[n * 6 + axis] = edgeColors[e * 3 + axis];
-        tint[n * 6 + 3 + axis] = edgeColors[e * 3 + axis];
+        tint[n * 6 + axis] = edgeColors[e * 6 + axis];
+        tint[n * 6 + 3 + axis] = edgeColors[e * 6 + 3 + axis];
       }
       n++;
     }
@@ -274,13 +276,17 @@ function CameraRig({ layout, focus, focusNonce }) {
   return null;
 }
 
-/** Node colors as RGB floats, with everything outside `highlight` faded toward the background */
+/**
+ * Node colors as RGB floats, with everything outside `highlight` faded toward the background, and superseded memories
+ * dimmed
+ */
 const buildNodeColors = (graph, colorOf, background, highlight) => {
   const out = new Float32Array(graph.nodes.length * 3);
   const color = new THREE.Color();
   const back = new THREE.Color(background);
   graph.nodes.forEach((node, i) => {
     color.set(colorOf(node));
+    color.lerp(back, nodeFade(node));
     if (highlight && !highlight.has(i)) color.lerp(back, DIM);
     out[i * 3] = color.r;
     out[i * 3 + 1] = color.g;
@@ -289,21 +295,26 @@ const buildNodeColors = (graph, colorOf, background, highlight) => {
   return out;
 };
 
+// Edge colors as RGB floats for each end: the kind's color (memoryGraph.edgeColorKey), a supersession fading toward
+// the older memory, a revoked link faded, and everything outside `highlight` faded further
 const buildEdgeColors = (graph, colors, highlight) => {
-  const out = new Float32Array(graph.edgeTypes.length * 3);
-  const mention = new THREE.Color(colors.primary);
-  const relates = new THREE.Color(colors.textTertiary);
+  const out = new Float32Array(graph.edgeTypes.length * 6);
   const back = new THREE.Color(colors.background);
+  const base = new THREE.Color();
   const color = new THREE.Color();
   for (let e = 0; e < graph.edgeTypes.length; e++) {
-    color.copy(graph.edgeTypes[e] ? mention : relates);
+    base.set(colors[edgeColorKey(graph.edgeTypes[e])]);
+    const fade = edgeFade(graph.edgeTypes[e], graph.edgeRevoked[e] === 1);
     const lit =
       !highlight ||
       (highlight.has(graph.edgePairs[e * 2]) && highlight.has(graph.edgePairs[e * 2 + 1]));
-    if (!lit) color.lerp(back, DIM);
-    out[e * 3] = color.r;
-    out[e * 3 + 1] = color.g;
-    out[e * 3 + 2] = color.b;
+    [fade.start, fade.end].forEach((amount, end) => {
+      color.copy(base).lerp(back, amount);
+      if (!lit) color.lerp(back, DIM);
+      out[e * 6 + end * 3] = color.r;
+      out[e * 6 + end * 3 + 1] = color.g;
+      out[e * 6 + end * 3 + 2] = color.b;
+    });
   }
   return out;
 };
@@ -312,6 +323,7 @@ function MemoryGraph3D({
   graph,
   grouping,
   mask,
+  shownEdges,
   colorOf,
   colors,
   highlight,
@@ -346,6 +358,7 @@ function MemoryGraph3D({
     const node = graph.nodes[i];
     if (!node) return '';
     if (node.type === 'user') return `@${node.username}`;
+    if (node.type === 'entity') return node.name;
     const text = node.contentPreview || '';
     return text.length > 60 ? `${text.slice(0, 60)}…` : text;
   };
@@ -360,9 +373,16 @@ function MemoryGraph3D({
       <color attach="background" args={[colors.background]} />
       <ambientLight intensity={1.4} />
       <pointLight position={[200, 200, 200]} intensity={1.2} decay={0} />
-      <Edges graph={graph} layout={layout} mask={mask} edgeColors={edgeColors} />
+      <Edges
+        graph={graph}
+        layout={layout}
+        mask={mask}
+        shownEdges={shownEdges}
+        edgeColors={edgeColors}
+      />
       <NodeInstances indices={graph.memoryIdx} geometry={sphere} {...shared} />
       <NodeInstances indices={graph.userIdx} geometry={box} {...shared} />
+      <NodeInstances indices={graph.entityIdx} geometry={octahedron} {...shared} />
       <PathLine segments={pathSegments} layout={layout} color={colors.primary} />
       {anchors &&
         grouping.labels.map((label, g) => (

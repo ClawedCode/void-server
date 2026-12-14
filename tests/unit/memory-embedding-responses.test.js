@@ -246,9 +246,9 @@ test('the graph query projects only what the graph shows and is capped at the ne
   assert.equal(capped.limit, 2)
   assert.deepEqual(capped.nodes, [
     { id: 'mem_c', type: 'memory', category: 'void', stage: 2, timestamp: '2026-03-01T00:00:00Z', tags: ['x'], importance: 0.9,
-      source: 'chat', recorded: true, withdrawn: false, merged: 2, contentPreview: 'third' },
+      source: 'chat', recorded: true, withdrawn: false, merged: 2, superseded: false, contentPreview: 'third' },
     { id: 'mem_b', type: 'memory', category: 'glitch', stage: 1, timestamp: '2026-02-01T00:00:00Z', tags: [], importance: 0.5,
-      source: 'manual', recorded: false, withdrawn: false, merged: 0, contentPreview: 'second' },
+      source: 'manual', recorded: false, withdrawn: false, merged: 0, superseded: false, contentPreview: 'second' },
     { id: '@ana', type: 'user', username: 'ana' }
   ])
   // mem_b -> mem_a is left out: mem_a is beyond the cap
@@ -261,6 +261,36 @@ test('the graph query projects only what the graph shows and is capped at the ne
   const all = await memoryService.getGraphData({ limit: 3 })
   assert.equal(all.truncated, false)
   assert.equal(all.nodes.filter(n => n.type === 'memory').length, 3)
+})
+
+test('the graph carries entities, supersession, contradictions, typed relations and revoked links (ADR 0021)', async (t) => {
+  const rows = [
+    { id: 'new', category: 'void', stage: 1, timestamp: '2026-03-01T00:00:00Z', tags: [], contentPreview: 'coffee', superseded: false,
+      relationships: [
+        { type: 'supersedes', target: 'old', user: false, revoked: false },
+        { type: 'contradicts', target: 'other', user: false, revoked: false },
+        { type: 'relates_to', target: 'old', user: false, kind: 'supports', revoked: true },
+        { type: 'mentions', target: 'ent_000000000001', user: false, entity: { name: 'Ada', kind: 'person' }, revoked: false }
+      ] },
+    { id: 'old', category: 'void', stage: 1, timestamp: '2025-03-01T00:00:00Z', tags: [], contentPreview: 'tea', superseded: true,
+      relationships: [{ type: 'mentions', target: 'ent_000000000001', user: false, entity: { name: 'Ada', kind: 'person' }, revoked: true }] },
+    { id: 'other', category: 'void', stage: 1, timestamp: '2025-01-01T00:00:00Z', tags: [], contentPreview: 'x', superseded: false, relationships: [] }
+  ]
+  const reads = []
+  patch(t, getNeo4jService(), { isAvailable: async () => true, read: async (cypher, params) => { reads.push(cypher); return rows.slice(0, num(params.limit)) } })
+  const graph = await memoryService.getGraphData({ limit: 10 })
+  assert.match(reads[0], /\[r:RELATES_TO\|MENTIONS\|SUPERSEDES\|CONTRADICTS\]->\(target\)/)
+  assert.match(reads[0], /revoked: r\.revokedAt IS NOT NULL/)
+  assert.match(reads[0], /EXISTS \{ MATCH \(:Memory\)-\[s:SUPERSEDES\]->\(m\) WHERE s\.revokedAt IS NULL \} AS superseded/)
+  assert.deepEqual(graph.nodes.filter(n => n.type === 'entity'), [{ id: 'ent_000000000001', type: 'entity', name: 'Ada', entityKind: 'person' }], 'one node per entity')
+  assert.equal(graph.nodes.find(n => n.id === 'old').superseded, true)
+  assert.deepEqual(graph.edges, [
+    { source: 'new', target: 'old', type: 'supersedes' },
+    { source: 'new', target: 'other', type: 'contradicts' },
+    { source: 'new', target: 'old', type: 'relates_to', kind: 'supports', revoked: true },
+    { source: 'new', target: 'ent_000000000001', type: 'mentions' },
+    { source: 'old', target: 'ent_000000000001', type: 'mentions', revoked: true }
+  ])
 })
 
 test('the graph answers 503 while Neo4j is offline instead of an empty graph', async (t) => {
