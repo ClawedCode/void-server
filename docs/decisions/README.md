@@ -28,6 +28,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0022](0022-plugin-chat-context-and-bus.md) | Plugins add chat context as labelled, budgeted data and talk over a declared, typed bus | Accepted |
 | [0025](0025-chat-retries-reasoning-and-local-voice.md) | Chat: retries are branches, reasoning is kept apart, voice stays on the device | Accepted |
 | [0026](0026-memory-visualization-on-the-owners-machine.md) | Memory visualization is computed on the owner's machine, bounded, and read-only | Accepted |
+| [0029](0029-reference-knowledge-in-the-plugins-own-memory-scope.md) | Reference knowledge lives in the plugin's own memory scope, fetched through an SSRF-safe web capability, append-only | Accepted |
 
 ## Writing a new record
 

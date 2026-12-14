@@ -30,6 +30,7 @@ export const linkMaker = by =>
     owner: 'by you',
     model: 'proposed by the local model, approved by you',
     match: 'name match',
+    plugin: 'by a plugin, on your request',
   })[by] || 'earlier link';
 
 // A memory's links split into what the owner reads first: current ones, then revoked history
@@ -54,11 +55,13 @@ export const reviewOriginLabel = origin =>
   ({ chat: 'from chat', analyze: 'analysis you asked for', scan: 'contradiction scan' })[origin] ||
   origin;
 
-// Memories written by someone else: a federation peer, the marketplace or a published record
+// Memories written by someone else: a federation peer, the marketplace, a published record or a web page a plugin
+// fetched (server: memory-record-state.js UNTRUSTED_SOURCES)
 const IMPORTED_SOURCES = {
   federation: 'from a peer',
   marketplace: 'from IPFS',
   record: 'from a record',
+  web: 'from the web',
 };
 export const isImported = memory => Boolean(memory && IMPORTED_SOURCES[memory.source]);
 export const importedLabel = memory => IMPORTED_SOURCES[memory?.source] || null;

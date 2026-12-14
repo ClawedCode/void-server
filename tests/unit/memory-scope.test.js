@@ -1,4 +1,4 @@
-// Memory scopes: shared plus named space:/person: scopes, validation and the active-scope rule.
+// Memory scopes: shared plus named space:/person:/plugin: scopes, validation and the active-scope rule.
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
@@ -13,11 +13,11 @@ test('shared is the default scope, also for memories saved before scopes existed
   assert.equal(scope.scopeOf({ properties: { scope: 'person:ana' } }), 'person:ana')
 })
 
-test('isScope accepts shared, space:<id> and person:<id> only', () => {
-  for (const ok of ['shared', 'space:work', 'person:void-abc123', 'space:a.b_c-d', 'person:ana@peer']) {
+test('isScope accepts shared, space:<id>, person:<id> and plugin:<name> only', () => {
+  for (const ok of ['shared', 'space:work', 'person:void-abc123', 'space:a.b_c-d', 'person:ana@peer', 'plugin:knowledge']) {
     assert.equal(scope.isScope(ok), true, ok)
   }
-  for (const bad of ['', 'Shared', 'space:', 'space: x', 'room:x', 'space:x:y', 'space:-x', 'person:a/b', `space:${'x'.repeat(65)}`, null, 7, ['shared']]) {
+  for (const bad of ['', 'Shared', 'space:', 'space: x', 'room:x', 'space:x:y', 'space:-x', 'person:a/b', 'plugin:', 'plugins:x', `space:${'x'.repeat(65)}`, null, 7, ['shared']]) {
     assert.equal(scope.isScope(bad), false, String(bad))
   }
 })
@@ -74,4 +74,12 @@ test('parseScope validates one scope for writes', () => {
   assert.equal(scope.parseScope(undefined), 'shared')
   assert.equal(scope.parseScope('space:work'), 'space:work')
   assert.throws(() => scope.parseScope('nope'), (err) => err.status === 400 && /scope/.test(err.message))
+})
+
+test('pluginScope names a plugin\'s own scope by its short name', () => {
+  assert.equal(scope.pluginScope('void-plugin-knowledge'), 'plugin:knowledge')
+  assert.equal(scope.pluginScope('void-plugin-my_tool'), 'plugin:my_tool')
+  assert.throws(() => scope.pluginScope('void-plugin-'), /No memory scope/)
+  assert.equal(scope.parseScope('plugin:knowledge'), 'plugin:knowledge')
+  assert.deepEqual(scope.activeScopes(['plugin:knowledge']), ['shared', 'plugin:knowledge'])
 })

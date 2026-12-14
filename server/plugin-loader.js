@@ -41,6 +41,8 @@ const { createPluginCheckout } = require('./services/plugin-api/plugin-checkout'
 const { createWorkerSupervisor } = require('./services/plugin-api/plugin-worker');
 const { getPluginBus } = require('./services/plugin-api/plugin-bus');
 const { getChatContextRegistry } = require('./services/plugin-api/plugin-chat-context');
+const { createPluginWeb } = require('./services/plugin-api/plugin-web');
+const { createPluginMemoryScope } = require('./services/plugin-api/plugin-memory-scope');
 const { normalizeBusManifest, shortName } = require('./lib/plugin-bus-manifest');
 const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-registry');
 const { getIncidents } = require('./services/incident-service');
@@ -53,7 +55,7 @@ const { openPluginRoutes, closePluginRoutes, closeAllPluginRoutes } = require('.
 const IN_TREE_DIR = path.resolve(__dirname, '../plugins');
 const isInTree = (pluginPath) => path.dirname(fs.realpathSync(pluginPath)) === IN_TREE_DIR;
 
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs', 'queue', 'audio', 'checkout', 'chatContext', 'bus'];
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs', 'queue', 'audio', 'checkout', 'chatContext', 'bus', 'web', 'memoryScope'];
 const PLUGIN_PREFIX = 'void-plugin-';
 
 // Manifest "bodyLimit" (e.g. "4mb"): JSON body cap for requests under the plugin's apiPath
@@ -394,7 +396,11 @@ function buildPluginContext({ manifest, pluginName, mountPath, core, inTree = fa
       // Context providers for chat prompts; providers of user-installed plugins wait for the owner's go-ahead
       chatContext: has('chatContext') ? chatContextOf(core).forPlugin(pluginName, { inTree }) : undefined,
       // Typed messages to and from other plugins, as both manifests declare
-      bus: has('bus') ? connectBus(core, pluginName, manifest) : undefined
+      bus: has('bus') ? connectBus(core, pluginName, manifest) : undefined,
+      // Public web pages as text through the SSRF-safe fetch; core.safeFetch overrides the fetch (tests)
+      web: has('web') ? createPluginWeb(pluginName, { version: core.appVersion || '', ...(core.safeFetch && { safeFetch: core.safeFetch }) }) : undefined,
+      // Memories in the plugin's own scope (plugin:<name>), append-only; core.memoryStore overrides the facade (tests)
+      memoryScope: has('memoryScope') ? createPluginMemoryScope(pluginName, core.memoryStore ? { store: core.memoryStore } : {}) : undefined
     },
     guards: { requireOwner },
     lib: {

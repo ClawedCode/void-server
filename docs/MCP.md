@@ -82,7 +82,7 @@ For HTTP, point the client at `http://127.0.0.1:<port>/api/mcp` and have it send
 
 ### Scopes
 
-The read tools return `shared` memories plus memories in the scopes the call names in `scopes`, a list such as `["space:work"]` or `["person:ana"]` (at most 16). With no `scopes` an agent sees shared memories only. A memory outside the active scopes is never returned: `memory_get` answers "Memory not found" for it, and `memory_related` refuses to list its neighbours. The scopes go into the search queries and every result is checked again before it is returned. See [MEMORIES.md](MEMORIES.md#scopes).
+The read tools return `shared` memories plus memories in the scopes the call names in `scopes`, a list such as `["space:work"]`, `["person:ana"]` or `["plugin:knowledge"]` (the knowledge plugin's reference passages, marked `untrusted`) (at most 16). With no `scopes` an agent sees shared memories only. A memory outside the active scopes is never returned: `memory_get` answers "Memory not found" for it, and `memory_related` refuses to list its neighbours. The scopes go into the search queries and every result is checked again before it is returned. See [MEMORIES.md](MEMORIES.md#scopes).
 
 Each tool returns one text block holding JSON:
 
