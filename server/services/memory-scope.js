@@ -7,6 +7,8 @@
  *   default to its space, and only that chat (or a caller naming the space) recalls them
  * - `person:<id>`: an id for someone a plugin or a federation peer identifies (for example a peer's server
  *   id). Only callers that name the person recall them
+ * - `canon:<cid>`: a record a subscribed canon lists (ADR 0028), the id being the canon's genesis CID. Chat recalls
+ *   the scopes of the canons the owner subscribes to; unsubscribing leaves the memories where they are, out of recall
  *
  * Recall rule: a recall returns `shared` memories plus memories whose scope is in the call's active scopes.
  * Active scopes come from the chat (its space) or are passed explicitly (MCP tools, plugins, the search API).
@@ -24,11 +26,15 @@ const MAX_ACTIVE_SCOPES = 16
 const ID = '[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}'
 const SPACE_ID = new RegExp(`^${ID}$`)
 const NAMED_SCOPE = new RegExp(`^(space|person):${ID}$`)
+// A canon is named by its genesis CID (CIDv1 raw sha2-256 base32, as canon-format checks)
+const CANON_SCOPE = /^canon:bafkrei[a-z2-7]{52}$/
+const CANON_PREFIX = 'canon:'
 const CYPHER_VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 const bad = (message) => new HttpError(400, message)
 
-const isScope = (value) => value === SHARED || (typeof value === 'string' && NAMED_SCOPE.test(value))
+const isScope = (value) => value === SHARED || (typeof value === 'string' && (NAMED_SCOPE.test(value) || CANON_SCOPE.test(value)))
+const isCanonScope = (value) => typeof value === 'string' && CANON_SCOPE.test(value)
 const isSpaceId = (value) => typeof value === 'string' && SPACE_ID.test(value)
 
 // A memory's scope: formatted memories and raw Neo4j nodes alike. Missing means shared.
@@ -42,7 +48,7 @@ const describe = (value) => JSON.stringify(String(value).slice(0, 80))
 // One scope for a write; undefined means shared.
 const parseScope = (value) => {
   if (value === undefined) return SHARED
-  if (!isScope(value)) throw bad(`scope ${describe(value)} must be "shared", "space:<id>" or "person:<id>"`)
+  if (!isScope(value)) throw bad(`scope ${describe(value)} must be "shared", "space:<id>", "person:<id>" or "canon:<cid>"`)
   return value
 }
 
@@ -50,7 +56,7 @@ const parseScope = (value) => {
 const activeScopes = (scopes = []) => {
   if (!Array.isArray(scopes)) throw bad('scopes must be a list of scope names')
   const invalid = scopes.find(s => !isScope(s))
-  if (invalid !== undefined) throw bad(`scope ${describe(invalid)} must be "shared", "space:<id>" or "person:<id>"`)
+  if (invalid !== undefined) throw bad(`scope ${describe(invalid)} must be "shared", "space:<id>", "person:<id>" or "canon:<cid>"`)
   const named = [...new Set(scopes.filter(s => s !== SHARED))]
   if (named.length > MAX_ACTIVE_SCOPES) throw bad(`a recall may name at most ${MAX_ACTIVE_SCOPES} scopes`)
   return [SHARED, ...named]
@@ -83,6 +89,8 @@ const chatScopes = (chat) => activeScopes(isSpaceId(chat?.space) ? [`space:${cha
 
 module.exports = {
   SHARED,
+  CANON_PREFIX,
+  isCanonScope,
   MAX_ACTIVE_SCOPES,
   isScope,
   isSpaceId,

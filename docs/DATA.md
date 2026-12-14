@@ -310,6 +310,23 @@ The settings and state of the job that mirrors peers' published records ([FEDERA
 - `reconcileWithdrawals`: `true` after a withdrawal was dropped from `pendingApply`; the next run Neo4j answers queues again every mirrored withdrawal of a root a memory points at (a memory may have been made after `memoryRoots` was last refreshed), then sets it back to `false`, unless another withdrawal was dropped meanwhile.
 - `budgetNotified`: whether the storage-budget notification was sent; it is cleared by a run that was neither stopped by the budget nor aborted.
 
+### Canons (`data/federation/canons/`)
+
+Canon documents: versions, approvals and proposals of the canons this server created, subscribed to or was sent ([FEDERATION.md](FEDERATION.md#canons), [ADR 0028](decisions/0028-canons-govern-published-records.md)). Append-only like the record store.
+
+| File | Contents |
+|------|----------|
+| `objects/<cid>.json` | The canonical bytes of one canon document, named by its CID. Written once (atomically, 0600), never rewritten or deleted |
+| `log.jsonl` | One line per document, appended only (0600): `{ at, cid, kind, canon, author, origin }`, `origin` `own` (signed here) or `received` |
+
+A snapshot restore adds the documents the disk lacks, appends the snapshot's log lines it does not have, and never overwrites or deletes a document, with or without the delete option (the same rule as published records); the canon store then reads its log again.
+
+### Canon subscriptions (`data/federation/canon-subscriptions.json`)
+
+The owner's canon subscriptions, written atomically: `{ subscriptions: { [canon CID]: { canon, active, mode, subscribedAt, unsubscribedAt, history, lastSync, lastHead, error, entries } } }`. `mode` is `review` or `auto`; `history` the last 50 `{ at, action, mode? }` (subscribe, mode, unsubscribe); `entries`, by record CID, what bringing that record in last did (`{ outcome, at, memoryId?, inboxId?, error? }`). Unsubscribing sets `active` to `false` and keeps everything else. Deleting the file unsubscribes from every canon (their memories leave chat recall) and forgets the outcomes; it deletes no memory or document.
+
+Memories of a canon's records are ordinary memory nodes with the scope `canon:<canon CID>`; one whose record the canon no longer lists has `canonRemovedAt` (when it was noticed), taken off again if the canon lists it again.
+
 ### Remote pins (`data/federation/record-remote-pins.json`)
 
 Remote pins of held records on Pinata by their CID ([FEDERATION.md](FEDERATION.md#pinning-a-record-on-pinata-by-its-cid)), written atomically.

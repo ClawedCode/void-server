@@ -17,6 +17,7 @@ const { estimateTokens } = require('../lib/token-estimate');
 const memoryExtractor = require('./memory-extractor');
 const { getNeo4jService } = require('./neo4j-service');
 const memoryScope = require('./memory-scope');
+const { canonRecallScopes } = require('./federation/canons/canon-service');
 const { getPolicyService, revisePrompt } = require('./policy-service');
 
 const { harnessById } = require('./ai/harnesses');
@@ -353,8 +354,8 @@ async function answerTurn(turn, options) {
       userHandle: options.userHandle,
       category: template.category || options.category,
       budgetTokens: budget.budgetTokens,
-      // Shared memories plus the chat's space, if it has one
-      scopes: memoryScope.chatScopes(chat)
+      // Shared memories plus the chat's space, if it has one, and the canons the owner subscribes to
+      scopes: memoryScope.activeScopes([...memoryScope.chatScopes(chat), ...await canonRecallScopes()])
     }, { settings: recall });
     // Labelled M1, M2, ... in prompt order, so the reply can cite them
     relevantMemories = assignRefs(retrieved.memories);

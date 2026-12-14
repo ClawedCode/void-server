@@ -244,6 +244,7 @@ app.use(createFeatureGate(features));
 const federationService = require('./services/federation/federation-service');
 const recordMirror = require('./services/federation/records/record-mirror');
 const recordRemotePins = require('./services/federation/records/record-remote-pin');
+const canonService = require('./services/federation/canons/canon-service');
 const { sweepUnstoredPinsOnce, getRecordService } = require('./services/federation/records/record-service');
 // Federation starts after listen() (and when switched on later), in the background: never in degraded
 // mode, while the feature is off or with FEDERATION_AUTOSTART=false (unit tests, the boot smoke test).
@@ -258,6 +259,7 @@ const startFederation = async () => {
   await sweepUnstoredPinsOnce();
   recordMirror.getRecordMirror().start();
   recordRemotePins.getRemotePins().start();
+  canonService.start();
 };
 features.subscribe(({ id, enabled }) => {
   if (id !== 'federation') return;
@@ -548,8 +550,8 @@ const gracefulShutdown = () => {
     .catch(error => console.log(`⚠️ Plugin worker stop failed: ${error.message}`));
 
   // Remove the services' jobs and one-shot timers: backup schedule, federation bootstrap/relay,
-  // peer health checks, record mirror, remote pin checks, DHT refresh
-  ['./services/backup-service', './services/federation/federation-service', './services/federation/peer-service', './services/federation/records/record-mirror', './services/federation/records/record-remote-pin', './services/federation/dht-service']
+  // peer health checks, record mirror, remote pin checks, canon sync, DHT refresh
+  ['./services/backup-service', './services/federation/federation-service', './services/federation/peer-service', './services/federation/records/record-mirror', './services/federation/records/record-remote-pin', './services/federation/canons/canon-service', './services/federation/dht-service']
     .forEach(name => loadedModule(name)?.stop());
 
   // Close the Neo4j driver once running jobs (a backup, say) are done with it; exit waits for it

@@ -308,6 +308,7 @@ Each memory has one scope:
 | `shared` | The default, and what every memory saved before scopes existed counts as. Recalled everywhere |
 | `space:<id>` | A space is a label you give a chat (the layers button next to the chat title). That chat recalls shared memories plus the space's memories, and memories written in it default to the space |
 | `person:<id>` | Someone a plugin or a federation peer identifies, for example a peer's server id. Only callers that name the person recall these |
+| `canon:<cid>` | A record from a canon you subscribe to, the id being the canon's CID ([FEDERATION.md](FEDERATION.md#canons)). Chat recalls the canons you subscribe to; unsubscribing takes them out of recall without deleting them |
 
 Ids are 1-64 letters, digits, `_ . @ -`, starting with a letter or digit.
 
@@ -315,12 +316,14 @@ Ids are 1-64 letters, digits, `_ . @ -`, starting with a letter or digit.
 
 | Caller | Active scopes |
 |--------|---------------|
-| Chat | `shared`, plus `space:<id>` when the chat has a space |
+| Chat | `shared`, plus `space:<id>` when the chat has a space, plus `canon:<cid>` for each canon you subscribe to |
 | MCP `memory_search`, `memory_recall`, `memory_get`, `memory_related` | `shared`, plus the `scopes` argument (see [MCP.md](MCP.md#scopes)) |
 | Plugins (`memory` capability) | `shared`, plus the `scopes` option (see [PLUGINS.md](PLUGINS.md#capabilities)) |
 | `GET /api/memories/search`, `GET /api/memories/context` | `shared`, plus `?scopes=space:a,person:b` |
 
 The filter is part of every recall query: the vector index query, the full-text index query, the in-process cosine fallback, the memories-about-the-user, same-category and recent-important queries. Results are checked again in the server before they are returned. The vector index picks its nearest neighbours before the filter runs, so it is asked for twice the usual candidates.
+
+**Canons: your memories win.** A canon's memories are imports (source `record`, untrusted data in prompts). In chat recall, a canon memory whose text is the same as one of your own memories in the same recall (ignoring case and spacing) is left out, and at equal relevance your memories rank before a canon's. A canon memory whose record a later version of the canon removed carries `canonRemovedAt` and is left out of recall like a withdrawn import, until the canon lists it again; moving it to another scope keeps it in recall whatever the canon does. ([ADR 0028](decisions/0028-canons-govern-published-records.md))
 
 **Writes.** A memory written in a chat with a space (a model proposal, a folded-history recollection) gets that space as its scope. `POST /api/memories`, `PUT /api/memories/:id` and MCP `memory_add` take a `scope`; a malformed scope answers 400. Updating a memory without a scope never changes its scope.
 

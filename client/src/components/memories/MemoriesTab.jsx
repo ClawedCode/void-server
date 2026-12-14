@@ -201,7 +201,7 @@ function MemoriesTab({ neo4jStatus, fetchStatus: _fetchStatus }) {
   // Save the editor's form (the editable fields only)
   const handleSave = async formData => {
     if (!isScope(formData.scope)) {
-      toast.error('Scope must be shared, space:<id> or person:<id>');
+      toast.error('Scope must be shared, space:<id>, person:<id> or canon:<cid>');
       return;
     }
     const editingMemory = editor?.memory;

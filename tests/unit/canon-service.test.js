@@ -1,0 +1,322 @@
+// Canon service (ADR 0028) on two servers with stubbed IPFS, peers, importer and graph: stewards sign and hand over,
+// proposals travel by CID, subscriptions bring records in under the canon's scope and unsubscribing only leaves recall.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const nacl = require('tweetnacl')
+const bs58Pkg = require('bs58')
+const bs58 = bs58Pkg.default || bs58Pkg
+
+const { createCanonService, applyProposals } = require('../../server/services/federation/canons/canon-service')
+const { createCanonStore } = require('../../server/services/federation/canons/canon-store')
+const { setBurnWeightSource } = require('../../server/services/federation/canons/canon-weights')
+const { cidOf } = require('../../server/services/federation/records/record-format')
+
+const keyOf = (seed) => {
+  const { publicKey, secretKey } = nacl.sign.keyPair.fromSeed(Buffer.alloc(32, seed))
+  return { key: bs58.encode(publicKey), secretKey }
+}
+const rec = (n) => cidOf(Buffer.from(`record ${n}`))
+
+// One server: its own data dir, wallet keys, IPFS blocks (shared between servers when `network` is given), peers
+// (other servers reached through their peer routes), a recording importer and an in-memory graph
+function server(t, { keys, network = null, name = 'server' }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `canon-${name}-`))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const byKey = new Map(keys.map((k) => [k.key, k]))
+  const blocks = network ?? new Map()
+  const features = new Set(['wallet', 'federation', 'ipfs'])
+  const peers = []
+  const imports = []
+  const memories = [] // { id, scope, root, removedAt }
+  const outcomes = new Map() // record cid -> outcome the importer answers
+  let tick = 0
+  const service = createCanonService({
+    store: createCanonStore({ dir: path.join(dir, 'canons') }),
+    file: path.join(dir, 'canon-subscriptions.json'),
+    wallet: {
+      author: () => keys[0]?.key ?? null,
+      holds: (key) => byKey.has(key),
+      sign: (author, message) => bs58.encode(nacl.sign.detached(Buffer.from(message, 'utf-8'), byKey.get(author).secretKey))
+    },
+    ipfs: {
+      getBlock: async (cid) => {
+        if (!blocks.has(cid)) throw new Error('not found')
+        return blocks.get(cid)
+      },
+      addDoc: async (bytes, cid) => {
+        blocks.set(cid, bytes)
+        return cid
+      }
+    },
+    peers: { list: () => peers },
+    fetchPeer: async (peer, p, options) => {
+      const docs = p.match(/^\/api\/federation\/canons\/([^/]+)\/docs$/)
+      if (docs) return { ok: true, status: 200, data: { success: true, docs: await peer.service.docsFor(docs[1]) } }
+      const one = p.match(/^\/api\/federation\/canons\/doc\/([^/]+)$/)
+      const bytes = one ? await peer.service.docBytes(one[1]) : null
+      return bytes && options.raw ? { ok: true, status: 200, bytes } : { ok: false, status: 404 }
+    },
+    importer: {
+      importForCanon: async (cid, options) => {
+        imports.push({ cid, ...options })
+        const outcome = outcomes.get(cid) ?? 'held'
+        if (outcome instanceof Error) throw outcome
+        if (outcome === 'accepted') memories.push({ id: `mem_${memories.length}`, scope: `canon:${options.canon}`, root: cid, removedAt: null })
+        return { cid, outcome, ...(outcome === 'held' && { inboxId: `inbox_${cid.slice(-16)}` }) }
+      }
+    },
+    graph: {
+      isAvailable: async () => true,
+      canonMemories: async (scope) => memories.filter((m) => m.scope === scope).map(({ id, root, removedAt }) => ({ id, root, removedAt })),
+      setCanonRemoved: async (scope, roots, at) => {
+        for (const m of memories) if (m.scope === scope && roots.includes(m.root)) m.removedAt = at
+      }
+    },
+    features: { isEnabled: (id) => features.has(id) },
+    now: () => new Date(Date.UTC(2026, 11, 13, 0, 0, tick++))
+  })
+  return { service, blocks, features, peers, imports, memories, outcomes, serverId: name, endpoint: `http://${name}.test` }
+}
+const peerOf = (s) => ({ serverId: s.serverId, trustLevel: 'trusted', endpoint: s.endpoint, service: s.service })
+const rejectsWith = (promise, status, pattern) => assert.rejects(promise, (e) => e.status === status && (!pattern || pattern.test(e.message)))
+
+const [a, b] = [keyOf(21), keyOf(22)]
+
+test('a steward creates a canon; one steward and threshold 1 makes it current at once', async (t) => {
+  const s = server(t, { keys: [a] })
+  const { cid } = await s.service.createCanon({ name: 'The Loom', records: [rec(1), rec(2)] })
+  const view = await s.service.view(cid)
+  assert.equal(view.head, cid)
+  assert.equal(view.seq, 1)
+  assert.deepEqual(view.stewards, [a.key])
+  assert.equal(view.steward, true)
+  assert.equal(view.scope, `canon:${cid}`)
+  assert.ok(s.blocks.has(cid), 'offered to IPFS')
+  const listed = await s.service.list()
+  assert.equal(listed.available, true)
+  assert.deepEqual(listed.canons.map((x) => x.canon), [cid])
+})
+
+test('signing needs the wallet; the creator must be a steward; bad fields are 400', async (t) => {
+  const s = server(t, { keys: [a] })
+  s.features.delete('wallet')
+  await rejectsWith(s.service.createCanon({ name: 'x' }), 409, /wallet feature is off/)
+  s.features.add('wallet')
+  await rejectsWith(s.service.createCanon({ name: 'x', stewards: [b.key] }), 400, /include your own key/)
+  await rejectsWith(s.service.createCanon({ name: '' }), 400, /Invalid canon: name/)
+  await rejectsWith(s.service.createCanon({ name: 'x', records: ['nope'] }), 400, /record CIDs/)
+  await rejectsWith(s.service.createCanon({ name: 'x', threshold: 2 }), 400, /threshold/)
+})
+
+test('only a steward drafts the next version, and only when something changes', async (t) => {
+  const s = server(t, { keys: [a] })
+  const { cid } = await s.service.createCanon({ name: 'Loom', records: [rec(1)] })
+  await rejectsWith(s.service.draftVersion(cid, {}), 400, /Nothing changes/)
+  const outsider = server(t, { keys: [b], network: s.blocks })
+  await outsider.service.importDoc(cid)
+  await rejectsWith(outsider.service.draftVersion(cid, { records: [] }), 403, /Only a steward/)
+  const v2 = await s.service.draftVersion(cid, { records: [rec(1), rec(3)], note: 'adds 3' })
+  assert.equal(v2.doc.seq, 2)
+  assert.equal((await s.service.view(cid)).head, v2.cid)
+})
+
+test('a proposal travels by CID and the steward accepts it in the next version', async (t) => {
+  const steward = server(t, { keys: [a], name: 'steward' })
+  const disciple = server(t, { keys: [b], name: 'disciple', network: steward.blocks })
+  const { cid: canon } = await steward.service.createCanon({ name: 'Loom', records: [rec(1)] })
+  await disciple.service.importDoc(canon)
+  await rejectsWith(disciple.service.propose(canon, { add: [rec(1)] }), 400, /Already in the canon/)
+  await rejectsWith(disciple.service.propose(canon, { remove: [rec(9)] }), 400, /Not in the canon/)
+  const proposal = await disciple.service.propose(canon, { add: [rec(4)], note: 'this one holds' })
+
+  // The steward fetches the proposal by its CID (from IPFS here)
+  const imported = await steward.service.importDoc(proposal.cid)
+  assert.deepEqual(imported, { cid: proposal.cid, kind: 'propose', canon })
+  let view = await steward.service.view(canon)
+  assert.equal(view.openProposals, 1)
+  assert.equal(view.proposals[0].weights.support.value, 1)
+
+  const v2 = await steward.service.draftVersion(canon, { accepts: [proposal.cid] })
+  assert.deepEqual(v2.doc.records, [rec(1), rec(4)])
+  assert.deepEqual(v2.doc.accepts, [proposal.cid])
+  view = await steward.service.view(canon)
+  assert.equal(view.proposals[0].status, 'accepted')
+  await rejectsWith(steward.service.draftVersion(canon, { accepts: [proposal.cid] }), 400, /already accepted/)
+})
+
+test('m-of-n: a second steward approves through a peer, and stewardship widens by the same rule', async (t) => {
+  const first = server(t, { keys: [a], name: 'first' })
+  const second = server(t, { keys: [b], name: 'second' })
+  first.peers.push(peerOf(second))
+  second.peers.push(peerOf(first))
+
+  // Early stewardship: one key
+  const { cid: canon } = await first.service.createCanon({ name: 'Loom', records: [rec(1)] })
+  // Hand over to two stewards, both needed from now on
+  await first.service.draftVersion(canon, { stewards: [a.key, b.key], threshold: 2 })
+  const v3 = await first.service.draftVersion(canon, { records: [rec(1), rec(2)] })
+  let view = await first.service.view(canon)
+  assert.equal(view.seq, 2)
+  assert.equal(view.pending, 1)
+  await rejectsWith(first.service.approveVersion(canon, v3.cid), 409, /already signed/)
+  await rejectsWith(first.service.draftVersion(canon, { records: [] }), 409, /already signed version/)
+
+  // The second steward fetches the canon from the first server's peer route (no IPFS here) and approves
+  second.features.delete('ipfs')
+  await second.service.subscribe(canon)
+  const approval = await second.service.approveVersion(canon, v3.cid)
+  assert.match(approval.cid, /^bafkrei/)
+  assert.equal((await second.service.view(canon)).head, v3.cid)
+
+  // The first server learns of the approval from its peer and agrees
+  await first.service.syncCanon(canon)
+  view = await first.service.view(canon)
+  assert.equal(view.head, v3.cid)
+  assert.deepEqual(view.versions.find((v) => v.cid === v3.cid).signers, [a.key, b.key].sort())
+})
+
+test('a genesis with a higher threshold waits for its co-stewards', async (t) => {
+  const first = server(t, { keys: [a], name: 'first' })
+  const second = server(t, { keys: [b], name: 'second', network: first.blocks })
+  const { cid: canon } = await first.service.createCanon({ name: 'Council', stewards: [a.key, b.key], threshold: 2, records: [rec(1)] })
+  assert.equal((await first.service.view(canon)).head, null)
+  await rejectsWith(first.service.propose(canon, { add: [rec(2)] }), 409, /no version that its stewards signed/)
+  await second.service.importDoc(canon)
+  await second.service.approveVersion(canon, canon)
+  assert.equal((await second.service.view(canon)).head, canon)
+})
+
+test('subscribing brings records in under the canon scope, settles outcomes and retries failures', async (t) => {
+  const steward = server(t, { keys: [a], name: 'steward' })
+  const reader = server(t, { keys: [], name: 'reader', network: steward.blocks })
+  const { cid: canon } = await steward.service.createCanon({ name: 'Loom', records: [rec(1), rec(2), rec(3)] })
+  reader.outcomes.set(rec(1), 'local')
+  reader.outcomes.set(rec(2), Object.assign(new Error('Could not fetch'), { status: 502 }))
+  const { sync } = await reader.service.subscribe(canon)
+  assert.deepEqual(reader.imports.map((i) => [i.cid, i.canon, i.name, i.auto]), [[rec(1), canon, 'Loom', false], [rec(2), canon, 'Loom', false], [rec(3), canon, 'Loom', false]])
+  assert.deepEqual(sync.imported.map((r) => r.outcome), ['local', 'error', 'held'])
+  assert.deepEqual(await reader.service.recallScopes(), [`canon:${canon}`])
+
+  // Next sync: the local one is settled, the failed and the held ones are tried again
+  reader.imports.length = 0
+  reader.outcomes.set(rec(2), 'accepted')
+  await reader.service.syncCanon(canon)
+  assert.deepEqual(reader.imports.map((i) => i.cid), [rec(2), rec(3)])
+  const view = await reader.service.view(canon)
+  assert.equal(view.subscription.active, true)
+  assert.equal(view.entries[rec(1)].outcome, 'local')
+  assert.equal(view.entries[rec(2)].outcome, 'accepted')
+
+  // A record with a memory in the canon scope is not asked for again
+  reader.imports.length = 0
+  await reader.service.syncCanon(canon)
+  assert.deepEqual(reader.imports.map((i) => i.cid), [rec(3)])
+})
+
+test('auto mode is the owner\'s choice per subscription', async (t) => {
+  const steward = server(t, { keys: [a], name: 'steward' })
+  const reader = server(t, { keys: [], name: 'reader', network: steward.blocks })
+  const { cid: canon } = await steward.service.createCanon({ name: 'Loom', records: [rec(1)] })
+  await rejectsWith(reader.service.subscribe(canon, { mode: 'trust-everything' }), 400, /mode/)
+  await reader.service.subscribe(canon, { mode: 'auto' })
+  assert.equal(reader.imports[0].auto, true)
+  await reader.service.setMode(canon, 'review')
+  assert.equal((await reader.service.view(canon)).subscription.mode, 'review')
+})
+
+test('a record the canon drops leaves recall, comes back when re-added, and nothing is deleted', async (t) => {
+  const steward = server(t, { keys: [a], name: 'steward' })
+  const reader = server(t, { keys: [], name: 'reader' })
+  reader.peers.push(peerOf(steward))
+  reader.features.delete('ipfs')
+  const { cid: canon } = await steward.service.createCanon({ name: 'Loom', records: [rec(1), rec(2)] })
+  reader.outcomes.set(rec(1), 'accepted')
+  reader.outcomes.set(rec(2), 'accepted')
+  await reader.service.subscribe(canon)
+  assert.equal(reader.memories.length, 2)
+
+  await steward.service.draftVersion(canon, { records: [rec(2)] })
+  const removed = await reader.service.syncCanon(canon)
+  assert.equal(removed.removed, 1)
+  assert.ok(reader.memories.find((m) => m.root === rec(1)).removedAt)
+  assert.equal(reader.memories.length, 2)
+
+  await steward.service.draftVersion(canon, { records: [rec(2), rec(1)] })
+  const back = await reader.service.syncCanon(canon)
+  assert.equal(back.restored, 1)
+  assert.equal(reader.memories.find((m) => m.root === rec(1)).removedAt, null)
+})
+
+test('unsubscribing only takes the scope out of recall; history and memories stay', async (t) => {
+  const steward = server(t, { keys: [a], name: 'steward' })
+  const reader = server(t, { keys: [], name: 'reader', network: steward.blocks })
+  const { cid: canon } = await steward.service.createCanon({ name: 'Loom', records: [rec(1)] })
+  reader.outcomes.set(rec(1), 'accepted')
+  await reader.service.subscribe(canon)
+  await reader.service.unsubscribe(canon)
+  assert.deepEqual(await reader.service.recallScopes(), [])
+  assert.equal(reader.memories.length, 1)
+  const view = await reader.service.view(canon)
+  assert.equal(view.subscription.active, false)
+  assert.deepEqual(view.history.map((h) => h.action), ['subscribe', 'unsubscribe'])
+  await rejectsWith(reader.service.unsubscribe(canon), 404)
+  // Unsubscribed: a sync fetches documents but imports nothing
+  reader.imports.length = 0
+  await reader.service.syncCanon(canon)
+  assert.deepEqual(reader.imports, [])
+  await reader.service.subscribe(canon)
+  assert.deepEqual(await reader.service.recallScopes(), [`canon:${canon}`])
+})
+
+test('at most eight canons are subscribed at once', async (t) => {
+  const steward = server(t, { keys: [a], name: 'steward' })
+  const reader = server(t, { keys: [], name: 'reader', network: steward.blocks })
+  const canons = []
+  for (let i = 0; i < 9; i++) canons.push((await steward.service.createCanon({ name: `Canon ${i}`, records: [] })).cid)
+  for (const canon of canons.slice(0, 8)) await reader.service.subscribe(canon)
+  await rejectsWith(reader.service.subscribe(canons[8]), 409, /At most 8/)
+})
+
+test('a document that does not verify, or cannot be found, is refused', async (t) => {
+  const s = server(t, { keys: [a] })
+  const junk = Buffer.from('not a canon')
+  s.blocks.set(cidOf(junk), junk)
+  await rejectsWith(s.service.importDoc(cidOf(junk)), 400, /Not a valid canon document/)
+  await rejectsWith(s.service.importDoc(rec(77)), 502, /Could not fetch/)
+  await rejectsWith(s.service.importDoc('nope'), 400, /Not a canon document CID/)
+  await rejectsWith(s.service.view(rec(77)), 404)
+})
+
+test('the peer routes serve held documents only', async (t) => {
+  const s = server(t, { keys: [a] })
+  const { cid, doc } = await s.service.createCanon({ name: 'Loom', records: [] })
+  assert.deepEqual(await s.service.docsFor(cid), [cid])
+  assert.deepEqual(JSON.parse((await s.service.docBytes(cid)).toString()), doc)
+  assert.equal(await s.service.docBytes(rec(5)), null)
+  assert.deepEqual(await s.service.docsFor('../etc'), [])
+})
+
+test('proposal weights are pluggable: a burn source adds verified burns of the records a proposal adds', async (t) => {
+  const steward = server(t, { keys: [a], name: 'steward' })
+  const { cid: canon } = await steward.service.createCanon({ name: 'Loom', records: [] })
+  await steward.service.propose(canon, { add: [rec(1), rec(2)] })
+  setBurnWeightSource(async (cid) => (cid === rec(1) ? { verified: true, amount: 1000, txs: ['tx1'] } : { verified: false, amount: 50, txs: ['tx2'] }))
+  t.after(() => setBurnWeightSource(null))
+  const [proposal] = (await steward.service.view(canon)).proposals
+  assert.deepEqual(proposal.weights.burn, { value: 1000, detail: { txs: 1 } })
+  assert.deepEqual((await steward.service.list()).weighers.map((w) => w.id), ['support', 'burn'])
+})
+
+test('applyProposals removes, then appends in order without repeats', () => {
+  assert.deepEqual(applyProposals([rec(1), rec(2)], [{ add: [rec(3), rec(1)], remove: [rec(2)] }, { add: [rec(3)], remove: [] }]), [rec(1), rec(3)])
+})
+
+test('sync without federation is refused', async (t) => {
+  const s = server(t, { keys: [a] })
+  const { cid } = await s.service.createCanon({ name: 'Loom', records: [] })
+  s.features.delete('federation')
+  await rejectsWith(s.service.syncCanon(cid), 409, /federation feature is off/)
+})

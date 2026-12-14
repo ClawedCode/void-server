@@ -1,0 +1,34 @@
+// client/src/components/federation/canonsView.js: pure helpers behind the Federation Canons tab.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+
+const load = () => import('../../client/src/components/federation/canonsView.js')
+const A = 'bafkreiffpnjpyhcrcmjkszxyjnbd63lvm4hictvujyzfkwx6lkikyrktdy'
+const B = 'bafkreih2mbnajd47ewj3oislavoxewnaotyjder6slyo77ikg3wbzckf6e'
+
+test('parseCidList keeps valid CIDs in order without repeats and names the rest', async () => {
+  const { parseCidList } = await load()
+  assert.deepEqual(parseCidList(`${A}\n${B}, ${A}  nope\n\n`), { cids: [A, B], invalid: ['nope'] })
+  assert.deepEqual(parseCidList(''), { cids: [], invalid: [] })
+})
+
+test('stewardLine reads the threshold in words', async () => {
+  const { stewardLine } = await load()
+  assert.equal(stewardLine(1, ['k']), '1 of 1 steward signs each change')
+  assert.equal(stewardLine(2, ['k', 'l', 'm']), '2 of 3 stewards sign each change')
+  assert.equal(stewardLine(null, []), 'No stewards')
+})
+
+test('labels for outcomes, statuses, subscriptions and weights', async () => {
+  const { outcomeLabel, versionStatusLabel, subscriptionLine, weightLine, shortCid, isCid } = await load()
+  assert.equal(outcomeLabel('local'), 'You already have it')
+  assert.equal(outcomeLabel(undefined), 'Not tried yet')
+  assert.equal(versionStatusLabel('pending'), 'Waiting for signatures')
+  assert.equal(subscriptionLine({ active: true, mode: 'auto' }), 'Subscribed, records accepted automatically')
+  assert.equal(subscriptionLine({ active: false, unsubscribedAt: 'x' }), 'Unsubscribed: its memories are out of recall')
+  assert.equal(subscriptionLine(null), 'Not subscribed')
+  assert.equal(weightLine({ support: { value: 2 }, burn: { value: 1000 } }, [{ id: 'support', label: 'Support' }, { id: 'burn', label: 'Burned' }]), 'Support 2 · Burned 1000')
+  assert.equal(shortCid(A), `${A.slice(0, 12)}…${A.slice(-6)}`)
+  assert.equal(isCid(A), true)
+  assert.equal(isCid('Qm123'), false)
+})

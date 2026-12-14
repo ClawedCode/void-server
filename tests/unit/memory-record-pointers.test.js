@@ -104,7 +104,7 @@ test('related memories: withdrawn: false leaves withdrawn imports out in the que
   t.mock.method(service, 'read', async (cypher, params) => { calls.push({ cypher, params }); return [] })
   await service.getRelatedMemories('mem_1', 4, { withdrawn: false })
   await service.getRelatedMemories('mem_1', 4)
-  assert.match(calls[0].cypher, /\(\$withdrawn OR NOT \(coalesce\(related\.source, ''\) = 'record' AND related\.recordWithdrawnAt IS NOT NULL AND related\.recordKeptAt IS NULL\)\)/)
+  assert.match(calls[0].cypher, /\(\$withdrawn OR NOT \(coalesce\(related\.source, ''\) = 'record' AND \(\(related\.recordWithdrawnAt IS NOT NULL AND related\.recordKeptAt IS NULL\) OR \(related\.canonRemovedAt IS NOT NULL AND coalesce\(related\.scope, ''\) STARTS WITH 'canon:'\)\)\)\)/)
   assert.ok(calls[0].cypher.indexOf('$withdrawn') < calls[0].cypher.indexOf('LIMIT'))
   assert.equal(calls[0].params.withdrawn, false)
   assert.equal(calls[1].params.withdrawn, true, 'the owner\'s related list keeps them')

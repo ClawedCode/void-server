@@ -5,9 +5,12 @@ export const SHARED = 'shared';
 const ID = '[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}';
 const SPACE_ID = new RegExp(`^${ID}$`);
 const NAMED_SCOPE = new RegExp(`^(space|person):${ID}$`);
+// A subscribed canon's records: the canon's genesis CID (docs/FEDERATION.md, Canons)
+const CANON_SCOPE = /^canon:bafkrei[a-z2-7]{52}$/;
 
 export const isScope = value =>
-  value === SHARED || (typeof value === 'string' && NAMED_SCOPE.test(value));
+  value === SHARED ||
+  (typeof value === 'string' && (NAMED_SCOPE.test(value) || CANON_SCOPE.test(value)));
 export const isSpaceId = value => typeof value === 'string' && SPACE_ID.test(value);
 
 export const scopeOf = memory => memory?.scope || SHARED;
@@ -15,11 +18,13 @@ export const scopeOf = memory => memory?.scope || SHARED;
 export const scopeLabel = scope => {
   if (!scope || scope === SHARED) return 'Shared';
   const [kind, id] = scope.split(/:(.*)/);
+  if (kind === 'canon') return `Canon: ${id.slice(0, 12)}…${id.slice(-6)}`;
   return `${kind === 'space' ? 'Space' : kind === 'person' ? 'Person' : kind}: ${id}`;
 };
 
 export const scopeBadgeClass = scope => {
   if (!scope || scope === SHARED) return 'bg-surface text-text-secondary border-border';
+  if (scope.startsWith('canon:')) return 'bg-success/10 text-success border-success/30';
   return scope.startsWith('person:')
     ? 'bg-info/15 text-info border-info/30'
     : 'bg-highlight/15 text-highlight border-highlight/30';

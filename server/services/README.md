@@ -11,6 +11,7 @@ Business logic behind the Express routes in `server/routes/`. Shared helpers liv
 | Memory graph (Neo4j) | `memory-*.js`, `embedding-service.js`, `embedding-models.js`, `neo4j-service.js`, `neo4j-launcher.js`, `neo4j-export.js` |
 | MCP server | `mcp/` |
 | Federation (identity, peers, DHT, relay, memory and audio sync, marketplace, token gate, the Overview snapshot) | `federation/` |
+| Published records and canons (signed, append-only; ADR 0014, 0028) | `federation/records/`, `federation/canons/` |
 | IPFS | `ipfs-service.js` (memory pinning: `federation/memory-ipfs-service.js`) |
 | Wallet and ritual signing | `wallet/` (its HTTP routes: `server/routes/wallet.js`) |
 | Plugin install, updates, catalog | `plugin-manager/` |

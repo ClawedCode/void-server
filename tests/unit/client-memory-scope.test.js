@@ -51,3 +51,12 @@ test('a published record has its own inbox kind label', async () => {
   const { inboxKindLabel } = await load()
   assert.equal(inboxKindLabel('record'), 'Published record')
 })
+
+test('a canon scope is valid, labelled by its short CID and badged apart', async () => {
+  const { isScope, scopeLabel, scopeBadgeClass } = await load()
+  const canon = 'canon:bafkreiffpnjpyhcrcmjkszxyjnbd63lvm4hictvujyzfkwx6lkikyrktdy'
+  assert.equal(isScope(canon), true)
+  assert.equal(isScope('canon:abc'), false)
+  assert.equal(scopeLabel(canon), 'Canon: bafkreiffpnj…yrktdy')
+  assert.match(scopeBadgeClass(canon), /success/)
+})

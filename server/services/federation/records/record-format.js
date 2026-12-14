@@ -261,6 +261,13 @@ const isSmallOrder = (key) => {
   return SMALL_ORDER_Y.includes(y.toString('hex'))
 }
 
+// The problem with a base58 Ed25519 public key used as an author or steward, or null
+const publicKeyProblem = (s) => {
+  const key = publicKeyBytes(s)
+  if (!key) return 'must be a base58 Ed25519 public key'
+  return isSmallOrder(key) ? 'must not be a small-order Ed25519 point' : null
+}
+
 // The first problem with a record's fields (everything but whether the signature is valid), or null
 function shapeProblem(r) {
   if (!isPlainObject(r) || !sameKeys(r, FIELDS)) return `a record must have exactly the fields ${FIELDS.join(', ')}`
@@ -339,6 +346,12 @@ function buildRecord({ kind, author, createdAt, prev, root, target, memory, note
 
 module.exports = {
   MAX_RECORD_BYTES,
+  // Shared with the canon format (canons/canon-format.js), which signs and addresses its documents the same way
+  isPlainObject,
+  isIsoUtc,
+  isWellFormed,
+  publicKeyProblem,
+  signedBy,
   MAX_NOTE,
   KINDS,
   canonicalBytes,

@@ -60,7 +60,7 @@ const scopesOf = (args) => {
 
 const scopeOfArg = (args) => {
   if (args?.scope === undefined) return undefined
-  if (!isScope(args.scope)) throw new ToolError('scope must be "shared", "space:<id>" or "person:<id>"')
+  if (!isScope(args.scope)) throw new ToolError('scope must be "shared", "space:<id>", "person:<id>" or "canon:<cid>"')
   return args.scope
 }
 
@@ -203,7 +203,7 @@ const createMemoryTools = ({ memory = defaultMemory } = {}) => {
         content: { type: 'string', description: `The memory text (at most ${LIMITS.MAX_ADD_CHARS} characters)` },
         category: { type: 'string', description: 'One of the memory categories (emergence, liminal, quantum, glitch, void, economic, social); inferred from the text when omitted' },
         importance: { type: 'number', minimum: 0, maximum: 1, description: 'How important the memory is, 0 to 1 (default 0.5)' },
-        scope: { type: 'string', description: 'Where the memory is recalled: "shared" (default, everywhere), "space:<id>" or "person:<id>"' }
+        scope: { type: 'string', description: 'Where the memory is recalled: "shared" (default, everywhere), "space:<id>", "person:<id>" or "canon:<cid>" (a subscribed canon)' }
       },
       required: ['content']
     },

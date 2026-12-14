@@ -421,7 +421,61 @@ const createRecordImporter = ({ store, ipfs, maxRecords = DEFAULT_MAX_RECORDS, r
 
   const applyMirrored = serially(applyOne)
 
-  return { fetchWithDependencies, importByCid, applyMirrored }
+  // A record a subscribed canon lists (ADR 0028), fetched and stored like an import by CID, then held in the memory
+  // inbox with the canon's scope; with `auto` (the owner's choice for that subscription) the item is approved at
+  // once through the same approval path. The owner's local layer wins: a record any memory here already points at
+  // (the owner's own, imported, or from another canon) is not held again. Resolves { outcome, ... } where outcome is
+  // one of in-canon (a memory with this scope points at it), local, own, withdrawn, not-root, pending, held,
+  // accepted, decided (the owner approved or dismissed it in the last 30 days) or full (the inbox is full).
+  const importOneForCanon = async (fetched, { canon, name, auto }) => {
+    const { cid, record, root } = fetched
+    if (record.kind !== 'publish') return { cid, outcome: 'not-root' }
+    const scope = `canon:${canon}`
+    const loaded = await records.lineageOf(root)
+    if (!loaded) throw new HttpError(409, ROOT_UNAVAILABLE)
+    const { lineage } = loaded
+    const [memory] = await graph.memoriesByRoot(root)
+    if (memory) return { cid, outcome: memory.scope === scope ? 'in-canon' : 'local', memoryId: memory.id }
+    const [own] = await graph.ownMemoriesByRoot(root)
+    if (own) return { cid, outcome: 'local', memoryId: own.id }
+    if (await store.isOwn(root)) return { cid, outcome: 'own' }
+    if (lineage.withdrawn) return { cid, outcome: 'withdrawn' }
+    const pending = await pendingFor(root)
+    if (pending) return { cid, outcome: 'pending', inboxId: pending.id }
+    const head = lineage.versions.find((v) => v.cid === lineage.head)
+    const inboxId = await hold({
+      kind: 'record',
+      reason: `In canon ${name} by ${shortAuthor(lineage.author)}`,
+      source: { cid: lineage.head, root, author: lineage.author, canon },
+      proposed: { ...proposedOf(head, now()), scope }
+    }).catch((err) => {
+      if (err?.code === RECENTLY_DECIDED) return 'decided'
+      if (err?.code === INBOX_FULL) return 'full'
+      throw err
+    })
+    if (inboxId === 'decided' || inboxId === 'full') return { cid, outcome: inboxId }
+    if (!auto) return { cid, outcome: 'held', inboxId }
+    // Approval runs outside the import queue: its record hook takes the pin-and-store lock
+    return { cid, outcome: 'held', inboxId, approve: true }
+  }
+  const importForCanonInTurn = serially(importOneForCanon)
+
+  const importForCanon = async (cid, options) => {
+    const off = Object.keys(FEATURE_OFF).filter((id) => !features.isEnabled(id))
+    if (off.length) throw new HttpError(409, off.map((id) => FEATURE_OFF[id]).join(' '))
+    if (!(await graph.isAvailable())) throw new HttpError(503, 'Neo4j is not connected: importing a record needs the graph database')
+    const result = await importForCanonInTurn(await fetchWithDependencies(cid), options)
+    if (!result.approve) return result
+    const approved = await inbox.approve(result.inboxId).then((answer) => answer, (err) => {
+      console.log(`⚠️ Canon record ${cid} held as ${result.inboxId}: approving it automatically failed (${err?.status || err?.message})`)
+      return null
+    })
+    return approved
+      ? { cid, outcome: 'accepted', memoryId: approved.memory.id }
+      : { cid, outcome: 'held', inboxId: result.inboxId }
+  }
+
+  return { fetchWithDependencies, importByCid, applyMirrored, importForCanon }
 }
 
 // After the owner approves a record item: point the memory at the version that was proposed
