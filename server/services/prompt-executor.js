@@ -10,6 +10,10 @@ const chatFold = require('./chat-fold');
 const chatSettings = require('./chat-settings');
 const aiProvider = require('./ai-provider');
 const memoryQueryService = require('./memory-query-service');
+const { getRetrievalSettings } = require('./memory-retrieval-settings');
+const { planContextBudget } = require('./memory-scoring');
+const { assignRefs, buildCitations } = require('./memory-citations');
+const { estimateTokens } = require('../lib/token-estimate');
 const memoryExtractor = require('./memory-extractor');
 const { getNeo4jService } = require('./neo4j-service');
 const memoryScope = require('./memory-scope');
@@ -259,29 +263,40 @@ async function executeChat(chatId, userMessage, options = {}) {
   // Chat history for context (without the message just added)
   const { lines: chatHistory, fold } = await buildChatHistory(chatId, added.message.id, resolvedForLog, options);
 
-  // Query relevant memories if Neo4j is available and memory is enabled
+  // Query relevant memories if Neo4j is available and memory is enabled. The memories fill a token budget
+  // (recall settings), which grows while a folded chat's history leaves room in its own budget.
   let memoryContext = '';
   let relevantMemories = [];
   let memorySearch = null;
+  let memorySelection = null;
   const neo4j = getNeo4jService();
   const globalMemoryEnabled = neo4j.isMemoryEnabled();
   const useMemory = globalMemoryEnabled && options.useMemory !== false; // Check both global and per-request
+  const recall = getRetrievalSettings();
 
   if (useMemory && await neo4j.isAvailable()) {
+    const { folding } = chatSettings.getChatSettings();
+    const budget = planContextBudget({
+      baseTokens: recall.context.budgetTokens,
+      historyTokens: estimateTokens(chatHistory),
+      historyBudgetTokens: folding.enabled ? folding.budgetTokens : null
+    });
     const retrieved = await memoryQueryService.retrieveRelevantMemories({
       message: userMessage,
       userHandle: options.userHandle,
       category: template.category || options.category,
-      limit: 5,
+      budgetTokens: budget.budgetTokens,
       // Shared memories plus the chat's space, if it has one
       scopes: memoryScope.chatScopes(chat)
-    });
-    relevantMemories = retrieved.memories;
+    }, { settings: recall });
+    // Labelled M1, M2, ... in prompt order, so the reply can cite them
+    relevantMemories = assignRefs(retrieved.memories);
     memorySearch = retrieved.search;
+    memorySelection = retrieved.selection && { ...retrieved.selection, baseTokens: budget.baseTokens, borrowedTokens: budget.borrowedTokens };
 
     if (relevantMemories.length > 0) {
-      memoryContext = memoryQueryService.formatMemoriesForPrompt(relevantMemories);
-      console.log(`🧠 Retrieved ${relevantMemories.length} relevant memories for chat (search: ${memorySearch?.mode || 'none'})`);
+      memoryContext = memoryQueryService.formatMemoriesForPrompt(relevantMemories, { cite: recall.citations.enabled });
+      console.log(`🧠 Retrieved ${relevantMemories.length} relevant memories for chat (search: ${memorySearch?.mode || 'none'}, ${memorySelection?.usedTokens ?? 0}/${budget.budgetTokens} tokens)`);
     }
   } else if (!useMemory) {
     console.log(`🧠 Memory disabled for this request`);
@@ -349,8 +364,8 @@ async function executeChat(chatId, userMessage, options = {}) {
 
   // Recalled memories and why each matched (search mode, sources, ranks); nothing to show with memory off
   const memoryDebug = useMemory
-    ? memoryQueryService.buildMemoryDebug(relevantMemories, memorySearch)
-    : { memorySearch: null, memoriesRetrieved: [] };
+    ? memoryQueryService.buildMemoryDebug(relevantMemories, memorySearch, memorySelection)
+    : { memorySearch: null, memorySelection: null, memoriesRetrieved: [] };
 
   // Build debug info if requested
   const debugInfo = options.debug ? {
@@ -394,6 +409,9 @@ async function executeChat(chatId, userMessage, options = {}) {
     memoriesProposed = extracted.memoriesProposed || 0;
   }
 
+  // Which memories the reply drew on: every memory in the prompt, and where the reply cites each by its label
+  const citations = buildCitations(relevantMemories, cleanedContent);
+
   // Log turn response
   await chatService.logTurnResponse(chatId, turnNumber, {
     timestamp: new Date().toISOString(),
@@ -411,6 +429,8 @@ async function executeChat(chatId, userMessage, options = {}) {
     timestamp: new Date().toISOString(),
     retrieved: memoryDebug.memoriesRetrieved,
     search: memoryDebug.memorySearch,
+    selection: memoryDebug.memorySelection,
+    citations,
     created: memoriesExtracted,
     memoryContextUsed: memoryContext || null
   });
@@ -426,6 +446,7 @@ async function executeChat(chatId, userMessage, options = {}) {
       memoriesUsed: relevantMemories.length,
       memoriesCreated: memoriesExtracted,
       memoriesProposed,
+      ...(citations.length && { citations }),
       ...(result.servedBy && { servedBy: result.servedBy }),
       ...(result.fallbackFrom && { fallbackFrom: result.fallbackFrom }),
       ...(policy && { policy }),
@@ -442,6 +463,7 @@ async function executeChat(chatId, userMessage, options = {}) {
     memoriesUsed: relevantMemories.length,
     memoriesCreated: memoriesExtracted,
     memoriesProposed,
+    citations,
     ...(result.servedBy && { servedBy: result.servedBy }),
     ...(result.fallbackFrom && { fallbackFrom: result.fallbackFrom }),
     ...(policy && { policy }),
