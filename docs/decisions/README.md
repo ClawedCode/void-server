@@ -23,6 +23,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0017](0017-embedding-model-versioning.md) | Every memory records the model that embedded it | Accepted |
 | [0018](0018-response-quality-signals.md) | Response quality: separate local signals, never one score | Accepted |
 | [0019](0019-explainable-memory-recall.md) | Memory recall is explainable: graph in the fusion, decay shielded by importance, budgeted context, cited replies | Accepted |
+| [0020](0020-shared-tracks-carry-samples-by-hash.md) | Shared Strudel tracks carry their sample files by hash | Accepted |
 | [0025](0025-chat-retries-reasoning-and-local-voice.md) | Chat: retries are branches, reasoning is kept apart, voice stays on the device | Accepted |
 
 ## Writing a new record

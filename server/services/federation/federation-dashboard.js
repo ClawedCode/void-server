@@ -1,7 +1,7 @@
 // The Federation page's Overview: one read-only snapshot of the network as this server sees it, put
 // together from the services that already hold each part. Nothing here contacts a peer, signs or sends
 // anything; the only outside lookup is the relay auth wallet's $CLAWED balance (the token gate's cached
-// RPC read, the same one GET /relay/status makes).
+// RPC read, the same one GET /relay/status makes; it fails to the last balance read, never to 0).
 //
 //   peers    every peer in data/federation/peers.json but blocked ones, with how it is reached, whether
 //            it is on the relay now, its health, and its last memory sync, audio sync and record mirror run
@@ -160,33 +160,41 @@ function createFederationDashboard({ federation, relayWallet, memorySync, audioS
     await memorySync.isAvailable() ? { available: true, stats: await memorySync.getStats() } : { available: false }
   ))
 
-  // A read that answers updates the last known balance, also after the snapshot stopped waiting for it
-  const readBalance = (publicKey) => tokenGate.getClawedBalance(publicKey).then((balance) => {
-    caches.balances.set(publicKey, { balance, at: new Date(now()).toISOString() })
-    return balance
+  // A read that answers updates the last known balance, also after the snapshot stopped waiting for it. The
+  // token gate itself answers its last balance read (stale) when the RPC fails, and rejects only without one.
+  const readBalance = (publicKey) => tokenGate.readClawedBalance(publicKey, { remember: true }).then((read) => {
+    caches.balances.set(publicKey, { balance: read.balance, at: read.at, stale: read.stale })
+    return read
   })
 
-  // The relay wallet's standing. Without a fresh balance: the last one read, marked stale; without any (no
-  // wallet, or the wallet or balance could not be read) the lowest tier
+  // The relay wallet's standing. Without a fresh balance: the last one read, marked stale; without any, the
+  // lowest tier for no wallet, and an unknown tier (null, gates open: null) when it could not be read
   const tokenPart = async () => {
     const { token, tiers, features } = tokenGate.getConfig()
     const wallet = await section(relayWallet)
     const authWallet = wallet.ok ? wallet.value : null
     const fresh = authWallet?.publicKey ? await section(() => readBalance(authWallet.publicKey)) : { ok: false }
-    // A fresh read is in the cache by now; without one, the entry there is the last balance read
-    const entry = authWallet?.publicKey ? caches.balances.get(authWallet.publicKey) : null
+    // A fresh read is in the cache by now; without one, the entry there is the last balance read, used for
+    // as long as the token gate would use it (an hour)
+    const cached = authWallet?.publicKey ? caches.balances.get(authWallet.publicKey) : null
+    const entry = cached && (fresh.ok || now() - Date.parse(cached.at) <= tokenGate.LAST_KNOWN_TTL_MS) ? cached : null
     const balance = entry ? entry.balance : null
     const available = balance !== null
+    const reason = available ? null : wallet.ok && !authWallet ? 'no-wallet' : 'lookup-failed'
+    // No wallet holds nothing (the lowest tier); a balance that could not be read is unknown, not 0
+    const standing = reason === 'lookup-failed'
+      ? { tier: null, nextTier: null, gates: tierStanding(0, { tiers, gates: features }).gates.map((gate) => ({ ...gate, open: null })) }
+      : tierStanding(available ? balance : 0, { tiers, gates: features })
     return {
       symbol: token.symbol,
       wallet: authWallet ? { publicKey: authWallet.publicKey, label: advertisedText(authWallet.label) } : null,
       tiers,
       available,
-      stale: available && !fresh.ok,
+      stale: available && (!fresh.ok || entry.stale),
       checkedAt: entry ? entry.at : null,
-      reason: available ? null : wallet.ok && !authWallet ? 'no-wallet' : 'lookup-failed',
+      reason,
       balance,
-      ...tierStanding(available ? balance : 0, { tiers, gates: features })
+      ...standing
     }
   }
 
