@@ -4,6 +4,8 @@ const assert = require('node:assert/strict')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+// Before any server module loads: PUT /connections/context saves settings under the data folder
+process.env.VOID_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-routes-data-'))
 const express = require('express')
 const { loadOrCreateKey, getKey } = require('../../server/services/owner-key-service')
 const { ownerGate } = require('../../server/middleware/owner-gate')

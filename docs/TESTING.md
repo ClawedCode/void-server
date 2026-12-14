@@ -90,7 +90,7 @@ Pass the service to factories that take an `embedding` dependency (`createHybrid
 
 `npm run smoke` (`scripts/smoke-boot.js`) starts `node server/index.js` in lite mode (`VOID_LITE_MODE=true`, so no Neo4j, IPFS or Ollama) with a throwaway `VOID_DATA_DIR`, a minimal allowlisted environment and a random free port. It passes when `GET /health` returns 200 within 30s, the process is still running 2s later, API routes refuse callers without the owner key, `GET /api/system/health` answers with the owner key, and SIGTERM makes it exit 0 within 15s. It never touches `data/` or a server already running on the default ports. CI runs it after the unit tests.
 
-`VOID_DATA_DIR` (default `<repo>/data`) relocates the whole data directory for any server run.
+`VOID_DATA_DIR` (default `<repo>/data`) relocates the whole data directory for any server run. Under the node:test runner (`node --test`, which sets `NODE_TEST_CONTEXT`) without `VOID_DATA_DIR`, `server/utils/data-dir.js` uses a fresh temporary directory instead, so running one test file directly in a real checkout never reads or overwrites `data/` (`tests/unit/guards/test-data-dir.test.js`). A test that needs to know where its files went sets `VOID_DATA_DIR` to its own temp dir before requiring server modules.
 
 ## Built-Client Smoke Run
 
