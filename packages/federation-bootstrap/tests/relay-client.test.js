@@ -286,6 +286,10 @@ const SEALED_VECTORS = {
     encrypted: { nonce: 'q83vEjRWeJCrze8SNFZ4kKvN7xI0Vng=', ciphertext: 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=', encoding: 'base64' },
     signature: '5WFm4DfKhEK4PUkXYS5UYfSffnVKFjD2quMkxuoHUnBMbmmEAhk3qejFSpVK8bp5QFWDitTAuYc7bBTr77YA2URy'
   },
+  // What a server that takes relay:sealed registers with: its manifest and relayFeatures
+  registration: { ...MANIFEST, serverId: 'void-peer0002', relayFeatures: ['sealed'] },
+  // What the hub answers registration with when it carries relay:sealed
+  registered: { success: true, peers: [], features: ['sealed'] },
   // What the sender emits (relay:sealed, with an acknowledgement)
   request: (messageId) => ({ to: 'void-peer0002', envelope: SEALED_VECTORS.envelope, messageId }),
   // What the hub delivers to the peer (relay:sealed, with an acknowledgement)
@@ -294,9 +298,11 @@ const SEALED_VECTORS = {
   answer: { success: true, sealedResponse: { fromServerId: 'void-peer0002', encrypted: { nonce: 'AAAA', ciphertext: 'AAAA', encoding: 'base64' }, signature: '1' } }
 }
 
-const joinHub = async (t, hub, serverId) => {
-  const client = createRelayClient({ relayUrl: hub.url, allowPrivateRelay: true, identity: { serverId }, signAuth, manifest: () => ({ ...MANIFEST, serverId }) })
+// A client of `hub` registered as serverId; `sealed` answers relay:sealed (and so advertises it)
+const joinHub = async (t, hub, serverId, { sealed, ...options } = {}) => {
+  const client = createRelayClient({ relayUrl: hub.url, allowPrivateRelay: true, identity: { serverId }, signAuth, manifest: () => ({ ...MANIFEST, serverId }), ...options })
   t.after(() => client.disconnect())
+  if (sealed) client.onSealed(sealed)
   const registered = new Promise(resolve => client.once('registered', resolve))
   client.connect()
   await registered
@@ -306,27 +312,45 @@ const joinHub = async (t, hub, serverId) => {
 test('relay:sealed vectors: the frames the hub receives and delivers, the envelope byte for byte', async (t) => {
   assert.equal(fb.RELAY_EVENTS.SEALED, 'relay:sealed')
   assert.equal(fb.RELAY_FEATURES.SEALED, 'sealed')
+  assert.deepEqual(fb.SEALED_REFUSALS, { NOT_REGISTERED: 'not-registered', TOO_LARGE: 'too-large', TARGET_OFFLINE: 'target-offline', TARGET_UNSUPPORTED: 'target-unsupported', TARGET_TIMEOUT: 'target-timeout' })
+  // The hub's wait for the peer: above void-server's 10 s plugin handler limit, below the sender's own wait
+  assert.ok(fb.SEALED_DELIVERY_TIMEOUT_MS > 10000 && fb.SEALED_DELIVERY_TIMEOUT_MS < fb.SEALED_SEND_TIMEOUT_MS)
   assert.deepEqual(fb.sealedRequest('void-peer0002', SEALED_VECTORS.envelope, 'm-1'), SEALED_VECTORS.request('m-1'))
 
   const hub = await startRelayHub({ features: ['sealed'] })
   t.after(() => hub.close())
   const sender = await joinHub(t, hub, 'void-2f7b6559')
-  const peer = await joinHub(t, hub, 'void-peer0002')
-  assert.equal(sender.canSendSealed(), true)
   const delivered = []
-  peer.onSealed((from, envelope) => { delivered.push({ from, envelope }); return SEALED_VECTORS.answer })
+  await joinHub(t, hub, 'void-peer0002', { sealed: (from, envelope) => { delivered.push({ from, envelope }); return SEALED_VECTORS.answer } })
+  assert.equal(sender.canSendSealed(), true)
+  // Only the server that answers relay:sealed lists it when it registers
+  const registrations = hub.received.filter(([event]) => event === 'relay:register').map(([, m]) => m)
+  assert.deepEqual(registrations, [{ ...MANIFEST, serverId: 'void-2f7b6559' }, SEALED_VECTORS.registration])
 
-  const result = await sender.sendSealed('void-peer0002', SEALED_VECTORS.envelope)
-  assert.deepEqual(result, { ok: true, answer: SEALED_VECTORS.answer })
-  const [event, request] = hub.received.find(([e]) => e === 'relay:sealed')
-  assert.equal(event, 'relay:sealed')
+  assert.deepEqual(await sender.sendSealed('void-peer0002', SEALED_VECTORS.envelope), { ok: true, answer: SEALED_VECTORS.answer })
+  const [, request] = hub.received.find(([e]) => e === 'relay:sealed')
   assert.match(request.messageId, /^[0-9a-f-]{36}$/)
-  assert.deepEqual(request, SEALED_VECTORS.request(request.messageId))
-  assert.deepEqual(JSON.stringify(request), JSON.stringify(SEALED_VECTORS.request(request.messageId)))
+  assert.equal(JSON.stringify(request), JSON.stringify(SEALED_VECTORS.request(request.messageId)))
   assert.deepEqual(delivered, [{ from: 'void-2f7b6559', envelope: SEALED_VECTORS.envelope }])
+})
 
-  // A peer that is not connected: the hub says so
-  assert.deepEqual(await sender.sendSealed('void-absent00', SEALED_VECTORS.envelope), { ok: false, code: 'relay-refused', error: 'Target not connected' })
+test('the hub\'s refusals: before delivery they say why, after it the message is unconfirmed', async (t) => {
+  const hub = await startRelayHub({ features: ['sealed'], deliveryTimeoutMs: 100 })
+  t.after(() => hub.close())
+  const sender = await joinHub(t, hub, 'void-2f7b6559')
+  let slow = null
+  await joinHub(t, hub, 'void-peer0002', { sealed: () => slow || SEALED_VECTORS.answer })
+  await joinHub(t, hub, 'void-older003') // an older server: no relay:sealed listener, not advertised
+
+  assert.deepEqual(await sender.sendSealed('void-absent00', SEALED_VECTORS.envelope), { ok: false, code: 'peer-offline', error: 'Target not connected' })
+  assert.deepEqual(await sender.sendSealed('void-older003', SEALED_VECTORS.envelope), { ok: false, code: 'peer-unsupported', error: 'Target does not take sealed messages' })
+  // Delivered, and the peer's handler takes longer than the hub waits: it may yet have been taken
+  slow = new Promise(resolve => setTimeout(() => resolve(SEALED_VECTORS.answer), 400))
+  assert.deepEqual(await sender.sendSealed('void-peer0002', SEALED_VECTORS.envelope), { ok: false, code: 'relay-unconfirmed', error: 'Target did not answer' })
+  // A refusal this client does not know is not taken as "not delivered"
+  sender.socket.emit = (event, payload, ack) => ack({ success: false, code: 'something-new', error: 'Hub trouble' })
+  sender.socket.timeout = () => ({ emit: (event, payload, ack) => ack(null, { success: false, code: 'something-new', error: 'Hub trouble' }) })
+  assert.deepEqual(await sender.sendSealed('void-peer0002', SEALED_VECTORS.envelope), { ok: false, code: 'relay-unconfirmed', error: 'Hub trouble' })
 })
 
 test('an older hub is never sent relay:sealed: the send fails at once instead of waiting', async (t) => {
@@ -341,35 +365,45 @@ test('an older hub is never sent relay:sealed: the send fails at once instead of
   assert.equal(hub.received.some(([event]) => event === 'relay:sealed'), false)
 })
 
-test('a hub that takes relay:sealed and never answers costs one timeout, and a lost connection ends the wait', async (t) => {
+test('a hub that never answers costs one timeout per send and leaves nothing waiting, even with no default limit', async (t) => {
   const hub = await startRelayHub({ features: ['sealed'], sealed: 'drop' })
   t.after(() => hub.close())
-  const client = await joinHub(t, hub, 'void-2f7b6559')
-  assert.deepEqual(await client.sendSealed('void-peer0002', SEALED_VECTORS.envelope, { timeoutMs: 100 }),
-    { ok: false, code: 'relay-timeout', error: 'The relay hub did not answer in time' })
+  // void-server's client waits as long as it takes for sign-in and registration (ackTimeoutMs 0)
+  const client = await joinHub(t, hub, 'void-2f7b6559', { ackTimeoutMs: 0 })
+  const sends = Array.from({ length: 50 }, () => client.sendSealed('void-peer0002', SEALED_VECTORS.envelope, { timeoutMs: 5 }))
+  for (const result of await Promise.all(sends)) assert.deepEqual(result, { ok: false, code: 'relay-unconfirmed', error: 'The relay hub did not answer in time' })
+  assert.equal(client.pendingAnswers.size, 0)
+  assert.equal(Object.keys(client.socket.acks).length, 0) // socket.io's own acknowledgement callbacks
 
+  // The connection ending while waiting: the hub may have delivered it
   const waiting = client.sendSealed('void-peer0002', SEALED_VECTORS.envelope, { timeoutMs: 10_000 })
-  await until(() => hub.received.filter(([e]) => e === 'relay:sealed').length === 2)
+  await until(() => hub.received.filter(([e]) => e === 'relay:sealed').length === 51)
   client.disconnect()
-  assert.deepEqual(await waiting, { ok: false, code: 'relay-down', error: 'Disconnected from the relay hub' })
+  assert.deepEqual(await waiting, { ok: false, code: 'relay-unconfirmed', error: 'The connection to the relay hub ended before it answered' })
   assert.deepEqual(await client.sendSealed('void-peer0002', SEALED_VECTORS.envelope), { ok: false, code: 'relay-down', error: 'Not connected to the relay hub' })
   assert.equal(client.canSendSealed(), false)
 })
 
-test('sealed sends are bounded, and what arrives is checked before the handler sees it', async (t) => {
+test('sealed sends are bounded, and what arrives is checked and rate-limited before the handler sees it', async (t) => {
   const hub = await startRelayHub({ features: ['sealed'] })
   t.after(() => hub.close())
-  const client = await joinHub(t, hub, 'void-2f7b6559')
+  const client = await joinHub(t, hub, 'void-2f7b6559', { sealedRateLimit: { max: 3 } })
   assert.equal((await client.sendSealed('void-peer0002', { blob: 'x'.repeat(fb.MAX_SEALED_BYTES) })).code, 'too-large')
-  assert.equal((await client.sendSealed('', SEALED_VECTORS.envelope)).code, 'relay-refused')
+  assert.equal((await client.sendSealed('', SEALED_VECTORS.envelope)).code, 'invalid')
 
   const ack = (message) => new Promise(resolve => client.handleIncomingSealed(message, resolve))
-  assert.deepEqual(await ack({ from: 'void-x', envelope: SEALED_VECTORS.envelope }), { success: false, error: 'This server does not take sealed messages' })
   for (const bad of [null, {}, { from: 'void-x' }, { from: 'void-x', envelope: 'text' }, { from: 'void-x', envelope: [] }, { from: 7, envelope: {} }]) {
     assert.deepEqual(await ack(bad), { success: false, error: 'Malformed sealed message' }, JSON.stringify(bad))
   }
-  client.onSealed(() => { throw new Error('cannot open') })
+  assert.deepEqual(await ack({ from: 'void-x', envelope: {} }), { success: false, error: 'This server does not take sealed messages' })
+  let opened = 0
+  client.onSealed(() => { opened++; throw new Error('cannot open') })
   assert.deepEqual(await ack({ from: 'void-x', envelope: {} }), { success: false, error: 'cannot open' })
+  assert.deepEqual(await ack({ from: 'void-x', envelope: {} }), { success: false, error: 'cannot open' })
+  // The fourth from one sender in a window is refused before the handler opens it; another sender is not held up
+  assert.deepEqual(await ack({ from: 'void-x', envelope: {} }), { success: false, code: 'rate-limited', error: 'Too many sealed messages. Please slow down.' })
+  assert.equal(opened, 2)
+  assert.deepEqual(await ack({ from: 'void-y', envelope: {} }), { success: false, error: 'cannot open' })
   client.refuseSender = (from) => (from === 'void-blocked' ? { success: false, error: 'Peer is blocked' } : null)
   assert.deepEqual(await ack({ from: 'void-blocked', envelope: {} }), { success: false, error: 'Peer is blocked' })
 })

@@ -49,6 +49,13 @@ const { openSecureMessage, sealReply } = require('./secure-message');
 const { validateFederationEndpoint, sameEndpoint } = require('../../utils/endpoint-validation');
 
 const ACCEPT_JSON = { 'Accept': 'application/json' };
+// How the release before relay:sealed relayed a sealed plugin message (an addressed relay:message). Its sender
+// reads this answer as "does not take plugin messages" (secure-message.openReply), rather than unconfirmed.
+const LEGACY_RELAYED_SEALED = 'sealed_message';
+const LEGACY_RELAYED_SEALED_ANSWER = Object.freeze({
+  success: true,
+  response: { type: 'unknown', error: 'Sealed messages through the relay travel as relay:sealed now: this server takes them only that way' }
+});
 const BOOTSTRAP_JOB = 'federation-bootstrap';
 const BOOTSTRAP_INTERVAL = 5 * 60 * 1000; // 5 minutes
 const FEDERATION_DIR = path.join(DATA_DIR, 'federation');
@@ -389,6 +396,7 @@ class FederationService {
 
     // A sealed plugin message from a peer that can be reached only through the hub (relay:sealed)
     this.relayClient.onSealed((from, envelope) => this.receiveRelayedSealed(from, envelope));
+    this.relayClient.onMessage(LEGACY_RELAYED_SEALED, () => LEGACY_RELAYED_SEALED_ANSWER);
   }
 
   /**
@@ -415,8 +423,8 @@ class FederationService {
   /**
    * Hand a sealed envelope to the relay hub (relay:sealed) for a relay-only peer that is on the relay now.
    * Resolves like deliverSealed(): { ok: true, data } with the peer's answer (still to be opened: the hub
-   * passed it on), or { ok: false, code, error } with the relay client's code (relay-unsupported for a hub
-   * that cannot carry it, relay-timeout, relay-refused, relay-down); never rejects.
+   * passed it on), or { ok: false, code, error } with the relay client's code (sendSealed: relay-unsupported
+   * for a hub that cannot carry it, peer-offline, peer-unsupported, relay-unconfirmed, ...); never rejects.
    */
   async relaySealed(serverId, envelope, { timeout = 30000 } = {}) {
     const relay = this.relayClient;

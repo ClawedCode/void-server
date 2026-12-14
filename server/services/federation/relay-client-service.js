@@ -29,6 +29,7 @@ const { writeJsonAtomicSync } = require('../../lib/atomic-json');
 const { validateFederationEndpoint } = require('../../utils/endpoint-validation');
 const { checkPeerTrust, RELAY_METHOD, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('./peer-trust');
 const { FEDERATION_MAX_BODY_SIZE } = require('../../middleware/body-parser');
+const { FEDERATION_RATE_LIMIT } = require('../../routes/federation/rate-limits');
 
 // Default relay URL
 const { getRelayUrl } = require('./bootstrap-nodes');
@@ -80,7 +81,8 @@ class RelayClientService extends RelayClient {
   constructor() {
     // No limit on the hub's answers to sign-in and registration (the earlier client waited as long
     // as it took); the relay hub is this server's own setting, so it may be private (see connect())
-    super({ ackTimeoutMs: 0, maxPayloadBytes: FEDERATION_MAX_BODY_SIZE });
+    // Sealed messages through the hub are held to /message's limit, per sender, before they are opened
+    super({ ackTimeoutMs: 0, maxPayloadBytes: FEDERATION_MAX_BODY_SIZE, sealedRateLimit: FEDERATION_RATE_LIMIT });
     this.relayUrl = null;
     this.federationService = null;
   }

@@ -95,9 +95,18 @@ function readAnswer (service, serverId, requestNonce, data, transport) {
   return { ok: true, transport, reply }
 }
 
-// A relay failure (FederationService.relaySealed) as a send() code: a hub that cannot carry sealed messages is
-// relay-unsupported; one that took the message and did not answer may have delivered it (unconfirmed)
-const RELAY_CODES = { 'relay-unsupported': 'relay-unsupported', 'relay-timeout': 'unconfirmed', 'relay-refused': 'unreachable', 'relay-down': 'unreachable', 'too-large': 'too-large' }
+// A relay failure (FederationService.relaySealed, the relay client's sendSealed codes) as a send() code. Only
+// relay-unconfirmed may have reached the peer (the hub delivered it and the peer did not answer in time, or the
+// hub never answered), so only that one is unconfirmed rather than a failure that invites sending again.
+const RELAY_CODES = {
+  'relay-down': 'unreachable',
+  'relay-unsupported': 'relay-unsupported',
+  'too-large': 'too-large',
+  invalid: 'invalid',
+  'peer-offline': 'unreachable',
+  'peer-unsupported': 'unsupported',
+  'relay-unconfirmed': 'unconfirmed'
+}
 
 // What a failed delivery tells the sender: the relay's code, or the receiving server's own error when it sent one
 function readFailure (response, transport) {

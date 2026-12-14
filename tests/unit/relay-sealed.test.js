@@ -35,11 +35,12 @@ const server = (serverId) => {
 const knowsOnRelay = (a, b, trustLevel = 'seen') =>
   a.peers.set(b.identity.serverId, { serverId: b.identity.serverId, publicKey: b.identity.publicKey, endpoint: `relay://${b.identity.serverId}`, trustLevel })
 
-// Signs `s` in to the hub with void-server's relay client and resolves once it has registered
-const onHub = async (t, s) => {
+// Signs `s` in to the hub with void-server's relay client and resolves once it has registered; an `older` server
+// has no relay:sealed handler, so it does not list the feature when it registers
+const onHub = async (t, s, { older = false } = {}) => {
   const client = new RelayClientService()
   s.relayClient = client
-  s.setupRelayMessageHandlers()
+  if (!older) s.setupRelayMessageHandlers()
   // void-server's client tells the page, not listeners, that it registered
   const onRegistered = client.onRegistered.bind(client)
   const registered = new Promise(resolve => { client.onRegistered = (...args) => { onRegistered(...args); resolve() } })
@@ -51,8 +52,8 @@ const onHub = async (t, s) => {
 
 // A hub (with `options`) and two servers on it that know each other through it only, with the echo plugin:
 // B answers through the shared registry (where the /message route and the relay hand plugin messages), A sends
-// through a registry of its own
-async function setup (t, options) {
+// through a registry of its own. The echo handler takes `waitMs` before it answers.
+async function setup (t, { olderPeer = false, ...options } = {}) {
   for (const method of ['log', 'error']) t.mock.method(console, method, () => {})
   t.mock.method(walletService, 'getWalletGroups', () => [{ name: 'Main', addresses: [{ publicKey: WALLET, label: 'Main' }] }])
   t.mock.method(walletService, 'signMessage', (publicKey, message) => ({ success: true, publicKey, message, signature: bs58.encode(nacl.sign.detached(Buffer.from(message, 'utf8'), wallet.secretKey)) }))
@@ -66,20 +67,23 @@ async function setup (t, options) {
   knowsOnRelay(a, b)
   knowsOnRelay(b, a)
   const relayA = await onHub(t, a)
-  const relayB = await onHub(t, b)
+  const relayB = await onHub(t, b, { older: olderPeer })
   relayA.connectedPeers.set(b.identity.serverId, {}) // as the hub would announce B
 
   const heard = []
   const shared = getFederationMessages()
   t.after(() => shared.unregisterPlugin('void-plugin-echo'))
-  shared.forPlugin('void-plugin-echo', { inTree: true }).onMessage('say', (payload, { from, transport }) => {
+  shared.forPlugin('void-plugin-echo', { inTree: true }).onMessage('say', async (payload, { from, transport }) => {
     heard.push(payload)
+    if (payload.waitMs) await new Promise(resolve => setTimeout(resolve, payload.waitMs))
     return { from: from.serverId, transport }
   })
   const echoA = createFederationMessages({ federation: () => a, isEnabled: () => true, isAllowed: () => true, log: () => {} }).forPlugin('void-plugin-echo')
   const send = (payload = { text: 'across the hub' }, options) => echoA.send(b.identity.serverId, 'say', payload, options)
   return { hub, a, b, relayA, relayB, heard, send }
 }
+
+const { openReply } = require('../../server/services/federation/secure-message')
 
 const sealedFrames = (hub) => hub.received.filter(([event]) => event === 'relay:sealed').map(([, frame]) => frame)
 
@@ -137,6 +141,40 @@ test('an older hub is never sent a sealed message: the send fails at once with r
   })
   assert.ok(Date.now() - started < 500)
   assert.deepEqual(sealedFrames(hub), [])
+})
+
+test('a peer that takes longer than the hub waits for it: delivered, so unconfirmed rather than failed', async (t) => {
+  const { heard, send } = await setup(t, { features: ['sealed'], deliveryTimeoutMs: 100 })
+  assert.deepEqual(await send({ text: 'slow', waitMs: 400 }), { ok: false, transport: 'relay', code: 'unconfirmed', error: 'Target did not answer' })
+  assert.deepEqual(heard, [{ text: 'slow', waitMs: 400 }])
+})
+
+test('a peer on an older release is refused by the hub before anything is delivered: unsupported', async (t) => {
+  const { hub, a, b, heard, send } = await setup(t, { features: ['sealed'], olderPeer: true })
+  const listed = Object.fromEntries(hub.received.filter(([event]) => event === 'relay:register').map(([, m]) => [m.serverId, m.relayFeatures]))
+  assert.deepEqual(listed, { [a.identity.serverId]: ['sealed'], [b.identity.serverId]: undefined })
+  assert.deepEqual(await send(), { ok: false, transport: 'relay', code: 'unsupported', error: 'Target does not take sealed messages' })
+  assert.deepEqual(heard, [])
+})
+
+test('a sealed message from an older sender (relay:message sealed_message) gets an answer it reads as unsupported', async (t) => {
+  const { a, b, relayB, heard } = await setup(t, { features: ['sealed'] })
+  const sealed = a.sealMessage(b.identity.serverId, { type: PLUGIN_MESSAGE, plugin: 'echo', kind: 'say', payload: {} })
+  const answer = await new Promise(resolve => relayB.handleIncomingMessage({ from: a.identity.serverId, type: 'sealed_message', payload: sealed.envelope }, resolve))
+  // The older sender's relay client hands back the acknowledgement as the answer to open
+  assert.equal(openReply(a, b.identity.serverId, sealed.envelope.encrypted.nonce, answer).code, 'unsupported')
+  assert.deepEqual(heard, [])
+})
+
+test('sealed messages through the relay are held to the federation rate limit per sender, before they are opened', async (t) => {
+  const { a, b, relayB } = await setup(t, { features: ['sealed'] })
+  const { FEDERATION_RATE_LIMIT } = require('../../server/routes/federation/rate-limits')
+  const opened = t.mock.method(b, 'receiveRelayedSealed', () => ({ success: true }))
+  const ack = (from) => new Promise(resolve => relayB.handleIncomingSealed({ from, envelope: {} }, resolve))
+  for (let i = 0; i < FEDERATION_RATE_LIMIT.max; i++) assert.deepEqual(await ack(a.identity.serverId), { success: true })
+  assert.equal((await ack(a.identity.serverId)).code, 'rate-limited')
+  assert.equal(opened.mock.callCount(), FEDERATION_RATE_LIMIT.max)
+  assert.deepEqual(await ack('void-other0009'), { success: true })
 })
 
 test('a hub that takes a sealed message and never answers costs one timeout, reported as unconfirmed', async (t) => {

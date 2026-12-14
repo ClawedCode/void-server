@@ -182,6 +182,7 @@ signs in again.
 | `onPeer` | none | Called with `{ serverId, manifest, endpoint, listed }` for each peer online |
 | `reconnect` | `{ delayMs: 5000, maxDelayMs: 30000, attempts: 10 }` | Backoff (doubling with jitter up to `maxDelayMs`), held within 1 s to 5 min and at most 100 attempts |
 | `ackTimeoutMs` | `30000` | How long to wait for the hub to answer sign-in and registration; `0` for no limit |
+| `sealedRateLimit` | `{ windowMs: 60000, max: 60 }` | `relay:sealed` deliveries taken per sender (see Sealed messages) |
 | `maxPayloadBytes` | 5 MiB | Largest chunked message payload to parse |
 | `logger` | silent | `{ log, error }` |
 
@@ -206,36 +207,56 @@ subclass may override, like `Dht`.
 `relay:sealed` carries an envelope one server sealed for one peer: encrypted to the peer's key and
 signed with the sender's, so the hub routes it without being able to read or change it. The relay
 treats the envelope as opaque; void-server's is `{ fromServerId, encrypted: { nonce, ciphertext,
-encoding: 'base64' }, signature }`, carrying plugin messages to peers without an address.
+encoding: 'base64' }, signature }`, carrying plugin messages to peers without an address. The
+vectors are in `tests/relay-client.test.js`; the stub in `tests/helpers/relay-hub.js` implements the
+hub's side as specified here when started with `features: ['sealed']`.
 
 | Frame | Direction | Shape |
 |-------|-----------|-------|
+| registration | server to hub (`relay:register`) | the manifest, plus `relayFeatures: ['sealed']` from a server that answers `relay:sealed` |
+| registered | hub to server (its answer) | `{ success: true, peers, features: ['sealed'] }` from a hub that carries it |
 | request | server to hub, with an acknowledgement | `sealedRequest(to, envelope, messageId)`: `{ to, envelope, messageId }` |
 | delivery | hub to the server registered as `to`, with an acknowledgement | `{ from, envelope, messageId }` (`from`: the sender as the hub knows it) |
-| answer | hub to the sender, as the request's acknowledgement | `{ success: true, answer }` (the peer's acknowledgement) or `{ success: false, error }` |
+| answer | hub to the sender, as the request's acknowledgement | `{ success: true, answer }` (the peer's acknowledgement, unchanged) or `{ success: false, code, error }` |
 
-A hub that carries it says so: its answer to `relay:register` lists `features: ['sealed']`
-(`RELAY_FEATURES.SEALED`). The client never emits `relay:sealed` to a hub that did not, since an older
-hub would leave it unanswered; `sendSealed` fails at once instead. The hub must deliver the envelope
-unchanged and pass the peer's acknowledgement back unchanged; neither side should rely on that, which
-is why both the envelope and void-server's answer to it are sealed and signed.
+**Implementing it in a hub.** List `sealed` in `features` when answering `relay:register`; remember
+whether each connection listed `sealed` in its `relayFeatures`. For each request, in this order:
 
-`sendSealed(to, envelope, { timeoutMs = 30000 })` never rejects and resolves `{ ok: true, answer }` or
-`{ ok: false, code, error }`:
+| Refusal code (`SEALED_REFUSALS`) | When | Delivered? |
+|------|------|------|
+| `not-registered` | The sender has not registered on this connection | No |
+| `too-large` | `envelope` is over `MAX_SEALED_BYTES` (64 KiB) as JSON | No |
+| `target-offline` | No connected server is registered as `to` | No |
+| `target-unsupported` | `to` did not list `sealed` in its `relayFeatures` (an older server, which has no listener and would never answer) | No |
+| `target-timeout` | Delivered, and `to` did not acknowledge within `SEALED_DELIVERY_TIMEOUT_MS` (12 s) | Perhaps |
 
-| Code | When |
-|------|------|
-| `relay-down` | Not connected and signed in, or the connection ended while waiting |
-| `relay-unsupported` | The hub did not list `sealed`: nothing was sent |
-| `too-large` | The envelope is over `MAX_SEALED_BYTES` (64 KiB) as JSON |
-| `relay-refused` | The hub answered that it cannot deliver it (the peer is not connected, say) |
-| `relay-timeout` | No answer within `timeoutMs`: the peer may or may not have received it |
+Otherwise deliver `{ from, envelope, messageId }` to `to` with the envelope unchanged, and answer the
+sender with the peer's acknowledgement unchanged. The delivery timeout sits above the 10 s a
+void-server plugin handler may take and below the sender's default wait (`SEALED_SEND_TIMEOUT_MS`,
+15 s), so a slow peer is reported by the hub, not by the sender's timer. Neither side relies on the
+hub keeping to this: the envelope and void-server's answer to it are both sealed and signed, so a
+hub that changes either produces a refusal or an unconfirmed answer, never a false confirmation.
 
-`onSealed((from, envelope) => answer)` answers deliveries (after `refuseSender`); without a handler, or
-for a malformed delivery, the client answers `{ success: false, error }`. `from` is the hub's word:
-check that the envelope was sealed by that peer. The vectors are in `tests/relay-client.test.js`, and
-the stub in `tests/helpers/relay-hub.js` routes `relay:sealed` when started with
-`features: ['sealed']`.
+**The client.** It never emits `relay:sealed` to a hub that did not list `sealed`, since an older hub
+would leave it unanswered: `sendSealed` fails at once instead. `sendSealed(to, envelope, { timeoutMs
+= SEALED_SEND_TIMEOUT_MS })` never rejects, and when it gives up it drops socket.io's own wait for the
+acknowledgement too. It resolves `{ ok: true, answer }` or `{ ok: false, code, error }`:
+
+| Code | When | Reached the peer? |
+|------|------|------|
+| `relay-down` | Not connected and signed in, or the hub says this server is not registered | No |
+| `relay-unsupported` | The hub did not list `sealed`: nothing was sent | No |
+| `too-large` | The envelope is over `MAX_SEALED_BYTES` as JSON | No |
+| `invalid` | No peer or no envelope | No |
+| `peer-offline` | `target-offline` | No |
+| `peer-unsupported` | `target-unsupported` | No |
+| `relay-unconfirmed` | No answer within `timeoutMs`, the connection ended while waiting, `target-timeout`, or a refusal code this client does not know | Perhaps |
+
+`onSealed((from, envelope) => answer)` answers deliveries; while it is set, registration lists
+`relayFeatures: ['sealed']`. Before the handler sees a delivery the client checks its shape, asks
+`refuseSender`, and holds each sender to `sealedRateLimit` (default 60 a minute; past it the answer
+is `{ success: false, code: 'rate-limited' }`). `from` is the hub's word: check that the envelope was
+sealed by that peer.
 
 ## Security notes
 
