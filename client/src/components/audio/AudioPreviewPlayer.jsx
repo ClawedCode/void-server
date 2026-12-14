@@ -1,10 +1,12 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { Play, Square, Volume2, VolumeX, RotateCcw } from 'lucide-react';
+import { Play, Square, Volume2, VolumeX, RotateCcw, ShieldAlert } from 'lucide-react';
 import { Spinner } from '../ui';
 import {
   PREVIEW_ALLOW,
   PREVIEW_FRAME_CLASS,
   PREVIEW_SANDBOX,
+  addBlocked,
+  blockedNote,
   buildPreviewDocument,
   playerWindow,
   postToPreview,
@@ -69,6 +71,9 @@ const strudelDocument = async (code, durationSec) => {
  *
  * Where the browser will not start the frame's audio on a click made in the app (the frame reports
  * 'blocked'), the invisible frame is laid over the play button so the next click lands inside it.
+ *
+ * The frame has no network access; when its policy refuses something the track asked for (a sample from
+ * the web, say) the player says so under the controls, since the track then plays without it.
  */
 export default function AudioPreviewPlayer({
   toneJsCode,
@@ -86,6 +91,7 @@ export default function AudioPreviewPlayer({
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [iframeReady, setIframeReady] = useState(false);
   const [needsClick, setNeedsClick] = useState(false);
+  const [blocked, setBlocked] = useState([]);
   const iframeRef = useRef(null);
   const pendingPlayRef = useRef(false);
 
@@ -107,6 +113,10 @@ export default function AudioPreviewPlayer({
           pendingPlayRef.current = false;
           send(iframeRef, { type: 'play' });
         }
+      }
+
+      if (type === 'resource-blocked') {
+        setBlocked(list => addBlocked(list, message));
       }
 
       if (type === 'blocked') {
@@ -194,10 +204,13 @@ export default function AudioPreviewPlayer({
 
   const handleIframeLoad = useCallback(() => {
     // Send init with Tone.js code once iframe is loaded
+    setBlocked([]);
     send(iframeRef, { type: 'init', code: toneJsCode });
   }, [toneJsCode]);
 
   if (!toneJsCode) return null;
+
+  const note = blockedNote(blocked);
 
   const iframeElement = iframeLoaded && (
     <iframe
@@ -267,6 +280,17 @@ export default function AudioPreviewPlayer({
         {error && (
           <span className="text-xs text-error" title={error}>
             Error
+          </span>
+        )}
+
+        {note && (
+          <span
+            className="text-xs text-warning whitespace-nowrap"
+            title={note}
+            aria-label={note}
+            role="status"
+          >
+            Blocked
           </span>
         )}
       </div>
@@ -343,6 +367,16 @@ export default function AudioPreviewPlayer({
       {error && (
         <div className="mt-3 p-2 bg-error/10 border border-error/20 rounded text-error text-sm">
           {error}
+        </div>
+      )}
+
+      {note && (
+        <div
+          role="status"
+          className="mt-3 flex items-start gap-2 p-2 bg-warning/10 border border-warning/20 rounded text-warning text-sm"
+        >
+          <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 break-words">{note}</span>
         </div>
       )}
     </div>

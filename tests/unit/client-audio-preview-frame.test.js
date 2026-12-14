@@ -230,6 +230,36 @@ test('a frame whose audio is blocked says so and starts on a click inside it', a
   assert.deepEqual([listeners.click.length, listeners.keydown.length], [0, 0])
 })
 
+test('readPreviewMessage takes a bounded note of what the player policy blocked', async () => {
+  const { readPreviewMessage } = await load()
+  const frame = {}
+  const from = (data) => readPreviewMessage({ source: frame, origin: 'null', data }, frame)
+
+  assert.deepEqual(from({ type: 'resource-blocked', what: 'tonejs.github.io', network: true, url: 'x' }), { type: 'resource-blocked', what: 'tonejs.github.io', network: true })
+  assert.deepEqual(from({ type: 'resource-blocked', what: 'eval', network: 'yes' }), { type: 'resource-blocked', what: 'eval', network: false })
+  assert.equal(from({ type: 'resource-blocked', what: 'h'.repeat(5000), network: true }).what.length, 100)
+  assert.equal(from({ type: 'resource-blocked', what: 'a\u202eb\nc', network: true }).what, 'abc')
+  for (const what of [undefined, '', '\n\t', 7, ['a'], { toString: () => 'a' }]) {
+    assert.equal(from({ type: 'resource-blocked', what, network: true }), null, String(what))
+  }
+})
+
+test('blocked notes are kept once each, up to a limit, and said in plain words', async () => {
+  const { addBlocked, blockedNote } = await load()
+  let list = []
+  for (let i = 0; i < 3; i++) list = addBlocked(list, { what: 'tonejs.github.io', network: true })
+  assert.deepEqual(list, [{ what: 'tonejs.github.io', network: true }])
+  for (let i = 0; i < 40; i++) list = addBlocked(list, { what: `host${i}.example`, network: true })
+  assert.equal(list.length, 8)
+
+  assert.equal(blockedNote([]), null)
+  assert.equal(
+    blockedNote([{ what: 'tonejs.github.io', network: true }, { what: 'cdn.example', network: true }]),
+    'This track loads from tonejs.github.io, cdn.example. The player has no network access, so what it loads from there stays silent.'
+  )
+  assert.equal(blockedNote([{ what: 'eval', network: false }]), "The player's security policy refused: eval.")
+})
+
 test('the app origin is written into the player as inert data', async () => {
   const { buildPreviewDocument } = await load()
   const html = playerDocument(buildPreviewDocument('</script><script>window.x = 1</script>', ''))
@@ -278,5 +308,8 @@ test('the wrapper holds only the sandboxed player, and both documents carry the 
   // The isolation script comes first in the player
   const player = playerDocument(wrapper)
   assert.ok(player.indexOf('createPolicy') < player.indexOf('<script src='))
+  // It parses (it runs only in a browser: client-player-frame-isolation.test.js)
+  const isolation = [...player.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).find(s => s.includes('createPolicy'))
+  assert.doesNotThrow(() => new Function(isolation))
   for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'speechSynthesis']) assert.ok(NETWORK_GLOBALS.includes(name), name)
 })

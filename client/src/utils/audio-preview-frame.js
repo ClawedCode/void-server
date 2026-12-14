@@ -8,12 +8,21 @@
 //               | { type: 'mute-instrument' | 'unmute-instrument', instrumentType }
 // Frame -> app: 'ready' | 'playing' | 'stopped' | 'blocked' | { type: 'error', error }
 //               | { type: 'progress', started, currentTime, duration, volumes: { <instrument>: dB } }
+//               | { type: 'resource-blocked', what, network } (player-frame.js: the policy refused a
+//                 host, or a keyword such as eval, once each)
 //
 // 'blocked': the browser did not let the frame start audio on the app's click (Safari wants the
 // click inside the frame's own document). The player then lays the frame over its play button, so
 // the next click lands in the frame and starts playback.
 
-import { dataScript, playerHead, playerWindow, wrapPlayerDocument } from './player-frame.js';
+import {
+  MAX_BLOCKED_LENGTH,
+  MAX_BLOCKED_NOTES,
+  dataScript,
+  playerHead,
+  playerWindow,
+  wrapPlayerDocument,
+} from './player-frame.js';
 
 export { playerWindow };
 
@@ -59,6 +68,18 @@ export const readPreviewMessage = (event, frameWindow) => {
     const error = typeof data.error === 'string' && data.error ? data.error : 'Playback failed';
     return { type: 'error', error: error.slice(0, MAX_ERROR_LENGTH) };
   }
+  if (data.type === 'resource-blocked') {
+    // Printable ASCII only (a host name, or a keyword such as eval): nothing that reorders or breaks text
+    const what =
+      typeof data.what === 'string'
+        ? data.what
+            .replace(/[^\x20-\x7e]/g, '')
+            .trim()
+            .slice(0, MAX_BLOCKED_LENGTH)
+        : '';
+    if (!what) return null;
+    return { type: 'resource-blocked', what, network: data.network === true };
+  }
   if (data.type === 'progress') {
     const currentTime = seconds(data.currentTime);
     const duration = seconds(data.duration);
@@ -72,6 +93,26 @@ export const readPreviewMessage = (event, frameWindow) => {
     };
   }
   return null;
+};
+
+// The blocked notes a player keeps: each thing once, at most as many as a frame reports
+export const addBlocked = (list, { what, network }) =>
+  list.length >= MAX_BLOCKED_NOTES || list.some(item => item.what === what)
+    ? list
+    : [...list, { what, network }];
+
+// What the player says about blocked things, or null when nothing was blocked
+export const blockedNote = list => {
+  const hosts = list.filter(item => item.network).map(item => item.what);
+  const others = list.filter(item => !item.network).map(item => item.what);
+  const parts = [];
+  if (hosts.length) {
+    parts.push(
+      `This track loads from ${hosts.join(', ')}. The player has no network access, so what it loads from there stays silent.`
+    );
+  }
+  if (others.length) parts.push(`The player's security policy refused: ${others.join(', ')}.`);
+  return parts.length ? parts.join(' ') : null;
 };
 
 // An opaque origin cannot be named as a target, hence '*'. Nothing sent is secret: the track's own
@@ -244,7 +285,7 @@ export const buildPreviewDocument = (parentOrigin, toneSource) =>
   wrapPlayerDocument(`<!DOCTYPE html>
 <html>
 <head>
-  ${playerHead()}
+  ${playerHead(parentOrigin)}
   ${dataScript(toneSource)}
   <style>
     html, body { margin: 0; padding: 0; height: 100%; background: transparent; cursor: pointer; }

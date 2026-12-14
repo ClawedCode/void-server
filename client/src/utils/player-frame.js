@@ -8,18 +8,24 @@
 //   nested frame is checked against its parent's frame-src: the wrapper's 'none' refuses every one.
 //   Chromium still opens a TCP connection (and resolves the host name) for a navigation it then refuses;
 //   no request is sent. docs/SECURITY.md "Audio Preview" says what remains.
-// - Both documents carry the same Content-Security-Policy: no source for any fetch, image, media, font,
-//   frame, object, form or <base>, workers only from blob:, and Trusted Types with one 'default' policy that lets eval and
-//   Function take strings (track code runs that way), takes script URLs only from data: and blob: (the
-//   engines' AudioWorklet modules) and refuses every HTML sink, so no markup can be parsed into a frame.
-// - The player's first script removes what CSP does not cover (WebRTC, speech synthesis, XSLT) and refuses
-//   to create frame elements, so no fresh realm with those constructors can appear.
+// - Both documents carry the same Content-Security-Policy: no host for any request, image, media, font,
+//   frame, object, form or <base> (connect-src allows data: and blob: only), workers only from blob:, and Trusted
+//   Types with one 'default' policy that lets eval and Function take strings (track code runs that way),
+//   takes script URLs only from data: and blob: (the engines' AudioWorklet modules) and refuses every
+//   HTML sink.
+// - The player's first script removes what CSP does not cover (WebRTC, speech synthesis, XSLT) and keeps
+//   frame elements out of its documents (no creating one, inserting one, importing one, defining one as a
+//   custom element, or parsing one from an XHR response), so no fresh realm with those constructors appears.
+//   It also tells the app what the policy refused, so the player can say why a track is quieter.
 // - Engine builds (Tone.js, Strudel) go in as data: scripts: the frame loads nothing from any URL.
 
 export const PLAYER_CSP = [
   "default-src 'none'",
   "script-src 'unsafe-inline' 'unsafe-eval' data: blob:",
   "style-src 'unsafe-inline'",
+  // data: for a sample a track carries inline; blob: because Tone.js (standardized-audio-context) fetches
+  // the AudioWorklet modules it makes as blobs (BitCrusher and the other worklet effects). A blob: URL here
+  // is the player's own (blob:null), never a host; reading one as a document is refused below.
   'connect-src data: blob:',
   "img-src 'none'",
   "media-src 'none'",
@@ -75,8 +81,12 @@ const utf8ToBase64 = text => {
 export const dataScript = source =>
   `<script src="data:text/javascript;charset=utf-8;base64,${utf8ToBase64(source)}">${'<'}/script>`;
 
+// How many different things the player reports as blocked (a track that loads 1000 samples is one note)
+export const MAX_BLOCKED_NOTES = 8;
+export const MAX_BLOCKED_LENGTH = 100;
+
 // The player's first script
-const isolationScript = () => `
+const isolationScript = parentOrigin => `
 (() => {
   const lock = (target, name, value) =>
     Object.defineProperty(target, name, { value, writable: false, enumerable: false, configurable: false });
@@ -90,17 +100,86 @@ const isolationScript = () => `
   }
   for (const name of ${inlineJson(NETWORK_GLOBALS)}) lock(window, name, undefined);
 
-  // No frame element can be made, so no new realm (with its own WebRTC) can be reached
-  const frames = [window.HTMLIFrameElement, window.HTMLFrameElement, window.HTMLObjectElement,
-    window.HTMLEmbedElement, window.HTMLFencedFrameElement].filter(Boolean);
+  // No frame element can be made or put into a document, so no new realm (with its own WebRTC) can appear.
+  // Natives are captured now and called through bound call, and an element is a frame by its HTML local
+  // name, not by instanceof: track code can redefine Function.prototype.call or Symbol.hasInstance later.
+  const uncurry = (fn) => Function.prototype.call.bind(fn);
+  const apply = Reflect.apply;
+  const getter = (proto, name) => uncurry(Object.getOwnPropertyDescriptor(proto, name).get);
+  const nodeTypeOf = getter(Node.prototype, 'nodeType');
+  const firstChildOf = getter(Node.prototype, 'firstChild');
+  const nextSiblingOf = getter(Node.prototype, 'nextSibling');
+  const localNameOf = getter(Element.prototype, 'localName');
+  const namespaceOf = getter(Element.prototype, 'namespaceURI');
+  // The HTML namespace, from this document's own root
+  const XHTML = namespaceOf(document.documentElement);
+  const FRAME_NAMES = Object.freeze({ __proto__: null, iframe: true, frame: true, object: true, embed: true, fencedframe: true });
+  const refuse = () => { throw new DOMException('Frames are not available in the player', 'NotSupportedError'); };
+  // The DOM's own brand check: the nodeType getter throws for anything that is not a node
+  const nodeType = (value) => {
+    if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return 0;
+    try { return nodeTypeOf(value); } catch { return 0; }
+  };
+  const isFrame = (node) => nodeType(node) === 1 && namespaceOf(node) === XHTML && FRAME_NAMES[localNameOf(node)] === true;
+  const holdsFrame = (node) => {
+    if (!nodeType(node)) return false;
+    if (isFrame(node)) return true;
+    for (let child = firstChildOf(node); child !== null; child = nextSiblingOf(child)) if (holdsFrame(child)) return true;
+    return false;
+  };
+  const guard = (proto, name) => {
+    const original = proto[name];
+    if (typeof original !== 'function') return;
+    lock(proto, name, function (...args) {
+      for (let i = 0; i < args.length; i++) if (holdsFrame(args[i])) refuse();
+      return apply(original, this, args);
+    });
+  };
   for (const name of ['createElement', 'createElementNS']) {
     const create = Document.prototype[name];
     lock(Document.prototype, name, function (...args) {
-      const element = create.apply(this, args);
-      if (frames.some((Frame) => element instanceof Frame)) throw new DOMException('Frames are not available in the player', 'NotSupportedError');
+      const element = apply(create, this, args);
+      if (isFrame(element)) refuse();
       return element;
     });
   }
+  // Every way a node goes into a tree, or comes over from another document
+  for (const name of ['appendChild', 'insertBefore', 'replaceChild']) guard(Node.prototype, name);
+  for (const proto of [Element.prototype, Document.prototype, DocumentFragment.prototype]) {
+    for (const name of ['append', 'prepend', 'replaceChildren', 'moveBefore']) guard(proto, name);
+  }
+  for (const proto of [Element.prototype, CharacterData.prototype, DocumentType.prototype]) {
+    for (const name of ['after', 'before', 'replaceWith']) guard(proto, name);
+  }
+  guard(Element.prototype, 'insertAdjacentElement');
+  for (const name of ['insertNode', 'surroundContents']) guard(Range.prototype, name);
+  for (const name of ['importNode', 'adoptNode']) guard(Document.prototype, name);
+  // A customized built-in (class extends HTMLIFrameElement) is constructed with new, not createElement
+  // (options.extends is read once and handed on as plain text, so a getter cannot answer twice)
+  const define = CustomElementRegistry.prototype.define;
+  lock(CustomElementRegistry.prototype, 'define', function (name, constructor, options) {
+    const base = options === undefined || options === null ? undefined : options.extends;
+    if (base === undefined) return apply(define, this, [name, constructor]);
+    const text = '' + base;
+    if (FRAME_NAMES[text] === true) refuse();
+    return apply(define, this, [name, constructor, { extends: text }]);
+  });
+  // XMLHttpRequest parses HTML and XML outside Trusted Types: no response comes back as a document
+  const responseType = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'responseType');
+  Object.defineProperty(XMLHttpRequest.prototype, 'responseType', {
+    get () { return apply(responseType.get, this, []); },
+    set (value) {
+      const type = '' + value;
+      if (type === 'document') throw new DOMException('Documents from responses are not available in the player', 'NotSupportedError');
+      apply(responseType.set, this, [type]);
+    },
+    enumerable: true,
+    configurable: false
+  });
+  Object.defineProperty(XMLHttpRequest.prototype, 'responseXML', { get: () => null, enumerable: true, configurable: false });
+
+  const frames = [window.HTMLIFrameElement, window.HTMLFrameElement, window.HTMLObjectElement,
+    window.HTMLEmbedElement, window.HTMLFencedFrameElement].filter(Boolean);
   for (const Frame of frames) {
     for (const name of ['contentWindow', 'contentDocument']) {
       if (name in Frame.prototype) Object.defineProperty(Frame.prototype, name, { get: () => null, configurable: false });
@@ -109,14 +188,31 @@ const isolationScript = () => `
   }
   // The tab's session history is the app's: the player does not move through it
   for (const name of ['back', 'forward', 'go']) lock(History.prototype, name, () => {});
+
+  // What the policy refused, told to the app once per host (or per keyword: eval, inline, a Trusted Types
+  // sink) so it can say why a track is quieter than written: a sample from the web stays silent here
+  const app = window.parent.parent;
+  const appOrigin = ${inlineJson(parentOrigin)};
+  const told = Object.create(null);
+  let toldCount = 0;
+  document.addEventListener('securitypolicyviolation', (event) => {
+    const uri = '' + (event.blockedURI || '');
+    const host = /^[a-z][a-z0-9+.-]*:[/][/](?:[^/?#@]*@)?([^/?#]+)/i.exec(uri);
+    const what = (host ? host[1] : uri || ('' + event.effectiveDirective)).slice(0, ${MAX_BLOCKED_LENGTH});
+    if (told[what] || toldCount >= ${MAX_BLOCKED_NOTES}) return;
+    told[what] = true;
+    toldCount += 1;
+    app.postMessage({ type: 'resource-blocked', what, network: Boolean(host) }, appOrigin);
+  }, true);
 })();
 `;
 
-// The head every player document starts with: the policy, then the isolation script
-export const playerHead = () => `<meta charset="utf-8">
+// The head every player document starts with: the policy, then the isolation script (which reports what
+// the policy blocks to the app at parentOrigin)
+export const playerHead = parentOrigin => `<meta charset="utf-8">
   <meta http-equiv="x-dns-prefetch-control" content="off">
   <meta http-equiv="Content-Security-Policy" content="${PLAYER_CSP}">
-  <script>${isolationScript()}${'<'}/script>`;
+  <script>${isolationScript(parentOrigin)}${'<'}/script>`;
 
 const escapeAttribute = value =>
   String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');

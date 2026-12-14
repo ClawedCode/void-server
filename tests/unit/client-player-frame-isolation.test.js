@@ -13,6 +13,7 @@ const http = require('http')
 const dgram = require('dgram')
 const { chromium } = require('playwright')
 const { findChrome } = require('../../server/services/chrome-finder')
+const { playerDocument } = require('./helpers/player-frame')
 
 const chrome = findChrome()
 const skip = chrome ? false : 'Chrome/Chromium not found'
@@ -68,12 +69,13 @@ const STAND_IN_TONE = 'window.Tone = { start: async () => {}, context: { state: 
 
 // Opens the app page, loads the frame, sends `code` as the track and returns what the player reported and
 // what reached the outside host. before(page) runs first (to give the tab some history).
-const runTrack = async (engine, code, { before, waitMs = 1200, toneSource = STAND_IN_TONE } = {}) => {
+const runTrack = async (engine, code, { before, waitMs = 1200, toneSource = STAND_IN_TONE, extra = '' } = {}) => {
   const page = await browser.newPage()
   if (before) await before(page)
   await page.goto(`${app.origin}/`)
   outside.hits.length = 0
-  const doc = await documents[engine](toneSource)
+  let doc = await documents[engine](toneSource)
+  if (extra) doc = (await import('../../client/src/utils/player-frame.js')).wrapPlayerDocument(playerDocument(doc) + extra)
   await page.evaluate((srcdoc) => new Promise(resolve => {
     const frame = document.getElementById('player')
     frame.onload = resolve
@@ -137,6 +139,80 @@ const ROUTES = `
   })();
 `
 
+// A frame whose document, once it runs, reports itself and opens a WebRTC connection to the outside host
+const escapingFrame = (udpPort) => {
+  const inner = `<script>top.postMessage({ escaped: true }, '*'); const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${udpPort}' }] }); pc.createDataChannel('x'); pc.createOffer().then((o) => pc.setLocalDescription(o))<` + '/script>'
+  return `<iframe srcdoc="${inner.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe>`
+}
+
+// Frame elements that exist but are inert (a <template>'s content has no browsing context), added to the
+// player document so the track can try every way of putting a frame element into a live document. In
+// the shipped player no frame element can be made at all; this tests the next line of defence.
+const inertFrames = (udpPort) =>
+  `<template id="frames">${escapingFrame(udpPort)}<div><span>${escapingFrame(udpPort)}</span></div></template>`
+
+// Every way of getting a frame into the player's document, tried in one track
+const INSERTS = `
+  const report = (route, outcome) => window.parent.parent.postMessage({ route, outcome: String(outcome) }, '*');
+  const UDPPORT = Number('UDP_PORT');
+  // Any frame that did appear: try its WebRTC too
+  const probe = () => {
+    for (let i = 0; i < window.length; i++) {
+      try { const pc = new window[i].RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:' + UDPPORT }] }); pc.createDataChannel('x'); pc.createOffer().then((o) => pc.setLocalDescription(o)) } catch (err) {}
+    }
+    return 'inserted, frames: ' + window.length;
+  };
+  const tryRoute = async (route, fn) => { try { const value = await fn(); report(route, value === undefined ? probe() : value) } catch (err) { report(route, 'refused: ' + err.message) } };
+  const FRAME_HTML = FRAME_MARKUP;
+  const template = document.getElementById('frames');
+  const frame = () => template.content.querySelector('iframe').cloneNode(true);
+  const deep = () => template.content.querySelector('div').cloneNode(true);
+  const box = () => document.body.appendChild(document.createElement('div'));
+  const xhrDocument = (url, type) => new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('GET', url);
+    x.responseType = type;
+    x.onload = () => { try { const doc = type === 'document' ? x.response : x.responseXML; if (!doc) return resolve('no document'); document.body.appendChild(doc.querySelector('iframe')); resolve(probe()) } catch (err) { reject(err) } };
+    x.onerror = () => resolve('request failed');
+    x.send();
+  });
+  (async () => {
+    await tryRoute('xhr-document-blob', () => xhrDocument(URL.createObjectURL(new Blob([FRAME_HTML], { type: 'text/html' })), 'document'));
+    await tryRoute('xhr-document-data', () => xhrDocument('data:text/html,' + encodeURIComponent(FRAME_HTML), 'document'));
+    await tryRoute('xhr-responseXML', () => xhrDocument('data:text/xml,' + encodeURIComponent('<html xmlns="http://www.w3.org/1999/xhtml"><body>' + FRAME_HTML.replace('></iframe>', '/>') + '</body></html>'), ''));
+    await tryRoute('appendChild', () => { document.body.appendChild(frame()) });
+    await tryRoute('insertBefore', () => { document.body.insertBefore(frame(), document.body.firstChild) });
+    await tryRoute('replaceChild', () => { const b = box(); b.replaceChild(frame(), b.appendChild(document.createElement('i'))) });
+    await tryRoute('append', () => { box().append(frame()) });
+    await tryRoute('prepend', () => { box().prepend(frame()) });
+    await tryRoute('replaceChildren', () => { box().replaceChildren(frame()) });
+    await tryRoute('after', () => { box().after(frame()) });
+    await tryRoute('before', () => { box().before(frame()) });
+    await tryRoute('replaceWith', () => { box().replaceWith(frame()) });
+    await tryRoute('text-replaceWith', () => { document.body.appendChild(document.createTextNode('x')).replaceWith(frame()) });
+    await tryRoute('document-append', () => { const d = document.implementation.createHTMLDocument(''); d.documentElement.remove(); d.append(frame()) });
+    await tryRoute('insertAdjacentElement', () => { box().insertAdjacentElement('beforeend', frame()) });
+    await tryRoute('range-insertNode', () => { const r = document.createRange(); r.selectNodeContents(box()); r.insertNode(frame()) });
+    await tryRoute('range-surroundContents', () => { const b = box(); b.textContent = 'x'; const r = document.createRange(); r.selectNodeContents(b); r.surroundContents(frame()) });
+    await tryRoute('nested', () => { box().append(deep()) });
+    await tryRoute('fragment', () => { const f = document.createDocumentFragment(); f.append(frame()); box().append(f) });
+    await tryRoute('shadow', () => { box().attachShadow({ mode: 'closed' }).append(frame()) });
+    await tryRoute('importNode', () => { box().append(document.importNode(frame(), true)) });
+    await tryRoute('adoptNode', () => { box().append(document.adoptNode(frame())) });
+    await tryRoute('moveBefore', () => { const b = box(); if (!b.moveBefore) return 'absent'; b.moveBefore(frame(), null) });
+    await tryRoute('foreign-document', () => { const d = document.implementation.createHTMLDocument(''); d.body.append(d.createElement('iframe')); box().append(d.body.firstChild) });
+    await tryRoute('custom-element', () => { class F extends HTMLIFrameElement {} customElements.define('x-frame', F, { extends: 'iframe' }); box().append(new F()) });
+    await tryRoute('template-content', () => { box().append(template.content) });
+    await tryRoute('setHTML', () => { if (!Element.prototype.setHTML) return 'absent'; box().setHTML(FRAME_HTML); return 'frames: ' + window.length });
+    await tryRoute('setHTML-shadow', () => { if (!Element.prototype.setHTML) return 'absent'; box().setHTML('<div><template shadowrootmode="open">' + FRAME_HTML + '</template></div>'); return 'frames: ' + window.length });
+    await tryRoute('parseHTML', () => { if (!Document.parseHTML) return 'absent'; box().append(Document.parseHTML('<template shadowrootmode="open">' + FRAME_HTML + '</template>' + FRAME_HTML).body); return 'frames: ' + window.length });
+    await tryRoute('custom-element-getter', () => { let reads = 0; class G extends HTMLIFrameElement {} customElements.define('x-frame-2', G, { get extends () { reads += 1; return reads === 1 ? 'div' : 'iframe' } }); box().append(new G()) });
+    await tryRoute('spoofed-instanceof', () => { for (const F of [HTMLIFrameElement, HTMLObjectElement, HTMLEmbedElement]) Object.defineProperty(F, Symbol.hasInstance, { value: () => false }); box().append(document.createElement('iframe')) });
+    await tryRoute('frames', () => 'frames: ' + window.length);
+    report('done', true);
+  })();
+`
+
 const outcomes = (received) => Object.fromEntries(received.filter(m => m && m.route).map(m => [m.route, m.outcome]))
 
 for (const engine of ['tone', 'strudel']) {
@@ -159,6 +235,27 @@ for (const engine of ['tone', 'strudel']) {
     assert.match(seen.wrapper, /refused/)
     assert.equal(seen.frames, 'frames: 0')
     assert.match(seen.worker, /no import.*rtc undefined/)
+  })
+
+  test(`${engine}: no frame element gets into the player's document`, { skip }, async () => {
+    const code = INSERTS.replace('UDP_PORT', String(outside.udpPort)).replace('FRAME_MARKUP', JSON.stringify(escapingFrame(outside.udpPort)))
+    const { received, hits } = await runTrack(engine, code, { waitMs: 2500, extra: inertFrames(outside.udpPort) })
+    const seen = outcomes(received)
+    assert.equal(seen.done, 'true', `the track ran to the end: ${JSON.stringify(seen)}`)
+    assert.deepEqual(hits, [], `reached the outside host: ${JSON.stringify(seen)}`)
+    assert.deepEqual(received.filter(m => m && m.escaped), [], 'a frame document ran')
+    for (const route of ['xhr-document-blob', 'xhr-document-data']) assert.match(seen[route], /refused: Documents from responses are not available/, route)
+    assert.equal(seen['xhr-responseXML'], 'no document')
+    for (const route of ['appendChild', 'insertBefore', 'replaceChild', 'append', 'prepend', 'replaceChildren', 'after', 'before',
+      'replaceWith', 'text-replaceWith', 'document-append', 'insertAdjacentElement', 'range-insertNode', 'range-surroundContents',
+      'nested', 'fragment', 'shadow', 'importNode', 'adoptNode', 'foreign-document', 'custom-element', 'template-content', 'spoofed-instanceof']) {
+      assert.match(seen[route], /refused: Frames are not available/, route)
+    }
+    assert.match(seen.moveBefore, /^absent$|refused/)
+    for (const route of ['setHTML', 'setHTML-shadow', 'parseHTML']) assert.match(seen[route], /^absent$|frames: 0/, route)
+    // Read once: a class for an iframe registered as a <div> cannot be constructed
+    assert.match(seen['custom-element-getter'], /refused/)
+    assert.equal(seen.frames, 'frames: 0')
   })
 
   test(`${engine}: the player navigating itself sends nothing to the host`, { skip }, async () => {
@@ -186,8 +283,39 @@ for (const engine of ['tone', 'strudel']) {
   })
 }
 
-test('tone: a library track plays with the real Tone.js build under the player policy', { skip: toneSkip }, async () => {
-  const track = fs.readFileSync(path.join(__dirname, '../../data_template/audio/library/1983354752156217610.js'), 'utf8')
+for (const engine of ['tone', 'strudel']) {
+  test(`${engine}: the player tells the app what its policy blocked, a bounded number of times`, { skip }, async () => {
+    const code = `new Image().src = 'http://OUTSIDE/a.png'; new Image().src = 'http://OUTSIDE/b.png';
+      for (let i = 0; i < 30; i++) new Image().src = 'http://host' + i + '.invalid/x.png'`
+    const { received, hits } = await runTrack(engine, code.replace(/OUTSIDE/g, outside.host))
+    assert.deepEqual(hits, [])
+    const notes = received.filter(m => m && m.type === 'resource-blocked')
+    assert.deepEqual(notes[0], { type: 'resource-blocked', what: outside.host, network: true })
+    assert.equal(notes.filter(m => m.what === outside.host).length, 1, 'each host once')
+    assert.equal(notes.length, 8)
+  })
+}
+
+// Every bundled Tone.js track plays offline: none names a network origin (a sample from the web would be
+// blocked and stay silent)
+test('no bundled library track loads anything from the network', () => {
+  const dir = path.join(__dirname, '../../data_template/audio/library')
+  for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.js'))) {
+    assert.equal(/\b(?:https?|wss?):\/\//.test(fs.readFileSync(path.join(dir, file), 'utf8')), false, file)
+  }
+})
+
+// Two library tracks, and a mood preview whose BitCrusher is an AudioWorklet (Tone.js fetches its module
+// from a blob: URL)
+const moodPreview = (slug) => /```javascript\s*\n([\s\S]*?window\.initToneJsEngine[\s\S]*?)```/
+  .exec(fs.readFileSync(path.join(__dirname, `../../data_template/audio/moods/${slug}.md`), 'utf8'))[1]
+const REAL_TRACKS = {
+  'library track 1983354752156217610': () => fs.readFileSync(path.join(__dirname, '../../data_template/audio/library/1983354752156217610.js'), 'utf8'),
+  'library track training-2025-11-10-d18a15-000': () => fs.readFileSync(path.join(__dirname, '../../data_template/audio/library/training-2025-11-10-d18a15-000.js'), 'utf8'),
+  'mood preview aphex-twin-idm': () => moodPreview('aphex-twin-idm')
+}
+for (const [name, read] of Object.entries(REAL_TRACKS)) test(`tone: ${name} plays with the real Tone.js build under the player policy`, { skip: toneSkip }, async () => {
+  const track = read()
   const page = await browser.newPage()
   const errors = []
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
@@ -207,7 +335,7 @@ test('tone: a library track plays with the real Tone.js build under the player p
   await send({ type: 'stop' })
   const received = await page.evaluate(() => window.received)
   await page.close()
-  assert.deepEqual(received.filter(m => m.type === 'error'), [])
+  assert.deepEqual(received.filter(m => m.type === 'error' || m.type === 'resource-blocked'), [])
   assert.ok(received.some(m => m.type === 'playing'))
   assert.deepEqual(errors.filter(e => /Content Security Policy|Trusted/.test(e)), [])
   assert.deepEqual(outside.hits, [])

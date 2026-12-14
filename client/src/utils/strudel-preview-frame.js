@@ -161,7 +161,7 @@ export const buildStrudelPreviewDocument = (
   wrapPlayerDocument(`<!DOCTYPE html>
 <html>
 <head>
-  ${playerHead()}
+  ${playerHead(parentOrigin)}
   <script>${sandboxScript(seed, samples)}${'<'}/script>
   ${dataScript(build)}
   <style>
