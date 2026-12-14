@@ -335,12 +335,22 @@ test('weighted RRF counts the graph list at its weight and records where a graph
   assert.equal(reciprocalRankFusion({ graph: [{ id: 'n', score: 1 }] })[0].provenance.fusedScore, 0, 'graph weighs 0 unless told')
 })
 
-test('graphQuery follows RELATES_TO and CITES up to the hops, filtering every memory on the path', () => {
-  const q = graphQuery(2)
-  assert.match(q, /\[:RELATES_TO\|CITES\*1\.\.2\]/)
-  assert.match(q, /ALL\(x IN nodes\(p\) WHERE coalesce\(x\.scope, 'shared'\) IN \$scopes AND \(\$withdrawn OR NOT \(coalesce\(x\.source/)
-  assert.match(q, /embedding: null/)
-  assert.match(q, /LIMIT \$rows/)
+test('graphQuery bounds each step per seed and filters every memory on the path', () => {
+  const one = graphQuery(1)
+  assert.match(one, /UNWIND \$seedIds AS seedId\s+CALL \{\s+WITH seedId/, 'one subquery per seed')
+  assert.match(one, /-\[r:RELATES_TO\|CITES\]-/, 'single steps, no variable-length path to enumerate')
+  assert.doesNotMatch(one, /\*1\.\./)
+  assert.equal(one.match(/LIMIT \$perSeed/g).length, 2, 'the first step and the result are capped per seed')
+  assert.doesNotMatch(one, /MATCH \(mid\)/, 'one hop: no second step')
+  for (const v of ['s', 'n']) {
+    assert.match(one, new RegExp(`coalesce\\(${v}\\.scope, 'shared'\\) IN \\$scopes AND \\(\\$withdrawn OR NOT \\(coalesce\\(${v}\\.source`))
+  }
+  assert.match(one, /collect\(c\)\[0\] AS best/, 'the best path per (seed, neighbour)')
+  assert.match(one, /embedding: null/)
+
+  const two = graphQuery(2)
+  assert.match(two, /UNWIND near AS x[\s\S]*MATCH \(mid\)-\[r:RELATES_TO\|CITES\]-\(n:Memory\)/, 'the second step starts from the kept first-step neighbours only')
+  assert.equal(two.match(/LIMIT \$perSeed/g).length, 3)
   for (const bad of [0, 3, 1.5, '1']) assert.throws(() => graphQuery(bad), RangeError)
 })
 
@@ -375,7 +385,7 @@ test('search follows the best results into the graph and can bring in a memory f
   assert.deepEqual(graphCall.params.seedIds, ['a', 'b'], 'the top `seeds` first-pass results')
   assert.deepEqual(graphCall.params.scopes, ['shared', 'space:work'])
   assert.equal(graphCall.params.withdrawn, false)
-  assert.equal(graphCall.params.rows.toNumber(), 100)
+  assert.equal(graphCall.params.perSeed.toNumber(), 20)
 
   const n = out.results.find(r => r.memory.properties.id === 'n')
   assert.ok(n, 'a graph-only neighbour is a result')

@@ -8,6 +8,7 @@ const {
   FULLTEXT_INDEX_NAME,
   vectorIndexStatement,
   fulltextIndexStatement,
+  idIndexStatement,
   dropVectorIndexStatement,
   parseVersion,
   supportsVectorIndex,
@@ -231,4 +232,27 @@ test('recount does nothing before the vector dimension is known', async () => {
   const reads = db.reads.length
   assert.equal((await idx.recount()).reembedNeeded, null)
   assert.equal(db.reads.length, reads)
+})
+
+test('a Memory.id index is created for id lookups, unless one exists under any name', async () => {
+  assert.equal(idIndexStatement(), 'CREATE INDEX memory_id IF NOT EXISTS FOR (m:Memory) ON (m.id)')
+  const fresh = fakeDb()
+  await make(fresh, 768).ensure()
+  assert.ok(fresh.writes.includes(idIndexStatement()))
+
+  const constrained = fakeDb({ indexes: [{ name: 'constraint_memory_id', labelsOrTypes: ['Memory'], properties: ['id'] }] })
+  await make(constrained, 768).ensure()
+  assert.ok(!constrained.writes.includes(idIndexStatement()), 'an index a constraint brings is kept, not doubled')
+
+  const logs = []
+  const failing = fakeDb()
+  const write = failing.write
+  failing.write = async (cypher, params) => {
+    if (cypher === idIndexStatement()) throw new Error('no permission')
+    return write(cypher, params)
+  }
+  const idx = make(failing, 768, logs)
+  await idx.ensure()
+  assert.equal(idx.status().vectorDimension, 768, 'the other indexes are still set up')
+  assert.ok(logs.some(l => l.includes('no permission')))
 })

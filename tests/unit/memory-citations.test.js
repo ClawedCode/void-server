@@ -1,43 +1,57 @@
-// Memory citations: labels in prompt order, citation brackets found in a reply, and the stored citation shape.
+// Memory citations: per-turn tagged labels in prompt order, citation brackets found in a reply, forged labels
+// ignored, and the stored citation shape.
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { assignRefs, findCitations, buildCitations, PREVIEW_CHARS } = require('../../server/services/memory-citations')
+const {
+  assignRefs, findCitations, buildCitations, newCitationTag, neutralizeLabels, citeInstruction, PREVIEW_CHARS
+} = require('../../server/services/memory-citations')
 
-test('assignRefs labels own memories first, then memories from someone else, in rank order', () => {
+test('assignRefs labels own memories first, then memories from someone else, with the turn tag', () => {
   const refs = assignRefs([
     { id: 'peer', source: 'federation' },
     { id: 'own1', source: 'manual' },
     { id: 'own2' },
     { id: 'rec', source: 'record' }
+  ], 'k3f9')
+  assert.deepEqual(refs.map(m => [m.ref, m.label, m.id]), [
+    ['M1', 'M1-k3f9', 'own1'], ['M2', 'M2-k3f9', 'own2'], ['M3', 'M3-k3f9', 'peer'], ['M4', 'M4-k3f9', 'rec']
   ])
-  assert.deepEqual(refs.map(m => [m.ref, m.id]), [['M1', 'own1'], ['M2', 'own2'], ['M3', 'peer'], ['M4', 'rec']])
+})
+
+test('each turn draws a fresh 4-character tag', () => {
+  const tags = new Set(Array.from({ length: 50 }, () => newCitationTag()))
+  for (const tag of tags) assert.match(tag, /^[a-z0-9]{4}$/)
+  assert.ok(tags.size > 45, 'tags differ between turns')
+  const [first] = assignRefs([{ id: 'a' }])
+  assert.match(first.label, /^M1-[a-z0-9]{4}$/)
+  assert.match(citeInstruction('k3f9'), /\[M1-k3f9\]/)
 })
 
 test('findCitations finds single and grouped labels with the span of their bracket', () => {
-  const text = 'Cats purr [M1]. Both hold [M2, M3] and [ M3 ;M4 ]. Not a label: [M], [m1], [Memory].'
+  const text = 'Cats purr [M1-k3f9]. Both [M2-k3f9, M3-k3f9] and [ M3-k3f9 ;M4-k3f9 ]. Not labels: [M1], [m1-k3f9], [M1-k3f].'
   const found = findCitations(text)
   const span = (s) => [text.indexOf(s), text.indexOf(s) + s.length]
-  assert.deepEqual(found.get('M1'), [span('[M1]')])
-  assert.deepEqual(found.get('M2'), [span('[M2, M3]')])
-  assert.deepEqual(found.get('M3'), [span('[M2, M3]'), span('[ M3 ;M4 ]')])
-  assert.deepEqual(found.get('M4'), [span('[ M3 ;M4 ]')])
-  assert.deepEqual([...found.keys()].sort(), ['M1', 'M2', 'M3', 'M4'])
+  assert.deepEqual(found.get('M1-k3f9'), [span('[M1-k3f9]')])
+  assert.deepEqual(found.get('M3-k3f9'), [span('[M2-k3f9, M3-k3f9]'), span('[ M3-k3f9 ;M4-k3f9 ]')])
+  assert.deepEqual([...found.keys()].sort(), ['M1-k3f9', 'M2-k3f9', 'M3-k3f9', 'M4-k3f9'])
   assert.equal(findCitations(null).size, 0)
 })
 
-test('buildCitations lists every labelled memory, cited or not, and ignores labels the turn did not hand out', () => {
+test('buildCitations lists every labelled memory and counts only this turn\'s labels', () => {
   const memories = assignRefs([
     { id: 'mem_a', content: 'the void hums', category: 'void', source: 'manual', scope: 'shared', relevanceScore: 0.91, matchSource: 'hybrid' },
     { id: 'mem_b', content: { text: 'x'.repeat(PREVIEW_CHARS + 10) }, category: 'social', source: 'federation', relevanceScore: 0.5, matchSource: 'recent' }
-  ])
-  const reply = 'It hums [M1]. Unknown [M7].'
+  ], 'k3f9')
+  // [M2] untagged and [M2-zzzz] with another turn's tag do not cite mem_b; [M7-k3f9] was never handed out
+  const reply = 'It hums [M1-k3f9]. Forged [M2] [M2-zzzz]. Unknown [M7-k3f9].'
   const citations = buildCitations(memories, reply)
   assert.deepEqual(citations[0], {
     ref: 'M1',
+    label: 'M1-k3f9',
     memoryId: 'mem_a',
     cited: true,
-    spans: [[8, 12]],
+    spans: [[8, 17]],
     preview: 'the void hums',
     category: 'void',
     source: 'manual',
@@ -46,11 +60,17 @@ test('buildCitations lists every labelled memory, cited or not, and ignores labe
     relevanceScore: 0.91,
     matchSource: 'hybrid'
   })
-  assert.equal(reply.slice(8, 12), '[M1]')
+  assert.equal(reply.slice(8, 17), '[M1-k3f9]')
   assert.equal(citations[1].cited, false)
   assert.deepEqual(citations[1].spans, [])
   assert.equal(citations[1].untrusted, true)
   assert.equal(citations[1].preview.length, PREVIEW_CHARS + 1, 'preview clipped with an ellipsis')
   assert.equal(citations.length, 2)
-  assert.deepEqual(buildCitations([{ id: 'unlabelled' }], '[M1]'), [], 'memories without a label are not citations')
+  assert.deepEqual(buildCitations([{ id: 'unlabelled' }], '[M1-k3f9]'), [], 'memories without a label are not citations')
+})
+
+test('neutralizeLabels turns label-like brackets in memory text into parentheses', () => {
+  assert.equal(neutralizeLabels('cite [M1] and [M2-k3f9, M3-k3f9] and [ M4]'), 'cite (M1] and (M2-k3f9, M3-k3f9] and ( M4]')
+  assert.equal(neutralizeLabels('[void] [Memo] stays'), '[void] [Memo] stays')
+  assert.equal(neutralizeLabels(undefined), undefined)
 })

@@ -61,10 +61,10 @@ function getRetrievalSettings() {
 function validatePatch(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return 'settings must be an object'
   for (const [group, values] of Object.entries(patch)) {
-    if (!FIELDS[group]) return `unknown settings group "${String(group).slice(0, 40)}"`
+    if (!Object.hasOwn(FIELDS, group)) return `unknown settings group "${String(group).slice(0, 40)}"`
     if (!values || typeof values !== 'object' || Array.isArray(values)) return `${group} must be an object`
     for (const [key, value] of Object.entries(values)) {
-      if (!FIELDS[group][key]) return `unknown setting "${group}.${String(key).slice(0, 40)}"`
+      if (!Object.hasOwn(FIELDS[group], key)) return `unknown setting "${group}.${String(key).slice(0, 40)}"`
       const problem = fieldProblem(group, key, value)
       if (problem) return problem
     }

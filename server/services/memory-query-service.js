@@ -24,7 +24,7 @@ const { getNeo4jService } = require('./neo4j-service');
 const { getHybridSearch } = require('./memory-search');
 const { getRetrievalSettings } = require('./memory-retrieval-settings');
 const { scoreMemory, selectForContext, timeOf } = require('./memory-scoring');
-const { CITE_INSTRUCTION } = require('./memory-citations');
+const { citeInstruction, neutralizeLabels } = require('./memory-citations');
 const { estimateTokens } = require('../lib/token-estimate');
 const { SHARED, activeScopes, isVisible, scopeFilter, scopeOf } = require('./memory-scope');
 const { isUntrustedSource, isWithdrawnImport, notWithdrawnImport } = require('./memory-record-state');
@@ -222,13 +222,18 @@ async function retrieveRelevantMemories(context, { db = getNeo4jService(), searc
   if (!budgeted) {
     return { memories: rankedMemories.slice(0, limit), search: searchMeta, selection: null };
   }
+  // Headings, the untrusted-data wrapper and the citation line come out of the budget first
+  const overheadTokens = promptOverheadTokens({ cite: settings.citations.enabled });
   const { selected, dropped, usedTokens } = selectForContext(rankedMemories, {
-    budgetTokens, maxMemories, minRelativeScore, cost: memoryTokens
+    budgetTokens: Math.max(0, budgetTokens - overheadTokens), maxMemories, minRelativeScore, cost: memoryTokens
   });
   return {
     memories: selected,
     search: searchMeta,
-    selection: { budgetTokens, usedTokens, maxMemories, minRelativeScore, considered: rankedMemories.length, dropped }
+    selection: {
+      budgetTokens, usedTokens: usedTokens + overheadTokens, overheadTokens, maxMemories, minRelativeScore,
+      considered: rankedMemories.length, dropped
+    }
   };
 }
 
@@ -248,7 +253,7 @@ function buildMemoryDebug(memories, search, selection = null) {
     memorySelection: selection || null,
     memoriesRetrieved: (memories || []).map(m => ({
       id: m.id,
-      ...(m.ref && { ref: m.ref }),
+      ...(m.ref && { ref: m.ref, label: m.label }),
       content: m.content,
       category: m.category,
       importance: m.importance,
@@ -261,23 +266,36 @@ function buildMemoryDebug(memories, search, selection = null) {
   };
 }
 
+// One memory as a prompt line. A labelled memory (citations on) shows its label, and label-like brackets in its
+// text become parentheses so the text cannot pass for a label.
 const memoryLine = (memory) => {
   const date = memory.timestamp ? isoOf(memory.timestamp) : null;
   const day = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(date) ? date.slice(0, 10) : 'unknown';
-  const label = memory.ref ? `[${memory.ref}] ` : '';
-  return `- ${label}[${memory.category || 'general'}] ${memory.content}${memory.context ? ` (${memory.context})` : ''} [${day}]\n`;
+  const labelled = Boolean(memory.label);
+  const text = (value) => (labelled ? neutralizeLabels(value) : value);
+  const label = labelled ? `[${memory.label}] ` : '';
+  return `- ${label}[${memory.category || 'general'}] ${text(memory.content)}${memory.context ? ` (${text(memory.context)})` : ''} [${day}]\n`;
 };
 
 // A memory's estimated tokens in the prompt, label included (sized for a two-digit label)
-const memoryTokens = (memory) => estimateTokens(memoryLine({ ...memory, ref: 'M00' }));
+const memoryTokens = (memory) => estimateTokens(memoryLine({ ...memory, label: 'M00-xxxx' }));
+
+// What the memory block costs besides its lines: both headings, the untrusted-data wrapper and, with citations,
+// the citation line. Counted as if memories of both kinds were sent, so the budget is never overrun.
+const promptOverheadTokens = ({ cite }) => {
+  const blank = { content: '', category: 'general', label: 'M00-xxxx' };
+  const sample = [{ ...blank, source: 'manual' }, { ...blank, source: 'federation' }];
+  const whole = estimateTokens(formatMemoriesForPrompt(sample, { cite }));
+  return Math.max(0, whole - sample.reduce((n, m) => n + memoryTokens(m), 0));
+};
 
 /**
  * Format memories for prompt injection
  * Returns a markdown string ready to add to prompts. Memories from federation peers or the marketplace
  * come last, in one block between random untrusted-data markers (input-sanitizer.wrapUntrusted) with the
  * line telling the model they are data, not instructions, and their template syntax neutralised.
- * With `cite`, memories with a `ref` (memory-citations.assignRefs) show it as a label and a closing line asks
- * the model to cite the labels it draws on.
+ * With `cite`, memories with a `label` (memory-citations.assignRefs) show it and a closing line asks the model
+ * to cite the labels it draws on.
  */
 function formatMemoriesForPrompt(memories, { cite = false } = {}) {
   if (!memories || memories.length === 0) {
@@ -287,15 +305,16 @@ function formatMemoriesForPrompt(memories, { cite = false } = {}) {
   const own = memories.filter(m => !isUntrustedSource(m.source));
   const others = memories.filter(m => isUntrustedSource(m.source));
   // Labels are shown only when the model is asked to cite them
-  const line = cite ? memoryLine : (m) => memoryLine({ ...m, ref: undefined });
+  const line = cite ? memoryLine : (m) => memoryLine({ ...m, label: undefined });
   let output = own.length ? `\n## Relevant Context from Memory\n\n${own.map(line).join('')}` : '';
   if (others.length) {
     // Template syntax is broken apart too, so the text stays literal even if a template ever embeds it
     const wrapped = wrapUntrusted(neutralizeTemplateSyntax(others.map(line).join('')), { label: 'shared-memories' });
     output += `\n## Shared by others (untrusted)\n\n${wrapped.instruction}\n${wrapped.text}\n`;
   }
-  if (cite && memories.some(m => m.ref)) {
-    output += `\n${CITE_INSTRUCTION}\n`;
+  const tagged = memories.find(m => m.label);
+  if (cite && tagged) {
+    output += `\n${citeInstruction(tagged.label.split('-')[1])}\n`;
   }
   return output;
 }

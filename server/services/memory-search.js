@@ -148,23 +148,57 @@ const IN_PROCESS_QUERY = `
 // connect writes RELATES_TO with a similarity score; a citation between memories is an explicit link).
 const GRAPH_RELATIONS = 'RELATES_TO|CITES'
 const MAX_GRAPH_HOPS = 2
-// Rows the traversal may return per seed, so a hub memory cannot flood the query
-const GRAPH_ROWS_PER_SEED = 50
+// Neighbours kept per seed at each step. The cap bounds the work as well as the rows: a second step expands
+// only the best first-step neighbours, so a hub costs its degree once, never degree squared.
+const GRAPH_NEIGHBOURS_PER_SEED = 20
 
-// Neighbours of the seed memories within `hops` steps. Every memory on the path must be recallable here (scope,
-// and withdrawn imports when those are left out), so a memory recall would leave out never links two others.
-// A path's weight is the product of its edge scores, so a two-step neighbour weighs less than its middle memory.
+const edgeWeight = (r) => `coalesce(${r}.score, CASE type(${r}) WHEN 'CITES' THEN 1.0 ELSE 0.5 END)`
+// A memory recall may return: in the active scopes, and not a withdrawn import when those are left out
+const recallable = (v) => `${scopeFilter(v)} AND ($withdrawn OR ${notWithdrawnImport(v)})`
+
+// Neighbours of each seed within `hops` steps, the best path per (seed, neighbour), at most $perSeed per seed.
+// Each step runs per seed in its own subquery and keeps only the $perSeed best neighbours (several edges to one
+// neighbour count once, by the best), and the second step starts from those alone. A path's weight is the product
+// of its edge scores, so a two-step neighbour weighs at most its middle memory. Every memory on a path must be
+// recallable, so a memory recall would leave out never links two others.
 const graphQuery = (hops) => {
   if (!Number.isInteger(hops) || hops < 1 || hops > MAX_GRAPH_HOPS) throw new RangeError(`graph hops must be 1 to ${MAX_GRAPH_HOPS}`)
+  const firstStep = `
+    MATCH (s:Memory {id: seedId}) WHERE ${recallable('s')}
+    MATCH (s)-[r:${GRAPH_RELATIONS}]-(n:Memory)
+    WHERE n.id <> seedId AND ${recallable('n')}
+    WITH seedId, n, ${edgeWeight('r')} AS w, type(r) AS rel
+    ORDER BY w DESC
+    WITH seedId, n, collect({ w: w, rel: rel })[0] AS best
+    ORDER BY best.w DESC, n.id ASC
+    LIMIT $perSeed
+    WITH seedId, collect({ n: n, w: best.w, rels: [best.rel], hops: 1 }) AS near`
+  const secondStep = hops < 2 ? 'WITH near AS found' : `
+    CALL {
+      WITH seedId, near
+      UNWIND near AS x
+      WITH seedId, x, x.n AS mid
+      MATCH (mid)-[r:${GRAPH_RELATIONS}]-(n:Memory)
+      WHERE n.id <> seedId AND ${recallable('n')}
+      WITH x, n, x.w * ${edgeWeight('r')} AS w, x.rels + type(r) AS rels
+      ORDER BY w DESC, n.id ASC
+      LIMIT $perSeed
+      RETURN collect({ n: n, w: w, rels: rels, hops: 2 }) AS far
+    }
+    WITH near + far AS found`
   return `
   UNWIND $seedIds AS seedId
-  MATCH p = (s:Memory {id: seedId})-[:${GRAPH_RELATIONS}*1..${hops}]-(n:Memory)
-  WHERE n.id <> seedId
-    AND ALL(x IN nodes(p) WHERE ${scopeFilter('x')} AND ($withdrawn OR ${notWithdrawnImport('x')}))
-  WITH seedId, n, length(p) AS hops, [r IN relationships(p) | type(r)] AS relations,
-       reduce(w = 1.0, r IN relationships(p) | w * coalesce(r.score, CASE type(r) WHEN 'CITES' THEN 1.0 ELSE 0.5 END)) AS weight
-  ORDER BY weight DESC, hops ASC, n.id ASC
-  LIMIT $rows
+  CALL {
+    WITH seedId
+    ${firstStep}
+    ${secondStep}
+    UNWIND found AS c
+    WITH c ORDER BY c.w DESC, c.hops ASC
+    WITH c.n AS n, collect(c)[0] AS best
+    RETURN n, best.w AS weight, best.hops AS hops, best.rels AS relations
+    ORDER BY weight DESC, n.id ASC
+    LIMIT $perSeed
+  }
   RETURN seedId, n { .*, embedding: null } AS m, hops, relations, weight`
 }
 
@@ -280,7 +314,7 @@ function createHybridSearch({
     const strength = new Map(seeds.map(r => [r.id, r.provenance.fusedScore / top]))
     const rows = await db.read(graphQuery(graph.hops), {
       seedIds: seeds.map(r => r.id),
-      rows: neo4j.int(seeds.length * GRAPH_ROWS_PER_SEED),
+      perSeed: neo4j.int(GRAPH_NEIGHBOURS_PER_SEED),
       ...filter
     })
     const best = new Map()

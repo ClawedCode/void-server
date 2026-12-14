@@ -45,6 +45,11 @@ test('a bad update is refused with a message naming the field, and nothing is wr
     [{ citations: { enabled: 'yes' } }, /true or false/],
     [{ graph: { depth: 2 } }, /unknown setting "graph\.depth"/],
     [{ fusion: {} }, /unknown settings group/],
+    [{ constructor: {} }, /unknown settings group/],
+    [{ graph: { constructor: 1 } }, /unknown setting "graph\.constructor"/],
+    [{ graph: { toString: 1 } }, /unknown setting/],
+    [JSON.parse('{"__proto__": {"hops": 2}}'), /unknown settings group/],
+    [JSON.parse('{"graph": {"__proto__": 1}}'), /unknown setting/],
     [{ graph: [] }, /graph must be an object/],
     [null, /must be an object/]
   ]) {
@@ -80,4 +85,9 @@ test('GET and PUT /api/memories/retrieval read and change the settings; a bad bo
   const bad = await put({ recency: { halfLifeDays: 0 } })
   assert.equal(bad.status, 400)
   assert.match((await bad.json()).error, /halfLifeDays/)
+
+  for (const body of ['{"graph":{"constructor":1}}', '{"__proto__":{"hops":2}}']) {
+    const inherited = await fetch(url, { method: 'PUT', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(5000) })
+    assert.equal(inherited.status, 400, body)
+  }
 })

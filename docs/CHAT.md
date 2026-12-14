@@ -115,7 +115,7 @@ The Dashboard's **Getting Started** card shows the same steps with their current
 
 When Neo4j is connected:
 - Relevant memories are automatically injected into conversations, after the chat history (see the note under [Create a Prompt Template](#2-create-a-prompt-template)). They are found by meaning, by words and by their links in the graph, scored with recency decay that importance shields, and as many as fit a token budget are sent ([MEMORIES.md](MEMORIES.md#how-memories-are-retrieved-for-chat))
-- Each memory is labelled in the prompt (`[M1]`, `[M2]`, ...) and the model is asked to cite the ones it uses. Under each reply, **N memories in context · M cited** lists them, cited first, and the message keeps them as `citations` ([MEMORIES.md](MEMORIES.md#citations))
+- Each memory is labelled in the prompt (`[M1-k3f9]`, `[M2-k3f9]`, ..., with a random tag per message so memory text cannot forge a citation) and the model is asked to cite the ones it uses. Under each reply, **N memories in context · M cited** lists them, cited first, and the message keeps them as `citations` ([MEMORIES.md](MEMORIES.md#citations))
 - New memories can be created from significant exchanges
 - The memory graph grows with each interaction
 

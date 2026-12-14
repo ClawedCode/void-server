@@ -14,11 +14,13 @@ const stub = (rel, exports) => {
 }
 
 const prompts = []
-let reply = ''
+// The model's reply, written from the prompt it was sent (so it can use the turn's citation tag)
+let reply = () => ''
+const tagOf = (prompt) => /\[M1-([a-z0-9]{4})\]/.exec(prompt)?.[1]
 stub('ai-provider.js', {
   getAssignment: () => ({ preset: 'fake', tier: 'medium' }),
   getReadiness: async () => ({ ready: true }),
-  getProvider: () => ({ generate: async (prompt) => { prompts.push(prompt); return { success: true, content: reply, model: 'fake' } } }),
+  getProvider: () => ({ generate: async (prompt) => { prompts.push(prompt); return { success: true, content: reply(prompt), model: 'fake' } } }),
   getPreset: () => ({ enabled: true })
 })
 // Neo4j answers no rows for the user, category and recent queries: only the search finds memories
@@ -50,25 +52,27 @@ stub('memory-extractor.js', {
 const executor = require('../../server/services/prompt-executor')
 const chatService = require('../../server/services/chat-service')
 const retrieval = require('../../server/services/memory-retrieval-settings')
-const { CITE_INSTRUCTION } = require('../../server/services/memory-citations')
+const { citeInstruction } = require('../../server/services/memory-citations')
 
 test('a reply that cites labels stores which memories it drew on and where', async () => {
-  reply = 'The void hums [M1]. A peer agrees [M2, M9].'
+  // M9 was never handed out; [M1] without the tag is what a forged label in memory text would look like
+  reply = (prompt) => { const t = tagOf(prompt); return `The void hums [M1-${t}]. A peer agrees [M2-${t}, M9-${t}] [M1].` }
   const { chat } = await chatService.createChat('chat', 'cited')
   const r = await executor.executeChat(chat.id, 'what hums?', { debug: true })
   assert.equal(r.success, true, r.error)
 
   const prompt = prompts.at(-1)
-  assert.match(prompt, /- \[M1\] \[void\] memory mem_own/)
-  assert.match(prompt, /- \[M2\] \[void\] peer memory/)
-  assert.ok(prompt.includes(CITE_INSTRUCTION))
+  const tag = tagOf(prompt)
+  assert.match(prompt, new RegExp(`- \\[M1-${tag}\\] \\[void\\] memory mem_own`))
+  assert.match(prompt, new RegExp(`- \\[M2-${tag}\\] \\[void\\] peer memory`))
+  assert.ok(prompt.includes(citeInstruction(tag)))
 
   assert.equal(searches.at(-1).opts.limit, retrieval.DEFAULTS.context.maxMemories * 2, 'a budgeted recall searches wider')
 
   const message = (await chatService.getMessages(chat.id)).messages.at(-1)
   assert.deepEqual(message.citations.map(c => [c.ref, c.memoryId, c.cited]), [['M1', 'mem_own', true], ['M2', 'mem_peer', true]])
-  assert.deepEqual(message.citations[0].spans, [[14, 18]])
-  assert.equal(message.content.slice(14, 18), '[M1]')
+  assert.deepEqual(message.citations[0].spans, [[14, 23]], 'the untagged [M1] at the end does not count')
+  assert.equal(message.content.slice(14, 23), `[M1-${tag}]`)
   assert.equal(message.citations[1].untrusted, true)
   assert.deepEqual(r.citations, message.citations)
 
@@ -87,18 +91,18 @@ test('a reply that cites labels stores which memories it drew on and where', asy
 
 test('with citations off the prompt has no labels, and the memories in context are still listed', async () => {
   assert.equal(retrieval.updateRetrievalSettings({ citations: { enabled: false } }).success, true)
-  reply = 'Plain reply [M1].'
+  reply = () => 'Plain reply [M1].'
   const { chat } = await chatService.createChat('chat', 'uncited')
   await executor.executeChat(chat.id, 'hello', {})
-  assert.doesNotMatch(prompts.at(-1), /- \[M\d\]/)
-  assert.ok(!prompts.at(-1).includes(CITE_INSTRUCTION))
+  assert.doesNotMatch(prompts.at(-1), /- \[M\d/)
+  assert.doesNotMatch(prompts.at(-1), /Each memory above has a label/)
   const message = (await chatService.getMessages(chat.id)).messages.at(-1)
   assert.deepEqual(message.citations.map(c => c.memoryId), ['mem_own', 'mem_peer'])
   retrieval.updateRetrievalSettings({ citations: { enabled: true } })
 })
 
 test('a chat with memory off stores no citations', async () => {
-  reply = 'No memories [M1].'
+  reply = () => 'No memories [M1].'
   const { chat } = await chatService.createChat('chat', 'no memory')
   const r = await executor.executeChat(chat.id, 'hello', { useMemory: false })
   assert.deepEqual(r.citations, [])

@@ -176,7 +176,7 @@ Memory search runs two queries, follows the graph from the best of their results
 
 1. **Vector search** - the message is embedded (Ollama) and the Neo4j vector index `memory_embedding_vector` returns the memories with the most similar embeddings (cosine)
 2. **Full-text search** - the Neo4j full-text index `memory_text_fulltext` (over `content`, `context` and `impact`) matches the words. Query-syntax characters are escaped, so a message is always searched as plain words
-3. **Graph** - the best results of the first two (5 by default) are followed one step (or two) along `RELATES_TO` and `CITES` relationships, in either direction. Each linked memory scores the seed's share of the best fused score times the path's edge scores (a `RELATES_TO` edge's own `score`, 0.5 when it has none; 1 for `CITES`; a two-step path multiplies both), and they are ranked by that score. A memory can come in through the graph alone, even when neither index found it. Every memory on a path must pass the same scope and withdrawn filters as a result, so a memory recall would leave out never links two others
+3. **Graph** - the best results of the first two (5 by default) are followed one step (or two) along `RELATES_TO` and `CITES` relationships, in either direction. Each linked memory scores the seed's share of the best fused score times the path's edge scores (a `RELATES_TO` edge's own `score`, 0.5 when it has none; 1 for `CITES`; a two-step path multiplies both), and they are ranked by that score. Each step keeps only the 20 best neighbours of a seed (several links to one memory count once, by the best) and a second step starts from those alone, so a memory with thousands of links costs one pass over them, not one per pair. A memory can come in through the graph alone, even when neither index found it. Every memory on a path must pass the same scope and withdrawn filters as a result, so a memory recall would leave out never links two others
 4. **Weighted reciprocal rank fusion** - each memory scores `weight / (k + rank)` for every list it appears in (rank 1 is best), and the sums decide the order. Vector and text weigh 1; the graph list weighs 0.5 by default, so a memory linked to the best result ranks below one an index found directly. `k` is 60 by default; set `MEMORY_RRF_K` to change it (a larger k flattens the difference between top and lower ranks)
 
 Every result records where it matched: `provenance: { sources, vectorRank, vectorScore, textRank, textScore, graphRank, graphScore, graphVia, fusedScore }`. `vectorScore` is the cosine similarity; `textScore` is the full-text relevance score; `graphVia` is `{ id, hops, relations }`, the seed the memory was reached from and the relationship types along the way. The search also reports its `weights` and `graph: { hops, seeds, neighbours }` (null with the graph off). The Memories page search shows these as badges under each result (hover the graph badge for the link).
@@ -196,22 +196,25 @@ Duplicates are removed and each memory gets a **relevance score** from 0 to 1: i
 
 **Recency decay.** `recency = 0.5 ^ (age in days / half-life)` (1 today, 0.5 one half-life ago; the half-life is 180 days by default) and `score = match × (1 − strength × (1 − recency) × (1 − importance))`. Importance shields a memory from decay: a memory of importance 1 never fades, and one of importance 0 loses at most `strength` (0.3 by default) of its match, however old. Nothing is ever dropped for being old, only outranked by a fresher memory of the same match and importance. A memory without a readable timestamp does not decay. Each memory carries the parts as `scoring: { match, importance, ageDays, recency, decay }`.
 
-**Context budget.** Chat sends as many of the best memories as fit a token budget (1200 tokens by default, estimated as characters / 4 for each memory's line in the prompt) instead of a fixed count. It searches for twice the count cap, then takes memories best first; a memory whose line does not fit is skipped and a shorter one below it can still go in. It stops at the count cap (12 by default) and leaves out memories scoring under a share of the best one (0.4 by default), so a weak match does not fill the prompt just because there is room. With conversation folding on, the budget grows while the history is short: half the room the history leaves in its own budget, up to the base budget again, is lent to memories (a new chat has up to 2400 tokens of memories by default). `GET /api/memories/context` and the MCP recall tool return a fixed `limit` instead.
+**Context budget.** Chat sends as many of the best memories as fit a token budget (1200 tokens by default, estimated as characters / 4; the headings, the untrusted-data wrapper and the citation line are paid for first, then each memory's line) instead of a fixed count. It searches for twice the count cap, then takes memories best first; a memory whose line does not fit is skipped and a shorter one below it can still go in. It stops at the count cap (12 by default) and leaves out memories scoring under a share of the best one (0.4 by default), so a weak match does not fill the prompt just because there is room. With conversation folding on, the budget grows while the history is short: half the room the history leaves in its own budget, up to the base budget again, is lent to memories (a new chat has up to 2400 tokens of memories by default). `GET /api/memories/context` and the MCP recall tool return a fixed `limit` instead.
 
 With **Debug** on, the message's Debug Info shows each recalled memory, its label, why it matched (vector, text, graph, with ranks and scores), how its relevance was scored, its tokens, the search mode and the budget (used, base and borrowed, and what was left out: over budget, over the count cap, or below the relevance floor).
 
 ### Citations
 
-The memories sent with a chat message are labelled `[M1]`, `[M2]`, ... in the prompt (your own first, then those shared by others, in score order), and a line after them asks the model to put a label in square brackets after a sentence that uses that memory, for example `[M1]` or `[M1, M3]`. The reply is stored as the model wrote it.
+The memories sent with a chat message are labelled in the prompt (your own first, then those shared by others, in score order). Each label is the memory's ref, `M1`, `M2`, ..., with a tag drawn at random for that message, such as `[M1-k3f9]`. A line after them asks the model to put a label in square brackets after a sentence that uses that memory, for example `[M1-k3f9]` or `[M1-k3f9, M3-k3f9]`. The reply is stored as the model wrote it.
+
+Only labels with the message's own tag count. A memory's text cannot forge a citation: it cannot know the tag, and label-like brackets in memory text (`[M2]`) are shown to the model as `(M2]`.
 
 The assistant message then keeps `citations`, one entry per memory that was in the prompt:
 
 ```json
 {
   "ref": "M1",
+  "label": "M1-k3f9",
   "memoryId": "mem_042",
   "cited": true,
-  "spans": [[14, 18]],
+  "spans": [[14, 23]],
   "preview": "The void hums below hearing",
   "category": "void",
   "source": "manual",
@@ -222,7 +225,7 @@ The assistant message then keeps `citations`, one entry per memory that was in t
 }
 ```
 
-`spans` are `[start, end)` character offsets into the message's stored `content`, one per bracket that names the label (the whole bracket, so `[M1, M3]` gives M1 and M3 the same span). A label the turn did not hand out is ignored. `preview` is the memory's text (at most 280 characters) when the reply was written, so the chat still shows what the reply drew on after the memory is edited, superseded or deleted. Under each reply the chat shows **N memories in context · M cited**; open it for the list, cited first. The same list is in the turn log (`memory.json`, [DATA.md](DATA.md#chats)) and in the chat API's reply. With citations off, the prompt carries no labels and every memory is listed with `cited: false`. Messages from before citations have none.
+`spans` are `[start, end)` character offsets into the message's stored `content`, one per bracket that names the label (the whole bracket, so `[M1-k3f9, M3-k3f9]` gives M1 and M3 the same span). Any other label is ignored. `preview` is the memory's text (at most 280 characters) when the reply was written, so the chat still shows what the reply drew on after the memory is edited, superseded or deleted: that snapshot stays in the chat's file (`data/chats/<id>/chat.json`, and the turn log) until the chat is deleted. Chats are owner-only and never federated, so a preview leaves the server only in a backup you make. Under each reply the chat shows **N memories in context · M cited**; open it for the list, cited first. The same list is in the turn log (`memory.json`, [DATA.md](DATA.md#chats)) and in the chat API's reply. With citations off, the prompt carries no labels and every memory is listed with `cited: false`. Messages from before citations have none.
 
 Models do not always cite. A memory listed as in context but not cited may still have shaped the reply; a cited one was at least named by the model.
 
@@ -246,7 +249,7 @@ Models do not always cite. A memory listed as in context but not cited may still
 
 ### Indexes and Fallbacks
 
-The indexes are created when Neo4j connects (`CREATE ... INDEX ... IF NOT EXISTS`, so this is safe to repeat). The vector index is sized to the embedding model: the server embeds a probe text to learn the dimension, or, when Ollama is down or does not answer the probe within 10 seconds, uses the most common size among stored embeddings. If neither is available the vector index waits until the first search with an embedding.
+The indexes are created when Neo4j connects (`CREATE ... INDEX ... IF NOT EXISTS`, so this is safe to repeat). Besides the vector and full-text indexes there is a range index on `Memory.id` (`memory_id`), which the graph step starts its lookups from; it is not created when an index or uniqueness constraint on `Memory.id` already exists under another name. The vector index is sized to the embedding model: the server embeds a probe text to learn the dimension, or, when Ollama is down or does not answer the probe within 10 seconds, uses the most common size among stored embeddings. If neither is available the vector index waits until the first search with an embedding.
 
 | Situation | What search does | Reported as |
 |-----------|------------------|-------------|
