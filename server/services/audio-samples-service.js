@@ -5,6 +5,7 @@
 // are an audio container that matches its extension, and never replaces a file of the same name: changing
 // what an existing name sounds like would change every track that uses it without a trace. A file a track
 // uses is only deleted when the caller says so (force), after it has been shown which tracks use it.
+const crypto = require('crypto')
 const fsp = require('fs').promises
 const path = require('path')
 const { dataPath } = require('../utils/data-dir')
@@ -206,7 +207,55 @@ const createAudioSamples = ({
     return { name, usedBy }
   })
 
-  return { list, get, add, remove }
+  // The file a track's 'samples/<name>' plays: the exact name, else one differing only in case (what a
+  // case-insensitive disk opens) -> its name and lstat, or null when there is no such regular file
+  const resolve = async (name) => {
+    const all = await names()
+    const found = all.includes(name) ? name : all.find(n => n.toLowerCase() === String(name).toLowerCase())
+    const stat = found ? await statOf(found) : null
+    return stat ? { name: found, stat } : null
+  }
+
+  // name -> { size, mtimeMs, sha256, usable }: re-read only when the file's size or mtime changed
+  const hashes = new Map()
+
+  // The usable file 'samples/<name>' plays (at most MAX_SAMPLE_FILE_BYTES) -> { name, size, sha256 }, or
+  // null. Hashes are cached, so asking again costs a directory read and a stat.
+  const fingerprint = async (name) => {
+    const file = await resolve(name)
+    if (!file || file.stat.size > MAX_SAMPLE_FILE_BYTES) return null
+    const { size, mtimeMs } = file.stat
+    let known = hashes.get(file.name)
+    if (!known || known.size !== size || known.mtimeMs !== mtimeMs) {
+      const bytes = await fsp.readFile(fileOf(file.name))
+      const entry = await entryOf(file.name, file.stat, null)
+      known = { size, mtimeMs, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), usable: entry.usable }
+      hashes.set(file.name, known)
+    }
+    return known.usable ? { name: file.name, size, sha256: known.sha256 } : null
+  }
+
+  // fingerprint() plus the bytes
+  const read = async (name) => {
+    const file = await fingerprint(name)
+    return file && { ...file, bytes: await fsp.readFile(fileOf(file.name)) }
+  }
+
+  // Deletes those of `candidates` that exist and no track uses (files a removed peer track brought)
+  // -> the names deleted
+  const removeUnused = (candidates) => exclusive(async () => {
+    const used = await usage()
+    const present = await names()
+    const removed = []
+    for (const name of new Set(candidates)) {
+      if (used.has(name.toLowerCase()) || !present.includes(name)) continue
+      await fsp.unlink(fileOf(name))
+      removed.push(name)
+    }
+    return removed
+  })
+
+  return { list, get, add, remove, read, fingerprint, removeUnused }
 }
 
 let shared = null

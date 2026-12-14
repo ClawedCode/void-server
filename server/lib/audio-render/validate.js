@@ -52,7 +52,8 @@ const REGEX_KEYWORD = /\b(?:return|typeof|case|do|else|in|of|new|delete|void|thr
 
 /**
  * Blanks comments, string contents and regular expressions (newlines kept, so offsets and lines stay
- * put); expressions inside template literals stay code. -> { masked, strings: [{ value, line, column, quote }] }
+ * put); expressions inside template literals stay code. -> { masked, strings: [{ value, line, column, quote, start, end }] },
+ * start and end being the offsets of a string's text in the code (between its quotes, escapes as written)
  */
 const scanSource = (code) => {
   const out = code.split('')
@@ -84,7 +85,7 @@ const scanSource = (code) => {
     }
     blank(start, i)
     advanceLines(start, i)
-    if (value) strings.push({ value, line: startLine, column: startColumn, quote })
+    if (value) strings.push({ value, line: startLine, column: startColumn, quote, start, end: i })
   }
 
   const previousSignificant = (k) => {
