@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { MessageSquareText, Network } from 'lucide-react';
+import { MessageSquareText, Network, Send } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiJson } from '../../utils/api';
 import { useVisibleRefetch } from '../../hooks/useVisibleRefetch';
@@ -251,16 +251,87 @@ const BusSection = ({ bus }) => {
   );
 };
 
-// Plugins page › Connections: chat context providers with the owner's switches, and the plugin bus
+// Plugins with the federation capability: they message this server's federation peers in its name
+const FederationSection = ({ plugins, save, saving }) => (
+  <Section
+    icon={<Send className={SECTION_ICON} />}
+    title="Federation messages"
+    testId="plugin-connections-federation"
+  >
+    <p className="text-sm text-text-secondary">
+      Plugins with the <code>federation</code> capability send messages to your federation peers,
+      sealed to each peer&apos;s server key and signed with yours, so they speak in your
+      server&apos;s name; they also take messages from peers. Built-in plugins may; user-installed
+      ones only once you turn them on here.
+    </p>
+    {plugins.length === 0 ? (
+      <EmptyState
+        compact
+        icon={Send}
+        title="No plugin messages peers"
+        hint="A loaded plugin that declares the federation capability shows up here."
+        testId="plugin-federation-empty"
+      />
+    ) : (
+      <ul className="space-y-3">
+        {plugins.map(p => (
+          <li
+            key={p.plugin}
+            className="rounded-lg border border-border p-3 space-y-2"
+            data-testid={`plugin-federation-${p.plugin}`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-text-primary">{shortName(p.plugin)}</span>
+                <span className="badge badge-secondary text-xs">
+                  {p.inTree ? 'built-in' : 'user-installed'}
+                </span>
+              </div>
+              <ToggleSwitch
+                label={p.allowed ? 'May message peers' : 'Off'}
+                ariaLabel={`Federation messages from ${shortName(p.plugin)}`}
+                enabled={p.allowed}
+                disabled={saving}
+                onChange={on => save({ plugins: { [p.plugin]: on } })}
+                testId={`plugin-federation-toggle-${p.plugin}`}
+              />
+            </div>
+            {!p.inTree && !p.allowed && (
+              <p className="text-xs text-text-tertiary">
+                Sends nothing and takes no messages until you turn it on here.
+              </p>
+            )}
+            <p className="text-sm text-text-secondary">
+              Message kinds:{' '}
+              {p.kinds.length ? (
+                p.kinds.map((kind, i) => (
+                  <span key={kind}>
+                    {i > 0 && ', '}
+                    <code className="text-primary">{kind}</code>
+                  </span>
+                ))
+              ) : (
+                <span className="text-text-tertiary">none registered</span>
+              )}
+            </p>
+          </li>
+        ))}
+      </ul>
+    )}
+  </Section>
+);
+
+// Plugins page › Connections: chat context providers and federation messages with the owner's switches, and
+// the plugin bus
 const ConnectionsTab = () => {
   const view = useVisibleRefetch(signal => apiJson('/api/plugins/connections', { signal }), {
     intervalMs: POLL_MS,
   });
   const [saving, setSaving] = useState(false);
 
-  const save = async patch => {
+  const put = (route, success) => async patch => {
     setSaving(true);
-    const result = await apiJson('/api/plugins/connections/context', {
+    const result = await apiJson(`/api/plugins/connections/${route}`, {
       method: 'PUT',
       body: patch,
     }).catch(err => {
@@ -269,9 +340,11 @@ const ConnectionsTab = () => {
     });
     setSaving(false);
     if (!result) return;
-    toast.success('Chat context settings saved');
+    toast.success(success);
     view.refetch();
   };
+  const save = put('context', 'Chat context settings saved');
+  const saveFederation = put('federation', 'Federation message settings saved');
 
   if (!view.data && view.error) {
     return (
@@ -283,6 +356,11 @@ const ConnectionsTab = () => {
   return (
     <div className="space-y-6" data-testid="plugin-connections">
       <ChatContextSection context={view.data.context} save={save} saving={saving} />
+      <FederationSection
+        plugins={view.data.federation?.plugins || []}
+        save={saveFederation}
+        saving={saving}
+      />
       <BusSection bus={view.data.bus} />
     </div>
   );
