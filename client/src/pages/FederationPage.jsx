@@ -10,6 +10,7 @@ import RelayCard from '../components/federation/RelayCard';
 import AddPeerCard from '../components/federation/AddPeerCard';
 import PeersCard from '../components/federation/PeersCard';
 import RecordsPanel from '../components/federation/RecordsPanel';
+import OverviewPanel from '../components/federation/OverviewPanel';
 import { confirm, LoadError, Spinner, Tabs } from '../components/ui';
 import { apiJson } from '../utils/api';
 
@@ -266,6 +267,7 @@ const FederationPage = () => {
 
       <Tabs
         tabs={[
+          { id: 'overview', label: 'Overview' },
           { id: 'network', label: 'Network' },
           { id: 'records', label: 'Records' },
         ]}
@@ -273,7 +275,9 @@ const FederationPage = () => {
         label="Federation sections"
       >
         {active =>
-          active === 'records' ? (
+          active === 'overview' ? (
+            <OverviewPanel />
+          ) : active === 'records' ? (
             <RecordsPanel />
           ) : (
             <div className="space-y-6">
