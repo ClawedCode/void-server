@@ -127,7 +127,7 @@ router.delete('/:id', async (req, res) => {
  * Send a message and get a response
  */
 router.post('/:id/message', async (req, res) => {
-  const { content, providerOverride, modelType, maxHistory, debug, useMemory } = req.body;
+  const { content, providerOverride, modelType, maxHistory, debug, useMemory, usePluginContext } = req.body;
 
   if (!content) {
     return res.status(400).json({ success: false, error: 'Message content required' });
@@ -138,7 +138,8 @@ router.post('/:id/message', async (req, res) => {
     modelType,
     maxHistory,
     debug: debug === true,
-    useMemory: useMemory !== false // Default to true
+    useMemory: useMemory !== false, // Default to true
+    usePluginContext: usePluginContext !== false // plugin chat context (Plugins › Connections); default on
   });
 
   // A missing chat or template throws a 404; a preset that cannot answer is 409, any other failure 500

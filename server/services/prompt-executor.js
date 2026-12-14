@@ -18,6 +18,7 @@ const memoryExtractor = require('./memory-extractor');
 const { getNeo4jService } = require('./neo4j-service');
 const memoryScope = require('./memory-scope');
 const { getPolicyService, revisePrompt } = require('./policy-service');
+const pluginContext = require('./plugin-context');
 
 const { harnessById } = require('./ai/harnesses');
 const { backendById } = require('./ai/backends');
@@ -263,6 +264,15 @@ async function executeChat(chatId, userMessage, options = {}) {
   // Chat history for context (without the message just added)
   const { lines: chatHistory, fold } = await buildChatHistory(chatId, added.message.id, resolvedForLog, options);
 
+  // Plugin context (the chatContext capability) is gathered alongside memory recall, within its own time limit
+  // and token budget; a failure here never fails the turn
+  const pluginContextReady = options.usePluginContext === false
+    ? Promise.resolve({ ...pluginContext.EMPTY })
+    : pluginContext.collectPluginContext({ message: userMessage, chat }).catch(err => {
+      console.log(`⚠️ Plugin context skipped: ${err.message}`);
+      return { ...pluginContext.EMPTY };
+    });
+
   // Query relevant memories if Neo4j is available and memory is enabled. The memories fill a token budget
   // (recall settings), which grows while a folded chat's history leaves room in its own budget.
   let memoryContext = '';
@@ -302,17 +312,27 @@ async function executeChat(chatId, userMessage, options = {}) {
     console.log(`🧠 Memory disabled for this request`);
   }
 
+  const plugins = await pluginContextReady;
+  if (plugins.text) {
+    const sent = plugins.entries.filter(e => e.status === 'sent').map(e => `${e.plugin.replace('void-plugin-', '')}/${e.provider}`);
+    console.log(`🔌 Plugin context for chat: ${sent.join(', ')} (${plugins.budget.usedTokens}/${plugins.budget.budgetTokens} tokens)`);
+  }
+
   // Get memory instructions for LLM to tag memorable content
   const memoryInstructions = memoryExtractor.getMemoryInstructions();
 
-  // Build variable values - include chat history and memory context
+  // Build variable values - include chat history and memory context. A template that places {{pluginContext}}
+  // itself gets it there; otherwise it follows the memories, in the context slot every chat template has.
+  const placesPluginContext = typeof template.template === 'string' && template.template.includes('pluginContext');
   const variableValues = {
     userMessage,
     chatHistory,
-    memoryContext,
+    memoryContext: placesPluginContext ? memoryContext : memoryContext + plugins.text,
+    pluginContext: plugins.text,
     memoryInstructions,
     ...options.variables
   };
+  const pluginContextUsed = pluginContext.summarizeEntries(plugins.entries);
 
   // Build the prompt to capture it for debug mode
   const buildResult = promptService.buildPrompt(chat.templateId, variableValues);
@@ -331,7 +351,8 @@ async function executeChat(chatId, userMessage, options = {}) {
     chatHistoryLength: chatHistory.length,
     fold,
     memoryContextLength: memoryContext.length,
-    memoriesRetrieved: relevantMemories.length
+    memoriesRetrieved: relevantMemories.length,
+    ...(pluginContextUsed.length && { pluginContext: pluginContextUsed })
   });
 
   // Execute the prompt
@@ -372,6 +393,8 @@ async function executeChat(chatId, userMessage, options = {}) {
     compiledPrompt: buildResult.prompt,
     memoryContext: memoryContext || null,
     ...memoryDebug,
+    // Which plugin added what: every provider's outcome and, for the blocks sent, their text
+    pluginContext: plugins.entries.length ? { text: plugins.text || null, entries: plugins.entries, budget: plugins.budget } : null,
     chatHistoryUsed: chatHistory,
     fold,
     templateId: chat.templateId,
@@ -447,6 +470,7 @@ async function executeChat(chatId, userMessage, options = {}) {
       memoriesCreated: memoriesExtracted,
       memoriesProposed,
       ...(citations.length && { citations }),
+      ...(pluginContextUsed.length && { pluginContext: pluginContextUsed }),
       ...(result.servedBy && { servedBy: result.servedBy }),
       ...(result.fallbackFrom && { fallbackFrom: result.fallbackFrom }),
       ...(policy && { policy }),
@@ -464,6 +488,7 @@ async function executeChat(chatId, userMessage, options = {}) {
     memoriesCreated: memoriesExtracted,
     memoriesProposed,
     citations,
+    ...(pluginContextUsed.length && { pluginContext: pluginContextUsed }),
     ...(result.servedBy && { servedBy: result.servedBy }),
     ...(result.fallbackFrom && { fallbackFrom: result.fallbackFrom }),
     ...(policy && { policy }),
