@@ -15,10 +15,12 @@
  *
  * Supersession travels with the memories (ADR 0021): an export's signed manifest lists the live supersessions from
  * the memories it carries to older shared memories of this server (`supersessions`, [{ newer, older }] in the
- * sender's ids). The receiver holds those whose newer memory it took in, as its own ids, until both memories are in
- * its graph, then asks the owner in Graph review (memory-graph-review.js). A peer can only name its own memories, so
- * its supersession never reaches the receiver's own. Entities and the other links do not travel: each server links
- * what it receives to its own entities by name.
+ * sender's ids; all of them unless the list is full, and left out only when the lookup failed). The receiver takes
+ * those whose newer memory is one the export carries (new, already pending or already imported), as its own ids, and
+ * asks the owner in Graph review once both memories are in its graph as that peer's imports (memory-graph-review.js).
+ * A peer can only name its own memories, so its supersession never reaches the receiver's own. A pair a later export
+ * no longer lists, for a memory it carries, was revoked by the sender: see restate in memory-graph-review.js.
+ * Entities and the other links do not travel: each server links what it receives to its own entities by name.
  */
 
 const crypto = require('crypto');
@@ -81,14 +83,15 @@ const localIdOf = (sourceServerId, originalId) =>
 
 /**
  * The supersessions of a signed manifest this server takes in: well-formed pairs of the sender's ids whose newer
- * memory is one of `heldIds` (taken in from this export), at most MAX_SUPERSESSIONS, as this server's ids.
+ * memory is one of `carried` (in this export and checked against its manifest), at most MAX_SUPERSESSIONS, as this
+ * server's ids.
  */
-function receivedSupersessions(listed, heldIds, sourceServerId) {
+function receivedSupersessions(listed, carried, sourceServerId) {
   if (!Array.isArray(listed)) return [];
   return listed
     .slice(0, MAX_SUPERSESSIONS)
-    .filter(s => s && isMemoryId(s.newer) && isMemoryId(s.older) && s.newer !== s.older && heldIds.has(s.newer))
-    .map(s => ({ newer: localIdOf(sourceServerId, s.newer), older: localIdOf(sourceServerId, s.older), peer: sourceServerId }));
+    .filter(s => s && isMemoryId(s.newer) && isMemoryId(s.older) && s.newer !== s.older && carried.has(s.newer))
+    .map(s => ({ newer: localIdOf(sourceServerId, s.newer), older: localIdOf(sourceServerId, s.older) }));
 }
 
 // Why a memory from another server cannot be taken in, or null. Checked before anything is computed from it.
@@ -297,10 +300,11 @@ class MemorySyncService {
     }
 
     // The supersessions between what goes out and this server's other shared memories. An export without them is
-    // still a correct export, so a failed lookup leaves them out instead of failing it
+    // still a correct export, so a failed lookup leaves the list out (the receiver then takes it as saying nothing)
+    // instead of failing it
     const supersessions = await this.links().exportable(exportedMemories.map(m => m.id)).catch(err => {
       this.log(`⚠️ Memory export: supersessions left out: ${err.message}`);
-      return [];
+      return null;
     });
 
     // Create export manifest
@@ -315,8 +319,8 @@ class MemorySyncService {
       count: exportedMemories.length,
       contentHashes: exportedMemories.map(m => m.federation.contentHash),
       itemHashes: exportedMemories.map(digestOf),
-      // Only when there are some, so a peer on an older release gets the manifest it knows
-      ...(supersessions.length > 0 && { supersessions })
+      // An empty list too: it says the memories carried supersede nothing any more (older releases ignore the field)
+      ...(supersessions && { supersessions })
     };
 
     // Sign the manifest
@@ -359,6 +363,8 @@ class MemorySyncService {
 
     // Allow self-import (for testing and local memory backup/restore)
     const isSelfImport = sourceServerId === federation.identity.serverId;
+    // The key the manifest is checked with below
+    const senderKey = isSelfImport ? federation.identity.publicKey : federation.getPeer(sourceServerId)?.publicKey;
 
     if (!isSelfImport) {
       // Verify signature from source server
@@ -405,6 +411,8 @@ class MemorySyncService {
     // Check for duplicates
     const existingHashes = await this.getExistingContentHashes();
     const toHold = [];
+    // The sender's ids of the memories that match the signed manifest, whether held now, pending or here already
+    const carried = new Set();
     const results = {
       imported: 0,
       held: 0,
@@ -430,6 +438,7 @@ class MemorySyncService {
         results.errors.push({ id: memory.id, error: mismatch });
         continue;
       }
+      carried.add(memory.id);
 
       // Check for duplicate
       if (existingHashes.has(contentHash)) {
@@ -492,14 +501,20 @@ class MemorySyncService {
       results.notHeld = skipped.map(({ index, reason }) => ({ id: toHold[index].provenance.originalId, reason }));
       results.skipped += skipped.length;
       console.log(`📥 Held ${held.length} memories from ${sourceServerId} for review in the memory inbox`);
+    }
 
-      // The peer's supersessions from what was held wait until both memories are in the graph (memory-graph-review)
-      const notHeld = new Set(skipped.map(({ index }) => index));
-      const heldIds = new Set(toHold.filter((_, i) => !notHeld.has(i)).map(local => local.provenance.originalId));
-      const supersessions = receivedSupersessions(manifest.supersessions, heldIds, sourceServerId);
-      if (supersessions.length > 0) {
-        results.supersessions = (await this.review().hold(supersessions)).held;
-      }
+    // What the peer says about the supersessions of the memories it carried (memory-graph-review restate). A list
+    // that is missing (an older release, a failed lookup) or full says nothing about what it no longer lists
+    const listed = manifest.supersessions;
+    const stated = receivedSupersessions(listed, carried, sourceServerId);
+    const complete = Array.isArray(listed) && listed.length < MAX_SUPERSESSIONS;
+    if (!options.dryRun && (stated.length > 0 || complete)) {
+      results.supersessions = await this.review().restate({
+        peer: sourceServerId,
+        key: senderKey,
+        stated,
+        covered: complete ? [...carried].map(id => localIdOf(sourceServerId, id)) : []
+      });
     }
 
     // Update sync state
@@ -571,15 +586,16 @@ class MemorySyncService {
   /**
    * Store content hash to local ID mapping for tracking provenance
    */
-  async storeContentHashMapping(contentHash, localId, sourceServerId) {
+  async storeContentHashMapping(contentHash, localId, sourceServerId, sourceKey = null) {
     const neo4j = getNeo4jService();
     if (!await neo4j.isAvailable()) return;
 
     await neo4j.write(`
       MATCH (m:Memory {id: $localId})
       SET m.contentHash = $contentHash,
-          m.federationSource = $sourceServerId
-    `, { localId, contentHash, sourceServerId });
+          m.federationSource = $sourceServerId,
+          m.federationKey = $sourceKey
+    `, { localId, contentHash, sourceServerId, sourceKey });
   }
 
   /**
@@ -899,11 +915,15 @@ function getMemorySyncService() {
   return instance;
 }
 
-// An approved federation item records which peer memory it came from (dedupe on later syncs), then asks the owner
-// about the peer's supersessions it completes
+// An approved federation item records which peer memory it came from (dedupe on later syncs) and the key that peer is
+// held with, then asks the owner about the peer's supersessions it completes
+// Graph review checks a peer's supersessions against the key the peer is held with now
+require('../memory-graph-review').usePeerKeys((serverId) => getFederationService().heldKey(serverId));
+
 registerApprovalHook('federation', async (item, memory) => {
   const sync = getMemorySyncService();
-  await sync.storeContentHashMapping(item.source.contentHash, memory.id, item.source.sourceServerId);
+  const { sourceServerId, contentHash } = item.source;
+  await sync.storeContentHashMapping(contentHash, memory.id, sourceServerId, sync.federationService().heldKey(sourceServerId));
   // Asking is not part of the approval: a failure here is logged and leaves the memory written
   await sync.review().settle(memory.id).catch(err => sync.log(`⚠️ Peer supersessions for ${memory.id} not checked: ${err.message}`));
 });

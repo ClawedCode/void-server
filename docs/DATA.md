@@ -327,14 +327,14 @@ What the local model, or a federation peer's supersession, proposes about the me
   ],
   "tombstones": [{ "hash": "entity:ada lovelace", "at": "2026-12-10T09:05:00.000Z", "outcome": "dismissed" }],
   "judged": [{ "hash": "pair:mem_3|mem_7", "at": "2026-12-10T09:06:00.000Z" }],
-  "waiting": [{ "newer": "fed_peer_9", "older": "fed_peer_4", "peer": "void-peer", "at": "2026-12-10T09:07:00.000Z" }]
+  "waiting": [{ "newer": "fed_peer_9", "older": "fed_peer_4", "peer": "void-peer", "key": "<the peer's base58 public key>", "at": "2026-12-10T09:07:00.000Z" }]
 }
 ```
 
-- `kind` is `contradiction` (`a`, `b`, `suggestion` `supersedes` or `contradicts`, `newer`, `older`), `relation` (`from`, `to`, `relation` `supports` or `elaborates`) or `entity` (`entity: { name, kind }`, `memoryIds`). `origin` is `chat`, `analyze`, `scan` or `peer` (a federation peer's supersession, with `peer`, its server id).
+- `kind` is `contradiction` (`a`, `b`, `suggestion` `supersedes` or `contradicts`, `newer`, `older`), `relation` (`from`, `to`, `relation` `supports` or `elaborates`) `entity` (`entity: { name, kind }`, `memoryIds`) or `peer-revoked` (`newer`, `older`: a supersession the owner accepted from a peer that the peer no longer states; approving revokes it here, with the hash `revoked:pair:...`). `origin` is `chat`, `analyze`, `scan` or `peer` (a federation peer's supersession or `peer-revoked`, with `peer`, its server id).
 - No memory text is stored here: the review reads the memories from the graph when it lists them. `reason` is the model's one-line reason (at most 300 characters).
 - At most 200 items; while full, new proposals are refused. `tombstones` keep the decided pair of memory ids or the normalised entity name (at most 5000, no expiry), so a decision is not asked again. `judged` keeps the pairs a contradiction scan sent to the model, whatever it answered (at most 10,000, apart from the decisions so they never push one out), so the next scan does not send them again; a judged pair can still be proposed by a later analysis.
-- `waiting` holds the supersessions a federation peer sent, as this server's memory ids, until both memories are approved from the inbox; then each becomes a `peer` item or is dropped ([FEDERATION.md](FEDERATION.md#supersession-between-servers)). At most 1,000, the oldest dropped first. A file without it reads as empty.
+- `waiting` holds the supersessions a federation peer sent, as this server's memory ids, with `key`, the public key that signed the export, until both memories are in the graph; then each becomes a `peer` item or is dropped ([FEDERATION.md](FEDERATION.md#supersession-between-servers)). A later export of that peer that no longer states a pair drops it. At most 1,000, the oldest dropped first. A file without it reads as empty.
 - Deleting the file drops the pending proposals and forgets the decisions; nothing in the graph changes.
 
 ### Memory reasoning settings (`data/memories/reasoning.json`)
@@ -343,7 +343,7 @@ What the local model, or a federation peer's supersession, proposes about the me
 
 ### Federation peers (`data/federation/peers.json`)
 
-The authoritative list of federation peers (see [FEDERATION.md](FEDERATION.md#where-peers-are-stored)): a JSON array of peer records with `serverId`, `publicKey`, `endpoint`, `trustLevel` (`unknown`, `seen`, `verified`, `trusted` or `blocked`), `verifiedAt`, `healthScore`, `isProtected` and what the peer advertises about itself (`customName` and `version` are kept only as text, at most 64 characters).
+The authoritative list of federation peers (see [FEDERATION.md](FEDERATION.md#where-peers-are-stored)): a JSON array of peer records with `serverId`, `publicKey`, `endpoint`, `trustLevel` (`unknown`, `seen`, `verified`, `trusted` or `blocked`), `verifiedAt`, `healthScore`, `isProtected` and what the peer advertises about itself (`customName` and `version` are kept only as text, at most 64 characters). A record whose `publicKey` gives another server ID than its `serverId` (every void-server's ID is derived from its key) is left out when the file loads and is gone after the next save, with a notification.
 
 A record may also carry `reverify`: `{ "reason": "legacy-verification", "at": "<when it was reset>", "verifiedAt": "<the old verification time, if any>" }`. Core migration `011` adds it when it puts a peer that a release up to 0.17.5 marked `verified` (without checking a signature) back to `seen`; the server adds it likewise to such a level it finds only in the Neo4j copy. The Federation page shows **Re-verify** on those peers, and verifying the peer or setting it to `verified` or `trusted` removes the field. The migration changes `trustLevel`, `verifiedAt` and `reverify` of `verified` peers only, rewrites the file only when there is such a peer, and touches no other file.
 

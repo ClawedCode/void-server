@@ -29,6 +29,7 @@ test('review items say what they propose; a contradiction pair is ordered newer 
   assert.equal(reviewTitle({ kind: 'relation', relation: 'supports' }), 'One memory supports another')
   assert.equal(reviewTitle({ kind: 'contradiction', suggestion: 'supersedes' }), 'A newer memory may replace an older one')
   assert.equal(reviewTitle({ kind: 'contradiction', suggestion: 'contradicts' }), 'Two memories may contradict each other')
+  assert.equal(reviewTitle({ kind: 'peer-revoked', origin: 'peer' }), 'The sender revoked this')
   assert.deepEqual(contradictionPair({ a: 'm1', b: 'm2', newer: 'm2' }), { newer: 'm2', older: 'm1', peerOverOwn: false })
   assert.deepEqual(contradictionPair({ a: 'm1', b: 'm2', newer: 'm1' }), { newer: 'm1', older: 'm2', peerOverOwn: false })
   assert.equal(reviewOriginLabel('scan'), 'contradiction scan')

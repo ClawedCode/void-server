@@ -32,7 +32,8 @@ const federation = {
   identity: { serverId: 'void-self', publicKey: 'pk-self' },
   sign: () => 'sig',
   verify: () => true,
-  getPeer: (id) => (id === 'void-peer' ? { serverId: id, publicKey: 'pk-peer', trustLevel: 'trusted' } : null)
+  getPeer: (id) => (id === 'void-peer' ? { serverId: id, publicKey: 'pk-peer', trustLevel: 'trusted' } : null),
+  heldKey: (id) => (id === 'void-peer' ? 'pk-peer' : null)
 }
 
 // ---------- export ----------
@@ -54,7 +55,7 @@ test('the supersessions an export may carry: live, between shared memories of th
   }
 })
 
-test('an export lists the supersessions of the memories it carries in its signed manifest, and none when there are none', async () => {
+test('an export lists the supersessions of the memories it carries in its signed manifest, an empty list when there are none', async () => {
   const asked = []
   const sync = new MemorySyncService({
     federation,
@@ -70,7 +71,7 @@ test('an export lists the supersessions of the memories it carries in its signed
     memories: { listMemories: async () => ({ memories: [memory('mem_1')] }) },
     links: { exportable: async () => [] }
   })
-  assert.equal('supersessions' in (await plain.exportMemories({}, { sign: false })).manifest, false, 'older peers see the manifest they know')
+  assert.deepEqual((await plain.exportMemories({}, { sign: false })).manifest.supersessions, [], 'saying they supersede nothing any more')
 })
 
 test('an export still goes out when the link lookup fails', async () => {
@@ -82,7 +83,7 @@ test('an export still goes out when the link lookup fails', async () => {
   })
   const out = await sync.exportMemories({}, { sign: false })
   assert.equal(out.memories.length, 1)
-  assert.equal('supersessions' in out.manifest, false)
+  assert.equal('supersessions' in out.manifest, false, 'no list: the export says nothing about supersessions')
 })
 
 // ---------- import ----------
@@ -91,8 +92,10 @@ const exportFrom = (memories, supersessions) => signedExport('memory', { identit
   memories.map(m => ({ ...m, federation: { sourceServerId: 'void-peer', contentHash: generateContentHash(m), version: '1.0' } })),
   { manifest: supersessions === undefined ? {} : { supersessions } })
 
-const importer = (t, { skip = [] } = {}) => {
-  const waiting = []
+// `skip`: sender ids the inbox does not hold again (already pending); `here`: sender ids already imported (their
+// content hash is known)
+const importer = (t, { skip = [], here = [] } = {}) => {
+  const restated = []
   const sync = new MemorySyncService({
     federation,
     inbox: {
@@ -101,55 +104,82 @@ const importer = (t, { skip = [] } = {}) => {
         skipped: items.flatMap((i, index) => (skip.includes(i.source.originalId) ? [{ index, reason: 'already-pending' }] : []))
       })
     },
-    review: { hold: async (entries) => { waiting.push(...entries); return { held: entries.length } } },
+    review: { restate: async (statement) => { restated.push(statement); return { held: statement.stated.length } } },
     memories: {}
   })
-  sync.getExistingContentHashes = async () => new Set()
+  sync.getExistingContentHashes = async () => new Set(here.map(id => generateContentHash(memory(id))))
   sync.updateSyncState = async () => {}
-  return { sync, waiting }
+  return { sync, restated }
 }
 
-test('an import holds the peer\'s supersessions between its memories, as local ids, until both are in the graph', async (t) => {
-  const { sync, waiting } = importer(t)
+test('an import passes on what the peer says about the supersessions of the memories it carried, as local ids', async (t) => {
+  const { sync, restated } = importer(t)
   const result = await sync.importMemories(exportFrom([memory('mem_2'), memory('mem_3')], [
     { newer: 'mem_2', older: 'mem_1' },
     { newer: 'mem_3', older: 'mem_2' }
   ]), { requireSignatures: false })
   assert.equal(result.success, true)
   assert.equal(result.held, 2)
-  assert.equal(result.supersessions, 2)
-  assert.deepEqual(waiting, [
-    { newer: 'fed_peer_2', older: 'fed_peer_1', peer: 'void-peer' },
-    { newer: 'fed_peer_3', older: 'fed_peer_2', peer: 'void-peer' }
-  ])
+  assert.deepEqual(result.supersessions, { held: 2 })
+  assert.deepEqual(restated, [{
+    peer: 'void-peer',
+    key: 'pk-peer',
+    stated: [{ newer: 'fed_peer_2', older: 'fed_peer_1' }, { newer: 'fed_peer_3', older: 'fed_peer_2' }],
+    covered: ['fed_peer_2', 'fed_peer_3']
+  }])
 })
 
-test('an import takes only well-formed supersessions from a memory it holds now, at most 1000', async (t) => {
-  const { sync, waiting } = importer(t, { skip: ['mem_9'] })
+test('a newer memory sent again counts: already pending, or already here from that peer', async (t) => {
+  // The common case: the peer marks a memory it sent before as superseded by one it also sent before
+  const { sync, restated } = importer(t, { skip: ['mem_3'], here: ['mem_2'] })
+  const result = await sync.importMemories(exportFrom([memory('mem_2'), memory('mem_3')], [
+    { newer: 'mem_2', older: 'mem_1' },
+    { newer: 'mem_3', older: 'mem_1' }
+  ]), { requireSignatures: false })
+  assert.equal(result.held, 0)
+  assert.deepEqual(restated[0].stated, [{ newer: 'fed_peer_2', older: 'fed_peer_1' }, { newer: 'fed_peer_3', older: 'fed_peer_1' }])
+  assert.deepEqual(restated[0].covered, ['fed_peer_2', 'fed_peer_3'])
+})
+
+test('an import takes only well-formed supersessions from a memory the export carries, at most 1000', async (t) => {
+  const { sync, restated } = importer(t)
   const bad = [
     null, 'mem_2>mem_1', { newer: 'mem_2' }, { newer: 'mem_2', older: 7 }, { newer: 'mem_2', older: 'mem_2' },
     { newer: 'mem_2', older: 'x'.repeat(201) },
-    { newer: 'mem_7', older: 'mem_1' }, // not in this export
-    { newer: 'mem_9', older: 'mem_1' } // in the export, but not held (already pending)
+    { newer: 'mem_7', older: 'mem_1' } // not in this export
   ]
-  const result = await sync.importMemories(exportFrom([memory('mem_2'), memory('mem_9')], [...bad, { newer: 'mem_2', older: 'mem_1' }]), { requireSignatures: false })
+  const tampered = { ...memory('mem_8'), federation: { sourceServerId: 'void-peer', contentHash: 'f'.repeat(64), version: '1.0' } }
+  const out = exportFrom([memory('mem_2')], [...bad, { newer: 'mem_8', older: 'mem_1' }, { newer: 'mem_2', older: 'mem_1' }])
+  out.memories.push(tampered) // not the item the manifest was signed for
+  const result = await sync.importMemories(out, { requireSignatures: false })
   assert.equal(result.success, true)
-  assert.deepEqual(waiting, [{ newer: 'fed_peer_2', older: 'fed_peer_1', peer: 'void-peer' }])
+  assert.deepEqual(restated[0].stated, [{ newer: 'fed_peer_2', older: 'fed_peer_1' }])
+  assert.deepEqual(restated[0].covered, ['fed_peer_2'])
+})
 
+test('a list that is full, missing or not a list says nothing about what it does not list', async (t) => {
   const many = importer(t)
   const flood = Array.from({ length: 1500 }, (_, i) => ({ newer: 'mem_2', older: `mem_old${i}` }))
   await many.sync.importMemories(exportFrom([memory('mem_2')], flood), { requireSignatures: false })
-  assert.equal(many.waiting.length, 1000)
+  assert.equal(many.restated[0].stated.length, 1000)
+  assert.deepEqual(many.restated[0].covered, [], 'cut short: nothing counts as revoked')
 
-  const none = importer(t)
-  await none.sync.importMemories(exportFrom([memory('mem_2')], 'all of them'), { requireSignatures: false })
-  assert.deepEqual(none.waiting, [], 'not a list: ignored, the memories still come in')
+  for (const listed of [undefined, 'all of them']) {
+    const none = importer(t)
+    const result = await none.sync.importMemories(exportFrom([memory('mem_2')], listed), { requireSignatures: false })
+    assert.equal(result.held, 1, 'the memories still come in')
+    assert.deepEqual(none.restated, [], String(listed))
+  }
+
+  const empty = importer(t)
+  await empty.sync.importMemories(exportFrom([memory('mem_2')], []), { requireSignatures: false })
+  assert.deepEqual(empty.restated, [{ peer: 'void-peer', key: 'pk-peer', stated: [], covered: ['fed_peer_2'] }], 'an empty list: mem_2 supersedes nothing now')
 })
 
-test('a dry run holds no supersession', async (t) => {
-  const { sync, waiting } = importer(t)
+test('a dry run restates nothing', async (t) => {
+  const { sync, restated } = importer(t)
   await sync.importMemories(exportFrom([memory('mem_2')], [{ newer: 'mem_2', older: 'mem_1' }]), { requireSignatures: false, dryRun: true })
-  assert.deepEqual(waiting, [])
+  assert.deepEqual(restated, [])
 })
 
 // ---------- review ----------
@@ -160,8 +190,16 @@ const tmpFile = (t) => {
   return path.join(dir, 'graph-review.json')
 }
 
+// A memory in the graph imported from `peer` with `key` recorded at approval (key null: an import from before keys
+// were recorded), or of another source
+const imported = (peer = 'void-peer', key = 'pk-peer') => ({ source: 'federation', federationSource: peer, ...(key && { federationKey: key }) })
+const own = (source) => ({ source })
+
+const PEER = { peer: 'void-peer', key: 'pk-peer' }
+
 const reviewWith = (t, graph, extra = {}) => {
   const writes = []
+  const accepted = []
   let n = 0
   const review = createGraphReview({
     file: tmpFile(t),
@@ -169,26 +207,33 @@ const reviewWith = (t, graph, extra = {}) => {
     entities: {},
     links: {
       supersede: async (args) => { writes.push(['supersede', args]); return { ok: true } },
-      contradict: async (args) => { writes.push(['contradict', args]); return { ok: true } }
+      contradict: async (args) => { writes.push(['contradict', args]); return { ok: true } },
+      revoke: async (args) => {
+        writes.push(['revoke', args])
+        if (args.fromId === 'fed_peer_gone') throw Object.assign(new Error('No active SUPERSEDES link'), { status: 404 })
+        return { revoked: true }
+      }
     },
-    describeMemories: async (ids) => new Map(ids.filter(id => graph[id]).map(id => [id, { id, source: graph[id] }])),
+    describeMemories: async (ids) => new Map(ids.filter(id => graph[id]).map(id => [id, { id, ...graph[id] }])),
     isAvailable: async () => true,
+    peerKey: (peer) => ({ 'void-peer': 'pk-peer', '1234abcd': 'pk-impostor', 'void-1234abcd': 'pk-honest' })[peer] ?? null,
+    peerLinks: async (peer, ids) => accepted.filter(l => l.peer === peer && ids.includes(l.newer)),
     log: () => {},
     ...extra
   })
-  return { review, writes }
+  return { review, writes, accepted }
 }
 
 test('a held supersession becomes a review item once both memories are in the graph, whichever arrives last', async (t) => {
   const graph = {}
   const { review, writes } = reviewWith(t, graph)
-  await review.hold([{ newer: 'fed_peer_2', older: 'fed_peer_1', peer: 'void-peer' }])
+  await review.hold([{ newer: 'fed_peer_2', older: 'fed_peer_1', ...PEER }])
 
-  graph.fed_peer_2 = 'federation'
+  graph.fed_peer_2 = imported()
   assert.equal((await review.settle('fed_peer_2')).proposed, 0, 'the older one is still in the inbox')
   assert.equal((await review.list()).count, 0)
 
-  graph.fed_peer_1 = 'federation'
+  graph.fed_peer_1 = imported()
   assert.equal((await review.settle('fed_peer_1')).proposed, 1)
   const { items } = await review.list()
   assert.equal(items.length, 1)
@@ -209,51 +254,144 @@ test('a held supersession becomes a review item once both memories are in the gr
 })
 
 test('an owner who resolves a peer\'s supersession otherwise makes the link their own', async (t) => {
-  const graph = { fed_peer_1: 'federation', fed_peer_2: 'federation', fed_peer_3: 'federation', fed_peer_4: 'federation' }
+  const graph = { fed_peer_1: imported(), fed_peer_2: imported(), fed_peer_3: imported(), fed_peer_4: imported() }
   const { review, writes } = reviewWith(t, graph)
   await review.hold([
-    { newer: 'fed_peer_2', older: 'fed_peer_1', peer: 'void-peer' },
-    { newer: 'fed_peer_4', older: 'fed_peer_3', peer: 'void-peer' }
+    { newer: 'fed_peer_2', older: 'fed_peer_1', ...PEER },
+    { newer: 'fed_peer_4', older: 'fed_peer_3', ...PEER }
   ])
-  await review.settle('fed_peer_2')
-  await review.settle('fed_peer_4')
+  await review.settle(['fed_peer_2', 'fed_peer_4'])
   const [flip, both] = (await review.list()).items
   await review.approve(flip.id, { resolution: 'supersede', newerId: 'fed_peer_1' })
   await review.approve(both.id, { resolution: 'both-stand', note: 'both hold' })
   assert.deepEqual(writes.map(([name, args]) => [name, args.by]), [['supersede', 'owner'], ['contradict', 'owner']])
 })
 
-test('a peer\'s supersession never reaches a memory that is not that peer\'s import', async (t) => {
-  const graph = { fed_peer_2: 'federation', fed_peer_1: 'manual', fed_peer_4: 'federation', fed_peer_3: 'record' }
+test('a peer\'s supersession reaches only memories whose stored provenance is that peer, never by their id', async (t) => {
+  const graph = {
+    fed_peer_2: imported(), fed_peer_1: own('manual'),
+    fed_peer_4: imported(), fed_peer_3: own('record'),
+    fed_peer_6: imported(), fed_peer_5: imported('void-other', 'pk-other'),
+    fed_peer_8: imported(), fed_peer_7: imported('void-peer', 'pk-old-key')
+  }
   const { review } = reviewWith(t, graph)
-  await review.hold([
-    { newer: 'fed_peer_2', older: 'fed_peer_1', peer: 'void-peer' },
-    { newer: 'fed_peer_4', older: 'fed_peer_3', peer: 'void-peer' }
-  ])
-  assert.equal((await review.settle('fed_peer_2')).proposed, 0)
-  assert.equal((await review.settle('fed_peer_4')).proposed, 0)
+  await review.hold([1, 3, 5, 7].map(i => ({ newer: `fed_peer_${i + 1}`, older: `fed_peer_${i}`, ...PEER })))
+  assert.equal((await review.settle(['fed_peer_2', 'fed_peer_4', 'fed_peer_6', 'fed_peer_8'])).proposed, 0)
   assert.equal((await review.list()).count, 0)
   assert.equal((await review.settle('fed_peer_1')).proposed, 0, 'dropped, not waiting any more')
 })
 
+test('collision probe: a peer whose id strips to another peer\'s cannot name that peer\'s import', async (t) => {
+  // An imported memory's id is fed_<server ID without void->_<id>: a server calling itself 1234abcd gets the same ids as
+  // void-1234abcd. Its supersession naming void-1234abcd's import is dropped: the stored provenance is the other peer
+  const graph = { fed_1234abcd_mine: imported('1234abcd', 'pk-impostor'), fed_1234abcd_victim: imported('void-1234abcd', 'pk-honest') }
+  const { review } = reviewWith(t, graph)
+  await review.hold([{ newer: 'fed_1234abcd_mine', older: 'fed_1234abcd_victim', peer: '1234abcd', key: 'pk-impostor' }])
+  assert.equal((await review.settle('fed_1234abcd_mine')).proposed, 0)
+  // Nor can it borrow the honest peer's name: it does not hold that key
+  await review.hold([{ newer: 'fed_1234abcd_mine', older: 'fed_1234abcd_victim', peer: 'void-1234abcd', key: 'pk-impostor' }])
+  assert.equal((await review.settle('fed_1234abcd_mine')).proposed, 0)
+  assert.equal((await review.list()).count, 0)
+})
+
+test('a peer no longer held with the key that sent the pair (blocked, removed or rekeyed) gets nothing proposed', async (t) => {
+  const graph = { fed_peer_2: imported(), fed_peer_1: imported(), fed_peer_4: imported(null, null), fed_peer_3: imported('void-peer', null) }
+  const blocked = reviewWith(t, graph, { peerKey: () => null })
+  await blocked.review.hold([{ newer: 'fed_peer_2', older: 'fed_peer_1', ...PEER }])
+  assert.equal((await blocked.review.settle('fed_peer_2')).proposed, 0)
+
+  // An import approved before keys were recorded has only its server ID, which its key gives
+  const legacy = reviewWith(t, { fed_peer_2: imported(), fed_peer_1: imported('void-peer', null) })
+  await legacy.review.hold([{ newer: 'fed_peer_2', older: 'fed_peer_1', ...PEER }])
+  assert.equal((await legacy.review.settle('fed_peer_2')).proposed, 1)
+})
+
 test('held supersessions are checked, deduplicated and capped; a decided pair is not asked again', async (t) => {
-  const graph = { fed_peer_2: 'federation', fed_peer_1: 'federation' }
+  const graph = { fed_peer_2: imported(), fed_peer_1: imported() }
   const { review } = reviewWith(t, graph, { maxWaiting: 3 })
   const held = await review.hold([
+    { newer: 'fed_peer_2', older: 'fed_peer_1', ...PEER },
+    { newer: 'fed_peer_2', older: 'fed_peer_1', ...PEER },
+    { newer: 'fed_peer_2', older: 'fed_peer_2', ...PEER },
+    { newer: 'fed_peer_2', older: 'fed_peer_1', key: 'pk-peer' },
     { newer: 'fed_peer_2', older: 'fed_peer_1', peer: 'void-peer' },
-    { newer: 'fed_peer_2', older: 'fed_peer_1', peer: 'void-peer' },
-    { newer: 'fed_peer_2', older: 'fed_peer_2', peer: 'void-peer' },
-    { newer: 'fed_peer_2', older: 'fed_peer_1' },
-    { newer: '', older: 'fed_peer_1', peer: 'void-peer' }
+    { newer: '', older: 'fed_peer_1', ...PEER }
   ])
   assert.equal(held.held, 1)
-  await review.hold(['a', 'b', 'c'].map(x => ({ newer: `fed_peer_${x}`, older: 'fed_peer_z', peer: 'void-peer' })))
+  await review.hold(['a', 'b', 'c'].map(x => ({ newer: `fed_peer_${x}`, older: 'fed_peer_z', ...PEER })))
   assert.equal((await review.settle('fed_peer_2')).proposed, 0, 'the oldest fell out at the cap')
 
   const fresh = reviewWith(t, graph)
-  await fresh.review.hold([{ newer: 'fed_peer_2', older: 'fed_peer_1', peer: 'void-peer' }])
+  await fresh.review.hold([{ newer: 'fed_peer_2', older: 'fed_peer_1', ...PEER }])
   const { held: [item] } = await fresh.review.propose([{ kind: 'contradiction', origin: 'scan', a: 'fed_peer_1', b: 'fed_peer_2', suggestion: 'contradicts' }])
   await fresh.review.dismiss(item.id)
   assert.equal((await fresh.review.settle('fed_peer_2')).proposed, 0, 'the owner already decided this pair')
   assert.equal((await fresh.review.list()).count, 0)
+  assert.equal((await fresh.review.hold([{ newer: 'fed_peer_2', older: 'fed_peer_1', ...PEER }])).held, 0, 'a decided pair is not held again')
+})
+
+// ---------- restating ----------
+
+test('a restated pair whose memories are both here already is put to the owner at once', async (t) => {
+  const graph = { fed_peer_2: imported(), fed_peer_1: imported() }
+  const { review } = reviewWith(t, graph)
+  const done = await review.restate({ ...PEER, stated: [{ newer: 'fed_peer_2', older: 'fed_peer_1' }], covered: ['fed_peer_2'] })
+  assert.deepEqual(done, { held: 1, dropped: 0, flagged: 0, proposed: 1 })
+  const [item] = (await review.list()).items
+  assert.deepEqual([item.kind, item.origin, item.newer, item.older], ['contradiction', 'peer', 'fed_peer_2', 'fed_peer_1'])
+
+  // Restated again: already pending, asked once
+  assert.equal((await review.restate({ ...PEER, stated: [{ newer: 'fed_peer_2', older: 'fed_peer_1' }], covered: ['fed_peer_2'] })).proposed, 0)
+  assert.equal((await review.list()).count, 1)
+})
+
+test('a pair the sender no longer states is dropped while waiting or pending; an accepted one is put to the owner', async (t) => {
+  const graph = { fed_peer_2: imported(), fed_peer_1: imported(), fed_peer_4: imported(), fed_peer_3: imported() }
+  const { review, writes, accepted } = reviewWith(t, graph)
+  // Waiting (its newer memory still in the inbox) and pending
+  await review.hold([{ newer: 'fed_peer_9', older: 'fed_peer_1', ...PEER }])
+  await review.restate({ ...PEER, stated: [{ newer: 'fed_peer_2', older: 'fed_peer_1' }], covered: ['fed_peer_2'] })
+  // Accepted earlier, as the peer said
+  accepted.push({ peer: 'void-peer', newer: 'fed_peer_4', older: 'fed_peer_3' }, { peer: 'void-peer', newer: 'fed_peer_gone', older: 'fed_peer_3' })
+  assert.equal((await review.list()).count, 1)
+
+  // Another peer's statement, and one that does not cover the memories, touch none of it
+  await review.restate({ peer: 'void-other', key: 'pk-other', stated: [], covered: ['fed_peer_2', 'fed_peer_9', 'fed_peer_4'] })
+  await review.restate({ ...PEER, stated: [], covered: [] })
+  assert.equal((await review.list()).count, 1)
+
+  const done = await review.restate({ ...PEER, stated: [], covered: ['fed_peer_2', 'fed_peer_9', 'fed_peer_4', 'fed_peer_gone'] })
+  assert.deepEqual(done, { held: 0, dropped: 2, flagged: 2, proposed: 0 })
+  const { items } = await review.list()
+  assert.deepEqual(items.map(i => [i.kind, i.origin, i.peer, i.newer, i.older]), [
+    ['peer-revoked', 'peer', 'void-peer', 'fed_peer_4', 'fed_peer_3'],
+    ['peer-revoked', 'peer', 'void-peer', 'fed_peer_gone', 'fed_peer_3']
+  ])
+  graph.fed_peer_9 = imported()
+  assert.equal((await review.settle('fed_peer_9')).proposed, 0, 'no longer waiting')
+  assert.deepEqual(writes, [], 'the accepted link stays until the owner says otherwise')
+
+  // Revoke here too; one the owner revoked already is fine; keep (dismiss) leaves the link as it is
+  await review.approve(items[0].id)
+  await review.approve(items[1].id)
+  assert.deepEqual(writes, [
+    ['revoke', { type: 'SUPERSEDES', fromId: 'fed_peer_4', toId: 'fed_peer_3' }],
+    ['revoke', { type: 'SUPERSEDES', fromId: 'fed_peer_gone', toId: 'fed_peer_3' }]
+  ])
+  await assert.rejects(review.approve('review_0000000000000099', {}), /not found/)
+  // Decided once: the same revocation is not asked again
+  assert.equal((await review.restate({ ...PEER, stated: [], covered: ['fed_peer_4'] })).flagged, 0)
+})
+
+test('a revocation is approved as it is, and only a peer proposes one', async (t) => {
+  const { review } = reviewWith(t, {})
+  const { skipped } = await review.propose([
+    { kind: 'peer-revoked', origin: 'scan', newer: 'fed_peer_2', older: 'fed_peer_1' },
+    { kind: 'peer-revoked', origin: 'peer', newer: 'fed_peer_2', older: 'fed_peer_1' },
+    { kind: 'peer-revoked', origin: 'peer', peer: 'void-peer', newer: 'fed_peer_2', older: 'fed_peer_2' },
+    { kind: 'entity', origin: 'peer', peer: 'void-peer', entity: { name: 'Void', kind: 'idea' }, memoryIds: ['fed_peer_2'] }
+  ])
+  assert.deepEqual(skipped.map(s => s.reason), ['invalid-peer', 'invalid-peer', 'invalid-pair', 'invalid-peer'])
+  const { held: [item] } = await review.propose([{ kind: 'peer-revoked', origin: 'peer', peer: 'void-peer', newer: 'fed_peer_2', older: 'fed_peer_1' }])
+  await assert.rejects(review.approve(item.id, { resolution: 'supersede' }), /approved as proposed/)
 })

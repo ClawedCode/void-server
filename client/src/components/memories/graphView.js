@@ -46,6 +46,7 @@ export const reviewTitle = item => {
     return item.relation === 'supports'
       ? 'One memory supports another'
       : 'One memory elaborates on another';
+  if (item.kind === 'peer-revoked') return 'The sender revoked this';
   if (item.origin === 'peer') return 'A peer replaced one of its memories with a newer one';
   return item.suggestion === 'supersedes'
     ? 'A newer memory may replace an older one'

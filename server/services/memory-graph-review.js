@@ -12,7 +12,14 @@
  *
  * A federation peer's supersession between two of its own memories (memory-sync-service.js) waits in `waiting` until
  * both memories are in the graph as that peer's imports, then becomes a `contradiction` item suggesting the
- * supersession, origin `peer`, with the peer's order of newer and older. One that names any other memory is dropped.
+ * supersession, origin `peer`, with the peer's order of newer and older. "That peer's import" is what the memory's
+ * stored provenance says (federationSource, and federationKey when it has one), with the key the peer is held with
+ * now: never the id, whose prefix only repeats the server ID. One that names any other memory is dropped.
+ *
+ * Each export restates the peer's supersessions from the memories it carries (restate). A pair it no longer states is
+ * one the peer revoked, or whose older memory it stopped sharing: waiting entries and pending items for it are dropped;
+ * a link the owner already accepted as the peer said stays, and a `peer-revoked` item asks whether to revoke it here
+ * too (approve revokes it, dismiss keeps it).
  *
  * Links written from an approved proposal are marked `by: 'model'` (or `peer`) and can be revoked like any other
  * (memory-links.js, memory-entities.js). Approving is all or nothing: the item is claimed first and goes back
@@ -37,9 +44,12 @@ const MAX_JUDGED = 10000
 // Peer supersessions waiting for their memories: the oldest drop out past this
 const MAX_WAITING = 1000
 const MAX_PEER_ID = 200
+const MAX_KEY = 200
 const MAX_REASON = 300
 const MAX_MEMORY_IDS = 20
-const KINDS = ['entity', 'relation', 'contradiction']
+const KINDS = ['entity', 'relation', 'contradiction', 'peer-revoked']
+// What a federation peer may propose: its supersession, and the news that it revoked one the owner accepted
+const PEER_KINDS = ['contradiction', 'peer-revoked']
 const ORIGINS = ['chat', 'analyze', 'scan', 'peer']
 const SUGGESTIONS = ['supersedes', 'contradicts']
 const RESOLUTIONS = ['supersede', 'both-stand']
@@ -59,8 +69,9 @@ const normalizeState = (state) => ({
   waiting: listOf(state?.waiting)
 })
 
-// A peer's server id, as federation names it
+// A peer's server id, as federation names it, and the public key it is held with
 const isPeerId = (id) => typeof id === 'string' && id !== '' && id.length <= MAX_PEER_ID
+const isKey = (key) => typeof key === 'string' && key !== '' && key.length <= MAX_KEY
 
 // A pair is decided once, whatever was proposed about it; an entity once per name
 const pairHash = (a, b) => `pair:${[a, b].sort().join('|')}`
@@ -70,7 +81,8 @@ const entityHash = (name) => `entity:${normalizeKey(name)}`
 const normalizeProposal = (p) => {
   if (!KINDS.includes(p?.kind)) return { reason: 'invalid-kind' }
   const origin = ORIGINS.includes(p.origin) ? p.origin : 'analyze'
-  if (origin === 'peer' && (p.kind !== 'contradiction' || !isPeerId(p.peer))) return { reason: 'invalid-peer' }
+  if (p.kind === 'peer-revoked' && origin !== 'peer') return { reason: 'invalid-peer' }
+  if (origin === 'peer' && (!PEER_KINDS.includes(p.kind) || !isPeerId(p.peer))) return { reason: 'invalid-peer' }
   const base = {
     kind: p.kind,
     origin,
@@ -86,6 +98,10 @@ const normalizeProposal = (p) => {
     const kind = ENTITY_KINDS.includes(p.entity.kind) ? p.entity.kind : 'thing'
     return { item: { ...base, entity: { name, kind }, memoryIds }, hash: entityHash(name) }
   }
+  if (p.kind === 'peer-revoked') {
+    if (!isMemoryId(p.newer) || !isMemoryId(p.older) || p.newer === p.older) return { reason: 'invalid-pair' }
+    return { item: { ...base, newer: p.newer, older: p.older }, hash: `revoked:${pairHash(p.newer, p.older)}` }
+  }
   const [a, b] = p.kind === 'relation' ? [p.from, p.to] : [p.a, p.b]
   if (!isMemoryId(a) || !isMemoryId(b) || a === b) return { reason: 'invalid-pair' }
   if (p.kind === 'relation') {
@@ -98,13 +114,18 @@ const normalizeProposal = (p) => {
   return { item: { ...base, a, b, suggestion: p.suggestion, newer, older: newer === a ? b : a }, hash: pairHash(a, b) }
 }
 
-const memoryIdsOf = (item) => (item.kind === 'entity' ? item.memoryIds : item.kind === 'relation' ? [item.from, item.to] : [item.a, item.b])
+const memoryIdsOf = (item) => {
+  if (item.kind === 'entity') return item.memoryIds
+  if (item.kind === 'relation') return [item.from, item.to]
+  if (item.kind === 'peer-revoked') return [item.older, item.newer]
+  return [item.a, item.b]
+}
 
 const validateResolution = (item, body = {}) => {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw bad('body must be an object')
   if (item.kind === 'entity') return { entity: validateEntity({ name: item.entity.name, kind: item.entity.kind, ...body }) }
-  if (item.kind === 'relation') {
-    if (Object.keys(body).length) throw bad('a relation is approved as proposed')
+  if (item.kind === 'relation' || item.kind === 'peer-revoked') {
+    if (Object.keys(body).length) throw bad(`a ${item.kind === 'relation' ? 'relation' : 'revocation'} is approved as proposed`)
     return {}
   }
   const { resolution, newerId, note } = body
@@ -122,6 +143,9 @@ const validateResolution = (item, body = {}) => {
  * @param {(ids: string[]) => Promise<Map<string, object>>} deps.describeMemories id -> { id, content, timestamp,
  *   receivedAt, category, scope, source }
  * @param {() => Promise<boolean>} deps.isAvailable
+ * @param {(peer: string) => string|null} deps.peerKey the public key a peer is held with now (null: unknown or blocked)
+ * @param {(peer: string, newerIds: string[]) => Promise<Array<{newer: string, older: string}>>} [deps.peerLinks] the live
+ *   supersessions the owner accepted as `peer` said, from `newerIds`, between two of that peer's imports
  * @param {(count: number) => void} [deps.notify]
  */
 function createGraphReview({
@@ -130,6 +154,8 @@ function createGraphReview({
   links,
   describeMemories,
   isAvailable,
+  peerKey,
+  peerLinks = async () => [],
   notify = () => {},
   now = () => new Date(),
   randomId = () => crypto.randomBytes(8).toString('hex'),
@@ -219,6 +245,11 @@ function createGraphReview({
     if (item.kind === 'relation') {
       return links.relate({ fromId: item.from, toId: item.to, kind: item.relation, by: 'model', reason })
     }
+    // The owner revokes here what the peer revoked there; one the owner already revoked stays as it is
+    if (item.kind === 'peer-revoked') {
+      return links.revoke({ type: 'SUPERSEDES', fromId: item.newer, toId: item.older })
+        .catch(err => (err.status === 404 ? { revoked: false } : Promise.reject(err)))
+    }
     // A peer's item approved as the peer said is the peer's link; any other resolution of it is the owner's own
     const asPeerSaid = resolved.resolution === 'supersede' && resolved.newerId === item.newer
     const by = item.origin !== 'peer' ? 'model' : asPeerSaid ? 'peer' : 'owner'
@@ -286,20 +317,21 @@ function createGraphReview({
   }
 
   /**
-   * Hold a federation peer's supersessions ([{ newer, older, peer }], this server's ids) until both memories are in
-   * the graph (settle). A pair already waiting is held once; past the cap the oldest drop out.
+   * Hold a federation peer's supersessions ([{ newer, older, peer, key }], this server's ids; `key` is the public key
+   * that signed the export) until both memories are in the graph (settle). A pair already waiting, pending or decided
+   * is not held again; past the cap the oldest drop out.
    */
   const hold = async (entries) => {
     const { result } = await mutate((state) => {
-      const fresh = entries.filter(e => e && isMemoryId(e.newer) && isMemoryId(e.older) && e.newer !== e.older && isPeerId(e.peer))
-      const waiting = new Set(state.waiting.map(w => pairHash(w.newer, w.older)))
+      const fresh = entries.filter(e => e && isMemoryId(e.newer) && isMemoryId(e.older) && e.newer !== e.older && isPeerId(e.peer) && isKey(e.key))
+      const known = new Set([...state.waiting.map(w => pairHash(w.newer, w.older)), ...state.items.map(i => i.hash), ...state.tombstones.map(t => t.hash)])
       const at = now().toISOString()
       let held = 0
-      for (const { newer, older, peer } of fresh) {
+      for (const { newer, older, peer, key } of fresh) {
         const hash = pairHash(newer, older)
-        if (waiting.has(hash)) continue
-        waiting.add(hash)
-        state.waiting.push({ newer, older, peer, at })
+        if (known.has(hash)) continue
+        known.add(hash)
+        state.waiting.push({ newer, older, peer, key, at })
         held++
       }
       state.waiting = state.waiting.slice(-maxWaiting)
@@ -309,18 +341,25 @@ function createGraphReview({
   }
 
   /**
-   * After a memory is written from the inbox: each waiting supersession that names it and whose other memory is in
-   * the graph too is settled. When both are the peer's imports it is proposed (origin `peer`); otherwise it is
-   * dropped. One whose other memory is still to come keeps waiting.
+   * After a memory is written from the inbox, or an export restated pairs: each waiting supersession that names one of
+   * `memoryIds` and whose other memory is in the graph too is settled. It is proposed (origin `peer`) when the peer is
+   * still held with the key that sent it and both memories' stored provenance is that peer; otherwise it is dropped.
+   * One whose other memory is still to come keeps waiting.
    */
-  const settle = async (memoryId) => {
-    const naming = (await read()).waiting.filter(w => w.newer === memoryId || w.older === memoryId)
+  const settle = async (memoryIds) => {
+    const ids = new Set([memoryIds].flat())
+    const naming = (await read()).waiting.filter(w => ids.has(w.newer) || ids.has(w.older))
     if (!naming.length) return { proposed: 0 }
     const memories = await describeMemories([...new Set(naming.flatMap(w => [w.newer, w.older]))])
     const ready = naming.filter(w => memories.has(w.newer) && memories.has(w.older))
     if (!ready.length) return { proposed: 0 }
-    const isPeerImport = (id) => memories.get(id).source === 'federation'
-    const proposals = ready.filter(w => isPeerImport(w.newer) && isPeerImport(w.older)).map(w => ({
+    // Imported from this peer, as recorded when the owner approved it (an import from before keys were recorded has
+    // only the server ID, which its key gives)
+    const fromPeer = (id, w) => {
+      const m = memories.get(id)
+      return m.source === 'federation' && m.federationSource === w.peer && (!m.federationKey || m.federationKey === w.key)
+    }
+    const proposals = ready.filter(w => isKey(w.key) && peerKey(w.peer) === w.key && fromPeer(w.newer, w) && fromPeer(w.older, w)).map(w => ({
       kind: 'contradiction',
       origin: 'peer',
       peer: w.peer,
@@ -338,17 +377,61 @@ function createGraphReview({
     return { proposed: held.length }
   }
 
+  /**
+   * What one export of `peer` (signed with `key`) says about its supersessions: `stated`, the pairs it lists, as this
+   * server's ids; `covered`, this server's ids of the memories it carried with the complete list of their
+   * supersessions (empty when the list may be cut short). Stated pairs are held and settled at once when both
+   * memories are here already. A covered newer memory's pair that is not stated any more is dropped from waiting and
+   * from pending items, and one the owner accepted as the peer said is put to the owner (`peer-revoked`).
+   */
+  const restate = async ({ peer, key, stated = [], covered = [] }) => {
+    const none = { held: 0, dropped: 0, flagged: 0, proposed: 0 }
+    if (!isPeerId(peer) || !isKey(key)) return none
+    const statedPairs = new Set(stated.map(s => pairHash(s.newer, s.older)))
+    const coveredIds = new Set(covered)
+    const retracted = (newer, older) => coveredIds.has(newer) && !statedPairs.has(pairHash(newer, older))
+
+    const { held } = await hold(stated.map(({ newer, older }) => ({ newer, older, peer, key })))
+    const { result: dropped, count } = await mutate((state) => {
+      const waiting = state.waiting.length
+      const items = state.items.length
+      state.waiting = state.waiting.filter(w => !(w.peer === peer && retracted(w.newer, w.older)))
+      state.items = state.items.filter(i => !(i.origin === 'peer' && i.kind === 'contradiction' && i.peer === peer && retracted(i.newer, i.older)))
+      return { waiting: waiting - state.waiting.length, items: items - state.items.length }
+    })
+    if (dropped.items) notify(count)
+
+    const graph = await isAvailable()
+    const accepted = graph && coveredIds.size ? await peerLinks(peer, [...coveredIds]) : []
+    const revoked = accepted.filter(l => retracted(l.newer, l.older)).map(({ newer, older }) => ({
+      kind: 'peer-revoked',
+      origin: 'peer',
+      peer,
+      newer,
+      older,
+      reason: `${peer} no longer says its newer memory replaces the older one`
+    }))
+    const flagged = revoked.length ? (await propose(revoked)).held.length : 0
+    const { proposed } = graph && stated.length ? await settle(stated.map(s => s.newer)) : { proposed: 0 }
+    return { held, dropped: dropped.waiting + dropped.items, flagged, proposed }
+  }
+
   const count = async () => (await read()).items.length
 
-  return { list, propose, approve, dismiss, remember, knownHashes, count, hold, settle }
+  return { list, propose, approve, dismiss, remember, knownHashes, count, hold, settle, restate }
 }
 
 let instance = null
+// The public key a federation peer is held with now (null: unknown or blocked). Set by the federation side
+// (memory-sync-service.js), which this module does not require: until then no peer supersession is proposed
+let heldKeyOf = () => null
+const usePeerKeys = (lookup) => { heldKeyOf = lookup }
 
 const DESCRIBE = `
   MATCH (m:Memory) WHERE m.id IN $ids
   RETURN m.id AS id, left(coalesce(m.content, ''), 600) AS content, m.category AS category, m.scope AS scope,
-         m.source AS source, toString(m.timestamp) AS timestamp, toString(m.receivedAt) AS receivedAt`
+         m.source AS source, toString(m.timestamp) AS timestamp, toString(m.receivedAt) AS receivedAt,
+         m.federationSource AS federationSource, m.federationKey AS federationKey`
 
 function getGraphReview() {
   if (!instance) {
@@ -358,10 +441,12 @@ function getGraphReview() {
       links: require('./memory-links').getMemoryLinks(),
       describeMemories: async (ids) => new Map((await db.read(DESCRIBE, { ids })).map(r => [r.id, r])),
       isAvailable: () => db.isAvailable(),
+      peerKey: (peer) => heldKeyOf(peer),
+      peerLinks: (peer, ids) => require('./memory-links').getMemoryLinks().acceptedFromPeer(peer, ids),
       notify: (count) => require('../utils/broadcast').broadcastToOwner('memory:review', { count })
     })
   }
   return instance
 }
 
-module.exports = { MAX_ITEMS, KINDS, pairHash, isReviewId, createGraphReview, getGraphReview }
+module.exports = { MAX_ITEMS, KINDS, pairHash, isReviewId, createGraphReview, getGraphReview, usePeerKeys }

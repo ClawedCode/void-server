@@ -94,6 +94,14 @@ const STATEMENTS = {
     RETURN n.id AS newer, o.id AS older
     ORDER BY newer, older
     LIMIT ${MAX_EXPORTED}`,
+  // The live supersessions from the given memories that the owner accepted as a federation peer said (by: 'peer'),
+  // between two memories imported from that peer
+  acceptedFromPeer: `
+    MATCH (n:Memory)-[s:SUPERSEDES]->(o:Memory)
+    WHERE n.id IN $ids AND s.revokedAt IS NULL AND s.by = 'peer'
+      AND n.federationSource = $peer AND o.federationSource = $peer
+    RETURN n.id AS newer, o.id AS older
+    LIMIT ${MAX_EXPORTED}`,
   // For each id: the active memories that supersede it, newest first
   supersededBy: `
     MATCH (n:Memory)-[s:SUPERSEDES]->(o:Memory)
@@ -250,7 +258,12 @@ function createMemoryLinks({ db, log = console.log }) {
     ? (await db.read(STATEMENTS.exportable, { ids })).map(r => ({ newer: r.newer, older: r.older }))
     : [])
 
-  return { supersede, contradict, relate, revoke, linksOf, stateOf, supersededBy, decidedWith, exportable }
+  // For a peer's later export: [{ newer, older }], what the owner accepted from `peer` about `ids` (at most 1000)
+  const acceptedFromPeer = async (peer, ids) => (ids.length
+    ? (await db.read(STATEMENTS.acceptedFromPeer, { peer, ids })).map(r => ({ newer: r.newer, older: r.older }))
+    : [])
+
+  return { supersede, contradict, relate, revoke, linksOf, stateOf, supersededBy, decidedWith, exportable, acceptedFromPeer }
 }
 
 let instance = null
