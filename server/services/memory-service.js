@@ -443,14 +443,38 @@ async function recordAccess(memoryId) {
 /** How many memories the graph view gets by default and at most (the newest); `truncated` says when there are more */
 const DEFAULT_GRAPH_MEMORIES = 2000;
 const MAX_GRAPH_MEMORIES = 5000;
+// The most entity nodes the graph carries: the most named ones (by live links, then by any); `entitiesLeftOut` counts
+// the rest
+const MAX_GRAPH_ENTITIES = 500;
+
+// The entity ids to keep of the ones the records link to, at most MAX_GRAPH_ENTITIES, most named first
+function keptEntities(records) {
+  const named = new Map(); // id -> { live, all }
+  for (const record of records) {
+    for (const rel of record.relationships || []) {
+      if (!rel.entity || !rel.target) continue;
+      const count = named.get(rel.target) || { live: 0, all: 0 };
+      count.all++;
+      if (!rel.revoked) count.live++;
+      named.set(rel.target, count);
+    }
+  }
+  const ranked = [...named].sort(([a, x], [b, y]) => y.live - x.live || y.all - x.all || (a < b ? -1 : 1));
+  return { kept: new Set(ranked.slice(0, MAX_GRAPH_ENTITIES).map(([id]) => id)), total: ranked.length };
+}
 
 /**
  * Graph data for visualization: { nodes, edges, truncated, total, limit, scope }: the newest `limit` memories of the
  * scope (memory-graph-scope: a category and/or a time window; every memory when null), and how many the scope holds.
  * Memory nodes carry id, category, stage,
  * timestamp, tags, importance, source, recorded (published or imported as a record), withdrawn, merged (how many
- * duplicates were merged into it) and a contentPreview; user nodes id and username; edges source, target and type
- * (relates_to or mentions). An edge to a memory beyond the cap is left out. 503 while Neo4j is offline.
+ * duplicates were merged into it), superseded (a live supersession points at it) and a contentPreview; user nodes id
+ * and username; entity nodes (ADR 0021) id, name and entityKind. Edges carry source, target, type (relates_to,
+ * mentions, supersedes or contradicts; a supersedes edge runs from the newer memory to the older), kind (supports or
+ * elaborates on a typed relation) and revoked (the owner revoked it: kept as history, hidden by default). An edge to a
+ * memory beyond the cap is left out, and so are entities past the most named 500 (`entitiesLeftOut` counts them).
+ * A memory counts as superseded only by a live link from a memory that is not a withdrawn import, as in recall.
+ * 503 while Neo4j is offline.
  */
 async function getGraphData({ limit = DEFAULT_GRAPH_MEMORIES, scope = null } = {}) {
   const neo4j = await requireNeo4j('the memory graph');
@@ -476,24 +500,43 @@ async function getGraphData({ limit = DEFAULT_GRAPH_MEMORIES, scope = null } = {
     recorded: Boolean(r.recorded),
     withdrawn: Boolean(r.withdrawn),
     merged: toNumber(r.merged, 0),
+    superseded: Boolean(r.superseded),
     contentPreview: r.contentPreview || ''
   }));
   const memoryIds = new Set(nodes.map(n => n.id));
-  const users = new Set();
+  const entities = keptEntities(records);
+  const others = new Set();
   const edges = [];
 
   for (const record of records) {
     for (const rel of record.relationships || []) {
-      if (!rel.target || (!rel.user && !memoryIds.has(rel.target))) continue;
-      edges.push({ source: record.id, target: rel.target, type: rel.type });
-      if (rel.user && !users.has(rel.target)) {
-        users.add(rel.target);
-        nodes.push({ id: rel.target, type: 'user', username: String(rel.target).replace(/^@/, '') });
-      }
+      const outside = rel.user || rel.entity;
+      if (!rel.target || (!outside && !memoryIds.has(rel.target))) continue;
+      if (rel.entity && !entities.kept.has(rel.target)) continue;
+      edges.push({
+        source: record.id,
+        target: rel.target,
+        type: rel.type,
+        ...(rel.kind && { kind: rel.kind }),
+        ...(rel.revoked && { revoked: true })
+      });
+      if (!outside || others.has(rel.target)) continue;
+      others.add(rel.target);
+      nodes.push(rel.user
+        ? { id: rel.target, type: 'user', username: String(rel.target).replace(/^@/, '') }
+        : { id: rel.target, type: 'entity', name: rel.entity.name, entityKind: rel.entity.kind || 'thing' });
     }
   }
 
-  return { nodes, edges, truncated, total, limit, scope: scope ?? { category: null, from: null, to: null } };
+  return {
+    nodes,
+    edges,
+    truncated,
+    total,
+    limit,
+    entitiesLeftOut: entities.total - entities.kept.size,
+    scope: scope ?? { category: null, from: null, to: null }
+  };
 }
 
 /**
