@@ -74,7 +74,7 @@ const createAudioRenderRoutes = ({ service = getAudioRenderService() } = {}) => 
 
   router.post('/library/:trackId/render', requireOwner, async (req, res) => {
     const job = await service.renderTrack(req.params.trackId, req.body)
-    audit.record(req, 'audio.render', job.trackId, job.options)
+    audit.record(req, 'audio.render', job.trackId, { ...job.options, engine: job.engine })
     res.status(202).json({ success: true, ...job })
   })
 

@@ -13,6 +13,8 @@ How void-server talks to language models: harnesses, backends, presets and assig
 
 Software (Claude Code, Antigravity, Codex, OpenCode, Ollama) and runtimes (Splash, Ollama) are managed on the **Software** and **Runtimes** views of Settings > AI. Token usage and cooldowns are on the **Usage** view.
 
+The **Software** view also lists the **audio engines** you can install for library tracks, beside the built-in Tone.js. **Strudel** (AGPL-3.0-or-later, "installs into your data directory") fetches the pinned `@strudel/web` release from the npm registry, checks it against pinned hashes and keeps it in `data/vendor/strudel/<version>/` with its license text and source link; **Remove** deletes it. Its card shows **Installed**, **Not installed**, **Damaged** (a file is missing or changed) or **Other version** (left by an earlier Void Server), and the reason. Unlike the AI software, audio engines are offered in Docker too, and installing needs a request from this computer or the `ADMIN_TOKEN` rather than loopback only. See [MEDIA.md](MEDIA.md#installing-strudel), [SECURITY.md](SECURITY.md#strudel-engine) and [ADR 0015](decisions/0015-audio-engines.md).
+
 ## Recommended local setup
 
 Open **Settings > AI > Setup**. It inspects your machine, lists the steps as a checklist, and applies the recommendation in one click. Nothing is downloaded, installed or started until you click.

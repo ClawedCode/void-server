@@ -188,7 +188,7 @@ test('render: writes data/audio/library/<id>.wav and the check result into the t
   const [, action, target, detail] = auditCalls.mock.calls[0].arguments
   assert.equal(action, 'audio.render')
   assert.equal(target, 'melody')
-  assert.deepEqual(detail, { durationSec: 1, sampleRate: 22050, channels: 1 })
+  assert.deepEqual(detail, { durationSec: 1, sampleRate: 22050, channels: 1, engine: 'tone' })
 })
 
 test('render: the duration defaults to window.audioDuration in the track code', async (t) => {

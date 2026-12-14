@@ -16,7 +16,7 @@ Business logic behind the Express routes in `server/routes/`. Shared helpers liv
 | Plugin install, updates, catalog | `plugin-manager/` |
 | Plugin capabilities (`ctx.services.*`, wired by `server/plugin-loader.js`) | `plugin-api/` |
 | Image generation | `imagegen/` |
-| Audio | `audio-library-service.js`, `audio-render-service.js`, `soundtrack-analysis-service.js` |
+| Audio | `audio-library-service.js`, `audio-render-service.js`, `audio-engine-service.js` (the engine registry: Tone.js, Strudel), `soundtrack-analysis-service.js` |
 | Media render, analysis, ffmpeg, HTML render | `media-render-service.js`, `media-analysis-service.js`, `ffmpeg-service.js`, `render-service.js`, `browser-service.js`, `chrome-finder.js` |
 | Local models | `ollama-service.js` |
 | Owner access and secrets | `owner-key-service.js`, `owner-password-service.js`, `secrets-service.js`, `audit-log.js` |
