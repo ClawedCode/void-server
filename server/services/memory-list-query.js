@@ -16,6 +16,8 @@ const SORTS = {
 const MAX_TAGS = 20
 const MAX_FILTER_LENGTH = 200
 const STAGE = /^\d{1,3}$/
+// A day (YYYY-MM-DD, read as UTC midnight) or a full date-time with a zone
+const DATE_OR_TIME = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2}))?$/
 
 const bad = (message) => new HttpError(400, message)
 
@@ -29,7 +31,7 @@ const single = (query, key) => {
 
 /**
  * Filters from a query string: category, stage (0 included), tags (comma-separated; each matches a tag
- * or the text), minImportance and scope. Absent filters are left out; malformed ones are a 400.
+ * or the text), minImportance, scope, and from (inclusive) / to (exclusive) on the timestamp. Absent filters are left out; malformed ones are a 400.
  */
 const parseMemoryFilters = (query) => {
   const filters = {}
@@ -58,6 +60,14 @@ const parseMemoryFilters = (query) => {
 
   const scope = single(query, 'scope')
   if (scope !== undefined) filters.scope = parseScope(scope)
+
+  for (const key of ['from', 'to']) {
+    const value = single(query, key)
+    if (value === undefined) continue
+    if (!DATE_OR_TIME.test(value) || !Number.isFinite(Date.parse(value))) throw bad(`${key} must be an ISO date or date-time`)
+    filters[key] = new Date(value).toISOString()
+  }
+  if (filters.from && filters.to && filters.from >= filters.to) throw bad('from must be before to')
 
   return filters
 }
@@ -104,6 +114,15 @@ const buildMemoryListQuery = (filters = {}, { sort = 'timestamp', order = 'DESC'
     params.anyTag = filters.anyTag
   }
   if (filters.ownOnly === true) where.push(OWN_SOURCE('m'))
+  // from is inclusive, to exclusive; toString reads timestamps stored as datetimes and as strings alike
+  if (filters.from !== undefined) {
+    where.push('datetime(toString(m.timestamp)) >= datetime($from)')
+    params.from = filters.from
+  }
+  if (filters.to !== undefined) {
+    where.push('datetime(toString(m.timestamp)) < datetime($to)')
+    params.to = filters.to
+  }
 
   const match = `MATCH (m:Memory)${where.length ? `\nWHERE ${where.join('\n  AND ')}` : ''}`
   const direction = order === 'ASC' ? 'ASC' : 'DESC'
