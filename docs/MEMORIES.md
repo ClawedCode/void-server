@@ -235,7 +235,7 @@ With **Debug** on, the message's Debug Info shows each recalled memory, its labe
 
 The memories sent with a chat message are labelled in the prompt (your own first, then those shared by others, in score order). Each label is the memory's ref, `M1`, `M2`, ..., with a tag drawn at random for that message, such as `[M1-k3f9]`. A line after them asks the model to put a label in square brackets after a sentence that uses that memory, for example `[M1-k3f9]` or `[M1-k3f9, M3-k3f9]`. The reply is stored as the model wrote it.
 
-Only labels with the message's own tag count. A memory's text cannot forge a citation: it cannot know the tag, and label-like brackets in memory text (`[M2]`) are shown to the model as `(M2]`.
+Only labels with the message's own tag count. A memory's text cannot forge a citation: it cannot know the tag, and label-like brackets in memory text (`[M2]`, `[P1]`) are shown to the model as `(M2]`, `(P1]`. Plugin context blocks are labelled the same way with `P` refs and the same tag ([CHAT.md](CHAT.md#plugin-context)).
 
 The assistant message then keeps `citations`, one entry per memory that was in the prompt:
 

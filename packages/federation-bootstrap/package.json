@@ -22,6 +22,7 @@
   "main": "src/index.js",
   "exports": {
     ".": "./src/index.js",
+    "./relay-client": "./src/relay-client.js",
     "./package.json": "./package.json"
   },
   "files": [
@@ -39,6 +40,18 @@
     "bs58": "^6.0.0",
     "tweetnacl": "^1.0.3",
     "undici": "^7.30.5"
+  },
+  "peerDependencies": {
+    "socket.io-client": "^4.8.0"
+  },
+  "peerDependenciesMeta": {
+    "socket.io-client": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "socket.io": "^4.8.1",
+    "socket.io-client": "^4.8.2"
   },
   "publishConfig": {
     "access": "public"
