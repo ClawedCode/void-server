@@ -1,0 +1,9 @@
+{
+  "name": "void-plugin-chat",
+  "version": "0.1.0",
+  "description": "Direct messages between void-server federation peers",
+  "main": "server/index.js",
+  "private": true,
+  "keywords": ["void-plugin", "federation", "chat"],
+  "license": "ISC"
+}

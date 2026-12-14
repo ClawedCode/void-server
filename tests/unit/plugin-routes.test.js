@@ -71,7 +71,8 @@ const ROUTES = [
   ['GET', ''], ['GET', '/manifest'], ['POST', '/install', { plugin: 'void-plugin-c' }], ['DELETE', '/void-plugin-a'],
   ['PUT', '/void-plugin-a/enable', { enabled: false }], ['PUT', '/void-plugin-a/config', { navTitle: 'X' }],
   ['GET', '/updates'], ['GET', '/void-plugin-a/check-update'], ['POST', '/void-plugin-a/update', {}],
-  ['GET', '/connections'], ['PUT', '/connections/context', { enabled: false }]
+  ['GET', '/connections'], ['PUT', '/connections/context', { enabled: false }],
+  ['PUT', '/connections/federation', { plugins: { 'void-plugin-a': false } }]
 ]
 
 test('every plugin route needs the owner', async (t) => {
@@ -88,7 +89,7 @@ test('changes name requireOwner themselves, not only the app-wide gate', () => {
     .filter(layer => layer.route)
     .filter(layer => layer.route.stack.some(s => s.name === 'requireOwner'))
     .map(layer => `${Object.keys(layer.route.methods)[0].toUpperCase()} ${layer.route.path}`)
-  assert.deepEqual(guarded.sort(), ['DELETE /:name', 'POST /:name/update', 'POST /install', 'PUT /:name/config', 'PUT /:name/enable', 'PUT /connections/context'])
+  assert.deepEqual(guarded.sort(), ['DELETE /:name', 'POST /:name/update', 'POST /install', 'PUT /:name/config', 'PUT /:name/enable', 'PUT /connections/context', 'PUT /connections/federation'])
 })
 
 test('GET /api/plugins merges runtime status and hides loader internals', async (t) => {
@@ -248,4 +249,32 @@ test('connections: providers with the owner switch, the bus snapshot, and valida
   assert.equal(saved.status, 200)
   assert.equal(saved.body.context.settings.timeoutMs, 900)
   assert.equal(saved.body.context.providers.find(p => p.plugin === 'void-plugin-b').allowed, true)
+})
+
+test('connections: plugins that message federation peers, built-ins allowed and installed ones only once switched on', async (t) => {
+  const { createFederationMessages } = require('../../server/services/plugin-api/plugin-federation')
+  const { isFederationAllowed } = require('../../server/services/plugin-federation-settings')
+  const federationMessages = createFederationMessages({ federation: () => { throw new Error('not reached') }, isEnabled: () => true, isAllowed: isFederationAllowed, log: () => {} })
+  federationMessages.forPlugin('void-plugin-chat', { inTree: true }).onMessage('message', () => {})
+  const installed = federationMessages.forPlugin('void-plugin-other', { inTree: false })
+  installed.onMessage('ping', () => {})
+  const { call } = await startApp(t, { federationMessages })
+
+  const res = await call('GET', '/connections')
+  assert.deepEqual(res.body.federation.plugins.map(p => [p.plugin, p.inTree, p.allowed, p.kinds]),
+    [['void-plugin-chat', true, true, ['message']], ['void-plugin-other', false, false, ['ping']]])
+  assert.equal(installed.enabled(), false)
+  assert.deepEqual(installed.peers(), [])
+  assert.equal((await installed.send('void-x', 'ping', {})).code, 'not-allowed')
+
+  for (const body of [{}, { plugins: { other: true } }, { plugins: { 'void-plugin-other': 'yes' } }, { plugins: {}, extra: 1 }]) {
+    assert.equal((await call('PUT', '/connections/federation', body)).status, 400, JSON.stringify(body))
+  }
+  const saved = await call('PUT', '/connections/federation', { plugins: { 'void-plugin-other': true, 'void-plugin-chat': false } })
+  assert.equal(saved.status, 200)
+  assert.deepEqual(saved.body.federation.plugins.map(p => [p.plugin, p.allowed]), [['void-plugin-chat', false], ['void-plugin-other', true]])
+  assert.equal(installed.enabled(), true)
+  // A plugin switched off takes no messages, and says no more than a missing handler would
+  const answer = await federationMessages.dispatch({ plugin: 'chat', kind: 'message', payload: {} }, { serverId: 'void-x', trustLevel: 'verified' })
+  assert.equal(answer.code, 'not-accepted')
 })
