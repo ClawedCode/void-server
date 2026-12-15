@@ -1,0 +1,19 @@
+{
+  "name": "void-plugin-chat",
+  "version": "0.1.0",
+  "minServerVersion": "0.18.0",
+  "description": "Direct messages with your federation peers: sealed to the peer's server key and signed by yours, off until you turn it on, only from peers you allow, shown as plain text and never given to a model or your memory unless you save one",
+  "server": {
+    "entry": "server/index.js"
+  },
+  "client": {
+    "entry": "client/index.jsx"
+  },
+  "capabilities": ["federation", "broadcast"],
+  "nav": {
+    "section": null,
+    "title": "Peer Chat",
+    "icon": "messages-square"
+  },
+  "defaultMountPath": "/peer-chat"
+}

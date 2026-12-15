@@ -41,6 +41,16 @@ const NOTICES = {
     dedupKey: `peer-key-change:${serverId}`,
     link: '/federation?tab=network'
   }),
+  'peer-id-mismatch': ({ serverId, stored }) => ({
+    title: 'Federation peer with a server ID its key does not give',
+    body: stored
+      ? `${serverId} was held with a public key that gives another server ID, so it is no longer a peer here. A server's ID is derived from its key; a real peer is found again under its own ID.`
+      : `${serverId} was reported with a public key that gives another server ID, and the report was ignored. A server's ID is derived from its key, so this server is not who it says it is.`,
+    priority: 'high',
+    source: 'core:federation',
+    dedupKey: `peer-id-mismatch:${serverId}`,
+    link: '/federation?tab=network'
+  }),
   'plugin-update': ({ name, currentVersion, latestVersion }) => ({
     title: 'Plugin update available',
     body: `${name} ${currentVersion} → ${latestVersion}`,

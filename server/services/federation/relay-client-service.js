@@ -6,7 +6,9 @@
  * Requires CLAWED token authentication (500K+ threshold).
  *
  * This server sends no peer-to-peer requests through the hub: a peer known only by `relay://<id>`
- * cannot be synced with (see "Relay-only peers" in docs/FEDERATION.md). Messages other peers relay
+ * cannot be synced with (see "Relay-only peers" in docs/FEDERATION.md). The one exception is a sealed
+ * plugin message (relay:sealed, the package's sendSealed and onSealed, used by FederationService), which a
+ * hub that lists the feature carries but cannot read or forge. Messages other peers relay
  * to it are answered by the handlers registered with onMessage(), behind the checks in
  * refuseSender() and refuseMessage().
  *
@@ -27,6 +29,7 @@ const { writeJsonAtomicSync } = require('../../lib/atomic-json');
 const { validateFederationEndpoint } = require('../../utils/endpoint-validation');
 const { checkPeerTrust, RELAY_METHOD, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('./peer-trust');
 const { FEDERATION_MAX_BODY_SIZE } = require('../../middleware/body-parser');
+const { FEDERATION_RATE_LIMIT } = require('../../routes/federation/rate-limits');
 
 // Default relay URL
 const { getRelayUrl } = require('./bootstrap-nodes');
@@ -78,7 +81,8 @@ class RelayClientService extends RelayClient {
   constructor() {
     // No limit on the hub's answers to sign-in and registration (the earlier client waited as long
     // as it took); the relay hub is this server's own setting, so it may be private (see connect())
-    super({ ackTimeoutMs: 0, maxPayloadBytes: FEDERATION_MAX_BODY_SIZE });
+    // Sealed messages through the hub are held to /message's limit, per sender, before they are opened
+    super({ ackTimeoutMs: 0, maxPayloadBytes: FEDERATION_MAX_BODY_SIZE, sealedRateLimit: FEDERATION_RATE_LIMIT });
     this.relayUrl = null;
     this.federationService = null;
   }
@@ -267,6 +271,7 @@ class RelayClientService extends RelayClient {
     console.log(`❌ Relay: ${type} refused: peer ${from} is blocked`);
     return { success: false, error: 'Peer is blocked' };
   }
+
 
   /**
    * A message type that moves data passes the gate of the HTTP export and import routes first

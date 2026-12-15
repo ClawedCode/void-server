@@ -33,7 +33,7 @@ data/
 ├── update/             # Self-update: status.json, update.log (+ update.prev.log) and update.lock while a run is active
 ├── audit/              # Append-only operator audit log, one YYYY-MM.jsonl per month (0600)
 ├── mcp/                # MCP server: config.json ({ enabled, allowWrite }, both off by default) and .key (HTTP bearer key, 0600); see MCP.md
-├── config/             # features.json: owner overrides for optional features (Settings › Features); dashboard-layout.json: the dashboard layout; plugins.json: per-plugin settings; plugin-context.json: plugin chat context switches (see below)
+├── config/             # features.json: owner overrides for optional features (Settings › Features); dashboard-layout.json: the dashboard layout; plugins.json: per-plugin settings; plugin-context.json: plugin chat context switches; plugin-federation.json: which plugins may message federation peers (see below)
 ├── logs/               # client-errors.jsonl (+ client-errors.1.jsonl): browser error reports (0700 / 0600)
 ├── incidents/          # incidents.json: recurring failures grouped by fingerprint (0600)
 ├── notifications/      # notifications.json: the notification center behind the header bell (0600)
@@ -46,6 +46,7 @@ data/
 ├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
 ├── void-plugin-animation/ # Animation workspace: creations/<id>.json per creation, plus its versions' code (see below)
 ├── void-plugin-cards/  # Cards plugin: renders/<id>.png and <id>.json per rendered card (see below)
+├── void-plugin-chat/   # Peer chat: settings.json and conversations/<serverId>.json, one per peer (see below)
 ├── void-plugin-livecode/ # Live code plugin: state.json (session, pending suggestions, blocks) and keys.json (see below)
 ├── void-plugin-devtools/ # Devtools plugin: sessions/<id>.json per agent console session (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
@@ -115,6 +116,8 @@ Only features listed here are pinned; any other feature follows auto-detection o
 - `enabled` switches all plugin context off; `budgetTokens` (50-4000) is what all plugin context together may use in a prompt, headings and wrappers included; `timeoutMs` (100-10000) is how long chat waits for the providers.
 - `plugins` holds the owner's switch per plugin. A plugin without an entry adds context only when it ships with void-server (`plugins/`); a user-installed plugin waits until you turn it on.
 - A missing file or an out-of-range value reads as the default. Nothing else is stored: a provider's last run is kept in memory for the Connections tab, and what a chat reply received is recorded on the message (`pluginContext`, see [Chats](#chats)).
+
+`config/plugin-federation.json` holds the owner's choices from **Plugins › Connections** for plugins with the `federation` capability, `{ "plugins": { "<plugin-name>": true|false } }`, written atomically. Without a choice, in-tree plugins may message peers and user-installed plugins may not.
 
 The plugin bus keeps no files: link counters on the Connections tab are in memory and start at zero after a restart.
 
@@ -309,7 +312,7 @@ Memories waiting for review (see [MEMORIES.md](MEMORIES.md#memory-inbox)), writt
 
 ### Memory graph review (`data/memories/graph-review.json`)
 
-What the local model proposes about the memory graph, waiting for the owner ([MEMORIES.md](MEMORIES.md#graph-review)), written atomically:
+What the local model, or a federation peer's supersession, proposes about the memory graph, waiting for the owner ([MEMORIES.md](MEMORIES.md#graph-review)), written atomically:
 
 ```json
 {
@@ -327,13 +330,15 @@ What the local model proposes about the memory graph, waiting for the owner ([ME
     }
   ],
   "tombstones": [{ "hash": "entity:ada lovelace", "at": "2026-12-10T09:05:00.000Z", "outcome": "dismissed" }],
-  "judged": [{ "hash": "pair:mem_3|mem_7", "at": "2026-12-10T09:06:00.000Z" }]
+  "judged": [{ "hash": "pair:mem_3|mem_7", "at": "2026-12-10T09:06:00.000Z" }],
+  "waiting": [{ "newer": "fed_peer_9", "older": "fed_peer_4", "peer": "void-peer", "key": "<the peer's base58 public key>", "at": "2026-12-10T09:07:00.000Z" }]
 }
 ```
 
-- `kind` is `contradiction` (`a`, `b`, `suggestion` `supersedes` or `contradicts`, `newer`, `older`), `relation` (`from`, `to`, `relation` `supports` or `elaborates`) or `entity` (`entity: { name, kind }`, `memoryIds`). `origin` is `chat`, `analyze` or `scan`.
+- `kind` is `contradiction` (`a`, `b`, `suggestion` `supersedes` or `contradicts`, `newer`, `older`), `relation` (`from`, `to`, `relation` `supports` or `elaborates`) `entity` (`entity: { name, kind }`, `memoryIds`) or `peer-revoked` (`newer`, `older`: a supersession the owner accepted from a peer that the peer no longer states; approving revokes it here, with the hash `revoked:pair:...`). `origin` is `chat`, `analyze`, `scan` or `peer` (a federation peer's supersession or `peer-revoked`, with `peer`, its server id).
 - No memory text is stored here: the review reads the memories from the graph when it lists them. `reason` is the model's one-line reason (at most 300 characters).
 - At most 200 items; while full, new proposals are refused. `tombstones` keep the decided pair of memory ids or the normalised entity name (at most 5000, no expiry), so a decision is not asked again. `judged` keeps the pairs a contradiction scan sent to the model, whatever it answered (at most 10,000, apart from the decisions so they never push one out), so the next scan does not send them again; a judged pair can still be proposed by a later analysis.
+- `waiting` holds the supersessions a federation peer sent, as this server's memory ids, with `key`, the public key that signed the export, until both memories are in the graph; then each becomes a `peer` item or is dropped ([FEDERATION.md](FEDERATION.md#supersession-between-servers)). A later export of that peer that no longer states a pair drops it. At most 1,000, the oldest dropped first. A file without it reads as empty.
 - Deleting the file drops the pending proposals and forgets the decisions; nothing in the graph changes.
 
 ### Memory reasoning settings (`data/memories/reasoning.json`)
@@ -342,7 +347,7 @@ What the local model proposes about the memory graph, waiting for the owner ([ME
 
 ### Federation peers (`data/federation/peers.json`)
 
-The authoritative list of federation peers (see [FEDERATION.md](FEDERATION.md#where-peers-are-stored)): a JSON array of peer records with `serverId`, `publicKey`, `endpoint`, `trustLevel` (`unknown`, `seen`, `verified`, `trusted` or `blocked`), `verifiedAt`, `healthScore`, `isProtected` and what the peer advertises about itself (`customName` and `version` are kept only as text, at most 64 characters).
+The authoritative list of federation peers (see [FEDERATION.md](FEDERATION.md#where-peers-are-stored)): a JSON array of peer records with `serverId`, `publicKey`, `endpoint`, `trustLevel` (`unknown`, `seen`, `verified`, `trusted` or `blocked`), `verifiedAt`, `healthScore`, `isProtected` and what the peer advertises about itself (`customName` and `version` are kept only as text, at most 64 characters). A record whose `publicKey` gives another server ID than its `serverId` (every void-server's ID is derived from its key) is left out when the file loads and is gone after the next save, with a notification.
 
 A record may also carry `reverify`: `{ "reason": "legacy-verification", "at": "<when it was reset>", "verifiedAt": "<the old verification time, if any>" }`. Core migration `011` adds it when it puts a peer that a release up to 0.17.5 marked `verified` (without checking a signature) back to `seen`; the server adds it likewise to such a level it finds only in the Neo4j copy. The Federation page shows **Re-verify** on those peers, and verifying the peer or setting it to `verified` or `trusted` removes the field. The migration changes `trustLevel`, `verifiedAt` and `reverify` of `verified` peers only, rewrites the file only when there is such a peer, and touches no other file.
 
@@ -429,6 +434,15 @@ Ids are `<base36 time>-<12 hex digits>`. At most 500 renders are kept; the page 
 | `sources.json` | The ledger of reference sources ([README](../plugins/void-plugin-knowledge/README.md)), written atomically (0600), one change at a time: `{ version: 1, sources: [...] }`. Each source: `id` (`src_` + 12 hex digits), `kind` (`wikipedia` or `page`), `title`, `url`, for Wikipedia `lang` and `key` (the article's title key), `addedAt`, `lastCheckedAt`, `lastCheckedRevisionId` (Wikipedia, when a check found the same text), `archived`, and `revisions`, oldest first and never removed. Each revision: `n`, `retrievedAt`, `revisionId` and `revisionTimestamp` (Wikipedia; a page's Last-Modified as `revisionTimestamp`), `permalink`, `license` (`{ title, url }`, Wikipedia), `etag`, `lastModified`, `contentHash`, `chars`, `hiddenRemoved` (hidden and control characters taken out), `truncated` (more than 200 passages), `signals` (injection signal codes found), `changes` (`{ added, kept, replaced, retired }`), `chunks` (`{ memoryId, hash, signals, supersedes? }` per passage, in order), `retired` (memory ids of the previous revision's passages with no successor) and `linkErrors` (supersession links that could not be made). |
 
 The passages' text is in the memory graph (scope `plugin:knowledge`, source `web`), not here. Deleting the file forgets the sources and revisions; their memories stay in the graph, and adding a source again stores a fresh first revision.
+
+### Peer chat (`data/void-plugin-chat/`)
+
+| Path | Contents |
+|------|----------|
+| `settings.json` | `enabled` (false until the owner turns peer chat on), `inbound` (`verified` or `allowlist`), `maxChars`, `perHour`, and `peers`: per server ID an `allow` (the peer's `publicKey` when it was allowed, `at`) and/or a `block` (`at`). |
+| `conversations/<serverId>.json` | One conversation per peer: `serverId`, `peerName` (the peer's advertised name when last seen), `createdAt` and `messages`. A message has `id`, `dir` (`in` or `out`), `text` (cleaned of control, bidirectional and invisible characters) and `at`; a received one also `sentAt`, `transport`, `verified`, `signals` (injection signal codes) and `memoryId` once saved as a memory; one of the owner's `status` (`sending`, `sent`, `failed`), `transport`, `deliveredAt`, `code` and `error`. |
+
+Both are written atomically and owner-only (0600). A conversation keeps at most 2000 messages and the directory at most 200 conversations; past that the page asks for a delete. Deleting a conversation removes its file (the peer keeps its own copy); the per-peer rate counts live in memory. See the [plugin README](../plugins/void-plugin-chat/README.md).
 
 ### Live code plugin (`data/void-plugin-livecode/`)
 

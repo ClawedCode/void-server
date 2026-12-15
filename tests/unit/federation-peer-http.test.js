@@ -32,8 +32,11 @@ federationModule.stop()
 // The Neo4j copy of the peer list is not under test
 Object.assign(getPeerService(), { federationService: federation, isNeo4jAvailable: async () => false })
 
+// The fake peers here sign with this server's own key, under their own server IDs: the check that a peer's key gives
+// its ID (federation-key-server-id.test.js) is set aside
 const quiet = (t) => {
   for (const method of ['log', 'error']) t.mock.method(console, method, () => {})
+  t.mock.method(federation, 'keyFits', () => true)
   federation.peers.clear()
 }
 

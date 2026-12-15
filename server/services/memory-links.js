@@ -6,15 +6,15 @@
  * - (a)-[:CONTRADICTS]->(b): the two disagree and both stand, with the owner's note
  * - (a)-[:RELATES_TO {kind}]->(b): a typed link (`supports`, `elaborates`) the owner approved from the model
  *
- * Each link records `by` (owner, or model for one the owner approved from a proposal), `at`, and an optional
- * `note`. Nothing here deletes: revoking a link sets `revokedAt`, and a revoked link is ignored by recall, search
+ * Each link records `by` (owner; model or peer for one the owner approved from a proposal of the local model or of a
+ * federation peer), `at`, and an optional `note`. Nothing here deletes: revoking a link sets `revokedAt`, and a revoked link is ignored by recall, search
  * and the timeline but stays readable. Making the same link again clears the mark.
  */
 
 const { HttpError } = require('../lib/http-error')
 const { getNeo4jService } = require('./neo4j-service')
-const { scopeFilter } = require('./memory-scope')
-const { notWithdrawnImport } = require('./memory-record-state')
+const { scopeFilter, SHARED_ONLY } = require('./memory-scope')
+const { notWithdrawnImport, OWN_SOURCE } = require('./memory-record-state')
 
 const RELATION_KINDS = ['supports', 'elaborates']
 const LINK_TYPES = ['SUPERSEDES', 'CONTRADICTS', 'RELATES_TO']
@@ -23,6 +23,8 @@ const RELATION_SCORE = 0.7
 const MAX_NOTE = 500
 const MAX_ID = 200
 const MAX_CHAIN = 10
+// The most supersessions one federation export carries
+const MAX_EXPORTED = 1000
 
 const bad = (message) => new HttpError(400, message)
 const isMemoryId = (id) => typeof id === 'string' && id.trim() !== '' && id.length <= MAX_ID
@@ -83,6 +85,23 @@ const STATEMENTS = {
            r.kind AS kind, r.by AS by, r.note AS note, r.reason AS reason, r.score AS score,
            toString(r.at) AS at, toString(r.revokedAt) AS revokedAt
     ORDER BY o.timestamp ASC`,
+  // The active supersessions from the given memories to older ones that may leave this server as well (both shared and
+  // this server's own): what a federation export carries
+  exportable: `
+    MATCH (n:Memory)-[s:SUPERSEDES]->(o:Memory)
+    WHERE n.id IN $ids AND s.revokedAt IS NULL
+      AND ${SHARED_ONLY('n')} AND ${OWN_SOURCE('n')} AND ${SHARED_ONLY('o')} AND ${OWN_SOURCE('o')}
+    RETURN n.id AS newer, o.id AS older
+    ORDER BY newer, older
+    LIMIT ${MAX_EXPORTED}`,
+  // The live supersessions from the given memories that the owner accepted as a federation peer said (by: 'peer'),
+  // between two memories imported from that peer
+  acceptedFromPeer: `
+    MATCH (n:Memory)-[s:SUPERSEDES]->(o:Memory)
+    WHERE n.id IN $ids AND s.revokedAt IS NULL AND s.by = 'peer'
+      AND n.federationSource = $peer AND o.federationSource = $peer
+    RETURN n.id AS newer, o.id AS older
+    LIMIT ${MAX_EXPORTED}`,
   // For each id: the active memories that supersede it, newest first
   supersededBy: `
     MATCH (n:Memory)-[s:SUPERSEDES]->(o:Memory)
@@ -233,7 +252,18 @@ function createMemoryLinks({ db, log = console.log }) {
     ? new Set((await db.read(STATEMENTS.decided, { id, others })).map(r => r.id))
     : new Set())
 
-  return { supersede, contradict, relate, revoke, linksOf, stateOf, supersededBy, decidedWith }
+  // For a federation export: [{ newer, older }], the live supersessions from `ids` to older shared memories of this
+  // server (at most 1000)
+  const exportable = async (ids) => (ids.length
+    ? (await db.read(STATEMENTS.exportable, { ids })).map(r => ({ newer: r.newer, older: r.older }))
+    : [])
+
+  // For a peer's later export: [{ newer, older }], what the owner accepted from `peer` about `ids` (at most 1000)
+  const acceptedFromPeer = async (peer, ids) => (ids.length
+    ? (await db.read(STATEMENTS.acceptedFromPeer, { peer, ids })).map(r => ({ newer: r.newer, older: r.older }))
+    : [])
+
+  return { supersede, contradict, relate, revoke, linksOf, stateOf, supersededBy, decidedWith, exportable, acceptedFromPeer }
 }
 
 let instance = null
@@ -243,4 +273,4 @@ function getMemoryLinks() {
   return instance
 }
 
-module.exports = { RELATION_KINDS, STATEMENTS, isMemoryId, createMemoryLinks, getMemoryLinks }
+module.exports = { RELATION_KINDS, STATEMENTS, MAX_EXPORTED, isMemoryId, createMemoryLinks, getMemoryLinks }

@@ -20,7 +20,7 @@ const assert = require('node:assert/strict')
 const express = require('express')
 require('../../server/lib/async-routes')
 const { createErrorHandler } = require('../../server/middleware/error-handler')
-const { remoteServer, newWallet, signItem, signedExport, contentHashOfCode, trackDigest } = require('./helpers/federation-peer')
+const { peerId, remoteServer, newWallet, signItem, signedExport, contentHashOfCode, trackDigest } = require('./helpers/federation-peer')
 
 const LIBRARY = path.join(DATA, 'audio', 'library')
 const SAMPLES = path.join(DATA, 'audio', 'samples')
@@ -78,9 +78,9 @@ const strudelTrack = (id, code = CODE) => {
     audioCode: code,
     generatedAt: '2026-02-02T00:00:00.000Z',
     source: 'manual',
-    federation: { sourceServerId: 'void-remote01', contentHash: contentHashOfCode('ambient', code, 'strudel'), exportedAt: new Date().toISOString(), version: '1.0' }
+    federation: { sourceServerId: peerId('void-remote01'), contentHash: contentHashOfCode('ambient', code, 'strudel'), exportedAt: new Date().toISOString(), version: '1.0' }
   }
-  return signItem(wallet, track, trackDigest(track, 'void-remote01'))
+  return signItem(wallet, track, trackDigest(track, peerId('void-remote01')))
 }
 const ref = (track, name, bytes) => ({ track, name, sha256: sha256(bytes), size: bytes.length })
 const exportWith = (remote, tracks, samples) => signedExport('audio', remote, tracks, { wallet, manifest: { samples } })
@@ -302,13 +302,13 @@ test('an approved peer track shares only the files it brought, never other files
   writeLocalTrack('fed_ok', `samples({ k: 'samples/${kickName}', p: 'samples/private.wav' })\n$: s("k p")`, {
     source: 'federation',
     review: { status: 'approved' },
-    provenance: { sourceServerId: 'void-remote01', samples: [{ name: 'kick.wav', sha256: sha256(KICK), size: KICK.length, storedAs: kickName, error: null }] }
+    provenance: { sourceServerId: peerId('void-remote01'), samples: [{ name: 'kick.wav', sha256: sha256(KICK), size: KICK.length, storedAs: kickName, error: null }] }
   })
   // One whose recorded file was replaced since by other bytes shares nothing
   writeLocalTrack('fed_swapped', "samples({ h: 'samples/hat.wav' })\n$: s(\"h\")", {
     source: 'federation',
     review: { status: 'approved' },
-    provenance: { sourceServerId: 'void-remote01', samples: [{ name: 'hat.wav', sha256: sha256(KICK), size: KICK.length, storedAs: 'hat.wav', error: null }] }
+    provenance: { sourceServerId: peerId('void-remote01'), samples: [{ name: 'hat.wav', sha256: sha256(KICK), size: KICK.length, storedAs: 'hat.wav', error: null }] }
   })
   const exported = await audioSyncService.exportTracks({})
   assert.deepEqual(exported.manifest.samples, [{ track: 'fed_ok', name: kickName, sha256: sha256(KICK), size: KICK.length }])
@@ -346,7 +346,7 @@ test('one peer\'s tracks waiting for review hold at most a quota of sample data'
   writeLocalTrack('fed_big', "$: s('bd')", {
     source: 'federation',
     review: { status: 'pending' },
-    provenance: { sourceServerId: 'void-remote01', samples: [{ name: 'big.wav', sha256: 'a'.repeat(64), size: 256 * 1024 * 1024 - 10, storedAs: `big-${'a'.repeat(12)}.wav` }] }
+    provenance: { sourceServerId: peerId('void-remote01'), samples: [{ name: 'big.wav', sha256: 'a'.repeat(64), size: 256 * 1024 * 1024 - 10, storedAs: `big-${'a'.repeat(12)}.wav` }] }
   })
   const code = "samples({ kick: 'samples/kick.wav' })\n$: s(\"kick\")"
   const peer = peerFiles(KICK)
@@ -412,7 +412,7 @@ test('a dry run fetches nothing; without an address the files are reported missi
   assert.deepEqual(peer.calls, [])
 
   // The default fetcher: a peer without an endpoint (relay only) has no address to fetch from
-  federation.getPeer('void-remote01').endpoint = null
+  federation.getPeer(peerId('void-remote01')).endpoint = null
   const result = await audioSyncService.importTracks(exported)
   assert.equal(result.imported, 1)
   assert.match((await storedPeerTrack()).provenance.samples[0].error, /no address to fetch sample files from/)
@@ -540,7 +540,7 @@ test('the owner can fetch a track\'s missing files again from the server it came
     return req.params.hash === sha256(KICK) ? res.type('application/octet-stream').send(KICK) : res.status(404).end()
   })
   const peerServer = await listen(peerApp, t)
-  federation.getPeer('void-remote01').endpoint = peerServer.url
+  federation.getPeer(peerId('void-remote01')).endpoint = peerServer.url
 
   const app = express()
   app.use('/api/audio', require('../../server/routes/audio'))
@@ -632,7 +632,7 @@ test('fetching again follows FEDERATION_REQUIRE_VERIFIED_PEERS, as imports do', 
   fresh(t)
   const remote = known(remoteServer('void-remote01'))
   const id = await importWithMissing(remote, 'seen')
-  federation.setTrustLevel('void-remote01', 'seen')
+  federation.setTrustLevel(peerId('void-remote01'), 'seen')
   t.after(() => { delete process.env.FEDERATION_REQUIRE_VERIFIED_PEERS })
   process.env.FEDERATION_REQUIRE_VERIFIED_PEERS = 'true'
   await assert.rejects(audioSyncService.refetchTrackSamples(id), /not verified or trusted/)

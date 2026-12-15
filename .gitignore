@@ -42,6 +42,7 @@ plugins/*
 !plugins/void-plugin-vocals/
 !plugins/void-plugin-animation/
 !plugins/void-plugin-cards/
+!plugins/void-plugin-chat/
 !plugins/void-plugin-livecode/
 !plugins/void-plugin-devtools/
 !plugins/void-plugin-blender/

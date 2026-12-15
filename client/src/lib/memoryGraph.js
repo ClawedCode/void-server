@@ -3,24 +3,50 @@
 // timeline chart geometry. No React, no DOM: tests/unit/client-memory-graph.test.js runs it under Node.
 import { groupAnchors } from './graphLayout.js';
 
+// Edge kinds as the 3D view codes them (edgeTypes): plain relations, user mentions, entity mentions, supersession
+// (newer -> older), contradictions and typed relations (supports, elaborates)
+export const EDGE = { relates: 0, mentions: 1, entity: 2, supersedes: 3, contradicts: 4, typed: 5 };
+
+const edgeCode = (edge, target) => {
+  if (edge.type === 'mentions') return target?.type === 'entity' ? EDGE.entity : EDGE.mentions;
+  if (edge.type === 'supersedes') return EDGE.supersedes;
+  if (edge.type === 'contradicts') return EDGE.contradicts;
+  return edge.kind ? EDGE.typed : EDGE.relates;
+};
+
 /**
- * Index the graph API answer: nodes in the server's order, a Map from id to index, memory and user index lists,
- * edges as a Uint32Array of index pairs (an edge to an unknown node is dropped) and each node's neighbours.
+ * Index the graph API answer: nodes in the server's order, a Map from id to index, memory, user and entity index
+ * lists, edges as a Uint32Array of index pairs (an edge to an unknown node is dropped) with their kinds (EDGE) and
+ * whether the owner revoked them, each node's neighbours over live edges and, apart, over revoked ones, and the live
+ * pairs the layout pulls on.
  */
 export const indexGraph = ({ nodes = [], edges = [] } = {}) => {
   const indexById = new Map(nodes.map((n, i) => [n.id, i]));
   const memoryIdx = [];
   const userIdx = [];
-  nodes.forEach((n, i) => (n.type === 'user' ? userIdx : memoryIdx).push(i));
+  const entityIdx = [];
+  nodes.forEach((n, i) =>
+    (n.type === 'user' ? userIdx : n.type === 'entity' ? entityIdx : memoryIdx).push(i)
+  );
   const pairs = [];
   const types = [];
+  const revoked = [];
+  const live = [];
   const neighbors = nodes.map(() => []);
+  const revokedNeighbors = nodes.map(() => []);
   for (const edge of edges) {
     const a = indexById.get(edge.source);
     const b = indexById.get(edge.target);
     if (a === undefined || b === undefined || a === b) continue;
     pairs.push(a, b);
-    types.push(edge.type === 'mentions' ? 1 : 0);
+    types.push(edgeCode(edge, nodes[b]));
+    revoked.push(edge.revoked ? 1 : 0);
+    if (edge.revoked) {
+      revokedNeighbors[a].push(b);
+      revokedNeighbors[b].push(a);
+      continue;
+    }
+    live.push(a, b);
     neighbors[a].push(b);
     neighbors[b].push(a);
   }
@@ -29,11 +55,52 @@ export const indexGraph = ({ nodes = [], edges = [] } = {}) => {
     indexById,
     memoryIdx,
     userIdx,
+    entityIdx,
     edgePairs: Uint32Array.from(pairs),
     edgeTypes: Uint8Array.from(types),
+    edgeRevoked: Uint8Array.from(revoked),
+    layoutPairs: Uint32Array.from(live),
     neighbors,
+    revokedNeighbors,
   };
 };
+
+/** A node's neighbours over the links that show: live ones, and revoked ones too with `showRevoked` */
+export const linkedTo = (graph, i, showRevoked = false) =>
+  showRevoked ? [...graph.neighbors[i], ...graph.revokedNeighbors[i]] : graph.neighbors[i];
+
+/**
+ * The users or entities (`indices`) worth listing: those a link that shows reaches. One named only by links the
+ * owner revoked is left out until revoked links show.
+ */
+export const listedNodes = (graph, indices, { showRevoked = false } = {}) =>
+  indices.filter(i => linkedTo(graph, i, showRevoked).length > 0);
+
+/** Which edges show (1): revoked ones only with `showRevoked` (both ends must show as well; the 3D view checks) */
+export const edgeMask = (graph, { showRevoked = false } = {}) =>
+  Uint8Array.from(graph.edgeRevoked, r => (r && !showRevoked ? 0 : 1));
+
+/** Theme color key of an edge kind */
+export const edgeColorKey = code =>
+  ({
+    [EDGE.mentions]: 'primary',
+    [EDGE.entity]: 'secondary',
+    [EDGE.supersedes]: 'warning',
+    [EDGE.contradicts]: 'error',
+    [EDGE.typed]: 'info',
+  })[code] || 'textTertiary';
+
+/**
+ * How far an edge's end fades toward the background: a supersession fades toward the older memory (its target), so
+ * the line reads newer -> older; a revoked edge (shown only on request) fades along its length
+ */
+export const edgeFade = (code, isRevoked) => {
+  const base = isRevoked ? 0.6 : 0;
+  return { start: base, end: code === EDGE.supersedes ? Math.max(base, 0.7) : base };
+};
+
+/** How far a node fades toward the background: a superseded memory is dimmed, it is kept but no longer current */
+export const nodeFade = node => (node.type === 'memory' && node.superseded ? 0.55 : 0);
 
 /**
  * Layout groups: 'category' gives each memory category a group, 'topic' each topic cluster (from the clusters
@@ -59,20 +126,33 @@ export const layoutGroups = (nodes, mode, clusters) => {
 };
 
 /**
- * Which nodes show (1) or hide (0): categories switched off, users hidden, the search text, and the time cutoff
- * (memories created after it are hidden; users stay while one of their memories shows). Search matches the text
- * preview, tags, category or a username.
+ * Which nodes show (1) or hide (0): categories switched off, users or entities hidden, the search text, the time
+ * cutoff (memories created after it are hidden; users and entities stay while one of their memories shows) and one
+ * entity's neighbourhood (`entityFocus`, a node index: only the memories that name it, and the entity). Search
+ * matches the text preview, tags, category, a username or an entity name. A user or entity shows only beside a link
+ * that shows: links the owner revoked count only with `showRevoked`.
  */
 export const visibilityMask = (
   graph,
-  { categories = {}, showUsers = true, search = '', until = null }
+  {
+    categories = {},
+    showUsers = true,
+    showEntities = true,
+    search = '',
+    until = null,
+    entityFocus = null,
+    showRevoked = false,
+  }
 ) => {
-  const { nodes, neighbors } = graph;
+  const { nodes } = graph;
   const mask = new Uint8Array(nodes.length);
   const term = search.trim().toLowerCase();
   const cutoff = until === null ? null : Number(until);
+  const links = i => linkedTo(graph, i, showRevoked);
+  const naming = entityFocus === null ? null : new Set(links(entityFocus));
   nodes.forEach((node, i) => {
     if (node.type !== 'memory') return;
+    if (naming && !naming.has(i)) return;
     if (categories[node.category] === false) return;
     if (cutoff !== null && Date.parse(node.timestamp) > cutoff) return;
     if (
@@ -88,11 +168,24 @@ export const visibilityMask = (
   if (showUsers) {
     nodes.forEach((node, i) => {
       if (node.type !== 'user') return;
-      const named = term && node.username?.toLowerCase().includes(term);
-      const linked = neighbors[i].some(j => mask[j] === 1);
+      const reachable = links(i);
+      const named = term && reachable.length > 0 && node.username?.toLowerCase().includes(term);
+      const linked = reachable.some(j => mask[j] === 1);
       if (named || linked) mask[i] = 1;
     });
   }
+  nodes.forEach((node, i) => {
+    if (node.type !== 'entity') return;
+    if (i === entityFocus) {
+      mask[i] = 1;
+      return;
+    }
+    if (!showEntities || naming) return;
+    const reachable = links(i);
+    const named = term && reachable.length > 0 && node.name?.toLowerCase().includes(term);
+    const linked = reachable.some(j => mask[j] === 1 && nodes[j].type === 'memory');
+    if (named || linked) mask[i] = 1;
+  });
   return mask;
 };
 
@@ -135,10 +228,11 @@ export const topicColorKey = id =>
 /**
  * The color of every node as a theme color string, by mode: the memory's category (categoryKeyOf maps a category
  * to its theme key), its topic cluster, or its age (a mix from the oldest, textTertiary, to the newest, primary,
- * as a `{ from, to, t }` for the caller to blend). Users are textPrimary in every mode.
+ * as a `{ from, to, t }` for the caller to blend). Users are textPrimary and entities secondary in every mode.
  */
 export const nodeColorSpec = (node, mode, { categoryKeyOf, assignments, range }) => {
   if (node.type === 'user') return { key: 'textPrimary' };
+  if (node.type === 'entity') return { key: 'secondary' };
   if (mode === 'topic') return { key: topicColorKey(assignments?.[node.id]) };
   if (mode === 'age' && range) {
     const span = range.max - range.min;
@@ -152,9 +246,13 @@ export const nodeColorSpec = (node, mode, { categoryKeyOf, assignments, range })
   return { key: categoryKeyOf(node.category) };
 };
 
-/** Node size: memories grow with importance (0.7 to 1.5), users are a fixed 1.4, overview groups carry their own */
+/**
+ * Node size: memories grow with importance (0.7 to 1.5), users are a fixed 1.4, entities 1.3, overview groups carry
+ * their own
+ */
 export const nodeScale = node => {
   if (node.type === 'user') return 1.4;
+  if (node.type === 'entity') return 1.3;
   if (node.type === 'group') return node.scale;
   return 0.7 + Math.min(1, Math.max(0, Number(node.importance) || 0.5)) * 0.8;
 };

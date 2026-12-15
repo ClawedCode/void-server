@@ -11,7 +11,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0005](0005-changelog-fragments.md) | Changelog fragments instead of editing CHANGELOG.md | Superseded by 0013 |
 | [0006](0006-optional-feature-switches.md) | Optional features are switches that never delete data | Accepted |
 | [0007](0007-neo4j-memory-and-federation-store.md) | Neo4j is the memory and federation store | Accepted |
-| [0008](0008-federation-shares-memories-not-chat.md) | Federation shares memories between servers, not chat | Accepted |
+| [0008](0008-federation-shares-memories-not-chat.md) | Federation shares memories between servers, not chat | Accepted (amended by 0031) |
 | [0009](0009-peer-discovery-relay-and-dht.md) | Peer discovery: relay by default, DHT kept | Accepted (DHT-only superseded) |
 | [0010](0010-ollama-only-embeddings.md) | Embeddings come from Ollama only | Accepted |
 | [0011](0011-token-gated-federation-access.md) | Token-gated access to shared memories | Accepted |
@@ -30,6 +30,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0025](0025-chat-retries-reasoning-and-local-voice.md) | Chat: retries are branches, reasoning is kept apart, voice stays on the device | Accepted |
 | [0026](0026-memory-visualization-on-the-owners-machine.md) | Memory visualization is computed on the owner's machine, bounded, and read-only | Accepted |
 | [0029](0029-reference-knowledge-in-the-plugins-own-memory-scope.md) | Reference knowledge lives in the plugin's own memory scope, fetched through an SSRF-safe web capability, append-only | Accepted |
+| [0031](0031-federation-chat-plugin.md) | Peer chat is a plugin on a sealed-message capability, without engagement mechanics | Accepted |
 | [0032](0032-local-dictation-with-whisper-cpp.md) | Local dictation: whisper.cpp on the owner's machine, set up like an audio engine | Accepted |
 
 ## Writing a new record
