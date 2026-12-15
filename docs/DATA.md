@@ -376,6 +376,27 @@ The settings and state of the job that mirrors peers' published records ([FEDERA
 - `reconcileWithdrawals`: `true` after a withdrawal was dropped from `pendingApply`; the next run Neo4j answers queues again every mirrored withdrawal of a root a memory points at (a memory may have been made after `memoryRoots` was last refreshed), then sets it back to `false`, unless another withdrawal was dropped meanwhile.
 - `budgetNotified`: whether the storage-budget notification was sent; it is cleared by a run that was neither stopped by the budget nor aborted.
 
+### Canons (`data/federation/canons/`)
+
+Canon documents: versions, approvals and proposals of the canons this server created, subscribed to or was sent ([FEDERATION.md](FEDERATION.md#canons), [ADR 0028](decisions/0028-canons-govern-published-records.md)). Append-only like the record store, except that proposals no version accepted are dropped over a cap, and what the owner no longer needs to see is pruned: versions before the checkpoint (but the genesis, and the forks the owner chose at with each branch's first version), after a branch's first version, waiting versions behind the current one or replaced by a newer one from the same key, with their approvals.
+
+| File | Contents |
+|------|----------|
+| `objects/<cid>.json` | The canonical bytes of one canon document, named by its CID. Written once (atomically, 0600), never rewritten or deleted |
+| `log.jsonl` | One line per document, appended only (0600): `{ at, cid, kind, canon, author, origin, seq, prev, target, stewards, threshold }` (the last five copied from the document, so the canon can be counted without reading every object), `origin` `own` (signed here), `received`, or `requested` (one the owner imported or followed by CID, kept beyond the per-key limits). A document dropped (a proposal over the cap, a waiting version replaced, or a version pruned) gets a later `{ ..., event: "dropped" }` line, and its object file goes |
+
+A snapshot restore adds the documents the disk lacks, appends the snapshot's log lines it does not have, and never overwrites or deletes a document, with or without the delete option (the same rule as published records); the canon store then reads its log again.
+
+### Canon subscriptions (`data/federation/canon-subscriptions.json`)
+
+The owner's canon subscriptions, written atomically: `{ subscriptions: { [canon CID]: { canon, active, mode, subscribedAt, unsubscribedAt, checkpoint, lastHead, history, chosen, lastSync, error, entries } } }`. `mode` is `review` or `auto`; `checkpoint` the version the owner confirmed or followed last and `lastHead` the last version accepted since (the followed head only advances from it, and stays there while the canon is forked); `history` the last 50 `{ at, action, mode?, version? }` (subscribe, mode, follow, unsubscribe); `chosen` the last 50 forks the owner chose a branch at, `{ at, branch }` (the version before the fork, the branch chosen), kept in the store with each branch's first version; a canon created here, or whose genesis a steward here approved, has an entry with `active` false that pins it; `entries`, by record CID, what bringing that record in last did (`{ outcome, at, memoryId?, inboxId?, error? }`). Unsubscribing sets `active` to `false` and keeps everything else. Deleting the file unsubscribes from every canon (their memories leave chat recall), forgets the checkpoints (each canon asks for a version to be confirmed again) and the outcomes; it deletes no memory or document.
+
+Memories of a canon's records are ordinary memory nodes with the scope `canon:<canon CID>`; one whose record the canon no longer lists has `canonRemovedAt` (when it was noticed), taken off again if the canon lists it again.
+
+### Refused canon documents (`data/federation/canon-refused.json`)
+
+`{ keys: [...] }`, written atomically (0600): the canon documents peers listed that this server refused, so a sync does not fetch them again. `<canon> <cid>` for a document that can never be kept for that canon (invalid, another canon's, not signed by a steward, or following one of those); `<canon>@<tip> <cid>` for one that does not fit what is kept while the followed line ends at version `<tip>` (it is tried again once the line moves). At most 10,000, the oldest forgotten first. An owner's import or follow never reads it. Deleting it only means refused documents are fetched and refused once more.
+
 ### Remote pins (`data/federation/record-remote-pins.json`)
 
 Remote pins of held records on Pinata by their CID ([FEDERATION.md](FEDERATION.md#pinning-a-record-on-pinata-by-its-cid)), written atomically.
@@ -387,7 +408,7 @@ Deleting the file forgets the jobs and the capability answer; it does not unpin 
 
 ### Plugin statements (`data/federation/plugin-statements/`)
 
-Signed plugin listings, reviews and retractions, the owner's own and those pulled from peers ([PLUGINS.md](PLUGINS.md#discovering-plugins), [ADR 0023](decisions/0023-signed-plugin-statements.md)). Your own statements are append-only, like the published records beside it. What peers sent is held within quotas: statements by at most 4 authors per peer, at most 500 per peer (past it, that peer's oldest goes), 200 per author and 5,000 in all (past it, the peer holding the most gives up its oldest, and a statement from that peer itself is refused). Each pull first drops what blocked and removed peers sent.
+Signed plugin listings, reviews and retractions, the owner's own and those pulled from peers ([PLUGINS.md](PLUGINS.md#discovering-plugins), [ADR 0023](decisions/0023-signed-plugin-statements.md)). Your own statements are append-only, like the published records beside it. What peers sent is held within quotas: statements by the peer's bound wallets and at most 2 other authors per peer, across pulls (each pull drops the others past 2, oldest first, including wallets no longer bound), at most 500 per peer (past it, that peer's oldest goes), 200 per author and 5,000 in all (past it, the peer holding the most gives up its oldest, and a statement from that peer itself is refused). Each pull first drops what blocked and removed peers sent.
 
 | File | Contents |
 |------|----------|
@@ -398,7 +419,11 @@ The index is rebuilt from the log on first use; each object is checked against i
 
 ### Plugin directory pulls (`data/federation/plugin-directory.json`)
 
-The last pull of plugin statements from peers, written atomically: `lastPull` (when the last pull ended) and `peers`, by server id, `{ at, ok, received, rejected, skipped, refused }` (`refused`: over that peer's quotas) or `{ at, ok: false, error }` (an HTTP status or a fixed phrase, never the peer's own text). Entries for peers no longer in the peer list are pruned at each pull. Deleting it only clears what the Discover tab shows of past pulls.
+The last pull of plugin statements from peers, written atomically: `lastPull` (when the last pull ended) and `peers`, by server id, `{ at, ok, received, rejected, skipped, refused, dropped, wallets, bindingError? }` (`refused`: over that peer's quotas; `dropped`: statements dropped because their authors were past the peer's allowance of unbound authors; `wallets`: the wallets its binding bound to it, kept from the last binding when the binding route did not answer; `bindingError`: why its binding did not count) or `{ at, ok: false, error, wallets, dropped }` (an HTTP status or a fixed phrase, never the peer's own text). Entries for peers no longer in the peer list are pruned at each pull. Deleting it only clears what the Discover tab shows of past pulls and which wallets peers last bound; the next pull reads every binding again.
+
+### Wallet binding (`data/federation/wallet-binding.json`)
+
+This server's wallet binding as served to peers ([FEDERATION.md](FEDERATION.md#plugin-listings-and-reviews)), written atomically: `{ binding, wanted, serverId, serverKey }`. `binding` is the signed document (null when no wallet could sign), and `wanted` is the wallets it was built for, including any that could not sign. It is signed again only when those wallets or the server key change, so a wallet that cannot sign does not make every request sign a new binding. Deleting the file only makes the next peer request sign a new one.
 
 ### Record burns (`data/federation/record-burns.json`)
 

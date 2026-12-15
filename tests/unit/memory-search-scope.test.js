@@ -105,7 +105,7 @@ test('search rejects invalid scopes before querying', async () => {
 
 // ---------- withdrawn imported memories ----------
 
-const WITHDRAWN_PREDICATE = /\(\$withdrawn OR NOT \(coalesce\((node|m)\.source, ''\) = 'record' AND (node|m)\.recordWithdrawnAt IS NOT NULL AND (node|m)\.recordKeptAt IS NULL\)\)/
+const WITHDRAWN_PREDICATE = /\(\$withdrawn OR NOT \(coalesce\((node|m)\.source, ''\) = 'record' AND \(\((node|m)\.recordWithdrawnAt IS NOT NULL AND (node|m)\.recordKeptAt IS NULL\) OR \((node|m)\.canonRemovedAt IS NOT NULL AND coalesce\((node|m)\.scope, ''\) STARTS WITH 'canon:'\)\)\)\)/
 const at = '2026-12-11T00:00:05.000Z'
 const goneProps = { source: 'record', recordWithdrawnAt: at }
 

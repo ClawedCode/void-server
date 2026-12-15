@@ -441,6 +441,12 @@ const PluginCard = ({
                   )}
                 </div>
                 {!review.own && <p className="text-xs text-text-tertiary">{viaLabel(review)}</p>}
+                {review.counted === false && (
+                  <p className="text-xs text-text-tertiary">
+                    Not in the summary: a newer review came from the same server, and one server
+                    counts once.
+                  </p>
+                )}
                 <p className="text-text-secondary whitespace-pre-wrap mt-1">{review.text}</p>
               </li>
             ))}

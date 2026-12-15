@@ -589,7 +589,7 @@ const neo4jGraph = () => {
     // their withdrawn and kept marks
     memoriesByRoot: async (root) => {
       const rows = await getNeo4jService().read(
-        'MATCH (m:Memory {recordRoot: $root}) WHERE m.source = $source RETURN m.id AS id, m.recordHead AS head, m.content AS text, m.context AS context, m.category AS category, m.tags AS tags, m.importance AS importance, m.recordWithdrawnAt AS withdrawnAt, m.recordKeptAt AS keptAt ORDER BY m.id',
+        'MATCH (m:Memory {recordRoot: $root}) WHERE m.source = $source RETURN m.id AS id, m.recordHead AS head, m.content AS text, m.context AS context, m.category AS category, m.tags AS tags, m.importance AS importance, m.recordWithdrawnAt AS withdrawnAt, m.recordKeptAt AS keptAt, m.scope AS scope ORDER BY m.id',
         { root, source: RECORD_SOURCE }
       )
       return rows.map((r) => ({
@@ -601,7 +601,8 @@ const neo4jGraph = () => {
         tags: Array.isArray(r.tags) ? r.tags : [],
         importance: toNumber(r.importance),
         withdrawnAt: r.withdrawnAt || null,
-        keptAt: r.keptAt || null
+        keptAt: r.keptAt || null,
+        scope: r.scope || 'shared'
       }))
     },
     setKept: async (id, at) => {

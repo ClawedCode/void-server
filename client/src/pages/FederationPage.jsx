@@ -10,6 +10,7 @@ import RelayCard from '../components/federation/RelayCard';
 import AddPeerCard from '../components/federation/AddPeerCard';
 import PeersCard from '../components/federation/PeersCard';
 import RecordsPanel from '../components/federation/RecordsPanel';
+import CanonsPanel from '../components/federation/CanonsPanel';
 import OverviewPanel from '../components/federation/OverviewPanel';
 import { confirm, LoadError, Spinner, Tabs } from '../components/ui';
 import { apiJson } from '../utils/api';
@@ -271,6 +272,7 @@ const FederationPage = () => {
           { id: 'overview', label: 'Overview' },
           { id: 'network', label: 'Network' },
           { id: 'records', label: 'Records' },
+          { id: 'canons', label: 'Canons' },
         ]}
         urlParam="tab"
         label="Federation sections"
@@ -280,6 +282,8 @@ const FederationPage = () => {
             <OverviewPanel />
           ) : active === 'records' ? (
             <RecordsPanel />
+          ) : active === 'canons' ? (
+            <CanonsPanel />
           ) : (
             <div className="space-y-6">
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">

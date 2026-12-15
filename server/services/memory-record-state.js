@@ -5,6 +5,8 @@
 // `record` kind). An imported memory is recognised by this source alone, so only importing a record sets it and
 // an update never changes it (memory-service.updateMemory).
 const RECORD_SOURCE = 'record'
+// The scope prefix of a canon's records (memory-scope.js); repeated here so this module stays free of requires
+const CANON_PREFIX = 'canon:'
 
 // Memory sources written by someone other than the owner or the owner's own model: the inbox's labels for its
 // federation, marketplace and record kinds, `web` for text a plugin fetched from the web (the knowledge plugin's
@@ -17,14 +19,16 @@ const CALENDAR_IMPORT_SOURCE = 'calendar-import'
 const UNTRUSTED_SOURCES = new Set(['federation', 'marketplace', RECORD_SOURCE, WEB_SOURCE, CALENDAR_IMPORT_SOURCE])
 const isUntrustedSource = (source) => UNTRUSTED_SOURCES.has(source)
 
-// True for an imported memory whose record its author withdrew, unless the owner chose to keep it: such a memory
-// is left out of recall. Takes a mapped memory (`m.record.withdrawnAt`, `m.record.kept`) or raw node properties
-// (`recordWithdrawnAt`, `recordKeptAt`).
+// True for an imported memory whose record its author withdrew, unless the owner chose to keep it, and for one in a
+// canon's scope that the canon no longer lists (`canonRemovedAt`, ADR 0028; moving it to another scope adopts it):
+// such a memory is left out of recall. Takes a mapped memory (`m.record.withdrawnAt`, `m.record.kept`) or raw node
+// properties (`recordWithdrawnAt`, `recordKeptAt`).
 const isWithdrawnImport = (m) => {
   if (!m || m.source !== RECORD_SOURCE) return false
   const withdrawnAt = m.record?.withdrawnAt || m.recordWithdrawnAt
   const kept = m.record?.kept || m.recordKeptAt
-  return Boolean(withdrawnAt) && !kept
+  const removedFromCanon = Boolean(m.canonRemovedAt) && typeof m.scope === 'string' && m.scope.startsWith(CANON_PREFIX)
+  return (Boolean(withdrawnAt) && !kept) || removedFromCanon
 }
 
 // The id prefix of a memory Restore to graph writes for an own record (`mem_rec_<root CID>`, record-service). It is
@@ -43,7 +47,7 @@ const checkVariable = (variable) => {
 // isWithdrawnImport.
 const notWithdrawnImport = (variable) => {
   const v = checkVariable(variable)
-  return `NOT (coalesce(${v}.source, '') = '${RECORD_SOURCE}' AND ${v}.recordWithdrawnAt IS NOT NULL AND ${v}.recordKeptAt IS NULL)`
+  return `NOT (coalesce(${v}.source, '') = '${RECORD_SOURCE}' AND ((${v}.recordWithdrawnAt IS NOT NULL AND ${v}.recordKeptAt IS NULL) OR (${v}.canonRemovedAt IS NOT NULL AND coalesce(${v}.scope, '') STARTS WITH '${CANON_PREFIX}')))`
 }
 
 // Cypher predicate true for this server's own memory (no untrusted source): what may leave the server as its own

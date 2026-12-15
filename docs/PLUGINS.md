@@ -917,7 +917,7 @@ The **Discover** tab of the Plugin Manager lists plugins from two kinds of sourc
 - **The shipped catalog** (`plugins/manifest.json`), shown as "Shipped catalog". Installing from it downloads the plugin's latest release (or the pinned version) after you confirm.
 - **Signed listings.** A listing is someone's signed statement that a release is worth installing: the release archive's URL and SHA-256, the plugin's name, version, description and the capabilities its manifest declares. Listings come from you and from your federation peers ([FEDERATION.md](FEDERATION.md#plugin-listings-and-reviews)); nothing about them depends on a central server.
 
-Each listing and review shows who signed it (**You**, or a shortened wallet key) and how it reached you: the peers that served it and their trust level now (**Trusted peer**, **Verified peer**, **Not verified**). A statement only blocked peers served is not shown, nor one by an author you blocked on the Federation › Records tab.
+Each listing and review shows who signed it (**You**, or a shortened wallet key) and how it reached you: the peers that served it and their trust level now (**Trusted peer**, **Verified peer**, **Not verified**), with "its own wallet" when the signer is a wallet that peer's server has bound to itself, each signing for the other ([FEDERATION.md](FEDERATION.md#plugin-listings-and-reviews)). A statement only blocked peers served is not shown, nor one by an author you blocked on the Federation › Records tab.
 
 ### Installing from a listing
 
@@ -938,7 +938,7 @@ A plugin installed from a listing is never updated from the latest GitHub releas
 
 ### Reviews
 
-**Write a review** signs a rating from 1 to 5, the version you used and what you used the plugin for, with your wallet. You have one current review per plugin: **Replace your review** signs a new one, and **Retract** signs a retraction. Nothing signed is deleted; a replaced or retracted review stays in the store and stops counting. Reviews are summarised per trust tier ("Trusted peers ★4.5 (2) · Verified peers ★3.0 (1)"), never as one average over everyone, and each review is listed with its signer and source.
+**Write a review** signs a rating from 1 to 5, the version you used and what you used the plugin for, with your wallet. You have one current review per plugin: **Replace your review** signs a new one, and **Retract** signs a retraction. Nothing signed is deleted; a replaced or retracted review stays in the store and stops counting. Reviews are summarised per trust tier ("Trusted peers ★4.5 (2) · Verified peers ★3.0 (1)"), never as one average over everyone, and each review is listed with its signer and source. The summary counts one voice per server, not one per wallet. You are one voice. A peer's own wallets together are one voice, and the other authors it passed on are at most one more. Each voice counts its newest review; the others are listed with "Not in the summary".
 
 ### Publishing a listing
 

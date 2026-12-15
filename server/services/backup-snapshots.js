@@ -63,13 +63,15 @@ const DEFAULT_EXCLUDES = [
 // Backed up, but never rewritten or deleted by a restore: the audit log is append-only.
 const RESTORE_PRESERVES = ['/audit/'];
 
-// Published records and plugin statements (ADR 0023) are append-only too, but a restore must still
-// bring them to a machine that lacks them: files missing on disk are added, files on disk are never
+// Published records, canon documents and plugin statements (ADR 0023) are append-only too, but a restore must
+// still bring them to a machine that lacks them: files missing on disk are added, files on disk are never
 // overwritten or deleted, and each log gains the snapshot's lines it does not have.
 const RECORDS_DIR = 'federation/records/';
-const APPEND_ONLY_DIRS = [RECORDS_DIR, 'federation/plugin-statements/'];
-// Append-only logs whose missing lines a restore appends: the record log, the burn ledger and the plugin statement log
-const MERGED_LOGS = new Set([`${RECORDS_DIR}log.jsonl`, `${RECORDS_DIR}burns.jsonl`, 'federation/plugin-statements/log.jsonl']);
+const CANONS_DIR = 'federation/canons/';
+const APPEND_ONLY_DIRS = [RECORDS_DIR, CANONS_DIR, 'federation/plugin-statements/'];
+// Append-only logs whose missing lines a restore appends: the record log, the burn ledger, the canon log and the
+// plugin statement log
+const MERGED_LOGS = new Set([`${RECORDS_DIR}log.jsonl`, `${RECORDS_DIR}burns.jsonl`, `${CANONS_DIR}log.jsonl`, 'federation/plugin-statements/log.jsonl']);
 const isRecordPath = (rel) => APPEND_ONLY_DIRS.some(dir => rel.startsWith(dir));
 
 const DEFAULT_SNAPSHOT_SETTINGS = { path: null, keepLast: 5, keepDaily: 7, keepWeekly: 4, exclude: [] };
@@ -664,7 +666,7 @@ const applyRestore = async ({ dataDir, root, id, plan, deleteExtra = false }) =>
   // Resolves how many lines it appended.
   const mergeLog = async (rel) => {
     const append = async () => {
-      if (!MERGED_LOGS.has(rel)) throw new Error('Only an append-only log (published records, burns, plugin statements) can be merged');
+      if (!MERGED_LOGS.has(rel)) throw new Error('Only an append-only log (published records, burns, canons, plugin statements) can be merged');
       const target = resolveInside(base, ...toNative(rel));
       await ensureRealDir(base, path.dirname(target));
       const stats = await fsp.lstat(target).catch(missingOk);

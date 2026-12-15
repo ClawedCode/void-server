@@ -261,6 +261,13 @@ const isSmallOrder = (key) => {
   return SMALL_ORDER_Y.includes(y.toString('hex'))
 }
 
+// The problem with a base58 Ed25519 public key used as an author or steward, or null
+const publicKeyProblem = (s) => {
+  const key = publicKeyBytes(s)
+  if (!key) return 'must be a base58 Ed25519 public key'
+  return isSmallOrder(key) ? 'must not be a small-order Ed25519 point' : null
+}
+
 // The first problem with a record's fields (everything but whether the signature is valid), or null
 function shapeProblem(r) {
   if (!isPlainObject(r) || !sameKeys(r, FIELDS)) return `a record must have exactly the fields ${FIELDS.join(', ')}`
@@ -354,7 +361,9 @@ module.exports = {
   noteProblem,
   buildRecord,
   verifyRecord,
-  // Shared with sibling signed documents (plugin statements, ADR 0023); not part of the record format itself
+  // Shared with sibling signed documents (canons, ADR 0028; plugin statements, ADR 0023); not part of the record
+  // format itself
+  publicKeyProblem,
   isPlainObject,
   isWellFormed,
   isIsoUtc,
