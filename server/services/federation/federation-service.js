@@ -195,21 +195,23 @@ const isPublicKey = (value) =>
 
 // The ID a void-server derives from its key (serverIdFromPublicKey): void- and 8 hex digits
 const CANONICAL_ID = /^void-[0-9a-f]{8}$/;
-const ID_PREFIX = 'void-';
+// Every ID a peer may have. No `_`: an import id is fed_<ID without void->_<memory id>, so the first `_` after fed_
+// must end the ID part (void-a_b with mem_c and void-a with mem_b_c would both give fed_a_b_c)
+const PEER_ID = /^void-[a-z0-9-]{1,64}$/;
 
 /**
  * True when `serverId` may stand for `publicKey`. Imports are named after the ID without its `void-` (fed_<rest>_...),
  * so a self-chosen ID could take another peer's import ids:
+ * - every ID is `void-` and 1 to 64 lowercase letters, digits and `-` (PEER_ID): then no two IDs share an import prefix;
  * - an ID of the form every void-server derives from its key (`void-` and 8 hex digits) must be the one `publicKey`
  *   gives, so nobody can claim the ID of a void-server not seen yet;
- * - any other ID must start with `void-` (then no two IDs share an import prefix, and none shares one with a derived
- *   ID) and is taken as it is: a service that names itself, like the relay hub. It is bound to the first key it is
- *   recorded with, as every peer is (hasKeyConflict).
+ * - any other ID is taken as it is: a service that names itself, like the relay hub (void-mud-<8 hex>). It is bound to
+ *   the first key it is recorded with, as every peer is (hasKeyConflict).
  * Something that is not a public key (absent, or not 32 base58 bytes) passes the key part: no signature verifies
  * against it, so it can neither import nor prove anything.
  */
 const keyFitsServerId = (serverId, publicKey) => {
-  if (typeof serverId !== 'string' || !serverId.startsWith(ID_PREFIX)) return false;
+  if (typeof serverId !== 'string' || !PEER_ID.test(serverId)) return false;
   if (!CANONICAL_ID.test(serverId) || !isPublicKey(publicKey)) return true;
   return serverIdFromPublicKey(publicKey) === serverId;
 };
@@ -667,10 +669,18 @@ class FederationService {
     return this.addPeer(manifest, node.endpoint, this.bootstrapFacts(manifest, node));
   }
 
-  /** What this server's own configuration says about the server that answered at bootstrap `node` (see addBootstrapPeer) */
+  /**
+   * What this server's own configuration says about the server that answered at bootstrap `node` (see addBootstrapPeer).
+   * The node's endpoint is authoritative for the ID it answers with: it takes a record held at that endpoint, and, for a
+   * self-named ID (the relay hub's), one that is unprotected and known only through the relay. On a fresh install the
+   * relay lists peers before bootstrap runs, and the hub does not check a registering ID against its key, so a relay
+   * user could otherwise register under the hub's ID first and keep the real hub out. A derived ID is its key's, so a
+   * relay record that holds it is that server, whatever the node says.
+   */
   bootstrapFacts(manifest, node) {
     const held = this.peers.get(manifest?.serverId);
-    const vouchedFor = !held || sameEndpoint(held.endpoint, node.endpoint);
+    const squatted = held && !held.isProtected && isRelayOnly(held.endpoint) && !CANONICAL_ID.test(manifest.serverId);
+    const vouchedFor = !held || sameEndpoint(held.endpoint, node.endpoint) || squatted;
     return vouchedFor ? {
       ...(node.trusted && { trustLevel: 'trusted' }),
       ...(node.protected && { isProtected: true }),
@@ -754,6 +764,10 @@ class FederationService {
       if (!accepted) return unchanged;
     }
 
+    // A configured bootstrap node is recorded from its own endpoint only (bootstrapFacts): what the relay, a peer list or
+    // the DHT report under its ID changes nothing
+    if (!local.byOwner && this.isConfiguredNode(current)) return unchanged;
+
     // The owner named this endpoint: a peer recorded there under another ID is that server's old
     // identity (after a redeploy, say) and is replaced. Nothing another server says about an
     // endpoint does this.
@@ -835,6 +849,11 @@ class FederationService {
   hasKeyConflict(manifest) {
     const held = this.peers.get(manifest?.serverId)?.publicKey;
     return Boolean(held && manifest.publicKey && manifest.publicKey !== held);
+  }
+
+  /** True when `peer` is a bootstrap node of this server's configuration: protected and held at a configured endpoint */
+  isConfiguredNode(peer) {
+    return Boolean(peer?.isProtected) && getBootstrapNodes().some(node => sameEndpoint(peer.endpoint, node.endpoint));
   }
 
   /**

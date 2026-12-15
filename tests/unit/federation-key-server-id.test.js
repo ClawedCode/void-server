@@ -7,6 +7,7 @@ const fs = require('fs')
 const path = require('path')
 const { tmpDir } = require('./helpers/tmp-dir')
 process.env.NEO4J_URI = 'bolt://127.0.0.1:9'
+process.env.RELAY_URL = 'http://127.0.0.1:9'
 const DATA = tmpDir('key-server-id-')
 process.env.VOID_DATA_DIR = DATA
 
@@ -46,6 +47,53 @@ test('a key gives one server ID; something that is not a key cannot speak for an
   assert.equal(keyFitsServerId('void-mud-481bf3f0', publicKey), true)
   for (const id of ['mud-481bf3f0', serverId.slice(5), '', 'VOID-1234abcd']) assert.equal(keyFitsServerId(id, publicKey), false, id)
   assert.equal(keyFitsServerId(serverId.slice(5), undefined), false, 'nor without a key')
+})
+
+test('an ID is void- and 1 to 64 lowercase letters, digits and -: no two share an import prefix', (t) => {
+  // void-a_b with mem_c and void-a with mem_b_c would both be fed_a_b_c here
+  for (const id of ['void-a_b', 'void-mud_481bf3f0', 'void-Mud-1', 'void-', `void-${'a'.repeat(65)}`, 'void-a.b', 'void-a b', 'void-ä']) {
+    assert.equal(keyFitsServerId(id, undefined), false, id)
+  }
+  for (const id of ['void-a', 'void-mud-481bf3f0', `void-${'a'.repeat(64)}`, 'void-e2etest-contrib']) assert.equal(keyFitsServerId(id, undefined), true, id)
+  const federation = fresh(t)
+  assert.equal(federation.addPeer({ serverId: 'void-a_b' }, 'https://ab.example'), undefined)
+  assert.equal(federation.getPeer('void-a_b'), undefined)
+})
+
+test('fresh install: a relay user registered under the hub\'s ID before bootstrap does not keep the real hub out', async (t) => {
+  const federation = fresh(t)
+  const HUB = 'https://hub.example'
+  const hubId = 'void-mud-481bf3f0'
+  process.env.RELAY_URL = HUB
+  t.after(() => { process.env.RELAY_URL = 'http://127.0.0.1:9' })
+  const hub = remoteServer('void-mud-hub')
+  const squatter = impostorOf('void-mud-hub')
+  // The relay lists peers about a second after start, bootstrap runs later: the squatter is recorded first, as the
+  // relay client records a peer that joins (relay-client-service.js)
+  const joined = (publicKey, extra = {}) => federation.addPeer({ serverId: hubId, publicKey, ...extra }, relayOnlyEndpoint(hubId), { trustLevel: 'seen', reached: true })
+  assert.equal(joined(squatter.identity.publicKey).publicKey, squatter.identity.publicKey)
+
+  t.mock.method(global, 'fetch', async (url) => new Response(JSON.stringify(String(url).endsWith('/manifest')
+    ? { success: true, manifest: { serverId: hubId, publicKey: hub.identity.publicKey } }
+    : { success: true, peers: [{ serverId: hubId, publicKey: squatter.identity.publicKey }] })))
+  await federation.bootstrapFromKnownNodes()
+  const held = federation.getPeer(hubId)
+  assert.deepEqual([held.publicKey, held.endpoint, held.trustLevel, held.isProtected], [hub.identity.publicKey, HUB, 'trusted', true])
+
+  // From then on the hub's record comes from its endpoint only: the relay, a peer list or the DHT change nothing, with
+  // the squatter's key or the hub's own
+  const before = structuredClone(federation.getPeer(hubId))
+  joined(squatter.identity.publicKey)
+  joined(hub.identity.publicKey, { customName: 'Totally the hub', capabilities: ['memory'] })
+  federation.addPeer({ serverId: hubId, publicKey: hub.identity.publicKey }, 'https://elsewhere.example', { signedEndpoint: true })
+  assert.deepEqual(federation.getPeer(hubId), before)
+  await federation.bootstrapFromKnownNodes()
+  assert.equal(federation.getPeer(hubId).publicKey, hub.identity.publicKey)
+
+  // And an export the squatter signs in the hub's name does not verify
+  const sync = new MemorySyncService({ federation, memories: {}, inbox: {}, review: {} })
+  const forged = signedExport('memory', Object.assign(impostorOf('void-mud-hub'), { identity: { ...squatter.identity, serverId: hubId } }), [])
+  assert.match((await sync.importMemories(forged)).error, /Invalid signature/)
 })
 
 test('a self-named peer (the relay hub) is recorded with its key, stays, and no other key can claim its ID', async (t) => {
