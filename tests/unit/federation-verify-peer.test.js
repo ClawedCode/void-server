@@ -24,7 +24,7 @@ const federationModule = require('../../server/services/federation/federation-se
 const { FederationService, VERIFY_PROTOCOL, verificationProof } = federationModule
 const { getPeerService } = require('../../server/services/federation/peer-service')
 const federationRoutes = require('../../server/routes/federation')
-const { remoteServer } = require('./helpers/federation-peer')
+const { peerId, remoteServer, impostorOf } = require('./helpers/federation-peer')
 
 require('../../server/services/core-notices').setNoticeStore({ notify: async () => {} })
 
@@ -35,7 +35,8 @@ federationModule.stop()
 Object.assign(getPeerService(), { federationService: federation, isNeo4jAvailable: async () => false })
 
 const ME = federation.identity.serverId
-const PEER = 'void-remote1'
+const PEER_LABEL = 'void-remote1'
+const PEER = peerId(PEER_LABEL)
 // What a same-host proxy adds for a client elsewhere on the network: the TCP peer is still 127.0.0.1.
 const REMOTE = { 'x-real-ip': '203.0.113.9' }
 
@@ -92,7 +93,7 @@ const startApp = async (t) => {
 
 test('a peer that signs the challenge with the key on record is verified', async (t) => {
   fresh(t)
-  const remote = remoteServer(PEER)
+  const remote = remoteServer(PEER_LABEL)
   const peer = await peerAt(t, remote)
 
   assert.deepEqual(await federation.verifyPeer(PEER), { success: true, verified: true, serverId: PEER, trustLevel: 'verified' })
@@ -111,14 +112,14 @@ test('a peer that signs the challenge with the key on record is verified', async
 
 test('verifying never lowers a trusted peer', async (t) => {
   fresh(t)
-  await peerAt(t, remoteServer(PEER), undefined, 'trusted')
+  await peerAt(t, remoteServer(PEER_LABEL), undefined, 'trusted')
   assert.equal((await federation.verifyPeer(PEER)).trustLevel, 'trusted')
   assert.equal(federation.getPeer(PEER).trustLevel, 'trusted')
 })
 
 test('a peer that answers without a valid signature is not verified', async (t) => {
   fresh(t)
-  const remote = remoteServer(PEER)
+  const remote = remoteServer(PEER_LABEL)
   const answers = {
     'no signature at all': (body) => ({ ...honestAnswer(remote, body), response: undefined }),
     'a signature that is not base58': (body) => ({ ...honestAnswer(remote, body), response: 'not-a-signature!' }),
@@ -137,7 +138,7 @@ test('a peer that answers without a valid signature is not verified', async (t) 
 
 test('a proof cannot be replayed: an earlier valid answer fails the next challenge', async (t) => {
   fresh(t)
-  const remote = remoteServer(PEER)
+  const remote = remoteServer(PEER_LABEL)
   let recorded = null
   await peerAt(t, remote, (body) => (recorded ||= honestAnswer(remote, body)))
 
@@ -149,8 +150,8 @@ test('a proof cannot be replayed: an earlier valid answer fails the next challen
 
 test('a server without the peer\'s key is not verified, whatever it claims', async (t) => {
   fresh(t)
-  const remote = remoteServer(PEER)
-  const impostor = remoteServer(PEER)
+  const remote = remoteServer(PEER_LABEL)
+  const impostor = impostorOf(PEER_LABEL)
   // Signs with its own key and claims the peer's
   await peerAt(t, remote, (body) => ({ ...honestAnswer(impostor, body), publicKey: remote.identity.publicKey }))
   await notVerified(NO_PROOF)
@@ -171,16 +172,17 @@ test('a server without the peer\'s key is not verified, whatever it claims', asy
 
 test('a proof names the peer: one key under two server IDs verifies only the ID it signed for', async (t) => {
   fresh(t)
-  const remote = remoteServer(PEER)
+  const remote = remoteServer(PEER_LABEL)
   const alias = Object.assign(new FederationService(), { identity: { ...remote.identity, serverId: 'void-alias001' } })
-  // The server at the alias's address relays the challenge to the real holder of the key
+  // The server at the alias's address relays the challenge to the real holder of the key. The alias is a self-named ID
+  // (not of the derived form), so it is recorded with that key; the proof names the real ID, not the alias
   await peerAt(t, alias, (body) => ({ ...honestAnswer(remote, body), serverId: 'void-alias001' }))
   await notVerified(NO_PROOF, 'void-alias001')
 })
 
 test('an older release\'s answer, signed over a timestamp it keeps to itself, is not verified', async (t) => {
   fresh(t)
-  const remote = remoteServer(PEER)
+  const remote = remoteServer(PEER_LABEL)
   const { serverId, publicKey } = remote.identity
   await peerAt(t, remote, ({ challenge }) => ({ success: true, response: remote.sign({ challenge, timestamp: Date.now() }), serverId, publicKey }))
   await notVerified(OLD_RELEASE)
@@ -193,7 +195,7 @@ test('an older release\'s answer, signed over a timestamp it keeps to itself, is
 
 test('a peer that cannot be reached, or answers with an error or a page, is not verified', async (t) => {
   fresh(t)
-  const remote = remoteServer(PEER)
+  const remote = remoteServer(PEER_LABEL)
   const { serverId, publicKey } = remote.identity
   const before = (endpoint) => { federation.peers.clear(); federation.addPeer({ serverId, publicKey }, endpoint) }
 
@@ -219,11 +221,12 @@ test('a peer that cannot be reached, or answers with an error or a page, is not 
 
 test('a peer blocked, removed or given another key while it answers is not verified', async (t) => {
   fresh(t)
-  const remote = remoteServer(PEER)
+  const remote = remoteServer(PEER_LABEL)
   const meanwhile = {
     blocked: () => federation.blockPeer(PEER),
     removed: () => federation.removePeer(PEER),
-    'given another key': () => federation.addPeer({ serverId: PEER, publicKey: remoteServer(PEER).identity.publicKey }, 'https://elsewhere.example', { acceptKey: true })
+    // Only a key that gives the same server ID could be taken; the record is changed directly to stand for that
+    'given another key': () => federation.peers.set(PEER, { ...federation.getPeer(PEER), publicKey: impostorOf(PEER_LABEL).identity.publicKey })
   }
   for (const [name, change] of Object.entries(meanwhile)) {
     federation.peers.clear()
@@ -242,7 +245,7 @@ test('a peer that is unknown, blocked or has no key on record is refused before 
   federation.addPeer({ serverId: 'void-nokey001' }, 'https://void-nokey001.example')
   assert.match((await federation.verifyPeer('void-nokey001')).error, /^No public key is held for this peer/)
 
-  federation.addPeer({ serverId: PEER, publicKey: remoteServer(PEER).identity.publicKey }, 'https://void-remote1.example')
+  federation.addPeer({ serverId: PEER, publicKey: remoteServer(PEER_LABEL).identity.publicKey }, 'https://void-remote1.example')
   federation.blockPeer(PEER)
   assert.deepEqual(await federation.verifyPeer(PEER), { success: false, error: 'Peer is blocked: unblock it first' })
   assert.equal(federation.getPeer(PEER).trustLevel, 'blocked')
@@ -262,7 +265,7 @@ test('a malformed signature or key never verifies and never throws', () => {
 test('/verify/respond signs the challenge for the server that asked, as this server, and changes no trust', async (t) => {
   fresh(t)
   const { call } = await startApp(t)
-  const remote = remoteServer(PEER)
+  const remote = remoteServer(PEER_LABEL)
   federation.addPeer({ serverId: PEER, publicKey: remote.identity.publicKey }, 'https://void-remote1.example')
 
   const { status, body } = await call('/verify/respond', { challenge: 'c-123', serverId: PEER }, REMOTE)
@@ -291,7 +294,7 @@ test('/verify/respond signs the challenge for the server that asked, as this ser
 test('no route lets a caller verify itself or anyone else', async (t) => {
   fresh(t)
   const { call } = await startApp(t)
-  const remote = remoteServer(PEER)
+  const remote = remoteServer(PEER_LABEL)
   const peer = await peerAt(t, remote)
 
   // The self-service routes of earlier releases are gone, for a peer and for the owner alike
@@ -310,7 +313,7 @@ test('no route lets a caller verify itself or anyone else', async (t) => {
 test('the owner\'s /verify-peer verifies a peer, and says why when it does not', async (t) => {
   fresh(t)
   const { call } = await startApp(t)
-  const remote = remoteServer(PEER)
+  const remote = remoteServer(PEER_LABEL)
   let honest = true
   await peerAt(t, remote, (body) => (honest ? honestAnswer(remote, body) : { ...honestAnswer(remote, body), response: undefined }))
 

@@ -40,7 +40,7 @@ const neo4j = require('neo4j-driver')
 const { getNeo4jService } = require('./neo4j-service')
 const { getEmbeddingService } = require('./embedding-service')
 const { getMemoryIndexes, VECTOR_INDEX_NAME, FULLTEXT_INDEX_NAME, sameModel, modelParams, vectorCandidates } = require('./memory-indexes')
-const { activeScopes, isVisible, scopeFilter } = require('./memory-scope')
+const { activeScopes, onlyScopes, isVisible, scopeFilter } = require('./memory-scope')
 const { isWithdrawnImport, notWithdrawnImport } = require('./memory-record-state')
 const { getRetrievalSettings } = require('./memory-retrieval-settings')
 
@@ -338,13 +338,14 @@ function createHybridSearch({
 
   /**
    * @param {string} text
-   * @param {{limit?: number, scopes?: string[], withdrawn?: boolean}} [options] scopes: the active scopes besides
-   *   shared; withdrawn: false leaves out imported memories whose record was withdrawn (default: kept)
+   * @param {{limit?: number, scopes?: string[], only?: boolean, withdrawn?: boolean}} [options] scopes: the active
+   *   scopes besides shared (with only: true, the active scopes themselves, shared left out unless named); withdrawn:
+   *   false leaves out imported memories whose record was withdrawn (default: kept)
    * @returns {Promise<{results: Array<{memory: {properties: object}, provenance: object}>, mode: string, notes: string[], k: number,
    *   weights: {vector: number, text: number, graph: number}, graph: {hops: number, seeds: number, neighbours: number}|null}>}
    */
-  const search = async (text, { limit = 10, scopes: requested, withdrawn = true } = {}) => {
-    const filter = { scopes: activeScopes(requested), withdrawn: withdrawn !== false }
+  const search = async (text, { limit = 10, scopes: requested, only = false, withdrawn = true } = {}) => {
+    const filter = { scopes: only ? onlyScopes(requested) : activeScopes(requested), withdrawn: withdrawn !== false }
     await indexes.ready()
     const status = indexes.status()
     const size = Math.max(1, Math.floor(limit))

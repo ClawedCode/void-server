@@ -103,6 +103,20 @@ function ReviewItem({ item, memories, onDone }) {
       </button>
     );
   }
+  // A replacement the owner accepted from a peer that the peer has since revoked: revoke it here too, or keep it
+  if (!item.stale && item.kind === 'peer-revoked') {
+    actions.push(
+      <button
+        key="approve"
+        className="btn btn-primary btn-sm touch-target"
+        disabled={busy}
+        onClick={() => act('approve', {}, 'Revoked here too; both memories kept')}
+        data-testid={`review-approve-${item.id}`}
+      >
+        Revoke it here too
+      </button>
+    );
+  }
   const pair = item.kind === 'contradiction' ? contradictionPair(item, memories) : null;
   const supersede = newerId =>
     act('approve', { resolution: 'supersede', newerId, note }, 'Marked superseded; both kept');
@@ -176,10 +190,11 @@ function ReviewItem({ item, memories, onDone }) {
       key="dismiss"
       className="btn btn-secondary btn-sm flex items-center gap-1 touch-target"
       disabled={busy}
-      onClick={() => dismiss('Dismissed')}
+      onClick={() => dismiss(item.kind === 'peer-revoked' ? 'Kept as it is' : 'Dismissed')}
       data-testid={`review-dismiss-${item.id}`}
     >
-      <X size={14} /> {item.kind === 'contradiction' ? 'Not a contradiction' : 'Dismiss'}
+      <X size={14} />{' '}
+      {{ contradiction: 'Not a contradiction', 'peer-revoked': 'Keep it' }[item.kind] || 'Dismiss'}
     </button>
   );
 
@@ -187,7 +202,10 @@ function ReviewItem({ item, memories, onDone }) {
     <div className="card space-y-3" data-testid={`review-item-${item.id}`}>
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="badge badge-info">{reviewTitle(item)}</span>
-        <span className="text-text-tertiary">{reviewOriginLabel(item.origin)}</span>
+        <span className="text-text-tertiary">
+          {reviewOriginLabel(item.origin)}
+          {item.peer && ` ${item.peer}`}
+        </span>
         {item.model && <span className="text-text-tertiary">· {item.model}</span>}
         <span className="text-text-tertiary">· {dayOf(item.createdAt)}</span>
         {item.stale && <span className="badge badge-warning">a memory it names is gone</span>}
@@ -228,6 +246,16 @@ function ReviewItem({ item, memories, onDone }) {
               <MemorySnippet key={id} id={id} memory={memories[id]} label="Named in" />
             ))}
           </div>
+        </div>
+      )}
+      {item.kind === 'peer-revoked' && (
+        <div className="grid gap-2 sm:grid-cols-2">
+          <MemorySnippet id={item.older} memory={memories[item.older]} label="Older" />
+          <MemorySnippet
+            id={item.newer}
+            memory={memories[item.newer]}
+            label="Marked as replacing it"
+          />
         </div>
       )}
       {item.kind === 'relation' && (

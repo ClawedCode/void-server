@@ -20,6 +20,7 @@ const {
   answerChallenge,
   verificationAnswerError,
   relayOnlyEndpoint,
+  serverIdFromPublicKey,
   protocol: { buildManifest }
 } = require('@clawedcode/federation-bootstrap');
 const ed2curve = require('ed2curve');
@@ -49,8 +50,13 @@ const { openSecureMessage, sealReply } = require('./secure-message');
 const { validateFederationEndpoint, sameEndpoint } = require('../../utils/endpoint-validation');
 
 const ACCEPT_JSON = { 'Accept': 'application/json' };
-// The relay message type that carries a sealed envelope (sealMessage) to a relay-only peer
-const RELAYED_SEALED_MESSAGE = 'sealed_message';
+// How the release before relay:sealed relayed a sealed plugin message (an addressed relay:message). Its sender
+// reads this answer as "does not take plugin messages" (secure-message.openReply), rather than unconfirmed.
+const LEGACY_RELAYED_SEALED = 'sealed_message';
+const LEGACY_RELAYED_SEALED_ANSWER = Object.freeze({
+  success: true,
+  response: { type: 'unknown', error: 'Sealed messages through the relay travel as relay:sealed now: this server takes them only that way' }
+});
 const BOOTSTRAP_JOB = 'federation-bootstrap';
 const BOOTSTRAP_INTERVAL = 5 * 60 * 1000; // 5 minutes
 const FEDERATION_DIR = path.join(DATA_DIR, 'federation');
@@ -182,6 +188,33 @@ function decryptFromPeer(encryptedData, peerPublicKeyBase58, ourSecretKeyBase58)
 // Peer verification: the owner's server sends a peer a challenge and the peer signs it with its
 // server key (see verification.js in @clawedcode/federation-bootstrap). The challenge is random, made
 // for one request and never stored: it is gone when that request is answered, fails or times out.
+
+const BASE58_KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const isPublicKey = (value) =>
+  typeof value === 'string' && BASE58_KEY.test(value) && bs58.decode(value).length === nacl.sign.publicKeyLength;
+
+// The ID a void-server derives from its key (serverIdFromPublicKey): void- and 8 hex digits
+const CANONICAL_ID = /^void-[0-9a-f]{8}$/;
+// Every ID a peer may have. No `_`: an import id is fed_<ID without void->_<memory id>, so the first `_` after fed_
+// must end the ID part (void-a_b with mem_c and void-a with mem_b_c would both give fed_a_b_c)
+const PEER_ID = /^void-[a-z0-9-]{1,64}$/;
+
+/**
+ * True when `serverId` may stand for `publicKey`. Imports are named after the ID without its `void-` (fed_<rest>_...),
+ * so a self-chosen ID could take another peer's import ids:
+ * - every ID is `void-` and 1 to 64 lowercase letters, digits and `-` (PEER_ID): then no two IDs share an import prefix;
+ * - an ID of the form every void-server derives from its key (`void-` and 8 hex digits) must be the one `publicKey`
+ *   gives, so nobody can claim the ID of a void-server not seen yet;
+ * - any other ID is taken as it is: a service that names itself, like the relay hub (void-mud-<8 hex>). It is bound to
+ *   the first key it is recorded with, as every peer is (hasKeyConflict).
+ * Something that is not a public key (absent, or not 32 base58 bytes) passes the key part: no signature verifies
+ * against it, so it can neither import nor prove anything.
+ */
+const keyFitsServerId = (serverId, publicKey) => {
+  if (typeof serverId !== 'string' || !PEER_ID.test(serverId)) return false;
+  if (!CANONICAL_ID.test(serverId) || !isPublicKey(publicKey)) return true;
+  return serverIdFromPublicKey(publicKey) === serverId;
+};
 
 class FederationService {
   constructor() {
@@ -389,12 +422,13 @@ class FederationService {
       return this.getManifest();
     });
 
-    // A sealed plugin message from a peer that can be reached only through the hub
-    this.relayClient.onMessage(RELAYED_SEALED_MESSAGE, (from, payload) => this.receiveRelayedSealed(from, payload));
+    // A sealed plugin message from a peer that can be reached only through the hub (relay:sealed)
+    this.relayClient.onSealed((from, envelope) => this.receiveRelayedSealed(from, envelope));
+    this.relayClient.onMessage(LEGACY_RELAYED_SEALED, () => LEGACY_RELAYED_SEALED_ANSWER);
   }
 
   /**
-   * A sealed envelope the relay hub delivered (relay message RELAYED_SEALED_MESSAGE). It is opened like one
+   * A sealed envelope the relay hub delivered (relay:sealed). It is opened like one
    * sent to /message: the signature is checked against the key on record for the sender it names, which must
    * be the sender the hub names. Only plugin messages travel this way; memory and audio requests keep their
    * own relay gate (relay-client-service.handleIncomingMessage).
@@ -415,15 +449,18 @@ class FederationService {
   }
 
   /**
-   * Hand a sealed envelope to the relay hub for a relay-only peer that is on the relay now. Resolves like
-   * deliverSealed(): { ok: true, data } with the peer's answer, or { ok: false, error }; never rejects.
+   * Hand a sealed envelope to the relay hub (relay:sealed) for a relay-only peer that is on the relay now.
+   * Resolves like deliverSealed(): { ok: true, data } with the peer's answer (still to be opened: the hub
+   * passed it on), or { ok: false, code, error } with the relay client's code (sendSealed: relay-unsupported
+   * for a hub that cannot carry it, peer-offline, peer-unsupported, relay-unconfirmed, ...); never rejects.
    */
   async relaySealed(serverId, envelope, { timeout = 30000 } = {}) {
     const relay = this.relayClient;
     if (!relay?.isPeerConnected?.(serverId)) return { ok: false, status: 0, error: 'The peer is not on the relay now' };
-    const response = await relay.sendToPeer(serverId, RELAYED_SEALED_MESSAGE, envelope, { timeout });
-    if (response.ok) this.updatePeerHealth(serverId, true);
-    return response;
+    const sent = await relay.sendSealed(serverId, envelope, { timeoutMs: timeout });
+    if (!sent.ok) return { ok: false, status: 0, code: sent.code, error: sent.error };
+    this.updatePeerHealth(serverId, true);
+    return { ok: true, status: 200, data: sent.answer };
   }
 
   /**
@@ -542,7 +579,8 @@ class FederationService {
   }
 
   /**
-   * Load known peers from file
+   * Load known peers from file. A peer held with a public key that does not give its server ID is left out (and so
+   * dropped at the next save): every void-server derives its ID from its key, so such a record names another server.
    */
   loadPeers() {
     ensureFederationDir();
@@ -551,6 +589,13 @@ class FederationService {
     if (!this.peersFileMissing) {
       const peersData = JSON.parse(fs.readFileSync(PEERS_PATH, 'utf8'));
       for (const peer of peersData) {
+        if (!this.keyFits(peer.serverId, peer.publicKey)) {
+          // A protected (bootstrap) node is never dropped by this check: the owner is told instead
+          const kept = Boolean(peer.isProtected);
+          console.log(`⚠️ Peer ${peer.serverId}: its server ID does not fit its public key${kept ? ' (protected: kept)' : ', left out'}`);
+          coreNotice('peer-id-mismatch', { serverId: peer.serverId, stored: true, kept });
+          if (!kept) continue;
+        }
         this.peers.set(peer.serverId, peer);
       }
       console.log(`🌐 Loaded ${this.peers.size} known peers`);
@@ -624,10 +669,18 @@ class FederationService {
     return this.addPeer(manifest, node.endpoint, this.bootstrapFacts(manifest, node));
   }
 
-  /** What this server's own configuration says about the server that answered at bootstrap `node` (see addBootstrapPeer) */
+  /**
+   * What this server's own configuration says about the server that answered at bootstrap `node` (see addBootstrapPeer).
+   * The node's endpoint is authoritative for the ID it answers with: it takes a record held at that endpoint, and, for a
+   * self-named ID (the relay hub's), one that is unprotected and known only through the relay. On a fresh install the
+   * relay lists peers before bootstrap runs, and the hub does not check a registering ID against its key, so a relay
+   * user could otherwise register under the hub's ID first and keep the real hub out. A derived ID is its key's, so a
+   * relay record that holds it is that server, whatever the node says.
+   */
   bootstrapFacts(manifest, node) {
     const held = this.peers.get(manifest?.serverId);
-    const vouchedFor = !held || sameEndpoint(held.endpoint, node.endpoint);
+    const squatted = held && !held.isProtected && isRelayOnly(held.endpoint) && !CANONICAL_ID.test(manifest.serverId);
+    const vouchedFor = !held || sameEndpoint(held.endpoint, node.endpoint) || squatted;
     return vouchedFor ? {
       ...(node.trusted && { trustLevel: 'trusted' }),
       ...(node.protected && { isProtected: true }),
@@ -687,6 +740,14 @@ class FederationService {
 
     const current = this.peers.get(serverId);
     const unchanged = { peer: current, change: null };
+    // A report whose ID does not fit its key speaks for someone else, unless it is a protected (bootstrap) node,
+    // which is never dropped by this check (the owner is told; a different key for it is still refused below)
+    if (!this.keyFits(serverId, manifest.publicKey)) {
+      const kept = Boolean(local.isProtected || current?.isProtected);
+      console.log(`⚠️ Peer ${serverId}: its server ID does not fit its public key${kept ? ' (protected: kept)' : ', not recorded'}`);
+      coreNotice('peer-id-mismatch', { serverId, stored: false, kept });
+      if (!kept) return unchanged;
+    }
     const relayOnly = isRelayOnly(endpoint);
     const checked = relayOnly ? null : validateFederationEndpoint(endpoint);
     if (checked && !checked.ok) {
@@ -702,6 +763,10 @@ class FederationService {
       coreNotice('peer-key-change', { serverId, endpoint: address, accepted });
       if (!accepted) return unchanged;
     }
+
+    // A configured bootstrap node is recorded from its own endpoint only (bootstrapFacts): what the relay, a peer list or
+    // the DHT report under its ID changes nothing
+    if (!local.byOwner && this.isConfiguredNode(current)) return unchanged;
 
     // The owner named this endpoint: a peer recorded there under another ID is that server's old
     // identity (after a redeploy, say) and is replaced. Nothing another server says about an
@@ -771,12 +836,33 @@ class FederationService {
     }
   }
 
+  /** keyFitsServerId(), as a method so that a test can stand in a second key that gives the same derived ID */
+  keyFits(serverId, publicKey) {
+    return keyFitsServerId(serverId, publicKey);
+  }
+
   /**
-   * True when `manifest` names a known peer but carries a different public key than the one held for it
+   * True when `manifest` names a known peer but carries a different public key than the one held for it: every ID is
+   * bound to the first key it was recorded with. For a derived ID (keyFits) that takes a key whose hash begins as the
+   * held one's does; a self-named ID (the relay hub's) is bound this way only.
    */
   hasKeyConflict(manifest) {
     const held = this.peers.get(manifest?.serverId)?.publicKey;
     return Boolean(held && manifest.publicKey && manifest.publicKey !== held);
+  }
+
+  /** True when `peer` is a bootstrap node of this server's configuration: protected and held at a configured endpoint */
+  isConfiguredNode(peer) {
+    return Boolean(peer?.isProtected) && getBootstrapNodes().some(node => sameEndpoint(peer.endpoint, node.endpoint));
+  }
+
+  /**
+   * The public key `serverId` is held with now: this server's own, or a known peer's that is not blocked; else null
+   */
+  heldKey(serverId) {
+    if (serverId === this.identity?.serverId) return this.identity.publicKey;
+    const peer = this.peers.get(serverId);
+    return peer && peer.trustLevel !== BLOCKED && peer.publicKey ? peer.publicKey : null;
   }
 
   /**
@@ -932,6 +1018,7 @@ class FederationService {
     let changed = false;
 
     for (const { mirrored, ...node } of nodes) {
+      if (!node.isProtected && !this.keyFits(node.serverId, node.publicKey)) continue;
       const peer = this.peers.get(node.serverId);
       if ((mirrored && !restoring) || this.removedBlocks.has(node.serverId)) {
         if (!peer) removed.push(node.serverId);
@@ -1159,6 +1246,7 @@ const stop = () => instance?.stop();
 const setActive = (active) => instance?.setActive(active);
 
 module.exports = {
+  keyFitsServerId,
   FederationService,
   getFederationService,
   loadIdentity,
@@ -1172,6 +1260,5 @@ module.exports = {
   signMessage,
   VERIFY_PROTOCOL,
   verificationProof,
-  isChallengeField,
-  RELAYED_SEALED_MESSAGE
+  isChallengeField
 };

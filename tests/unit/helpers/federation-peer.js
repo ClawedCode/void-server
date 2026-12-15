@@ -1,7 +1,9 @@
 // What another void-server puts on the wire, built with the functions the exporting side uses: the
 // identity proof of a relayed message and signed memory and audio exports, and the server itself. Require it after the test
 // has set VOID_DATA_DIR (it loads the sync services).
+const crypto = require('crypto')
 const nacl = require('tweetnacl')
+const { serverIdFromPublicKey } = require('@clawedcode/federation-bootstrap')
 const bs58Pkg = require('bs58')
 const bs58 = bs58Pkg.default || bs58Pkg
 const { FederationService } = require('../../../server/services/federation/federation-service')
@@ -10,11 +12,28 @@ const { isHash } = require('../../../server/services/federation/export-integrity
 const { generateContentHash, memoryDigest } = require('../../../server/services/federation/memory-sync-service')
 const { contentHashOfCode, trackDigest } = require('../../../server/services/federation/audio-sync-service')
 
-// Another server: its own keypair, signing and encrypting as a real peer does
-const remoteServer = (serverId) => {
+// A test server's keypair, the same for the same label within a run (the label seeds it)
+const RUN = crypto.randomBytes(8).toString('hex')
+const keysOf = (label) => nacl.sign.keyPair.fromSeed(crypto.createHash('sha256').update(`${RUN}:${label}`).digest())
+
+// The server ID of the test server called `label`: derived from its key, as every void-server's is
+const peerId = (label) => serverIdFromPublicKey(bs58.encode(keysOf(label).publicKey))
+
+// Another server, called `label` in the test: its own keypair and the server ID it gives (peerId(label)), signing
+// and encrypting as a real peer does
+const remoteServer = (label) => {
+  const keys = keysOf(label)
+  const remote = new FederationService()
+  const publicKey = bs58.encode(keys.publicKey)
+  remote.identity = { serverId: serverIdFromPublicKey(publicKey), publicKey, secretKey: bs58.encode(keys.secretKey) }
+  return remote
+}
+
+// A fresh keypair for `label` that is not the one remoteServer uses: a server that claims that ID with another key
+const impostorOf = (label) => {
   const keys = nacl.sign.keyPair()
   const remote = new FederationService()
-  remote.identity = { serverId, publicKey: bs58.encode(keys.publicKey), secretKey: bs58.encode(keys.secretKey) }
+  remote.identity = { serverId: peerId(label), publicKey: bs58.encode(keys.publicKey), secretKey: bs58.encode(keys.secretKey) }
   return remote
 }
 
@@ -69,4 +88,4 @@ const signedExport = (kind, remote, items, { wallet, manifest: overrides } = {})
   return { manifest, signature: remote.sign(manifest), [list]: items }
 }
 
-module.exports = { remoteServer, newWallet, relayProof, signItem, signedExport, generateContentHash, memoryDigest, contentHashOfCode, trackDigest }
+module.exports = { remoteServer, peerId, impostorOf, newWallet, relayProof, signItem, signedExport, generateContentHash, memoryDigest, contentHashOfCode, trackDigest }

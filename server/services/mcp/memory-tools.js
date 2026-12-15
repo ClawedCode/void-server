@@ -10,7 +10,7 @@
 // An imported memory whose record its author withdrew (and the owner did not keep) is left out of search, related
 // and recall; memory_get by id still returns it, marked `withdrawn: true`.
 const { LIMITS, clip, ToolError } = require('./limits')
-const { SHARED, MAX_ACTIVE_SCOPES, activeScopes, isScope, isVisible, scopeOf } = require('../memory-scope')
+const { SHARED, MAX_ACTIVE_SCOPES, SCOPE_RULE, activeScopes, isScope, isVisible, scopeOf } = require('../memory-scope')
 const { isUntrustedSource, isWithdrawnImport } = require('../memory-record-state')
 
 // Lazy: the memory services pull in the Neo4j driver, which the tests and the settings routes don't need.
@@ -62,7 +62,7 @@ const scopesOf = (args) => {
 
 const scopeOfArg = (args) => {
   if (args?.scope === undefined) return undefined
-  if (!isScope(args.scope)) throw new ToolError('scope must be "shared", "space:<id>", "person:<id>" or "canon:<cid>"')
+  if (!isScope(args.scope)) throw new ToolError(`scope must be ${SCOPE_RULE}`)
   return args.scope
 }
 

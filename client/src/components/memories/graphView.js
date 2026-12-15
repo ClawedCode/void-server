@@ -29,7 +29,9 @@ export const linkMaker = by =>
   ({
     owner: 'by you',
     model: 'proposed by the local model, approved by you',
+    peer: 'from a federation peer, approved by you',
     match: 'name match',
+    plugin: 'by a plugin, on your request',
   })[by] || 'earlier link';
 
 // A memory's links split into what the owner reads first: current ones, then revoked history
@@ -45,20 +47,28 @@ export const reviewTitle = item => {
     return item.relation === 'supports'
       ? 'One memory supports another'
       : 'One memory elaborates on another';
+  if (item.kind === 'peer-revoked') return 'The sender revoked this';
+  if (item.origin === 'peer') return 'A peer replaced one of its memories with a newer one';
   return item.suggestion === 'supersedes'
     ? 'A newer memory may replace an older one'
     : 'Two memories may contradict each other';
 };
 
 export const reviewOriginLabel = origin =>
-  ({ chat: 'from chat', analyze: 'analysis you asked for', scan: 'contradiction scan' })[origin] ||
-  origin;
+  ({
+    chat: 'from chat',
+    analyze: 'analysis you asked for',
+    scan: 'contradiction scan',
+    peer: 'from a federation peer',
+  })[origin] || origin;
 
-// Memories written by someone else: a federation peer, the marketplace or a published record
+// Memories written by someone else: a federation peer, the marketplace, a published record or a web page a plugin
+// fetched (server: memory-record-state.js UNTRUSTED_SOURCES)
 const IMPORTED_SOURCES = {
   federation: 'from a peer',
   marketplace: 'from IPFS',
   record: 'from a record',
+  web: 'from the web',
 };
 export const isImported = memory => Boolean(memory && IMPORTED_SOURCES[memory.source]);
 export const importedLabel = memory => IMPORTED_SOURCES[memory?.source] || null;
@@ -73,13 +83,15 @@ export const learnedAt = memory => {
 
 /**
  * The two memories of a contradiction, newer first, by when this server learned them (with both memories at hand),
- * else as proposed. `peerOverOwn` is true when the newer one is imported and the older is the owner's own: replacing
- * the owner's memory with someone else's is then never the suggested action.
+ * else as proposed. A peer's supersession of its own memories keeps the peer's order: it knows which it wrote later,
+ * and both arrived here at about the same time. `peerOverOwn` is true when the newer one is imported and the older
+ * is the owner's own: replacing the owner's memory with someone else's is then never the suggested action.
  */
 export const contradictionPair = (item, memories = {}) => {
   const a = memories[item.a];
   const b = memories[item.b];
-  const bNewer = a && b ? learnedAt(b) > learnedAt(a) : item.newer === item.b;
+  const bNewer =
+    a && b && item.origin !== 'peer' ? learnedAt(b) > learnedAt(a) : item.newer === item.b;
   const [newer, older] = bNewer ? [item.b, item.a] : [item.a, item.b];
   return {
     newer,

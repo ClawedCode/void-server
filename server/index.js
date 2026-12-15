@@ -246,10 +246,11 @@ const federationService = require('./services/federation/federation-service');
 const recordMirror = require('./services/federation/records/record-mirror');
 const recordRemotePins = require('./services/federation/records/record-remote-pin');
 const canonService = require('./services/federation/canons/canon-service');
+const recordBurns = require('./services/federation/records/record-burns');
 const { sweepUnstoredPinsOnce, getRecordService } = require('./services/federation/records/record-service');
 // Federation starts after listen() (and when switched on later), in the background: never in degraded
 // mode, while the feature is off or with FEDERATION_AUTOSTART=false (unit tests, the boot smoke test).
-// The record mirror job and the remote pin checks start with it: the mirror after records signed by a wallet on this
+// The record mirror job, the remote pin checks and the record burn checks start with it: the mirror after records signed by a wallet on this
 // server that arrived another way are claimed as own (so the mirror cannot drop them) and after the once-per-process
 // sweep of record pins left by a write that stopped halfway (so the sweep never races the mirror's own adds).
 const startFederation = async () => {
@@ -261,6 +262,7 @@ const startFederation = async () => {
   recordMirror.getRecordMirror().start();
   recordRemotePins.getRemotePins().start();
   canonService.start();
+  recordBurns.getRecordBurns().start();
 };
 features.subscribe(({ id, enabled }) => {
   if (id !== 'federation') return;

@@ -41,6 +41,18 @@ const NOTICES = {
     dedupKey: `peer-key-change:${serverId}`,
     link: '/federation?tab=network'
   }),
+  'peer-id-mismatch': ({ serverId, stored, kept }) => ({
+    title: 'Federation peer with a server ID its key does not give',
+    body: kept
+      ? `${serverId} is a protected bootstrap node, but its server ID does not fit its public key. It was kept; check its key on the Federation page.`
+      : stored
+        ? `${serverId} was held with a server ID its public key does not give, so it is no longer a peer here. A void-server's ID is derived from its key; a real peer is found again under its own ID.`
+        : `${serverId} was reported with a server ID its public key does not give, and the report was ignored. A void-server's ID is derived from its key, so this server is not who it says it is.`,
+    priority: 'high',
+    source: 'core:federation',
+    dedupKey: `peer-id-mismatch:${serverId}`,
+    link: '/federation?tab=network'
+  }),
   'plugin-update': ({ name, currentVersion, latestVersion }) => ({
     title: 'Plugin update available',
     body: `${name} ${currentVersion} → ${latestVersion}`,

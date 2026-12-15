@@ -69,7 +69,8 @@ const RESTORE_PRESERVES = ['/audit/'];
 const RECORDS_DIR = 'federation/records/';
 const CANONS_DIR = 'federation/canons/';
 const RECORDS_LOG = `${RECORDS_DIR}log.jsonl`;
-const MERGED_LOGS = new Set([RECORDS_LOG, `${CANONS_DIR}log.jsonl`]);
+// Append-only logs whose missing lines a restore appends: the record log, the burn ledger and the canon log
+const MERGED_LOGS = new Set([RECORDS_LOG, `${RECORDS_DIR}burns.jsonl`, `${CANONS_DIR}log.jsonl`]);
 const isRecordPath = (rel) => rel.startsWith(RECORDS_DIR) || rel.startsWith(CANONS_DIR);
 
 const DEFAULT_SNAPSHOT_SETTINGS = { path: null, keepLast: 5, keepDaily: 7, keepWeekly: 4, exclude: [] };

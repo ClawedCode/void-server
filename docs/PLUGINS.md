@@ -238,6 +238,8 @@ Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error ha
 | `ctx.services.checkout` | `{ root, isTestCheckout, agents(), runAgent(options) }`: the directory void-server runs from and the owner's CLI harness presets run in it, only with the `checkout` capability |
 | `ctx.services.chatContext` | `{ register({ id, description, maxTokens, provide }), unregister(id), list() }` for context the plugin adds to chat prompts, only with the `chatContext` capability |
 | `ctx.services.bus` | `{ request(ref, input, { timeoutMs }), handle(method, handler), emit(event, payload), on(ref, listener), port(), clientPath }` for typed messages to and from other plugins, only with the `bus` capability |
+| `ctx.services.web` | `{ fetch(url, { accept, maxBytes, timeoutMs, signal, redirectHosts }), userAgent }` for public web pages as text, only with the `web` capability |
+| `ctx.services.memoryScope` | `{ scope, available(), add(items, { untrusted }), get(ids), supersede(newerId, olderId, { note }), search(query, { limit }), remove(ids) }` for memories in the plugin's own scope, only with the `memoryScope` capability |
 | `ctx.services.federation` | `{ enabled(), identity(), peers(), send(serverId, kind, payload, { timeoutMs }), onMessage(kind, handler), offMessage(kind), limits }` for sealed messages to and from the same plugin on federation peers, only with the `federation` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
 | `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `createErrorHandler` (the core error handler with options, see above), `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `writeFileAtomic`, `updateJson`, `withLock`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)), and the paging helpers `parseLimit(raw, { fallback, max, clamp })`, `parsePage(query, { defaultLimit, maxLimit, clamp })` and `pageResult({ items, total }, { limit, offset })` for `?limit=` / `?offset=` (anything invalid throws a 400 `HttpError`) |
@@ -261,7 +263,7 @@ Every plugin route is owner-only: the core owner gate runs before plugin routers
 Plugins declare what they need in `manifest.json`; unknown names are ignored with a warning.
 
 ```json
-{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets", "media", "ipfs", "queue", "audio", "checkout", "chatContext", "bus", "federation"] }
+{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets", "media", "ipfs", "queue", "audio", "checkout", "chatContext", "bus", "federation", "web", "memoryScope"] }
 ```
 
 | Capability | Effect |
@@ -284,6 +286,8 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 | `audio` | `ctx.services.audio` reads tracks with audio from the owner's audio library and adds WAVs to it, plus the WAV codec (the vocals plugin saves its takes with it); see [Audio library](#audio-library-audio-capability) below. |
 | `chatContext` | `ctx.services.chatContext.register({ id, description, maxTokens, provide })` adds a short block of the plugin's text to chat prompts, as plugin-provided untrusted data within a shared budget and time limit, under the owner's per-plugin switch; see [Chat context](#chat-context-chatcontext-capability) below. |
 | `bus` | `ctx.services.bus` sends typed requests and events to other plugins and answers theirs, as both manifests declare in their `bus` sections; see [Plugin bus](#plugin-bus-bus-capability) below. |
+| `web` | `ctx.services.web.fetch(url, { accept, maxBytes, timeoutMs, signal, redirectHosts })` fetches a public web page as text, through the server's SSRF-safe fetch; see [Web pages](#web-pages-web-capability) below. |
+| `memoryScope` | `ctx.services.memoryScope` writes memories into the plugin's own scope (`plugin:<short-name>`), links them with supersession and searches that scope; it removes only its own memories, and only on the owner's request or to undo its own write; see [Memories in the plugin's scope](#memories-in-the-plugins-scope-memoryscope-capability) below. |
 | `federation` | `ctx.services.federation` sends the plugin's own messages to this server's federation peers and answers theirs, sealed to the peer's key and signed with this server's; see [Federation messages](#federation-messages-federation-capability) below. |
 | `checkout` | `ctx.services.checkout` is for owner tools that work on the void-server checkout itself; see [The checkout](#the-checkout-checkout-capability) below. It hands the plugin the checkout path and a way to run the owner's CLI agents there, so declare it only for a plugin meant to have that much reach (the [devtools plugin](../plugins/void-plugin-devtools/README.md) is the one that ships). |
 
@@ -675,6 +679,50 @@ module.exports = (app, ctx) => {
 
 The in-tree examples: the [Cards plugin](../plugins/void-plugin-cards/README.md#on-the-plugin-bus) provides `render`, the [Live Code plugin](../plugins/void-plugin-livecode/README.md#chat-and-other-plugins) emits `session-opened` and requests `cards.render`, and the [Discord plugin](../plugins/void-plugin-discord/README.md#live-code-announcements) subscribes to `livecode.session-opened`.
 
+### Web pages (`web` capability)
+
+Fetch a public page as text, for a plugin that reads the web on the owner's behalf (the [knowledge plugin](../plugins/void-plugin-knowledge/README.md) adds Wikipedia articles and documentation):
+
+```javascript
+const page = await ctx.services.web.fetch('https://en.wikipedia.org/w/rest.php/v1/page/Graph_database/with_html', {
+  accept: 'application/json',   // the one header you choose (default: HTML first)
+  maxBytes: 5 * 1024 * 1024,    // 1 byte-5 MiB, default 2 MiB, counted after decompression
+  timeoutMs: 20_000,            // 1-30 s for the whole exchange, default 15 s
+  redirectHosts: ['*.wikipedia.org'] // optional: redirects only to these hosts (*. for subdomains), at most 10
+})
+// { ok, status, url (after redirects), contentType, etag, lastModified, text }
+```
+
+- **Where.** Only `GET`, only `http`/`https` on the default ports, no user name or password in the URL, and only public hosts: a private, loopback, link-local or local-only name or address is refused, and so is a public-looking name that resolves to one. The address is checked in the connection's own DNS lookup, so it is the address connected to; every redirect (at most 5) is checked the same way. With `redirectHosts`, a redirect to any other host fails with `redirect-refused` (403): pass the hosts you meant to read, so a page cannot send your plugin elsewhere. See [SECURITY.md](SECURITY.md#web-fetches-web-capability).
+- **What.** Text answers only (`text/*`, JSON, XML, XHTML), decoded by their declared charset (UTF-8 otherwise); anything else is a 415. An HTTP error status is not an error: `ok` is false and `status` says which.
+- **Headers.** The request carries a User-Agent naming void-server, your plugin and the project URL (`ctx.services.web.userAgent`), your `accept`, and nothing else: no cookies, no credentials, no headers of yours. Sites that ask API clients to identify themselves (the Wikimedia APIs) get what they ask for.
+- **Limits.** 60 fetches a minute and 4 at a time per plugin (429 `rate-limited` past either).
+- **Errors** are `HttpError`s with a `code`: `invalid-url` 400, `refused` 403, `redirect-refused` 403, `too-large` 413, `unsupported-type` 415, `rate-limited` 429, `timeout` 504, and `too-many-redirects`, `unsupported-encoding`, `network` 502.
+- **What you get is untrusted.** Treat the text as someone else's: clean it, pass it to a model only as `untrusted`, and check it with `ctx.lib.detectInjection` before you store or show it. Fetch only when the owner asked for it.
+
+### Memories in the plugin's scope (`memoryScope` capability)
+
+Write memories of the plugin's own, kept apart from the owner's: in the scope `plugin:<short-name>` (`ctx.services.memoryScope.scope`, for example `plugin:knowledge`), which chat recall never reads on its own and which never leaves the server ([MEMORIES.md](MEMORIES.md#scopes)).
+
+```javascript
+const { memoryScope } = ctx.services
+if (!await memoryScope.available()) throw new ctx.lib.HttpError(503, 'Start the memory graph first')
+const [older] = await memoryScope.add([{ text: 'Neo4j › History\nVersion 1.0 was released in 2010.', context: 'Wikipedia (en): "Neo4j", revision 1, retrieved 2026-12-13', category: 'discovery', tags: ['knowledge'], importance: 0.4 }], { untrusted: true })
+// later, a newer understanding: a new memory that supersedes the old one, both kept
+const [newer] = await memoryScope.add([{ text: '...', category: 'discovery' }], { untrusted: true })
+await memoryScope.supersede(newer.id, older.id, { note: 'revision 1 -> 2' })
+const hits = await memoryScope.search('when was version 1.0 released', { limit: 5 })   // this scope only
+const [memory] = await memoryScope.get([older.id])                                     // null outside the scope
+await memoryScope.remove([older.id, newer.id])  // only when the owner asked (or to undo a write) -> { removed: 2 }
+```
+
+- **Append-only by default.** Add, read, search and supersede; there is no edit, so a refreshed understanding is a new memory that supersedes the old ([ADR 0021](decisions/0021-memory-graph-reasoning.md)), recorded `by: plugin`. Both memories of a link must be in the plugin's scope (403 otherwise). The owner can still edit or delete them on the Memories page.
+- **`remove(ids)`** deletes 1-200 of the plugin's own memories and resolves `{ removed }`; an id that no longer exists is skipped, and one outside the scope refuses the whole call (403) before anything is removed. Use it for what the owner asked to forget (the knowledge plugin's **Delete** of a source) and to undo memories you just wrote when the step after failed, never to replace a refresh.
+- **`add(items, { untrusted })`** writes 1-200 memories, all or none (a failure part way removes what it wrote), and resolves `[{ id, timestamp }]`. Each item is `{ text (1-4000 characters), context? (at most 1000, say where it came from), category (lower-case word), tags? (at most 10), importance? (0-1, default 0.4) }`. They are saved without embeddings and embedded in the background in batches (the Hygiene tab's re-embed job), so they are found by keyword at once and by meaning once the model has run.
+- **`untrusted: true`** for text the plugin did not write (a fetched page): the memories get the source `web`, which the server treats like memories from a peer: recall puts them in the untrusted block, MCP tools mark them `untrusted`, and they are never exported or pinned as the owner's. Otherwise the source is `plugin:<short-name>`.
+- **`search(query, { limit })`** is the hybrid search over the plugin's scope alone (no shared memories), 1-25 results: `{ id, text, context, timestamp, tags, score: { fused, vector, text } }`. `score.vector` is the cosine match (null when the memory was found by keyword only).
+- **Needs the graph.** Every call but `available()` answers 503 while Neo4j is down. Offer the plugin's memories to chat with the [chatContext capability](#chat-context-chatcontext-capability), as the knowledge plugin does.
+
 ### Federation messages (`federation` capability)
 
 A plugin can talk to the plugin of the same short name on this server's federation peers. Core seals every message (encrypted to the peer's server key with `nacl.box`, both Ed25519 keys converted to X25519, and signed with this server's key) and opens what arrives; the plugin never sees a key. A plugin shipped in `plugins/` may message peers until the owner turns it off in **Plugins › Connections**; a user-installed one only once the owner turns it on there, since it speaks in the server's name. Until then federation looks off to it. Design: [ADR 0031](decisions/0031-federation-chat-plugin.md).
@@ -700,7 +748,7 @@ module.exports = (app, ctx) => {
 - **Who it hears.** Core opens each envelope first: a known peer, the signature checked against the key on record, not blocked, at most 5 minutes old, accepted once. `from` is that peer: `{ serverId, displayName, trustLevel, verified, publicKey, transport }`, never something the payload says. Which of these peers to answer is your policy: check `from.verified` or keep an allow list bound to `from.publicKey` (a peer whose key changes loses its trust, and should lose your allow too).
 - **Bounds.** Payloads are JSON objects of at most 32 KiB (a 400 `too-large` from `send`), replies at most 8 KiB (a larger reply is dropped), handlers have 10 s. `timeoutMs` is 1-60 s (15 s by default).
 - **What `ok` means.** The peer's answer comes back sealed and signed by its server and bound to your message. `{ ok: true, reply }`, and every code a handler chose, are what that server said; an answer that does not verify (sent in the clear, sealed by someone else, the answer to another message) is `unconfirmed`: the message may or may not have arrived, so let the owner send it again (make your handler idempotent by id).
-- **Errors.** A handler's 4xx `HttpError` reaches the sender as `{ ok: false, code, error }` with its own `code` (or `rejected`) and message; any other failure as `handler-error` and `<plugin>.<kind> failed`, logged by code only. Other codes from `send`: `federation-off`, `not-allowed` (the owner has not allowed this plugin), `unknown-peer`, `blocked`, `no-key`, `unreachable`, `unknown-to-peer` (the peer does not know this server), `failed` (an older release that cannot open it answers this way too), `unconfirmed`, `unsupported`, `not-accepted` (no plugin there takes that kind, or its owner has not allowed it), `timeout`.
+- **Errors.** A handler's 4xx `HttpError` reaches the sender as `{ ok: false, code, error }` with its own `code` (or `rejected`) and message; any other failure as `handler-error` and `<plugin>.<kind> failed`, logged by code only. Other codes from `send`: `federation-off`, `not-allowed` (the owner has not allowed this plugin), `unknown-peer`, `blocked`, `no-key`, `unreachable`, `unknown-to-peer` (the peer does not know this server), `relay-unsupported` (the peer can be reached only through a relay hub that cannot carry plugin messages), `failed` (an older release that cannot open it answers this way too), `unconfirmed`, `unsupported`, `not-accepted` (no plugin there takes that kind, or its owner has not allowed it), `timeout`.
 - **Reads.** `peers()` lists the peers that are not blocked with `serverId`, `displayName` (advertised by the peer: untrusted text), `trustLevel`, `verified`, `publicKey` and `transport` (`direct` or `relay`), never addresses or health; `identity()` is this server's `{ serverId, displayName }`. Both are empty (`[]`, `null`) while the federation feature is off or the owner has not allowed the plugin, and `enabled()` says whether both are true.
 - **What a peer sends is untrusted.** Show it as plain text, run it through `ctx.lib.detectInjection` and pass it to a model only as `untrusted`; never put it into memory or chat context on your own. Your messages go out under this server's identity: peers see them as signed by your server.
 - **Lifecycle.** Handlers go away when the plugin is disabled, uninstalled or reloaded; code of an earlier load that still calls `send` or `onMessage` gets `not-loaded`.
@@ -880,6 +928,7 @@ import { useWalkthroughBridge } from '@void/walkthrough/useWalkthroughBridge';
 | [void-plugin-devtools](../plugins/void-plugin-devtools/README.md) | Owner-only processes (with kill), git for the checkout and an agent console for CLI harness presets; grants full process, git and agent control to the owner session |
 | [void-plugin-discord](../plugins/void-plugin-discord/README.md) | Presence bot for the owner's own Discord server |
 | [void-plugin-finetune](../plugins/void-plugin-finetune/README.md) | Fine-tuning datasets from the owner's chats and memories, and training jobs |
+| [void-plugin-knowledge](../plugins/void-plugin-knowledge/README.md) | Wikipedia articles and web pages as reference memories with provenance and revisions, offered to chat when they match |
 | [void-plugin-livecode](../plugins/void-plugin-livecode/README.md) | Live-coding studio for streams: audience suggestions approved by the operator, an operator queue and an OBS overlay |
 | [void-plugin-mud](../plugins/void-plugin-mud/README.md) | Game-master studio for AI-narrated MUD games |
 | [void-plugin-vocals](../plugins/void-plugin-vocals/README.md) | Spoken and sung vocals from local text-to-speech, optionally vocoded, saved to the audio library |

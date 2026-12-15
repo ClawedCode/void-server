@@ -7,6 +7,9 @@
  *   default to its space, and only that chat (or a caller naming the space) recalls them
  * - `person:<id>`: an id for someone a plugin or a federation peer identifies (for example a peer's server
  *   id). Only callers that name the person recall them
+ * - `plugin:<short-name>`: memories a plugin wrote into its own scope through the `memoryScope` capability (for
+ *   example `plugin:knowledge`). Chat never recalls them on its own; the plugin offers them as chat context, and
+ *   other callers recall them only by naming the scope
  * - `canon:<cid>`: a record a subscribed canon lists (ADR 0028), the id being the canon's genesis CID. Chat recalls
  *   the scopes of the canons the owner subscribes to; unsubscribing leaves the memories where they are, out of recall
  *
@@ -25,10 +28,11 @@ const SHARED = 'shared'
 const MAX_ACTIVE_SCOPES = 16
 const ID = '[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}'
 const SPACE_ID = new RegExp(`^${ID}$`)
-const NAMED_SCOPE = new RegExp(`^(space|person):${ID}$`)
+const NAMED_SCOPE = new RegExp(`^(space|person|plugin):${ID}$`)
 // A canon is named by its genesis CID (CIDv1 raw sha2-256 base32, as canon-format checks)
 const CANON_SCOPE = /^canon:bafkrei[a-z2-7]{52}$/
 const CANON_PREFIX = 'canon:'
+const SCOPE_RULE = '"shared", "space:<id>", "person:<id>", "plugin:<name>" or "canon:<cid>"'
 const CYPHER_VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 const bad = (message) => new HttpError(400, message)
@@ -48,7 +52,7 @@ const describe = (value) => JSON.stringify(String(value).slice(0, 80))
 // One scope for a write; undefined means shared.
 const parseScope = (value) => {
   if (value === undefined) return SHARED
-  if (!isScope(value)) throw bad(`scope ${describe(value)} must be "shared", "space:<id>", "person:<id>" or "canon:<cid>"`)
+  if (!isScope(value)) throw bad(`scope ${describe(value)} must be ${SCOPE_RULE}`)
   return value
 }
 
@@ -56,10 +60,16 @@ const parseScope = (value) => {
 const activeScopes = (scopes = []) => {
   if (!Array.isArray(scopes)) throw bad('scopes must be a list of scope names')
   const invalid = scopes.find(s => !isScope(s))
-  if (invalid !== undefined) throw bad(`scope ${describe(invalid)} must be "shared", "space:<id>", "person:<id>" or "canon:<cid>"`)
+  if (invalid !== undefined) throw bad(`scope ${describe(invalid)} must be ${SCOPE_RULE}`)
   const named = [...new Set(scopes.filter(s => s !== SHARED))]
   if (named.length > MAX_ACTIVE_SCOPES) throw bad(`a recall may name at most ${MAX_ACTIVE_SCOPES} scopes`)
   return [SHARED, ...named]
+}
+
+// The scopes of a recall limited to the named scopes, without shared (a plugin searching only its own scope).
+const onlyScopes = (scopes) => {
+  if (!Array.isArray(scopes) || scopes.length === 0) throw bad('scopes must name at least one scope')
+  return activeScopes(scopes).filter(s => scopes.includes(s))
 }
 
 // Query-string or JSON input: "space:a,person:b" or ["space:a"].
@@ -84,6 +94,13 @@ const SHARED_ONLY = (variable) => `coalesce(${checkVariable(variable)}.scope, '$
 
 const isShared = (memory) => scopeOf(memory) === SHARED
 
+// The scope a plugin writes into through the memoryScope capability: plugin:<short name>
+const pluginScope = (pluginName) => {
+  const scope = `plugin:${String(pluginName).replace(/^void-plugin-/, '')}`
+  if (!isScope(scope)) throw new Error(`No memory scope for plugin ${describe(pluginName)}`)
+  return scope
+}
+
 const chatWriteScope = (chat) => (isSpaceId(chat?.space) ? `space:${chat.space}` : SHARED)
 const chatScopes = (chat) => activeScopes(isSpaceId(chat?.space) ? [`space:${chat.space}`] : [])
 
@@ -92,12 +109,15 @@ module.exports = {
   CANON_PREFIX,
   isCanonScope,
   MAX_ACTIVE_SCOPES,
+  SCOPE_RULE,
   isScope,
+  pluginScope,
   isSpaceId,
   isShared,
   scopeOf,
   parseScope,
   activeScopes,
+  onlyScopes,
   parseScopeList,
   isVisible,
   scopeFilter,
