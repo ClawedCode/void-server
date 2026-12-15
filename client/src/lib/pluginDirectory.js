@@ -23,6 +23,8 @@ export const CAPABILITY_INFO = {
   chatContext: 'Add its own text to your chat prompts',
   bus: 'Send requests and events to other plugins',
   federation: "Message your federation peers under this server's identity",
+  web: 'Fetch public web pages',
+  memoryScope: 'Write, link and search memories in its own scope of your memory graph',
 };
 
 // Capabilities that reach the owner's private data, the server itself or its peers: shown first and marked
