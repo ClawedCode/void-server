@@ -247,6 +247,18 @@ const BurnDialog = ({ cid, open, onClose, onBurned }) => {
   );
 };
 
+// A burn badge from burnBadge() or inboxBurnBadge() in burnView.js
+export const BurnBadge = ({ badge, testId }) => (
+  <span
+    className={`text-xs px-2 py-0.5 rounded border inline-flex items-center gap-1 ${TONES[badge.tone]}`}
+    title={badge.title}
+    data-testid={testId}
+  >
+    <Flame size={12} aria-hidden="true" />
+    {badge.label}
+  </span>
+);
+
 // One record's burn in a history: the verified weight, and Burn for a record this server signed while burning is on.
 // `weight` is the history answer's burns[cid]; `burns` is GET /api/federation/records/burns/settings (null hides
 // the Burn button); `canBurn` says this server signed the record; `onChanged` runs after a burn.
@@ -257,15 +269,7 @@ const BurnControl = ({ cid, weight, burns, canBurn, onChanged }) => {
   if (!badge && !offerBurn) return null;
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid={`record-burn-${cid}`}>
-      {badge && (
-        <span
-          className={`text-xs px-2 py-0.5 rounded border inline-flex items-center gap-1 ${TONES[badge.tone]}`}
-          title={badge.title}
-        >
-          <Flame size={12} aria-hidden="true" />
-          {badge.label}
-        </span>
-      )}
+      {badge && <BurnBadge badge={badge} />}
       {offerBurn && (
         <button
           type="button"

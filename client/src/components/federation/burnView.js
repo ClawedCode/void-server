@@ -111,3 +111,18 @@ export const burnOutcome = ({ body, err }) => {
   if (sent === 'unknown') return { kind: 'unknown', message: null, tx, explorerUrl };
   return { kind: 'sent', tx, explorerUrl };
 };
+
+// The burn badge of a memory inbox item (GET /api/memories/inbox `recordBurns`): only a record item has one. None
+// when the server sent no burns (an older server) or none for that record; "Burn unknown" when the ledger could not
+// be read.
+export const inboxBurnBadge = (item, recordBurns) => {
+  const cid = item?.kind === 'record' ? item.source?.cid : null;
+  if (!cid || !recordBurns) return null;
+  if (recordBurns.error) return { tone: 'muted', label: 'Burn unknown', title: recordBurns.error };
+  const badge = burnBadge(recordBurns.weights?.[cid], recordBurns.mint);
+  if (!badge || badge.label !== 'Unburned') return badge;
+  return {
+    ...badge,
+    title: 'No verified burn: an unburned record is still valid, it just ranks lower',
+  };
+};
