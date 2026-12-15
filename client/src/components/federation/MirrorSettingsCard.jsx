@@ -27,6 +27,7 @@ const MirrorSettingsCard = ({ settings, onSaved }) => {
   const [perPeer, setPerPeer] = useState(String(settings.maxPerPeer));
   const [timeoutSeconds, setTimeoutSeconds] = useState(String(settings.fetchTimeoutMs / 1000));
   const [autoPropose, setAutoPropose] = useState(settings.autoPropose === true);
+  const [burnToPropose, setBurnToPropose] = useState(settings.burnToPropose === true);
   const [saving, setSaving] = useState(false);
 
   const draft = {
@@ -35,6 +36,7 @@ const MirrorSettingsCard = ({ settings, onSaved }) => {
     maxPerPeer: toNumber(perPeer),
     fetchTimeoutMs: toNumber(timeoutSeconds) * 1000,
     autoPropose,
+    burnToPropose,
   };
   const problem = settingsProblem(draft);
 
@@ -115,6 +117,23 @@ const MirrorSettingsCard = ({ settings, onSaved }) => {
             <span className="block text-xs text-void-fg-muted">
               Each one waits there for your review as untrusted text; nothing is added to your
               memories without approval.
+            </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-sm text-void-fg-primary min-h-[44px] sm:min-h-0 cursor-pointer">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={burnToPropose}
+            disabled={!autoPropose}
+            onChange={e => setBurnToPropose(e.target.checked)}
+            data-testid="records-burn-to-propose"
+          />
+          <span>
+            Only propose records whose author burned $CLAWED for them
+            <span className="block text-xs text-void-fg-muted">
+              The burn must be verified on chain and meet the minimum in Record burns. Unburned
+              records are still mirrored and can be reviewed by hand; they just rank lower.
             </span>
           </span>
         </label>

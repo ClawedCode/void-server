@@ -35,11 +35,11 @@ const { isRelayOnly } = require('../peer-http')
 const { verifyRecord, isRecordCid } = require('./record-format')
 const { peerOrigin, PIN_AND_STORE_LOCK } = require('./record-store')
 
-const DEFAULTS = Object.freeze({ mode: 'trusted', maxBytes: 268435456, maxPerPeer: 500, fetchTimeoutMs: 30000, autoPropose: false })
+const DEFAULTS = Object.freeze({ mode: 'trusted', maxBytes: 268435456, maxPerPeer: 500, fetchTimeoutMs: 30000, autoPropose: false, burnToPropose: false })
 const MODES = ['trusted', 'verified', 'off']
 const TRUST_BY_MODE = { trusted: ['trusted'], verified: ['verified', 'trusted'], off: [] }
 const BOUNDS = { maxBytes: [1048576, 17179869184], maxPerPeer: [1, 5000], fetchTimeoutMs: [1000, 120000] }
-const BOOLEANS = new Set(['autoPropose'])
+const BOOLEANS = new Set(['autoPropose', 'burnToPropose'])
 const MAX_RECORD_BYTES = 65536
 const MAX_HEADS = 8
 const MAX_BLOCKED = 1000
@@ -160,7 +160,7 @@ const normalize = (raw, nowIso) => {
 
 // rootsInUse(roots) resolves the Set of those roots a memory on this server points at (it rejects when the graph
 // cannot say): such a root, and its patches and withdrawals by the root's author, are not dropped.
-const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, lineageOf, notify, features, claimOwn = async () => {}, rootsInUse = async () => new Set(), file = dataPath('federation', 'record-mirror.json'), now = () => new Date(), verify = verifyRecord }) => {
+const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, lineageOf, notify, features, claimOwn = async () => {}, burnMeets = async () => false, rootsInUse = async () => new Set(), file = dataPath('federation', 'record-mirror.json'), now = () => new Date(), verify = verifyRecord }) => {
   const read = async () => normalize(await readJson(file, {}), now().toISOString())
   const update = (fn) => updateJson(file, {}, async (raw) => {
     const state = normalize(raw, now().toISOString())
@@ -274,13 +274,18 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, line
     addPending(s, pending)
   })
 
-  // One record's applyMirrored answer, or null when it rejected (logged with the CID and the error's kind only)
-  const apply = (cid, label, options) => Promise.resolve()
-    .then(() => applyMirrored(cid, options))
-    .catch((err) => {
-      console.log(`⚠️ Mirror ${label}: record ${cid} could not be applied (${err?.status || err?.code || err?.name})`)
-      return null
-    })
+  // One record's applyMirrored answer, or null when it rejected (logged with the CID and the error's kind only). With
+  // burnToPropose on, a publish is proposed only when its verified burn meets the minimum for its kind (ADR 0027): an
+  // unburned one stays stored, can still be reviewed by hand, and is not retried.
+  const apply = async (cid, label, { burnToPropose = false, ...options }) => {
+    if (options.propose && burnToPropose && !(await burnMeets(cid).catch(() => false))) return { outcome: 'unburned' }
+    return Promise.resolve()
+      .then(() => applyMirrored(cid, options))
+      .catch((err) => {
+        console.log(`⚠️ Mirror ${label}: record ${cid} could not be applied (${err?.status || err?.code || err?.name})`)
+        return null
+      })
+  }
 
   // The proposals a run may still make for a peer: MAX_PROPOSALS_PER_PEER, counted across retries and walks
   const proposalBudget = () => {
@@ -318,7 +323,7 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, line
         continue
       }
       if (propose && !mayPropose(from)) continue
-      const answer = await apply(cid, 'retry', { propose })
+      const answer = await apply(cid, 'retry', { propose, burnToPropose: state.settings.burnToPropose })
       if (!answer) {
         failed.push(cid)
         if (!isWithdrawal(entry) && entry.attempts + 1 >= MAX_ATTEMPTS) givenUp.push(cid)
@@ -563,7 +568,7 @@ const createRecordMirror = ({ store, ipfs, peers, fetchPeer, applyMirrored, line
         if (canAct) pending.push(pendingEntry(cid, entry))
         continue
       }
-      const answer = await apply(cid, serverId, { propose: Boolean(entry.from) })
+      const answer = await apply(cid, serverId, { propose: Boolean(entry.from), burnToPropose: settings.burnToPropose })
       if (!answer) pending.push(pendingEntry(cid, { ...entry, attempts: 1 }))
       else if (answer.retry) pending.push(pendingEntry(cid, entry))
       else if (ACTED.has(answer.outcome)) acted++
@@ -838,7 +843,8 @@ const getRecordMirror = () => {
     rootsInUse: async (roots) => new Set((await require('./record-service').neo4jGraph().memoriesOfRoots(roots)).keys()),
     notify: (notification) => getNotifications().notify(notification),
     features: getFeatureRegistry(),
-    claimOwn: (cid) => require('./record-service').getRecordService().claimOwnRecords({ cid })
+    claimOwn: (cid) => require('./record-service').getRecordService().claimOwnRecords({ cid }),
+    burnMeets: (cid) => require('./record-burns').getRecordBurns().meetsMinimum(cid)
   })
   return shared
 }

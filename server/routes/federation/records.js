@@ -15,8 +15,8 @@
 // POST /api/federation/records/import/:cid          fetch, verify and import another author's record by CID (201 when held for review; 200 for a withdrawal or a stored annotation)
 // POST /api/federation/records/keep/:memoryId       keep an imported memory whose record was withdrawn
 // GET  /api/federation/records/mirror               the mirror's settings, usage, peers, own records and mirrored authors
-// PUT  /api/federation/records/mirror/settings      change the mirror settings, body any of { mode, maxBytes, maxPerPeer, fetchTimeoutMs, autoPropose }
-// GET  /api/federation/records/mirrored             the records mirrored from peers, newest first (at most 500), ?author= narrows them
+// PUT  /api/federation/records/mirror/settings      change the mirror settings, body any of { mode, maxBytes, maxPerPeer, fetchTimeoutMs, autoPropose, burnToPropose }
+// GET  /api/federation/records/mirrored             the records mirrored from peers with their verified burn, burned first, then newest (at most 500), ?author= narrows them
 // POST /api/federation/records/drop/:cid            drop one mirrored record (404 when not held; 409 when not a mirrored record or a memory depends on it)
 // POST /api/federation/records/drop-author/:author  drop every mirrored record by an author but those a memory depends on (kept counts them)
 // POST /api/federation/records/block/:author       stop mirroring an author
@@ -24,14 +24,23 @@
 // GET  /api/federation/records/remote-pins          remote pins on Pinata: whether Pinata is set up and its key may pin by CID, and every job
 // POST /api/federation/records/remote-pins/:cid     ask Pinata to pin a held record by its CID (202; 200 when a job for it is active or pinned)
 // POST /api/federation/records/remote-pins/:cid/check  ask Pinata now how a record's remote pin is doing
+// GET  /api/federation/records/burns/settings       the record burn settings, the network the Solana RPC is on and whether the wallet can burn
+// PUT  /api/federation/records/burns/settings       change the record burn settings (owner only), body any of { burning, verify, network, mint, decimals, amounts }
+// POST /api/federation/records/burns/scan/:author   read the chain for burns by an author of held records and verify them
+// GET  /api/federation/records/burns/:cid           a held record's verified burn weight and every burn proof known for it
+// POST /api/federation/records/burns/:cid/quote     the exact burn to confirm (amount, mint, wallet, network, memo, balance; owner only), body { amount? }; burning must be on
+// POST /api/federation/records/burns/:cid/burn      burn $CLAWED for an own record as quoted (201; owner only), body { quoteId, confirm: { amount, mint, wallet, network } }
+// POST /api/federation/records/burns/:cid/proofs    name a transaction as a burn for a held record; it is verified on chain (201), body { tx }
 
 const express = require('express');
 const { requireFederationRole, requirePeerTrustLevel } = require('../../middleware/federation-auth');
+const { requireOwner } = require('../../middleware/require-owner');
 const { getRecordService } = require('../../services/federation/records/record-service');
 // Loaded at startup so the inbox approval hook for the record kind is registered before any item is approved
 const { getRecordImporter } = require('../../services/federation/records/record-import');
 const { getRecordMirror } = require('../../services/federation/records/record-mirror');
 const { getRemotePins } = require('../../services/federation/records/record-remote-pin');
+const { getRecordBurns } = require('../../services/federation/records/record-burns');
 const { isRecordCid } = require('../../services/federation/records/record-format');
 const audit = require('../../services/audit-log');
 const { HttpError } = require('../../lib/http-error');
@@ -93,7 +102,10 @@ router.get('/records/history/:root', requireFederationRole('admin'), async (req,
   const history = await service.history(req.params.root);
   // For an own root: the memory that points at it (null: none, so it can be restored or patched from the record)
   const own = await service.ownRootMemory(history.root);
-  res.json({ success: true, ...history, ...(own?.memoryId !== undefined ? { memoryId: own.memoryId } : {}) });
+  // The verified burn of every record in the history (ADR 0027), from the burn ledger alone
+  const cids = [...history.versions, ...history.annotations, ...(history.withdrawn ? [history.withdrawn] : [])].map((e) => e.cid);
+  const burns = Object.fromEntries(await getRecordBurns().weights(cids));
+  res.json({ success: true, ...history, burns, ...(own?.memoryId !== undefined ? { memoryId: own.memoryId } : {}) });
 });
 
 router.post('/records/restore/:root', requireFederationRole('admin'), async (req, res) => {
@@ -153,11 +165,29 @@ router.post('/records/keep/:memoryId', requireFederationRole('admin'), async (re
 const MAX_MIRROR_AUTHORS = 200;
 const MAX_MIRRORED_LIST = 500;
 
+// Burned records first (meeting the minimum for their kind, then any verified burn), by amount, then newest
+const byBurnThenNewest = (a, b) =>
+  Number(b.burn.meetsMinimum) - Number(a.burn.meetsMinimum) ||
+  b.burn.amount - a.burn.amount ||
+  String(b.at).localeCompare(String(a.at));
+
+// author -> the whole tokens verifiably burned for their records among `entries`
+const burnedByAuthor = async (entries) => {
+  const weights = await getRecordBurns().weights(entries.map((e) => e.cid));
+  const totals = new Map();
+  for (const { cid, author } of entries) totals.set(author, (totals.get(author) ?? 0) + (weights.get(cid)?.amount ?? 0));
+  return totals;
+};
+
 router.get('/records/mirror', requireFederationRole('admin'), async (req, res) => {
   const mirror = getRecordMirror();
   const status = await mirror.status();
   const own = await getRecordService().listOwn();
-  const authors = (await mirror.authors({ limit: MAX_MIRROR_AUTHORS })).map((entry) => ({ ...entry, blocked: status.blockedAuthors.includes(entry.author) }));
+  // Each author's verified burns over their mirrored records (ADR 0027); authors who burned are listed first
+  const burned = await burnedByAuthor(await mirror.mirrored({ limit: Infinity }));
+  const authors = (await mirror.authors({ limit: MAX_MIRROR_AUTHORS }))
+    .map((entry) => ({ ...entry, blocked: status.blockedAuthors.includes(entry.author), burned: burned.get(entry.author) ?? 0 }))
+    .sort((a, b) => b.burned - a.burned);
   const latest = own.reduce((newest, { at }) => (newest === null || at > newest ? at : newest), null);
   res.json({ success: true, ...status, own: { count: own.length, latest }, authors });
 });
@@ -170,8 +200,16 @@ router.put('/records/mirror/settings', requireFederationRole('admin'), async (re
 
 router.get('/records/mirrored', requireFederationRole('admin'), async (req, res) => {
   const author = typeof req.query.author === 'string' && req.query.author ? req.query.author : undefined;
-  const entries = await getRecordMirror().mirrored({ author, limit: MAX_MIRRORED_LIST });
-  const records = entries.map(({ cid, kind, author, root, target, origin, at }) => ({ cid, kind, author, root, target, origin, at }));
+  const entries = await getRecordMirror().mirrored({ author, limit: Infinity });
+  // Ranked by verified burn (ADR 0027): an unburned record stays valid, it only ranks lower
+  const weights = await getRecordBurns().weights(entries.map((e) => e.cid));
+  const records = entries
+    .map(({ cid, kind, author, root, target, origin, at }) => {
+      const { amount, meetsMinimum } = weights.get(cid) ?? { amount: 0, meetsMinimum: false };
+      return { cid, kind, author, root, target, origin, at, burn: { amount, meetsMinimum } };
+    })
+    .sort(byBurnThenNewest)
+    .slice(0, MAX_MIRRORED_LIST);
   res.json({ success: true, count: records.length, records });
 });
 
@@ -217,6 +255,49 @@ router.post('/records/remote-pins/:cid', requireFederationRole('admin'), async (
 router.post('/records/remote-pins/:cid/check', requireFederationRole('admin'), async (req, res) => {
   const job = await getRemotePins().checkNow(req.params.cid);
   res.json({ success: true, job });
+});
+
+router.get('/records/burns/settings', requireFederationRole('admin'), async (req, res) => {
+  res.json({ success: true, ...(await getRecordBurns().overview()) });
+});
+
+// Spending is the owner's alone (ADR 0027): turning burning on, quoting and burning take the owner key or an owner
+// sign-in, never FEDERATION_ADMIN_TOKEN or a local caller without the key
+router.put('/records/burns/settings', requireOwner, async (req, res) => {
+  const settings = await getRecordBurns().updateSettings(req.body);
+  audit.record(req, 'federation.record.burns.settings', 'record-burns', settings);
+  res.json({ success: true, settings });
+});
+
+router.post('/records/burns/scan/:author', requireFederationRole('admin'), async (req, res) => {
+  const { author } = req.params;
+  const result = await getRecordBurns().discover(author);
+  res.json({ success: true, author, ...result });
+});
+
+router.get('/records/burns/:cid', requireFederationRole('admin'), async (req, res) => {
+  res.json({ success: true, ...(await getRecordBurns().recordBurns(req.params.cid)) });
+});
+
+router.post('/records/burns/:cid/quote', requireOwner, async (req, res) => {
+  const quote = await getRecordBurns().quote(req.params.cid, { amount: req.body?.amount });
+  res.json({ success: true, quote });
+});
+
+// Real money: the audit entry names the record, the transaction, and the amount, mint, wallet and network burned
+router.post('/records/burns/:cid/burn', requireOwner, async (req, res) => {
+  const { cid } = req.params;
+  const result = await getRecordBurns().burn(cid, { quoteId: req.body?.quoteId, confirm: req.body?.confirm });
+  const { mint, wallet, network } = req.body.confirm;
+  audit.record(req, 'federation.record.burn', cid, { tx: result.tx, amount: result.amount, sent: result.sent, state: result.state, mint, wallet, network });
+  res.status(201).json({ success: true, ...result });
+});
+
+router.post('/records/burns/:cid/proofs', requireFederationRole('admin'), async (req, res) => {
+  const { cid } = req.params;
+  const proof = await getRecordBurns().addProof(cid, req.body?.tx);
+  audit.record(req, 'federation.record.burn-proof', cid, { tx: proof.tx, state: proof.state });
+  res.status(201).json({ success: true, proof });
 });
 
 // The /records/:cid route must stay last among the /records/... GET routes: it matches any single segment

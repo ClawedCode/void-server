@@ -1,8 +1,9 @@
 const fs = require('fs');
 const path = require('path');
 const { dataPath } = require('../../utils/data-dir');
-const { Connection, PublicKey, Keypair, Transaction, VersionedTransaction, SystemProgram, LAMPORTS_PER_SOL } = require('@solana/web3.js');
-const { getAccount, getMint, getAssociatedTokenAddress, createTransferInstruction, createAssociatedTokenAccountInstruction, TOKEN_PROGRAM_ID } = require('@solana/spl-token');
+const { Connection, PublicKey, Keypair, Transaction, VersionedTransaction, SystemProgram, LAMPORTS_PER_SOL, SendTransactionError } = require('@solana/web3.js');
+const { getAccount, getMint, getAssociatedTokenAddress, getAssociatedTokenAddressSync, unpackMint, createTransferInstruction, createAssociatedTokenAccountInstruction, TOKEN_PROGRAM_ID, TokenAccountNotFoundError } = require('@solana/spl-token');
+const { buildBurnTransaction, TOKEN_PROGRAMS } = require('./burn-transaction');
 const { derivePath } = require('ed25519-hd-key');
 const bip39 = require('bip39');
 const nacl = require('tweetnacl');
@@ -995,6 +996,68 @@ async function buyToken({ walletId, tokenMint, solAmount }) {
 }
 
 /**
+ * What a record burn (ADR 0027) from `owner` would use, read from the wallet's RPC: the genesis hash of its network,
+ * the program that owns the mint, the mint's decimals and the owner's raw balance of it (0n without a token account).
+ * 409 when the mint does not exist there or is not a token mint.
+ */
+async function burnContext({ owner, mint }) {
+  const ownerKey = new PublicKey(owner);
+  const mintKey = new PublicKey(mint);
+  const [genesisHash, mintAccount] = await Promise.all([
+    queuedRpc(() => connection.getGenesisHash()),
+    queuedRpc(() => connection.getAccountInfo(mintKey))
+  ]);
+  const tokenProgram = mintAccount?.owner?.toBase58();
+  if (!TOKEN_PROGRAMS.includes(tokenProgram)) throw new HttpError(409, 'The token mint does not exist on the wallet\'s Solana network');
+  const { decimals } = unpackMint(mintKey, mintAccount, mintAccount.owner);
+  const account = getAssociatedTokenAddressSync(mintKey, ownerKey, false, mintAccount.owner);
+  const balanceRaw = await queuedRpc(() => getAccount(connection, account, 'confirmed', mintAccount.owner)).then(
+    (info) => info.amount,
+    (err) => {
+      if (err instanceof TokenAccountNotFoundError) return 0n;
+      throw err;
+    }
+  );
+  return { genesisHash, tokenProgram, decimals, balanceRaw };
+}
+
+/**
+ * Burn `amountRaw` of `mint` from `owner` with a memo, in one transaction the owner signs (see burn-transaction.js).
+ * `onSigned(signature)` runs after signing and before sending, so the caller can write the signature down first:
+ * once sent, the burn cannot be taken back. Resolves { signature, state }: `confirmed` when the cluster confirmed
+ * it, `failed` when it was refused before it could land (preflight) or failed on chain, `unknown` when it was sent
+ * but no confirmation came (it may still land). 404 when this server holds no key for `owner`; 409, before anything
+ * is signed, when the wallet's RPC is no longer on the network of `genesisHash` (the one the burn was quoted on).
+ */
+async function burnWithMemo({ owner, mint, amountRaw, decimals, memo, tokenProgram, genesisHash, onSigned }) {
+  const keypair = getKeypairByPublicKey(owner);
+  if (!keypair) throw new HttpError(404, 'This server holds no key for that wallet');
+  // The wallet's RPC can be changed between the quote and the burn: never sign for another network than was quoted
+  if (!genesisHash) throw new HttpError(400, 'A burn names the network it was quoted on');
+  const current = await queuedRpc(() => connection.getGenesisHash());
+  if (current !== genesisHash) throw new HttpError(409, 'The wallet\'s Solana RPC is on another network than when the burn was quoted; ask for a new quote');
+  const { blockhash, lastValidBlockHeight } = await queuedRpc(() => connection.getLatestBlockhash('confirmed'));
+  const transaction = buildBurnTransaction({ owner, mint, amountRaw, decimals, memo, tokenProgram, recentBlockhash: blockhash });
+  transaction.sign(keypair);
+  const signature = bs58.encode(transaction.signature);
+  await onSigned(signature);
+  const sent = await queuedRpc(() => connection.sendRawTransaction(transaction.serialize(), { preflightCommitment: 'confirmed' })).then(
+    () => null,
+    (err) => err
+  );
+  if (sent) {
+    const refused = sent instanceof SendTransactionError;
+    console.log(`⚠️ Record burn ${refused ? 'refused before sending' : 'send failed'} (${sent.code || sent.name})`);
+    return { signature, state: refused ? 'failed' : 'unknown' };
+  }
+  const confirmation = await queuedRpc(() => connection.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, 'confirmed')).then(
+    (result) => (result?.value?.err ? 'failed' : 'confirmed'),
+    () => 'unknown'
+  );
+  return { signature, state: confirmation };
+}
+
+/**
  * Sign a message
  */
 function signMessage(publicKey, message) {
@@ -1033,6 +1096,8 @@ module.exports = {
   sendTransaction,
   buyToken,
   signMessage,
+  burnContext,
+  burnWithMemo,
   // Settings
   saveSettings,
   getSettings

@@ -723,3 +723,18 @@ test('without hard links a record file written between the plan and the restore 
   assert.equal(readData(dataDir, recordObject('bafkreia')), '{"record":"newer"}')
   assert.ok(!listFiles(dataDir).some(f => f.includes('.restore-')), 'no temp files left behind')
 })
+
+test('a restore appends the snapshot\'s record burn ledger lines the disk lacks, like the record log', async () => {
+  const BURNS = 'federation/records/burns.jsonl'
+  const { base, dataDir } = makeDataDir()
+  writeFiles(dataDir, { [BURNS]: logOf('a', 'bb') })
+  const root = path.join(base, 'snapshots')
+  const { id } = await take(dataDir, root)
+  fs.writeFileSync(path.join(dataDir, BURNS), logOf('a', 'ccc'))
+
+  const plan = await snaps.planRestore({ dataDir, root, id })
+  assert.deepEqual(plan.merge, [{ path: BURNS, lines: 1 }])
+  assert.deepEqual(plan.extra, [])
+  await snaps.applyRestore({ dataDir, root, id, plan, deleteExtra: true })
+  assert.equal(readData(dataDir, BURNS), logOf('a', 'ccc', 'bb'))
+})
