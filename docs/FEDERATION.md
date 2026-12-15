@@ -69,7 +69,8 @@ No manual peer configuration needed!
 
 A peer discovered through the relay that has no public address is listed with the endpoint `relay://<serverId>`. The hub tells you that it exists and whether it is online; it does not carry requests to it. For such a peer:
 
-- Syncing memories or audio with it, verifying it and sending it a secure message answer at once with `This peer is reachable only through the relay; direct sync needs a reachable address` (or `verification`, `a secure message`). Nothing is sent.
+- Syncing memories or audio with it, verifying it and sending it a secure message from `/secure-message` answer at once with `This peer is reachable only through the relay; direct sync needs a reachable address` (or `verification`, `a secure message`). Nothing is sent.
+- A plugin message (peer chat, say) is the exception: while the peer is on the relay, its sealed envelope goes through the hub ([Plugin messages](#plugin-messages)).
 - Health comes from its presence on the relay, not from pings.
 - The sample files of its Strudel tracks reach you only inside an export that carries them ([Sample files](#sample-files)).
 
@@ -118,7 +119,7 @@ The hub is a meeting point, not a trusted party, and some of what it says is tak
 
 - **Who sent a relayed message.** The hub names the sender. A message that moves data (`audio_query`, `audio_share`) must also carry the sender's request proof, checked against the key on record, so the hub's word alone moves nothing. The other relayed messages (`federation:ping`, `federation:get-manifest`) are answered on the hub's word; they return only what `/manifest` shows anyone. `memory_query` and `memory_share` have no handler on the relay.
 - **A new peer's public key.** A peer first seen on the relay is recorded with the key the hub reports for it. Later reports of another key for that server ID are ignored (see [Key changes](#key-changes)), so the first report wins: a dishonest hub could record a server ID you do not know yet under a key of its choosing. Such a peer starts at `seen`, and a relay-only peer cannot be verified, so it reaches `verified` or `trusted` only if you set the level by hand.
-- **Requests between peers.** The hub carries no sync, verification or secure message (see above). Two servers that both lack a reachable address can see each other on the relay but cannot exchange memories or audio.
+- **Requests between peers.** The hub carries no sync, verification or `/secure-message` (see above). Two servers that both lack a reachable address can see each other on the relay but cannot exchange memories or audio. It does carry sealed plugin messages, which it can neither read nor forge ([Plugin messages](#plugin-messages)).
 - **Its own trust.** The hub's origin is the built-in bootstrap node, which this server adds at `trusted` (see [Trust Levels](#trust-levels)). That is a choice of the default configuration, not something the protocol needs.
 
 ## Security Model
@@ -263,7 +264,7 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 Some of the routes open to anyone check the caller themselves:
 
 - `POST /verify/respond` signs the caller's challenge together with both server IDs and changes nothing on this server ([Verification](#verification)).
-- `POST /message` takes an encrypted message from a known peer only: it must be signed and encrypted with the key on record for `fromServerId`, at most 5 minutes old, and it is accepted once. A blocked peer is refused, and the types that move data (`memory_query`, `memory_share`, `audio_query`, `audio_share`) need a peer at `verified` or `trusted`. `capability_check` answers any known peer.
+- `POST /message` takes an encrypted message from a known peer only: it must be signed and encrypted with the key on record for `fromServerId`, at most 5 minutes old, and it is accepted once. A blocked peer is refused, and the types that move data (`memory_query`, `memory_share`, `audio_query`, `audio_share`) need a peer at `verified` or `trusted`. `capability_check` answers any known peer. A `plugin_message` goes to the plugin that registered its kind, which applies its own policy ([Plugin messages](#plugin-messages)).
 - `POST /dht/announce` with a body and `POST /dht/peer-push` need an announcement signed with the key whose hash is the node ID (unless `DHT_REQUIRE_SIGNED_ANNOUNCEMENTS=false`); `POST /dht/find-node` takes an unsigned description of the requester, which can add a node but never change one ([What enters the routing table](#what-enters-the-routing-table)).
 - `POST /ping` answers anyone and records nothing about the caller.
 - `GET /token-gate/check` looks up the $CLAWED balance of the wallet it is given.
@@ -373,7 +374,7 @@ Private addresses are let through only by your own settings, never by anything a
 
 - `FEDERATION_ALLOW_PRIVATE_ENDPOINTS=true` allows every private address and local name, for development or a federation that lives on one LAN. It applies to endpoints other servers report as well.
 - `FEDERATION_ENDPOINT_ALLOWLIST` lists hosts (`192.168.1.20`, `nas.lan`: any port) or exact origins (`http://192.168.1.20:4420`) that are allowed although private.
-- Requests to the relay hub (`RELAY_URL`) are not held to the private-address rule, so a hub on `localhost` works.
+- Requests to the relay hub (`RELAY_URL`), and the relay client's socket connection to it, are not held to the private-address rule, so a hub on `localhost` works. The URL must still be `http(s)://` without credentials, or the relay client does not connect.
 
 Credentials in a URL and other schemes are refused whatever these are set to.
 
@@ -485,7 +486,7 @@ app.use('/api/federation', federation.routes)
 federation.start()
 ```
 
-Such a node answers other servers' pings, lookups and verification challenges, keeps a routing table, bootstraps from the relay hub's address and any nodes you give it, and announces itself (signed) when it has a public URL. It does not hold memories or connect to the relay hub. Add it to a void-server like any peer, by its URL or as a bootstrap node; nothing about it is trusted more than another server. Its options, events, the protocol reference and the manual publishing steps are in the [package README](../packages/federation-bootstrap/README.md). The package is not on npm until its owner publishes it; install it from a checkout until then.
+Such a node answers other servers' pings, lookups and verification challenges, keeps a routing table, bootstraps from the relay hub's address and any nodes you give it, and announces itself (signed) when it has a public URL. It does not hold memories, and connects to the relay hub only through the package's optional relay client (`@clawedcode/federation-bootstrap/relay-client`, which void-server's own relay client is built on; signing in still takes a wallet with the hub's $CLAWED balance). Add it to a void-server like any peer, by its URL or as a bootstrap node; nothing about it is trusted more than another server. Its options, events, the protocol reference and the manual publishing steps are in the [package README](../packages/federation-bootstrap/README.md). The package is not on npm until its owner publishes it; install it from a checkout until then.
 
 ## Getting Your Connection Info
 
@@ -627,6 +628,8 @@ Only a valid signature raises the peer to `verified` (a `trusted` peer stays `tr
 
 ### Key changes
 
+A server's ID is derived from its public key: `void-` and the first 8 hex digits of the SHA-256 of the key, as every void-server makes its own. A report of a server ID with a key that does not give that ID (from the relay, a peer list, the DHT, an endpoint or the owner) is never recorded, and you get a notification. A stored peer like that is left out when the peer store loads, and dropped at the next save. Without this a server could call itself by another peer's ID digits (`1234abcd` for `void-1234abcd`) and the ids of its imports (`fed_1234abcd_...`) would be that peer's. A peer reported without a key is still recorded, and so is a key that is not an Ed25519 key at all: neither can sign anything, so neither can import or prove anything.
+
 Trust belongs to the public key a peer was added with. When the relay, a bootstrap node's peer list, the DHT or an endpoint you add reports a known server ID with a different public key, the report is ignored, the peer keeps its key, address and trust, and you get a notification (adding by endpoint answers `409` instead). If the peer really has a new key, remove it and add it again, or enter the key yourself with `POST /api/federation/peers/neo4j`. Two cases take a new key: that owner call, and a bootstrap node from your configuration that still answers at the endpoint on record. Either way the peer's trust starts again (from the level you pass, or the one the bootstrap configuration gives) and a block stays.
 
 A peer that was first reported without a key stays without one in the same way: a key that the relay, a peer list or the DHT reports for it later is not taken, since whoever reported one first would become that peer. Such a peer cannot be verified; enter its key with `POST /api/federation/peers/neo4j`, or remove it so that it is added again with its key.
@@ -700,6 +703,18 @@ The importing server trusts neither the items nor what they say about themselves
 
 An export without `itemHashes` (0.17.5 and older) is refused whole unless `FEDERATION_ALLOW_LEGACY_PEERS=true` ([Mixed versions](#mixed-versions)).
 
+### Supersession between servers
+
+When you mark one of your memories as superseded by a newer one ([MEMORIES.md](MEMORIES.md#entities-links-and-timelines)), the export carries that link with the newer memory. The signed manifest's `supersessions` lists `{ newer, older }` for each live supersession from an exported memory to an older `shared` memory of your own. Revoked links, links to a scoped memory and links to someone else's memory are left out, at most 1,000 an export. The list is there even when it is empty: it says that the memories carried supersede nothing else now. It is left out only when the lookup failed, and older releases ignore it.
+
+The receiving server does not write the link. It takes pairs whose newer memory the export carries, at most 1,000: one it holds now, one already waiting in the Inbox, or one you approved from that peer before. That last case is the usual one: the peer marks a memory it sent you earlier as replaced by another it sent earlier. Pairs wait in `data/memories/graph-review.json` until both memories are in your graph, so a pair whose memories you already have is asked about at once, and otherwise once you approve both from the Inbox, in either order. It is asked in **Graph review**, as "A peer replaced one of its memories with a newer one". Approving it as the peer said writes the link marked `by: 'peer'`. Any other choice (the older one stands, both stand) is recorded as yours (`by: 'owner'`). Either can be revoked like any other link.
+
+A peer can only name its own memories. Before a pair is asked about, both memories must have been imported from that peer, by what your server recorded when you approved them (`federationSource`, and `federationKey`, the peer's public key then), and the peer must still be held with the key that signed the export. The id of an import is not the test: it only repeats the server ID. A pair that fails is dropped, and so is a pair you already decided.
+
+**When the sender takes it back.** Each export states the supersessions of the memories it carries in full. If a later export carries the newer memory without the pair, the sender revoked the link, or stopped sharing the older memory. A waiting pair is then dropped, and so is one still pending in Graph review. A link you already approved as the peer said stays: it is your decision. Graph review shows it as "The sender revoked this", with **Revoke it here too** (the link is revoked here and both memories stay) and **Keep it**. A list that is full (1,000 pairs) or missing says nothing about what it leaves out. A newer memory the sender stops sharing is simply not sent again, so nothing changes for what you hold about it.
+
+Entities, mentions, contradictions and typed relations stay on the server that made them. The receiving server links what you approve to its own entities by name.
+
 ### Export Memories
 
 ```bash
@@ -743,6 +758,17 @@ An import answers `held` (memories now waiting in the inbox) and `imported: 0`; 
 # Sync only new memories since last sync
 curl -X POST http://localhost:4420/api/federation/memories/sync/void-b2c3d4e5
 ```
+
+## Plugin messages
+
+Plugins with the `federation` capability ([PLUGINS.md](PLUGINS.md#federation-messages-federation-capability)) send their own messages to peers and answer theirs; [peer chat](../plugins/void-plugin-chat/README.md) is the one that ships. Design: [ADR 0031](decisions/0031-federation-chat-plugin.md).
+
+- **On the wire** a plugin message is the sealed envelope of `/message` (`{ fromServerId, encrypted, signature }`): `{ type: 'plugin_message', plugin, kind, payload, from, timestamp }` encrypted to the peer's server key and the ciphertext signed with the sender's. Only the recipient can read it, and it says nothing in the clear about which plugin or kind it is. Its nonce and ciphertext are base64 (`encrypted.encoding: 'base64'`, covered by the signature); other secure messages keep base58, and a type sealed in the other encoding is refused.
+- **The answer is sealed too**: `{ success: true, sealedResponse }`, where `sealedResponse` is an envelope from the receiving server holding `{ type: 'plugin_message_response', inReplyTo: <the message's nonce>, success, reply?, code?, error? }`. The sender accepts only an answer that verifies against that peer's key on record and names the message it sent; any other answer is `unconfirmed`, so nothing on the path can make a message look delivered, or refused, when it was not.
+- **How it travels.** To a peer with an address: `POST /api/federation/message`, like any secure message. To a relay-only peer that is on the relay now: the same envelope as `relay:sealed`, addressed by server ID, and the sealed answer comes back the same way ([package README, Sealed messages](../packages/federation-bootstrap/README.md#sealed-messages)). Only a hub that lists the `sealed` feature when this server registers is sent one; with an older hub the send fails at once as `relay-unsupported`. This server lists `sealed` when it registers, and the hub refuses to deliver to a peer that did not (an older release: `unsupported`). A peer that is slow to answer is reported by the hub after 12 s, past the 10 s a plugin handler may take: the message reached it, so the send is `unconfirmed`, not failed. Incoming relayed messages are held to the federation rate limit (60 a minute) per sender before they are opened, and an older sender's `sealed_message` is answered as unsupported. The receiver refuses a relayed envelope whose sealed sender is not the sender the hub names, and opens only plugin messages from the relay. A relay-only peer that is not on the relay cannot be reached; nothing is queued.
+- **On receipt** the envelope passes the checks of `/message` (known peer, signature against the key on record, not blocked, fresh, once), then goes to the loaded plugin with the same short name, if it registered that kind; otherwise the sender gets `not-accepted`. A user-installed plugin takes messages only once the owner allows it (Plugins › Connections). Payloads are JSON objects of at most 32 KiB; the plugin's answer goes back sealed (at most 8 KiB).
+- **Older releases** cannot decode the base64 envelope and answer with an error, which the sender reports as `failed`.
+- **Which peers a plugin answers** is the plugin's decision. Peer chat answers only when its owner turned it on, and only peers at `verified` or `trusted` (the bar of `FEDERATION_REQUIRE_VERIFIED_PEERS`) or ones the owner allowed by hand.
 
 ## Sharing Audio
 

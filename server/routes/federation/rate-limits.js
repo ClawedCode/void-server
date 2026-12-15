@@ -85,4 +85,7 @@ const balanceCheckRateLimiter = rateLimit({
   }
 });
 
-module.exports = { federationRateLimiter, memoryOperationRateLimiter, audioSampleRateLimiter, balanceCheckRateLimiter, BALANCE_CHECK_MAX };
+// The general limit, also applied per sender to sealed messages the relay hub delivers (relay-client-service.js)
+const FEDERATION_RATE_LIMIT = Object.freeze({ windowMs: RATE_LIMIT_WINDOW_MS, max: RATE_LIMIT_MAX });
+
+module.exports = { FEDERATION_RATE_LIMIT, federationRateLimiter, memoryOperationRateLimiter, audioSampleRateLimiter, balanceCheckRateLimiter, BALANCE_CHECK_MAX };

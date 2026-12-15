@@ -31,7 +31,7 @@ const audioSyncService = require('../../server/services/federation/audio-sync-se
 const { requirePeerTrustLevel, peerHasTrust } = require('../../server/middleware/federation-auth')
 const { signedIdentityHeaders } = require('../../server/services/federation/peer-http')
 const federationRoutes = require('../../server/routes/federation')
-const { remoteServer, signedExport } = require('./helpers/federation-peer')
+const { peerId, remoteServer, signedExport } = require('./helpers/federation-peer')
 
 // New peers raise an owner notification; nothing is stored here
 require('../../server/services/core-notices').setNoticeStore({ notify: async () => {} })
@@ -135,9 +135,9 @@ test('the trust gate lets a verified peer through and refuses it once blocked, u
 
   const allowed = asPeer(remote)
   assert.equal(allowed.passed, true)
-  assert.equal(allowed.peer.serverId, 'void-remote1')
+  assert.equal(allowed.peer.serverId, peerId('void-remote1'))
 
-  federation.blockPeer('void-remote1', 'spam')
+  federation.blockPeer(peerId('void-remote1'), 'spam')
   for (const mode of [undefined, 'token']) {
     if (mode) process.env.FEDERATION_AUTH_MODE = mode
     const refused = asPeer(remote)
@@ -164,17 +164,17 @@ test('the trust gate wants a proof from the peer it names, with federation auth 
   fresh(t)
   const trusted = known(remoteServer('void-trusted1'), 'trusted')
   const blocked = known(remoteServer('void-blocked1'), 'verified')
-  federation.blockPeer('void-blocked1')
+  federation.blockPeer(peerId('void-blocked1'))
 
   // A blocked peer (or anyone) naming a trusted peer, without a proof
-  const unsigned = gate({ body: { requesterId: 'void-trusted1' } })
+  const unsigned = gate({ body: { requesterId: peerId('void-trusted1') } })
   assert.equal(unsigned.passed, false)
   assert.equal(unsigned.status, 401)
   assert.match(unsigned.error, /proof required/)
-  assert.equal(gate({ headers: { 'x-federation-server-id': 'void-trusted1' } }).status, 401)
+  assert.equal(gate({ headers: { 'x-federation-server-id': peerId('void-trusted1') } }).status, 401)
 
   // ...or signing the trusted peer's id with its own key
-  const forged = gate({ headers: { ...signedHeaders(blocked), 'x-federation-server-id': 'void-trusted1' }, body: { requesterId: 'void-trusted1' } })
+  const forged = gate({ headers: { ...signedHeaders(blocked), 'x-federation-server-id': peerId('void-trusted1') }, body: { requesterId: peerId('void-trusted1') } })
   assert.equal(forged.passed, false)
   assert.equal(forged.status, 403)
   assert.match(forged.error, /Invalid peer identity proof/)
@@ -191,7 +191,7 @@ test('the trust gate wants a proof from the peer it names, with federation auth 
 
   // The proof can travel in the body, as documented
   const { 'x-federation-proof': requesterProof, 'x-federation-nonce': requesterNonce, 'x-federation-timestamp': timestamp } = signedHeaders(trusted)
-  const inBody = gate({ body: { requesterId: 'void-trusted1', requesterProof, requesterNonce, requesterTimestamp: Number(timestamp) } })
+  const inBody = gate({ body: { requesterId: peerId('void-trusted1'), requesterProof, requesterNonce, requesterTimestamp: Number(timestamp) } })
   assert.equal(inBody.passed, true)
   assert.equal(asPeer(trusted).passed, true)
 
@@ -235,10 +235,10 @@ test('a proof is good for one request to one server: not elsewhere, not on anoth
   assert.match(refused(gate({ headers: { ...headers, 'x-federation-proof': bs58.encode(twin) } })), /already received/)
 
   // A request that was refused does not use the proof up
-  federation.setTrustLevel('void-trusted1', 'seen')
+  federation.setTrustLevel(peerId('void-trusted1'), 'seen')
   const early = signedHeaders(trusted)
   assert.match(refused(gate({ headers: early })), /Insufficient trust level/)
-  federation.setTrustLevel('void-trusted1', 'verified')
+  federation.setTrustLevel(peerId('void-trusted1'), 'verified')
   assert.equal(gate({ headers: early }).passed, true)
 })
 
@@ -259,9 +259,9 @@ test('the signature of older releases is refused unless FEDERATION_ALLOW_LEGACY_
   const headers = legacyHeaders(older)
   assert.equal(gate({ headers }).passed, true)
   assert.match(gate({ headers }).error, /already received/)
-  assert.match(gate({ headers: legacyHeaders(blocked, 'void-older001') }).error, /Invalid peer identity signature/)
+  assert.match(gate({ headers: legacyHeaders(blocked, peerId('void-older001')) }).error, /Invalid peer identity signature/)
   const old = Date.now() - 10 * 60 * 1000
-  assert.match(gate({ headers: { ...headers, 'x-federation-signature': older.sign({ serverId: 'void-older001', timestamp: old }), 'x-federation-timestamp': String(old) } }).error, /more than 5 minutes old/)
+  assert.match(gate({ headers: { ...headers, 'x-federation-signature': older.sign({ serverId: peerId('void-older001'), timestamp: old }), 'x-federation-timestamp': String(old) } }).error, /more than 5 minutes old/)
   // A server with the switch on sends both, and the bound proof is the one that is checked
   const both = signedHeaders(older)
   assert.deepEqual(Object.keys(both), ['x-federation-server-id', 'x-federation-timestamp', 'x-federation-nonce', 'x-federation-proof', 'x-federation-signature'])
@@ -273,30 +273,30 @@ test('FEDERATION_ALLOW_UNSIGNED_PEERS admits older peers without a signature, ne
   fresh(t)
   const verified = known(remoteServer('void-older001'), 'verified')
   const blocked = known(remoteServer('void-blocked1'), 'verified')
-  federation.blockPeer('void-blocked1')
+  federation.blockPeer(peerId('void-blocked1'))
   process.env.FEDERATION_ALLOW_UNSIGNED_PEERS = 'true'
 
-  assert.equal(gate({ body: { requesterId: 'void-older001' } }).passed, true)
-  assert.equal(gate({ body: { requesterId: 'void-blocked1' } }).status, 403)
+  assert.equal(gate({ body: { requesterId: peerId('void-older001') } }).passed, true)
+  assert.equal(gate({ body: { requesterId: peerId('void-blocked1') } }).status, 403)
   assert.equal(asPeer(blocked).status, 403)
   // A proof that is sent is still checked
-  assert.equal(gate({ headers: signedHeaders(blocked), body: { requesterId: 'void-older001' } }).status, 403)
+  assert.equal(gate({ headers: signedHeaders(blocked), body: { requesterId: peerId('void-older001') } }).status, 403)
   assert.equal(asPeer(verified).passed, true)
 
   process.env.FEDERATION_AUTH_MODE = 'token'
-  assert.equal(gate({ body: { requesterId: 'void-older001' } }).status, 401)
+  assert.equal(gate({ body: { requesterId: peerId('void-older001') } }).status, 401)
 })
 
 test('with trust gating off a request in a blocked peer\'s name is still refused', (t) => {
   fresh(t)
   const blocked = known(remoteServer('void-blocked1'), 'trusted')
   known(remoteServer('void-unknown1'))
-  federation.blockPeer('void-blocked1')
+  federation.blockPeer(peerId('void-blocked1'))
   process.env.FEDERATION_TRUST_GATING = 'false'
 
-  assert.equal(gate({ body: { requesterId: 'void-unknown1' } }).passed, true)
+  assert.equal(gate({ body: { requesterId: peerId('void-unknown1') } }).passed, true)
   assert.equal(gate({}).passed, true)
-  for (const refused of [asPeer(blocked), gate({ body: { requesterId: 'void-blocked1' } }), gate({ headers: { 'x-federation-server-id': 'void-blocked1' } })]) {
+  for (const refused of [asPeer(blocked), gate({ body: { requesterId: peerId('void-blocked1') } }), gate({ headers: { 'x-federation-server-id': peerId('void-blocked1') } })]) {
     assert.equal(refused.passed, false)
     assert.equal(refused.status, 403)
     assert.match(refused.error, /is blocked/)
@@ -361,8 +361,8 @@ test('the owner\'s peer routes change the store the trust gate reads, and Neo4j 
 
   known(remoteServer('void-other001'), 'verified')
   await peerService.flush(federation)
-  assert.equal((await call('DELETE', '/peers/void-other001')).status, 200)
-  assert.deepEqual(trustInBothStores('void-other001'), [undefined, undefined])
+  assert.equal((await call('DELETE', `/peers/${peerId('void-other001')}`)).status, 200)
+  assert.deepEqual(trustInBothStores(peerId('void-other001')), [undefined, undefined])
 
   // A caller from elsewhere is not the owner
   assert.equal((await call('POST', `/peers/neo4j/${serverId}/unblock`, undefined, REMOTE)).status, 403)
@@ -373,15 +373,15 @@ test('an encrypted message from a blocked peer is refused, whatever its type', a
   const call = await startApp(t)
   const remote = known(remoteServer('void-remote1'), 'trusted')
   const send = (message) => {
-    const encrypted = remote.encrypt({ ...message, from: 'void-remote1', timestamp: Date.now() }, federation.identity.publicKey)
-    return call('POST', '/message', { fromServerId: 'void-remote1', encrypted, signature: remote.sign(encrypted) }, REMOTE)
+    const encrypted = remote.encrypt({ ...message, from: peerId('void-remote1'), timestamp: Date.now() }, federation.identity.publicKey)
+    return call('POST', '/message', { fromServerId: peerId('void-remote1'), encrypted, signature: remote.sign(encrypted) }, REMOTE)
   }
 
   const answered = await send({ type: 'capability_check' })
   assert.equal(answered.status, 200)
   assert.equal(answered.body.response.type, 'capability_response')
 
-  federation.blockPeer('void-remote1')
+  federation.blockPeer(peerId('void-remote1'))
   for (const type of ['capability_check', 'memory_query', 'memory_share', 'audio_query', 'audio_share']) {
     const refused = await send({ type })
     assert.equal(refused.status, 403, type)
@@ -394,8 +394,8 @@ test('an encrypted message is accepted once, and only while the time it was made
   const call = await startApp(t)
   const remote = known(remoteServer('void-remote1'), 'trusted')
   const sealed = (message) => {
-    const encrypted = remote.encrypt({ type: 'capability_check', from: 'void-remote1', ...message }, federation.identity.publicKey)
-    return { fromServerId: 'void-remote1', encrypted, signature: remote.sign(encrypted) }
+    const encrypted = remote.encrypt({ type: 'capability_check', from: peerId('void-remote1'), ...message }, federation.identity.publicKey)
+    return { fromServerId: peerId('void-remote1'), encrypted, signature: remote.sign(encrypted) }
   }
   const post = (body) => call('POST', '/message', body, REMOTE)
 
@@ -421,16 +421,16 @@ test('a peer that pushes to /memories/import hands over its own export, not anot
   const other = known(remoteServer('void-other001'), 'verified')
   t.mock.method(getMemorySyncService(), 'getExistingContentHashes', async () => new Set())
   const path = '/api/federation/memories/import'
-  const push = async (exportData) => (await call('POST', '/memories/import', { requesterId: 'void-remote1', exportData }, { ...REMOTE, ...signedHeaders(remote, { path }) })).body
+  const push = async (exportData) => (await call('POST', '/memories/import', { requesterId: peerId('void-remote1'), exportData }, { ...REMOTE, ...signedHeaders(remote, { path }) })).body
 
-  assert.deepEqual(await push(signedExport('memory', other, [])), { success: false, error: 'This export was made by void-other001, not by void-remote1, the peer it came from' })
+  assert.deepEqual(await push(signedExport('memory', other, [])), { success: false, error: `This export was made by ${peerId('void-other001')}, not by ${peerId('void-remote1')}, the peer it came from` })
   // This server's own signed manifest is in every export a peer pulled from it
-  assert.match((await push(signedExport('memory', federation, []))).error, /not by void-remote1, the peer it came from/)
+  assert.ok((await push(signedExport('memory', federation, []))).error.endsWith(`not by ${peerId('void-remote1')}, the peer it came from`))
   const own = await push(signedExport('memory', remote, []))
-  assert.deepEqual([own.success, own.source], [true, 'void-remote1'])
+  assert.deepEqual([own.success, own.source], [true, peerId('void-remote1')])
 
   // A proof made for the export route does not open the import route
-  const wrongRoute = await call('POST', '/memories/import', { requesterId: 'void-remote1', exportData: signedExport('memory', remote, []) }, { ...REMOTE, ...signedHeaders(remote) })
+  const wrongRoute = await call('POST', '/memories/import', { requesterId: peerId('void-remote1'), exportData: signedExport('memory', remote, []) }, { ...REMOTE, ...signedHeaders(remote) })
   assert.equal(wrongRoute.status, 403)
   assert.match(wrongRoute.body.error, /Invalid peer identity proof/)
 })
@@ -438,7 +438,7 @@ test('a peer that pushes to /memories/import hands over its own export, not anot
 test('a blocked peer joining the relay stays blocked, and its relayed messages are refused', async (t) => {
   fresh(t)
   known(remoteServer('void-blocked1'), 'verified')
-  federation.blockPeer('void-blocked1')
+  federation.blockPeer(peerId('void-blocked1'))
 
   const relay = new RelayClientService()
   relay.federationService = federation
@@ -447,14 +447,14 @@ test('a blocked peer joining the relay stays blocked, and its relayed messages a
   let handled = 0
   relay.onMessage('status_query', () => { handled++; return { success: true } })
 
-  relay.socket.emit('relay:peer-joined', { serverId: 'void-blocked1', manifest: { publicKey: 'pk', capabilities: ['memory'] } })
+  relay.socket.emit('relay:peer-joined', { serverId: peerId('void-blocked1'), manifest: { publicKey: 'pk', capabilities: ['memory'] } })
   relay.socket.emit('relay:peer-joined', { serverId: 'void-joined01', manifest: { publicKey: 'pk2', capabilities: ['memory'] } })
   await peerService.flush(federation)
-  assert.deepEqual(trustInBothStores('void-blocked1'), ['blocked', 'blocked'])
+  assert.deepEqual(trustInBothStores(peerId('void-blocked1')), ['blocked', 'blocked'])
   assert.deepEqual(trustInBothStores('void-joined01'), ['seen', 'seen'])
 
   const ack = (from) => new Promise(resolve => relay.socket.emit('relay:message', { from, type: 'status_query', payload: {} }, resolve))
-  assert.deepEqual(await ack('void-blocked1'), { success: false, error: 'Peer is blocked' })
+  assert.deepEqual(await ack(peerId('void-blocked1')), { success: false, error: 'Peer is blocked' })
   assert.equal(handled, 0)
   assert.deepEqual(await ack('void-joined01'), { success: true })
   assert.equal(handled, 1)
@@ -471,35 +471,35 @@ test('bootstrap discovery does not raise a blocked peer, even one its own config
   fresh(t)
   known(remoteServer('void-bootnode'), 'trusted')
   known(remoteServer('void-listed01'), 'verified')
-  federation.blockPeer('void-bootnode')
-  federation.blockPeer('void-listed01')
+  federation.blockPeer(peerId('void-bootnode'))
+  federation.blockPeer(peerId('void-listed01'))
   fs.writeFileSync(path.join(DATA, 'federation', 'bootstrap-nodes.json'), JSON.stringify([{ endpoint: 'https://boot.example', name: 'Boot', trusted: true, protected: true }]))
   t.after(() => fs.rmSync(path.join(DATA, 'federation', 'bootstrap-nodes.json'), { force: true }))
 
   const json = (payload) => new Response(JSON.stringify(payload), { headers: { 'content-type': 'application/json' } })
   t.mock.method(global, 'fetch', async (url) => (String(url).endsWith('/manifest')
-    ? json({ success: true, manifest: { serverId: 'void-bootnode', publicKey: 'pk', trustLevel: 'trusted' } })
-    : json({ success: true, peers: [{ serverId: 'void-listed01', publicKey: 'pk2', endpoint: 'https://void-listed01.example', trustLevel: 'trusted' }] })))
+    ? json({ success: true, manifest: { serverId: peerId('void-bootnode'), publicKey: 'pk', trustLevel: 'trusted' } })
+    : json({ success: true, peers: [{ serverId: peerId('void-listed01'), publicKey: 'pk2', endpoint: 'https://void-listed01.example', trustLevel: 'trusted' }] })))
 
   await federation.bootstrapFromKnownNodes()
   await peerService.flush(federation)
-  assert.deepEqual(trustInBothStores('void-bootnode'), ['blocked', 'blocked'])
-  assert.deepEqual(trustInBothStores('void-listed01'), ['blocked', 'blocked'])
+  assert.deepEqual(trustInBothStores(peerId('void-bootnode')), ['blocked', 'blocked'])
+  assert.deepEqual(trustInBothStores(peerId('void-listed01')), ['blocked', 'blocked'])
 })
 
 test('memory and audio sync neither pull from a blocked peer nor import what it signed', async (t) => {
   fresh(t)
   const remote = known(remoteServer('void-remote1'), 'trusted')
-  federation.blockPeer('void-remote1')
+  federation.blockPeer(peerId('void-remote1'))
   t.mock.method(global, 'fetch', async () => assert.fail('a blocked peer is not contacted'))
 
   const memorySync = getMemorySyncService()
-  assert.deepEqual(await memorySync.deltaSync('void-remote1'), { success: false, error: 'Peer is blocked' })
-  assert.deepEqual(await memorySync.previewImport('void-remote1'), { success: false, error: 'Peer is blocked' })
-  assert.deepEqual(await audioSyncService.deltaSync('void-remote1'), { success: false, error: 'Peer is blocked' })
+  assert.deepEqual(await memorySync.deltaSync(peerId('void-remote1')), { success: false, error: 'Peer is blocked' })
+  assert.deepEqual(await memorySync.previewImport(peerId('void-remote1')), { success: false, error: 'Peer is blocked' })
+  assert.deepEqual(await audioSyncService.deltaSync(peerId('void-remote1')), { success: false, error: 'Peer is blocked' })
 
   // A correctly signed export from the blocked peer, however it arrives
   const { manifest: exportManifest, signature } = signedExport('memory', remote, [])
-  assert.deepEqual(await memorySync.importMemories({ manifest: exportManifest, signature, memories: [] }), { success: false, error: 'Peer void-remote1 is blocked' })
-  assert.deepEqual(await audioSyncService.importTracks({ manifest: exportManifest, signature, tracks: [] }), { success: false, error: 'Peer void-remote1 is blocked' })
+  assert.deepEqual(await memorySync.importMemories({ manifest: exportManifest, signature, memories: [] }), { success: false, error: `Peer ${peerId('void-remote1')} is blocked` })
+  assert.deepEqual(await audioSyncService.importTracks({ manifest: exportManifest, signature, tracks: [] }), { success: false, error: `Peer ${peerId('void-remote1')} is blocked` })
 })

@@ -4,10 +4,11 @@
 // so the reply text never leaves the machine. Network voices (Chrome's "Google ..." voices, for one) send the text
 // to the browser vendor; they are offered only after the owner turns them on.
 //
-// Dictation uses the browser's speech recognition. Where the browser can recognise on the device
-// (SpeechRecognition.available({ processLocally: true })), that is used and nothing else is. Where it cannot,
-// recognition is done by the browser vendor's servers (Chrome sends the audio to Google), so dictation stays off
-// until the owner allows cloud recognition on that device. void-server itself never receives or stores audio.
+// Dictation runs on the owner's own server when whisper.cpp is set up there (Settings › AI › Software): the
+// browser records, sends the recording to void-server, gets the text back, and nothing is stored. Otherwise it
+// uses the browser's speech recognition: on the device where the browser can (SpeechRecognition.available({
+// processLocally: true })); where it cannot, the browser vendor's servers recognise the speech (Chrome sends the
+// audio to Google), so that stays off until the owner allows cloud recognition on that device.
 
 export const VOICE_STORAGE_KEY = 'chat.voice';
 export const VOICE_DEFAULTS = Object.freeze({
@@ -15,7 +16,10 @@ export const VOICE_DEFAULTS = Object.freeze({
   rate: 1,
   allowNetworkVoices: false,
   allowCloudRecognition: false,
+  // 'server' (whisper.cpp on void-server, when it is set up) or 'browser' (the browser's recognition)
+  dictationEngine: 'server',
 });
+export const DICTATION_ENGINES = Object.freeze(['server', 'browser']);
 export const RATE_RANGE = Object.freeze({ min: 0.5, max: 2, step: 0.1 });
 
 // Stored settings with anything unknown or out of range replaced by the default
@@ -30,6 +34,9 @@ export const normalizeVoiceSettings = value => {
         : VOICE_DEFAULTS.rate,
     allowNetworkVoices: v.allowNetworkVoices === true,
     allowCloudRecognition: v.allowCloudRecognition === true,
+    dictationEngine: DICTATION_ENGINES.includes(v.dictationEngine)
+      ? v.dictationEngine
+      : VOICE_DEFAULTS.dictationEngine,
   };
 };
 
@@ -128,6 +135,18 @@ export const recognitionMode = (Ctor, onDeviceStatus) => {
 export const canDictate = (mode, settings) =>
   mode === 'local' ||
   ((mode === 'cloud' || mode === 'local-install') && settings?.allowCloudRecognition === true);
+
+/**
+ * Which engine the mic uses now: 'server' (whisper.cpp on void-server), 'browser' or null (none may listen).
+ * The chosen one when it can, else the other: the server is ready when its whisper.cpp and model are; the
+ * browser when canDictate allows it.
+ */
+export const dictationEngine = ({ serverReady, browserMode, settings }) => {
+  const browser = canDictate(browserMode, settings);
+  if (settings?.dictationEngine === 'browser' && browser) return 'browser';
+  if (serverReady) return 'server';
+  return browser ? 'browser' : null;
+};
 
 /** Dictated text added to what is already in the message box, with one space between */
 export const appendDictation = (current, spoken) => {

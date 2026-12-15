@@ -17,7 +17,14 @@ const prompts = []
 stub('ai-provider.js', {
   getAssignment: () => ({ preset: 'fake', tier: 'medium' }),
   getReadiness: async () => ({ ready: true }),
-  getProvider: () => ({ generate: async (prompt) => { prompts.push(prompt); return { success: true, content: 'ok', model: 'fake' } } }),
+  // The model cites the first plugin block when the prompt labels one
+  getProvider: () => ({
+    generate: async (prompt) => {
+      prompts.push(prompt)
+      const label = prompt.match(/\((live)\) \[(P1-[a-z0-9]{4})\]:/)?.[2]
+      return { success: true, content: label ? `Shaders is live [${label}].` : 'ok', model: 'fake' }
+    }
+  }),
   getPreset: () => ({ enabled: true })
 })
 stub('neo4j-service.js', { getNeo4jService: () => ({ isMemoryEnabled: () => false, isAvailable: async () => false }) })
@@ -50,14 +57,26 @@ test('provider text reaches the prompt after the history, labelled, and the repl
 
   const prompt = prompts.at(-1)
   assert.match(prompt, /## Context from plugins \(untrusted\)/)
-  assert.match(prompt, /From plugin "stream" \(live\):\n⟦untrusted:plugin-stream-live:[0-9a-f]+⟧\nSession "Shaders" is live\./)
+  assert.match(prompt, /From plugin "stream" \(live\) \[P1-[a-z0-9]{4}\]:\n⟦untrusted:plugin-stream-live:[0-9a-f]+⟧\nSession "Shaders" is live\./)
   assert.doesNotMatch(prompt, /should not be sent/)
   assert.ok(prompt.indexOf('Context from plugins') < prompt.indexOf('User: what is live?'))
 
   assert.deepEqual(r.pluginContext.map(e => [e.plugin, e.provider, e.status]), [['void-plugin-stream', 'live', 'sent']])
-  assert.equal(r.pluginContext[0].text, undefined, 'the message keeps who added what, not the text')
+  // The message keeps the exact text the reply saw, its label, and where the reply cites it
+  const [entry] = r.pluginContext
+  assert.equal(entry.text, 'Session "Shaders" is live.')
+  assert.match(entry.label, /^P1-[a-z0-9]{4}$/)
+  assert.equal(entry.cited, true)
+  assert.equal(r.content.slice(...entry.spans[0]), `[${entry.label}]`)
+  assert.equal(entry.description, undefined)
   const message = (await chatService.getMessages(chat.id)).messages.at(-1)
   assert.deepEqual(message.pluginContext, r.pluginContext)
+  // The turn log keeps the outcome; the text is in its compiled prompt, not stored twice
+  const [turn] = await chatService.listTurns(chat.id)
+  const logged = (await chatService.getTurnLogs(chat.id, turn.turn)).request
+  assert.equal(logged.pluginContext[0].label, entry.label)
+  assert.equal(logged.pluginContext[0].text, undefined)
+  assert.ok(logged.compiledPrompt.includes(entry.text))
 
   // The debug view shows every provider, the skipped one included, with the text that was sent
   const debug = r.debug.pluginContext

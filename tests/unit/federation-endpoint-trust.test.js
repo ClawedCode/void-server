@@ -33,7 +33,7 @@ const { getDHTService, generateNodeId, K } = require('../../server/services/fede
 const { peerRequest } = require('../../server/services/federation/peer-http')
 const { setNoticeStore } = require('../../server/services/core-notices')
 const federationRoutes = require('../../server/routes/federation')
-const { remoteServer } = require('./helpers/federation-peer')
+const { impostorOf, peerId, remoteServer } = require('./helpers/federation-peer')
 
 setNoticeStore({ notify: async () => {} })
 
@@ -273,9 +273,11 @@ const ELSEWHERE = 'https://elsewhere.example'
 
 test('a known peer moves only for the owner or its own signature', async (t) => {
   fresh(t)
+  // A second key for the same server ID: one whose hash begins as the first one's does, which the test stands in
+  t.mock.method(federation, 'keyFits', () => true)
   const victim = remoteServer('void-victim01')
   const { serverId, publicKey } = victim.identity
-  const other = remoteServer('void-victim01').identity.publicKey
+  const other = impostorOf('void-victim01').identity.publicKey
 
   const reports = [
     // [who says the peer is at ELSEWHERE, the manifest, what addPeer is told, where the peer is afterwards]
@@ -345,11 +347,11 @@ test('an endpoint is stored as an origin or relay://<serverId>, and one that fai
 
     // A known peer is left exactly as it was
     known(remoteServer('void-victim01'), HOME, 'trusted')
-    const before = structuredClone(federation.getPeer('void-victim01'))
+    const before = structuredClone(federation.getPeer(peerId('void-victim01')))
     for (const endpoint of refused) {
-      assert.deepEqual(federation.addPeer({ serverId: 'void-victim01', publicKey: before.publicKey, version: '9.9.9' }, endpoint, local), before, String(endpoint))
+      assert.deepEqual(federation.addPeer({ serverId: peerId('void-victim01'), publicKey: before.publicKey, version: '9.9.9' }, endpoint, local), before, String(endpoint))
     }
-    assert.deepEqual(federation.getPeer('void-victim01'), before)
+    assert.deepEqual(federation.getPeer(peerId('void-victim01')), before)
   }
 
   // A report must name the peer
@@ -374,12 +376,12 @@ test('only the owner naming an endpoint replaces the peer recorded there', (t) =
       known(remoteServer('void-resident'), shared, 'trusted')
       known(remoteServer('void-bystander'), 'https://bystander.example')
       const newcomer = remoteServer('void-newcomer').identity
-      federation.addPeer({ serverId: 'void-newcomer', publicKey: newcomer.publicKey }, endpoint, local)
+      federation.addPeer({ serverId: peerId('void-newcomer'), publicKey: newcomer.publicKey }, endpoint, local)
 
-      assert.equal(federation.getPeer('void-newcomer').endpoint, shared, who)
-      assert.equal(Boolean(federation.getPeer('void-resident')), stays, who)
-      assert.equal(federation.getPeer('void-resident')?.trustLevel, stays ? 'trusted' : undefined, who)
-      assert.ok(federation.getPeer('void-bystander'), who)
+      assert.equal(federation.getPeer(peerId('void-newcomer')).endpoint, shared, who)
+      assert.equal(Boolean(federation.getPeer(peerId('void-resident'))), stays, who)
+      assert.equal(federation.getPeer(peerId('void-resident'))?.trustLevel, stays ? 'trusted' : undefined, who)
+      assert.ok(federation.getPeer(peerId('void-bystander')), who)
     }
   }
 })
@@ -426,14 +428,14 @@ test('health and last seen change on what this server sees, not on what it is to
 
 test('a bootstrap node\'s peer list adds new peers and changes nothing about known ones', async (t) => {
   const victim = remoteServer('void-victim01')
-  const keyless = 'void-keyless1'
+  const keyless = peerId('void-keyless1')
   const list = [
     // Known peers, reported somewhere else: with no key, with the right key, with another key
     { serverId: victim.identity.serverId, endpoint: 'https://evil.example' },
     { serverId: victim.identity.serverId, publicKey: victim.identity.publicKey, endpoint: 'https://evil.example', trustLevel: 'trusted' },
     { serverId: victim.identity.serverId, publicKey: remoteServer('x').identity.publicKey, endpoint: 'https://evil.example' },
     { serverId: keyless, endpoint: 'https://evil.example' },
-    { serverId: 'void-natpeer1', publicKey: 'pk-nat', endpoint: 'https://evil.example' },
+    { serverId: peerId('void-natpeer1'), publicKey: 'pk-nat', endpoint: 'https://evil.example' },
     // New peers: an address this server may contact is taken, any other makes the peer relay-only
     { serverId: 'void-public01', publicKey: 'pk-1', endpoint: 'https://Public01.example/void/' },
     { serverId: 'void-metadata', publicKey: 'pk-2', endpoint: 'http://169.254.169.254/latest/meta-data' },
@@ -451,20 +453,20 @@ test('a bootstrap node\'s peer list adds new peers and changes nothing about kno
 
   known(victim, HOME, 'trusted')
   federation.addPeer({ serverId: keyless }, 'https://keyless.example')
-  federation.addPeer({ serverId: 'void-natpeer1', publicKey: 'pk-nat' }, 'relay://void-natpeer1', { trustLevel: 'seen', reached: true })
-  const before = structuredClone([victim.identity.serverId, keyless, 'void-natpeer1'].map(id => federation.getPeer(id)))
+  federation.addPeer({ serverId: peerId('void-natpeer1'), publicKey: 'pk-nat' }, 'relay://void-natpeer1', { trustLevel: 'seen', reached: true })
+  const before = structuredClone([victim.identity.serverId, keyless, peerId('void-natpeer1')].map(id => federation.getPeer(id)))
 
   await federation.bootstrapFromKnownNodes()
 
   assert.deepEqual(requests, [`${HUB}/api/federation/manifest`, `${HUB}/api/federation/peers`])
-  const after = [victim.identity.serverId, keyless, 'void-natpeer1'].map(id => federation.getPeer(id))
+  const after = [victim.identity.serverId, keyless, peerId('void-natpeer1')].map(id => federation.getPeer(id))
   assert.deepEqual(after.map(p => [p.serverId, p.endpoint, p.publicKey, p.trustLevel, p.healthScore, p.lastSeen]), before.map(p => [p.serverId, p.endpoint, p.publicKey, p.trustLevel, p.healthScore, p.lastSeen]))
 
   const endpoints = Object.fromEntries(federation.getAllPeers().map(peer => [peer.serverId, peer.endpoint]))
   assert.deepEqual(endpoints, {
     [victim.identity.serverId]: HOME,
     [keyless]: 'https://keyless.example',
-    'void-natpeer1': 'relay://void-natpeer1',
+    [peerId('void-natpeer1')]: `relay://${peerId('void-natpeer1')}`,
     'void-hub00001': HUB,
     'void-public01': 'https://public01.example',
     'void-metadata': 'relay://void-metadata',
@@ -476,7 +478,7 @@ test('a bootstrap node\'s peer list adds new peers and changes nothing about kno
   })
   // Nothing in a list grants trust
   for (const peer of federation.getAllPeers()) {
-    if (![victim.identity.serverId, 'void-hub00001', 'void-natpeer1'].includes(peer.serverId)) assert.equal(peer.trustLevel, 'unknown', peer.serverId)
+    if (![victim.identity.serverId, 'void-hub00001', peerId('void-natpeer1')].includes(peer.serverId)) assert.equal(peer.trustLevel, 'unknown', peer.serverId)
   }
 })
 
@@ -485,7 +487,7 @@ test('a configured bootstrap node vouches only for the server at its own endpoin
   fresh(t, (url) => (url.endsWith('/manifest') ? { success: true, manifest } : { success: true, peers: [] }))
   const victim = known(remoteServer('void-victim01'), HOME)
   const relayOnly = remoteServer('void-natpeer1')
-  federation.addPeer({ serverId: 'void-natpeer1', publicKey: relayOnly.identity.publicKey }, 'relay://void-natpeer1', { trustLevel: 'seen', reached: true })
+  federation.addPeer({ serverId: peerId('void-natpeer1'), publicKey: relayOnly.identity.publicKey }, 'relay://void-natpeer1', { trustLevel: 'seen', reached: true })
 
   // The node answers as a peer this server holds at another address: that peer gains nothing
   for (const impersonated of [victim, relayOnly]) {
@@ -509,7 +511,7 @@ test('a configured bootstrap node vouches only for the server at its own endpoin
   await federation.bootstrapFromKnownNodes()
   assert.equal(federation.getPeer('void-hub00001'), undefined)
   assert.deepEqual([federation.getPeer('void-hub00002').endpoint, federation.getPeer('void-hub00002').trustLevel], [HUB, 'trusted'])
-  assert.ok(federation.getPeer('void-victim01'))
+  assert.ok(federation.getPeer(peerId('void-victim01')))
 })
 
 test('a discovery cycle keeps known health and saves once; a cycle that changes nothing writes nothing', async (t) => {
@@ -570,8 +572,8 @@ test('the owner adding a peer by URL stores its origin, moves a known peer and r
   assert.equal(added.status, 200)
   assert.equal(added.body.peer.endpoint, 'https://moved.example')
   assert.deepEqual(requests, ['https://moved.example/api/federation/manifest'])
-  assert.deepEqual([federation.getPeer('void-victim01').endpoint, federation.getPeer('void-victim01').trustLevel], ['https://moved.example', 'trusted'])
-  assert.equal(federation.getPeer('void-resident'), undefined)
+  assert.deepEqual([federation.getPeer(peerId('void-victim01')).endpoint, federation.getPeer(peerId('void-victim01')).trustLevel], ['https://moved.example', 'trusted'])
+  assert.equal(federation.getPeer(peerId('void-resident')), undefined)
 
   const entered = await call('/peers/neo4j', { serverId: 'void-manual01', publicKey: 'pk-manual', endpoint: 'https://Manual.example:443/x' })
   assert.deepEqual([entered.status, entered.body.peer.endpoint], [200, 'https://manual.example'])
@@ -632,8 +634,8 @@ test('a find-node answer adds nodes that pass the checks and never changes or re
 
   assert.deepEqual(Object.fromEntries(dht.getNodes().map(node => [node.serverId, node.endpoint])), {
     ...Object.fromEntries(residents.map((resident, i) => [resident.identity.serverId, home(i)])),
-    'void-sharing1': home(0),
-    'void-fine0001': 'https://fine.example'
+    [peerId('void-sharing1')]: home(0),
+    [peerId('void-fine0001')]: 'https://fine.example'
   })
   // A node is asked where this server has it: nothing went to a reported or private address
   const mayBeAsked = [...residents.map((_, i) => home(i)), 'https://fine.example'].map(origin => `${origin}/api/federation/dht/find-node`)
@@ -659,8 +661,8 @@ test('a requester and an unsigned announcement add themselves once and change no
   assert.ok(dht.learnNode(announcement(resident, 'https://resident.example'), { signed: true }))
   const residentIs = (endpoint, message) => {
     assert.equal(nodeOf(resident).endpoint, endpoint, message)
-    assert.equal(federation.getPeer('void-resident').endpoint, endpoint, message)
-    assert.equal(federation.getPeer('void-resident').trustLevel, 'trusted', message)
+    assert.equal(federation.getPeer(peerId('void-resident')).endpoint, endpoint, message)
+    assert.equal(federation.getPeer(peerId('void-resident')).trustLevel, 'trusted', message)
   }
   const targetId = dht.nodeId
 
@@ -685,7 +687,7 @@ test('a requester and an unsigned announcement add themselves once and change no
     assert.equal((await call('/dht/find-node', asRequester(describe(remoteServer('void-lanhost01'), endpoint)))).status, 400, endpoint)
   }
   // A find-node request adds routing entries, never peers
-  assert.deepEqual(federation.getAllPeers().map(peer => peer.serverId), ['void-resident'])
+  assert.deepEqual(federation.getAllPeers().map(peer => peer.serverId), [peerId('void-resident')])
 
   // Announcements must be signed unless the owner switched that off; unsigned ones then add, and only add
   const unsigned = ({ signature, ...rest }) => rest
@@ -703,7 +705,7 @@ test('a requester and an unsigned announcement add themselves once and change no
     assert.equal(nodeOf(legacy).endpoint, 'https://legacy.example', route)
     assert.equal(federation.getPeer(legacy.identity.serverId).endpoint, 'https://legacy.example', route)
     // An unsigned claim to the known peer's server ID, under another key
-    const impostor = remoteServer('void-resident')
+    const impostor = impostorOf('void-resident')
     await call(route, unsigned(announcement(impostor, 'https://evil.example')))
     residentIs('https://resident.example', `an unsigned ${route} under the peer's server ID`)
   }
@@ -716,23 +718,23 @@ test('a signed announcement moves the node and the peer whose key signed it, and
   const bystander = remoteServer('void-bystander')
   known(resident, 'https://resident.example', 'trusted')
   known(bystander, 'https://bystander.example', 'verified')
-  for (const remote of [resident, bystander]) dht.learnNode(announcement(remote, `https://${remote.identity.serverId.slice(5)}.example`), { signed: true })
+  for (const [name, remote] of Object.entries({ resident, bystander })) dht.learnNode(announcement(remote, `https://${name}.example`), { signed: true })
 
   for (const route of ['/dht/announce', '/dht/peer-push']) {
     const home = `https://${route.length}.resident.example`
     const moved = await call(route, announcement(resident, `${home}/void/`))
     assert.deepEqual([moved.status, moved.body.added], [200, true], route)
     assert.equal(nodeOf(resident).endpoint, home, route)
-    assert.deepEqual([federation.getPeer('void-resident').endpoint, federation.getPeer('void-resident').trustLevel], [home, 'trusted'], route)
+    assert.deepEqual([federation.getPeer(peerId('void-resident')).endpoint, federation.getPeer(peerId('void-resident')).trustLevel], [home, 'trusted'], route)
 
     // Signed by someone else: over the resident's description, or over its own key under the resident's server ID
-    const impostor = remoteServer('void-resident')
+    const impostor = impostorOf('void-resident')
     const forged = await call(route, announcement(resident, 'https://evil.example', impostor))
     assert.deepEqual([forged.status, forged.body.error], [400, 'Invalid signature'], route)
     const renamed = await call(route, announcement(impostor, 'https://evil.example'))
     assert.equal(renamed.status, 200, route)
     assert.equal(nodeOf(resident).endpoint, home, route)
-    assert.deepEqual([federation.getPeer('void-resident').endpoint, federation.getPeer('void-resident').publicKey], [home, resident.identity.publicKey], route)
+    assert.deepEqual([federation.getPeer(peerId('void-resident')).endpoint, federation.getPeer(peerId('void-resident')).publicKey], [home, resident.identity.publicKey], route)
 
     // A signed endpoint that was changed on the way, or that is private
     const tampered = await call(route, { ...announcement(resident, 'https://resident.example'), endpoint: 'https://evil.example' })
@@ -747,44 +749,44 @@ test('a signed announcement moves the node and the peer whose key signed it, and
     const sharing = remoteServer(`void-sharing${route.length}`)
     assert.equal((await call(route, announcement(sharing, 'https://bystander.example'))).body.added, true, route)
     assert.equal(nodeOf(bystander).endpoint, 'https://bystander.example', route)
-    assert.deepEqual([federation.getPeer('void-bystander').endpoint, federation.getPeer('void-bystander').trustLevel], ['https://bystander.example', 'verified'], route)
+    assert.deepEqual([federation.getPeer(peerId('void-bystander')).endpoint, federation.getPeer(peerId('void-bystander')).trustLevel], ['https://bystander.example', 'verified'], route)
     assert.equal(federation.getPeer(sharing.identity.serverId).endpoint, 'https://bystander.example', route)
   }
 })
 
 test('connecting by node ID and DHT bootstrap leave a known peer where it is', async (t) => {
   const resident = remoteServer('void-resident')
-  let pong = { success: true, serverId: 'void-resident' }
+  let pong = { success: true, serverId: peerId('void-resident') }
   fresh(t, (url) => (url.endsWith('/ping') ? pong : { success: true, nodes: [] }))
   known(resident, 'https://resident.example', 'trusted')
   // The routing table has the node at an endpoint nobody signed for
   dht.learnNode(describe(resident, 'https://unsigned.example'))
 
   const connected = await dht.connectByNodeId(generateNodeId(resident.identity.publicKey))
-  assert.deepEqual([connected.success, connected.peer.serverId, connected.peer.endpoint], [true, 'void-resident', 'https://resident.example'])
-  assert.equal(federation.getPeer('void-resident').endpoint, 'https://resident.example')
+  assert.deepEqual([connected.success, connected.peer.serverId, connected.peer.endpoint], [true, peerId('void-resident'), 'https://resident.example'])
+  assert.equal(federation.getPeer(peerId('void-resident')).endpoint, 'https://resident.example')
 
   // A new peer found the same way takes the DHT's address for it
   const found = remoteServer('void-found001')
   dht.learnNode(describe(found, 'https://found.example'))
-  pong = { success: true, serverId: 'void-found001' }
+  pong = { success: true, serverId: peerId('void-found001') }
   assert.equal((await dht.connectByNodeId(generateNodeId(found.identity.publicKey))).peer.endpoint, 'https://found.example')
-  assert.equal(federation.getPeer('void-found001').publicKey, found.identity.publicKey)
+  assert.equal(federation.getPeer(peerId('void-found001')).publicKey, found.identity.publicKey)
 
   // A configured bootstrap node that answers with the resident's key and server ID
   dht.bootstrapNodes = [{ endpoint: 'https://boot.example', name: 'Boot', trusted: true, protected: true }]
-  pong = { success: true, serverId: 'void-resident', publicKey: resident.identity.publicKey }
+  pong = { success: true, serverId: peerId('void-resident'), publicKey: resident.identity.publicKey }
   assert.deepEqual(await dht.bootstrap(), { success: true, contacted: 1, added: 0 })
   assert.equal(nodeOf(resident).endpoint, 'https://unsigned.example')
-  assert.deepEqual([federation.getPeer('void-resident').endpoint, federation.getPeer('void-resident').isProtected], ['https://resident.example', false])
+  assert.deepEqual([federation.getPeer(peerId('void-resident')).endpoint, federation.getPeer(peerId('void-resident')).isProtected], ['https://resident.example', false])
 
   // One that answers without a key is contacted and not added; one with its own identity is
-  pong = { success: true, serverId: 'void-boot0001' }
+  pong = { success: true, serverId: peerId('void-boot0001') }
   assert.deepEqual(await dht.bootstrap(), { success: true, contacted: 1, added: 0 })
   const boot = remoteServer('void-boot0001')
-  pong = { success: true, serverId: 'void-boot0001', publicKey: boot.identity.publicKey }
+  pong = { success: true, serverId: peerId('void-boot0001'), publicKey: boot.identity.publicKey }
   assert.deepEqual(await dht.bootstrap(), { success: true, contacted: 1, added: 1 })
   assert.equal(nodeOf(boot).endpoint, 'https://boot.example')
-  const peer = federation.getPeer('void-boot0001')
+  const peer = federation.getPeer(peerId('void-boot0001'))
   assert.deepEqual([peer.endpoint, peer.trustLevel, peer.isProtected], ['https://boot.example', 'trusted', true])
 })

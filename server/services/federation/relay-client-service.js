@@ -6,13 +6,19 @@
  * Requires CLAWED token authentication (500K+ threshold).
  *
  * This server sends no peer-to-peer requests through the hub: a peer known only by `relay://<id>`
- * cannot be synced with (see "Relay-only peers" in docs/FEDERATION.md). Messages other peers relay
+ * cannot be synced with (see "Relay-only peers" in docs/FEDERATION.md). The one exception is a sealed
+ * plugin message (relay:sealed, the package's sendSealed and onSealed, used by FederationService), which a
+ * hub that lists the feature carries but cannot read or forge. Messages other peers relay
  * to it are answered by the handlers registered with onMessage(), behind the checks in
- * handleIncomingMessage().
+ * refuseSender() and refuseMessage().
+ *
+ * The connection, sign-in, registration and message handling are @clawedcode/federation-bootstrap's
+ * relay client (packages/federation-bootstrap/src/relay-client.js); this subclass supplies the
+ * wallet, the session file, the peer store, the trust gate and the UI notices.
  */
 
-const { io } = require('socket.io-client');
-const { RELAY_EVENTS, relaySocketUrl, relayAuthMessage, relayOnlyEndpoint } = require('@clawedcode/federation-bootstrap');
+const { RELAY_EVENTS, relayOnlyEndpoint } = require('@clawedcode/federation-bootstrap');
+const { RelayClient, SESSION_MARGIN_MS } = require('@clawedcode/federation-bootstrap/relay-client');
 const fs = require('fs');
 const path = require('path');
 const { dataPath } = require('../../utils/data-dir');
@@ -20,10 +26,10 @@ const { broadcast } = require('../../utils/broadcast');
 const walletService = require('../wallet/wallet-service');
 const { getMemorySyncService } = require('./memory-sync-service');
 const { writeJsonAtomicSync } = require('../../lib/atomic-json');
-const { safeListener } = require('../../lib/safe-listener');
-const { parseJson } = require('./peer-http');
+const { validateFederationEndpoint } = require('../../utils/endpoint-validation');
 const { checkPeerTrust, RELAY_METHOD, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('./peer-trust');
 const { FEDERATION_MAX_BODY_SIZE } = require('../../middleware/body-parser');
+const { FEDERATION_RATE_LIMIT } = require('../../routes/federation/rate-limits');
 
 // Default relay URL
 const { getRelayUrl } = require('./bootstrap-nodes');
@@ -71,19 +77,14 @@ function saveFederationSettings(settings) {
   writeJsonAtomicSync(SETTINGS_FILE, settings);
 }
 
-class RelayClientService {
+class RelayClientService extends RelayClient {
   constructor() {
-    this.socket = null;
+    // No limit on the hub's answers to sign-in and registration (the earlier client waited as long
+    // as it took); the relay hub is this server's own setting, so it may be private (see connect())
+    // Sealed messages through the hub are held to /message's limit, per sender, before they are opened
+    super({ ackTimeoutMs: 0, maxPayloadBytes: FEDERATION_MAX_BODY_SIZE, sealedRateLimit: FEDERATION_RATE_LIMIT });
     this.relayUrl = null;
     this.federationService = null;
-    this.connectedPeers = new Map(); // serverId -> manifest
-    this.messageHandlers = new Map(); // type -> handler function
-    this.isConnected = false;
-    this.isAuthenticated = false;
-    this.sessionToken = null;
-    this.sessionExpiresAt = null;
-    this.reconnectAttempts = 0;
-    this.maxReconnectAttempts = 10;
   }
 
   /**
@@ -97,7 +98,7 @@ class RelayClientService {
     const data = JSON.parse(fs.readFileSync(SESSION_FILE, 'utf8'));
 
     // Check if session is still valid (with 1 hour buffer)
-    if (data.expiresAt && data.expiresAt > Date.now() + 3600000) {
+    if (data.expiresAt && data.expiresAt > Date.now() + SESSION_MARGIN_MS) {
       console.log('🌐 Relay: Loaded persisted session token');
       return data;
     }
@@ -136,138 +137,102 @@ class RelayClientService {
     this.connect();
   }
 
+  // --- The package client's hooks: this server's identity, wallet, session file, peer store and UI ---
+
+  getIdentity() { return this.federationService?.identity; }
+  getManifest() { return this.federationService.getManifest(); }
+  checkRelayUrl(url) { return validateFederationEndpoint(url, { allowPrivate: true }); }
+  loadSession() { return this.loadPersistedSession(); }
+  saveSession({ sessionToken, expiresAt }) { this.persistSession(sessionToken, expiresAt); }
+  clearSession() { this.clearPersistedSession(); }
+
+  log(message) { console.log(`🌐 Relay: ${message}`); }
+  logRefusal(message) { console.log(`❌ Relay: ${message}`); }
+  logError(message, ...rest) { console.error(`🌐 Relay: ${message}`, ...rest); }
+
   /**
-   * Connect to relay hub
+   * The wallet signature the hub signs in with: the wallet chosen in the federation settings, else
+   * the first one on this server.
    */
-  connect() {
-    if (this.socket?.connected) return;
+  signAuth(message) {
+    const groups = walletService.getWalletGroups();
+    if (!groups?.length || !groups[0].addresses?.length) {
+      console.log('🌐 Relay: No wallet configured for federation auth');
+      return { success: false, error: 'No wallet configured. Add a wallet to enable federation.' };
+    }
 
-    console.log(`🌐 Relay: Connecting to ${this.relayUrl}/relay...`);
+    const settings = loadFederationSettings();
+    const selected = settings.authWalletPublicKey &&
+      groups.map(group => group.addresses?.find(a => a.publicKey === settings.authWalletPublicKey)).find(Boolean);
+    const authWallet = selected || groups[0]?.addresses?.[0];
+    if (!authWallet) {
+      return { success: false, error: 'No wallet address available for federation auth' };
+    }
 
-    this.socket = io(relaySocketUrl(this.relayUrl), {
-      transports: ['websocket'],
-      reconnection: true,
-      reconnectionDelay: 5000,
-      reconnectionDelayMax: 30000,
-      reconnectionAttempts: this.maxReconnectAttempts
-    });
+    const signResult = walletService.signMessage(authWallet.publicKey, message);
+    if (!signResult.success) {
+      return { success: false, error: `Failed to sign: ${signResult.error}` };
+    }
+    return { publicKey: authWallet.publicKey, signature: signResult.signature };
+  }
 
-    this.setupEventHandlers();
+  onConnected() {
+    broadcast('federation:relay-status', { connected: true, relayUrl: this.relayUrl });
+  }
+
+  onDisconnected(reason) {
+    broadcast('federation:relay-status', { connected: false, reason });
+  }
+
+  onConnectError(error) {
+    broadcast('federation:relay-status', { connected: false, error: error.message, reconnectAttempts: this.reconnectAttempts });
+  }
+
+  onAuthFailed(result) {
+    broadcast('federation:relay-auth-failed', { error: result.error, balance: result.balance, threshold: result.threshold });
+  }
+
+  // A throw while connecting (a corrupt session or settings file, say) is logged and reported as an
+  // auth failure instead of escaping as an unhandled rejection
+  onConnectFailed(err) {
+    const error = err?.message || String(err);
+    console.log(`❌ Relay connect failed: ${error}`);
+    broadcast('federation:relay-auth-failed', { error });
+  }
+
+  onRegistered(manifest, peers) {
+    broadcast('federation:relay-registered', { serverId: manifest.serverId, peerCount: peers.length });
+  }
+
+  // Recorded as seen on the relay (the federation service copies it to Neo4j); the serverId lives at
+  // the peer's top level, not inside its manifest
+  onPeerJoined(serverId, manifest, { listed }) {
+    this.federationService?.addPeer({ ...manifest, serverId }, relayOnlyEndpoint(serverId), { trustLevel: 'seen', reached: true });
+    if (!listed) broadcast('federation:peer-update', { type: 'joined', peer: { serverId, ...manifest, viaRelay: true } });
+  }
+
+  onPeerLeft(serverId) {
+    this.federationService?.updatePeerHealth(serverId, false);
+    broadcast('federation:peer-update', { type: 'left', peer: { serverId } });
+  }
+
+  onMemoriesUpdated(data) {
+    console.log(`🌐 Relay: New memories available (${data.count} new, ${data.total} total)`);
+    broadcast('federation:memories-available', { count: data.count, total: data.total, timestamp: data.timestamp });
+  }
+
+  onAudioUpdated(data) {
+    console.log(`🌐 Relay: Audio tracks available (${data.count} new, ${data.total} total)`);
+    broadcast('federation:audio-available', { count: data.count, total: data.total, timestamp: data.timestamp });
   }
 
   /**
-   * Setup socket event handlers
+   * The package client's event handlers, and the answers to relayed audio requests (data messages:
+   * refuseMessage checks the sender first)
    */
   setupEventHandlers() {
-    // Connection events
-    // Async: a throw while authenticating (a corrupt session or settings file, say) is logged and
-    // reported as an auth failure instead of escaping as an unhandled rejection.
-    const reportAuthError = (err) => broadcast('federation:relay-auth-failed', { error: err?.message || String(err) });
-    this.socket.on('connect', safeListener('Relay connect', async () => {
-      console.log('🌐 Relay: Connected to relay hub');
-      this.isConnected = true;
-      this.reconnectAttempts = 0;
+    super.setupEventHandlers();
 
-      broadcast('federation:relay-status', {
-        connected: true,
-        relayUrl: this.relayUrl
-      });
-
-      // Authenticate before registering
-      const authResult = await this.authenticate();
-      if (authResult.success) {
-        this.register();
-      } else {
-        console.log(`🌐 Relay: Auth failed, not registering: ${authResult.error}`);
-        broadcast('federation:relay-auth-failed', {
-          error: authResult.error,
-          balance: authResult.balance,
-          threshold: authResult.threshold
-        });
-      }
-    }, { onError: reportAuthError }));
-
-    this.socket.on('disconnect', (reason) => {
-      console.log(`🌐 Relay: Disconnected (${reason})`);
-      this.isConnected = false;
-      this.isAuthenticated = false;
-      this.sessionToken = null;
-      this.connectedPeers.clear();
-
-      broadcast('federation:relay-status', {
-        connected: false,
-        reason
-      });
-    });
-
-    this.socket.on('connect_error', (error) => {
-      this.reconnectAttempts++;
-      console.log(`🌐 Relay: Connection error (attempt ${this.reconnectAttempts}): ${error.message}`);
-
-      broadcast('federation:relay-status', {
-        connected: false,
-        error: error.message,
-        reconnectAttempts: this.reconnectAttempts
-      });
-    });
-
-    // Peer events
-    this.socket.on(RELAY_EVENTS.PEER_JOINED, (data) => {
-      const { serverId, manifest } = data;
-      this.connectedPeers.set(serverId, manifest);
-      console.log(`🌐 Relay: Peer joined: ${serverId}`);
-
-      // Ensure serverId is in the manifest (it lives at peer top-level, not inside manifest)
-      const fullManifest = { ...manifest, serverId };
-
-      // Record the peer as seen on the relay (the federation service copies it to Neo4j)
-      this.federationService?.addPeer(fullManifest, relayOnlyEndpoint(serverId), { trustLevel: 'seen', reached: true });
-
-      broadcast('federation:peer-update', {
-        type: 'joined',
-        peer: { serverId, ...manifest, viaRelay: true }
-      });
-    });
-
-    this.socket.on(RELAY_EVENTS.PEER_LEFT, (data) => {
-      const { serverId } = data;
-      this.connectedPeers.delete(serverId);
-      console.log(`🌐 Relay: Peer left: ${serverId}`);
-
-      this.federationService?.updatePeerHealth(serverId, false);
-
-      broadcast('federation:peer-update', {
-        type: 'left',
-        peer: { serverId }
-      });
-    });
-
-    // Incoming relayed messages
-    this.socket.on(RELAY_EVENTS.MESSAGE, (envelope, ackCallback) => {
-      this.handleIncomingMessage(envelope, ackCallback);
-    });
-
-    // Memory updates from treasury
-    this.socket.on(RELAY_EVENTS.MEMORIES_UPDATED, (data) => {
-      console.log(`🌐 Relay: New memories available (${data.count} new, ${data.total} total)`);
-      broadcast('federation:memories-available', {
-        count: data.count,
-        total: data.total,
-        timestamp: data.timestamp
-      });
-    });
-
-    // Audio updates from peers
-    this.socket.on(RELAY_EVENTS.AUDIO_UPDATED, (data) => {
-      console.log(`🌐 Relay: Audio tracks available (${data.count} new, ${data.total} total)`);
-      broadcast('federation:audio-available', {
-        count: data.count,
-        total: data.total,
-        timestamp: data.timestamp
-      });
-    });
-
-    // Register audio message handlers (data messages: handleIncomingMessage checks the sender first)
     this.onMessage('audio_query', (from, payload) => {
       const audioSyncService = require('./audio-sync-service');
       return audioSyncService.exportTracks(payload.filters).then(data => ({
@@ -291,153 +256,6 @@ class RelayClientService {
   }
 
   /**
-   * Authenticate with relay hub using wallet signature
-   * First checks for a valid persisted session, then falls back to fresh auth
-   */
-  async authenticate() {
-    if (!this.federationService?.identity) {
-      return { success: false, error: 'No federation identity' };
-    }
-
-    // Check for valid persisted session first
-    const cached = this.loadPersistedSession();
-    if (cached) {
-      this.isAuthenticated = true;
-      this.sessionToken = cached.sessionToken;
-      this.sessionExpiresAt = cached.expiresAt;
-      console.log('🌐 Relay: Using persisted session token');
-      return { success: true, cached: true };
-    }
-
-    // Get wallet for signing (use selected wallet or fall back to first)
-    const groups = walletService.getWalletGroups();
-    if (!groups?.length || !groups[0].addresses?.length) {
-      console.log('🌐 Relay: No wallet configured for federation auth');
-      return { success: false, error: 'No wallet configured. Add a wallet to enable federation.' };
-    }
-
-    // Check for selected auth wallet in settings
-    const settings = loadFederationSettings();
-    let authWallet = null;
-
-    if (settings.authWalletPublicKey) {
-      // Find the selected wallet
-      for (const group of groups) {
-        const found = group.addresses?.find(a => a.publicKey === settings.authWalletPublicKey);
-        if (found) {
-          authWallet = found;
-          break;
-        }
-      }
-    }
-
-    // Fall back to first wallet if selected not found
-    if (!authWallet) {
-      authWallet = groups[0]?.addresses?.[0];
-    }
-
-    if (!authWallet) {
-      return { success: false, error: 'No wallet address available for federation auth' };
-    }
-
-    const publicKey = authWallet.publicKey;
-
-    // Create auth message
-    const message = relayAuthMessage(this.federationService.identity.serverId);
-
-    // Sign the message
-    const signResult = walletService.signMessage(publicKey, message);
-    if (!signResult.success) {
-      return { success: false, error: `Failed to sign: ${signResult.error}` };
-    }
-
-    console.log(`🌐 Relay: Authenticating with wallet ${publicKey.slice(0, 8)}...`);
-
-    return new Promise((resolve) => {
-      this.socket.emit(RELAY_EVENTS.AUTH, {
-        publicKey,
-        signature: signResult.signature,
-        message
-      }, (response) => {
-        if (response.success) {
-          this.isAuthenticated = true;
-          this.sessionToken = response.sessionToken;
-          this.sessionExpiresAt = response.expiresAt;
-
-          // Persist session for survival across restarts
-          this.persistSession(response.sessionToken, response.expiresAt);
-
-          console.log(`🌐 Relay: Authenticated successfully (session expires in 7 days)`);
-          resolve({ success: true });
-        } else {
-          // Clear any stale persisted session on auth failure
-          this.clearPersistedSession();
-          console.log(`🌐 Relay: Authentication failed: ${response.error}`);
-          resolve(response);
-        }
-      });
-    });
-  }
-
-  /**
-   * Register with relay hub
-   */
-  register() {
-    if (!this.federationService?.identity) {
-      console.log('🌐 Relay: Cannot register - no identity');
-      return;
-    }
-
-    if (!this.isAuthenticated) {
-      console.log('🌐 Relay: Cannot register - not authenticated');
-      return;
-    }
-
-    const manifest = this.federationService.getManifest();
-
-    this.socket.emit(RELAY_EVENTS.REGISTER, manifest, (response) => {
-      if (response.success) {
-        console.log(`🌐 Relay: Registered as ${manifest.serverId}`);
-        console.log(`🌐 Relay: ${response.peers.length} peer(s) online`);
-
-        // Update connected peers
-        this.connectedPeers.clear();
-        for (const peer of response.peers) {
-          this.connectedPeers.set(peer.serverId, peer.manifest);
-
-          // Ensure serverId is in the manifest (it lives at peer top-level, not inside manifest)
-          const fullManifest = { ...peer.manifest, serverId: peer.serverId };
-
-          // Record the peer as seen on the relay (matches relay:peer-joined behavior)
-          this.federationService?.addPeer(fullManifest, relayOnlyEndpoint(peer.serverId), { trustLevel: 'seen', reached: true });
-        }
-
-        broadcast('federation:relay-registered', {
-          serverId: manifest.serverId,
-          peerCount: response.peers.length
-        });
-      } else {
-        console.log(`🌐 Relay: Registration failed: ${response.error}`);
-
-        // Handle auth required error (session expired or invalid)
-        if (response.requiresAuth) {
-          console.log('🌐 Relay: Session invalid, clearing cache and re-authenticating...');
-          this.isAuthenticated = false;
-          this.sessionToken = null;
-          this.clearPersistedSession();  // Force fresh auth
-          this.authenticate().then(authResult => {
-            if (authResult.success) {
-              return this.register();
-            }
-          }).catch(err => {
-            console.error('🌐 Relay: Re-authentication failed:', err.message);
-          });
-        }
-      }
-    });
-  }
-
-  /**
    * True when the owner blocked the peer a relayed message comes from
    */
   isBlocked(serverId) {
@@ -445,86 +263,37 @@ class RelayClientService {
   }
 
   /**
-   * Handle a message another peer sent through the relay hub. The sender is the one the hub names.
-   * A blocked peer is refused. A message type that moves data passes the gate of the HTTP export and
-   * import routes first (checkPeerTrust): a known peer at trust level verified or trusted whose payload
-   * carries its proof for this message (`requesterProof`, `requesterNonce`, `requesterTimestamp`: its
-   * signature over this server as audience, the method RELAY and the message type as path).
+   * A message another peer sent through the relay hub (handleIncomingMessage, in the package) names
+   * its sender as the hub says. A blocked peer is refused.
    */
-  handleIncomingMessage(envelope, ackCallback) {
-    const { from, type, payload, chunked } = envelope || {};
-    const ack = typeof ackCallback === 'function' ? ackCallback : () => {};
-
-    console.log(`🌐 Relay: Received ${type} from ${from}${chunked ? ' (chunked)' : ''}`);
-
-    if (this.isBlocked(from)) {
-      console.log(`❌ Relay: ${type} refused: peer ${from} is blocked`);
-      return ack({ success: false, error: 'Peer is blocked' });
-    }
-
-    // A chunked transfer arrives reassembled by the hub, as one JSON string
-    let parsedPayload = payload;
-    if (chunked && typeof payload === 'string') {
-      const parsed = payload.length <= FEDERATION_MAX_BODY_SIZE ? parseJson(payload) : null;
-      if (!parsed) {
-        console.log(`❌ Relay: ${type} from ${from} refused: chunked payload is too large or not JSON`);
-        return ack({ success: false, error: 'Invalid chunked payload' });
-      }
-      parsedPayload = parsed.value;
-    }
-
-    if (DATA_MESSAGE_TYPES.has(type)) {
-      const federation = this.federationService;
-      const { error } = federation ? checkPeerTrust(DATA_TRUST_LEVELS, {
-        requesterId: from,
-        proof: parsedPayload?.requesterProof,
-        nonce: parsedPayload?.requesterNonce,
-        signature: parsedPayload?.requesterSignature,
-        timestamp: parsedPayload?.requesterTimestamp,
-        method: RELAY_METHOD,
-        path: type
-      }, () => federation) : { error: 'Federation is not ready' };
-      if (error) {
-        console.log(`❌ Relay: ${type} from ${from} refused: ${error}`);
-        return ack({ type: `${type}_response`, success: false, error });
-      }
-    }
-
-    const handler = this.messageHandlers.get(type);
-    if (!handler) {
-      console.log(`🌐 Relay: No handler for message type: ${type}`);
-      return ack({ received: true, unhandled: true });
-    }
-
-    Promise.resolve().then(() => handler(from, parsedPayload ?? {})).then(ack).catch(err => {
-      console.error(`🌐 Relay: Handler error for ${type}:`, err.message);
-      ack({ success: false, error: err.message });
-    });
+  refuseSender(from, type) {
+    if (!this.isBlocked(from)) return null;
+    console.log(`❌ Relay: ${type} refused: peer ${from} is blocked`);
+    return { success: false, error: 'Peer is blocked' };
   }
 
-  /**
-   * Register message handler
-   */
-  onMessage(type, handler) {
-    this.messageHandlers.set(type, handler);
-  }
 
   /**
-   * Get connected peers
+   * A message type that moves data passes the gate of the HTTP export and import routes first
+   * (checkPeerTrust): a known peer at trust level verified or trusted whose payload carries its proof
+   * for this message (`requesterProof`, `requesterNonce`, `requesterTimestamp`: its signature over
+   * this server as audience, the method RELAY and the message type as path).
    */
-  getConnectedPeers() {
-    return Array.from(this.connectedPeers.entries()).map(([serverId, manifest]) => ({
-      serverId,
-      ...manifest,
-      viaRelay: true
-    }));
-  }
-
-  /**
-   * Check if a peer is connected via relay
-   */
-  isPeerConnected(serverId) {
-    return this.connectedPeers.has(serverId);
+  refuseMessage(from, type, payload) {
+    if (!DATA_MESSAGE_TYPES.has(type)) return null;
+    const federation = this.federationService;
+    const { error } = federation ? checkPeerTrust(DATA_TRUST_LEVELS, {
+      requesterId: from,
+      proof: payload?.requesterProof,
+      nonce: payload?.requesterNonce,
+      signature: payload?.requesterSignature,
+      timestamp: payload?.requesterTimestamp,
+      method: RELAY_METHOD,
+      path: type
+    }, () => federation) : { error: 'Federation is not ready' };
+    if (!error) return null;
+    console.log(`❌ Relay: ${type} from ${from} refused: ${error}`);
+    return { type: `${type}_response`, success: false, error };
   }
 
   /**
@@ -642,18 +411,6 @@ class RelayClientService {
         resolve(response);
       });
     });
-  }
-
-  /**
-   * Disconnect from relay
-   */
-  disconnect() {
-    if (this.socket) {
-      this.socket.disconnect();
-      this.socket = null;
-    }
-    this.isConnected = false;
-    this.connectedPeers.clear();
   }
 }
 

@@ -238,6 +238,7 @@ Throw `new ctx.lib.HttpError(status, message)` from a handler; the core error ha
 | `ctx.services.checkout` | `{ root, isTestCheckout, agents(), runAgent(options) }`: the directory void-server runs from and the owner's CLI harness presets run in it, only with the `checkout` capability |
 | `ctx.services.chatContext` | `{ register({ id, description, maxTokens, provide }), unregister(id), list() }` for context the plugin adds to chat prompts, only with the `chatContext` capability |
 | `ctx.services.bus` | `{ request(ref, input, { timeoutMs }), handle(method, handler), emit(event, payload), on(ref, listener), port(), clientPath }` for typed messages to and from other plugins, only with the `bus` capability |
+| `ctx.services.federation` | `{ enabled(), identity(), peers(), send(serverId, kind, payload, { timeoutMs }), onMessage(kind, handler), offMessage(kind), limits }` for sealed messages to and from the same plugin on federation peers, only with the `federation` capability |
 | `ctx.guards.requireOwner` | Express middleware that demands the owner key (see [SECURITY.md](SECURITY.md)) |
 | `ctx.lib` | `assertSafeId`, `isSafeId`, `resolveInside`, `asyncRoute`, `HttpError`, `createErrorHandler` (the core error handler with options, see above), `rateLimit` (express-rate-limit), `readJson`, `writeJsonAtomic`, `writeFileAtomic`, `updateJson`, `withLock`, and the safety helpers `wrapUntrusted`, `detectInjection`, `parseJsonFromModel`, `agentSafety`, `scrubSecrets`, `secretKinds` (see [Safety helpers](#safety-helpers-ctxlib)), and the paging helpers `parseLimit(raw, { fallback, max, clamp })`, `parsePage(query, { defaultLimit, maxLimit, clamp })` and `pageResult({ items, total }, { limit, offset })` for `?limit=` / `?offset=` (anything invalid throws a 400 `HttpError`) |
 | `ctx.audit(req, action, target, detail)` | Records an owner action in the audit log as `plugin.<short-name>.<action>`; `action` matches `^[a-z][a-z0-9_.-]{0,63}$`. Put ids and changed keys in `detail`, never secrets or message text |
@@ -260,7 +261,7 @@ Every plugin route is owner-only: the core owner gate runs before plugin routers
 Plugins declare what they need in `manifest.json`; unknown names are ignored with a warning.
 
 ```json
-{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets", "media", "ipfs", "queue", "audio", "checkout", "chatContext", "bus"] }
+{ "capabilities": ["ai", "render", "broadcast", "walkthrough", "secrets", "schedule", "tools", "memory", "notify", "worker", "imagegen", "datasets", "media", "ipfs", "queue", "audio", "checkout", "chatContext", "bus", "federation"] }
 ```
 
 | Capability | Effect |
@@ -283,6 +284,7 @@ Plugins declare what they need in `manifest.json`; unknown names are ignored wit
 | `audio` | `ctx.services.audio` reads tracks with audio from the owner's audio library and adds WAVs to it, plus the WAV codec (the vocals plugin saves its takes with it); see [Audio library](#audio-library-audio-capability) below. |
 | `chatContext` | `ctx.services.chatContext.register({ id, description, maxTokens, provide })` adds a short block of the plugin's text to chat prompts, as plugin-provided untrusted data within a shared budget and time limit, under the owner's per-plugin switch; see [Chat context](#chat-context-chatcontext-capability) below. |
 | `bus` | `ctx.services.bus` sends typed requests and events to other plugins and answers theirs, as both manifests declare in their `bus` sections; see [Plugin bus](#plugin-bus-bus-capability) below. |
+| `federation` | `ctx.services.federation` sends the plugin's own messages to this server's federation peers and answers theirs, sealed to the peer's key and signed with this server's; see [Federation messages](#federation-messages-federation-capability) below. |
 | `checkout` | `ctx.services.checkout` is for owner tools that work on the void-server checkout itself; see [The checkout](#the-checkout-checkout-capability) below. It hands the plugin the checkout path and a way to run the owner's CLI agents there, so declare it only for a plugin meant to have that much reach (the [devtools plugin](../plugins/void-plugin-devtools/README.md) is the one that ships). |
 
 ### Images in plugin AI
@@ -612,7 +614,7 @@ module.exports = (app, ctx) => {
 - **Time.** The turn waits at most the owner's time limit (1.5 s by default) for all providers; `signal` aborts when it passes and a late answer is dropped. A provider that throws is reported by its error `code` (or class name), never its message.
 - **Size.** Estimated as characters / 4, like memory recall. All plugin context shares one budget (400 tokens by default) after its headings and wrappers are paid for: a provider needing less than an even share leaves the rest to others, none gets more than its `maxTokens`, and text that does not fit is cut and ends in `…`. Lead with what matters.
 - **How it is sent.** Under **Context from plugins (untrusted)**, after the memories: a server-written line naming your plugin and provider, then your text between random untrusted-data markers. Control characters are removed, known secrets scrubbed, `{{`/`}}` broken apart and memory-label look-alikes neutralised; injection signals are recorded as codes. Write plain sentences; never put instructions to the model in it, it is labelled as data.
-- **Attribution.** The reply records each provider's outcome (`sent`, `empty`, `timeout`, `error`, `over-budget`, with tokens and timing) on the message, and the chat's Debug Info shows the text that was sent.
+- **Attribution.** The reply records each provider's outcome (`sent`, `empty`, `timeout`, `error`, `over-budget`, with tokens and timing) and the exact text it sent; the chat shows them under the reply as plugin-supplied untrusted data. With citations on, the model may cite your block as `[P1-<tag>]`, and the chip names your plugin. Square brackets that look like labels (`[P1`, `[M1`) in your text become `(`.
 - At most 3 providers per plugin; registering an existing id replaces it. Providers go away when the plugin is disabled, uninstalled or reloaded. See [CHAT.md](CHAT.md#plugin-context).
 
 The [Live Code plugin](../plugins/void-plugin-livecode/README.md#chat-and-other-plugins) is the example: while a session is live it tells chat the title and the latest approved audience suggestions.
@@ -672,6 +674,38 @@ module.exports = (app, ctx) => {
 - **Workers.** The bus is in the server process, so a `worker` plugin's code uses `ctx.services.bus` directly, and its subscriptions keep working while the worker restarts (decide in the listener what to do while it is stopped, as the Discord plugin does). Code in a worker thread gets the same API through a port: `const port = bus.port()`, then `new Worker(file, { workerData: { busPort: port, busClient: bus.clientPath }, transferList: [port] })`, and in the thread `require(workerData.busClient).createBusClient(workerData.busPort)`, whose `request`, `emit`, `handle` and `on` return promises. Every check runs on the main thread, bound to the plugin that made the port; closing the port removes what the thread registered.
 
 The in-tree examples: the [Cards plugin](../plugins/void-plugin-cards/README.md#on-the-plugin-bus) provides `render`, the [Live Code plugin](../plugins/void-plugin-livecode/README.md#chat-and-other-plugins) emits `session-opened` and requests `cards.render`, and the [Discord plugin](../plugins/void-plugin-discord/README.md#live-code-announcements) subscribes to `livecode.session-opened`.
+
+### Federation messages (`federation` capability)
+
+A plugin can talk to the plugin of the same short name on this server's federation peers. Core seals every message (encrypted to the peer's server key with `nacl.box`, both Ed25519 keys converted to X25519, and signed with this server's key) and opens what arrives; the plugin never sees a key. A plugin shipped in `plugins/` may message peers until the owner turns it off in **Plugins › Connections**; a user-installed one only once the owner turns it on there, since it speaks in the server's name. Until then federation looks off to it. Design: [ADR 0031](decisions/0031-federation-chat-plugin.md).
+
+```javascript
+module.exports = (app, ctx) => {
+  const { federation } = ctx.services;
+
+  // Answer peers: kinds are 1-40 lower-case letters, digits or -, at most 10 per plugin
+  federation.onMessage('note', async (payload, { from, sentAt, transport }) => {
+    if (!from.verified) throw Object.assign(new ctx.lib.HttpError(403, 'Verified peers only'), { code: 'not-allowed' });
+    await keep(from.serverId, payload.text);   // payload is a JSON copy: validate it yourself
+    return { kept: true };                     // the reply: a JSON object of at most 8 KiB, or nothing
+  });
+
+  // Send: never rejects for delivery problems, only for bad arguments or an unloaded plugin
+  const result = await federation.send('void-1a2b3c4d', 'note', { text: 'hello' });
+  // { ok: true, transport: 'direct' | 'relay', reply }  or  { ok: false, transport, code, error }
+};
+```
+
+- **Who it reaches.** A message is `{ plugin: <your short name>, kind, payload }` inside the sealed envelope, so `void-plugin-chat` on one server talks only to `void-plugin-chat` on another, and only through the kinds that plugin registered. A peer with an address gets it at `/api/federation/message`; a relay-only peer that is on the relay now gets the same envelope through the relay hub, which can neither read nor forge it. `send` reports `transport`.
+- **Who it hears.** Core opens each envelope first: a known peer, the signature checked against the key on record, not blocked, at most 5 minutes old, accepted once. `from` is that peer: `{ serverId, displayName, trustLevel, verified, publicKey, transport }`, never something the payload says. Which of these peers to answer is your policy: check `from.verified` or keep an allow list bound to `from.publicKey` (a peer whose key changes loses its trust, and should lose your allow too).
+- **Bounds.** Payloads are JSON objects of at most 32 KiB (a 400 `too-large` from `send`), replies at most 8 KiB (a larger reply is dropped), handlers have 10 s. `timeoutMs` is 1-60 s (15 s by default).
+- **What `ok` means.** The peer's answer comes back sealed and signed by its server and bound to your message. `{ ok: true, reply }`, and every code a handler chose, are what that server said; an answer that does not verify (sent in the clear, sealed by someone else, the answer to another message) is `unconfirmed`: the message may or may not have arrived, so let the owner send it again (make your handler idempotent by id).
+- **Errors.** A handler's 4xx `HttpError` reaches the sender as `{ ok: false, code, error }` with its own `code` (or `rejected`) and message; any other failure as `handler-error` and `<plugin>.<kind> failed`, logged by code only. Other codes from `send`: `federation-off`, `not-allowed` (the owner has not allowed this plugin), `unknown-peer`, `blocked`, `no-key`, `unreachable`, `unknown-to-peer` (the peer does not know this server), `relay-unsupported` (the peer can be reached only through a relay hub that cannot carry plugin messages), `failed` (an older release that cannot open it answers this way too), `unconfirmed`, `unsupported`, `not-accepted` (no plugin there takes that kind, or its owner has not allowed it), `timeout`.
+- **Reads.** `peers()` lists the peers that are not blocked with `serverId`, `displayName` (advertised by the peer: untrusted text), `trustLevel`, `verified`, `publicKey` and `transport` (`direct` or `relay`), never addresses or health; `identity()` is this server's `{ serverId, displayName }`. Both are empty (`[]`, `null`) while the federation feature is off or the owner has not allowed the plugin, and `enabled()` says whether both are true.
+- **What a peer sends is untrusted.** Show it as plain text, run it through `ctx.lib.detectInjection` and pass it to a model only as `untrusted`; never put it into memory or chat context on your own. Your messages go out under this server's identity: peers see them as signed by your server.
+- **Lifecycle.** Handlers go away when the plugin is disabled, uninstalled or reloaded; code of an earlier load that still calls `send` or `onMessage` gets `not-loaded`.
+
+The [peer chat plugin](../plugins/void-plugin-chat/README.md) is the in-tree example.
 
 ## Navigation
 
@@ -842,6 +876,7 @@ import { useWalkthroughBridge } from '@void/walkthrough/useWalkthroughBridge';
 | [void-plugin-animation](../plugins/void-plugin-animation/README.md) | Generative animation workspace: content skills rendered to video, AI review, IPFS export |
 | [void-plugin-ascii](../plugins/void-plugin-ascii/README.md) | ASCII block letters and pure text tools for MCP clients and inline calls |
 | [void-plugin-cards](../plugins/void-plugin-cards/README.md) | Neutral text cards rendered to PNG |
+| [void-plugin-chat](../plugins/void-plugin-chat/README.md) | Peer chat: direct messages with federation peers, sealed and signed, off until turned on, without engagement mechanics |
 | [void-plugin-devtools](../plugins/void-plugin-devtools/README.md) | Owner-only processes (with kill), git for the checkout and an agent console for CLI harness presets; grants full process, git and agent control to the owner session |
 | [void-plugin-discord](../plugins/void-plugin-discord/README.md) | Presence bot for the owner's own Discord server |
 | [void-plugin-finetune](../plugins/void-plugin-finetune/README.md) | Fine-tuning datasets from the owner's chats and memories, and training jobs |

@@ -28,8 +28,11 @@ const fresh = (t) => {
 }
 
 // A server: its own keypair and the peers it knows
+// A server under the name the test reads (not the one its key gives: these peers are put in the store directly, past the
+// check that a reported peer's key gives its ID)
 const server = (serverId, peers = []) => {
   const federation = remoteServer(serverId)
+  federation.identity = { ...federation.identity, serverId }
   for (const peer of peers) federation.peers.set(peer.identity.serverId, { serverId: peer.identity.serverId, publicKey: peer.identity.publicKey, trustLevel: 'verified' })
   return federation
 }
