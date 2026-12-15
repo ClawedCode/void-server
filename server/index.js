@@ -247,6 +247,8 @@ const recordMirror = require('./services/federation/records/record-mirror');
 const recordRemotePins = require('./services/federation/records/record-remote-pin');
 const canonService = require('./services/federation/canons/canon-service');
 const recordBurns = require('./services/federation/records/record-burns');
+// Canon proposals show the verified burns behind the records they add, read from the burn ledger (advisory only)
+require('./services/federation/canons/canon-weights').setBurnWeightSource((cids) => recordBurns.getRecordBurns().weights(cids));
 const pluginDirectory = require('./services/plugin-manager/statements/plugin-directory');
 const { sweepUnstoredPinsOnce, getRecordService } = require('./services/federation/records/record-service');
 // Federation starts after listen() (and when switched on later), in the background: never in degraded

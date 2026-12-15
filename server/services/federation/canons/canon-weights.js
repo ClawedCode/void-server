@@ -46,23 +46,33 @@ const supportWeigher = {
 }
 registerProposalWeigher(supportWeigher)
 
-// Burns: the verified token burns behind the records a proposal adds. `source(recordCid)` resolves
-// { verified, amount, txs }; null turns the weigher off.
+// Burns: the verified token burns behind the records a proposal adds (ADR 0027). `source(recordCids)` resolves a
+// Map of cid -> { verified, amount, txs, network } from what is already verified (the record burn ledger: no chain
+// read per view), asked once per weighing for every record the proposals add; null turns the weigher off. The
+// detail says how many transactions, how many of the added records have a burn and on which network they were
+// verified (absent when none is). Advisory like every weight: nothing here decides.
 const setBurnWeightSource = (source) => {
   if (!source) return unregisterProposalWeigher('burn')
+  const batches = new WeakMap() // the proposals being weighed -> their burns
   registerProposalWeigher({
     id: 'burn',
     label: 'Burned',
-    weigh: async (proposal) => {
+    weigh: async (proposal, { proposals = [proposal] }) => {
+      if (!batches.has(proposals)) batches.set(proposals, source([...new Set(proposals.flatMap((p) => p.add))]))
+      const burns = await batches.get(proposals)
       let amount = 0
       let txs = 0
+      let records = 0
+      let network = null
       for (const cid of proposal.add) {
-        const burn = await source(cid)
+        const burn = burns.get(cid)
         if (!burn?.verified || !Number.isFinite(burn.amount)) continue
+        network ||= typeof burn.network === 'string' ? burn.network : null
         amount += burn.amount
         txs += Array.isArray(burn.txs) ? burn.txs.length : 0
+        records++
       }
-      return { value: amount, detail: { txs } }
+      return { value: amount, detail: { txs, records, ...(network && { network }) } }
     }
   })
 }
