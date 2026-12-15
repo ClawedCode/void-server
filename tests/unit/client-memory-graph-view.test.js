@@ -62,6 +62,8 @@ test('a memory from someone else is dated by when it was received, and never rep
   assert.equal(isImported(own), false)
   assert.equal(importedLabel({ source: 'record' }), 'from a record')
   assert.equal(importedLabel({ source: 'web' }), 'from the web')
+  assert.equal(importedLabel({ source: 'calendar-import' }), 'from a calendar file')
+  assert.equal(importedLabel({ source: 'calendar' }), null)
   assert.equal(learnedAt(peer), Date.parse('2026-02-01T00:00:00Z'), 'the date it carries is the sender\'s claim')
   assert.equal(learnedAt({ ...peer, receivedAt: undefined }), 0)
 

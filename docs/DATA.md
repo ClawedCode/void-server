@@ -53,6 +53,7 @@ data/
 ├── void-plugin-vocals/ # Vocals plugin: takes/<id>.json and <id>.wav, the Piper model setting (see below)
 ├── void-plugin-blender/ # Blender plugin: renders/<id>.json and <id>.png|.mp4, the Blender path setting (see below)
 ├── void-plugin-knowledge/ # Knowledge plugin: sources.json, the ledger of reference sources and their revisions (see below)
+├── void-plugin-calendar/ # Calendar plugin: events.json, the owner's events and time zone (see below)
 ├── ai-providers.json   # AI provider configuration, including API keys, and the vector size per embedding model (embeddingModels) (0600)
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget, turn logs kept per chat
 ├── chat-index.json     # Cache of the chat list (title, dates, counts per chat); rebuilt from data/chats/ (see below)
@@ -484,6 +485,14 @@ Ids are `<base36 time>-<12 hex digits>`. At most 500 renders are kept; the page 
 | `sources.json` | The ledger of reference sources ([README](../plugins/void-plugin-knowledge/README.md)), written atomically (0600), one change at a time: `{ version: 1, sources: [...] }`. Each source: `id` (`src_` + 12 hex digits), `kind` (`wikipedia` or `page`), `title`, `url`, for Wikipedia `lang` and `key` (the article's title key), `addedAt`, `lastCheckedAt`, `lastCheckedRevisionId` (Wikipedia, when a check found the same text), `archived`, and `revisions`, oldest first and never removed. Each revision: `n`, `retrievedAt`, `revisionId` and `revisionTimestamp` (Wikipedia; a page's Last-Modified as `revisionTimestamp`), `permalink`, `license` (`{ title, url }`, Wikipedia), `etag`, `lastModified`, `contentHash`, `chars`, `hiddenRemoved` (hidden and control characters taken out), `truncated` (more than 200 passages), `signals` (injection signal codes found), `changes` (`{ added, kept, replaced, retired }`), `chunks` (`{ memoryId, hash, signals, supersedes? }` per passage, in order), `retired` (memory ids of the previous revision's passages with no successor), `missing` (passages of the previous revision whose memory had been deleted, written again) and `linkErrors` (supersession links that could not be made). |
 
 The passages' text is in the memory graph (scope `plugin:knowledge`, source `web`), not here. **Delete** on the Knowledge page removes a source's entry together with the memories of all its revisions. Deleting the file instead forgets the sources and revisions but leaves their memories in the graph; adding a source again stores a fresh first revision.
+
+### Calendar plugin (`data/void-plugin-calendar/`)
+
+| File | Contents |
+|------|----------|
+| `events.json` | The owner's events ([README](../plugins/void-plugin-calendar/README.md)), written atomically (0600), one change at a time: `{ version: 1, settings: { timeZone }, events: [...] }`. `timeZone` is the owner's IANA zone (labels, all-day events, chat). Each event: `id` (`evt_` + 12 hex digits), `uid` (its iCalendar UID: `<id>@void-server`, or the imported file's), `title`, `notes`, `allDay`; a timed event `start` and `end` (ISO instants, `end` null for a moment) and `timeZone` (the zone it was entered or imported in); an all-day event `startDate` and `endDate` (`YYYY-MM-DD`, last day inclusive); `source` (`manual` or `ics`), `signals` (injection signal codes of imported text), `createdAt`, `updatedAt`, and `memoryId` and `rememberedAt` once the owner turned it into a memory. At most 5,000 events. |
+
+A remembered event's memory is in the memory graph (id `mem_cal_` + the event's 12 hex digits, source `calendar`, or the untrusted `calendar-import` for an imported event), not here; deleting the event or the file leaves it. Deleting the file forgets every event and resets the time zone to the server's.
 
 ### Peer chat (`data/void-plugin-chat/`)
 

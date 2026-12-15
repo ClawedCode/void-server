@@ -16,6 +16,7 @@ const { readJson, writeJsonAtomic, writeFileAtomic, updateJson, withLock } = req
 const { runMigrations } = require('./lib/migrations');
 const { wrapUntrusted, detectInjection } = require('./lib/input-sanitizer');
 const { scrub, secretKinds } = require('./lib/scrub');
+const { cleanPluginText } = require('./services/plugin-context');
 const { parseJsonFromModel } = require('./lib/fenced-json');
 const { loadPluginManifest, resolveServerEntry, minServerVersionError } = require('./lib/plugin-manifest');
 const agentSafety = require('./lib/agent-safety');
@@ -414,7 +415,7 @@ function buildPluginContext({ manifest, pluginName, mountPath, core, inTree = fa
       assertSafeId, isSafeId, resolveInside, asyncRoute, HttpError, createErrorHandler, rateLimit,
       readJson, writeJsonAtomic, writeFileAtomic, updateJson, withLock,
       wrapUntrusted, detectInjection, parseJsonFromModel, agentSafety: pluginAgentSafety(dataDir),
-      scrubSecrets: scrub, secretKinds,
+      scrubSecrets: scrub, secretKinds, neutralizeText: cleanPluginText,
       parseLimit, parsePage, pageResult
     },
     audit: pluginAudit(core, short),

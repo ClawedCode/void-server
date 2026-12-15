@@ -1,0 +1,9 @@
+{
+  "name": "void-plugin-calendar",
+  "version": "0.1.0",
+  "description": "Local events with time zones, chat context and memories for void-server",
+  "main": "server/index.js",
+  "private": true,
+  "keywords": ["void-plugin", "calendar", "events", "memory"],
+  "license": "ISC"
+}

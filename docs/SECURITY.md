@@ -382,7 +382,7 @@ Canons are signed curation lists of published records that the owner may subscri
 
 ### Memories From Someone Else
 
-A memory whose source is `federation`, `marketplace`, `record` or `web` (written by a peer, the marketplace, another author's record, or a web page a plugin fetched) is untrusted data wherever it is used ([MEMORIES.md](MEMORIES.md#memories-from-someone-else)):
+A memory whose source is `federation`, `marketplace`, `record`, `web` or `calendar-import` (written by a peer, the marketplace, another author's record, a web page a plugin fetched, or someone else's calendar file) is untrusted data wherever it is used ([MEMORIES.md](MEMORIES.md#memories-from-someone-else)):
 
 - **The mark sticks.** `PUT /api/memories/:id` refuses (400, nothing written) a `source` that differs from such a memory's, including `null` and an empty string, so an edit cannot turn it into the owner's own text and lift it out of the untrusted block in chat. No update sets the source `record` on any memory and Hygiene → Backfill refuses it, since that source alone marks a memory as imported from a record.
 - **Not re-exported.** Federation export (`/memories/export`, delta sync, the gated export, relay publish and bootstrap push) leaves these memories out in its query, withdrawn or kept ones included: an export is signed by this server's wallet and names this server as each item's source, so passing them on would vouch for someone else's text, or keep spreading a record its author withdrew. IPFS pinning (single, collection, publishing to a pinning service) refuses them, and auto-pin and the marketplace top list leave them out in the query; a pinned memory file carries no source, so it would read as this server's.
@@ -566,6 +566,16 @@ Inline calls (`server/lib/inline-tools.js`, `ctx.services.tools.expandInline`, [
 - **Titles**: the page or article title is cleaned like the text (hidden characters, secrets, template braces) before it heads passages or the chat source line.
 - **Chat sizing**: the offer is cut to the provider's 300-token cap by the plugin itself, at word boundaries, and **What chat would see** shows that exact text.
 - **Audit**: `plugin.knowledge.source.add` (id, kind, host, passage and flagged counts), `.refresh` (id, kind, changed, revision number and change counts) `.archive` (id, archived) and `.delete` (id, kind, revision count, memories removed). Never titles, URLs' paths or text.
+
+## Calendar Plugin
+
+`plugins/void-plugin-calendar` keeps the owner's events ([README](../plugins/void-plugin-calendar/README.md)). Capability: `chatContext`.
+
+- **Routes** (all owner-only via `ctx.guards.requireOwner`, under `/api/calendar`): `GET /events`, `POST /events`, `PUT /events/:id`, `DELETE /events/:id`, `PUT /settings`, `POST /import` (at most 10 a minute), `GET /export.ics`, `GET /events/:id/memory`, `POST /events/:id/remembered`. Ids pass `assertSafeId`; the data path is built with `resolveInside`. The manifest raises the body cap to 3 MB for imports; the parser refuses a file over 1 MiB.
+- **Calendar files are untrusted input**: bounded before they are read (1 MiB, 100,000 lines, components nested at most 8 deep, 1,000 events), parsed line by line in linear time, nothing in them fetched or run (no remote `TZID` or attachment URLs are followed, `VTIMEZONE` definitions are ignored for the runtime's zone data), and a malformed line costs its event only. Titles and notes pass core's plugin-text neutralisation (`ctx.lib.neutralizeText`), are cleaned (hidden and control characters, template braces) and checked for injection signals; a flagged event is never offered to chat and cannot become a memory until the owner edits it. Only signal codes are kept.
+- **Chat**: the `upcoming` provider sends titles and times of the next 7 days (at most 8 events, 200 tokens), never notes, and only for messages about time or naming one of those events; under the shared plugin-context budget and wrapping ([Plugin Chat Context and Plugin Bus](#plugin-chat-context-and-plugin-bus)); off with the plugin's switch on Plugins › Connections.
+- **Memories only on request**: the plugin has no memory capability. A passed event becomes a memory only when the owner clicks Remember; the page stores it through the core memory API under the owner's key, with an id fixed per event so it cannot be made twice, and the plugin only records which id it became (refusing any other, and refusing an event not over yet or flagged). A memory from an imported event is someone else's text: it is neutralised again, gets the untrusted source `calendar-import` (recall marks it, federation export leaves it out), and the page shows its full text and asks before storing it. The owner's own events give the source `calendar`. Export escapes every line break, a lone CR included, so no text can end a content line.
+- **Audit**: `plugin.calendar.event.create` (id, all-day), `.update` (id, all-day), `.delete` (id), `.remember` (id, memory id), `.import` (imported, duplicate and flagged counts), `.export` (count) and `.settings` (keys). Never titles or notes.
 
 ## Live Code Plugin
 

@@ -21,12 +21,12 @@ test('isUntrustedSource names federation, marketplace and record sources only', 
   for (const s of ['manual', 'chat', 'llm-extracted', 'mcp', 'chat-fold', undefined, null]) assert.equal(isUntrustedSource(s), false)
 })
 
-test('every inbox kind but model writes an untrusted source; web text a plugin stores is untrusted too', () => {
+test('every inbox kind but model writes an untrusted source; web text and calendar imports a plugin stores are too', () => {
   const { SOURCE_LABEL } = require('../../server/services/memory-inbox')
-  const { UNTRUSTED_SOURCES, WEB_SOURCE } = require('../../server/services/memory-record-state')
+  const { UNTRUSTED_SOURCES, WEB_SOURCE, CALENDAR_IMPORT_SOURCE } = require('../../server/services/memory-record-state')
   const { model, ...others } = SOURCE_LABEL
   assert.equal(isUntrustedSource(model), false)
-  assert.deepEqual(new Set([...Object.values(others), WEB_SOURCE]), UNTRUSTED_SOURCES)
+  assert.deepEqual(new Set([...Object.values(others), WEB_SOURCE, CALENDAR_IMPORT_SOURCE]), UNTRUSTED_SOURCES)
 })
 
 test('owner memories format exactly as before', () => {
