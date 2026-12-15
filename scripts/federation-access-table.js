@@ -35,8 +35,10 @@ const accessOf = (route) => {
   const feature = handles.find(h => h.tokenFeature)?.tokenFeature
   const unlessField = handles.find(h => h.adminUnlessBodyField)?.adminUnlessBodyField
 
+  const { requireOwner } = require('../server/middleware/require-owner')
   let who = 'Anyone'
-  if (admin && feature) who = `Admin, then a wallet proof at ${tierOf(feature)}`
+  if (handles.includes(requireOwner)) who = 'Owner (owner key or owner sign-in)'
+  else if (admin && feature) who = `Admin, then a wallet proof at ${tierOf(feature)}`
   else if (admin) who = 'Admin'
   else if (feature) who = `A wallet proof at ${tierOf(feature)}`
   else if (levels) who = `Admin, or a peer at ${levels.map(l => `\`${l}\``).join(' or ')} with a request proof`
