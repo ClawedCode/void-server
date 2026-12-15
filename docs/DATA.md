@@ -386,7 +386,7 @@ Deleting the file forgets the jobs and the capability answer; it does not unpin 
 
 ### Plugin statements (`data/federation/plugin-statements/`)
 
-Signed plugin listings, reviews and retractions, the owner's own and those pulled from peers ([PLUGINS.md](PLUGINS.md#discovering-plugins), [ADR 0023](decisions/0023-signed-plugin-statements.md)). Your own statements are append-only, like the published records beside it. What peers sent is held within quotas: statements by the peer's bound wallets and at most 2 other authors per peer, at most 500 per peer (past it, that peer's oldest goes), 200 per author and 5,000 in all (past it, the peer holding the most gives up its oldest, and a statement from that peer itself is refused). Each pull first drops what blocked and removed peers sent.
+Signed plugin listings, reviews and retractions, the owner's own and those pulled from peers ([PLUGINS.md](PLUGINS.md#discovering-plugins), [ADR 0023](decisions/0023-signed-plugin-statements.md)). Your own statements are append-only, like the published records beside it. What peers sent is held within quotas: statements by the peer's bound wallets and at most 2 other authors per peer, across pulls (each pull drops the others past 2, oldest first, including wallets no longer bound), at most 500 per peer (past it, that peer's oldest goes), 200 per author and 5,000 in all (past it, the peer holding the most gives up its oldest, and a statement from that peer itself is refused). Each pull first drops what blocked and removed peers sent.
 
 | File | Contents |
 |------|----------|
@@ -397,11 +397,11 @@ The index is rebuilt from the log on first use; each object is checked against i
 
 ### Plugin directory pulls (`data/federation/plugin-directory.json`)
 
-The last pull of plugin statements from peers, written atomically: `lastPull` (when the last pull ended) and `peers`, by server id, `{ at, ok, received, rejected, skipped, refused, wallets, bindingError? }` (`refused`: over that peer's quotas; `wallets`: the wallets its binding bound to it; `bindingError`: why its binding did not count) or `{ at, ok: false, error, wallets }` (an HTTP status or a fixed phrase, never the peer's own text).
+The last pull of plugin statements from peers, written atomically: `lastPull` (when the last pull ended) and `peers`, by server id, `{ at, ok, received, rejected, skipped, refused, dropped, wallets, bindingError? }` (`refused`: over that peer's quotas; `dropped`: statements dropped because their authors were past the peer's allowance of unbound authors; `wallets`: the wallets its binding bound to it, kept from the last binding when the binding route did not answer; `bindingError`: why its binding did not count) or `{ at, ok: false, error, wallets, dropped }` (an HTTP status or a fixed phrase, never the peer's own text). Entries for peers no longer in the peer list are pruned at each pull. Deleting it only clears what the Discover tab shows of past pulls and which wallets peers last bound; the next pull reads every binding again.
 
 ### Wallet binding (`data/federation/wallet-binding.json`)
 
-This server's wallet binding as served to peers ([FEDERATION.md](FEDERATION.md#plugin-listings-and-reviews)), written atomically: `{ binding }`, the signed document. It is signed again when the wallets that signed this server's statements, or the server key, change. Deleting it only makes the next peer request sign a new one. Entries for peers no longer in the peer list are pruned at each pull. Deleting it only clears what the Discover tab shows of past pulls.
+This server's wallet binding as served to peers ([FEDERATION.md](FEDERATION.md#plugin-listings-and-reviews)), written atomically: `{ binding, wanted, serverId, serverKey }`. `binding` is the signed document (null when no wallet could sign), and `wanted` is the wallets it was built for, including any that could not sign. It is signed again only when those wallets or the server key change, so a wallet that cannot sign does not make every request sign a new binding. Deleting the file only makes the next peer request sign a new one.
 
 ### Record burns (`data/federation/record-burns.json`)
 

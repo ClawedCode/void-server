@@ -9,9 +9,10 @@
  * origin is "own" (signed on this server) or "peer:<server id>". Own statements are append-only: nothing here
  * drops one, and a retraction is a new statement. What peers sent is held within quotas, so no peer can crowd out
  * the others:
- *   - authors per peer: a peer serves only what its own wallets signed. Its wallets bound to it (a wallet binding
- *     both sides signed, see federation/wallet-binding.js; at most 8) are always taken, and at most
- *     maxUnboundPerOrigin other authors besides, so a peer making fresh keys speaks with only a few voices;
+ *   - authors per peer: a peer serves only what its own wallets signed. Its wallets bound to it now (a wallet
+ *     binding both sides signed, see federation/wallet-binding.js; at most 8) are taken, and at most
+ *     maxUnboundPerOrigin other authors besides; limitAuthors() holds a peer to that across pulls, so a peer that
+ *     binds new wallets every time cannot pile up authors;
  *   - at most maxPerOrigin statements per peer: past it, that peer's oldest statement makes room;
  *   - at most maxPerAuthor statements per author from peers;
  *   - at most maxHeld statements in all: past it, a statement from a peer holding fewer than the peer holding
@@ -202,6 +203,31 @@ const createStatementStore = ({ dir = dataPath('federation', 'plugin-statements'
     return { cid, statement, added: !known, newOrigin: true };
   });
 
+  /**
+   * Hold a peer to its bound wallets (`bound`, at most 8 by the binding format) and maxUnboundPerOrigin other
+   * authors, across pulls: authors no longer bound count as others again, and the others past the allowance are
+   * dropped as this peer's sources, those whose newest statement is oldest first. So a peer that binds new wallets
+   * on every pull never holds more than its current bound wallets and a couple of others. Resolves how many
+   * statements were dropped.
+   */
+  const limitAuthors = (origin, bound) => withLock(LOCK, async () => {
+    await load();
+    const newest = new Map();
+    for (const cid of byOrigin.get(origin) || []) {
+      const { author, createdAt } = held.get(cid).statement;
+      if (!bound.has(author) && (newest.get(author) || '') < createdAt) newest.set(author, createdAt);
+    }
+    const over = new Set([...newest].sort((a, b) => b[1].localeCompare(a[1])).slice(maxUnboundPerOrigin).map(([author]) => author));
+    let dropped = 0;
+    for (const cid of [...(byOrigin.get(origin) || [])]) {
+      const entry = held.get(cid);
+      if (!over.has(entry.statement.author)) continue;
+      await drop(entry, origin);
+      dropped++;
+    }
+    return dropped;
+  });
+
   /** Drop every peer source `keep(origin)` refuses (a blocked or removed peer). Resolves how many were dropped. */
   const prune = (keep) => withLock(LOCK, async () => {
     await load();
@@ -249,7 +275,7 @@ const createStatementStore = ({ dir = dataPath('federation', 'plugin-statements'
     return load();
   });
 
-  return { put, prune, list, get, bytesOf, counts, reload, dir };
+  return { put, limitAuthors, prune, list, get, bytesOf, counts, reload, dir };
 };
 
 let shared = null;

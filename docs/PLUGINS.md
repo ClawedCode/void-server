@@ -937,7 +937,7 @@ A plugin installed from a listing is never updated from the latest GitHub releas
 
 ### Reviews
 
-**Write a review** signs a rating from 1 to 5, the version you used and what you used the plugin for, with your wallet. You have one current review per plugin: **Replace your review** signs a new one, and **Retract** signs a retraction. Nothing signed is deleted; a replaced or retracted review stays in the store and stops counting. Reviews are summarised per trust tier ("Trusted peers ★4.5 (2) · Verified peers ★3.0 (1)"), never as one average over everyone, and each review is listed with its signer and source.
+**Write a review** signs a rating from 1 to 5, the version you used and what you used the plugin for, with your wallet. You have one current review per plugin: **Replace your review** signs a new one, and **Retract** signs a retraction. Nothing signed is deleted; a replaced or retracted review stays in the store and stops counting. Reviews are summarised per trust tier ("Trusted peers ★4.5 (2) · Verified peers ★3.0 (1)"), never as one average over everyone, and each review is listed with its signer and source. The summary counts one voice per server, not one per wallet. You are one voice. A peer's own wallets together are one voice, and the other authors it passed on are at most one more. Each voice counts its newest review; the others are listed with "Not in the summary".
 
 ### Publishing a listing
 

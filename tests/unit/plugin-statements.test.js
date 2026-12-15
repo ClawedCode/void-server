@@ -263,7 +263,7 @@ const makeDirectory = (t, overrides = {}) => {
     now: tick,
     ...overrides
   })
-  return { directory, store, blocked, installs, enabled }
+  return { directory, store, blocked, installs, enabled, stateFile: path.join(stateDir, 'state.json'), bindingFile: path.join(stateDir, 'wallet-binding.json') }
 }
 
 const pluginOf = (view) => view.plugins.find(p => p.name === 'void-plugin-loom')
@@ -427,8 +427,8 @@ test('a pull asks verified and trusted peers with a direct address, and keeps on
   const result = await directory.pull()
   const routes = ['/api/federation/wallet-binding', '/api/federation/plugin-statements']
   assert.deepEqual(asked, ['void-trusted', 'void-verified'].flatMap(id => routes.map(route => [id, route, true])))
-  assert.deepEqual(result.peers['void-trusted'], { at: result.peers['void-trusted'].at, ok: true, received: 1, rejected: 2, skipped: 1, refused: 0, wallets: [] })
-  assert.deepEqual(result.peers['void-verified'], { at: result.peers['void-verified'].at, ok: false, error: 'HTTP 404', wallets: [] })
+  assert.deepEqual(result.peers['void-trusted'], { at: result.peers['void-trusted'].at, ok: true, received: 1, rejected: 2, skipped: 1, refused: 0, dropped: 0, wallets: [] })
+  assert.deepEqual(result.peers['void-verified'], { at: result.peers['void-verified'].at, ok: false, error: 'HTTP 404', wallets: [], dropped: 0 })
   const held = await store.list()
   assert.equal(held.length, 1)
   assert.deepEqual(held[0].origins, ['peer:void-trusted'])
@@ -473,6 +473,74 @@ test('a pull takes the authors the peer\'s binding binds to it, and only two oth
   assert.equal(refusedResult.received, 2)
 })
 
+test('probe: a peer that binds 8 new wallets on every pull never holds more than its current 8 and 2 others', async (t) => {
+  const peerServer = serverIdentity(42)
+  const peer = { serverId: peerServer.serverId, endpoint: 'https://rotate.example', trustLevel: 'trusted', publicKey: peerServer.publicKey }
+  let round = []
+  const { directory, store } = makeDirectory(t, {
+    peers: { all: () => [peer] },
+    fetchPeer: async (p, route) => {
+      if (route === '/api/federation/wallet-binding') {
+        round = Array.from({ length: 8 }, () => freshKey())
+        const binding = buildBinding({ serverId: peer.serverId, serverKey: peer.publicKey, wallets: round.map(k => k.author), createdAt: tick().toISOString(), signServer: peerServer.sign, signWallet: (w, m) => round.find(k => k.author === w).sign(m) })
+        return { ok: true, data: { binding } }
+      }
+      return { ok: true, data: { statements: round.map(k => reviewBy(k, 1, 'Bad.').bytes.toString()) } }
+    }
+  })
+  const authorsHeld = async () => new Set((await store.list()).filter(e => e.origins.includes(`peer:${peer.serverId}`)).map(e => e.statement.author)).size
+  for (let pull = 0; pull < 5; pull++) {
+    await directory.pull()
+    assert.ok(await authorsHeld() <= 10, `pull ${pull}: ${await authorsHeld()} authors`)
+  }
+  assert.equal(await authorsHeld(), 10)
+  // The current 8 are the bound ones; the 2 kept besides are the newest of the rest
+  const held = (await store.list()).map(e => e.statement.author)
+  assert.ok(round.every(k => held.includes(k.author)))
+  // Of the 8 summarised voices this could have been, the peer is one voice, and its unbound authors at most one more
+  assert.deepEqual(pluginOf(await directory.view()).summary, [{ tier: 'trusted', count: 2, mean: 1 }])
+})
+
+test('one server, one voice: a peer\'s bound wallets count once, its other authors at most once more', async (t) => {
+  const peerServer = serverIdentity(43)
+  const peer = { serverId: peerServer.serverId, endpoint: 'https://voices.example', trustLevel: 'trusted', publicKey: peerServer.publicKey }
+  const binding = buildBinding({ serverId: peer.serverId, serverKey: peer.publicKey, wallets: [alice.author, bob.author], createdAt: tick().toISOString(), signServer: peerServer.sign, signWallet: (w, m) => [alice, bob].find(k => k.author === w).sign(m) })
+  const older = reviewBy(alice, 2, 'Meh.')
+  const newer = reviewBy(bob, 5, 'Great.')
+  const others = [reviewBy(freshKey(), 1, 'x'), reviewBy(freshKey(), 3, 'y')]
+  const { directory } = makeDirectory(t, {
+    peers: { all: () => [peer] },
+    fetchPeer: async (p, route) => (route === '/api/federation/wallet-binding'
+      ? { ok: true, data: { binding } }
+      : { ok: true, data: { statements: [older, newer, ...others].map(r => r.bytes.toString()) } })
+  })
+  await directory.pull()
+  await directory.publishReview({ name: 'void-plugin-loom', repository: REPO, version: '1.0.0', rating: 4, text: 'Mine.' })
+  const plugin = pluginOf(await directory.view())
+  assert.equal(plugin.reviews.length, 5)
+  const counted = plugin.reviews.filter(r => r.counted).map(r => r.cid)
+  assert.deepEqual(counted.filter(c => c !== plugin.reviews.find(r => r.own).cid).sort(), [newer.cid, others[1].cid].sort())
+  assert.deepEqual(plugin.summary, [{ tier: 'own', count: 1, mean: 4 }, { tier: 'trusted', count: 2, mean: 4 }])
+})
+
+test('a binding that cannot be fetched keeps the wallets of the last one', async (t) => {
+  const peerServer = serverIdentity(44)
+  const peer = { serverId: peerServer.serverId, endpoint: 'https://flaky.example', trustLevel: 'trusted', publicKey: peerServer.publicKey }
+  const binding = buildBinding({ serverId: peer.serverId, serverKey: peer.publicKey, wallets: [alice.author, bob.author, me.author], createdAt: tick().toISOString(), signServer: peerServer.sign, signWallet: (w, m) => [alice, bob, me].find(k => k.author === w).sign(m) })
+  let up = true
+  const statements = [alice, bob, me].map(k => reviewBy(k, 4).bytes.toString())
+  const { directory, store } = makeDirectory(t, {
+    peers: { all: () => [peer] },
+    fetchPeer: async (p, route) => (route === '/api/federation/wallet-binding' ? (up ? { ok: true, data: { binding } } : { ok: false, status: 503 }) : { ok: true, data: { statements } })
+  })
+  await directory.pull()
+  up = false
+  const result = (await directory.pull()).peers[peer.serverId]
+  assert.deepEqual(result.wallets, binding.wallets)
+  assert.equal(result.dropped, 0)
+  assert.equal((await store.list()).length, 3)
+})
+
 test('this server binds the wallets that signed its statements, and signs again only when they change', async (t) => {
   const { directory } = makeDirectory(t)
   assert.equal(await directory.ownBinding(), null)
@@ -480,6 +548,23 @@ test('this server binds the wallets that signed its statements, and signs again 
   const binding = await directory.ownBinding()
   assert.deepEqual(verifyBinding(binding, { serverId: thisServer.serverId, publicKey: thisServer.publicKey }).wallets, [me.author])
   assert.deepEqual(await directory.ownBinding(), binding)
+})
+
+test('a held wallet that cannot sign is left out once, not signed again on every request', async (t) => {
+  let serverSigns = 0
+  const { directory, store, bindingFile } = makeDirectory(t, {
+    wallet: { author: () => me.author, holds: (a) => a === me.author || a === alice.author, sign: (author, m) => (author === me.author ? me.sign(m) : assert.fail('cannot sign')) },
+    server: { identity: () => ({ serverId: thisServer.serverId, publicKey: thisServer.publicKey }), sign: (m) => { serverSigns++; return thisServer.sign(m) } }
+  })
+  await store.put(reviewBy(alice, 3).bytes, 'own')
+  await directory.publishReview({ name: 'void-plugin-loom', repository: REPO, version: '1.0.0', rating: 4, text: 'Mine.' })
+  const first = await directory.ownBinding()
+  assert.deepEqual(first.wallets, [me.author])
+  const written = fs.statSync(bindingFile).mtimeMs
+  assert.deepEqual(await directory.ownBinding(), first)
+  assert.deepEqual(await directory.ownBinding(), first)
+  assert.equal(serverSigns, 1)
+  assert.equal(fs.statSync(bindingFile).mtimeMs, written)
 })
 
 test('a pull with federation off is refused', async (t) => {
