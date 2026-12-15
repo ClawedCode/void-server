@@ -5,6 +5,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const childProcess = require('child_process');
 const AdmZip = require('adm-zip');
 const { scanTree, summarize, formatFinding } = require('../../lib/content-scan');
@@ -22,6 +23,7 @@ const {
   extractPluginName
 } = require('./config');
 const { buildReleaseUrl, downloadFile, fetchLatestVersion } = require('./releases');
+const { normalizeCapabilities } = require('../../plugin-loader');
 
 const GIT_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -367,6 +369,141 @@ const installPlugin = async (source, options = {}) => {
   };
 };
 
+// A unique working directory beside data/plugins/, so moving the result there never crosses filesystems
+const makeWorkDir = (prefix) => {
+  fs.mkdirSync(USER_PLUGINS_DIR, { recursive: true });
+  return fs.mkdtempSync(path.join(USER_PLUGINS_DIR, `.${prefix}-`));
+};
+
+const fileSha256 = (file) => new Promise((resolve, reject) => {
+  const hash = crypto.createHash('sha256');
+  fs.createReadStream(file).on('error', reject).on('data', chunk => hash.update(chunk)).on('end', () => resolve(hash.digest('hex')));
+});
+
+// The capabilities a plugin's manifest asks for, as written: every string, known or not, sorted and unique
+const declaredCapabilities = (manifest) =>
+  [...new Set((Array.isArray(manifest?.capabilities) ? manifest.capabilities : []).filter(c => typeof c === 'string'))].sort();
+
+/**
+ * Download a plugin release archive into `workDir`, hash it, extract it, run the hidden-content scan and read
+ * its manifest. Nothing reaches data/plugins/. Resolves { ok: true, sha256, pluginPath, manifest, warnings } or
+ * { ok: false, error }. With `expectedSha256` a different archive is refused before it is extracted.
+ * @param {string} archiveUrl - https URL of a zip
+ * @param {string} workDir - Empty working directory (the caller removes it)
+ * @param {{expectedSha256?: string, download?: Function}} [options]
+ */
+const fetchArchive = async (archiveUrl, workDir, { expectedSha256, download = downloadFile } = {}) => {
+  if (!/^https:\/\//i.test(archiveUrl)) return { ok: false, error: 'A plugin archive must be an https URL' };
+  const zipFile = path.join(workDir, 'plugin.zip');
+  console.log(`📥 Downloading plugin archive from ${archiveUrl}`);
+  const downloaded = await download(archiveUrl, zipFile);
+  if (!downloaded.success) return { ok: false, error: `Download failed: ${downloaded.error}` };
+
+  const sha256 = await fileSha256(zipFile);
+  if (expectedSha256 && sha256 !== expectedSha256) {
+    return { ok: false, error: `The archive's SHA-256 is ${sha256}, not the ${expectedSha256} the listing signed: refused` };
+  }
+
+  const extractTo = path.join(workDir, 'extracted');
+  fs.mkdirSync(extractTo);
+  const extracted = (() => {
+    try {
+      return extractZip(zipFile, extractTo);
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  })();
+  if (!extracted.success || !extracted.extractedDir) return { ok: false, error: `Extraction failed: ${extracted.error || 'the archive holds no directory'}` };
+  const pluginPath = path.join(extractTo, extracted.extractedDir);
+
+  const scan = checkPluginContent(pluginPath);
+  if (!scan.ok) return { ok: false, error: scan.error };
+  const read = readPluginManifest(pluginPath);
+  if (read.error) return { ok: false, error: read.error };
+  if (!read.manifest) return { ok: false, error: 'The archive has no manifest.json' };
+  return { ok: true, sha256, pluginPath, manifest: read.manifest, warnings: scan.warnings };
+};
+
+/**
+ * What a listing would say about a release archive: its SHA-256 and what its own manifest declares. Used to
+ * publish a listing; the archive is downloaded to a temporary directory and removed again.
+ * @param {string} archiveUrl - https URL of a release zip
+ * @returns {Promise<{ok: true, sha256, name, version, description, capabilities, icon, minServerVersion, warnings} | {ok: false, error}>}
+ */
+const inspectArchive = async (archiveUrl, options = {}) => {
+  const workDir = makeWorkDir('inspect');
+  const result = await fetchArchive(archiveUrl, workDir, options)
+    .finally(() => fs.rmSync(workDir, { recursive: true, force: true }));
+  if (!result.ok) return result;
+  const { manifest } = result;
+  return {
+    ok: true,
+    sha256: result.sha256,
+    name: manifest.name,
+    version: manifest.version,
+    description: typeof manifest.description === 'string' ? manifest.description : '',
+    capabilities: declaredCapabilities(manifest),
+    icon: manifest.nav?.icon,
+    minServerVersion: manifest.minServerVersion,
+    warnings: result.warnings
+  };
+};
+
+/**
+ * Install a plugin from a signed listing the owner confirmed (ADR 0023). The archive must hash to the listing's
+ * SHA-256, pass the hidden-content scan, and carry a manifest whose name and version are the listing's and whose
+ * capabilities are all ones the listing showed the owner. Anything else is refused and nothing is installed.
+ * @param {{name, version, archive, sha256, capabilities: string[], cid, author}} listing - The verified listing
+ * @param {{download?: Function}} [options]
+ */
+const installFromListing = async (listing, options = {}) => {
+  const { name, version, archive, sha256, capabilities, cid, author } = listing;
+  const nameValidation = validatePluginName(name);
+  if (!nameValidation.valid) return { success: false, error: nameValidation.error };
+  if (getPluginPath(name)) return { success: false, error: `Plugin "${name}" is already installed` };
+
+  const workDir = makeWorkDir('listing-install');
+  const result = await (async () => {
+    const fetched = await fetchArchive(archive, workDir, { expectedSha256: sha256, download: options.download });
+    if (!fetched.ok) return { success: false, error: fetched.error };
+    const { manifest } = fetched;
+    if (manifest.name !== name) return { success: false, error: `The archive's manifest names "${manifest.name}", not "${name}": refused` };
+    if (manifest.version !== version) return { success: false, error: `The archive's manifest is version ${manifest.version}, not ${version}: refused` };
+    const extra = declaredCapabilities(manifest).filter(c => !capabilities.includes(c));
+    if (extra.length) return { success: false, error: `The plugin asks for capabilities the listing did not show: ${extra.join(', ')}. Refused` };
+
+    const pluginPath = path.join(USER_PLUGINS_DIR, name);
+    if (getPluginPath(name)) return { success: false, error: `Plugin "${name}" is already installed` };
+    moveDirectory(fetched.pluginPath, pluginPath);
+
+    const config = loadConfig();
+    config[name] = {
+      enabled: true,
+      mountPath: manifest.defaultMountPath || `/${name.replace('void-plugin-', '')}`,
+      installedAt: new Date().toISOString(),
+      installedFrom: archive,
+      installedVersion: version,
+      listing: { cid, author, sha256 },
+      navConfig: {
+        navSection: manifest.nav?.section ?? null,
+        navTitle: manifest.nav?.title || name.replace('void-plugin-', '').replace(/-/g, ' '),
+        navIcon: manifest.nav?.icon || 'box'
+      }
+    };
+    saveConfig(config);
+    console.log(`✅ Plugin "${name}" installed from listing ${cid}`);
+    return {
+      success: true,
+      plugin: name,
+      requiresRestart: true,
+      warnings: fetched.warnings,
+      capabilities: normalizeCapabilities(manifest.capabilities),
+      message: `Plugin "${name}" installed. Restart required to activate.`
+    };
+  })().finally(() => fs.rmSync(workDir, { recursive: true, force: true }));
+  return result;
+};
+
 /**
  * Uninstall a plugin (remove directory or symlink)
  * @param {string} pluginName - Plugin name to uninstall
@@ -421,5 +558,7 @@ module.exports = {
   installFromGitToPath,
   installPlugin,
   resolveCatalogVersion,
-  uninstallPlugin
+  uninstallPlugin,
+  inspectArchive,
+  installFromListing
 };

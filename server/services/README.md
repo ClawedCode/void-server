@@ -13,7 +13,7 @@ Business logic behind the Express routes in `server/routes/`. Shared helpers liv
 | Federation (identity, peers, DHT, relay, memory and audio sync, marketplace, token gate, the Overview snapshot) | `federation/` |
 | IPFS | `ipfs-service.js` (memory pinning: `federation/memory-ipfs-service.js`) |
 | Wallet and ritual signing | `wallet/` (its HTTP routes: `server/routes/wallet.js`) |
-| Plugin install, updates, catalog | `plugin-manager/` |
+| Plugin install, updates, catalog; signed plugin listings and reviews | `plugin-manager/`, `plugin-manager/statements/` |
 | Plugin capabilities (`ctx.services.*`, wired by `server/plugin-loader.js`) | `plugin-api/` |
 | Image generation | `imagegen/` |
 | Audio | `audio-library-service.js`, `audio-render-service.js`, `audio-engine-service.js` (the engine registry: Tone.js, Strudel), `audio-samples-service.js` (Strudel sample files in `data/audio/samples/`), `soundtrack-analysis-service.js` |

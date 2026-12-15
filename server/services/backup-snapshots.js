@@ -63,12 +63,13 @@ const DEFAULT_EXCLUDES = [
 // Backed up, but never rewritten or deleted by a restore: the audit log is append-only.
 const RESTORE_PRESERVES = ['/audit/'];
 
-// Published records are append-only too, but a restore must still bring them to a machine that
-// lacks them: files missing on disk are added, files on disk are never overwritten or deleted,
-// and the log gains the snapshot's lines it does not have.
-const RECORDS_DIR = 'federation/records/';
-const RECORDS_LOG = `${RECORDS_DIR}log.jsonl`;
-const isRecordPath = (rel) => rel.startsWith(RECORDS_DIR);
+// Published records and plugin statements (ADR 0023) are append-only too, but a restore must still
+// bring them to a machine that lacks them: files missing on disk are added, files on disk are never
+// overwritten or deleted, and each log gains the snapshot's lines it does not have.
+const APPEND_ONLY_DIRS = ['federation/records/', 'federation/plugin-statements/'];
+const APPEND_ONLY_LOGS = new Set(APPEND_ONLY_DIRS.map(dir => `${dir}log.jsonl`));
+const isRecordPath = (rel) => APPEND_ONLY_DIRS.some(dir => rel.startsWith(dir));
+const isAppendLog = (rel) => APPEND_ONLY_LOGS.has(rel);
 
 const DEFAULT_SNAPSHOT_SETTINGS = { path: null, keepLast: 5, keepDaily: 7, keepWeekly: 4, exclude: [] };
 const DEFAULT_MIRROR_SETTINGS = { path: null, keepLast: 5, keepDaily: 14, keepWeekly: 8 };
@@ -560,7 +561,7 @@ const planRestore = async ({ dataDir, root, id, excludePaths = [] }) => {
       add.push(rel);
     } else if (isRecordPath(rel)) {
       const same = stats.isFile() && (await hashFile(target)).sha256 === entry.sha256 && (stats.mode & 0o777) === parseMode(entry.mode);
-      const lines = !same && stats.isFile() && rel === RECORDS_LOG
+      const lines = !same && stats.isFile() && isAppendLog(rel)
         ? missingLogLines(await readText(resolveInside(dir, 'data', ...toNative(rel))), await readText(target)).length
         : 0;
       if (same) unchanged++;
@@ -662,7 +663,7 @@ const applyRestore = async ({ dataDir, root, id, plan, deleteExtra = false }) =>
   // Resolves how many lines it appended.
   const mergeLog = async (rel) => {
     const append = async () => {
-      if (rel !== RECORDS_LOG) throw new Error('Only the published-records log can be merged');
+      if (!isAppendLog(rel)) throw new Error('Only an append-only log (published records, plugin statements) can be merged');
       const target = resolveInside(base, ...toNative(rel));
       await ensureRealDir(base, path.dirname(target));
       const stats = await fsp.lstat(target).catch(missingOk);

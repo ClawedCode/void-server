@@ -1,12 +1,12 @@
-import { Download, Package } from 'lucide-react';
+import { Compass, Package } from 'lucide-react';
 import { Tabs } from '../ui';
 
-// Installed / Available tabs
-const PluginTabs = ({ activeTab, setActiveTab, installedCount, availableCount }) => (
+// Installed / Discover tabs (Discover keeps the id 'available' so a saved tab choice still opens it)
+const PluginTabs = ({ activeTab, setActiveTab, installedCount }) => (
   <Tabs
     tabs={[
       { id: 'installed', label: `Installed (${installedCount})`, icon: Package },
-      { id: 'available', label: `Available (${availableCount})`, icon: Download },
+      { id: 'available', label: 'Discover', icon: Compass },
     ]}
     value={activeTab}
     onChange={setActiveTab}

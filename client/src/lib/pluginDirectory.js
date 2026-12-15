@@ -1,0 +1,105 @@
+// The plugin directory (ADR 0023) as the Discover tab shows it: who signed a statement, how it reached this
+// server, what a plugin asks for, and the install confirmation the server checks. No DOM, so it runs under Node.
+
+// What each capability gives a plugin (docs/PLUGINS.md#capabilities), in one line for the install dialog
+export const CAPABILITY_INFO = {
+  ai: 'Run prompts through your AI provider',
+  render: 'Render HTML to images in a sandboxed browser',
+  broadcast: 'Send live events to your open pages',
+  walkthrough: 'Ship walkthrough scenarios',
+  secrets: 'Store and read its own encrypted secrets',
+  schedule: 'Run recurring jobs',
+  tools: 'Add tools to the MCP server for AI agents',
+  memory: 'Read shared memories from your memory graph',
+  notify: 'Add notifications',
+  worker: 'Keep a long-running worker going',
+  imagegen: 'Generate images with your generators',
+  datasets: 'Read all your chats and memories in bulk',
+  media: 'Render code to video and run media checks',
+  ipfs: 'Pin files on your IPFS node',
+  queue: 'Keep time-slotted work queues',
+  audio: 'Read and add to your audio library',
+  checkout: 'Work on the void-server checkout and run your CLI agents there',
+};
+
+// Capabilities that reach the owner's private data or the server itself: shown first and marked
+export const SENSITIVE_CAPABILITIES = new Set([
+  'datasets',
+  'checkout',
+  'secrets',
+  'memory',
+  'tools',
+]);
+
+export const TIER_LABELS = {
+  own: 'You',
+  trusted: 'Trusted peer',
+  verified: 'Verified peer',
+  other: 'Not verified',
+};
+
+// A wallet key shortened for a label: first and last four characters
+export const shortKey = key =>
+  typeof key === 'string' && key.length > 12 ? `${key.slice(0, 4)}…${key.slice(-4)}` : key || '';
+
+// Who signed a statement, as a label
+export const signerLabel = statement =>
+  statement.own ? 'You' : `Wallet ${shortKey(statement.author)}`;
+
+// How a statement reached this server: "via Tee (trusted), void-b2c3 (seen)"
+export const viaLabel = statement => {
+  if (statement.own) return 'Signed on this server';
+  if (!statement.via?.length) return '';
+  const names = statement.via.map(v => `${v.name || v.serverId} (${v.trustLevel})`);
+  return `via ${names.join(', ')}`;
+};
+
+// A listing's capabilities for the install dialog: sensitive first, each with what it gives, unknown ones marked
+export const describeCapabilities = (capabilities = []) =>
+  [...capabilities]
+    .map(name => ({
+      name,
+      info: CAPABILITY_INFO[name] || 'Not known to this server: the plugin gets nothing for it',
+      sensitive: SENSITIVE_CAPABILITIES.has(name),
+      known: Object.hasOwn(CAPABILITY_INFO, name),
+    }))
+    .sort((a, b) => Number(b.sensitive) - Number(a.sensitive) || a.name.localeCompare(b.name));
+
+// The confirmation the server checks: exactly what the dialog showed
+export const confirmationFor = (pluginName, listing) => ({
+  name: pluginName,
+  sha256: listing.sha256,
+  capabilities: [...listing.capabilities],
+});
+
+// One line per trust tier, best first: "Trusted peers ★4.5 (2)"
+const TIER_PLURAL = {
+  own: 'You',
+  trusted: 'Trusted peers',
+  verified: 'Verified peers',
+  other: 'Others',
+};
+export const summaryLines = (summary = []) =>
+  summary.map(s => `${TIER_PLURAL[s.tier] || s.tier} ★${s.mean.toFixed(1)} (${s.count})`);
+
+// Stars for a rating, filled and empty
+export const stars = rating => '★'.repeat(rating) + '☆'.repeat(Math.max(0, 5 - rating));
+
+// The owner's current review of a plugin, if any
+export const ownReview = plugin => plugin.reviews.find(r => r.own) || null;
+
+// A plugin's short name for headings
+export const pluginTitle = plugin => plugin.name.replace(/^void-plugin-/, '');
+
+// Filter by a search text over name, repository, descriptions and listing categories
+export const matchesSearch = (plugin, text) => {
+  const q = text.trim().toLowerCase();
+  if (!q) return true;
+  const fields = [
+    plugin.name,
+    plugin.repository,
+    plugin.catalog?.description,
+    ...plugin.listings.flatMap(l => [l.description, l.category]),
+  ];
+  return fields.some(f => typeof f === 'string' && f.toLowerCase().includes(q));
+};

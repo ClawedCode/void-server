@@ -68,7 +68,9 @@ const startApp = async (t, deps = {}) => {
 const ROUTES = [
   ['GET', ''], ['GET', '/manifest'], ['POST', '/install', { plugin: 'void-plugin-c' }], ['DELETE', '/void-plugin-a'],
   ['PUT', '/void-plugin-a/enable', { enabled: false }], ['PUT', '/void-plugin-a/config', { navTitle: 'X' }],
-  ['GET', '/updates'], ['GET', '/void-plugin-a/check-update'], ['POST', '/void-plugin-a/update', {}]
+  ['GET', '/updates'], ['GET', '/void-plugin-a/check-update'], ['POST', '/void-plugin-a/update', {}],
+  ['GET', '/directory'], ['POST', '/directory/reviews', {}], ['POST', '/directory/listings', {}],
+  ['POST', '/directory/retract/bafkreia', {}], ['POST', '/directory/refresh', {}], ['POST', '/directory/install', {}]
 ]
 
 test('every plugin route needs the owner', async (t) => {
@@ -85,7 +87,7 @@ test('changes name requireOwner themselves, not only the app-wide gate', () => {
     .filter(layer => layer.route)
     .filter(layer => layer.route.stack.some(s => s.name === 'requireOwner'))
     .map(layer => `${Object.keys(layer.route.methods)[0].toUpperCase()} ${layer.route.path}`)
-  assert.deepEqual(guarded.sort(), ['DELETE /:name', 'POST /:name/update', 'POST /install', 'PUT /:name/config', 'PUT /:name/enable'])
+  assert.deepEqual(guarded.sort(), ['DELETE /:name', 'POST /:name/update', 'POST /directory/install', 'POST /directory/listings', 'POST /directory/refresh', 'POST /directory/retract/:cid', 'POST /directory/reviews', 'POST /install', 'PUT /:name/config', 'PUT /:name/enable'])
 })
 
 test('GET /api/plugins merges runtime status and hides loader internals', async (t) => {

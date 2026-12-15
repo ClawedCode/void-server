@@ -9,7 +9,7 @@ import { SECTION_PRESETS } from '../components/plugins/sectionPresets';
 import PluginStatusBanners from '../components/plugins/PluginStatusBanners';
 import PluginTabs from '../components/plugins/PluginTabs';
 import InstalledPluginsTab from '../components/plugins/InstalledPluginsTab';
-import AvailablePluginsTab from '../components/plugins/AvailablePluginsTab';
+import DiscoverPluginsTab from '../components/plugins/DiscoverPluginsTab';
 import InstallUrlModal from '../components/plugins/InstallUrlModal';
 import PluginConfigModal from '../components/plugins/PluginConfigModal';
 import { confirm, PageHeader, Spinner } from '../components/ui';
@@ -39,7 +39,6 @@ const PluginManager = () => {
 
   // Plugin data state
   const [installedPlugins, setInstalledPlugins] = useState([]);
-  const [availablePlugins, setAvailablePlugins] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // UI state
@@ -128,7 +127,6 @@ const PluginManager = () => {
     const data = await apiJson('/api/plugins').catch(() => null);
     if (data) {
       setInstalledPlugins(data.installed || []);
-      setAvailablePlugins(data.available || []);
     }
     setLoading(false);
   }, []);
@@ -231,6 +229,18 @@ const PluginManager = () => {
     } else {
       toast.error(result.error || 'Failed to install plugin');
     }
+  };
+
+  // A plugin installed from a signed listing on the Discover tab
+  const handleListingInstalled = result => {
+    if (result.rebuilding) {
+      setRebuilding(result.plugin);
+      toast.loading('Rebuilding client bundle...', { id: 'rebuild', duration: 60000 });
+    } else {
+      setPendingChanges(prev => [...prev, { type: 'install', plugin: result.plugin }]);
+      toast.success(result.message, { duration: 5000 });
+    }
+    fetchPlugins();
   };
 
   // Handle install from URL
@@ -385,7 +395,6 @@ const PluginManager = () => {
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         installedCount={installedPlugins.length}
-        availableCount={availablePlugins.length}
       />
 
       {/* Loading State */}
@@ -411,10 +420,11 @@ const PluginManager = () => {
       )}
 
       {!loading && activeTab === 'available' && (
-        <AvailablePluginsTab
-          availablePlugins={availablePlugins}
+        <DiscoverPluginsTab
           installing={installing}
-          handleInstall={handleInstall}
+          handleCatalogInstall={handleInstall}
+          onInstalled={handleListingInstalled}
+          onScanWarnings={showScanWarnings}
         />
       )}
 

@@ -20,7 +20,7 @@ const InstalledPluginsTab = ({
         <Box className="w-12 h-12 mx-auto mb-4 text-[var(--color-text-secondary)]" />
         <p className="text-[var(--color-text-secondary)]">No plugins installed</p>
         <button onClick={() => setActiveTab('available')} className="btn btn-secondary mt-4">
-          Browse Available Plugins
+          Discover plugins
         </button>
       </div>
     ) : (
