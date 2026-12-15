@@ -467,7 +467,7 @@ The passages' text is in the memory graph (scope `plugin:knowledge`, source `web
 |------|----------|
 | `events.json` | The owner's events ([README](../plugins/void-plugin-calendar/README.md)), written atomically (0600), one change at a time: `{ version: 1, settings: { timeZone }, events: [...] }`. `timeZone` is the owner's IANA zone (labels, all-day events, chat). Each event: `id` (`evt_` + 12 hex digits), `uid` (its iCalendar UID: `<id>@void-server`, or the imported file's), `title`, `notes`, `allDay`; a timed event `start` and `end` (ISO instants, `end` null for a moment) and `timeZone` (the zone it was entered or imported in); an all-day event `startDate` and `endDate` (`YYYY-MM-DD`, last day inclusive); `source` (`manual` or `ics`), `signals` (injection signal codes of imported text), `createdAt`, `updatedAt`, and `memoryId` and `rememberedAt` once the owner turned it into a memory. At most 5,000 events. |
 
-A remembered event's memory is in the memory graph (id `mem_cal_` + the event's 12 hex digits, source `calendar`), not here; deleting the event or the file leaves it. Deleting the file forgets every event and resets the time zone to the server's.
+A remembered event's memory is in the memory graph (id `mem_cal_` + the event's 12 hex digits, source `calendar`, or the untrusted `calendar-import` for an imported event), not here; deleting the event or the file leaves it. Deleting the file forgets every event and resets the time zone to the server's.
 
 ### Peer chat (`data/void-plugin-chat/`)
 

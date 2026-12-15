@@ -81,6 +81,17 @@ test('export writes UTC times with the event\'s zone, dates with an exclusive en
   assert.deepEqual(back.map(e => [e.uid, e.title, e.notes, e.start, e.end, e.timeZone, e.startDate, e.endDate]), events.map(e => [e.uid, e.title, e.notes, e.start || null, e.end || null, e.timeZone || null, e.startDate || null, e.endDate || null]))
 })
 
+test('export escapes semicolons, commas and backslashes, and every line break a lone CR included', () => {
+  const event = { uid: 'cr@void-server', title: 'a;b,c' + String.fromCharCode(92) + 'd', notes: 'one\rEND:VEVENT\r\ntwo\nthree', allDay: true, startDate: '2026-12-01', endDate: '2026-12-01', createdAt: '2026-12-01T00:00:00.000Z' }
+  const text = toIcs([event])
+  const B = String.fromCharCode(92)
+  assert.ok(text.includes(`SUMMARY:a${B};b${B},c${B}${B}d\r\n`), text)
+  assert.ok(text.includes(`DESCRIPTION:one${B}nEND:VEVENT${B}ntwo${B}nthree\r\n`), text)
+  const [back] = parseIcs(text, opts).events
+  assert.equal(back.title, event.title)
+  assert.equal(back.notes, 'one\nEND:VEVENT\ntwo\nthree')
+})
+
 test('folding never splits a character', () => {
   const folded = fold('SUMMARY:' + '☕'.repeat(40))
   for (const part of folded.split('\r\n ')) assert.doesNotMatch(Buffer.from(part).toString(), /�/)

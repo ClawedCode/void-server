@@ -18,7 +18,10 @@ The `upcoming` provider offers chat the events of the next 7 days, at most 8, as
 
 ## Remembering an event
 
-Once an event is over, **Remember** (the bookmark button) turns it into a memory with one click: its title (and notes) as the text, "Calendar event: <when> (<zone>)" as the context, dated when the event started, tagged `calendar` and `event`, source `calendar`, in the shared scope like any memory you write. Nothing becomes a memory on its own, and an event that has not ended yet cannot.
+Once an event is over, **Remember** (the bookmark button) turns it into a memory with one click: its title (and notes) as the text, "Calendar event: <when> (<zone>)" as the context, dated when the event started, tagged `calendar` and `event`, in the shared scope like any memory you write. Nothing becomes a memory on its own, and an event that has not ended yet (or a flagged one) cannot.
+
+- **An event you entered** is your own text: one click, source `calendar`.
+- **An event from a calendar file** is someone else's text, even after you edit it. Remember first shows the exact text the memory will hold (the card shortens long notes) and asks; the text passes core's plugin-text neutralisation (`ctx.lib.neutralizeText`: marker brackets, control characters, secrets, template and citation-label syntax), and the memory gets the source `calendar-import`. Like a peer's or a web page's memory, recall marks it as untrusted data and it is never exported to peers as this server's own (see [docs/MEMORIES.md](../../docs/MEMORIES.md#memories-from-someone-else)).
 
 The memory's id is fixed per event (`mem_cal_` and the event's id), so clicking twice, or on two devices, cannot make two memories. The plugin has no memory capability of its own: the page asks the plugin what the memory is (`GET /events/:id/memory`), stores it through the core memory API as the owner, then records the memory id on the event. Deleting the event later leaves the memory; deleting the memory leaves the event marked **Remembered**.
 
@@ -29,7 +32,7 @@ The memory's id is fixed per event (`mem_cal_` and the event's id), so clicking 
 - Events with a date become all-day events (the file's exclusive end date becomes an inclusive last day); events with a time in UTC are read as such; a `TZID` the runtime knows (aliases and a leading `/` included) is used as the event's zone. A zone it does not know (a Windows name, a custom `VTIMEZONE`) and a time without a zone are read in your zone, and the summary says how many. `VTIMEZONE` definitions in the file are not read.
 - A repeating event (`RRULE`) is imported as its first occurrence only, and counted; changed occurrences (`RECURRENCE-ID`) and cancelled events are skipped; an event without a readable start is skipped with the reason.
 - An event already here (same `UID`, or same title and start when the file has no `UID`) is not added again, so importing a file twice, or importing an export, adds nothing.
-- Text is cleaned (hidden and control characters out, template braces broken). An imported event whose title or notes show prompt-injection signals is marked **Flagged**: it is not offered to chat and cannot be remembered until you edit it (your edit makes it your text).
+- Text passes core's plugin-text neutralisation and is then cleaned (hidden and control characters, CRs included, out; template braces broken). An imported event whose title or notes show prompt-injection signals is marked **Flagged**: it is not offered to chat and cannot be remembered until you edit it (your edit makes it your text).
 - The file is parsed line by line within those bounds; a malformed line skips its event, never the file. Something that is not a calendar file, nests components more than 8 deep or closes them out of order is refused (422).
 
 **Export .ics** downloads every event as `void-calendar.ics`: timed events in UTC with `X-VOID-TIMEZONE` naming the zone they were entered in (read back by an import here), all-day events as dates, each with its `UID`.
@@ -50,7 +53,7 @@ All owner-only, under `/api/calendar`.
 | `POST /import` | `{ ics }` (the file's text) → `{ imported, duplicates, flagged, skipped: { reason: count }, recurring, zonesAssumed, truncated, zone }` |
 | `GET /export.ics` | Every event as a calendar file |
 | `GET /events/:id/memory` | The memory a passed event becomes (409 not over yet or already remembered, 422 flagged) |
-| `POST /events/:id/remembered` | `{ memoryId }`: record that it became that memory (must be its fixed id) |
+| `POST /events/:id/remembered` | `{ memoryId }`: record that it became that memory (must be its fixed id; refused like the request above for an event not over yet or flagged) |
 
 Audited: `plugin.calendar.event.create`, `.update`, `.delete`, `.remember` (event id, and the memory id), `.import` (counts), `.export` (count) and `.settings` (changed keys). Never titles or notes.
 

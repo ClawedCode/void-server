@@ -21,7 +21,7 @@ const IMPORTS_PER_MINUTE = 10
 const MEMORY_ID = /^mem_cal_[0-9a-f]{12}$/
 
 function createRouter ({ express, store, lib, audit, requireOwner, now = () => Date.now() }) {
-  const { assertSafeId, rateLimit, HttpError, detectInjection } = lib
+  const { assertSafeId, rateLimit, HttpError, detectInjection, neutralizeText } = lib
   const router = express.Router()
   router.use(requireOwner)
 
@@ -116,8 +116,9 @@ function createRouter ({ express, store, lib, audit, requireOwner, now = () => D
       let duplicates = 0
       let flagged = 0
       for (const raw of parsed.events) {
-        const title = ev.cleanText(raw.title, ev.MAX_TITLE) || 'Untitled event'
-        const notes = ev.cleanText(raw.notes, ev.MAX_NOTES)
+        // Someone else's text: core's plugin-text neutralisation, then the plugin's own cleaning and caps
+        const title = ev.cleanText(neutralizeText(raw.title), ev.MAX_TITLE) || 'Untitled event'
+        const notes = ev.cleanText(neutralizeText(raw.notes), ev.MAX_NOTES)
         const key = `${title}|${raw.start || raw.startDate}`
         if ((raw.uid && known.has(raw.uid)) || (!raw.uid && sameAs.has(key))) { duplicates++; continue }
         if (data.events.length >= MAX_EVENTS) break
@@ -148,17 +149,20 @@ function createRouter ({ express, store, lib, audit, requireOwner, now = () => D
     const event = await eventOf(req.params.id)
     const zone = await store.zone()
     if (event.memoryId) throw Object.assign(new HttpError(409, 'This event is already a memory'), { memoryId: event.memoryId })
-    if (ev.endsAt(event, zone) > now()) throw new HttpError(409, 'This event has not happened yet: it can become a memory once it is over')
-    if (event.signals?.length) throw new HttpError(422, 'This imported event looks like instructions to a model: edit it first if it is yours')
-    res.json({ success: true, memory: ev.memoryOf(event, { zone }) })
+    const refusal = ev.rememberRefusal(event, { zone, now: now(), HttpError })
+    if (refusal) throw refusal
+    res.json({ success: true, memory: ev.memoryOf(event, { zone, neutralize: neutralizeText }) })
   })
 
   router.post('/events/:id/remembered', async (req, res) => {
     const { id } = await eventOf(req.params.id)
     const { memoryId } = req.body || {}
+    const zone = await store.zone()
     const event = await store.update((data) => {
       const found = data.events.find(e => e.id === id)
       if (!found) throw new HttpError(404, 'No such event')
+      const refusal = ev.rememberRefusal(found, { zone, now: now(), HttpError })
+      if (refusal) throw refusal
       if (typeof memoryId !== 'string' || !MEMORY_ID.test(memoryId) || memoryId !== ev.memoryIdOf(found)) throw new HttpError(400, 'memoryId must be the memory this event becomes')
       found.memoryId = memoryId
       found.rememberedAt = found.rememberedAt || new Date(now()).toISOString()

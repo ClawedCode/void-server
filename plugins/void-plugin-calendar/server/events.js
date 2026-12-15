@@ -16,9 +16,11 @@ const MAX_SPAN_DAYS = 366
 const HIDDEN = /[\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]|[\u{E0000}-\u{E007F}]/gu
 const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g // eslint-disable-line no-control-regex
 
-/** Text made safe to store and show: hidden and control characters out, template braces broken, trimmed, capped */
+/** Text made safe to store and show: CRLF to LF, lone CRs, hidden and control characters out, template braces broken, trimmed, capped */
 const cleanText = (value, max) => String(value ?? '')
   .normalize('NFC')
+  .replace(/\r\n/g, '\n')
+  .replace(/\r/g, '')
   .replace(HIDDEN, '')
   .replace(CONTROL, '')
   .replace(/\{(?=\{)/g, '{ ')
@@ -124,26 +126,48 @@ function viewOf (event, { zone, now }) {
   }
 }
 
+// The memory source of an event the owner entered (their own) and of one from a calendar file someone else wrote
+// (untrusted: core's memory-record-state UNTRUSTED_SOURCES lists it, so recall marks it and it is never exported
+// as this server's own)
+const OWN_SOURCE = 'calendar'
+const IMPORT_SOURCE = 'calendar-import'
+
 /** Deterministic memory id for an event: turning it into a memory twice cannot make two */
 const memoryIdOf = (event) => `mem_cal_${event.id.slice('evt_'.length)}`
 
-/** The memory a passed event becomes: dated at the event, in the owner's words, with when and where it came from */
-function memoryOf (event, { zone }) {
+/**
+ * Why an event cannot become a memory (an HttpError), or null: it has not ended yet (409) or its imported text was
+ * flagged (422). The page's request for the memory and its report that it stored one are both checked.
+ */
+function rememberRefusal (event, { zone, now, HttpError }) {
+  if (endsAt(event, zone) > now) return new HttpError(409, 'This event has not happened yet: it can become a memory once it is over')
+  if (event.signals?.length) return new HttpError(422, 'This imported event looks like instructions to a model: edit it first if it is yours')
+  return null
+}
+
+/**
+ * The memory a passed event becomes: dated at the event, with when and where it came from. An event from a calendar
+ * file is someone else's text: its text passes core's plugin-text neutralisation (`neutralize`, ctx.lib.neutralizeText)
+ * and the memory gets the untrusted source `calendar-import`; the owner's own events keep `calendar`.
+ */
+function memoryOf (event, { zone, neutralize }) {
+  const imported = event.source === 'ics'
   const when = whenLabel(event, event.allDay ? zone : event.timeZone)
   const tz = event.allDay ? '' : ` (${event.timeZone})`
+  const text = event.notes ? `${event.title}\n\n${event.notes}` : event.title
   return {
     id: memoryIdOf(event),
     content: {
-      text: event.notes ? `${event.title}\n\n${event.notes}` : event.title,
-      context: `Calendar event: ${when}${tz}${event.source === 'ics' ? ', imported from a calendar file' : ''}`,
+      text: imported ? neutralize(text) : text,
+      context: `Calendar event: ${when}${tz}${imported ? ', imported from a calendar file' : ''}`,
       impact: '',
       significance: 'normal'
     },
     timestamp: new Date(startsAt(event, zone)).toISOString(),
     tags: ['calendar', 'event'],
-    source: 'calendar',
+    source: imported ? IMPORT_SOURCE : OWN_SOURCE,
     importance: 0.5
   }
 }
 
-module.exports = { MAX_TITLE, MAX_NOTES, cleanText, newId, timesFromInput, textFromInput, whenLabel, viewOf, endsAt, startsAt, memoryIdOf, memoryOf }
+module.exports = { MAX_TITLE, MAX_NOTES, cleanText, newId, timesFromInput, textFromInput, whenLabel, viewOf, endsAt, startsAt, memoryIdOf, memoryOf, rememberRefusal }

@@ -40,6 +40,31 @@ const ZoneSelect = ({ id, value, onChange, zones, disabled }) => (
   </select>
 );
 
+// The memory source core treats as someone else's text (server: memory-record-state.js UNTRUSTED_SOURCES)
+const IMPORT_SOURCE = 'calendar-import';
+
+// Remembering an imported event: the exact text the memory will hold, and that it will be marked as not the owner's
+const confirmImported = memory =>
+  confirm({
+    title: 'Remember an imported event?',
+    body: (
+      <div className="space-y-2">
+        <p>
+          This event came from a calendar file, so the memory is marked as someone else&apos;s text.
+          It will hold exactly:
+        </p>
+        <pre
+          className="max-h-64 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded border border-border p-2 text-text-primary"
+          data-testid="calendar-remember-text"
+        >
+          {memory.content.text}
+        </pre>
+        <p className="text-xs">{memory.content.context}</p>
+      </div>
+    ),
+    confirmLabel: 'Remember',
+  });
+
 const iconButton = 'btn btn-secondary btn-sm touch-target disabled:opacity-50';
 
 // Adding or editing an event: local date and time in a named zone; the server turns them into an instant
@@ -221,8 +246,11 @@ const EventRow = ({ event, zone, zones, onChanged }) => {
     const data = await request(`/events/${event.id}/memory`, {
       failure: 'This event cannot become a memory',
     });
+    // Someone else's text: show all of it (the card clamps notes) and ask before it becomes a memory
+    const agreed =
+      data && (data.memory.source !== IMPORT_SOURCE || (await confirmImported(data.memory)));
     const created =
-      data &&
+      agreed &&
       (await apiJson('/api/memories', { method: 'POST', body: data.memory })
         .then(() => true)
         .catch(err => {

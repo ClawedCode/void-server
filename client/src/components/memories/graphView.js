@@ -62,13 +62,14 @@ export const reviewOriginLabel = origin =>
     peer: 'from a federation peer',
   })[origin] || origin;
 
-// Memories written by someone else: a federation peer, the marketplace, a published record or a web page a plugin
-// fetched (server: memory-record-state.js UNTRUSTED_SOURCES)
+// Memories written by someone else: a federation peer, the marketplace, a published record, a web page a plugin
+// fetched or an event from someone else's calendar file (server: memory-record-state.js UNTRUSTED_SOURCES)
 const IMPORTED_SOURCES = {
   federation: 'from a peer',
   marketplace: 'from IPFS',
   record: 'from a record',
   web: 'from the web',
+  'calendar-import': 'from a calendar file',
 };
 export const isImported = memory => Boolean(memory && IMPORTED_SOURCES[memory.source]);
 export const importedLabel = memory => IMPORTED_SOURCES[memory?.source] || null;

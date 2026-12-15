@@ -63,7 +63,9 @@ function parseLine (line) {
 
 /** TEXT value unescaped: \n \N \, \; \\ */
 const unescapeText = (value) => value.replace(/\\([nN,;\\])/g, (m, c) => (c === 'n' || c === 'N' ? '\n' : c))
-const escapeText = (value) => value.replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n')
+// TEXT escaped (RFC 5545 3.3.11): backslash, semicolon and comma get a backslash; every line break, a lone CR
+// included, is \n (a raw CR would end the content line on import)
+const escapeText = (value) => value.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r\n|\r|\n/g, '\\n')
 
 /**
  * A DTSTART/DTEND value: { date } for a DATE, { ms } for a time it can place, plus `assumed: true` when the zone was

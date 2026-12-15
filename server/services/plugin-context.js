@@ -211,4 +211,4 @@ function citePluginContext (entries, reply) {
   })
 }
 
-module.exports = { collectPluginContext, shareBudget, summarizeEntries, citePluginContext, EMPTY }
+module.exports = { collectPluginContext, shareBudget, summarizeEntries, citePluginContext, cleanPluginText: clean, EMPTY }
