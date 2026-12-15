@@ -23,8 +23,8 @@ export const ProposedVersion = ({ version }) => (
 );
 
 // Every fork of a canon: the version it splits after and each branch, which the owner can choose to follow (or,
-// for the branch followed now, keep)
-export const ForkBranches = ({ forks, onFollow, busy }) => (
+// for the branch followed now, keep, unless `keepable` is false: a fork the owner already settled)
+export const ForkBranches = ({ forks, onFollow, busy, keepable = true }) => (
   <ul className="space-y-3" data-testid="canon-forks">
     {forks.map(fork => (
       <li key={fork.at} className="space-y-2 min-w-0">
@@ -44,7 +44,7 @@ export const ForkBranches = ({ forks, onFollow, busy }) => (
                   Followed
                 </span>
               )}
-              {onFollow && (
+              {onFollow && (keepable || !branch.followed) && (
                 <button
                   type="button"
                   className={BTN}

@@ -22,9 +22,9 @@ const rec = (n) => cidOf(Buffer.from(`record ${n}`))
 
 // One server: its own data dir, wallet keys, IPFS blocks (shared between servers when `network` is given), peers
 // (other servers reached through their peer routes), a recording importer and an in-memory graph
-function server(t, { keys, network = null, name = 'server', limits }) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `canon-${name}-`))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+function server(t, { keys, network = null, name = 'server', limits, dir: kept = null }) {
+  const dir = kept ?? fs.mkdtempSync(path.join(os.tmpdir(), `canon-${name}-`))
+  if (!kept) t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const byKey = new Map(keys.map((k) => [k.key, k]))
   const blocks = network ?? new Map()
   const features = new Set(['wallet', 'federation', 'ipfs'])
@@ -79,7 +79,7 @@ function server(t, { keys, network = null, name = 'server', limits }) {
     now: () => new Date(Date.UTC(2026, 11, 13, 0, 0, tick++)),
     limits
   })
-  return { service, blocks, features, peers, imports, memories, outcomes, serverId: name, endpoint: `http://${name}.test` }
+  return { service, dir, blocks, features, peers, imports, memories, outcomes, serverId: name, endpoint: `http://${name}.test` }
 }
 const peerOf = (s) => ({ serverId: s.serverId, trustLevel: 'trusted', endpoint: s.endpoint, service: s.service })
 const rejectsWith = (promise, status, pattern) => assert.rejects(promise, (e) => e.status === status && (!pattern || pattern.test(e.message)))
@@ -472,6 +472,14 @@ const handedOver = async (t) => {
   return { founder, c, blocks, reader, g, h, next }
 }
 const heldCount = async (service, canon) => (await service.docsFor(canon)).docs.length
+// A peer that lists `cids` (a function, read at each sync) and serves any block of `blocks`
+const lister = (blocks, cids, served = []) => ({ serverId: 'source', trustLevel: 'trusted', endpoint: 'http://source.test', service: {
+  docsFor: async (canon, offset) => (offset ? { docs: [], next: null } : { docs: cids(), next: null }),
+  docBytes: async (cid) => {
+    served.push(cid)
+    return blocks.get(cid) ?? null
+  }
+} })
 
 test('flood: an old key\'s siblings before the pin are never stored, and the stewards\' next version still lands', async (t) => {
   const { founder, blocks, reader, g, h, next } = await handedOver(t)
@@ -506,15 +514,19 @@ test('self-approved pending spam: one waiting version per key, the newer replaci
   const raise = next(b, h, { threshold: 2 })
   await reader.service.importDoc(raise.cid)
   assert.equal((await reader.service.syncCanon(g.cid)).head, raise.cid)
-  // b, a minority steward now, signs eight versions after the head and approves each one itself
+  // b, a minority steward now, signs eight versions after the head and approves each one itself; a peer lists them
   const spam = []
+  const listed = []
+  reader.peers.push(lister(blocks, () => listed))
   for (let i = 0; i < 8; i++) {
     spam.push(next(b, raise, { threshold: 2 }))
-    await reader.service.importDoc(spam[i].cid)
-    await rejectsWith(reader.service.importDoc(published(blocks, b, { kind: 'approve', canon: g.cid, target: spam[i].cid }).cid), 400, /own author/)
+    listed.push(spam[i].cid, published(blocks, b, { kind: 'approve', canon: g.cid, target: spam[i].cid }).cid)
+    await reader.service.syncCanon(g.cid)
   }
+  await rejectsWith(reader.service.importDoc(listed[15]), 400, /own author/)
   const docs = (await reader.service.docsFor(g.cid)).docs
   assert.deepEqual(spam.filter((v) => docs.includes(v.cid)).map((v) => v.cid), [spam[7].cid], 'only b\'s newest waits')
+  assert.equal(listed.filter((cid, i) => i % 2 && docs.includes(cid)).length, 0, 'no self-approval is kept')
   // c's version waits beside it, and counts once b approves it
   const honest = next(c, raise, { threshold: 2 })
   await reader.service.importDoc(honest.cid)
@@ -546,8 +558,15 @@ test('an honest canon is never capped: the pin advances and the history before t
   assert.deepEqual((await early.service.docsFor(g.cid)).docs.sort(), [g.cid, h.cid, side.cid].sort(), 'each branch is its first version')
   const { sync } = await early.service.subscribe(g.cid, { head: h.cid })
   assert.equal(sync.head, prev.cid)
+  // The fork the owner settled stays in view, each branch as its first version, so the choice can be changed
   const docs = (await early.service.docsFor(g.cid)).docs
-  assert.ok(!docs.includes(side.cid), 'the side branch went')
+  assert.ok(docs.includes(side.cid), 'the other branch stays')
+  const view = await early.service.view(g.cid)
+  assert.deepEqual(view.earlierForks[0].branches.map((br) => [br.cid, br.followed]).sort(), [[h.cid, true], [side.cid, false]].sort())
+  await early.service.follow(g.cid, side.cid)
+  assert.equal((await early.service.view(g.cid)).head, side.cid)
+  await early.service.follow(g.cid, h.cid)
+  assert.equal((await early.service.view(g.cid)).head, prev.cid, 'and back, the hand-over\'s line fetched forward again')
 })
 
 test('flood: throwaway keys cannot push out proposals of keys with standing', async (t) => {
@@ -616,7 +635,9 @@ test('16 founder siblings before a pin: the fork is shown, and the honest hand-o
   assert.ok((await reader.service.view(g.cid)).forkPoints[0].branches.some((br) => br.cid === h.cid))
   const { sync } = await reader.service.subscribe(g.cid, { head: h.cid })
   assert.equal(sync.head, v3.cid, 'the walk goes on along the chosen branch')
-  assert.deepEqual((await reader.service.docsFor(g.cid)).docs.sort(), [g.cid, h.cid, v3.cid].sort())
+  const docs = (await reader.service.docsFor(g.cid)).docs
+  assert.ok(docs.includes(h.cid) && docs.includes(v3.cid))
+  assert.equal(siblings.filter((v) => docs.includes(v.cid)).length, 2, 'the other branches of the fork chosen at: two per key')
   // Following works the same way for a server that never imported it
   const other = server(t, { keys: [], name: 'other', network: blocks })
   other.peers.push(...reader.peers)
@@ -657,22 +678,21 @@ test('an attacker branch with fresh stewards at every level keeps only its first
 test('a key that signs two versions after the same one forks the canon; a third is refused unless the owner asks', async (t) => {
   const { blocks, reader, g, h, next } = await handedOver(t)
   const x = next(b, h)
-  await reader.service.importDoc(x.cid)
-  await reader.service.syncCanon(g.cid)
+  const listed = [x.cid]
+  reader.peers.push(lister(blocks, () => listed))
+  assert.equal((await reader.service.syncCanon(g.cid)).head, x.cid)
   const x2 = next(b, h)
   const x3 = next(b, h)
-  reader.peers.push({ serverId: 'source', trustLevel: 'trusted', endpoint: 'http://source.test', service: {
-    docsFor: async (canon, offset) => (offset ? { docs: [], next: null } : { docs: [x2.cid, x3.cid], next: null }),
-    docBytes: async (cid) => blocks.get(cid) ?? null
-  } })
+  listed.push(x2.cid, x3.cid)
   const held = await reader.service.syncCanon(g.cid)
   assert.equal(held.forked, true, 'b alone signed two versions after the hand-over')
   const docs = (await reader.service.docsFor(g.cid)).docs
   assert.ok(docs.includes(x.cid) && docs.includes(x2.cid) && !docs.includes(x3.cid))
-  // The owner asks for x3: it takes x2's place, never x's (the line)
+  // The owner asks for x3: kept beside them, nothing evicted
   await reader.service.importDoc(x3.cid)
+  await reader.service.syncCanon(g.cid)
   const after = (await reader.service.docsFor(g.cid)).docs
-  assert.ok(after.includes(x.cid) && after.includes(x3.cid) && !after.includes(x2.cid))
+  assert.ok(after.includes(x.cid) && after.includes(x2.cid) && after.includes(x3.cid))
 })
 
 test('a refusal is remembered per canon, and only when nothing here could change it', async (t) => {
@@ -736,12 +756,37 @@ test('a late counted sibling of the version followed holds the canon until the o
   const x4 = next(b, x)
   await reader.service.importDoc(x4.cid)
   assert.equal((await reader.service.syncCanon(g.cid)).head, x.cid)
-  // The owner keeps x: the fork is settled by the owner, y goes, and x's line is followed again
+  // The owner keeps x: the fork is settled by the owner, and x's line is followed again; y stays in view
   await reader.service.follow(g.cid, x.cid)
   const after = await reader.service.view(g.cid)
   assert.equal(after.forked, false)
   assert.equal(after.head, x4.cid)
-  assert.ok(!(await reader.service.docsFor(g.cid)).docs.includes(y.cid))
+  assert.deepEqual(after.earlierForks[0].branches.map((br) => [br.cid, br.followed]).sort(), [[x.cid, true], [y.cid, false]].sort())
+})
+
+test('the owner\'s choice can always be changed: follow x, then y, then a version deep on y, then back to x', async (t) => {
+  const { c, blocks, reader, g, h, next } = await handedOver(t)
+  const x = next(b, h)
+  const x4 = next(b, x)
+  const y = next(c, h)
+  const y4 = next(c, y)
+  const y5 = next(c, y4)
+  const listed = [x.cid, y.cid, x4.cid, y4.cid, y5.cid]
+  reader.peers.push(lister(blocks, () => listed))
+  assert.equal((await reader.service.syncCanon(g.cid)).forked, true)
+  assert.equal((await reader.service.follow(g.cid, x.cid)).sync.head, x4.cid)
+  // A wrong (or tricked) choice is not final: y is still held, and following it fetches its line forward
+  assert.equal((await reader.service.follow(g.cid, y.cid)).sync.head, y5.cid)
+  // So is a version deep on a branch not held here: fetched back to a held version, checked step by step
+  assert.equal((await reader.service.follow(g.cid, x4.cid)).sync.head, x4.cid)
+  await reader.service.follow(g.cid, y4.cid)
+  assert.equal((await reader.service.view(g.cid)).head, y5.cid)
+  // And back to x, through the subscribe route too
+  await reader.service.subscribe(g.cid, { head: x.cid })
+  const view = await reader.service.view(g.cid)
+  assert.equal(view.head, x4.cid)
+  assert.deepEqual(view.earlierForks.map((f) => f.at), [h.cid])
+  assert.deepEqual(view.earlierForks[0].branches.map((br) => [br.cid, br.followed]).sort(), [[x.cid, true], [y.cid, false]].sort())
 })
 
 test('a deep late sibling: checkpoint h, then x and x2, and a counted sibling of x forks the canon', async (t) => {
@@ -781,4 +826,47 @@ test('a late sibling that counts only with approvals listed after it still lands
   const held = await reader.service.syncCanon(g.cid)
   assert.equal(held.forked, true)
   assert.deepEqual((await reader.service.view(g.cid)).versions.find((v) => v.cid === y.cid).signers, [b.key, c.key, d.key].sort())
+})
+
+test('a fake chain is checked as it is walked, refused once for all its versions, and the refusal outlives a restart', async (t) => {
+  const { c, blocks, reader, g, h, next } = await handedOver(t)
+  const x = next(b, h)
+  await reader.service.importDoc(x.cid)
+  await reader.service.syncCanon(g.cid)
+  // c signs a branch after the hand-over, then fresh keys hand it on for 200 versions: kept as its first version only
+  const keys = Array.from({ length: 201 }, (_, i) => keyOf(300 + i))
+  const fake = [published(blocks, c, { kind: 'version', canon: g.cid, seq: 3, prev: h.cid, name: 'Fake', stewards: [keys[0].key], threshold: 1, records: [], accepts: [] })]
+  for (let i = 1; i <= 200; i++) {
+    const prev = fake[i - 1]
+    fake.push(published(blocks, keys[i - 1], { kind: 'version', canon: g.cid, seq: prev.doc.seq + 1, prev: prev.cid, name: 'Fake', stewards: [keys[i].key], threshold: 1, records: [], accepts: [] }))
+  }
+  await reader.service.importDoc(fake[0].cid)
+  // A peer lists twenty of its deepest versions: the first walk reaches the branch and is refused, and every version
+  // it walked through is remembered, so the others cost nothing
+  const deep = fake.slice(-20).reverse().map((v) => v.cid)
+  const served = []
+  reader.features.delete('ipfs')
+  reader.peers.push(lister(blocks, () => deep, served))
+  await reader.service.syncCanon(g.cid)
+  assert.ok(served.length <= 201, `fetched ${served.length} documents`)
+  served.length = 0
+  await reader.service.syncCanon(g.cid)
+  assert.equal(served.length, 0, 'nothing is fetched again while the line ends where it did')
+  // After a restart, from canon-refused.json
+  const again = server(t, { keys: [], name: 'reader', network: blocks, dir: reader.dir })
+  again.features.delete('ipfs')
+  again.peers.push(lister(blocks, () => deep, served))
+  await again.service.syncCanon(g.cid)
+  assert.equal(served.length, 0)
+
+  // A chain with a bad step is refused at that step, without walking past it
+  const bad = [fake[0]]
+  for (let i = 1; i <= 100; i++) {
+    const prev = bad[i - 1]
+    const signer = i === 50 ? keyOf(999) : keys[i - 1]
+    bad.push(published(blocks, signer, { kind: 'version', canon: g.cid, seq: prev.doc.seq + 1, prev: prev.cid, name: 'Bad', stewards: [keys[i].key], threshold: 1, records: [rec(1)], accepts: [] }))
+  }
+  served.length = 0
+  await rejectsWith(again.service.importDoc(bad[100].cid), 400, /not a steward of the version it follows/)
+  assert.ok(served.length <= 52, `walked ${served.length} versions back`)
 })

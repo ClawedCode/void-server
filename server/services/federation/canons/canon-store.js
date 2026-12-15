@@ -8,7 +8,8 @@ const { writeFileAtomic, withLock } = require('../../../lib/atomic-json')
 const { dataPath } = require('../../../utils/data-dir')
 const { verifyCanonDoc, canonOf } = require('./canon-format')
 
-const ORIGINS = new Set(['own', 'received'])
+// own: signed here; received: from a peer or IPFS; requested: one the owner asked for by CID (imported or followed)
+const ORIGINS = new Set(['own', 'received', 'requested'])
 
 const safeParse = (line) => {
   try {

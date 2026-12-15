@@ -337,6 +337,21 @@ const CanonDetail = ({ canon, onChanged }) => {
         </Section>
       )}
 
+      {view.earlierForks?.length > 0 && (
+        <Section title="Forks you chose at">
+          <p className="text-sm text-void-fg-secondary">
+            You chose a branch at these forks. Your choice can be changed: following another branch
+            moves your checkpoint there and fetches its versions from peers.
+          </p>
+          <ForkBranches
+            forks={view.earlierForks}
+            onFollow={v => follow(v, true)}
+            busy={busy}
+            keepable={false}
+          />
+        </Section>
+      )}
+
       <Section title="Subscription">
         <div className="flex flex-wrap items-center gap-2">
           {!view.followed ? (

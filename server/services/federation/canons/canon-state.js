@@ -16,7 +16,8 @@
 //   silently. No objective rule could do it: signer counts, lengths and dates are all choices an old key can make.
 //   A fork anywhere from the checkpoint on (a late counted sibling of a version this server moved to on its own
 //   included) holds the head where it is until the owner follows a branch, which moves the checkpoint. A fork before
-//   the checkpoint is history.
+//   the checkpoint is history, except the forks the owner chose a branch at (`chosen`), which stay in view so the
+//   owner can switch to another branch (`earlierForks`).
 // - Without a pin, `head` is null and `proposedHead` is the end of the line from the genesis: the last version
 //   before the first fork, or the last counted one. At a fork the owner chooses a branch, and the line goes on along
 //   it. createdAt is shown, never used to order anything.
@@ -93,6 +94,8 @@ function countCanon(canonCid, items, { pin = null, checkpoint = pin } = {}) {
     grow(accepted[0])
   }
   const kidsOf = (cid) => kids.get(cid) ?? []
+  // The held versions after `v` that its stewards signed enough to count (whether or not `v` itself counts here)
+  const countedAfter = (v) => childrenOf(v.cid).filter((k) => acceptedSet.has(k.cid) || signedBy(k, v.doc.stewards).length >= v.doc.threshold)
 
   // The followed line, extended from its end while nothing on it forks
   const line = pinDoc ? [...accepted] : counted.has(genesis.cid) ? [genesis] : []
@@ -108,14 +111,15 @@ function countCanon(canonCid, items, { pin = null, checkpoint = pin } = {}) {
   const before = new Set()
   for (let v = line[0]?.doc.prev ? byCidMap.get(line[0].doc.prev) : null; v; v = v.doc.prev ? byCidMap.get(v.doc.prev) : null) before.add(v.cid)
   if (line.length && line[0] !== genesis) before.add(genesis.cid)
-  return { genesis, mine, versions, byCidMap, signedBy, counted, kidsOf, childrenOf, pinDoc, line, lineSet, tip, before, forked, forkPoints: line.filter(forksAt) }
+  return { genesis, mine, versions, byCidMap, signedBy, counted, kidsOf, childrenOf, countedAfter, pinDoc, line, lineSet, tip, before, forked, forkPoints: line.filter(forksAt) }
 }
 
-function resolveCanon(canonCid, allDocs, { pin = null, checkpoint = pin } = {}) {
+// `chosen`: the forks the owner chose a branch at, [{ at, branch }] (the version before the fork, the branch chosen)
+function resolveCanon(canonCid, allDocs, { pin = null, checkpoint = pin, chosen = [] } = {}) {
   const docs = allDocs.filter((d, i) => allDocs.findIndex((o) => o.cid === d.cid) === i)
   const tree = countCanon(canonCid, docs, { pin, checkpoint })
   if (!tree) throw new Error('Canon genesis not found')
-  const { genesis, mine, versions, byCidMap, signedBy, counted, kidsOf, pinDoc, lineSet, tip, before, forked, forkPoints } = tree
+  const { genesis, mine, versions, byCidMap, signedBy, counted, kidsOf, countedAfter, pinDoc, lineSet, tip, before, forked, forkPoints } = tree
   const head = pinDoc ? tip : null
 
   const statusOf = (v) => {
@@ -154,22 +158,26 @@ function resolveCanon(canonCid, allDocs, { pin = null, checkpoint = pin } = {}) 
 
   // Each fork: the version it splits after and every branch. Nothing after a branch's first version is kept unless
   // it is the followed line, whose end is the branch's tip.
-  const forks = forkPoints.map((at) => ({
-    at: at.cid,
-    seq: at.doc.seq,
-    branches: kidsOf(at.cid).map((first) => {
-      const followed = lineSet.has(first.cid)
-      const end = followed ? tip : first
-      return {
-        cid: first.cid,
-        author: first.doc.author,
-        createdAt: first.doc.createdAt,
-        signers: counted.get(first.cid),
-        followed,
-        tip: { cid: end.cid, seq: end.doc.seq, name: end.doc.name, records: end.doc.records.length, stewards: end.doc.stewards, threshold: end.doc.threshold, createdAt: end.doc.createdAt }
-      }
-    })
-  }))
+  const branchOf = (first, followed) => {
+    const end = followed && lineSet.has(first.cid) ? tip : first
+    return {
+      cid: first.cid,
+      author: first.doc.author,
+      createdAt: first.doc.createdAt,
+      signers: counted.get(first.cid) ?? signedBy(first, byCidMap.get(first.doc.prev)?.doc.stewards ?? []),
+      followed,
+      tip: { cid: end.cid, seq: end.doc.seq, name: end.doc.name, records: end.doc.records.length, stewards: end.doc.stewards, threshold: end.doc.threshold, createdAt: end.doc.createdAt }
+    }
+  }
+  const forks = forkPoints.map((at) => ({ at: at.cid, seq: at.doc.seq, branches: kidsOf(at.cid).map((first) => branchOf(first, lineSet.has(first.cid))) }))
+  // The forks before the line the owner chose a branch at, each with the branch chosen (the latest choice)
+  const choices = new Map(chosen.map((c) => [c.at, c.branch]))
+  const earlierForks = [...choices]
+    .map(([at, branch]) => ({ at: byCidMap.get(at), branch }))
+    .filter(({ at }) => at && !lineSet.has(at.cid))
+    .map(({ at, branch }) => ({ at: at.cid, seq: at.doc.seq, branches: countedAfter(at).map((first) => branchOf(first, first.cid === branch)) }))
+    .filter((fork) => fork.branches.length > 1)
+    .sort((x, y) => x.seq - y.seq)
 
   const acceptedBy = new Map()
   for (const v of versions.filter((x) => lineSet.has(x.cid) || before.has(x.cid))) for (const p of v.doc.accepts) if (!acceptedBy.has(p)) acceptedBy.set(p, v.cid)
@@ -197,6 +205,7 @@ function resolveCanon(canonCid, allDocs, { pin = null, checkpoint = pin } = {}) 
     proposedHead: !head && tip ? versionOf(tip) : null,
     forked,
     forks,
+    earlierForks,
     versions: versions.map(versionOf),
     proposals
   }
