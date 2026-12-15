@@ -40,6 +40,7 @@ test('signer, source and summary labels say who and how, not just a number', asy
   assert.equal(shortKey(theirs.author), 'GmaD…AEGB')
   assert.equal(signerLabel(theirs), 'Wallet GmaD…AEGB')
   assert.equal(viaLabel(theirs), 'via Tee (trusted), void-b (seen)')
+  assert.equal(viaLabel({ ...theirs, via: [{ serverId: 'void-a', name: 'Tee', trustLevel: 'trusted', bound: true }] }), 'via Tee (trusted, its own wallet)')
   assert.equal(signerLabel({ own: true }), 'You')
   assert.equal(viaLabel({ own: true }), 'Signed on this server')
   assert.deepEqual(summaryLines([{ tier: 'trusted', count: 2, mean: 4.5 }, { tier: 'other', count: 1, mean: 1 }]), ['Trusted peers ★4.5 (2)', 'Others ★1.0 (1)'])
