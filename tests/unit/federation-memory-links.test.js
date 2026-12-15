@@ -51,7 +51,7 @@ test('the supersessions an export may carry: live, between shared memories of th
   assert.match(cypher, /s\.revokedAt IS NULL/)
   for (const v of ['n', 'o']) {
     assert.match(cypher, new RegExp(`coalesce\\(${v}\\.scope, 'shared'\\) = 'shared'`), `${v} is shared`)
-    assert.match(cypher, new RegExp(`NOT coalesce\\(${v}\\.source, ''\\) IN \\['federation', 'marketplace', 'record'\\]`), `${v} is this server's own`)
+    assert.match(cypher, new RegExp(`NOT coalesce\\(${v}\\.source, ''\\) IN \\['federation', 'marketplace', 'record', 'web'\\]`), `${v} is this server's own`)
   }
 })
 

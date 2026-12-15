@@ -30,6 +30,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0025](0025-chat-retries-reasoning-and-local-voice.md) | Chat: retries are branches, reasoning is kept apart, voice stays on the device | Accepted |
 | [0026](0026-memory-visualization-on-the-owners-machine.md) | Memory visualization is computed on the owner's machine, bounded, and read-only | Accepted |
 | [0027](0027-record-burns.md) | Record burns: an on-chain SPL burn bound to a record's CID by its memo | Accepted (burn amounts pending owner review) |
+| [0029](0029-reference-knowledge-in-the-plugins-own-memory-scope.md) | Reference knowledge lives in the plugin's own memory scope, fetched through an SSRF-safe web capability, append-only | Accepted |
 | [0031](0031-federation-chat-plugin.md) | Peer chat is a plugin on a sealed-message capability, without engagement mechanics | Accepted |
 | [0032](0032-local-dictation-with-whisper-cpp.md) | Local dictation: whisper.cpp on the owner's machine, set up like an audio engine | Accepted |
 

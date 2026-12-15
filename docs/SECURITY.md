@@ -126,6 +126,20 @@ Two capabilities let plugins reach past their own routes: `chatContext` adds tex
 - **Worker threads**: `ctx.services.bus.port()` hands a worker thread a MessagePort; every check runs on the main-thread side, bound to the plugin that made the port, and the thread's handlers and listeners go away when the port closes.
 - **Routes** (owner only, under `/api/plugins`): `GET /connections` (providers with the owner's switch and last run, bus declarations, links and counters; never provider text) and `PUT /connections/context` (`{ enabled?, budgetTokens?, timeoutMs?, plugins? }`, validated; audited as `plugins.context.update` with the changed keys and the plugin switches).
 
+## Web Fetches (`web` capability)
+
+A plugin that declares `web` can fetch a public web page as text (`server/lib/safe-fetch.js`, `server/services/plugin-api/plugin-web.js`; [ADR 0029](decisions/0029-reference-knowledge-in-the-plugins-own-memory-scope.md), [PLUGINS.md](PLUGINS.md#web-pages-web-capability)). The URL comes from the owner or from what the plugin reads, so the fetch is built against SSRF:
+
+- **Where**: `GET` over `http`/`https` on the default ports only; a URL with a user name or password is refused. The host must be public as written (no loopback, private, link-local, carrier-grade NAT, unique-local or multicast address in any spelling the URL parser accepts, no `localhost`, no single-label or local-only name such as `.local`, `.internal`, `.lan`) and as resolved: the check runs in the connection's own DNS lookup and refuses the connection when any resolved address is not public, so the address checked is the address connected to and a name that rebinds between a check and the connection gains nothing. Redirects are followed by hand, at most 5, each checked the same way; a plugin can hold them to named hosts (`redirectHosts`, `redirect-refused` 403 otherwise), as the knowledge plugin does (Wikipedia within `*.wikipedia.org`, a page within its own host). There is no allow-list for private addresses: this capability is for the public web only.
+- **How much**: one deadline for the whole exchange (15 s default, 30 s at most), the body read up to a cap after decompression (2 MiB default, 5 MiB at most; gzip, deflate and br decoded as they stream, so a compression bomb stops at the cap; a declared length over the cap is refused unread). Only text types are returned (`text/*`, JSON, XML, XHTML); anything else is a 415. 60 fetches a minute and 4 at a time per plugin.
+- **What it sends**: a User-Agent naming void-server, the plugin and the project URL, the plugin's `accept` (one header value, no line breaks), `accept-encoding`, and nothing else: no cookies, credentials or headers of the plugin's choosing, and no connection reuse between fetches.
+- **Logs**: one line per fetch with the host, path, status and time (as other outbound requests); never the body.
+- **Residual risk**: a public host that proxies onward to a private one is outside any client-side check. The answer is someone else's text: plugins treat it as untrusted ([AI-SAFETY.md](AI-SAFETY.md#untrusted-input-sanitizer)).
+
+## Plugin Memory Scopes (`memoryScope` capability)
+
+A plugin that declares `memoryScope` writes memories, but only into its own scope, `plugin:<short-name>` (`server/services/plugin-api/plugin-memory-scope.js`): it can add memories there (all or none), read and search them (the search runs over that scope alone), and record that one of its memories supersedes another of its own (403 for any memory outside the scope). It cannot edit any memory or reach another scope; `remove(ids)` deletes only memories in its own scope (one outside it refuses the whole call with 403), for what the owner asked to forget and to undo a write whose next step failed. Text it marks `untrusted` gets the source `web`, which the server treats like a peer's memory ([Memories From Someone Else](#memories-from-someone-else)). Plugin scopes are scoped memories, so they never leave the server ([Scoped Memories Stay Local](#scoped-memories-stay-local)), and chat recall never reads them on its own: a plugin offers them to chat only through its chat context provider.
+
 ## Plugin Federation Messages and Peer Chat
 
 The `federation` capability lets a plugin send its own messages to federation peers and answer theirs; peer chat (`plugins/void-plugin-chat`) is built on it. Design: [ADR 0031](decisions/0031-federation-chat-plugin.md).
@@ -333,7 +347,7 @@ Core JSON bodies are capped at 100 kB unless `server/middleware/body-parser.js` 
 
 ### Scoped Memories Stay Local
 
-A memory scoped to a space or a person (see [MEMORIES.md](MEMORIES.md#scopes)) never leaves the server: federation export (`/memories/export`, delta sync, the gated export, relay publish and bootstrap push all use the same export), IPFS pinning (single, collection, auto-pin), publishing to a pinning service and the marketplace top list only include `shared` memories. Pinning or publishing a scoped memory is refused. A memory that was pinned while shared stays pinned if its scope changes later; unpin it first.
+A memory scoped to a space, a person or a plugin (see [MEMORIES.md](MEMORIES.md#scopes)) never leaves the server: federation export (`/memories/export`, delta sync, the gated export, relay publish and bootstrap push all use the same export), IPFS pinning (single, collection, auto-pin), publishing to a pinning service and the marketplace top list only include `shared` memories. Pinning or publishing a scoped memory is refused. A memory that was pinned while shared stays pinned if its scope changes later; unpin it first.
 
 Within the server, scopes separate recall contexts (a chat's space, an MCP or plugin call naming a person); they are not an access-control boundary between callers the owner has already authorised.
 
@@ -355,7 +369,7 @@ A shared memory can be published as a signed, content-addressed record ([ADR 001
 
 ### Memories From Someone Else
 
-A memory whose source is `federation`, `marketplace` or `record` (written by a peer, the marketplace or another author's record) is untrusted data wherever it is used ([MEMORIES.md](MEMORIES.md#memories-from-someone-else)):
+A memory whose source is `federation`, `marketplace`, `record` or `web` (written by a peer, the marketplace, another author's record, or a web page a plugin fetched) is untrusted data wherever it is used ([MEMORIES.md](MEMORIES.md#memories-from-someone-else)):
 
 - **The mark sticks.** `PUT /api/memories/:id` refuses (400, nothing written) a `source` that differs from such a memory's, including `null` and an empty string, so an edit cannot turn it into the owner's own text and lift it out of the untrusted block in chat. No update sets the source `record` on any memory and Hygiene → Backfill refuses it, since that source alone marks a memory as imported from a record.
 - **Not re-exported.** Federation export (`/memories/export`, delta sync, the gated export, relay publish and bootstrap push) leaves these memories out in its query, withdrawn or kept ones included: an export is signed by this server's wallet and names this server as each item's source, so passing them on would vouch for someone else's text, or keep spreading a record its author withdrew. IPFS pinning (single, collection, publishing to a pinning service) refuses them, and auto-pin and the marketplace top list leave them out in the query; a pinned memory file carries no source, so it would read as this server's.
@@ -512,6 +526,19 @@ Inline calls (`server/lib/inline-tools.js`, `ctx.services.tools.expandInline`, [
 - **Rendering**: refused with 422 while an inline call has an error; at most 500 renders are kept (409 past that).
 - **Audit**: `plugin.cards.render.create` (id, template, theme, size, bytes, tool call count) and `plugin.cards.render.delete` (id). Never the card text.
 - **Bus** (`cards.render`): other plugins that declare the request can render a card. Their text is set literally (inline tool calls never run), passes the same template checks, and is limited to 10 renders a minute on top of the bus limits; the record keeps `requestedBy` (the caller's short name). The owner action that asked for it is audited by the calling plugin.
+
+## Knowledge Plugin
+
+`plugins/void-plugin-knowledge` keeps Wikipedia articles and web pages the owner adds as memories in `plugin:knowledge` ([README](../plugins/void-plugin-knowledge/README.md), [ADR 0029](decisions/0029-reference-knowledge-in-the-plugins-own-memory-scope.md)). Capabilities: `web`, `memoryScope`, `chatContext`.
+
+- **Routes** (all owner-only via `ctx.guards.requireOwner`, under `/api/knowledge`): `GET /status`, `GET /sources`, `GET /sources/:id`, `POST /sources`, `POST /sources/:id/refresh` and `DELETE /sources/:id` (together at most 20 successful a minute), `PATCH /sources/:id` (`archived` only), `GET /search?q=` (at most 60 a minute, `q` at most 500 characters). Ids pass `assertSafeId`; the ledger path is built with `resolveInside`. Request bodies use the core 100 kB cap.
+- **Fetching**: only when the owner adds or refreshes a source, one ingest at a time, through the `web` capability ([Web Fetches](#web-fetches-web-capability)) with 5 MiB and 20 s limits. Wikipedia input is turned into `https://<lang>.wikipedia.org/w/rest.php/v1/page/<title>/with_html` with a checked language code and title, so a title cannot steer the request elsewhere. Redirects stay within `*.wikipedia.org` for Wikipedia and within the page's own host (or its `www.` twin) for a page; a page that moved elsewhere is refused with the new host named, for the owner to add deliberately. Every check (already a source, under the title or URL it redirected to; ledger full) runs before a memory is written, and passages whose ledger entry cannot be recorded are removed again.
+- **Untrusted text**: HTML is reduced to text by a linear scanner (never rendered or run); hidden and control characters are removed, known secrets scrubbed, template braces broken; each passage is checked for injection signals and a flagged passage is never offered to chat (only signal codes are kept). Memories get the source `web`.
+- **Chat**: at most 3 passages per turn through the `passages` provider, under the shared plugin-context budget and wrapping ([Plugin Chat Context and Plugin Bus](#plugin-chat-context-and-plugin-bus)); off with the plugin's switch on Plugins › Connections.
+- **Deletion only on request**: a refresh adds memories and `SUPERSEDES` links, and archiving only stops offering a source. Only the owner's **Delete** (confirmed) removes a source with the memories of all its revisions still in `plugin:knowledge`.
+- **Titles**: the page or article title is cleaned like the text (hidden characters, secrets, template braces) before it heads passages or the chat source line.
+- **Chat sizing**: the offer is cut to the provider's 300-token cap by the plugin itself, at word boundaries, and **What chat would see** shows that exact text.
+- **Audit**: `plugin.knowledge.source.add` (id, kind, host, passage and flagged counts), `.refresh` (id, kind, changed, revision number and change counts) `.archive` (id, archived) and `.delete` (id, kind, revision count, memories removed). Never titles, URLs' paths or text.
 
 ## Live Code Plugin
 

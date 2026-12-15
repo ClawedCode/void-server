@@ -13,11 +13,12 @@ test('scopeOf and scopeLabel treat a memory without a scope as shared', async ()
   assert.equal(scopeLabel('shared'), 'Shared')
   assert.equal(scopeLabel('space:work'), 'Space: work')
   assert.equal(scopeLabel('person:ana'), 'Person: ana')
+  assert.equal(scopeLabel('plugin:knowledge'), 'Plugin: knowledge')
 })
 
 test('isScope matches the server rule', async () => {
   const { isScope, isSpaceId } = await load()
-  for (const ok of ['shared', 'space:work', 'person:void-abc']) assert.equal(isScope(ok), true, ok)
+  for (const ok of ['shared', 'space:work', 'person:void-abc', 'plugin:knowledge']) assert.equal(isScope(ok), true, ok)
   for (const bad of ['', 'space:', 'room:x', 'space:a b', 'space:x:y']) assert.equal(isScope(bad), false, bad)
   assert.equal(isSpaceId('work'), true)
   assert.equal(isSpaceId('a b'), false)

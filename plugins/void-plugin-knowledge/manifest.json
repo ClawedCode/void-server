@@ -1,0 +1,19 @@
+{
+  "name": "void-plugin-knowledge",
+  "version": "0.1.0",
+  "minServerVersion": "0.19.0",
+  "description": "Reference sources for memory: Wikipedia articles and web pages you add are fetched safely, stored as memories with their source, revision and retrieval date, refreshed as new revisions that supersede the old, and offered to chat when they match",
+  "server": {
+    "entry": "server/index.js"
+  },
+  "client": {
+    "entry": "client/index.jsx"
+  },
+  "capabilities": ["web", "memoryScope", "chatContext"],
+  "nav": {
+    "section": null,
+    "title": "Knowledge",
+    "icon": "library"
+  },
+  "defaultMountPath": "/knowledge"
+}
