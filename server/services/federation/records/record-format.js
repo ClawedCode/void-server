@@ -353,5 +353,13 @@ module.exports = {
   snapshotProblem,
   noteProblem,
   buildRecord,
-  verifyRecord
+  verifyRecord,
+  // Shared with sibling signed documents (plugin statements, ADR 0023); not part of the record format itself
+  isPlainObject,
+  isWellFormed,
+  isIsoUtc,
+  publicKeyBytes,
+  isSmallOrder,
+  signedBy,
+  CID_PATTERN
 }

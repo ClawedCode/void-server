@@ -14,10 +14,16 @@
  * GET    /api/plugins/updates            update check for every plugin
  * GET    /api/plugins/:name/check-update update check for one plugin
  * POST   /api/plugins/:name/update       update a user plugin
+ * GET    /api/plugins/directory          shipped catalog, signed listings and reviews, with who signed each and how it arrived
+ * POST   /api/plugins/directory/reviews  sign a review with the owner's wallet (201), body { name, repository, version, rating, text }
+ * POST   /api/plugins/directory/listings sign a listing of a release archive (201), body { archive, repository, category?, note? }
+ * POST   /api/plugins/directory/retract/:cid  retract one of the owner's statements (201), body { note? }
+ * POST   /api/plugins/directory/refresh  pull listings and reviews from verified and trusted peers now
+ * POST   /api/plugins/directory/install  install from a listing the owner confirmed (or update one installed from a listing), body { cid, confirm: { name, sha256, capabilities } }
  *
  * deps: pluginManager (server/services/plugin-manager/; null in bootstrap mode, where only an empty list is served),
  * versionService, scheduler, getPlugins (loaded plugins; tests), bus, chatContext and federationMessages (the shared plugin bus,
- * chat context registry and plugin federation message registry; tests).
+ * chat context registry and plugin federation message registry; tests), getDirectory (the plugin directory; tests).
  */
 const express = require('express');
 const { requireOwner } = require('../middleware/require-owner');
@@ -26,6 +32,7 @@ const audit = require('../services/audit-log');
 const { coreNotice } = require('../services/core-notices');
 const { broadcastToOwner } = require('../utils/broadcast');
 const { RESERVED_MOUNT_SEGMENTS, mountPathError } = require('../lib/plugin-config');
+const { getPluginDirectory } = require('../services/plugin-manager/statements/plugin-directory');
 const { getPluginBus } = require('../services/plugin-api/plugin-bus');
 const { getChatContextRegistry } = require('../services/plugin-api/plugin-chat-context');
 const contextSettings = require('../services/plugin-context-settings');
@@ -63,7 +70,7 @@ const rebuildClientInBackground = (versionService, payload, readyMessage) =>
       broadcastToOwner('plugin:rebuild:failed', { ...payload, error: err.message });
     });
 
-const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugins = getLoadedPlugins, bus = getPluginBus(), chatContext = getChatContextRegistry(), federationMessages = getFederationMessages() }) => {
+const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugins = getLoadedPlugins, bus = getPluginBus(), chatContext = getChatContextRegistry(), federationMessages = getFederationMessages(), getDirectory = getPluginDirectory }) => {
   const router = express.Router();
 
   router.get('/connections', (req, res) => {
@@ -142,6 +149,48 @@ const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugi
   router.get('/manifest', (req, res) => {
     const manifest = pluginManager.loadManifest();
     res.json(manifest);
+  });
+
+  // The plugin directory (ADR 0023): signed listings and reviews, shared with peers, never installed without the owner
+  router.get('/directory', async (req, res) => {
+    res.json({ success: true, ...(await getDirectory().view()) });
+  });
+
+  router.post('/directory/reviews', requireOwner, async (req, res) => {
+    const { cid, statement } = await getDirectory().publishReview(req.body);
+    audit.record(req, 'plugin.review', statement.subject.name, { cid, rating: statement.rating });
+    res.status(201).json({ success: true, cid, statement });
+  });
+
+  router.post('/directory/listings', requireOwner, async (req, res) => {
+    const { cid, statement, warnings } = await getDirectory().publishListing(req.body);
+    audit.record(req, 'plugin.listing', statement.subject.name, { cid, version: statement.version, sha256: statement.listing.sha256 });
+    res.status(201).json({ success: true, cid, statement, warnings });
+  });
+
+  router.post('/directory/retract/:cid', requireOwner, async (req, res) => {
+    const { cid, statement } = await getDirectory().retract(req.params.cid, req.body);
+    audit.record(req, 'plugin.statement.retract', statement.subject.name, { cid, target: statement.target });
+    res.status(201).json({ success: true, cid, statement });
+  });
+
+  router.post('/directory/refresh', requireOwner, async (req, res) => {
+    res.json({ success: true, ...(await getDirectory().pull()) });
+  });
+
+  router.post('/directory/install', requireOwner, async (req, res) => {
+    const { cid, confirm } = req.body || {};
+    const result = await getDirectory().installListing(cid, confirm);
+    if (!result.success) return res.status(400).json({ error: result.error });
+    const updated = Boolean(result.newVersion);
+    audit.record(req, updated ? 'plugin.update' : 'plugin.install', result.plugin, {
+      source: 'listing',
+      cid,
+      author: result.listing.author,
+      ...(updated && { from: result.oldVersion, to: result.newVersion, addedCapabilities: result.listing.addedCapabilities })
+    });
+    rebuildClientIfDocker(result);
+    res.json(result);
   });
 
   router.post('/install', requireOwner, async (req, res) => {

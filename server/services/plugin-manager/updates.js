@@ -1,5 +1,7 @@
 /**
- * Plugin manager: update checks against the latest GitHub release and updating user plugins in place.
+ * Plugin manager: update checks against the latest GitHub release and updating user plugins in place. A plugin
+ * installed from a signed listing (config `listing`) is left to the plugin directory: it updates only from a newer
+ * listing the owner confirms, never from the latest release.
  */
 
 const fs = require('fs');
@@ -21,6 +23,7 @@ const { installFromZip, swapPluginDir } = require('./install');
 // Cache for plugin version checks (avoid rate limiting)
 const pluginVersionCache = new Map();
 const PLUGIN_CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
+const LISTING_UPDATES = 'Installed from a signed listing: it updates only from a newer listing you confirm on the Discover tab';
 
 /**
  * Check a single plugin for updates
@@ -42,6 +45,11 @@ const checkPluginUpdate = async (pluginName) => {
   }
 
   const currentVersion = pluginManifest.version;
+
+  // A plugin installed from a signed listing is updated only from a newer listing the owner confirms (Discover)
+  if (loadConfig()[pluginName]?.listing) {
+    return { success: true, hasUpdate: false, currentVersion, fromListing: true, message: LISTING_UPDATES };
+  }
 
   // Check cache first
   const cached = pluginVersionCache.get(pluginName);
@@ -155,6 +163,8 @@ const updatePlugin = async (pluginName) => {
   // Get repository URL
   const config = loadConfig();
   const pluginConfig = config[pluginName] || {};
+  // Never from the latest GitHub release: that archive has no signed hash and may ask for more capabilities
+  if (pluginConfig.listing) return { success: false, fromListing: true, error: LISTING_UPDATES };
   let repoUrl = pluginConfig.installedFrom;
 
   if (!repoUrl) {

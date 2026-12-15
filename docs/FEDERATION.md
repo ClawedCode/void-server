@@ -231,6 +231,7 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 | POST | `/records/burns/:cid/burn` | Owner (owner key or owner sign-in) |
 | POST | `/records/burns/:cid/proofs` | Admin |
 | GET | `/records/:cid` | Admin, or a peer at `verified` or `trusted` with a request proof |
+| GET | `/plugin-statements` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/memories/export` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/memories/import` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | GET | `/memories/sync/stats` | Admin |
@@ -956,6 +957,15 @@ curl -X POST http://localhost:4420/api/federation/records/burns/bafkrei.../burn 
   -H "Content-Type: application/json" \
   -d '{"quoteId":"...","confirm":{"amount":"1000","mint":"ELus...pump","wallet":"...","network":"mainnet-beta"}}'
 ```
+
+## Plugin Listings and Reviews
+
+Plugin listings and reviews travel between servers as signed statements, so plugins can be found without a central catalog ([ADR 0023](decisions/0023-signed-plugin-statements.md); using them: [PLUGINS.md](PLUGINS.md#discovering-plugins)).
+
+- **What is shared.** A statement is a small JSON document signed by a wallet: a `listing` (a release archive's URL and SHA-256, the plugin's name, version, description and declared capabilities), a `review` (a rating from 1 to 5, the version used and text) or a `retract` (withdraws one of the author's own statements). It is never changed: a newer review replaces the author's earlier one, and a retraction is a new statement. Statements use the published records' canonical bytes, CID scheme and Ed25519 checks, with their own signing prefix (`void-plugin-statement:v1:`), so neither kind of signature is valid as the other.
+- **The peer route.** `GET /api/federation/plugin-statements` answers a `verified` or `trusted` peer with a request proof (the gate of the records head route): the canonical bytes of the statements signed by this server's own wallets, newest first, at most 500 and 2 MiB. It never serves what this server only received, so a statement spreads one hop at a time, and further only when someone signs their own listing of it (**Vouch**).
+- **Pulling.** A scheduled job, `plugin-directory-pull`, runs every 6 hours while federation runs, and **Ask peers** on the Discover tab runs it at once. It asks every `verified` and `trusted` peer with a direct address (never a blocked, `unknown` or `seen` peer, or one known only through the relay), with a 30-second timeout and at most about 2 MiB read per peer. Every statement is checked (size, exact fields, canonical bytes, signature) before it is stored with the origin `peer:<server id>`; one by an author you blocked on the Records tab is skipped. A statement two peers serve is stored once, with both origins. Each pull first drops what blocked and removed peers sent. What peers send is held within quotas: statements by at most 4 authors per peer (a peer serves only what its own wallets signed), 500 per peer (past it, that peer's oldest makes room), 200 per author and 5,000 in all. In a full store, the peer holding the most gives up its oldest statement to a peer holding fewer, and is itself refused, so one peer cannot crowd out the others. Yours always fit. **Ask peers** reports how many statements arrived and how many were over peers' quotas; the last result per peer is kept in `data/federation/plugin-directory.json` and returned by `GET /api/plugins/directory`.
+- **Trust is shown, not assumed.** Each statement is shown with its signer and the peers that served it, with their trust level now. If you later block a peer, what only it served disappears from the Discover tab at once and is dropped from the store at the next pull. Pulling never installs anything.
 
 ## Memory Marketplace
 
