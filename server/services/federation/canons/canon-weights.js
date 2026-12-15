@@ -4,6 +4,8 @@
 // A weigher is { id, label, weigh(proposal, context) } resolving { value, detail } or null (no opinion). Weighers
 // are pluggable: `support` ships here; a burn weigher is registered by whatever can verify token burns for a
 // record (setBurnWeightSource), so the canon layer needs no chain itself.
+const { toDecimalString } = require('../records/record-burn-format')
+
 const weighers = new Map()
 
 const registerProposalWeigher = (weigher) => {
@@ -46,25 +48,39 @@ const supportWeigher = {
 }
 registerProposalWeigher(supportWeigher)
 
-// Burns: the verified token burns behind the records a proposal adds. `source(recordCid)` resolves
-// { verified, amount, txs }; null turns the weigher off.
+// Burns: the verified token burns behind the records a proposal adds (ADR 0027). `source(recordCids)` resolves a
+// Map of cid -> { verified, raw, decimals, txs, network } from what is already verified (the record burn ledger: no
+// chain read per view), asked once per weighing for every record the proposals add; null turns the weigher off.
+// Raw amounts are summed as integers, so the detail's `amount` is the exact decimal text; `value` is that amount as
+// a number, for ordering only. The detail also says how many transactions, how many of the added records have a
+// burn and on which network they were verified (absent when none is). Advisory like every weight: nothing here decides.
+const RAW = /^\d{1,40}$/ // a raw token amount: an integer, as the ledger writes it
 const setBurnWeightSource = (source) => {
   if (!source) return unregisterProposalWeigher('burn')
+  const batches = new WeakMap() // the proposals being weighed -> their burns
   registerProposalWeigher({
     id: 'burn',
     label: 'Burned',
-    weigh: async (proposal) => {
-      let amount = 0
+    weigh: async (proposal, { proposals = [proposal] }) => {
+      if (!batches.has(proposals)) batches.set(proposals, source([...new Set(proposals.flatMap((p) => p.add))]))
+      const burns = await batches.get(proposals)
+      let raw = 0n
+      let decimals = 0
       let txs = 0
+      let records = 0
+      let network = null
       for (const cid of proposal.add) {
-        const burn = await source(cid)
-        if (!burn?.verified || !Number.isFinite(burn.amount)) continue
-        amount += burn.amount
+        const burn = burns.get(cid)
+        if (!burn?.verified || !RAW.test(burn.raw ?? '') || !Number.isInteger(burn.decimals)) continue
+        network ||= typeof burn.network === 'string' ? burn.network : null
+        decimals = burn.decimals // one mint per ledger, so one scale
+        raw += BigInt(burn.raw)
         txs += Array.isArray(burn.txs) ? burn.txs.length : 0
+        records++
       }
-      return { value: amount, detail: { txs } }
+      const amount = toDecimalString(raw, decimals)
+      return { value: Number(amount), detail: { amount, txs, records, ...(network && { network }) } }
     }
   })
 }
-
 module.exports = { registerProposalWeigher, unregisterProposalWeigher, listProposalWeighers, weighProposals, setBurnWeightSource }

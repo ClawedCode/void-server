@@ -72,6 +72,12 @@ test('amounts convert between whole tokens and raw units exactly', () => {
   assert.throws(() => fmt.toRaw('1e3', 6))
   assert.equal(fmt.toWhole(2500000n, 6), 2.5)
   assert.equal(fmt.toWhole('1000000000', 6), 1000)
+  assert.equal(fmt.toDecimalString(1250500000n, 6), '1250.5')
+  assert.equal(fmt.toDecimalString('1000000000', 6), '1000')
+  assert.equal(fmt.toDecimalString('1', 6), '0.000001')
+  assert.equal(fmt.toDecimalString('0', 6), '0')
+  assert.equal(fmt.toDecimalString('9007199254740993000001', 6), '9007199254740993.000001')
+  assert.equal(fmt.toDecimalString('42', 0), '42')
 })
 
 test('a network is named by its genesis hash; any other is localnet', () => {

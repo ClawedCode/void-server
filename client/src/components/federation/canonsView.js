@@ -1,6 +1,8 @@
 // Pure helpers behind the Federation Canons tab: CID lists typed by the owner, labels for a version's status and a
 // record's import outcome, and the steward line. No React here so node --test can import it.
 
+import { formatTokens, formatTokenText } from './burnView.js';
+
 // Classes shared by the Canons forms: 44 px touch targets on narrow screens
 export const FIELD = 'form-input block w-full text-sm mt-1 min-h-[44px] sm:min-h-0';
 export const SELECT = 'mt-1 [&>[role=combobox]]:min-h-[44px] sm:[&>[role=combobox]]:min-h-0';
@@ -84,11 +86,18 @@ export const subscriptionLine = sub => {
   return `Subscribed, ${mode}`;
 };
 
-// A proposal's weights as short text, e.g. "Support 2 · Burned 1000"
+// A proposal's weights as short text, e.g. "Support 2 · Burned 1,000 (verified on mainnet-beta)". A weight that
+// names a network says where it was verified; one with an exact decimal `amount` is shown from that, not the number.
 export const weightLine = (weights, weighers) =>
   (weighers || [])
     .filter(w => weights?.[w.id])
-    .map(w => `${w.label} ${weights[w.id].value}`)
+    .map(w => {
+      const { value, detail } = weights[w.id];
+      const where = detail?.network ? ` (verified on ${detail.network})` : '';
+      const shown =
+        typeof detail?.amount === 'string' ? formatTokenText(detail.amount) : formatTokens(value);
+      return `${w.label} ${shown}${where}`;
+    })
     .join(' · ');
 
 // One branch of a fork as short text: where it leads, who signed its first version, and its date (shown only)

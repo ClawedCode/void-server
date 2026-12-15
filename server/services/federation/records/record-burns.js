@@ -282,6 +282,7 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
       verified: raw > 0n,
       amount,
       raw: raw.toString(),
+      decimals: settings.decimals,
       txs,
       pending,
       minimum,
@@ -292,7 +293,7 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
 
   /**
    * The verified burn weight of a record, from the ledger alone (no RPC): { verified, amount (whole tokens), raw,
-   * txs (verified transaction signatures), pending, minimum, meetsMinimum, network }. Only burns on the configured
+   * decimals (of the mint, so raw / 10^decimals is the exact amount), txs (verified transaction signatures), pending, minimum, meetsMinimum, network }. Only burns on the configured
    * network and mint count. A record this server does not hold has no kind, so no minimum.
    */
   const getBurnWeight = async (cid) => {

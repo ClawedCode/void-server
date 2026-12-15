@@ -17,6 +17,12 @@ const BASE58_KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 export const formatTokens = amount =>
   Number.isFinite(amount) ? amount.toLocaleString('en-US', { maximumFractionDigits: 6 }) : '0';
 
+// An exact decimal amount as text ('1250.5') with grouping and every decimal kept: '1,250.5'
+export const formatTokenText = text => {
+  const [whole, frac] = String(text).split('.');
+  return `${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${frac ? `.${frac}` : ''}`;
+};
+
 // What the burned token is called: $CLAWED for its mint, else a short form of the mint
 export const tokenLabel = mint =>
   !mint || mint === CLAWED_MINT ? '$CLAWED' : `tokens of ${mint.slice(0, 4)}…${mint.slice(-4)}`;
