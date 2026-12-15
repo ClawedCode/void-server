@@ -137,6 +137,8 @@ npm start
 npm run test:e2e
 ```
 
+The scenarios run in full Chromium (`channel: 'chromium'`, installed by `npm run test:install`), not Playwright's stripped-down headless shell: the shell lacks browser features the pages use, and the chat page's on-device speech check makes it kill the page.
+
 Pushing a version tag (`v*`) runs `npm run test:e2e` from the pre-push hook. Hooks are copied into `.git/hooks`, so rerun `npm run hooks:install` after pulling hook changes.
 
 ## E2E API Tests (Lite Mode)

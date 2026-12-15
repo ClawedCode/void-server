@@ -61,7 +61,10 @@ const ownerHeaders = async (baseURL) => {
 BeforeAll(async function () {
   // Launch the browser first: if it fails, no configuration has been changed yet
   if (!TEST_NO_BROWSER) {
+    // Full Chromium, not Playwright's default headless shell: the shell lacks browser features the pages use
+    // (the chat page's on-device speech check makes it kill the page)
     browser = await chromium.launch({
+      channel: 'chromium',
       args: ['--remote-debugging-port=0'],
     });
     console.log('Browser launched');
