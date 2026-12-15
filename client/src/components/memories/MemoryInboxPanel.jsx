@@ -161,6 +161,12 @@ function InboxItem({ item, recordBurns, selected, onSelect, onDone }) {
           {from && ` · ${from}`} · {new Date(item.createdAt).toLocaleString()}
         </span>
       </div>
+      {burn && (
+        // The badge's explanation as text too: a title tooltip is out of reach on touch
+        <p className="text-xs text-text-secondary" data-testid={`inbox-burn-note-${item.id}`}>
+          {burn.title}
+        </p>
+      )}
       {isCorrection && (
         <div className="space-y-2" data-testid={`inbox-correction-${item.id}`}>
           <h3 className="text-sm font-semibold text-text-primary">

@@ -12,13 +12,16 @@ const ID = 'inbox_0123456789abcdef'
 const ID2 = 'inbox_fedcba9876543210'
 const CID = 'bafkreih2mbnajd47ewj3oislavoxewnaotyjder6slyo77ikg3wbzckf6e'
 const MINT = 'ELusVXzUPHyAuPB3M7qemr2Y2KshiWnGXauK17XYpump'
+const PENDING = 'bafkreicjtzb7aaprenoggz7v26xuqp4k4wto47stx4qyfucopalllwy6zi'
 
 // A record burn service answering from a fixed ledger: CID burned 1500, anything else unburned
 function fakeBurns() {
   const asked = []
   const weightOf = (cid) => (cid === CID
     ? { verified: true, amount: 1500, raw: '1500000000', txs: ['tx'], pending: [], minimum: 1000, meetsMinimum: true, network: 'mainnet-beta' }
-    : { verified: false, amount: 0, raw: '0', txs: [], pending: [], minimum: 1000, meetsMinimum: false, network: 'mainnet-beta' })
+    : cid === PENDING
+      ? { verified: false, amount: 0, raw: '0', txs: [], pending: ['tx'], minimum: 1000, meetsMinimum: false, network: 'mainnet-beta' }
+      : { verified: false, amount: 0, raw: '0', txs: [], pending: [], minimum: 1000, meetsMinimum: false, network: 'mainnet-beta' })
   return {
     asked,
     weights: async (cids) => { asked.push(cids); return new Map(cids.map((cid) => [cid, weightOf(cid)])) },
@@ -94,6 +97,14 @@ test('GET /inbox adds the verified burn of each record item, from the ledger, an
   const none = await plain.call('GET', '/')
   assert.equal(none.body.recordBurns, undefined)
   assert.deepEqual(plain.burns.asked, [])
+})
+
+test('GET /inbox passes a record item\'s pending burn through', async (t) => {
+  const items = [{ id: ID, kind: 'record', source: { cid: PENDING }, proposed: { text: 'a' } }]
+  const { call } = await startApp(t, { list: async () => ({ items, count: 1, cap: 200, settings: {} }) })
+  const weight = (await call('GET', '/')).body.recordBurns.weights[PENDING]
+  assert.equal(weight.verified, false)
+  assert.deepEqual(weight.pending, ['tx'])
 })
 
 test('GET /inbox still lists the items when the burn ledger cannot be read', async (t) => {
