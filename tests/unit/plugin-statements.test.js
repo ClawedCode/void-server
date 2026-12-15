@@ -16,7 +16,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-statements-'))
 process.env.VOID_DATA_DIR = dataDir
 test.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
 
-const { buildStatement, verifyStatement, signingMessage, normalizeRepository, MAX_STATEMENT_BYTES } = require('../../server/services/plugin-manager/statements/statement-format')
+const { buildStatement, verifyStatement, signingMessage, normalizeRepository, archiveFitsRepository, MAX_STATEMENT_BYTES } = require('../../server/services/plugin-manager/statements/statement-format')
 const { createStatementStore } = require('../../server/services/plugin-manager/statements/statement-store')
 const { createPluginDirectory } = require('../../server/services/plugin-manager/statements/plugin-directory')
 const { buildRecord, canonicalBytes } = require('../../server/services/federation/records/record-format')
@@ -120,6 +120,16 @@ test('repositories have one spelling', () => {
   assert.equal(normalizeRepository('https://github.com/a/b?x=1'), null)
 })
 
+test('a listing\'s archive must be a file of the repository it names', () => {
+  assert.equal(archiveFitsRepository(LISTING.archive, REPO), true)
+  assert.equal(archiveFitsRepository('https://codeload.github.com/example/void-plugin-loom/zip/refs/tags/v1.0.0', REPO), true)
+  assert.equal(archiveFitsRepository('https://github.com/example/void-plugin-loom-evil/archive/v1.zip', REPO), false)
+  assert.equal(archiveFitsRepository('https://github.com/example/void-plugin-loom/../evil/archive/v1.zip', REPO), false)
+  assert.equal(archiveFitsRepository('https://evil.example/example/void-plugin-loom/archive/v1.zip', REPO), false)
+  assert.equal(archiveFitsRepository('https://codeload.github.com/example/void-plugin-loom/zip/v1', 'https://git.example/example/void-plugin-loom'), false)
+  assert.throws(() => listingBy(alice, { listing: { ...LISTING, archive: 'https://github.com/someone/else/archive/v1.zip' } }), /file of subject.repository/)
+})
+
 // --- Store -----------------------------------------------------------------------------------------------------
 
 test('the store writes each statement once and adds origins as log lines', async (t) => {
@@ -138,11 +148,64 @@ test('the store writes each statement once and adds origins as log lines', async
   assert.match((await store.put(Buffer.from('{}'), 'own')).error, /Invalid statement/)
 })
 
-test('a full store refuses statements from peers but keeps the owner\'s', async (t) => {
-  const store = tmpStore(t, { maxHeld: 1 })
-  await store.put(reviewBy(alice, 3).bytes, 'peer:void-a')
-  assert.match((await store.put(reviewBy(bob, 3).bytes, 'peer:void-a')).error, /most it keeps/)
+const freshKey = (() => {
+  let seed = 100
+  return () => keyOf(seed++)
+})()
+const otherSubject = (i) => ({ name: `void-plugin-p${i}`, repository: `https://github.com/example/void-plugin-p${i}` })
+
+test('probe: one peer sending one-star reviews from 30 fresh keys keeps at most 4 authors, and honest peers still get in', async (t) => {
+  const store = tmpStore(t, { maxHeld: 20 })
+  const results = []
+  for (let i = 0; i < 30; i++) results.push(await store.put(reviewBy(freshKey(), 1, 'Bad.').bytes, 'peer:void-sybil'))
+  assert.equal(results.filter(r => r.added).length, 4)
+  assert.equal(results.filter(r => r.quota).length, 26)
+  assert.match(results[29].error, /4 authors/)
+  for (const key of [alice, bob]) assert.equal((await store.put(reviewBy(key, 5, 'Good.').bytes, 'peer:void-honest')).added, true)
+  assert.deepEqual(await store.counts(), { 'peer:void-sybil': 4, 'peer:void-honest': 2 })
+})
+
+test('a full store evicts the oldest statement of the peer holding the most, never an honest peer\'s', async (t) => {
+  const store = tmpStore(t, { maxHeld: 6 })
+  const first = reviewBy(alice, 1, 'x', { subject: otherSubject(0) })
+  await store.put(first.bytes, 'peer:void-hog')
+  for (let i = 1; i < 6; i++) await store.put(reviewBy(alice, 1, 'x', { subject: otherSubject(i) }).bytes, 'peer:void-hog')
+  // The honest peer's statement evicts the hog's oldest
+  const honest = await store.put(reviewBy(bob, 5, 'Good.').bytes, 'peer:void-honest')
+  assert.equal(honest.added, true)
+  assert.equal(await store.get(first.cid), null)
+  assert.equal(fs.existsSync(path.join(store.dir, 'objects', `${first.cid}.json`)), false)
+  assert.deepEqual(await store.counts(), { 'peer:void-hog': 5, 'peer:void-honest': 1 })
+  // The hog, still holding the most, cannot push anyone out
+  assert.match((await store.put(reviewBy(alice, 1, 'x', { subject: otherSubject(9) }).bytes, 'peer:void-hog')).error, /its share/)
+  // The owner's statements are always kept
   assert.equal((await store.put(reviewBy(me, 5).bytes, 'own')).added, true)
+  // A reread store sees the same: the drop is in the log
+  assert.deepEqual(await createStatementStore({ dir: store.dir }).counts(), { 'peer:void-hog': 5, 'peer:void-honest': 1, own: 1 })
+})
+
+test('a peer past its own quota makes room from its oldest; an author past theirs is refused', async (t) => {
+  const store = tmpStore(t, { maxPerOrigin: 3, maxPerAuthor: 4 })
+  const oldest = reviewBy(alice, 3, 'x', { subject: otherSubject(0) })
+  await store.put(oldest.bytes, 'peer:void-a')
+  for (let i = 1; i < 4; i++) await store.put(reviewBy(alice, 3, 'x', { subject: otherSubject(i) }).bytes, 'peer:void-a')
+  assert.deepEqual(await store.counts(), { 'peer:void-a': 3 })
+  assert.equal(await store.get(oldest.cid), null)
+  await store.put(reviewBy(alice, 3, 'x', { subject: otherSubject(5) }).bytes, 'peer:void-b')
+  assert.match((await store.put(reviewBy(alice, 3, 'x', { subject: otherSubject(6) }).bytes, 'peer:void-b')).error, /by this author/)
+})
+
+test('prune drops what blocked or removed peers sent, so it stops counting', async (t) => {
+  const store = tmpStore(t, { maxHeld: 3 })
+  const shared = reviewBy(alice, 4)
+  await store.put(shared.bytes, 'peer:void-bad')
+  await store.put(shared.bytes, 'peer:void-good')
+  await store.put(reviewBy(bob, 1).bytes, 'peer:void-bad')
+  await store.put(reviewBy(me, 5).bytes, 'own')
+  assert.equal(await store.prune(origin => origin !== 'peer:void-bad'), 2)
+  assert.deepEqual(await store.counts(), { 'peer:void-good': 1, own: 1 })
+  assert.deepEqual((await store.get(shared.cid)).origins, ['peer:void-good'])
+  assert.deepEqual(await createStatementStore({ dir: store.dir }).counts(), { 'peer:void-good': 1, own: 1 })
 })
 
 // --- Directory -------------------------------------------------------------------------------------------------
@@ -272,6 +335,8 @@ test('publishing a listing signs what the archive itself declares', async (t) =>
   assert.deepEqual(warnings, ['a binary'])
   const [listing] = pluginOf(await directory.view()).listings
   assert.deepEqual(listing.unknownCapabilities, ['future-cap'])
+  // An archive from another repository is not signed under this one's name
+  await assert.rejects(directory.publishListing({ archive: 'https://github.com/someone/else/archive/v1.zip', repository: REPO }), { status: 400, message: /file of the repository/ })
 })
 
 test('installing from a listing needs the owner to confirm exactly what was shown', async (t) => {
@@ -285,10 +350,44 @@ test('installing from a listing needs the owner to confirm exactly what was show
   const result = await directory.installListing(listing.cid, { name: 'void-plugin-loom', sha256: LISTING.sha256, capabilities: ['notify', 'ai'] })
   assert.equal(result.success, true)
   assert.deepEqual(result.listing.via.map(v => v.serverId), ['void-verified'])
-  assert.deepEqual(installs, [{ name: 'void-plugin-loom', version: '1.0.0', archive: LISTING.archive, sha256: LISTING.sha256, capabilities: ['ai', 'notify'], cid: listing.cid, author: alice.author }])
+  assert.deepEqual(installs, [{ name: 'void-plugin-loom', repository: REPO, version: '1.0.0', archive: LISTING.archive, sha256: LISTING.sha256, capabilities: ['ai', 'notify'], cid: listing.cid, author: alice.author }])
   // A retracted listing cannot be installed
   await store.put(retractBy(alice, listing.cid).bytes, 'peer:void-verified')
   await assert.rejects(directory.installListing(listing.cid, { name: 'void-plugin-loom', sha256: LISTING.sha256, capabilities: ['ai', 'notify'] }), { status: 404 })
+})
+
+test('an installed plugin takes a listing only as an update: installed from a listing, same repository, newer version', async (t) => {
+  const installedPlugin = { name: 'void-plugin-loom', version: '1.0.0', builtIn: false, capabilities: ['ai'], listing: { cid: FIXTURE_LISTING_CID, author: alice.author, sha256: LISTING.sha256, repository: REPO } }
+  const state = { plugins: [installedPlugin] }
+  const { directory, store, installs } = makeDirectory(t, {
+    installed: () => state.plugins,
+    installFromListing: async (listing, options) => {
+      installs.push([listing.version, options])
+      return { success: true, plugin: listing.name, oldVersion: '1.0.0', newVersion: listing.version }
+    }
+  })
+  const same = listingBy(alice)
+  const newer = listingBy(bob, { version: '1.1.0', listing: { ...LISTING, archive: `${REPO}/archive/refs/tags/v1.1.0.zip`, sha256: 'e'.repeat(64), capabilities: ['ai', 'notify', 'secrets'] } })
+  await store.put(same.bytes, 'peer:void-trusted')
+  await store.put(newer.bytes, 'peer:void-trusted')
+  const listings = pluginOf(await directory.view()).listings
+  const byCid = Object.fromEntries(listings.map(l => [l.cid, l]))
+  assert.equal(byCid[same.cid].update, false)
+  assert.equal(byCid[newer.cid].update, true)
+  assert.deepEqual(byCid[newer.cid].addedCapabilities, ['notify', 'secrets'])
+  const confirmNewer = { name: 'void-plugin-loom', sha256: 'e'.repeat(64), capabilities: ['ai', 'notify', 'secrets'] }
+  await assert.rejects(directory.installListing(same.cid, { name: 'void-plugin-loom', sha256: LISTING.sha256, capabilities: ['ai', 'notify'] }), { status: 409, message: /not a newer version/ })
+  await assert.rejects(directory.installListing(newer.cid, { ...confirmNewer, capabilities: ['ai', 'notify'] }), { status: 409 })
+  const result = await directory.installListing(newer.cid, confirmNewer)
+  assert.deepEqual(result.listing.addedCapabilities, ['notify', 'secrets'])
+  assert.deepEqual(installs, [['1.1.0', { update: true }]])
+  // Installed from elsewhere (no listing): no listing installs or updates it
+  state.plugins = [{ ...installedPlugin, listing: null }]
+  assert.equal(pluginOf(await directory.view()).listings.every(l => !l.update), true)
+  await assert.rejects(directory.installListing(newer.cid, confirmNewer), { status: 409, message: /another source/ })
+  // A listing of another repository never updates it
+  state.plugins = [{ ...installedPlugin, listing: { ...installedPlugin.listing, repository: 'https://github.com/example/other' } }]
+  assert.equal(pluginOf(await directory.view()).listings.every(l => !l.update), true)
 })
 
 test('a pull asks verified and trusted peers with a direct address, and keeps only statements that verify', async (t) => {
@@ -307,12 +406,22 @@ test('a pull asks verified and trusted peers with a direct address, and keeps on
   answers['void-trusted'].data.statements.push(reviewBy(bob, 1).bytes.toString())
   const result = await directory.pull()
   assert.deepEqual(asked, [['void-trusted', '/api/federation/plugin-statements', true], ['void-verified', '/api/federation/plugin-statements', true]])
-  assert.deepEqual(result.peers['void-trusted'], { at: result.peers['void-trusted'].at, ok: true, received: 1, rejected: 2, skipped: 1 })
+  assert.deepEqual(result.peers['void-trusted'], { at: result.peers['void-trusted'].at, ok: true, received: 1, rejected: 2, skipped: 1, refused: 0 })
   assert.deepEqual(result.peers['void-verified'], { at: result.peers['void-verified'].at, ok: false, error: 'HTTP 404' })
   const held = await store.list()
   assert.equal(held.length, 1)
   assert.deepEqual(held[0].origins, ['peer:void-trusted'])
   assert.equal((await directory.view()).peers['void-trusted'].received, 1)
+})
+
+test('a pull drops what blocked and removed peers sent before asking anyone', async (t) => {
+  const { directory, store } = makeDirectory(t, { fetchPeer: async () => ({ ok: true, data: { statements: [] } }) })
+  await store.put(reviewBy(alice, 1).bytes, 'peer:void-blocked')
+  await store.put(reviewBy(bob, 1).bytes, 'peer:void-gone')
+  await store.put(reviewBy(me, 5).bytes, 'peer:void-trusted')
+  const result = await directory.pull()
+  assert.equal(result.pruned, 2)
+  assert.deepEqual(await store.counts(), { 'peer:void-trusted': 1 })
 })
 
 test('a pull with federation off is refused', async (t) => {
@@ -345,7 +454,7 @@ const fakeDownload = (bytes) => async (url, dest) => {
 }
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex')
 const MANIFEST = { name: 'void-plugin-loom', version: '1.0.0', capabilities: ['ai'], nav: { icon: 'box' } }
-const listingFor = (bytes, overrides = {}) => ({ name: 'void-plugin-loom', version: '1.0.0', archive: LISTING.archive, sha256: sha(bytes), capabilities: ['ai', 'notify'], cid: FIXTURE_LISTING_CID, author: alice.author, ...overrides })
+const listingFor = (bytes, overrides = {}) => ({ name: 'void-plugin-loom', repository: REPO, version: '1.0.0', archive: LISTING.archive, sha256: sha(bytes), capabilities: ['ai', 'notify'], cid: FIXTURE_LISTING_CID, author: alice.author, ...overrides })
 const pluginDir = () => path.join(dataDir, 'plugins', 'void-plugin-loom')
 const leftovers = () => fs.readdirSync(path.join(dataDir, 'plugins')).filter(n => n.startsWith('.'))
 
@@ -383,10 +492,44 @@ test('a matching archive installs into data/plugins with the listing it came fro
   assert.equal(result.success, true, result.error)
   assert.equal(fs.existsSync(path.join(pluginDir(), 'manifest.json')), true)
   const { loadConfig } = require('../../server/services/plugin-manager/config')
-  assert.deepEqual(loadConfig()['void-plugin-loom'].listing, { cid: FIXTURE_LISTING_CID, author: alice.author, sha256: sha(bytes) })
+  assert.deepEqual(loadConfig()['void-plugin-loom'].listing, { cid: FIXTURE_LISTING_CID, author: alice.author, sha256: sha(bytes), repository: REPO })
   assert.deepEqual(leftovers(), [])
   const again = await install.installFromListing(listingFor(bytes), { download: fakeDownload(bytes) })
   assert.match(again.error, /already installed/)
+})
+
+test('a plugin installed from a listing updates only from a confirmed listing, keeping its data, never from GitHub', async (t) => {
+  t.mock.method(console, 'log', () => {})
+  const { loadConfig } = require('../../server/services/plugin-manager/config')
+  const updates = require('../../server/services/plugin-manager/updates')
+  fs.mkdirSync(path.join(pluginDir(), 'data'), { recursive: true })
+  fs.writeFileSync(path.join(pluginDir(), 'data', 'keep.txt'), 'mine')
+  // The plain update path refuses it without asking GitHub
+  t.mock.method(globalThis, 'fetch', async () => assert.fail('no request to GitHub'))
+  const plain = await updates.updatePlugin('void-plugin-loom')
+  assert.equal(plain.success, false)
+  assert.match(plain.error, /signed listing/)
+  const check = await updates.checkPluginUpdate('void-plugin-loom')
+  assert.equal(check.hasUpdate, false)
+  assert.equal(check.fromListing, true)
+
+  // A newer archive asking for a capability its listing did not show is refused, and nothing changes
+  const v11 = { ...MANIFEST, version: '1.1.0', capabilities: ['ai', 'secrets'] }
+  const bytes = zipOf(v11)
+  const refused = await install.installFromListing(listingFor(bytes, { version: '1.1.0', capabilities: ['ai'] }), { update: true, download: fakeDownload(bytes) })
+  assert.match(refused.error, /secrets/)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(pluginDir(), 'manifest.json'))).version, '1.0.0')
+
+  const updated = await install.installFromListing(listingFor(bytes, { version: '1.1.0', capabilities: ['ai', 'secrets'], cid: FIXTURE_REVIEW_CID }), { update: true, download: fakeDownload(bytes) })
+  assert.equal(updated.success, true, updated.error)
+  assert.equal(updated.newVersion, '1.1.0')
+  assert.equal(JSON.parse(fs.readFileSync(path.join(pluginDir(), 'manifest.json'))).version, '1.1.0')
+  assert.equal(fs.readFileSync(path.join(pluginDir(), 'data', 'keep.txt'), 'utf8'), 'mine')
+  const cfg = loadConfig()['void-plugin-loom']
+  assert.equal(cfg.listing.cid, FIXTURE_REVIEW_CID)
+  assert.equal(cfg.installedVersion, '1.1.0')
+  assert.equal(cfg.enabled, true)
+  assert.deepEqual(leftovers(), [])
 })
 
 test('inspecting an archive reads its manifest and removes the download', async (t) => {
@@ -397,6 +540,55 @@ test('inspecting an archive reads its manifest and removes the download', async 
   assert.equal(result.sha256, sha(bytes))
   assert.deepEqual(result.capabilities, ['ai', 'notify'])
   assert.deepEqual(leftovers(), [])
+})
+
+test('extraction refuses a zip with too many entries or too many uncompressed bytes before writing anything', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zip-caps-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const zip = new AdmZip()
+  zip.addFile('p/a.txt', Buffer.alloc(4000, 0))
+  zip.addFile('p/b.txt', Buffer.from('b'))
+  const file = path.join(dir, 'x.zip')
+  zip.writeZip(file)
+  const out = path.join(dir, 'out')
+  fs.mkdirSync(out)
+  assert.match(install.extractZip(file, out, { maxEntries: 1 }).error, /2 entries/)
+  assert.match(install.extractZip(file, out, { maxBytes: 1000 }).error, /unpacks to 4001 bytes/)
+  assert.deepEqual(fs.readdirSync(out), [])
+  assert.equal(install.extractZip(file, out).extractedDir, 'p')
+})
+
+test('a listing archive is fetched over https only, never from or redirected to a non-public address', async (t) => {
+  const { downloadPublicFile } = require('../../server/services/plugin-manager/releases')
+  const { Readable } = require('stream')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'public-download-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const dest = path.join(dir, 'a.zip')
+  const asked = []
+  const reply = (statusCode, headers = {}, body = '') => Object.assign(Readable.from([Buffer.from(body)]), { statusCode, headers })
+  const routes = {
+    'https://ok.example/a.zip': () => reply(200, {}, 'zip bytes'),
+    'https://hop.example/a.zip': () => reply(302, { location: 'https://ok.example/a.zip' }),
+    'https://downgrade.example/a.zip': () => reply(302, { location: 'http://ok.example/a.zip' }),
+    'https://inward.example/a.zip': () => reply(301, { location: 'https://10.0.0.5/a.zip' }),
+    'https://loop.example/a.zip': () => reply(302, { location: 'https://loop.example/a.zip' }),
+    'https://rebind.example/a.zip': () => Promise.reject(Object.assign(new Error('rebind.example resolves to a non-public address (127.0.0.1)'), { code: 'ENOTPUBLIC' }))
+  }
+  const get = async (url) => {
+    asked.push(url)
+    return routes[url]()
+  }
+  const fetchOne = (url) => downloadPublicFile(url, dest, { get })
+  assert.equal((await fetchOne('https://hop.example/a.zip')).success, true)
+  assert.equal(fs.readFileSync(dest, 'utf8'), 'zip bytes')
+  assert.match((await fetchOne('http://ok.example/a.zip')).error, /Only https/)
+  assert.match((await fetchOne('https://downgrade.example/a.zip')).error, /Only https/)
+  assert.match((await fetchOne('https://inward.example/a.zip')).error, /10\.0\.0\.5 is not a public address/)
+  assert.match((await fetchOne('https://127.0.0.1/a.zip')).error, /not a public address/)
+  assert.match((await fetchOne('https://localhost/a.zip')).error, /not a public address/)
+  assert.match((await fetchOne('https://loop.example/a.zip')).error, /redirects/)
+  assert.match((await fetchOne('https://rebind.example/a.zip')).error, /non-public address/)
+  assert.equal(asked.some(u => /10\.0\.0\.5|127\.0\.0\.1|localhost|^http:/.test(u)), false)
 })
 
 // --- Peer route ------------------------------------------------------------------------------------------------

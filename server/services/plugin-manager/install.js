@@ -22,10 +22,13 @@ const {
   validateGitUrl,
   extractPluginName
 } = require('./config');
-const { buildReleaseUrl, downloadFile, fetchLatestVersion } = require('./releases');
+const { buildReleaseUrl, downloadFile, downloadPublicFile, fetchLatestVersion } = require('./releases');
 const { normalizeCapabilities } = require('../../plugin-loader');
 
 const GIT_TIMEOUT_MS = 5 * 60 * 1000;
+// What a plugin zip may unpack to at most
+const MAX_ZIP_ENTRIES = 10000;
+const MAX_ZIP_BYTES = 512 * 1024 * 1024;
 
 // A branch or tag git reads as a ref and never as an option: no leading "-", no "..", no spaces
 const BRANCH_PATTERN = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,100}$/;
@@ -88,10 +91,17 @@ const isGitUrl = (url) => {
  * Extract a zip file using AdmZip (cross-platform)
  * @param {string} zipPath - Path to zip file
  * @param {string} destDir - Destination directory
+ * @param {{maxEntries?: number, maxBytes?: number}} [limits] - Most entries and uncompressed bytes accepted
  * @returns {{success: boolean, extractedDir?: string, error?: string}}
  */
-const extractZip = (zipPath, destDir) => {
+const extractZip = (zipPath, destDir, { maxEntries = MAX_ZIP_ENTRIES, maxBytes = MAX_ZIP_BYTES } = {}) => {
   const zip = new AdmZip(zipPath);
+  // Refuse a zip bomb before anything is written: the entry count and the uncompressed sizes the archive declares
+  // (adm-zip never inflates an entry past its declared size, and checks its CRC)
+  const zipEntries = zip.getEntries();
+  if (zipEntries.length > maxEntries) return { success: false, error: `the archive holds ${zipEntries.length} entries, more than ${maxEntries}` };
+  const total = zipEntries.reduce((sum, e) => sum + (e.header.size || 0), 0);
+  if (total > maxBytes) return { success: false, error: `the archive unpacks to ${total} bytes, more than ${maxBytes}` };
   zip.extractAllTo(destDir, true);
 
   // Find the extracted directory (usually repo-name-version/)
@@ -183,9 +193,9 @@ const installFromZip = async (zipUrl, pluginName, pluginPath) => {
   // Extract zip
   console.log(`📦 Extracting plugin...`);
   const extractResult = extractZip(zipFile, tempDir);
-  if (!extractResult.success) {
+  if (!extractResult.success || !extractResult.extractedDir) {
     fs.rmSync(tempDir, { recursive: true, force: true });
-    return { success: false, error: `Extraction failed: ${extractResult.error}` };
+    return { success: false, error: `Extraction failed: ${extractResult.error || 'the archive holds no directory'}` };
   }
 
   // Scan before the code reaches the plugins directory
@@ -385,14 +395,15 @@ const declaredCapabilities = (manifest) =>
   [...new Set((Array.isArray(manifest?.capabilities) ? manifest.capabilities : []).filter(c => typeof c === 'string'))].sort();
 
 /**
- * Download a plugin release archive into `workDir`, hash it, extract it, run the hidden-content scan and read
+ * Download a plugin release archive into `workDir` (https only, redirects included, and only from hosts that resolve
+ * to public addresses: a listing is someone else's word, so it must not reach this machine's network), hash it, extract it, run the hidden-content scan and read
  * its manifest. Nothing reaches data/plugins/. Resolves { ok: true, sha256, pluginPath, manifest, warnings } or
  * { ok: false, error }. With `expectedSha256` a different archive is refused before it is extracted.
  * @param {string} archiveUrl - https URL of a zip
  * @param {string} workDir - Empty working directory (the caller removes it)
  * @param {{expectedSha256?: string, download?: Function}} [options]
  */
-const fetchArchive = async (archiveUrl, workDir, { expectedSha256, download = downloadFile } = {}) => {
+const fetchArchive = async (archiveUrl, workDir, { expectedSha256, download = downloadPublicFile } = {}) => {
   if (!/^https:\/\//i.test(archiveUrl)) return { ok: false, error: 'A plugin archive must be an https URL' };
   const zipFile = path.join(workDir, 'plugin.zip');
   console.log(`📥 Downloading plugin archive from ${archiveUrl}`);
@@ -450,17 +461,24 @@ const inspectArchive = async (archiveUrl, options = {}) => {
 };
 
 /**
- * Install a plugin from a signed listing the owner confirmed (ADR 0023). The archive must hash to the listing's
- * SHA-256, pass the hidden-content scan, and carry a manifest whose name and version are the listing's and whose
- * capabilities are all ones the listing showed the owner. Anything else is refused and nothing is installed.
- * @param {{name, version, archive, sha256, capabilities: string[], cid, author}} listing - The verified listing
- * @param {{download?: Function}} [options]
+ * Install a plugin from a signed listing the owner confirmed (ADR 0023), or with `update` replace one installed
+ * from a listing (its data/ is kept). The archive must hash to the listing's SHA-256, pass the hidden-content scan,
+ * and carry a manifest whose name and version are the listing's and whose capabilities are all ones the listing
+ * showed the owner. Anything else is refused and nothing is installed or replaced.
+ * @param {{name, repository, version, archive, sha256, capabilities: string[], cid, author}} listing - The verified listing
+ * @param {{update?: boolean, download?: Function}} [options]
  */
 const installFromListing = async (listing, options = {}) => {
-  const { name, version, archive, sha256, capabilities, cid, author } = listing;
+  const { name, repository, version, archive, sha256, capabilities, cid, author } = listing;
   const nameValidation = validatePluginName(name);
   if (!nameValidation.valid) return { success: false, error: nameValidation.error };
-  if (getPluginPath(name)) return { success: false, error: `Plugin "${name}" is already installed` };
+  const livePath = getPluginPath(name);
+  if (options.update) {
+    if (!livePath || isCorePlugin(name) || isSymlink(livePath)) return { success: false, error: `Plugin "${name}" is not a user plugin installed here` };
+    if (!loadConfig()[name]?.listing) return { success: false, error: `Plugin "${name}" was not installed from a listing` };
+  } else if (livePath) {
+    return { success: false, error: `Plugin "${name}" is already installed` };
+  }
 
   const workDir = makeWorkDir('listing-install');
   const result = await (async () => {
@@ -472,18 +490,39 @@ const installFromListing = async (listing, options = {}) => {
     const extra = declaredCapabilities(manifest).filter(c => !capabilities.includes(c));
     if (extra.length) return { success: false, error: `The plugin asks for capabilities the listing did not show: ${extra.join(', ')}. Refused` };
 
+    const config = loadConfig();
+    const record = { cid, author, sha256, repository: repository || null };
+    if (options.update) {
+      const oldVersion = readPluginManifest(livePath).manifest?.version || 'unknown';
+      const stagingPath = path.join(USER_PLUGINS_DIR, `.staging-${name}`);
+      fs.rmSync(stagingPath, { recursive: true, force: true });
+      moveDirectory(fetched.pluginPath, stagingPath);
+      swapPluginDir(stagingPath, livePath);
+      config[name] = { ...config[name], installedFrom: archive, installedVersion: version, listing: record, updatedAt: new Date().toISOString() };
+      saveConfig(config);
+      console.log(`✅ Plugin "${name}" updated to v${version} from listing ${cid}`);
+      return {
+        success: true,
+        plugin: name,
+        oldVersion,
+        newVersion: version,
+        requiresRestart: true,
+        warnings: fetched.warnings,
+        capabilities: normalizeCapabilities(manifest.capabilities),
+        message: `Plugin "${name}" updated from v${oldVersion} to v${version}. Restart required.`
+      };
+    }
+
     const pluginPath = path.join(USER_PLUGINS_DIR, name);
     if (getPluginPath(name)) return { success: false, error: `Plugin "${name}" is already installed` };
     moveDirectory(fetched.pluginPath, pluginPath);
-
-    const config = loadConfig();
     config[name] = {
       enabled: true,
       mountPath: manifest.defaultMountPath || `/${name.replace('void-plugin-', '')}`,
       installedAt: new Date().toISOString(),
       installedFrom: archive,
       installedVersion: version,
-      listing: { cid, author, sha256 },
+      listing: record,
       navConfig: {
         navSection: manifest.nav?.section ?? null,
         navTitle: manifest.nav?.title || name.replace('void-plugin-', '').replace(/-/g, ' '),
@@ -552,6 +591,7 @@ const uninstallPlugin = (pluginName) => {
 };
 
 module.exports = {
+  extractZip,
   checkPluginContent,
   swapPluginDir,
   installFromZip,

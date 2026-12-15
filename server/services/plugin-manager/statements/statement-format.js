@@ -71,6 +71,21 @@ const normalizeRepository = (url) => {
   return `https://${parsed.host.toLowerCase()}${pathname}`;
 };
 
+/**
+ * Whether a listing's archive is a file of the repository it names: on the repository's host (or, for github.com,
+ * codeload.github.com) and under its path. A listing can then never put one repository's name on another's code,
+ * and it lands on the shipped catalog's card for a plugin only when its archive comes from that repository.
+ */
+const archiveFitsRepository = (archive, repository) => {
+  if (!URL.canParse(archive) || !URL.canParse(repository)) return false;
+  const a = new URL(archive);
+  const r = new URL(repository);
+  if (r.pathname.length < 2) return false;
+  const host = a.host.toLowerCase();
+  const sameHost = host === r.host || (r.host === 'github.com' && host === 'codeload.github.com');
+  return sameHost && a.pathname.startsWith(`${r.pathname}/`);
+};
+
 // The key statements about one plugin share: its name and its repository
 const subjectKey = (subject) => `${subject.name} ${subject.repository}`;
 
@@ -127,6 +142,7 @@ function shapeProblem(s) {
   if (s.listing !== null) {
     const listing = listingProblem(s.listing);
     if (listing) return listing;
+    if (!archiveFitsRepository(s.listing.archive, s.subject.repository)) return 'listing.archive must be a file of subject.repository (on its host, under its path)';
   }
   if (s.rating !== null && !(Number.isInteger(s.rating) && s.rating >= 1 && s.rating <= 5)) return 'rating must be a whole number from 1 to 5';
   const text = textProblem('text', s.text, MAX_TEXT, s.kind === 'review');
@@ -199,6 +215,7 @@ module.exports = {
   LABEL,
   ICON,
   normalizeRepository,
+  archiveFitsRepository,
   subjectKey,
   signingMessage,
   verifyStatement,

@@ -19,7 +19,7 @@
  * POST   /api/plugins/directory/listings sign a listing of a release archive (201), body { archive, repository, category?, note? }
  * POST   /api/plugins/directory/retract/:cid  retract one of the owner's statements (201), body { note? }
  * POST   /api/plugins/directory/refresh  pull listings and reviews from verified and trusted peers now
- * POST   /api/plugins/directory/install  install from a listing the owner confirmed, body { cid, confirm: { name, sha256, capabilities } }
+ * POST   /api/plugins/directory/install  install from a listing the owner confirmed (or update one installed from a listing), body { cid, confirm: { name, sha256, capabilities } }
  *
  * deps: pluginManager (server/services/plugin-manager/; null in bootstrap mode, where only an empty list is served),
  * versionService, scheduler, getPlugins (loaded plugins; tests), bus, chatContext and federationMessages (the shared plugin bus,
@@ -182,7 +182,13 @@ const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugi
     const { cid, confirm } = req.body || {};
     const result = await getDirectory().installListing(cid, confirm);
     if (!result.success) return res.status(400).json({ error: result.error });
-    audit.record(req, 'plugin.install', result.plugin, { source: 'listing', cid, author: result.listing.author });
+    const updated = Boolean(result.newVersion);
+    audit.record(req, updated ? 'plugin.update' : 'plugin.install', result.plugin, {
+      source: 'listing',
+      cid,
+      author: result.listing.author,
+      ...(updated && { from: result.oldVersion, to: result.newVersion, addedCapabilities: result.listing.addedCapabilities })
+    });
     rebuildClientIfDocker(result);
     res.json(result);
   });

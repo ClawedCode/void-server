@@ -19,6 +19,12 @@ test('capabilities that reach private data come first and unknown ones are marke
   assert.match(described[3].info, /Not known/)
 })
 
+test('an update lists the capabilities the installed version lacks first', async () => {
+  const { describeCapabilities } = await load()
+  const described = describeCapabilities(['ai', 'datasets', 'notify'], ['notify'])
+  assert.deepEqual(described.map(c => [c.name, c.added]), [['notify', true], ['datasets', false], ['ai', false]])
+})
+
 test('the confirmation repeats exactly what the dialog showed', async () => {
   const { confirmationFor } = await load()
   const listing = { sha256: 'a'.repeat(64), capabilities: ['ai', 'notify'] }

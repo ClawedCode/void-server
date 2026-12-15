@@ -21,8 +21,9 @@ const { dataPath } = require('../../../utils/data-dir');
 const { CAPABILITIES } = require('../../../plugin-loader');
 const { isRelayOnly } = require('../../federation/peer-http');
 const { isRecordCid } = require('../../federation/records/record-format');
-const { buildStatement, verifyStatement, normalizeRepository, subjectKey, PLUGIN_NAME, VERSION, CAPABILITY, LABEL, ICON, MAX_TEXT, MAX_DESCRIPTION } = require('./statement-format');
+const { buildStatement, verifyStatement, normalizeRepository, archiveFitsRepository, subjectKey, PLUGIN_NAME, VERSION, CAPABILITY, LABEL, ICON, MAX_TEXT, MAX_DESCRIPTION } = require('./statement-format');
 const { OWN } = require('./statement-store');
+const { compareVersions } = require('../../../lib/compare-versions');
 
 const PEER_PATH = '/api/federation/plugin-statements';
 const PEER_TRUST = ['verified', 'trusted'];
@@ -120,6 +121,7 @@ const createPluginDirectory = ({
     const note = optionalText(body.note, 'note', MAX_TEXT);
 
     const archive = body.archive.trim();
+    if (!archiveFitsRepository(archive, repository)) throw new HttpError(400, 'archive must be a file of the repository: on its host (or codeload.github.com for github.com) and under its path');
     const inspected = await inspectArchive(archive);
     if (!inspected.ok) throw new HttpError(422, inspected.error);
     if (!isText(inspected.name) || !PLUGIN_NAME.test(inspected.name)) throw new HttpError(422, 'The archive\'s manifest.json has no plugin name (void-plugin-...)');
@@ -207,6 +209,15 @@ const createPluginDirectory = ({
     return ratings.length ? { tier, count: ratings.length, mean: Math.round((ratings.reduce((a, b) => a + b, 0) / ratings.length) * 10) / 10 } : null;
   }).filter(Boolean);
 
+  // An installed plugin takes updates only from listings when it was installed from one, from the same repository
+  const updateFacts = (installedPlugin, subject, version, capabilities) => {
+    if (!installedPlugin) return { update: false, addedCapabilities: [] };
+    const from = installedPlugin.listing;
+    const update = Boolean(from && !installedPlugin.builtIn && (!from.repository || from.repository === subject.repository) &&
+      compareVersions(version, installedPlugin.version) > 0);
+    return { update, addedCapabilities: capabilities.filter(c => !installedPlugin.capabilities.includes(c)) };
+  };
+
   /**
    * The directory: one entry per plugin (name and repository) from the shipped catalog and every listing and
    * review that counts, with who signed each and how it arrived. Also the owner's own statements, so they can be
@@ -232,7 +243,7 @@ const createPluginDirectory = ({
           name: subject.name,
           repository: subject.repository,
           catalog: null,
-          installed: plugin ? { version: plugin.version, builtIn: plugin.builtIn, listing: plugin.listing || null } : null,
+          installed: plugin ? { version: plugin.version, builtIn: plugin.builtIn, listing: plugin.listing || null, capabilities: plugin.capabilities || [] } : null,
           listings: [],
           reviews: []
         });
@@ -268,6 +279,8 @@ const createPluginDirectory = ({
           description: s.listing.description,
           capabilities: s.listing.capabilities,
           unknownCapabilities: s.listing.capabilities.filter(c => !CAPABILITIES.includes(c)),
+          // Against the installed plugin: whether this listing can update it, and what it asks for beyond it
+          ...updateFacts(target.installed, s.subject, s.version, s.listing.capabilities),
           category: s.listing.category,
           icon: s.listing.icon,
           note: s.text
@@ -299,29 +312,36 @@ const createPluginDirectory = ({
   };
 
   /**
-   * Install a plugin from a listing the owner confirmed. `confirm` must repeat what the owner was shown: the
-   * plugin name, the archive's SHA-256 and the capabilities. Anything else (a stale dialog, a different listing)
-   * is refused, so no request installs a listing without the owner having seen exactly it.
+   * Install a plugin from a listing the owner confirmed, or update one installed from a listing to a newer listed
+   * version from the same repository. `confirm` must repeat what the owner was shown: the plugin name, the
+   * archive's SHA-256 and the capabilities. Anything else (a stale dialog, a different listing) is refused, so no
+   * request installs or updates from a listing without the owner having seen exactly it.
    */
   const installListing = async (cid, confirm) => {
     if (!isRecordCid(cid)) throw new HttpError(400, 'Not a statement CID');
     const { plugins } = await view();
-    const listing = plugins.flatMap(p => p.listings.map(l => ({ ...l, name: p.name }))).find(l => l.cid === cid);
+    const listing = plugins.flatMap(p => p.listings.map(l => ({ ...l, name: p.name, repository: p.repository, installed: p.installed }))).find(l => l.cid === cid);
     if (!listing) throw new HttpError(404, 'No current listing with this CID (it may have been retracted or replaced)');
     const caps = Array.isArray(confirm?.capabilities) ? [...confirm.capabilities].sort() : null;
     const confirmed = confirm?.name === listing.name && confirm?.sha256 === listing.sha256 &&
       caps && caps.length === listing.capabilities.length && caps.every((c, i) => c === listing.capabilities[i]);
     if (!confirmed) throw new HttpError(409, 'Confirm the install with the plugin name, SHA-256 and capabilities shown for this listing');
+    if (listing.installed && !listing.update) {
+      throw new HttpError(409, listing.installed.listing
+        ? `${listing.name} ${listing.installed.version} is installed; this listing is not a newer version from the same repository`
+        : `${listing.name} is installed from another source; uninstall it first to install it from a listing`);
+    }
     const result = await installFromListing({
       name: listing.name,
+      repository: listing.repository,
       version: listing.version,
       archive: listing.archive,
       sha256: listing.sha256,
       capabilities: listing.capabilities,
       cid,
       author: listing.author
-    });
-    return { ...result, listing: { cid, author: listing.author, tier: listing.tier, via: listing.via } };
+    }, { update: listing.update });
+    return { ...result, listing: { cid, author: listing.author, tier: listing.tier, via: listing.via, addedCapabilities: listing.addedCapabilities } };
   };
 
   // --- Peers -------------------------------------------------------------------------------------------------
@@ -348,6 +368,7 @@ const createPluginDirectory = ({
     let received = 0;
     let rejected = 0;
     let skipped = 0;
+    let refused = 0;
     for (const text of list.slice(0, MAX_SERVED)) {
       if (!isText(text)) {
         rejected++;
@@ -363,22 +384,29 @@ const createPluginDirectory = ({
         continue;
       }
       const stored = await store.put(Buffer.from(text, 'utf-8'), `peer:${peer.serverId}`);
-      if (stored.error) rejected++;
+      if (stored.quota) refused++;
+      else if (stored.error) rejected++;
       else if (stored.newOrigin) received++;
     }
-    return { ok: true, received, rejected, skipped };
+    return { ok: true, received, rejected, skipped, refused };
   };
 
   /** Pull statements from every verified and trusted peer with a direct address. */
   const pull = async ({ signal } = {}) => {
     if (!features.isEnabled('federation')) throw new HttpError(409, 'The federation feature is off, so peers cannot be asked.');
-    const chosen = peers.all().filter(p => PEER_TRUST.includes(p.trustLevel) && !isRelayOnly(p.endpoint));
+    const all = peers.all();
+    // What blocked and removed peers sent stops counting: their sources are dropped before anyone is asked
+    const counted = new Set(all.filter(p => p.trustLevel !== 'blocked').map(p => `peer:${p.serverId}`));
+    const pruned = await store.prune(origin => counted.has(origin));
+    if (pruned) console.log(`🧩 Plugin directory: dropped ${pruned} statement source(s) of blocked or removed peers`);
+    const chosen = all.filter(p => PEER_TRUST.includes(p.trustLevel) && !isRelayOnly(p.endpoint));
     const results = {};
     for (const peer of chosen) {
       if (signal?.aborted) break;
       const result = await pullPeer(peer).catch(err => ({ ok: false, error: err.message }));
       results[peer.serverId] = { at: now().toISOString(), ...result };
       if (result.received) console.log(`🧩 Plugin directory: ${result.received} statement(s) from ${peer.serverId}`);
+      if (result.refused) console.log(`⚠️ Plugin directory: ${result.refused} statement(s) from ${peer.serverId} over its quota`);
       if (!result.ok) console.log(`⚠️ Plugin directory: ${peer.serverId}: ${result.error}`);
     }
     const lastPull = now().toISOString();
@@ -387,7 +415,7 @@ const createPluginDirectory = ({
       const kept = Object.fromEntries(Object.entries(state.peers || {}).filter(([id]) => known.has(id)));
       return { ...state, lastPull, peers: { ...kept, ...results } };
     });
-    return { lastPull, peers: results };
+    return { lastPull, pruned, peers: results };
   };
 
   let jobId = null;

@@ -99,7 +99,7 @@ Only features listed here are pinned; any other feature follows auto-detection o
 }
 ```
 
-- A plugin with no entry is enabled and uses the mount path and nav settings from its manifest. `enabled: false` keeps its files but skips it at the next start. Plugins you install also record `installedAt` and `installedFrom` (the source URL); one installed from a signed listing also records `listing`: `{ cid, author, sha256 }` (the listing, its signer and the archive's SHA-256).
+- A plugin with no entry is enabled and uses the mount path and nav settings from its manifest. `enabled: false` keeps its files but skips it at the next start. Plugins you install also record `installedAt` and `installedFrom` (the source URL); one installed from a signed listing also records `listing`: `{ cid, author, sha256, repository }` (the listing, its signer, the archive's SHA-256 and the repository). A plugin with `listing` updates only from a newer listing of that repository (Plugins › Discover), never from the latest GitHub release; an update from a listing replaces the entry and records `updatedAt`.
 - A `mountPath` that is not one segment (`/` then letters, digits, `-` or `_`, at most 64 characters) or that void-server uses itself is ignored when the file is read, with a warning in the log, and the plugin mounts at its default path. The next save from the Plugins page drops it.
 - It lives under `config/`, not `plugins/`: `plugins/` holds the directories of plugins you install.
 - Installs before this location kept it in `config/plugins.json` in the install directory. Core migration `008` copies it here at startup (an existing `data/config/plugins.json` wins) and renames the old file to `config/plugins.migrated.json`. Until the migration has run, the server, `npm run migrations` and `npm run doctor` read the old file. In Docker, a `config/` directory you mounted into the container is picked up the same way on the first start of the new image; from then on the file is in the data volume and in snapshots.
@@ -385,18 +385,18 @@ Deleting the file forgets the jobs and the capability answer; it does not unpin 
 
 ### Plugin statements (`data/federation/plugin-statements/`)
 
-Signed plugin listings, reviews and retractions, the owner's own and those pulled from peers ([PLUGINS.md](PLUGINS.md#discovering-plugins), [ADR 0023](decisions/0023-signed-plugin-statements.md)). Append-only, like the published records beside it.
+Signed plugin listings, reviews and retractions, the owner's own and those pulled from peers ([PLUGINS.md](PLUGINS.md#discovering-plugins), [ADR 0023](decisions/0023-signed-plugin-statements.md)). Your own statements are append-only, like the published records beside it. What peers sent is held within quotas: statements by at most 4 authors per peer, at most 500 per peer (past it, that peer's oldest goes), 200 per author and 5,000 in all (past it, the peer holding the most gives up its oldest, and a statement from that peer itself is refused). Each pull first drops what blocked and removed peers sent.
 
 | File | Contents |
 |------|----------|
-| `objects/<cid>.json` | The canonical bytes of one statement, named by its CID (`bafkrei...`). Written once (atomically, 0600) and never rewritten or deleted by the app |
-| `log.jsonl` | One JSON line per source of a statement, appended only (0600): `{ at, event, cid, origin }`. `event` is `created` with `origin` `own` for a statement signed here, else `received` with `origin` `peer:<server id>`. A statement that arrives from a second peer gets a second line, not a second file |
+| `objects/<cid>.json` | The canonical bytes of one statement, named by its CID (`bafkrei...`). Written once (atomically, 0600) and never rewritten. Deleted only when the last peer that sent it is dropped; your own are never deleted |
+| `log.jsonl` | One JSON line per source of a statement, appended only (0600): `{ at, event, cid, origin }`. `event` is `created` with `origin` `own` for a statement signed here, `received` with `origin` `peer:<server id>`, or `dropped` when a quota or a prune drops that peer as a source (never `own`). A statement that arrives from a second peer gets a second line, not a second file |
 
 The index is rebuilt from the log on first use; each object is checked against its CID when it is read. A snapshot restore treats this directory as it treats published records: it adds files `data/` lacks, never overwrites or deletes one, and appends the snapshot's missing log lines; the store reads the files again afterwards. Deleting the directory by hand forgets every statement here; your own may still be held by peers that pulled them.
 
 ### Plugin directory pulls (`data/federation/plugin-directory.json`)
 
-The last pull of plugin statements from peers, written atomically: `lastPull` (when the last pull ended) and `peers`, by server id, `{ at, ok, received, rejected, skipped }` or `{ at, ok: false, error }` (an HTTP status or a fixed phrase, never the peer's own text). Entries for peers no longer in the peer list are pruned at each pull. Deleting it only clears what the Discover tab shows of past pulls.
+The last pull of plugin statements from peers, written atomically: `lastPull` (when the last pull ended) and `peers`, by server id, `{ at, ok, received, rejected, skipped, refused }` (`refused`: over that peer's quotas) or `{ at, ok: false, error }` (an HTTP status or a fixed phrase, never the peer's own text). Entries for peers no longer in the peer list are pruned at each pull. Deleting it only clears what the Discover tab shows of past pulls.
 
 ### Record burns (`data/federation/record-burns.json`)
 

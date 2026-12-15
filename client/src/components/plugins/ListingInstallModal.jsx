@@ -10,19 +10,28 @@ import {
   viaLabel,
 } from '../../lib/pluginDirectory.js';
 
-// Install a plugin from a signed listing: source, signer and capabilities are shown, and nothing is
-// installed until the owner ticks the box and presses Install (the server checks the same fields again).
+// Install a plugin from a signed listing, or update one installed from a listing: source, signer and
+// capabilities are shown (for an update, the ones the installed version does not have first and marked),
+// and nothing happens until the owner ticks the box and presses the button (the server checks the same
+// fields again).
 const ListingInstallModal = ({ plugin, listing, installing, onClose, onConfirm }) => {
   const [checked, setChecked] = useState(false);
   const checkboxId = useId();
-  const capabilities = describeCapabilities(listing.capabilities);
+  const update = Boolean(listing.update);
+  const added = update ? listing.addedCapabilities || [] : [];
+  const capabilities = describeCapabilities(listing.capabilities, added);
+  const verb = update ? 'Update' : 'Install';
 
   return (
     <Modal
       open
       onClose={onClose}
       size="lg"
-      title={`Install ${pluginTitle(plugin)} ${listing.version}?`}
+      title={
+        update
+          ? `Update ${pluginTitle(plugin)} from ${plugin.installed.version} to ${listing.version}?`
+          : `Install ${pluginTitle(plugin)} ${listing.version}?`
+      }
       icon={<ShieldCheck className="w-5 h-5" />}
       testId="listing-install-modal"
       footer={
@@ -37,7 +46,7 @@ const ListingInstallModal = ({ plugin, listing, installing, onClose, onConfirm }
             data-testid="listing-install-confirm"
           >
             {installing ? <Spinner size={16} inline /> : <Download className="w-4 h-4" />}
-            {installing ? 'Installing...' : 'Install'}
+            {installing ? `${verb === 'Update' ? 'Updating' : 'Installing'}...` : verb}
           </button>
         </>
       }
@@ -81,7 +90,7 @@ const ListingInstallModal = ({ plugin, listing, installing, onClose, onConfirm }
           </p>
           <p className="text-xs text-text-tertiary mt-1">
             The archive must hash to this value and pass the hidden-content scan, and its manifest
-            must name this plugin and version, or the install is refused.
+            must name this plugin and version, or the {verb.toLowerCase()} is refused.
           </p>
         </section>
 
@@ -89,6 +98,12 @@ const ListingInstallModal = ({ plugin, listing, installing, onClose, onConfirm }
           <h3 className="font-medium text-text-primary mb-1">
             Capabilities it asks for ({capabilities.length})
           </h3>
+          {added.length > 0 && (
+            <p className="text-warning mb-2" data-testid="listing-added-capabilities">
+              This version asks for {added.length} capabilit{added.length === 1 ? 'y' : 'ies'} the
+              installed one does not have: {added.join(', ')}.
+            </p>
+          )}
           {capabilities.length === 0 ? (
             <p className="text-text-secondary">None: it gets no void-server services.</p>
           ) : (
@@ -99,13 +114,14 @@ const ListingInstallModal = ({ plugin, listing, installing, onClose, onConfirm }
                     {c.name}
                   </code>
                   <span className="text-text-secondary">{c.info}</span>
+                  {c.added && <span className="badge badge-warning">new</span>}
                   {c.sensitive && <span className="badge badge-warning">wide reach</span>}
                 </li>
               ))}
             </ul>
           )}
           <p className="text-xs text-text-tertiary mt-2">
-            A plugin that asks for anything more than this list is refused at install.
+            A plugin that asks for anything more than this list is refused.
           </p>
         </section>
 
@@ -128,8 +144,8 @@ const ListingInstallModal = ({ plugin, listing, installing, onClose, onConfirm }
             data-testid="listing-install-ack"
           />
           <span className="text-text-primary">
-            I checked the source, the signer and the capabilities, and I want to install this
-            plugin.
+            I checked the source, the signer and the capabilities, and I want to{' '}
+            {verb.toLowerCase()} this plugin.
           </span>
         </label>
       </div>

@@ -58,15 +58,22 @@ export const viaLabel = statement => {
 };
 
 // A listing's capabilities for the install dialog: sensitive first, each with what it gives, unknown ones marked
-export const describeCapabilities = (capabilities = []) =>
+// Capabilities with what each gives, the ones new to an update first, then the wide-reach ones
+export const describeCapabilities = (capabilities = [], added = []) =>
   [...capabilities]
     .map(name => ({
       name,
       info: CAPABILITY_INFO[name] || 'Not known to this server: the plugin gets nothing for it',
       sensitive: SENSITIVE_CAPABILITIES.has(name),
       known: Object.hasOwn(CAPABILITY_INFO, name),
+      added: added.includes(name),
     }))
-    .sort((a, b) => Number(b.sensitive) - Number(a.sensitive) || a.name.localeCompare(b.name));
+    .sort(
+      (a, b) =>
+        Number(b.added) - Number(a.added) ||
+        Number(b.sensitive) - Number(a.sensitive) ||
+        a.name.localeCompare(b.name)
+    );
 
 // The confirmation the server checks: exactly what the dialog showed
 export const confirmationFor = (pluginName, listing) => ({

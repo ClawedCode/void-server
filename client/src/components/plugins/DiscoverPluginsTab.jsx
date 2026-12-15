@@ -57,11 +57,14 @@ const DiscoverPluginsTab = ({ installing, handleCatalogInstall, onInstalled, onS
     const result = await directoryAction('/api/plugins/directory/refresh');
     setRefreshing(false);
     if (!result.success) return toast.error(result.error || 'Could not ask peers');
-    const received = Object.values(result.peers || {}).reduce((n, p) => n + (p.received || 0), 0);
-    const asked = Object.keys(result.peers || {}).length;
+    const results = Object.values(result.peers || {});
+    const total = field => results.reduce((n, p) => n + (p[field] || 0), 0);
+    const refused = total('refused');
     toast.success(
-      asked
-        ? `Asked ${asked} peer(s): ${received} new statement(s)`
+      results.length
+        ? `Asked ${results.length} peer(s): ${total('received')} new statement(s)${
+            refused ? `, ${refused} over peers' quotas` : ''
+          }`
         : 'No verified or trusted peer with a direct address to ask'
     );
     load();
@@ -76,6 +79,7 @@ const DiscoverPluginsTab = ({ installing, handleCatalogInstall, onInstalled, onS
     setBusy(false);
     onScanWarnings(result);
     if (!result.success) return toast.error(result.error || 'Install failed');
+    if (result.newVersion) toast.success(result.message);
     setInstallTarget(null);
     onInstalled(result);
     load();
@@ -373,13 +377,13 @@ const PluginCard = ({
                     </button>
                   )
                 )}
-                {!installed && (
+                {(!installed || listing.update) && (
                   <button
                     onClick={() => onInstallListing(listing)}
                     className="btn btn-primary flex items-center gap-2 touch-target"
                   >
                     <Download className="w-4 h-4" />
-                    Install…
+                    {listing.update ? 'Update…' : 'Install…'}
                   </button>
                 )}
               </div>

@@ -879,7 +879,13 @@ Each listing and review shows who signed it (**You**, or a shortened wallet key)
 - its `manifest.json` names another plugin or version than the listing;
 - it asks for a capability the listing did not show.
 
-The installed plugin's entry in `config/plugins.json` keeps the listing's CID, signer and SHA-256 (`listing`). Nothing ever installs a listing on its own: there is no automatic install, and the peer pull only stores statements.
+The archive is downloaded over https only, redirects included, and never from an address on your own network. A zip with more than 10,000 entries or more than 512 MiB uncompressed is refused before it is extracted (this applies to every zip install).
+
+The installed plugin's entry in `config/plugins.json` keeps the listing's CID, signer, SHA-256 and repository (`listing`). Nothing ever installs a listing on its own: there is no automatic install, and the peer pull only stores statements.
+
+### Updating a plugin installed from a listing
+
+A plugin installed from a listing is never updated from the latest GitHub release: that archive has no signed SHA-256 and could ask for more than you agreed to. **Update** on the Installed tab is refused for it. Instead, a newer listing of the same repository shows **Update…** on the Discover tab. It opens the same dialog, titled with the installed and the new version, and lists first, marked **new**, the capabilities the installed version does not have. The same confirmation and checks apply, and the plugin's `data/` is kept. A plugin installed from the catalog or a URL is not installed over or updated from a listing.
 
 ### Reviews
 
@@ -887,7 +893,7 @@ The installed plugin's entry in `config/plugins.json` keeps the listing's CID, s
 
 ### Publishing a listing
 
-**Publish a listing** (or **Vouch** on someone else's listing, which fills in its archive) takes a release archive URL (https, a zip), the source repository, a category and an optional note on why you vouch for it. The server downloads the archive, runs the hidden-content scan, reads its `manifest.json` and signs the SHA-256, name, version, description and capabilities the archive declares, so a listing never says more than the archive does. Only list code you have read or run: your peers see your wallet on it. A new release needs a new listing; **Retract** withdraws one.
+**Publish a listing** (or **Vouch** on someone else's listing, which fills in its archive) takes a release archive URL (https, a zip, and a file of the repository: on its host, or `codeload.github.com` for `github.com`, under its path), the source repository, a category and an optional note on why you vouch for it. The server downloads the archive, runs the hidden-content scan, reads its `manifest.json` and signs the SHA-256, name, version, description and capabilities the archive declares, so a listing never says more than the archive does. Only list code you have read or run: your peers see your wallet on it. A new release needs a new listing; **Retract** withdraws one.
 
 Signing needs the wallet feature and a wallet (the first wallet is the signer). Statements are stored in `data/federation/plugin-statements/` ([DATA.md](DATA.md#plugin-statements-datafederationplugin-statements)).
 
@@ -900,7 +906,7 @@ Signing needs the wallet feature and a wallet (the first wallet is the signer). 
 | `POST /api/plugins/directory/listings` | `{ archive, repository, category?, note? }` (201, with the scan's `warnings`; 422 when the archive cannot be read or has no plugin name or version) |
 | `POST /api/plugins/directory/retract/:cid` | `{ note? }` (201; 409 for a statement another wallet signed, or a retraction) |
 | `POST /api/plugins/directory/refresh` | Ask verified and trusted peers now (409 with federation off) |
-| `POST /api/plugins/directory/install` | `{ cid, confirm: { name, sha256, capabilities } }` (404 for a listing that no longer counts, 409 when `confirm` differs, 400 when the archive is refused) |
+| `POST /api/plugins/directory/install` | `{ cid, confirm: { name, sha256, capabilities } }`: installs, or updates a plugin installed from a listing when the listing is a newer version of the same repository (`oldVersion`, `newVersion`). 404 for a listing that no longer counts, 409 when `confirm` differs or the plugin is installed and the listing cannot update it, 400 when the archive is refused |
 
 ## Plugin Locations
 
