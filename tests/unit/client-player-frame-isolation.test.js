@@ -38,7 +38,13 @@ let app = null
 test.before(async () => {
   if (skip) return
   const hits = []
-  const httpServer = http.createServer((req, res) => { hits.push(`request ${req.method} ${req.url}`); res.end('ok') })
+  // Every request is counted. Its pages are HTML naming a data: icon, so the browser has no reason to ask this host
+  // for /favicon.ico on its own (it did after the "earlier page" navigation, landing after the counter was cleared)
+  const httpServer = http.createServer((req, res) => {
+    hits.push(`request ${req.method} ${req.url}`)
+    res.setHeader('content-type', 'text/html')
+    res.end('<!doctype html><head><link rel="icon" href="data:,"></head><body>ok</body>')
+  })
   httpServer.on('connection', () => hits.push('connection'))
   const udp = dgram.createSocket('udp4')
   udp.on('message', () => hits.push('udp'))
