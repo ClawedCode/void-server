@@ -7,6 +7,7 @@ import { latestOnly, singleFlight } from '../../lib/requestGuards.js';
 import { lineDiff } from './lineDiff.js';
 import { patchFieldsOf, patchFormOf } from './recordPatch.js';
 import RemotePinControl from '../federation/RemotePinControl';
+import BurnControl from '../federation/BurnControl';
 
 const NOTE_MAX = 2000;
 const KIND_LABEL = { publish: 'Published', patch: 'Patch' };
@@ -148,6 +149,9 @@ const RecordHistory = ({ root, open, onClose, onChanged, status }) => {
   const [history, setHistory] = useState(null);
   // Remote pins on Pinata (GET /api/federation/records/remote-pins); null hides the pin actions
   const [remotePins, setRemotePins] = useState(null);
+  // Record burn settings (GET /api/federation/records/burns/settings); null hides Burn and Check the chain
+  const [burns, setBurns] = useState(null);
+  const [scanning, setScanning] = useState(false);
   const [error, setError] = useState(null);
   const [note, setNote] = useState('');
   const [withdrawing, setWithdrawing] = useState(false);
@@ -180,6 +184,11 @@ const RecordHistory = ({ root, open, onClose, onChanged, status }) => {
     setRemotePins(answer);
   }, []);
 
+  const loadBurns = useCallback(async () => {
+    const answer = await apiJson('/api/federation/records/burns/settings').catch(() => null);
+    setBurns(answer);
+  }, []);
+
   useEffect(() => {
     if (!open) {
       requests.invalidate();
@@ -192,7 +201,38 @@ const RecordHistory = ({ root, open, onClose, onChanged, status }) => {
     setEditing(false);
     load();
     loadRemotePins();
-  }, [open, load, loadRemotePins, requests]);
+    loadBurns();
+  }, [open, load, loadRemotePins, loadBurns, requests]);
+
+  // Read the chain for burns by the record's author (ADR 0027), then show the history again
+  const scanChain = async () => {
+    setScanning(true);
+    const answer = await apiJson(
+      `/api/federation/records/burns/scan/${encodeURIComponent(history.author)}`,
+      { method: 'POST' }
+    ).catch(err => {
+      toast.error(err.message);
+      return null;
+    });
+    setScanning(false);
+    if (!answer) return;
+    toast.success(
+      answer.skipped ||
+        (answer.found
+          ? `Found ${answer.found} new burn${answer.found === 1 ? '' : 's'}`
+          : 'No new burns found')
+    );
+    await load();
+  };
+  const burnOf = (cid, author) => (
+    <BurnControl
+      cid={cid}
+      weight={history.burns?.[cid]}
+      burns={burns}
+      canBurn={author === me}
+      onChanged={load}
+    />
+  );
 
   // `body` is the JSON body; `success` the toast text, or a function of the answer
   const act = (path, body, success, after) =>
@@ -265,6 +305,24 @@ const RecordHistory = ({ root, open, onClose, onChanged, status }) => {
                 {history.withdrawn.note}
               </p>
             )}
+            <div className="mt-2">{burnOf(history.withdrawn.cid, history.author)}</div>
+          </div>
+        )}
+
+        {burns?.settings?.verify && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
+            <span>
+              Burns count once verified on {burns.settings.network}; unburned records stay valid.
+            </span>
+            <button
+              type="button"
+              onClick={scanChain}
+              disabled={scanning}
+              className={buttonClass}
+              data-testid="record-burn-scan"
+            >
+              {scanning ? 'Checking…' : 'Check the chain for burns'}
+            </button>
           </div>
         )}
 
@@ -300,6 +358,7 @@ const RecordHistory = ({ root, open, onClose, onChanged, status }) => {
                 <CopyButton text={version.cid} label="Copy record CID" className="touch-target" />
               </div>
               <RemotePinControl cid={version.cid} status={remotePins} onChanged={loadRemotePins} />
+              {burnOf(version.cid, version.author)}
               {version.note && (
                 <p className="text-sm whitespace-pre-wrap break-words text-text-secondary">
                   {version.note}
@@ -332,6 +391,7 @@ const RecordHistory = ({ root, open, onClose, onChanged, status }) => {
                     {formatDate(item.createdAt, { style: 'short' })}
                   </div>
                   <p className="whitespace-pre-wrap break-words text-text-primary">{item.note}</p>
+                  <div className="mt-1">{burnOf(item.cid, item.author)}</div>
                 </li>
               ))}
             </ul>

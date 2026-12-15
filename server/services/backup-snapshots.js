@@ -68,6 +68,8 @@ const RESTORE_PRESERVES = ['/audit/'];
 // and the log gains the snapshot's lines it does not have.
 const RECORDS_DIR = 'federation/records/';
 const RECORDS_LOG = `${RECORDS_DIR}log.jsonl`;
+// Append-only logs in the record store whose missing lines a restore appends: the record log and the burn ledger
+const MERGED_LOGS = new Set([RECORDS_LOG, `${RECORDS_DIR}burns.jsonl`]);
 const isRecordPath = (rel) => rel.startsWith(RECORDS_DIR);
 
 const DEFAULT_SNAPSHOT_SETTINGS = { path: null, keepLast: 5, keepDaily: 7, keepWeekly: 4, exclude: [] };
@@ -560,7 +562,7 @@ const planRestore = async ({ dataDir, root, id, excludePaths = [] }) => {
       add.push(rel);
     } else if (isRecordPath(rel)) {
       const same = stats.isFile() && (await hashFile(target)).sha256 === entry.sha256 && (stats.mode & 0o777) === parseMode(entry.mode);
-      const lines = !same && stats.isFile() && rel === RECORDS_LOG
+      const lines = !same && stats.isFile() && MERGED_LOGS.has(rel)
         ? missingLogLines(await readText(resolveInside(dir, 'data', ...toNative(rel))), await readText(target)).length
         : 0;
       if (same) unchanged++;
@@ -662,7 +664,7 @@ const applyRestore = async ({ dataDir, root, id, plan, deleteExtra = false }) =>
   // Resolves how many lines it appended.
   const mergeLog = async (rel) => {
     const append = async () => {
-      if (rel !== RECORDS_LOG) throw new Error('Only the published-records log can be merged');
+      if (!MERGED_LOGS.has(rel)) throw new Error('Only the published-records logs can be merged');
       const target = resolveInside(base, ...toNative(rel));
       await ensureRealDir(base, path.dirname(target));
       const stats = await fsp.lstat(target).catch(missingOk);

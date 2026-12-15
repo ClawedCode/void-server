@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import FederationCard from './FederationCard';
 import { confirm, CopyButton, EmptyState, ProgressBar, Spinner } from '../ui';
 import { apiJson } from '../../utils/api';
+import { formatTokens } from './burnView.js';
 import {
   budgetUse,
   formatBytes,
@@ -97,6 +98,18 @@ const AuthorRecords = ({ author, onChanged }) => {
             label="Copy record CID"
             className="shrink-0 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center"
           />
+          {record.burn?.amount > 0 && (
+            <span
+              className={`text-xs px-2 py-0.5 rounded shrink-0 ${record.burn.meetsMinimum ? 'bg-success/10 text-success' : 'bg-void-bg-tertiary text-void-fg-secondary'}`}
+              title={
+                record.burn.meetsMinimum
+                  ? 'Verified burn on chain'
+                  : 'Verified burn, under the minimum for this kind of record'
+              }
+            >
+              Burned {formatTokens(record.burn.amount)}
+            </span>
+          )}
           <span className="text-xs text-void-fg-muted shrink-0">{formatDate(record.at)}</span>
           <button
             type="button"
@@ -250,6 +263,7 @@ const MirroredRecordsCard = ({ mirror, job, refetch }) => {
                   <span className="text-xs text-void-fg-secondary shrink-0">
                     {entry.count} {entry.count === 1 ? 'record' : 'records'},{' '}
                     {formatBytes(entry.bytes)}
+                    {entry.burned > 0 && `, burned ${formatTokens(entry.burned)}`}
                   </span>
                   {entry.blocked && (
                     <span className="text-xs px-2 py-0.5 rounded bg-void-bg-tertiary text-error shrink-0">

@@ -631,12 +631,12 @@ test('dropAuthor drops the rest of the author\'s records and counts the ones a m
 
 test('settings: defaults, bounds and unknown keys', async (t) => {
   const ctx = setup(t)
-  assert.deepEqual(await ctx.mirror.getSettings(), { mode: 'trusted', maxBytes: 268435456, maxPerPeer: 500, fetchTimeoutMs: 30000, autoPropose: false })
+  assert.deepEqual(await ctx.mirror.getSettings(), { mode: 'trusted', maxBytes: 268435456, maxPerPeer: 500, fetchTimeoutMs: 30000, autoPropose: false, burnToPropose: false })
 
   const ok = await ctx.mirror.updateSettings({ mode: 'verified', maxBytes: 1048576, maxPerPeer: 5000, fetchTimeoutMs: 120000, autoPropose: true })
-  assert.deepEqual(ok, { mode: 'verified', maxBytes: 1048576, maxPerPeer: 5000, fetchTimeoutMs: 120000, autoPropose: true })
+  assert.deepEqual(ok, { mode: 'verified', maxBytes: 1048576, maxPerPeer: 5000, fetchTimeoutMs: 120000, autoPropose: true, burnToPropose: false })
   assert.deepEqual(await ctx.mirror.getSettings(), ok)
-  assert.deepEqual(await ctx.mirror.updateSettings({ maxBytes: 17179869184, maxPerPeer: 1, fetchTimeoutMs: 1000, autoPropose: false }), { mode: 'verified', maxBytes: 17179869184, maxPerPeer: 1, fetchTimeoutMs: 1000, autoPropose: false })
+  assert.deepEqual(await ctx.mirror.updateSettings({ maxBytes: 17179869184, maxPerPeer: 1, fetchTimeoutMs: 1000, autoPropose: false }), { mode: 'verified', maxBytes: 17179869184, maxPerPeer: 1, fetchTimeoutMs: 1000, autoPropose: false, burnToPropose: false })
 
   const bad = [
     [{ mode: 'all' }, /mode/],
@@ -1503,4 +1503,32 @@ test('a withdrawal pushed out while the roots are refreshed keeps the reconcile 
   fs.writeFileSync(ctx.file, JSON.stringify({ settings: { mode: 'off' }, blockedAuthors: [alice.author], pendingApply: fakes, reconcileWithdrawals: true }))
   await ctx.mirror.runOnce()
   assert.equal(ctx.state().reconcileWithdrawals, true)
+})
+
+test('burnToPropose: only a publish whose verified burn meets the minimum is proposed; the unburned one is only stored', async (t) => {
+  const p = make(alice, { kind: 'publish', memory: snapshot('Burned') })
+  const q = make(bob, { kind: 'publish', memory: snapshot('Not burned') })
+  const asked = []
+  const burnMeets = async (cid) => {
+    asked.push(cid)
+    return cid === p.cid
+  }
+  const ctx = setup(t, { settings: { autoPropose: true, burnToPropose: true }, mirror: { burnMeets } })
+  ctx.serve('void-a', [head(alice, [p]), head(bob, [q])])
+  ctx.inIpfs([p, q])
+  const [run] = (await ctx.mirror.runOnce()).peers
+  assert.equal(run.stored, 2)
+  assert.deepEqual(asked.sort(), [p.cid, q.cid].sort())
+  assert.deepEqual(ctx.calls.applied, [p.cid])
+  assert.deepEqual(ctx.pendingCids(), [])
+  assert.equal(await ctx.store.has(q.cid), true)
+
+  // Off (the default), every publish from a trusted peer is proposed and no burn is asked for
+  const off = setup(t, { settings: { autoPropose: true }, mirror: { burnMeets } })
+  off.serve('void-a', [head(alice, [p]), head(bob, [q])])
+  off.inIpfs([p, q])
+  asked.length = 0
+  await off.mirror.runOnce()
+  assert.deepEqual(off.calls.applied.sort(), [p.cid, q.cid].sort())
+  assert.deepEqual(asked, [])
 })
