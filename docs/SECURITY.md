@@ -553,6 +553,16 @@ Inline calls (`server/lib/inline-tools.js`, `ctx.services.tools.expandInline`, [
 - **Chat sizing**: the offer is cut to the provider's 300-token cap by the plugin itself, at word boundaries, and **What chat would see** shows that exact text.
 - **Audit**: `plugin.knowledge.source.add` (id, kind, host, passage and flagged counts), `.refresh` (id, kind, changed, revision number and change counts) `.archive` (id, archived) and `.delete` (id, kind, revision count, memories removed). Never titles, URLs' paths or text.
 
+## Calendar Plugin
+
+`plugins/void-plugin-calendar` keeps the owner's events ([README](../plugins/void-plugin-calendar/README.md)). Capability: `chatContext`.
+
+- **Routes** (all owner-only via `ctx.guards.requireOwner`, under `/api/calendar`): `GET /events`, `POST /events`, `PUT /events/:id`, `DELETE /events/:id`, `PUT /settings`, `POST /import` (at most 10 a minute), `GET /export.ics`, `GET /events/:id/memory`, `POST /events/:id/remembered`. Ids pass `assertSafeId`; the data path is built with `resolveInside`. The manifest raises the body cap to 3 MB for imports; the parser refuses a file over 1 MiB.
+- **Calendar files are untrusted input**: bounded before they are read (1 MiB, 100,000 lines, components nested at most 8 deep, 1,000 events), parsed line by line in linear time, nothing in them fetched or run (no remote `TZID` or attachment URLs are followed, `VTIMEZONE` definitions are ignored for the runtime's zone data), and a malformed line costs its event only. Titles and notes are cleaned (hidden and control characters, template braces) and checked for injection signals; a flagged event is never offered to chat and cannot become a memory until the owner edits it. Only signal codes are kept.
+- **Chat**: the `upcoming` provider sends titles and times of the next 7 days (at most 8 events, 200 tokens), never notes, and only for messages about time or naming one of those events; under the shared plugin-context budget and wrapping ([Plugin Chat Context and Plugin Bus](#plugin-chat-context-and-plugin-bus)); off with the plugin's switch on Plugins › Connections.
+- **Memories only on request**: the plugin has no memory capability. A passed event becomes a memory only when the owner clicks Remember; the page stores it through the core memory API under the owner's key, with an id fixed per event so it cannot be made twice, and the plugin only records which id it became (refusing any other).
+- **Audit**: `plugin.calendar.event.create` (id, all-day), `.update` (id, all-day), `.delete` (id), `.remember` (id, memory id), `.import` (imported, duplicate and flagged counts), `.export` (count) and `.settings` (keys). Never titles or notes.
+
 ## Live Code Plugin
 
 `plugins/void-plugin-livecode` takes suggestions from a stream's audience ([README](../plugins/void-plugin-livecode/README.md)). It is the only plugin with routes reachable without the owner key.

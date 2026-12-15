@@ -1,0 +1,560 @@
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import toast from 'react-hot-toast';
+import { BookmarkPlus, CalendarDays, Download, Pencil, Trash2, Upload } from 'lucide-react';
+import {
+  EmptyState,
+  LoadError,
+  PageHeader,
+  Spinner,
+  ToggleSwitch,
+  confirm,
+} from '@void/components/ui';
+import { usePluginApi } from '@void/contexts/PluginContext';
+import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
+import { apiJson } from '@void/utils/api';
+import { formBody, formFields, groupByDay, importSummary, splitEvents } from '../lib/calendar.js';
+
+const MAX_ICS_BYTES = 1024 * 1024;
+const PAST_PAGE = 20;
+
+// The zones this browser knows, for the zone pickers (the server checks against its own list)
+const browserZones = () => {
+  const zones = Intl.supportedValuesOf('timeZone');
+  return zones.includes('UTC') ? zones : ['UTC', ...zones];
+};
+const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+const ZoneSelect = ({ id, value, onChange, zones, disabled }) => (
+  <select
+    id={id}
+    className="form-input min-h-[44px]"
+    value={value}
+    onChange={e => onChange(e.target.value)}
+    disabled={disabled}
+  >
+    {(zones.includes(value) ? zones : [value, ...zones]).map(z => (
+      <option key={z} value={z}>
+        {z}
+      </option>
+    ))}
+  </select>
+);
+
+const iconButton = 'btn btn-secondary btn-sm touch-target disabled:opacity-50';
+
+// Adding or editing an event: local date and time in a named zone; the server turns them into an instant
+const EventForm = ({ event, zone, zones, onSaved, onCancel }) => {
+  const { request } = usePluginApi();
+  const [f, setF] = useState(() => formFields(event, zone));
+  const [busy, setBusy] = useState(false);
+  const set = key => value => setF(prev => ({ ...prev, [key]: value }));
+  const prefix = event ? `edit-${event.id}` : 'new-event';
+
+  const submit = async e => {
+    e.preventDefault();
+    setBusy(true);
+    const data = await request(event ? `/events/${event.id}` : '/events', {
+      method: event ? 'PUT' : 'POST',
+      body: formBody(f),
+      failure: event ? 'Could not save the event' : 'Could not add the event',
+    });
+    setBusy(false);
+    if (!data) return;
+    if (!event) setF(formFields(null, zone));
+    onSaved(data.event);
+  };
+
+  return (
+    <form
+      onSubmit={submit}
+      className={event ? 'space-y-3' : 'card space-y-3'}
+      data-testid={event ? 'calendar-edit-form' : 'calendar-add-form'}
+    >
+      {!event && <h2 className="text-lg font-semibold text-text-primary">Add an event</h2>}
+      <div>
+        <label htmlFor={`${prefix}-title`} className="form-label">
+          Title
+        </label>
+        <input
+          id={`${prefix}-title`}
+          className="form-input min-h-[44px]"
+          value={f.title}
+          onChange={e => set('title')(e.target.value)}
+          maxLength={200}
+          required
+          data-testid="calendar-title"
+        />
+      </div>
+      <ToggleSwitch label="All day" enabled={f.allDay} onChange={set('allDay')} />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div>
+          <label htmlFor={`${prefix}-date`} className="form-label">
+            {f.allDay ? 'First day' : 'Date'}
+          </label>
+          <input
+            id={`${prefix}-date`}
+            type="date"
+            className="form-input min-h-[44px]"
+            value={f.date}
+            onChange={e => set('date')(e.target.value)}
+            required
+            data-testid="calendar-date"
+          />
+        </div>
+        {!f.allDay && (
+          <div>
+            <label htmlFor={`${prefix}-time`} className="form-label">
+              Starts
+            </label>
+            <input
+              id={`${prefix}-time`}
+              type="time"
+              className="form-input min-h-[44px]"
+              value={f.time}
+              onChange={e => set('time')(e.target.value)}
+              required
+              data-testid="calendar-time"
+            />
+          </div>
+        )}
+        <div>
+          <label htmlFor={`${prefix}-end-date`} className="form-label">
+            {f.allDay ? 'Last day (optional)' : 'Ends on (optional)'}
+          </label>
+          <input
+            id={`${prefix}-end-date`}
+            type="date"
+            className="form-input min-h-[44px]"
+            value={f.endDate}
+            onChange={e => set('endDate')(e.target.value)}
+          />
+        </div>
+        {!f.allDay && (
+          <div>
+            <label htmlFor={`${prefix}-end-time`} className="form-label">
+              Ends (optional)
+            </label>
+            <input
+              id={`${prefix}-end-time`}
+              type="time"
+              className="form-input min-h-[44px]"
+              value={f.endTime}
+              onChange={e => set('endTime')(e.target.value)}
+            />
+          </div>
+        )}
+      </div>
+      {!f.allDay && (
+        <div>
+          <label htmlFor={`${prefix}-zone`} className="form-label">
+            Time zone of these times
+          </label>
+          <ZoneSelect
+            id={`${prefix}-zone`}
+            value={f.timeZone}
+            onChange={set('timeZone')}
+            zones={zones}
+          />
+        </div>
+      )}
+      <div>
+        <label htmlFor={`${prefix}-notes`} className="form-label">
+          Notes (optional, never sent to chat)
+        </label>
+        <textarea
+          id={`${prefix}-notes`}
+          className="form-input"
+          rows={2}
+          value={f.notes}
+          onChange={e => set('notes')(e.target.value)}
+          maxLength={2000}
+        />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="submit"
+          className="btn btn-primary min-h-[44px] disabled:opacity-50"
+          disabled={busy || !f.title.trim() || !f.date || (!f.allDay && !f.time)}
+          data-testid="calendar-save"
+        >
+          {busy ? <Spinner size="sm" inline label="Saving" /> : event ? 'Save' : 'Add'}
+        </button>
+        {onCancel && (
+          <button type="button" className="btn btn-secondary min-h-[44px]" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
+      </div>
+    </form>
+  );
+};
+
+// One event: when (in the owner's zone, and in its own when that differs), title, notes, and what can be done
+const EventRow = ({ event, zone, zones, onChanged }) => {
+  const { request } = usePluginApi();
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(null);
+
+  const remove = async () => {
+    const yes = await confirm({
+      title: `Delete "${event.title}"?`,
+      body: event.memoryId
+        ? 'The event is deleted; the memory it became stays in Memories.'
+        : 'The event is deleted from your calendar.',
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!yes) return;
+    setBusy('delete');
+    const data = await request(`/events/${event.id}`, {
+      method: 'DELETE',
+      failure: 'Could not delete the event',
+    });
+    setBusy(null);
+    if (data) onChanged();
+  };
+
+  // One click: the server says what the memory is, the core memory API stores it (its id is fixed per event, so a
+  // second click cannot make a second memory), then the event records it
+  const remember = async () => {
+    setBusy('remember');
+    const data = await request(`/events/${event.id}/memory`, {
+      failure: 'This event cannot become a memory',
+    });
+    const created =
+      data &&
+      (await apiJson('/api/memories', { method: 'POST', body: data.memory })
+        .then(() => true)
+        .catch(err => {
+          if (err.status === 409) return true;
+          toast.error(`Could not store the memory: ${err.message}`);
+          return false;
+        }));
+    const marked =
+      created &&
+      (await request(`/events/${event.id}/remembered`, {
+        method: 'POST',
+        body: { memoryId: data.memory.id },
+        failure: 'The memory is stored, but the event could not be marked',
+      }));
+    setBusy(null);
+    if (!marked) return;
+    toast.success(`"${event.title}" is now a memory`);
+    onChanged();
+  };
+
+  if (editing) {
+    return (
+      <li className="card" data-testid="calendar-event">
+        <EventForm
+          event={event}
+          zone={zone}
+          zones={zones}
+          onCancel={() => setEditing(false)}
+          onSaved={() => {
+            setEditing(false);
+            onChanged();
+          }}
+        />
+      </li>
+    );
+  }
+
+  const flagged = event.signals?.length > 0;
+  return (
+    <li className="card space-y-1" data-testid="calendar-event">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 space-y-1">
+          <p className="text-sm text-text-secondary">
+            {event.ongoing && <span className="badge badge-success mr-2">Now</span>}
+            {event.when}
+          </p>
+          {event.ownWhen && <p className="text-xs text-text-tertiary">{event.ownWhen}</p>}
+          <h3 className="font-semibold text-text-primary [overflow-wrap:anywhere]">
+            {event.title}
+          </h3>
+          <div className="flex flex-wrap gap-1">
+            {event.source === 'ics' && <span className="badge badge-info">Imported</span>}
+            {flagged && (
+              <span
+                className="badge badge-warning"
+                title="Its text looks like instructions to a model: it is not offered to chat and cannot become a memory until you edit it"
+              >
+                Flagged
+              </span>
+            )}
+            {event.memoryId && (
+              <span className="badge badge-success" title={event.memoryId}>
+                Remembered
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {event.passed && !event.memoryId && (
+            <button
+              type="button"
+              className={iconButton}
+              onClick={remember}
+              disabled={Boolean(busy) || flagged}
+              aria-label={`Remember ${event.title}`}
+              title="Turn this event into a memory"
+              data-testid="calendar-remember"
+            >
+              {busy === 'remember' ? (
+                <Spinner size="sm" inline label="Remembering" />
+              ) : (
+                <BookmarkPlus className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            className={iconButton}
+            onClick={() => setEditing(true)}
+            disabled={Boolean(busy)}
+            aria-label={`Edit ${event.title}`}
+            title="Edit"
+          >
+            <Pencil className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={iconButton}
+            onClick={remove}
+            disabled={Boolean(busy)}
+            aria-label={`Delete ${event.title}`}
+            title="Delete"
+          >
+            {busy === 'delete' ? (
+              <Spinner size="sm" inline label="Deleting" />
+            ) : (
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      </div>
+      {event.notes && (
+        <p className="text-sm text-text-secondary whitespace-pre-wrap [overflow-wrap:anywhere] line-clamp-4">
+          {event.notes}
+        </p>
+      )}
+    </li>
+  );
+};
+
+const DayGroups = ({ events, zone, zones, onChanged }) => (
+  <div className="space-y-4">
+    {groupByDay(events).map(([day, list]) => (
+      <ul key={day} className="space-y-2" aria-label={list[0].dayLabel}>
+        {list.map(e => (
+          <EventRow key={e.id} event={e} zone={zone} zones={zones} onChanged={onChanged} />
+        ))}
+      </ul>
+    ))}
+  </div>
+);
+
+// The zone labels, all-day events and chat use
+const ZoneSetting = ({ zone, zones, onChanged }) => {
+  const { request } = usePluginApi();
+  const [busy, setBusy] = useState(false);
+  const here = browserZone();
+  const save = async timeZone => {
+    setBusy(true);
+    const data = await request('/settings', {
+      method: 'PUT',
+      body: { timeZone },
+      failure: 'Could not change the time zone',
+    });
+    setBusy(false);
+    if (data) onChanged();
+  };
+  return (
+    <div className="card space-y-2" data-testid="calendar-zone">
+      <label htmlFor="calendar-zone" className="form-label">
+        Your time zone (times are shown in it; all-day events and chat use it)
+      </label>
+      <ZoneSelect id="calendar-zone" value={zone} onChange={save} zones={zones} disabled={busy} />
+      {here && here !== zone && (
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm min-h-[44px] sm:min-h-0"
+          onClick={() => save(here)}
+          disabled={busy}
+        >
+          Use this browser&apos;s zone ({here})
+        </button>
+      )}
+    </div>
+  );
+};
+
+const ImportExport = ({ onChanged }) => {
+  const { request, fetch } = usePluginApi();
+  const input = useRef(null);
+  const [busy, setBusy] = useState(null);
+
+  const importFile = async e => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > MAX_ICS_BYTES) {
+      toast.error('A calendar file is at most 1 MiB');
+      return;
+    }
+    setBusy('import');
+    const data = await request('/import', {
+      method: 'POST',
+      body: { ics: await file.text() },
+      failure: 'Import failed',
+    });
+    setBusy(null);
+    if (!data) return;
+    toast.success(importSummary(data), { duration: 8000 });
+    onChanged();
+  };
+
+  const exportFile = async () => {
+    setBusy('export');
+    const res = await fetch('/export.ics').catch(() => null);
+    setBusy(null);
+    if (!res?.ok) {
+      toast.error(
+        res ? `Export failed (${res.status})` : 'Export failed: the server did not answer'
+      );
+      return;
+    }
+    const url = URL.createObjectURL(await res.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'void-calendar.ics';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="flex flex-wrap gap-2">
+      <input
+        ref={input}
+        type="file"
+        accept=".ics,text/calendar"
+        className="sr-only"
+        onChange={importFile}
+        aria-label="Calendar file to import"
+        data-testid="calendar-import-input"
+      />
+      <button
+        type="button"
+        className="btn btn-secondary min-h-[44px] disabled:opacity-50 inline-flex items-center gap-2"
+        onClick={() => input.current?.click()}
+        disabled={Boolean(busy)}
+      >
+        {busy === 'import' ? (
+          <Spinner size="sm" inline label="Importing" />
+        ) : (
+          <Upload className="h-4 w-4" aria-hidden="true" />
+        )}
+        Import .ics
+      </button>
+      <button
+        type="button"
+        className="btn btn-secondary min-h-[44px] disabled:opacity-50 inline-flex items-center gap-2"
+        onClick={exportFile}
+        disabled={Boolean(busy)}
+      >
+        {busy === 'export' ? (
+          <Spinner size="sm" inline label="Exporting" />
+        ) : (
+          <Download className="h-4 w-4" aria-hidden="true" />
+        )}
+        Export .ics
+      </button>
+    </div>
+  );
+};
+
+// Local events with explicit time zones: upcoming ones offered to chat when a message is about time, a passed one
+// turned into a memory when the owner chooses, iCalendar in and out.
+export default function CalendarPage() {
+  const { json } = usePluginApi();
+  const load = useCallback(signal => json('/events', { signal }), [json]);
+  const { data, error, loading, refetch } = useVisibleRefetch(load);
+  const zones = useMemo(() => browserZones(), []);
+  const [pastShown, setPastShown] = useState(PAST_PAGE);
+
+  const header = (
+    <PageHeader
+      icon={CalendarDays}
+      title="Calendar"
+      description="Your events, kept on this server. Chat sees the coming week when you talk about time; a past event becomes a memory only when you choose."
+      actions={data && <ImportExport onChanged={refetch} />}
+    />
+  );
+  if (error && !data)
+    return (
+      <div className="space-y-6">
+        {header}
+        <LoadError title="Could not load the calendar" error={error} onRetry={refetch} />
+      </div>
+    );
+  if (loading && !data)
+    return (
+      <div className="space-y-6">
+        {header}
+        <Spinner center label="Loading the calendar" />
+      </div>
+    );
+
+  const zone = data.settings.timeZone;
+  const { upcoming, past } = splitEvents(data.events);
+  return (
+    <div className="space-y-6">
+      {header}
+      <ZoneSetting zone={zone} zones={zones} onChanged={refetch} />
+      <EventForm zone={zone} zones={zones} onSaved={refetch} />
+      <section className="space-y-3" aria-labelledby="calendar-upcoming-title">
+        <h2 id="calendar-upcoming-title" className="text-lg font-semibold text-text-primary">
+          Coming up{' '}
+          {upcoming.length > 0 && <span className="text-text-secondary">({upcoming.length})</span>}
+        </h2>
+        {upcoming.length === 0 ? (
+          <EmptyState
+            icon={CalendarDays}
+            compact
+            title="Nothing coming up"
+            hint="Add an event above, or import a calendar file (.ics)."
+          />
+        ) : (
+          <DayGroups events={upcoming} zone={zone} zones={zones} onChanged={refetch} />
+        )}
+      </section>
+      {past.length > 0 && (
+        <section className="space-y-3" aria-labelledby="calendar-past-title">
+          <h2 id="calendar-past-title" className="text-lg font-semibold text-text-primary">
+            Past <span className="text-text-secondary">({past.length})</span>
+          </h2>
+          <p className="text-sm text-text-secondary">
+            Remember turns an event into a memory, dated when it happened. Nothing becomes a memory
+            on its own.
+          </p>
+          <DayGroups
+            events={past.slice(0, pastShown)}
+            zone={zone}
+            zones={zones}
+            onChanged={refetch}
+          />
+          {past.length > pastShown && (
+            <button
+              type="button"
+              className="btn btn-secondary min-h-[44px]"
+              onClick={() => setPastShown(n => n + PAST_PAGE)}
+            >
+              Show more
+            </button>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
