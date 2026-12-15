@@ -1,5 +1,7 @@
 // Fixtures for record burn tests (ADR 0027): parsed Solana transactions in the shape web3.js getParsedTransaction
 // answers (jsonParsed), and a record store with a few held records. No RPC, no wallet, no chain.
+const crypto = require('crypto')
+const bs58 = require('bs58')
 const { cidDigest } = require('../../../server/services/federation/records/record-format')
 
 const AUTHOR = 'GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB'
@@ -40,6 +42,9 @@ const parsedTx = ({ instructions = [burnIx(), memoIx(`void-burn:v1:${CID}`)], si
   }
 })
 
+// A distinct, well-formed transaction signature for each `n`
+const sigOf = (n) => (bs58.default ?? bs58).encode(crypto.createHash('sha512').update(`tx ${n}`).digest())
+
 // A record store holding `records` ([{ cid, kind, author }]) as the burn service reads it
 const fakeStore = (records) => ({
   entryByDigest: async (digest) => {
@@ -49,4 +54,4 @@ const fakeStore = (records) => ({
   list: async () => records.map((r) => ({ ...r }))
 })
 
-module.exports = { AUTHOR, OTHER, MINT, ACCOUNT, TOKEN_PROGRAM, MEMO_PROGRAM, CID, CID2, TX, TX2, burnIx, memoIx, parsedTx, fakeStore }
+module.exports = { AUTHOR, OTHER, MINT, ACCOUNT, TOKEN_PROGRAM, MEMO_PROGRAM, CID, CID2, TX, TX2, sigOf, burnIx, memoIx, parsedTx, fakeStore }

@@ -92,3 +92,22 @@ export const burnSettingsProblem = draft => {
   }
   return null;
 };
+
+// What the burn dialog does with the answer to POST .../burn ({ body } or { err } from apiJson). Only a 409 (an
+// expired or used quote, changed settings, another network) asks for a new quote: nothing was signed. Any other
+// refusal (400, 401, 403, 404) is shown as is: nothing was signed either. Every other failure (a 5xx, a dropped
+// connection) may have come after the transaction was sent, so the owner is told a burn may be pending and how to
+// check it, never handed a fresh quote as if nothing happened.
+const REFUSED = new Set([400, 401, 403, 404]);
+export const burnOutcome = ({ body, err }) => {
+  if (err) {
+    if (err.status === 409) return { kind: 'requote', message: err.message };
+    if (REFUSED.has(err.status)) return { kind: 'refused', message: err.message };
+    return { kind: 'unknown', message: err.message, tx: err.data?.tx ?? null, explorerUrl: null };
+  }
+  const { state, sent, tx, explorerUrl } = body;
+  if (sent === 'failed' || state === 'failed') return { kind: 'failed', tx };
+  if (state === 'verified') return { kind: 'verified', tx, explorerUrl };
+  if (sent === 'unknown') return { kind: 'unknown', message: null, tx, explorerUrl };
+  return { kind: 'sent', tx, explorerUrl };
+};

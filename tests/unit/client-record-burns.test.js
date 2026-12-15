@@ -50,3 +50,16 @@ test('amounts and burn settings are checked before they are sent', async () => {
   assert.match(burnSettingsProblem({ ...ok, mint: 'x' }), /mint/)
   assert.match(burnSettingsProblem({ ...ok, amounts: { ...ok.amounts, invalidate: '' } }), /withdrawal amount/)
 })
+
+test('only a 409 asks for a new quote; any failure that may follow the send says a burn may be pending', async () => {
+  const { burnOutcome } = await load()
+  const err = (status, data = null) => Object.assign(new Error('nope'), { status, data })
+  assert.equal(burnOutcome({ err: err(409) }).kind, 'requote')
+  for (const status of [400, 401, 403, 404]) assert.equal(burnOutcome({ err: err(status) }).kind, 'refused')
+  assert.deepEqual(burnOutcome({ err: err(500, { tx: 'sig' }) }), { kind: 'unknown', message: 'nope', tx: 'sig', explorerUrl: null })
+  assert.equal(burnOutcome({ err: new TypeError('Failed to fetch') }).kind, 'unknown')
+  assert.equal(burnOutcome({ body: { tx: 'sig', sent: 'failed', state: 'failed' } }).kind, 'failed')
+  assert.equal(burnOutcome({ body: { tx: 'sig', sent: 'confirmed', state: 'verified' } }).kind, 'verified')
+  assert.deepEqual(burnOutcome({ body: { tx: 'sig', sent: 'unknown', state: 'pending', explorerUrl: 'u' } }), { kind: 'unknown', message: null, tx: 'sig', explorerUrl: 'u' })
+  assert.equal(burnOutcome({ body: { tx: 'sig', sent: 'confirmed', state: 'pending' } }).kind, 'sent')
+})

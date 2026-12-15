@@ -1026,11 +1026,16 @@ async function burnContext({ owner, mint }) {
  * `onSigned(signature)` runs after signing and before sending, so the caller can write the signature down first:
  * once sent, the burn cannot be taken back. Resolves { signature, state }: `confirmed` when the cluster confirmed
  * it, `failed` when it was refused before it could land (preflight) or failed on chain, `unknown` when it was sent
- * but no confirmation came (it may still land). 404 when this server holds no key for `owner`.
+ * but no confirmation came (it may still land). 404 when this server holds no key for `owner`; 409, before anything
+ * is signed, when the wallet's RPC is no longer on the network of `genesisHash` (the one the burn was quoted on).
  */
-async function burnWithMemo({ owner, mint, amountRaw, decimals, memo, tokenProgram, onSigned }) {
+async function burnWithMemo({ owner, mint, amountRaw, decimals, memo, tokenProgram, genesisHash, onSigned }) {
   const keypair = getKeypairByPublicKey(owner);
   if (!keypair) throw new HttpError(404, 'This server holds no key for that wallet');
+  // The wallet's RPC can be changed between the quote and the burn: never sign for another network than was quoted
+  if (!genesisHash) throw new HttpError(400, 'A burn names the network it was quoted on');
+  const current = await queuedRpc(() => connection.getGenesisHash());
+  if (current !== genesisHash) throw new HttpError(409, 'The wallet\'s Solana RPC is on another network than when the burn was quoted; ask for a new quote');
   const { blockhash, lastValidBlockHeight } = await queuedRpc(() => connection.getLatestBlockhash('confirmed'));
   const transaction = buildBurnTransaction({ owner, mint, amountRaw, decimals, memo, tokenProgram, recentBlockhash: blockhash });
   transaction.sign(keypair);

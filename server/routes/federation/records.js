@@ -25,15 +25,16 @@
 // POST /api/federation/records/remote-pins/:cid     ask Pinata to pin a held record by its CID (202; 200 when a job for it is active or pinned)
 // POST /api/federation/records/remote-pins/:cid/check  ask Pinata now how a record's remote pin is doing
 // GET  /api/federation/records/burns/settings       the record burn settings, the network the Solana RPC is on and whether the wallet can burn
-// PUT  /api/federation/records/burns/settings       change the record burn settings, body any of { burning, verify, network, mint, decimals, amounts }
+// PUT  /api/federation/records/burns/settings       change the record burn settings (owner only), body any of { burning, verify, network, mint, decimals, amounts }
 // POST /api/federation/records/burns/scan/:author   read the chain for burns by an author of held records and verify them
 // GET  /api/federation/records/burns/:cid           a held record's verified burn weight and every burn proof known for it
-// POST /api/federation/records/burns/:cid/quote     the exact burn to confirm (amount, mint, wallet, network, memo, balance), body { amount? }; burning must be on
-// POST /api/federation/records/burns/:cid/burn      burn $CLAWED for an own record as quoted (201), body { quoteId, confirm: { amount, mint, wallet, network } }
+// POST /api/federation/records/burns/:cid/quote     the exact burn to confirm (amount, mint, wallet, network, memo, balance; owner only), body { amount? }; burning must be on
+// POST /api/federation/records/burns/:cid/burn      burn $CLAWED for an own record as quoted (201; owner only), body { quoteId, confirm: { amount, mint, wallet, network } }
 // POST /api/federation/records/burns/:cid/proofs    name a transaction as a burn for a held record; it is verified on chain (201), body { tx }
 
 const express = require('express');
 const { requireFederationRole, requirePeerTrustLevel } = require('../../middleware/federation-auth');
+const { requireOwner } = require('../../middleware/require-owner');
 const { getRecordService } = require('../../services/federation/records/record-service');
 // Loaded at startup so the inbox approval hook for the record kind is registered before any item is approved
 const { getRecordImporter } = require('../../services/federation/records/record-import');
@@ -260,7 +261,9 @@ router.get('/records/burns/settings', requireFederationRole('admin'), async (req
   res.json({ success: true, ...(await getRecordBurns().overview()) });
 });
 
-router.put('/records/burns/settings', requireFederationRole('admin'), async (req, res) => {
+// Spending is the owner's alone (ADR 0027): turning burning on, quoting and burning take the owner key or an owner
+// sign-in, never FEDERATION_ADMIN_TOKEN or a local caller without the key
+router.put('/records/burns/settings', requireOwner, async (req, res) => {
   const settings = await getRecordBurns().updateSettings(req.body);
   audit.record(req, 'federation.record.burns.settings', 'record-burns', settings);
   res.json({ success: true, settings });
@@ -276,13 +279,13 @@ router.get('/records/burns/:cid', requireFederationRole('admin'), async (req, re
   res.json({ success: true, ...(await getRecordBurns().recordBurns(req.params.cid)) });
 });
 
-router.post('/records/burns/:cid/quote', requireFederationRole('admin'), async (req, res) => {
+router.post('/records/burns/:cid/quote', requireOwner, async (req, res) => {
   const quote = await getRecordBurns().quote(req.params.cid, { amount: req.body?.amount });
   res.json({ success: true, quote });
 });
 
 // Real money: the audit entry names the record, the transaction, and the amount, mint, wallet and network burned
-router.post('/records/burns/:cid/burn', requireFederationRole('admin'), async (req, res) => {
+router.post('/records/burns/:cid/burn', requireOwner, async (req, res) => {
   const { cid } = req.params;
   const result = await getRecordBurns().burn(cid, { quoteId: req.body?.quoteId, confirm: req.body?.confirm });
   const { mint, wallet, network } = req.body.confirm;

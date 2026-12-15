@@ -69,10 +69,12 @@ const start = async (t, publish, role = 'local') => {
   app.use('/api/federation', recordRoutes)
   app.use(errorHandler)
   const { url } = await listen(app, t)
-  const call = async (method, route, body) => {
+  // `headers`: extra request headers (OWNER signs the request as the owner)
+  const call = async (method, route, body, headers = {}) => {
     const res = await fetch(`${url}/api/federation${route}`, {
       method,
-      ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      headers: { ...headers, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) })
     })
     return { status: res.status, body: await res.json() }
   }
@@ -552,7 +554,17 @@ const BURN_MINT = 'ELusVXzUPHyAuPB3M7qemr2Y2KshiWnGXauK17XYpump'
 const BURNER = 'GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB'
 const confirm = { amount: '1000', mint: BURN_MINT, wallet: BURNER, network: 'mainnet-beta' }
 
+// Spending routes take the owner (ADR 0027): the owner's root credential stands in for the owner key here
+const OWNER_TOKEN = 'record-routes-owner-token'
+const OWNER = { authorization: `Bearer ${OWNER_TOKEN}` }
+const asOwner = (t) => {
+  const before = process.env.ADMIN_TOKEN
+  process.env.ADMIN_TOKEN = OWNER_TOKEN
+  t.after(() => { if (before === undefined) delete process.env.ADMIN_TOKEN; else process.env.ADMIN_TOKEN = before })
+}
+
 const stubBurns = (t, burns) => {
+  asOwner(t)
   t.mock.method(burns, 'overview', async () => ({ settings: { burning: false }, rpc: { network: 'mainnet-beta', matches: true }, wallet: { available: true, reason: null } }))
   t.mock.method(burns, 'updateSettings', async (patch) => ({ burning: false, ...patch }))
   t.mock.method(burns, 'discover', async () => ({ found: 1, scanned: 3 }))
@@ -568,7 +580,7 @@ test('the burn settings routes answer the overview and audit a change', async (t
   const read = await call('GET', '/records/burns/settings')
   assert.equal(read.status, 200)
   assert.equal(read.body.rpc.network, 'mainnet-beta')
-  const res = await call('PUT', '/records/burns/settings', { burning: true })
+  const res = await call('PUT', '/records/burns/settings', { burning: true }, OWNER)
   assert.deepEqual(res.body, { success: true, settings: { burning: true } })
   assert.deepEqual(audits, [{ action: 'federation.record.burns.settings', target: 'record-burns', detail: { burning: true } }])
 })
@@ -576,13 +588,13 @@ test('the burn settings routes answer the overview and audit a change', async (t
 test('POST /records/burns/:cid/quote passes the amount and audits nothing; the burn is audited with what was burned', async (t) => {
   const { call, audits, burns } = await start(t)
   stubBurns(t, burns)
-  const quote = await call('POST', `/records/burns/${BURN_CID}/quote`, { amount: '1500' })
+  const quote = await call('POST', `/records/burns/${BURN_CID}/quote`, { amount: '1500' }, OWNER)
   assert.equal(quote.status, 200)
   assert.equal(quote.body.quote.amount, '1500')
   assert.deepEqual(burns.quote.mock.calls[0].arguments, [BURN_CID, { amount: '1500' }])
   assert.equal(audits.length, 0)
 
-  const res = await call('POST', `/records/burns/${BURN_CID}/burn`, { quoteId: 'q1', confirm })
+  const res = await call('POST', `/records/burns/${BURN_CID}/burn`, { quoteId: 'q1', confirm }, OWNER)
   assert.equal(res.status, 201)
   assert.equal(res.body.tx, BURN_TX)
   assert.deepEqual(burns.burn.mock.calls[0].arguments, [BURN_CID, { quoteId: 'q1', confirm }])
@@ -597,7 +609,7 @@ test('a refused burn keeps its status and writes no audit entry', async (t) => {
   const { call, audits, burns } = await start(t)
   stubBurns(t, burns)
   burns.burn.mock.mockImplementation(async () => { throw new HttpError(400, 'The confirmation does not match the quote') })
-  const res = await call('POST', `/records/burns/${BURN_CID}/burn`, { quoteId: 'q1' })
+  const res = await call('POST', `/records/burns/${BURN_CID}/burn`, { quoteId: 'q1' }, OWNER)
   assert.equal(res.status, 400)
   assert.equal(audits.length, 0)
 })
@@ -615,11 +627,27 @@ test('burn proofs, a record\'s burns and a chain scan pass through; proofs are a
   assert.deepEqual(scan.body, { success: true, author: confirm.wallet, found: 1, scanned: 3 })
 })
 
+test('spending takes the owner: a local caller or the federation admin token cannot turn burning on, quote or burn', async (t) => {
+  for (const role of ['local', 'admin']) {
+    const { call, burns } = await start(t, undefined, role)
+    stubBurns(t, burns)
+    for (const [method, route, body] of [['PUT', '/records/burns/settings', { burning: true }], ['POST', `/records/burns/${BURN_CID}/quote`, {}], ['POST', `/records/burns/${BURN_CID}/burn`, { quoteId: 'q1', confirm }]]) {
+      assert.equal((await call(method, route, body)).status, 401, `${role} ${method} ${route}`)
+      assert.equal((await call(method, route, body, { authorization: 'Bearer not-the-owner' })).status, 401, `${role} ${method} ${route}`)
+    }
+    // Reading and verifying stay with the federation admin
+    assert.equal((await call('GET', '/records/burns/settings')).status, 200)
+    assert.equal((await call('POST', `/records/burns/${BURN_CID}/proofs`, { tx: BURN_TX })).status, 201)
+    assert.equal(burns.updateSettings.mock.callCount() + burns.quote.mock.callCount() + burns.burn.mock.callCount(), 0)
+  }
+})
+
 test('a peer reaches none of the burn routes', async (t) => {
   const { call, burns } = await start(t, undefined, 'peer')
   stubBurns(t, burns)
   for (const [method, route, body] of [['GET', '/records/burns/settings'], ['PUT', '/records/burns/settings', {}], ['POST', `/records/burns/${BURN_CID}/quote`, {}], ['POST', `/records/burns/${BURN_CID}/burn`, { quoteId: 'q1', confirm }], ['POST', `/records/burns/${BURN_CID}/proofs`, { tx: BURN_TX }], ['GET', `/records/burns/${BURN_CID}`], ['POST', `/records/burns/scan/${confirm.wallet}`]]) {
-    assert.equal((await call(method, route, body)).status, 403, `${method} ${route}`)
+    // 403 from the federation role gate, 401 from the owner gate of the spending routes
+    assert.ok([401, 403].includes((await call(method, route, body)).status), `${method} ${route}`)
   }
   assert.equal(burns.burn.mock.callCount(), 0)
 })

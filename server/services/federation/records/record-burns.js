@@ -42,9 +42,12 @@ const RPC_TIMEOUT_MS = 15000 // a wallet RPC read for a quote
 const GENESIS_TTL_MS = 60 * 60 * 1000
 const GENESIS_FAILURE_TTL_MS = 10000
 const LAPSE_MS = 24 * 60 * 60 * 1000 // a transaction still not found this long after it was first named never landed
-const MAX_HINTS_PER_RECORD = 32
+// Proofs of one record still waiting for a check. Only unchecked proofs count: a rejected one is settled, so junk
+// transactions that name a record cannot crowd out its real burn
+const MAX_PENDING_PER_RECORD = 32
 const SIGNATURE_PAGE = 1000
-const MAX_SIGNATURE_PAGES = 3
+const MAX_SIGNATURE_PAGES = 3 // signature pages one chain scan of an author reads; the next scan resumes where it stopped
+const MAX_FETCHES_PER_SCAN = 25 // transactions one chain scan of an author fetches; the next scan resumes where it stopped
 const DISCOVER_EVERY_MS = 6 * 60 * 60 * 1000
 const DISCOVER_AUTHORS_PER_RUN = 20
 const SCAN_AGAIN_MS = 10 * 60 * 1000
@@ -98,7 +101,8 @@ const normalizeState = (raw) => {
   if (isPlainObject(state.scans)) {
     for (const [author, scan] of Object.entries(state.scans)) {
       if (!BASE58_KEY.test(author) || !isPlainObject(scan)) continue
-      scans[author] = { until: isSignature(scan.until) ? scan.until : null, at: typeof scan.at === 'string' ? scan.at : null }
+      const signature = (v) => (isSignature(v) ? v : null)
+      scans[author] = { until: signature(scan.until), before: signature(scan.before), top: signature(scan.top), at: typeof scan.at === 'string' ? scan.at : null }
     }
   }
   return { settings: normalizeSettings(state.settings), scans }
@@ -306,13 +310,29 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
     return result
   }
 
+  const pendingCount = (cid) => [...(byCid.get(cid) ?? [])].filter((key) => proofs.get(key).state === 'pending').length
+
   const hint = async (cid, tx, source) => {
     const key = keyOf(cid, tx)
     if (proofs.has(key)) return false
-    if ((byCid.get(cid)?.size ?? 0) >= MAX_HINTS_PER_RECORD) return false
+    if (pendingCount(cid) >= MAX_PENDING_PER_RECORD) return false
     await append({ event: 'hint', cid, tx, source })
     return true
   }
+
+  // A finalized transaction checked for a burn of `entry` (record-burn-format): the verified ledger line, or the reason
+  const verifiedLine = (cid, tx, parsed, entry, settings, network) => {
+    const result = burnOfTransaction(parsed, { cid, author: entry.author, mint: settings.mint, decimals: settings.decimals })
+    if (!result.ok) return { error: result.error }
+    return { line: { event: 'verified', cid, tx, raw: result.raw.toString(), decimals: settings.decimals, burner: entry.author, slot: result.slot, blockTime: result.blockTime, network, mint: settings.mint } }
+  }
+  const fetchFinalized = (tx) => Promise.resolve()
+    .then(() => rpc.getParsedTransaction(tx, { commitment: 'finalized', maxSupportedTransactionVersion: 0 }))
+    .then((parsed) => ({ parsed }), (err) => {
+      // The code or name only: an RPC error message can carry the RPC URL and its API key
+      log(`⚠️ Record burn check failed (${err?.code || err?.name || 'error'})`)
+      return { err }
+    })
 
   // Check one pending proof against the finalized transaction. Resolves the proof's state afterwards. A transaction
   // the RPC does not give (not finalized yet, or it never landed) stays pending; one still missing LAPSE_MS after it
@@ -340,12 +360,8 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
       transient.set(key, `The Solana RPC is on ${network}, but burns count on ${settings.network}`)
       return 'pending'
     }
-    const fetched = await Promise.resolve()
-      .then(() => rpc.getParsedTransaction(tx, { commitment: 'finalized', maxSupportedTransactionVersion: 0 }))
-      .then((parsed) => ({ parsed }), (err) => ({ err }))
+    const fetched = await fetchFinalized(tx)
     if (fetched.err) {
-      // The code or name only: an RPC error message can carry the RPC URL and its API key
-      log(`⚠️ Record burn check failed (${fetched.err?.code || fetched.err?.name || 'error'})`)
       transient.set(key, 'The Solana RPC could not be read')
       return 'pending'
     }
@@ -357,13 +373,13 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
       transient.set(key, 'Not finalized on chain yet')
       return 'pending'
     }
-    const result = burnOfTransaction(fetched.parsed, { cid, author: entry.author, mint: settings.mint, decimals: settings.decimals })
-    if (!result.ok) {
-      await append({ event: 'rejected', cid, tx, reason: result.error, network })
+    const checked = verifiedLine(cid, tx, fetched.parsed, entry, settings, network)
+    if (checked.error) {
+      await append({ event: 'rejected', cid, tx, reason: checked.error, network })
       return 'rejected'
     }
-    await append({ event: 'verified', cid, tx, raw: result.raw.toString(), decimals: settings.decimals, burner: entry.author, slot: result.slot, blockTime: result.blockTime, network, mint: settings.mint })
-    log(`🔥 Record burn verified: ${toWhole(result.raw, settings.decimals)} for ${cid}`)
+    await append(checked.line)
+    log(`🔥 Record burn verified: ${toWhole(checked.line.raw, settings.decimals)} for ${cid}`)
     return 'verified'
   }
   const verify = (cid, tx) => {
@@ -395,7 +411,7 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
     await requireHeld(cid)
     if (!isSignature(tx)) throw new HttpError(400, 'A transaction signature is base58, 64 to 88 characters')
     const key = keyOf(cid, tx)
-    if (!proofs.has(key) && (byCid.get(cid)?.size ?? 0) >= MAX_HINTS_PER_RECORD) throw new HttpError(409, `A record keeps at most ${MAX_HINTS_PER_RECORD} burn proofs`)
+    if (!proofs.has(key) && pendingCount(cid) >= MAX_PENDING_PER_RECORD) throw new HttpError(409, `A record waits on at most ${MAX_PENDING_PER_RECORD} unchecked burn proofs; try again once they are checked`)
     await hint(cid, tx, 'owner')
     await verify(cid, tx)
     const { settings } = await readState()
@@ -403,38 +419,83 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
   }
 
   /**
-   * Read the chain for burns by `author`: the signatures of the author's wallet since the last scan (at most
-   * MAX_SIGNATURE_PAGES pages, finalized, successful), whose memo names a record by that author this server holds.
-   * Each is noted and checked. Resolves { found, scanned }.
+   * Read the chain for burns by `author`: the finalized signatures of the author's wallet, newest first, down to where
+   * the last complete scan began. Each whose memo names a record by that author this server holds is fetched and
+   * checked; only a real burn is written down (as a `chain` hint and its `verified` line), so transactions that merely
+   * name a record leave no trace and cannot crowd out its burn. One scan reads at most MAX_SIGNATURE_PAGES pages and
+   * fetches at most MAX_FETCHES_PER_SCAN transactions; when it stops early (or the RPC fails) it keeps its place, and
+   * the next scan resumes from there, so an older burn under many newer transactions is still reached. The scan's
+   * starting point moves only once it has caught up. Resolves { found, scanned, caughtUp }.
    */
   const discover = async (author) => {
     if (typeof author !== 'string' || !BASE58_KEY.test(author)) throw new HttpError(400, 'An author is a base58 public key of 32 to 44 characters')
     await load()
-    const state = await readState()
-    if (!state.settings.verify) return { found: 0, scanned: 0, skipped: 'Verification is off' }
-    const until = state.scans[author]?.until ?? undefined
-    const signatures = []
-    let before
-    for (let page = 0; page < MAX_SIGNATURE_PAGES; page++) {
-      const batch = await rpc.getSignaturesForAddress(author, { limit: SIGNATURE_PAGE, ...(until && { until }), ...(before && { before }) }, 'finalized')
-      if (!Array.isArray(batch) || batch.length === 0) break
-      signatures.push(...batch)
-      if (batch.length < SIGNATURE_PAGE) break
-      before = batch[batch.length - 1].signature
-    }
+    const { settings, scans } = await readState()
+    if (!settings.verify) return { found: 0, scanned: 0, caughtUp: false, skipped: 'Verification is off' }
+    const network = await rpcNetwork()
+    if (!network) throw new HttpError(503, 'The Solana RPC could not be read; try again later')
+    if (network !== settings.network) return { found: 0, scanned: 0, caughtUp: false, skipped: `The Solana RPC is on ${network}, but burns count on ${settings.network}` }
+
+    const scan = scans[author] ?? {}
+    const until = scan.until ?? undefined
+    let before = scan.before ?? null // the oldest signature already handled in the pass under way (exclusive)
+    let top = before ? scan.top : null // the newest signature of the pass under way: the next pass stops there
+    let fetches = MAX_FETCHES_PER_SCAN
     let found = 0
-    for (const entry of signatures) {
-      if (entry?.err || !isSignature(entry?.signature)) continue
+    let scanned = 0
+    let caughtUp = false
+    let stopped = false
+
+    // One signature of the author's list; false when the scan must stop before it (out of fetches, or the RPC failed)
+    const handle = async (entry) => {
+      if (entry?.err || !isSignature(entry?.signature)) return true
       for (const cid of memoCids(entry.memo)) {
+        const key = keyOf(cid, entry.signature)
+        const known = proofs.get(key)
+        if (known && known.state !== 'pending') continue
         const held = await heldRecord(cid)
         if (held?.author !== author) continue
-        if (await hint(cid, entry.signature, 'chain')) found++
-        await verify(cid, entry.signature)
+        if (fetches === 0) return false
+        fetches--
+        if (known) {
+          await verify(cid, entry.signature)
+          continue
+        }
+        const fetched = await fetchFinalized(entry.signature)
+        if (fetched.err) return false
+        if (!fetched.parsed) continue // finalized but not served (a pruned RPC): the owner can still name it
+        const checked = verifiedLine(cid, entry.signature, fetched.parsed, held, settings, network)
+        if (checked.error) continue
+        await append({ event: 'hint', cid, tx: entry.signature, source: 'chain' })
+        await append(checked.line)
+        log(`🔥 Record burn found on chain: ${toWhole(checked.line.raw, settings.decimals)} for ${cid}`)
+        found++
       }
+      return true
     }
-    const newest = signatures.find((s) => isSignature(s?.signature))?.signature
-    await updateState((s) => { s.scans[author] = { until: newest ?? s.scans[author]?.until ?? null, at: now().toISOString() } })
-    return { found, scanned: signatures.length }
+
+    for (let page = 0; page < MAX_SIGNATURE_PAGES && !stopped; page++) {
+      const batch = await rpc.getSignaturesForAddress(author, { limit: SIGNATURE_PAGE, ...(until && { until }), ...(before && { before }) }, 'finalized')
+      const list = Array.isArray(batch) ? batch : []
+      top ||= list.find((s) => isSignature(s?.signature))?.signature ?? null
+      for (const entry of list) {
+        if (!(await handle(entry))) {
+          stopped = true
+          break
+        }
+        scanned++
+        if (isSignature(entry?.signature)) before = entry.signature
+      }
+      if (!stopped && list.length < SIGNATURE_PAGE) caughtUp = true
+      if (caughtUp) break
+    }
+
+    await updateState((s) => {
+      s.scans[author] = caughtUp
+        ? { until: top ?? s.scans[author]?.until ?? null, before: null, top: null, at: now().toISOString() }
+        : { until: s.scans[author]?.until ?? null, before, top, at: now().toISOString() }
+    })
+    return { found, scanned, caughtUp }
   }
 
   const getSettings = async () => (await readState()).settings
@@ -510,10 +571,11 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
       balance: toWhole(context.balanceRaw, settings.decimals),
       balanceAfter: toWhole(context.balanceRaw - amountRaw, settings.decimals),
       tokenProgram: context.tokenProgram,
+      genesisHash: context.genesisHash,
       expiresAt: new Date(now().getTime() + QUOTE_TTL_MS).toISOString()
     }
     await quotes.getOrSet(offer.id, QUOTE_TTL_MS, async () => offer)
-    const { tokenProgram, ...shown } = offer
+    const { tokenProgram, genesisHash, ...shown } = offer
     return shown
   }
 
@@ -546,13 +608,18 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
       decimals: offer.decimals,
       memo: offer.memo,
       tokenProgram: offer.tokenProgram,
+      genesisHash: offer.genesisHash,
       onSigned: (tx) => append({ event: 'signed', cid, tx, wallet: offer.wallet, amountRaw: offer.amountRaw })
     })
     log(`🔥 Record burn sent for ${cid}: ${offer.amount} (${state})`)
-    if (state === 'failed') await append({ event: 'failed', cid, tx: signature, reason: 'The network refused the transaction; nothing was burned', network: offer.network })
-    else await verify(cid, signature)
+    // From here the transaction may be on chain: answer with its signature whatever happens, so the owner can check it
+    // rather than burn again. A check that cannot be written now is made by the next scheduled run.
+    const settle = state === 'failed'
+      ? append({ event: 'failed', cid, tx: signature, reason: 'The network refused the transaction; nothing was burned', network: offer.network })
+      : verify(cid, signature)
+    await Promise.resolve(settle).catch((err) => log(`⚠️ Record burn ${signature} could not be checked yet (${err?.code || err?.name || 'error'})`))
     const proof = proofs.get(keyOf(cid, signature))
-    return { tx: signature, state: proof.state, sent: state, explorerUrl: explorerUrl(signature, offer.network), amount: offer.amount }
+    return { tx: signature, state: proof?.state ?? 'pending', sent: state, explorerUrl: explorerUrl(signature, offer.network), amount: offer.amount }
   }
   const burn = (cid, options) => {
     const run = burning.then(() => burnNow(cid, options))
@@ -602,8 +669,9 @@ function createRecordBurns({ store, rpc, wallet, dir = dataPath('federation', 'r
     const verified = await verifyPending()
     const authors = [...new Set((await store.list()).map((e) => e.author))].filter((a) => BASE58_KEY.test(a))
     const due = authors
-      .map((author) => ({ author, at: scans[author]?.at ?? '' }))
-      .filter(({ at }) => !at || now().getTime() - Date.parse(at) >= DISCOVER_EVERY_MS)
+      .map((author) => ({ author, at: scans[author]?.at ?? '', resume: Boolean(scans[author]?.before) }))
+      // A scan that stopped early resumes on the next run; one that caught up waits DISCOVER_EVERY_MS
+      .filter(({ at, resume }) => !at || resume || now().getTime() - Date.parse(at) >= DISCOVER_EVERY_MS)
       .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
       .slice(0, DISCOVER_AUTHORS_PER_RUN)
     let found = 0
