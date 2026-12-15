@@ -9,8 +9,25 @@ const { errorHandler } = require('../../server/middleware/error-handler')
 const { HttpError } = require('../../server/lib/http-error')
 
 const ID = 'inbox_0123456789abcdef'
+const ID2 = 'inbox_fedcba9876543210'
+const CID = 'bafkreih2mbnajd47ewj3oislavoxewnaotyjder6slyo77ikg3wbzckf6e'
+const MINT = 'ELusVXzUPHyAuPB3M7qemr2Y2KshiWnGXauK17XYpump'
 
-const startApp = async (t, overrides = {}) => {
+// A record burn service answering from a fixed ledger: CID burned 1500, anything else unburned
+function fakeBurns() {
+  const asked = []
+  const weightOf = (cid) => (cid === CID
+    ? { verified: true, amount: 1500, raw: '1500000000', txs: ['tx'], pending: [], minimum: 1000, meetsMinimum: true, network: 'mainnet-beta' }
+    : { verified: false, amount: 0, raw: '0', txs: [], pending: [], minimum: 1000, meetsMinimum: false, network: 'mainnet-beta' })
+  return {
+    asked,
+    weights: async (cids) => { asked.push(cids); return new Map(cids.map((cid) => [cid, weightOf(cid)])) },
+    getSettings: async () => ({ mint: MINT, network: 'mainnet-beta' })
+  }
+}
+
+// `burns`: the record burn service the router reads weights from (a fake; null leaves the router's default)
+const startApp = async (t, overrides = {}, burns = fakeBurns()) => {
   const calls = []
   const audits = []
   const record = (name, result) => async (...args) => {
@@ -31,6 +48,7 @@ const startApp = async (t, overrides = {}) => {
   app.use(express.json())
   app.use('/api/memories/inbox', createInboxRouter({
     inbox,
+    burns,
     audit: { record: (req, action, target, detail) => audits.push({ action, target, detail }) }
   }))
   app.use(errorHandler)
@@ -46,7 +64,7 @@ const startApp = async (t, overrides = {}) => {
     })
     return { status: res.status, body: await res.json() }
   }
-  return { call, calls, audits }
+  return { call, calls, audits, burns }
 }
 
 test('GET /inbox lists pending items with the count, cap and settings', async (t) => {
@@ -57,6 +75,36 @@ test('GET /inbox lists pending items with the count, cap and settings', async (t
   assert.equal(res.body.cap, 200)
   assert.deepEqual(res.body.settings, { autoApproveModel: false })
   assert.equal(res.body.items[0].id, ID)
+})
+
+test('GET /inbox adds the verified burn of each record item, from the ledger, and nothing without record items', async (t) => {
+  const items = [
+    { id: ID, kind: 'record', source: { cid: CID, root: CID, author: 'A' }, proposed: { text: 'a' } },
+    { id: ID2, kind: 'record', source: { cid: 'bafkreibnoelefnzgwbcacyt4vh52ymxvzbjq7mmqhtcnwarfq4lzegsiqe' }, proposed: { text: 'b' } },
+    { id: 'inbox_1111111111111111', kind: 'model', proposed: { text: 'c' } }
+  ]
+  const { call, burns } = await startApp(t, { list: async () => ({ items, count: 3, cap: 200, settings: {} }) })
+  const res = await call('GET', '/')
+  assert.equal(res.body.recordBurns.mint, MINT)
+  assert.equal(res.body.recordBurns.weights[CID].amount, 1500)
+  assert.equal(res.body.recordBurns.weights['bafkreibnoelefnzgwbcacyt4vh52ymxvzbjq7mmqhtcnwarfq4lzegsiqe'].verified, false)
+  assert.deepEqual(burns.asked, [[CID, 'bafkreibnoelefnzgwbcacyt4vh52ymxvzbjq7mmqhtcnwarfq4lzegsiqe']])
+
+  const plain = await startApp(t)
+  const none = await plain.call('GET', '/')
+  assert.equal(none.body.recordBurns, undefined)
+  assert.deepEqual(plain.burns.asked, [])
+})
+
+test('GET /inbox still lists the items when the burn ledger cannot be read', async (t) => {
+  const items = [{ id: ID, kind: 'record', source: { cid: CID }, proposed: { text: 'a' } }]
+  const broken = { weights: async () => { throw new Error('EACCES') }, getSettings: async () => ({ mint: MINT }) }
+  t.mock.method(console, 'log', () => {})
+  const { call } = await startApp(t, { list: async () => ({ items, count: 1, cap: 200, settings: {} }) }, broken)
+  const res = await call('GET', '/')
+  assert.equal(res.status, 200)
+  assert.equal(res.body.items.length, 1)
+  assert.deepEqual(res.body.recordBurns, { error: 'Record burns could not be read' })
 })
 
 test('approve validates the id, passes edits and audits ids only', async (t) => {

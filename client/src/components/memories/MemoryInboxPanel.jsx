@@ -8,6 +8,8 @@ import { inboxKindLabel, isScope, scopeBadgeClass, scopeLabel } from './memorySc
 import { DiffViewer, Spinner } from '../ui';
 import { singleFlight } from '../../lib/requestGuards.js';
 import { correctionChanges, correctionLines, importCidOf, recordFields } from './recordState.js';
+import { BurnBadge } from '../federation/BurnControl';
+import { inboxBurnBadge } from '../federation/burnView.js';
 
 const CATEGORY = /^[a-z][a-z0-9_-]{0,31}$/;
 
@@ -79,7 +81,8 @@ function ImportRecordForm({ onImported }) {
 }
 
 // One pending memory: edit text, category and scope, then approve or dismiss.
-function InboxItem({ item, selected, onSelect, onDone }) {
+// `recordBurns`: the inbox answer's verified burns of record items (ADR 0027), shown as a badge on a record item
+function InboxItem({ item, recordBurns, selected, onSelect, onDone }) {
   const [text, setText] = useState(item.proposed.text);
   const [category, setCategory] = useState(item.proposed.category);
   const [scope, setScope] = useState(item.proposed.scope);
@@ -95,6 +98,7 @@ function InboxItem({ item, selected, onSelect, onDone }) {
   const invalid = !text.trim() || !CATEGORY.test(category) || (!isCorrection && !isScope(scope));
   const from = sourceText(item.source);
   const isRecord = item.kind === 'record';
+  const burn = inboxBurnBadge(item, recordBurns);
   // What a correction changes besides the text, against what the memory has now
   const changes = isCorrection
     ? correctionChanges(item.previous, {
@@ -137,6 +141,7 @@ function InboxItem({ item, selected, onSelect, onDone }) {
           aria-label="Select"
         />
         <span className="badge badge-info">{inboxKindLabel(item.kind)}</span>
+        {burn && <BurnBadge badge={burn} testId={`inbox-burn-${item.id}`} />}
         {item.signals?.length > 0 && (
           <span
             className="badge badge-warning"
@@ -426,6 +431,7 @@ export default function MemoryInboxPanel({ onCount }) {
             <InboxItem
               key={item.id}
               item={item}
+              recordBurns={inbox.recordBurns}
               selected={selected.has(item.id)}
               onSelect={checked =>
                 setSelected(prev => {

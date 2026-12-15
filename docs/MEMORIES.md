@@ -416,6 +416,8 @@ Memories that did not come from you are held in an inbox (`data/memories/inbox.j
 
 Each item records why it is there (the reason and its source: chat, peer or CID) and the proposed text, category, importance, tags and scope (the chat's scope for model proposals, `shared` for imports). Nothing is embedded or recalled while it waits.
 
+A published record item also shows its author's verified $CLAWED burn for that version ([Record burns](FEDERATION.md#record-burns)): **Burned** with the amount (dimmed when under the minimum for its kind), **Burn pending** while a burn waits to be finalized, or **Unburned**. The burn is read from this server's burn ledger, never from the chain while the inbox loads, so a burn the server has not found yet shows as unburned until the next scan. An unburned record can be approved like any other: a burn ranks a record, it does not make it true. If the ledger cannot be read the item shows **Burn unknown** and the list is unaffected.
+
 - **Approve** writes it through the normal create path (embedding included). You can edit the text, category and scope first. A proposed id that already exists is refused (409), and a proposed id starting with `mem_rec_` (reserved for **Restore to graph**) is dropped, so the memory gets a fresh id. Approving is all or nothing: if the work that follows the write fails (a published record's pointers, the origin of a federation or IPFS import), the memory it created is removed again and the item stays in the inbox, so approving it again does not make a second memory. A correction to an imported memory stays written and its item stays, so approving it again finishes the work.
 - **Suspicious** items: text or context that looks like a prompt injection (instructions to ignore earlier ones, fake system headers, requests for keys, hidden characters, image links that carry data out) is marked with the signal codes (see [AI-SAFETY.md](AI-SAFETY.md#untrusted-input-sanitizer)). Read those before approving. The log names the item and codes, never the text.
 - **Dismiss** drops it and keeps a tombstone: a hash of the normalised text (never the text) for 30 days, so the same proposal is not held again in that time. Approved text is remembered the same way.
@@ -524,7 +526,7 @@ GET    /api/memories/hygiene/reembed                 # Re-embed job state (progr
 POST   /api/memories/hygiene/reembed                 # Start re-embedding (202; 409 while running, 503 when the model is unreachable)
 POST   /api/memories/hygiene/reembed/cancel          # Stop after the current batch
 
-GET    /api/memories/inbox                     # Pending items, count, cap and settings
+GET    /api/memories/inbox                     # Pending items, count, cap and settings; recordBurns { mint, weights } with record items
 GET    /api/memories/inbox/settings            # { autoApproveModel }
 PUT    /api/memories/inbox/settings            # { autoApproveModel: true|false }
 POST   /api/memories/inbox/:id/approve         # { content?, category?, scope? } edits, then save
