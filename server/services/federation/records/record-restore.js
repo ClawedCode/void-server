@@ -11,7 +11,7 @@ const DAEMON_TIMEOUT_MS = 5000
 const ADD_TIMEOUT_MS = 10000
 const PROGRESS_EVERY = 100
 
-function createRecordRestore({ store, ipfs, features, log = console.log }) {
+function createRecordRestore({ store, ipfs, features, burns = { reload: async () => {} }, log = console.log }) {
   let repinning = Promise.resolve()
 
   // { repinned, failed, skipped }: own records pinned again, those that could not be (unreadable, or the node
@@ -40,6 +40,7 @@ function createRecordRestore({ store, ipfs, features, log = console.log }) {
   // (no own records) or 'skipped' (with the reason)
   const afterRestore = async () => {
     await store.reload()
+    await burns.reload()
     const own = await store.list({ origin: ORIGIN.OWN })
     if (own.length === 0) return { own: 0, repin: 'none' }
     if (!features.isEnabled('ipfs')) return { own: own.length, repin: 'skipped', reason: 'The IPFS feature is off' }
@@ -69,7 +70,8 @@ function getRecordRestore() {
       addRecord: (bytes, cid) => ipfsService.addRecordBlock(bytes, cid, { timeout: ADD_TIMEOUT_MS }),
       notePins: async (pinned) => ipfsService.addPinsToRegistry(await Promise.all(pinned.map(({ cid, size }) => ipfsService.recordPin(cid, size))))
     },
-    features: getFeatureRegistry()
+    features: getFeatureRegistry(),
+    burns: require('./record-burns').getRecordBurns()
   })
   return shared
 }
