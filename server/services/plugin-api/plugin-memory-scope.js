@@ -7,9 +7,11 @@
 //   get(ids)                               the plugin's own memories by id (null for an id outside the scope)
 //   supersede(newerId, olderId, { note })  newer replaces older, both kept (ADR 0021); both must be in the scope
 //   search(query, { limit })               hybrid search over the scope only (no shared memories)
+//   remove(ids)                            deletes the plugin's own memories -> { removed }
 //
-// A plugin never writes, links or searches outside its scope, and never edits or deletes: memories are append-only,
-// and a refreshed understanding is a new memory that supersedes the old one. `untrusted: true` marks text the plugin
+// A plugin never writes, links or searches outside its scope, and never edits: a refreshed understanding is a new
+// memory that supersedes the old one. remove() is for undoing what the plugin just wrote when the step after it
+// failed, and for what the owner asked to forget (deleting a source); it refuses any memory outside the scope. `untrusted: true` marks text the plugin
 // did not write (a fetched web page): the memories get the source `web`, so recall, MCP and exports treat them as
 // someone else's (memory-record-state.js). Otherwise their source is `plugin:<short-name>`.
 //
@@ -151,7 +153,21 @@ function createPluginMemoryScope (pluginName, { store = defaultStore, log = cons
       })
   }
 
-  return { scope, available: () => store.isAvailable(), add, get, supersede, search }
+  const remove = async (ids) => {
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_ITEMS || !ids.every(id => typeof id === 'string' && id && id.length <= 200)) {
+      throw bad(`remove: ids must be a list of 1-${MAX_ITEMS} memory ids`)
+    }
+    await requireGraph()
+    const found = await Promise.all([...new Set(ids)].map(id => store.get(id)))
+    const foreign = found.find(memory => memory && scopeOf(memory) !== scope)
+    if (foreign) throw new HttpError(403, `memoryScope.remove: ${foreign.id} is not in ${scope}`)
+    const own = found.filter(Boolean)
+    for (const memory of own) await store.remove(memory.id)
+    if (own.length) log(`🧠 ${pluginName} removed ${own.length} memor${own.length === 1 ? 'y' : 'ies'} from ${scope}`)
+    return { removed: own.length }
+  }
+
+  return { scope, available: () => store.isAvailable(), add, get, supersede, search, remove }
 }
 
 module.exports = { createPluginMemoryScope, MAX_ITEMS, MAX_TEXT, MAX_CONTEXT }

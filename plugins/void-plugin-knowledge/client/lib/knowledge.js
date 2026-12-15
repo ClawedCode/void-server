@@ -48,5 +48,7 @@ const REASONS = {
   archived: 'source archived',
   'injection-signals': 'flagged: looks like instructions to a model',
   'not-in-ledger': 'not from a source listed here',
+  'over-budget': 'matches, but does not fit what chat is sent',
+  'short-message': 'message too short: chat is sent nothing',
 };
 export const reasonLabel = reason => REASONS[reason] || reason || '';

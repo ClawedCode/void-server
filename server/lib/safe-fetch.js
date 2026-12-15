@@ -10,8 +10,8 @@
 //   compressed answer cannot inflate past the cap); a declared content-length over the cap is refused unread.
 // - Time: one deadline for the whole exchange, redirects and body included.
 //
-// Rejects with a SafeFetchError whose `code` says why (invalid-url, refused, too-large, timeout, too-many-redirects,
-// unsupported-encoding, network). An HTTP error status is not a rejection: the result says ok: false.
+// Rejects with a SafeFetchError whose `code` says why (invalid-url, refused, redirect-refused, too-large, timeout,
+// too-many-redirects, unsupported-encoding, network). An HTTP error status is not a rejection: the result says ok: false.
 const http = require('http')
 const https = require('https')
 const dns = require('dns')
@@ -118,10 +118,12 @@ function createSafeFetch ({ lookup = dns.lookup, isAllowedAddress = (ip) => !isP
 
   /**
    * GET `rawUrl`. Resolves { ok, status, url (after redirects), contentType, etag, lastModified, body (Buffer) }.
+   * `redirectHosts` holds redirects to those host names (`*.example.org` for any subdomain of example.org); a
+   * redirect elsewhere fails with `redirect-refused`. Without it any public host may be redirected to.
    * @param {string} rawUrl
-   * @param {{ headers?: object, maxBytes?: number, timeoutMs?: number, signal?: AbortSignal }} [options]
+   * @param {{ headers?: object, maxBytes?: number, timeoutMs?: number, signal?: AbortSignal, redirectHosts?: string[] }} [options]
    */
-  const safeFetch = async (rawUrl, { headers = {}, maxBytes = DEFAULT_MAX_BYTES, timeoutMs = DEFAULT_TIMEOUT_MS, signal } = {}) => {
+  const safeFetch = async (rawUrl, { headers = {}, maxBytes = DEFAULT_MAX_BYTES, timeoutMs = DEFAULT_TIMEOUT_MS, signal, redirectHosts = null } = {}) => {
     let url = checkUrl(rawUrl)
     const deadline = AbortSignal.timeout(timeoutMs)
     const combined = signal ? AbortSignal.any([deadline, signal]) : deadline
@@ -136,6 +138,9 @@ function createSafeFetch ({ lookup = dns.lookup, isAllowedAddress = (ip) => !isP
           if (hop >= MAX_REDIRECTS) fail('too-many-redirects', `More than ${MAX_REDIRECTS} redirects`)
           const next = URL.canParse(res.headers.location, url) ? new URL(res.headers.location, url) : null
           if (!next) fail('invalid-url', 'The page redirected to an invalid URL')
+          if (redirectHosts && !hostMatches(next.hostname, redirectHosts)) {
+            fail('redirect-refused', `The page redirected to another site (${next.hostname.slice(0, 100)})`)
+          }
           url = checkUrl(next)
           continue
         }
@@ -162,6 +167,15 @@ function createSafeFetch ({ lookup = dns.lookup, isAllowedAddress = (ip) => !isP
   }
 
   return { safeFetch, checkUrl }
+}
+
+// True when `hostname` is one of `hosts`, or a subdomain of a `*.`-prefixed entry (case ignored)
+function hostMatches (hostname, hosts) {
+  const host = hostname.toLowerCase()
+  return hosts.some((entry) => {
+    const h = String(entry).toLowerCase()
+    return h.startsWith('*.') ? host.endsWith(h.slice(1)) && host.length > h.length - 1 : host === h
+  })
 }
 
 module.exports = { createSafeFetch, SafeFetchError, DEFAULT_MAX_BYTES, DEFAULT_TIMEOUT_MS, MAX_REDIRECTS }

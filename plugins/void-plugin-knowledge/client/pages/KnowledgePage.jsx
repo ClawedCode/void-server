@@ -8,8 +8,9 @@ import {
   Library,
   RefreshCw,
   Search,
+  Trash2,
 } from 'lucide-react';
-import { EmptyState, LoadError, PageHeader, Spinner } from '@void/components/ui';
+import { EmptyState, LoadError, PageHeader, Spinner, confirm } from '@void/components/ui';
 import { usePluginApi } from '@void/contexts/PluginContext';
 import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import {
@@ -135,6 +136,8 @@ const RevisionList = ({ source }) => {
             {revision.flagged > 0 && ` · ${revision.flagged} flagged`}
             {revision.hiddenRemoved > 0 && ` · ${revision.hiddenRemoved} hidden characters removed`}
             {revision.truncated && ' · cut at the passage limit'}
+            {revision.missing > 0 &&
+              ` · ${revision.missing} deleted ${revision.missing === 1 ? 'passage' : 'passages'} written again`}
           </div>
         </li>
       ))}
@@ -174,6 +177,27 @@ const SourceCard = ({ source, graph, onChanged }) => {
     });
     setBusy(null);
     if (data) onChanged();
+  };
+
+  const remove = async () => {
+    const yes = await confirm({
+      title: `Delete "${source.title}"?`,
+      body: `Its ${source.revisionCount === 1 ? 'revision' : `${source.revisionCount} revisions`} and every passage stored from it are deleted from your memory. Archive it instead to keep them.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!yes) return;
+    setBusy('delete');
+    const data = await request(`/sources/${source.id}`, {
+      method: 'DELETE',
+      failure: 'Could not delete the source',
+    });
+    setBusy(null);
+    if (!data) return;
+    toast.success(
+      `Deleted "${source.title}" and ${data.removed} ${data.removed === 1 ? 'passage' : 'passages'}`
+    );
+    onChanged();
   };
 
   return (
@@ -241,6 +265,20 @@ const SourceCard = ({ source, graph, onChanged }) => {
           >
             <History className="h-4 w-4" aria-hidden="true" />
           </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm touch-target disabled:opacity-50"
+            onClick={remove}
+            disabled={!graph || Boolean(busy)}
+            aria-label={`Delete ${source.title}`}
+            title="Delete the source and its passages"
+          >
+            {busy === 'delete' ? (
+              <Spinner size="sm" inline label="Deleting" />
+            ) : (
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
         </div>
       </div>
       {latest && (
@@ -268,11 +306,12 @@ const SourceCard = ({ source, graph, onChanged }) => {
   );
 };
 
-// What chat would be offered for a message, and why a matching passage would not be
+// What chat would be sent for a message (the same selection and sizing as the chat provider), and why a matching
+// passage would not be
 const SearchTester = ({ disabled }) => {
   const { request } = usePluginApi();
   const [q, setQ] = useState('');
-  const [results, setResults] = useState(null);
+  const [answer, setAnswer] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const search = async e => {
@@ -283,7 +322,7 @@ const SearchTester = ({ disabled }) => {
       failure: 'Search failed',
     });
     setBusy(false);
-    if (data) setResults(data.results);
+    if (data) setAnswer({ sent: data.sent, results: data.results });
   };
 
   return (
@@ -317,16 +356,32 @@ const SearchTester = ({ disabled }) => {
           )}
         </button>
       </form>
-      {results && results.length === 0 && (
+      {answer && (
+        <div className="space-y-1" data-testid="knowledge-sent">
+          <h3 className="text-sm font-semibold text-text-primary">
+            {answer.sent.text
+              ? `Sent to chat (about ${answer.sent.tokens} of ${answer.sent.maxTokens} tokens)`
+              : 'Chat would be sent nothing'}
+          </h3>
+          {answer.sent.text && (
+            <pre className="rounded border border-border bg-surface p-2 text-xs text-text-secondary whitespace-pre-wrap break-words max-h-80 overflow-y-auto">
+              {answer.sent.text}
+            </pre>
+          )}
+        </div>
+      )}
+      {answer && answer.results.length === 0 && (
         <p className="text-sm text-text-secondary">No passage matches.</p>
       )}
-      {results && results.length > 0 && (
+      {answer && answer.results.length > 0 && (
         <ul className="space-y-2" data-testid="knowledge-search-results">
-          {results.map(r => (
+          {answer.results.map(r => (
             <li key={r.id} className="rounded border border-border p-2 space-y-1">
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                {r.offered ? (
-                  <span className="badge badge-success">Offered to chat</span>
+                {r.sent ? (
+                  <span className="badge badge-success">
+                    {r.shortened ? 'Sent, shortened' : 'Sent to chat'}
+                  </span>
                 ) : (
                   <span className="badge badge-secondary">{reasonLabel(r.reason)}</span>
                 )}

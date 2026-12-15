@@ -33,5 +33,6 @@ test('says why chat would not be offered a passage', async () => {
   const { reasonLabel } = await load()
   assert.equal(reasonLabel('weak-match'), 'weak match, chat leaves it out')
   assert.equal(reasonLabel('injection-signals'), 'flagged: looks like instructions to a model')
+  assert.equal(reasonLabel('over-budget'), 'matches, but does not fit what chat is sent')
   assert.equal(reasonLabel('something-new'), 'something-new')
 })

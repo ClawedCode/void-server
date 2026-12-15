@@ -5,6 +5,7 @@
 // memories of passages that are the same, writes new memories for the rest, links each new passage to the old
 // passage it most resembles with SUPERSEDES (the old memory stays, marked superseded, so the graph shows how the
 // source changed), and lists old passages with no successor as retired: still in the graph, no longer offered.
+// Memories are removed only when the owner deletes a source, or to undo a write the ledger could not record.
 const crypto = require('crypto')
 const { parseSourceInput, fetchSource } = require('./sources')
 const { chunkDocument, diffChunks } = require('./chunk')
@@ -75,23 +76,50 @@ function createIngest ({ store, memoryScope, web, lib, log = () => {}, now = () 
     ...extra
   })
 
+  // In batches the memoryScope capability accepts
+  const BATCH = 200
+  const inBatches = async (ids, fn) => {
+    const out = []
+    for (let i = 0; i < ids.length; i += BATCH) out.push(...[].concat(await fn(ids.slice(i, i + BATCH))))
+    return out
+  }
+  // The plugin's own memories among `ids` (null for one that was deleted or moved out of the scope)
+  const memoriesOf = (ids) => inBatches(ids, batch => memoryScope.get(batch))
+  // Undo a write whose ledger entry could not be recorded, so no memory is left that no source lists
+  const discard = (ids) => inBatches(ids, batch => memoryScope.remove(batch))
+    .catch(err => log(`⚠️ Could not remove ${ids.length} unrecorded passages: ${err.code || err.status || err.name}`))
+
+  const assertNew = async (described) => {
+    const known = await store.find(described)
+    if (known) throw Object.assign(new HttpError(409, `"${known.title}" is already a source: refresh it instead`), { sourceId: known.id })
+  }
+
   /** Add a source from the owner's input. Resolves { source }. */
   const add = (input, { lang } = {}) => {
     const described = parseSourceInput(input, { lang }, { HttpError })
     return withLock(LOCK, async () => {
       await requireGraph()
-      const known = await store.find(described)
-      if (known) throw Object.assign(new HttpError(409, `"${known.title}" is already a source: refresh it instead`), { sourceId: known.id })
+      await assertNew(described)
+      if (await store.isFull()) throw store.fullError(HttpError)
       const fetched = await fetchSource(described, { web, HttpError })
+      const result = chunked(described, fetched)
+      const { title } = result
       const source = described.kind === 'wikipedia'
-        ? { kind: 'wikipedia', lang: described.lang, key: fetched.key, title: fetched.title, url: fetched.url }
-        : { kind: 'page', url: described.url, title: fetched.title }
-      const result = chunked(source, fetched)
+        ? { kind: 'wikipedia', lang: described.lang, key: fetched.key, title, url: fetched.url }
+        : { kind: 'page', url: described.url, title }
+      // Every check before anything is written: the article a title redirects to ("Graph DB" -> "Graph database"),
+      // or the page a URL redirects to, may already be a source
+      await assertNew(source)
+      if (source.kind === 'page' && fetched.url !== described.url) await assertNew({ kind: 'page', url: fetched.url })
       const retrievedAt = now()
-      const created = await writeMemories(source, fetched, retrievedAt, result.chunks)
+      const created = await writeMemories(source, { ...fetched, title }, retrievedAt, result.chunks)
       const entries = result.chunks.map((c, i) => ({ memoryId: created[i].id, hash: c.hash, signals: c.signals }))
       const changes = { added: entries.length, kept: 0, replaced: 0, retired: 0 }
       const saved = await store.add(source, revisionOf(fetched, retrievedAt, result, entries, changes), { HttpError })
+        .catch(async (err) => {
+          await discard(created.map(c => c.id))
+          throw err
+        })
       log(`📚 Added ${source.kind} source ${saved.id}: ${entries.length} passages`)
       return { source: saved }
     })
@@ -105,25 +133,28 @@ function createIngest ({ store, memoryScope, web, lib, log = () => {}, now = () 
     const fetched = await fetchSource(source, { web, HttpError })
     const latest = source.revisions.at(-1)
     const checkedAt = now()
+    // A passage whose memory the owner deleted is written again, even when the source itself did not change
+    const oldMemories = await memoriesOf(latest.chunks.map(c => c.memoryId))
+    const missing = oldMemories.filter(m => !m).length
     const sameRevision = source.kind === 'wikipedia' && fetched.revisionId === latest.revisionId
-    const result = sameRevision ? null : chunked(source, fetched)
-    if (!result || contentHashOf(result.chunks) === latest.contentHash) {
+    const result = sameRevision && !missing ? null : chunked(source, fetched)
+    if (!missing && (!result || contentHashOf(result.chunks) === latest.contentHash)) {
       // A new Wikipedia revision whose readable text is the same (a reference or template edit) writes nothing
       const patch = source.kind === 'wikipedia' ? { lastCheckedRevisionId: fetched.revisionId } : {}
       return { source: await store.recordCheck(id, { checkedAt, patch }), changed: false }
     }
 
-    const oldMemories = await memoryScope.get(latest.chunks.map(c => c.memoryId))
-    const previous = latest.chunks.map((c, j) => ({ hash: c.hash, text: oldMemories[j]?.text }))
+    const previous = latest.chunks.map((c, j) => (oldMemories[j] ? { hash: c.hash, text: oldMemories[j].text } : { hash: null }))
     const diff = diffChunks(previous, result.chunks)
     const fresh = [...diff.replaced.map(([i]) => i), ...diff.added].sort((a, b) => a - b)
-    const created = await writeMemories(source, fetched, checkedAt, fresh.map(i => result.chunks[i]))
+    const created = await writeMemories(source, { ...fetched, title: result.title }, checkedAt, fresh.map(i => result.chunks[i]))
     const newId = new Map(fresh.map((i, k) => [i, created[k].id]))
     const keptFrom = new Map(diff.kept)
     const replacedFrom = new Map(diff.replaced)
+    const retired = diff.retired.filter(j => oldMemories[j])
 
-    // Links are history, not a condition for keeping the revision: one that cannot be made (the owner deleted the
-    // old memory, or moved it out of the scope) is counted and the rest go on
+    // Links are history, not a condition for keeping the revision: one that cannot be made (the owner moved the old
+    // memory out of the scope meanwhile) is counted and the rest go on
     const label = source.kind === 'wikipedia'
       ? `Wikipedia revision ${latest.revisionId} → ${fetched.revisionId}`
       : `page copy #${latest.n} (retrieved ${dayOf(latest.retrievedAt)}) → #${latest.n + 1} (retrieved ${dayOf(checkedAt)})`
@@ -139,18 +170,39 @@ function createIngest ({ store, memoryScope, web, lib, log = () => {}, now = () 
       signals: c.signals,
       ...(replacedFrom.has(i) && { supersedes: latest.chunks[replacedFrom.get(i)].memoryId })
     }))
-    const changes = { added: diff.added.length, kept: diff.kept.length, replaced: diff.replaced.length, retired: diff.retired.length }
+    const changes = { added: diff.added.length, kept: diff.kept.length, replaced: diff.replaced.length, retired: retired.length }
     const revision = revisionOf(fetched, checkedAt, result, entries, changes, {
-      retired: diff.retired.map(j => latest.chunks[j].memoryId),
+      retired: retired.map(j => latest.chunks[j].memoryId),
+      ...(missing && { missing }),
       ...(linkErrors && { linkErrors })
     })
-    const patch = source.kind === 'wikipedia' ? { title: fetched.title, key: fetched.key, url: fetched.url } : { title: fetched.title }
+    const patch = source.kind === 'wikipedia' ? { title: result.title, key: fetched.key, url: fetched.url } : { title: result.title }
     const saved = await store.recordCheck(id, { revision, checkedAt, patch })
-    log(`📚 Refreshed ${id}: revision ${saved.revisions.length}, ${changes.added} added, ${changes.replaced} replaced, ${changes.kept} kept, ${changes.retired} retired`)
+      .catch(async (err) => {
+        await discard(created.map(c => c.id))
+        throw err
+      })
+    log(`📚 Refreshed ${id}: revision ${saved.revisions.length}, ${changes.added} added, ${changes.replaced} replaced, ${changes.kept} kept, ${changes.retired} retired${missing ? `, ${missing} deleted passages written again` : ''}`)
     return { source: saved, changed: true }
   })
 
-  return { add, refresh }
+  /**
+   * Delete a source on the owner's request: the memories of every revision (those still in the plugin's scope; one
+   * the owner moved to another scope stays), then its ledger entry. Resolves { source, removed }.
+   */
+  const remove = (id) => withLock(LOCK, async () => {
+    const source = await store.get(id)
+    if (!source) throw new HttpError(404, 'No such source')
+    await requireGraph()
+    const ids = [...new Set(source.revisions.flatMap(r => r.chunks.map(c => c.memoryId)))]
+    const own = (await memoriesOf(ids)).filter(Boolean).map(m => m.id)
+    const removed = own.length ? (await inBatches(own, batch => memoryScope.remove(batch))).reduce((n, r) => n + r.removed, 0) : 0
+    await store.remove(id)
+    log(`📚 Deleted source ${id} and ${removed} of its passages`)
+    return { source, removed }
+  })
+
+  return { add, refresh, remove }
 }
 
 module.exports = { createIngest, provenanceOf, CATEGORY }

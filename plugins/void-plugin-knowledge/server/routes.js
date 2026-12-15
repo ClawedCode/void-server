@@ -6,10 +6,11 @@
 //   POST  /sources              { input, lang? } add a Wikipedia article or a page; fetches it once, now
 //   POST  /sources/:id/refresh  fetch again; a changed source gains a revision, nothing is overwritten
 //   PATCH /sources/:id          { archived } stop or resume offering a source to chat (its memories stay)
-//   GET   /search?q=            the passages matching q and whether chat would be offered each
+//   DELETE /sources/:id         delete a source and the memories of all its revisions
+//   GET   /search?q=            what chat would be sent for q, and for each matching passage whether it was sent
 //
-// Adding, refreshing and archiving are audited (plugin.knowledge.source.add|refresh|archive) with the source id,
-// kind, host and counts, never titles or text. Nothing here fetches on its own: only the owner's add and refresh do.
+// Adding, refreshing, archiving and deleting are audited (plugin.knowledge.source.add|refresh|archive|delete) with
+// the source id, kind, host and counts, never titles or text. Nothing here fetches on its own: only the owner's add and refresh do.
 const ADDS_PER_MINUTE = 20
 const SEARCHES_PER_MINUTE = 60
 
@@ -49,6 +50,17 @@ function createRouter ({ express, store, ingest, context, memoryScope, web, lib,
     validate: { xForwardedForHeader: false },
     handler: (req, res) => res.status(429).json({ success: false, error: `Too many ${what}; try again in a minute` })
   })
+  // One window for every change that fetches or deletes
+  // (refused ones do not count: the web capability has its own per-plugin limits on fetches)
+  const changeLimit = rateLimit({
+    windowMs: 60_000,
+    limit: ADDS_PER_MINUTE,
+    skipFailedRequests: true,
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: { xForwardedForHeader: false },
+    handler: (req, res) => res.status(429).json({ success: false, error: 'Too many sources added, refreshed or deleted; try again in a minute' })
+  })
   const sourceOf = async (raw) => {
     const id = assertSafeId(raw)
     const source = await store.get(id)
@@ -68,7 +80,7 @@ function createRouter ({ express, store, ingest, context, memoryScope, web, lib,
 
   router.get('/sources/:id', async (req, res) => res.json({ success: true, source: detail(await sourceOf(req.params.id)) }))
 
-  router.post('/sources', limiter(ADDS_PER_MINUTE, 'sources added or refreshed'), async (req, res) => {
+  router.post('/sources', changeLimit, async (req, res) => {
     const { input, lang } = req.body || {}
     const { source } = await ingest.add(input, { lang })
     const latest = source.revisions.at(-1)
@@ -76,7 +88,7 @@ function createRouter ({ express, store, ingest, context, memoryScope, web, lib,
     res.status(201).json({ success: true, source: summary(source) })
   })
 
-  router.post('/sources/:id/refresh', limiter(ADDS_PER_MINUTE, 'sources added or refreshed'), async (req, res) => {
+  router.post('/sources/:id/refresh', changeLimit, async (req, res) => {
     const { id } = await sourceOf(req.params.id)
     const { source, changed } = await ingest.refresh(id)
     audit(req, 'source.refresh', id, { kind: source.kind, changed, revision: source.revisions.length, ...(changed && source.revisions.at(-1).changes) })
@@ -92,13 +104,22 @@ function createRouter ({ express, store, ingest, context, memoryScope, web, lib,
     res.json({ success: true, source: summary(source) })
   })
 
+  router.delete('/sources/:id', changeLimit, async (req, res) => {
+    const { id } = await sourceOf(req.params.id)
+    const { source, removed } = await ingest.remove(id)
+    audit(req, 'source.delete', id, { kind: source.kind, revisions: source.revisions.length, removed })
+    res.json({ success: true, removed })
+  })
+
   router.get('/search', limiter(SEARCHES_PER_MINUTE, 'searches'), async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : ''
     if (!q || q.length > 500) throw new HttpError(400, 'q must be 1-500 characters')
-    const results = await context.match(q)
+    // The same selection and sizing as the chat provider, so `sent` is exactly what chat gets
+    const { text, tokens, maxTokens, results } = await context.preview(q)
     res.json({
       success: true,
-      results: results.map(({ source, revision, ...hit }) => ({
+      sent: { text, tokens, maxTokens },
+      results: results.map(({ source, revision, eligible, ...hit }) => ({
         ...hit,
         source: source && { id: source.id, title: source.title, kind: source.kind, url: source.url },
         revision: revision && { n: revision.n, revisionId: revision.revisionId, retrievedAt: revision.retrievedAt, permalink: revision.permalink }

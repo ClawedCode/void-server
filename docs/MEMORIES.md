@@ -320,7 +320,7 @@ Each memory has one scope:
 | `shared` | The default, and what every memory saved before scopes existed counts as. Recalled everywhere |
 | `space:<id>` | A space is a label you give a chat (the layers button next to the chat title). That chat recalls shared memories plus the space's memories, and memories written in it default to the space |
 | `person:<id>` | Someone a plugin or a federation peer identifies, for example a peer's server id. Only callers that name the person recall these |
-| `plugin:<name>` | Memories a plugin wrote into its own scope with the `memoryScope` capability, for example `plugin:knowledge` for the [knowledge plugin](../plugins/void-plugin-knowledge/README.md)'s reference passages. Chat never recalls them on its own (the plugin offers what matches as [plugin context](CHAT.md#plugin-context)); other callers recall them only by naming the scope. Only that plugin writes there, append-only ([PLUGINS.md](PLUGINS.md#memories-in-the-plugins-scope-memoryscope-capability)) |
+| `plugin:<name>` | Memories a plugin wrote into its own scope with the `memoryScope` capability, for example `plugin:knowledge` for the [knowledge plugin](../plugins/void-plugin-knowledge/README.md)'s reference passages. Chat never recalls them on its own (the plugin offers what matches as [plugin context](CHAT.md#plugin-context)); other callers recall them only by naming the scope. Only that plugin writes there; it never edits, and removes only what you ask it to forget ([PLUGINS.md](PLUGINS.md#memories-in-the-plugins-scope-memoryscope-capability)) |
 
 Ids are 1-64 letters, digits, `_ . @ -`, starting with a letter or digit.
 

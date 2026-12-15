@@ -91,7 +91,8 @@ const textToBlocks = (text) => {
  */
 async function fetchWikipedia (source, { web, HttpError }) {
   const api = `https://${source.lang}.wikipedia.org/w/rest.php/v1/page/${encodeURIComponent(source.key)}/with_html`
-  const res = await web.fetch(api, { ...FETCH, accept: 'application/json' })
+  // Redirects stay on Wikipedia
+  const res = await web.fetch(api, { ...FETCH, accept: 'application/json', redirectHosts: ['*.wikipedia.org'] })
   if (res.status === 404) fail(HttpError, 404, `Wikipedia (${source.lang}) has no article named "${source.title}"`)
   if (!res.ok) fail(HttpError, 502, `Wikipedia answered HTTP ${res.status}`)
   const page = parseJson(res.text)
@@ -121,7 +122,18 @@ async function fetchWikipedia (source, { web, HttpError }) {
 
 /** Fetch a page (HTML, plain text or Markdown). */
 async function fetchPage (source, { web, HttpError }) {
-  const res = await web.fetch(source.url, { ...FETCH, accept: 'text/html, application/xhtml+xml, text/markdown;q=0.9, text/plain;q=0.8' })
+  // Redirects stay on the host the owner named (or its www. twin): a page that moves to another site is added by
+  // its new address, so the owner sees where the text comes from
+  const { hostname } = new URL(source.url)
+  const twin = hostname.startsWith('www.') ? hostname.slice(4) : /^[\d.]+$|^\[/.test(hostname) ? hostname : `www.${hostname}`
+  const res = await web.fetch(source.url, {
+    ...FETCH,
+    accept: 'text/html, application/xhtml+xml, text/markdown;q=0.9, text/plain;q=0.8',
+    redirectHosts: [hostname, twin]
+  }).catch((err) => {
+    if (err.code === 'redirect-refused') fail(HttpError, 422, `${err.message}: add that address instead if you trust it`)
+    throw err
+  })
   if (!res.ok) fail(HttpError, 502, `The page answered HTTP ${res.status}`)
   const type = res.contentType.split(';')[0].trim().toLowerCase()
   if (!PAGE_TYPES.test(type)) fail(HttpError, 415, `Not a page this plugin reads (${type.slice(0, 60) || 'no content type'}): use HTML, plain text or Markdown`)

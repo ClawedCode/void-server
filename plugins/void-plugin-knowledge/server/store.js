@@ -1,8 +1,9 @@
 // The source ledger, data/void-plugin-knowledge/sources.json: every source the owner added and every revision of it
 // that was stored, append-only. A revision lists its passages by memory id and text hash (the text itself lives in
 // the memory graph), what changed from the revision before, and the provenance: URL, title, retrieval time, the
-// Wikipedia revision id and license, or the page's ETag and Last-Modified. Nothing is removed: a source can be
-// archived (no longer offered to chat), and its memories stay in the graph either way.
+// Wikipedia revision id and license, or the page's ETag and Last-Modified. Refreshing never removes a revision: a
+// source can be archived (no longer offered to chat, memories kept) or, on the owner's request, deleted with its
+// memories (ingest.remove).
 //
 // The ledger is read once and kept in memory; every change goes through updateJson (one write at a time).
 const crypto = require('crypto')
@@ -43,6 +44,8 @@ function createSourceStore ({ file, lib }) {
     ? a.lang === b.lang && a.key.charAt(0).toUpperCase() + a.key.slice(1) === b.key.charAt(0).toUpperCase() + b.key.slice(1)
     : a.url === b.url)
   const find = async (described) => (await load()).sources.find(s => sameAs(s, described)) || null
+  const isFull = async () => (await load()).sources.length >= MAX_SOURCES
+  const fullError = (HttpError) => new HttpError(400, `At most ${MAX_SOURCES} sources: delete one first`)
 
   /** A new source with its first revision; 409 when it is already in the ledger, 400 when the ledger is full. */
   const add = async (source, revision, { HttpError }) => {
@@ -50,7 +53,7 @@ function createSourceStore ({ file, lib }) {
     await update((data) => {
       const existing = data.sources.find(s => sameAs(s, source))
       if (existing) throw Object.assign(new HttpError(409, `"${existing.title}" is already a source: refresh it instead`), { sourceId: existing.id })
-      if (data.sources.length >= MAX_SOURCES) throw new HttpError(400, `At most ${MAX_SOURCES} sources`)
+      if (data.sources.length >= MAX_SOURCES) throw fullError(HttpError)
       added = {
         id: `src_${crypto.randomBytes(6).toString('hex')}`,
         ...source,
@@ -88,6 +91,16 @@ function createSourceStore ({ file, lib }) {
     return updated
   }
 
+  /** Forgets a source and its revisions. Resolves the removed source, or null. */
+  const remove = async (id) => {
+    let removed = null
+    await update((data) => {
+      const i = data.sources.findIndex(s => s.id === id)
+      if (i >= 0) [removed] = data.sources.splice(i, 1)
+    })
+    return removed
+  }
+
   /**
    * The passages chat may be offered: the latest revision of every source that is not archived, without passages
    * that showed prompt-injection signals. Map memoryId -> { source, revision }.
@@ -106,7 +119,7 @@ function createSourceStore ({ file, lib }) {
     return out
   }
 
-  return { load, list, get, find, add, recordCheck, setArchived, offered }
+  return { load, list, get, find, isFull, fullError, add, recordCheck, setArchived, remove, offered }
 }
 
 module.exports = { createSourceStore, MAX_SOURCES }

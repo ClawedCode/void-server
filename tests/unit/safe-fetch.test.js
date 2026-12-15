@@ -126,3 +126,10 @@ test('refuses an encoding it cannot decode, and times out as a whole', async () 
 test('an unknown host is a network error that names no address', async () => {
   await assert.rejects(safeFetch(`http://nowhere.test:${port}/`), (err) => failsWith('network')(err) && !/nowhere/.test(err.message))
 })
+
+test('redirectHosts holds redirects to the named hosts', async () => {
+  const out = await safeFetch(url('/redirect'), { redirectHosts: ['docs.test'] })
+  assert.equal(out.status, 200)
+  assert.ok((await safeFetch(url('/redirect'), { redirectHosts: ['*.test'] })).ok)
+  await assert.rejects(safeFetch(url('/redirect'), { redirectHosts: ['other.test', '*.docs.test'] }), failsWith('redirect-refused'))
+})

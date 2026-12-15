@@ -145,3 +145,15 @@ test('search runs over the plugin\'s scope alone and never returns another scope
   await assert.rejects(scoped.search(''), (err) => err.status === 400)
   await assert.rejects(scoped.search('x', { limit: 26 }), (err) => err.status === 400)
 })
+
+test('remove deletes the plugin\'s own memories, skips missing ones and refuses any other', async () => {
+  const store = fakeStore()
+  const memoryScope = createPluginMemoryScope('void-plugin-knowledge', { store, log: quiet })
+  const [a, b] = await memoryScope.add([item('one'), item('two')])
+  store.memories.set('mem_shared', { id: 'mem_shared', scope: 'shared' })
+  await assert.rejects(memoryScope.remove([a.id, 'mem_shared']), { status: 403 })
+  assert.ok(store.memories.has(a.id), 'nothing is removed when one id is outside the scope')
+  assert.deepEqual(await memoryScope.remove([a.id, b.id, 'mem_gone', a.id]), { removed: 2 })
+  assert.ok(!store.memories.has(a.id) && !store.memories.has(b.id))
+  await assert.rejects(memoryScope.remove([]), { status: 400 })
+})

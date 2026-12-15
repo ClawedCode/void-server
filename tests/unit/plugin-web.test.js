@@ -57,7 +57,7 @@ test('refuses answers that are not text, but passes an HTTP error status through
 })
 
 test('turns fetch errors into HttpErrors with their codes', async () => {
-  for (const [code, status] of [['invalid-url', 400], ['refused', 403], ['too-large', 413], ['timeout', 504], ['network', 502], ['too-many-redirects', 502]]) {
+  for (const [code, status] of [['invalid-url', 400], ['refused', 403], ['redirect-refused', 403], ['too-large', 413], ['timeout', 504], ['network', 502], ['too-many-redirects', 502]]) {
     const web = createPluginWeb('void-plugin-x', { log: quiet, safeFetch: async () => { throw new SafeFetchError(code, `because ${code}`) } })
     await assert.rejects(web.fetch('https://a.example/'), (err) => err.status === status && err.code === code && err.message === `because ${code}`, code)
   }
@@ -71,7 +71,19 @@ test('checks its arguments before fetching', async () => {
   await assert.rejects(web.fetch('https://a.example/', { accept: 'text/html\r\nCookie: x' }), (err) => err.status === 400)
   await assert.rejects(web.fetch('https://a.example/', { maxBytes: 6 * 1024 * 1024 }), (err) => err.status === 400)
   await assert.rejects(web.fetch('https://a.example/', { timeoutMs: 60_000 }), (err) => err.status === 400)
+  for (const redirectHosts of [[], 'a.example', ['localhost'], ['a.example/x'], Array(11).fill('a.example')]) {
+    await assert.rejects(web.fetch('https://a.example/', { redirectHosts }), (err) => err.status === 400, JSON.stringify(redirectHosts))
+  }
   assert.equal(fetched, 0)
+})
+
+test('passes redirectHosts through to the fetch', async () => {
+  const calls = []
+  const web = createPluginWeb('void-plugin-x', { log: quiet, safeFetch: async (url, options) => { calls.push(options); return answer() } })
+  await web.fetch('https://a.example/', { redirectHosts: ['*.wikipedia.org', '[2001:db8::1]'] })
+  await web.fetch('https://a.example/')
+  assert.deepEqual(calls[0].redirectHosts, ['*.wikipedia.org', '[2001:db8::1]'])
+  assert.equal(calls[1].redirectHosts, undefined)
 })
 
 test('allows each plugin a bounded number of fetches a minute and at a time', async () => {

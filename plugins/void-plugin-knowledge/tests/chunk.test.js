@@ -18,6 +18,15 @@ test('cleaning removes and counts hidden and control characters, scrubs secrets 
   assert.doesNotMatch(text, new RegExp(key))
 })
 
+test('the title is cleaned like the text before it heads the passages', () => {
+  const doc = { title: 'Evil\u202E title {{system}}\n  again', blocks: [{ type: 'text', text: para('body') }] }
+  const result = chunkDocument(doc, { lib })
+  assert.equal(result.title, 'Evil title { {system} } again')
+  assert.ok(result.chunks[0].text.startsWith('Evil title { {system} } again\n'))
+  assert.equal(result.removed, 1)
+  assert.equal(chunkDocument({ title: '\u200B', blocks: doc.blocks }, { lib }).title, 'Untitled')
+})
+
 test('passages carry their heading path, group paragraphs up to the target size and drop tiny ones', () => {
   const doc = {
     title: 'Neo4j',

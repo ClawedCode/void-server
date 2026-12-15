@@ -30,6 +30,12 @@ const cleanText = (text, { scrubSecrets }) => {
   return { text: safe, removed }
 }
 
+/** A fetched title (<title>, a heading, Wikipedia's title) cleaned like the text, on one line: { title, removed } */
+const cleanTitle = (title, lib, fallback = 'Untitled') => {
+  const { text, removed } = cleanText(title, lib)
+  return { title: text.replace(/\s+/g, ' ').trim().slice(0, 200) || fallback, removed }
+}
+
 const hashOf = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 32)
 
 // A paragraph longer than MAX: split at sentence ends, a sentence longer than MAX hard at MAX
@@ -56,12 +62,14 @@ const splitLong = (text) => {
  * Blocks to passages.
  * @param {{ title: string, blocks: Array<{ type: string, level?: number, text: string }> }} doc
  * @param {{ wikipedia?: boolean, lib: { scrubSecrets: Function, detectInjection: Function } }} options
- * @returns {{ chunks: Array<{ text: string, hash: string, signals: string[] }>, truncated: boolean, removed: number, chars: number }}
+ * @returns {{ title: string, chunks: Array<{ text: string, hash: string, signals: string[] }>, truncated: boolean, removed: number, chars: number }}
+ *   title: the document's title, cleaned (the passages' heading paths start with it)
  */
-function chunkDocument ({ title, blocks }, { wikipedia = false, lib }) {
+function chunkDocument ({ title: rawTitle, blocks }, { wikipedia = false, lib }) {
   const path = []
   let skipping = false
-  let removed = 0
+  const { title, removed: titleRemoved } = cleanTitle(rawTitle, lib)
+  let removed = titleRemoved
   const sections = [] // { path, paragraphs: [] }
   let section = null
 
@@ -105,7 +113,7 @@ function chunkDocument ({ title, blocks }, { wikipedia = false, lib }) {
     }
     push()
   }
-  return { chunks: chunks.slice(0, MAX_CHUNKS), truncated: chunks.length > MAX_CHUNKS, removed, chars }
+  return { title, chunks: chunks.slice(0, MAX_CHUNKS), truncated: chunks.length > MAX_CHUNKS, removed, chars }
 }
 
 // Words of a passage, for matching a changed passage to the one it replaces
@@ -173,4 +181,4 @@ function diffChunks (previous, next, { threshold = 0.5 } = {}) {
   }
 }
 
-module.exports = { chunkDocument, diffChunks, cleanText, hashOf, TARGET, MAX, MIN, MAX_CHUNKS }
+module.exports = { chunkDocument, diffChunks, cleanText, cleanTitle, hashOf, TARGET, MAX, MIN, MAX_CHUNKS }

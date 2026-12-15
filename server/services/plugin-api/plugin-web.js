@@ -1,13 +1,14 @@
 // The `web` plugin capability (ctx.services.web): fetch a public web page as text, through the SSRF-safe fetch
 // (server/lib/safe-fetch.js).
 //
-//   fetch(url, { accept, maxBytes, timeoutMs, signal }) -> { ok, status, url, contentType, etag, lastModified, text }
+//   fetch(url, { accept, maxBytes, timeoutMs, signal, redirectHosts }) -> { ok, status, url, contentType, etag, lastModified, text }
 //
 // Only GET, only public http(s) addresses on the default ports (checked again after DNS and on every redirect),
 // only text answers (text/*, JSON, XML, XHTML), at most 5 MiB (2 MiB by default) within 30 s (15 s by default). The
 // request carries a User-Agent naming void-server and the plugin, and no cookies or credentials: a plugin cannot
 // add headers beyond `accept`. Each plugin may make 60 fetches a minute, 4 at a time. Errors are HttpErrors with
-// the fetch's `code` (invalid-url 400, refused 403, too-large 413, unsupported-type 415, rate-limited 429,
+// the fetch's `code` (invalid-url 400, refused 403, redirect-refused 403 (a redirect to a host outside
+// `redirectHosts`), too-large 413, unsupported-type 415, rate-limited 429,
 // timeout 504, anything else 502). An HTTP error status is not an error: `ok` is false and `status` says which.
 const { HttpError } = require('../../lib/http-error')
 const { createSafeFetch, SafeFetchError } = require('../../lib/safe-fetch')
@@ -23,7 +24,9 @@ const IN_FLIGHT = 4
 const DEFAULT_ACCEPT = 'text/html, application/xhtml+xml, text/plain;q=0.9, */*;q=0.1'
 const PROJECT_URL = 'https://github.com/ClawedCode/void-server'
 
-const STATUS_BY_CODE = { 'invalid-url': 400, refused: 403, 'too-large': 413, timeout: 504 }
+const STATUS_BY_CODE = { 'invalid-url': 400, refused: 403, 'redirect-refused': 403, 'too-large': 413, timeout: 504 }
+// A redirectHosts entry: a host name with at least one dot (optionally *. for its subdomains), or an IPv6 literal
+const HOST_ENTRY = /^(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+$|^\[[0-9a-f:.]+\]$/i
 
 // Answers a plugin may read as text
 const isTextType = (contentType) => {
@@ -66,17 +69,21 @@ function createPluginWeb (pluginName, { safeFetch = createSafeFetch().safeFetch,
     window.count++
   }
 
-  const fetchText = async (url, { accept = DEFAULT_ACCEPT, maxBytes, timeoutMs, signal } = {}) => {
+  const fetchText = async (url, { accept = DEFAULT_ACCEPT, maxBytes, timeoutMs, signal, redirectHosts } = {}) => {
     if (typeof url !== 'string' || url.length > 2048) throw Object.assign(new HttpError(400, 'web.fetch: url must be text of at most 2048 characters'), { code: 'invalid-url' })
     if (typeof accept !== 'string' || accept.length > 200 || /[\r\n]/.test(accept)) throw new HttpError(400, 'web.fetch: accept must be one header value of at most 200 characters')
     const limits = {
       maxBytes: intIn(maxBytes, DEFAULT_MAX_BYTES, 1, MAX_BYTES, 'maxBytes'),
       timeoutMs: intIn(timeoutMs, DEFAULT_TIMEOUT_MS, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, 'timeoutMs')
     }
+    if (redirectHosts !== undefined && (!Array.isArray(redirectHosts) || !redirectHosts.length || redirectHosts.length > 10 ||
+      !redirectHosts.every(h => typeof h === 'string' && h.length <= 253 && HOST_ENTRY.test(h)))) {
+      throw new HttpError(400, 'web.fetch: redirectHosts must be 1-10 host names, each optionally starting with *.')
+    }
     take()
     inFlight++
     const started = now()
-    const result = await safeFetch(url, { ...limits, signal, headers: { 'user-agent': userAgent, accept } })
+    const result = await safeFetch(url, { ...limits, signal, ...(redirectHosts && { redirectHosts }), headers: { 'user-agent': userAgent, accept } })
       .catch(err => {
         if (!(err instanceof SafeFetchError)) throw err
         throw Object.assign(new HttpError(STATUS_BY_CODE[err.code] || 502, err.message), { code: err.code })
