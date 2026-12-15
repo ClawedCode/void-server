@@ -1,0 +1,20 @@
+{
+  "name": "void-plugin-calendar",
+  "version": "0.1.0",
+  "minServerVersion": "0.19.0",
+  "description": "Event scheduling with memory: local events with explicit time zones, upcoming ones offered to chat when a message is about time, a passed event turned into a memory when you choose, and iCalendar import and export",
+  "server": {
+    "entry": "server/index.js"
+  },
+  "client": {
+    "entry": "client/index.jsx"
+  },
+  "capabilities": ["chatContext"],
+  "bodyLimit": "3mb",
+  "nav": {
+    "section": null,
+    "title": "Calendar",
+    "icon": "calendar-days"
+  },
+  "defaultMountPath": "/calendar"
+}

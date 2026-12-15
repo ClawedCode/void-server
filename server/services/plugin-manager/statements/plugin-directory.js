@@ -11,8 +11,10 @@
  * average over everyone.
  *
  * Peers: GET /api/federation/plugin-statements on a verified or trusted peer answers the statements signed by
- * its own wallets. A scheduled job (every 6 hours, federation feature) and Refresh pull them from every verified
- * and trusted peer with a direct address. Nothing here installs anything: installListing needs the owner's
+ * its own wallets, and GET /api/federation/wallet-binding its wallet binding (federation/wallet-binding.js): those
+ * wallets and its server key, each signing for the other. A scheduled job (every 6 hours, federation feature) and
+ * Refresh pull both from every verified and trusted peer with a direct address; statements by the peer's bound
+ * wallets are taken, and by only a couple of authors besides (statement-store.js). Nothing here installs anything: installListing needs the owner's
  * confirmation of exactly what was shown (name, SHA-256 and capabilities), and is only reached from an owner route.
  */
 const { HttpError } = require('../../../lib/http-error');
@@ -23,9 +25,12 @@ const { isRelayOnly } = require('../../federation/peer-http');
 const { isRecordCid } = require('../../federation/records/record-format');
 const { buildStatement, verifyStatement, normalizeRepository, archiveFitsRepository, subjectKey, PLUGIN_NAME, VERSION, CAPABILITY, LABEL, ICON, MAX_TEXT, MAX_DESCRIPTION } = require('./statement-format');
 const { OWN } = require('./statement-store');
+const { verifyBinding, buildBinding, MAX_WALLETS } = require('../../federation/wallet-binding');
 const { compareVersions } = require('../../../lib/compare-versions');
 
 const PEER_PATH = '/api/federation/plugin-statements';
+const BINDING_PATH = '/api/federation/wallet-binding';
+const MAX_BINDING_ANSWER = 16 * 1024;
 const PEER_TRUST = ['verified', 'trusted'];
 // What a peer route answers at most, and what this server reads of an answer
 const MAX_SERVED = 500;
@@ -56,6 +61,9 @@ const createPluginDirectory = ({
   inspectArchive,
   installFromListing,
   stateFile = dataPath('federation', 'plugin-directory.json'),
+  // This server's identity, for its wallet binding: { identity() -> { serverId, publicKey }, sign(message) }
+  server = null,
+  bindingFile = dataPath('federation', 'wallet-binding.json'),
   now = () => new Date()
 }) => {
   const availability = () => {
@@ -157,12 +165,14 @@ const createPluginDirectory = ({
   const peerIndex = () => new Map(peers.all().map(p => [p.serverId, p]));
 
   // Where a statement came from, as the owner sees it now, and its tier; null when nothing that served it counts
-  const sourcesOf = (entry, index, own) => {
+  // bound: whether the author is a wallet the peer's binding names (signed by both), so the peer speaks for itself
+  const sourcesOf = (entry, index, own, boundTo) => {
     if (own) return { tier: 'own', via: [] };
     const via = entry.origins.filter(o => o.startsWith('peer:')).map((origin) => {
       const serverId = origin.slice(5);
       const peer = index.get(serverId);
-      return { serverId, name: peer?.customName || null, trustLevel: peer ? peer.trustLevel : 'removed' };
+      const bound = Boolean(boundTo[serverId]?.includes(entry.statement.author));
+      return { serverId, name: peer?.customName || null, trustLevel: peer ? peer.trustLevel : 'removed', bound };
     });
     const counted = via.filter(v => v.trustLevel !== 'blocked');
     if (!counted.length) return null;
@@ -204,6 +214,28 @@ const createPluginDirectory = ({
     return { current, earlier, retracted };
   };
 
+  /**
+   * One server, one voice. A review's voice is the owner (every wallet on this server), else the peer it came from:
+   * its bound wallets are one voice, and the other authors it sent at most one more. For each voice only its newest
+   * review of a plugin counts (`counted`); the rest are listed but not summarised.
+   */
+  const voiceOf = (review) => {
+    if (review.own) return 'own';
+    const via = [...review.via].sort((a, b) => a.serverId.localeCompare(b.serverId));
+    const bound = via.find(v => v.bound);
+    return bound ? `${bound.serverId} bound` : `${via[0].serverId} other`;
+  };
+  const markCounted = (reviews) => {
+    const newest = new Map();
+    for (const review of reviews) {
+      const voice = voiceOf(review);
+      const best = newest.get(voice);
+      if (!best || review.createdAt > best.createdAt || (review.createdAt === best.createdAt && review.cid > best.cid)) newest.set(voice, review);
+    }
+    const counted = new Set([...newest.values()]);
+    return reviews.map(r => ({ ...r, counted: counted.has(r) }));
+  };
+
   const summarize = (reviews) => TIERS.map((tier) => {
     const ratings = reviews.filter(r => r.tier === tier).map(r => r.rating);
     return ratings.length ? { tier, count: ratings.length, mean: Math.round((ratings.reduce((a, b) => a + b, 0) / ratings.length) * 10) / 10 } : null;
@@ -225,6 +257,8 @@ const createPluginDirectory = ({
    */
   const view = async () => {
     const entries = await store.list();
+    const state = await readJson(stateFile, {});
+    const boundTo = Object.fromEntries(Object.entries(state.peers || {}).map(([id, p]) => [id, Array.isArray(p.wallets) ? p.wallets : []]));
     const index = peerIndex();
     const blocked = new Map();
     const isBlocked = async (author) => {
@@ -267,7 +301,7 @@ const createPluginDirectory = ({
       const { statement: s, cid } = e;
       const own = Boolean(wallet.holds(s.author));
       if (!own && await isBlocked(s.author)) continue;
-      const sources = sourcesOf(e, index, own);
+      const sources = sourcesOf(e, index, own, boundTo);
       if (!sources) continue;
       const base = { cid, author: s.author, own, tier: sources.tier, via: sources.via, version: s.version, createdAt: s.createdAt, earlier: earlier.get(cid) || 0 };
       const target = subjectEntry(s.subject);
@@ -293,8 +327,8 @@ const createPluginDirectory = ({
     const byTier = (a, b) => TIERS.indexOf(a.tier) - TIERS.indexOf(b.tier) || b.createdAt.localeCompare(a.createdAt);
     const plugins = [...subjects.values()].map((p) => {
       p.listings.sort(byTier);
-      p.reviews.sort(byTier);
-      return { ...p, summary: summarize(p.reviews) };
+      const reviews = markCounted(p.reviews).sort(byTier);
+      return { ...p, reviews, summary: summarize(reviews.filter(r => r.counted)) };
     }).sort((a, b) => a.name.localeCompare(b.name) || a.repository.localeCompare(b.repository));
 
     const own = entries.filter(e => wallet.holds(e.statement.author)).sort(newerFirst).map(e => ({
@@ -307,7 +341,6 @@ const createPluginDirectory = ({
       target: e.statement.target,
       createdAt: e.statement.createdAt
     }));
-    const state = await readJson(stateFile, {});
     return { ...availability(), plugins, own, peers: state.peers || {}, lastPull: state.lastPull || null };
   };
 
@@ -360,9 +393,61 @@ const createPluginDirectory = ({
     return out;
   };
 
-  const pullPeer = async (peer) => {
+  /**
+   * This server's wallet binding: the wallets that signed its own statements (the most recent MAX_WALLETS), bound to
+   * its server identity in both directions. Kept in bindingFile and signed again only when the wallets or the server
+   * key change. Null without a server identity, a statement signed here or a wallet that can sign.
+   */
+  const ownBinding = async () => {
+    const identity = server?.identity();
+    if (!identity) return null;
+    const authors = [];
+    for (const e of (await store.list()).sort(newerFirst)) {
+      const { author } = e.statement;
+      if (!authors.includes(author) && wallet.holds(author)) authors.push(author);
+    }
+    const wallets = authors.slice(0, MAX_WALLETS).sort();
+    if (!wallets.length) return null;
+    // Signed again only when the wallets wanted or the server change, so a wallet that cannot sign (left out of the
+    // binding) does not make every request sign and write a new one
+    const kept = await readJson(bindingFile, {});
+    const wanted = wallets.join();
+    if (kept.serverKey === identity.publicKey && kept.serverId === identity.serverId && kept.wanted === wanted) return kept.binding;
+    const binding = buildBinding({
+      serverId: identity.serverId,
+      serverKey: identity.publicKey,
+      wallets,
+      createdAt: now().toISOString(),
+      signServer: server.sign,
+      signWallet: (address, message) => {
+        try {
+          return wallet.sign(address, message);
+        } catch {
+          return null;
+        }
+      }
+    });
+    await updateJson(bindingFile, {}, () => ({ binding, wanted, serverId: identity.serverId, serverKey: identity.publicKey }));
+    return binding;
+  };
+
+  // The wallets a peer's binding binds to it, or [] with why not. When the peer does not answer the binding route
+  // (down for a moment, or an older server), the wallets of its last binding stand (`known`)
+  const peerWallets = async (peer, known) => {
+    const answer = await fetchPeer(peer, BINDING_PATH, { timeout: FETCH_TIMEOUT_MS, maxBytes: MAX_BINDING_ANSWER });
+    if (!answer.ok) return { wallets: known, bindingError: answer.status ? `HTTP ${answer.status}` : 'The peer did not answer' };
+    if (!answer.data?.binding) return { wallets: [] };
+    const checked = verifyBinding(answer.data.binding, peer);
+    return checked.ok ? { wallets: checked.wallets } : { wallets: [], bindingError: checked.error };
+  };
+
+  const pullPeer = async (peer, known) => {
+    const { wallets, bindingError } = await peerWallets(peer, known);
+    const bound = new Set(wallets);
+    // Authors no longer bound count as others again; the peer keeps its bound wallets and a couple of others
+    const dropped = await store.limitAuthors(`peer:${peer.serverId}`, bound);
     const answer = await fetchPeer(peer, PEER_PATH, { timeout: FETCH_TIMEOUT_MS, maxBytes: MAX_ANSWER_BYTES });
-    if (!answer.ok) return { ok: false, error: answer.status ? `HTTP ${answer.status}` : 'The peer did not answer' };
+    if (!answer.ok) return { ok: false, error: answer.status ? `HTTP ${answer.status}` : 'The peer did not answer', wallets, dropped };
     const list = answer.data?.statements;
     if (!Array.isArray(list)) return { ok: false, error: 'The peer\'s answer has no statement list' };
     let received = 0;
@@ -383,12 +468,12 @@ const createPluginDirectory = ({
         skipped++;
         continue;
       }
-      const stored = await store.put(Buffer.from(text, 'utf-8'), `peer:${peer.serverId}`);
+      const stored = await store.put(Buffer.from(text, 'utf-8'), `peer:${peer.serverId}`, { bound });
       if (stored.quota) refused++;
       else if (stored.error) rejected++;
       else if (stored.newOrigin) received++;
     }
-    return { ok: true, received, rejected, skipped, refused };
+    return { ok: true, received, rejected, skipped, refused, dropped, wallets, ...(bindingError && { bindingError }) };
   };
 
   /** Pull statements from every verified and trusted peer with a direct address. */
@@ -400,11 +485,13 @@ const createPluginDirectory = ({
     const pruned = await store.prune(origin => counted.has(origin));
     if (pruned) console.log(`🧩 Plugin directory: dropped ${pruned} statement source(s) of blocked or removed peers`);
     const chosen = all.filter(p => PEER_TRUST.includes(p.trustLevel) && !isRelayOnly(p.endpoint));
+    const before = (await readJson(stateFile, {})).peers || {};
     const results = {};
     for (const peer of chosen) {
       if (signal?.aborted) break;
-      const result = await pullPeer(peer).catch(err => ({ ok: false, error: err.message }));
-      results[peer.serverId] = { at: now().toISOString(), ...result };
+      const known = Array.isArray(before[peer.serverId]?.wallets) ? before[peer.serverId].wallets : [];
+      const result = await pullPeer(peer, known).catch(err => ({ ok: false, error: err.message }));
+      results[peer.serverId] = { at: now().toISOString(), wallets: known, ...result };
       if (result.received) console.log(`🧩 Plugin directory: ${result.received} statement(s) from ${peer.serverId}`);
       if (result.refused) console.log(`⚠️ Plugin directory: ${result.refused} statement(s) from ${peer.serverId} over its quota`);
       if (!result.ok) console.log(`⚠️ Plugin directory: ${peer.serverId}: ${result.error}`);
@@ -438,7 +525,7 @@ const createPluginDirectory = ({
     jobId = null;
   };
 
-  return { availability, view, publishReview, publishListing, retract, installListing, ownStatements, pull, start, stop };
+  return { availability, view, publishReview, publishListing, retract, installListing, ownStatements, ownBinding, pull, start, stop };
 };
 
 let shared = null;
@@ -475,7 +562,11 @@ const getPluginDirectory = () => {
       return catalogService.listInstalledPlugins().map(p => ({ ...p, listing: cfg[p.name]?.listing || null }));
     },
     inspectArchive: install.inspectArchive,
-    installFromListing: install.installFromListing
+    installFromListing: install.installFromListing,
+    server: {
+      identity: () => getFederationService().identity,
+      sign: (message) => getFederationService().sign(message)
+    }
   });
   return shared;
 };
