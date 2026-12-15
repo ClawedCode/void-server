@@ -2,16 +2,30 @@
  * Federation Service
  *
  * Manages server identity and peer-to-peer communication for the void-server federation.
- * Uses Ed25519 keypairs for cryptographic identity and TweetNaCl for message signing/encryption.
+ * Identity, signatures and peer verification come from @clawedcode/federation-bootstrap (Ed25519 keys,
+ * base58); this file adds the peer store, trust, discovery and encrypted messages.
  */
 
 const nacl = require('tweetnacl');
-const bs58Pkg = require('bs58');
-const bs58 = bs58Pkg.default || bs58Pkg; // v6+ exposes .default in CJS
+const {
+  bs58,
+  loadOrCreateIdentity,
+  saveIdentity,
+  signMessage,
+  verifySignature,
+  VERIFY_PROTOCOL,
+  generateChallenge,
+  verificationProof,
+  isChallengeField,
+  answerChallenge,
+  verificationAnswerError,
+  relayOnlyEndpoint,
+  serverIdFromPublicKey,
+  protocol: { buildManifest }
+} = require('@clawedcode/federation-bootstrap');
 const ed2curve = require('ed2curve');
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const { isDeepStrictEqual } = require('util');
 const { broadcast } = require('../../utils/broadcast');
 const { coreNotice } = require('../core-notices');
@@ -31,9 +45,18 @@ const { writeJsonAtomicSync } = require('../../lib/atomic-json');
 const { getScheduler } = require('../scheduler');
 const { getBootstrapNodes, getFederationMode } = require('./bootstrap-nodes');
 const { peerRequest, isRelayOnly, relayOnlyError } = require('./peer-http');
+const { PLUGIN_MESSAGE, PLUGIN_TYPES, dispatchPluginMessage } = require('./plugin-message-hook');
+const { openSecureMessage, sealReply } = require('./secure-message');
 const { validateFederationEndpoint, sameEndpoint } = require('../../utils/endpoint-validation');
 
 const ACCEPT_JSON = { 'Accept': 'application/json' };
+// How the release before relay:sealed relayed a sealed plugin message (an addressed relay:message). Its sender
+// reads this answer as "does not take plugin messages" (secure-message.openReply), rather than unconfirmed.
+const LEGACY_RELAYED_SEALED = 'sealed_message';
+const LEGACY_RELAYED_SEALED_ANSWER = Object.freeze({
+  success: true,
+  response: { type: 'unknown', error: 'Sealed messages through the relay travel as relay:sealed now: this server takes them only that way' }
+});
 const BOOTSTRAP_JOB = 'federation-bootstrap';
 const BOOTSTRAP_INTERVAL = 5 * 60 * 1000; // 5 minutes
 const FEDERATION_DIR = path.join(DATA_DIR, 'federation');
@@ -93,79 +116,20 @@ function ensureFederationDir() {
 }
 
 /**
- * Generate a new Ed25519 keypair for server identity
- */
-function generateIdentity() {
-  const keypair = nacl.sign.keyPair();
-  return {
-    publicKey: bs58.encode(keypair.publicKey),
-    secretKey: bs58.encode(keypair.secretKey),
-    createdAt: new Date().toISOString()
-  };
-}
-
-/**
  * Load or create server identity
  */
 function loadIdentity() {
   ensureFederationDir();
-
-  if (fs.existsSync(IDENTITY_PATH)) {
-    const identity = JSON.parse(fs.readFileSync(IDENTITY_PATH, 'utf8'));
-    console.log(`🌐 Loaded server identity: ${identity.publicKey.slice(0, 8)}...`);
-    return identity;
-  }
-
-  const identity = generateIdentity();
-  identity.serverId = generateServerId(identity.publicKey);
-  writeJsonAtomicSync(IDENTITY_PATH, identity, { mode: 0o600 }); // holds the signing key: owner-only
-  console.log(`🌐 Generated new server identity: ${identity.publicKey.slice(0, 8)}...`);
+  const { identity, created } = loadOrCreateIdentity(IDENTITY_PATH); // a new one is written owner-only
+  console.log(`🌐 ${created ? 'Generated new' : 'Loaded'} server identity: ${identity.publicKey.slice(0, 8)}...`);
   return identity;
-}
-
-/**
- * Generate a short, human-friendly server ID from public key
- */
-function generateServerId(publicKey) {
-  const hash = crypto.createHash('sha256').update(publicKey).digest('hex');
-  return `void-${hash.slice(0, 8)}`;
-}
-
-/**
- * Sign a message with the server's secret key
- */
-function signMessage(message, secretKeyBase58) {
-  const secretKey = bs58.decode(secretKeyBase58);
-  const messageBytes = Buffer.from(JSON.stringify(message));
-  const signature = nacl.sign.detached(messageBytes, secretKey);
-  return bs58.encode(signature);
-}
-
-// A base58 value of exactly `length` bytes, or null. Signatures and keys arrive from other servers.
-const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{1,128}$/;
-function decodeBase58(value, length) {
-  if (typeof value !== 'string' || !BASE58.test(value)) return null;
-  const bytes = bs58.decode(value);
-  return bytes.length === length ? bytes : null;
-}
-
-/**
- * Verify a signed message from another server. False, never a throw, for a signature or key that
- * is not base58 of the right size.
- */
-function verifySignature(message, signatureBase58, publicKeyBase58) {
-  const signature = decodeBase58(signatureBase58, nacl.sign.signatureLength);
-  const publicKey = decodeBase58(publicKeyBase58, nacl.sign.publicKeyLength);
-  if (!signature || !publicKey) return false;
-  const messageBytes = Buffer.from(JSON.stringify(message));
-  return nacl.sign.detached.verify(messageBytes, signature, publicKey);
 }
 
 /**
  * Encrypt a message for a specific peer using their public key
  * Uses ed2curve for proper Ed25519 to Curve25519 key conversion
  */
-function encryptForPeer(message, peerPublicKeyBase58, ourSecretKeyBase58) {
+function encryptForPeer(message, peerPublicKeyBase58, ourSecretKeyBase58, { encoding = 'base58' } = {}) {
   const peerPublicKey = bs58.decode(peerPublicKeyBase58);
   const ourSecretKey = bs58.decode(ourSecretKeyBase58);
 
@@ -182,6 +146,10 @@ function encryptForPeer(message, peerPublicKeyBase58, ourSecretKeyBase58) {
   const messageBytes = Buffer.from(JSON.stringify(message));
   const encrypted = nacl.box(messageBytes, nonce, peerCurvePublicKey, ourCurveSecretKey);
 
+  // base64 (plugin messages) is linear in the size where base58 is quadratic; the field is signed with the rest
+  if (encoding === 'base64') {
+    return { nonce: Buffer.from(nonce).toString('base64'), ciphertext: Buffer.from(encrypted).toString('base64'), encoding };
+  }
   return {
     nonce: bs58.encode(nonce),
     ciphertext: bs58.encode(encrypted)
@@ -195,8 +163,10 @@ function encryptForPeer(message, peerPublicKeyBase58, ourSecretKeyBase58) {
 function decryptFromPeer(encryptedData, peerPublicKeyBase58, ourSecretKeyBase58) {
   const peerPublicKey = bs58.decode(peerPublicKeyBase58);
   const ourSecretKey = bs58.decode(ourSecretKeyBase58);
-  const nonce = bs58.decode(encryptedData.nonce);
-  const ciphertext = bs58.decode(encryptedData.ciphertext);
+  const decode = (value) => (encryptedData.encoding === 'base64' ? new Uint8Array(Buffer.from(value, 'base64')) : bs58.decode(value));
+  const nonce = decode(encryptedData.nonce);
+  const ciphertext = decode(encryptedData.ciphertext);
+  if (nonce.length !== nacl.box.nonceLength) return null;
 
   // Convert Ed25519 keys to Curve25519 for decryption
   const peerCurvePublicKey = ed2curve.convertPublicKey(peerPublicKey);
@@ -216,20 +186,21 @@ function decryptFromPeer(encryptedData, peerPublicKeyBase58, ourSecretKeyBase58)
 }
 
 // Peer verification: the owner's server sends a peer a challenge and the peer signs it with its
-// server key. The challenge is random, made for one request and never stored: it is gone when that
-// request is answered, fails or times out. What the peer signs names the challenge and both servers,
-// so the signature answers this verifier's challenge to this peer and nothing else.
-const VERIFY_PROTOCOL = 2; // 1 (0.17.5 and older) signed {challenge, timestamp} and kept the timestamp to itself
-const VERIFY_PURPOSE = 'void-federation-peer-verification';
-const MAX_CHALLENGE_FIELD = 128;
+// server key (see verification.js in @clawedcode/federation-bootstrap). The challenge is random, made
+// for one request and never stored: it is gone when that request is answered, fails or times out.
 
-const generateChallenge = () => bs58.encode(nacl.randomBytes(32));
+const BASE58_KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const isPublicKey = (value) =>
+  typeof value === 'string' && BASE58_KEY.test(value) && bs58.decode(value).length === nacl.sign.publicKeyLength;
 
-const verificationProof = (challenge, verifierId, responderId) =>
-  ({ purpose: VERIFY_PURPOSE, challenge, verifier: verifierId, responder: responderId });
-
-/** True for a challenge or server ID this server will sign as part of a verification proof */
-const isChallengeField = (value) => typeof value === 'string' && value.length > 0 && value.length <= MAX_CHALLENGE_FIELD;
+/**
+ * True when `publicKey` gives `serverId` (void- and the first 8 hex digits of its SHA-256, as every void-server
+ * derives its own), or when it is not a public key at all (absent, or not 32 base58 bytes: no signature can ever
+ * verify against it, so it can neither import nor prove anything). A peer's ID is otherwise self-chosen, and imports
+ * are named after it (fed_<id>_...), so an ID that its key does not give is refused wherever a peer is recorded.
+ */
+const keyFitsServerId = (serverId, publicKey) =>
+  !isPublicKey(publicKey) || serverIdFromPublicKey(publicKey) === serverId;
 
 class FederationService {
   constructor() {
@@ -404,7 +375,7 @@ class FederationService {
 
         // The node's word for where another server is. It gives a peer that is new here its address,
         // if that is one this server may contact (relay:// otherwise), and never moves a known peer.
-        const reported = validateFederationEndpoint(peer.endpoint).ok ? peer.endpoint : `relay://${peer.serverId}`;
+        const reported = validateFederationEndpoint(peer.endpoint).ok ? peer.endpoint : relayOnlyEndpoint(peer.serverId);
         if (record(peer, reported)) {
           discovered++;
           console.log(`🌐 Relay bootstrap: Discovered peer ${peer.serverId} via ${label}`);
@@ -436,6 +407,46 @@ class FederationService {
     this.relayClient.onMessage('federation:get-manifest', (from, payload) => {
       return this.getManifest();
     });
+
+    // A sealed plugin message from a peer that can be reached only through the hub (relay:sealed)
+    this.relayClient.onSealed((from, envelope) => this.receiveRelayedSealed(from, envelope));
+    this.relayClient.onMessage(LEGACY_RELAYED_SEALED, () => LEGACY_RELAYED_SEALED_ANSWER);
+  }
+
+  /**
+   * A sealed envelope the relay hub delivered (relay:sealed). It is opened like one
+   * sent to /message: the signature is checked against the key on record for the sender it names, which must
+   * be the sender the hub names. Only plugin messages travel this way; memory and audio requests keep their
+   * own relay gate (relay-client-service.handleIncomingMessage).
+   */
+  receiveRelayedSealed(from, payload) {
+    if (payload?.fromServerId !== from) {
+      console.log(`❌ Relay: sealed message refused: the hub names ${from}, the envelope ${String(payload?.fromServerId).slice(0, 64)}`);
+      return { success: false, error: 'The sender the relay names did not seal this message' };
+    }
+    const opened = openSecureMessage(this, payload);
+    if (!opened.ok) return { success: false, error: opened.error };
+    if (opened.message.type !== PLUGIN_MESSAGE) {
+      console.log(`❌ Relay: sealed ${String(opened.message.type).slice(0, 40)} from ${from} refused: only plugin messages are relayed`);
+      return { success: false, error: 'Only plugin messages travel through the relay' };
+    }
+    return dispatchPluginMessage(opened.message, opened.peer, { transport: 'relay' })
+      .then(response => sealReply(this, opened.peer, payload, response));
+  }
+
+  /**
+   * Hand a sealed envelope to the relay hub (relay:sealed) for a relay-only peer that is on the relay now.
+   * Resolves like deliverSealed(): { ok: true, data } with the peer's answer (still to be opened: the hub
+   * passed it on), or { ok: false, code, error } with the relay client's code (sendSealed: relay-unsupported
+   * for a hub that cannot carry it, peer-offline, peer-unsupported, relay-unconfirmed, ...); never rejects.
+   */
+  async relaySealed(serverId, envelope, { timeout = 30000 } = {}) {
+    const relay = this.relayClient;
+    if (!relay?.isPeerConnected?.(serverId)) return { ok: false, status: 0, error: 'The peer is not on the relay now' };
+    const sent = await relay.sendSealed(serverId, envelope, { timeoutMs: timeout });
+    if (!sent.ok) return { ok: false, status: 0, code: sent.code, error: sent.error };
+    this.updatePeerHealth(serverId, true);
+    return { ok: true, status: 200, data: sent.answer };
   }
 
   /**
@@ -452,19 +463,12 @@ class FederationService {
    * Get server manifest for federation
    */
   getManifest() {
-    const manifest = {
-      serverId: this.identity.serverId,
-      publicKey: this.identity.publicKey,
+    return buildManifest({
+      identity: this.identity,
       version: this.getVersion(),
       capabilities: this.capabilities,
-      plugins: this.getPluginList(),
-      uptime: process.uptime(),
-      timestamp: new Date().toISOString()
-    };
-    if (this.identity.customName) {
-      manifest.customName = this.identity.customName;
-    }
-    return manifest;
+      plugins: this.getPluginList()
+    });
   }
 
   /**
@@ -476,7 +480,7 @@ class FederationService {
       return { success: false, error: 'Name may only contain letters, numbers, spaces, hyphens, dots, underscores, and colons' };
     }
     this.identity.customName = trimmed || undefined;
-    writeJsonAtomicSync(IDENTITY_PATH, this.identity, { mode: 0o600 });
+    saveIdentity(IDENTITY_PATH, this.identity);
     console.log(`🌐 Server custom name set: ${trimmed || '(cleared)'}`);
     return { success: true, customName: trimmed || null };
   }
@@ -561,7 +565,8 @@ class FederationService {
   }
 
   /**
-   * Load known peers from file
+   * Load known peers from file. A peer held with a public key that does not give its server ID is left out (and so
+   * dropped at the next save): every void-server derives its ID from its key, so such a record names another server.
    */
   loadPeers() {
     ensureFederationDir();
@@ -570,6 +575,11 @@ class FederationService {
     if (!this.peersFileMissing) {
       const peersData = JSON.parse(fs.readFileSync(PEERS_PATH, 'utf8'));
       for (const peer of peersData) {
+        if (!this.keyFits(peer.serverId, peer.publicKey)) {
+          console.log(`⚠️ Peer ${peer.serverId} left out: its public key gives another server ID`);
+          coreNotice('peer-id-mismatch', { serverId: peer.serverId, stored: true });
+          continue;
+        }
         this.peers.set(peer.serverId, peer);
       }
       console.log(`🌐 Loaded ${this.peers.size} known peers`);
@@ -706,13 +716,19 @@ class FederationService {
 
     const current = this.peers.get(serverId);
     const unchanged = { peer: current, change: null };
+    // A server's ID is derived from its key: a report whose key gives another ID speaks for someone else
+    if (!this.keyFits(serverId, manifest.publicKey)) {
+      console.log(`⚠️ Peer ${serverId} not recorded: its public key gives another server ID`);
+      coreNotice('peer-id-mismatch', { serverId, stored: false });
+      return unchanged;
+    }
     const relayOnly = isRelayOnly(endpoint);
     const checked = relayOnly ? null : validateFederationEndpoint(endpoint);
     if (checked && !checked.ok) {
       console.log(`⚠️ Peer ${serverId} not recorded: ${checked.reason}`);
       return unchanged;
     }
-    const address = relayOnly ? `relay://${serverId}` : checked.origin;
+    const address = relayOnly ? relayOnlyEndpoint(serverId) : checked.origin;
 
     const keyChanged = this.hasKeyConflict(manifest);
     if (keyChanged) {
@@ -790,12 +806,27 @@ class FederationService {
     }
   }
 
+  /** keyFitsServerId(), as a method so that a test can stand in a second key that gives the same ID */
+  keyFits(serverId, publicKey) {
+    return keyFitsServerId(serverId, publicKey);
+  }
+
   /**
-   * True when `manifest` names a known peer but carries a different public key than the one held for it
+   * True when `manifest` names a known peer but carries a different public key than the one held for it. Since a
+   * server ID is derived from its key (keyFits), that takes a key whose hash begins as the held one's does.
    */
   hasKeyConflict(manifest) {
     const held = this.peers.get(manifest?.serverId)?.publicKey;
     return Boolean(held && manifest.publicKey && manifest.publicKey !== held);
+  }
+
+  /**
+   * The public key `serverId` is held with now: this server's own, or a known peer's that is not blocked; else null
+   */
+  heldKey(serverId) {
+    if (serverId === this.identity?.serverId) return this.identity.publicKey;
+    const peer = this.peers.get(serverId);
+    return peer && peer.trustLevel !== BLOCKED && peer.publicKey ? peer.publicKey : null;
   }
 
   /**
@@ -951,6 +982,7 @@ class FederationService {
     let changed = false;
 
     for (const { mirrored, ...node } of nodes) {
+      if (!this.keyFits(node.serverId, node.publicKey)) continue;
       const peer = this.peers.get(node.serverId);
       if ((mirrored && !restoring) || this.removedBlocks.has(node.serverId)) {
         if (!peer) removed.push(node.serverId);
@@ -989,8 +1021,8 @@ class FederationService {
   /**
    * Encrypt a message for a specific peer
    */
-  encrypt(message, peerPublicKey) {
-    return encryptForPeer(message, peerPublicKey, this.identity.secretKey);
+  encrypt(message, peerPublicKey, options) {
+    return encryptForPeer(message, peerPublicKey, this.identity.secretKey, options);
   }
 
   /**
@@ -1005,7 +1037,42 @@ class FederationService {
    * challenge and both server IDs (see verificationProof)
    */
   answerChallenge(challenge, verifierId) {
-    return this.sign(verificationProof(challenge, verifierId, this.identity.serverId));
+    return answerChallenge(this.identity, challenge, verifierId);
+  }
+
+  /**
+   * A message sealed for a known peer: { envelope: { fromServerId, encrypted, signature } }, or
+   * { error, code } when the peer is unknown, has no public key on record or encryption fails.
+   * The message is encrypted to the peer's key (nacl.box with both Ed25519 keys converted to X25519)
+   * and carries this server's ID and the time it was made; the signature covers the encrypted object.
+   * Only the peer can read it, and the peer checks the signature against the key it holds for this
+   * server, whichever way the envelope travels (HTTP to the peer, or the relay hub). Plugin messages and
+   * their replies are encoded base64, every other type base58 (what older releases read).
+   */
+  sealMessage(serverId, message) {
+    const peer = this.peers.get(serverId);
+    if (!peer) return { error: 'Peer not found', code: 'unknown-peer' };
+    if (!peer.publicKey) return { error: 'No public key is held for this peer', code: 'no-key' };
+
+    const fullMessage = { ...message, from: this.identity.serverId, timestamp: Date.now() };
+    const encrypted = this.encrypt(fullMessage, peer.publicKey, { encoding: PLUGIN_TYPES.has(message.type) ? 'base64' : 'base58' });
+    if (!encrypted) return { error: 'Encryption failed', code: 'no-key' };
+
+    return { envelope: { fromServerId: this.identity.serverId, encrypted, signature: this.sign(encrypted) } };
+  }
+
+  /**
+   * POST a sealed envelope to a peer's /message route: what peerRequest() resolves (never rejects).
+   * The peer's health follows the outcome.
+   */
+  async deliverSealed(serverId, envelope, { timeout = 30000 } = {}) {
+    const peer = this.peers.get(serverId);
+    if (!peer) return { ok: false, status: 0, error: 'Peer not found' };
+    if (isRelayOnly(peer.endpoint)) return { ok: false, status: 0, error: relayOnlyError('a secure message') };
+
+    const response = await peerRequest(peer.endpoint, '/api/federation/message', { body: envelope, timeout });
+    this.updatePeerHealth(serverId, response.ok);
+    return response;
   }
 
   /**
@@ -1023,34 +1090,15 @@ class FederationService {
       return { success: false, error: relayOnlyError('a secure message') };
     }
 
-    // Add metadata to message
-    const fullMessage = {
-      ...message,
-      from: this.identity.serverId,
-      timestamp: Date.now()
-    };
-
-    // Encrypt the message for the peer
-    const encrypted = this.encrypt(fullMessage, peer.publicKey);
-    if (!encrypted) {
-      return { success: false, error: 'Encryption failed' };
+    const sealed = this.sealMessage(serverId, message);
+    if (sealed.error) {
+      return { success: false, error: sealed.error };
     }
 
-    // Sign the encrypted message
-    const signature = this.sign(encrypted);
-
-    // Send to peer
-    const response = await peerRequest(peer.endpoint, '/api/federation/message', {
-      body: { fromServerId: this.identity.serverId, encrypted, signature },
-      timeout: 30000
-    });
-
+    const response = await this.deliverSealed(serverId, sealed.envelope);
     if (!response.ok) {
-      this.updatePeerHealth(serverId, false);
       return { success: false, error: response.error };
     }
-
-    this.updatePeerHealth(serverId, true);
     return response.data;
   }
 
@@ -1108,17 +1156,7 @@ class FederationService {
       return 'The peer changed while it was being verified: try again';
     }
 
-    const { serverId, publicKey, protocol, response } = answer.data || {};
-    if (serverId !== peer.serverId || publicKey !== peer.publicKey) {
-      return 'A different server answered at this peer\'s address: its server ID or public key is not the one on record';
-    }
-    if (protocol !== VERIFY_PROTOCOL) {
-      return 'The peer runs an older release whose answer cannot be checked. Verify it again once it is updated';
-    }
-    if (!this.verify(verificationProof(challenge, this.identity.serverId, peer.serverId), response, peer.publicKey)) {
-      return 'The peer did not prove it holds the key on record: the signature on its answer does not match';
-    }
-    return null;
+    return verificationAnswerError(answer.data, { challenge, verifierId: this.identity.serverId, expected: peer });
   }
 }
 
@@ -1172,6 +1210,7 @@ const stop = () => instance?.stop();
 const setActive = (active) => instance?.setActive(active);
 
 module.exports = {
+  keyFitsServerId,
   FederationService,
   getFederationService,
   loadIdentity,

@@ -20,7 +20,7 @@ The **Overview** tab, the first one on the Federation page, shows the network as
 - **Connected peers.** A constellation: this server in the middle and every peer that is not blocked on a ring by trust (`trusted` and `verified` innermost, then `seen`, then `unknown`). A node's fill is its trust level and its outline its health band; a solid line is a peer with a direct address, a dashed one a relay-only peer; a relay-only peer that is not on the relay now is faded (it cannot be reached at all). A full ring (16, 24 and 32 peers) draws its healthiest peers and counts the rest; the list below names every peer.
 - **Network health.** The relay connection (or the DHT routing table in DHT mode, or "Not started" while federation has not started), how many servers are on the relay now, the peers by health band, how many have a direct address, the median of their last response times, how many this server has not seen for a day, how many are blocked, and uptime. The bands use the health score of [Where peers are stored](#where-peers-are-stored): **healthy** above 0.5 (the threshold `GET /status` and `/peers/neo4j/healthy` use), **failing** at 0.2 or below (eight failures in a row from a full score), **degraded** in between. The score moves only on this server's own checks, so these are this server's observations, not claims peers make.
 - **Memory sync.** Memories imported from peers and when the last delta sync ran (from the sync states in Neo4j; shown as unavailable while Neo4j is down), memory inbox items from peers waiting for review, audio tracks from peers and their last sync (`data/audio/sync-state.json`), and the record mirror: its mode, the records mirrored, the last and next run, failed peer runs, the storage budget and the corrections and withdrawals waiting to apply ([Mirroring published records](#mirroring-published-records)).
-- **Token standing.** The $CLAWED balance of the wallet the relay signs in with (the one chosen in the Relay Network card, else the first wallet; shown also while the relay is not connected), its access tier, how far the next tier is, and which federation gates the tier opens ([Token-Gated Access](#token-gated-access)). The balance is the token gate's cached read from the Solana RPC (`SOLANA_RPC_URL`, else Helius with `HELIUS_API_KEY`, else the public RPC); nothing is signed and no transaction is made. When the RPC does not answer in time the last balance read is shown, marked with when it was read, so a slow RPC never shows a lower tier. There is no locked stake: holding tokens in the wallet is what sets the tier. Burning tokens to publish records (manifesto phase 3) is not built yet.
+- **Token standing.** The $CLAWED balance of the wallet the relay signs in with (the one chosen in the Relay Network card, else the first wallet; shown also while the relay is not connected), its access tier, how far the next tier is, and which federation gates the tier opens ([Token-Gated Access](#token-gated-access)). The balance is the token gate's cached read from the Solana RPC (`SOLANA_RPC_URL`, else Helius with `HELIUS_API_KEY`, else the public RPC); nothing is signed and no transaction is made. When the RPC fails or does not answer in time the last balance read is shown, marked with when it was read, so an outage never shows a lower tier; with no earlier balance the tier shows as unknown, not as the lowest ([When the balance cannot be read](#token-gated-access)). There is no locked stake: holding tokens in the wallet is what sets the tier. Burning tokens to publish records (manifesto phase 3) is not built yet.
 - **Peer sync status.** Every peer with its trust level, how it is reached, when this server last saw it, its health, when memory and audio sync last imported from it, its last record mirror result, and what needs attention: **Verify again** (an earlier release verified it without a signature), **Failing health checks**, **Record mirror failed**. Trust, verify, block and delete are on the Network tab.
 
 Each part is read on its own, with a 3 second limit: a part that cannot be read or is slow (Neo4j down, a stalled RPC) is marked unavailable with a fixed reason (a peer's sync columns then say **unavailable**, not **never**) and the rest still shows, so the tab never waits on one service. A slow read keeps going and fills its cache for the next refresh; the memory counts (a count over the whole graph) are kept for 30 seconds. A service's own error text is never passed on. Bursts of peer join and leave events refresh the tab once.
@@ -69,8 +69,10 @@ No manual peer configuration needed!
 
 A peer discovered through the relay that has no public address is listed with the endpoint `relay://<serverId>`. The hub tells you that it exists and whether it is online; it does not carry requests to it. For such a peer:
 
-- Syncing memories or audio with it, verifying it and sending it a secure message answer at once with `This peer is reachable only through the relay; direct sync needs a reachable address` (or `verification`, `a secure message`). Nothing is sent.
+- Syncing memories or audio with it, verifying it and sending it a secure message from `/secure-message` answer at once with `This peer is reachable only through the relay; direct sync needs a reachable address` (or `verification`, `a secure message`). Nothing is sent.
+- A plugin message (peer chat, say) is the exception: while the peer is on the relay, its sealed envelope goes through the hub ([Plugin messages](#plugin-messages)).
 - Health comes from its presence on the relay, not from pings.
+- The sample files of its Strudel tracks reach you only inside an export that carries them ([Sample files](#sample-files)).
 
 To sync with it directly, the peer needs an address you can reach (`PUBLIC_URL`, port forwarding or a reverse proxy); add it by that URL ([Method 1](#method-1-endpoint-url)). A peer added by URL keeps that address when it is also seen on the relay. Nothing but your adding it gives a relay-only peer an address in relay mode: what a bootstrap node's peer list says about a peer you already know is not taken (see [Address changes](#address-changes)).
 
@@ -117,7 +119,7 @@ The hub is a meeting point, not a trusted party, and some of what it says is tak
 
 - **Who sent a relayed message.** The hub names the sender. A message that moves data (`audio_query`, `audio_share`) must also carry the sender's request proof, checked against the key on record, so the hub's word alone moves nothing. The other relayed messages (`federation:ping`, `federation:get-manifest`) are answered on the hub's word; they return only what `/manifest` shows anyone. `memory_query` and `memory_share` have no handler on the relay.
 - **A new peer's public key.** A peer first seen on the relay is recorded with the key the hub reports for it. Later reports of another key for that server ID are ignored (see [Key changes](#key-changes)), so the first report wins: a dishonest hub could record a server ID you do not know yet under a key of its choosing. Such a peer starts at `seen`, and a relay-only peer cannot be verified, so it reaches `verified` or `trusted` only if you set the level by hand.
-- **Requests between peers.** The hub carries no sync, verification or secure message (see above). Two servers that both lack a reachable address can see each other on the relay but cannot exchange memories or audio.
+- **Requests between peers.** The hub carries no sync, verification or `/secure-message` (see above). Two servers that both lack a reachable address can see each other on the relay but cannot exchange memories or audio. It does carry sealed plugin messages, which it can neither read nor forge ([Plugin messages](#plugin-messages)).
 - **Its own trust.** The hub's origin is the built-in bootstrap node, which this server adds at `trusted` (see [Trust Levels](#trust-levels)). That is a choice of the default configuration, not something the protocol needs.
 
 ## Security Model
@@ -238,6 +240,7 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 | POST | `/gated/memories/import` | Admin, then a wallet proof at ACOLYTE (1,000,000 $CLAWED) |
 | POST | `/gated/memories/sync/:peerId` | Admin, then a wallet proof at DISCIPLE (500,000 $CLAWED) |
 | POST | `/audio/export` | Admin, or a peer at `verified` or `trusted` with a request proof |
+| GET | `/audio/samples/:sha256` | Admin, or a peer at `verified` or `trusted` with a request proof |
 | POST | `/audio/import` | Admin |
 | GET | `/audio/sync/stats` | Admin |
 | POST | `/audio/sync/:peerId` | Admin |
@@ -255,7 +258,7 @@ The table shows who may call each route with `FEDERATION_AUTH_MODE` off, the def
 Some of the routes open to anyone check the caller themselves:
 
 - `POST /verify/respond` signs the caller's challenge together with both server IDs and changes nothing on this server ([Verification](#verification)).
-- `POST /message` takes an encrypted message from a known peer only: it must be signed and encrypted with the key on record for `fromServerId`, at most 5 minutes old, and it is accepted once. A blocked peer is refused, and the types that move data (`memory_query`, `memory_share`, `audio_query`, `audio_share`) need a peer at `verified` or `trusted`. `capability_check` answers any known peer.
+- `POST /message` takes an encrypted message from a known peer only: it must be signed and encrypted with the key on record for `fromServerId`, at most 5 minutes old, and it is accepted once. A blocked peer is refused, and the types that move data (`memory_query`, `memory_share`, `audio_query`, `audio_share`) need a peer at `verified` or `trusted`. `capability_check` answers any known peer. A `plugin_message` goes to the plugin that registered its kind, which applies its own policy ([Plugin messages](#plugin-messages)).
 - `POST /dht/announce` with a body and `POST /dht/peer-push` need an announcement signed with the key whose hash is the node ID (unless `DHT_REQUIRE_SIGNED_ANNOUNCEMENTS=false`); `POST /dht/find-node` takes an unsigned description of the requester, which can add a node but never change one ([What enters the routing table](#what-enters-the-routing-table)).
 - `POST /ping` answers anyone and records nothing about the caller.
 - `GET /token-gate/check` looks up the $CLAWED balance of the wallet it is given.
@@ -350,7 +353,7 @@ The same limits cap what this server reads back from another server (`server/ser
 
 ### SSRF Protection
 
-A peer's endpoint is an address this server sends requests to, and most endpoints come from other servers (a bootstrap node's peer list, a DHT announcement or lookup answer). One check (`server/utils/endpoint-validation.js`) decides whether an endpoint may be contacted. It runs when an endpoint is taken in and again inside the one helper that sends every request to a peer, a bootstrap node or the relay hub (`server/services/federation/peer-http.js`), so an endpoint that is already in `peers.json`, `bootstrap-nodes.json` or the DHT routing table is checked on each use as well.
+A peer's endpoint is an address this server sends requests to, and most endpoints come from other servers (a bootstrap node's peer list, a DHT announcement or lookup answer). One check (`server/utils/endpoint-validation.js`, the package's `validateEndpoint` with the settings below) decides whether an endpoint may be contacted. It runs when an endpoint is taken in and again inside the one helper that sends every request to a peer, a bootstrap node or the relay hub (`server/services/federation/peer-http.js`), so an endpoint that is already in `peers.json`, `bootstrap-nodes.json` or the DHT routing table is checked on each use as well.
 
 Refused:
 
@@ -365,23 +368,18 @@ Private addresses are let through only by your own settings, never by anything a
 
 - `FEDERATION_ALLOW_PRIVATE_ENDPOINTS=true` allows every private address and local name, for development or a federation that lives on one LAN. It applies to endpoints other servers report as well.
 - `FEDERATION_ENDPOINT_ALLOWLIST` lists hosts (`192.168.1.20`, `nas.lan`: any port) or exact origins (`http://192.168.1.20:4420`) that are allowed although private.
-- Requests to the relay hub (`RELAY_URL`) are not held to the private-address rule, so a hub on `localhost` works.
+- Requests to the relay hub (`RELAY_URL`), and the relay client's socket connection to it, are not held to the private-address rule, so a hub on `localhost` works. The URL must still be `http(s)://` without credentials, or the relay client does not connect.
 
 Credentials in a URL and other schemes are refused whatever these are set to.
 
-**What is not covered: names are not resolved.** The check reads the host as written. A public-looking DNS name whose record points at a private or loopback address (set up that way, or switched after the peer was added: DNS rebinding) passes, and the request goes to that address. This server does not resolve the name itself before the request, because that answer need not be the one the connection then uses. What limits the damage:
+**Names are checked by what they resolve to, when the connection is made.** The check above reads the host as written, so a public-looking DNS name whose record points at a private or loopback address (`169.254.169.254.nip.io`, or a record switched after the peer was added) would pass it. Every request therefore opens its connection through a lookup of its own (`publicOnlyLookup` in the package's `src/http.js`): it resolves every address of the name, refuses the request when any of them is not public (`Request refused: <name> resolves to a non-public address (<address>)`), and hands the connection only the addresses it checked. The socket connects to an address that was checked, never to a second answer from DNS, so a name cannot resolve to a public address for the check and a private one for the connection (DNS rebinding). Connections are reused only for the same origin, and each new one is checked again.
 
-- The request goes to a fixed `/api/federation/...` path with a body this server builds; the other side chooses neither. It cannot be redirected elsewhere.
-- The answer is read only if it is JSON within the size cap, and is treated as a peer's answer, never passed back to whoever supplied the endpoint.
-- A request that lands on this server itself carries the DNS name in its `Host` header, so it is not a local caller and has no admin role (see [Access Control](#access-control)).
-
-A service on your network that acts on an unauthenticated request to a path under `/api/federation/` is therefore still reachable this way. To close it completely, run the server where outbound connections to private ranges are blocked (a container network policy or firewall rule).
+A host you allowed (`FEDERATION_ALLOW_PRIVATE_ENDPOINTS`, `FEDERATION_ENDPOINT_ALLOWLIST`) and the relay hub's own address are not held to this, as they are not held to the written-form check. With `FEDERATION_ALLOW_PRIVATE_ENDPOINTS=true` that includes every name other servers report.
 
 ### Residual Risks
 
 What the checks above do not cover, as the code stands:
 
-- **DNS rebinding.** Endpoint names are not resolved before a request, so a public-looking name that points at a private address reaches it. The request path and body are this server's own and the answer is only read as a peer's JSON ([SSRF Protection](#ssrf-protection)); block outbound connections to private ranges to close it.
 - **Replay protection is kept in memory.** A request proof, a relayed data message and an encrypted `/message` are each accepted once, but the record of what was accepted lives in the server process. After a restart, a proof captured in the 5 minutes before it can be used once more, at this server and on the route it was signed for. At most 2000 fresh proofs are remembered per peer; a peer that sends more gets `429` until some expire.
 - **The request body is not signed.** A request proof covers the sender, this server, the method, the path, the time and a nonce, not the body. Over plain HTTP an on-path attacker could change a request's filters (an export) or `dryRun` (an import); an export inside a body is still checked against its own signed manifest. Use HTTPS between servers.
 - **Export manifests are not bound to who asked or to when.** A manifest is signed by the server that made it and lists its items, but it names neither the server it was made for nor a time limit (`exportedAt` is recorded, not checked). An export of server A therefore stays importable wherever A is the expected source: an on-path attacker of a plain-HTTP sync with A can answer with an older export of A, and the owner can import any known peer's export by hand. The items are A's own, signed and unaltered, but may be ones A has since changed or withdrawn. Imports wait for review either way.
@@ -429,6 +427,8 @@ Bootstrap nodes are the entry points to the DHT network. They help new nodes dis
 
 ### Deploy Your Own Bootstrap Node
 
+Any Node.js server can be a bootstrap node with the [federation bootstrap package](#federation-bootstrap-package), without the rest of void-server. To run void-server itself as one:
+
 Deploy a lightweight bootstrap node with one click:
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/ClawedCode/void-server)
@@ -461,6 +461,26 @@ The file holds only your custom nodes; the built-in node is always added in code
 A discovery cycle (every 5 minutes in relay mode) saves the peer list once, and only when something changed: a known peer that a node lists again keeps its record, health included.
 
 `BOOTSTRAP_MODE`, `PUBLIC_URL` and `PORT` are in [Environment Variables](#environment-variables).
+
+## Federation Bootstrap Package
+
+The federation protocol is a package of its own, `@clawedcode/federation-bootstrap`, in [`packages/federation-bootstrap/`](../packages/federation-bootstrap/README.md) (an npm workspace of this repository). It holds the identity (the Ed25519 key in `data/federation/identity.json`), signatures, peer verification, the endpoint check, the bootstrap node list, the Kademlia DHT and the answers to `/manifest`, `/identity`, `/ping`, `/verify/respond` and the `/dht/*` requests. void-server runs on it: the DHT service is the package's DHT with this server's peer list, scheduler and settings plugged in, and the routes above call the package's handlers ([ADR 0024](decisions/0024-federation-bootstrap-package.md)). A package node and a void-server are therefore the same protocol, and `tests/unit/federation-bootstrap-package-interop.test.js` runs them on one network.
+
+Another Node.js server takes part in the DHT with a few lines:
+
+```javascript
+const { createFederationBootstrap } = require('@clawedcode/federation-bootstrap')
+
+const federation = createFederationBootstrap({
+  dataDir: './data/federation',
+  publicUrl: 'https://node.example.com',
+  capabilities: ['dht-bootstrap']
+})
+app.use('/api/federation', federation.routes)
+federation.start()
+```
+
+Such a node answers other servers' pings, lookups and verification challenges, keeps a routing table, bootstraps from the relay hub's address and any nodes you give it, and announces itself (signed) when it has a public URL. It does not hold memories, and connects to the relay hub only through the package's optional relay client (`@clawedcode/federation-bootstrap/relay-client`, which void-server's own relay client is built on; signing in still takes a wallet with the hub's $CLAWED balance). Add it to a void-server like any peer, by its URL or as a bootstrap node; nothing about it is trusted more than another server. Its options, events, the protocol reference and the manual publishing steps are in the [package README](../packages/federation-bootstrap/README.md). The package is not on npm until its owner publishes it; install it from a checkout until then.
 
 ## Getting Your Connection Info
 
@@ -602,6 +622,8 @@ Only a valid signature raises the peer to `verified` (a `trusted` peer stays `tr
 
 ### Key changes
 
+A server's ID is derived from its public key: `void-` and the first 8 hex digits of the SHA-256 of the key, as every void-server makes its own. A report of a server ID with a key that does not give that ID (from the relay, a peer list, the DHT, an endpoint or the owner) is never recorded, and you get a notification. A stored peer like that is left out when the peer store loads, and dropped at the next save. Without this a server could call itself by another peer's ID digits (`1234abcd` for `void-1234abcd`) and the ids of its imports (`fed_1234abcd_...`) would be that peer's. A peer reported without a key is still recorded, and so is a key that is not an Ed25519 key at all: neither can sign anything, so neither can import or prove anything.
+
 Trust belongs to the public key a peer was added with. When the relay, a bootstrap node's peer list, the DHT or an endpoint you add reports a known server ID with a different public key, the report is ignored, the peer keeps its key, address and trust, and you get a notification (adding by endpoint answers `409` instead). If the peer really has a new key, remove it and add it again, or enter the key yourself with `POST /api/federation/peers/neo4j`. Two cases take a new key: that owner call, and a bootstrap node from your configuration that still answers at the endpoint on record. Either way the peer's trust starts again (from the level you pass, or the one the bootstrap configuration gives) and a block stays.
 
 A peer that was first reported without a key stays without one in the same way: a key that the relay, a peer list or the DHT reports for it later is not taken, since whoever reported one first would become that peer. Such a peer cannot be verified; enter its key with `POST /api/federation/peers/neo4j`, or remove it so that it is added again with its key.
@@ -675,6 +697,18 @@ The importing server trusts neither the items nor what they say about themselves
 
 An export without `itemHashes` (0.17.5 and older) is refused whole unless `FEDERATION_ALLOW_LEGACY_PEERS=true` ([Mixed versions](#mixed-versions)).
 
+### Supersession between servers
+
+When you mark one of your memories as superseded by a newer one ([MEMORIES.md](MEMORIES.md#entities-links-and-timelines)), the export carries that link with the newer memory. The signed manifest's `supersessions` lists `{ newer, older }` for each live supersession from an exported memory to an older `shared` memory of your own. Revoked links, links to a scoped memory and links to someone else's memory are left out, at most 1,000 an export. The list is there even when it is empty: it says that the memories carried supersede nothing else now. It is left out only when the lookup failed, and older releases ignore it.
+
+The receiving server does not write the link. It takes pairs whose newer memory the export carries, at most 1,000: one it holds now, one already waiting in the Inbox, or one you approved from that peer before. That last case is the usual one: the peer marks a memory it sent you earlier as replaced by another it sent earlier. Pairs wait in `data/memories/graph-review.json` until both memories are in your graph, so a pair whose memories you already have is asked about at once, and otherwise once you approve both from the Inbox, in either order. It is asked in **Graph review**, as "A peer replaced one of its memories with a newer one". Approving it as the peer said writes the link marked `by: 'peer'`. Any other choice (the older one stands, both stand) is recorded as yours (`by: 'owner'`). Either can be revoked like any other link.
+
+A peer can only name its own memories. Before a pair is asked about, both memories must have been imported from that peer, by what your server recorded when you approved them (`federationSource`, and `federationKey`, the peer's public key then), and the peer must still be held with the key that signed the export. The id of an import is not the test: it only repeats the server ID. A pair that fails is dropped, and so is a pair you already decided.
+
+**When the sender takes it back.** Each export states the supersessions of the memories it carries in full. If a later export carries the newer memory without the pair, the sender revoked the link, or stopped sharing the older memory. A waiting pair is then dropped, and so is one still pending in Graph review. A link you already approved as the peer said stays: it is your decision. Graph review shows it as "The sender revoked this", with **Revoke it here too** (the link is revoked here and both memories stay) and **Keep it**. A list that is full (1,000 pairs) or missing says nothing about what it leaves out. A newer memory the sender stops sharing is simply not sent again, so nothing changes for what you hold about it.
+
+Entities, mentions, contradictions and typed relations stay on the server that made them. The receiving server links what you approve to its own entities by name.
+
 ### Export Memories
 
 ```bash
@@ -719,6 +753,17 @@ An import answers `held` (memories now waiting in the inbox) and `imported: 0`; 
 curl -X POST http://localhost:4420/api/federation/memories/sync/void-b2c3d4e5
 ```
 
+## Plugin messages
+
+Plugins with the `federation` capability ([PLUGINS.md](PLUGINS.md#federation-messages-federation-capability)) send their own messages to peers and answer theirs; [peer chat](../plugins/void-plugin-chat/README.md) is the one that ships. Design: [ADR 0031](decisions/0031-federation-chat-plugin.md).
+
+- **On the wire** a plugin message is the sealed envelope of `/message` (`{ fromServerId, encrypted, signature }`): `{ type: 'plugin_message', plugin, kind, payload, from, timestamp }` encrypted to the peer's server key and the ciphertext signed with the sender's. Only the recipient can read it, and it says nothing in the clear about which plugin or kind it is. Its nonce and ciphertext are base64 (`encrypted.encoding: 'base64'`, covered by the signature); other secure messages keep base58, and a type sealed in the other encoding is refused.
+- **The answer is sealed too**: `{ success: true, sealedResponse }`, where `sealedResponse` is an envelope from the receiving server holding `{ type: 'plugin_message_response', inReplyTo: <the message's nonce>, success, reply?, code?, error? }`. The sender accepts only an answer that verifies against that peer's key on record and names the message it sent; any other answer is `unconfirmed`, so nothing on the path can make a message look delivered, or refused, when it was not.
+- **How it travels.** To a peer with an address: `POST /api/federation/message`, like any secure message. To a relay-only peer that is on the relay now: the same envelope as `relay:sealed`, addressed by server ID, and the sealed answer comes back the same way ([package README, Sealed messages](../packages/federation-bootstrap/README.md#sealed-messages)). Only a hub that lists the `sealed` feature when this server registers is sent one; with an older hub the send fails at once as `relay-unsupported`. This server lists `sealed` when it registers, and the hub refuses to deliver to a peer that did not (an older release: `unsupported`). A peer that is slow to answer is reported by the hub after 12 s, past the 10 s a plugin handler may take: the message reached it, so the send is `unconfirmed`, not failed. Incoming relayed messages are held to the federation rate limit (60 a minute) per sender before they are opened, and an older sender's `sealed_message` is answered as unsupported. The receiver refuses a relayed envelope whose sealed sender is not the sender the hub names, and opens only plugin messages from the relay. A relay-only peer that is not on the relay cannot be reached; nothing is queued.
+- **On receipt** the envelope passes the checks of `/message` (known peer, signature against the key on record, not blocked, fresh, once), then goes to the loaded plugin with the same short name, if it registered that kind; otherwise the sender gets `not-accepted`. A user-installed plugin takes messages only once the owner allows it (Plugins › Connections). Payloads are JSON objects of at most 32 KiB; the plugin's answer goes back sealed (at most 8 KiB).
+- **Older releases** cannot decode the base64 envelope and answer with an error, which the sender reports as `failed`.
+- **Which peers a plugin answers** is the plugin's decision. Peer chat answers only when its owner turned it on, and only peers at `verified` or `trusted` (the bar of `FEDERATION_REQUIRE_VERIFIED_PEERS`) or ones the owner allowed by hand.
+
 ## Sharing Audio
 
 An audio track is code for an audio engine (Tone.js, or Strudel when installed; [MEDIA.md](MEDIA.md#engines)): playing one runs it in your browser, in a sandboxed frame that cannot read the app's storage or call the API as you ([SECURITY.md](SECURITY.md#audio-preview)). Tracks are exported and imported with `/audio/export`, `/audio/import` and `/audio/sync/:peerId` (Audio › Sharing in the UI), or arrive from a `verified` or `trusted` peer as an `audio_share` message. However a track arrives, the same rules apply before anything is stored:
@@ -729,9 +774,27 @@ An audio track is code for an audio engine (Tone.js, or Strudel when installed; 
 - **The engine** travels with the track (`engine`, absent for Tone.js) and is part of what is signed: the content hash of a non-Tone.js track covers its engine, and its item hash appends the engine, so a Tone.js track hashes as it did before engines. A track for an engine this server does not know is refused ("Unknown audio engine"). A track for a known engine that is not installed here (Strudel before you install it) is imported and listed as **Needs Strudel**; it waits for review like any other, and nothing is installed on its behalf.
 - **The source** is recorded on the track: `source: "federation"` and `provenance` (`sourceServerId` from the signed manifest, never from the track's own claim, `originalId`, `contentHash`, `importedAt`, and `signer` when a signature was verified). The sender's fingerprint is not kept.
 
+- **Sample files** of a Strudel track (`'samples/<file>'` from **Audio › Samples**, [MEDIA.md](MEDIA.md#samples)) travel with it by hash; see [Sample files](#sample-files).
+
 **Review.** An imported track is stored with `review: { "status": "pending" }` and is shown in the library with a Review badge instead of a player. Until you approve it (the Approve button on the track's page, or `POST /api/audio/library/:trackId/approve`, owner only, audited as `audio.library.approve`) it is not played in the browser, not rendered and not exported or published again; you can read its code, and deleting it is the way to dismiss it. Approving takes the track's fingerprint from its code on this server, as for a track you saved yourself. Tracks imported before this review existed wait for approval too. At most 200 tracks wait at once; further ones are refused until you approve or delete some.
 
 Why tracks have no separate inbox like memories do: an imported memory would be recalled into model prompts on its own, so it is kept out of the graph until approved. A track does nothing on its own: nothing selects or runs library code automatically, and the only things that execute it are the player, the renderer and a peer that receives it, which are exactly the three things a pending track is barred from. So the hold lives on the track in the library, where its code can be read, rather than in a second store. Unlike the memory inbox, deleting a pending track leaves no tombstone: a peer can offer it again on a later sync.
+
+### Sample files
+
+A Strudel track can name sample files from `data/audio/samples/`. They are content-addressed ([ADR 0020](decisions/0020-shared-tracks-carry-samples-by-hash.md)): the export's signed manifest lists, under `samples`, each file an exported Strudel track names and this server has, as `{ track, name, sha256, size }`. A peer's track passes on only the files it brought (its `provenance.samples`, by name and hash), never other files of the owner's its code may have come to name. Files past 16 MiB and files that are not audio are left out, and the list holds at most 32 files and 32 MiB per track and 256 files per export. The bytes are not in the export, which keeps it within the federation body caps. Instead the importing server fetches each file it does not already have from the exporter's `GET /api/federation/audio/samples/:sha256`. That route answers the same peers as the export (`verified` or `trusted`, signed request), each peer at most `FEDERATION_RATE_LIMIT_MAX` times a window, and serves only files that a track it would export may share: never a file only a pending peer track uses, and never any other file in the directory. Hashes are kept per file by size and modification time, so looking up an unknown hash reads no file. A manifest without `samples` is what older servers send; servers with this change still import their tracks, except a Strudel track that names sample files, which is refused (see below).
+
+On arrival:
+
+- **A track may name only listed files.** A Strudel track whose code names a sample file the manifest does not list for it is refused, since that reference would play whatever file of that name is here. The names are read by the scanner the checks and the renderer use, so an escape such as `'samples/ki\ck.wav'` counts as `kick.wav`.
+- **Only what was signed is kept.** A file is kept only when the code names it, the manifest lists it for that track, and the bytes that arrive have the listed size and SHA-256. Then it is checked like an upload: name rule, 16 MiB, audio sniffing. Imports run one at a time. One import fetches at most 128 MiB of sample data within 5 minutes (each file within 60 seconds), and the tracks of one peer that wait for review hold at most 256 MiB of files they brought.
+- **The owner's names are never taken.** A peer's file is stored as `<stem>-<first 12 hex of its sha256>.<ext>` (`kick.wav` becomes `kick-3fa2b1c9d0e1.wav`), and the peer track's code is rewritten to that name before it is stored, at the positions the scanner found the references. If the rewritten code would still play a file it did not bring, the track is refused. The exception is when the owner already has the same bytes under the name the code uses: then nothing is stored or rewritten. Because the name is derived from the content, a file that several tracks or syncs bring is fetched and stored once.
+- **A file that does not come is still renamed** in the code. The track then fails its checks with `sample-missing` instead of playing an owner's file of the same name. A file may fail to arrive because the peer did not answer, the bytes were not the listed ones, it is not audio, or the peer is relay-only and the export did not carry it (see below).
+- **The track keeps waiting for review.** Its `provenance.samples` lists each file as `{ name, sha256, size, storedAs, error }`, and the track's page shows where each was kept or why it was not. The files appear in **Audio › Samples**, used by the peer track. Deleting the track (which is how a pending one is rejected) deletes the files it brought that no other track uses, and so does a track that fails to be stored.
+
+**Files that did not arrive are fetched again.** Every later import from the same server (a sync, a relayed share, a pasted export) first tries the files that server's tracks still lack, by the hash recorded when each track arrived: from the files the export carries, else from that server's `GET /api/federation/audio/samples/:sha256`. The code already names their content names, so it does not change, and an approved track stays approved. The same budget, deadline and per-peer quota apply. The owner can also ask at once: **Fetch the missing files again** on the track's page (`POST /api/audio/library/:trackId/samples/fetch`, owner-only, audited as `audio.library.samples.fetch`).
+
+**A peer that cannot be fetched from gets the files inside the export.** The hub carries no requests between servers ([Relay-only peers](#relay-only-peers)), so a server that reaches the exporter only through the relay, or by hand, cannot ask for files by hash. Instead the export can carry them: **Audio › Sharing › Export** with **Include the sample files** adds `sampleFiles: { <sha256>: <base64> }` beside the manifest, and **Download** saves the export as a file for the other owner to load under **Import Tracks**. The same field is read from an `audio_share` a peer relays. The files need no signature of their own: each is kept only when its bytes hash to an entry the signed manifest lists, and then passes the same checks as a fetched file. Only the owner's export carries them (a peer's `POST /api/federation/audio/export` never does: it fetches by hash), and only as many as keep the export within `FEDERATION_MAX_BODY_SIZE` (5 MiB by default); `sampleFilesLeftOut` counts the rest, which an importer that can reach this server still fetches by hash.
 
 ## Token-Gated Access
 
@@ -768,6 +831,8 @@ curl -X POST http://localhost:4420/api/federation/gated/memories/export \
 
 A wallet address is public, so the gated routes (`/gated/memories/*`, `/gated/audio/*`) never accept one on its own: the caller must prove it holds the wallet's key. A challenge is valid for 5 minutes, works once, and its message names the wallet and this server, so a signature cannot be replayed or reused on another server. The three values may also be sent in the JSON body as `walletAddress`, `walletChallenge` and `walletSignature`.
 
+**When the balance cannot be read.** Balances come from the Solana RPC (`SOLANA_RPC_URL`, else Helius with `HELIUS_API_KEY`, else the public RPC); each request has an 8 second limit and a rate-limited answer (429) is not retried. A read is reused for a minute. Only a wallet with no $CLAWED token account reads as 0, and an address that is not a wallet (not base58 Ed25519, or off the curve) answers 400. A read that fails (the RPC does not answer, refuses or rate-limits) never counts as 0: it is reused for 10 seconds, and the wallet's last known balance stands in for it, marked stale (`stale: true` and `checkedAt` in `GET /token-gate/check` and in the relay status's `discipleInfo`), for at most an hour after it was read. A balance becomes last known only after a wallet proof on a gated route and for this server's own relay wallet, never from an anonymous `GET /token-gate/check` (which is also limited to 10 requests a minute per client), so no caller can push those out. With no last known balance, or one older than an hour, the gated routes and `GET /token-gate/check` answer `503` ("could not be read"), not `403`, and the relay status answers with `discipleInfo: { unavailable: true }`. The log names the error's code, never its message, which can carry the RPC URL and its key.
+
 Holding tokens opens the reads only (`/gated/memories/export`, `/gated/audio/export`). The gated routes that write to this server or make it contact a peer (`/gated/memories/import`, `/gated/memories/sync/:peerId`, `/gated/audio/import`, `/gated/audio/sync/:peerId`) are owner actions like `/audio/import` and the `/sync/:peerId` routes: they need the admin role first (`403 Admin role required` otherwise) and then the wallet proof.
 
 ## IPFS Memory Distribution
@@ -797,6 +862,9 @@ curl -X POST http://localhost:4420/api/federation/ipfs/import/QmXYZ... \
 
 # Publish to Pinata for wider distribution
 curl -X POST http://localhost:4420/api/federation/ipfs/publish-pinata/MEMORY_ID
+
+# List what is pinned on Pinata: the newest 1000 at most; total is Pinata's count and truncated says there are more
+curl http://localhost:4420/api/ipfs/pinata/pins
 ```
 
 ## Published Records

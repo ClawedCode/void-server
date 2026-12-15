@@ -1,4 +1,4 @@
-// Runs core and plugin unit tests with node --test; tolerates a missing plugin tests dir. --coverage adds coverage.
+// Runs core, plugin and workspace package unit tests with node --test; tolerates a missing plugin tests dir. --coverage adds coverage.
 const { spawn } = require('child_process')
 const fs = require('fs')
 const os = require('os')
@@ -12,7 +12,11 @@ const root = path.join(__dirname, '..')
 const pluginTestDirs = () => fs.readdirSync(path.join(root, 'plugins'))
   .filter(name => name.startsWith('void-plugin-'))
   .map(name => `plugins/${name}/tests`)
-const dirs = ['tests/unit', 'server', ...pluginTestDirs()]
+// Every workspace package's tests/ directory (packages/<name>/tests)
+const packageTestDirs = () => fs.readdirSync(path.join(root, 'packages'), { withFileTypes: true })
+  .filter(entry => entry.isDirectory())
+  .map(entry => `packages/${entry.name}/tests`)
+const dirs = ['tests/unit', 'server', ...pluginTestDirs(), ...packageTestDirs()]
 
 // Unit tests never reach a real Neo4j, model server, IPFS node or relay hub, whatever the shell exports:
 // they get endpoints that refuse connections (port 9), and federation never starts by itself. Tests
@@ -60,6 +64,7 @@ const COVERAGE_ARGS = [
   '--test-coverage-exclude=**/*.test.js',
   '--test-coverage-exclude=tests/**',
   '--test-coverage-exclude=plugins/*/tests/**',
+  '--test-coverage-exclude=packages/*/tests/**',
   '--test-coverage-exclude=**/node_modules/**',
   '--test-reporter=lcov', '--test-reporter-destination=coverage/unit/lcov.info'
 ]

@@ -15,8 +15,9 @@
  *   the index is rebuilt for the new size in the background
  * - Neo4j without vector indexes: in-process cosine similarity over stored embeddings (fallback
  *   only; it loads every embedding), note `vector-index-unsupported`
- * - some stored embeddings have another size (model changed): the vector list only covers memories
- *   embedded with the current model, note `reembed-needed`
+ * - some stored embeddings have another size or come from another model (model changed): the vector list
+ *   only covers memories embedded with the current model (memory-indexes.sameModel; another size is not in the
+ *   index at all), the rest are found by text only until they are re-embedded, note `reembed-needed`
  *
  * Scoped recall (memory-scope.js): every path returns only `shared` memories and memories whose scope is in
  * the call's active scopes. The filter is part of each Cypher query (vector, full-text and the in-process
@@ -28,7 +29,7 @@
  * (memory-record-state.isWithdrawnImport) in the same queries, so they do not take a result's place.
  *
  * Graph signal (on unless the recall settings turn it off, memory-retrieval-settings.js): the best `seeds` results
- * of the vector and text fusion are followed `hops` steps along RELATES_TO and CITES. Their neighbours, scored by
+ * of the vector and text fusion are followed `hops` steps along RELATES_TO, CITES, SUPERSEDES and CONTRADICTS (not revoked). Their neighbours, scored by
  * the seed's share of the best fused score times the path's edge scores, form a third ranked list, fused like the
  * other two but counted `weight` times (weighted RRF: weight / (k + rank)). A memory can come in through the graph
  * alone; its provenance says which seed it was reached from, in how many steps and along which relationships.
@@ -38,7 +39,7 @@
 const neo4j = require('neo4j-driver')
 const { getNeo4jService } = require('./neo4j-service')
 const { getEmbeddingService } = require('./embedding-service')
-const { getMemoryIndexes, VECTOR_INDEX_NAME, FULLTEXT_INDEX_NAME } = require('./memory-indexes')
+const { getMemoryIndexes, VECTOR_INDEX_NAME, FULLTEXT_INDEX_NAME, sameModel, modelParams, vectorCandidates } = require('./memory-indexes')
 const { activeScopes, isVisible, scopeFilter } = require('./memory-scope')
 const { isWithdrawnImport, notWithdrawnImport } = require('./memory-record-state')
 const { getRetrievalSettings } = require('./memory-retrieval-settings')
@@ -128,7 +129,7 @@ function reciprocalRankFusion({ vector = [], fulltext = [], graph = [] } = {}, {
 
 const VECTOR_QUERY = `
   CALL db.index.vector.queryNodes($indexName, $candidates, $embedding) YIELD node, score
-  WHERE ${scopeFilter('node')} AND ($withdrawn OR ${notWithdrawnImport('node')})
+  WHERE ${scopeFilter('node')} AND ($withdrawn OR ${notWithdrawnImport('node')}) AND ${sameModel('node')}
   RETURN node { .*, embedding: null } AS m, score`
 
 const FULLTEXT_QUERY = `
@@ -141,18 +142,20 @@ const FULLTEXT_QUERY = `
 const IN_PROCESS_QUERY = `
   MATCH (m:Memory)
   WHERE m.embedding IS NOT NULL AND size(m.embedding) = $dimension AND ${scopeFilter('m')}
-    AND ($withdrawn OR ${notWithdrawnImport('m')})
+    AND ($withdrawn OR ${notWithdrawnImport('m')}) AND ${sameModel('m')}
   RETURN m`
 
 // Memory-to-memory relationships search follows, and the weight of an edge without a score of its own (smart
-// connect writes RELATES_TO with a similarity score; a citation between memories is an explicit link).
-const GRAPH_RELATIONS = 'RELATES_TO|CITES'
+// connect writes RELATES_TO with a similarity score; a citation between memories is an explicit link; a
+// supersession leads from an old understanding to the one that replaced it and back; a recorded contradiction
+// brings the other side). A link the owner revoked (memory-links.js) is not followed.
+const GRAPH_RELATIONS = 'RELATES_TO|CITES|SUPERSEDES|CONTRADICTS'
 const MAX_GRAPH_HOPS = 2
 // Neighbours kept per seed at each step. The cap bounds the work as well as the rows: a second step expands
 // only the best first-step neighbours, so a hub costs its degree once, never degree squared.
 const GRAPH_NEIGHBOURS_PER_SEED = 20
 
-const edgeWeight = (r) => `coalesce(${r}.score, CASE type(${r}) WHEN 'CITES' THEN 1.0 ELSE 0.5 END)`
+const edgeWeight = (r) => `coalesce(${r}.score, CASE type(${r}) WHEN 'CITES' THEN 1.0 WHEN 'SUPERSEDES' THEN 1.0 ELSE 0.5 END)`
 // A memory recall may return: in the active scopes, and not a withdrawn import when those are left out
 const recallable = (v) => `${scopeFilter(v)} AND ($withdrawn OR ${notWithdrawnImport(v)})`
 
@@ -166,7 +169,7 @@ const graphQuery = (hops) => {
   const firstStep = `
     MATCH (s:Memory {id: seedId}) WHERE ${recallable('s')}
     MATCH (s)-[r:${GRAPH_RELATIONS}]-(n:Memory)
-    WHERE n.id <> seedId AND ${recallable('n')}
+    WHERE n.id <> seedId AND r.revokedAt IS NULL AND ${recallable('n')}
     WITH seedId, n, ${edgeWeight('r')} AS w, type(r) AS rel
     ORDER BY w DESC
     WITH seedId, n, collect({ w: w, rel: rel })[0] AS best
@@ -179,7 +182,7 @@ const graphQuery = (hops) => {
       UNWIND near AS x
       WITH seedId, x, x.n AS mid
       MATCH (mid)-[r:${GRAPH_RELATIONS}]-(n:Memory)
-      WHERE n.id <> seedId AND ${recallable('n')}
+      WHERE n.id <> seedId AND r.revokedAt IS NULL AND ${recallable('n')}
       WITH x, n, x.w * ${edgeWeight('r')} AS w, x.rels + type(r) AS rels
       ORDER BY w DESC, n.id ASC
       LIMIT $perSeed
@@ -267,7 +270,7 @@ function createHybridSearch({
       log('⚠️ Neo4j has no usable vector index: ranking memories by in-process cosine similarity over every stored embedding (slow on large graphs)')
       warnedInProcess = true
     }
-    const rows = await db.read(IN_PROCESS_QUERY, { dimension: queryVector.length, scopes, withdrawn })
+    const rows = await db.read(IN_PROCESS_QUERY, { dimension: queryVector.length, scopes, withdrawn, ...modelParams(embedding, indexes.status()) })
     return rows
       .map((row) => {
         const { embedding: vector, ...props } = propsOf(row.m)
@@ -296,11 +299,13 @@ function createHybridSearch({
 
     const rows = await db.read(VECTOR_QUERY, {
       indexName: VECTOR_INDEX_NAME,
-      candidates: neo4j.int(candidates * VECTOR_OVERSAMPLE),
+      // Oversampled for the scope filter, and widened while part of the index is another model's
+      candidates: neo4j.int(vectorCandidates(candidates * VECTOR_OVERSAMPLE, status)),
       embedding: queryVector,
-      ...filter
+      ...filter,
+      ...modelParams(embedding, status)
     })
-    // Memories embedded at another size are not in the index until re-embedded: say the vector list is partial.
+    // Memories embedded at another size or by another model are left out until re-embedded: the vector list is partial.
     const note = status.reembedNeeded ? 'reembed-needed' : undefined
     const hits = rows.map((row) => toHit(row, scoreToCosine(row.score))).filter(visibleTo(filter)).slice(0, candidates)
     return { hits, used: true, inProcess: false, note }

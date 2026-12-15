@@ -10,6 +10,7 @@ import PluginStatusBanners from '../components/plugins/PluginStatusBanners';
 import PluginTabs from '../components/plugins/PluginTabs';
 import InstalledPluginsTab from '../components/plugins/InstalledPluginsTab';
 import DiscoverPluginsTab from '../components/plugins/DiscoverPluginsTab';
+import ConnectionsTab from '../components/plugins/ConnectionsTab';
 import InstallUrlModal from '../components/plugins/InstallUrlModal';
 import PluginConfigModal from '../components/plugins/PluginConfigModal';
 import { confirm, PageHeader, Spinner } from '../components/ui';
@@ -427,6 +428,8 @@ const PluginManager = () => {
           onScanWarnings={showScanWarnings}
         />
       )}
+
+      {!loading && activeTab === 'connections' && <ConnectionsTab />}
 
       {showInstallUrl && (
         <InstallUrlModal

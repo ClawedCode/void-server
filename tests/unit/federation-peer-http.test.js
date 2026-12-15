@@ -32,8 +32,11 @@ federationModule.stop()
 // The Neo4j copy of the peer list is not under test
 Object.assign(getPeerService(), { federationService: federation, isNeo4jAvailable: async () => false })
 
+// The fake peers here sign with this server's own key, under their own server IDs: the check that a peer's key gives
+// its ID (federation-key-server-id.test.js) is set aside
 const quiet = (t) => {
   for (const method of ['log', 'error']) t.mock.method(console, method, () => {})
+  t.mock.method(federation, 'keyFits', () => true)
   federation.peers.clear()
 }
 
@@ -313,4 +316,19 @@ test('bootstrap discovery reads a node\'s manifest and peer list, and skips a no
   assert.equal(page.requests.length, 1)
   assert.equal(federation.getPeer('void-bootnode').endpoint, node.base)
   assert.equal(federation.getPeer('void-listed01').endpoint, 'relay://void-listed01')
+})
+
+test('a peer endpoint whose name resolves to a private address is refused when connecting, before anything is sent', async (t) => {
+  quiet(t)
+  // Without the owner's setting: the endpoint is judged as another server would name it
+  const saved = process.env.FEDERATION_ALLOW_PRIVATE_ENDPOINTS
+  delete process.env.FEDERATION_ALLOW_PRIVATE_ENDPOINTS
+  t.after(() => { process.env.FEDERATION_ALLOW_PRIVATE_ENDPOINTS = saved })
+  const peer = await startFakeServer(t, (request, res) => sendJson(res, 200, {}))
+  const { port } = new URL(peer.base)
+  t.mock.method(require('node:dns'), 'lookup', (hostname, options, callback) => callback(null, [{ address: '127.0.0.1', family: 4 }]))
+
+  const answer = await peerRequest(`http://169.254.169.254.nip.io:${port}`, '/api/federation/manifest')
+  assert.deepEqual(answer, { ok: false, status: 0, error: 'Request refused: 169.254.169.254.nip.io resolves to a non-public address (127.0.0.1)' })
+  assert.deepEqual(peer.requests, [])
 })

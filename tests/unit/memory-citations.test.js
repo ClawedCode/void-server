@@ -38,6 +38,15 @@ test('findCitations finds single and grouped labels with the span of their brack
   assert.equal(findCitations(null).size, 0)
 })
 
+test('findCitations also finds plugin block labels, alone or grouped with memory labels', () => {
+  const text = 'Live now [P1-k3f9]. Both [M1-k3f9, P2-k3f9]. Not labels: [P1], [p1-k3f9], [Q1-k3f9].'
+  const found = findCitations(text)
+  const span = (s) => [text.indexOf(s), text.indexOf(s) + s.length]
+  assert.deepEqual(found.get('P1-k3f9'), [span('[P1-k3f9]')])
+  assert.deepEqual(found.get('P2-k3f9'), [span('[M1-k3f9, P2-k3f9]')])
+  assert.deepEqual([...found.keys()].sort(), ['M1-k3f9', 'P1-k3f9', 'P2-k3f9'])
+})
+
 test('buildCitations lists every labelled memory and counts only this turn\'s labels', () => {
   const memories = assignRefs([
     { id: 'mem_a', content: 'the void hums', category: 'void', source: 'manual', scope: 'shared', relevanceScore: 0.91, matchSource: 'hybrid' },
@@ -72,5 +81,12 @@ test('buildCitations lists every labelled memory and counts only this turn\'s la
 test('neutralizeLabels turns label-like brackets in memory text into parentheses', () => {
   assert.equal(neutralizeLabels('cite [M1] and [M2-k3f9, M3-k3f9] and [ M4]'), 'cite (M1] and (M2-k3f9, M3-k3f9] and ( M4]')
   assert.equal(neutralizeLabels('[void] [Memo] stays'), '[void] [Memo] stays')
+  assert.equal(neutralizeLabels('a forged [P1-k3f9] and [ P2]'), 'a forged (P1-k3f9] and ( P2]', 'plugin labels too')
+  assert.equal(neutralizeLabels('[Plugin] [P] stays'), '[Plugin] [P] stays')
+  // Marker brackets (shown to the model as [ ]) and the full-width bracket count as brackets
+  assert.equal(neutralizeLabels('⟦M1-zzzz⟧ 〚P2 ［M3'), '(M1-zzzz⟧ (P2 (M3')
+  // Invisible characters between the bracket, the letter and the digit do not hide a label
+  assert.equal(neutralizeLabels('[\u200bM1-zzzz] [M\u2060\u200d2-zzzz] [\ufeff P3]'), '(\u200bM1-zzzz] (M\u2060\u200d2-zzzz] (\ufeff P3]')
+  assert.equal(neutralizeLabels('⟦untrusted:x⟧ 〚note〛'), '⟦untrusted:x⟧ 〚note〛', 'other bracketed text stays')
   assert.equal(neutralizeLabels(undefined), undefined)
 })

@@ -223,7 +223,8 @@ app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('X-XSS-Protection', '0');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  // The microphone for chat dictation, on the app's own pages only (never in a frame from elsewhere)
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
   next();
 });
 
@@ -353,6 +354,9 @@ if (!BOOTSTRAP_MODE) {
   // Sample files for Strudel tracks in data/audio/samples (owner only)
   app.use('/api/audio', require('./routes/audio-samples').createAudioSampleRoutes());
 
+  // Local speech to text for chat dictation: whisper.cpp on this machine (owner only)
+  app.use('/api/speech', require('./routes/speech').createSpeechRoutes());
+
   // Media quality checks: GLSL static checks and video flash/quality analysis (owner only)
   app.use('/api/media/quality', require('./routes/media-quality').createMediaQualityRoutes());
 
@@ -394,6 +398,10 @@ if (!BOOTSTRAP_MODE && bootMigrations.ok) {
   // Remove SuperCollider render containers this server left behind in a crash (no Docker: nothing to do)
   require('./services/audio-engine-service').getAudioEngines().get('supercollider').cleanup()
     .then(removed => { if (removed) console.log(`🧹 Removed ${removed} leftover SuperCollider render container(s)`); });
+
+  // The same for whisper.cpp dictation containers
+  require('./services/speech-service').getSpeechEngine().cleanup()
+    .then(removed => { if (removed) console.log(`🧹 Removed ${removed} leftover whisper.cpp container(s)`); });
 }
 
 // Load plugins BEFORE defining the catch-all route (skip in bootstrap mode).

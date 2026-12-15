@@ -11,7 +11,7 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0005](0005-changelog-fragments.md) | Changelog fragments instead of editing CHANGELOG.md | Superseded by 0013 |
 | [0006](0006-optional-feature-switches.md) | Optional features are switches that never delete data | Accepted |
 | [0007](0007-neo4j-memory-and-federation-store.md) | Neo4j is the memory and federation store | Accepted |
-| [0008](0008-federation-shares-memories-not-chat.md) | Federation shares memories between servers, not chat | Accepted |
+| [0008](0008-federation-shares-memories-not-chat.md) | Federation shares memories between servers, not chat | Accepted (amended by 0031) |
 | [0009](0009-peer-discovery-relay-and-dht.md) | Peer discovery: relay by default, DHT kept | Accepted (DHT-only superseded) |
 | [0010](0010-ollama-only-embeddings.md) | Embeddings come from Ollama only | Accepted |
 | [0011](0011-token-gated-federation-access.md) | Token-gated access to shared memories | Accepted |
@@ -21,8 +21,17 @@ Decisions the project has already made, with the reasons and what follows from t
 | [0015](0015-audio-engines.md) | Audio engines: Tone.js built in, copyleft engines installed by the owner | Accepted |
 | [0016](0016-records-remote-pin-by-cid.md) | Records are pinned remotely by their CID, never re-uploaded | Accepted |
 | [0017](0017-embedding-model-versioning.md) | Every memory records the model that embedded it | Accepted |
+| [0018](0018-response-quality-signals.md) | Response quality: separate local signals, never one score | Accepted |
 | [0019](0019-explainable-memory-recall.md) | Memory recall is explainable: graph in the fusion, decay shielded by importance, budgeted context, cited replies | Accepted |
+| [0020](0020-shared-tracks-carry-samples-by-hash.md) | Shared Strudel tracks carry their sample files by hash | Accepted |
+| [0021](0021-memory-graph-reasoning.md) | Memory graph reasoning: entities, supersession and contradictions by review, never by deletion | Accepted |
+| [0022](0022-plugin-chat-context-and-bus.md) | Plugins add chat context as labelled, budgeted data and talk over a declared, typed bus | Accepted |
 | [0023](0023-signed-plugin-statements.md) | Plugin listings and reviews are signed statements shared through federation | Accepted |
+| [0024](0024-federation-bootstrap-package.md) | The federation protocol is one package (`@clawedcode/federation-bootstrap`), and void-server runs on it | Accepted |
+| [0025](0025-chat-retries-reasoning-and-local-voice.md) | Chat: retries are branches, reasoning is kept apart, voice stays on the device | Accepted |
+| [0026](0026-memory-visualization-on-the-owners-machine.md) | Memory visualization is computed on the owner's machine, bounded, and read-only | Accepted |
+| [0031](0031-federation-chat-plugin.md) | Peer chat is a plugin on a sealed-message capability, without engagement mechanics | Accepted |
+| [0032](0032-local-dictation-with-whisper-cpp.md) | Local dictation: whisper.cpp on the owner's machine, set up like an audio engine | Accepted |
 
 ## Writing a new record
 

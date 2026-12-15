@@ -37,10 +37,10 @@ const LISTING_FIELDS = ['archive', 'sha256', 'description', 'capabilities', 'cat
 const PLUGIN_NAME = /^void-plugin-[a-z0-9-]{1,60}$/;
 const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
-// Any lower-case name, so a capability a newer release adds still verifies here (it is shown as unknown)
-const CAPABILITY = /^[a-z][a-z0-9-]{0,31}$/;
-// A category label: the same form as a capability name
-const LABEL = CAPABILITY;
+// Any name starting with a lower-case letter (capabilities may be camelCase, such as chatContext), so a capability
+// a newer release adds still verifies here (it is shown as unknown)
+const CAPABILITY = /^[a-z][A-Za-z0-9-]{0,31}$/;
+const LABEL = /^[a-z][a-z0-9-]{0,31}$/;
 const ICON = /^[a-z0-9][a-z0-9-]{0,39}$/;
 // https only, a host, no credentials, no whitespace, no fragment
 const HTTPS_URL = /^https:\/\/[A-Za-z0-9][A-Za-z0-9.-]*(:\d{1,5})?(\/[^\s#@]*)?$/;
@@ -99,7 +99,7 @@ function listingProblem(listing) {
   if (description) return description;
   const caps = listing.capabilities;
   if (!Array.isArray(caps) || caps.length > MAX_CAPABILITIES) return `listing.capabilities must be a list of at most ${MAX_CAPABILITIES}`;
-  if (caps.some(c => typeof c !== 'string' || !CAPABILITY.test(c))) return 'listing.capabilities must be lower-case names';
+  if (caps.some(c => typeof c !== 'string' || !CAPABILITY.test(c))) return 'listing.capabilities must be capability names (a letter, then letters, digits or -)';
   if (caps.some((c, i) => i > 0 && !(caps[i - 1] < c))) return 'listing.capabilities must be sorted and have no duplicates';
   if (typeof listing.category !== 'string' || !LABEL.test(listing.category)) return 'listing.category must be a lower-case label';
   if (typeof listing.icon !== 'string' || !ICON.test(listing.icon)) return 'listing.icon must be a lower-case icon name';

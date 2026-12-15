@@ -7,12 +7,23 @@
 const { randomUUID } = require('crypto');
 const { HttpError } = require('../lib/http-error');
 const { getNeo4jService } = require('./neo4j-service');
+const { scopeWhere } = require('./memory-graph-scope');
 const { getEmbeddingService } = require('./embedding-service');
 const { getHybridSearch } = require('./memory-search');
 const { SHARED, activeScopes, parseScope, scopeOf } = require('./memory-scope');
 const { buildMemoryListQuery } = require('./memory-list-query');
 const { toNumber } = require('../lib/neo4j-number');
 const { RECORD_SOURCE, isUntrustedSource } = require('./memory-record-state');
+const { getMemoryEntities } = require('./memory-entities');
+
+// Link a written memory to the entities its text names (memory-entities.js). In the background: a failure is
+// logged and never fails the write.
+function linkEntities(memory) {
+  const text = memory.content?.text ?? memory.content;
+  Promise.resolve()
+    .then(() => getMemoryEntities().linkMemory(memory.id, typeof text === 'string' ? text : ''))
+    .catch(err => console.log(`⚠️ Entity linking for ${memory.id} failed: ${err.message}`));
+}
 
 // Category and stage configurations
 const CATEGORIES = {
@@ -286,6 +297,7 @@ async function createMemory(data, { embed = true } = {}) {
     throw new HttpError(409, `A memory with id ${id} already exists`);
   }
   console.log(`🧠 Created memory: ${memory.id}`);
+  linkEntities(memory);
 
   return memory;
 }
@@ -357,6 +369,7 @@ async function updateMemory(id, { embedding: _ignored, embeddingModel: _ignoredM
   if (await neo4j.isAvailable()) {
     await neo4j.upsertMemory(updated);
     console.log(`✏️ Updated memory: ${id}`);
+    if (updates.content) linkEntities(updated);
   }
 
   return { success: true, memory: updated };
@@ -425,24 +438,53 @@ async function recordAccess(memoryId) {
   }
 }
 
-/** The most memories the graph view gets (the newest); `truncated` says when there are more */
-const MAX_GRAPH_MEMORIES = 2000;
+/** How many memories the graph view gets by default and at most (the newest); `truncated` says when there are more */
+const DEFAULT_GRAPH_MEMORIES = 2000;
+const MAX_GRAPH_MEMORIES = 5000;
+// The most entity nodes the graph carries: the most named ones (by live links, then by any); `entitiesLeftOut` counts
+// the rest
+const MAX_GRAPH_ENTITIES = 500;
+
+// The entity ids to keep of the ones the records link to, at most MAX_GRAPH_ENTITIES, most named first
+function keptEntities(records) {
+  const named = new Map(); // id -> { live, all }
+  for (const record of records) {
+    for (const rel of record.relationships || []) {
+      if (!rel.entity || !rel.target) continue;
+      const count = named.get(rel.target) || { live: 0, all: 0 };
+      count.all++;
+      if (!rel.revoked) count.live++;
+      named.set(rel.target, count);
+    }
+  }
+  const ranked = [...named].sort(([a, x], [b, y]) => y.live - x.live || y.all - x.all || (a < b ? -1 : 1));
+  return { kept: new Set(ranked.slice(0, MAX_GRAPH_ENTITIES).map(([id]) => id)), total: ranked.length };
+}
 
 /**
- * Graph data for visualization: { nodes, edges, truncated, limit }. Memory nodes carry id, category, stage,
- * timestamp, tags and a contentPreview; user nodes id and username; edges source, target and type
- * (relates_to or mentions). An edge to a memory beyond the cap is left out.
+ * Graph data for visualization: { nodes, edges, truncated, total, limit, scope }: the newest `limit` memories of the
+ * scope (memory-graph-scope: a category and/or a time window; every memory when null), and how many the scope holds.
+ * Memory nodes carry id, category, stage,
+ * timestamp, tags, importance, source, recorded (published or imported as a record), withdrawn, merged (how many
+ * duplicates were merged into it), superseded (a live supersession points at it) and a contentPreview; user nodes id
+ * and username; entity nodes (ADR 0021) id, name and entityKind. Edges carry source, target, type (relates_to,
+ * mentions, supersedes or contradicts; a supersedes edge runs from the newer memory to the older), kind (supports or
+ * elaborates on a typed relation) and revoked (the owner revoked it: kept as history, hidden by default). An edge to a
+ * memory beyond the cap is left out, and so are entities past the most named 500 (`entitiesLeftOut` counts them).
+ * A memory counts as superseded only by a live link from a memory that is not a withdrawn import, as in recall.
+ * 503 while Neo4j is offline.
  */
-async function getGraphData({ limit = MAX_GRAPH_MEMORIES } = {}) {
-  const neo4j = getNeo4jService();
+async function getGraphData({ limit = DEFAULT_GRAPH_MEMORIES, scope = null } = {}) {
+  const neo4j = await requireNeo4j('the memory graph');
 
-  if (!await neo4j.isAvailable()) {
-    return { nodes: [], edges: [], truncated: false, limit };
-  }
-
-  // One more than the cap tells whether there are more
-  const rows = await neo4j.getGraphData(limit + 1);
+  // One more than the cap tells whether there are more; when there are, a count says how many
+  const filter = scopeWhere(scope);
+  const rows = await neo4j.getGraphData(limit + 1, filter);
   const records = rows.slice(0, limit);
+  const truncated = rows.length > limit;
+  const total = truncated
+    ? toNumber((await neo4j.read(`MATCH (m:Memory) ${filter.where} RETURN count(m) AS total`, filter.params))[0]?.total, 0)
+    : records.length;
 
   const nodes = records.map(r => ({
     id: r.id,
@@ -451,24 +493,48 @@ async function getGraphData({ limit = MAX_GRAPH_MEMORIES } = {}) {
     stage: toNumber(r.stage),
     timestamp: neo4jDateToISO(r.timestamp),
     tags: r.tags || [],
+    importance: typeof r.importance === 'number' ? r.importance : toNumber(r.importance, 0.5),
+    source: r.source || 'manual',
+    recorded: Boolean(r.recorded),
+    withdrawn: Boolean(r.withdrawn),
+    merged: toNumber(r.merged, 0),
+    superseded: Boolean(r.superseded),
     contentPreview: r.contentPreview || ''
   }));
   const memoryIds = new Set(nodes.map(n => n.id));
-  const users = new Set();
+  const entities = keptEntities(records);
+  const others = new Set();
   const edges = [];
 
   for (const record of records) {
     for (const rel of record.relationships || []) {
-      if (!rel.target || (!rel.user && !memoryIds.has(rel.target))) continue;
-      edges.push({ source: record.id, target: rel.target, type: rel.type });
-      if (rel.user && !users.has(rel.target)) {
-        users.add(rel.target);
-        nodes.push({ id: rel.target, type: 'user', username: String(rel.target).replace(/^@/, '') });
-      }
+      const outside = rel.user || rel.entity;
+      if (!rel.target || (!outside && !memoryIds.has(rel.target))) continue;
+      if (rel.entity && !entities.kept.has(rel.target)) continue;
+      edges.push({
+        source: record.id,
+        target: rel.target,
+        type: rel.type,
+        ...(rel.kind && { kind: rel.kind }),
+        ...(rel.revoked && { revoked: true })
+      });
+      if (!outside || others.has(rel.target)) continue;
+      others.add(rel.target);
+      nodes.push(rel.user
+        ? { id: rel.target, type: 'user', username: String(rel.target).replace(/^@/, '') }
+        : { id: rel.target, type: 'entity', name: rel.entity.name, entityKind: rel.entity.kind || 'thing' });
     }
   }
 
-  return { nodes, edges, truncated: rows.length > limit, limit };
+  return {
+    nodes,
+    edges,
+    truncated,
+    total,
+    limit,
+    entitiesLeftOut: entities.total - entities.kept.size,
+    scope: scope ?? { category: null, from: null, to: null }
+  };
 }
 
 /**
@@ -743,6 +809,9 @@ module.exports = {
   getRelatedMemories,
   recordAccess,
   getGraphData,
+  neo4jDateToISO,
+  DEFAULT_GRAPH_MEMORIES,
+  MAX_GRAPH_MEMORIES,
   countMemories,
   getStatistics,
   listScopes,

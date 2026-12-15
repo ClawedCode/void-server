@@ -4,6 +4,9 @@
  *
  * GET    /api/plugins                    installed (with runtime status), available and loaded plugins
  * GET    /api/plugins/manifest           the plugin catalog
+ * GET    /api/plugins/connections        chat context providers and the plugin bus (declarations, links, counters)
+ * PUT    /api/plugins/connections/context { enabled?, budgetTokens?, timeoutMs?, plugins?: { <name>: bool } }
+ * PUT    /api/plugins/connections/federation { plugins: { <name>: bool } }  which plugins may message peers
  * POST   /api/plugins/install            { plugin } from the catalog or { gitUrl, branch?, name? }
  * DELETE /api/plugins/:name              uninstall a user plugin
  * PUT    /api/plugins/:name/enable       { enabled } (takes effect on restart; no client rebuild)
@@ -19,7 +22,8 @@
  * POST   /api/plugins/directory/install  install from a listing the owner confirmed, body { cid, confirm: { name, sha256, capabilities } }
  *
  * deps: pluginManager (server/services/plugin-manager/; null in bootstrap mode, where only an empty list is served),
- * versionService, scheduler, getPlugins (loaded plugins; tests), getDirectory (the plugin directory; tests).
+ * versionService, scheduler, getPlugins (loaded plugins; tests), bus, chatContext and federationMessages (the shared plugin bus,
+ * chat context registry and plugin federation message registry; tests), getDirectory (the plugin directory; tests).
  */
 const express = require('express');
 const { requireOwner } = require('../middleware/require-owner');
@@ -29,6 +33,29 @@ const { coreNotice } = require('../services/core-notices');
 const { broadcastToOwner } = require('../utils/broadcast');
 const { RESERVED_MOUNT_SEGMENTS, mountPathError } = require('../lib/plugin-config');
 const { getPluginDirectory } = require('../services/plugin-manager/statements/plugin-directory');
+const { getPluginBus } = require('../services/plugin-api/plugin-bus');
+const { getChatContextRegistry } = require('../services/plugin-api/plugin-chat-context');
+const contextSettings = require('../services/plugin-context-settings');
+const federationSettings = require('../services/plugin-federation-settings');
+const { getFederationMessages } = require('../services/plugin-api/plugin-federation');
+
+// The Connections view: every chat context provider with the owner's switch and its last run, the bus, and
+// the plugins that message federation peers with the owner's switch
+const connectionsView = (bus, chatContext, federationMessages) => {
+  const settings = contextSettings.getPluginContextSettings();
+  return {
+    context: {
+      settings,
+      providers: chatContext.providers().map(({ provide, ...p }) => ({
+        ...p,
+        allowed: contextSettings.isPluginAllowed(settings, p),
+        lastRun: chatContext.lastRun(p.plugin, p.id)
+      }))
+    },
+    bus: bus.snapshot(),
+    federation: { plugins: federationMessages.list() }
+  };
+};
 
 // Rebuilds the client bundle in the background and tells owner sockets how it went
 // (plugin:rebuild:complete / plugin:rebuild:failed carry `payload`).
@@ -43,8 +70,32 @@ const rebuildClientInBackground = (versionService, payload, readyMessage) =>
       broadcastToOwner('plugin:rebuild:failed', { ...payload, error: err.message });
     });
 
-const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugins = getLoadedPlugins, getDirectory = getPluginDirectory }) => {
+const createPluginRoutes = ({ pluginManager, versionService, scheduler, getPlugins = getLoadedPlugins, bus = getPluginBus(), chatContext = getChatContextRegistry(), federationMessages = getFederationMessages(), getDirectory = getPluginDirectory }) => {
   const router = express.Router();
+
+  router.get('/connections', (req, res) => {
+    res.json({ success: true, ...connectionsView(bus, chatContext, federationMessages) });
+  });
+
+  // Plugin chat context switches and limits; applies from the next chat turn
+  router.put('/connections/context', requireOwner, (req, res) => {
+    const patch = req.body || {};
+    const result = contextSettings.updatePluginContextSettings(patch);
+    if (!result.success) return res.status(400).json(result);
+    audit.record(req, 'plugins.context.update', null, {
+      keys: Object.keys(patch).filter(k => k !== 'plugins'),
+      ...(patch.plugins && { plugins: patch.plugins })
+    });
+    res.json({ success: true, ...connectionsView(bus, chatContext, federationMessages) });
+  });
+
+  // Which plugins may message federation peers in this server's name; applies to their next send or message
+  router.put('/connections/federation', requireOwner, (req, res) => {
+    const result = federationSettings.updatePluginFederationSettings(req.body || {});
+    if (!result.success) return res.status(400).json(result);
+    audit.record(req, 'plugins.federation.update', null, { plugins: req.body.plugins });
+    res.json({ success: true, ...connectionsView(bus, chatContext, federationMessages) });
+  });
 
   // In Docker the bundle is rebuilt in the background so a new plugin's pages appear without a manual
   // rebuild; the response says so with `rebuilding: true`. Only installs need it: the bundle holds

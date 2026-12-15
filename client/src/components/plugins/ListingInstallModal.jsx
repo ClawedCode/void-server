@@ -99,7 +99,7 @@ const ListingInstallModal = ({ plugin, listing, installing, onClose, onConfirm }
                     {c.name}
                   </code>
                   <span className="text-text-secondary">{c.info}</span>
-                  {c.sensitive && <span className="badge badge-warning">reaches private data</span>}
+                  {c.sensitive && <span className="badge badge-warning">wide reach</span>}
                 </li>
               ))}
             </ul>

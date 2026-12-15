@@ -9,6 +9,7 @@ const path = require('path')
 process.env.VOID_DATA_DIR = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mem-list-')), 'data')
 
 const test = require('node:test')
+const { utcInstant } = require('../../server/lib/neo4j-time')
 const assert = require('node:assert/strict')
 const express = require('express')
 
@@ -42,6 +43,20 @@ test('parseMemoryFilters keeps stage 0 and leaves absent filters out', () => {
     { category: 'void', stage: 3, tags: ['cat', 'void'], minImportance: 0.7, scope: 'space:work' }
   )
   assert.deepEqual(parseMemoryFilters({ minImportance: '0' }), { minImportance: 0 })
+})
+
+test('parseMemoryFilters reads from and to as UTC instants and builds an inclusive-exclusive range', () => {
+  const filters = parseMemoryFilters({ from: '2026-03-01', to: '2026-03-08T12:00:00+02:00' })
+  assert.deepEqual(filters, { from: '2026-03-01T00:00:00.000Z', to: '2026-03-08T10:00:00.000Z' })
+  const { cypher, countCypher, params } = buildMemoryListQuery(filters)
+  // Compared as UTC instants that never fail on an unreadable timestamp (neo4j-time)
+  assert.ok(cypher.includes(`${utcInstant('m')} >= datetime($from)`))
+  assert.ok(countCypher.includes(`${utcInstant('m')} < datetime($to)`))
+  assert.doesNotMatch(cypher, /datetime\(toString\(m\.timestamp\)\)/, 'no datetime() over a raw string')
+  assert.equal(params.from, '2026-03-01T00:00:00.000Z')
+  for (const query of [{ from: 'yesterday' }, { to: '2026-13-01' }, { from: '2026-03-02', to: '2026-03-01' }, { from: '2026-03-01T10:00' }]) {
+    assert.throws(() => parseMemoryFilters(query), (err) => err.status === 400, JSON.stringify(query))
+  }
 })
 
 test('parseMemoryFilters rejects malformed and repeated values with 400', () => {

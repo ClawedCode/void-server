@@ -154,7 +154,7 @@ test('with no vector index yet duplicates fall back to text only, and say so', a
 
 // ---------- merge ----------
 
-const fakeTxDb = ({ existing = ['keep', 'd1', 'd2'], relTypes = [['MENTIONS', true], ['RELATES_TO', false]] } = {}) => {
+const fakeTxDb = ({ existing = ['keep', 'd1', 'd2'], relTypes = [['MENTIONS', true], ['RELATES_TO', false]], loop = false } = {}) => {
   const statements = []
   let committed = false
   return {
@@ -167,6 +167,7 @@ const fakeTxDb = ({ existing = ['keep', 'd1', 'd2'], relTypes = [['MENTIONS', tr
           if (cypher === MERGE_STATEMENTS.check) return existing.filter(id => params.ids.includes(id)).map(id => ({ id }))
           if (cypher === MERGE_STATEMENTS.relationshipTypes) return relTypes.map(([type, outgoing]) => ({ type, outgoing }))
           if (cypher.includes('MERGE (s)-[n:') || cypher.includes('MERGE (x)-[n:')) return [{ moved: neo4jDriver.int(2) }]
+          if (cypher === MERGE_STATEMENTS.supersessionLoop) return [{ loop }]
           if (cypher === MERGE_STATEMENTS.finish) return [{ importance: 0.9, mergedFrom: ['d1', 'd2'], deleted: neo4jDriver.int(2) }]
           throw new Error(`unexpected statement: ${cypher}`)
         }
@@ -183,14 +184,20 @@ test('merge runs check, relationship moves and the survivor update in one transa
   const out = await createMemoryHygiene({ db, embedding, indexes: fakeIndexes() })
     .mergeMemories({ survivorId: 'keep', duplicateIds: ['d1', 'd2'] })
   assert.equal(db.committed, true)
-  const [check, types, moveOut, moveIn, finish] = db.statements
-  assert.equal(db.statements.length, 5)
+  const [check, types, moveOut, moveIn, loop, finish] = db.statements
+  assert.equal(db.statements.length, 6)
+  assert.deepEqual(loop.params, { survivorId: 'keep' })
   assert.deepEqual(check.params, { ids: ['keep', 'd1', 'd2'] })
   assert.deepEqual(types.params, { duplicateIds: ['d1', 'd2'] })
   assert.match(moveOut.cypher, /MATCH \(d\)-\[r:`MENTIONS`\]->\(x\)/)
   assert.match(moveOut.cypher, /MERGE \(s\)-\[n:`MENTIONS`\]->\(x\)/)
   assert.match(moveOut.cypher, /WHERE x <> s AND NOT x IN dups/)
-  assert.match(moveOut.cypher, /SET n \+= properties\(r\)/)
+  assert.match(moveOut.cypher, /FOREACH \(r IN moving \| SET n \+= properties\(r\)\)/)
+  // A revoked link never revokes a live one it is folded into
+  assert.match(moveOut.cypher, /OPTIONAL MATCH \(s\)-\[e:`MENTIONS`\]->\(x\)/)
+  assert.match(moveOut.cypher, /any\(l IN moving \+ own WHERE l\.revokedAt IS NULL\) AS live/)
+  assert.match(moveOut.cypher, /SET n\.revokedAt = CASE WHEN live THEN null ELSE n\.revokedAt END/)
+  assert.match(moveIn.cypher, /OPTIONAL MATCH \(x\)-\[e:`RELATES_TO`\]->\(s\)/)
   assert.match(moveIn.cypher, /MATCH \(x\)-\[r:`RELATES_TO`\]->\(d\)/)
   assert.match(moveIn.cypher, /MERGE \(x\)-\[n:`RELATES_TO`\]->\(s\)/)
   for (const s of [moveOut, moveIn, finish]) assert.deepEqual(s.params, { survivorId: 'keep', duplicateIds: ['d1', 'd2'] })
@@ -198,6 +205,18 @@ test('merge runs check, relationship moves and the survivor update in one transa
   assert.match(finish.cypher, /s\.importance = importance/)
   assert.match(finish.cypher, /DETACH DELETE d/)
   assert.deepEqual(out, { survivorId: 'keep', merged: ['d1', 'd2'], movedRelationships: 4, importance: 0.9, mergedFrom: ['d1', 'd2'] })
+})
+
+test('a merge that would close a supersession loop is refused and rolled back', async () => {
+  const db = fakeTxDb({ relTypes: [['SUPERSEDES', true]], loop: true })
+  await assert.rejects(
+    createMemoryHygiene({ db, embedding, indexes: fakeIndexes() }).mergeMemories({ survivorId: 'keep', duplicateIds: ['d1', 'd2'] }),
+    (err) => err.status === 409 && /supersession loop/.test(err.message)
+  )
+  assert.equal(db.committed, false)
+  assert.ok(!db.statements.some(s => s.cypher === MERGE_STATEMENTS.finish), 'the survivor is not updated')
+  assert.match(MERGE_STATEMENTS.supersessionLoop, /\[:SUPERSEDES\*1\.\.10\]->\(s\)/)
+  assert.match(MERGE_STATEMENTS.supersessionLoop, /l\.revokedAt IS NULL/)
 })
 
 test('merge of a missing memory is a 404 and stops before any write', async () => {
@@ -248,4 +267,29 @@ test('backfillSource only fills memories that still have no source', async () =>
   assert.deepEqual(calls[0].params, { ids: ['a', 'b'], source: 'imported' })
   assert.match(calls[0].cypher, /WHERE m\.id IN \$ids AND \(m\.source IS NULL OR trim\(toString\(m\.source\)\) = ''\)/)
   assert.match(calls[0].cypher, /SET m\.source = \$source/)
+})
+
+test('near-duplicates are only looked for between embeddings of the current model', async () => {
+  const { sameModel } = require('../../server/services/memory-indexes')
+  const db = fakeDb({ vectorPairs: [], texts: [] })
+  const withModel = { ...embedding, modelKey: () => 'embeddinggemma' }
+  const out = await createMemoryHygiene({ db, embedding: withModel, indexes: fakeIndexes({ legacyModel: 'nomic-embed-text', reembedNeeded: { count: 3 } }) })
+    .findDuplicates({})
+  const vectorCall = db.calls.find(c => c.cypher.includes('db.index.vector.queryNodes'))
+  assert.ok(vectorCall.cypher.includes(sameModel('m')) && vectorCall.cypher.includes(sameModel('node')))
+  assert.deepEqual([vectorCall.params.model, vectorCall.params.legacyModel], ['embeddinggemma', 'nomic-embed-text'])
+  assert.deepEqual(out.notes, ['reembed-needed'])
+  assert.equal(vectorCall.params.neighbours.toNumber(), 10, 'no index counts: the usual neighbours')
+
+  const switched = fakeDb({ vectorPairs: [], texts: [] })
+  await createMemoryHygiene({ db: switched, embedding: withModel, indexes: fakeIndexes({ legacyModel: 'nomic-embed-text', reembedNeeded: { count: 300 }, indexedCount: 312, otherModelCount: 300 }) })
+    .findDuplicates({})
+  const widened = switched.calls.find(c => c.cypher.includes('db.index.vector.queryNodes'))
+  assert.equal(widened.params.neighbours.toNumber(), 260, '10 neighbours scaled by 312/12, so the old model\'s do not crowd out the current one\'s')
+
+  const inProcessDb = fakeDb({ embeddings: [] })
+  await createMemoryHygiene({ db: inProcessDb, embedding: withModel, indexes: fakeIndexes({ vectorSupported: false, vectorDimension: 3 }) }).findDuplicates({})
+  const embeddingsCall = inProcessDb.calls.find(c => c.cypher.includes('m.embedding AS embedding'))
+  assert.ok(embeddingsCall.cypher.includes(sameModel('m')))
+  assert.equal(embeddingsCall.params.model, 'embeddinggemma')
 })

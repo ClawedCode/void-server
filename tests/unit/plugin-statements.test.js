@@ -107,6 +107,9 @@ test('each kind has its exact shape', () => {
   assert.throws(() => buildStatement({ ...base, kind: 'listing', version: '1.0.0', listing: { ...LISTING, archive: 'http://insecure.example/x.zip' } }, me.sign), /archive/)
   assert.throws(() => buildStatement({ ...base, subject: { name: 'evil', repository: REPO }, kind: 'review', version: '1.0.0', rating: 3, text: 'x' }, me.sign), /subject.name/)
   assert.throws(() => buildStatement({ ...base, kind: 'listing', version: '1.0.0', listing: LISTING, rating: 4 }, me.sign), /rating null/)
+  // camelCase capability names verify; a category stays lower-case
+  assert.deepEqual(buildStatement({ ...base, kind: 'listing', version: '1.0.0', listing: { ...LISTING, capabilities: ['chatContext', 'bus'] } }, me.sign).statement.listing.capabilities, ['bus', 'chatContext'])
+  assert.throws(() => buildStatement({ ...base, kind: 'listing', version: '1.0.0', listing: { ...LISTING, category: 'Media' } }, me.sign), /category/)
 })
 
 test('repositories have one spelling', () => {

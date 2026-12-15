@@ -20,9 +20,12 @@ export const CAPABILITY_INFO = {
   queue: 'Keep time-slotted work queues',
   audio: 'Read and add to your audio library',
   checkout: 'Work on the void-server checkout and run your CLI agents there',
+  chatContext: 'Add its own text to your chat prompts',
+  bus: 'Send requests and events to other plugins',
+  federation: "Message your federation peers under this server's identity",
 };
 
-// Capabilities that reach the owner's private data or the server itself: shown first and marked
+// Capabilities that reach the owner's private data, the server itself or its peers: shown first and marked
 export const SENSITIVE_CAPABILITIES = new Set([
   'datasets',
   'checkout',

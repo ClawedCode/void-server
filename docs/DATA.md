@@ -19,7 +19,7 @@ data/
 ├── prompts/            # Prompt templates and variables (templates.json, variables.json)
 │   ├── history/        # Saved versions: <templates|variables>/<id>/<timestamp>.json
 │   └── stages/         # Your staged prompts: <name>/stage-config.json + <stage>.md (see PROMPTS.md)
-├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review, retrieval.json the recall settings (see below)
+├── memories/           # Memory system JSON files; inbox.json holds memories waiting for review, retrieval.json the recall settings, graph-review.json the local model's graph proposals, reasoning.json its settings (see below)
 ├── wallets/            # Wallet plugin data
 ├── audio/              # moods/: mood files (<slug>.md, see Moods below); library/: tracks (<id>.json, <id>.js, optional rendered <id>.wav from the audio renderer; audio-only tracks from plugins have <id>.json and <id>.wav, no .js); samples/: sample files Strudel tracks name as 'samples/<file>'; analysis/: soundtrack analysis cache; supercollider.json: SuperCollider render settings
 ├── vendor/             # Opt-in programs the owner installs, never part of Void Server: strudel/<version>/ (see Audio engines below)
@@ -33,11 +33,11 @@ data/
 ├── update/             # Self-update: status.json, update.log (+ update.prev.log) and update.lock while a run is active
 ├── audit/              # Append-only operator audit log, one YYYY-MM.jsonl per month (0600)
 ├── mcp/                # MCP server: config.json ({ enabled, allowWrite }, both off by default) and .key (HTTP bearer key, 0600); see MCP.md
-├── config/             # features.json: owner overrides for optional features (Settings › Features); dashboard-layout.json: the dashboard layout; plugins.json: per-plugin settings (see below)
+├── config/             # features.json: owner overrides for optional features (Settings › Features); dashboard-layout.json: the dashboard layout; plugins.json: per-plugin settings; plugin-context.json: plugin chat context switches; plugin-federation.json: which plugins may message federation peers (see below)
 ├── logs/               # client-errors.jsonl (+ client-errors.1.jsonl): browser error reports (0700 / 0600)
 ├── incidents/          # incidents.json: recurring failures grouped by fingerprint (0600)
 ├── notifications/      # notifications.json: the notification center behind the header bell (0600)
-├── ai/                 # usage.jsonl: append-only AI usage ledger, one line per call (no prompt or reply text)
+├── ai/                 # usage.jsonl: append-only AI usage ledger, one line per call (no prompt or reply text); quality.jsonl and quality/: response quality signals and bench runs (see below)
 ├── imagegen/           # Image generation: config.json (Settings › Images) and images/ (<id>.<ext> + <id>.json sidecar); see below
 ├── policy/             # Output policy (Settings › Policy): rules.json and violations.jsonl (+ violations.1.jsonl), 0700 / 0600; see AI-SAFETY.md
 ├── agent-safety/       # trust.json: default trust-store file of the agent-safety helpers (features pass their own file; 0600)
@@ -46,6 +46,7 @@ data/
 ├── void-plugin-discord/ # Discord presence bot: settings, rate buckets, trust tiers, event archive (see below)
 ├── void-plugin-animation/ # Animation workspace: creations/<id>.json per creation, plus its versions' code (see below)
 ├── void-plugin-cards/  # Cards plugin: renders/<id>.png and <id>.json per rendered card (see below)
+├── void-plugin-chat/   # Peer chat: settings.json and conversations/<serverId>.json, one per peer (see below)
 ├── void-plugin-livecode/ # Live code plugin: state.json (session, pending suggestions, blocks) and keys.json (see below)
 ├── void-plugin-devtools/ # Devtools plugin: sessions/<id>.json per agent console session (see below)
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
@@ -54,6 +55,7 @@ data/
 ├── ai-providers.json   # AI provider configuration, including API keys, and the vector size per embedding model (embeddingModels) (0600)
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget, turn logs kept per chat
 ├── chat-index.json     # Cache of the chat list (title, dates, counts per chat); rebuilt from data/chats/ (see below)
+├── speech/            # Dictation (whisper.cpp): settings.json and models/ggml-<id>.bin (see Dictation below); never any audio
 ├── secrets.json        # Encrypted named secrets, metadata + AES-256-GCM ciphertext (0600)
 ├── neo4j.json          # Neo4j connection settings, including the password (0600)
 ├── backup.json         # Backup configuration
@@ -101,6 +103,22 @@ Only features listed here are pinned; any other feature follows auto-detection o
 - A `mountPath` that is not one segment (`/` then letters, digits, `-` or `_`, at most 64 characters) or that void-server uses itself is ignored when the file is read, with a warning in the log, and the plugin mounts at its default path. The next save from the Plugins page drops it.
 - It lives under `config/`, not `plugins/`: `plugins/` holds the directories of plugins you install.
 - Installs before this location kept it in `config/plugins.json` in the install directory. Core migration `008` copies it here at startup (an existing `data/config/plugins.json` wins) and renames the old file to `config/plugins.migrated.json`. Until the migration has run, the server, `npm run migrations` and `npm run doctor` read the old file. In Docker, a `config/` directory you mounted into the container is picked up the same way on the first start of the new image; from then on the file is in the data volume and in snapshots.
+
+## Plugin chat context
+
+`config/plugin-context.json` holds the owner's choices from **Plugins › Connections** for plugins that add context to chat prompts (the `chatContext` capability), written atomically:
+
+```json
+{ "enabled": true, "budgetTokens": 400, "timeoutMs": 1500, "plugins": { "void-plugin-livecode": true, "void-plugin-example": false } }
+```
+
+- `enabled` switches all plugin context off; `budgetTokens` (50-4000) is what all plugin context together may use in a prompt, headings and wrappers included; `timeoutMs` (100-10000) is how long chat waits for the providers.
+- `plugins` holds the owner's switch per plugin. A plugin without an entry adds context only when it ships with void-server (`plugins/`); a user-installed plugin waits until you turn it on.
+- A missing file or an out-of-range value reads as the default. Nothing else is stored: a provider's last run is kept in memory for the Connections tab, and what a chat reply received is recorded on the message (`pluginContext`, see [Chats](#chats)).
+
+`config/plugin-federation.json` holds the owner's choices from **Plugins › Connections** for plugins with the `federation` capability, `{ "plugins": { "<plugin-name>": true|false } }`, written atomically. Without a choice, in-tree plugins may message peers and user-installed plugins may not.
+
+The plugin bus keeps no files: link counters on the Connections tab are in memory and start at zero after a restart.
 
 ## Dashboard layout
 
@@ -206,11 +224,22 @@ Each chat is a folder, `data/chats/<id>/`:
 
 - `chat.json` is the chat: its metadata, every message (a tree, so a chat can branch) and the fold state of each branch. It is the only copy of the conversation. Every change is written to a temporary file and renamed over it, and changes to one chat are applied one at a time, so a reply arriving while the chat is renamed (or two tabs sending at once) loses nothing.
 - An assistant message that had memories in its prompt carries `citations`: one entry per memory, with its label, id, whether and where the reply cites it, and a preview of its text ([MEMORIES.md](MEMORIES.md#citations)).
-- `turns/<NNNN>/` holds the debug log of one turn: `request.json` (the compiled prompt sent to the AI, with the recalled memories in it), `response.json` (what came back) and `memory.json` (memories recalled and created, how each scored, the memory budget and what it left out, and the citations). Only the most recently written turns of a chat are kept: 50 by default, set with `turnLogs.keep` in `chat-settings.json` (0 to 1000; `0` writes no turn logs). The cap is applied when a turn starts, so an older chat is trimmed the next time it is used. The owner can read them: `GET /api/chat/<id>/turns` lists a chat's logged turns, most recent first, and `GET /api/chat/<id>/turns/<n>` returns one. Change the cap with `PUT /api/chat/settings` and `{ "turnLogs": { "keep": 20 } }`.
+- An assistant message whose prompt had plugin context (the `chatContext` capability) carries `pluginContext`: one entry per provider that ran, `{ plugin, provider, status, tokens, requestedTokens, maxTokens, truncated, durationMs, signals, error, text, ref, label, cited, spans }` ([CHAT.md](CHAT.md#plugin-context)). `text` is the exact text a sent block carried (null for one left out), at most the plugin context budget in all. With citations on, a sent block has `ref` (`P1`, ...), `label` (`P1-k3f9`), `cited` and `spans`, as memory citations do. Replies written before plugin citations have no `text`, `ref` or `label`. A reply to a message sent with `usePluginContext: false` carries `pluginContextOff: true`, so **Try again** leaves plugin context out too.
+- An assistant message whose model wrote reasoning (`<think>` blocks) keeps it as `thinking`, apart from `content` (at most 20,000 characters); it is never sent back to the model. A reply written by **Try again** carries `retryOf`, the id of the reply it was tried against, and sits on its own branch forked at the question ([CHAT.md](CHAT.md#trying-again)).
+- `turns/<NNNN>/` holds the debug log of one turn: `request.json` (the compiled prompt sent to the AI, with the recalled memories and plugin context in it, and `pluginContext`, the same entries as on the message), `response.json` (what came back) and `memory.json` (memories recalled and created, how each scored, the memory budget and what it left out, and the citations). Only the most recently written turns of a chat are kept: 50 by default, set with `turnLogs.keep` in `chat-settings.json` (0 to 1000; `0` writes no turn logs). The cap is applied when a turn starts, so an older chat is trimmed the next time it is used. The owner can read them: `GET /api/chat/<id>/turns` lists a chat's logged turns, most recent first, and `GET /api/chat/<id>/turns/<n>` returns one. Change the cap with `PUT /api/chat/settings` and `{ "turnLogs": { "keep": 20 } }`.
 
 `data/chat-index.json` is a cache of what the chat list shows (title, template, dates, message and branch counts), so listing chats does not read every conversation. Each entry records the size, modification time and inode of the `chat.json` it was built from; on every listing the entries are checked against the files, and a missing or outdated entry is rebuilt from its `chat.json`. Deleting the index, restoring chats from a backup or editing a `chat.json` by hand is therefore safe: the next listing puts it right. Nothing is stored only in the index.
 
 Chats saved by earlier versions need no migration step: a single-file chat (`data/chats/<id>.json`) is moved into its folder the first time it is listed or opened, and a chat with a flat message list is converted to the tree format the first time it is opened.
+
+## Dictation
+
+Local speech to text for the mic in Chat ([CHAT.md](CHAT.md#voice), [ADR 0032](decisions/0032-local-dictation-with-whisper-cpp.md)) keeps two things in `data/speech/`, and never a recording:
+
+- `settings.json`: `{ mode, whisper, model, language, nativeSince }`. `mode` is `docker` (the default: whisper.cpp in the `void-whisper:local` sandbox image) or `native` (the owner's own `whisper-cli`; `nativeSince` is when that was chosen). `whisper` is that program's absolute path, or `null` to find it on `PATH`. `model` is one of `tiny.en`, `base.en` (the default), `base` and `small`; `language` is `auto` or a code such as `de` (English-only models always use `en`). Written by `PUT /api/speech/settings`; delete the file to go back to the defaults.
+- `models/ggml-<id>.bin`: the model files the owner downloaded in Settings › AI › Software, each from one pinned revision of the whisper.cpp model repository and kept only when its SHA-256 matches (a download in progress is `<file>.partial`). Delete one to free the space; a file of the wrong size counts as not downloaded.
+
+Each recording is written to a temporary directory for whisper.cpp to read and removed when the text comes back (or the transcription fails).
 
 ## Chat folding
 
@@ -280,9 +309,44 @@ Memories waiting for review (see [MEMORIES.md](MEMORIES.md#memory-inbox)), writt
 - `tombstones` keep only a hash (of the text, or of the record CID for a correction) and when it was approved or dismissed (at most 500, for 30 days), so the same text is not held again in that time.
 - Nothing in the inbox is embedded or in Neo4j. Deleting the file drops every pending item and resets the setting to off.
 
+### Memory graph review (`data/memories/graph-review.json`)
+
+What the local model, or a federation peer's supersession, proposes about the memory graph, waiting for the owner ([MEMORIES.md](MEMORIES.md#graph-review)), written atomically:
+
+```json
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "review_0123456789abcdef",
+      "kind": "contradiction",
+      "origin": "scan",
+      "model": "Ollama (light)",
+      "reason": "One says tea, the newer one coffee",
+      "a": "mem_1", "b": "mem_2", "suggestion": "supersedes", "newer": "mem_2", "older": "mem_1",
+      "hash": "pair:mem_1|mem_2",
+      "createdAt": "2026-12-10T09:00:00.000Z"
+    }
+  ],
+  "tombstones": [{ "hash": "entity:ada lovelace", "at": "2026-12-10T09:05:00.000Z", "outcome": "dismissed" }],
+  "judged": [{ "hash": "pair:mem_3|mem_7", "at": "2026-12-10T09:06:00.000Z" }],
+  "waiting": [{ "newer": "fed_peer_9", "older": "fed_peer_4", "peer": "void-peer", "key": "<the peer's base58 public key>", "at": "2026-12-10T09:07:00.000Z" }]
+}
+```
+
+- `kind` is `contradiction` (`a`, `b`, `suggestion` `supersedes` or `contradicts`, `newer`, `older`), `relation` (`from`, `to`, `relation` `supports` or `elaborates`) `entity` (`entity: { name, kind }`, `memoryIds`) or `peer-revoked` (`newer`, `older`: a supersession the owner accepted from a peer that the peer no longer states; approving revokes it here, with the hash `revoked:pair:...`). `origin` is `chat`, `analyze`, `scan` or `peer` (a federation peer's supersession or `peer-revoked`, with `peer`, its server id).
+- No memory text is stored here: the review reads the memories from the graph when it lists them. `reason` is the model's one-line reason (at most 300 characters).
+- At most 200 items; while full, new proposals are refused. `tombstones` keep the decided pair of memory ids or the normalised entity name (at most 5000, no expiry), so a decision is not asked again. `judged` keeps the pairs a contradiction scan sent to the model, whatever it answered (at most 10,000, apart from the decisions so they never push one out), so the next scan does not send them again; a judged pair can still be proposed by a later analysis.
+- `waiting` holds the supersessions a federation peer sent, as this server's memory ids, with `key`, the public key that signed the export, until both memories are in the graph; then each becomes a `peer` item or is dropped ([FEDERATION.md](FEDERATION.md#supersession-between-servers)). A later export of that peer that no longer states a pair drops it. At most 1,000, the oldest dropped first. A file without it reads as empty.
+- Deleting the file drops the pending proposals and forgets the decisions; nothing in the graph changes.
+
+### Memory reasoning settings (`data/memories/reasoning.json`)
+
+`{ "analyzeChat": true, "preset": null, "tier": "light" }`: whether memories saved from chat are analysed, the local preset to use (`null` picks one: the chat preset when it is local, else the first enabled local preset) and its model tier. Written by `PUT /api/memories/reasoning/settings`; absent until the first change; a missing or bad value reads as its default.
+
 ### Federation peers (`data/federation/peers.json`)
 
-The authoritative list of federation peers (see [FEDERATION.md](FEDERATION.md#where-peers-are-stored)): a JSON array of peer records with `serverId`, `publicKey`, `endpoint`, `trustLevel` (`unknown`, `seen`, `verified`, `trusted` or `blocked`), `verifiedAt`, `healthScore`, `isProtected` and what the peer advertises about itself (`customName` and `version` are kept only as text, at most 64 characters).
+The authoritative list of federation peers (see [FEDERATION.md](FEDERATION.md#where-peers-are-stored)): a JSON array of peer records with `serverId`, `publicKey`, `endpoint`, `trustLevel` (`unknown`, `seen`, `verified`, `trusted` or `blocked`), `verifiedAt`, `healthScore`, `isProtected` and what the peer advertises about itself (`customName` and `version` are kept only as text, at most 64 characters). A record whose `publicKey` gives another server ID than its `serverId` (every void-server's ID is derived from its key) is left out when the file loads and is gone after the next save, with a notification.
 
 A record may also carry `reverify`: `{ "reason": "legacy-verification", "at": "<when it was reset>", "verifiedAt": "<the old verification time, if any>" }`. Core migration `011` adds it when it puts a peer that a release up to 0.17.5 marked `verified` (without checking a signature) back to `seen`; the server adds it likewise to such a level it finds only in the Neo4j copy. The Federation page shows **Re-verify** on those peers, and verifying the peer or setting it to `verified` or `trusted` removes the field. The migration changes `trustLevel`, `verifiedAt` and `reverify` of `verified` peers only, rewrites the file only when there is such a peer, and touches no other file.
 
@@ -349,7 +413,7 @@ The default file of `createTrustStore` (`server/lib/agent-safety/`): trust tiers
 
 | File | Contents |
 |------|----------|
-| `settings.json` | The owner's settings from the plugin page: on/off (off by default), dry run (on by default), guild id, channel allowlist (empty by default), name, persona template id, whether to store message text (off), unprompted-message settings (off) and rate-limit sizes. Written atomically, 0600. Never holds the bot token, which is the named secret `void-plugin-discord/DISCORD_BOT_TOKEN` in `secrets.json`. An unreadable file is logged and the safe defaults are used until the next save. |
+| `settings.json` | The owner's settings from the plugin page: on/off (off by default), dry run (on by default), guild id, channel allowlist (empty by default), name, persona template id, whether to store message text (off), live-code announcements (`announce`: `livecode` off by default and the `channelId` to post in), unprompted-message settings (off) and rate-limit sizes. Written atomically, 0600. Never holds the bot token, which is the named secret `void-plugin-discord/DISCORD_BOT_TOKEN` in `secrets.json`. An unreadable file is logged and the safe defaults are used until the next save. |
 | `state.json` | Rate-limit buckets (global and per channel) with their refill times, per-channel activity times (last human and bot message, recent bot message times) and per-person counters (first and last seen, message count, last reply; at most 1000 people). Written atomically, 0600, so a restart does not refill the buckets. A corrupt file starts fresh. |
 | `trust.json` | Trust tiers the owner set (by Discord user id), the guardian's good and bad counts behind each posture, and blocked message fingerprints (hashes only). Written atomically, 0600. |
 | `archive.jsonl` (+ `archive.1.jsonl`) | Append-only, one line per decision: time, code (`reply.sent`, `guard.in.deny`, ...), message, channel and user ids, tier, posture, reason or signal codes, lengths and 16-hex sha256 prefixes of the message and reply. Message and reply text are written only while **Store message text** is on. 0600; rotates to `archive.1.jsonl` at 5 MiB. Messages from channels outside the allowlist, direct messages, the bot's own and blocked people's messages are never written. |
@@ -373,9 +437,18 @@ The video is never copied: it is the renderer's file in `data/media/renders/` (s
 | Path | Contents |
 |------|----------|
 | `renders/<id>.png` | A rendered card, written atomically (0600). |
-| `renders/<id>.json` | Its record, written after the PNG (0600): `id`, `template`, `theme`, `size`, `width`, `height`, `fields` (the owner's text as typed, before inline tool calls were expanded), `bytes`, `sha256`, `createdAt`. |
+| `renders/<id>.json` | Its record, written after the PNG (0600): `id`, `template`, `theme`, `size`, `width`, `height`, `fields` (the owner's text as typed, before inline tool calls were expanded), `bytes`, `sha256`, `createdAt`, and `requestedBy` (the short name of the plugin that asked for it over the plugin bus, for example `livecode`; absent for cards made on the page). |
 
 Ids are `<base36 time>-<12 hex digits>`. At most 500 renders are kept; the page refuses new renders past that. Deleting a render from the page removes both files; deleting the directory forgets every render.
+
+### Peer chat (`data/void-plugin-chat/`)
+
+| Path | Contents |
+|------|----------|
+| `settings.json` | `enabled` (false until the owner turns peer chat on), `inbound` (`verified` or `allowlist`), `maxChars`, `perHour`, and `peers`: per server ID an `allow` (the peer's `publicKey` when it was allowed, `at`) and/or a `block` (`at`). |
+| `conversations/<serverId>.json` | One conversation per peer: `serverId`, `peerName` (the peer's advertised name when last seen), `createdAt` and `messages`. A message has `id`, `dir` (`in` or `out`), `text` (cleaned of control, bidirectional and invisible characters) and `at`; a received one also `sentAt`, `transport`, `verified`, `signals` (injection signal codes) and `memoryId` once saved as a memory; one of the owner's `status` (`sending`, `sent`, `failed`), `transport`, `deliveredAt`, `code` and `error`. |
+
+Both are written atomically and owner-only (0600). A conversation keeps at most 2000 messages and the directory at most 200 conversations; past that the page asks for a delete. Deleting a conversation removes its file (the peer keeps its own copy); the per-peer rate counts live in memory. See the [plugin README](../plugins/void-plugin-chat/README.md).
 
 ### Live code plugin (`data/void-plugin-livecode/`)
 
@@ -464,6 +537,22 @@ Every AI call (chat, prompt templates, plugin AI, preset tests) appends one JSON
 
 Optional fields: `plugin` (plugin AI calls), `costUsd` (when the backend reports a cost), `errorKind` (failed calls), `fallbackFrom` (the preset that was called when a fallback answered; `preset` is the one that answered), `truncated` (the reply hit the token limit) and `images` (how many images the call carried). Prompt, reply, image and error content are never written. The file is only appended to; delete it to reset the totals. Settings > AI > Usage and `GET /api/ai/usage` read it (see [AI-PROVIDERS.md](AI-PROVIDERS.md#usage-ledger)).
 
+### Response quality (`data/ai/quality.jsonl` and `data/ai/quality/`)
+
+`quality.jsonl` is the owner's quality signals about AI replies, one JSON line per signal, only ever appended:
+
+```json
+{"ts":"2026-12-12T09:00:00.000Z","kind":"rating","value":"up","chatId":"<chat id>","messageId":"msg-<uuid>","replyTs":"2026-12-11T18:20:00.000Z","preset":"claude-splash","model":"inkling-2-mini"}
+```
+
+`kind` is `rating` (`value` `up`, `down` or `none` for a rating taken back), `branched-from` (the owner forked at this reply) or `re-asked` (the owner used **Try again** on this reply, or forked back to before the question it answered). `replyTs` is when the reply was written; `preset` and `model` are the preset that answered and the model it reported. A later rating of the same reply supersedes the earlier one when the report is built; lines are never edited. Message text is never written. The chat message itself also carries the current `rating` and `ratedAt`. Delete the file to start the signals over.
+
+The server reads the file incrementally (only what was appended since its last read). When it passes 8 MiB it is moved to `quality-<YYYYMMDDTHHMMSS>.jsonl` in the same directory, which keeps the full history and is not read again, and `quality.jsonl` starts over with the newest signal per reply and kind, so the report does not change.
+
+`quality/bench.json` (optional, written by you) replaces the shipped bench prompt set (`data_template/quality/bench.json`): `{ "name", "prompts": [{ "id", "title", "prompt", "rubric" }] }`, 1-20 prompts, ids of lowercase letters, digits and `-`, prompt and rubric up to 4000 characters each. An invalid file is reported, never silently replaced by the shipped set.
+
+`quality/bench/<id>.json` is one bench run (`bench-YYYYMMDD-HHMMSS-<6 hex>`): status (`running`, `done`, `cancelled`, `failed`), start and end times, the prompt set's name, hash, source and size, the candidates and judge (`{ preset, tier }`), and per answer `{ candidate, promptId, ok, model, durationMs, answer | errorKind, error, score?, reason?, judgeError? }`. Answers are kept (up to 20,000 characters each), like chats. The file is rewritten after each answer. `quality/bench/index.json` holds each run's summary without answers (`{ version: 1, runs: { <id>: summary } }`); it is rebuilt from the run files if it is missing or unreadable. The newest 20 runs are kept: starting a run deletes the oldest beyond that. See [AI-PROVIDERS.md](AI-PROVIDERS.md#response-quality).
+
 ## Moods
 
 The mood library (Audio › Moods) is `data/audio/moods/<slug>.md`: markdown with `category`, `tags` and `energy` frontmatter, edited in place by `POST /api/audio/moods/update`. The shipped moods live in `data_template/audio/moods/`. At startup (and on the first mood read) every shipped mood missing from `data/audio/moods/` is copied in; a file that is already there is never overwritten, so your edits and your own moods stay as they are and new shipped moods arrive with updates. A shipped mood you delete comes back at the next start; to undo your edits to one, delete the file and restart. Up to v0.18 the moods were tracked in git under `data/audio/moods/`; they are now ignored like the rest of `data/` (the changelog entry for the move says what to do if you had edited any).
@@ -505,7 +594,7 @@ Where a track's code came from decides whether native SuperCollider runs it ([SE
 
 ### Audio samples (`data/audio/samples/`)
 
-Sample files for Strudel tracks: a track names `'samples/<file>'` (letters, digits, `.`, `_`, `-`, starting with a letter or digit, at most 127 characters, an audio extension, no subdirectories) and the renderer and the live player send the file with the page. **Audio › Samples** uploads, lists and deletes them ([MEDIA.md](MEDIA.md#samples)); files can also be copied in by hand, and the panel says when a name or a file's content keeps tracks from using it. Each file is the audio as uploaded (at most 16 MiB), with no metadata file beside it: which tracks use a file is read from their code when the list is shown. An upload never replaces a file of the same name, compared without case; hidden files (starting with `.`) and leftover `*.tmp` files are left out of the list. Deleting a file makes the tracks that use it fail their checks with `sample-missing` until a file of that name is back.
+Sample files for Strudel tracks: a track names `'samples/<file>'` (letters, digits, `.`, `_`, `-`, starting with a letter or digit, at most 127 characters, an audio extension, no subdirectories) and the renderer and the live player send the file with the page. **Audio › Samples** uploads, lists and deletes them ([MEDIA.md](MEDIA.md#samples)); files can also be copied in by hand, and the panel says when a name or a file's content keeps tracks from using it. Each file is the audio as uploaded (at most 16 MiB), with no metadata file beside it: which tracks use a file is read from their code when the list is shown. An upload never replaces a file of the same name, compared without case; hidden files (starting with `.`) and leftover `*.tmp` files are left out of the list. Deleting a file makes the tracks that use it fail their checks with `sample-missing` until a file of that name is back. Files that came with a peer's Strudel track are named `<stem>-<12 hex of their sha256>.<ext>`, and the track's `provenance.samples` says which ([FEDERATION.md](FEDERATION.md#sample-files)).
 
 ### Audio engines (`data/vendor/`)
 

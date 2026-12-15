@@ -19,6 +19,7 @@ const { HttpError } = require('../lib/http-error');
 const { isSpaceId } = require('./memory-scope');
 const chatTree = require('./chat-tree');
 const { getChatSettings } = require('./chat-settings');
+const { qualitySignals, forkSignals, signalFor, RATINGS } = require('./ai/quality-signals');
 
 const { CURRENT_SCHEMA_VERSION, MAIN_BRANCH_ID } = chatTree;
 
@@ -374,6 +375,36 @@ async function getMessages(chatId, options = {}) {
 }
 
 /**
+ * Rate an AI reply: 'up' (useful), 'down' (a miss) or 'none' (take the rating back). The rating is kept on the
+ * message (rating, ratedAt) and appended to the quality signal log, where a later rating supersedes an earlier one.
+ * Throws an HttpError: 400 for a bad value or a message that is not a reply, 404 for a missing chat or message.
+ */
+async function rateMessage(chatId, messageId, value) {
+  if (!RATINGS.includes(value)) throw new HttpError(400, `rating must be one of: ${RATINGS.join(', ')}`);
+
+  let rated = null;
+  const result = await mutateChat(chatId, (chat) => {
+    const msg = Object.hasOwn(chat.messages || {}, messageId) ? chat.messages[messageId] : null;
+    if (!msg) throw new HttpError(404, `Message "${messageId}" not found`);
+    if (msg.role !== 'assistant') throw new HttpError(400, 'Only AI replies can be rated');
+
+    // An annotation, not a turn: the chat's updatedAt (its place in the chat list) stays as it is
+    if (value === 'none') {
+      delete msg.rating;
+      delete msg.ratedAt;
+    } else {
+      msg.rating = value;
+      msg.ratedAt = new Date().toISOString();
+    }
+    rated = msg;
+    return { success: true, message: msg };
+  }, { throwIfMissing: true });
+
+  await qualitySignals.record(signalFor('rating', chatId, rated, { value }));
+  return result;
+}
+
+/**
  * Clear all messages in a chat (resets all branches to empty) and remove its turn logs, whose
  * prompts would otherwise stay listed and turn numbers restart over them
  */
@@ -432,8 +463,11 @@ async function exportChat(chatId, format = 'json', branchId = null) {
     return { success: true, format: 'markdown', content: md };
   }
 
-  // Default: JSON (full chat including all branches)
-  return { success: true, format: 'json', content: JSON.stringify(chat, null, 2) };
+  // Default: JSON (full chat including all branches). A reply's reasoning stays in the chat's own file: an export
+  // carries what was said, not the model's working
+  const messages = Object.fromEntries(Object.entries(chat.messages || {})
+    .map(([id, { thinking: _thinking, ...msg }]) => [id, msg]));
+  return { success: true, format: 'json', content: JSON.stringify({ ...chat, messages }, null, 2) };
 }
 
 // ============================================================================
@@ -442,9 +476,84 @@ async function exportChat(chatId, format = 'json', branchId = null) {
 
 /**
  * Create a new branch forking from a specific message. Throws a 404 HttpError for a missing chat or fork point.
+ * The fork is also a quality signal about the replies around the fork point (ai/quality-signals.js).
  */
-function createBranch(chatId, options = {}) {
-  return mutateChat(chatId, chat => chatTree.createBranch(chat, options), { throwIfMissing: true });
+async function createBranch(chatId, options = {}) {
+  let signals = [];
+  const result = await mutateChat(chatId, (chat) => {
+    // Read before the branch is added: the signals describe the branch being left
+    signals = forkSignals(chat, chatId, options.forkPointMessageId);
+    return chatTree.createBranch(chat, options);
+  }, { throwIfMissing: true });
+  await qualitySignals.recordAll(signals);
+  return result;
+}
+
+// "Try again N": one more than the highest N among the chat's branch names and the replies the question already has
+function retryBranchName(chat, question) {
+  const replies = chatTree.getChildren(chat, question.id).filter(m => m.role === 'assistant').length;
+  const named = chat.branches
+    .map(b => /^Try again (\d+)$/.exec(b.name || '')?.[1])
+    .filter(Boolean)
+    .map(Number);
+  return `Try again ${Math.max(replies, ...named) + 1}`;
+}
+
+// A new branch forked at the question, named for a retry (not made active)
+const addRetryBranch = (chat, question) =>
+  chatTree.createBranch(chat, { forkPointMessageId: question.id, name: retryBranchName(chat, question) }).branch;
+
+/**
+ * Start a "try again" on an AI reply: a new branch forked at the question the reply answered, for
+ * prompt-executor.retryReply to answer. The branch is not made active until its reply lands (finishRetry), so
+ * messages sent meanwhile keep going to the branch the owner is on. Returns { chat, branch, reply, question }.
+ * Throws an HttpError: 404 for a missing chat or message, 400 for a message that is not an AI reply answering a
+ * question. Nothing is recorded as a quality signal here: the retry does that once it has an answer.
+ */
+function startRetry(chatId, replyId) {
+  return mutateChat(chatId, (chat) => {
+    const reply = Object.hasOwn(chat.messages || {}, replyId) ? chat.messages[replyId] : null;
+    if (!reply) throw new HttpError(404, `Message "${replyId}" not found`);
+    if (reply.role !== 'assistant') throw new HttpError(400, 'Only AI replies can be tried again');
+    const question = reply.parentId ? chat.messages[reply.parentId] : null;
+    if (question?.role !== 'user') throw new HttpError(400, 'This reply does not answer a message');
+
+    return { success: true, chat, branch: addRetryBranch(chat, question), reply, question };
+  }, { throwIfMissing: true });
+}
+
+/**
+ * Store a retry's reply as a child of the question, on the retry branch, and make that branch active. Should the
+ * branch no longer end at the question (something was added to it meanwhile), or be gone, the reply goes on a
+ * fresh retry branch instead, so nothing already there moves. Returns { success, message, chat, branch }; a
+ * missing chat or question is a 404 HttpError.
+ */
+function finishRetry(chatId, branchId, questionId, message) {
+  return mutateChat(chatId, (chat) => {
+    const question = Object.hasOwn(chat.messages || {}, questionId) ? chat.messages[questionId] : null;
+    if (!question) throw new HttpError(404, `Message "${questionId}" not found`);
+
+    let branch = chat.branches.find(b => b.id === branchId);
+    if (branch?.tipMessageId !== questionId) branch = addRetryBranch(chat, question);
+    const added = chatTree.addMessage(chat, message, { branchId: branch.id, parentId: questionId });
+    chatTree.setActiveBranch(chat, branch.id);
+    return { success: true, message: added.message, chat, branch };
+  }, { throwIfMissing: true });
+}
+
+/**
+ * Undo startRetry after a failed attempt: remove the retry branch while it still ends at its fork point (nothing
+ * was added to it). Never throws.
+ */
+function abandonRetry(chatId, branchId) {
+  return mutateChat(chatId, (chat) => {
+    const branch = chat.branches.find(b => b.id === branchId);
+    if (!branch || branch.tipMessageId !== branch.forkPointMessageId) return { success: false };
+    return chatTree.deleteBranch(chat, branchId, false);
+  }).catch(err => {
+    console.log(`⚠️ Empty retry branch ${branchId} of chat ${chatId} was not removed: ${err.message}`);
+    return { success: false };
+  });
 }
 
 /**
@@ -593,12 +702,16 @@ module.exports = {
   deleteChat,
   addMessage,
   getMessages,
+  rateMessage,
   clearMessages,
   getChatHistory,
   setFoldState,
   exportChat,
   // Branch management
   createBranch,
+  startRetry,
+  finishRetry,
+  abandonRetry,
   setActiveBranch,
   updateBranch,
   deleteBranch,

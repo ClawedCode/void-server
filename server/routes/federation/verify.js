@@ -3,12 +3,16 @@
 // /verify/respond); no route lets a caller verify itself.
 
 const express = require('express');
-const { getFederationService, VERIFY_PROTOCOL, isChallengeField } = require('../../services/federation/federation-service');
+const { protocol } = require('@clawedcode/federation-bootstrap');
+const { getFederationService } = require('../../services/federation/federation-service');
 const { requireFederationRole } = require('../../middleware/federation-auth');
 const { getMemorySyncService } = require('../../services/federation/memory-sync-service');
 const audioSyncService = require('../../services/federation/audio-sync-service');
-const { peerHasTrust, proofTimestamp, isFresh, useProofOnce, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('../../services/federation/peer-trust');
+const { peerHasTrust, DATA_MESSAGE_TYPES, DATA_TRUST_LEVELS } = require('../../services/federation/peer-trust');
+const { openSecureMessage, envelopeError, sealReply } = require('../../services/federation/secure-message');
+const { PLUGIN_MESSAGE, dispatchPluginMessage } = require('../../services/federation/plugin-message-hook');
 const audit = require('../../services/audit-log');
+const { sendAnswer } = require('./shared');
 
 const router = express.Router();
 
@@ -16,73 +20,36 @@ const router = express.Router();
 // Signs the caller's challenge together with both server IDs. Trust is never changed here: a server
 // raises a peer's trust only in its own /verify-peer, after checking such an answer.
 router.post('/verify/respond', (req, res) => {
-  const { challenge, serverId } = req.body || {};
-
-  if (!isChallengeField(challenge) || !isChallengeField(serverId)) {
-    return res.status(400).json({ success: false, error: 'challenge and serverId (the verifying server) required' });
-  }
-
-  const federation = getFederationService();
-
-  res.json({
-    success: true,
-    protocol: VERIFY_PROTOCOL,
-    response: federation.answerChallenge(challenge, serverId),
-    serverId: federation.identity.serverId,
-    publicKey: federation.identity.publicKey
-  });
+  // The federation service starts only for a request that passed the checks
+  sendAnswer(res, protocol.verifyRespond(() => {
+    const federation = getFederationService();
+    return { identity: federation.identity, answer: (challenge, verifierId) => federation.answerChallenge(challenge, verifierId) };
+  }, req.body));
 });
 
 // POST /api/federation/message - Receive an encrypted message from a peer
 router.post('/message', async (req, res) => {
-  const { fromServerId, encrypted, signature } = req.body;
-
-  if (!fromServerId || !encrypted || !signature) {
-    return res.status(400).json({ success: false, error: 'fromServerId, encrypted, and signature required' });
+  const malformed = envelopeError(req.body);
+  if (malformed) {
+    return res.status(malformed.status).json({ success: false, error: malformed.error });
   }
 
   const federation = getFederationService();
-  const peer = federation.getPeer(fromServerId);
-
-  if (!peer) {
-    return res.status(404).json({ success: false, error: 'Unknown peer' });
+  const opened = openSecureMessage(federation, req.body);
+  if (!opened.ok) {
+    return res.status(opened.status).json({ success: false, error: opened.error });
   }
 
-  // Verify signature
-  if (!federation.verify(encrypted, signature, peer.publicKey)) {
-    console.log(`❌ Invalid signature from ${fromServerId}`);
-    return res.status(401).json({ success: false, error: 'Invalid signature' });
-  }
-
-  if (peer.trustLevel === 'blocked') {
-    console.log(`❌ Message from ${fromServerId} refused: blocked`);
-    return res.status(403).json({ success: false, error: 'Peer is blocked' });
-  }
-
-  // Decrypt message
-  const message = federation.decrypt(encrypted, peer.publicKey);
-
-  if (!message) {
-    console.log(`❌ Failed to decrypt message from ${fromServerId}`);
-    return res.status(400).json({ success: false, error: 'Decryption failed' });
-  }
-
-  // A message carries the time it was made (sendSecureMessage) and is accepted once while that time
-  // is fresh: a captured one cannot be sent again, now or later. The nonce it was encrypted under
-  // tells messages apart.
-  const sentAt = proofTimestamp(message.timestamp);
-  const replayed = isFresh(sentAt)
-    ? useProofOnce(fromServerId, `message:${encrypted.nonce}`, sentAt)
-    : { status: 403, error: 'Message is more than 5 minutes old or ahead: check the clocks of both servers' };
-  if (replayed) {
-    console.log(`❌ Message from ${fromServerId} refused: ${replayed.error}`);
-    return res.status(replayed.status).json({ success: false, error: replayed.error });
-  }
-
-  console.log(`✅ Received message from ${fromServerId}: ${message.type || 'unknown type'}`);
+  const { message, peer } = opened;
+  console.log(`✅ Received message from ${peer.serverId}: ${message.type || 'unknown type'}`);
 
   // Handle different message types
   const response = await handleFederationMessage(message, peer, federation);
+
+  // A plugin's answer goes back sealed and signed for the sender, bound to its message (secure-message.js)
+  if (message.type === PLUGIN_MESSAGE) {
+    return res.json(sealReply(federation, peer, req.body, response));
+  }
 
   res.json({
     success: true,
@@ -96,16 +63,7 @@ router.post('/message', async (req, res) => {
 // what this server sees itself (its own checks and messages, the relay).
 router.post('/ping', (req, res) => {
   const federation = getFederationService();
-
-  res.json({
-    success: true,
-    serverId: federation.identity.serverId,
-    // A DHT node's ID is the hash of this key: bootstrapping from this server needs it
-    publicKey: federation.identity.publicKey,
-    capabilities: federation.capabilities,
-    timestamp: new Date().toISOString(),
-    uptime: process.uptime()
-  });
+  sendAnswer(res, protocol.pingResponse({ identity: federation.identity, capabilities: federation.capabilities }));
 });
 
 // POST /api/federation/secure-message - Send a secure message to a peer
@@ -194,7 +152,7 @@ router.post('/test-crypto', requireFederationRole('admin'), (req, res) => {
 /**
  * Handle incoming federation messages
  */
-async function handleFederationMessage(message, peer, federation) {
+async function handleFederationMessage(message, peer, federation, options = {}) {
   if (DATA_MESSAGE_TYPES.has(message.type) && !peerHasTrust(peer, DATA_TRUST_LEVELS)) {
     console.log(`❌ ${message.type} refused: peer ${peer.serverId} is ${peer.trustLevel || 'unknown'}`);
     return {
@@ -258,6 +216,11 @@ async function handleFederationMessage(message, peer, federation) {
         ...audioResult
       };
     }
+
+    // A message for a plugin (the federation capability): the plugin's handler answers, or the
+    // registry refuses it when no loaded plugin takes that kind
+    case PLUGIN_MESSAGE:
+      return dispatchPluginMessage(message, peer, { transport: options.transport || 'direct' });
 
     case 'capability_check':
       return {

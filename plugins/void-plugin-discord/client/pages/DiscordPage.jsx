@@ -4,7 +4,7 @@ import { useVisibleRefetch } from '@void/hooks/useVisibleRefetch';
 import { PageHeader, StatsCard, Tabs, Spinner } from '@void/components/ui';
 import { connectionView, workerView } from '../lib/view.js';
 import { usePluginApi } from '@void/contexts/PluginContext';
-import { OverviewTab, ChannelsTab, BehaviourTab } from '../components/SettingsTabs.jsx';
+import { OverviewTab, ChannelsTab, BehaviourTab, AnnounceSection } from '../components/SettingsTabs.jsx';
 import { PeopleTab, OutboxTab, ArchiveTab } from '../components/ActivityTabs.jsx';
 
 const TABS = [
@@ -127,7 +127,12 @@ export default function DiscordPage() {
           <Tabs tabs={TABS} value={tab} onChange={setTab} label="Discord sections" testId="discord-tabs" />
 
           {tab === 'overview' && <OverviewTab status={status} saveSettings={saveSettings} refresh={refresh} />}
-          {tab === 'channels' && <ChannelsTab settings={status.settings} saveSettings={saveSettings} />}
+          {tab === 'channels' && (
+            <div className="space-y-6">
+              <ChannelsTab settings={status.settings} saveSettings={saveSettings} />
+              <AnnounceSection settings={status.settings} saveSettings={saveSettings} />
+            </div>
+          )}
           {tab === 'behaviour' && <BehaviourTab settings={status.settings} saveSettings={saveSettings} />}
           {tab === 'people' && <PeopleTab />}
           {tab === 'outbox' && <OutboxTab dryRun={status.settings.dryRun} onChange={refresh} />}

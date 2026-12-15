@@ -9,6 +9,7 @@ const express = require('express')
 const { CAPABILITIES, loadPlugins, getLoadFailures, toPublicPlugin, normalizeBodyLimit, normalizeActions, normalizeWidgets, unloadPlugin, stopWorkers } = require('../../server/plugin-loader')
 const { createToolRegistry } = require('../../server/services/mcp/tool-registry')
 const { createScheduler } = require('../../server/services/scheduler')
+const { createFederationMessages } = require('../../server/services/plugin-api/plugin-federation')
 const { resolveServerEntry } = require('../../server/lib/plugin-manifest')
 const { compareVersions } = require('../../server/lib/compare-versions')
 const { tmpDir } = require('./helpers/tmp-dir')
@@ -100,6 +101,8 @@ test('every in-tree plugin loads through the real loader and registers what its 
   const incidents = { report: async () => {}, resolve: async () => {} }
   // Services behind capabilities are inert fakes; the loader never reaches Neo4j, a model server or IPFS.
   const features = { isEnabled: () => false, subscribe: () => () => {} }
+  // Plugin messages to federation peers: a registry of its own whose federation is off and never read
+  const federationMessages = createFederationMessages({ federation: () => { throw new Error('federation is not reached in the contract test') }, isEnabled: () => false })
   const core = {
     dataRoot,
     pluginDirs: [PLUGINS_DIR],
@@ -123,7 +126,8 @@ test('every in-tree plugin loads through the real loader and registers what its 
     queues: {},
     audioLibrary: {},
     checkout: { root: dataRoot, isTestCheckout: false, agents: () => [], runAgent: async () => ({ success: false }) },
-    audit: { record: async () => {} }
+    audit: { record: async () => {} },
+    federationMessages
   }
   // Whatever a plugin started on load is stopped through the loader's own unload path
   t.after(async () => {
@@ -156,6 +160,14 @@ test('every in-tree plugin loads through the real loader and registers what its 
     // A "worker" plugin registers one; others never have a worker status
     assert.equal(toPublicPlugin(entry).worker !== undefined, (manifest.capabilities ?? []).includes('worker'), `${label}: worker registered iff declared`)
     assert.ok(lines.some(l => l.includes(`Loaded ${entry.name}`) && l.includes('(client only)') === !manifest.server), `${label}: client-only iff no server entry`)
+  }
+
+  // Only plugins that declare the federation capability take federation messages, under their own short name
+  const declaresFederation = pluginNames.filter(n => (manifestOf(n).capabilities ?? []).includes('federation'))
+  for (const { plugin, short, kinds } of federationMessages.list()) {
+    assert.ok(declaresFederation.includes(plugin), `${plugin} takes federation messages without declaring the capability`)
+    assert.equal(short, plugin.replace('void-plugin-', ''))
+    assert.ok(kinds.length > 0 && kinds.length <= 10, plugin)
   }
 
   // A plugin with a server entry mounts something on the app

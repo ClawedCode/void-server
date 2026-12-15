@@ -10,6 +10,7 @@ const path = require('path')
 if (!process.env.VOID_DATA_DIR) process.env.VOID_DATA_DIR = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mem-embedding-')), 'data')
 
 const test = require('node:test')
+const { utcInstant } = require('../../server/lib/neo4j-time')
 const assert = require('node:assert/strict')
 const express = require('express')
 const neo4jDriver = require('neo4j-driver')
@@ -221,6 +222,7 @@ test('the graph query projects only what the graph shows and is capped at the ne
   const reads = []
   const rows = [
     { id: 'mem_c', category: 'void', stage: neo4jDriver.int(2), timestamp: '2026-03-01T00:00:00Z', tags: ['x'], contentPreview: 'third',
+      importance: 0.9, source: 'chat', recorded: true, withdrawn: false, merged: neo4jDriver.int(2),
       relationships: [{ type: 'relates_to', target: 'mem_b', user: false }, { type: 'mentions', target: '@ana', user: true }] },
     { id: 'mem_b', category: 'glitch', stage: neo4jDriver.int(1), timestamp: '2026-02-01T00:00:00Z', tags: null, contentPreview: 'second',
       relationships: [{ type: 'relates_to', target: 'mem_a', user: false }, { type: 'mentions', target: '@ana', user: true }] },
@@ -230,6 +232,7 @@ test('the graph query projects only what the graph shows and is capped at the ne
     isAvailable: async () => true,
     read: async (cypher, params) => {
       reads.push({ cypher, params })
+      if (cypher.includes('AS total')) return [{ total: neo4jDriver.int(rows.length) }]
       return rows.slice(0, num(params.limit))
     }
   })
@@ -242,10 +245,14 @@ test('the graph query projects only what the graph shows and is capped at the ne
   assert.doesNotMatch(cypher, /RETURN m(?![.\w])|embedding|m\s*\{\s*\.\*/, 'no whole node, no embedding')
 
   assert.equal(capped.truncated, true)
+  assert.equal(capped.total, 3, 'a truncated graph says how many memories there are')
   assert.equal(capped.limit, 2)
+  assert.deepEqual(capped.scope, { category: null, from: null, to: null })
   assert.deepEqual(capped.nodes, [
-    { id: 'mem_c', type: 'memory', category: 'void', stage: 2, timestamp: '2026-03-01T00:00:00Z', tags: ['x'], contentPreview: 'third' },
-    { id: 'mem_b', type: 'memory', category: 'glitch', stage: 1, timestamp: '2026-02-01T00:00:00Z', tags: [], contentPreview: 'second' },
+    { id: 'mem_c', type: 'memory', category: 'void', stage: 2, timestamp: '2026-03-01T00:00:00Z', tags: ['x'], importance: 0.9,
+      source: 'chat', recorded: true, withdrawn: false, merged: 2, superseded: false, contentPreview: 'third' },
+    { id: 'mem_b', type: 'memory', category: 'glitch', stage: 1, timestamp: '2026-02-01T00:00:00Z', tags: [], importance: 0.5,
+      source: 'manual', recorded: false, withdrawn: false, merged: 0, superseded: false, contentPreview: 'second' },
     { id: '@ana', type: 'user', username: 'ana' }
   ])
   // mem_b -> mem_a is left out: mem_a is beyond the cap
@@ -257,5 +264,75 @@ test('the graph query projects only what the graph shows and is capped at the ne
 
   const all = await memoryService.getGraphData({ limit: 3 })
   assert.equal(all.truncated, false)
+  assert.equal(all.total, 3)
   assert.equal(all.nodes.filter(n => n.type === 'memory').length, 3)
+
+  // A scope filters before the cap, and its count uses the same filter
+  reads.length = 0
+  const scope = { category: 'void', from: '2026-01-01', to: '2026-03-01' }
+  const scoped = await memoryService.getGraphData({ limit: 1, scope })
+  assert.deepEqual(scoped.scope, scope)
+  assert.equal(reads.length, 2)
+  for (const read of reads) {
+    assert.match(read.cypher, /MATCH \(m:Memory\)\s+WHERE coalesce\(m\.category, 'uncategorized'\) = \$scopeCategory AND /)
+    assert.ok(read.cypher.includes(`${utcInstant('m')} >= datetime($scopeFrom) AND ${utcInstant('m')} < datetime($scopeTo)`))
+    assert.equal(read.params.scopeCategory, 'void')
+    assert.equal(read.params.scopeFrom, '2026-01-01')
+    assert.equal(read.params.scopeTo, '2026-03-01')
+  }
+})
+
+test('the graph carries entities, supersession, contradictions, typed relations and revoked links (ADR 0021)', async (t) => {
+  const rows = [
+    { id: 'new', category: 'void', stage: 1, timestamp: '2026-03-01T00:00:00Z', tags: [], contentPreview: 'coffee', superseded: false,
+      relationships: [
+        { type: 'supersedes', target: 'old', user: false, revoked: false },
+        { type: 'contradicts', target: 'other', user: false, revoked: false },
+        { type: 'relates_to', target: 'old', user: false, kind: 'supports', revoked: true },
+        { type: 'mentions', target: 'ent_000000000001', user: false, entity: { name: 'Ada', kind: 'person' }, revoked: false }
+      ] },
+    { id: 'old', category: 'void', stage: 1, timestamp: '2025-03-01T00:00:00Z', tags: [], contentPreview: 'tea', superseded: true,
+      relationships: [{ type: 'mentions', target: 'ent_000000000001', user: false, entity: { name: 'Ada', kind: 'person' }, revoked: true }] },
+    { id: 'other', category: 'void', stage: 1, timestamp: '2025-01-01T00:00:00Z', tags: [], contentPreview: 'x', superseded: false, relationships: [] }
+  ]
+  const reads = []
+  patch(t, getNeo4jService(), { isAvailable: async () => true, read: async (cypher, params) => { reads.push(cypher); return rows.slice(0, num(params.limit)) } })
+  const graph = await memoryService.getGraphData({ limit: 10 })
+  assert.match(reads[0], /\[r:RELATES_TO\|MENTIONS\|SUPERSEDES\|CONTRADICTS\]->\(target\)/)
+  assert.match(reads[0], /revoked: r\.revokedAt IS NOT NULL/)
+  assert.match(reads[0], /MATCH \(n:Memory\)-\[s:SUPERSEDES\]->\(m\) WHERE s\.revokedAt IS NULL AND NOT \(coalesce\(n\.source, ''\) = 'record' AND n\.recordWithdrawnAt IS NOT NULL/,
+    'a withdrawn import does not mark what it supersedes, as in recall')
+  assert.equal(graph.entitiesLeftOut, 0)
+  assert.deepEqual(graph.nodes.filter(n => n.type === 'entity'), [{ id: 'ent_000000000001', type: 'entity', name: 'Ada', entityKind: 'person' }], 'one node per entity')
+  assert.equal(graph.nodes.find(n => n.id === 'old').superseded, true)
+  assert.deepEqual(graph.edges, [
+    { source: 'new', target: 'old', type: 'supersedes' },
+    { source: 'new', target: 'other', type: 'contradicts' },
+    { source: 'new', target: 'old', type: 'relates_to', kind: 'supports', revoked: true },
+    { source: 'new', target: 'ent_000000000001', type: 'mentions' },
+    { source: 'old', target: 'ent_000000000001', type: 'mentions', revoked: true }
+  ])
+})
+
+test('the graph keeps the 500 most named entities and says how many it left out', async (t) => {
+  const mention = (n, revoked = false) => ({ type: 'mentions', target: `ent_${String(n).padStart(12, '0')}`, user: false, entity: { name: `E${n}`, kind: 'thing' }, revoked })
+  // Entity 0 is named by both memories, 1-599 once; 600 only by a revoked link
+  const rows = [
+    { id: 'a', category: 'void', stage: 1, timestamp: '2026-03-01T00:00:00Z', tags: [], relationships: [mention(0), ...Array.from({ length: 599 }, (_, i) => mention(i + 1)), mention(600, true)] },
+    { id: 'b', category: 'void', stage: 1, timestamp: '2026-02-01T00:00:00Z', tags: [], relationships: [mention(0)] }
+  ]
+  patch(t, getNeo4jService(), { isAvailable: async () => true, read: async (cypher, params) => rows.slice(0, num(params.limit)) })
+  const graph = await memoryService.getGraphData({ limit: 10 })
+  const entities = graph.nodes.filter(n => n.type === 'entity')
+  assert.equal(entities.length, 500)
+  assert.equal(graph.entitiesLeftOut, 101)
+  assert.ok(entities.some(n => n.name === 'E0'), 'the most named is kept')
+  assert.ok(!entities.some(n => n.name === 'E600'), 'one named only by a revoked link goes first')
+  const kept = new Set(entities.map(n => n.id))
+  assert.ok(graph.edges.every(e => e.type !== 'mentions' || kept.has(e.target)), 'no edge to an entity left out')
+})
+
+test('the graph answers 503 while Neo4j is offline instead of an empty graph', async (t) => {
+  patch(t, getNeo4jService(), { isAvailable: async () => false })
+  await assert.rejects(memoryService.getGraphData(), (err) => err.status === 503 && /Neo4j is not connected/.test(err.message))
 })

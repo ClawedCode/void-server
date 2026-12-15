@@ -39,6 +39,10 @@ const { createPluginAudio } = require('./services/plugin-api/plugin-audio');
 const { createPluginQueue } = require('./services/plugin-api/plugin-queue');
 const { createPluginCheckout } = require('./services/plugin-api/plugin-checkout');
 const { createWorkerSupervisor } = require('./services/plugin-api/plugin-worker');
+const { getPluginBus } = require('./services/plugin-api/plugin-bus');
+const { getChatContextRegistry } = require('./services/plugin-api/plugin-chat-context');
+const { getFederationMessages } = require('./services/plugin-api/plugin-federation');
+const { normalizeBusManifest, shortName } = require('./lib/plugin-bus-manifest');
 const { defaultRegistry: defaultToolRegistry } = require('./services/mcp/tool-registry');
 const { getIncidents } = require('./services/incident-service');
 const { SIZES: WIDGET_SIZES } = require('./services/dashboard-layout');
@@ -50,7 +54,7 @@ const { openPluginRoutes, closePluginRoutes, closeAllPluginRoutes } = require('.
 const IN_TREE_DIR = path.resolve(__dirname, '../plugins');
 const isInTree = (pluginPath) => path.dirname(fs.realpathSync(pluginPath)) === IN_TREE_DIR;
 
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs', 'queue', 'audio', 'checkout'];
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs', 'queue', 'audio', 'checkout', 'chatContext', 'bus', 'federation'];
 const PLUGIN_PREFIX = 'void-plugin-';
 
 // Manifest "bodyLimit" (e.g. "4mb"): JSON body cap for requests under the plugin's apiPath
@@ -68,7 +72,6 @@ const recordFailure = (pluginPath, name, reason) => {
   loadFailures.push({ name, reason: String(reason).split(parent).join('') });
 };
 
-const shortName = (pluginName) => pluginName.replace(PLUGIN_PREFIX, '');
 
 // Declared capabilities limited to the known set (manifest order, no duplicates)
 const normalizeCapabilities = (declared) =>
@@ -199,6 +202,28 @@ const unloadPluginJobs = (pluginName, core = {}) => schedulerFor(core).unregiste
 // MCP tools registered by plugins; core.toolRegistry overrides the shared registry (tests)
 const toolRegistryOf = (core = {}) => core.toolRegistry || defaultToolRegistry;
 
+// The plugin bus and the chat context providers; core.bus / core.chatContext override the shared ones (tests)
+const busOf = (core = {}) => core.bus || getPluginBus();
+const chatContextOf = (core = {}) => core.chatContext || getChatContextRegistry();
+// Plugin messages to and from federation peers; core.federationMessages overrides the shared registry (tests)
+const federationMessagesOf = (core = {}) => core.federationMessages || getFederationMessages();
+
+// Everything a plugin offers other parts of the server through capabilities goes when it unloads
+const dropConnections = (pluginName, core) => {
+  busOf(core).unregister(pluginName);
+  chatContextOf(core).unregisterPlugin(pluginName);
+  federationMessagesOf(core).unregisterPlugin(pluginName);
+};
+
+// Puts a plugin that declares the bus capability on the bus with its manifest's "bus" section (normalized), so
+// it can register handlers and listeners while its entry runs, and returns its endpoint
+function connectBus(core, pluginName, manifest) {
+  const { bus, rejected } = normalizeBusManifest(pluginName, manifest?.bus);
+  if (rejected.length) console.log(`⚠️ ${pluginName} declares invalid bus entries (ignored): ${rejected.join('; ')}`);
+  busOf(core).register(pluginName, bus);
+  return busOf(core).forPlugin(pluginName);
+}
+
 // ---- workers (the "worker" capability) ----
 // A plugin registers { start, stop } from its server entry; the loader runs it under a supervisor once the
 // plugin has loaded, while the plugin-workers feature is on, and stops it on unload, reload and shutdown.
@@ -300,7 +325,7 @@ const pluginAudit = (core, short) => (req, action, target = null, detail = {}) =
   return auditOf(core).record(req, `plugin.${short}.${action}`, target, detail);
 };
 
-function buildPluginContext({ manifest, pluginName, mountPath, core }) {
+function buildPluginContext({ manifest, pluginName, mountPath, core, inTree = false }) {
   const short = shortName(pluginName);
   const capabilities = normalizeCapabilities(manifest?.capabilities);
   const has = (capability) => capabilities.includes(capability);
@@ -369,7 +394,14 @@ function buildPluginContext({ manifest, pluginName, mountPath, core }) {
         })
         : undefined,
       // The install directory and the owner's CLI harness presets run in it; core.checkout overrides it (tests)
-      checkout: has('checkout') ? (core.checkout || createPluginCheckout()) : undefined
+      checkout: has('checkout') ? (core.checkout || createPluginCheckout()) : undefined,
+      // Context providers for chat prompts; providers of user-installed plugins wait for the owner's go-ahead
+      chatContext: has('chatContext') ? chatContextOf(core).forPlugin(pluginName, { inTree }) : undefined,
+      // Typed messages to and from other plugins, as both manifests declare
+      bus: has('bus') ? connectBus(core, pluginName, manifest) : undefined,
+      // Sealed messages to and from this server's federation peers, under the plugin's short name; a
+      // user-installed plugin's wait for the owner's go-ahead
+      federation: has('federation') ? federationMessagesOf(core).forPlugin(pluginName, { inTree }) : undefined
     },
     guards: { requireOwner },
     lib: {
@@ -495,6 +527,9 @@ async function loadPlugin(app, core, pluginPath) {
   }
 
   const widgets = pluginWidgets(pluginName, manifest);
+  if (manifest?.bus !== undefined && !capabilities.includes('bus')) {
+    console.log(`⚠️ ${pluginName} has a bus section but does not declare the bus capability (ignored)`);
+  }
 
   const bodyLimit = normalizeBodyLimit(manifest?.bodyLimit);
   if (manifest?.bodyLimit !== undefined && !bodyLimit) {
@@ -545,11 +580,14 @@ async function loadPlugin(app, core, pluginPath) {
   // Sync throws and async rejections both skip the plugin (and drop any MCP tools it registered first)
   toolRegistryOf(core).unregisterPlugin(pluginName);
   workerDefs.delete(pluginName);
+  dropConnections(pluginName, core);
+  const inTree = isInTree(pluginPath);
   const initError = await Promise.resolve()
-    .then(() => plugin?.(app, buildPluginContext({ manifest, pluginName, mountPath, app, core })))
+    .then(() => plugin?.(app, buildPluginContext({ manifest, pluginName, mountPath, app, core, inTree })))
     .then(() => null, err => err);
   if (initError) {
     toolRegistryOf(core).unregisterPlugin(pluginName);
+    dropConnections(pluginName, core);
     console.log(`❌ Failed to initialize ${pluginName}: ${initError?.message || initError}`);
     recordFailure(pluginPath, pluginName, `Failed to initialize: ${initError?.message || initError}`);
     if (capabilities.includes('schedule')) unloadPluginJobs(pluginName, core);
@@ -558,7 +596,7 @@ async function loadPlugin(app, core, pluginPath) {
   }
   if (workerDefs.has(pluginName)) createWorker(core, pluginName, mountPath);
 
-  if (isInTree(pluginPath)) {
+  if (inTree) {
     const opened = openPluginRoutes(pluginName, `/api${mountPath}`);
     if (opened.length) console.log(`🌐 ${pluginName} public routes: ${opened.join(', ')}`);
   }
@@ -617,6 +655,8 @@ async function loadPlugins(app, core) {
   loadFailures.length = 0;
   closeAllPluginRoutes();
   toolRegistryOf(core).clear();
+  busOf(core).clear();
+  chatContextOf(core).clear();
 
   for (const pluginPath of findPluginPaths(core.pluginDirs)) {
     // Anything unexpected (e.g. a malformed manifest.json) skips this plugin, not the rest
@@ -634,11 +674,13 @@ async function loadPlugins(app, core) {
   return loadedPlugins;
 }
 
-// A disabled or uninstalled plugin's public routes (owner gate), MCP tools, scheduled jobs and worker go away
-// at once; its routes stay (owner-only) until the restart. Resolves once its worker has stopped.
+// A disabled or uninstalled plugin's public routes (owner gate), MCP tools, scheduled jobs, bus endpoints, chat
+// context providers and worker go away at once; its routes stay (owner-only) until the restart. Resolves once
+// its worker has stopped.
 function unloadPlugin(pluginName, core = {}) {
   closePluginRoutes(pluginName);
   toolRegistryOf(core).unregisterPlugin(pluginName);
+  dropConnections(pluginName, core);
   unloadPluginJobs(pluginName, core);
   return stopWorker(pluginName);
 }

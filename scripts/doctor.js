@@ -11,6 +11,7 @@ const net = require('net')
 const childProcess = require('child_process')
 // Built-ins only, like this script
 const { exposedSecretFiles } = require('../server/lib/secret-files')
+const { normalizeBusManifest } = require('../server/lib/plugin-bus-manifest')
 
 const PROBE_TIMEOUT_MS = 3000
 const COMMAND_TIMEOUT_MS = 8000
@@ -23,7 +24,7 @@ const DEFAULT_EMBEDDING_MODEL = 'nomic-embed-text'
 
 // Keep in step with server/plugin-loader.js (a unit test compares them).
 const PLUGIN_PREFIX = 'void-plugin-'
-const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs', 'queue', 'audio', 'checkout']
+const CAPABILITIES = ['ai', 'render', 'broadcast', 'walkthrough', 'secrets', 'schedule', 'tools', 'memory', 'notify', 'worker', 'imagegen', 'datasets', 'media', 'ipfs', 'queue', 'audio', 'checkout', 'chatContext', 'bus', 'federation']
 const BODY_LIMIT_PATTERN = /^(\d{1,5})(kb|mb)$/
 const MAX_BODY_LIMIT_BYTES = 16 * 1024 * 1024
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/
@@ -298,6 +299,12 @@ const checkPlugin = (ctx, dir, disabled) => {
   if (unknown.length) notes.push(`unknown capabilities ignored: ${unknown.join(', ')}`)
   if (manifest?.bodyLimit !== undefined && !normalizeBodyLimit(manifest.bodyLimit)) {
     notes.push(`invalid bodyLimit ${JSON.stringify(manifest.bodyLimit)} ignored`)
+  }
+  if (manifest?.bus !== undefined) {
+    const declaresBus = Array.isArray(manifest.capabilities) && manifest.capabilities.includes('bus')
+    if (!declaresBus) notes.push('bus section ignored without the bus capability')
+    const { rejected } = normalizeBusManifest(name, manifest.bus)
+    if (declaresBus && rejected.length) notes.push(`invalid bus entries ignored: ${rejected.slice(0, 3).join('; ')}${rejected.length > 3 ? ` (+${rejected.length - 3} more)` : ''}`)
   }
   if (!manifest) notes.push('no manifest.json, loader defaults apply')
   const state = `${entry.file ? '' : ' (client only)'}${disabled ? ' (disabled)' : ''}`

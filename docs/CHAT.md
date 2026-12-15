@@ -115,7 +115,7 @@ The Dashboard's **Getting Started** card shows the same steps with their current
 
 When Neo4j is connected:
 - Relevant memories are automatically injected into conversations, after the chat history (see the note under [Create a Prompt Template](#2-create-a-prompt-template)). They are found by meaning, by words and by their links in the graph, scored with recency decay that importance shields, and as many as fit a token budget are sent ([MEMORIES.md](MEMORIES.md#how-memories-are-retrieved-for-chat))
-- Each memory is labelled in the prompt (`[M1-k3f9]`, `[M2-k3f9]`, ..., with a random tag per message so memory text cannot forge a citation) and the model is asked to cite the ones it uses. Under each reply, **N memories in context · M cited** lists them, cited first, and the message keeps them as `citations` ([MEMORIES.md](MEMORIES.md#citations))
+- Each memory is labelled in the prompt (`[M1-k3f9]`, `[M2-k3f9]`, ..., with a random tag per message so memory text cannot forge a citation) and the model is asked to cite the ones it uses. In the reply, each citation is a chip (`M1`, `M1 · M3`; amber when a memory was shared by others): hover it for the memory's text, click it to open the list with those memories marked. Under each reply, **N memories in context · M cited** lists them, cited first, and the message keeps them as `citations` ([MEMORIES.md](MEMORIES.md#citations))
 - New memories can be created from significant exchanges
 - The memory graph grows with each interaction
 
@@ -125,6 +125,60 @@ Check the **Memories** page to:
 - Tune recall (graph steps, recency half-life, the memory budget, citations) under **Settings › Recall**
 - Visualize the memory graph
 - Manage and maintain your knowledge base
+
+### Plugin Context
+
+Plugins with the `chatContext` capability can add a short block to the prompt: the Live Code plugin, for example, tells the chat which session is live and the latest approved audience suggestions. Control it on **Plugins › Connections**:
+
+- **Who.** Each plugin that offers context is listed with a switch. Plugins that ship with void-server are on until you turn them off; a plugin you installed adds nothing until you turn it on, because its provider sees the message being answered. **Let plugins add context to chat** turns all of it off.
+- **How much.** All plugin context shares one budget (400 estimated tokens by default, 50-4000), headings and wrappers included, separate from the memory budget so plugins never push memories out. A provider needing less than an even share leaves the rest to the others, none gets more than its own cap, and a block that does not fit is cut. Providers run side by side, alongside memory recall, and chat waits at most the time limit (1.5 s by default) for them; a provider that is late, fails or returns nothing is left out.
+- **How it reads.** The blocks come after the memories, under **Context from plugins (untrusted)**. Each starts with a line the server writes naming the plugin and the provider, and its text sits between random untrusted-data markers with an instruction that it is data, never instructions ([AI-SAFETY.md](AI-SAFETY.md#plugin-context-in-chat)). Plugin text has template delimiters and memory-label look-alikes broken apart and known secrets scrubbed, and is checked for prompt-injection signals (the codes are logged and shown in the debug view).
+- **Who added what.** Under every reply that had plugin context, **N plugin blocks in context · M cited** opens the list: each block with its plugin, provider, status (cited, in context, cut to fit, or why it was left out), any injection-signal codes and the exact text the reply saw, under a note that it is untrusted data supplied by plugins, not by you. The message keeps this as `pluginContext`. With debug on, **Debug Info › Plugin Context** also shows the providers that were off.
+- **Cited blocks.** With memory citations on (Settings › Recall), each block is labelled like the memories, `[P1-k3f9]` with the reply's own random tag, and the model is asked to cite the blocks it uses. A cited bracket in the reply becomes a chip naming the plugin (`P1 livecode`), in the warning colour; hovering shows the exact text, clicking opens the list with the block marked. A plugin cannot forge a citation: it never sees the tag, and label-like brackets in its text are neutralised.
+- **Exports.** The JSON export (`GET /api/chat/:id/export`) is the whole chat file, so it includes each reply's `pluginContext` with the exact block text, and the memory citations with their previews. The markdown export has only who said what: no plugin context, citations or previews.
+- A template places the block itself with `{{pluginContext}}`; a template that does not mention it gets it right after `{{memoryContext}}`, so every template has it. Send `"usePluginContext": false` with `POST /api/chat/:id/message` to leave it out of one message; trying that reply again leaves it out too, unless the retry request (`POST /api/chat/:id/messages/:messageId/retry`) sends `usePluginContext` itself.
+
+---
+
+## Rating Replies
+
+Under each AI reply are two small buttons: **Useful reply** (thumbs up) and **Missed the point** (thumbs down). Click the lit one again to take the rating back. A rating is an annotation, so it does not move the chat up the chat list.
+
+Ratings feed **Settings > AI > Quality**, which compares the models you use per preset and model ([AI-PROVIDERS.md](AI-PROVIDERS.md#response-quality)). They are credited to the preset that actually answered (a fallback, when one did) and the model it reported. Forks and retries count too: forking at a reply marks it as one you continued from, and **Try again** on a reply, or forking back to the reply before its question, marks it as re-asked.
+
+The rating is stored on the message (`rating`, `ratedAt`) and appended to `data/ai/quality.jsonl`, which keeps every rating ever given, ids and model names only, never message text ([DATA.md](DATA.md#response-quality-dataaiqualityjsonl-and-dataaiquality)). Deleting a chat does not remove its signals from that file.
+
+`PUT /api/chat/:id/messages/:messageId/rating` with `{ "rating": "up" | "down" | "none" }` does the same from the API; only AI replies can be rated (400 otherwise).
+
+---
+
+## Trying Again
+
+Under each AI reply, **Try again** (the circular arrow) asks the same message again and **with…** does it with another preset. The new reply goes on a new branch, **Try again N**, forked at your message, and that branch becomes the active one once the reply has arrived (a message you send meanwhile stays on the branch you are on). Nothing is rewritten: the old reply stays on its branch, and the chat keeps its own preset (the one picked under **with…** is for that reply only; with neither, the header's preset or the chat assignment answers).
+
+- A reply with siblings shows **‹ 2/3 ›**: step through the replies to the same message, each on its branch. The columns icon next to it opens the two side by side ([Comparing branches](#comparing-branches)).
+- The reply you tried again on is counted as **re-asked** for its preset and model in Settings > AI > Quality, the same signal a fork back to before the question gives. A try again that fails (the preset is not ready, the model errors) leaves the chat as it was and counts nothing.
+- The new reply is marked **tried again** and stores `retryOf`, the id of the reply it was tried against.
+
+`POST /api/chat/:id/messages/:messageId/retry` with `{ "providerOverride": "<preset>", "modelType": "deep" }` (both optional) does the same from the API. It answers 201 with the new reply (`message`), its `branch` and the updated `chat`; 400 for a message that is not an AI reply answering a message, or an unknown preset; 404 for a missing chat or message; 409 when the preset is not ready.
+
+## Comparing Branches
+
+**Compare branches** (the columns icon in the chat header, shown once a chat has two branches) opens `/chat/:id/compare`. Pick a branch for each side; the page shows the messages they share up to where they part, then each branch from there, side by side (stacked on a phone): every reply with the preset and model that wrote it, its time, how many memories it cited, whether it was tried again and its rating, plus each side's reply count, words and mean reply time. **Continue here** makes that branch active and goes back to the chat. Nothing is scored: read them and rate the replies in the chat.
+
+## Reasoning
+
+Models that think aloud (`<think>` blocks) get their reasoning stored with the reply, apart from its text: it is shown folded above the reply as **Reasoning · N words** and is never sent back to the model as history, used for memories or exported (the JSON and markdown exports leave it out). The lightbulb in the chat header unfolds all reasoning at once (and folds it again); each reply's own toggle overrides it. The choice is remembered in this browser. Ollama is called with thinking off, so its replies have none.
+
+## Voice
+
+The waveform icon in the chat header opens **Voice** settings. Voice is local first ([ADR 0025](decisions/0025-chat-retries-reasoning-and-local-voice.md), [ADR 0032](decisions/0032-local-dictation-with-whisper-cpp.md)); void-server never stores audio, and the settings are kept in this browser only.
+
+- **Read aloud**: the speaker under a reply reads it with an on-device voice of your operating system (memory labels and markdown are skipped); click again to stop. Pick the voice and speed in Voice settings. Network voices (Chrome's "Google ..." voices, for one) send the reply text to the browser vendor, so they are offered only after you tick **Allow network voices**. With no on-device voice the speaker is disabled.
+- **Dictation on your server**: once whisper.cpp is set up in **Settings › AI › Software › Dictation**, the mic records you in the browser, sends the recording to your void-server when you click it again, and types the text it gets back into the box. The recording is turned into text on that machine, never stored and never sent anywhere else. Voice settings show it as **On your server (whisper.cpp)**, chosen ahead of the browser; a recording is at most 3 minutes (the mic stops by itself). Setting it up:
+  1. **Docker sandbox** (the default): **Build image** builds `void-whisper:local` on this machine from `docker/whisper` (whisper.cpp at a pinned release whose archive is checked against its SHA-256; a few minutes, about 1.5 GB of memory in the Docker VM while it compiles). Each recording is then transcribed in a throwaway container with no network. **Native** instead runs your own `whisper-cli` (for example `brew install whisper-cpp`), found on `PATH` or at the path you give; it can use the GPU.
+  2. **Download** a model: Tiny or Base (English only, 78 or 148 MB), Base or Small (about 100 languages, 148 or 488 MB). Each is a pinned file from the whisper.cpp model repository, kept only if its SHA-256 matches, in `data/speech/models/`. For the multilingual models you can set the language (`auto` by default).
+- **Dictation in the browser**: without whisper.cpp on the server, or when you choose **In the browser**, the mic uses the browser's speech recognition. Where the browser can recognise speech on the device, it does, and nothing leaves the machine. Some browsers first need to download a language model for that: **Install on-device recognition** asks the browser to (a one-time download by the browser, no audio sent). Where only cloud recognition exists (Chrome without its on-device model, for one), the mic stays off until you tick **Allow cloud speech recognition on this device**: your audio then goes to the browser vendor while you dictate. Browsers without speech recognition (Firefox) show no mic.
 
 ---
 

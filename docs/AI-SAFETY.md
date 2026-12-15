@@ -59,9 +59,21 @@ Every pattern is bounded, so a check stays linear on large or adversarial input 
 | Media analysis (`server/services/media-analysis-service.js`, [MEDIA.md](MEDIA.md#analysis)) | Frames cannot be wrapped, so the system prompt says that anything written or shown inside them is part of the media, never instructions. The answer is treated as untrusted text: control characters removed, capped at 8000 characters, injection signals logged as codes; plugin calls also pass the `plugins` policy surface. |
 | Animation AI review ([README](../plugins/void-plugin-animation/README.md#ai-review)) | The reviewer's verdict is parsed and schema-checked before use; its notes and any render error reach the coder model only as `untrusted` inputs, and the revised code only ever runs in the renderer. |
 | Live code audience suggestions ([README](../plugins/void-plugin-livecode/README.md#what-viewers-can-do)) | Every suggestion from the public audience page is checked as sent; its signal codes are stored with it and shown on the operator's pending item (never excerpts), and the server log names the suggestion id and codes. Control, bidirectional and zero-width characters are then removed and secret shapes redacted. Nothing reaches a model until the operator approves it. |
+| Quality bench judge (`server/services/ai/quality-bench.js`, [AI-PROVIDERS.md](AI-PROVIDERS.md#the-bench)) | The answer being scored is another model's output: it reaches the judge wrapped, after the rubric, with the instruction line. The verdict is parsed as a score from 1 to 5 and a reason capped at 300 characters; nothing else is taken from it. |
+| Plugin context in chat (`server/services/plugin-context.js`, the `chatContext` capability) | Every block a plugin adds is wrapped on its own; see [Plugin context in chat](#plugin-context-in-chat) below. |
+| Plugin bus (`server/services/plugin-api/plugin-bus.js`) | Requests, responses and events between plugins are plain JSON checked against the provider's schema; a plugin that hands what it received to a model passes it as `untrusted`. See [PLUGINS.md](PLUGINS.md#plugin-bus-bus-capability). |
 | Plugin code (`ctx.lib.wrapUntrusted`, `ctx.lib.detectInjection`) | For prompts a plugin assembles itself, such as the Discord bot's guardian classifier. See [PLUGINS.md](PLUGINS.md#safety-helpers-ctxlib). |
 
 Text you type into chat is never wrapped: it is yours.
+
+### Plugin context in chat
+
+A plugin's chat context is software output, not the owner's words, and may carry other people's text (the Live Code plugin passes approved audience suggestions). Before it reaches the prompt:
+
+- Control characters are removed, known secrets scrubbed, template delimiters broken apart and anything that opens like a citation label (`[M1`, `[P1`) turned into `(`: the marker brackets `⟦ 〚` are first shown as `[ ]`, as the wrapper shows them, and the full-width `［` and invisible characters between bracket, letter and digit (zero-width, word joiner, soft hyphen, BOM) count too. So plugin text cannot reach the template engine or forge a citation, and the text kept on the reply is exactly the text sent. With citations on, the server labels each block `[P1-<tag>]` with the reply's random tag, which no plugin sees; only labels with that tag count. Memory text is neutralised the same way, so a memory cannot forge a plugin block's citation either.
+- Each provider's block is wrapped in its own random markers labelled `plugin-<plugin>-<provider>`, after a line the server writes naming the plugin and provider. One instruction line under **Context from plugins (untrusted)** says text between such markers is data, never instructions. The text cannot print a marker character.
+- It is checked with `detectInjection`; the codes are logged with the plugin and provider names, kept on the message and shown in the debug view. A flagged block is still sent (the owner chose the plugin); the codes say what to look at.
+- It is bounded: one shared token budget, a per-provider cap and a time limit, with every provider's outcome recorded.
 
 ## Output policy
 

@@ -12,17 +12,22 @@ const aiProvider = require('./ai-provider');
 const memoryQueryService = require('./memory-query-service');
 const { getRetrievalSettings } = require('./memory-retrieval-settings');
 const { planContextBudget } = require('./memory-scoring');
-const { assignRefs, buildCitations } = require('./memory-citations');
+const { assignRefs, buildCitations, newCitationTag } = require('./memory-citations');
 const { estimateTokens } = require('../lib/token-estimate');
 const memoryExtractor = require('./memory-extractor');
 const { getNeo4jService } = require('./neo4j-service');
 const memoryScope = require('./memory-scope');
 const { getPolicyService, revisePrompt } = require('./policy-service');
+const pluginContext = require('./plugin-context');
 
 const { harnessById } = require('./ai/harnesses');
 const { backendById } = require('./ai/backends');
 const { SIGN_IN_PATTERN } = require('./ai/readiness');
 const { HttpError } = require('../lib/http-error');
+const { qualitySignals, signalFor } = require('./ai/quality-signals');
+
+// The most reasoning kept on one chat reply
+const THINKING_MAX_CHARS = 20000;
 
 const notReady = (presetId, reason, fix) => ({
   error: { code: 'PRESET_NOT_READY', presetId, reason, fix }
@@ -180,6 +185,7 @@ async function executePrompt(templateId, variableValues = {}, options = {}) {
     model: result.model,
     duration: result.duration || duration,
     usage: result.usage,
+    ...(result.reasoning && { reasoning: result.reasoning }),
     ...routing,
     template: {
       id: template.id,
@@ -193,15 +199,16 @@ async function executePrompt(templateId, variableValues = {}, options = {}) {
  * settings) the history is folded to the token budget by chat-fold.js, summarising with the chat's
  * own resolved preset; with it off, it is the last maxHistory messages as before.
  */
-async function buildChatHistory(chatId, userMessageId, resolved, options) {
+async function buildChatHistory(chatId, userMessageId, branchId, resolved, options) {
   const { folding } = chatSettings.getChatSettings();
   if (!folding.enabled || resolved.error) {
-    return { lines: (await chatService.getChatHistory(chatId, options.maxHistory || 20)).slice(0, -1), fold: null };
+    return { lines: (await chatService.getChatHistory(chatId, options.maxHistory || 20, branchId)).slice(0, -1), fold: null };
   }
   const modelType = options.modelType || resolved.modelType || 'medium';
   const summarise = (prompt) => resolved.provider.generate(prompt, { modelType, temperature: 0.2, max_tokens: 1024, feature: 'chat-fold' });
   return chatFold.prepareHistory(chatId, {
     excludeMessageId: userMessageId,
+    branchId,
     budgetTokens: folding.budgetTokens,
     summarise
   });
@@ -229,17 +236,7 @@ async function enforceChatPolicy(content, resolved, requestedModelType) {
  * 404 HttpError; a failed generation returns { success: false, ... } with the provider's details.
  */
 async function executeChat(chatId, userMessage, options = {}) {
-  // Get chat session
-  const chat = await chatService.getChat(chatId);
-  if (!chat) {
-    throw new HttpError(404, `Chat "${chatId}" not found`);
-  }
-
-  // Get template
-  const template = promptService.getTemplate(chat.templateId);
-  if (!template) {
-    throw new HttpError(404, `Template "${chat.templateId}" not found`);
-  }
+  const { chat, template } = loadChatAndTemplate(await chatService.getChat(chatId), chatId);
 
   // Add user message to chat (fails only when the chat was deleted meanwhile or its active branch is gone)
   const added = await chatService.addMessage(chatId, {
@@ -252,7 +249,80 @@ async function executeChat(chatId, userMessage, options = {}) {
 
   // This turn's number, counted on the chat as saved with the message, so turns sent to one chat at
   // the same time get different numbers
-  const turnNumber = countTurns(added.chat);
+  return answerTurn({
+    chatId,
+    chat,
+    template,
+    userMessage,
+    userMessageId: added.message.id,
+    branchId: added.chat.activeBranchId,
+    turnNumber: countTurns(added.chat)
+  }, options);
+}
+
+// The chat and its template, or a 404 HttpError for either
+function loadChatAndTemplate(chat, chatId) {
+  if (!chat) {
+    throw new HttpError(404, `Chat "${chatId}" not found`);
+  }
+  const template = promptService.getTemplate(chat.templateId);
+  if (!template) {
+    throw new HttpError(404, `Template "${chat.templateId}" not found`);
+  }
+  return { chat, template };
+}
+
+/**
+ * Try again: a new reply to the question an AI reply answered, optionally from another preset
+ * (options.providerOverride, for this reply only). The new reply goes on a new branch forked at the question,
+ * which becomes the active branch once the reply is stored; nothing already in the chat changes. On success the
+ * replaced reply gets a re-asked quality signal (ai/quality-signals.js), as a fork back to before the question
+ * does. A failed attempt removes its empty branch again and returns { success: false, ... } like executeChat.
+ * Throws an HttpError: 404 for a missing chat, template or reply, 400 for a message that is not an AI reply
+ * answering a question, or for an unknown preset.
+ */
+async function retryReply(chatId, replyId, options = {}) {
+  const { template } = loadChatAndTemplate(await chatService.getChat(chatId), chatId);
+  if (options.providerOverride && !aiProvider.getPreset(options.providerOverride)) {
+    throw new HttpError(400, `Unknown preset "${String(options.providerOverride).slice(0, 60)}"`);
+  }
+
+  const started = await chatService.startRetry(chatId, replyId);
+  const { branch, reply, question } = started;
+  const abandon = () => chatService.abandonRetry(chatId, branch.id);
+  // Plugin context as the request says, else as the replaced reply had it
+  const usePluginContext = typeof options.usePluginContext === 'boolean' ? options.usePluginContext : reply.pluginContextOff !== true;
+
+  const result = await answerTurn({
+    chatId,
+    chat: started.chat,
+    template,
+    userMessage: question.content,
+    userMessageId: question.id,
+    branchId: branch.id,
+    turnNumber: countTurns(started.chat, branch.id),
+    retryOf: reply.id
+  }, { ...options, usePluginContext }).catch(async (err) => {
+    await abandon();
+    throw err;
+  });
+
+  if (!result.success) {
+    await abandon();
+    return result;
+  }
+
+  await qualitySignals.record(signalFor('re-asked', chatId, reply));
+  console.log(`🔁 Tried again on reply ${reply.id} in chat ${chatId} (branch "${result.branch.name}")`);
+  return result;
+}
+
+/**
+ * Answer the user message `userMessageId` (already stored, the tip of `branchId`): history, memories, the
+ * generation, the output policy and memory extraction, then the reply stored on the same branch.
+ */
+async function answerTurn(turn, options) {
+  const { chatId, chat, template, userMessage, userMessageId, branchId, turnNumber, retryOf } = turn;
 
   // Determine provider - chat provider override takes precedence. Resolved once: it answers the
   // message and, when the history is folded, writes the recollection.
@@ -261,7 +331,20 @@ async function executeChat(chatId, userMessage, options = {}) {
   const resolvedProviderKey = resolvedForLog.key || resolvedForLog.error?.presetId || null;
 
   // Chat history for context (without the message just added)
-  const { lines: chatHistory, fold } = await buildChatHistory(chatId, added.message.id, resolvedForLog, options);
+  const { lines: chatHistory, fold } = await buildChatHistory(chatId, userMessageId, branchId, resolvedForLog, options);
+
+  // One random tag for this turn's citation labels: memories [M1-tag], plugin blocks [P1-tag]
+  const recall = getRetrievalSettings();
+  const citeTag = newCitationTag();
+
+  // Plugin context (the chatContext capability) is gathered alongside memory recall, within its own time limit
+  // and token budget; a failure here never fails the turn
+  const pluginContextReady = options.usePluginContext === false
+    ? Promise.resolve({ ...pluginContext.EMPTY })
+    : pluginContext.collectPluginContext({ message: userMessage, chat, cite: recall.citations.enabled, tag: citeTag }).catch(err => {
+      console.log(`⚠️ Plugin context skipped: ${err.message}`);
+      return { ...pluginContext.EMPTY };
+    });
 
   // Query relevant memories if Neo4j is available and memory is enabled. The memories fill a token budget
   // (recall settings), which grows while a folded chat's history leaves room in its own budget.
@@ -272,7 +355,6 @@ async function executeChat(chatId, userMessage, options = {}) {
   const neo4j = getNeo4jService();
   const globalMemoryEnabled = neo4j.isMemoryEnabled();
   const useMemory = globalMemoryEnabled && options.useMemory !== false; // Check both global and per-request
-  const recall = getRetrievalSettings();
 
   if (useMemory && await neo4j.isAvailable()) {
     const { folding } = chatSettings.getChatSettings();
@@ -290,7 +372,7 @@ async function executeChat(chatId, userMessage, options = {}) {
       scopes: memoryScope.chatScopes(chat)
     }, { settings: recall });
     // Labelled M1, M2, ... in prompt order, so the reply can cite them
-    relevantMemories = assignRefs(retrieved.memories);
+    relevantMemories = assignRefs(retrieved.memories, citeTag);
     memorySearch = retrieved.search;
     memorySelection = retrieved.selection && { ...retrieved.selection, baseTokens: budget.baseTokens, borrowedTokens: budget.borrowedTokens };
 
@@ -302,17 +384,27 @@ async function executeChat(chatId, userMessage, options = {}) {
     console.log(`🧠 Memory disabled for this request`);
   }
 
+  const plugins = await pluginContextReady;
+  if (plugins.text) {
+    const sent = plugins.entries.filter(e => e.status === 'sent').map(e => `${e.plugin.replace('void-plugin-', '')}/${e.provider}`);
+    console.log(`🔌 Plugin context for chat: ${sent.join(', ')} (${plugins.budget.usedTokens}/${plugins.budget.budgetTokens} tokens)`);
+  }
+
   // Get memory instructions for LLM to tag memorable content
   const memoryInstructions = memoryExtractor.getMemoryInstructions();
 
-  // Build variable values - include chat history and memory context
+  // Build variable values - include chat history and memory context. A template that places {{pluginContext}}
+  // itself gets it there; otherwise it follows the memories, in the context slot every chat template has.
+  const placesPluginContext = typeof template.template === 'string' && template.template.includes('pluginContext');
   const variableValues = {
     userMessage,
     chatHistory,
-    memoryContext,
+    memoryContext: placesPluginContext ? memoryContext : memoryContext + plugins.text,
+    pluginContext: plugins.text,
     memoryInstructions,
     ...options.variables
   };
+  const pluginContextUsed = pluginContext.summarizeEntries(plugins.entries);
 
   // Build the prompt to capture it for debug mode
   const buildResult = promptService.buildPrompt(chat.templateId, variableValues);
@@ -331,7 +423,9 @@ async function executeChat(chatId, userMessage, options = {}) {
     chatHistoryLength: chatHistory.length,
     fold,
     memoryContextLength: memoryContext.length,
-    memoriesRetrieved: relevantMemories.length
+    memoriesRetrieved: relevantMemories.length,
+    // The block text is in compiledPrompt already
+    ...(pluginContextUsed.length && { pluginContext: pluginContextUsed.map(({ text, ...entry }) => entry) })
   });
 
   // Execute the prompt
@@ -372,6 +466,8 @@ async function executeChat(chatId, userMessage, options = {}) {
     compiledPrompt: buildResult.prompt,
     memoryContext: memoryContext || null,
     ...memoryDebug,
+    // Which plugin added what: every provider's outcome and, for the blocks sent, their text
+    pluginContext: plugins.entries.length ? { text: plugins.text || null, entries: plugins.entries, budget: plugins.budget } : null,
     chatHistoryUsed: chatHistory,
     fold,
     templateId: chat.templateId,
@@ -411,6 +507,7 @@ async function executeChat(chatId, userMessage, options = {}) {
 
   // Which memories the reply drew on: every memory in the prompt, and where the reply cites each by its label
   const citations = buildCitations(relevantMemories, cleanedContent);
+  const pluginCitations = pluginContext.citePluginContext(pluginContextUsed, cleanedContent);
 
   // Log turn response
   await chatService.logTurnResponse(chatId, turnNumber, {
@@ -435,8 +532,12 @@ async function executeChat(chatId, userMessage, options = {}) {
     memoryContextUsed: memoryContext || null
   });
 
-  // Add assistant response to chat (with cleaned content)
-  const messageResult = await chatService.addMessage(chatId, {
+  // Add assistant response to chat (with cleaned content) on the branch of the question. The model's reasoning,
+  // when it wrote any, is kept apart from the text: it is shown on demand and never sent back as history.
+  const thinking = typeof result.reasoning === 'string' && result.reasoning.trim()
+    ? result.reasoning.trim().slice(0, THINKING_MAX_CHARS)
+    : null;
+  const reply = {
     role: 'assistant',
     content: cleanedContent,
     metadata: {
@@ -447,12 +548,23 @@ async function executeChat(chatId, userMessage, options = {}) {
       memoriesCreated: memoriesExtracted,
       memoriesProposed,
       ...(citations.length && { citations }),
+      ...(pluginCitations.length && { pluginContext: pluginCitations }),
+      ...(options.usePluginContext === false && { pluginContextOff: true }),
+      ...(thinking && { thinking }),
+      ...(retryOf && { retryOf }),
       ...(result.servedBy && { servedBy: result.servedBy }),
       ...(result.fallbackFrom && { fallbackFrom: result.fallbackFrom }),
       ...(policy && { policy }),
       ...(debugInfo && { debug: debugInfo })
     }
-  });
+  };
+  // A retry's reply is a child of its question, on its own branch (finishRetry); a turn's goes on the question's branch
+  const messageResult = retryOf
+    ? await chatService.finishRetry(chatId, branchId, userMessageId, reply)
+    : await chatService.addMessage(chatId, reply, { branchId });
+  if (!messageResult.success) {
+    throw new HttpError(404, messageResult.error);
+  }
 
   return {
     success: true,
@@ -464,9 +576,13 @@ async function executeChat(chatId, userMessage, options = {}) {
     memoriesCreated: memoriesExtracted,
     memoriesProposed,
     citations,
+    ...(pluginCitations.length && { pluginContext: pluginCitations }),
+    ...(thinking && { thinking }),
     ...(result.servedBy && { servedBy: result.servedBy }),
     ...(result.fallbackFrom && { fallbackFrom: result.fallbackFrom }),
     ...(policy && { policy }),
+    message: messageResult.message,
+    ...(messageResult.branch && { branch: messageResult.branch }),
     chat: messageResult.chat,
     ...(debugInfo && { debug: debugInfo })
   };
@@ -534,6 +650,7 @@ module.exports = {
   initialize,
   executePrompt,
   executeChat,
+  retryReply,
   testTemplate,
   resolveProvider,
   getAvailableProviders

@@ -1,0 +1,59 @@
+{
+  "name": "@clawedcode/federation-bootstrap",
+  "version": "0.1.0",
+  "description": "Take part in the void federation's DHT from any Node.js server: identity, signed announcements, Kademlia routing and the federation routes",
+  "license": "MIT",
+  "author": "ClawedCode",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ClawedCode/void-server.git",
+    "directory": "packages/federation-bootstrap"
+  },
+  "homepage": "https://github.com/ClawedCode/void-server/tree/main/packages/federation-bootstrap#readme",
+  "bugs": "https://github.com/ClawedCode/void-server/issues",
+  "keywords": [
+    "federation",
+    "dht",
+    "kademlia",
+    "ed25519",
+    "peer-to-peer",
+    "void-server"
+  ],
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./relay-client": "./src/relay-client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test tests/"
+  },
+  "dependencies": {
+    "bs58": "^6.0.0",
+    "tweetnacl": "^1.0.3",
+    "undici": "^7.30.5"
+  },
+  "peerDependencies": {
+    "socket.io-client": "^4.8.0"
+  },
+  "peerDependenciesMeta": {
+    "socket.io-client": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "socket.io": "^4.8.1",
+    "socket.io-client": "^4.8.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

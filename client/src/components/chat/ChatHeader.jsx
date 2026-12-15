@@ -1,5 +1,14 @@
 import { useId } from 'react';
-import { Download, FoldVertical, Settings, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  AudioLines,
+  Columns2,
+  Download,
+  FoldVertical,
+  Lightbulb,
+  Settings,
+  Trash2,
+} from 'lucide-react';
 import BranchIndicator from './BranchIndicator';
 import ChatSpaceControl from './ChatSpaceControl';
 
@@ -18,23 +27,103 @@ export function ChatHeader({
   onToggleFoldSettings,
   showSettings,
   onToggleSettings,
+  showVoiceSettings,
+  onToggleVoiceSettings,
+  hasThinking,
+  expandThinking,
+  onToggleThinking,
   onExport,
   onClear,
 }) {
+  const headerButton = on =>
+    `touch-target p-2 rounded hover:bg-border/50 ${on ? 'text-primary' : 'text-text-secondary'}`;
+
   return (
-    <div className="p-3 border-b border-border flex items-center justify-between gap-2">
-      <div className="flex items-center gap-2 min-w-0">
-        <h2 className="font-medium text-text-primary truncate">{chat.title}</h2>
+    <div className="p-3 border-b border-border flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-center gap-2 min-w-0 flex-1 basis-40">
+        <h2 className="font-medium text-text-primary truncate min-w-0" title={chat.title}>
+          {chat.title}
+        </h2>
         <BranchIndicator branches={branches} activeBranchId={activeBranchId} chatId={chat.id} />
         <ChatSpaceControl key={chat.id} chat={chat} onChange={onSpaceChange} />
       </div>
 
-      {/* Inline controls - visible on desktop */}
-      <div className="hidden md:flex items-center gap-2 flex-shrink-0">
+      <div className="flex flex-wrap items-center gap-1">
+        {branches?.length > 1 && (
+          <Link
+            to={`/chat/${chat.id}/compare`}
+            className={headerButton(false)}
+            title="Compare branches side by side"
+            aria-label="Compare branches"
+            data-testid="chat-compare-button"
+          >
+            <Columns2 size={18} />
+          </Link>
+        )}
+        {hasThinking && (
+          <button
+            type="button"
+            onClick={onToggleThinking}
+            className={headerButton(expandThinking)}
+            aria-pressed={expandThinking}
+            title={expandThinking ? 'Fold all reasoning' : 'Show all reasoning'}
+            aria-label={expandThinking ? 'Fold all reasoning' : 'Show all reasoning'}
+            data-testid="chat-thinking-all"
+          >
+            <Lightbulb size={18} />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onToggleVoiceSettings}
+          className={headerButton(showVoiceSettings)}
+          title="Voice: read aloud and dictation"
+          aria-label="Voice settings"
+          aria-expanded={showVoiceSettings}
+          data-testid="chat-voice-settings-button"
+        >
+          <AudioLines size={18} />
+        </button>
+        <button
+          onClick={onToggleFoldSettings}
+          className={headerButton(showFoldSettings)}
+          title="Long chat summaries"
+          aria-label="Long chat summaries"
+          data-testid="chat-fold-settings-button"
+        >
+          <FoldVertical size={18} />
+        </button>
+        {/* Settings button - only on mobile */}
+        <button
+          onClick={onToggleSettings}
+          className={`md:hidden ${headerButton(showSettings)}`}
+          aria-label="Chat settings"
+        >
+          <Settings size={18} />
+        </button>
+        <button
+          onClick={onExport}
+          className={headerButton(false)}
+          title="Export"
+          aria-label="Export"
+        >
+          <Download size={18} />
+        </button>
+        <button
+          onClick={onClear}
+          className={headerButton(false)}
+          title="Clear messages"
+          aria-label="Clear messages"
+        >
+          <Trash2 size={18} />
+        </button>
+      </div>
+      {/* Inline controls - visible on desktop, on their own row */}
+      <div className="hidden md:flex basis-full flex-wrap items-center gap-2">
         <select
           value={controls.selectedTemplate}
           onChange={e => controls.setSelectedTemplate(e.target.value)}
-          className="form-input text-xs py-1 px-2 bg-background border-border min-w-0"
+          className="form-input text-xs py-1 px-2 bg-background border-border min-w-0 w-auto max-w-[11rem]"
           title="Template"
         >
           {controls.templates.map(t => (
@@ -46,7 +135,7 @@ export function ChatHeader({
         <select
           value={controls.providerOverride}
           onChange={e => controls.setProviderOverride(e.target.value)}
-          className="form-input text-xs py-1 px-2 bg-background border-border min-w-0"
+          className="form-input text-xs py-1 px-2 bg-background border-border min-w-0 w-auto max-w-[11rem]"
           title="Preset"
         >
           <option value="">Use chat assignment</option>
@@ -59,49 +148,13 @@ export function ChatHeader({
         <select
           value={controls.modelTypeOverride}
           onChange={e => controls.setModelTypeOverride(e.target.value)}
-          className="form-input text-xs py-1 px-2 bg-background border-border min-w-0"
+          className="form-input text-xs py-1 px-2 bg-background border-border min-w-0 w-auto max-w-[11rem]"
           title="Model"
         >
           <option value="light">Light (fast)</option>
           <option value="medium">Medium (balanced)</option>
           <option value="deep">Deep (powerful)</option>
         </select>
-      </div>
-
-      <div className="flex items-center gap-1 flex-shrink-0">
-        <button
-          onClick={onToggleFoldSettings}
-          className={`p-2 rounded hover:bg-border/50 ${
-            showFoldSettings ? 'text-primary' : 'text-text-secondary'
-          }`}
-          title="Long chat summaries"
-          data-testid="chat-fold-settings-button"
-        >
-          <FoldVertical size={18} />
-        </button>
-        {/* Settings button - only on mobile */}
-        <button
-          onClick={onToggleSettings}
-          className={`md:hidden p-2 rounded hover:bg-border/50 ${
-            showSettings ? 'text-primary' : 'text-text-secondary'
-          }`}
-        >
-          <Settings size={18} />
-        </button>
-        <button
-          onClick={onExport}
-          className="p-2 rounded hover:bg-border/50 text-text-secondary"
-          title="Export"
-        >
-          <Download size={18} />
-        </button>
-        <button
-          onClick={onClear}
-          className="p-2 rounded hover:bg-border/50 text-text-secondary"
-          title="Clear messages"
-        >
-          <Trash2 size={18} />
-        </button>
       </div>
     </div>
   );
