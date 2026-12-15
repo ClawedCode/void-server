@@ -36,6 +36,7 @@ router.use(require('./marketplace'));
 router.use(require('./memory-ipfs'));
 router.use(require('./records'));
 router.use(require('./plugin-statements'));
+router.use(require('./wallet-binding'));
 router.use(require('./memory-sync'));
 router.use(require('./audio-sync'));
 router.use(require('./relay'));

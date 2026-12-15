@@ -55,12 +55,15 @@ export const signerLabel = statement =>
 export const viaLabel = statement => {
   if (statement.own) return 'Signed on this server';
   if (!statement.via?.length) return '';
-  const names = statement.via.map(v => `${v.name || v.serverId} (${v.trustLevel})`);
+  // bound: the signer is a wallet the peer's binding names, signed by both, so the peer speaks for itself
+  const names = statement.via.map(
+    v => `${v.name || v.serverId} (${v.trustLevel}${v.bound ? ', its own wallet' : ''})`
+  );
   return `via ${names.join(', ')}`;
 };
 
-// A listing's capabilities for the install dialog: sensitive first, each with what it gives, unknown ones marked
-// Capabilities with what each gives, the ones new to an update first, then the wide-reach ones
+// A listing's capabilities for the install dialog, each with what it gives (unknown ones marked): the
+// ones new to an update first, then the wide-reach ones
 export const describeCapabilities = (capabilities = [], added = []) =>
   [...capabilities]
     .map(name => ({

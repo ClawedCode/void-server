@@ -11,8 +11,10 @@
  * average over everyone.
  *
  * Peers: GET /api/federation/plugin-statements on a verified or trusted peer answers the statements signed by
- * its own wallets. A scheduled job (every 6 hours, federation feature) and Refresh pull them from every verified
- * and trusted peer with a direct address. Nothing here installs anything: installListing needs the owner's
+ * its own wallets, and GET /api/federation/wallet-binding its wallet binding (federation/wallet-binding.js): those
+ * wallets and its server key, each signing for the other. A scheduled job (every 6 hours, federation feature) and
+ * Refresh pull both from every verified and trusted peer with a direct address; statements by the peer's bound
+ * wallets are taken, and by only a couple of authors besides (statement-store.js). Nothing here installs anything: installListing needs the owner's
  * confirmation of exactly what was shown (name, SHA-256 and capabilities), and is only reached from an owner route.
  */
 const { HttpError } = require('../../../lib/http-error');
@@ -23,9 +25,12 @@ const { isRelayOnly } = require('../../federation/peer-http');
 const { isRecordCid } = require('../../federation/records/record-format');
 const { buildStatement, verifyStatement, normalizeRepository, archiveFitsRepository, subjectKey, PLUGIN_NAME, VERSION, CAPABILITY, LABEL, ICON, MAX_TEXT, MAX_DESCRIPTION } = require('./statement-format');
 const { OWN } = require('./statement-store');
+const { verifyBinding, buildBinding, MAX_WALLETS } = require('../../federation/wallet-binding');
 const { compareVersions } = require('../../../lib/compare-versions');
 
 const PEER_PATH = '/api/federation/plugin-statements';
+const BINDING_PATH = '/api/federation/wallet-binding';
+const MAX_BINDING_ANSWER = 16 * 1024;
 const PEER_TRUST = ['verified', 'trusted'];
 // What a peer route answers at most, and what this server reads of an answer
 const MAX_SERVED = 500;
@@ -56,6 +61,9 @@ const createPluginDirectory = ({
   inspectArchive,
   installFromListing,
   stateFile = dataPath('federation', 'plugin-directory.json'),
+  // This server's identity, for its wallet binding: { identity() -> { serverId, publicKey }, sign(message) }
+  server = null,
+  bindingFile = dataPath('federation', 'wallet-binding.json'),
   now = () => new Date()
 }) => {
   const availability = () => {
@@ -157,12 +165,14 @@ const createPluginDirectory = ({
   const peerIndex = () => new Map(peers.all().map(p => [p.serverId, p]));
 
   // Where a statement came from, as the owner sees it now, and its tier; null when nothing that served it counts
-  const sourcesOf = (entry, index, own) => {
+  // bound: whether the author is a wallet the peer's binding names (signed by both), so the peer speaks for itself
+  const sourcesOf = (entry, index, own, boundTo) => {
     if (own) return { tier: 'own', via: [] };
     const via = entry.origins.filter(o => o.startsWith('peer:')).map((origin) => {
       const serverId = origin.slice(5);
       const peer = index.get(serverId);
-      return { serverId, name: peer?.customName || null, trustLevel: peer ? peer.trustLevel : 'removed' };
+      const bound = Boolean(boundTo[serverId]?.includes(entry.statement.author));
+      return { serverId, name: peer?.customName || null, trustLevel: peer ? peer.trustLevel : 'removed', bound };
     });
     const counted = via.filter(v => v.trustLevel !== 'blocked');
     if (!counted.length) return null;
@@ -225,6 +235,8 @@ const createPluginDirectory = ({
    */
   const view = async () => {
     const entries = await store.list();
+    const state = await readJson(stateFile, {});
+    const boundTo = Object.fromEntries(Object.entries(state.peers || {}).map(([id, p]) => [id, Array.isArray(p.wallets) ? p.wallets : []]));
     const index = peerIndex();
     const blocked = new Map();
     const isBlocked = async (author) => {
@@ -267,7 +279,7 @@ const createPluginDirectory = ({
       const { statement: s, cid } = e;
       const own = Boolean(wallet.holds(s.author));
       if (!own && await isBlocked(s.author)) continue;
-      const sources = sourcesOf(e, index, own);
+      const sources = sourcesOf(e, index, own, boundTo);
       if (!sources) continue;
       const base = { cid, author: s.author, own, tier: sources.tier, via: sources.via, version: s.version, createdAt: s.createdAt, earlier: earlier.get(cid) || 0 };
       const target = subjectEntry(s.subject);
@@ -307,7 +319,6 @@ const createPluginDirectory = ({
       target: e.statement.target,
       createdAt: e.statement.createdAt
     }));
-    const state = await readJson(stateFile, {});
     return { ...availability(), plugins, own, peers: state.peers || {}, lastPull: state.lastPull || null };
   };
 
@@ -360,9 +371,55 @@ const createPluginDirectory = ({
     return out;
   };
 
+  /**
+   * This server's wallet binding: the wallets that signed its own statements (the most recent MAX_WALLETS), bound to
+   * its server identity in both directions. Kept in bindingFile and signed again only when the wallets or the server
+   * key change. Null without a server identity or a statement signed here.
+   */
+  const ownBinding = async () => {
+    const identity = server?.identity();
+    if (!identity) return null;
+    const authors = [];
+    for (const e of (await store.list()).sort(newerFirst)) {
+      const { author } = e.statement;
+      if (!authors.includes(author) && wallet.holds(author)) authors.push(author);
+    }
+    const wallets = authors.slice(0, MAX_WALLETS).sort();
+    if (!wallets.length) return null;
+    const kept = (await readJson(bindingFile, {})).binding;
+    if (kept?.serverKey === identity.publicKey && kept.serverId === identity.serverId && kept.wallets.join() === wallets.join()) return kept;
+    const binding = buildBinding({
+      serverId: identity.serverId,
+      serverKey: identity.publicKey,
+      wallets,
+      createdAt: now().toISOString(),
+      signServer: server.sign,
+      signWallet: (address, message) => {
+        try {
+          return wallet.sign(address, message);
+        } catch {
+          return null;
+        }
+      }
+    });
+    if (binding) await updateJson(bindingFile, {}, () => ({ binding }));
+    return binding;
+  };
+
+  // The wallets a peer's binding binds to it, or [] with why not (an older server has no binding route)
+  const peerWallets = async (peer) => {
+    const answer = await fetchPeer(peer, BINDING_PATH, { timeout: FETCH_TIMEOUT_MS, maxBytes: MAX_BINDING_ANSWER });
+    if (!answer.ok) return { wallets: [], bindingError: answer.status ? `HTTP ${answer.status}` : 'The peer did not answer' };
+    if (!answer.data?.binding) return { wallets: [] };
+    const checked = verifyBinding(answer.data.binding, peer);
+    return checked.ok ? { wallets: checked.wallets } : { wallets: [], bindingError: checked.error };
+  };
+
   const pullPeer = async (peer) => {
+    const { wallets, bindingError } = await peerWallets(peer);
+    const bound = new Set(wallets);
     const answer = await fetchPeer(peer, PEER_PATH, { timeout: FETCH_TIMEOUT_MS, maxBytes: MAX_ANSWER_BYTES });
-    if (!answer.ok) return { ok: false, error: answer.status ? `HTTP ${answer.status}` : 'The peer did not answer' };
+    if (!answer.ok) return { ok: false, error: answer.status ? `HTTP ${answer.status}` : 'The peer did not answer', wallets };
     const list = answer.data?.statements;
     if (!Array.isArray(list)) return { ok: false, error: 'The peer\'s answer has no statement list' };
     let received = 0;
@@ -383,12 +440,12 @@ const createPluginDirectory = ({
         skipped++;
         continue;
       }
-      const stored = await store.put(Buffer.from(text, 'utf-8'), `peer:${peer.serverId}`);
+      const stored = await store.put(Buffer.from(text, 'utf-8'), `peer:${peer.serverId}`, { bound });
       if (stored.quota) refused++;
       else if (stored.error) rejected++;
       else if (stored.newOrigin) received++;
     }
-    return { ok: true, received, rejected, skipped, refused };
+    return { ok: true, received, rejected, skipped, refused, wallets, ...(bindingError && { bindingError }) };
   };
 
   /** Pull statements from every verified and trusted peer with a direct address. */
@@ -438,7 +495,7 @@ const createPluginDirectory = ({
     jobId = null;
   };
 
-  return { availability, view, publishReview, publishListing, retract, installListing, ownStatements, pull, start, stop };
+  return { availability, view, publishReview, publishListing, retract, installListing, ownStatements, ownBinding, pull, start, stop };
 };
 
 let shared = null;
@@ -475,7 +532,11 @@ const getPluginDirectory = () => {
       return catalogService.listInstalledPlugins().map(p => ({ ...p, listing: cfg[p.name]?.listing || null }));
     },
     inspectArchive: install.inspectArchive,
-    installFromListing: install.installFromListing
+    installFromListing: install.installFromListing,
+    server: {
+      identity: () => getFederationService().identity,
+      sign: (message) => getFederationService().sign(message)
+    }
   });
   return shared;
 };

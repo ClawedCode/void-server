@@ -9,8 +9,9 @@
  * origin is "own" (signed on this server) or "peer:<server id>". Own statements are append-only: nothing here
  * drops one, and a retraction is a new statement. What peers sent is held within quotas, so no peer can crowd out
  * the others:
- *   - at most maxAuthorsPerOrigin authors per peer: a peer serves only what its own wallets signed, so a peer
- *     sending statements by more authors than that is refused the rest;
+ *   - authors per peer: a peer serves only what its own wallets signed. Its wallets bound to it (a wallet binding
+ *     both sides signed, see federation/wallet-binding.js; at most 8) are always taken, and at most
+ *     maxUnboundPerOrigin other authors besides, so a peer making fresh keys speaks with only a few voices;
  *   - at most maxPerOrigin statements per peer: past it, that peer's oldest statement makes room;
  *   - at most maxPerAuthor statements per author from peers;
  *   - at most maxHeld statements in all: past it, a statement from a peer holding fewer than the peer holding
@@ -28,7 +29,8 @@ const { verifyStatement } = require('./statement-format');
 
 const OWN = 'own';
 const PEER_ORIGIN = /^peer:[A-Za-z0-9_.:-]{1,200}$/;
-const LIMITS = Object.freeze({ maxHeld: 5000, maxPerOrigin: 500, maxAuthorsPerOrigin: 4, maxPerAuthor: 200 });
+const LIMITS = Object.freeze({ maxHeld: 5000, maxPerOrigin: 500, maxUnboundPerOrigin: 2, maxPerAuthor: 200 });
+const NONE = new Set();
 
 const validOrigin = (origin) => origin === OWN || (typeof origin === 'string' && PEER_ORIGIN.test(origin));
 
@@ -44,7 +46,7 @@ const safeParse = (line) => {
 const olderFirst = (a, b) => a.statement.createdAt.localeCompare(b.statement.createdAt) || a.cid.localeCompare(b.cid);
 
 const createStatementStore = ({ dir = dataPath('federation', 'plugin-statements'), now = () => new Date(), ...limits } = {}) => {
-  const { maxHeld, maxPerOrigin, maxAuthorsPerOrigin, maxPerAuthor } = { ...LIMITS, ...limits };
+  const { maxHeld, maxPerOrigin, maxUnboundPerOrigin, maxPerAuthor } = { ...LIMITS, ...limits };
   const objectsDir = path.join(dir, 'objects');
   const logFile = path.join(dir, 'log.jsonl');
   const objectFile = (cid) => path.join(objectsDir, `${cid}.json`);
@@ -153,10 +155,11 @@ const createStatementStore = ({ dir = dataPath('federation', 'plugin-statements'
   };
 
   // Why a new statement from a peer cannot be held, after making room where a quota allows; null when it can be
-  const admit = async (statement, origin, known) => {
+  const admit = async (statement, origin, known, bound) => {
     const authors = authorsOf.get(origin);
-    if (!authors?.has(statement.author) && (authors?.size || 0) >= maxAuthorsPerOrigin) {
-      return `This peer already sent statements by ${maxAuthorsPerOrigin} authors, the most taken from one peer`;
+    const unbound = [...(authors?.keys() || [])].filter(a => !bound.has(a));
+    if (!bound.has(statement.author) && !authors?.has(statement.author) && unbound.length >= maxUnboundPerOrigin) {
+      return `This peer already sent statements by ${maxUnboundPerOrigin} authors not bound to it, the most taken from one peer`;
     }
     if (!known && (peerHeldBy.get(statement.author) || 0) >= maxPerAuthor) {
       return `${maxPerAuthor} statements by this author are held, the most kept for one author`;
@@ -172,10 +175,11 @@ const createStatementStore = ({ dir = dataPath('federation', 'plugin-statements'
   };
 
   /**
-   * Verify and keep a statement's bytes from `origin`. Resolves { cid, statement, added, newOrigin }, or
-   * { error } when the bytes do not verify or a quota refuses them (own statements are always kept).
+   * Verify and keep a statement's bytes from `origin`. `bound`: the wallets bound to that peer (a Set). Resolves
+   * { cid, statement, added, newOrigin }, or { error } when the bytes do not verify or a quota refuses them (own
+   * statements are always kept).
    */
-  const put = (bytes, origin) => withLock(LOCK, async () => {
+  const put = (bytes, origin, { bound = NONE } = {}) => withLock(LOCK, async () => {
     if (!validOrigin(origin)) throw new Error('Invalid statement origin');
     await load();
     const verified = verifyStatement(bytes);
@@ -184,7 +188,7 @@ const createStatementStore = ({ dir = dataPath('federation', 'plugin-statements'
     let known = held.get(cid);
     if (known?.origins.has(origin)) return { cid, statement, added: false, newOrigin: false };
     if (origin !== OWN) {
-      const refused = await admit(statement, origin, known);
+      const refused = await admit(statement, origin, known, bound);
       if (refused) return { error: refused, quota: true };
       known = held.get(cid);
     }

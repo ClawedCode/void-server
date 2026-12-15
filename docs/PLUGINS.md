@@ -916,7 +916,7 @@ The **Discover** tab of the Plugin Manager lists plugins from two kinds of sourc
 - **The shipped catalog** (`plugins/manifest.json`), shown as "Shipped catalog". Installing from it downloads the plugin's latest release (or the pinned version) after you confirm.
 - **Signed listings.** A listing is someone's signed statement that a release is worth installing: the release archive's URL and SHA-256, the plugin's name, version, description and the capabilities its manifest declares. Listings come from you and from your federation peers ([FEDERATION.md](FEDERATION.md#plugin-listings-and-reviews)); nothing about them depends on a central server.
 
-Each listing and review shows who signed it (**You**, or a shortened wallet key) and how it reached you: the peers that served it and their trust level now (**Trusted peer**, **Verified peer**, **Not verified**). A statement only blocked peers served is not shown, nor one by an author you blocked on the Federation › Records tab.
+Each listing and review shows who signed it (**You**, or a shortened wallet key) and how it reached you: the peers that served it and their trust level now (**Trusted peer**, **Verified peer**, **Not verified**), with "its own wallet" when the signer is a wallet that peer's server has bound to itself, each signing for the other ([FEDERATION.md](FEDERATION.md#plugin-listings-and-reviews)). A statement only blocked peers served is not shown, nor one by an author you blocked on the Federation › Records tab.
 
 ### Installing from a listing
 
