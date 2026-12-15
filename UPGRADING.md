@@ -6,7 +6,7 @@ The self-updater reads this file. When the version it is about to install lists 
 
 No release after 0.18.0 has breaking changes yet.
 
-## Next release
+## 0.20.0
 
 ### After updating
 
