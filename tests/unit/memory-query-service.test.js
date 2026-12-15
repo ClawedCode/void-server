@@ -108,7 +108,7 @@ test('a withdrawn imported memory is left out of recall unless it was kept; an o
 
 // Behaves like Neo4j for the recall sources: when a query carries the withdrawn-import predicate it drops those
 // nodes, then applies the query's LIMIT. Without the predicate the limit takes the first rows, withdrawn or not.
-const WITHDRAWN_PREDICATE = /NOT \(coalesce\(m\.source, ''\) = 'record' AND m\.recordWithdrawnAt IS NOT NULL AND m\.recordKeptAt IS NULL\)/
+const WITHDRAWN_PREDICATE = /NOT \(coalesce\(m\.source, ''\) = 'record' AND \(\(m\.recordWithdrawnAt IS NOT NULL AND m\.recordKeptAt IS NULL\) OR \(m\.canonRemovedAt IS NOT NULL AND coalesce\(m\.scope, ''\) STARTS WITH 'canon:'\)\)\)/
 const limitingDb = (sources) => ({
   isAvailable: async () => true,
   read: async (cypher) => {

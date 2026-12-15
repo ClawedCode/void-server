@@ -26,7 +26,7 @@ const { getRetrievalSettings } = require('./memory-retrieval-settings');
 const { scoreMemory, selectForContext, timeOf } = require('./memory-scoring');
 const { citeInstruction, neutralizeLabels } = require('./memory-citations');
 const { estimateTokens } = require('../lib/token-estimate');
-const { SHARED, activeScopes, isVisible, scopeFilter, scopeOf } = require('./memory-scope');
+const { SHARED, CANON_PREFIX, activeScopes, isVisible, scopeFilter, scopeOf } = require('./memory-scope');
 const { isUntrustedSource, isWithdrawnImport, notWithdrawnImport } = require('./memory-record-state');
 const { wrapUntrusted, neutralizeTemplateSyntax } = require('../lib/input-sanitizer');
 const { createMemoryLinks } = require('./memory-links');
@@ -75,7 +75,8 @@ function formatMemory(memoryNode) {
     scope: scopeOf(props),
     // The record marks isWithdrawnImport reads, only when set
     ...(props.recordWithdrawnAt && { recordWithdrawnAt: props.recordWithdrawnAt }),
-    ...(props.recordKeptAt && { recordKeptAt: props.recordKeptAt })
+    ...(props.recordKeptAt && { recordKeptAt: props.recordKeptAt }),
+    ...(props.canonRemovedAt && { canonRemovedAt: props.canonRemovedAt })
   };
 }
 
@@ -91,8 +92,27 @@ function deduplicateMemories(memories) {
   });
 }
 
+const isCanonLayer = (m) => typeof m.scope === 'string' && m.scope.startsWith(CANON_PREFIX);
+const sameText = (m) => String(m.content || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
 /**
- * Rank memories by relevance score, then importance
+ * The owner's local layer wins over subscribed canons (ADR 0028): a canon memory that says what a local memory in
+ * the same recall says (the same text, ignoring case and spacing) is left out, and of two canon memories saying
+ * the same, the first stays
+ */
+function preferLocalLayer(memories) {
+  const said = new Set(memories.filter(m => !isCanonLayer(m)).map(sameText));
+  return memories.filter(m => {
+    if (!isCanonLayer(m)) return true;
+    const text = sameText(m);
+    if (said.has(text)) return false;
+    said.add(text);
+    return true;
+  });
+}
+
+/**
+ * Rank memories by relevance score, then the local layer before canons, then importance
  */
 function rankMemories(memories) {
   return memories.sort((a, b) => {
@@ -100,7 +120,8 @@ function rankMemories(memories) {
     if (a.relevanceScore !== b.relevanceScore) {
       return b.relevanceScore - a.relevanceScore;
     }
-    // Secondary sort: importance
+    if (isCanonLayer(a) !== isCanonLayer(b)) return isCanonLayer(a) ? 1 : -1;
+    // Then importance
     return (b.importance || 0) - (a.importance || 0);
   });
 }
@@ -228,7 +249,7 @@ async function retrieveRelevantMemories(context, { db = getNeo4jService(), searc
 
   // Deduplicate (first source wins), score and rank; the scope and withdrawn checks run again on the merged list
   const recallable = allMemories.filter(m => isVisible(m, scopes) && !isWithdrawnImport(m));
-  const marked = await markSuperseded(deduplicateMemories(recallable), db, scopes);
+  const marked = await markSuperseded(preferLocalLayer(deduplicateMemories(recallable)), db, scopes);
   const scored = marked.map(({ match, ...m }) => {
     const { score, ...scoring } = scoreMemory(m, match, settings.recency, now);
     if (!m.supersededBy) return { ...m, relevanceScore: score, scoring };
@@ -342,6 +363,7 @@ function formatMemoriesForPrompt(memories, { cite = false } = {}) {
 }
 
 module.exports = {
+  preferLocalLayer,
   getRelevantMemories,
   retrieveRelevantMemories,
   buildMemoryDebug,

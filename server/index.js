@@ -245,6 +245,7 @@ app.use(createFeatureGate(features));
 const federationService = require('./services/federation/federation-service');
 const recordMirror = require('./services/federation/records/record-mirror');
 const recordRemotePins = require('./services/federation/records/record-remote-pin');
+const canonService = require('./services/federation/canons/canon-service');
 const recordBurns = require('./services/federation/records/record-burns');
 const pluginDirectory = require('./services/plugin-manager/statements/plugin-directory');
 const { sweepUnstoredPinsOnce, getRecordService } = require('./services/federation/records/record-service');
@@ -261,6 +262,7 @@ const startFederation = async () => {
   await sweepUnstoredPinsOnce();
   recordMirror.getRecordMirror().start();
   recordRemotePins.getRemotePins().start();
+  canonService.start();
   recordBurns.getRecordBurns().start();
   pluginDirectory.getPluginDirectory().start(scheduler);
 };
@@ -560,8 +562,8 @@ const gracefulShutdown = () => {
     .catch(error => console.log(`⚠️ Plugin worker stop failed: ${error.message}`));
 
   // Remove the services' jobs and one-shot timers: backup schedule, federation bootstrap/relay,
-  // peer health checks, record mirror, remote pin checks, plugin directory pull, DHT refresh
-  ['./services/backup-service', './services/federation/federation-service', './services/federation/peer-service', './services/federation/records/record-mirror', './services/federation/records/record-remote-pin', './services/plugin-manager/statements/plugin-directory', './services/federation/dht-service']
+  // peer health checks, record mirror, remote pin checks, canon sync, plugin directory pull, DHT refresh
+  ['./services/backup-service', './services/federation/federation-service', './services/federation/peer-service', './services/federation/records/record-mirror', './services/federation/records/record-remote-pin', './services/federation/canons/canon-service', './services/plugin-manager/statements/plugin-directory', './services/federation/dht-service']
     .forEach(name => loadedModule(name)?.stop());
 
   // Close the Neo4j driver once running jobs (a backup, say) are done with it; exit waits for it

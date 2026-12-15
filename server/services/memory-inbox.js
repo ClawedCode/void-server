@@ -54,7 +54,7 @@ const KINDS = ['model', 'federation', 'marketplace', 'record']
 const SOURCE_LABEL = { model: 'llm-extracted', federation: 'federation', marketplace: 'marketplace', record: RECORD_SOURCE }
 // The source of a memory the owner wrote (memory-service's default)
 const OWN_SOURCE = 'manual'
-const SOURCE_FIELDS = ['chatId', 'templateId', 'sourceServerId', 'originalId', 'contentHash', 'cid', 'root', 'author', 'memoryId']
+const SOURCE_FIELDS = ['chatId', 'templateId', 'sourceServerId', 'originalId', 'contentHash', 'cid', 'root', 'author', 'memoryId', 'canon']
 const EDIT_FIELDS = ['content', 'category', 'scope']
 const INBOX_ID = /^inbox_[a-f0-9]{16}$/
 const CATEGORY = /^[a-z][a-z0-9_-]{0,31}$/

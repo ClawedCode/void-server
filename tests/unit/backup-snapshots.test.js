@@ -494,6 +494,26 @@ test('a record object and log line written after the snapshot survive a restore 
   assert.equal(readData(dataDir, RECORD_LOG), logOf('a', 'bb'))
 })
 
+test('canon documents are append-only like records: kept, never deleted, and their log merged', async () => {
+  const CANON_LOG = 'federation/canons/log.jsonl'
+  const canonObject = (name) => `federation/canons/objects/${name}.json`
+  const { base, dataDir } = makeDataDir()
+  writeFiles(dataDir, { [canonObject('bafkreia')]: '{"canon":"a"}', [CANON_LOG]: logOf('a', 'bb'), 'federation/canon-subscriptions.json': '{"subscriptions":{}}' })
+  const root = path.join(base, 'snapshots')
+  const { id } = await take(dataDir, root)
+  writeFiles(dataDir, { [canonObject('bafkreib')]: '{"canon":"b"}', 'federation/canon-subscriptions.json': '{"subscriptions":{"x":1}}' })
+  fs.writeFileSync(path.join(dataDir, CANON_LOG), logOf('a', 'ccc'))
+
+  const plan = await snaps.planRestore({ dataDir, root, id })
+  assert.deepEqual(plan.extra, [], 'canon documents are never listed for deletion')
+  assert.deepEqual(plan.merge, [{ path: CANON_LOG, lines: 1 }])
+  assert.deepEqual(plan.update, ['federation/canon-subscriptions.json'], 'subscriptions are ordinary state')
+  await snaps.applyRestore({ dataDir, root, id, plan, deleteExtra: true })
+  assert.equal(readData(dataDir, canonObject('bafkreib')), '{"canon":"b"}')
+  assert.equal(readData(dataDir, CANON_LOG), logOf('a', 'ccc', 'bb'))
+  assert.equal(readData(dataDir, 'federation/canon-subscriptions.json'), '{"subscriptions":{}}')
+})
+
 test('plugin statements are append-only in a restore like records: kept, never deleted, logs merged', async () => {
   const { base, dataDir } = makeDataDir()
   const LOG = 'federation/plugin-statements/log.jsonl'

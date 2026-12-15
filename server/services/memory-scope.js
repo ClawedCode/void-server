@@ -10,6 +10,8 @@
  * - `plugin:<short-name>`: memories a plugin wrote into its own scope through the `memoryScope` capability (for
  *   example `plugin:knowledge`). Chat never recalls them on its own; the plugin offers them as chat context, and
  *   other callers recall them only by naming the scope
+ * - `canon:<cid>`: a record a subscribed canon lists (ADR 0028), the id being the canon's genesis CID. Chat recalls
+ *   the scopes of the canons the owner subscribes to; unsubscribing leaves the memories where they are, out of recall
  *
  * Recall rule: a recall returns `shared` memories plus memories whose scope is in the call's active scopes.
  * Active scopes come from the chat (its space) or are passed explicitly (MCP tools, plugins, the search API).
@@ -27,12 +29,16 @@ const MAX_ACTIVE_SCOPES = 16
 const ID = '[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}'
 const SPACE_ID = new RegExp(`^${ID}$`)
 const NAMED_SCOPE = new RegExp(`^(space|person|plugin):${ID}$`)
-const SCOPE_RULE = '"shared", "space:<id>", "person:<id>" or "plugin:<name>"'
+// A canon is named by its genesis CID (CIDv1 raw sha2-256 base32, as canon-format checks)
+const CANON_SCOPE = /^canon:bafkrei[a-z2-7]{52}$/
+const CANON_PREFIX = 'canon:'
+const SCOPE_RULE = '"shared", "space:<id>", "person:<id>", "plugin:<name>" or "canon:<cid>"'
 const CYPHER_VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 const bad = (message) => new HttpError(400, message)
 
-const isScope = (value) => value === SHARED || (typeof value === 'string' && NAMED_SCOPE.test(value))
+const isScope = (value) => value === SHARED || (typeof value === 'string' && (NAMED_SCOPE.test(value) || CANON_SCOPE.test(value)))
+const isCanonScope = (value) => typeof value === 'string' && CANON_SCOPE.test(value)
 const isSpaceId = (value) => typeof value === 'string' && SPACE_ID.test(value)
 
 // A memory's scope: formatted memories and raw Neo4j nodes alike. Missing means shared.
@@ -100,6 +106,8 @@ const chatScopes = (chat) => activeScopes(isSpaceId(chat?.space) ? [`space:${cha
 
 module.exports = {
   SHARED,
+  CANON_PREFIX,
+  isCanonScope,
   MAX_ACTIVE_SCOPES,
   SCOPE_RULE,
   isScope,

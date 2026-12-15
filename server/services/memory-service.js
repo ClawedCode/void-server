@@ -133,6 +133,8 @@ function formatMemoryFromNeo4j(node) {
       keptAt: props.recordKeptAt || null
     };
   }
+  // A canon's record its canon no longer lists: left out of recall while it stays in the canon's scope
+  if (props.canonRemovedAt) memory.canonRemovedAt = props.canonRemovedAt;
   return memory;
 }
 

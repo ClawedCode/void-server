@@ -783,6 +783,9 @@ class BackupService extends EventEmitter {
   async restoreRecords() {
     const records = this.records || require('./federation/records/record-restore').getRecordRestore();
     const result = await records.afterRestore().catch(err => ({ error: err.message }));
+    // Canon documents are append-only files like records: the canon store reads its log again
+    await require('./federation/canons/canon-store').getCanonStore().reload()
+      .catch(err => this.log(`Canon documents were not reloaded after the restore: ${err.message}`, 'warning'));
     if (result.error) this.log(`Published records were not reloaded after the restore: ${result.error}`, 'warning');
     else if (result.repin === 'skipped') this.log(`Own published records were not pinned again: ${result.reason}`, 'warning');
     // Plugin statements (ADR 0023) are read again too; nothing else needs doing for them
