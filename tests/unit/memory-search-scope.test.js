@@ -152,3 +152,13 @@ test('a withdrawn import that a query returns anyway is dropped when withdrawn: 
     .search('x', { withdrawn: false })
   assert.deepEqual(idsOf(out), ['kept', 'own'])
 })
+
+test('only: true searches the named scopes alone, without shared memories', async () => {
+  const db = fakeDb({ vector: rows.vector, fulltext: rows.fulltext })
+  const search = createHybridSearch({ db, embedding, indexes: indexes(), log: silent })
+  const out = await search.search('x', { scopes: ['space:work'], only: true })
+  for (const call of db.calls) assert.deepEqual(call.params.scopes, ['space:work'])
+  assert.deepEqual(idsOf(out), ['work-t', 'work-v'])
+  await assert.rejects(search.search('x', { scopes: [], only: true }), (err) => err.status === 400)
+  await assert.rejects(search.search('x', { scopes: ['bogus'], only: true }), (err) => err.status === 400)
+})

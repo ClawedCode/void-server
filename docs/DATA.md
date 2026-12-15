@@ -52,6 +52,7 @@ data/
 ├── void-plugin-finetune/ # Fine-tune plugin: exported datasets, training jobs, runner settings (see below)
 ├── void-plugin-vocals/ # Vocals plugin: takes/<id>.json and <id>.wav, the Piper model setting (see below)
 ├── void-plugin-blender/ # Blender plugin: renders/<id>.json and <id>.png|.mp4, the Blender path setting (see below)
+├── void-plugin-knowledge/ # Knowledge plugin: sources.json, the ledger of reference sources and their revisions (see below)
 ├── ai-providers.json   # AI provider configuration, including API keys, and the vector size per embedding model (embeddingModels) (0600)
 ├── chat-settings.json  # Chat settings: conversation folding on/off and history budget, turn logs kept per chat
 ├── chat-index.json     # Cache of the chat list (title, dates, counts per chat); rebuilt from data/chats/ (see below)
@@ -346,7 +347,7 @@ What the local model, or a federation peer's supersession, proposes about the me
 
 ### Federation peers (`data/federation/peers.json`)
 
-The authoritative list of federation peers (see [FEDERATION.md](FEDERATION.md#where-peers-are-stored)): a JSON array of peer records with `serverId`, `publicKey`, `endpoint`, `trustLevel` (`unknown`, `seen`, `verified`, `trusted` or `blocked`), `verifiedAt`, `healthScore`, `isProtected` and what the peer advertises about itself (`customName` and `version` are kept only as text, at most 64 characters). A record whose `publicKey` gives another server ID than its `serverId` (every void-server's ID is derived from its key) is left out when the file loads and is gone after the next save, with a notification.
+The authoritative list of federation peers (see [FEDERATION.md](FEDERATION.md#where-peers-are-stored)): a JSON array of peer records with `serverId`, `publicKey`, `endpoint`, `trustLevel` (`unknown`, `seen`, `verified`, `trusted` or `blocked`), `verifiedAt`, `healthScore`, `isProtected` and what the peer advertises about itself (`customName` and `version` are kept only as text, at most 64 characters). A record whose `serverId` does not fit its `publicKey` is left out when the file loads, and is gone after the next save, with a notification. That is an ID of the derived form (`void-` and 8 hex digits) that its key does not give, or an ID that is not `void-` and 1 to 64 of `a-z`, `0-9` and `-`. A protected bootstrap node is kept, with a notification ([FEDERATION.md](FEDERATION.md#key-changes)).
 
 A record may also carry `reverify`: `{ "reason": "legacy-verification", "at": "<when it was reset>", "verifiedAt": "<the old verification time, if any>" }`. Core migration `011` adds it when it puts a peer that a release up to 0.17.5 marked `verified` (without checking a signature) back to `seen`; the server adds it likewise to such a level it finds only in the Neo4j copy. The Federation page shows **Re-verify** on those peers, and verifying the peer or setting it to `verified` or `trusted` removes the field. The migration changes `trustLevel`, `verifiedAt` and `reverify` of `verified` peers only, rewrites the file only when there is such a peer, and touches no other file.
 
@@ -450,6 +451,14 @@ The video is never copied: it is the renderer's file in `data/media/renders/` (s
 | `renders/<id>.json` | Its record, written after the PNG (0600): `id`, `template`, `theme`, `size`, `width`, `height`, `fields` (the owner's text as typed, before inline tool calls were expanded), `bytes`, `sha256`, `createdAt`, and `requestedBy` (the short name of the plugin that asked for it over the plugin bus, for example `livecode`; absent for cards made on the page). |
 
 Ids are `<base36 time>-<12 hex digits>`. At most 500 renders are kept; the page refuses new renders past that. Deleting a render from the page removes both files; deleting the directory forgets every render.
+
+### Knowledge plugin (`data/void-plugin-knowledge/`)
+
+| File | Contents |
+|------|----------|
+| `sources.json` | The ledger of reference sources ([README](../plugins/void-plugin-knowledge/README.md)), written atomically (0600), one change at a time: `{ version: 1, sources: [...] }`. Each source: `id` (`src_` + 12 hex digits), `kind` (`wikipedia` or `page`), `title`, `url`, for Wikipedia `lang` and `key` (the article's title key), `addedAt`, `lastCheckedAt`, `lastCheckedRevisionId` (Wikipedia, when a check found the same text), `archived`, and `revisions`, oldest first and never removed. Each revision: `n`, `retrievedAt`, `revisionId` and `revisionTimestamp` (Wikipedia; a page's Last-Modified as `revisionTimestamp`), `permalink`, `license` (`{ title, url }`, Wikipedia), `etag`, `lastModified`, `contentHash`, `chars`, `hiddenRemoved` (hidden and control characters taken out), `truncated` (more than 200 passages), `signals` (injection signal codes found), `changes` (`{ added, kept, replaced, retired }`), `chunks` (`{ memoryId, hash, signals, supersedes? }` per passage, in order), `retired` (memory ids of the previous revision's passages with no successor), `missing` (passages of the previous revision whose memory had been deleted, written again) and `linkErrors` (supersession links that could not be made). |
+
+The passages' text is in the memory graph (scope `plugin:knowledge`, source `web`), not here. **Delete** on the Knowledge page removes a source's entry together with the memories of all its revisions. Deleting the file instead forgets the sources and revisions but leaves their memories in the graph; adding a source again stores a fresh first revision.
 
 ### Peer chat (`data/void-plugin-chat/`)
 

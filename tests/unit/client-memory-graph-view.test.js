@@ -14,6 +14,7 @@ test('a link reads from the memory being viewed', async () => {
   assert.equal(linkLabel({ type: 'RELATES_TO', direction: 'out', kind: 'elaborates' }), 'Elaborates on')
   assert.equal(linkLabel({ type: 'RELATES_TO', direction: 'out', kind: null }), 'Related to')
   assert.match(linkMaker('model'), /local model, approved by you/)
+  assert.equal(linkMaker('plugin'), 'by a plugin, on your request')
   assert.equal(linkMaker(undefined), 'earlier link')
 })
 
@@ -60,6 +61,7 @@ test('a memory from someone else is dated by when it was received, and never rep
   assert.equal(isImported(peer), true)
   assert.equal(isImported(own), false)
   assert.equal(importedLabel({ source: 'record' }), 'from a record')
+  assert.equal(importedLabel({ source: 'web' }), 'from the web')
   assert.equal(learnedAt(peer), Date.parse('2026-02-01T00:00:00Z'), 'the date it carries is the sender\'s claim')
   assert.equal(learnedAt({ ...peer, receivedAt: undefined }), 0)
 

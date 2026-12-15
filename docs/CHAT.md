@@ -128,7 +128,7 @@ Check the **Memories** page to:
 
 ### Plugin Context
 
-Plugins with the `chatContext` capability can add a short block to the prompt: the Live Code plugin, for example, tells the chat which session is live and the latest approved audience suggestions. Control it on **Plugins › Connections**:
+Plugins with the `chatContext` capability can add a short block to the prompt: the Live Code plugin, for example, tells the chat which session is live and the latest approved audience suggestions, and the [Knowledge plugin](../plugins/void-plugin-knowledge/README.md#chat) offers passages of the Wikipedia articles and pages you added that match the message, with their source and revision. Control it on **Plugins › Connections**:
 
 - **Who.** Each plugin that offers context is listed with a switch. Plugins that ship with void-server are on until you turn them off; a plugin you installed adds nothing until you turn it on, because its provider sees the message being answered. **Let plugins add context to chat** turns all of it off.
 - **How much.** All plugin context shares one budget (400 estimated tokens by default, 50-4000), headings and wrappers included, separate from the memory budget so plugins never push memories out. A provider needing less than an even share leaves the rest to the others, none gets more than its own cap, and a block that does not fit is cut. Providers run side by side, alongside memory recall, and chat waits at most the time limit (1.5 s by default) for them; a provider that is late, fails or returns nothing is left out.

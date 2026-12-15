@@ -215,7 +215,7 @@ test('auto-pin and the marketplace top list read own memories only, in the query
   await memoryIpfs.autoPinHighQualityMemories({ threshold: 1, limit: 5 })
   await new MemoryMarketplaceService().getTopMemories({ limit: 5 })
   assert.equal(calls.length, 2)
-  for (const c of calls) assert.match(c.cypher, /NOT coalesce\(m\.source, ''\) IN \['federation', 'marketplace', 'record'\]/)
+  for (const c of calls) assert.match(c.cypher, /NOT coalesce\(m\.source, ''\) IN \['federation', 'marketplace', 'record', 'web'\]/)
 })
 
 test('publishing to a pinning service refuses a memory from someone else', async (t) => {

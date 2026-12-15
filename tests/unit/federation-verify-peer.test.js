@@ -174,11 +174,9 @@ test('a proof names the peer: one key under two server IDs verifies only the ID 
   fresh(t)
   const remote = remoteServer(PEER_LABEL)
   const alias = Object.assign(new FederationService(), { identity: { ...remote.identity, serverId: 'void-alias001' } })
-  // The server at the alias's address relays the challenge to the real holder of the key. A peer store from
-  // before server IDs were checked against keys could hold it (one written now never does).
-  const server = await peerAt(t, alias, (body) => ({ ...honestAnswer(remote, body), serverId: 'void-alias001' }))
-  assert.equal(federation.getPeer('void-alias001'), undefined)
-  federation.peers.set('void-alias001', { serverId: 'void-alias001', publicKey: remote.identity.publicKey, endpoint: server.base, trustLevel: 'unknown' })
+  // The server at the alias's address relays the challenge to the real holder of the key. The alias is a self-named ID
+  // (not of the derived form), so it is recorded with that key; the proof names the real ID, not the alias
+  await peerAt(t, alias, (body) => ({ ...honestAnswer(remote, body), serverId: 'void-alias001' }))
   await notVerified(NO_PROOF, 'void-alias001')
 })
 

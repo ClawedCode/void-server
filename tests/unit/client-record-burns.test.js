@@ -63,3 +63,29 @@ test('only a 409 asks for a new quote; any failure that may follow the send says
   assert.deepEqual(burnOutcome({ body: { tx: 'sig', sent: 'unknown', state: 'pending', explorerUrl: 'u' } }), { kind: 'unknown', message: null, tx: 'sig', explorerUrl: 'u' })
   assert.equal(burnOutcome({ body: { tx: 'sig', sent: 'confirmed', state: 'pending' } }).kind, 'sent')
 })
+
+test('an inbox record item shows its burn; other items, and an older server without burns, show none', async () => {
+  const { inboxBurnBadge } = await load()
+  const record = { kind: 'record', source: { cid: 'bafk1' } }
+  const recordBurns = { mint: MINT, weights: { bafk1: weight({ verified: true, amount: 1500, meetsMinimum: true }), bafk2: weight() } }
+  assert.equal(inboxBurnBadge(record, recordBurns).label, 'Burned 1,500 $CLAWED')
+  assert.equal(inboxBurnBadge({ kind: 'record', source: { cid: 'bafk2' } }, recordBurns).label, 'Unburned')
+  assert.match(inboxBurnBadge({ kind: 'record', source: { cid: 'bafk2' } }, recordBurns).title, /ranks lower/)
+  assert.equal(inboxBurnBadge({ kind: 'model', source: {} }, recordBurns), null)
+  assert.equal(inboxBurnBadge(record, undefined), null)
+  assert.equal(inboxBurnBadge({ kind: 'record', source: { cid: 'bafk3' } }, recordBurns), null)
+  assert.deepEqual(inboxBurnBadge(record, { error: 'Record burns could not be read' }), { tone: 'muted', label: 'Burn unknown', title: 'Record burns could not be read' })
+})
+
+test('an inbox record item whose burn waits to be finalized shows Burn pending, with its explanation', async () => {
+  const { inboxBurnBadge } = await load()
+  const recordBurns = { mint: MINT, weights: { bafk1: weight({ pending: ['tx'] }) } }
+  assert.deepEqual(inboxBurnBadge({ kind: 'record', source: { cid: 'bafk1' } }, recordBurns), {
+    tone: 'warning',
+    label: 'Burn pending',
+    title: 'A burn is waiting to be finalized on chain'
+  })
+  // A verified burn beside a pending one is Burned: only verified proofs count
+  const both = { mint: MINT, weights: { bafk1: weight({ verified: true, amount: 1000, meetsMinimum: true, pending: ['tx2'] }) } }
+  assert.equal(inboxBurnBadge({ kind: 'record', source: { cid: 'bafk1' } }, both).label, 'Burned 1,000 $CLAWED')
+})

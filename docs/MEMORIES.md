@@ -47,8 +47,8 @@ Each memory contains:
 | `receivedAt` | When this server wrote the memory (set on create, never by an update). For a memory from someone else this, not `timestamp`, says when it was learned here; memories written before it was recorded have none |
 | `embedding` | Vector from the embedding model (its size depends on the model, e.g. 768 for `nomic-embed-text`, or the shorter size chosen for it). Kept in the graph and the backups; API responses leave it out |
 | `embeddingModel` | The model that made `embedding` (its name without Ollama's `:latest` tag), so a switch to another model is noticed even when the vector size stays the same ([Embedding models](#embedding-models)). Set by the server, never by an update |
-| `source` | Where the memory came from (`manual`, `chat`, `llm-extracted`, `federation`, `marketplace`, `record`, ...). `federation`, `marketplace` and `record` mark a memory from someone else: see [Memories from someone else](#memories-from-someone-else) |
-| `scope` | Where it is recalled: `shared` (default) or `space:<id>` / `person:<id>`; see [Scopes](#scopes). A memory without the property counts as `shared` |
+| `source` | Where the memory came from (`manual`, `chat`, `llm-extracted`, `federation`, `marketplace`, `record`, `web`, `plugin:<name>`, ...). `federation`, `marketplace`, `record` and `web` mark a memory from someone else: see [Memories from someone else](#memories-from-someone-else) |
+| `scope` | Where it is recalled: `shared` (default) or `space:<id>` / `person:<id>` / `plugin:<name>`; see [Scopes](#scopes). A memory without the property counts as `shared` |
 | `mergedFrom` | Ids of duplicates merged into this memory (set by Hygiene → Merge) |
 | `sourceBackfilledAt` | When Hygiene → Backfill set the source |
 
@@ -320,6 +320,7 @@ Each memory has one scope:
 | `shared` | The default, and what every memory saved before scopes existed counts as. Recalled everywhere |
 | `space:<id>` | A space is a label you give a chat (the layers button next to the chat title). That chat recalls shared memories plus the space's memories, and memories written in it default to the space |
 | `person:<id>` | Someone a plugin or a federation peer identifies, for example a peer's server id. Only callers that name the person recall these |
+| `plugin:<name>` | Memories a plugin wrote into its own scope with the `memoryScope` capability, for example `plugin:knowledge` for the [knowledge plugin](../plugins/void-plugin-knowledge/README.md)'s reference passages. Chat never recalls them on its own (the plugin offers what matches as [plugin context](CHAT.md#plugin-context)); other callers recall them only by naming the scope. Only that plugin writes there; it never edits, and removes only what you ask it to forget ([PLUGINS.md](PLUGINS.md#memories-in-the-plugins-scope-memoryscope-capability)) |
 
 Ids are 1-64 letters, digits, `_ . @ -`, starting with a letter or digit.
 
@@ -416,6 +417,8 @@ Memories that did not come from you are held in an inbox (`data/memories/inbox.j
 
 Each item records why it is there (the reason and its source: chat, peer or CID) and the proposed text, category, importance, tags and scope (the chat's scope for model proposals, `shared` for imports). Nothing is embedded or recalled while it waits.
 
+A published record item also shows its author's verified $CLAWED burn for that version ([Record burns](FEDERATION.md#record-burns)): **Burned** with the amount (dimmed when under the minimum for its kind), **Burn pending** while a burn waits to be finalized, or **Unburned**. The burn is read from this server's burn ledger, never from the chain while the inbox loads, so a burn the server has not found yet shows as unburned until the next scan. An unburned record can be approved like any other: a burn ranks a record, it does not make it true. If the ledger cannot be read the item shows **Burn unknown** and the list is unaffected. A line under the badge says what it means, so it reads the same on a touch screen.
+
 - **Approve** writes it through the normal create path (embedding included). You can edit the text, category and scope first. A proposed id that already exists is refused (409), and a proposed id starting with `mem_rec_` (reserved for **Restore to graph**) is dropped, so the memory gets a fresh id. Approving is all or nothing: if the work that follows the write fails (a published record's pointers, the origin of a federation or IPFS import), the memory it created is removed again and the item stays in the inbox, so approving it again does not make a second memory. A correction to an imported memory stays written and its item stays, so approving it again finishes the work.
 - **Suspicious** items: text or context that looks like a prompt injection (instructions to ignore earlier ones, fake system headers, requests for keys, hidden characters, image links that carry data out) is marked with the signal codes (see [AI-SAFETY.md](AI-SAFETY.md#untrusted-input-sanitizer)). Read those before approving. The log names the item and codes, never the text.
 - **Dismiss** drops it and keeps a tombstone: a hash of the normalised text (never the text) for 30 days, so the same proposal is not held again in that time. Approved text is remembered the same way.
@@ -427,7 +430,7 @@ Each item records why it is there (the reason and its source: chat, peer or CID)
 
 ### Memories from someone else
 
-A memory whose source is `federation`, `marketplace` or `record` was written by someone other than you or your own model. These rules keep it marked that way:
+A memory whose source is `federation`, `marketplace`, `record` or `web` was written by someone other than you or your own model (`web`: text a plugin fetched from a web page, such as the knowledge plugin's passages, always in the plugin's own scope). These rules keep it marked that way:
 
 - **Its source cannot change.** `PUT /api/memories/:id` with a different `source` (another label, `null` or an empty string) answers 400 and writes nothing; sending back the source it already has is fine, and an update without `source` keeps it. No update gives any memory the source `record`, and Hygiene → Backfill refuses it, because a memory is recognised as imported from a record by that source alone. You can still edit its text, category, tags and scope.
 - **It is not passed on as yours.** Federation exports (`/memories/export`, delta sync, the gated export, relay publish and bootstrap push) leave it out, withdrawn or not, kept or not: an export is signed by this server's wallet and names this server as the source of every item. IPFS pinning refuses it (`POST /api/federation/ipfs/pin/:memoryId`, `/ipfs/pin-collection` and publishing to a pinning service answer `success: false` naming the memory), and auto-pin and the marketplace top list leave it out in their queries. A peer that wants a record's memory can import the record from its author.
@@ -452,11 +455,11 @@ Links between memories record how understanding changed:
 
 | Link | Means | Made by |
 |------|-------|---------|
-| `(newer)-[:SUPERSEDES]->(older)` | The newer memory replaces the older one; both are kept | **Mark superseded** in the memory editor, or approving a proposal |
+| `(newer)-[:SUPERSEDES]->(older)` | The newer memory replaces the older one; both are kept | **Mark superseded** in the memory editor, approving a proposal, or a plugin in its own scope (`by: plugin`; the knowledge plugin when a refreshed source changed a passage) |
 | `(a)-[:CONTRADICTS]->(b)` | They disagree and both stand, with your note | Approving a contradiction as **Both stand** |
 | `(a)-[:RELATES_TO {kind}]->(b)` | `supports` or `elaborates` | Approving a relation proposal |
 
-Each link records `by` (`owner`, or `model` for a proposal you approved), `at`, your note and the model's reason. **Revoke** (memory editor) marks a link `revokedAt`: recall, search and timelines ignore it from then on, and it stays in the graph and in backups as history. A supersession that would close a loop is refused (409). The memory editor's **Graph** section shows a memory's entities and links, and has **Find links with the local model**.
+Each link records `by` (`owner`, `model` for a proposal you approved, or `plugin` for one a plugin made between its own memories on your request), `at`, your note and the model's reason. **Revoke** (memory editor) marks a link `revokedAt`: recall, search and timelines ignore it from then on, and it stays in the graph and in backups as history. A supersession that would close a loop is refused (409). The memory editor's **Graph** section shows a memory's entities and links, and has **Find links with the local model**.
 
 ### Timelines
 
@@ -524,7 +527,7 @@ GET    /api/memories/hygiene/reembed                 # Re-embed job state (progr
 POST   /api/memories/hygiene/reembed                 # Start re-embedding (202; 409 while running, 503 when the model is unreachable)
 POST   /api/memories/hygiene/reembed/cancel          # Stop after the current batch
 
-GET    /api/memories/inbox                     # Pending items, count, cap and settings
+GET    /api/memories/inbox                     # Pending items, count, cap and settings; recordBurns { mint, weights } with record items
 GET    /api/memories/inbox/settings            # { autoApproveModel }
 PUT    /api/memories/inbox/settings            # { autoApproveModel: true|false }
 POST   /api/memories/inbox/:id/approve         # { content?, category?, scope? } edits, then save

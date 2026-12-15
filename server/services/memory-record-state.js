@@ -6,11 +6,13 @@
 // an update never changes it (memory-service.updateMemory).
 const RECORD_SOURCE = 'record'
 
-// Memory sources written by someone other than the owner or the owner's own model (the inbox's labels for its
-// federation, marketplace and record kinds). Such a memory is untrusted data when it reaches a model
+// Memory sources written by someone other than the owner or the owner's own model: the inbox's labels for its
+// federation, marketplace and record kinds, and `web` for text a plugin fetched from the web (the knowledge plugin's
+// reference sources, kept in the plugin's own scope). Such a memory is untrusted data when it reaches a model
 // (memory-query-service.formatMemoriesForPrompt, memory tool provenance), is never exported to peers as this
 // server's own (memory-sync-service.exportMemories), and its source cannot be changed by an update.
-const UNTRUSTED_SOURCES = new Set(['federation', 'marketplace', RECORD_SOURCE])
+const WEB_SOURCE = 'web'
+const UNTRUSTED_SOURCES = new Set(['federation', 'marketplace', RECORD_SOURCE, WEB_SOURCE])
 const isUntrustedSource = (source) => UNTRUSTED_SOURCES.has(source)
 
 // True for an imported memory whose record its author withdrew, unless the owner chose to keep it: such a memory
@@ -47,4 +49,4 @@ const notWithdrawnImport = (variable) => {
 const OWN_SOURCE = (variable) =>
   `NOT coalesce(${checkVariable(variable)}.source, '') IN [${[...UNTRUSTED_SOURCES].map(s => `'${s}'`).join(', ')}]`
 
-module.exports = { RECORD_SOURCE, UNTRUSTED_SOURCES, isUntrustedSource, isWithdrawnImport, notWithdrawnImport, OWN_SOURCE, RESTORED_ID_PREFIX, isRestoredId }
+module.exports = { RECORD_SOURCE, WEB_SOURCE, UNTRUSTED_SOURCES, isUntrustedSource, isWithdrawnImport, notWithdrawnImport, OWN_SOURCE, RESTORED_ID_PREFIX, isRestoredId }
